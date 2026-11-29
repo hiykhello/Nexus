@@ -1,10 +1,6 @@
 import std;
 import relay;
 
-#ifdef NEXUS_TEST_DNS_SHARED_ACCESS
-extern "C" void nexus_test_dns_shared_access(void const*) noexcept {}
-#endif
-
 auto main(int argc,char** argv) -> int {
     if (argc!=7 && argc!=8) return 1;
     auto ss_port=std::stoul(argv[1]), vless_port=std::stoul(argv[2]);

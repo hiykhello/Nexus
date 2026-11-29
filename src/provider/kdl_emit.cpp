@@ -69,6 +69,29 @@ namespace provider {
                 if (!norm.empty() && (allow_tls12 || norm != "tls12"))
                     os << "      fingerprint " << kdl_escape(norm) << '\n';
             }
+            if (!p.alpn.empty() && p.protocol != ProxyProtocol::tuic) {
+                std::vector<std::string_view> valid_alpn;
+                for (auto const& a : p.alpn) {
+                    if (!a.empty() && a.size() <= 255 && valid_alpn.size() < 16 &&
+                        std::ranges::all_of(a, [](unsigned char c) { return c >= 33 && c <= 126; }) &&
+                        !std::ranges::contains(valid_alpn, std::string_view(a)))
+                        valid_alpn.push_back(a);
+                }
+                if (!valid_alpn.empty()) {
+                    os << "      alpn";
+                    for (auto a : valid_alpn) os << ' ' << kdl_escape(a);
+                    os << '\n';
+                }
+            }
+            if (!(allow_reality && !p.reality_public_key.empty())) {
+                if (!p.ech_config_file.empty() && p.ech_config_file.front() == '/')
+                    os << "      ech-config-file " << kdl_escape(p.ech_config_file) << '\n';
+                else if (p.ech_dns) {
+                    os << "      ech-dns #true\n";
+                    if (!p.ech_query_server_name.empty())
+                        os << "      ech-query-server-name " << kdl_escape(p.ech_query_server_name) << '\n';
+                }
+            }
             os << "    }\n";
             return {};
         }
@@ -101,7 +124,16 @@ namespace provider {
             if (!p.mux_enabled) return;
             auto mp = lower_ascii(p.mux_protocol);
             std::string_view proto = (mp == "smux-v1") ? "smux-v1" : (mp == "h2mux") ? "h2mux" : "smux-v2";
-            os << "    multiplex {\n      enabled #true\n      protocol " << kdl_escape(proto) << "\n    }\n";
+            os << "    multiplex {\n      enabled #true\n      protocol " << kdl_escape(proto) << '\n';
+            if (p.mux_max_connections >= 1 && p.mux_max_connections <= 4096)
+                os << "      max-connections " << p.mux_max_connections << '\n';
+            if (p.mux_min_streams >= 1 && p.mux_min_streams <= 65535)
+                os << "      min-streams " << p.mux_min_streams << '\n';
+            if (p.mux_max_streams >= 1 && p.mux_max_streams <= 65535)
+                os << "      max-streams " << p.mux_max_streams << '\n';
+            if (p.mux_padding) os << "      padding #true\n";
+            if (p.mux_only_tcp) os << "      only-tcp #true\n";
+            os << "    }\n";
         }
 
         auto parse_listen_ep(std::string_view s) -> std::pair<std::string, std::uint16_t> {

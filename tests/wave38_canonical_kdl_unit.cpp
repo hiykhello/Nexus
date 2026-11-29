@@ -303,6 +303,7 @@ routing {
             // Removed legacy routing forms
             {wrap_routing(R"(default-outbound "direct")"), "routing default-outbound"},
             {wrap_routing(R"(default "direct")"), "routing default"},
+            {wrap_routing(R"(tcp-program sniff-timeout-ms=100 unknown="skip" { rule action="sniff"; }; final "direct")"), "routing legacy tcp-program"},
             {wrap_routing(R"(rules { - default "direct"; })"), "routing rules - default"},
             {wrap_routing(R"(rule-set "a" path="a.kdl" format="kdl"; rules { - rule-set "a" to="direct"; }; final "direct")"), "routing bare rule-set"},
             {wrap_routing(R"(rulesets { - "a" path="a.kdl" format="kdl"; }; rules { - rule-set "a" to="direct"; }; final "direct")"), "routing rulesets dash"},

@@ -11,13 +11,11 @@ import sys
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FIXTURE = optional_fixture("reality-client-fixture")
 NEXUS = optional_nexus()
-REVISION = "824dbcfb4dd0a95921840b1737b950cde590241e"
-
-
 def free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -49,9 +47,7 @@ def main():
         values = dict(line.split(": ", 1) for line in keys.splitlines() if ": " in line)
         public_key = values["Password (PublicKey)"]
     else:
-        version = subprocess.run(["sing-box", "version"], capture_output=True, text=True, check=True).stdout
-        if f"Revision: {REVISION}" not in version:
-            raise RuntimeError("sing-box revision differs from the pinned fixture")
+        require_singbox_version()
         keys = subprocess.run(["sing-box", "generate", "reality-keypair"], capture_output=True, text=True, check=True).stdout
         values = dict(line.split(": ", 1) for line in keys.splitlines() if ": " in line)
         public_key = values["PublicKey"]

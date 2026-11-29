@@ -44,9 +44,9 @@ dns {{
 outbound "direct" type="direct"
 routing {{
     rulesets {{ "dns-port" path="target.kdl" format="kdl"; }}
-    tcp-program sniff-timeout-ms=200 udp=#true unknown="skip" {{
-        rule action="hijack-dns" rule-set="dns-port"
-        rule action="route" outbound="direct"
+    rules sniff-timeout-ms=200 udp=#true unknown="skip" {{
+        - action="hijack-dns" rule-set="dns-port"
+        - action="route" outbound="direct"
     }}
     final "direct"
 }}

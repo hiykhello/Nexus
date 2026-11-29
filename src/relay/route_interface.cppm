@@ -97,9 +97,9 @@ namespace relay {
     export struct DnsRuntimeSnapshot {
         DnsRouting routing;
         std::uint64_t generation = 1;
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
-        std::shared_ptr<dns_hp_experiment::ViewRegistry> view_registry;
-        std::vector<dns_hp_experiment::ViewRegistry::Profile> profiles;
+#ifdef NEXUS_DNS_SHARED
+        std::shared_ptr<dns_shared::ViewRegistry> view_registry;
+        std::vector<dns_shared::ViewRegistry::Profile> profiles;
 #endif
         [[nodiscard]] auto endpoint(std::size_t index) const -> corosio::endpoint {
             auto const& server = routing.servers[index];
@@ -116,9 +116,9 @@ namespace relay {
         if (generation == 0 || generation >= dns::detail::TransportSnapshot::generation_limit)
             return std::unexpected("DNS runtime generation exhausted");
         auto snapshot = std::make_shared<DnsRuntimeSnapshot>(DnsRuntimeSnapshot{std::move(routing), generation});
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
+#ifdef NEXUS_DNS_SHARED
         try {
-            snapshot->view_registry = std::make_shared<dns_hp_experiment::ViewRegistry>(64, 1024 * 1024, 4096);
+            snapshot->view_registry = std::make_shared<dns_shared::ViewRegistry>(64, 1024 * 1024, 4096);
             snapshot->profiles.reserve(snapshot->routing.servers.size());
             for (std::size_t i = 0; i < snapshot->routing.servers.size(); ++i) {
                 auto profile = snapshot->view_registry->register_profile(snapshot->routing, i);

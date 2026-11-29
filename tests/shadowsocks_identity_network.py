@@ -14,6 +14,7 @@ import time
 from detour_network import running, socks
 from dns_rule_support import Echo, datagram_request, exact, free_port, nexus_process, udp_client
 from proxy_listener_reload_network import reload
+from singbox_version import require_singbox_version
 
 
 def material(root, name, fill, size):
@@ -254,9 +255,7 @@ routing {{ final "direct"; }}
 
 if __name__ == "__main__":
     binary = str(Path(sys.argv[1]).resolve(strict=True))
-    revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-    assert f"Revision: {revision}" in subprocess.run(
-        ["sing-box", "version"], check=True, capture_output=True, text=True).stdout
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix="nexus-ss-eih-") as directory:
         root = Path(directory)
         if "--chacha" in sys.argv[2:]:

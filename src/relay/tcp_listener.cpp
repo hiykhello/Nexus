@@ -462,7 +462,7 @@ namespace relay {
         state.stopping=false; state.failed=false;
         auto bound=endpoint.port();
         try {
-#if !defined(NEXUS_DNS_SHARED) && !defined(NEXUS_TEST_DNS_GROUP)
+#ifndef NEXUS_DNS_SHARED
             if (state.dns_routing && !state.dns) state.dns=std::make_unique<DnsState>(*state.dns_routing);
 #endif
             retained_listeners.reserve(count);

@@ -28,8 +28,8 @@ auto main(int argc,char** argv) -> int {
     auto port=static_cast<std::uint16_t>(std::strtoul(argv[3],nullptr,10));
     auto snapshot=std::make_shared<dns::LocalSnapshot>();dns::LocalServer server;server.address[0]=127;server.address[3]=1;server.port=port;
     snapshot->config.servers.push_back(server);snapshot->config.search={"one.test","two.test"};snapshot->config.attempts=1;
-    std::array<std::size_t,1> capacities{1};dns_hp_experiment::GroupSnapshot group(capacities,dns_hp_experiment::GroupSnapshot::SharedCapacity{32},1);
-    dns_hp_experiment::Coordinator coordinator(16,64);dns_hp_experiment::ViewRegistry views(4,65536,32);dns::ResponseCache cache(32);
+    std::array<std::size_t,1> capacities{1};dns_shared::GroupSnapshot group(capacities,dns_shared::GroupSnapshot::SharedCapacity{32},1);
+    dns_shared::Coordinator coordinator(16,64);dns_shared::ViewRegistry views(4,65536,32);dns::ResponseCache cache(32);
     relay::DnsRouting routing;relay::DnsServer local;routing.servers={local};
     ::policy::DnsRule first;first.match_all=true;first.action=::policy::DnsAction::evaluate;first.evaluate_tag="first";
     auto second=first;second.evaluate_tag="second";
@@ -40,7 +40,7 @@ auto main(int argc,char** argv) -> int {
     bool done=false,ok=false;
     if(!udp) {
         auto profile=views.register_profile(routing,0);if(!profile)return 4;views.seal();std::array profiles{*profile};
-        relay::DnsState state(std::move(routing),group,0,0);dns_hp_experiment::LocalViewRegistry local_registry;
+        relay::DnsState state(std::move(routing),group,0,0);dns_shared::LocalViewRegistry local_registry;
         state.views.emplace(views,profiles);state.local_views.emplace(local_registry);state.coordinator.emplace(context,state.cache,coordinator);state.response_coordinator.emplace(context,cache,coordinator);
         // The fixture receives an isolated resolv/hosts pair; LocalSnapshotSource
         // keeps the same immutable generation throughout the request.
@@ -55,7 +55,7 @@ auto main(int argc,char** argv) -> int {
         state.response_coordinator->stop();state.coordinator->stop();context.restart();(void)context.run_for(std::chrono::seconds(1));
         if(!state.response_coordinator->drained() || !state.coordinator->drained())return 6;
     } else {
-        Setup setup;dns_hp_experiment::LocalViewRegistry local_registry;
+        Setup setup;dns_shared::LocalViewRegistry local_registry;
         if(!setup.bind(group,0,0) || !setup.bind_coordinator(coordinator,views,routing) || !setup.bind_response_cache(cache) || !setup.bind_local(local_registry))return 7;
         views.seal();if(setup.start(context,routing))return 8;
         auto matcher=::rules::Matcher::compile({});if(!matcher)return 9;ss::UdpDispatcher dispatcher(std::move(*matcher),2,2,2,4096);

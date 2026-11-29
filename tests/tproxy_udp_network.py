@@ -115,11 +115,11 @@ with socket.socket(int(sys.argv[1]),socket.SOCK_DGRAM) as peer:
             'schema-version 2\nkind "predicate"\nrule type="not" { rule type="process-name" value="unrelated"; }\n')
         outbound="edge" if tunneled else "direct"
         if tunneled:
-            route='''tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {
-                rule action="reject" rule-set="uid"
-                rule action="reject" rule-set="process"
-                rule action="sniff"
-                rule action="route" outbound="edge"
+            route='''rules sniff-timeout-ms=100 unknown="skip" udp=#true {
+                - action="reject" rule-set="uid"
+                - action="reject" rule-set="process"
+                - action="sniff"
+                - action="route" outbound="edge"
             }'''
         else:
             route_items = [
@@ -131,8 +131,8 @@ with socket.socket(int(sys.argv[1]),socket.SOCK_DGRAM) as peer:
             (root/"alias.kdl").write_text('schema-version 2\nkind "predicate"\nrule type="domain" value="origin.test"\n')
             alias_rule='        alias path="alias.kdl" format="kdl"'
             if tunneled:
-                route=route.replace('rule action="route" outbound="edge"',
-                    'rule action="route" rule-set="alias" domain-source="fakeip" outbound="edge"\n                rule action="reject"')
+                route=route.replace('- action="route" outbound="edge"',
+                    '- action="route" rule-set="alias" domain-source="fakeip" outbound="edge"\n                - action="reject"')
             else:
                 route_items.append('- rule-set="alias" to="direct"')
         ingress_rule=""
@@ -146,8 +146,8 @@ with socket.socket(int(sys.argv[1]),socket.SOCK_DGRAM) as peer:
                 alias_rule=""
             if tunneled:
                 route=route.replace('rule-set="alias"', 'rule-set="ingress"') if fakeip else route.replace(
-                    'rule action="route" outbound="edge"',
-                    'rule action="route" rule-set="ingress" outbound="edge"\n                rule action="reject"')
+                    '- action="route" outbound="edge"',
+                    '- action="route" rule-set="ingress" outbound="edge"\n                - action="reject"')
             else:
                 if fakeip:
                     route_items=[item.replace('value="alias" outbound="direct"', 'value="ingress" outbound="direct"') for item in route_items]

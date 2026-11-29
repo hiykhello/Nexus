@@ -29,13 +29,34 @@ export namespace shadowsocks::detail {
         Reader* reader_;
         [[no_unique_address]] Extra extra_;
         std::unique_ptr<dns::detail::BasicDualAddressResolver<Cache>> resolver_;
+        std::unique_ptr<dns::detail::DirectLocalResolver> local_resolver_;
     public:
         UdpCachedLookup(Cache& cache,Reader* reader,Extra extra)
             : cache_(cache),reader_(reader),extra_(extra) {}
         [[nodiscard]] auto fork() const -> UdpCachedLookup {
             return UdpCachedLookup(cache_,reader_,extra_);
         }
-        auto cancel() noexcept -> void { if (resolver_) resolver_->cancel(); }
+        auto cancel() noexcept -> void {
+            if (resolver_) resolver_->cancel();
+            if (local_resolver_) local_resolver_->cancel();
+        }
+        auto resolve_local(udp_io::io_context& context,std::shared_ptr<dns::LocalSnapshot const> snapshot,
+            dns::detail::AddressStrategy family,std::size_t rotation,bool,std::string const& name,
+            std::chrono::steady_clock::time_point deadline,
+            std::optional<dns::detail::FamilyCachePolicy> ={},std::optional<dns::ClientSubnet> subnet={})
+            -> udp_capy::task<std::expected<std::vector<dns::Address>,dns::detail::ResolveError>> {
+            local_resolver_=std::make_unique<dns::detail::DirectLocalResolver>(context,snapshot->config,snapshot->hosts,family,rotation,subnet);
+            return local_resolver_->resolve(name,deadline);
+        }
+        auto resolve_local_answer(udp_io::io_context& context,std::shared_ptr<dns::LocalSnapshot const> snapshot,
+            dns::detail::AddressStrategy family,std::size_t rotation,bool,std::string const& name,
+            std::chrono::steady_clock::time_point deadline,
+            std::optional<dns::detail::FamilyCachePolicy> ={},std::optional<dns::ClientSubnet> subnet={})
+            -> udp_capy::task<std::expected<dns::AddressAnswer,dns::detail::ResolveError>> {
+            local_resolver_=std::make_unique<dns::detail::DirectLocalResolver>(context,snapshot->config,snapshot->hosts,family,rotation,subnet);
+            return local_resolver_->resolve_answer(name,deadline);
+        }
+        auto finish_local() noexcept -> void { local_resolver_.reset(); }
         auto prepare(udp_io::io_context& context,udp_io::endpoint,std::uint64_t view,bool tcp,
                      dns::detail::AddressStrategy strategy,bool disable_cache,bool edns,
                      std::optional<dns::detail::FamilyCachePolicy> cache_policy={},std::optional<dns::ClientSubnet> subnet={})
@@ -70,7 +91,6 @@ export namespace shadowsocks::detail {
         UdpDispatcher& dispatcher_;
         udp_io::io_context& context_;
         Lookup lookup_;
-        std::unique_ptr<dns::detail::LocalAddressResolver> local_resolver_;
 #ifdef NEXUS_DNS_RESPONSE
         std::optional<dns::detail::AddressResolver> response_address_resolver_;
         void* response_operation_=nullptr;
@@ -122,7 +142,7 @@ export namespace shadowsocks::detail {
         // Serialized on the same executor as run(); cancellation removes the
         // token immediately but the object remains alive until completion.
         auto cancel() noexcept -> void {
-            canceled_=true; lookup_.cancel(); if (local_resolver_) local_resolver_->cancel();
+            canceled_=true; lookup_.cancel();
 #ifdef NEXUS_DNS_RESPONSE
             if (response_address_resolver_) response_address_resolver_->cancel();
             if (cancel_response_operation_)cancel_response_operation_(response_operation_);
@@ -130,7 +150,7 @@ export namespace shadowsocks::detail {
              (void)dispatcher_.cancel(pending_.token);
         }
         template<bool Full>
-        auto query_owned(Lookup& lookup,std::unique_ptr<dns::detail::LocalAddressResolver>& local_resolver,
+        auto query_owned(Lookup& lookup,
                    bool const& canceled,std::size_t& response_rotation,std::vector<udp_io::endpoint> const& upstreams,std::uint64_t view,bool tcp,
                    std::string const& name,dns::detail::AddressStrategy family,std::chrono::steady_clock::time_point deadline,
                    std::optional<dns::detail::FamilyCachePolicy> cache_policy={},std::optional<dns::ClientSubnet> subnet={},
@@ -146,26 +166,14 @@ export namespace shadowsocks::detail {
 #else
                 auto rotation=snapshot->config.rotate && local_rotation_ ? (*local_rotation_)++ : 0;
 #endif
-                if constexpr (requires { lookup.resolve_local(context_,snapshot,family,rotation,disable_cache_,name,deadline); }) {
-                    auto task=[&] {
-                        if constexpr (Full) return lookup.resolve_local_answer(context_,snapshot,family,rotation,disable_cache_,name,deadline,cache_policy,subnet);
-                        else return lookup.resolve_local(context_,snapshot,family,rotation,disable_cache_,name,deadline,cache_policy,subnet);
-                    }();
-                    auto addresses=co_await std::move(task);
-                    lookup.finish_local();
-                    if (canceled) co_return std::unexpected(dns::detail::ResolveError::canceled);
-                    co_return addresses;
-                } else {
-                    local_resolver=std::make_unique<dns::detail::LocalAddressResolver>(context_,snapshot->config,snapshot->hosts,family,rotation,subnet);
-                    auto task=[&] {
-                        if constexpr (Full) return local_resolver->resolve_answer(name,deadline);
-                        else return local_resolver->resolve(name,deadline);
-                    }();
-                    auto addresses=co_await std::move(task);
-                    local_resolver.reset();
-                    if (canceled) co_return std::unexpected(dns::detail::ResolveError::canceled);
-                    co_return addresses;
-                }
+                auto task=[&] {
+                    if constexpr (Full) return lookup.resolve_local_answer(context_,snapshot,family,rotation,disable_cache_,name,deadline,cache_policy,subnet);
+                    else return lookup.resolve_local(context_,snapshot,family,rotation,disable_cache_,name,deadline,cache_policy,subnet);
+                }();
+                auto addresses=co_await std::move(task);
+                lookup.finish_local();
+                if (canceled) co_return std::unexpected(dns::detail::ResolveError::canceled);
+                co_return addresses;
             }
             for (auto const& upstream:upstreams) {
                 if (canceled) co_return std::unexpected(dns::detail::ResolveError::canceled);
@@ -191,7 +199,7 @@ export namespace shadowsocks::detail {
                    std::string const& name,dns::detail::AddressStrategy family,std::chrono::steady_clock::time_point deadline,
                    std::optional<dns::detail::FamilyCachePolicy> cache_policy={},std::optional<dns::ClientSubnet> subnet={})
             -> udp_capy::task<std::expected<dns::detail::AddressResult<Full>,dns::detail::ResolveError>> {
-            return query_owned<Full>(lookup_,local_resolver_,canceled_,response_rotation_,upstreams,view,tcp,name,family,deadline,cache_policy,subnet);
+            return query_owned<Full>(lookup_,canceled_,response_rotation_,upstreams,view,tcp,name,family,deadline,cache_policy,subnet);
         }
 #ifdef NEXUS_DNS_RESPONSE
         friend struct ResponseResolveOps;

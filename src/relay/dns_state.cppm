@@ -9,12 +9,6 @@ extern "C" void nexus_test_dns_owner_destroy();
 #endif
 
 export namespace relay {
-#ifdef NEXUS_TEST_DNS_GROUP_REFRESH
-    struct GroupRefreshDeleter { auto operator()(void*) const noexcept -> void; };
-    auto make_group_refresh(corosio::io_context&,dns_hp_experiment::GroupBinding&,dns::detail::RefreshBudget&) -> void*;
-    auto stop_group_refresh(void*) noexcept -> void;
-    [[nodiscard]] auto group_refresh_drained(void*) noexcept -> bool;
-#endif
     // Workers borrow the root server's cache, which outlives their shutdown.
     struct DnsState {
         DnsRouting routing;
@@ -23,26 +17,17 @@ export namespace relay {
         bool has_response_program=policy::dns_has_response_program(routing.rules);
 #endif
         policy::DnsContextRequirements context=policy::dns_context_requirements(routing.rules);
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_GROUP)
-        dns_hp_experiment::GroupBinding cache;
-        std::optional<dns_hp_experiment::GroupSnapshot::Reader> reader;
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
-        std::optional<dns_hp_experiment::ViewBinding> views;
 #ifdef NEXUS_DNS_SHARED
-        std::optional<dns_hp_experiment::LocalViewBinding> local_views;
-#endif
-        std::optional<dns_hp_experiment::CoordinatorOwner> coordinator;
-#ifdef NEXUS_DNS_SHARED
+        dns_shared::GroupBinding cache;
+        std::optional<dns_shared::GroupSnapshot::Reader> reader;
+        std::optional<dns_shared::ViewBinding> views;
+        std::optional<dns_shared::LocalViewBinding> local_views;
+        std::optional<dns_shared::CoordinatorOwner> coordinator;
 #ifdef NEXUS_DNS_RESPONSE
-        std::optional<dns_hp_experiment::ResponseCoordinatorOwner> response_coordinator;
-#endif
+        std::optional<dns_shared::ResponseCoordinatorOwner> response_coordinator;
 #endif
         bool optimistic=false;
-#endif
-#ifdef NEXUS_TEST_DNS_GROUP_REFRESH
-        std::unique_ptr<void,GroupRefreshDeleter> refresh;
-#endif
-        inline DnsState(DnsRouting value,dns_hp_experiment::GroupSnapshot& shared,std::size_t group,
+        inline DnsState(DnsRouting value,dns_shared::GroupSnapshot& shared,std::size_t group,
                         std::optional<std::size_t> reader_index)
             : routing(std::move(value)),cache(shared,group) {
             if (reader_index) reader.emplace(shared.reader(*reader_index));

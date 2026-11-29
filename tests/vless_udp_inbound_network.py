@@ -33,8 +33,8 @@ def peer(tls, port):
 
 
 def check(cli, root, ordered):
-    program = ('tcp-program sniff-timeout-ms=200 unknown="skip" udp=#true { '
-               'rule action="route" outbound="direct"; }; ' if ordered else "")
+    program = ('rules sniff-timeout-ms=200 unknown="skip" udp=#true { '
+               '- action="route" outbound="direct"; }; ' if ordered else "")
     port = free_port()
     conf = root / "server.kdl"
     conf.write_text(f'''schema-version 1

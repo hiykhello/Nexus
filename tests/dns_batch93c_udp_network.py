@@ -34,12 +34,12 @@ def configure(root, front, dns, port, tun, ordered, trojan):
 }
 ''' if tun else listener(front)
     routing = '''
-    tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {
-        rule action="hijack-dns" rule-set="explicit-dns"
-        rule action="hijack-dns"
-        rule action="reject" rule-set="deny"
-        rule action="route" rule-set="tunnel" outbound="edge"
-        rule action="route" outbound="direct"
+    rules sniff-timeout-ms=100 unknown="skip" udp=#true {
+        - action="hijack-dns" rule-set="explicit-dns"
+        - action="hijack-dns"
+        - action="reject" rule-set="deny"
+        - action="route" rule-set="tunnel" outbound="edge"
+        - action="route" outbound="direct"
     }
 ''' if ordered else '''
     rules {

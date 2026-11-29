@@ -4,7 +4,7 @@ import std;
 import dns.cache;
 import dns.message;
 
-namespace dns_hp_experiment {
+namespace dns_shared {
     GroupSnapshot::Node::Node(Budget::Lease lease_, Key key_, Answer answer_, std::optional<Negative> negative_,
         std::uint64_t expires_, std::uint64_t discard_, std::uint64_t revision_)
         : lease(std::move(lease_)), key(std::move(key_)), answer(std::move(answer_)), negative(negative_),
@@ -181,7 +181,7 @@ namespace dns_hp_experiment {
         return index ? index->entries : 0;
     }
 
-#ifdef DNS_GROUP_INSPECT_EXPERIMENT
+#ifdef NEXUS_TEST_DNS_GROUP_INSPECT
     auto GroupSnapshot::page_count(std::size_t group) -> std::size_t {
         check_group(group);
         std::lock_guard lock(mutex_);

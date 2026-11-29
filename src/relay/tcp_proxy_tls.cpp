@@ -29,6 +29,7 @@ namespace relay {
             struct State {
                 DnsSlot ech_dns;
                 std::optional<quic::EchConfig> ech;
+                std::optional<quic::EchConfig> retry_ech;
                 std::optional<net::ByteStreamAdapter<Stream>> tls_fast_open;
                 std::unique_ptr<tls::detail::ClientConnection<TlsSocket>> tls_client;
                 std::unique_ptr<tls::detail::ByteStream<TlsSocket>> tls_stream;
@@ -97,12 +98,29 @@ namespace relay {
                 state.tls_client = std::make_unique<tls::detail::ClientConnection<TlsSocket>>(
                     *socket, std::move(*handshake));
                 auto authenticated = co_await state.tls_client->start();
-                if (!authenticated || canceled || session.closed) co_return false;
+                if (!authenticated || canceled || session.closed) {
+                    if (!canceled && !session.closed && state.ech && state.tls_client) {
+                        if (auto rc = state.tls_client->ech_retry_configs(); !rc.empty())
+                            state.retry_ech = profile.tls_profile->ech.record_retry_configs(profile.port, rc, quic_ech::Transport::tcp);
+                    }
+                    co_return false;
+                }
                 auto* application = state.tls_client->application();
                 if (!application) co_return false;
                 state.tls_stream = std::make_unique<tls::detail::ByteStream<TlsSocket>>(*application);
                 (void)state.tls_stream->try_enable_ktls();
                 co_return co_await http_connect(*state.tls_stream, profile, target, buffered, deadline, domain);
+            }
+
+            template<class TlsSocket, class Stream>
+            static auto take_ech_retry(State<TlsSocket, Stream>& state) noexcept -> bool {
+                if (!state.retry_ech) return false;
+                state.ech = std::move(state.retry_ech);
+                state.retry_ech.reset();
+                state.tls_stream.reset();
+                state.tls_client.reset();
+                state.tls_fast_open.reset();
+                return true;
             }
 
             template<class TlsSocket, class Stream>

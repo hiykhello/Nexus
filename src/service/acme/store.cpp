@@ -89,37 +89,19 @@ namespace acme {
     auto CertificateStore::load_from_dir(std::filesystem::path const& dir)
         -> std::expected<CertificateBundle, std::string> {
         if (dir.empty()) return std::unexpected("ACME state_dir is empty");
-        auto paired_path = dir / "credential.pem";
-        std::error_code ec;
-        if (std::filesystem::exists(paired_path, ec) && !ec) {
-            auto raw = rulefile::read_private_file(paired_path.string());
-            if (!raw) return std::unexpected(raw.error());
-            auto split = split_paired_pem({raw->bytes().data(), raw->bytes().size()});
-            if (!split) return std::unexpected(split.error());
-            auto validity = verify_cert_key_pair(split->first, split->second);
-            if (!validity) return std::unexpected(validity.error());
-            return CertificateBundle{
-                .cert_pem = std::move(split->first),
-                .key_pem = std::move(split->second),
-                .not_before_epoch = validity->not_before_epoch,
-                .not_after_epoch = validity->not_after_epoch,
-            };
-        }
-        // Legacy fallback for pre-existing fullchain.pem + privkey.pem layouts:
-        // strictly verify cryptographic cert/key match before accepting.
-        auto cert = rulefile::read_regular_file((dir / "fullchain.pem").string());
-        if (!cert) return std::unexpected(cert.error());
-        auto key = rulefile::read_private_file((dir / "privkey.pem").string());
-        if (!key) return std::unexpected(key.error());
-        std::string key_pem(key->bytes().data(), key->bytes().size());
-        auto validity = verify_cert_key_pair(*cert, key_pem);
+        auto raw = rulefile::read_private_file((dir / "credential.pem").string());
+        if (!raw) return std::unexpected(raw.error());
+        auto split = split_paired_pem({raw->bytes().data(), raw->bytes().size()});
+        if (!split) return std::unexpected(split.error());
+        auto validity = verify_cert_key_pair(split->first, split->second);
         if (!validity) {
-            crypto::cleanse(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(key_pem.data()), key_pem.size()));
+            crypto::cleanse(std::span<std::uint8_t>(
+                reinterpret_cast<std::uint8_t*>(split->second.data()), split->second.size()));
             return std::unexpected(validity.error());
         }
         return CertificateBundle{
-            .cert_pem = std::move(*cert),
-            .key_pem = std::move(key_pem),
+            .cert_pem = std::move(split->first),
+            .key_pem = std::move(split->second),
             .not_before_epoch = validity->not_before_epoch,
             .not_after_epoch = validity->not_after_epoch,
         };

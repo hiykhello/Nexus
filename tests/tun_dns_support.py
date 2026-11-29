@@ -35,9 +35,9 @@ with DnsPeer(host="192.0.2.2") as ipv4, DnsPeer(ipv6=True, host="2001:db8:1::2")
 }}
 routing {{
     rulesets {{ "dns-targets" path="strict-dns-targets.kdl" format="kdl"; }}
-    tcp-program sniff-timeout-ms=60 unknown="skip" udp=#true {{
-        rule action="hijack-dns" rule-set="dns-targets"
-        rule action="reject"
+    rules sniff-timeout-ms=60 unknown="skip" udp=#true {{
+        - action="hijack-dns" rule-set="dns-targets"
+        - action="reject"
     }}
     final "direct"
 }}
@@ -72,7 +72,7 @@ def check_kernel_bypass(nexus_bin, root, baseline):
 '''
     text = baseline.replace("strict-route #true", excluded)
     text = text.replace('routing { final "direct"; }', '''routing {
-    tcp-program sniff-timeout-ms=60 unknown="skip" udp=#true { rule action="reject"; }
+    rules sniff-timeout-ms=60 unknown="skip" udp=#true { - action="reject"; }
     final "direct"
 }
 ''')

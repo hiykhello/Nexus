@@ -1,10 +1,6 @@
 import std;
 import relay;
 
-#ifdef NEXUS_TEST_DNS_SHARED_ACCESS
-extern "C" void nexus_test_dns_shared_access(void const*) noexcept {}
-#endif
-
 auto main() -> int {
     auto server = relay::Server::create();
     if (!server) return 1;

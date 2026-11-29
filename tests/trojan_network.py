@@ -16,6 +16,7 @@ import time
 
 from dns_rule_support import DnsPeer, Echo, connect, exact, free_port, nexus_process, proxy_client, udp_client
 from detour_network import running
+from singbox_version import require_singbox_version
 
 parser = argparse.ArgumentParser()
 parser.add_argument("binary", type=pathlib.Path)
@@ -24,11 +25,7 @@ parser.add_argument("--fast-open", action="store_true")
 parser.add_argument("--cross-protocols", action="store_true", help="exercise shared SS/UoT and Trojan inbound forwarding through all protocols")
 args = parser.parse_args()
 binary = args.binary.resolve()
-revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout:
-    raise RuntimeError("unexpected sing-box revision")
-
-
+require_singbox_version()
 class Origin:
     def __init__(self, ipv6=False, deferred=False):
         self.family = socket.AF_INET6 if ipv6 else socket.AF_INET

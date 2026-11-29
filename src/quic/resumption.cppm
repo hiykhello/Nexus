@@ -179,6 +179,10 @@ export namespace quic {
             auto* plain=std::get_if<Plain>(&self.tls_);
             return plain && plain->enable_ech(config);
         }
+        [[nodiscard]] auto ech_retry_configs(this SelectableTlsClient const& self) noexcept -> std::span<std::uint8_t const> {
+            auto const* plain=std::get_if<Plain>(&self.tls_);
+            return plain ? plain->ech_retry_configs() : std::span<std::uint8_t const>{};
+        }
         [[nodiscard]] auto complete(this SelectableTlsClient const& self) noexcept -> bool {
             return std::visit([](auto const& tls) {return tls.complete();},self.tls_);
         }

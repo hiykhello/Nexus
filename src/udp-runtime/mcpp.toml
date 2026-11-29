@@ -8,7 +8,7 @@ version = "0.1.0"
 policy = { path = "../rules" }
 dns = { path = "../dns" }
 platform = { path = "../platform", default-features = false }
-protocols = { path = "..", features = ["ss2022", "ring-queue"] }
+protocols = { path = "..", features = ["ss2022"] }
 relay-runtime = { path = "../relay", default-features = false }
 containers = { path = "../containers" }
 functional = { path = "../functional" }
@@ -21,7 +21,6 @@ shared-proxy = ["relay-runtime/dns-shared", "relay-runtime/request-standard"]
 standard-proxy = ["relay-runtime/dns-standard", "relay-runtime/request-standard"]
 test-udp-pending = { defines = ["NEXUS_TEST_UDP_PENDING"] }
 test-udp-send = { defines = ["NEXUS_TEST_UDP_SEND_DELAY"] }
-test-udp-start = { defines = ["NEXUS_TEST_UDP_START"] }
 
 [build]
 sources = ["response_resolve.cppm", "resolve.cppm", "ordered_route.cppm", "ordered_sniff.cppm", "listener_state.cppm", "listener_ingress.cppm", "listener_traffic.cppm", "listener_route.cppm", "listener_receive.cppm", "listener.cppm", "ordered_sender.cppm", "ordered_sender.cpp", "inbounds.cppm"]

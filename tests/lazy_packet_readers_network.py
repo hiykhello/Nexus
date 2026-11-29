@@ -20,6 +20,7 @@ for parent in Path(__file__).resolve().parents:
         break
 from dns_rule_support import connect, exact, free_port, nexus_process, proxy_client
 from detour_network import running
+from singbox_version import require_singbox_version
 
 
 def address(target):
@@ -112,9 +113,7 @@ routing {{ rulesets {{ "second" path="second.kdl" format="kdl"; }};
 
 
 def exercise(binary, kinds, workers):
-    revision = '824dbcfb4dd0a95921840b1737b950cde590241e'
-    if f'Revision: {revision}' not in subprocess.run(['sing-box', 'version'], check=True, capture_output=True, text=True).stdout:
-        raise RuntimeError('unexpected sing-box revision')
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix='nexus-lazy-readers-') as temporary, contextlib.ExitStack() as sockets:
         root = Path(temporary)
         subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(root / 'tls-key'),

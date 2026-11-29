@@ -101,6 +101,7 @@ export namespace tls::detail {
         std::optional<ClientHandshakeIo> handshake_;
         std::optional<ApplicationConnection<Socket>> application_;
         std::optional<EncryptedExtensions> negotiated_;
+        crypto::Bytes ech_retry_configs_;
         bool canceled_=false;
     public:
         ClientConnection(Socket& socket, ClientHandshakeIo&& handshake)
@@ -115,6 +116,9 @@ export namespace tls::detail {
         }
         [[nodiscard]] auto negotiated() const noexcept -> EncryptedExtensions const* {
             return state_==State::ready ? &*negotiated_ : nullptr;
+        }
+        [[nodiscard]] auto ech_retry_configs() const noexcept -> std::span<std::uint8_t const> {
+            return ech_retry_configs_;
         }
         auto cancel() noexcept -> void {
             if (canceled_) return;
@@ -131,6 +135,8 @@ export namespace tls::detail {
             auto result=co_await corosio_handshake(socket_,*handshake_);
             if (canceled_ || !result) {
                 if (canceled_) (void)handshake_->cancel();
+                else if (auto rc=handshake_->ech_retry_configs(); !rc.empty())
+                    ech_retry_configs_.assign(rc.begin(),rc.end());
                 state_=State::stopped; handshake_.reset();
                 co_return std::unexpected(canceled_ ? AsyncHandshakeError::transport : result.error());
             }

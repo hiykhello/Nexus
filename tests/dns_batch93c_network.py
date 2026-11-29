@@ -228,10 +228,10 @@ def local(binary, root):
     with PrivatePeer(host=priv, port=53) as peer, Echo() as echo:
         for mode in ("indexed", "ordered"):
             front = free_port()
-            program = '''tcp-program sniff-timeout-ms=60 unknown="skip" {
-        rule action="route" outbound="direct" { domain "printer"; }
-        rule action="route" outbound="direct" { domain "host.private-tailnet.ts.net"; }
-        rule action="reject"
+            program = '''rules sniff-timeout-ms=60 unknown="skip" udp=#false {
+        - action="route" outbound="direct" { domain "printer"; }
+        - action="route" outbound="direct" { domain "host.private-tailnet.ts.net"; }
+        - action="reject"
     }''' if mode == "ordered" else ""
             config.write_text(f'''schema-version 1
 role "client"

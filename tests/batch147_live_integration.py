@@ -168,10 +168,10 @@ routing {{
             domain "never-dns.test"
         }}
     }}
-    tcp-program sniff-timeout-ms=500 unknown="skip" {{
-        rule action="route" rule-set="geoip-like" outbound="block"
-        rule action="route" rule-set="blocked-explicit" outbound="block"
-        rule action="route" rule-set="vip-domains" domain-source="reverse" outbound="block"
+    rules sniff-timeout-ms=500 unknown="skip" udp=#false {{
+        - action="route" rule-set="geoip-like" outbound="block"
+        - action="route" rule-set="blocked-explicit" outbound="block"
+        - action="route" rule-set="vip-domains" domain-source="reverse" outbound="block"
     }}
     final "direct"
 }}
@@ -296,8 +296,8 @@ routing {{
     rulesets {{
         dyn url="https://127.0.0.1:{http_port}/rules.kdl" format="kdl" update-interval-ms=1000
     }}
-    tcp-program sniff-timeout-ms=500 unknown="skip" {{
-        rule action="route" rule-set="dyn" outbound="block"
+    rules sniff-timeout-ms=500 unknown="skip" udp=#false {{
+        - action="route" rule-set="dyn" outbound="block"
     }}
     final "direct"
 }}

@@ -8,7 +8,7 @@ import std;
 export namespace tcp {
     enum class ConnectionError { invalid_capacity, invalid_packet, invalid_ack, wrong_peer, unsupported, expired, time_reversed, capacity, unacceptable, challenge_ack, reset };
     enum class ConnectionState { handshake, established, peer_closed, expired, reset };
-    // Experimental single passive flow. Caller sends the initial SYN-ACK on creation.
+    // Single passive flow. Caller sends the initial SYN-ACK on creation.
     class PassiveConnection {
         PassiveHandshake handshake_;
         HandshakeTimer timer_;

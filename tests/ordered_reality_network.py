@@ -11,14 +11,14 @@ import sys
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 vision='--vision' in sys.argv[1:]
 xray='--xray' in sys.argv[1:]
 stop_auth='--stop-auth' in sys.argv[1:]
 generated='--generated' in sys.argv[1:]
-REVISION='824dbcfb4dd0a95921840b1737b950cde590241e'
-if f'Revision: {REVISION}' not in subprocess.run(['sing-box','version'],check=True,capture_output=True,text=True).stdout: raise RuntimeError('unexpected sing-box revision')
+require_singbox_version()
 def free_port():
     with socket.socket() as sock: sock.bind(('127.0.0.1',0)); return sock.getsockname()[1]
 def exact(sock,n):
@@ -58,7 +58,7 @@ role "server"
 workers 2
 inbound "edge" type="vless" {{ listen host="127.0.0.1" port={front}; {flow} authentication {{ user "test" uuid-file="{uuid}"; }}; tls {{ reality {{ private-key-file "{path/'secret'}"; {credentials} server-name "localhost"; short-id "0102030405060708"; fallback host="localhost" port={cover.getsockname()[1]}; }}; }}; }}
 outbound "direct" type="direct"
-routing {{ tcp-program sniff-timeout-ms=100 unknown="skip" {{ rule action="sniff"; rule action="route" outbound="direct"; }}; final "direct"; }}
+routing {{ rules sniff-timeout-ms=100 unknown="skip" udp=#false {{ - action="sniff"; - action="route" outbound="direct"; }}; final "direct"; }}
 ''')
     cfg={'log':{'level':'warn'},'inbounds':[{'type':'socks','listen':'127.0.0.1','listen_port':socks}],
          'outbounds':[{'type':'vless','server':'127.0.0.1','server_port':front,'uuid':'00010203-0405-0607-0809-0a0b0c0d0e0f',

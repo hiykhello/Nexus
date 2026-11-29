@@ -18,11 +18,7 @@ export namespace xudp {
         std::array<Authorized,64> authorized_{};
         std::size_t authorized_count_=0;
         std::size_t limit_;
-#ifdef NEXUS_TEST_XUDP_ROTATION
-        std::uint32_t next_id_=65534;
-#else
         std::uint32_t next_id_=1;
-#endif
         std::uint64_t serial_=0;
         PendingFrame pending_{};
         bool closed_=false;

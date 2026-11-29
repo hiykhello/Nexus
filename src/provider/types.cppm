@@ -30,6 +30,8 @@ export namespace provider {
         std::vector<std::string> alpn;
         bool tls_enabled = true;
         bool skip_cert_verify = false;
+        bool ech_dns = false;
+        std::string ech_config_file, ech_query_server_name;
         std::string transport, path, host_header, service_name, xhttp_mode, flow;
         std::string reality_public_key, reality_short_id;
         bool udp = true, uot = false;
@@ -42,6 +44,8 @@ export namespace provider {
         bool padding = true;
         bool mux_enabled = false;
         std::string mux_protocol = "h2mux";
+        std::uint32_t mux_max_connections = 0, mux_min_streams = 0, mux_max_streams = 0;
+        bool mux_padding = false, mux_only_tcp = false;
         std::string detour;
         std::string wg_private_key, wg_peer_public_key, wg_preshared_key;
         std::string wg_local_ipv4, wg_local_ipv6;

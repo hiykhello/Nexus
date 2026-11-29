@@ -332,6 +332,67 @@ routing {{ final "g"; }}
         check_order("members \"direct\" \"edge\"\n    use \"a\"", {"direct", "edge", "backup"},
                     "R3 P2-3: plural members before use");
     }
+
+    auto test_singbox_115_json_import(TempDir const& tmp) -> void {
+        constexpr std::string_view kJson = R"({
+          "endpoints": [
+            { "type": "wireguard", "tag": "wg-ep", "private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+              "address": ["10.9.0.2/32", "fd09::2/128"], "mtu": 1380,
+              "peers": [{ "address": "198.51.100.7", "port": 51820, "public_key": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=" }] }
+          ],
+          "outbounds": [
+            { "type": "vless", "tag": "vl-ech", "server": "edge.example", "server_port": 443,
+              "uuid": "11111111-1111-4111-8111-111111111111",
+              "tls": { "enabled": true, "server_name": "edge.example",
+                "certificate_sha256": ["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"],
+                "alpn": ["h2", "http/1.1"],
+                "ech": { "enabled": true, "query_server_name": "ech.example" } },
+              "multiplex": { "enabled": true, "protocol": "h2mux", "max_connections": 4, "min_streams": 8, "padding": true, "only_tcp": true } },
+            { "type": "hysteria2", "tag": "hy2-hop", "server": "hy2.example", "server_port": 443, "password": "pw",
+              "server_ports": ["20000:20010", "30000"], "hop_interval": "30s", "up_mbps": 50, "down_mbps": 200,
+              "tls": { "enabled": true, "server_name": "hy2.example",
+                "certificate_public_key_sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" } },
+            { "type": "snell", "tag": "snell-v5", "server": "sn.example", "server_port": 8388, "password": "psk", "version": 5 },
+            { "type": "selector", "tag": "auto", "outbounds": ["vl-ech", "vl-ech", "wg-ep", "direct", "direct"] }
+          ],
+          "dns": { "servers": [
+            { "type": "https", "server": "dns.google", "server_port": 443, "path": "/dns-query" },
+            { "type": "udp", "server": "1.1.1.1", "server_port": 53 },
+            { "type": "local" }
+          ] }
+        })";
+        auto doc = provider::parse_subscription(kJson, provider::ProviderFormat::singbox_json);
+        check(doc.has_value(), doc ? "sing-box 1.15 JSON parsed" : "sing-box 1.15 JSON failed: " + doc.error());
+        if (!doc) return;
+        check(doc->proxies.size() == 4, "4 proxies imported (3 outbounds + 1 endpoint)");
+        check(doc->proxies[0].tag == "vl-ech" &&
+              doc->proxies[0].certificate_sha256 == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" &&
+              doc->proxies[0].alpn == std::vector<std::string>{"h2", "http/1.1"} &&
+              doc->proxies[0].ech_dns && doc->proxies[0].ech_query_server_name == "ech.example" &&
+              doc->proxies[0].mux_enabled && doc->proxies[0].mux_max_connections == 4 &&
+              doc->proxies[0].mux_min_streams == 8 && doc->proxies[0].mux_padding && doc->proxies[0].mux_only_tcp,
+              "VLESS cert_sha256 + alpn + ech + multiplex imported");
+        check(doc->proxies[1].tag == "hy2-hop" && doc->proxies[1].hy2_ports == "20000:20010,30000" &&
+              doc->proxies[1].hy2_hop_interval_ms == 30000 && doc->proxies[1].hy2_up_mbps == 50 &&
+              doc->proxies[1].hy2_down_mbps == 200 &&
+              doc->proxies[1].certificate_sha256 == "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+              "Hysteria2 ports/hop/bps + pk_sha256 imported");
+        check(doc->proxies[2].protocol == provider::ProxyProtocol::snell && doc->proxies[2].snell_version == 5, "Snell imported");
+        check(doc->proxies[3].protocol == provider::ProxyProtocol::wireguard && doc->proxies[3].tag == "wg-ep" &&
+              doc->proxies[3].wg_mtu == 1380 && doc->proxies[3].port == 51820, "WireGuard endpoint imported");
+        check(doc->groups.size() == 1 &&
+              doc->groups[0].members == std::vector<std::string>{"vl-ech", "wg-ep", "direct"},
+              "Selector duplicate members deduplicated");
+        check(doc->dns_servers == std::vector<std::string>{"https://dns.google:443/dns-query", "udp://1.1.1.1:53", "local"},
+              "Typed 1.12+ DNS servers imported");
+        provider::ConvertOptions opts{};
+        opts.secrets_dir = (tmp.path / "sb115-sec").string();
+        opts.ca_file = "/etc/ssl/certs/ca-certificates.crt";
+        auto kdl = provider::convert_config_to_kdl(kJson, opts);
+        check(kdl.has_value() && kdl->first.contains("ech-dns #true") && kdl->first.contains("ech-query-server-name \"ech.example\"") &&
+              kdl->first.contains("alpn \"h2\" \"http/1.1\"") && kdl->first.contains("max-connections 4"),
+              "KDL emission includes ECH, ALPN, and multiplex options");
+    }
 }
 
 int main() {
@@ -340,6 +401,7 @@ int main() {
     test_r3_p1_3_multi_provider_collision(tmp);
     test_r3_p1_4_forward_referenced_subgroups(tmp);
     test_r3_p2_3_use_and_member_order_independence(tmp);
+    test_singbox_115_json_import(tmp);
     if (g_failures == 0) std::cout << "WAVE 34 PROVIDER AUDIT TESTS PASSED\n";
     return g_failures == 0 ? 0 : 1;
 }

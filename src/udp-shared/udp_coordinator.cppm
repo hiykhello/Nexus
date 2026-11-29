@@ -10,31 +10,35 @@ export namespace shadowsocks::detail {
     // adapter returns its task directly without adding a coroutine frame.
     class UdpCoordinatedLookup {
     public:
-        using Cache=dns_hp_experiment::GroupBinding;
+        using Cache=dns_shared::GroupBinding;
         using Reader=Cache::Reader;
         struct Extra {
-            dns_hp_experiment::CoordinatorOwner* owner=nullptr;
-            dns_hp_experiment::ViewBinding* views=nullptr;
+            dns_shared::CoordinatorOwner* owner=nullptr;
+            dns_shared::ViewBinding* views=nullptr;
             bool optimistic=false;
-            dns_hp_experiment::LocalViewBinding* local_views=nullptr;
+            dns_shared::LocalViewBinding* local_views=nullptr;
 #ifdef NEXUS_DNS_RESPONSE
-            dns_hp_experiment::ResponseCoordinatorOwner* response_owner=nullptr;
+            dns_shared::ResponseCoordinatorOwner* response_owner=nullptr;
 #endif
         };
     private:
         Cache& cache_;
         Reader* reader_;
         Extra extra_;
-        std::optional<dns_hp_experiment::CoordinatorQuery> resolver_;
+        std::optional<dns_shared::CoordinatorQuery> resolver_;
 #ifdef NEXUS_DNS_RESPONSE
-        std::optional<dns_hp_experiment::ResponseCoordinatorQuery> response_resolver_;
+        std::optional<dns_shared::ResponseCoordinatorQuery> response_resolver_;
         std::shared_ptr<dns::detail::ProtectedQuery const> response_protection_;
 #endif
-        std::unique_ptr<dns::detail::LocalAddressResolver> legacy_local_;
-        std::unique_ptr<dns_hp_experiment::LocalCoordinatedResolver> local_resolver_;
-        static auto strategy(dns::detail::AddressStrategy value) -> dns_hp_experiment::CoordinatedStrategy {
+        std::unique_ptr<dns_shared::LocalCoordinatedResolver> local_resolver_;
+        template<bool Full>
+        static auto fail_local(dns::detail::ResolveError error)
+            -> udp_capy::task<std::expected<dns::detail::AddressResult<Full>,dns::detail::ResolveError>> {
+            co_return std::unexpected(error);
+        }
+        static auto strategy(dns::detail::AddressStrategy value) -> dns_shared::CoordinatedStrategy {
             using Source=dns::detail::AddressStrategy;
-            using Target=dns_hp_experiment::CoordinatedStrategy;
+            using Target=dns_shared::CoordinatedStrategy;
             switch (value) {
             case Source::prefer_ipv4: return Target::prefer_ipv4;
             case Source::prefer_ipv6: return Target::prefer_ipv6;
@@ -56,21 +60,17 @@ export namespace shadowsocks::detail {
 #ifdef NEXUS_DNS_RESPONSE
             if (response_resolver_) response_resolver_->cancel();
 #endif
-            if (legacy_local_) legacy_local_->cancel();
             if (local_resolver_) local_resolver_->cancel();
         }
         template<bool Full>
-        auto resolve_local_impl(udp_io::io_context& context,std::shared_ptr<dns::LocalSnapshot const> snapshot,
+        auto resolve_local_impl(udp_io::io_context&,std::shared_ptr<dns::LocalSnapshot const> snapshot,
             dns::detail::AddressStrategy family,std::size_t rotation,bool disable_cache,std::string const& name,
             std::chrono::steady_clock::time_point deadline,
             std::optional<dns::detail::FamilyCachePolicy> cache_policy={},std::optional<dns::ClientSubnet> subnet={})
             -> udp_capy::task<std::expected<dns::detail::AddressResult<Full>,dns::detail::ResolveError>> {
-            if (!extra_.local_views) {
-                legacy_local_=std::make_unique<dns::detail::LocalAddressResolver>(context,snapshot->config,snapshot->hosts,family,rotation,subnet);
-                if constexpr (Full) return legacy_local_->resolve_answer(name,deadline);
-                else return legacy_local_->resolve(name,deadline);
-            }
-            local_resolver_=std::make_unique<dns_hp_experiment::LocalCoordinatedResolver>(
+            if (!extra_.owner || !reader_ || !extra_.local_views)
+                return fail_local<Full>(dns::detail::ResolveError::state);
+            local_resolver_=std::make_unique<dns_shared::LocalCoordinatedResolver>(
                 *extra_.owner,*reader_,*extra_.local_views,snapshot,family,rotation,disable_cache,cache_policy,subnet);
             if constexpr (Full) return local_resolver_->resolve_answer(name,deadline);
             else return local_resolver_->resolve(name,deadline);
@@ -89,7 +89,7 @@ export namespace shadowsocks::detail {
             -> udp_capy::task<std::expected<dns::AddressAnswer,dns::detail::ResolveError>> {
             return resolve_local_impl<true>(context,std::move(snapshot),family,rotation,disable_cache,name,deadline,cache_policy,subnet);
         }
-        auto finish_local() noexcept -> void { local_resolver_.reset(); legacy_local_.reset(); }
+        auto finish_local() noexcept -> void { local_resolver_.reset(); }
         auto prepare(udp_io::io_context&,udp_io::endpoint upstream,std::uint64_t view,bool tcp,
                      dns::detail::AddressStrategy family,bool disable_cache,bool edns,
                      std::optional<dns::detail::FamilyCachePolicy> cache_policy={},std::optional<dns::ClientSubnet> subnet={})
@@ -97,14 +97,14 @@ export namespace shadowsocks::detail {
             if (!extra_.owner || !extra_.views || !reader_ || !view)
                 return std::unexpected(dns::detail::ResolveError::state);
             auto bound=extra_.views->view(static_cast<std::size_t>(view-1),upstream,subnet);
-            if (!bound) return std::unexpected(bound.error()==dns_hp_experiment::ViewRegistry::Error::limit ||
-                bound.error()==dns_hp_experiment::ViewRegistry::Error::allocation ?
+            if (!bound) return std::unexpected(bound.error()==dns_shared::ViewRegistry::Error::limit ||
+                bound.error()==dns_shared::ViewRegistry::Error::allocation ?
                 dns::detail::ResolveError::limit : dns::detail::ResolveError::state);
             resolver_.emplace(*extra_.owner,reader_,strategy(family),tcp,disable_cache,edns,extra_.optimistic,cache_policy,subnet,extra_.views->protection(static_cast<std::size_t>(view-1)));
             return *bound;
         }
         auto run(udp_io::endpoint upstream,std::uint64_t view,std::string const& name,
-                 std::chrono::steady_clock::time_point deadline) -> udp_capy::task<dns_hp_experiment::CoordinatedResult> {
+                 std::chrono::steady_clock::time_point deadline) -> udp_capy::task<dns_shared::CoordinatedResult> {
             return resolver_->resolve(upstream,view,name,deadline);
         }
         auto run_answer(udp_io::endpoint upstream,std::uint64_t view,std::string const& name,
@@ -137,12 +137,12 @@ export namespace shadowsocks::detail {
         }
         auto raw_finish() noexcept -> void {response_resolver_.reset();response_protection_.reset();}
 #endif
-        static auto map(dns_hp_experiment::CoordinatedResult result)
+        static auto map(dns_shared::CoordinatedResult result)
             -> std::expected<std::vector<dns::Address>,dns::detail::ResolveError> {
             if (result) return std::move(*result);
-            if(result.error()==dns_hp_experiment::CoordinatedError::budget_exhausted)
+            if(result.error()==dns_shared::CoordinatedError::budget_exhausted)
                 return std::unexpected(dns::detail::ResolveError::budget_exhausted);
-            return std::unexpected(result.error()==dns_hp_experiment::CoordinatedError::transport ?
+            return std::unexpected(result.error()==dns_shared::CoordinatedError::transport ?
                 dns::detail::ResolveError::transport : dns::detail::ResolveError::state);
         }
     };
@@ -151,31 +151,31 @@ export namespace shadowsocks::detail {
 export namespace relay::udp_runtime {
     class CoordinatorCacheSetup {
         GroupCacheSetup group_;
-        dns_hp_experiment::Coordinator* coordinator_=nullptr;
-        dns_hp_experiment::ViewRegistry* view_registry_=nullptr;
-        dns_hp_experiment::LocalViewRegistry* local_registry_=nullptr;
-        std::vector<dns_hp_experiment::ViewRegistry::Profile> profiles_;
-        std::optional<dns_hp_experiment::ViewBinding> views_;
-        std::optional<dns_hp_experiment::LocalViewBinding> local_views_;
-        std::optional<dns_hp_experiment::CoordinatorOwner> owner_;
+        dns_shared::Coordinator* coordinator_=nullptr;
+        dns_shared::ViewRegistry* view_registry_=nullptr;
+        dns_shared::LocalViewRegistry* local_registry_=nullptr;
+        std::vector<dns_shared::ViewRegistry::Profile> profiles_;
+        std::optional<dns_shared::ViewBinding> views_;
+        std::optional<dns_shared::LocalViewBinding> local_views_;
+        std::optional<dns_shared::CoordinatorOwner> owner_;
 #ifdef NEXUS_DNS_RESPONSE
         dns::ResponseCache* response_cache_=nullptr;
-        std::optional<dns_hp_experiment::ResponseCoordinatorOwner> response_owner_;
+        std::optional<dns_shared::ResponseCoordinatorOwner> response_owner_;
 #endif
         bool optimistic_=false;
         std::chrono::milliseconds network_timeout_{std::chrono::seconds(5)};
     public:
         using Lookup=shadowsocks::detail::UdpCoordinatedLookup;
         [[nodiscard]] auto active() const noexcept -> bool { return group_.active(); }
-        [[nodiscard]] auto bind(dns_hp_experiment::GroupSnapshot& owner,std::size_t group,std::size_t reader) -> bool {
+        [[nodiscard]] auto bind(dns_shared::GroupSnapshot& owner,std::size_t group,std::size_t reader) -> bool {
             return group_.bind(owner,group,reader);
         }
-        [[nodiscard]] auto bind_coordinator(dns_hp_experiment::Coordinator& coordinator,
-            dns_hp_experiment::ViewRegistry& registry,DnsRouting const& routing,bool optimistic=false,
+        [[nodiscard]] auto bind_coordinator(dns_shared::Coordinator& coordinator,
+            dns_shared::ViewRegistry& registry,DnsRouting const& routing,bool optimistic=false,
             std::chrono::milliseconds network_timeout=std::chrono::seconds(5)) -> bool {
             if (active() || !group_.configured()) return false;
             try {
-                std::vector<dns_hp_experiment::ViewRegistry::Profile> profiles;
+                std::vector<dns_shared::ViewRegistry::Profile> profiles;
                 profiles.reserve(routing.servers.size());
                 for (std::size_t index=0;index<routing.servers.size();++index) {
                     auto profile=registry.register_profile(routing,index); if (!profile) return false;
@@ -185,7 +185,7 @@ export namespace relay::udp_runtime {
                 return true;
             } catch (std::bad_alloc const&) { return false; }
         }
-        [[nodiscard]] auto bind_local(dns_hp_experiment::LocalViewRegistry& registry) -> bool {
+        [[nodiscard]] auto bind_local(dns_shared::LocalViewRegistry& registry) -> bool {
             if (active()) return false;
             local_registry_=&registry; return true;
         }

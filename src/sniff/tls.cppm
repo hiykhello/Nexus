@@ -2,14 +2,23 @@ export module sniff.tls;
 import std;
 
 export namespace sniff {
+    // Case-insensitive domain comparison ignoring optional trailing dot.
+    [[nodiscard]] inline auto same_ech_domain(std::string_view a, std::string_view b) noexcept -> bool {
+        if (!a.empty() && a.back()=='.') a.remove_suffix(1);
+        if (!b.empty() && b.back()=='.') b.remove_suffix(1);
+        if (a.empty() || a.size()!=b.size()) return false;
+        auto lower=[](char c) noexcept { return (c>='A' && c<='Z') ? static_cast<char>(c-'A'+'a') : c; };
+        return std::equal(a.begin(),a.end(),b.begin(),[&](char x,char y) noexcept { return lower(x)==lower(y); });
+    }
+
     enum class TlsStatus { need_more, matched, not_tls, malformed, too_large, truncated };
     struct TlsStep {
         TlsStatus status;
         std::size_t consumed=0;
         // Points into the scratch buffer supplied to feed().
         std::optional<std::string_view> server_name;
-        // An ECH extension may be real or GREASE. The visible name, if any,
-        // is from the outer ClientHello and need not be the inner name.
+        // An ECH extension may be real or GREASE. Callers suppress the outer
+        // name when it matches a recorded ECH public name, preserving GREASE SNI.
         bool ech_offered=false;
         std::optional<std::string_view> client{};
     };

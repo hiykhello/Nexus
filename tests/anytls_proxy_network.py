@@ -15,6 +15,7 @@ import time
 from anytls_network import Origin
 from detour_network import running
 from dns_rule_support import Echo, exact, free_port, udp_client
+from singbox_version import require_singbox_version
 
 
 class CountedRelay:
@@ -214,9 +215,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fixture", type=pathlib.Path)
     args = parser.parse_args()
-    revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-    if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], capture_output=True, text=True, check=True).stdout:
-        raise RuntimeError("unexpected sing-box revision")
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix="nexus-anytls-proxy-") as directory:
         root = pathlib.Path(directory)
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", root / "key", "-out", root / "cert",

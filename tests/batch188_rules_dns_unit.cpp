@@ -212,7 +212,7 @@ routing {
         require(cfg->dns->rules[0].pattern == policy::DnsPattern::regex, "dns domain-regex parsed");
         require(cfg->dns->rules[0].strategy == rules::DnsRuleStrategy::ipv4_only, "dns rule strategy parsed");
         require(cfg->dns->rules[1].reject_rcode == std::optional<std::uint8_t>{3}, "dns reject-rcode NXDOMAIN parsed");
-        require(cfg->ordered_tcp && cfg->ordered_tcp->rules.size() == 7, "ergonomic tcp-program rules parsed");
+        require(cfg->ordered_tcp && cfg->ordered_tcp->rules.size() == 7, "ergonomic routing rules parsed");
         auto const& sniff_act = cfg->ordered_tcp->rules[0].extra;
         require(sniff_act.sniff_override_destination && sniff_act.sniff_timeout_ms == 250 &&
             (sniff_act.sniff_protocols & rules::protocol_mask(rules::Protocol::tls)) &&

@@ -94,6 +94,9 @@ export namespace tls {
         ServerHelloStream stream_;
         std::unique_ptr<quic::EchClient> ech_;
         std::optional<crypto::Bytes> initial_outer_;
+        crypto::Bytes retry_outer_;
+        bool ech_rejected_=false;
+        std::string ech_public_name_;
         static auto record(std::span<std::uint8_t const> wire,std::uint8_t version) -> std::expected<crypto::Bytes,ClientHelloDriverError> {
             if (wire.size()>16384)return std::unexpected(ClientHelloDriverError::invalid_hello);
             crypto::Bytes result{22,3,version,static_cast<std::uint8_t>(wire.size()>>8),static_cast<std::uint8_t>(wire.size())};
@@ -130,6 +133,8 @@ export namespace tls {
             } catch (...) { exchange_.cancel(); throw; }
         }
         [[nodiscard]] auto uses_authentication() const noexcept -> bool { return authenticated_; }
+        [[nodiscard]] auto ech_rejected() const noexcept -> bool { return ech_rejected_; }
+        [[nodiscard]] auto ech_public_name() const noexcept -> std::string_view { return ech_public_name_; }
         [[nodiscard]] auto can_start_authenticated() const noexcept -> bool { return exchange_.can_start() && authenticated_; }
         [[nodiscard]] auto take_authenticated_handshake() -> std::expected<ClientHandshake,ClientHelloDriverError>;
         [[nodiscard]] auto replace_session_id(std::span<std::uint8_t const> id) -> std::expected<void,ClientHelloDriverError> {
@@ -160,22 +165,31 @@ export namespace tls {
                 auto transcript=exchange_.hello_transcript();
                 auto accepted=quic::verify_ech_acceptance(transcript.first,*parsed->message,transcript.retry,transcript.second);
                 if (!accepted) {
-                    exchange_.cancel(); ech_.reset();
-                    return std::unexpected(accepted.error()==quic::EchHandshakeError::crypto
-                        ? ClientHelloDriverError::crypto_error : ClientHelloDriverError::invalid_hello);
+                    bool non_retry=false;
+                    if (parsed->message->size()>=4) { if (auto sh=ServerHello::parse(std::span(*parsed->message).subspan(4)); sh && !sh->is_retry()) non_retry=true; }
+                    if (accepted.error()==quic::EchHandshakeError::rejected && initial_outer_ && non_retry) {
+                        ech_public_name_.assign(ech_->public_name());
+                        exchange_.switch_to_outer_transcript(std::move(*initial_outer_),std::move(retry_outer_));
+                        initial_outer_.reset(); retry_outer_.clear(); ech_.reset(); ech_rejected_=true;
+                    } else {
+                        exchange_.cancel(); ech_.reset(); initial_outer_.reset(); retry_outer_.clear();
+                        return std::unexpected(accepted.error()==quic::EchHandshakeError::crypto
+                            ? ClientHelloDriverError::crypto_error : ClientHelloDriverError::invalid_hello);
+                    }
                 }
             }
-            auto received=exchange_.receive(*parsed->message,recovery...); if (!received) { ech_.reset(); return std::unexpected(received.error()); }
-            if (received->server_hello) { ech_.reset(); result.server_hello=true; return result; }
+            auto received=exchange_.receive(*parsed->message,recovery...); if (!received) { ech_.reset(); initial_outer_.reset(); retry_outer_.clear(); return std::unexpected(received.error()); }
+            if (received->server_hello) { ech_.reset(); initial_outer_.reset(); retry_outer_.clear(); result.server_hello=true; return result; }
             if (ech_) {
                 auto sealed=ech_->seal(exchange_.current_hello(),true);
                 if (!sealed) {
-                    exchange_.cancel(); ech_.reset();
+                    exchange_.cancel(); ech_.reset(); initial_outer_.reset(); retry_outer_.clear();
                     return std::unexpected(sealed.error()==quic::EchHandshakeError::crypto
                         ? ClientHelloDriverError::crypto_error : ClientHelloDriverError::invalid_hello);
                 }
+                retry_outer_=*sealed;
                 auto outbound=record(*sealed,3);
-                if (!outbound) { exchange_.cancel(); ech_.reset(); return std::unexpected(outbound.error()); }
+                if (!outbound) { exchange_.cancel(); ech_.reset(); initial_outer_.reset(); retry_outer_.clear(); return std::unexpected(outbound.error()); }
                 result.outbound=std::move(*outbound); return result;
             }
             auto outbound=record(received->outbound,3); if (!outbound) { exchange_.cancel(); return std::unexpected(outbound.error()); }
@@ -193,6 +207,6 @@ export namespace tls {
         if (!handshake) return std::unexpected(ClientHelloDriverError::invalid_hello);
         return std::move(*handshake);
         }
-        auto cancel() noexcept -> void {exchange_.cancel();verifier_=nullptr;authenticated_=false;ech_.reset();initial_outer_.reset();}
+        auto cancel() noexcept -> void {exchange_.cancel();verifier_=nullptr;authenticated_=false;ech_.reset();initial_outer_.reset();retry_outer_.clear();ech_rejected_=false;ech_public_name_.clear();}
     };
 }

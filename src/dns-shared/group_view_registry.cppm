@@ -5,7 +5,7 @@ import corosio;
 import dns.corosio_query;
 import dns.message;
 
-export namespace dns_hp_experiment {
+export namespace dns_shared {
     class ViewRegistry {
     public:
         enum class Error { invalid, limit, allocation, sealed, not_sealed, wrong_owner };

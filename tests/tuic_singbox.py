@@ -12,9 +12,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-
-REVISION = "824dbcfb4dd0a95921840b1737b950cde590241e"
-
+from singbox_version import require_singbox_version
 
 def free_port(kind=socket.SOCK_STREAM):
     with socket.socket(socket.AF_INET, kind) as s:
@@ -176,10 +174,7 @@ def stop_proc(proc):
 
 
 def run_interop(nexus_bin, isolate_udp=False, recover=False):
-    ver = subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout
-    if f"Revision: {REVISION}" not in ver:
-        raise RuntimeError(f"unexpected sing-box revision:\n{ver}")
-
+    require_singbox_version()
     for controller in ("bbr", "cubic"):
         print(f"TUIC v5 interoperability with {controller} on both peers", flush=True)
         run_controller(nexus_bin,controller,isolate_udp,recover)

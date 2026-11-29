@@ -251,7 +251,7 @@ namespace {
         require(ex2 && *ex2 == 1 && ft.size() == 0, "custom idle fallback expiry");
 
         std::array<std::size_t, 2> caps{1, 1};
-        dns_hp_experiment::GroupSnapshot gs(caps, dns_hp_experiment::GroupSnapshot::SharedCapacity{16}, 1, 5000);
+        dns_shared::GroupSnapshot gs(caps, dns_shared::GroupSnapshot::SharedCapacity{16}, 1, 5000);
         auto rdr = gs.reader(0);
         auto miss = gs.lookup(0, {1, "miss.test", 1}, 1000, rdr);
         require(miss && !miss->has_value(), "GroupSnapshot lock-free miss");

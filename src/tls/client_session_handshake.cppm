@@ -23,9 +23,12 @@ export namespace tls {
         PeerNameKind kind_;
         std::int64_t time_;
         std::vector<std::array<std::uint8_t,32>> pins_;
+        bool ech_rejected_=false;
+        crypto::Bytes ech_retry_configs_;
         ClientSessionHandshake(ClientHelloDriver&& hello, std::vector<crypto::Bytes>&& anchors, crypto::Bytes&& name, PeerNameKind kind, std::int64_t time) noexcept;
     public:
         auto set_certificate_pins(std::span<std::array<std::uint8_t,32> const> pins) -> void { pins_.assign(pins.begin(),pins.end()); }
+        [[nodiscard]] auto ech_retry_configs() const noexcept -> std::span<std::uint8_t const> { return ech_retry_configs_; }
         ClientSessionHandshake(ClientSessionHandshake const&)=delete;
         auto operator=(ClientSessionHandshake const&) -> ClientSessionHandshake& = delete;
         ClientSessionHandshake(ClientSessionHandshake&&) noexcept;
@@ -84,14 +87,29 @@ export namespace tls {
             if (out.outbound) state_=State::retry_write;
             if (result->server_hello) {
                 std::vector<std::span<std::uint8_t const>> anchors; for (auto const& a:anchors_) anchors.emplace_back(a);
-                auto handshake=hello_.uses_authentication() ? hello_.take_authenticated_handshake() : hello_.take_handshake(anchors,kind_,name_,time_,recovery...); if (!handshake) { state_=State::failed; return std::unexpected(handshake.error()==ClientHelloDriverError::crypto_error ? ClientSessionHandshakeError::crypto_error : ClientSessionHandshakeError::protocol_error); }
-                handshake->set_certificate_pins(pins_);
-                handshake_=std::move(*handshake); state_=State::encrypted;
+                if (hello_.ech_rejected()) {
+                    auto pub=hello_.ech_public_name();
+                    auto pub_bytes=std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(pub.data()),pub.size());
+                    auto handshake=hello_.take_handshake(anchors,PeerNameKind::dns,pub_bytes,time_,recovery...);
+                    if (!handshake) { state_=State::failed; return std::unexpected(handshake.error()==ClientHelloDriverError::crypto_error ? ClientSessionHandshakeError::crypto_error : ClientSessionHandshakeError::protocol_error); }
+                    ech_rejected_=true;
+                    handshake_=std::move(*handshake); state_=State::encrypted;
+                } else {
+                    auto handshake=hello_.uses_authentication() ? hello_.take_authenticated_handshake() : hello_.take_handshake(anchors,kind_,name_,time_,recovery...); if (!handshake) { state_=State::failed; return std::unexpected(handshake.error()==ClientHelloDriverError::crypto_error ? ClientSessionHandshakeError::crypto_error : ClientSessionHandshakeError::protocol_error); }
+                    handshake->set_certificate_pins(pins_);
+                    handshake_=std::move(*handshake); state_=State::encrypted;
+                }
             }
             return out;
         }
         if (state_==State::encrypted) {
             auto result=handshake_->feed(input,recovery...); if (!result) { state_=State::failed; return std::unexpected(result.error()==ClientHandshakeError::record_overflow ? ClientSessionHandshakeError::record_overflow : result.error()==ClientHandshakeError::illegal_parameter ? ClientSessionHandshakeError::illegal_parameter : result.error()==ClientHandshakeError::bad_certificate ? ClientSessionHandshakeError::bad_certificate : result.error()==ClientHandshakeError::crypto_error ? ClientSessionHandshakeError::crypto_error : result.error()==ClientHandshakeError::authentication_failed ? ClientSessionHandshakeError::authentication_failed : ClientSessionHandshakeError::protocol_error); }
+            if (ech_rejected_ && result->client_finished_record) {
+                if (auto const* neg=handshake_->negotiated(); neg && !neg->ech_retry_configs.empty())
+                    ech_retry_configs_.assign(neg->ech_retry_configs.begin(),neg->ech_retry_configs.end());
+                state_=State::failed;
+                return std::unexpected(ClientSessionHandshakeError::authentication_failed);
+            }
             ClientSessionHandshakeFeed out{result->consumed,std::move(result->client_finished_record)}; if (out.outbound) state_=State::finished_write; return out;
         }
         return std::unexpected(ClientSessionHandshakeError::invalid_state);

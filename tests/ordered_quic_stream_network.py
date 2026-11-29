@@ -28,7 +28,7 @@ def main(binary, fixture, protocol=False):
 role "server"
 inbound "trojan" type="trojan" {{ listen host="127.0.0.1" port={port}; authentication {{ user "bob" password-file="{root/'password'}"; }}; tls {{ certificate-file "{root/'cert'}"; private-key-file "{root/'key'}"; }}; }}
 outbound "direct" type="direct"
-routing {{ rulesets {{ "blocked" path="rule.kdl" format="kdl"; }}; tcp-program sniff-timeout-ms=300 unknown="skip" udp=#true {{ rule action="sniff"; rule action="reject" rule-set="blocked" domain-source="sniffed"; rule action="route" outbound="direct"; }}; final "direct"; }}
+routing {{ rulesets {{ "blocked" path="rule.kdl" format="kdl"; }}; rules sniff-timeout-ms=300 unknown="skip" udp=#true {{ - action="sniff"; - action="reject" rule-set="blocked" domain-source="sniffed"; - action="route" outbound="direct"; }}; final "direct"; }}
 ''')
         def frame(sock,payload):
             return b'\x01'+socket.inet_aton('127.0.0.1')+struct.pack('!HH',sock.getsockname()[1],len(payload))+b'\r\n'+payload
@@ -52,8 +52,8 @@ routing {{ rulesets {{ "blocked" path="rule.kdl" format="kdl"; }}; tcp-program s
                 origin.sendto(packet,peer)
                 if exact(client,1+4+2+2+2+len(packet))!=frame(origin,packet):raise RuntimeError('timeout reply mismatch')
         config=root/'config.kdl'
-        config.write_text(config.read_text().replace('rule action="reject" rule-set="blocked" domain-source="sniffed"',
-                                                     'rule action="route" rule-set="blocked" domain-source="sniffed" outbound="direct"'))
+        config.write_text(config.read_text().replace('- action="reject" rule-set="blocked" domain-source="sniffed"',
+                                                     '- action="route" rule-set="blocked" domain-source="sniffed" outbound="direct"'))
         with nexus_process(binary,str(config)):
             context=ssl.create_default_context(cafile=str(root/'cert'))
             with context.wrap_socket(socket.create_connection(('127.0.0.1',port),timeout=5),server_hostname='localhost') as client:

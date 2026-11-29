@@ -6,10 +6,9 @@ import corosio;
 import dns.cache;
 import dns.corosio_cached;
 import dns.message;
-import dns.reverse;
 export import dns.group_flight_operation;
 
-export namespace dns_hp_experiment {
+export namespace dns_shared {
     template<class Cache>
     class CoalescedCachedResolver {
         using Clock = std::chrono::steady_clock;
@@ -22,9 +21,6 @@ export namespace dns_hp_experiment {
         d::detail::BasicRefreshOwner<Cache>* refresh_;
         std::optional<d::detail::AddressResolver> direct_;
         bool coordinated_refresh_ = false, started_ = false, canceled_ = false;
-#ifdef NEXUS_TEST_DNS_REVERSE_OBSERVATION
-        bool fresh_for_reverse_ = true;
-#endif
         static auto now_ms() noexcept -> std::uint64_t {
             auto value = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
             return value < 0 ? 0 : static_cast<std::uint64_t>(value);
@@ -43,9 +39,6 @@ export namespace dns_hp_experiment {
             if (refresh_ && coordinated_refresh_) throw std::invalid_argument("conflicting refresh owners");
         }
         CoalescedCachedResolver(CoalescedCachedResolver const&) = delete;
-#ifdef NEXUS_TEST_DNS_REVERSE_OBSERVATION
-        [[nodiscard]] auto fresh_for_reverse() const noexcept -> bool { return fresh_for_reverse_; }
-#endif
         auto cancel() noexcept -> void {
             canceled_ = true;
             flight_.cancel();
@@ -76,9 +69,6 @@ export namespace dns_hp_experiment {
                         if (refresh_) (void)refresh_->start(key.cache, key.upstream, key.tcp, key.edns);
                         else (void)owner_.start_refresh(key);
                     } catch (...) {}
-#ifdef NEXUS_TEST_DNS_REVERSE_OBSERVATION
-                    fresh_for_reverse_ = false;
-#endif
                     return std::move((**stale).answer);
                 }
             }
@@ -131,13 +121,6 @@ export namespace dns_hp_experiment {
         std::optional<d::ClientSubnet> subnet_;
         d::detail::FamilyCachePolicy disable_cache_;
         std::shared_ptr<d::detail::ProtectedQuery const> protection_;
-#ifdef NEXUS_TEST_DNS_REVERSE_OBSERVATION
-        d::ReverseCache* reverse_for_test_ = nullptr;
-        static auto reverse_now() noexcept -> std::uint64_t {
-            auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
-            return ms < 0 ? 0 : static_cast<std::uint64_t>(ms);
-        }
-#endif
     public:
         CoalescedDualResolver(io::io_context& context, Cache& cache, typename Cache::Reader* reader,
                               FlightGroup& group, FlightOwner<Cache>& owner, d::detail::AddressStrategy strategy,
@@ -152,15 +135,11 @@ export namespace dns_hp_experiment {
             if (refresh_ && coordinated_refresh_) throw std::invalid_argument("conflicting refresh owners");
         }
         CoalescedDualResolver(CoalescedDualResolver const&) = delete;
-#ifdef NEXUS_TEST_DNS_REVERSE_OBSERVATION
-        auto observe_reverse_for_test(d::ReverseCache& cache) noexcept -> void { reverse_for_test_ = &cache; }
-#endif
         auto cancel() noexcept -> void { canceled_ = true; if (active_) active_->cancel(); }
     private:
         auto try_lookup_one(io::endpoint upstream, std::uint64_t view, std::string_view name, std::uint16_t type,
-            std::uint64_t now, bool& fresh_hit) -> std::optional<FlightGroup::Result> {
+            std::uint64_t now) -> std::optional<FlightGroup::Result> {
             using Error = d::detail::ResolveError;
-            fresh_hit = true;
             if (subnet_ && !d::valid_client_subnet(*subnet_)) return std::unexpected(Error::state);
             if (disable_cache_[type == 1 ? 0 : 1]) return std::nullopt;
             d::CacheKey ck{view, std::string(name), type};
@@ -184,7 +163,6 @@ export namespace dns_hp_experiment {
                             (void)owner_.start_refresh(std::move(key));
                         }
                     } catch (...) {}
-                    fresh_hit = false;
                     return std::move((**stale).answer);
                 }
             }
@@ -205,8 +183,7 @@ export namespace dns_hp_experiment {
             auto types = d::detail::address_types(strategy_);
             auto count = d::detail::address_type_count(strategy_);
             for (unsigned i = 0; i < count; ++i) {
-                bool fresh = true;
-                auto hit = try_lookup_one(upstream, view, name, types[i], now, fresh);
+                auto hit = try_lookup_one(upstream, view, name, types[i], now);
                 if (!hit) return std::nullopt;
                 auto added = answers.add(std::move(*hit));
                 if (!added) return std::unexpected(added.error());
@@ -223,14 +200,7 @@ export namespace dns_hp_experiment {
             if (subnet_ && !d::valid_client_subnet(*subnet_)) co_return std::unexpected(Error::state);
             auto const tp = Clock::now();
             if (tp >= deadline) co_return std::unexpected(Error::timeout);
-            auto const ms_val = std::chrono::duration_cast<std::chrono::milliseconds>(tp.time_since_epoch()).count();
-            auto const now = ms_val < 0 ? std::uint64_t{0} : static_cast<std::uint64_t>(ms_val);
             d::detail::AddressAnswers<Full> answers;
-#ifdef NEXUS_TEST_DNS_REVERSE_OBSERVATION
-            auto started = now;
-            std::optional<d::ReverseTransaction> reverse;
-            if (reverse_for_test_) reverse.emplace(*reverse_for_test_, view, name);
-#endif
             auto types = d::detail::address_types(strategy_);
             auto count = d::detail::address_type_count(strategy_);
             for (unsigned i = 0; i < count; ++i) {
@@ -238,9 +208,8 @@ export namespace dns_hp_experiment {
                 if (iter_tp >= deadline) co_return std::unexpected(Error::timeout);
                 auto const iter_ms = std::chrono::duration_cast<std::chrono::milliseconds>(iter_tp.time_since_epoch()).count();
                 auto const iter_now = iter_ms < 0 ? std::uint64_t{0} : static_cast<std::uint64_t>(iter_ms);
-                bool fresh = true;
                 FlightGroup::Result result = std::unexpected(Error::state);
-                if (auto hit = try_lookup_one(upstream, view, name, types[i], iter_now, fresh)) {
+                if (auto hit = try_lookup_one(upstream, view, name, types[i], iter_now)) {
                     result = std::move(*hit);
                 } else {
                     active_.emplace(context_, cache_, reader_, group_, owner_, refresh_, coordinated_refresh_);
@@ -248,23 +217,14 @@ export namespace dns_hp_experiment {
                     key.subnet = subnet_;
                     key.protection = protection_;
                     result = co_await active_->resolve(std::move(key), deadline);
-#ifdef NEXUS_TEST_DNS_REVERSE_OBSERVATION
-                    fresh = active_->fresh_for_reverse();
-#endif
                     active_.reset();
                 }
                 if (canceled_) co_return std::unexpected(Error::canceled);
-#ifdef NEXUS_TEST_DNS_REVERSE_OBSERVATION
-                if (reverse && result) (void)reverse->stage(*result, fresh, started);
-#endif
                 auto added = answers.add(std::move(result));
                 if (!added) co_return std::unexpected(added.error());
             }
             auto result = answers.finish();
             if (!result) co_return std::unexpected(result.error());
-#ifdef NEXUS_TEST_DNS_REVERSE_OBSERVATION
-            if (reverse) (void)reverse->finish(true, reverse_now());
-#endif
             co_return result;
         }
         [[nodiscard]] auto try_resolve_cached(io::endpoint upstream, std::uint64_t view, std::string_view name, Clock::time_point deadline)

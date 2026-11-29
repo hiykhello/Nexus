@@ -37,11 +37,6 @@ mesh-outbound = { implies = ["l3-tunnel", "protocols/wireguard"], sources = ["me
 dns-response = { implies = ["dns-shared", "dns-group-core/dns-response", "policy/dns-response"], defines = ["NEXUS_DNS_RESPONSE"], sources = ["dns_response_transport.cpp", "dns_response_program.cpp"] }
 dns-shared = { defines = ["NEXUS_DNS_SHARED"], sources = ["dns_backend_group.cppm"] }
 dns-standard = { sources = ["dns_backend_default.cppm"] }
-test-dns-group-base = { defines = ["NEXUS_TEST_DNS_GROUP"], sources = ["dns_backend_group.cppm"] }
-test-dns-shared-access = { defines = ["NEXUS_TEST_DNS_SHARED_ACCESS"] }
-test-dns-group = { implies = ["test-dns-group-base"], defines = ["NEXUS_TEST_DNS_COORDINATOR"] }
-test-dns-group-refresh = { implies = ["test-dns-group-base"], defines = ["NEXUS_TEST_DNS_GROUP_REFRESH"] }
-test-dns-group-start-fault = { implies = ["test-dns-group-refresh"], defines = ["NEXUS_TEST_START_THROW", "NEXUS_TEST_GROUP_REFRESH_CONSTRUCT_FAULT"] }
 tproxy-udp = { implies = ["protocols/stream-datagrams"], defines = ["NEXUS_TPROXY_UDP"], sources = ["tproxy_reply_cache.cppm", "tproxy_udp.cpp"] }
 http-connect-tls = { implies = ["quic-ech", "protocols/tls"], sources = ["tcp_proxy_tls.cpp", "!tcp_proxy.cpp", "probe_h2_tls.cpp", "!probe_h2.cpp"] }
 request-standard = { sources = ["request_backend_default.cppm"] }
@@ -87,9 +82,6 @@ tor = { defines = ["NEXUS_ENABLE_TOR"], sources = ["tor_outbound.cppm", "tor_out
 [feature-deps.dns-shared]
 dns-group-core = { path = "../dns-shared" }
 
-[feature-deps.test-dns-group-base]
-dns-group-core = { path = "../dns-shared" }
-
 [feature-deps.wireguard]
 tun = { path = "../tun", default-features = false }
 
@@ -104,7 +96,7 @@ defines = ["BOOST_CAPY_NO_LIB", "BOOST_CAPY_STATIC_LINK",
            "BOOST_COROSIO_NO_LIB", "BOOST_COROSIO_STATIC_LINK",
            "NEXUS_ENABLE_SOCKS_UDP"]
 sources = [
-    "dns_routing.cppm", "dns_state.cppm", "dns_state.cpp",
+    "dns_routing.cppm", "dns_state.cppm",
     "session_quota.cppm", "principal_limits.cppm", "stream_relay.cppm",
     "types.cppm", "tunnel_facade.cppm", "route_interface.cppm", "traffic_interface.cppm", "relay_pool.cppm", "shadowsocks_users.cppm", "session_interface.cppm", "internal_decls.cppm", "server_interface.cppm", "relay.cppm",
     "host.cppm", "relay.cpp", "listener_options.cppm", "tcp_listener_helpers.cppm", "tcp_listener.cpp", "unix_listener.cpp", "fixed_udp_inbound.cpp", "server_runtime.cpp",

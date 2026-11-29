@@ -126,6 +126,63 @@ auto replay(io::local_stream_socket& sender,io::local_stream_socket& receiver,bo
     passed=true;
 }
 
+auto ech_filter_route(bool& passed) -> c::task<> {
+    namespace r = ::rules;
+    auto build_ech_hello = [](std::string_view sni) {
+        std::vector<std::uint8_t> exts;
+        auto push16 = [](std::vector<std::uint8_t>& b, std::size_t v) {
+            b.push_back(static_cast<std::uint8_t>(v >> 8)); b.push_back(static_cast<std::uint8_t>(v));
+        };
+        // SNI extension (0x0000)
+        push16(exts, 0x0000); push16(exts, sni.size() + 5);
+        push16(exts, sni.size() + 3); exts.push_back(0); push16(exts, sni.size());
+        exts.insert(exts.end(), sni.begin(), sni.end());
+        // ECH extension (0xfe0d)
+        push16(exts, 0xfe0d); push16(exts, 4);
+        exts.insert(exts.end(), {0x00, 0x00, 0x01, 0x01});
+        std::vector<std::uint8_t> body{0x03, 0x03};
+        body.insert(body.end(), 32, 0x11);
+        body.push_back(0); // session_id len
+        push16(body, 2); push16(body, 0x1301); // cipher suites
+        body.push_back(1); body.push_back(0); // compression
+        push16(body, exts.size());
+        body.insert(body.end(), exts.begin(), exts.end());
+        std::vector<std::uint8_t> hs{1, static_cast<std::uint8_t>(body.size() >> 16),
+            static_cast<std::uint8_t>(body.size() >> 8), static_cast<std::uint8_t>(body.size())};
+        hs.insert(hs.end(), body.begin(), body.end());
+        std::vector<std::uint8_t> rec{22, 3, 1, static_cast<std::uint8_t>(hs.size() >> 8), static_cast<std::uint8_t>(hs.size())};
+        rec.insert(rec.end(), hs.begin(), hs.end());
+        return rec;
+    };
+    auto hello = build_ech_hello("outer.example");
+    std::vector<r::ProgramRule> rules{
+        {r::RuleSet{{},2},{r::ProgramActionKind::sniff}},
+        {r::RuleSet{{{"domain","outer.example"}},2},{r::ProgramActionKind::route,1},r::DomainSource::sniffed},
+        {r::RuleSet{{},2},{r::ProgramActionKind::route,0}}
+    };
+    auto program = r::RouteProgram::compile(rules, 2); if (!program) co_return;
+    auto run_case = [&](s::EchOuterNameFilter filter) -> c::task<std::pair<std::optional<std::string>, std::size_t>> {
+        r::ProgramCursor cursor; r::ProgramInput input{.network=r::Network::tcp,.port=443};
+        std::array<std::uint8_t, 2048> wire{}, scratch{}; s::TcpSniffer sniffer(wire, scratch);
+        auto reader = [&](s::TcpSniffer& target, Clock::time_point) -> c::task<s::TcpReadResult> {
+            auto step = target.feed(hello);
+            co_return s::TcpReadResult{s::TcpReadStop::classified, step, {}};
+        };
+        auto res = co_await s::run_tcp_route_with_reader(*program, cursor, input, sniffer, reader,
+            Clock::now() + 1s, false, s::UnknownRoutePolicy::pause, filter);
+        if (res.stop != s::RouteTcpStop::terminal || !res.step || input.protocol != r::Protocol::tls || !input.tls_ech.value_or(false))
+            co_return {std::nullopt, 99};
+        co_return {input.sniffed_domain ? std::optional<std::string>(*input.sniffed_domain) : std::nullopt, res.step->action.outbound};
+    };
+    // Real ECH: outer SNI matches recorded public name -> suppressed, routes to fallback (0).
+    auto match_pub = [](void const*, std::string_view outer) noexcept -> bool { return outer == "outer.example"; };
+    auto [sup_dom, sup_out] = co_await run_case(s::EchOuterNameFilter{nullptr, match_pub});
+    // GREASE ECH: outer SNI not in ECH public-name cache -> real SNI preserved, routes to rule (1).
+    auto no_match = [](void const*, std::string_view) noexcept -> bool { return false; };
+    auto [gr_dom, gr_out] = co_await run_case(s::EchOuterNameFilter{nullptr, no_match});
+    passed = !sup_dom && sup_out == 0 && gr_dom == "outer.example" && gr_out == 1;
+}
+
 int main() {
     if(!candidates())return 9;
     auto context=io::make_io_context(false);io::local_stream_socket reader(context),writer(context);
@@ -160,6 +217,11 @@ int main() {
         [&](std::exception_ptr) noexcept {resolve_done=true;resolve_exception=true;})(resolve(resolve_passed));
     resolve_context.run_for(2s);
     if(!resolve_done || resolve_exception || !resolve_passed)return 10;
+    auto ech_context=io::make_io_context(false);bool ech_passed=false,ech_done=false,ech_exception=false;
+    c::run_async(ech_context.get_executor(),[&] {ech_done=true;},
+        [&](std::exception_ptr) noexcept {ech_done=true;ech_exception=true;})(ech_filter_route(ech_passed));
+    ech_context.run_for(2s);
+    if(!ech_done || ech_exception || !ech_passed)return 11;
     std::cout << "TCP sniff deadline, cancellation, retained input and subsequent socket reads passed\n";
     return 0;
 }

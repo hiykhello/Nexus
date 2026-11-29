@@ -6,7 +6,7 @@ import dns.response_match;
 import capy;
 import corosio;
 
-namespace dns_hp_experiment {
+namespace dns_shared {
     ResponseFlightOwner::Entry::Entry(FlightGroup::Flight* value,io::io_context& context,d::ResponseCache& cache)
         : flight(value),query(context,cache) {}
     ResponseFlightOwner::ResponseFlightOwner(io::io_context& context,d::ResponseCache& cache,FlightGroup& group,std::chrono::milliseconds timeout)

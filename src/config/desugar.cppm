@@ -231,7 +231,7 @@ export namespace config::desugar_detail {
                 if (!allow_default || invert || r.arguments.size() != 2 || !r.properties.empty() || !r.children.empty() ||
                     !string(r.arguments[1]))
                     return error("final rule requires one outbound name and no options");
-                defaults_out.push_back(Node{.name = "default-outbound", .arguments = {r.arguments[1]}});
+                defaults_out.push_back(Node{.name = "final", .arguments = {r.arguments[1]}});
                 return {};
             }
             if (*kw == "sniff" || *kw == "resolve" || *kw == "route-options" || *kw == "hijack-dns" || *kw == "reject") {
@@ -310,7 +310,7 @@ export namespace config::desugar_detail {
         }
         if (program_out.size() >= 65535u) return error("expanded routing rules exceed 65535 limit");
         canonicalize_rule_props(r);
-        r.name = "rule";
+        r.name = "-";
         program_out.push_back(std::move(r));
         return {};
     }
@@ -357,7 +357,7 @@ export namespace config::desugar_detail {
         return {};
     }
 
-    inline auto desugar_rulesets_block(Node& block, bool& seen, std::vector<Node>& out)
+    inline auto canonicalize_rulesets_block(Node& block, bool& seen)
         -> std::expected<void, std::string> {
         if (seen || block.tag || !block.arguments.empty() || !block.properties.empty())
             return error("invalid or duplicate rulesets block");
@@ -368,9 +368,17 @@ export namespace config::desugar_detail {
                 return error("rulesets uses named nodes <name> instead of - entries");
             if (!item.arguments.empty())
                 return error("rulesets entries must be named nodes with no positional arguments");
+            if (auto ok = desugar_rule_set_fields(item); !ok) return ok;
+        }
+        return {};
+    }
+
+    inline auto desugar_rulesets_block(Node& block, bool& seen, std::vector<Node>& out)
+        -> std::expected<void, std::string> {
+        if (auto ok = canonicalize_rulesets_block(block, seen); !ok) return ok;
+        for (auto& item : block.children) {
             item.arguments.push_back({std::move(item.name), {}});
             item.name = "rule-set";
-            if (auto ok = desugar_rule_set_fields(item); !ok) return ok;
             out.push_back(std::move(item));
         }
         return {};
@@ -379,8 +387,6 @@ export namespace config::desugar_detail {
     inline auto desugar_routing(Node& routing) -> std::expected<void, std::string> {
         bool rules_seen = false;
         bool rulesets_seen = false;
-        bool has_tcp_program = std::ranges::any_of(routing.children,
-            [](Node const& c) { return c.name == "tcp-program"; });
         SubRuleMap sub_rules;
         for (auto const& child : routing.children) {
             if (child.name != "sub-rule") continue;
@@ -399,12 +405,13 @@ export namespace config::desugar_detail {
             if (child.name == "final") {
                 auto v = (child.properties.empty() && child.children.empty()) ? argument(child) : nullptr;
                 if (!v || !valid_name(*v)) return error("final requires one outbound name");
-                child.name = "default-outbound";
                 out_children.push_back(std::move(child));
                 continue;
             }
             if (child.name == "default-outbound" || child.name == "default")
                 return error("use routing { final \"<outbound>\" }");
+            if (child.name == "tcp-program")
+                return error("tcp-program is removed; use routing { rules { - ... } }");
             if (child.name == "rule-set")
                 return error("use routing { rulesets { <name> ... } }");
             if (child.name == "rule-sets")
@@ -418,12 +425,13 @@ export namespace config::desugar_detail {
                 child.name == "default-network-strategy")
                 return error("move outbound dial defaults into outbounds { ... }");
             if (child.name == "rulesets") {
-                if (auto ok = desugar_rulesets_block(child, rulesets_seen, out_children); !ok) return ok;
+                if (auto ok = canonicalize_rulesets_block(child, rulesets_seen); !ok) return ok;
+                out_children.push_back(std::move(child));
                 continue;
             }
             if (child.name != "rules") {
                 if (child.name == "rule")
-                    return error("bare routing rule is removed; use routing { rules { - ... } } or tcp-program");
+                    return error("bare routing rule is removed; use routing { rules { - ... } }");
                 out_children.push_back(std::move(child));
                 continue;
             }
@@ -435,26 +443,25 @@ export namespace config::desugar_detail {
                 if (property(r, "kind"))
                     return error("legacy kind=\"rule-set\" routing rule is removed; use - rule-set=\"<name>\" to=\"<outbound>\"");
             }
-            if (has_tcp_program) return error("cannot mix rules block and tcp-program node");
             Value const* p_timeout = property(child, "sniff-timeout-ms");
             Value const* p_unknown = property(child, "unknown");
             Value const* p_udp = property(child, "udp");
             std::size_t expected_props = std::size_t{bool(p_timeout)} + bool(p_unknown) + bool(p_udp);
             if (child.properties.size() != expected_props)
                 return error("unsupported property on routing rules block");
-            Node prog{.name = "tcp-program"};
-            prog.properties.push_back({"sniff-timeout-ms",
+            Node rules_node{.name = "rules"};
+            rules_node.properties.push_back({"sniff-timeout-ms",
                 p_timeout ? *p_timeout : Value{std::int64_t{300}, {}}});
-            prog.properties.push_back({"unknown",
+            rules_node.properties.push_back({"unknown",
                 p_unknown ? *p_unknown : Value{std::string("skip"), {}}});
-            prog.properties.push_back({"udp", p_udp ? *p_udp : Value{true, {}}});
+            rules_node.properties.push_back({"udp", p_udp ? *p_udp : Value{true, {}}});
             std::vector<Node> lifted_defaults;
             std::vector<std::string_view> visiting;
             for (auto& r : child.children) {
-                if (auto ok = desugar_ergonomic_route_rule(r, lifted_defaults, prog.children, sub_rules, visiting, true); !ok)
+                if (auto ok = desugar_ergonomic_route_rule(r, lifted_defaults, rules_node.children, sub_rules, visiting, true); !ok)
                     return ok;
             }
-            out_children.push_back(std::move(prog));
+            out_children.push_back(std::move(rules_node));
             for (auto& d : lifted_defaults) out_children.push_back(std::move(d));
         }
         routing.children = std::move(out_children);

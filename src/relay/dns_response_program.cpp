@@ -54,8 +54,11 @@ namespace relay {
                 if (std::exchange(started_, true)) co_return std::unexpected(dns::detail::ResolveError::state);
                 if (canceled_ || session_.closed) co_return std::unexpected(dns::detail::ResolveError::canceled);
                 auto candidate = candidate_ ? std::optional<std::string_view>(*candidate_) : std::nullopt;
-                co_return co_await response_server(session_, context_, selected_, name_, type_, deadline_,
+                auto result = co_await response_server(session_, context_, selected_, name_, type_, deadline_,
                     snapshot_ ? &snapshot_ : nullptr, disabled_, active_, cancel_active_, canceled_, rotation_, candidate, subnet_);
+                if (!result && !canceled_ && !session_.closed)
+                    notify_dns_exchange_failure(active_dns_routing(session_), name_, type_, selected_, result.error());
+                co_return result;
             }
         };
 
@@ -104,7 +107,10 @@ namespace relay {
                     auto result = co_await resolve_dns_full(session_, context_, step_.server, std::move(name), port_, family, deadline_,
                         slot_.operation, slot_.cancel_operation, &slot_.canceled, snapshot_ ? &snapshot_ : nullptr, cache, step_.subnet.value_or(std::nullopt), sc);
                     if (canceled_ || session_.closed) co_return std::unexpected(Error::canceled);
-                    if (!result) co_return std::unexpected(result.error());
+                    if (!result) {
+                        notify_dns_exchange_failure(routing, name_, type_, step_.server, result.error());
+                        co_return std::unexpected(result.error());
+                    }
                     co_return dns::AddressRaceValue{std::move(*result)};
                 }
             };
@@ -212,6 +218,8 @@ namespace relay {
                                     auto sc = routing.independent_cache ? static_cast<std::uint32_t>(step.rule + 1) : 0u;
                                     answer = co_await resolve_dns_full(session, context, step.server, route_name, port, one, until,
                                         registered, cancel, canceled, snapshot ? &snapshot : nullptr, cache, step.subnet.value_or(std::nullopt), sc);
+                                    if (!answer && !session.closed && !(canceled && *canceled))
+                                        notify_dns_exchange_failure(&routing, name, types[i], step.server, answer.error());
                                 }
                             }
                             auto added = answers.add(std::move(answer));
@@ -231,6 +239,7 @@ namespace relay {
                                 auto generator = [] { return dns::detail::random_id(); };
                                 auto answer = co_await resolver.resolve(selected.upstream, {selected.question, types[i]}, selected.deadline, generator, &decision->response);
                                 if (session.closed || (canceled && *canceled)) co_return std::unexpected(Error::canceled);
+                                if (!answer) notify_dns_exchange_failure(&routing, name, types[i], step.server, answer.error());
                                 auto added = answers.add(std::move(answer));
                                 if (!added) { if (selected.local && added.error() == Error::name_not_found) { next_candidate = true; break; } co_return std::unexpected(added.error()); }
                             }
@@ -270,6 +279,8 @@ namespace relay {
                             auto sc = routing.independent_cache ? static_cast<std::uint32_t>(step->rule + 1) : 0u;
                             auto answer = co_await resolve_dns_full(session, context, step->server, route_name, port, one, action_deadline,
                                 registered, cancel, canceled, snapshot ? &snapshot : nullptr, cache, step->subnet.value_or(std::nullopt), sc);
+                            if (!answer && !session.closed && !(canceled && *canceled))
+                                notify_dns_exchange_failure(&routing, name, types[i], step->server, answer.error());
                             auto added = answers.add(std::move(answer));
                             if (!added) {
                                 if (local && added.error() == Error::name_not_found) { next_candidate = true; break; }
@@ -332,6 +343,7 @@ namespace relay {
                             auto generator = [] { return dns::detail::random_id(); };
                             auto answer = co_await resolver.resolve(selected->upstream, {selected->question, types[i]}, selected->deadline, generator, &first);
                             if (session.closed || (canceled && *canceled)) co_return std::unexpected(Error::canceled);
+                            if (!answer) notify_dns_exchange_failure(&routing, name, types[i], step->server, answer.error());
                             auto added = answers.add(std::move(answer));
                             if (!added) {
                                 if (selected->local && added.error() == Error::name_not_found) { next_candidate = true; break; }

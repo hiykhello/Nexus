@@ -16,6 +16,7 @@ from anytls_proxy_network import CountedRelay, payload, targets_closed
 from anytls_test_peer import Peer, address, datagram
 from detour_network import running
 from dns_rule_support import DnsPeer, Echo, connect, exact, free_port, nexus_process, proxy_client, udp_client
+from singbox_version import require_singbox_version
 
 
 def wait_for(predicate, label, timeout=5):
@@ -339,9 +340,8 @@ def main():
     parser.add_argument("--pool-references", action="store_true")
     args = parser.parse_args()
     binary = args.binary.resolve()
-    revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-    if not args.pool_references and f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], capture_output=True, text=True, check=True).stdout:
-        raise RuntimeError("unexpected sing-box revision")
+    if not args.pool_references:
+        require_singbox_version()
     with tempfile.TemporaryDirectory(prefix="nexus-anytls-cli-") as directory:
         root = pathlib.Path(directory)
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", root / "key", "-out", root / "cert",

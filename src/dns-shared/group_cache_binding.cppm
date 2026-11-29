@@ -5,7 +5,7 @@ export import dns.cache;
 export import dns.group_snapshot;
 import dns.message;
 
-export namespace dns_hp_experiment {
+export namespace dns_shared {
     class GroupBinding {
         GroupSnapshot& cache_;
         std::size_t group_;

@@ -94,7 +94,7 @@ export namespace config {
     };
     struct NamedSshOutbound { std::string name; SshOutbound config; };
 
-    enum class MultiplexProtocol : std::uint8_t { smux, smux_v1, smux_v2, h2mux };
+    enum class MultiplexProtocol : std::uint8_t { smux_v1, smux_v2, h2mux };
     struct MultiplexConfig {
         bool enabled = false;
         MultiplexProtocol protocol = MultiplexProtocol::smux_v2;

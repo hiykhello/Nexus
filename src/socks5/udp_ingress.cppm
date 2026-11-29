@@ -44,7 +44,7 @@ export namespace socks5 {
             if (record) record(context,ordered,route);
         }
     };
-    // Experimental single-owner driver. The policy and association outlive it.
+    // Single-owner driver. The policy and association outlive it.
     // Domain resolution is opt-in. The caller must drive step, enforce timeouts,
     // complete or discard a pending domain, and close it with the TCP session.
     class UdpIngress {
@@ -149,7 +149,7 @@ export namespace socks5 {
         [[nodiscard]] auto begin_route_lookahead() -> bool;
         auto end_route_lookahead() noexcept -> void {collecting_=false;wake();}
         [[nodiscard]] auto route_lookahead_full() const noexcept -> bool {
-            // Legacy defer/replay can leave the overflow packet in current.
+            // Defer/replay can leave the overflow packet in current.
             return parked_ || deferred_.size()>=deferred_limit_ || input_size_+deferred_bytes_>deferred_byte_limit_;
         }
         [[nodiscard]] auto lookahead_route(std::size_t) const noexcept -> std::optional<UdpRouteLookahead>;

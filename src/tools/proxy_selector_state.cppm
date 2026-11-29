@@ -4,6 +4,7 @@ import std;
 import cli.control;
 import config;
 import http.connect;
+import platform.network_state;
 import relay;
 import socks5;
 import state.core;
@@ -165,12 +166,18 @@ export namespace cli::run_detail {
     }
 
     inline auto handle_network_generation_change(auto& listeners, auto& dns_messages, auto& reverse_cache,
-        auto& group_health, auto& control_operations, auto const& network, std::uint64_t& last_gen) -> void {
+        auto& group_health, auto& control_operations, auto const& network,
+        ::platform::network::EgressResetTracker& tracker, std::optional<config::Config> const& active_config) -> void {
         auto snap = network ? network->get() : nullptr;
-        if (!snap || snap->generation == last_gen) return;
-        bool const changed = last_gen != 0;
-        last_gen = snap->generation;
-        if (!changed) return;
+        if (!snap) return;
+        ::platform::network::EgressResetScope scope{};
+        if (active_config) {
+            auto const& b = active_config->direct_tcp_options.binding;
+            scope.bind_interface = b.interface_name();
+            scope.auto_detect_interface = b.auto_detect_interface;
+            scope.routing_mark = b.routing_mark.value_or(0);
+        }
+        if (!tracker.observe(*snap, scope)) return;
         if (group_health) group_health->invalidate_network();
         for (auto& l : listeners) l.server->request_memory_reclaim(2);
         dns_messages.reclaim_memory(true);

@@ -21,8 +21,14 @@ namespace dns::doh_detail {
                 if (!request) co_return std::unexpected(request.error());
                 auto& pool=context.use_service<HttpsPool>();
                 if (pool.stopped()) co_return std::unexpected(Error::canceled);
-                if (auto connection=pool.find(*profile,endpoint))
-                    co_return co_await connection->query(query,id,std::move(*request),deadline,budget,stop);
+                if (auto connection=pool.find(*profile,endpoint)) {
+                    bool const check_liveness=connection->reusable() && connection->idle();
+                    auto wire_copy=*request;
+                    auto reply=co_await connection->query(query,id,std::move(wire_copy),deadline,budget,stop,check_liveness);
+                    if (reply || reply.error()!=Error::transport || stop.stop_requested() || pool.stopped() || Clock::now()>=deadline)
+                        co_return reply;
+                    connection->stop();
+                }
 
                 auto handshake=pool.join(context,profile,endpoint);
                 if (!handshake) co_return std::unexpected(handshake.error());

@@ -112,13 +112,13 @@ routing {{
       "ssh" path="ssh.kdl" format="kdl"
       "stun" path="stun.kdl" format="kdl"
   }}
-  tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {{
-    rule action="sniff"
-    rule action="reject" rule-set="http" domain-source="sniffed"
-    rule action="reject" rule-set="tls"
-    rule action="reject" rule-set="dns"
-    rule action="reject" rule-set="ssh"
-    rule action="reject" rule-set="stun"
+  rules sniff-timeout-ms=100 unknown="skip" udp=#true {{
+    - action="sniff"
+    - action="reject" rule-set="http" domain-source="sniffed"
+    - action="reject" rule-set="tls"
+    - action="reject" rule-set="dns"
+    - action="reject" rule-set="ssh"
+    - action="reject" rule-set="stun"
   }}
   final "direct"
 }}

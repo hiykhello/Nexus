@@ -1,3 +1,10 @@
+module;
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <netioapi.h>
+#else
+#include <net/if.h>
+#endif
 export module net.tcp_connect;
 import std;
 export import net.happy_eyeballs;
@@ -8,8 +15,7 @@ import capy;
 import corosio;
 
 export namespace net {
-    [[nodiscard]] inline auto select_default_egress_interface(platform::network::Snapshot const& snapshot,
-        bool ipv6) noexcept -> std::uint32_t {
+    [[nodiscard]] inline auto select_default_egress_interface(platform::network::Snapshot const& snapshot, bool ipv6) noexcept -> std::uint32_t {
         return platform::network::select_default_egress_interface(snapshot, ipv6);
     }
 
@@ -62,6 +68,18 @@ export namespace net {
         if (auto snap = detail::cached_network_snapshot())
             return platform::network::select_default_egress_interface(*snap, ipv6);
         return 0;
+    }
+
+    template<class Endpoint>
+    [[nodiscard]] inline auto apply_link_local_scope(Endpoint endpoint, platform::TcpSocketOptions const& options) noexcept -> Endpoint {
+        if (!endpoint.is_v6()) return endpoint;
+        auto ip = endpoint.address().to_v6(); auto bytes = ip.to_bytes();
+        if (ip.scope_id() != 0 || bytes[0] != 0xfe || (bytes[1] & 0xc0u) != 0x80u) return endpoint;
+        std::uint32_t scope = options.binding.interface_index;
+        auto name = options.binding.interface_name();
+        if (!scope && !name.empty() && name.size() < 16) { char buf[16]{}; std::ranges::copy(name, buf); scope = static_cast<std::uint32_t>(::if_nametoindex(buf)); }
+        if (!scope && options.binding.auto_detect_interface) scope = auto_detect_default_interface(true);
+        return scope ? Endpoint(corosio::ipv6_address(bytes, scope), endpoint.port()) : endpoint;
     }
 
     // The source and deadline stay with the caller. Preparation opens only a
@@ -199,38 +217,22 @@ export namespace net {
             return plan;
         }
 
-        [[nodiscard]] inline auto plan_tcp_interfaces(platform::TcpSocketOptions const& options,
-            bool has_v4,bool has_v6) -> InterfacePlan {
-            auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
-            return plan_tcp_interfaces(options, has_v4, has_v6, now_ms);
+        [[nodiscard]] inline auto plan_tcp_interfaces(platform::TcpSocketOptions const& options, bool has_v4, bool has_v6) -> InterfacePlan {
+            return plan_tcp_interfaces(options, has_v4, has_v6, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
         }
-
-        inline auto tcp_attempt_deadline(platform::SocketDeadline deadline,
-            platform::network::InterfaceCandidates const& interfaces,std::size_t candidate)
-            -> platform::SocketDeadline {
-            if (candidate+1==interfaces.indices.size()) return deadline;
-            return std::min(deadline,std::chrono::steady_clock::now()+interfaces.fallback_delay);
+        inline auto tcp_attempt_deadline(platform::SocketDeadline deadline, platform::network::InterfaceCandidates const& interfaces, std::size_t candidate) -> platform::SocketDeadline {
+            return candidate + 1 == interfaces.indices.size() ? deadline : std::min(deadline, std::chrono::steady_clock::now() + interfaces.fallback_delay);
         }
-
-        [[nodiscard]] inline auto tcp_planned_deadline(platform::SocketDeadline deadline,
-            InterfacePlan const& plan,bool has_later_iface,bool has_later_ep,bool dual_stack,bool has_deferred)
-            -> platform::SocketDeadline {
+        [[nodiscard]] inline auto tcp_planned_deadline(platform::SocketDeadline deadline, InterfacePlan const& plan, bool has_later_iface, bool has_later_ep, bool dual_stack, bool has_deferred) -> platform::SocketDeadline {
             auto stop = deadline; auto const now = std::chrono::steady_clock::now();
-            if (has_later_iface || has_deferred)
-                stop = std::min(stop, now + (plan.fallback_delay.count() > 0 ? plan.fallback_delay : kHappyEyeballsFallbackDelay));
+            if (has_later_iface || has_deferred) stop = std::min(stop, now + (plan.fallback_delay.count() > 0 ? plan.fallback_delay : kHappyEyeballsFallbackDelay));
             if (dual_stack && has_later_ep) stop = std::min(stop, now + kHappyEyeballsFallbackDelay);
             return stop;
         }
-
-        [[nodiscard]] inline auto tcp_interface_options(platform::TcpSocketOptions const& options,
-            std::uint32_t index,platform::TcpSocketOptions& selected) -> platform::TcpSocketOptions const& {
-            if (!options.binding.network && !options.binding.auto_detect_interface && !options.binding.network_strategy)
-                return options;
-            selected=options;
-            selected.binding.network.reset(); selected.binding.auto_detect_interface=false;
-            selected.binding.network_strategy.reset(); selected.binding.network_type.reset();
-            selected.binding.interface_index=index;
+        [[nodiscard]] inline auto tcp_interface_options(platform::TcpSocketOptions const& options, std::uint32_t index, platform::TcpSocketOptions& selected) -> platform::TcpSocketOptions const& {
+            if (!options.binding.network && !options.binding.auto_detect_interface && !options.binding.network_strategy) return options;
+            selected = options; selected.binding.network.reset(); selected.binding.auto_detect_interface = false;
+            selected.binding.network_strategy.reset(); selected.binding.network_type.reset(); selected.binding.interface_index = index;
             return selected;
         }
 
@@ -278,7 +280,8 @@ export namespace net {
                         if (bind_idx != 0 && err != std::errc::operation_not_permitted) all_bound_eperm = false;
                         last = err; co_return capy::results<>{};
                     }
-                    auto [ec] = co_await corosio::timeout(sock.connect(ep), deadline);
+                    auto const dial_ep = apply_link_local_scope(ep, settings);
+                    auto [ec] = co_await corosio::timeout(sock.connect(dial_ep), deadline);
                     if (!ec && !winner) {
                         winner = slot;
                         if (!settings.configured()) platform::tune_tcp_low_latency(sock.native_handle());
@@ -376,6 +379,7 @@ export namespace net {
                     is_loopback_endpoint(endpoint))) ? std::uint32_t{0} : iface.index;
                 platform::TcpSocketOptions selected;
                 auto const& settings = tcp_interface_options(options, bind_idx, selected);
+                endpoint = apply_link_local_scope(endpoint, settings);
                 bool const dynamic_bind = !unbound && bind_idx != 0 &&
                     (options.binding.network || options.binding.auto_detect_interface || options.binding.network_strategy);
                 if (dynamic_bind) saw_bound_attempt = true;

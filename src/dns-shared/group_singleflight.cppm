@@ -7,7 +7,7 @@ import dns.cache;
 import dns.corosio_cached;
 import dns.message;
 
-export namespace dns_hp_experiment {
+export namespace dns_shared {
     namespace d = dns;
     namespace io = ::corosio;
     namespace capy = ::capy;

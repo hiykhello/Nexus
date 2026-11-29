@@ -30,8 +30,8 @@ auto main(int argc,char** argv) -> int {
 #else
     if(uring)return 77;io::io_context context(io::epoll);
 #endif
-    std::array<std::size_t,1> capacities{1};dns_hp_experiment::GroupSnapshot group(capacities,dns_hp_experiment::GroupSnapshot::SharedCapacity{32},1);
-    dns_hp_experiment::Coordinator coordinator(16,64);dns_hp_experiment::ViewRegistry views(4,65536,32);dns::ResponseCache cache(32);
+    std::array<std::size_t,1> capacities{1};dns_shared::GroupSnapshot group(capacities,dns_shared::GroupSnapshot::SharedCapacity{32},1);
+    dns_shared::Coordinator coordinator(16,64);dns_shared::ViewRegistry views(4,65536,32);dns::ResponseCache cache(32);
     relay::DnsRouting routing;relay::DnsServer a;a.address[0]=127;a.address[3]=1;a.port=port(argv[1]);auto b=a;b.port=port(argv[2]);routing.servers={a,b};
     auto pa=views.register_profile(routing,0),pb=views.register_profile(routing,1);if(!pa || !pb)return 3;
     views.seal();std::array profiles{*pa,*pb};relay::DnsState state(std::move(routing),group,0,0);

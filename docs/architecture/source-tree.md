@@ -33,8 +33,7 @@ Nexus/
 │   └── ...                   # 各协议、状态、日志、TLS/QUIC 与 CLI/C ABI 工具子目录
 ├── tests/                    # 核心单元/夹具源码、test.* 测试模块、deps-tests（tests/deps/）及验证脚本
 ├── mcpp/                     # 独立构建视图与多平台消费者包（epoll/host-consumer/android-arm64/darwin-arm64/ios-arm64/windows-x64）
-├── experiments/              # 协议互通测试向量夹具（uot-vector / vision-vector / xudp-vector）
-├── scripts/                  # 代码行数检查、QUIC/BoringSSL/nghttp2 生成、XCFramework 与 pinned-guard 脚本
+├── scripts/                  # 代码行数检查、QUIC/BoringSSL/nghttp2 生成、XCFramework 与构建辅助脚本
 ├── desktop/                  # Linux/macOS/Windows 桌面端与 Slint UI、C++ 桥接及 Desktop CTest
 ├── android/                  # Android App 与 Kotlin CoreBridge
 ├── apple/                    # macOS/iOS Swift Package（NexusCoreBridge，含 EmbeddedCoreBridge）及测试
@@ -65,5 +64,5 @@ Nexus/
 
 1. **依赖单向化**：叶子基础包（`containers`、`functional`、`utility`、`encoding`）仅向 `platform`、核心域包与测试单向输出；`crypto` 仅被 `tls` 和协议内部依赖，不向上泄漏底层头文件或宏定义。
 2. **禁止跨包直含内部源码**：各子包通过各自 `mcpp.toml` 声明的命名模块接口交互，禁止通过相对路径直接将其他目录的 `.cppm`/`.hpp` 加入 `sources` 或使用 `#include`。
-3. **平台条件编译隔离**：Windows/Darwin/iOS/Linux 专属实现通过 `[target.'cfg(...)'.build]` 在 `src/platform/mcpp.toml`、`src/dns/mcpp.toml`、`src/transport/mcpp.toml`、`src/crypto/mcpp.toml` 与根 `mcpp.toml` 中分拆，避免平台 API 与链接选项污染其他端。
-4. **构建与依赖锁定守卫**：依赖变更后通过 `scripts/mcpp-generate-pinned-guard.py`、`tests/mcpp_pinned_deps.py` 与 `tests/mcpp_sidecar_isolation.py` 验证固定归档、模块接口、生成源码列表与 `profile-sidecar`/`profile-embedded` 特性隔离边界。
+3. **平台条件编译隔离**：Windows/Darwin/iOS/Linux 专属实现通过 `[target.'cfg(...)'.build]` 在 `src/platform/mcpp.toml`、`src/dns/mcpp.toml`、`src/crypto/mcpp.toml` 与根 `mcpp.toml` 中分拆，避免平台 API 与链接选项污染其他端。
+4. **构建与依赖锁定守卫**：依赖变更后通过 `tests/mcpp_pinned_deps.py` 与 `tests/mcpp_sidecar_isolation.py` 验证固定归档、模块接口、生成源码列表与 `profile-sidecar`/`profile-embedded` 特性隔离边界。

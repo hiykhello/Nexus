@@ -31,15 +31,15 @@ routing {{
       "slow" path="slow.kdl" format="kdl"
       "terminal" path="terminal.kdl" format="kdl"
   }}
-  tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {{
-    rule action="bypass"
-    rule action="route-options" rule-set="slow" connect-timeout-ms=120
-    rule action="route-options" rule-set="slow" connect-timeout-ms=1000
-    rule action="bypass" rule-set="terminal" outbound="direct" connect-timeout-ms=120
-    rule action="sniff"
-    rule action="reject" rule-set="blocked" domain-source="sniffed"
-    rule action="resolve"
-    rule action="route" outbound="direct"
+  rules sniff-timeout-ms=100 unknown="skip" udp=#true {{
+    - action="bypass"
+    - action="route-options" rule-set="slow" connect-timeout-ms=120
+    - action="route-options" rule-set="slow" connect-timeout-ms=1000
+    - action="bypass" rule-set="terminal" outbound="direct" connect-timeout-ms=120
+    - action="sniff"
+    - action="reject" rule-set="blocked" domain-source="sniffed"
+    - action="resolve"
+    - action="route" outbound="direct"
   }}
   final "direct"
 }}

@@ -20,6 +20,7 @@ from dns_rule_support import DnsPeer, Echo, connect, exact, free_port, nexus_pro
 from httpupgrade_network import origin as deferred_origin
 from httpupgrade_tls_network import PATH, PAYLOAD, RESPONSE, UUID, certificates, client_context, header, server_context
 from grpc_tls_network import untouched_target
+from singbox_version import require_singbox_version
 
 HOST, TARGET = "cover.example", "/nexus%2Dupgrade?ignored=1"
 ALICE = "10111213-1415-1617-1819-1a1b1c1d1e1f"
@@ -322,9 +323,7 @@ def main():
     args = parser.parse_args()
     if not args.self_test and args.binary is None:
         parser.error("binary is required unless --self-test is selected")
-    revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-    if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout:
-        raise RuntimeError("unexpected fixed HTTPUpgrade peer")
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix="nexus-httpupgrade-cli-") as directory, DnsPeer() as dns:
         root = pathlib.Path(directory)
         certificates(root)

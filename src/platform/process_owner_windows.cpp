@@ -62,7 +62,8 @@ namespace platform {
                     auto const& r = tbl->table[i];
                     if (port_host(r.dwLocalPort) != tuple.local_port) continue;
                     bool loc_ok = tuple.local_ip.size == 4 && same_bytes(&r.dwLocalAddr, tuple.local_ip.view());
-                    if (loc_ok && port_host(r.dwRemotePort) == tuple.remote_port) { best_pid = r.dwOwningPid; break; }
+                    bool rem_ok = tuple.remote_ip.size == 0 || (tuple.remote_ip.size == 4 && same_bytes(&r.dwRemoteAddr, tuple.remote_ip.view()));
+                    if (loc_ok && rem_ok && port_host(r.dwRemotePort) == tuple.remote_port) { best_pid = r.dwOwningPid; break; }
                     if ((loc_ok || r.dwLocalAddr == 0) && r.dwRemotePort == 0 && !best_pid) best_pid = r.dwOwningPid;
                 }
             } else {
@@ -71,7 +72,8 @@ namespace platform {
                     auto const& r = tbl->table[i];
                     if (port_host(r.dwLocalPort) != tuple.local_port) continue;
                     bool loc_ok = tuple.local_ip.size == 16 && same_bytes(r.ucLocalAddr, tuple.local_ip.view());
-                    if (loc_ok && port_host(r.dwRemotePort) == tuple.remote_port) { best_pid = r.dwOwningPid; break; }
+                    bool rem_ok = tuple.remote_ip.size == 0 || (tuple.remote_ip.size == 16 && same_bytes(r.ucRemoteAddr, tuple.remote_ip.view()));
+                    if (loc_ok && rem_ok && port_host(r.dwRemotePort) == tuple.remote_port) { best_pid = r.dwOwningPid; break; }
                     if ((loc_ok || zero_bytes(r.ucLocalAddr, 16)) && r.dwRemotePort == 0 && !best_pid) best_pid = r.dwOwningPid;
                 }
             }

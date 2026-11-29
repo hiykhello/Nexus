@@ -14,8 +14,8 @@ from principal_limits_network import socks_auth, usage
 
 def config(root, front, quota, ordered):
     path = root / "mixed.kdl"
-    program = '''tcp-program unknown="skip" sniff-timeout-ms=500 udp=#true {
-  rule action="route" outbound="direct"
+    program = '''rules unknown="skip" sniff-timeout-ms=500 udp=#true {
+  - action="route" outbound="direct"
  }''' if ordered else ""
     path.write_text(f'''schema-version 1
 role "client"

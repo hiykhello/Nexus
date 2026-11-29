@@ -9,13 +9,12 @@ import sys
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
 
 def main():
     binary = pathlib.Path(sys.argv[1]).resolve()
-    revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-    if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout:
-        raise RuntimeError("unexpected sing-box revision")
+    require_singbox_version()
     reservations = [socket.socket() for _ in range(3)]
     for sock in reservations:
         sock.bind(("127.0.0.1", 0))

@@ -10,12 +10,11 @@ import tempfile
 import time
 from pathlib import Path
 from dns_rule_support import DnsPeer, Echo, datagram_request, free_port, nexus_process, ss_client
+from singbox_version import require_singbox_version
 
 
 def main(binary):
-    revision = '824dbcfb4dd0a95921840b1737b950cde590241e'
-    if f'Revision: {revision}' not in subprocess.run(['sing-box', 'version'], check=True, capture_output=True, text=True).stdout:
-        raise RuntimeError('unexpected sing-box revision')
+    require_singbox_version()
     with tempfile.TemporaryDirectory() as directory, Echo() as echo, DnsPeer() as dns:
         root = Path(directory)
         key = bytes(range(16)); password = base64.b64encode(key).decode()
@@ -45,7 +44,7 @@ inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={front}; method 
 outbound "direct" type="direct"
 outbound "edge" type="vless" {{ server host="127.0.0.1" port={upstream}; authentication {{ uuid-file "{root / 'uuid'}"; }}; tls {{ server-name "cover.example"; ca-file "{root / 'cert'}"; verify #true; }} }}
 dns {{ servers {{ udp "resolver" host="127.0.0.1" port={dns.port}; }}; final "resolver"; strategy "ipv4_only"; disable-cache #true; }}
-routing {{ tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {{ rule action="resolve"; rule action="route" outbound="edge"; }}; final "edge"; }}
+routing {{ rules sniff-timeout-ms=100 unknown="skip" udp=#true {{ - action="resolve"; - action="route" outbound="edge"; }}; final "edge"; }}
 ''')
             with nexus_process(binary, str(root / 'config.kdl')):
                 # Each client uses a distinct sing-box config path.

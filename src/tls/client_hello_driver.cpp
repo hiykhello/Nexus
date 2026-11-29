@@ -6,9 +6,9 @@ namespace tls {
         std::unique_ptr<quic::EchClient> ech,std::optional<crypto::Bytes> initial_outer) noexcept
         : exchange_(std::move(exchange)),stream_(std::move(stream)),ech_(std::move(ech)),initial_outer_(std::move(initial_outer)) {}
     ClientHelloDriver::ClientHelloDriver(ClientHelloDriver&& other) noexcept
-        : exchange_(std::move(other.exchange_)),verifier_(std::move(other.verifier_)),authenticated_(other.authenticated_),stream_(std::move(other.stream_)),ech_(std::move(other.ech_)),initial_outer_(std::move(other.initial_outer_)) { other.authenticated_=false; }
+        : exchange_(std::move(other.exchange_)),verifier_(std::move(other.verifier_)),authenticated_(other.authenticated_),stream_(std::move(other.stream_)),ech_(std::move(other.ech_)),initial_outer_(std::move(other.initial_outer_)),retry_outer_(std::move(other.retry_outer_)),ech_rejected_(other.ech_rejected_),ech_public_name_(std::move(other.ech_public_name_)) { other.authenticated_=false; other.ech_rejected_=false; }
     auto ClientHelloDriver::operator=(ClientHelloDriver&& other) noexcept -> ClientHelloDriver& {
-        if (this!=&other) { exchange_=std::move(other.exchange_); verifier_=std::move(other.verifier_); authenticated_=other.authenticated_; stream_=std::move(other.stream_); ech_=std::move(other.ech_); initial_outer_=std::move(other.initial_outer_); other.authenticated_=false; } return *this;
+        if (this!=&other) { exchange_=std::move(other.exchange_); verifier_=std::move(other.verifier_); authenticated_=other.authenticated_; stream_=std::move(other.stream_); ech_=std::move(other.ech_); initial_outer_=std::move(other.initial_outer_); retry_outer_=std::move(other.retry_outer_); ech_rejected_=other.ech_rejected_; ech_public_name_=std::move(other.ech_public_name_); other.authenticated_=false; other.ech_rejected_=false; } return *this;
     }
     auto ClientHelloDriver::create(ClientHello hello,std::uint16_t group) -> std::expected<ClientHelloDriver,ClientHelloDriverError> {
         return create(std::move(hello),group ? std::span<std::uint16_t const>(&group,1) : std::span<std::uint16_t const>{});
@@ -34,7 +34,7 @@ namespace tls {
     }
     auto ClientHelloDriver::initial_sent() -> std::expected<void,ClientHelloDriverError> {
         auto result=exchange_.initial_sent();
-        if (result) initial_outer_.reset();
+        if (result && !ech_) initial_outer_.reset();
         return result;
     }
 

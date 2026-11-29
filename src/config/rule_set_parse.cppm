@@ -74,9 +74,9 @@ export namespace config::kdl {
         return {};
     }
 
-    inline auto parse_rule_set_spec(Node const& child) -> std::expected<std::pair<std::string, BlockRules>, std::string> {
-        auto name = argument(child);
-        if (!name || !valid_name(*name)) return error("invalid rule-set name");
+    inline auto parse_rule_set_entry(Node const& child, std::string_view name)
+        -> std::expected<std::pair<std::string, BlockRules>, std::string> {
+        if (!valid_name(name)) return error("invalid rule-set name");
         auto type = text_property(child, "type");
         auto path = text_property(child, "path");
         auto url = text_property(child, "url");
@@ -112,7 +112,7 @@ export namespace config::kdl {
             doc.push_back(std::move(ver));
             for (auto const& c : child.children) doc.push_back(c);
             if (auto encoded = g::write_kdl(doc)) spec.inline_kdl = std::move(*encoded);
-            return std::pair{*name, std::move(spec)};
+            return std::pair{std::string(name), std::move(spec)};
         }
         if (url) {
             if (path || (type && *type != "remote") || !url->starts_with("https://") || url->size() > 2048 ||
@@ -127,7 +127,7 @@ export namespace config::kdl {
             if (client) spec.http_client = *client;
             if (sha256) spec.sha256 = normalize_sha256_hex(*sha256);
             spec.update_interval_ms = static_cast<std::uint32_t>(interval.value_or(3600000));
-            return std::pair{*name, std::move(spec)};
+            return std::pair{std::string(name), std::move(spec)};
         }
         if ((type && *type != "local") || !path || path->empty() || path->contains('\0') || !parsed_fmt ||
             child.properties.size() != 2u + bool(type))
@@ -135,6 +135,12 @@ export namespace config::kdl {
         BlockRules spec{};
         spec.path = *path;
         spec.format = *parsed_fmt;
-        return std::pair{*name, std::move(spec)};
+        return std::pair{std::string(name), std::move(spec)};
+    }
+
+    inline auto parse_rule_set_spec(Node const& child) -> std::expected<std::pair<std::string, BlockRules>, std::string> {
+        auto name = argument(child);
+        if (!name) return error("invalid rule-set name");
+        return parse_rule_set_entry(child, *name);
     }
 }

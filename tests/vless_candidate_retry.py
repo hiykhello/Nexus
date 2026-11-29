@@ -15,8 +15,8 @@ from httpupgrade_tls_network import RESPONSE, header
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('binary',type=pathlib.Path)
-parser.add_argument('mode',choices=('retry','blocked','partial','stop'),default='retry',nargs='?',
-                    help='partial requires the dedicated NEXUS_TEST_VLESS_PARTIAL_REQUEST build')
+parser.add_argument('mode',choices=('retry','blocked','stop'),default='retry',nargs='?',
+                    help='candidate retry mode: retry, blocked, or stop')
 parser.add_argument('--httpupgrade',action='store_true')
 parser.add_argument('--workers',type=int,choices=(1,2),default=1)
 parser.add_argument('--failure',choices=('status','framing','alpn'),default='status',
@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix="nexus-vless-candidate-") as directory:
         dns.bind(("127.0.0.1",0)); dns.settimeout(5)
         origin.bind(("127.0.0.2",0)); origin.listen(1); origin.settimeout(5)
         reserve.bind(("127.0.0.1",0)); closed=reserve.getsockname()[1]; reserve.close()
-        if mode in ("partial", "stop") or args.httpupgrade:
+        if mode == "stop" or args.httpupgrade:
             tls_listener.bind(("127.0.0.1",0)); tls_listener.listen(1); tls_listener.settimeout(5)
             closed=tls_listener.getsockname()[1]
         with socket.socket() as reservation:
@@ -88,46 +88,37 @@ routing {{ rulesets {{ first path="{rules}" format="kdl"; {block_route} }}; rule
                         while raw.recv(4096): pass
                 except Exception as exc: errors.append(exc)
             tls_thread=threading.Thread(target=stalled_tls_peer); tls_thread.start()
-        if mode=="partial" or args.httpupgrade:
+        if args.httpupgrade:
             def tls_peer():
                 try:
                     context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); context.minimum_version=ssl.TLSVersion.TLSv1_3
-                    # The client deliberately closes after its partial request.
-                    # Do not let post-handshake tickets turn the EOF check into
-                    # a write to that already-closed connection.
                     context.num_tickets=0
-                    if args.httpupgrade and (args.failure!='alpn' or mode not in ('retry','blocked')):
+                    if args.failure!='alpn' or mode not in ('retry','blocked'):
                         context.set_alpn_protocols(['http/1.1'])
                     context.load_cert_chain(cert,key)
                     with tls_listener.accept()[0] as raw:
                         raw.settimeout(5)
                         with context.wrap_socket(raw,server_side=True) as tls:
-                            if args.httpupgrade:
-                                if args.failure=='alpn' and mode in ('retry','blocked'):
-                                    if tls.selected_alpn_protocol() is not None or tls.recv(1): raise RuntimeError('ALPN rejection sent Upgrade/VLESS bytes')
-                                    return
-                                wire=header(tls)
-                                if tls.selected_alpn_protocol()!='http/1.1' or not wire.startswith(f'GET {TARGET} HTTP/1.1\r\nHost: {HOST}\r\n'.encode()):
-                                    raise RuntimeError('candidate did not receive the configured TLS Upgrade')
-                                if mode=='stop':
-                                    tls.sendall(b'HTTP/1.1 101 Switching Protocols\r\n')
-                                    handshake_started.set()
-                                    if tls.recv(1): raise RuntimeError('stopped partial Upgrade sent VLESS')
-                                    return
-                                if mode in ('retry','blocked'):
-                                    rejected=RESPONSE.replace(b' 101 ',b' 403 ') if args.failure=='status' else RESPONSE[:-2]+b'Content-Length: 1\r\n\r\n'
-                                    tls.sendall(rejected)
-                                    if tls.recv(1): raise RuntimeError('failed Upgrade candidate received VLESS identity')
-                                    return
-                                tls.sendall(RESPONSE)
-                            if exact(tls,8)!=b"\x00"+bytes(range(7)): raise RuntimeError("incorrect partial request")
-                            try: remaining=tls.recv(1024)
-                            except (ConnectionResetError,ssl.SSLError): remaining=b""
-                            if remaining: raise RuntimeError("unexpected remaining VLESS data")
+                            if args.failure=='alpn' and mode in ('retry','blocked'):
+                                if tls.selected_alpn_protocol() is not None or tls.recv(1): raise RuntimeError('ALPN rejection sent Upgrade/VLESS bytes')
+                                return
+                            wire=header(tls)
+                            if tls.selected_alpn_protocol()!='http/1.1' or not wire.startswith(f'GET {TARGET} HTTP/1.1\r\nHost: {HOST}\r\n'.encode()):
+                                raise RuntimeError('candidate did not receive the configured TLS Upgrade')
+                            if mode=='stop':
+                                tls.sendall(b'HTTP/1.1 101 Switching Protocols\r\n')
+                                handshake_started.set()
+                                if tls.recv(1): raise RuntimeError('stopped partial Upgrade sent VLESS')
+                                return
+                            if mode in ('retry','blocked'):
+                                rejected=RESPONSE.replace(b' 101 ',b' 403 ') if args.failure=='status' else RESPONSE[:-2]+b'Content-Length: 1\r\n\r\n'
+                                tls.sendall(rejected)
+                                if tls.recv(1): raise RuntimeError('failed Upgrade candidate received VLESS identity')
+                                return
+                            tls.sendall(RESPONSE)
                 except Exception as exc: errors.append(exc)
             tls_thread=threading.Thread(target=tls_peer); tls_thread.start()
         env=os.environ.copy()
-        if mode=="partial": env["NEXUS_TEST_VLESS_PARTIAL_REQUEST"]="1"
         process=subprocess.Popen([binary,"run","--config",config],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,env=env)
         try:
             deadline=time.monotonic()+5
@@ -154,7 +145,7 @@ routing {{ rulesets {{ first path="{rules}" format="kdl"; {block_route} }}; rule
                     reply=None
                 else:
                     reply=exact(client,10)
-                if blocked or mode=="partial":
+                if blocked:
                     if reply[:2]==b"\x05\x00": raise RuntimeError("blocked second address was connected")
                     origin.settimeout(.3)
                     try:
@@ -162,7 +153,7 @@ routing {{ rulesets {{ first path="{rules}" format="kdl"; {block_route} }}; rule
                         raise RuntimeError("blocked origin received a connection")
                     except TimeoutError: pass
                 elif mode!="stop" and reply[:2]!=b"\x05\x00": raise RuntimeError("candidate retry failed")
-                if not blocked and mode not in ("partial", "stop"):
+                if not blocked and mode!="stop":
                   with origin.accept()[0] as peer:
                     peer.settimeout(5); client.sendall(b"request")
                     if exact(peer,7)!=b"request": raise RuntimeError("wrong upload")
@@ -178,5 +169,5 @@ routing {{ rulesets {{ first path="{rules}" format="kdl"; {block_route} }}; rule
             thread.join(timeout=6)
             if tls_thread: tls_thread.join(timeout=6)
         if process.returncode!=0: raise RuntimeError(process.stderr.read().decode())
-print(("stalled VLESS handshake stopped without retry" if mode=="stop" else "partial request did not retry" if mode=="partial" else "blocked next address rejected" if blocked else "VLESS pre-request failure retries the next routed DNS address")+
+print(("stalled VLESS handshake stopped without retry" if mode=="stop" else "blocked next address rejected" if blocked else "VLESS pre-request failure retries the next routed DNS address")+
       f': transport={"httpupgrade" if args.httpupgrade else "TLS"}, workers={args.workers}, failure={args.failure}')

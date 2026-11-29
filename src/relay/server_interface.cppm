@@ -66,27 +66,18 @@ export namespace relay {
         // Pending DNS tasks borrow this worker-local state until context shutdown.
         std::unique_ptr<DnsState> dns;
         std::unique_ptr<LocalDnsState> local_dns;
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_GROUP)
-        // The generation owner outlives all servers and their tasks.
-        dns_hp_experiment::GroupSnapshot* dns_group = nullptr;
-        std::size_t dns_group_index = 0, dns_reader_base = 0;
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
-        dns_hp_experiment::Coordinator* dns_coordinator = nullptr;
 #ifdef NEXUS_DNS_SHARED
+        // The generation owner outlives all servers and their tasks.
+        dns_shared::GroupSnapshot* dns_group = nullptr;
+        std::size_t dns_group_index = 0, dns_reader_base = 0;
+        dns_shared::Coordinator* dns_coordinator = nullptr;
 #ifdef NEXUS_DNS_RESPONSE
         dns::ResponseCache* dns_response_cache = nullptr;
 #endif
-#endif
-        dns_hp_experiment::ViewRegistry* dns_view_registry = nullptr;
-#ifdef NEXUS_DNS_SHARED
-        dns_hp_experiment::LocalViewRegistry* dns_local_registry = nullptr;
-#endif
-        std::vector<dns_hp_experiment::ViewRegistry::Profile> dns_profiles;
+        dns_shared::ViewRegistry* dns_view_registry = nullptr;
+        dns_shared::LocalViewRegistry* dns_local_registry = nullptr;
+        std::vector<dns_shared::ViewRegistry::Profile> dns_profiles;
         bool dns_optimistic = false;
-#endif
-#ifdef NEXUS_TEST_DNS_GROUP_REFRESH
-        dns::detail::RefreshBudget* dns_refresh_budget = nullptr;
-#endif
 #endif
         // Session coroutines also borrow the policy and credentials.
         rules::RouteProgram policy;
@@ -331,20 +322,6 @@ export namespace relay {
 #endif
         Server(Server const&) = delete;
         auto operator=(Server const&) -> Server& = delete;
-
-#ifdef NEXUS_TEST_DNS_GROUP
-        [[nodiscard]] auto set_dns_group_for_test(dns_hp_experiment::GroupSnapshot& owner, std::size_t group, std::size_t reader_base
-#ifdef NEXUS_TEST_DNS_GROUP_REFRESH
-            , dns::detail::RefreshBudget* refresh_budget = nullptr
-#endif
-            )
-            -> std::expected<void, std::error_code>;
-#ifdef NEXUS_TEST_DNS_COORDINATOR
-        // Fixture generation owns both objects until every worker has drained.
-        [[nodiscard]] auto set_dns_coordinator_for_test(dns_hp_experiment::Coordinator&,
-            dns_hp_experiment::ViewRegistry&, bool optimistic = false) -> std::expected<void, std::error_code>;
-#endif
-#endif
 
         [[nodiscard]] auto set_block_rules(std::string_view data, RuleFormat format) -> std::expected<void, std::string>;
         [[nodiscard]] auto set_route(std::optional<std::string_view> data, RuleFormat format, RouteAction action, RouteAction fallback) -> std::expected<void, std::string>;

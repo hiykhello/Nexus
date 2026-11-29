@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from dns_rule_support import DnsPeer, free_port, nexus_process, ss_client
+from singbox_version import require_singbox_version
 
 
 def fragments(fixture):
@@ -66,15 +67,15 @@ class Scenario:
     def configure(self, allow=False, resolve=None, timeout=500):
         action = 'route' if allow else 'reject'
         outbound = ' outbound="direct"' if allow else ''
-        rules = ['rule action="sniff"',
-                 f'rule action="{action}" rule-set="name" domain-source="sniffed"{outbound}']
+        rules = ['- action="sniff"',
+                 f'- action="{action}" rule-set="name" domain-source="sniffed"{outbound}']
         if resolve == 'before':
-            rules.insert(0, 'rule action="resolve"')
+            rules.insert(0, '- action="resolve"')
         elif resolve == 'after':
             # Place resolution after sniff but before the terminal match, so
             # an allowed match also exercises the suspended DNS continuation.
-            rules.insert(1, 'rule action="resolve"')
-        rules.append('rule action="route" outbound="direct"')
+            rules.insert(1, '- action="resolve"')
+        rules.append('- action="route" outbound="direct"')
         path = self.root / 'config.kdl'
         path.write_text(f'''schema-version 1
 role "server"
@@ -82,7 +83,7 @@ workers 2
 inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={self.front}; method "2022-blake3-aes-128-gcm"; key-file "{self.root / 'key'}"; }}
 outbound "direct" type="direct"
 dns {{ servers {{ udp "resolver" host="127.0.0.1" port={self.dns.port}; }}; final "resolver"; strategy "ipv4_only"; disable-cache #true; }}
-routing {{ rulesets {{ "name" path="rule.kdl" format="kdl"; }}; tcp-program sniff-timeout-ms={timeout} unknown="skip" udp=#true {{ {'; '.join(rules)}; }}; final "direct"; }}
+routing {{ rulesets {{ "name" path="rule.kdl" format="kdl"; }}; rules sniff-timeout-ms= udp=#false{timeout} unknown="skip" udp=#true {{ {'; '.join(rules)}; }}; final "direct"; }}
 ''')
         return path
 
@@ -172,10 +173,7 @@ def main():
     parser.add_argument('--case', choices=('numeric', 'dns', 'lifecycle', 'all'), default='all')
     parser.add_argument("--protocol", action="store_true")
     args = parser.parse_args()
-    revision = '824dbcfb4dd0a95921840b1737b950cde590241e'
-    version = subprocess.run(['sing-box', 'version'], check=True, capture_output=True, text=True).stdout
-    if f'Revision: {revision}' not in version:
-        raise RuntimeError('unexpected sing-box revision')
+    require_singbox_version()
     first, second = fragments(args.fixture)
     with tempfile.TemporaryDirectory() as directory, DnsPeer() as dns, \
             socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as origin, \

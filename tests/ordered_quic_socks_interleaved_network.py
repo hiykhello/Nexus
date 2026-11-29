@@ -51,15 +51,15 @@ def configure(root, front, a, b, unknown='reject', early=False, repeated=False):
     if early:
         # Remembered results belong to this packet's sniff action. If a queued
         # result leaks into its initial input, these rules reject it too early.
-        rules.extend(f'rule action="reject" rule-set="{name}" domain-source="sniffed"'
+        rules.extend(f'- action="reject" rule-set="{name}" domain-source="sniffed"'
                      for name in ('a', 'b'))
-    rules.append('rule action="sniff"')
+    rules.append('- action="sniff"')
     if repeated:
-        rules.append('rule action="sniff"')
+        rules.append('- action="sniff"')
     for name, action in (('a', a), ('b', b)):
         outbound = ' outbound="direct"' if action == 'route' else ''
-        rules.append(f'rule action="{action}" rule-set="{name}" domain-source="sniffed"{outbound}')
-    rules.append('rule action="route" outbound="direct"' if unknown == 'route' else 'rule action="reject"')
+        rules.append(f'- action="{action}" rule-set="{name}" domain-source="sniffed"{outbound}')
+    rules.append('- action="route" outbound="direct"' if unknown == 'route' else '- action="reject"')
     path = root / 'config.kdl'
     path.write_text(f'''schema-version 1
 role "client"
@@ -70,7 +70,7 @@ routing {{
      "a" path="a.kdl" format="kdl"
      "b" path="b.kdl" format="kdl"
  }}
- tcp-program sniff-timeout-ms=1000 unknown="skip" udp=#true {{ {'; '.join(rules)}; }}
+ rules sniff-timeout-ms=1000 unknown="skip" udp=#true {{ {'; '.join(rules)}; }}
  final "direct"
 }}
 ''')
@@ -168,19 +168,19 @@ def cursor_dns(binary, root, front, packets, origin):
     with ControlledDns() as dns:
         for complete in (True, False):
             config = root / 'config.kdl'
-            terminal = ('rule action="route" rule-set="a" domain-source="sniffed" outbound="direct"; rule action="reject";'
-                        if complete else 'rule action="reject" rule-set="a" domain-source="sniffed"; rule action="route" outbound="direct";')
+            terminal = ('- action="route" rule-set="a" domain-source="sniffed" outbound="direct"; - action="reject";'
+                        if complete else '- action="reject" rule-set="a" domain-source="sniffed"; - action="route" outbound="direct";')
             config.write_text(f'''schema-version 1
 role "client"
 inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 outbound "direct" type="direct"
 dns {{ servers {{ udp "resolver" host="127.0.0.1" port={dns.socket.getsockname()[1]}; }}; final "resolver"; strategy "ipv4_only"; disable-cache #true; }}
-routing {{ rulesets {{ "a" path="a.kdl" format="kdl"; }}; tcp-program sniff-timeout-ms=1000 unknown="skip" udp=#true {{
- rule action="resolve"
- rule action="reject" rule-set="a" domain-source="sniffed"
- rule action="sniff"
- rule action="resolve"
- rule action="sniff"
+routing {{ rulesets {{ "a" path="a.kdl" format="kdl"; }}; rules sniff-timeout-ms=1000 unknown="skip" udp=#true {{
+ - action="resolve"
+ - action="reject" rule-set="a" domain-source="sniffed"
+ - action="sniff"
+ - action="resolve"
+ - action="sniff"
  {terminal}
 }}; final "direct"; }}
 ''')

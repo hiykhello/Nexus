@@ -22,14 +22,14 @@ outbound "direct" type="direct"
 dns {{
     server "upstream" type="udp" host="127.0.0.1" port={origin.port}
     rule inbound="local" source-interface="nxclienthost" domain="accepted.test" action="route" server="upstream"
-    rule action="reject"
+    - action="reject"
     final "upstream"
 }}
 routing {{
     rulesets {{ "target" path="target.kdl" format="kdl"; }}
-    tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {{
-        rule action="hijack-dns" rule-set="target"
-        rule action="reject"
+    rules sniff-timeout-ms=100 unknown="skip" udp=#true {{
+        - action="hijack-dns" rule-set="target"
+        - action="reject"
     }}
     final "direct"
 }}

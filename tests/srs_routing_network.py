@@ -7,12 +7,10 @@ import subprocess
 import sys
 import tempfile
 from dns_rule_support import DnsPeer, Echo, datagram_request, free_port, nexus_process, ss_client, stream_request, udp_client
+from singbox_version import require_singbox_version
 
 binary = pathlib.Path(sys.argv[1]).resolve()
-revision = '824dbcfb4dd0a95921840b1737b950cde590241e'
-if f'Revision: {revision}' not in subprocess.run(['sing-box', 'version'], check=True, capture_output=True, text=True).stdout:
-    raise RuntimeError('unexpected sing-box revision')
-
+require_singbox_version()
 for ordered in (False, True):
     with tempfile.TemporaryDirectory(prefix='nexus-srs-route-') as directory, DnsPeer() as dns, Echo() as origin:
         root = pathlib.Path(directory)
@@ -40,7 +38,7 @@ for ordered in (False, True):
         front, ss = free_port(), free_port()
         while ss == front:
             ss = free_port()
-        rule = ('tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true { rule action="reject" rule-set="deny"; rule action="reject" rule-set="source"; rule action="reject" rule-set="source" ip-cidr-match-source=#true; }'
+        rule = ('rules sniff-timeout-ms=100 unknown="skip" udp=#true { - action="reject" rule-set="deny"; - action="reject" rule-set="source"; - action="reject" rule-set="source" ip-cidr-match-source=#true; }'
                 if ordered else 'rules { - rule-set="deny" to="reject"; - rule-set="source" to="reject"; - rule-set="source" to="reject" ip-cidr-match-source=#true; }')
         config = root / 'config.kdl'
         config.write_text(f'''schema-version 1

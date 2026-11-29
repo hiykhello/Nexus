@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
 def reserve():
     with socket.socket() as sock:
@@ -414,9 +415,7 @@ def main():
     parser.add_argument("--trojan", action="store_true", help="include Trojan in the combined graph")
     args = parser.parse_args()
     binary = args.binary.resolve()
-    revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-    if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout:
-        raise RuntimeError("unexpected sing-box revision")
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix="nexus-detour-") as directory:
         root = pathlib.Path(directory)
         cert, key, uuid, psk = (root / name for name in ("cert", "key", "uuid", "psk"))

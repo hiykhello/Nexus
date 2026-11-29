@@ -35,7 +35,7 @@ def exercise(binary, ordered):
                         '-out',str(root/'cert'),'-days','1','-subj','/CN=localhost'],check=True,
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         (root/'key').chmod(0o600);(root/'password').write_text('secret');(root/'password').chmod(0o600)
-        program='tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true { rule action="resolve"; rule action="route" outbound="direct"; };' if ordered else ''
+        program='rules sniff-timeout-ms=100 unknown="skip" udp=#true { - action="resolve"; - action="route" outbound="direct"; };' if ordered else ''
         config=root/'config.kdl'
         config.write_text(f'''schema-version 1
 role "server"

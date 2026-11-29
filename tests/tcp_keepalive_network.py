@@ -12,6 +12,7 @@ import tempfile
 import threading
 
 from detour_network import Dns, configuration, exact, exchange, running, socks
+from singbox_version import require_singbox_version
 
 
 SETTINGS = "tcp-keepalive #true; tcp-keepalive-idle-seconds 17; tcp-keepalive-interval-seconds 3; tcp-keepalive-count 5;"
@@ -176,9 +177,7 @@ def main():
         preparation_failure(binary, root)
         if args.protocol == "direct":
             return
-        revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-        if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout:
-            raise RuntimeError("unexpected sing-box revision")
+        require_singbox_version()
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", root / "key", "-out", root / "cert",
                         "-subj", "/CN=cover.example", "-addext", "subjectAltName=DNS:cover.example", "-days", "1"],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

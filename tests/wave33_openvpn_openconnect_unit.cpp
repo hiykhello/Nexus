@@ -265,11 +265,12 @@ namespace {
         auto ping_wire = cli_data.seal_data_v2(ping_magic);
         auto srv_ping = server.on_wire_packet(*ping_wire, 1110, 1700000102u);
         require(srv_ping && srv_ping->keepalive_received && srv_ping->ip_packets.empty(), "server detected OpenVPN ping_magic");
+        std::vector<std::uint8_t> occ_pkt(occ_magic.begin(), occ_magic.end()); occ_pkt.push_back(0x00);
+        auto srv_occ = server.on_wire_packet(*cli_data.seal_data_v2(occ_pkt), 1115, 1700000103u);
+        require(srv_occ && !srv_occ->keepalive_received && srv_occ->ip_packets.empty(), "server dropped OpenVPN OCC frame");
 
         auto s2c_wire = server.seal_ip_packet(ip_c2s);
-        require(s2c_wire.has_value(), "server seal P_DATA_V2");
-        auto cli_opened = cli_data.open_data_v2(*s2c_wire);
-        require(cli_opened && *cli_opened == ip_c2s, "client decrypted S2C IP packet");
+        require(s2c_wire && cli_data.open_data_v2(*s2c_wire) == ip_c2s, "server/client S2C P_DATA_V2 round-trip");
     }
 
     auto test_openconnect_mtls_dtls_and_fallback() -> void {
@@ -474,17 +475,17 @@ namespace {
         require(cfg->openconnect_outbounds.size() == 1 && cfg->openconnect_outbounds[0].config.dtls &&
                 !cfg->openconnect_outbounds[0].config.dtls_fallback, "OpenConnect KDL dtls/dtls-fallback fields");
         // P1-B: fail closed on outbound client-cert-file/client-key-file when client TLS mTLS is unavailable.
-        require(!config::parse_kdl(
-            "schema-version 1\nrole \"client\"\n"
-            "inbounds { inbound \"in\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; }; }\n"
-            "outbounds { outbound \"direct\" type=\"direct\"; outbound \"oc\" type=\"openconnect\" { server host=\"gw.example\" port=443; tls { server-name \"gw.example\"; ca-file \"/etc/nexus/ca.pem\"; client-cert-file \"/etc/nexus/cli.crt\"; client-key-file \"/etc/nexus/cli.key\"; }; }; }\n"
-            "routing { final \"oc\"; }\n").has_value(), "P1-B reject outbound mTLS client-cert fail-closed");
-        // P2-B3: fail closed on OpenConnect detour + dtls #true + dtls-fallback #false.
-        require(!config::parse_kdl(
-            "schema-version 1\nrole \"client\"\n"
-            "inbounds { inbound \"in\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; }; }\n"
-            "outbounds { outbound \"direct\" type=\"direct\"; outbound \"oc\" type=\"openconnect\" { server host=\"gw.example\" port=443; dtls #true; dtls-fallback #false; detour \"direct\"; authentication cookie-file=\"/etc/nexus/oc.ck\"; tls { server-name \"gw.example\"; ca-file \"/etc/nexus/ca.pem\"; }; }; }\n"
-            "routing { final \"oc\"; }\n").has_value(), "P2-B3 reject OpenConnect detour with strict DTLS");
+        constexpr std::string_view pfx = "schema-version 1\nrole \"client\"\ninbounds { inbound \"in\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; }; }\n";
+        require(!config::parse_kdl(std::string(pfx) +
+            "outbounds { outbound \"direct\" type=\"direct\"; outbound \"oc\" type=\"openconnect\" { server host=\"gw.example\" port=443; tls { server-name \"gw.example\"; ca-file \"/etc/nexus/ca.pem\"; client-cert-file \"/etc/nexus/cli.crt\"; client-key-file \"/etc/nexus/cli.key\"; }; }; }\nrouting { final \"oc\"; }\n").has_value(),
+            "P1-B reject outbound mTLS client-cert fail-closed");
+        // P2-B3: fail closed on OpenConnect TCP detour + strict DTLS; allow direct detour (physical sockets).
+        require(!config::parse_kdl(std::string(pfx) +
+            "outbounds { outbound \"direct\" type=\"direct\"; outbound \"hop\" type=\"socks5\" { server host=\"127.0.0.1\" port=1081; }; outbound \"oc\" type=\"openconnect\" { server host=\"gw.example\" port=443; dtls #true; dtls-fallback #false; detour \"hop\"; authentication cookie-file=\"/etc/nexus/oc.ck\"; tls { server-name \"gw.example\"; ca-file \"/etc/nexus/ca.pem\"; }; }; }\nrouting { final \"oc\"; }\n").has_value(),
+            "P2-B3 reject OpenConnect TCP detour with strict DTLS");
+        require(config::parse_kdl(std::string(pfx) +
+            "outbounds { outbound \"direct\" type=\"direct\"; outbound \"oc\" type=\"openconnect\" { server host=\"gw.example\" port=443; dtls #true; dtls-fallback #false; detour \"direct\"; authentication cookie-file=\"/etc/nexus/oc.ck\"; tls { server-name \"gw.example\"; ca-file \"/etc/nexus/ca.pem\"; }; }; }\nrouting { final \"oc\"; }\n").has_value(),
+            "P2-B3 allow OpenConnect direct detour with strict DTLS");
     }
 }
 

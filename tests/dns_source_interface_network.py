@@ -48,9 +48,9 @@ dns {{
 }}
 routing {{
     rulesets {{ "target" path="target.kdl" format="kdl"; }}
-    tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {{
-        rule action="hijack-dns" rule-set="target"
-        rule action="reject"
+    rules sniff-timeout-ms=100 unknown="skip" udp=#true {{
+        - action="hijack-dns" rule-set="target"
+        - action="reject"
     }}
     final "direct"
 }}

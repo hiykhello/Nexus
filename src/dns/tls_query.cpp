@@ -90,6 +90,7 @@ namespace dns {
             std::deque<std::shared_ptr<Request>> writes_;
             std::bitset<65536> used_;
             std::size_t transactions_=0;
+            std::uint64_t served_epoch_=0;
             capy::async_event writer_changed_;
             Clock::time_point idle_since_{};
             bool started_=false, quiescing_=false, closed_=false, served_=false;
@@ -125,6 +126,7 @@ namespace dns {
                     if (it!=std::prev(pending_.end())) *it=std::move(pending_.back());
                     pending_.pop_back();
                     served_=true;
+                    ++served_epoch_;
                     if (pending_.empty()) {
                         quiescing_=true;
                         writer_changed_.set();
@@ -149,7 +151,7 @@ namespace dns {
                     auto bytes=std::move(request->outgoing);
                     // Once writing starts, frame integrity belongs to the
                     // connection. A waiter's timeout cannot interrupt it.
-                    auto deadline=Clock::now()+5s;
+                    auto deadline=std::min(request->deadline,Clock::now()+5s);
                     auto sent=routed_ ? co_await routed_->send(bytes,deadline) : co_await stream_->send(bytes,deadline);
                     if (!sent) {
                         close(Error::transport);
@@ -186,6 +188,8 @@ namespace dns {
 
             [[nodiscard]] auto idle() const noexcept -> bool {return !started_;}
             [[nodiscard]] auto reusable() const noexcept -> bool {return served_;}
+            [[nodiscard]] auto pending_count() const noexcept -> std::size_t {return pending_.size();}
+            [[nodiscard]] auto served_epoch() const noexcept -> std::uint64_t {return served_epoch_;}
             [[nodiscard]] auto evict(Clock::time_point now) const noexcept -> bool {
                 return idle() && (closed_ || transactions_>=max_transactions || now>=idle_since_+15s);
             }
@@ -306,8 +310,10 @@ namespace dns {
                     auto connection=pool.acquire(context,profile,endpoint);
                     if (!connection) co_return std::unexpected(Error::budget_exhausted);
                     bool retryable=connection->reusable();
+                    auto const epoch_before=connection->served_epoch();
                     auto request=std::make_shared<Request>(std::move(frame),deadline);
                     connection->submit(request,id);
+                    bool const check_liveness=retryable && !retried && connection->pending_count()==1;
                     struct Registration {
                         TlsConnection& connection;
                         std::shared_ptr<Request> const& request;
@@ -315,8 +321,23 @@ namespace dns {
                     } registration{*connection,request};
                     std::stop_callback cancellation(stop,[&request]() noexcept {request->wake.set();});
                     connection->start(context,connection);
-                    auto [error]=co_await corosio::timeout(request->wake.wait(),deadline);
+                    auto const wait_deadline=check_liveness ? std::min(deadline,Clock::now()+2s) : deadline;
+                    auto [error]=co_await corosio::timeout(request->wake.wait(),wait_deadline);
                     if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
+                    if (check_liveness && capy::is_timeout(error) && !request->result && Clock::now()<deadline) {
+                        if (connection->served_epoch()==epoch_before) {
+                            connection->close(Error::transport);
+                            continue;
+                        }
+                        request->wake.clear();
+                        if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
+                        error={};
+                        if (!request->result) {
+                            auto [wait_error]=co_await corosio::timeout(request->wake.wait(),deadline);
+                            error=wait_error;
+                        }
+                        if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
+                    }
                     if (Clock::now()>=deadline || capy::is_timeout(error)) co_return std::unexpected(Error::timeout);
                     if (error) co_return std::unexpected(Error::canceled);
                     if (!request->result) co_return std::unexpected(Error::transport);

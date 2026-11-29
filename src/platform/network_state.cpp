@@ -343,8 +343,12 @@ namespace platform::network {
     struct Monitor::Impl {
         nl::Socket<> query_;
         nl::Watch watch_;
-        auto drain() -> std::expected<std::size_t, nl::Failure> {
-            return watch_.drain(query_.receive_buffer(), [](nl::Message) -> std::expected<void, nl::Failure> { return {}; });
+        auto drain(bool* saw_topology = nullptr) -> std::expected<std::size_t, nl::Failure> {
+            return watch_.drain(query_.receive_buffer(), [saw_topology](nl::Message msg) -> std::expected<void, nl::Failure> {
+                if (saw_topology && msg.header.nlmsg_type != abi::RTM_NEWNEIGH && msg.header.nlmsg_type != abi::RTM_NEWNEIGH + 1)
+                    *saw_topology = true;
+                return {};
+            });
         }
     };
 
@@ -371,11 +375,29 @@ namespace platform::network {
 
     auto Monitor::poll(Clock::time_point deadline) -> std::expected<bool, MonitorFailure> {
         if (!impl_ || impl_->watch_.native_handle() < 0) return fail_monitor(MonitorError::closed);
-        auto notices = impl_->drain();
-        if (!notices || *notices) invalidate();
+        bool saw_topology = false;
+        auto notices = impl_->drain(&saw_topology);
+        if (!notices) { saw_topology = true; invalidate(); }
+        else if (*notices && saw_topology) invalidate();
         if (!notices && notices.error().code != nl::Error::uncertain && notices.error().code != nl::Error::limit)
             return std::unexpected(to_monitor_failure(notices.error()));
-        if (get()) return false;
+        if (auto current = get()) {
+            if (!*notices) return false;
+            if (include_neighbors_) {
+                auto next = std::make_shared<Snapshot>(*current);
+                next->neighbors.clear();
+                next->gateway_macs = {};
+                bool overflow = false;
+                auto neighbors = impl_->query_.dump(abi::RTM_GETNEIGH, abi::AF_UNSPEC, deadline,
+                    [&](nl::Message message) { return read_neighbor(message, *next, overflow, neighbor_limit_); });
+                if (!neighbors) return std::unexpected(to_monitor_failure(neighbors.error()));
+                std::ranges::sort(next->neighbors, {}, neighbor_key);
+                set_gateway_macs(*next);
+                next->observed = Clock::now();
+                live_.store(std::move(next), std::memory_order_release);
+            }
+            return false;
+        }
         auto loaded = refresh(deadline);
         if (!loaded) return std::unexpected(loaded.error());
         return true;

@@ -33,9 +33,9 @@ inbound "edge" type="trojan" {{
 }}
 outbound "direct" type="direct" {{ tcp-fast-open #true; }}
 routing {{
- tcp-program unknown="skip" sniff-timeout-ms=1000 {{
-   rule action="sniff"
-   rule action="route" outbound="direct"
+ rules unknown="skip" sniff-timeout-ms=1000 udp=#false {{
+   - action="sniff"
+   - action="route" outbound="direct"
  }}
  final "direct"
 }}

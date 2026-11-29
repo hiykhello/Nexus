@@ -31,9 +31,9 @@ auto main(int argc,char** argv) -> int {
     if(uring)return 77;io::io_context context(io::epoll);
 #endif
     std::array<std::size_t,1> capacities{1};
-    dns_hp_experiment::GroupSnapshot group(capacities,dns_hp_experiment::GroupSnapshot::SharedCapacity{32},1);
-    dns_hp_experiment::Coordinator coordinator(16,64);
-    dns_hp_experiment::ViewRegistry views(4,65536,32);
+    dns_shared::GroupSnapshot group(capacities,dns_shared::GroupSnapshot::SharedCapacity{32},1);
+    dns_shared::Coordinator coordinator(16,64);
+    dns_shared::ViewRegistry views(4,65536,32);
     dns::ResponseCache responses(32);
     relay::DnsRouting routing;
     relay::DnsServer a;a.address[0]=127;a.address[3]=1;a.port=port(argv[1]);

@@ -113,7 +113,8 @@ namespace relay {
                 auto ech = co_await profile_.ech.resolve(state_, context_, ech_dns_, profile_.bootstrap, profile_.port, deadline, quic_ech::Transport::tcp);
                 if (state_.closed) co_return Connected::failed;
                 if (!ech) co_return Clock::now() >= deadline ? Connected::timeout : Connected::failed;
-                auto connected = co_await connector_->start(deadline, *ech ? &**ech : nullptr);
+                auto connected = co_await connector_->start(deadline, *ech ? &**ech : nullptr,
+                    [&](std::span<std::uint8_t const> wire) { return profile_.ech.record_retry_configs(profile_.port, wire, quic_ech::Transport::tcp); });
 #ifdef NEXUS_ENABLE_KTLS
                 if (connected == Connected::connected && ktls_eligible_ && connector_->application())
                     (void)connector_->application()->try_enable_ktls();

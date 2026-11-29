@@ -1,25 +1,18 @@
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/backend.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
 import std;
+import capy;
+import corosio;
 import dns.message;
 import dns.corosio_query;
 import dns.cache;
 import dns.local_config;
 import dns.corosio_local;
-namespace capy=boost::capy; namespace io = ::corosio;
+namespace io = ::corosio;
 using namespace std::chrono_literals;
 struct Fixture {
-#if BOOST_COROSIO_HAVE_LIBURING
-    io::io_context context{io::uring};
-#else
-    io::io_context context;
-#endif
+    io::io_context context{io::make_io_context(io::has_uring)};
     dns::LocalConfig config;
     std::vector<dns::LocalHost> hosts;
-    std::unique_ptr<dns::detail::LocalAddressResolver> resolver;
+    std::unique_ptr<dns::detail::DirectLocalResolver> resolver;
     std::optional<std::expected<std::vector<dns::Address>,dns::detail::ResolveError>> result;
 };
 auto run(Fixture& f, std::string name) -> capy::task<> {
@@ -40,7 +33,7 @@ int main(int argc,char** argv) {
     }
     auto hosts=dns::parse_local_hosts("127.0.0.9 HOST.test\n::1 host.test\n"); if (!hosts) return 3; f.hosts=std::move(*hosts);
     auto strategy=mode=="hosts-v6" ? dns::detail::AddressStrategy::ipv6_only : dns::detail::AddressStrategy::ipv4_only;
-    f.resolver=std::make_unique<dns::detail::LocalAddressResolver>(f.context,f.config,f.hosts,strategy,1);
+    f.resolver=std::make_unique<dns::detail::DirectLocalResolver>(f.context,f.config,f.hosts,strategy,1);
     std::string name=mode=="hosts-v6" || mode=="hosts" ? "HOST.test." : mode=="literal" ? "192.0.2.7" :
         mode=="absolute" ? "remote.test." : mode=="search-absolute-first" ? "remote.test" : mode.starts_with("search") ? "remote" : "remote.test";
     capy::run_async(f.context.get_executor())(run(f,std::move(name)));

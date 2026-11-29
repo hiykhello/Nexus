@@ -19,7 +19,6 @@ https-query = { implies = ["protocols/http1-tls-client", "protocols/http2"], sou
 https3-query = { implies = ["https-query", "quic-query", "protocols/masque-client"], defines = ["NEXUS_DNS_DOH3"], sources = ["doh3_pool.cpp"] }
 quic-query = { implies = ["protocols/quic-tls", "protocols/quic-shared-port"], sources = ["quic_query_app.cppm", "quic_query_runtime.cppm", "quic_query.cpp", "!quic_query_disabled.cpp"] }
 quic-query-resumption = { implies = ["quic-query", "protocols/quic-resumption"], sources = ["quic_query_resumption.cpp", "!quic_query.cpp"] }
-reverse = []
 fakeip = { defines = ["NEXUS_DNS_FAKEIP"], sources = [
     "fakeip.cppm", "fakeip.cpp", "fakeip_response.cppm", "fakeip_response.cpp",
     "fakeip_target.cppm", "fakeip_target.cpp", "fakeip_registry.cppm", "fakeip_registry.cpp",

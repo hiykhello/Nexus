@@ -312,30 +312,20 @@ namespace relay {
 
     auto Server::activate_context()->std::expected<void,std::error_code> {
         if(running)return std::unexpected(std::make_error_code(std::errc::operation_in_progress));
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_GROUP)
+#ifdef NEXUS_DNS_SHARED
         if (this->dns_routing && !this->dns) {
             if (!dns_group || !dns_group->supports_binding(dns_group_index,dns_reader_base,1))
                 return std::unexpected(std::make_error_code(std::errc::invalid_argument));
             this->dns=std::make_unique<DnsState>(*this->dns_routing,*dns_group,dns_group_index,dns_reader_base);
         }
-#else
-        if (this->dns_routing && !this->dns) this->dns=std::make_unique<DnsState>(*this->dns_routing);
-#endif
-#ifdef NEXUS_TEST_DNS_GROUP_REFRESH
-        if (dns && dns_refresh_budget && !dns->refresh)
-            dns->refresh.reset(make_group_refresh(context,dns->cache,*dns_refresh_budget));
-#endif
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
         if (dns && !dns->coordinator) {
             if (!dns_coordinator || !dns_view_registry || !dns_view_registry->sealed() ||
                 dns_profiles.size()!=dns->routing.servers.size())
                 return std::unexpected(std::make_error_code(std::errc::invalid_argument));
             dns->views.emplace(*dns_view_registry,dns_profiles);
-#ifdef NEXUS_DNS_SHARED
             if (!dns_local_registry) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
             dns->local_views.emplace(*dns_local_registry);
-            // Foreground callers use a 10 s deadline; the shared I/O must not
-            // terminate a joined request at the experiment's 5 s default.
+            // Foreground callers use a 10 s deadline; shared I/O uses a 30 s upper bound.
             dns->coordinator.emplace(context,dns->cache,*dns_coordinator,std::chrono::seconds(30));
 #ifdef NEXUS_DNS_RESPONSE
             if (dns->has_response_program) {
@@ -343,11 +333,10 @@ namespace relay {
                 dns->response_coordinator.emplace(context,*dns_response_cache,*dns_coordinator,std::chrono::seconds(30));
             }
 #endif
-#else
-            dns->coordinator.emplace(context,dns->cache,*dns_coordinator);
-#endif
             dns->optimistic=dns_optimistic;
         }
+#else
+        if (this->dns_routing && !this->dns) this->dns=std::make_unique<DnsState>(*this->dns_routing);
 #endif
         this->local_dns=std::make_unique<LocalDnsState>();
         dns::resume_tls_queries(context);
@@ -382,16 +371,9 @@ namespace relay {
                 generation->seal(); state.owned_dns_generation=std::move(generation);
             } catch (std::bad_alloc const&) { return std::unexpected(std::make_error_code(std::errc::not_enough_memory)); } catch (std::out_of_range const&) { return std::unexpected(std::make_error_code(std::errc::invalid_argument)); }
         }
-#endif
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_GROUP)
-#ifdef NEXUS_DNS_SHARED
-        if (true) {
+        {
             DnsRouting local{{DnsServer{}},{},0};
             auto const& routing=state.dns_routing ? *state.dns_routing : local;
-#else
-        if (state.dns_routing) {
-            auto const& routing=*state.dns_routing;
-#endif
             if (!state.dns_group || !state.dns_group->supports_binding(state.dns_group_index,state.dns_reader_base,count))
                 return std::unexpected(std::make_error_code(std::errc::invalid_argument));
             // The previous stopped instance may still own this reader. Release
@@ -430,24 +412,17 @@ namespace relay {
 #endif
                 if (direct_mark) this->direct_tcp_options.binding.routing_mark=direct_mark;
                 this->dns_routing=parent.dns_routing;
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_GROUP)
+#ifdef NEXUS_DNS_SHARED
                 if (parent.dns) this->dns=std::make_unique<DnsState>(parent.dns->routing,*parent.dns_group,
                                                                       parent.dns_group_index,parent.dns_reader_base+index);
-#ifdef NEXUS_TEST_DNS_GROUP_REFRESH
-                this->dns_refresh_budget=parent.dns_refresh_budget;
-#endif
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
                 this->dns_coordinator=parent.dns_coordinator;
                 this->dns_view_registry=parent.dns_view_registry;
-#ifdef NEXUS_DNS_SHARED
 #ifdef NEXUS_DNS_RESPONSE
                 this->dns_response_cache=parent.dns_response_cache;
 #endif
                 this->dns_local_registry=parent.dns_local_registry;
-#endif
                 this->dns_profiles=parent.dns_profiles;
                 this->dns_optimistic=parent.dns_optimistic;
-#endif
 #else
                 if (parent.dns) this->dns=std::make_unique<DnsState>(*parent.dns_routing,&parent.dns->cache);
 #endif

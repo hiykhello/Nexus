@@ -14,9 +14,7 @@ import threading
 import time
 from pathlib import Path
 from udp_bind_port_network import SourceRelay
-
-REVISION = "824dbcfb4dd0a95921840b1737b950cde590241e"
-
+from singbox_version import require_singbox_version
 
 def free_port(kind=socket.SOCK_STREAM):
     with socket.socket(socket.AF_INET, kind) as s:
@@ -168,10 +166,7 @@ def stop_proc(proc):
 
 
 def run_interop(nexus_bin, user_limits=False, byte_limits=False, fast_open=False):
-    ver = subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout
-    if f"Revision: {REVISION}" not in ver:
-        raise RuntimeError(f"unexpected sing-box revision:\n{ver}")
-
+    require_singbox_version()
     tcp_srv, tcp_port, tcp_stop = start_tcp_echo()
     with tempfile.TemporaryDirectory(prefix="nexus-stls-sb-") as tmp, ExitStack() as resources:
         root = Path(tmp)

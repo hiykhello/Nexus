@@ -81,6 +81,7 @@ export namespace hysteria2 {
         struct Factory {
             using Session=typename BasicClient::Session;
             std::unique_ptr<Bundle> bundle;
+            std::vector<std::uint8_t> ech_retry_configs;
             bool business_joined=false;
             int failure=0;
             auto admit(ngtcp2::ngtcp2_pkt_hd const&,corosio::endpoint const&,Clock::time_point) const noexcept -> bool {return false;}
@@ -90,7 +91,13 @@ export namespace hysteria2 {
             }
             auto application_drained(quic::SessionHandle,Session const&) const noexcept -> bool {return business_joined;}
             auto failed(quic::SessionHandle,int error) noexcept -> void {failure=error;}
-            auto destroy(quic::SessionHandle,Session&) noexcept -> void {bundle.reset();}
+            auto destroy(quic::SessionHandle,Session&) noexcept -> void {
+                if (bundle && bundle->tls) {
+                    auto rc=bundle->tls->ech_retry_configs();
+                    if (!rc.empty()) ech_retry_configs.assign(rc.begin(),rc.end());
+                }
+                bundle.reset();
+            }
         };
     public:
         using Port=quic::DatagramPort<Factory,1,8,8,true>;
@@ -111,6 +118,13 @@ export namespace hysteria2 {
         BasicClient(BasicClient const&)=delete;
         auto operator=(BasicClient const&) -> BasicClient& = delete;
         auto socket() noexcept -> Socket& {return socket_;}
+        [[nodiscard]] auto ech_retry_configs() const noexcept -> std::span<std::uint8_t const> {
+            if (factory_.bundle && factory_.bundle->tls) {
+                auto rc=factory_.bundle->tls->ech_retry_configs();
+                if (!rc.empty()) return rc;
+            }
+            return factory_.ech_retry_configs;
+        }
         // The parent profile outlives this object, and no channel may outlive it.
         auto start(corosio::endpoint peer, platform::SocketBinding const* binding = nullptr,
                    quic::EchConfig const* ech = nullptr,

@@ -50,12 +50,9 @@ namespace cli {
             inbounds_.emplace(routing_->executor_context());
         } else inbounds_.emplace();
         if (config.ordered_tcp || native_outbound) {
-            std::shared_ptr<rules::RouteProgram const> policy;
-            if (config.ordered_tcp) {
-                auto program = rules::RouteProgram::compile(ordered_rules, 2 + config.tunnel_count());
-                if (!program) return std::unexpected("UDP routing: " + program.error().message);
-                policy = std::make_shared<rules::RouteProgram const>(std::move(*program));
-            }
+            auto program = rules::RouteProgram::compile(ordered_rules, 2 + config.tunnel_count());
+            if (!program) return std::unexpected("UDP routing: " + program.error().message);
+            auto policy = std::make_shared<rules::RouteProgram const>(std::move(*program));
             auto* ordered = config.ordered_tcp ? &*config.ordered_tcp : nullptr;
             if (!inbounds_->set_ordered(relay::udp_runtime::make_ordered_udp_sender(*routing_, std::move(policy),
                 config.default_outbound, ordered && ordered->skip_unknown,

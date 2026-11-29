@@ -17,11 +17,11 @@ from anytls_test_peer import address
 from detour_network import exact, running
 from dns_rule_support import connect, nexus_process, proxy_client, udp_client
 from tcp_keepalive_network import reserve
+from singbox_version import require_singbox_version
 
 SOURCE4, SOURCE6 = "127.0.0.2", "fd42::2"
 FIELDS = f'''bind-interface "lo"; inet4-bind-address "{SOURCE4}"; inet6-bind-address "{SOURCE6}";
 routing-mark 16897; reuse-addr #true; bind-address-no-port #true;'''
-REVISION = "824dbcfb4dd0a95921840b1737b950cde590241e"
 KINDS = ("ss", "vless", "vision", "upgrade", "trojan", "anytls")
 
 
@@ -356,8 +356,7 @@ def main():
         return
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
     subprocess.run(["ip", "-6", "addr", "add", SOURCE6 + "/128", "dev", "lo", "nodad"], check=True)
-    if f"Revision: {REVISION}" not in subprocess.run(["sing-box", "version"], capture_output=True, text=True, check=True).stdout:
-        raise RuntimeError("unexpected sing-box revision")
+    require_singbox_version()
     root = pathlib.Path(tempfile.mkdtemp(prefix="nexus-socket-binding-"))
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
                     "-keyout", root / "key", "-out", root / "cert", "-days", "1", "-subj", "/CN=localhost",

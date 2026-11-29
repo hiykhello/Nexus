@@ -47,7 +47,7 @@ export namespace shadowsocks {
             -> std::expected<UdpPacket,UdpClientError>;
     };
 
-    // Experimental single-key, single-executor owner. Historical IDs are
+    // Single-key, single-executor owner. Historical IDs are
     // retained until destruction; capacity exhaustion fails closed. An
     // independent owner or a restart is not coordinated by this object.
     // A previously unseen server ID may already have collided with a locally

@@ -13,6 +13,7 @@ from detour_network import running, socks
 from dns_rule_support import connect, exact, free_port, nexus_process
 from anytls_network import Origin
 from anytls_proxy_network import begin, reply, payload, targets_closed
+from singbox_version import require_singbox_version
 
 
 def hello_details(data):
@@ -281,8 +282,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     args = parser.parse_args(); binary = args.binary.resolve(strict=True)
-    revision = '824dbcfb4dd0a95921840b1737b950cde590241e'
-    if f'Revision: {revision}' not in subprocess.check_output(['sing-box', 'version'], text=True): raise RuntimeError('unexpected sing-box revision')
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix='nexus-tls-shape-cli-') as directory:
         root = Path(directory)
         subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(root / 'key'), '-out', str(root / 'cert'),

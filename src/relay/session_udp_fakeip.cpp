@@ -5,10 +5,8 @@ import std;
 import capy;
 import corosio;
 import relay.request_backend;
-import rules;
 import socks5;
 import socks5.udp_ingress;
-import socks5.udp_route;
 
 namespace relay::session_udp_detail {
 #if defined(NEXUS_ENABLE_SOCKS_UDP) && defined(NEXUS_ENABLE_FAKEIP)
@@ -32,7 +30,7 @@ namespace relay::session_udp_detail {
 
     auto udp_send_alias(Session& session, socks5::UdpIngress& ingress, UdpResolution& resolution,
         socks5::UdpDatagram const& domain, std::span<io::endpoint const> endpoints,
-        std::shared_ptr<UdpFakeIpLease> const& lease, rules::RouteProgram const* legacy, socks5::UdpPeer const& source,
+        std::shared_ptr<UdpFakeIpLease> const& lease,
         std::optional<std::size_t> rule, std::size_t outbound) -> capy::task<void> {
         for (auto const& endpoint : endpoints) {
             if (endpoint.address().is_v6() && endpoint.address().to_v6().scope_id()) continue;
@@ -44,14 +42,8 @@ namespace relay::session_udp_detail {
                 auto address = endpoint.address().to_v6().to_bytes();
                 std::ranges::copy(address, candidate.address.begin());
             }
-            auto selected = socks5::UdpSelection{candidate, outbound, rule};
-            if (legacy) {
-                auto indexed = socks5::udp_select(*legacy, domain, candidate, &source, session.auth_user);
-                if (!indexed) continue;
-                selected = *indexed;
-            }
             while (!session.closed && !resolution.canceled && Clock::now() < resolution.deadline) {
-                auto sent = ingress.send_alias(domain, selected.target, lease, selected.rule, selected.predicate, selected.outbound);
+                auto sent = ingress.send_alias(domain, candidate, lease, rule, {}, outbound);
                 if (sent) { session.touched = Clock::now(); co_return; }
                 auto error = std::get_if<std::error_code>(&sent.error());
                 if (!error || (*error != std::errc::resource_unavailable_try_again && *error != std::errc::interrupted)) break;
@@ -59,26 +51,6 @@ namespace relay::session_udp_detail {
                 if (delayed) session.close();
             }
         }
-    }
-
-    auto udp_resolve_alias(Session& session, io::io_context& context, socks5::UdpIngress& ingress,
-        UdpResolution& resolution, rules::RouteProgram const& policy) -> capy::task<void> {
-        auto original = ingress.pending_route();
-        auto peer = ingress.pending_route_source();
-        if (!original || !peer || !session.fakeip) co_return;
-        auto lease = std::make_shared<UdpFakeIpLease>();
-        auto translated = udp_fakeip_target(session, *original);
-        if (!translated || !translated->target) co_return;
-        lease->target = std::move(translated->target);
-        auto domain = udp_fakeip_domain(*original, translated->request);
-        if (!socks5::udp_select_preflight(policy, domain, &*peer, session.auth_user)) co_return;
-        resolution = {true, false, ingress.route_metadata()->deadline};
-        auto source = socks5::udp_endpoint(*peer);
-        auto endpoints = co_await resolve_udp_domain(session, context, lease->target->mapping().domain,
-            domain.port, resolution.deadline, &source);
-        if (endpoints && !session.closed && !resolution.canceled)
-            co_await udp_send_alias(session, ingress, resolution, domain, *endpoints, lease, &policy, *peer);
-        resolution.active = false;
     }
 #endif
 }

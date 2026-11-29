@@ -13,7 +13,7 @@ struct Fixture {
     dns::LocalConfig config;
     std::vector<dns::LocalHost> hosts;
     std::optional<dns::detail::DualAddressResolver> dual;
-    std::optional<dns::detail::LocalAddressResolver> local;
+    std::optional<dns::detail::DirectLocalResolver> local;
     std::optional<std::expected<dns::AddressAnswer,Error>> result;
     explicit Fixture(bool uring) : context(io::make_io_context(uring)) {}
 };

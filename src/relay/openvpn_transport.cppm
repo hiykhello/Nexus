@@ -268,11 +268,8 @@ export namespace relay::ovpn_detail {
             if (op == static_cast<std::uint8_t>(openvpn::Opcode::data_v2)) {
                 auto plain = data.open_data_v2(wire);
                 if (!plain) return;
-                constexpr std::array<std::uint8_t, 16> occ_magic{
-                    0x28, 0x7f, 0x34, 0x6b, 0xd4, 0xef, 0x7a, 0x81,
-                    0x2d, 0x56, 0xb8, 0xd3, 0xaf, 0xc5, 0x45, 0x9c};
-                if (plain->size() >= occ_magic.size() &&
-                    std::ranges::equal(std::span(*plain).first<16>(), occ_magic)) {
+                if (plain->size() >= openvpn::occ_magic.size() &&
+                    std::ranges::equal(std::span(*plain).first<16>(), openvpn::occ_magic)) {
                     if (plain->size() >= 17 && (*plain)[16] == 5) { stop(); return; }
                     last_rx_ms = ms;
                     return;

@@ -46,7 +46,7 @@ jobs:
             fi
           }
           forbid_rg -n '^export module (nexus|thirdparty)\.' src/ 3rdparty/modules/ tests/
-          forbid_rg -n 'import (nexus|thirdparty)\.' src/ 3rdparty/modules/ tests/ experiments/ --glob '!*.patch'
+          forbid_rg -n 'import (nexus|thirdparty)\.' src/ 3rdparty/modules/ tests/ --glob '!*.patch'
           forbid_rg -n '\bnex::|namespace nex\b|nexus_(ngtcp2|nghttp3|boringssl)_abi' src/ 3rdparty/modules/ tests/ scripts/
           forbid_rg -n 'nexus\.compat|compat_callable' src/ 3rdparty/modules/ tests/ mcpp/ scripts/ mcpp.toml
           forbid_rg -n '/home/yk|file:///' docs/ README.md packaging/ android/ apple/ desktop/ web/src/ web/README.md

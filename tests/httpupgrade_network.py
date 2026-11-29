@@ -11,8 +11,8 @@ import subprocess
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
-REVISION = "824dbcfb4dd0a95921840b1737b950cde590241e"
 UUID = "00010203-0405-0607-0809-0a0b0c0d0e0f"
 USER = bytes(range(16))
 PATH = "/nexus-upgrade"
@@ -247,8 +247,7 @@ def main():
     parser.add_argument("fixture", type=pathlib.Path)
     parser.add_argument("--epoll-only", action="store_true")
     args = parser.parse_args()
-    if f"Revision: {REVISION}" not in subprocess.run(["sing-box", "version"], capture_output=True, text=True, check=True).stdout:
-        raise RuntimeError("unexpected sing-box revision")
+    require_singbox_version()
     binary = args.fixture.resolve()
     with tempfile.TemporaryDirectory(prefix="nexus-httpupgrade-") as directory:
         root = pathlib.Path(directory)

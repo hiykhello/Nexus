@@ -113,7 +113,8 @@ namespace relay::grpc_pool {
                 if (!loaded) co_return Clock::now() >= deadline ? Connected::timeout : Connected::failed;
                 resolved_ech = std::move(*loaded);
             }
-            co_return co_await connector_->start(deadline, resolved_ech ? &*resolved_ech : nullptr);
+            co_return co_await connector_->start(deadline, resolved_ech ? &*resolved_ech : nullptr,
+                [&](std::span<std::uint8_t const> wire) { return ech_ ? ech_->record_retry_configs(port_, wire, quic_ech::Transport::tcp) : std::nullopt; });
         }
         inline auto application() noexcept { return connector_->application(); }
         inline auto accepts_alpn() const noexcept -> bool {

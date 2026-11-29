@@ -7,7 +7,8 @@ int main(int argc,char** argv) {
     auto server=relay::Server::create(); if (!server) return 3;
     std::array<std::uint8_t,16> key{}; for (std::uint8_t i=0;i<key.size();++i) key[i]=i;
     if (!(*server)->add_shadowsocks("127.0.0.1",static_cast<std::uint16_t>(port),key,{},true) ||
-        !(*server)->set_indexed_routes({},2)) return 4;
+        !(*server)->set_indexed_routes({},2) ||
+        !(*server)->set_ordered_tcp({},2,200,true,true)) return 4;
     auto listening=(*server)->start(0); if (!listening) return 5;
     std::println("{}",*listening); std::fflush(stdout);
     auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(20);

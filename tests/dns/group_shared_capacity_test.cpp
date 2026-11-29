@@ -5,7 +5,7 @@ import dns.cache;
 import dns.shared_cache;
 
 namespace d=dns;
-using Cache=dns_hp_experiment::GroupSnapshot;
+using Cache=dns_shared::GroupSnapshot;
 namespace {
 auto require(bool value,char const* reason) -> void { if (!value) throw std::runtime_error(reason); }
 auto key(unsigned group,unsigned index,unsigned view=1) -> d::CacheKey {

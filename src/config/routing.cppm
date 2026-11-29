@@ -103,7 +103,8 @@ export namespace config::routing_detail {
             return error("routing takes no arguments or properties");
         Route route;
         bool auto_detect_seen = false, default_iface_seen = false, default_mark_seen = false;
-        bool default_resolver_seen = false, default_strategy_seen = false, default_net_type_seen = false, find_process_seen = false;
+        bool default_resolver_seen = false, default_strategy_seen = false, default_net_type_seen = false;
+        bool find_process_seen = false, rulesets_seen = false;
         auto parse_net_type = [](std::string_view name) noexcept -> std::optional<platform::network::Type> {
             using enum platform::network::Type;
             if (name == "ethernet") return ethernet;
@@ -179,27 +180,37 @@ export namespace config::routing_detail {
                     strat, route.defaults.default_network_type.value_or(platform::network::Type::ethernet),
                     fb_type, {}, delay};
                 default_strategy_seen = true;
-            } else if (child.name == "rule-set") {
-                auto parsed = parse_rule_set_spec(child);
-                if (!parsed || route.files.size() >= max_tunnel_outbounds ||
-                    std::ranges::any_of(route.files, [&](auto const& file) { return file.name == parsed->first; }))
-                    return error(parsed ? "duplicate or too many rule-set entries" : parsed.error());
-                route.files.push_back({std::move(parsed->first), std::move(parsed->second)});
+            } else if (child.name == "rulesets") {
+                if (rulesets_seen || child.tag || !child.arguments.empty() || !child.properties.empty())
+                    return error("invalid or duplicate rulesets block");
+                rulesets_seen = true;
+                for (auto const& item : child.children) {
+                    if (item.tag || !item.arguments.empty()) return error("invalid rule-set entry");
+                    auto parsed = parse_rule_set_entry(item, item.name);
+                    if (!parsed || route.files.size() >= max_tunnel_outbounds ||
+                        std::ranges::any_of(route.files, [&](auto const& file) { return file.name == parsed->first; }))
+                        return error(parsed ? "duplicate or too many rule-set entries" : parsed.error());
+                    route.files.push_back({std::move(parsed->first), std::move(parsed->second)});
+                }
             } else if (child.name == "default-http-client") {
                 auto value = scalar(child);
                 if (route.default_http_client || !value || !valid_name(*value))
                     return error("invalid or duplicate default-http-client");
                 route.default_http_client = *value;
-            } else if (child.name == "tcp-program") {
+            } else if (child.name == "rules") {
                 auto timeout = property(child, "sniff-timeout-ms");
-                auto number = timeout ? integer(*timeout) : std::nullopt;
-                auto unknown = text_property(child, "unknown");
+                auto number = timeout ? integer(*timeout) : std::optional<std::uint64_t>{300};
+                auto unknown_prop = property(child, "unknown");
+                auto unknown_str = unknown_prop ? string(*unknown_prop) : nullptr;
+                std::string_view unknown = unknown_str ? std::string_view(*unknown_str) : "skip";
                 auto udp_value = property(child, "udp");
                 auto udp = udp_value && !udp_value->tag ? std::get_if<bool>(&udp_value->data) : nullptr;
-                if (route.ordered_tcp || child.tag || !child.arguments.empty() || child.properties.size() != 2 + bool(udp_value) ||
-                    (udp_value && !udp) || !number || !*number || *number > 10000 || !unknown || (*unknown != "skip" && *unknown != "pause"))
-                    return error("invalid tcp-program options");
-                PendingOrderedTcp program{static_cast<std::uint32_t>(*number), *unknown == "skip", udp && *udp, {}};
+                std::size_t expected_opts = std::size_t{bool(timeout)} + bool(unknown_prop) + bool(udp_value);
+                if (route.ordered_tcp || child.tag || !child.arguments.empty() || child.properties.size() != expected_opts ||
+                    (unknown_prop && !unknown_str) || (udp_value && !udp) || !number || !*number || *number > 10000 ||
+                    (unknown != "skip" && unknown != "pause"))
+                    return error("invalid routing rules options");
+                PendingOrderedTcp program{static_cast<std::uint32_t>(*number), unknown == "skip", !udp_value || *udp, {}};
                 std::size_t predicate_count = 0;
                 for (auto const& item : child.children) {
                     auto action = text_property(item, "action"), set = text_property(item, "rule-set"),
@@ -244,19 +255,19 @@ export namespace config::routing_detail {
                         bool(ov_addr) + bool(ov_port_val) + bool(fdelay_val) +
                         bool(strat_val) + bool(srv_val) + bool(dcache_val) + bool(rttl_val) + bool(csub_val) +
                         bool(sniffer_val) + bool(ovdest_val) + bool(sniffto_val) + bool(udpunmap_val);
-                    if (item.name != "rule" || item.tag || !item.arguments.empty() ||
+                    if (item.name != "-" || item.tag || !item.arguments.empty() ||
                         item.properties.size() != expected_props ||
                         (ip_source_value && (!ip_source || !set)) || (no_drop_val && !no_drop_flag) ||
                         (frag_val && !frag_flag) || (udp_ad_val && !udp_ad_flag) || program.rules.size() >= max_tunnel_outbounds)
-                        return error("invalid tcp-program rule");
+                        return error("invalid routing rule");
                     rules::RuleSet predicates{.version = 2};
                     for (auto const& operand : item.children) {
                         if (operand.name == "action") {
                             if (action || route_only_value || !(action = argument(operand)) || !operand.children.empty())
-                                return error("invalid or duplicate tcp-program action");
+                                return error("invalid or duplicate routing rule action");
                             route_only_value = property(operand, "route-only");
                             if (operand.properties.size() != bool(route_only_value))
-                                return error("invalid tcp-program action options");
+                                return error("invalid routing rule action options");
                         } else {
                             auto predicate = rules::decode_kdl_predicate(operand, 1, predicate_count);
                             if (!predicate) return error(std::move(predicate.error().message));
@@ -264,7 +275,7 @@ export namespace config::routing_detail {
                         }
                     }
                     if (!action || (set && !predicates.rules.empty()))
-                        return error("tcp-program requires one action and one predicate form");
+                        return error("routing rule requires one action and one predicate form");
                     if (predicates.rules.size() > 1) {
                         auto operands = std::move(predicates.rules);
                         predicates.rules = {{"and", {}, std::move(operands)}};
@@ -279,11 +290,11 @@ export namespace config::routing_detail {
                     else if (*action == "reject") kind = OrderedTcpAction::reject;
                     else if (*action == "route-options") kind = OrderedTcpAction::route_options;
                     else if (*action == "hijack-dns") kind = OrderedTcpAction::hijack_dns;
-                    else return error("unsupported tcp-program action");
+                    else return error("unsupported routing rule action");
                     if ((set && !valid_name(*set)) || (outbound && !valid_name(*outbound)) ||
                         (!outbound && kind == OrderedTcpAction::route) ||
                         (outbound && kind != OrderedTcpAction::route && kind != OrderedTcpAction::bypass))
-                        return error("invalid tcp-program rule target");
+                        return error("invalid routing rule target");
                     auto route_only = route_only_value && !route_only_value->tag ? std::get_if<bool>(&route_only_value->data) : nullptr;
                     if (route_only_value && (!route_only || kind != OrderedTcpAction::resolve))
                         return error("route-only requires a boolean resolve option");
@@ -406,7 +417,7 @@ export namespace config::routing_detail {
                         else if (*source == "fakeip") domain = OrderedTcpDomain::fakeip;
                         else if (*source == "reverse") domain = OrderedTcpDomain::reverse_dns;
                         else if (*source == "sniffed") domain = OrderedTcpDomain::sniffed;
-                        else return error("invalid tcp-program domain-source");
+                        else return error("invalid routing rule domain-source");
                     }
                     program.rules.push_back({set ? std::optional(*set) : std::nullopt,
                         outbound ? std::optional(*outbound) : std::nullopt, kind, domain, ip_source && *ip_source,
@@ -417,7 +428,7 @@ export namespace config::routing_detail {
                         static_cast<std::uint32_t>(fdelay.value_or(0)), std::move(extra)});
                 }
                 route.ordered_tcp = std::move(program);
-            } else if (child.name == "default-outbound") {
+            } else if (child.name == "final") {
                 auto value = scalar(child);
                 if (route.default_outbound || !value || !valid_name(*value))
                     return error("one routing final is required");
@@ -434,12 +445,44 @@ export namespace config::routing_detail {
             for (auto const& rule : route.ordered_tcp->rules)
                 if (rule.set) {
                     auto file = std::ranges::find(route.files, *rule.set, &NamedRouteFile::name);
-                    if (file == route.files.end()) return error("tcp-program rule-set not found");
+                    if (file == route.files.end()) return error("routing rule-set not found");
                     if (rule.ip_cidr_match_source && file->file.format != RuleFormat::srs && file->file.format != RuleFormat::nxmm)
                         return error("ip-cidr-match-source requires SRS or NXMM format");
                 }
         }
         return route;
+    }
+
+    inline auto collect_predicate_rule_sets(rules::RuleSet const& rs, std::vector<std::string>& out) -> void {
+        auto visit = [&](this auto const& self, rules::Rule const& r) -> void {
+            if (r.type == "rule-set" && !r.value.empty()) out.push_back(r.value);
+            for (auto const& sub : r.children) self(sub);
+        };
+        for (auto const& r : rs.rules) visit(r);
+    }
+
+    inline auto collect_used_rule_sets(Route const& route, Config const& config, std::vector<std::string>& used) -> bool {
+        if (route.ordered_tcp) for (auto const& r : route.ordered_tcp->rules) {
+            if (r.set) used.push_back(*r.set);
+            collect_predicate_rule_sets(r.predicates, used);
+        }
+        for (auto const& in : config.inbounds) if (in.tun) {
+            for (auto const& tag : in.tun->route_address_sets) used.push_back(tag);
+            for (auto const& tag : in.tun->route_exclude_address_sets) used.push_back(tag);
+        }
+        bool can_have_external_refs = false;
+        for (std::size_t i = 0; i < used.size(); ++i) {
+            auto f = std::ranges::find(route.files, used[i], &NamedRouteFile::name);
+            if (f == route.files.end()) continue;
+            if (f->file.inline_rules) {
+                std::vector<std::string> nested;
+                collect_predicate_rule_sets(*f->file.inline_rules, nested);
+                for (auto& tag : nested) if (!std::ranges::contains(used, tag)) used.push_back(std::move(tag));
+            } else if (f->file.format == RuleFormat::kdl || f->file.format == RuleFormat::beve) {
+                can_have_external_refs = true;
+            }
+        }
+        return !can_have_external_refs;
     }
 
     inline auto bind_ordered_resolve_servers(Config& result) -> std::expected<void, std::string> {

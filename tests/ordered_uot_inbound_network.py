@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument("nexus",type=pathlib.Path)
@@ -23,9 +24,7 @@ chain=args.chain or args.xudp or args.xudp_vision or args.xudp_empty
 xudp=args.xudp or args.xudp_vision or args.xudp_empty
 vision=args.xudp_vision
 empty_probe=args.xudp_empty
-revision="824dbcfb4dd0a95921840b1737b950cde590241e"
-if f"Revision: {revision}" not in subprocess.run(["sing-box","version"],capture_output=True,text=True,check=True).stdout:
-    raise RuntimeError("unexpected sing-box revision")
+require_singbox_version()
 def port():
     with socket.socket() as s: s.bind(("127.0.0.1",0)); return s.getsockname()[1]
 def exact(sock,n):
@@ -52,7 +51,7 @@ inbounds {{ shadowsocks "ss" {{ listen host="127.0.0.1" port={ssport}; method "2
 outbound "direct" type="direct"
 outbound "reject" type="block"
 {edge}
-routing {{ tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {{ rule action="sniff"; rule action="route" outbound="{'edge' if chain else 'direct'}"; }}; final "{'edge' if chain else 'direct'}"; }}
+routing {{ rules sniff-timeout-ms=100 unknown="skip" udp=#true {{ - action="sniff"; - action="route" outbound="{'edge' if chain else 'direct'}"; }}; final "{'edge' if chain else 'direct'}"; }}
 ''')
     config={"log":{"level":"error"},"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":socksport}],
             "outbounds":[{"type":"shadowsocks","tag":"edge","server":"127.0.0.1","server_port":ssport,

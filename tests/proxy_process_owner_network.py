@@ -102,9 +102,9 @@ def check_route(binary, root, first, second, ordered, regex=False, srs_compiler=
     )
     other_set = '' if ordered else '        other path="other.kdl" format="kdl"'
     if ordered:
-        route = '''tcp-program sniff-timeout-ms=50 unknown="skip" {
-            rule action="route" rule-set="first" outbound="direct"
-            rule action="reject"
+        route = '''rules sniff-timeout-ms=50 unknown="skip" udp=#false {
+            - action="route" rule-set="first" outbound="direct"
+            - action="reject"
         }'''
     else:
         route = '''rules {

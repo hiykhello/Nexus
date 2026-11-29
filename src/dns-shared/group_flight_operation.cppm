@@ -8,7 +8,7 @@ import dns.corosio_cached;
 import dns.message;
 export import dns.group_singleflight;
 
-export namespace dns_hp_experiment {
+export namespace dns_shared {
     template<class Cache>
     class FlightOwner {
         using Clock = std::chrono::steady_clock;

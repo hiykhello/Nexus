@@ -1,21 +1,13 @@
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/backend.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
 import std;
 import dns.message;
 import dns.corosio_query;
 import dns.corosio_resolver;
-namespace capy=boost::capy;
+import capy;
+import corosio;
 namespace io = ::corosio;
 using namespace std::chrono_literals;
 struct Fixture {
-#if BOOST_COROSIO_HAVE_LIBURING
-    io::io_context context{io::uring};
-#else
-    io::io_context context;
-#endif
+    io::io_context context{io::make_io_context(io::has_uring)};
     dns::detail::AddressResolver resolver{context};
     std::optional<std::expected<dns::AddressAnswer,dns::detail::ResolveError>> result;
 };

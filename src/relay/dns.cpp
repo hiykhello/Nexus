@@ -19,18 +19,12 @@ extern "C" void nexus_test_dns_registered();
 #ifdef NEXUS_TEST_DNS_OWNER
 extern "C" void nexus_test_dns_registration_destroy();
 #endif
-#ifdef NEXUS_TEST_DNS_SHARED_ACCESS
-extern "C" void nexus_test_dns_shared_access(void const*) noexcept;
-#endif
 namespace relay {
-#ifdef NEXUS_TEST_DNS_GROUP_REFRESH
-    using GroupRefresh=dns::detail::BasicRefreshOwner<dns_hp_experiment::GroupBinding>;
-#endif
     namespace {
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
-        auto coordinated_strategy(dns::detail::AddressStrategy value) -> dns_hp_experiment::CoordinatedStrategy {
+#ifdef NEXUS_DNS_SHARED
+        auto coordinated_strategy(dns::detail::AddressStrategy value) -> dns_shared::CoordinatedStrategy {
             using Source=dns::detail::AddressStrategy;
-            using Target=dns_hp_experiment::CoordinatedStrategy;
+            using Target=dns_shared::CoordinatedStrategy;
             switch (value) {
             case Source::prefer_ipv4: return Target::prefer_ipv4;
             case Source::prefer_ipv6: return Target::prefer_ipv6;
@@ -61,12 +55,12 @@ namespace relay {
 #ifdef NEXUS_DNS_SHARED
             if (!session.dns || !session.dns->coordinator || !session.dns->reader || !session.dns->local_views)
                 co_return std::unexpected(dns::detail::ResolveError::state);
-            using LocalResolver=dns_hp_experiment::LocalCoordinatedResolver;
+            using LocalResolver=dns_shared::LocalCoordinatedResolver;
             auto const* active_r = dns_detail::active_dns_routing(session);
             LocalResolver operation(*session.dns->coordinator,*session.dns->reader,*session.dns->local_views,
                 snapshot,family,rotation,active_r ? active_r->disable_cache : session.dns->routing.disable_cache,cache_policy,subnet);
 #else
-            using LocalResolver=dns::detail::LocalAddressResolver;
+            using LocalResolver=dns::detail::DirectLocalResolver;
             LocalResolver operation(context,snapshot->config,snapshot->hosts,family,rotation,subnet);
 #endif
             struct Registration {
@@ -119,10 +113,7 @@ namespace relay {
             auto neg_err = [](dns::NegativeKind k) noexcept {
                 return k == dns::NegativeKind::name_not_found ? dns::detail::ResolveError::name_not_found : dns::detail::ResolveError::no_data;
             };
-#ifdef NEXUS_TEST_DNS_SHARED_ACCESS
-            nexus_test_dns_shared_access(&session.dns->cache);
-#endif
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
+#ifdef NEXUS_DNS_SHARED
             if (!session.dns->coordinator || !session.dns->reader) return std::nullopt;
             auto view = dns_detail::active_dns_view(session, server_index, upstream, subnet, rule_scope);
             if (!view) return std::nullopt;
@@ -141,21 +132,11 @@ namespace relay {
             auto v = dns_detail::non_shared_dns_view(session, (static_cast<std::uint64_t>(rule_scope) << 7) | (server_index + 1));
             for (unsigned i = 0; i < count; ++i) {
                 dns::CacheKey key{v, std::string(name), types[i]};
-                auto pos =
-#ifdef NEXUS_TEST_DNS_GROUP
-                    session.dns->reader ? session.dns->cache.lookup(key, now_ms, *session.dns->reader) : session.dns->cache.lookup(key, now_ms);
-#else
-                    session.dns->cache.lookup(key, now_ms);
-#endif
+                auto pos = session.dns->cache.lookup(key, now_ms);
                 std::expected<dns::AddressAnswer, dns::detail::ResolveError> step = std::unexpected(dns::detail::ResolveError::state);
                 if (pos && *pos) step = std::move(**pos);
                 else {
-                    auto neg =
-#ifdef NEXUS_TEST_DNS_GROUP
-                        session.dns->reader ? session.dns->cache.lookup_negative(key, now_ms, *session.dns->reader) : session.dns->cache.lookup_negative(key, now_ms);
-#else
-                        session.dns->cache.lookup_negative(key, now_ms);
-#endif
+                    auto neg = session.dns->cache.lookup_negative(key, now_ms);
                     if (!neg || !*neg) return std::nullopt;
                     step = std::unexpected(neg_err(**neg));
                 }
@@ -190,38 +171,20 @@ namespace relay {
             }
             for (auto const& upstream : servers) {
                 if (!valid_destination(upstream)) continue;
-#ifdef NEXUS_TEST_DNS_SHARED_ACCESS
-                nexus_test_dns_shared_access(&session.dns->cache);
-#endif
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
+#ifdef NEXUS_DNS_SHARED
                 if (!session.dns->coordinator || !session.dns->reader)
                     co_return std::unexpected(dns::detail::ResolveError::state);
                 auto view=dns_detail::active_dns_view(session,server_index,upstream,subnet,rule_scope);
-                if (!view) co_return std::unexpected(view.error()==dns_hp_experiment::ViewRegistry::Error::limit ||
-                    view.error()==dns_hp_experiment::ViewRegistry::Error::allocation ? dns::detail::ResolveError::limit : dns::detail::ResolveError::state);
-                using Resolver=dns_hp_experiment::CoordinatorQuery;
+                if (!view) co_return std::unexpected(view.error()==dns_shared::ViewRegistry::Error::limit ||
+                    view.error()==dns_shared::ViewRegistry::Error::allocation ? dns::detail::ResolveError::limit : dns::detail::ResolveError::state);
+                using Resolver=dns_shared::CoordinatorQuery;
                 bool opt = session.dns->optimistic && (!session.route_snapshot || !session.route_snapshot->dns_runtime || routing.optimistic_cache_seconds != 0);
                 Resolver operation(*session.dns->coordinator,&*session.dns->reader,coordinated_strategy(family),server.tcp,
                     routing.disable_cache,routing.edns,opt,cache_policy,subnet,protection);
-#elif defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_GROUP)
-                using Resolver=dns::detail::BasicDualAddressResolver<dns_hp_experiment::GroupBinding>;
 #else
                 using Resolver=dns::detail::DualAddressResolver;
-#endif
-#if !defined(NEXUS_DNS_SHARED) && !defined(NEXUS_TEST_DNS_COORDINATOR)
                 Resolver operation(context,session.dns->cache,server.tcp,family,
-                    routing.disable_cache,routing.edns,
-#ifdef NEXUS_TEST_DNS_GROUP_REFRESH
-                    static_cast<GroupRefresh*>(session.dns->refresh.get())
-#else
-                    nullptr
-#endif
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_GROUP)
-                    ,session.dns->reader ? &*session.dns->reader : nullptr
-#else
-                    ,nullptr
-#endif
-                    ,cache_policy,subnet,protection.get());
+                    routing.disable_cache,routing.edns,nullptr,nullptr,cache_policy,subnet,protection.get());
 #endif
                 struct Registration {
                     void*& operation; void (*&cancel)(void*) noexcept;
@@ -238,7 +201,7 @@ namespace relay {
 #endif
                 auto non_shared_view=dns_detail::non_shared_dns_view(session,(static_cast<std::uint64_t>(rule_scope)<<7)|(server_index+1));
                 auto resolved=co_await [&] {
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
+#ifdef NEXUS_DNS_SHARED
                     if constexpr (Full) return operation.resolve_answer(upstream,*view,name,deadline);
                     else return operation.resolve_native(upstream,*view,name,deadline);
 #else
@@ -333,10 +296,15 @@ namespace relay {
         if (session.closed || (canceled && *canceled)) co_return std::unexpected(dns::detail::ResolveError::canceled);
         if (Clock::now()>=deadline) co_return std::unexpected(dns::detail::ResolveError::timeout);
         auto family=dns_detail::to_address_strategy(ov.strategy,strategy(session));
-        auto const* routing_ptr=dns_detail::active_dns_routing(session);
-        if (!session.dns || !routing_ptr) co_return co_await resolve_local_value<false>(session,context,std::move(name),port,family,deadline,operation,cancel);
         auto types=dns::detail::address_types(family);
         auto count=dns::detail::address_type_count(family);
+        auto const* routing_ptr=dns_detail::active_dns_routing(session);
+        if (!session.dns || !routing_ptr) {
+            auto r=co_await resolve_local_value<false>(session,context,name,port,family,deadline,operation,cancel);
+            if (!r && !session.closed && (!canceled || !*canceled))
+                notify_dns_exchange_failure(routing_ptr,name,types[0],0,r.error());
+            co_return r;
+        }
         session.fill_dns_context(input);
         auto const& routing=*routing_ptr;
         if (ov.server) {
@@ -348,8 +316,11 @@ namespace relay {
                 if (auto cached = try_resolve_cached<false>(session, *ov.server, std::span(&ep, 1), name, port, family, cache_policy, ov.client_subnet, 0))
                     co_return std::move(*cached);
             }
-            co_return co_await resolve_dns_value<false>(session,context,*ov.server,std::move(name),port,family,deadline,
+            auto r=co_await resolve_dns_value<false>(session,context,*ov.server,name,port,family,deadline,
                 operation,cancel,canceled,nullptr,cache_policy,ov.client_subnet);
+            if (!r && !session.closed && (!canceled || !*canceled))
+                notify_dns_exchange_failure(&routing,name,types[0],*ov.server,r.error());
+            co_return r;
         }
 #ifdef NEXUS_DNS_RESPONSE
         auto has_response=session.route_snapshot && session.route_snapshot->dns ?
@@ -413,8 +384,11 @@ namespace relay {
                 if (auto cached = try_resolve_cached<false>(session, first.server, std::span(&ep, 1), name, port, family, cache_policy, ov.client_subnet, scope0))
                     co_return std::move(*cached);
             }
-            co_return co_await resolve_dns_value<false>(session,context,first.server,std::move(name),port,family,deadline,
+            auto r=co_await resolve_dns_value<false>(session,context,first.server,name,port,family,deadline,
                 operation,cancel,canceled,nullptr,cache_policy,ov.client_subnet,scope0);
+            if (!r && !session.closed && (!canceled || !*canceled))
+                notify_dns_exchange_failure(&routing,name,types[0],first.server,r.error());
+            co_return r;
         }
         auto uses_local=[&](std::size_t server) {
             while (routing.servers[server].resolver) server=*routing.servers[server].resolver;
@@ -435,6 +409,8 @@ namespace relay {
             auto one=types[i]==1 ? dns::detail::AddressStrategy::ipv4_only : dns::detail::AddressStrategy::ipv6_only;
             auto result=co_await resolve_dns_value<true>(session,context,selected,name,port,one,deadline,
                 operation,cancel,canceled,snapshot ? &snapshot : nullptr,cache_policy,ov.client_subnet,sc);
+            if (!result && !session.closed && (!canceled || !*canceled))
+                notify_dns_exchange_failure(&routing,name,types[i],selected,result.error());
             auto added=answers.add(std::move(result));
             if (!added) co_return std::unexpected(added.error());
         }
@@ -449,13 +425,15 @@ namespace relay {
     }
     auto resolve_local(Session& session, corosio::io_context& context, std::string name, std::uint16_t port,
                        Clock::time_point deadline) -> capy::task<std::optional<std::vector<corosio::endpoint>>> {
-        auto r=co_await resolve_local_impl(session,context,std::move(name),port,dns::detail::AddressStrategy::prefer_ipv4,deadline);
+        auto r=co_await resolve_local_impl(session,context,name,port,dns::detail::AddressStrategy::prefer_ipv4,deadline);
+        if (!r && !session.closed) notify_dns_exchange_failure(dns_detail::active_dns_routing(session),name,1,0,r.error());
         co_return r ? std::optional(std::move(*r)) : std::nullopt;
     }
     auto resolve_local_owned(Session& session, corosio::io_context& context, DnsSlot& slot, std::string name,
                              std::uint16_t port, Clock::time_point deadline) -> capy::task<std::optional<std::vector<corosio::endpoint>>> {
         if (slot.canceled) co_return std::nullopt;
-        auto r=co_await resolve_local_value<false>(session,context,std::move(name),port,dns::detail::AddressStrategy::prefer_ipv4,deadline,slot.operation,slot.cancel_operation);
+        auto r=co_await resolve_local_value<false>(session,context,name,port,dns::detail::AddressStrategy::prefer_ipv4,deadline,slot.operation,slot.cancel_operation);
+        if (!r && !session.closed && !slot.canceled) notify_dns_exchange_failure(dns_detail::active_dns_routing(session),name,1,0,r.error());
         co_return r ? std::optional(std::move(*r)) : std::nullopt;
     }
     auto resolve_bootstrap_impl(Session& session, corosio::io_context& context, std::size_t selected,
@@ -464,9 +442,14 @@ namespace relay {
         auto const* rp=dns_detail::active_dns_routing(session);
         if (!session.dns || !rp || session.closed || (canceled && *canceled) || selected>=rp->resolver_count()) co_return std::nullopt;
         auto const& routing=*rp;
-        auto resolved=co_await (selected<routing.servers.size() ?
-            resolve_dns_value<false>(session,context,selected,std::move(name),port,strategy(session),deadline,dns_operation,cancel_dns,canceled) :
-            resolve_destination_policy(session,context,std::move(name),port,deadline,{},dns_operation,cancel_dns,canceled,routing.view_finals[selected-routing.servers.size()]));
+        if (selected<routing.servers.size()) {
+            auto family=strategy(session);
+            auto resolved=co_await resolve_dns_value<false>(session,context,selected,name,port,family,deadline,dns_operation,cancel_dns,canceled);
+            if (!resolved && !session.closed && (!canceled || !*canceled))
+                notify_dns_exchange_failure(&routing,name,dns::detail::address_types(family)[0],selected,resolved.error());
+            co_return (resolved && !session.closed && (!canceled || !*canceled)) ? std::optional(std::move(*resolved)) : std::nullopt;
+        }
+        auto resolved=co_await resolve_destination_policy(session,context,std::move(name),port,deadline,{},dns_operation,cancel_dns,canceled,routing.view_finals[selected-routing.servers.size()]);
         co_return (resolved && !session.closed && (!canceled || !*canceled)) ? std::optional(std::move(*resolved)) : std::nullopt;
     }
     auto resolve_bootstrap(Session& s, corosio::io_context& c, std::size_t sel, std::string n, std::uint16_t p, Clock::time_point d)

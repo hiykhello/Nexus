@@ -9,9 +9,9 @@ import subprocess
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-REVISION = '824dbcfb4dd0a95921840b1737b950cde590241e'
 UUID = '00010203-0405-0607-0809-0a0b0c0d0e0f'
 
 
@@ -179,9 +179,7 @@ routing {{ {routing}final "direct"; }}
 
 
 def main():
-    version = subprocess.run(['sing-box', 'version'], check=True, capture_output=True, text=True).stdout
-    if f'Revision: {REVISION}' not in version:
-        raise RuntimeError('unexpected sing-box revision')
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix='nexus-xudp-inbound-') as directory:
         root = pathlib.Path(directory)
         subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', str(root/'key'), '-out', str(root/'cert'), '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost', '-days', '1'], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

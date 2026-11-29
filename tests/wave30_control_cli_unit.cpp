@@ -36,12 +36,12 @@ outbounds {
     outbound "block" type="block"
 }
 routing {
-    tcp-program sniff-timeout-ms=500 unknown="skip" udp=#true {
-        rule action="sniff"
-        rule action="route" outbound="direct" {
+    rules sniff-timeout-ms=500 unknown="skip" udp=#true {
+        - action="sniff"
+        - action="route" outbound="direct" {
             domain-suffix "example.com"
         }
-        rule action="reject" {
+        - action="reject" {
             port 25
         }
     }

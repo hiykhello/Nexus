@@ -4,7 +4,7 @@
 
 ## 文档、名称与加载
 
-主文件包含一个 `schema-version 1`、一个 `role "client"` 或 `role "server"`。`log`、`http-clients`、`dns`、`routing`、`control` 最多各一个；`inbounds`、`outbounds` 分别包含各协议入站与出站节点；`endpoint` 可重复，第一位置参数为非空名称。分组内使用类型名作为节点名，例如 `socks5 "local"`、`direct "direct"`（`outbounds` 中 `direct`、`block` 可省略同名参数；`inbounds` 中单实例入站如 `tun { ... }` 省略名称时默认以类型名为 tag）；`listen`/`server`/`fallback`/`target` 支持 `"host:port"` 或 IPv6 `"[::1]:port"` 短写；出站组可用 `members "a" "b"` 展开成员；出站拨号默认项（`auto-detect-interface`、`interface`、`mark`、`network-type`、`network-strategy`）直接写在 `outbounds { ... }` 内（不加 `default-` 前缀）；单用户 `vless` 出站可直接写 `uuid-file "..."`。DNS 在 `dns` 块内使用 `servers { ... }`、`default "<拨号解析器>"`、`final "<兜底服务器>"`、`rulesets { <名称> ... }` 与 `rules { - ... }`（支持多参数简写及子节点谓词块，如 `- action="predefined" rcode="noerror" { rule-set "a" "b"; query-type "AAAA" "HTTPS" "SVCB" }`）。`routing` 为纯路由块，仅包含 `find-process`、`rulesets { <名称> ... }`（每个子节点直接以规则集名为节点名，其余字段支持内联属性或子节点，禁止 `-` 列表节点）、`rules { - ... }`（支持 `sniff-timeout-ms`、`unknown`、`udp` 及 `- sniff`、`- resolve`、`- hijack-dns`、`- reject`、`- ip-is-private to="direct"`、`- rule-set "集" to="出口"` 等简写）与 `final "<出口>"`（或 `rules` 内的 `- final "<出口>"`，二者不可重复）。旧写法（`routing` 内 `default-outbound`/`default`/`- default`/裸 `rule-set`/`rule-sets`/`default-*`、`dns` 内裸 `rule-set`、`http-clients` 内 `client "<名称>"` 包装及 `outbounds` 内 `default-interface` 等）均已严格移除并直接拒绝。名称在同一类内唯一；出站与可作为出口使用的 endpoint 在出口引用命名空间内也不得重复。tag 精确匹配，不做环境变量或通配展开。
+主文件包含一个 `schema-version 1`、一个 `role "client"` 或 `role "server"`。`log`、`http-clients`、`dns`、`routing`、`control` 最多各一个；`inbounds`、`outbounds` 分别包含各协议入站与出站节点；`endpoint` 可重复，第一位置参数为非空名称。分组内使用类型名作为节点名，例如 `socks5 "local"`、`direct "direct"`（`outbounds` 中 `direct`、`block` 可省略同名参数；`inbounds` 中单实例入站如 `tun { ... }` 省略名称时默认以类型名为 tag）；`listen`/`server`/`fallback`/`target` 支持 `"host:port"` 或 IPv6 `"[::1]:port"` 短写；出站组可用 `members "a" "b"` 展开成员；出站拨号默认项（`auto-detect-interface`、`interface`、`mark`、`network-type`、`network-strategy`）直接写在 `outbounds { ... }` 内（不加 `default-` 前缀）；单用户 `vless` 出站可直接写 `uuid-file "..."`。DNS 在 `dns` 块内使用 `servers { ... }`、`default "<拨号解析器>"`、`final "<兜底服务器>"`、`rulesets { <名称> ... }` 与 `rules { - ... }`（支持多参数简写及子节点谓词块，如 `- action="predefined" rcode="noerror" { rule-set "a" "b"; query-type "AAAA" "HTTPS" "SVCB" }`）。`routing` 为纯路由块，仅包含 `find-process`、`rulesets { <名称> ... }`（每个子节点直接以规则集名为节点名，其余字段支持内联属性或子节点，禁止 `-` 列表节点）、`rules { - ... }`（支持 `sniff-timeout-ms`、`unknown`、`udp` 及 `- sniff`、`- resolve`、`- hijack-dns`、`- reject`、`- ip-is-private to="direct"`、`- rule-set "集" to="出口"` 等简写）与 `final "<出口>"`（或 `rules` 内的 `- final "<出口>"`，二者不可重复）。旧写法（`routing` 内 `tcp-program`/`default-outbound`/`default`/`- default`/裸 `rule-set`/`rule-sets`/`default-*`、`dns` 内裸 `rule-set`、`http-clients` 内 `client "<名称>"` 包装及 `outbounds` 内 `default-interface` 等）均已严格移除并直接拒绝。名称在同一类内唯一；出站与可作为出口使用的 endpoint 在出口引用命名空间内也不得重复。tag 精确匹配，不做环境变量或通配展开。
 
 节点的单值子项只能出现一次，列表项（`address`、`member`、`rule`、`deny-cidr` 等）按文档顺序保留；对必须字段、未知节点/属性、非法类型、重复单值及悬空引用报错。KDL 属性按语言规范后写覆盖，若需要拒绝重复属性须先验证 Glaze 是否保留足够的原始信息，不能声称已能检查。仅下文明确的默认值可省略；其余缺失项的默认值待决定，示例尽量显式写出。
 
@@ -399,31 +399,31 @@ Salamander 在入站和出站各自的 `quic` 块中使用 `salamander-password-
 
 用指定 Glaze 分支验证 KDL 语法及动态文档映射，再用 Nexus 语义校验器验证每个示例、字段错误、重复项、未知项、协议能力和依赖环；KDL 语法成功不表示 schema 或部署有效。成对联调要实际提供密钥与证书，在隔离网络核对客户端 Mixed/TUN → VLESS/TLS → 服务端 → 目标，覆盖 TCP、UDP、DNS/Fake-IP、防回环、规则和失败恢复。示例中没有真实凭据或可部署服务器，不能在未经实现和集成测试前运行。
 
-显式启用 TCP 有序动作时，可在 `routing` 内声明 `rulesets` 与 `tcp-program` 引用规则文件：
+启用有序路由动作时，可在 `routing` 内声明 `rulesets` 与 `rules` 引用规则文件：
 
 ```kdl
 routing {
     rulesets {
         blocked path="rules/blocked.kdl" format="kdl"
     }
-    tcp-program sniff-timeout-ms=100 unknown="skip" {
-        rule action="sniff"
-        rule action="reject" rule-set="blocked" domain-source="sniffed"
-        rule action="resolve"
-        rule action="route" outbound="direct"
+    rules sniff-timeout-ms=100 unknown="skip" udp=#false {
+        - sniff
+        - rule-set "blocked" action="reject" domain-source="sniffed"
+        - resolve
+        - route "direct"
     }
     final "direct"
 }
 ```
 
-规则按顺序执行；省略 `rule-set` 表示无条件动作。`action` 支持 `sniff`、`resolve`、`route`、`reject`，只有 `route` 要求 `outbound`。带规则集时可选 `domain-source="explicit"` 或 `"sniffed"`，默认 explicit；FakeIP 和反查来源尚未接生产数据，配置会被拒绝。`unknown="pause"` 遇未知条件停止并拒绝当前连接；`"skip"` 跳过该条规则，继续执行后续动作。嗅探期限为 1–10000 毫秒，并受连接总期限约束；客户端等待 CONNECT 成功才发送应用数据时，嗅探到期后再选路和回复。默认出站通过 `final` 指定。
+规则按顺序执行；省略 `rule-set` 表示无条件动作。`action` 支持 `sniff`、`resolve`、`route`、`reject`、`bypass`、`route-options`、`hijack-dns`，只有 `route` 要求 `outbound`（可用 `to="..."` 简写）。带规则集时可选 `domain-source="explicit"`、`"sniffed"`、`"fakeip"` 或 `"reverse"`，默认 explicit。`unknown="pause"` 遇未知条件停止并拒绝当前连接；`"skip"` 跳过该条规则，继续执行后续动作（默认 `"skip"`）。嗅探期限为 1–10000 毫秒（默认 300），并受连接总期限约束；客户端等待 CONNECT 成功才发送应用数据时，嗅探到期后再选路和回复。默认出站通过 `final`（或 `rules` 内 `- final "<出口>"`）指定。
 
-`resolve` 可指定 `rule action="resolve" route-only=#true`，也可写成 `rule { action "resolve" route-only=#true; }`。有序 TCP 使用本机 DNS 候选进行后续 IP、CIDR 和私有地址匹配。选中可以承载域名的代理出站时，发送原始域名；选中直连时，复用已经解析的候选。默认为 `#false`，沿用数值目标。纯 IP 出站收到需要保留域名的连接时拒绝该连接。该选项的域名转发语义适用于 TCP。
+`resolve` 可指定 `- resolve route-only=#true`（或 `- action="resolve" route-only=#true`、`- { action "resolve" route-only=#true; }`）。有序 TCP 使用本机 DNS 候选进行后续 IP、CIDR 和私有地址匹配。选中可以承载域名的代理出站时，发送原始域名；选中直连时，复用已经解析的候选。默认为 `#false`，沿用数值目标。纯 IP 出站收到需要保留域名的连接时拒绝该连接。该选项的域名转发语义适用于 TCP。
 
 有序规则可在规则体内写逻辑谓词，具名引用使用同一个 `routing` 块的 `rulesets` 声明。
 
 ```kdl
-rule action="route" outbound="direct" {
+- to="direct" {
     all {
         rule-set "corp"
         not { port 443; }
@@ -433,15 +433,15 @@ rule action="route" outbound="direct" {
 
 `all`、`any` 和 `not` 分别对应规则集格式的 `and`、`or` 和 `not`。引用匹配具名规则集中的任一根谓词，允许被引用的 KDL/BEVE 集继续引用其他已声明的集合。每次启动或规则热重载在发布前检查未知 tag、引用环、展开深度和节点总数。负向条件会传播未知值。更新规则文件失败时保留此前已发布的路由。
 
-当前 `tcp-program` 支持 SOCKS5/Mixed 的 TCP CONNECT、Mixed 的普通 HTTP 正向请求、Trojan TCP、AnyTLS TCP、SS-2022 TCP 和普通 VLESS TCP 入站，不能与旧的 `routing` 规则混用；配置中其他入站类型会被拒绝；有序策略下 VLESS 多路复用会被拒绝，VLESS Vision 和 gRPC 目前不支持该配置。默认情况下 SOCKS UDP ASSOCIATE 被拒绝，SS 独立 UDP 监听器不启动；在 `tcp-program` 设置 `udp=#true` 可显式对 SOCKS UDP、Trojan UDP、AnyTLS UoT、普通 VLESS UDP、SS UoT 和 SS 原生 UDP 数据报使用同一有序规则。UDP 的 sniff 识别 DNS 查询；构建启用 `quic-sniff` 时还识别单个数据报内完整的 QUIC v1/v2 Initial ClientHello。SOCKS UDP、Trojan UDP、AnyTLS UoT、普通 VLESS UDP、SS UoT 和 SS 原生 UDP 可在嗅探期限内暂存并重组跨数据报的 Initial。ECH、无法解密或其他数据报的嗅探域名保持未知，报文与目标边界保留。普通 HTTP 请求在改写转发前对已接收的完整请求头嗅探，继续由 HTTP 解码器处理请求体。路由、隧道和 DNS 的完整互通与故障验收仍在进行。
+`rules` 块默认 `udp=#true`，对 SOCKS UDP、Trojan UDP、AnyTLS UoT、普通 VLESS UDP、SS UoT、SS 原生 UDP、TPROXY UDP 与 routed TUN 数据报使用同一有序规则；显式设置 `udp=#false` 时仅对 TCP 启用有序动作（SOCKS UDP ASSOCIATE 被拒绝，SS 独立 UDP 监听器不启动）。UDP 的 sniff 识别 DNS 查询；构建启用 `quic-sniff` 时还识别单个数据报内完整的 QUIC v1/v2 Initial ClientHello。SOCKS UDP、Trojan UDP、AnyTLS UoT、普通 VLESS UDP、SS UoT 和 SS 原生 UDP 可在嗅探期限内暂存并重组跨数据报的 Initial。ECH、无法解密或其他数据报的嗅探域名保持未知，报文与目标边界保留。普通 HTTP 请求在改写转发前对已接收的完整请求头嗅探，继续由 HTTP 解码器处理请求体。相关路由、隧道与 DNS 互通及故障验收矩阵见[支持矩阵](../planning/proxy-kernel-support-matrix.md)与[验证体系](../planning/validation.md)。
 
-在有序程序的 `sniff` 动作之后，KDL 或 BEVE 规则集可用 `rule type="protocol" value="http"` 匹配已识别的 HTTP 请求。该谓词也接受 `tls`、`dns`、`ssh` 和 `stun`，分别匹配 TCP ClientHello、有效 UDP DNS 查询、TCP 客户端 SSH 标识行及 UDP STUN 消息。SSH 在嗅探期限内按分段接收标识行。STUN 检查固定头、长度和属性边界。两者提供协议字段，嗅探域名为空。启用 `quic-sniff` 时，`quic` 匹配完整有效的 QUIC Initial ClientHello，ECH 仍保留协议并隐藏外层名称。数据报跨包重组沿用各入站的既有范围。依据 [RFC 4253](https://www.rfc-editor.org/rfc/rfc4253.html#section-4.2) 和 [RFC 8489](https://www.rfc-editor.org/rfc/rfc8489.html#section-5)。协议与域名分别记录，因此数字 Host、无 SNI 的 TLS 或带 DNS 服务标签的查询也能匹配协议。未识别的输入按程序的 `unknown` 策略处理。
+在有序规则的 `sniff` 动作之后，KDL 或 BEVE 规则集可用 `rule type="protocol" value="http"` 匹配已识别的 HTTP 请求。该谓词也接受 `tls`、`dns`、`ssh` 和 `stun`，分别匹配 TCP ClientHello、有效 UDP DNS 查询、TCP 客户端 SSH 标识行及 UDP STUN 消息。SSH 在嗅探期限内按分段接收标识行。STUN 检查固定头、长度和属性边界。两者提供协议字段，嗅探域名为空。启用 `quic-sniff` 时，`quic` 匹配完整有效的 QUIC Initial ClientHello，ECH 仍保留协议并隐藏外层名称。数据报跨包重组沿用各入站的既有范围。依据 [RFC 4253](https://www.rfc-editor.org/rfc/rfc4253.html#section-4.2) 和 [RFC 8489](https://www.rfc-editor.org/rfc/rfc8489.html#section-5)。协议与域名分别记录，因此数字 Host、无 SNI 的 TLS 或带 DNS 服务标签的查询也能匹配协议。未识别的输入按规则块的 `unknown` 策略处理。
 
 `protocol "tls"` 匹配普通 TLS 以及带 ECH 扩展的 TLS。`protocol "tls-ech"` 等价于 `tls-ech #true`，只匹配嗅探到 TLS 且携带 `0xfe0d` 扩展的流量，包含 GREASE ECH。`tls-ech #false` 匹配已识别且未携带该扩展的 TLS。嗅探器读取 ClientHello，因此 ECH 条件反映客户端是否发送扩展。缺少 TLS 识别结果时，ECH 条件为未知。
 
-`rule action="route-options" connect-timeout-ms=250` 可缩短剩余连接预算并继续执行后续规则。TCP 从会话开始计时，SOCKS UDP 从报文接收时计时。连续命中时取最早的到期点。该期限涵盖之后的 DNS、嗅探和连接或数据报交接。UDP 模式下，Trojan 和 Shadowsocks 入站暂不接受该动作。
+`- route-options connect-timeout-ms=250` 可缩短剩余连接预算并继续执行后续规则。TCP 从会话开始计时，SOCKS UDP 从报文接收时计时。连续命中时取最早的到期点。该期限涵盖之后的 DNS、嗅探和连接或数据报交接。UDP 模式下，Trojan 和 Shadowsocks 入站暂不接受该动作。
 
-`rule action="hijack-dns" rule-set="dns-targets"` 使用配置的 `dns` 执行消息规则。支持 SOCKS5、Mixed、启用 UDP 的 TPROXY、routed TUN、Trojan UDP、AnyTLS UoT 和普通 VLESS 命令 2（含 packetaddr），需要 `udp=#true`。每个 UDP 报文单独检查 DNS 查询格式。无谓词的劫持规则只适用于目的端口 53。显式带谓词的规则也可劫持命中的其他端口上的有效 DNS 查询。其他数据报继续评估后续路由规则。同一 SOCKS5 UDP 或 routed TUN UDP 关联切换目标地址或端口时会重新选路。劫持响应沿用原目标地址和端口以及查询事务编号。routed TUN 可在入站设置 `dns-hijack-tcp #true`，允许同一动作匹配 TCP。TCP 分支按两字节长度读取 DNS 消息，保留嗅探预读并在原连接上顺序返回答复。每连接最多处理 64 个请求。每个请求有五秒预算，首请求同时受路由期限约束。TCP 路径可单独启用。其他 TCP 入站跳过该动作。
+`- hijack-dns rule-set="dns-targets"` 使用配置的 `dns` 执行消息规则。支持 SOCKS5、Mixed、启用 UDP 的 TPROXY、routed TUN、Trojan UDP、AnyTLS UoT 和普通 VLESS 命令 2（含 packetaddr），需要 `udp=#true`（默认）。每个 UDP 报文单独检查 DNS 查询格式。无谓词的劫持规则只适用于目的端口 53。显式带谓词的规则也可劫持命中的其他端口上的有效 DNS 查询。其他数据报继续评估后续路由规则。同一 SOCKS5 UDP 或 routed TUN UDP 关联切换目标地址或端口时会重新选路。劫持响应沿用原目标地址和端口以及查询事务编号。routed TUN 可在入站设置 `dns-hijack-tcp #true`，允许同一动作匹配 TCP。TCP 分支按两字节长度读取 DNS 消息，保留嗅探预读并在原连接上顺序返回答复。每连接最多处理 64 个请求。每个请求有五秒预算，首请求同时受路由期限约束。TCP 路径可单独启用。其他 TCP 入站跳过该动作。
 
 SS 原生 UDP 按认证会话及代次、来源、入站和原目标隔离暂存流；同一流从认证入队起依次推进规则和 DNS，参与同一 Initial 重组的报文在各自执行 sniff 动作时取得结果。不同 CID 或无关报文不继承该域名。每个监听所有者最多保留 32 个流、64 包；每流最多 8 包、256 KiB，报文还受原调度器总预算约束。容量满时拒绝新增包；若该包属于正在等待的既有流，该流按 unknown 继续。超时保留原报文并按配置的 unknown 策略处理，停止时取消暂存。顺序保证覆盖规则推进及交给发送方；报文选择不同出站时，实际网口发送顺序取决于各出站进度。
 
@@ -475,7 +475,7 @@ UDP DNS 响应在 Question 和各资源记录区复用已编码的名称后缀�
 
 ### Linux 透明 TCP
 
-`redirect` 和 `tproxy` 可配置数字 IPv4 或 IPv6 监听地址。使用现有流量规则或 `tcp-program`，源匹配基于接受的连接，目标来自 Linux 内核的原始目的地址。普通直连入站 socket 的连接不作为透明流量。
+`redirect` 和 `tproxy` 可配置数字 IPv4 或 IPv6 监听地址。使用 `routing { rules { - ... } }` 流量规则，源匹配基于接受的连接，目标来自 Linux 内核的原始目的地址。普通直连入站 socket 的连接不作为透明流量。
 
 ```kdl
 inbounds {
@@ -679,7 +679,7 @@ routing { final "direct"; }
 
 监听地址须为不带 zone 的数字地址，`authority` 必须与请求匹配。Bearer 文件使用绝对路径和现有私有文件检查，去掉最多一个末尾换行后须为 1..255 字节的 Bearer token。token 须至少包含一个 ASCII 字母、数字或 `-._~+/` 字符，`=` 只能出现在末尾；证书及私钥也使用绝对路径。CONNECT-UDP 需要至少一项 `allow`，以 CIDR 和闭区间端口授权。CIDR 不能有 host bits，域名解析后的数值地址也须通过此策略。最多 256 项。可选 `dns-timeout-ms` 为 1..60000，默认 5000；`native-bytes` 为 65536..1073741824，默认 8388608。这里的 CIDR 示例只允许回环目标，实际授权应按所需目标配置。支持边界见 [支持矩阵](../planning/proxy-kernel-support-matrix.md)。
 
-普通 VLESS 入站支持固定目的地 UDP（命令 2）。认证后的流使用两字节长度前缀保留数据报边界，可承载空包，并按 UDP 使用现有 DNS、路由和限额。普通 TLS 入站也识别 packetaddr，在每帧内读取 IPv4 或 IPv6 目标。有序路由需要 `tcp-program udp=#true`。Vision UDP 继续使用现有 XUDP 路径。VLESS 出站可配置 `packet-encoding "packetaddr"`，经普通 VLESS TLS 或 HTTPUpgrade 发送 IPv4/IPv6 数据报。默认及显式 `packet-encoding "xudp"` 使用 XUDP。`packet-encoding "fixed"` 在普通 VLESS TLS 或 HTTPUpgrade 上按目标 IP 与端口使用独立命令 2 流，数据报前缀为两字节长度。域名按现有 UDP 路由策略解析后使用数值目标。SOCKS 和共用流式 UDP 关联最多为该编码并行保留 16 个目标流。
+普通 VLESS 入站支持固定目的地 UDP（命令 2）。认证后的流使用两字节长度前缀保留数据报边界，可承载空包，并按 UDP 使用现有 DNS、路由和限额。普通 TLS 入站也识别 packetaddr，在每帧内读取 IPv4 或 IPv6 目标。有序路由需要 `rules` 启用 `udp=#true`（默认）。Vision UDP 继续使用现有 XUDP 路径。VLESS 出站可配置 `packet-encoding "packetaddr"`，经普通 VLESS TLS 或 HTTPUpgrade 发送 IPv4/IPv6 数据报。默认及显式 `packet-encoding "xudp"` 使用 XUDP。`packet-encoding "fixed"` 在普通 VLESS TLS 或 HTTPUpgrade 上按目标 IP 与端口使用独立命令 2 流，数据报前缀为两字节长度。域名按现有 UDP 路由策略解析后使用数值目标。SOCKS 和共用流式 UDP 关联最多为该编码并行保留 16 个目标流。
 
 ## Linux TUN 严格路由
 
@@ -725,6 +725,8 @@ inbound "system" type="tun" {
 内核在 `inet` 表的 output 与 prerouting NAT hook 将本机和转发 TCP 送入同一个内部端口。监听器根据原始目的地址使用 TUN 的流量规则、嗅探、DNS 和 FakeIP 视图。重定向跳过回环、转发入口的本地目的路由以及带 Nexus 防环 mark 的流量。透明 TCP 可读取源和网关邻接信息，DSCP 保持未知。UDP、ICMP 和其他 IP 流量继续使用 TUN 策略路由。
 
 `exclude-routing-mark` 优先于 `include-routing-mark`。通过标记条件后，配置的 FakeIP 池及已启用的 53 端口 DNS 劫持优先于目的前缀排除。其他目标按 `route-exclude` 和 `route-exclude-private` 绕行。关闭选项时不打开 netfilter socket。
+
+在 Linux 网关/转发部署中启用 `auto-redirect #true` 时，宿主机需预先开启内核转发（`net.ipv4.ip_forward=1`，启用 IPv6 时同时开启 `net.ipv6.conf.all.forwarding=1`），Nexus 不会代为修改全局内核转发参数。此外，`prerouting` 重定向显式跳过目的地址属于本机接口的流量（本地目的路由），因此：本机发起的 DNS 查询经 `output` 规则或 TUN 策略路由进入劫持路径；局域网客户端转发给非本机外部 DNS 的查询进入透明劫持路径；若局域网客户端直接把网关宿主机自身 IP 当作 DNS 服务器，应显式配置独立 DNS 监听器或让客户端指向非本机/路由可达的 DNS 地址，而非依赖 `prerouting` 劫持本机目的包。
 
 独立网络所有者直接通过 `NETLINK_NETFILTER` 原子安装专属表。代理正常退出或因 SIGKILL 关闭控制通道后，所有者用单次批量事务删除该表并撤回自有路由。表绑定内核 netlink 所有者 socket，提供额外的异常回收。需要内核支持 inet NAT、REDIRECT 及表所有权，同时需要该网络命名空间的管理权限。任一条件不满足时启动失败。启动时读取最多 32 个本地目的前缀，运行期间本地目的路由变更会触发严格路由停止。
 

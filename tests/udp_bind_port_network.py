@@ -17,8 +17,8 @@ REPO = next(parent for parent in Path(__file__).resolve().parents if (parent / '
 sys.path.insert(0, str(REPO / 'tests'))
 from anytls_proxy_network import CountedRelay, begin, reply
 from dns_rule_support import Echo, exact, free_port, nexus_process, proxy_client, udp_client
+from singbox_version import require_singbox_version
 
-REVISION = '824dbcfb4dd0a95921840b1737b950cde590241e'
 KEY = base64.b64encode(bytes(range(16))).decode()
 SOURCE = {socket.AF_INET: '127.0.0.2', socket.AF_INET6: '::1'}
 ORIGIN = {socket.AF_INET: '127.0.0.1', socket.AF_INET6: '::1'}
@@ -71,7 +71,7 @@ def exchange(client, relay, source_port, families, expected, records, label):
 def config(front, direct='', node='', inbound=None, ordered=False):
     inbound = inbound or f'inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}'
     final = 'edge' if node else 'direct'
-    program = f'tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {{ rule action="route" outbound="{final}"; }};' if ordered else ''
+    program = f'rules sniff-timeout-ms=100 unknown="skip" udp=#true {{ - action="route" outbound="{final}"; }};' if ordered else ''
     return f'''schema-version 1
 role "client"
 workers 1
@@ -243,9 +243,7 @@ def main():
     parser.add_argument('--report', type=Path)
     args = parser.parse_args(); binary = str(args.binary.resolve(strict=True)); records = []
     if 'ss' in args.cases:
-        version = subprocess.check_output(['sing-box', 'version'], text=True)
-        if REVISION not in version:
-            raise RuntimeError('unexpected sing-box peer revision: ' + version)
+        version = require_singbox_version()
     else:
         version = None
     report = {'binary': binary, 'binary_sha256': hashlib.sha256(Path(binary).read_bytes()).hexdigest(),

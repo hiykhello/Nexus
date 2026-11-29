@@ -12,9 +12,7 @@ import time
 from detour_network import Dns, reserve, socks, exact
 from dns_rule_support import DnsPeer, Echo, nexus_process, udp_client
 from udp_bind_port_network import certificate
-
-REVISION = '824dbcfb4dd0a95921840b1737b950cde590241e'
-
+from singbox_version import require_singbox_version
 
 def half_close(front):
     payload = bytes(range(256)) * 512
@@ -223,9 +221,7 @@ def candidate_fallback(binary, root, config, front, port, detour, layered=False,
 
 
 def run(binary):
-    version = subprocess.check_output(['sing-box', 'version'], text=True)
-    if f'Revision: {REVISION}' not in version:
-        raise RuntimeError('unexpected sing-box revision')
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix='nexus-hy2-outbound-') as directory:
         root = Path(directory)
         certificate(root)

@@ -9,11 +9,10 @@ import sys
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
 nexus=pathlib.Path(sys.argv[1]).resolve()
-revision="824dbcfb4dd0a95921840b1737b950cde590241e"
-if f"Revision: {revision}" not in subprocess.run(["sing-box","version"],capture_output=True,text=True,check=True).stdout:
-    raise RuntimeError("unexpected sing-box revision")
+require_singbox_version()
 def free_port():
     with socket.socket() as s: s.bind(("127.0.0.1",0)); return s.getsockname()[1]
 def exact(sock,n):

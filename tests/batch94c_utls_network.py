@@ -148,8 +148,8 @@ inbound "in{index}" type="socks5" {{
 ''')
         config = root / "psk.kdl"
         config.write_text('schema-version 1\nrole "client"\noutbound "direct" type="direct"\n' + "".join(entries) +
-                          'routing {\n tcp-program sniff-timeout-ms=1000 unknown="skip" {\n' + "".join(
-                              f'  rule action="route" outbound="node{i}" {{ inbound "in{i}"; }}\n'
+                          'routing {\n rules sniff-timeout-ms=1000 unknown="skip" udp=#false {\n' + "".join(
+                              f'  - action="route" outbound="node{i}" {{ inbound "in{i}"; }}\n'
                               for i in range(len(cases)))
                           + ' }\n final "node0";\n}\n')
         pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))

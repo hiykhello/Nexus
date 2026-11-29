@@ -10,6 +10,7 @@ import tempfile
 
 from dns_rule_support import (DnsPeer, Echo, connect, datagram_request, exact, free_port,
                               nexus_process, proxy_client, stream_request, udp_client)
+from singbox_version import require_singbox_version
 
 parser = argparse.ArgumentParser()
 parser.add_argument("binary", type=pathlib.Path)
@@ -17,11 +18,7 @@ parser.add_argument("--protocol", choices=("all", "ss", "vless", "trojan"), defa
 parser.add_argument("--trojan", action="store_true", help="include Trojan in the combined graph")
 args = parser.parse_args()
 binary = args.binary.resolve()
-revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout:
-    raise RuntimeError("unexpected sing-box revision")
-
-
+require_singbox_version()
 def denied_stream(front, origin, name):
     with connect(front) as client:
         client.sendall(b"\x05\x01\x00")

@@ -82,8 +82,8 @@ def run(binary, ordered, fast_open, trojan=False):
         direct = "{ tcp-fast-open #true; }" if fast_open else ""
         outbound = stack.enter_context(trojan_server(binary, Path(directory))) if trojan else ""
         selected = "edge" if trojan else "direct"
-        program = ('tcp-program sniff-timeout-ms=100 unknown="skip" { '
-                   f'rule action="sniff"; rule action="route" outbound="{selected}"; }}') if ordered else ""
+        program = ('rules sniff-timeout-ms=100 unknown="skip" udp=#false { '
+                   f'- action="sniff"; - action="route" outbound="{selected}"; }}') if ordered else ""
         config = Path(directory, "proxy.kdl")
         config.write_text(f'''schema-version 1
 role "client"

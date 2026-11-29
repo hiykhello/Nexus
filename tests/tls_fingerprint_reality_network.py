@@ -9,8 +9,8 @@ import subprocess
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
-REVISION="824dbcfb4dd0a95921840b1737b950cde590241e"
 PAYLOAD=b"Reality VLESS bidirectional payload"
 
 def reserve():
@@ -34,8 +34,7 @@ def main():
         keys=check(str(peer),"x25519")
     else:
         peer=Path("/usr/bin/sing-box")
-        version=check(str(peer),"version")
-        if f"Revision: {REVISION}" not in version:raise RuntimeError("unexpected sing-box")
+        require_singbox_version(peer)
         keys=check(str(peer),"generate","reality-keypair")
     key_values=dict(line.split(": ",1) for line in keys.splitlines() if ": " in line)
     public=key_values["Password (PublicKey)" if args.xray else "PublicKey"]

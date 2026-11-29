@@ -457,39 +457,42 @@ outbounds { outbound "direct" type="direct" }; routing { final "direct" })kdl");
         }
         {
             q::TlsClient<PkiVerify> cli(make_client_hello("inner.secret.example", 0x1301), 29, PkiVerify{inner_cert.cert_der, "inner.secret.example", inner_cert.valid_time}, "h3");
-            require(cli.enable_ech(ech_stale.parsed), "enable stale ECH");
-            q::TlsServer srv(outer_cred, "h3", ech_aes.server_keys);
+            require(cli.enable_ech(ech_stale.parsed), "enable stale ECH"); q::TlsServer srv(outer_cred, "h3", ech_aes.server_keys);
+            auto r = run_quic_handshake(cli, srv); require(r.rc != 0 && cli.alert() == 121 && !r.ech_accepted, "strict stale ECH -> alert 121");
+        }
+        {
+            struct OuterVerify {
+                PkiVerify inner, outer;
+                auto operator()(std::span<std::span<std::uint8_t const> const> c) const { return inner(c); }
+                auto verify_outer_dns(std::span<std::span<std::uint8_t const> const> c, std::string_view) const { return outer(c); }
+            };
+            OuterVerify pol{PkiVerify{inner_cert.cert_der, "inner.secret.example", inner_cert.valid_time}, PkiVerify{outer_cert.cert_der, "outer.public.example", outer_cert.valid_time}};
+            q::TlsClient<OuterVerify> cli(make_client_hello("inner.secret.example", 0x1301), 29, pol, "h3");
+            require(cli.enable_ech(ech_stale.parsed), "enable stale ECH retry test"); q::TlsServer srv(outer_cred, "h3", ech_aes.server_keys);
             auto r = run_quic_handshake(cli, srv);
-            require(r.rc != 0 && cli.alert() == 121 && !r.ech_accepted, "strict stale ECH -> alert 121");
+            require(r.rc != 0 && cli.alert() == 121 && std::ranges::equal(cli.ech_retry_configs(), ech_aes.server_keys->retry_configs_wire()), "stale ECH extracts authenticated retry_configs");
+            auto retry_cfg = q::select_ech_config(cli.ech_retry_configs()); require(retry_cfg.has_value(), "parse retry_configs");
+            q::TlsClient<OuterVerify> cli2(make_client_hello("inner.secret.example", 0x1301), 29, pol, "h3");
+            require(cli2.enable_ech(*retry_cfg), "enable retried ECH"); q::TlsServer srv2(inner_cred, "h3", ech_aes.server_keys);
+            auto r2 = run_quic_handshake(cli2, srv2, "ech-quic-retried");
+            require(r2.rc == 0 && r2.ech_accepted && r2.sni == "inner.secret.example", "retried ECH succeeds");
         }
         {
             q::TlsClient<PkiVerify> cli(make_client_hello("outer.public.example", 0x1301, true, 99), 29, PkiVerify{outer_cert.cert_der, "outer.public.example", outer_cert.valid_time}, "h3");
-            q::TlsServer srv(outer_cred, "h3", ech_aes.server_keys);
-            auto r = run_quic_handshake(cli, srv, "grease-retry-ok");
-            require(r.rc == 0 && !r.ech_accepted && r.ech_rejected && r.sni == "outer.public.example", "outer SNI + rejected_offered");
-            require(std::ranges::equal(r.retry_configs, ech_aes.server_keys->retry_configs_wire()), "exact retry_configs received");
+            q::TlsServer srv(outer_cred, "h3", ech_aes.server_keys); auto r = run_quic_handshake(cli, srv, "grease-retry-ok");
+            require(r.rc == 0 && !r.ech_accepted && r.ech_rejected && r.sni == "outer.public.example" && std::ranges::equal(r.retry_configs, ech_aes.server_keys->retry_configs_wire()), "outer SNI + exact retry_configs");
         }
         {
             q::EarlyDataTicketStore<8> store;
-            auto srv1 = q::EarlyDataTlsServer<q::EarlyDataTicketStore<8>>::create(inner_cred, "h3", store, true, {}, ech_aes.server_keys);
-            require(srv1.has_value(), "EarlyDataTlsServer ECH create");
+            auto srv1 = q::EarlyDataTlsServer<q::EarlyDataTicketStore<8>>::create(inner_cred, "h3", store, true, {}, ech_aes.server_keys); require(srv1.has_value(), "EarlyDataTlsServer ECH create");
             q::TlsClient<PkiVerify> cli1(make_client_hello("inner.secret.example", 0x1301), 0, PkiVerify{inner_cert.cert_der, "inner.secret.example", inner_cert.valid_time}, "h3");
             require(cli1.enable_ech(ech_aes.parsed), "enable ECH for EarlyDataTlsServer HRR");
-            auto r1 = run_quic_handshake(cli1, **srv1, "tuic-ech-hrr");
-            require(r1.rc == 0 && r1.ech_accepted && r1.sni == "inner.secret.example", "EarlyDataTlsServer ECH + HRR");
-            auto srv2 = q::EarlyDataTlsServer<q::EarlyDataTicketStore<8>>::create(outer_cred, "h3", store, true, {}, ech_aes.server_keys);
-            require(srv2.has_value(), "EarlyDataTlsServer fallback create");
+            auto r1 = run_quic_handshake(cli1, **srv1, "tuic-ech-hrr"); require(r1.rc == 0 && r1.ech_accepted && r1.sni == "inner.secret.example", "EarlyDataTlsServer ECH + HRR");
+            auto srv2 = q::EarlyDataTlsServer<q::EarlyDataTicketStore<8>>::create(outer_cred, "h3", store, true, {}, ech_aes.server_keys); require(srv2.has_value(), "EarlyDataTlsServer fallback create");
             q::TlsClient<PkiVerify> cli2(make_client_hello("outer.public.example", 0x1301, true, 99), 29, PkiVerify{outer_cert.cert_der, "outer.public.example", outer_cert.valid_time}, "h3");
             auto r2 = run_quic_handshake(cli2, **srv2, "tuic-ech-fallback");
             require(r2.rc == 0 && !r2.ech_accepted && r2.ech_rejected && std::ranges::equal(r2.retry_configs, ech_aes.server_keys->retry_configs_wire()), "EarlyDataTlsServer ECH fallback + retry_configs");
         }
     }
 }
-
-int main() {
-    test_quic_kdl_validation();
-    test_quic_live_cert_hot_reload();
-    test_quic_server_ech();
-    std::println("wave33_quic_cert_ech_unit: PASS");
-    return 0;
-}
+int main() { test_quic_kdl_validation(); test_quic_live_cert_hot_reload(); test_quic_server_ech(); std::println("wave33_quic_cert_ech_unit: PASS"); return 0; }

@@ -12,11 +12,10 @@ import threading
 import time
 from dns_rule_support import udp_client
 from detour_network import reserve
+from singbox_version import require_singbox_version
 
 binary, cert, key = (pathlib.Path(value).resolve(strict=True) for value in sys.argv[1:4])
-revision='824dbcfb4dd0a95921840b1737b950cde590241e'
-if f'Revision: {revision}' not in subprocess.check_output(['sing-box','version'], text=True):
-    raise RuntimeError('unexpected sing-box revision')
+require_singbox_version()
 for ipv6 in (False, True):
     family = socket.AF_INET6 if ipv6 else socket.AF_INET
     host = '::1' if ipv6 else '127.0.0.1'

@@ -9,12 +9,10 @@ from interop_common import PROXY_WORKERS, NEXUS, VLESS_CLIENT
 from vless_fixture_interop import vless_identity_failure
 from vless_proxy_interop import vless_proxy
 from vless_multi_outbound import multi_outbound
+from singbox_version import require_singbox_revision
 
 def vless_singbox(directory):
-    version = subprocess.run(["sing-box", "version"], check=True, text=True, capture_output=True).stdout
-    revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-    if f"Revision: {revision}" not in version:
-        raise RuntimeError("sing-box revision differs from the verified test fixture")
+    revision = require_singbox_revision()
     target = socket.socket()
     target.bind(("127.0.0.1", 0))
     target.listen(1)

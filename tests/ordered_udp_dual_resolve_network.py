@@ -20,10 +20,10 @@ outbounds {{ direct "direct"; }}
 dns {{ servers {{ udp "resolver" host="127.0.0.1" port={dns.port}; }}; final "resolver"; strategy "prefer_ipv6"; disable-cache #true; }}
 routing {{
     rulesets {{ "loopback" path="loopback.kdl" format="kdl"; }}
-    tcp-program sniff-timeout-ms=100 unknown="pause" udp=#true {{
-        rule action="resolve"
-        rule action="route" rule-set="loopback" outbound="direct"
-        rule action="reject"
+    rules sniff-timeout-ms=100 unknown="pause" udp=#true {{
+        - action="resolve"
+        - action="route" rule-set="loopback" outbound="direct"
+        - action="reject"
     }}
     final "direct"
 }}

@@ -14,9 +14,7 @@ from detour_network import reserve
 from network_selection_network import LINKS, TARGETS, default_route, peers, socks, stall_primary_connects, verify_tcp, verify_udp, udp
 from tailscale_endpoint_network import eventually, process
 from udp_bind_port_network import certificate
-
-REVISION = "824dbcfb4dd0a95921840b1737b950cde590241e"
-
+from singbox_version import require_singbox_version
 
 def server(stack, root, namespace, port, host, label):
     cfg = root / f"{label}-{host}.json"
@@ -98,7 +96,6 @@ if __name__ == "__main__":
     if sys.argv[1] == "--namespace":
         verify(sys.argv[2])
     else:
-        version = subprocess.run(["sing-box", "version"], text=True, check=True, capture_output=True).stdout
-        assert f"Revision: {REVISION}" in version, version
+        require_singbox_version()
         subprocess.run(["unshare", "-Urn", sys.executable, __file__, "--namespace", sys.argv[1]],
                        check=True, timeout=60)

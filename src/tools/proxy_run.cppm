@@ -97,7 +97,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     std::shared_ptr<relay::ShadowsocksUserDirectory> ssmapi_users;
     cli::SelectorState selector_state;
     std::shared_ptr<::platform::network::Monitor> network; std::shared_ptr<relay::GroupRuntimeHooks> group_hooks;
-    std::uint64_t last_network_generation = 0; bool need_interrupt_traffic = false;
+    ::platform::network::EgressResetTracker network_reset; bool need_interrupt_traffic = false;
     std::string control_socket; std::optional<std::uint32_t> control_read_uid;
     ControlOperations control_operations; RuntimeRouteModeController route_mode;
     auto udp=std::make_shared<UdpRuntime>(); Hy2Runtime hy2; TuicRuntime tuic; TunRuntime tun;
@@ -421,7 +421,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     WinStopEventGuard win_stop; std::vector<relay::GroupDialFailure> dial_failures;
     while (!stopped.load(std::memory_order_relaxed) && !win_stop.signaled() && host.healthy()) {
         refresh_network();
-        handle_network_generation_change(listeners, dns_messages, reverse_cache, group_health, control_operations, network, last_network_generation);
+        handle_network_generation_change(listeners, dns_messages, reverse_cache, group_health, control_operations, network, network_reset, reload_config);
         control.poll(manage);
         if (http_control.active()) {
             http_control.poll(

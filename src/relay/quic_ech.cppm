@@ -20,8 +20,15 @@ namespace relay {
 
             static auto load(config::QuicEchOptions const&, std::string_view, bool)
                 -> std::expected<Profile, std::string>;
+            [[nodiscard]] auto lookup_override(std::uint16_t port, Transport transport = Transport::quic) const
+                -> std::optional<quic::EchConfig>;
+            [[nodiscard]] auto record_retry_configs(std::uint16_t port, std::span<std::uint8_t const> wire,
+                                                    Transport transport = Transport::quic) const
+                -> std::optional<quic::EchConfig>;
             auto resolve(Session&, corosio::io_context&, DnsSlot&, std::optional<std::size_t>, std::uint16_t,
                          Clock::time_point, Transport = Transport::quic) const -> capy::task<Result>;
         };
+
+        auto clear_retry_cache() noexcept -> void;
     }
 }

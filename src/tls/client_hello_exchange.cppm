@@ -46,6 +46,10 @@ export namespace tls {
         [[nodiscard]] auto replace_session_id(std::span<std::uint8_t const> id) -> std::expected<void,ClientHelloDriverError>;
         [[nodiscard]] auto initial_sent() -> std::expected<void,ClientHelloDriverError>;
         [[nodiscard]] auto retry_sent() -> std::expected<void,ClientHelloDriverError>;
+        auto switch_to_outer_transcript(crypto::Bytes outer_first, crypto::Bytes outer_second = {}) noexcept -> void {
+            first_wire_ = std::move(outer_first);
+            current_wire_ = outer_second.empty() ? first_wire_ : std::move(outer_second);
+        }
         auto cancel() noexcept -> void;
         template<class... Recovery>
         static inline auto create(ClientHello hello,std::span<std::uint16_t const> initial_groups,HandshakeTransport transport=HandshakeTransport::tcp,Recovery&... recovery) -> std::expected<ClientHelloExchange,ClientHelloDriverError>{

@@ -38,11 +38,11 @@ routing {{
         "dns-port" path="dns-port.kdl" format="kdl"
         "blocked" path="blocked.kdl" format="kdl"
     }}
-    tcp-program sniff-timeout-ms=200 udp=#true unknown="skip" {{
-        rule action="hijack-dns" rule-set="dns-port"
-        rule action="sniff"
-        rule action="reject" rule-set="blocked" domain-source="sniffed"
-        rule action="route" outbound="direct"
+    rules sniff-timeout-ms=200 udp=#true unknown="skip" {{
+        - action="hijack-dns" rule-set="dns-port"
+        - action="sniff"
+        - action="reject" rule-set="blocked" domain-source="sniffed"
+        - action="route" outbound="direct"
     }}
     final "direct"
 }}

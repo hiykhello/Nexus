@@ -9,12 +9,11 @@ import tempfile
 import time
 from pathlib import Path
 from dns_rule_support import DnsPeer, Echo, datagram_request, free_port, nexus_process, ss_client
+from singbox_version import require_singbox_version
 
 
 def main(binary):
-    revision = '824dbcfb4dd0a95921840b1737b950cde590241e'
-    if f'Revision: {revision}' not in subprocess.run(['sing-box', 'version'], check=True, capture_output=True, text=True).stdout:
-        raise RuntimeError('unexpected sing-box revision')
+    require_singbox_version()
     with tempfile.TemporaryDirectory() as directory, Echo() as echo, DnsPeer() as dns:
         root = Path(directory)
         key = bytes(range(16))
@@ -43,7 +42,7 @@ inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={front}; method 
 outbound "direct" type="direct"
 {tunnel}
 dns {{ servers {{ udp "resolver" host="127.0.0.1" port={dns.port}; }}; final "resolver"; strategy "ipv4_only"; disable-cache #true; }}
-routing {{ rulesets {{ "blocked" path="rule.kdl" format="kdl"; }}; tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {{ rule action="sniff"; rule action="reject" rule-set="blocked" domain-source="sniffed"; rule action="resolve"; rule action="route" outbound="{outbound}"; }}; final "{outbound}"; }}
+routing {{ rulesets {{ "blocked" path="rule.kdl" format="kdl"; }}; rules sniff-timeout-ms=100 unknown="skip" udp=#true {{ - action="sniff"; - action="reject" rule-set="blocked" domain-source="sniffed"; - action="resolve"; - action="route" outbound="{outbound}"; }}; final "{outbound}"; }}
 ''')
                 with nexus_process(binary, str(root / 'config.kdl')), ss_client(root, front, key) as (client, relay):
                     header = b'\x00\x00\x00\x01' + socket.inet_aton('127.0.0.1') + struct.pack('!H', echo.port)

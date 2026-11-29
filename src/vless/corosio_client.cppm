@@ -81,8 +81,8 @@ export namespace vless::detail {
             state_=State::failed;
             if constexpr (Vision) connection_->cancel(); else stream_.cancel();
         }
-        // Legacy explicit read handoff remains available to diagnostics. The
-        // plain production relay keeps using stream_, without handing it off.
+        // Explicit read handoff used by Vision splice/direct-copy and diagnostics.
+        // The plain production relay keeps using stream_, without handing it off.
         [[nodiscard]] auto reader() noexcept -> tls::detail::ApplicationStreamReader<Socket>* {
             if (state_!=State::ready || reading_) return nullptr;
             if constexpr (Vision) return &stream_;

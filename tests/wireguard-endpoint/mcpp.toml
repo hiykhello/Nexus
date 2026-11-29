@@ -10,7 +10,6 @@ capy-corosio = { path = "../../3rdparty/mcpp-corosio" }
 [features]
 default = ["io-uring"]
 io-uring = ["capy-corosio/io-uring"]
-host-dns-resolved = ["wireguard-endpoint/host-dns-resolved"]
 
 [build]
 sources = ["../lease_support.cppm"]
@@ -118,24 +117,19 @@ main = "../wireguard_provider_owner.cpp"
 [targets.host-dns-lease]
 kind = "bin"
 main = "../host_dns_lease.cpp"
-required_features = ["host-dns-resolved"]
 
 [targets.host-dns-new]
 kind = "bin"
 main = "../host_dns_new.cpp"
-required_features = ["host-dns-resolved"]
 
 [targets.resolved-bus-probe]
 kind = "bin"
 main = "../resolved_bus_probe.cpp"
-required_features = ["host-dns-resolved"]
 
 [targets.resolved-client-probe]
 kind = "bin"
 main = "../resolved_client_probe.cpp"
-required_features = ["host-dns-resolved"]
 
 [targets.resolved-owner-epoch]
 kind = "bin"
 main = "../resolved_owner_epoch.cpp"
-required_features = ["host-dns-resolved"]

@@ -78,8 +78,8 @@ def verify(binary, root, origin, udp, edge, ordered):
     (root / "target.kdl").write_text(
         f'schema-version 2\nkind "predicate"\nrule type="port" value="{target}"\n')
     rule = (
-        'tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true { '
-        'rule action="route" rule-set="target" outbound="primary"; }'
+        'rules sniff-timeout-ms=100 unknown="skip" udp=#true { '
+        '- action="route" rule-set="target" outbound="primary"; }'
         if ordered else 'rules { - rule-set="target" to="primary"; }'
     )
     source = f"""schema-version 1

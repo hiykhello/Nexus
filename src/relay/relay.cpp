@@ -126,7 +126,7 @@ namespace relay {
             return std::unexpected(std::make_error_code(std::errc::operation_in_progress));
         if (!generation.cache().supports_binding(group,reader_base,1) || generation.registry().sealed())
             return std::unexpected(std::make_error_code(std::errc::invalid_argument));
-        std::vector<dns_hp_experiment::ViewRegistry::Profile> profiles;
+        std::vector<dns_shared::ViewRegistry::Profile> profiles;
         DnsRouting local{{DnsServer{}},{},0};
         auto const& routing=dns_routing ? *dns_routing : local;
         try {
@@ -156,44 +156,6 @@ namespace relay {
     }
 #endif
 
-#ifdef NEXUS_TEST_DNS_GROUP
-    auto Server::set_dns_group_for_test(dns_hp_experiment::GroupSnapshot& owner,std::size_t group,std::size_t reader_base
-#ifdef NEXUS_TEST_DNS_GROUP_REFRESH
-        ,dns::detail::RefreshBudget* refresh_budget
-#endif
-        )
-        -> std::expected<void,std::error_code> {
-        if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
-            return std::unexpected(std::make_error_code(std::errc::operation_in_progress));
-        if (!owner.supports_binding(group,reader_base,1))
-            return std::unexpected(std::make_error_code(std::errc::invalid_argument));
-        dns.reset(); dns_group=&owner; dns_group_index=group; dns_reader_base=reader_base;
-#ifdef NEXUS_TEST_DNS_GROUP_REFRESH
-        dns_refresh_budget=refresh_budget;
-#endif
-        return {};
-    }
-#ifdef NEXUS_TEST_DNS_COORDINATOR
-    auto Server::set_dns_coordinator_for_test(dns_hp_experiment::Coordinator& coordinator,
-        dns_hp_experiment::ViewRegistry& registry,bool optimistic) -> std::expected<void,std::error_code> {
-        if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
-            return std::unexpected(std::make_error_code(std::errc::operation_in_progress));
-        if (!dns_routing) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
-        std::vector<dns_hp_experiment::ViewRegistry::Profile> profiles;
-        try {
-            profiles.reserve(dns_routing->servers.size());
-            for (std::size_t index=0;index<dns_routing->servers.size();++index) {
-                auto profile=registry.register_profile(*dns_routing,index);
-                if (!profile) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
-                profiles.push_back(*profile);
-            }
-        } catch (std::bad_alloc const&) { return std::unexpected(std::make_error_code(std::errc::not_enough_memory)); }
-        dns.reset(); dns_coordinator=&coordinator; dns_view_registry=&registry;
-        dns_profiles=std::move(profiles); dns_optimistic=optimistic;
-        return {};
-    }
-#endif
-#endif
 #ifdef NEXUS_ENABLE_FAKEIP
     auto Server::protects_fakeip(std::span<std::uint8_t const> address) const -> bool {
         if (!fakeip) return false;
@@ -310,10 +272,8 @@ namespace relay {
             return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         this->dns_routing=std::move(routing);
         this->dns.reset();
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
-        dns_coordinator=nullptr; dns_view_registry=nullptr; dns_profiles.clear();
-#endif
 #ifdef NEXUS_DNS_SHARED
+        dns_coordinator=nullptr; dns_view_registry=nullptr; dns_profiles.clear();
         dns_group=nullptr; dns_local_registry=nullptr; owned_dns_generation.reset();
 #endif
         return {};

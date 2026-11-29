@@ -49,22 +49,22 @@ namespace relay::dns_detail {
         return base;
     }
 
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
+#ifdef NEXUS_DNS_SHARED
     [[nodiscard]] inline auto active_dns_view(Session const& session, std::size_t server_index,
         corosio::endpoint upstream, std::optional<dns::ClientSubnet> subnet = {}, std::uint32_t rule_scope = 0)
-        -> std::expected<std::uint64_t, dns_hp_experiment::ViewRegistry::Error> {
+        -> std::expected<std::uint64_t, dns_shared::ViewRegistry::Error> {
         auto* transports = session.dns_transports();
         if (session.route_snapshot && session.route_snapshot->dns_runtime) {
             auto const& rt = *session.route_snapshot->dns_runtime;
             if (!rt.view_registry || server_index >= rt.profiles.size())
-                return std::unexpected(dns_hp_experiment::ViewRegistry::Error::invalid);
+                return std::unexpected(dns_shared::ViewRegistry::Error::invalid);
             auto id = rt.view_registry->view(rt.profiles[server_index], upstream, subnet, rule_scope);
             if (!id) return std::unexpected(id.error());
             if (transports) return transports->address_view(*id);
             return (rt.generation << dns::detail::TransportSnapshot::view_bits) | *id;
         }
         if (!session.dns || !session.dns->views)
-            return std::unexpected(dns_hp_experiment::ViewRegistry::Error::invalid);
+            return std::unexpected(dns_shared::ViewRegistry::Error::invalid);
         auto id = session.dns->views->view(server_index, upstream, subnet, rule_scope);
         if (!id) return std::unexpected(id.error());
         return transports ? transports->address_view(*id) : *id;

@@ -33,7 +33,7 @@ export namespace masque {
         struct Lookup {
             typename Server::Route route;
             std::shared_ptr<dns::LocalSnapshot const> snapshot;
-            std::unique_ptr<dns::detail::LocalAddressResolver> resolver;
+            std::unique_ptr<dns::detail::DirectLocalResolver> resolver;
             bool done=false,canceled=false;
             explicit Lookup(typename Server::Route value):route(std::move(value)) {}
         };
@@ -89,7 +89,7 @@ export namespace masque {
 #endif
             lookup.snapshot=snapshots_.acquire();
             if(!lookup.snapshot) {server_.resolve_failed(lookup.route.handle);changed();co_return;}
-            lookup.resolver=std::make_unique<dns::detail::LocalAddressResolver>(context_,lookup.snapshot->config,lookup.snapshot->hosts,config_.family);
+            lookup.resolver=std::make_unique<dns::detail::DirectLocalResolver>(context_,lookup.snapshot->config,lookup.snapshot->hosts,config_.family);
             auto answers=co_await lookup.resolver->resolve(lookup.route.host,Clock::now()+config_.dns_timeout);
             lookup.resolver.reset();
             if(stopped_ || lookup.canceled)co_return;

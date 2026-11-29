@@ -11,6 +11,7 @@ import threading
 import time
 
 from detour_network import Dns, configuration, exact, exchange, protocol, reserve, running
+from singbox_version import require_singbox_version
 
 
 def candidate(binary, root, ports, chain, workers, mode):
@@ -104,9 +105,7 @@ def main():
     parser.add_argument("--mode", choices=("all", "retry", "refused", "exhausted", "timeout", "stop"), default="all")
     parser.add_argument("--protocol", choices=("all", "vless", "trojan"), default="all")
     args = parser.parse_args()
-    revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-    if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout:
-        raise RuntimeError("unexpected sing-box revision")
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix="nexus-detour-tls-candidates-") as directory:
         root = pathlib.Path(directory)
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", root / "key", "-out", root / "cert",

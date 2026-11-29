@@ -9,12 +9,11 @@ import tempfile
 import time
 from pathlib import Path
 from dns_rule_support import DnsPeer, Echo, datagram_request, free_port, nexus_process, ss_client
+from singbox_version import require_singbox_version
 
 
 def main(binary):
-    revision = '824dbcfb4dd0a95921840b1737b950cde590241e'
-    if f'Revision: {revision}' not in subprocess.run(['sing-box', 'version'], check=True, capture_output=True, text=True).stdout:
-        raise RuntimeError('unexpected sing-box revision')
+    require_singbox_version()
     with tempfile.TemporaryDirectory() as directory, DnsPeer() as dns, Echo() as echo:
         root = Path(directory); key = bytes(range(16))
         (root / 'key').write_text(base64.b64encode(key).decode()); (root / 'key').chmod(0o600)
@@ -41,12 +40,12 @@ routing {{
       "block" path="block.kdl" format="kdl"
       "slow" path="slow.kdl" format="kdl"
   }}
-  tcp-program sniff-timeout-ms=100 unknown="pause" udp=#true {{
-    rule action="reject" rule-set="block"
-    rule action="route-options" rule-set="slow" connect-timeout-ms=120
-    rule action="route-options" rule-set="slow" connect-timeout-ms=1000
-    rule action="resolve"
-    rule action="route" outbound="direct"
+  rules sniff-timeout-ms=100 unknown="pause" udp=#true {{
+    - action="reject" rule-set="block"
+    - action="route-options" rule-set="slow" connect-timeout-ms=120
+    - action="route-options" rule-set="slow" connect-timeout-ms=1000
+    - action="resolve"
+    - action="route" outbound="direct"
   }}
   final "direct"
 }}

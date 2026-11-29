@@ -9,14 +9,14 @@ import sys
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
 nexus=pathlib.Path(sys.argv[1]).resolve(); fixture=nexus.with_name("nexus-proxy-uot-fixture")
 chain=len(sys.argv)>2 and sys.argv[2] in ("--chain","--xudp","--xudp-vision")
 xudp=len(sys.argv)>2 and sys.argv[2] in ("--xudp","--xudp-vision")
 vision=len(sys.argv)>2 and sys.argv[2]=="--xudp-vision"
 if chain:
-    revision="824dbcfb4dd0a95921840b1737b950cde590241e"
-    if f"Revision: {revision}" not in subprocess.run(["sing-box","version"],capture_output=True,text=True,check=True).stdout: raise RuntimeError("unexpected sing-box revision")
+    require_singbox_version()
 with tempfile.TemporaryDirectory(prefix="nexus-uot-inbound-policy-") as directory, socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as dns, socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as allowed, socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as denied:
     root=pathlib.Path(directory); dns.bind(("127.0.0.1",0)); dns.settimeout(.1)
     allowed.bind(("127.0.0.2",0)); allowed.settimeout(.1)

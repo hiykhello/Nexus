@@ -291,14 +291,14 @@ def run_netns_inner(nexus_bin, ordered=False, native_ss=False):
             (root / "payload.kdl").write_text('schema-version 2\nkind "predicate"\n'
                 'rule type="protocol" value="ssh"\nrule type="protocol" value="stun"\n')
             extra_sets = '        payload format="kdl" path="payload.kdl"'
-            ingress = '''tcp-program sniff-timeout-ms=60 unknown="skip" udp=#true {
-        rule action="reject" rule-set="blk"
-        rule action="bypass"
-        rule action="route-options" rule-set="ingress" connect-timeout-ms=2000
-        rule action="sniff"
-        rule action="reject" rule-set="payload"
-        rule action="bypass" rule-set="ingress" outbound="direct" connect-timeout-ms=3000
-        rule action="reject"
+            ingress = '''rules sniff-timeout-ms=60 unknown="skip" udp=#true {
+        - action="reject" rule-set="blk"
+        - action="bypass"
+        - action="route-options" rule-set="ingress" connect-timeout-ms=2000
+        - action="sniff"
+        - action="reject" rule-set="payload"
+        - action="bypass" rule-set="ingress" outbound="direct" connect-timeout-ms=3000
+        - action="reject"
     }'''
         cfg_direct.write_text(f'''schema-version 1
 role "client"
@@ -427,9 +427,9 @@ routing {{ final "ss"; }}
         if ordered:
             text = cfg_tun_ss.read_text()
             cfg_tun_ss.write_text(text.replace('routing { final "ss"; }', '''routing {
-    tcp-program sniff-timeout-ms=60 unknown="skip" udp=#true {
-      rule action="route-options" connect-timeout-ms=2000
-      rule action="bypass" outbound="ss"
+    rules sniff-timeout-ms=60 unknown="skip" udp=#true {
+      - action="route-options" connect-timeout-ms=2000
+      - action="bypass" outbound="ss"
     }
     final "ss"
 }'''))

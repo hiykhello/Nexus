@@ -113,13 +113,13 @@ dns {{
     {fake}
 }}
 routing {{
-    tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {{
-        rule action="hijack-dns" {{ port 53; }}
-        rule action="reject" {{ ip-cidr "10.0.0.0/8"; }}
-        rule action="reject" {{ ip-cidr "fd10:1::/64"; }}
-        rule action="reject" {{ port 18084; }}
-        rule action="route" outbound="edge" {{ port 18083; }}
-        rule action="route" outbound="direct"
+    rules sniff-timeout-ms=100 unknown="skip" udp=#true {{
+        - action="hijack-dns" {{ port 53; }}
+        - action="reject" {{ ip-cidr "10.0.0.0/8"; }}
+        - action="reject" {{ ip-cidr "fd10:1::/64"; }}
+        - action="reject" {{ port 18084; }}
+        - action="route" outbound="edge" {{ port 18083; }}
+        - action="route" outbound="direct"
     }}
     final "direct"
 }}

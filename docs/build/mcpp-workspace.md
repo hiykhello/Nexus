@@ -4,7 +4,7 @@
 
 本轮构建验收目标是 Linux x86-64。项目使用 mcpp 工作区：根包装配命令行程序，`src/containers`、`src/functional`、`src/utility` 与 `src/encoding` 提供基础叶子包，`src/relay` 负责代理会话和服务器，`src` 提供协议和传输模块，`src/rules` 提供配置与策略，`src/dns` 提供 DNS 模型与 UDP/TCP 查询，`src/crypto` 提供密码原语，`src/platform` 提供跨平台及 Linux 平台服务，`src/tun` 提供包、TCP/UDP 栈和 TUN 驱动，`src/udp-runtime` 管理 SS-2022 UDP 入站及其 DNS 生命周期，`src/endpoint` 装配端点能力；`tests/protocol`、`tests/dns`、`tests/fakeip`、`tests/http2`、`tests/proxy-faults`、`tests/tls`、`tests/tun`、`tests/tun-faults`、`tests/udp-runtime` 和 `tests/wireguard-endpoint` 等分别提供协议、DNS、FakeIP、HTTP/2、代理故障、TLS、TUN、TUN 链接故障、SS UDP 与端点测试。包边界和可选 API 遵循[模块与可选功能](../development/module-feature-policy.md)。
 
-当前本机使用 mcpp、Clang（`llvm@23.1.6`）、静态 `libc++`、C++26、系统 glibc 和已准备的离线依赖缓存。以下保留现有构建入口及验收说明，支持范围以 [支持矩阵](../planning/proxy-kernel-support-matrix.md) 为准。默认启用 io_uring；`crypto` 启用密码原语，`vless` 另外启用 TLS、Reality、Vision 和 VLESS 实现，`ss2022` 启用 SS-2022 TCP 及 UDP，`http2` 提供 HTTP/2 服务端会话，`http2-tls` 增加 TLS 驱动。`anytls` 和 `trojan` 提供对应生产代理路径；`wireguard` / `tailscale` 当前提供有界核心和网络夹具，`hysteria2-core` 为无 I/O 线格式。`tls` 可独立启用 TLS；`quic-tls` 在纯 `quic-transport` 之上增加共享 TLS 握手认证。`quic-native`、`quic-crypto`、`quic-transport`、`quic-tls`、`http3-core` 的边界与验证见[QUIC依赖](quic-dependencies.md)。下面的离线命令要求缓存已包含所需的固定依赖；空缓存、其他工具链与 release 仍须独立验证。
+当前本机使用 mcpp、Clang（`llvm@23.1.6`）、静态 `libc++`、C++26、系统 glibc 和已准备的离线依赖缓存。以下保留现有构建入口及验收说明，支持范围以 [支持矩阵](../planning/proxy-kernel-support-matrix.md) 为准。默认启用 io_uring；`crypto` 启用密码原语，`vless` 另外启用 TLS、Reality、Vision 和 VLESS 实现，`ss2022` 启用 SS-2022 TCP 及 UDP，`http2` 提供 HTTP/2 会话与复用核心，`http2-tls` 增加 TLS 驱动。`anytls` 和 `trojan` 提供对应生产代理路径；`wireguard` / `tailscale` 提供协议核心，由 `wireguard-endpoint`、`wireguard-outbound`、`tailscale-endpoint` 与 `tailscale-outbound` 装配完整端点与出站运行时；`hysteria2-core` 提供线格式与会话原语，由 `hysteria2-listener`、`hy2-client` 与 `hy2-cli` 装配完整 QUIC 入出站路径。`tls` 可独立启用 TLS；`quic-tls` 在纯 `quic-transport` 之上增加共享 TLS 握手认证。`quic-native`、`quic-crypto`、`quic-transport`、`quic-tls`、`http3-core` 的边界与验证见[QUIC依赖](quic-dependencies.md)。下面的离线命令要求缓存已包含所需的固定依赖；空缓存、其他工具链与 release 仍须独立验证。
 
 ```sh
 MCPP_VERIFY_MODGRAPH=1 mcpp --offline --locked build --target x86_64-linux-gnu --strict -j 1
@@ -18,7 +18,7 @@ MCPP_JOBS=1 MCPP_VERIFY_MODGRAPH=1 mcpp --offline --locked test -p tls-tests --t
 MCPP_JOBS=1 MCPP_VERIFY_MODGRAPH=1 mcpp --offline --locked test -p tun-tests --target x86_64-linux-gnu --strict
 ```
 
-`mcpp build --workspace --features crypto,vless` 可选择整个工作区。可执行文件位于 mcpp 报告的构建目录；测试夹具依赖的具体程序应显式传入路径。锁文件记录工作区依赖，第三方源码描述符和补丁分别位于 `3rdparty/mcpp-index` 与 `3rdparty/patches`，固定依赖校验由 `scripts/mcpp-generate-pinned-guard.py` 与 `tests/mcpp_pinned_deps.py` 守卫。
+`mcpp build --workspace --features crypto,vless` 可选择整个工作区。可执行文件位于 mcpp 报告的构建目录；测试夹具依赖的具体程序应显式传入路径。锁文件记录工作区依赖，第三方源码描述符和补丁分别位于 `3rdparty/mcpp-index` 与 `3rdparty/patches`，固定依赖校验由 `tests/mcpp_pinned_deps.py` 守卫。
 
 BoringSSL 的 X509 修复由 mcpp 依赖边的精确补丁应用到固定上游源码，`crypto` 将其源码嵌入自身并提供项目模块门户。补丁变体的摘要进入锁文件；审计同时对照原两份修复补丁及精确补丁的输出。nghttp2、nghttp3、ngtcp2 和 BLAKE3 也由各自门户所在包嵌入。Capy 和 Corosio 的补丁迁移仍在进行，当前保持已验证的生成头方案。
 
@@ -46,7 +46,7 @@ BoringSSL 的 X509 修复由 mcpp 依赖边的精确补丁应用到固定上游�
 
 `mcpp build -p proxy-runtime --features io-uring,test-dns-owner` 构建 `dns-owner-fault` 与 `borrowed-state-fault`：分别以参数 `udp`、`tcp` 运行前者，检查两个挂起查询在 worker 所有者销毁前注销；后者检查挂起握手借用的策略和凭据直到上下文析构仍有效。该图单独编译，不能与 `test-dns-lifetime` 或普通生产对象混用。
 
-`http2-tests` 的三项常规测试覆盖会话、头与 DATA 限额及 nghttp2 内存预算。`mcpp build -p http2-tests --features tls` 生成 `http2-tls-backpressure` 和 `http2-tls-server`；后者交给 `tests/http2_tls_server.py`，通过环境变量 `NEXUS_TEST_URING=1` 选择 io_uring，默认使用 epoll。`--features test-allocator` 构建 `http2-allocator-boundary`，以测试专用回调在预算检查后注入扩容失败；生产图没有该回调。HTTP/2 会话和 TLS 驱动尚未接入根程序的网络运行时，选择 feature 不会使应用通告 h2。
+`http2-tests` 的三项常规测试覆盖会话、头与 DATA 限额及 nghttp2 内存预算。`mcpp build -p http2-tests --features tls` 生成 `http2-tls-backpressure` 和 `http2-tls-server`；后者交给 `tests/http2_tls_server.py`，通过环境变量 `NEXUS_TEST_URING=1` 选择 io_uring，默认使用 epoll。`--features test-allocator` 构建 `http2-allocator-boundary`，以测试专用回调在预算检查后注入扩容失败；生产图没有该回调。HTTP/2 与 TLS 传输已在根运行时中按功能接入 gRPC、H2Mux、Naive H2、XHTTP H2、DoH2 及 `http-client-h2`。
 
 `mcpp build -p tls-tests --features https` 构建使用 epoll 的 `nexus-tls-corosio-openssl-test`；增加 `io-uring` 选择对应后端。将该程序路径交给 `tests/https_response_openssl.py`，可独立验证定长、分块、空响应、截断、畸形和关闭定界的 TLS 响应。HTTPS 测试适配只在 `https` feature 中编译，不进入普通生产图。
 

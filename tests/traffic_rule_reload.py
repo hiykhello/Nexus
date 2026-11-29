@@ -16,11 +16,11 @@ from udp_bind_port_network import certificate
 
 def configure(root, ports, dns, ordered, use_fetch):
     restrictions = '''
-  tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {
-    rule action="reject" rule-set="primary"
-    rule action="reject" rule-set="secondary"
-    rule action="resolve"
-    rule action="route" outbound="direct"
+  rules sniff-timeout-ms=100 unknown="skip" udp=#true {
+    - action="reject" rule-set="primary"
+    - action="reject" rule-set="secondary"
+    - action="resolve"
+    - action="route" outbound="direct"
   }''' if ordered else '''
   rules {
     - rule-set="primary" to="deny"

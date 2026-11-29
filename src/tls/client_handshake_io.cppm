@@ -27,6 +27,7 @@ export namespace tls {
         bool finished_output_=false, overflow_output_=false;
         std::uint64_t now_, deadline_;
         OutboundFragmentOptions fragment_{};
+        crypto::Bytes ech_retry_configs_;
         ClientHandshakeIo(ClientSessionHandshake&& handshake, crypto::Bytes&& output, std::uint64_t now, std::uint64_t deadline) noexcept;
         ClientHandshakeIo(std::unique_ptr<Tls12Client>,crypto::Bytes&&,std::uint64_t,std::uint64_t) noexcept;
         auto check_time(std::uint64_t now) -> std::expected<void,ClientHandshakeIoError>;
@@ -57,6 +58,7 @@ export namespace tls {
         auto set_fragment_options(OutboundFragmentOptions opts) noexcept -> void { fragment_ = opts; }
         [[nodiscard]] auto fragment_options() const noexcept -> OutboundFragmentOptions const& { return fragment_; }
         [[nodiscard]] auto negotiated() const noexcept -> EncryptedExtensions const*;
+        [[nodiscard]] auto ech_retry_configs() const noexcept -> std::span<std::uint8_t const> { return ech_retry_configs_; }
         [[nodiscard]] auto take_application_records() -> std::expected<ApplicationRecords,ClientHandshakeIoError>;
     };
 }

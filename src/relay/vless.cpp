@@ -309,19 +309,8 @@ namespace relay {
                             co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
                     }
                 }
-#ifdef NEXUS_TEST_VLESS_PARTIAL_REQUEST
-                std::expected<void, vless::detail::ClientError> sent;
-                if (fixed) sent = co_await client_->start(*fixed, deadline);
-                else if (mux) sent = co_await client_->start_datagrams(profile_.user, profile_.packetaddr, deadline);
-                else if (std::getenv("NEXUS_TEST_VLESS_PARTIAL_REQUEST")) {
-                    auto header = vless::encode_tcp_request(fixed ? *fixed : request);
-                    if (!header || !co_await connection->send_all(std::span{*header}.first(8), deadline)) co_return TunnelConnectResult::failed;
-                    sent = std::unexpected(vless::detail::ClientError::tls);
-                } else sent = co_await client_->start(request, deadline);
-#else
                 auto sent = mux && !fixed ? co_await client_->start_datagrams(profile_.user, profile_.packetaddr, deadline)
                                           : co_await client_->start(fixed ? *fixed : request, deadline);
-#endif
                 if (stop_.stop_requested() || session_.closed) co_return TunnelConnectResult::failed;
                 if (!sent) co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
                 relay_ = std::make_unique<Relay>(session_.client, *connection, *client_, [this] { session_.touched = Clock::now(); }, relay_local_ && !mux);

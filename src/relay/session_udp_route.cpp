@@ -6,6 +6,7 @@ import std;
 import capy;
 import corosio;
 import dns.message;
+import dns.reverse;
 import net.datagram_frame;
 import net.lazy_readers;
 import relay.request_backend;
@@ -72,62 +73,8 @@ namespace relay {
                 } catch (...) { uot_state.cancel(); ingress.close(); session.close(); throw; }
             }
 
-            auto udp_resolve(Session& session, io::io_context& context, socks5::UdpIngress& ingress,
-                UdpResolution& resolution, [[maybe_unused]] rules::RouteProgram const& policy) -> capy::task<capy::results<>> {
-                using namespace std::chrono_literals;
-                try {
-                    while (!session.closed) {
-                        ingress.changed().clear();
-#ifdef NEXUS_ENABLE_FAKEIP
-                        if (ingress.pending_route()) {
-                            co_await udp_resolve_alias(session, context, ingress, resolution, policy);
-                            ingress.discard_route();
-                            continue;
-                        }
-#endif
-                        auto packet = ingress.pending_domain();
-                        if (!packet) {
-                            auto [error] = co_await ingress.changed().wait();
-                            if (error) { session.close(); break; }
-                            continue;
-                        }
-                        auto name = std::string(reinterpret_cast<char const*>(packet->address.data()), packet->address_length);
-                        auto port = packet->port;
-                        auto peer = ingress.pending_domain_source();
-                        if (!peer) { ingress.discard_domain(); continue; }
-                        auto source = socks5::udp_endpoint(*peer);
-                        resolution = {true, false, ingress.pending_domain_deadline()};
-                        if (Clock::now() >= resolution.deadline) { ingress.discard_domain(); resolution.active = false; continue; }
-                        auto endpoints = co_await resolve_udp_domain(session, context, std::move(name), port, resolution.deadline, &source);
-                        if (session.closed) break;
-                        if (endpoints && !resolution.canceled) {
-                            for (auto const& endpoint : *endpoints) {
-                                if (endpoint.address().is_v6() && endpoint.address().to_v6().scope_id() != 0) continue;
-                                socks5::UdpPeer candidate{endpoint.address().is_v4() ? std::uint8_t{1} : std::uint8_t{4}, {}, endpoint.port()};
-                                if (candidate.address_type == 1) {
-                                    auto bytes = endpoint.address().to_v4().to_bytes(); std::ranges::copy(bytes, candidate.address.begin());
-                                } else {
-                                    auto bytes = endpoint.address().to_v6().to_bytes(); std::ranges::copy(bytes, candidate.address.begin());
-                                }
-                                while (!session.closed && !resolution.canceled && Clock::now() < resolution.deadline) {
-                                    auto sent = ingress.send_resolved(candidate);
-                                    if (sent) { session.touched = Clock::now(); break; }
-                                    auto error = std::get_if<std::error_code>(&sent.error());
-                                    if (!error || (*error != std::errc::resource_unavailable_try_again && *error != std::errc::interrupted)) break;
-                                    auto [delay_error] = co_await io::delay(5ms);
-                                    if (delay_error) { session.close(); break; }
-                                }
-                                if (!ingress.pending_domain() || session.closed || resolution.canceled) break;
-                            }
-                        }
-                        ingress.discard_domain(); resolution.active = false;
-                    }
-                    co_return capy::results<>{};
-                } catch (...) { session.close(); throw; }
-            }
-
             auto udp_inspect_quic(Session& session, socks5::UdpIngress& ingress, UdpResolution& resolution,
-                std::chrono::milliseconds timeout) -> capy::task<sniff::QuicProbeResult> {
+                std::chrono::milliseconds timeout, std::optional<std::string_view> target_domain = {}) -> capy::task<sniff::QuicProbeResult> {
                 using namespace std::chrono_literals;
                 auto metadata = ingress.route_metadata();
                 if (!metadata) co_return sniff::QuicProbeResult{};
@@ -174,6 +121,20 @@ namespace relay {
                 if (session.closed || resolution.canceled) co_return sniff::QuicProbeResult{};
                 if (Clock::now() >= limit) classification = {};
                 auto matched = classification.status == sniff::QuicProbeStatus::matched;
+                if (matched && classification.domain && classification.ech_offered && session.reverse_cache) {
+                    std::optional<dns::Address> addr;
+                    if (packet->address_type == 1 || packet->address_type == 4) {
+                        dns::Address a{};
+                        a.size = packet->address_type == 1 ? 4 : 16;
+                        std::copy_n(packet->address.begin(), a.size, a.bytes.begin());
+                        addr = a;
+                    }
+                    auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        Clock::now().time_since_epoch()).count());
+                    if (session.reverse_cache->matches_ech_public_name(session.reverse_view, *classification.domain,
+                            target_domain, addr, now_ms))
+                        classification.domain.reset();
+                }
                 if (!ingress.remember_route_sniff(classification.domain, matched)) {
                     session.close(); co_return sniff::QuicProbeResult{};
                 }
@@ -188,7 +149,7 @@ namespace relay {
             }
 
             auto udp_ordered(Session& session, io::io_context& context, socks5::UdpIngress& ingress,
-                UdpResolution& resolution) -> capy::task<capy::results<>> {
+                UdpResolution& resolution, rules::RouteProgram const& fallback_policy) -> capy::task<capy::results<>> {
                 using namespace std::chrono_literals;
                 try {
                     while (!session.closed) {
@@ -200,9 +161,14 @@ namespace relay {
                         if (!metadata || Clock::now() >= metadata->deadline) { ingress.discard_route(); continue; }
                         resolution = {true, false, metadata->deadline};
                         auto source = socks5::udp_endpoint(*peer);
+                        auto const* ordered = session.ordered_tcp;
+                        rules::RouteProgram const& program = ordered ? ordered->program : fallback_policy;
+                        auto const fallback = ordered ? ordered->fallback : fallback_policy.default_outbound();
+                        auto const unknown_policy = ordered ? ordered->unknown_policy : sniff::UnknownRoutePolicy::skip;
+                        auto const sniff_timeout = ordered ? ordered->sniff_timeout : std::chrono::milliseconds(200);
                         rules::ProgramInput input{.port = packet->port, .network = rules::Network::udp,
                             .source_port = source.port, .source_ip_bytes = std::span(source.address).first(source.family == 4 ? 4 : 16),
-                            .inbound = session.inbound, .auth_user = session.auth_user};
+                            .inbound = session.inbound ? session.inbound : fallback_policy.inbound(), .auth_user = session.auth_user};
                         session.fill_program_input(input);
                         auto routed_packet = *packet;
 #ifdef NEXUS_ENABLE_FAKEIP
@@ -215,8 +181,13 @@ namespace relay {
                             if (translated->target) {
                                 owner->target = std::move(translated->target);
                                 routed_packet = udp_fakeip_domain(*packet, translated->request);
-                                input.fakeip_domain = owner->target->mapping().domain;
-                                input.domain_absent[static_cast<std::size_t>(rules::DomainSource::explicit_target)] = true;
+                                if (ordered) {
+                                    input.fakeip_domain = owner->target->mapping().domain;
+                                    input.domain_absent[static_cast<std::size_t>(rules::DomainSource::explicit_target)] = true;
+                                } else {
+                                    input.explicit_domain = owner->target->mapping().domain;
+                                    input.domain_absent[static_cast<std::size_t>(rules::DomainSource::fakeip)] = true;
+                                }
                                 lease = std::move(owner);
                             } else input.domain_absent[static_cast<std::size_t>(rules::DomainSource::fakeip)] = true;
                         }
@@ -226,8 +197,9 @@ namespace relay {
                         std::vector<io::endpoint> endpoints;
                         sniff::RouteCandidates candidates;
                         if (routed_packet.address_type == 3) {
-                            if (!input.fakeip_domain) {
+                            if (!input.fakeip_domain && !input.explicit_domain) {
                                 address.assign(reinterpret_cast<char const*>(routed_packet.address.data()), routed_packet.address_length);
+                                if (!rules::valid_domain(address)) { ingress.discard_route(); resolution.active = false; continue; }
                                 input.explicit_domain = address;
                             }
                         } else {
@@ -248,17 +220,21 @@ namespace relay {
                             if (!input.ip && !candidates.assign(*result, input)) co_return false;
                             endpoints = std::move(*result); co_return true;
                         };
-                        rules::ProgramCursor cursor; auto const& policy = *session.ordered_tcp;
-                        if (policy.program.has_dns_hijack()) input.dns_query = dns::parse_query(packet->data).has_value();
+                        rules::ProgramCursor cursor;
+                        if (program.has_dns_hijack()) input.dns_query = dns::parse_query(packet->data).has_value();
                         input.route_mode = session.active_route_mode();
-                        std::size_t selected = policy.fallback; bool valid = true;
+                        std::size_t selected = fallback; bool valid = true;
                         bool udp_disable_unmapping = false;
                         std::optional<std::size_t> route_rule;
-                        if (input.route_mode == rules::RouteMode::rule || policy.program.has_dns_hijack()) for (;;) {
-                            auto step = cursor.poll(policy.program, input);
+                        if (input.route_mode == rules::RouteMode::rule || program.has_dns_hijack()) for (;;) {
+                            auto step = cursor.poll(program, input);
                             if (!step) { valid = false; break; }
                             if (step->kind == rules::ProgramPreflightKind::uncertain) {
-                                if (policy.unknown_policy != sniff::UnknownRoutePolicy::skip || !cursor.skip_unknown(step->rule_index)) { valid = false; break; }
+                                if (!ordered && domain && !input.ip && !candidates.view()) {
+                                    if (!co_await resolve()) { valid = false; break; }
+                                    continue;
+                                }
+                                if (unknown_policy != sniff::UnknownRoutePolicy::skip || !cursor.skip_unknown(step->rule_index)) { valid = false; break; }
                                 continue;
                             }
                             if (step->kind == rules::ProgramPreflightKind::exhausted) break;
@@ -322,8 +298,9 @@ namespace relay {
                                     input.protocol = rules::Protocol::bittorrent;
                                     input.domain_absent[static_cast<std::size_t>(rules::DomainSource::sniffed)] = true;
                                 } else if (allowed(rules::Protocol::quic)) {
-                                    auto to_ms = action.action.sniff_timeout_ms ? std::chrono::milliseconds(action.action.sniff_timeout_ms) : policy.sniff_timeout;
-                                    auto quic = co_await udp_inspect_quic(session, ingress, resolution, to_ms);
+                                    auto to_ms = action.action.sniff_timeout_ms ? std::chrono::milliseconds(action.action.sniff_timeout_ms) : sniff_timeout;
+                                    auto quic = co_await udp_inspect_quic(session, ingress, resolution, to_ms,
+                                        domain ? domain : input.reverse_domain);
                                     if (quic.status == sniff::QuicProbeStatus::matched) {
                                         input.protocol = rules::Protocol::quic;
                                         if (quic.domain) {
@@ -340,16 +317,19 @@ namespace relay {
                         }
                         if (override_with_sniff && input.sniffed_domain) domain = input.sniffed_domain;
                         if (valid) {
-                            if (auto ov = session.mode_override_outbound(domain.value_or(input.ip.value_or("")))) {
+                            auto host = domain.value_or(input.ip.value_or(""));
+                            if (auto ov = session.mode_override_outbound(host)) {
                                 selected = *ov; route_rule.reset();
                             } else if (session.route_snapshot)
-                                selected = session.route_snapshot->matcher.choose_outbound(selected, domain.value_or(input.ip.value_or("")));
+                                selected = session.route_snapshot->matcher.choose_outbound(selected, host);
+                            else
+                                selected = fallback_policy.choose_outbound(selected, host);
                         }
                         if (valid && selected != 1 && domain && (override_with_sniff || !candidates.view())) valid = co_await resolve();
 #ifdef NEXUS_ENABLE_FAKEIP
                         if (lease && !udp_disable_unmapping) {
                             if (valid && selected != 1 && !resolution.canceled && !session.closed)
-                                co_await udp_send_alias(session, ingress, resolution, routed_packet, endpoints, lease, nullptr, *peer,
+                                co_await udp_send_alias(session, ingress, resolution, routed_packet, endpoints, lease,
                                     route_rule, selected);
                             valid = false;
                         }
@@ -403,9 +383,10 @@ namespace relay {
             session.select_traffic_path(ConnectPath::datagrams);
             socks5::UdpIngress ingress(*association, policy, true, true, session.auth_user,
                 session.direct_tcp_options ? &session.direct_tcp_options->binding : nullptr,
-                session.ordered_tcp && session.ordered_tcp->udp, session.traffic_delivery(),
-                {&session, [](void* owner, bool ordered, socks5::UdpSelection const& route) noexcept {
-                    static_cast<Session*>(owner)->record_datagram_route(ordered,
+                true, session.traffic_delivery(),
+                {&session, [](void* owner, bool, socks5::UdpSelection const& route) noexcept {
+                    auto& current = *static_cast<Session*>(owner);
+                    current.record_datagram_route(bool(current.ordered_tcp),
                         {socks5::udp_endpoint(route.target), route.outbound, route.rule, route.predicate});
                 }});
             if (session.principal) ingress.set_byte_budget(session.principal->bytes());
@@ -438,7 +419,7 @@ namespace relay {
                 std::vector<capy::task<capy::results<>>> tasks;
                 tasks.push_back(udp_control(session, ingress));
                 tasks.push_back(udp_drive(session, context, ingress, resolution, uot_state));
-                tasks.push_back(session.ordered_tcp && session.ordered_tcp->udp ? udp_ordered(session, context, ingress, resolution) : udp_resolve(session, context, ingress, resolution, policy));
+                tasks.push_back(udp_ordered(session, context, ingress, resolution, policy));
                 tasks.push_back(uot_sender(session, context, ingress, uot_state));
                 if (session.tunnel_factories && !session.tunnel_factories->empty())
                     tasks.push_back(uot_state.readers.run([&session, &ingress, &uot_state](std::size_t index) {

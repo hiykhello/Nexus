@@ -70,10 +70,10 @@ dns {{
     legacy = 'routing { final "direct"; }\n'
     ordered = """routing {
   rulesets { "denied" path="target.kdl" format="kdl"; }
-  tcp-program sniff-timeout-ms=100 unknown="pause" udp=#true {
-    rule action="resolve"
-    rule action="reject" rule-set="denied" domain-source="fakeip"
-    rule action="route" outbound="direct"
+  rules sniff-timeout-ms=100 unknown="pause" udp=#true {
+    - action="resolve"
+    - action="reject" rule-set="denied" domain-source="fakeip"
+    - action="route" outbound="direct"
   }
   final "direct"
 }

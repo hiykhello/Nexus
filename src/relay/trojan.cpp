@@ -154,7 +154,8 @@ namespace relay {
                 auto ech=co_await profile_.ech.resolve(session_,context_,ech_dns_,profile_.bootstrap,profile_.port,deadline,quic_ech::Transport::tcp);
                 if (session_.closed || stop_.stop_requested()) co_return TunnelConnectResult::failed;
                 if (!ech) co_return Clock::now()>=deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
-                auto connected=co_await connector_.start(deadline,*ech ? &**ech : nullptr);
+                auto connected=co_await connector_.start(deadline,*ech ? &**ech : nullptr,
+                    [&](std::span<std::uint8_t const> wire) { return profile_.ech.record_retry_configs(profile_.port,wire,quic_ech::Transport::tcp); });
                 if (session_.closed || stop_.stop_requested()) co_return TunnelConnectResult::failed;
                 if (connected!=Connected::connected) co_return result(connected);
                 auto* application=connector_.application();

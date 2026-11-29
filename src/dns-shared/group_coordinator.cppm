@@ -14,14 +14,13 @@ import dns.response_query;
 import dns.response_cache;
 import dns.response_match;
 import dns.shared_cache;
-import dns.reverse;
 import capy;
 import corosio;
 import dns.group_coalesced_resolve;
 export import dns.group_view_registry;
 
 #ifdef NEXUS_DNS_RESPONSE
-namespace dns_hp_experiment {
+namespace dns_shared {
     class ResponseFlightOwner {
         using Clock=std::chrono::steady_clock;
         struct Entry {
@@ -62,7 +61,7 @@ namespace dns_hp_experiment {
 
 #endif
 
-export namespace dns_hp_experiment {
+export namespace dns_shared {
     enum class CoordinatedError {
         state,random,transport,timeout,canceled,protocol,alias_loop,limit,
         name_not_found,no_data,referral,indeterminate,server_failure,refused,policy_rejected,budget_exhausted
@@ -150,9 +149,6 @@ export namespace dns_hp_experiment {
         CoordinatorQuery(CoordinatorQuery const&)=delete;
         auto operator=(CoordinatorQuery const&) -> CoordinatorQuery& = delete;
         auto cancel() noexcept -> void;
-#ifdef NEXUS_TEST_DNS_REVERSE_OBSERVATION
-        auto observe_reverse_for_test(dns::ReverseCache& cache) noexcept -> void { resolver_.observe_reverse_for_test(cache); }
-#endif
         [[nodiscard]] auto resolve(corosio::endpoint,std::uint64_t view,std::string name,
                                    std::chrono::steady_clock::time_point deadline) -> capy::task<CoordinatedResult>;
         [[nodiscard]] auto resolve_native(corosio::endpoint,std::uint64_t view,std::string name,

@@ -227,11 +227,11 @@ dns {{
     disable-cache #true
 }}
 routing {{
-    tcp-program sniff-timeout-ms=1000 unknown="skip" {{
-        rule action="sniff"
-        rule action="reject" domain-source="sniffed" {{ domain "blocked.example"; }}
-        rule action="route" outbound="direct" domain-source="sniffed" {{ domain "allowed.example"; }}
-        rule action="reject"
+    rules sniff-timeout-ms=1000 unknown="skip" udp=#false {{
+        - action="sniff"
+        - action="reject" domain-source="sniffed" {{ domain "blocked.example"; }}
+        - action="route" outbound="direct" domain-source="sniffed" {{ domain "allowed.example"; }}
+        - action="reject"
     }}
     final "direct"
 }}

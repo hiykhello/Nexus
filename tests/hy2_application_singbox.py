@@ -15,9 +15,9 @@ import time
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from quic_udp_network import credential,ready
 from dns_rule_support import proxy_client,exact
+from singbox_version import require_singbox_revision
 from tcp_keepalive_network import reserve
 
-REVISION="824dbcfb4dd0a95921840b1737b950cde590241e"
 def payload(size,seed):return bytes((i*71+seed)%256 for i in range(size))
 def connect(front):
     end=time.monotonic()+4
@@ -89,9 +89,8 @@ def pair(binary,root,cert,key,scheme,role,family,backend,total,standard_client=F
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("binary",type=Path);parser.add_argument("--report",type=Path,required=True);parser.add_argument("--quick",action="store_true")
     args=parser.parse_args();binary=args.binary.resolve(strict=True)
-    version=subprocess.run(["sing-box","version"],capture_output=True,text=True,check=True).stdout
-    if f"Revision: {REVISION}" not in version:raise RuntimeError("fixed peer revision mismatch")
-    report={"complete":False,"expected":2 if args.quick else 24,"cases":[],"binary_sha256":hashlib.sha256(binary.read_bytes()).hexdigest(),"peer_revision":REVISION}
+    peer_revision=require_singbox_revision()
+    report={"complete":False,"expected":2 if args.quick else 24,"cases":[],"binary_sha256":hashlib.sha256(binary.read_bytes()).hexdigest(),"peer_revision":peer_revision}
     try:
         with tempfile.TemporaryDirectory(prefix="nexus-hy2-singbox-") as directory:
             root=Path(directory)

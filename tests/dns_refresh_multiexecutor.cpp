@@ -1,6 +1,5 @@
 // Two real executor threads, two immutable configuration generations and local
-// UDP DNS peers. A second build uses experimental per-group cache adapters;
-// neither configuration enables refresh in the production proxy.
+// UDP DNS peers; neither configuration enables refresh in the production proxy.
 #include <arpa/inet.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -14,9 +13,6 @@ import dns.message;
 import dns.corosio_query;
 import dns.cache;
 import dns.corosio_cached;
-#ifdef DNS_REFRESH_GROUP_EXPERIMENT
-import dns.shared_cache;
-#endif
 
 namespace d=dns;
 namespace io = ::corosio;
@@ -54,74 +50,36 @@ struct Peer {
             static_cast<ssize_t>(packet.data.size())) throw std::runtime_error("DNS reply failed");
     }
 };
-#ifdef DNS_REFRESH_GROUP_EXPERIMENT
-using GroupCache=dns_hp_experiment::GroupSnapshot;
-using OwnerCache=dns_hp_experiment::GroupBinding;
-#else
 using OwnerCache=d::AddressCache;
-#endif
 struct Generation {
     io::endpoint const upstream;
-#ifdef DNS_REFRESH_GROUP_EXPERIMENT
-    std::array<std::size_t,2> capacities{16,16};
-    GroupCache cache{capacities,2,10000,1024*1024};
-    std::array<OwnerCache,2> bindings{{{cache,0},{cache,1}}};
-#else
     d::AddressCache cache{16,10000,true,2};
-#endif
     d::detail::RefreshBudget budget{3};
     auto binding(std::size_t group) -> OwnerCache& {
-#ifdef DNS_REFRESH_GROUP_EXPERIMENT
-        return bindings[group];
-#else
         (void)group; return cache;
-#endif
     }
     auto begin(std::size_t group,d::CacheKey key) -> std::expected<d::CacheToken,d::CacheError> {
-#ifdef DNS_REFRESH_GROUP_EXPERIMENT
-        return cache.begin_query(group,std::move(key));
-#else
         (void)group; return cache.begin_query(std::move(key));
-#endif
     }
     auto publish(std::size_t group,d::CacheKey key,d::AddressAnswer answer,std::uint64_t now,d::CacheToken token) {
-#ifdef DNS_REFRESH_GROUP_EXPERIMENT
-        return cache.publish(group,std::move(key),std::move(answer),now,token);
-#else
         (void)group; return cache.publish(std::move(key),std::move(answer),now,token);
-#endif
     }
     auto reader(std::size_t index) { return cache.reader(index); }
     template<class Reader>
     auto lookup(std::size_t group,d::CacheKey key,std::uint64_t now,Reader& reader) {
-#ifdef DNS_REFRESH_GROUP_EXPERIMENT
-        return cache.lookup(group,std::move(key),now,reader);
-#else
         (void)group; return cache.lookup(std::move(key),now,reader);
-#endif
     }
     template<class Reader>
     auto stale(std::size_t group,d::CacheKey key,std::uint64_t now,Reader& reader) {
-#ifdef DNS_REFRESH_GROUP_EXPERIMENT
-        return cache.lookup_stale(group,std::move(key),now,reader);
-#else
         (void)group; return cache.lookup_stale(std::move(key),now,reader);
-#endif
     }
     explicit Generation(io::endpoint endpoint,std::uint8_t value) : upstream(endpoint) {
         auto stamp=now_ms()-1200;
-#ifdef DNS_REFRESH_GROUP_EXPERIMENT
-        auto initial_reader=reader(0);
-#endif
         for (auto name:{"same.test","other.test","third.test","fourth.test"}) {
             d::CacheKey key{1,name,1}; d::Address address{}; address.size=4; address.bytes[3]=value;
             d::AddressAnswer answer{name,{name},{address},1};
             auto token=begin(0,key);
             if (!token || !publish(0,key,std::move(answer),stamp,*token)) throw std::runtime_error("generation seed failed");
-#ifdef DNS_REFRESH_GROUP_EXPERIMENT
-            auto adopted=lookup(1,key,stamp,initial_reader);
-            if (!adopted || !*adopted) throw std::runtime_error("generation admission failed");
-#endif
         }
     }
 };

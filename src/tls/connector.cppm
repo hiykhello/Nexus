@@ -270,26 +270,42 @@ export namespace tls::detail {
         auto socket() noexcept -> Socket* { return owner_ && owner_->application() ? &socket_ : nullptr; }
         auto application() noexcept -> ApplicationConnection<Socket>* { return owner_ ? owner_->application() : nullptr; }
         auto negotiated() const noexcept -> EncryptedExtensions const* { return owner_ ? owner_->negotiated() : nullptr; }
-        auto start(ConnectClock::time_point deadline,quic::EchConfig const* ech=nullptr) -> capy::task<ConnectResult> {
+        auto start(ConnectClock::time_point deadline,quic::EchConfig const* ech=nullptr,
+                   std::function<std::optional<quic::EchConfig>(std::span<std::uint8_t const>)> on_ech_retry={}) -> capy::task<ConnectResult> {
             if (starting_ || owner_ || canceled_) co_return ConnectResult::failed;
             if (ConnectClock::now()>=deadline) co_return ConnectResult::timeout;
             starting_=true;
             struct Guard { UnifiedConnector& owner; bool done=false; ~Guard() { owner.starting_=false; if (!done) owner.cancel(); } } guard{*this};
+            quic::EchConfig const* active_ech=ech;
+            std::optional<quic::EchConfig> retry_ech;
+            bool ech_retried=false;
+            auto pick_ech_retry=[&](std::span<std::uint8_t const> wire) -> quic::EchConfig const* {
+                if (ech_retried || !active_ech || wire.empty() || ConnectClock::now()>=deadline) return nullptr;
+                ech_retried=true;
+                if (on_ech_retry) { retry_ech=on_ech_retry(wire); return retry_ech ? &*retry_ech : nullptr; }
+                auto parsed=quic::select_ech_config(wire);
+                if (!parsed) return nullptr;
+                retry_ech.emplace(std::move(*parsed));
+                return &*retry_ech;
+            };
             if (mode_==TransportMode::layered) {
                 typename Lower::Candidates candidates;
                 socket_.bind(*lower_);
                 for (;;) {
                     auto connected=co_await lower_->connect(deadline,candidates);
                     if (connected!=ConnectResult::connected || canceled_) co_return canceled_ ? ConnectResult::failed : connected;
-                    auto hs=make_handshake(deadline,nullptr,ech);
+                    auto hs=make_handshake(deadline,nullptr,active_ech);
                     if (!hs) co_return hs.error();
                     owner_=std::make_unique<ClientConnection<Socket>>(socket_,std::move(**hs));
                     auto ready=co_await owner_->start();
                     if (canceled_) { owner_.reset(); co_return ConnectResult::failed; }
                     if (ready) { guard.done=true; co_return ConnectResult::connected; }
                     auto timeout=ready.error()==AsyncHandshakeError::timeout || ConnectClock::now()>=deadline;
+                    auto rc=owner_->ech_retry_configs();
+                    std::vector<std::uint8_t> retry_wire(rc.begin(),rc.end());
                     owner_.reset();
                     if (timeout) co_return ConnectResult::timeout;
+                    if (auto const* next=pick_ech_retry(retry_wire)) { active_ech=next; candidates={}; continue; }
                     if (!lower_->retry()) co_return ConnectResult::failed;
                 }
             }
@@ -311,61 +327,74 @@ export namespace tls::detail {
                 candidates=**resolved;
             }
             if (mode_==TransportMode::fast_open) {
-                auto hs=make_handshake(deadline,nullptr,ech);
-                if (!hs) co_return hs.error();
-                std::vector<corosio::endpoint> fast_eps;
-                if (resolved) {
-                    if constexpr (std::same_as<std::remove_cvref_t<decltype(**resolved)>,std::vector<corosio::endpoint>>)
-                        fast_eps=std::move(**resolved);
-                    else fast_eps.assign(candidates.begin(),candidates.end());
-                } else fast_eps.assign(candidates.begin(),candidates.end());
-                fast_=std::make_unique<net::FastOpenStream>(context_,std::move(fast_eps),deadline,options_);
-                socket_.bind(*fast_);
-                owner_=std::make_unique<ClientConnection<Socket>>(socket_,std::move(**hs));
-                auto ready=co_await owner_->start();
-                if (canceled_) co_return ConnectResult::failed;
-                if (!ready) co_return ready.error()==AsyncHandshakeError::timeout || ConnectClock::now()>=deadline ? ConnectResult::timeout : ConnectResult::failed;
-                if constexpr (requires { resolver_->connected(fast_->remote_endpoint()); }) resolver_->connected(fast_->remote_endpoint());
-                guard.done=true;
-                co_return ConnectResult::connected;
+                std::vector<corosio::endpoint> fast_eps(candidates.begin(),candidates.end());
+                for (int attempt=0; attempt<2; ++attempt) {
+                    auto hs=make_handshake(deadline,nullptr,active_ech);
+                    if (!hs) co_return hs.error();
+                    auto eps_copy = attempt == 0 ? fast_eps : std::move(fast_eps);
+                    fast_=std::make_unique<net::FastOpenStream>(context_,std::move(eps_copy),deadline,options_);
+                    socket_.bind(*fast_);
+                    owner_=std::make_unique<ClientConnection<Socket>>(socket_,std::move(**hs));
+                    auto ready=co_await owner_->start();
+                    if (canceled_) co_return ConnectResult::failed;
+                    if (ready) {
+                        if constexpr (requires { resolver_->connected(fast_->remote_endpoint()); }) resolver_->connected(fast_->remote_endpoint());
+                        guard.done=true;
+                        co_return ConnectResult::connected;
+                    }
+                    auto timeout=ready.error()==AsyncHandshakeError::timeout || ConnectClock::now()>=deadline;
+                    auto rc=owner_->ech_retry_configs();
+                    std::vector<std::uint8_t> retry_wire(rc.begin(),rc.end());
+                    owner_.reset(); socket_.reset(); fast_.reset();
+                    if (timeout) co_return ConnectResult::timeout;
+                    if (auto const* next=pick_ech_retry(retry_wire)) { active_ech=next; continue; }
+                    co_return ConnectResult::failed;
+                }
+                co_return ConnectResult::failed;
             }
             for (auto const& endpoint : candidates) {
                 if (!endpoint.port() || endpoint.address().is_unspecified()) continue;
-                if (canceled_) co_return ConnectResult::failed;
-                auto hs=make_handshake(deadline,&endpoint,ech);
-                if (!hs) co_return hs.error();
-                tcp_.emplace(context_);
-                bool prep_failed=false;
-                std::error_code error;
-                if (options_.binding.network) {
-                    auto cand=net::connect_tcp_candidates(*tcp_,std::array{endpoint},[](auto const&,auto const&){return true;},options_,prep_failed,deadline);
-                    auto [res,sel]=co_await corosio::timeout(std::move(cand),deadline);
-                    (void)sel; error=res;
-                } else {
-                    if (options_.configured() && net::prepare_tcp_socket(*tcp_,endpoint,options_,deadline)) { tcp_.reset(); co_return ConnectResult::failed; }
-                    auto [res]=co_await corosio::timeout(tcp_->connect(endpoint),deadline);
-                    error=res;
-                }
-                if (error || canceled_ || ConnectClock::now()>=deadline) {
-                    auto timeout=!canceled_ && (capy::is_timeout(error) || ConnectClock::now()>=deadline);
-                    tcp_.reset();
-                    if (canceled_ || prep_failed) co_return ConnectResult::failed;
+                for (int attempt=0; attempt<2; ++attempt) {
+                    if (canceled_) co_return ConnectResult::failed;
+                    auto hs=make_handshake(deadline,&endpoint,active_ech);
+                    if (!hs) co_return hs.error();
+                    tcp_.emplace(context_);
+                    bool prep_failed=false;
+                    std::error_code error;
+                    if (options_.binding.network) {
+                        auto cand=net::connect_tcp_candidates(*tcp_,std::array{endpoint},[](auto const&,auto const&){return true;},options_,prep_failed,deadline);
+                        auto [res,sel]=co_await corosio::timeout(std::move(cand),deadline);
+                        (void)sel; error=res;
+                    } else {
+                        if (options_.configured() && net::prepare_tcp_socket(*tcp_,endpoint,options_,deadline)) { tcp_.reset(); co_return ConnectResult::failed; }
+                        auto [res]=co_await corosio::timeout(tcp_->connect(endpoint),deadline);
+                        error=res;
+                    }
+                    if (error || canceled_ || ConnectClock::now()>=deadline) {
+                        auto timeout=!canceled_ && (capy::is_timeout(error) || ConnectClock::now()>=deadline);
+                        tcp_.reset();
+                        if (canceled_ || prep_failed) co_return ConnectResult::failed;
+                        if (timeout) co_return ConnectResult::timeout;
+                        break;
+                    }
+                    platform::tune_tcp_low_latency(tcp_->native_handle());
+                    socket_.bind(*tcp_);
+                    owner_=std::make_unique<ClientConnection<Socket>>(socket_,std::move(**hs));
+                    auto ready=co_await owner_->start();
+                    if (canceled_) { owner_.reset(); socket_.reset(); tcp_.reset(); co_return ConnectResult::failed; }
+                    if (ready) {
+                        if constexpr (requires { resolver_->connected(endpoint); }) resolver_->connected(endpoint);
+                        guard.done=true;
+                        co_return ConnectResult::connected;
+                    }
+                    auto timeout=ready.error()==AsyncHandshakeError::timeout || ConnectClock::now()>=deadline;
+                    auto rc=owner_->ech_retry_configs();
+                    std::vector<std::uint8_t> retry_wire(rc.begin(),rc.end());
+                    owner_.reset(); socket_.reset(); tcp_.reset();
                     if (timeout) co_return ConnectResult::timeout;
-                    continue;
+                    if (auto const* next=pick_ech_retry(retry_wire)) { active_ech=next; continue; }
+                    break;
                 }
-                platform::tune_tcp_low_latency(tcp_->native_handle());
-                socket_.bind(*tcp_);
-                owner_=std::make_unique<ClientConnection<Socket>>(socket_,std::move(**hs));
-                auto ready=co_await owner_->start();
-                if (canceled_) { owner_.reset(); socket_.reset(); tcp_.reset(); co_return ConnectResult::failed; }
-                if (ready) {
-                    if constexpr (requires { resolver_->connected(endpoint); }) resolver_->connected(endpoint);
-                    guard.done=true;
-                    co_return ConnectResult::connected;
-                }
-                auto timeout=ready.error()==AsyncHandshakeError::timeout || ConnectClock::now()>=deadline;
-                owner_.reset(); socket_.reset(); tcp_.reset();
-                if (timeout) co_return ConnectResult::timeout;
             }
             co_return ConnectResult::retryable;
         }

@@ -1,8 +1,8 @@
 import base64,json,os,pathlib,socket,subprocess,sys,tempfile,threading
 from detour_network import Dns,exact,reserve,running,socks
 from dns_rule_support import Echo,udp_client
-binary=pathlib.Path(sys.argv[1]).resolve();revision='824dbcfb4dd0a95921840b1737b950cde590241e'
-if f'Revision: {revision}' not in subprocess.check_output(['sing-box','version'],text=True):raise RuntimeError('unexpected sing-box revision')
+from singbox_version import require_singbox_version
+binary=pathlib.Path(sys.argv[1]).resolve();require_singbox_version()
 with tempfile.TemporaryDirectory(prefix='snell-tfo-') as folder:
     root=pathlib.Path(folder);psk=root/'psk';psk.write_text('nexus-snell-test\n');psk.chmod(0o600);sskey=root/'sskey';password=base64.b64encode(bytes(range(16))).decode();sskey.write_text(password);sskey.chmod(0o600)
     snell_port,ss_port=reserve(),reserve();box=root/'box.json'

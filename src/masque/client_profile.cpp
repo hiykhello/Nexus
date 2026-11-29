@@ -48,6 +48,17 @@ namespace masque {
             chain, anchors, ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns, identity, now, profile_.tls_.certificate_pins);
     }
 
+    auto ClientProfile::CertificatePolicy::verify_outer_dns(std::span<std::span<std::uint8_t const> const> chain, std::string_view dns_name) const
+        -> std::expected<void, tls::CertificateTrustError> {
+        std::vector<std::span<std::uint8_t const>> anchors;
+        anchors.reserve(profile_.tls_.anchors.size());
+        for (auto const& c : profile_.tls_.anchors) anchors.emplace_back(c);
+        auto now = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        auto identity = std::span(reinterpret_cast<std::uint8_t const*>(dns_name.data()), dns_name.size());
+        return tls::verify_server_certificate_chain(chain, anchors, tls::PeerNameKind::dns, identity, now);
+    }
+
     auto ClientProfile::load(
         std::string_view server_name,
         std::string_view ca_file,

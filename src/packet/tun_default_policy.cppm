@@ -144,9 +144,8 @@ export namespace packet {
                 } else if(message.header.nlmsg_type==d::a::RTM_NEWLINK || message.header.nlmsg_type==d::a::RTM_DELLINK) {
                     copy.header.nlmsg_type=d::a::RTM_NEWLINK;
                     auto parsed=d::t::parse_link(copy);if(!parsed)return std::unexpected(parsed.error());
-                    if(parsed->index==index_ || routes_.any_of([&](auto const& route){return route.value.index==std::uint32_t(parsed->index);})) {
-                        drift_=true;reverse_.changed_link(parsed->index);
-                    }
+                    if(parsed->index==index_ || routes_.any_of([&](auto const& route){return route.value.index==std::uint32_t(parsed->index);})) drift_=true;
+                    reverse_.changed_link(parsed->index); drift_|=reverse_.drifted();
                 } else return d::n::fail(d::n::Error::protocol);
                 return {};
             });
@@ -277,7 +276,7 @@ export namespace packet {
             }
             for (auto const& prefix : excludes)
                 if (!d::valid_policy_prefix(prefix,false) || !enabled_[prefix.family==4 ? 0 : 1]) return fail(TunPolicyError::configuration);
-            for(std::uint8_t family:{4,6}) {
+            for(std::uint8_t family:{4,6}) if(enabled_[family==4?0:1]) {
                 auto scanned=rules(family,deadline,[&](Rule const& rule)->std::expected<void,d::n::Failure> {
                     bool local=rule.priority==0 && rule.table==d::a::RT_TABLE_LOCAL && rule.action==d::a::FR_ACT_TO_TBL &&
                         !rule.destination && !rule.complex && !rule.flags && !rule.mask && !rule.mark &&
@@ -313,6 +312,11 @@ export namespace packet {
             bool has_selector_filters = options_.include_mark || options_.exclude_mark ||
                 redirect.include_uid_count || redirect.exclude_uid_count || redirect.include_if_count || redirect.exclude_if_count;
             if (enabled_[0] && has_selector_filters) if (auto added=reverse_.add(index_,device_name); !added) return failure(added.error());
+            if (enabled_[0]) for (auto const& ifn : std::span(redirect.include_interfaces).first(redirect.include_if_count)) {
+                auto link=d::t::View(socket_,0,deadline).link(std::string_view(ifn.data(),std::char_traits<char>::length(ifn.data())));
+                if (!link) return failure(link.error());
+                if (*link && ((**link).flags&d::a::IFF_UP)) if (auto added=reverse_.add((**link).index,(**link).name); !added) return failure(added.error());
+            }
             if (auto reverse=reverse_.prepare(socket_,deadline); !reverse) return failure(reverse.error());
             routes_.sort_head([](auto const& left,auto const& right){return bool(left.value.gateway)<bool(right.value.gateway);});
             for(std::uint8_t family:{4,6})if(enabled_[family==4?0:1]) {

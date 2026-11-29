@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
 fixture = pathlib.Path(sys.argv[1]).resolve()
 workers = int(sys.argv[2]) if len(sys.argv)>2 else 1
@@ -25,10 +26,7 @@ if largecert and (not chain or pem):
     raise ValueError("largecert requires chain and DER credentials")
 if hybrid and not chain:
     raise ValueError("hybrid requires chain")
-revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout:
-    raise RuntimeError("unexpected sing-box revision")
-
+require_singbox_version()
 def exact(sock, size):
     result=bytearray()
     while len(result)<size:

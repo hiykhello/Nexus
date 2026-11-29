@@ -104,14 +104,19 @@ export namespace dns::detail {
         }
     };
 
-    class LocalDefaultLookup {
+    class DirectLocalLookup {
         dns_io::io_context& context_;
-        AddressCache unused_cache_{0};
-        std::unique_ptr<DualAddressResolver> active_;
+        std::optional<AddressResolver> active_;
         std::optional<ClientSubnet> subnet_;
+        bool canceled_=false;
+        template<bool Full>
+        auto resolve_impl(dns_io::endpoint endpoint,bool tcp,AddressStrategy strategy,std::string name,
+                          std::chrono::steady_clock::time_point deadline)
+            -> dns_capy::task<std::expected<AddressResult<Full>,ResolveError>>;
     public:
-        explicit LocalDefaultLookup(dns_io::io_context& context,std::optional<ClientSubnet> subnet={}) : context_(context),subnet_(subnet) {}
-        auto cancel() noexcept -> void { if (active_) active_->cancel(); }
+        explicit DirectLocalLookup(dns_io::io_context& context,std::optional<ClientSubnet> subnet={})
+            : context_(context),subnet_(subnet) {}
+        auto cancel() noexcept -> void { canceled_=true; if (active_) active_->cancel(); }
         auto resolve(dns_io::endpoint endpoint,bool tcp,AddressStrategy strategy,std::string const& name,
                      std::chrono::steady_clock::time_point deadline)
             -> dns_capy::task<std::expected<std::vector<Address>,ResolveError>>;
@@ -121,14 +126,16 @@ export namespace dns::detail {
         auto finish() noexcept -> void { active_.reset(); }
     };
 
-    // Compatibility wrapper for consumers without a shared generation.
-    class LocalAddressResolver {
-        LocalDefaultLookup lookup_;
-        BasicLocalAddressResolver<LocalDefaultLookup> resolver_;
+    // Standalone uncached local resolver for callers without a shared generation.
+    class DirectLocalResolver {
+        DirectLocalLookup lookup_;
+        BasicLocalAddressResolver<DirectLocalLookup> resolver_;
     public:
-        LocalAddressResolver(dns_io::io_context& context,LocalConfig const& config,
+        DirectLocalResolver(dns_io::io_context& context,LocalConfig const& config,
             std::span<LocalHost const> hosts,AddressStrategy strategy,std::size_t rotation=0,std::optional<ClientSubnet> subnet={})
             : lookup_(context,subnet),resolver_(lookup_,config,hosts,strategy,rotation,!subnet || valid_client_subnet(*subnet)) {}
+        DirectLocalResolver(DirectLocalResolver const&)=delete;
+        auto operator=(DirectLocalResolver const&) -> DirectLocalResolver& = delete;
         auto cancel() noexcept -> void { resolver_.cancel(); }
         auto resolve(std::string input,std::chrono::steady_clock::time_point deadline)
             -> dns_capy::task<std::expected<std::vector<Address>,ResolveError>>;

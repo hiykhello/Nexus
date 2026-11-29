@@ -32,9 +32,6 @@ export import ss_udp.resolve;
 #ifdef NEXUS_TEST_UDP_PENDING
 extern "C" void nexus_test_udp_pending();
 #endif
-#ifdef NEXUS_TEST_UDP_START
-extern "C" void nexus_test_udp_attached() noexcept;
-#endif
 #ifdef NEXUS_TEST_UDP_SEND_DELAY
 extern "C" void nexus_test_udp_send_begin(std::size_t) noexcept;
 extern "C" void nexus_test_udp_send_end(std::size_t) noexcept;
@@ -196,11 +193,6 @@ export namespace shadowsocks::detail {
             -> std::expected<UdpResolvedAction, UdpResolveError> {
             return ListenerRouteOps::advance_ordered(*this, decision, token, deadline);
         }
-        auto send_legacy(std::uint64_t token, std::span<UdpPeer const> candidates,
-            std::optional<std::string_view> inbound, Clock::time_point deadline)
-            -> std::expected<UdpResolvedAction, UdpResolveError> {
-            return ListenerRouteOps::send_legacy(*this, token, candidates, inbound, deadline);
-        }
         auto start_resolution(UdpPending pending, UdpPeer source, std::optional<std::string_view> inbound,
             Clock::time_point deadline, std::shared_ptr<OrderedUdpDecision> decision = {}) -> bool {
             return ListenerRouteOps::start_resolution(*this, std::move(pending), source, inbound, deadline, std::move(decision));
@@ -337,10 +329,10 @@ export namespace shadowsocks::detail {
                 return std::make_error_code(std::errc::invalid_argument);
             if (!ingress_ && std::ranges::any_of(identities,[](auto const& identity) {return identity.has_value();}))
                 return std::make_error_code(std::errc::invalid_argument);
-            if (ordered_ && ((ordered_->program && ordered_->sniff_timeout<=Clock::duration::zero()) || !ordered_->allows || !ordered_->send || !ordered_->stop || !ordered_->drained || !ordered_->finish))
+            if (ordered_ && (!ordered_->program || ordered_->sniff_timeout<=Clock::duration::zero() || !ordered_->allows || !ordered_->send || !ordered_->stop || !ordered_->drained || !ordered_->finish))
                 return std::make_error_code(std::errc::invalid_argument);
             if (!validate_dns()) return std::make_error_code(std::errc::invalid_argument);
-            if (ordered_ && ordered_->program) sniff_owner_.emplace(state_.dispatcher(),ordered_->sniff_timeout);
+            if (ordered_) sniff_owner_.emplace(state_.dispatcher(),ordered_->sniff_timeout);
             std::bitset<16> receivers;
             identities_=identities;
             try {
@@ -366,9 +358,6 @@ export namespace shadowsocks::detail {
             }
             policies_=policies;
             state_.set_attached(true); attached_=true; started_=true;
-#ifdef NEXUS_TEST_UDP_START
-            nexus_test_udp_attached();
-#endif
             for (std::size_t i=0;i<sockets_.size();++i) {
                 if (!receivers.test(i)) continue;
                 ++receive_active_;

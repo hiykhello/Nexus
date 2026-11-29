@@ -194,24 +194,41 @@ namespace relay {
                 if (selecting) candidates=(*binding.network)(peer.is_v6());
                 else candidates.indices.push_back(binding.interface_index);
                 binding.network.reset();
+                quic::EchConfig const* active_ech=ech;
+                std::optional<quic::EchConfig> retry_ech;
+                bool ech_retried=false;
                 for (std::size_t path=0;path<candidates.indices.size();++path) {
-                    auto now=Clock::now();
-                    if (canceled_ || session_.closed) co_return TunnelConnectResult::failed;
-                    if (now>=deadline) co_return TunnelConnectResult::timeout;
-                    auto until=path+1<candidates.indices.size() ?
-                        std::min(deadline,now+candidates.fallback_delay) : deadline;
-                    binding.interface_index=candidates.indices[path];
-                    node_=worker_.create();
-                    if (!node_) co_return TunnelConnectResult::failed;
-                    auto started=co_await node_->start(peer,until,ech,binding,&worker_.tickets);
-                    if (started==TunnelConnectResult::connected) {
-                        auto authenticated=co_await node_->client.ready(until);
-                        if (authenticated && !canceled_ && !session_.closed && Clock::now()<until)
-                            co_return TunnelConnectResult::connected;
-                        started=node_->client.retryable_handshake(until) ? TunnelConnectResult::retryable : TunnelConnectResult::failed;
+                    for (int attempt=0;attempt<2;++attempt) {
+                        auto now=Clock::now();
+                        if (canceled_ || session_.closed) co_return TunnelConnectResult::failed;
+                        if (now>=deadline) co_return TunnelConnectResult::timeout;
+                        auto until=path+1<candidates.indices.size() ?
+                            std::min(deadline,now+candidates.fallback_delay) : deadline;
+                        binding.interface_index=candidates.indices[path];
+                        node_=worker_.create();
+                        if (!node_) co_return TunnelConnectResult::failed;
+                        auto started=co_await node_->start(peer,until,active_ech,binding,&worker_.tickets);
+                        std::vector<std::uint8_t> retry_wire;
+                        if (started==TunnelConnectResult::connected) {
+                            auto authenticated=co_await node_->client.ready(until);
+                            if (authenticated && !canceled_ && !session_.closed && Clock::now()<until)
+                                co_return TunnelConnectResult::connected;
+                            auto rc=node_->client.ech_retry_configs();
+                            if (!rc.empty()) retry_wire.assign(rc.begin(),rc.end());
+                            started=node_->client.retryable_handshake(until) ? TunnelConnectResult::retryable : TunnelConnectResult::failed;
+                        }
+                        release();
+                        if (!ech_retried && active_ech && !retry_wire.empty() && !canceled_ && !session_.closed && Clock::now()<until) {
+                            ech_retried=true;
+                            if (auto next=profile_.ech.record_retry_configs(profile_.port,retry_wire,quic_ech::Transport::quic)) {
+                                retry_ech=std::move(next);
+                                active_ech=&*retry_ech;
+                                continue;
+                            }
+                        }
+                        if (started==TunnelConnectResult::failed || !selecting) co_return started;
+                        break;
                     }
-                    release();
-                    if (started==TunnelConnectResult::failed || !selecting) co_return started;
                 }
                 co_return Clock::now()>=deadline ? TunnelConnectResult::timeout : TunnelConnectResult::retryable;
             }

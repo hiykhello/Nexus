@@ -45,9 +45,9 @@ serve(v6)
         'rule type="ip-cidr" value="2001:db8:3::85/128"\n')
     routing = '''routing {
     rulesets { "reject" path="udp-reject.kdl" format="kdl"; }
-    tcp-program sniff-timeout-ms=60 unknown="skip" udp=#true {
-        rule action="reject" rule-set="reject"
-        rule action="route" outbound="direct"
+    rules sniff-timeout-ms=60 unknown="skip" udp=#true {
+        - action="reject" rule-set="reject"
+        - action="route" outbound="direct"
     }
     final "direct"
 }

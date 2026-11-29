@@ -204,7 +204,16 @@ export namespace cli::tun_enabled {
                             if (auto quic = sniff::sniff_quic_datagram(payload); quic.status == sniff::QuicProbeStatus::matched) {
                                 matched_quic = true;
                                 input.protocol = rules::Protocol::quic;
-                                if (quic.domain) name = std::move(*quic.domain);
+                                if (quic.domain) {
+                                    bool suppress = false;
+                                    if (quic.ech_offered && reverse_cache) {
+                                        auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                            received.time_since_epoch()).count());
+                                        suppress = reverse_cache->matches_ech_public_name(reverse_view, *quic.domain,
+                                            input.reverse_domain, target_addr, now_ms);
+                                    }
+                                    if (!suppress) name = std::move(*quic.domain);
+                                }
                                 if (quic.client) { client_name = std::move(*quic.client); input.client = client_name; }
                             }
                         }

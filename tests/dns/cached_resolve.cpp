@@ -1,22 +1,14 @@
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/backend.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
 import std;
 import dns.message;
 import dns.corosio_query;
 import dns.cache;
 import dns.corosio_cached;
-namespace capy=boost::capy;
+import capy;
+import corosio;
 namespace io = ::corosio;
 using namespace std::chrono_literals;
 struct Fixture {
-#if BOOST_COROSIO_HAVE_LIBURING
-    io::io_context context{io::uring};
-#else
-    io::io_context context;
-#endif
+    io::io_context context{io::make_io_context(io::has_uring)};
     dns::AddressCache cache{4};
     int result=0;
     int race_done=0, race_errors=0;
@@ -53,7 +45,7 @@ auto race_query(Fixture& f, std::uint16_t port, std::optional<dns::detail::Resol
                                           std::chrono::steady_clock::now()+4s);
     if (expected ? (value || value.error()!=*expected) : (!value || value->addresses.size()!=1)) ++f.race_errors;
     ++f.race_done;
-    if (expected) { std::println("negative processed"); std::fflush(stdout); }
+    if (expected) { std::println("negative processed"); std::fflush(nullptr); }
 }
 auto negative_run(Fixture& f, std::uint16_t port, std::string_view mode) -> capy::task<> {
     auto upstream=io::endpoint(io::ipv4_address::loopback(),port);

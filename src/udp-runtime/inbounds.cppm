@@ -209,7 +209,8 @@ export namespace relay::udp_runtime {
         // The callbacks and their transferred work must remain valid until
         // stop() has drained the listeners and the external sender owner.
         [[nodiscard]] auto set_ordered(shadowsocks::detail::UdpOrderedRouting routing) -> bool {
-            if (setup_.active() || !routing.allows || !routing.send || !routing.stop || !routing.drained || !routing.finish) return false;
+            if (setup_.active() || !routing.program || routing.sniff_timeout <= std::chrono::milliseconds::zero() ||
+                !routing.allows || !routing.send || !routing.stop || !routing.drained || !routing.finish) return false;
             ordered_=std::make_shared<shadowsocks::detail::UdpOrderedRouting>(std::move(routing)); return true;
         }
         [[nodiscard]] auto set_socket_binding(platform::SocketBinding binding) noexcept -> bool {

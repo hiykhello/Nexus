@@ -11,11 +11,9 @@ from pathlib import Path
 from detour_network import reserve, running
 from dns_rule_support import nexus_process, udp_client
 from udp_bind_port_network import certificate
+from singbox_version import require_singbox_version
 
 UUID = "00010203-0405-0607-0809-0a0b0c0d0e0f"
-REVISION = "824dbcfb4dd0a95921840b1737b950cde590241e"
-
-
 def verify(cli, root, port, fast_open, encoding, lower=None):
     front = reserve()
     cfg = root / "client.kdl"
@@ -26,7 +24,7 @@ def verify(cli, root, port, fast_open, encoding, lower=None):
     authentication {{ password-file "{root / 'password'}"; }}
     tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
 }}''' if lower else ""
-    rules = ('tcp-program sniff-timeout-ms=200 udp=#true unknown="skip" { rule action="route" outbound="edge"; }; '
+    rules = ('rules sniff-timeout-ms=200 udp=#true unknown="skip" { - action="route" outbound="edge"; }; '
              if fast_open else "")
     cfg.write_text(f'''schema-version 1
 role "client"
@@ -66,8 +64,7 @@ routing {{ {rules}final "edge"; }}
 
 
 def main(cli, encoding):
-    version = subprocess.run(["sing-box", "version"], capture_output=True, text=True, check=True).stdout
-    assert f"Revision: {REVISION}" in version, version
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix="nexus-vless-packetaddr-") as temp:
         root = Path(temp)
         certificate(root)

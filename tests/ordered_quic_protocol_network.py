@@ -42,11 +42,11 @@ routing {{
         DOMAIN_SET
         quic path="quic.kdl" format="kdl"
     }}
-    tcp-program sniff-timeout-ms=200 unknown="skip" udp=#true {{
-        rule action="sniff"
+    rules sniff-timeout-ms=200 unknown="skip" udp=#true {{
+        - action="sniff"
         KEEP_DOMAIN
-        rule action="reject" rule-set="quic"
-        rule action="route" outbound="direct"
+        - action="reject" rule-set="quic"
+        - action="route" outbound="direct"
     }}
     final "direct"
 }}
@@ -74,7 +74,7 @@ routing {{
             receive(b"UDP control")
         if enabled:
             config.write_text(template.replace("DOMAIN_SET", 'domain path="domain.kdl" format="kdl"')
-                .replace("KEEP_DOMAIN", 'rule action="route" rule-set="domain" domain-source="sniffed" outbound="direct"'))
+                .replace("KEEP_DOMAIN", '- action="route" rule-set="domain" domain-source="sniffed" outbound="direct"'))
             with nexus_process(binary, str(config)), udp_client(front) as (client, relay):
                 for value in (plain, ech, b"UDP control"):
                     send(client, relay, value)
@@ -122,10 +122,10 @@ inbounds {
 outbound "physical" type="direct"
 routing {
   rulesets { quic path="quic.kdl" format="kdl"; }
-  tcp-program sniff-timeout-ms=200 unknown="skip" udp=#true {
-    rule action="sniff"
-    rule action="reject" rule-set="quic"
-    rule action="route" outbound="physical"
+  rules sniff-timeout-ms=200 unknown="skip" udp=#true {
+    - action="sniff"
+    - action="reject" rule-set="quic"
+    - action="route" outbound="physical"
   }
   final "physical"
 }

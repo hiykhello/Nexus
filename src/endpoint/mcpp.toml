@@ -10,9 +10,6 @@ dns = { path = "../dns" }
 policy = { path = "../rules" }
 encoding = { path = "../encoding" }
 
-[features]
-host-dns-resolved = []
-
 [build]
 sources = [
     "config.cppm", "config.cpp", "config_addresses.cpp", "credentials.cppm",

@@ -12,15 +12,12 @@ import time
 
 from detour_network import exact, reserve, running, socks
 from dns_rule_support import Echo, udp_client
+from singbox_version import require_singbox_version
 
 
 binary = Path(sys.argv[1]).resolve(strict=True)
 fragment = '--fragment' in sys.argv[2:]
-revision = '824dbcfb4dd0a95921840b1737b950cde590241e'
-if f'Revision: {revision}' not in subprocess.check_output(['sing-box', 'version'], text=True):
-    raise RuntimeError('unexpected sing-box revision')
-
-
+require_singbox_version()
 class FragmentRelay:
     def __init__(self, port, target):
         self.socket = socket.socket(); self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

@@ -155,8 +155,8 @@ def shadowsocks(binary, root, byte_limits=False, ordered=False):
         key.chmod(0o600)
     alice_connections = 2 if byte_limits else 1
     alice_limit = " byte-quota=45" if byte_limits else ""
-    tcp_program = '''tcp-program unknown="skip" sniff-timeout-ms=1000 udp=#true {
-  rule action="route" outbound="direct"
+    tcp_program = '''rules unknown="skip" sniff-timeout-ms=1000 udp=#true {
+  - action="route" outbound="direct"
  }''' if ordered else ""
     config.write_text(f'''schema-version 1
 role "server"

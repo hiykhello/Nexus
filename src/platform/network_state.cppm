@@ -100,6 +100,100 @@ export namespace platform::network {
             -> std::vector<std::pair<std::array<std::uint8_t, 16>, std::uint8_t>>;
     };
 
+    struct EgressResetScope {
+        std::string_view bind_interface{};
+        bool auto_detect_interface = false;
+        std::uint32_t routing_mark = 0;
+        auto operator==(EgressResetScope const&) const -> bool = default;
+    };
+
+    struct EgressPrefix {
+        std::array<std::uint8_t, 16> network{};
+        std::uint8_t family = 0;
+        std::uint8_t prefix = 0;
+        auto operator==(EgressPrefix const&) const -> bool = default;
+        auto operator<=>(EgressPrefix const&) const = default;
+    };
+
+    struct EgressFingerprint {
+        std::uint32_t interface_index = 0;
+        std::string interface_name;
+        bool up = false;
+        bool carrier = false;
+        std::vector<EgressPrefix> prefixes;
+        auto operator==(EgressFingerprint const&) const -> bool = default;
+    };
+
+    [[nodiscard]] inline auto compute_egress_fingerprint(Snapshot const& snap, EgressResetScope const& scope) -> EgressFingerprint {
+        EgressFingerprint fp{};
+        Link const* target = nullptr;
+        if (!scope.bind_interface.empty()) {
+            for (auto const& link : snap.links)
+                if (link.name == scope.bind_interface) { target = &link; break; }
+        } else if (snap.default_interface_index != 0) {
+            for (auto const& link : snap.links)
+                if (link.index == snap.default_interface_index) { target = &link; break; }
+            fp.interface_index = snap.default_interface_index;
+        }
+        if (target) {
+            fp.interface_index = target->index;
+            fp.interface_name = target->name;
+            fp.up = (target->flags & constants::iff_up) != 0;
+            fp.carrier = (target->flags & constants::iff_lower_up) != 0;
+        }
+        if (!fp.interface_index) return fp;
+        for (auto const& addr : snap.addresses) {
+            if (addr.index != fp.interface_index || addr.scope != constants::rt_scope_universe) continue;
+            if ((addr.flags & (constants::ifa_f_tentative | constants::ifa_f_dadfailed)) != 0) continue;
+            if (addr.family == constants::af_inet) {
+                EgressPrefix p{.family = constants::af_inet, .prefix = std::min<std::uint8_t>(addr.prefix, 32)};
+                std::copy_n(addr.local.begin(), 4, p.network.begin());
+                fp.prefixes.push_back(p);
+            } else if (addr.family == constants::af_inet6) {
+                auto const eff = std::min<std::uint8_t>(addr.prefix, 64);
+                EgressPrefix p{.family = constants::af_inet6, .prefix = eff};
+                std::size_t const full = eff / 8;
+                for (std::size_t i = 0; i < full; ++i) p.network[i] = addr.local[i];
+                if (auto const rem = eff % 8; rem != 0 && full < 16)
+                    p.network[full] = static_cast<std::uint8_t>(addr.local[full] & static_cast<std::uint8_t>(0xffu << (8 - rem)));
+                fp.prefixes.push_back(p);
+            }
+        }
+        std::ranges::sort(fp.prefixes);
+        auto [first, last] = std::ranges::unique(fp.prefixes);
+        fp.prefixes.erase(first, last);
+        return fp;
+    }
+
+    class EgressResetTracker {
+        bool initialized_ = false;
+        std::uint64_t last_generation_ = 0;
+        std::string last_bind_interface_;
+        bool last_auto_detect_ = false;
+        std::uint32_t last_routing_mark_ = 0;
+        EgressFingerprint last_{};
+    public:
+        [[nodiscard]] auto observe(Snapshot const& snap, EgressResetScope const& scope) -> bool {
+            bool const scope_changed = !initialized_ || last_bind_interface_ != scope.bind_interface ||
+                last_auto_detect_ != scope.auto_detect_interface || last_routing_mark_ != scope.routing_mark;
+            if (!scope_changed && snap.generation == last_generation_) return false;
+            last_generation_ = snap.generation;
+            auto next = compute_egress_fingerprint(snap, scope);
+            if (scope_changed) {
+                initialized_ = true;
+                last_bind_interface_ = std::string(scope.bind_interface);
+                last_auto_detect_ = scope.auto_detect_interface;
+                last_routing_mark_ = scope.routing_mark;
+                last_ = std::move(next);
+                return false;
+            }
+            bool const skip = !scope.auto_detect_interface && scope.routing_mark != 0 && scope.bind_interface.empty();
+            bool const changed = !skip && (next != last_);
+            last_ = std::move(next);
+            return changed;
+        }
+    };
+
     inline constexpr std::size_t default_neighbor_limit = 65536;
     inline constexpr std::size_t max_neighbor_limit = 1u << 20;
 

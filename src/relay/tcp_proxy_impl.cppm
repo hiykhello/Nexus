@@ -142,27 +142,39 @@ namespace relay::tcp_proxy_detail {
                     if (ech_ready != TunnelConnectResult::connected) co_return ech_ready;
                 }
             }
-            auto prepared = co_await prepare(deadline);
-            if (prepared != TunnelConnectResult::connected) co_return prepared;
-            if (canceled_ || session_.closed) co_return TunnelConnectResult::failed;
             bool accepted = false;
-            if (profile_.protocol == config::TcpProxyProtocol::socks5) {
-                auto result = co_await socks5_command(*transport_->stream, profile_, target, false, deadline, domain);
-                accepted = result.has_value();
-            } else if (profile_.protocol == config::TcpProxyProtocol::socks4 ||
-                       profile_.protocol == config::TcpProxyProtocol::socks4a) {
-                accepted = co_await socks4_command(*transport_->stream, profile_, target, deadline, domain);
-            } else if (profile_.tls_profile) {
-                if constexpr (TlsOps::supported) {
-                    Socket* raw_socket = nullptr;
-                    if constexpr (kFastOpen) (void)raw_socket;
-                    else raw_socket = &*transport_->socket;
-                    accepted = co_await TlsOps::template handshake_and_connect<kFastOpen, Socket, Stream>(
-                        session_, transport_->tls, raw_socket, *transport_->stream,
-                        profile_, target, buffered_, deadline, domain, canceled_);
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                auto prepared = co_await prepare(deadline);
+                if (prepared != TunnelConnectResult::connected) co_return prepared;
+                if (canceled_ || session_.closed) co_return TunnelConnectResult::failed;
+                if (profile_.protocol == config::TcpProxyProtocol::socks5) {
+                    auto result = co_await socks5_command(*transport_->stream, profile_, target, false, deadline, domain);
+                    accepted = result.has_value();
+                } else if (profile_.protocol == config::TcpProxyProtocol::socks4 ||
+                           profile_.protocol == config::TcpProxyProtocol::socks4a) {
+                    accepted = co_await socks4_command(*transport_->stream, profile_, target, deadline, domain);
+                } else if (profile_.tls_profile) {
+                    if constexpr (TlsOps::supported) {
+                        Socket* raw_socket = nullptr;
+                        if constexpr (kFastOpen) (void)raw_socket;
+                        else raw_socket = &*transport_->socket;
+                        accepted = co_await TlsOps::template handshake_and_connect<kFastOpen, Socket, Stream>(
+                            session_, transport_->tls, raw_socket, *transport_->stream,
+                            profile_, target, buffered_, deadline, domain, canceled_);
+                        if (!accepted && attempt == 0 && !canceled_ && !session_.closed && Clock::now() < deadline &&
+                            TlsOps::take_ech_retry(transport_->tls)) {
+                            transport_->stream.reset();
+                            transport_->socket.reset();
+                            if constexpr (Carrier == UpstreamCarrier::detour) lower_.cancel();
+                            buffered_.clear();
+                            buffered_offset_ = 0;
+                            continue;
+                        }
+                    }
+                } else {
+                    accepted = co_await http_connect(*transport_->stream, profile_, target, buffered_, deadline, domain);
                 }
-            } else {
-                accepted = co_await http_connect(*transport_->stream, profile_, target, buffered_, deadline, domain);
+                break;
             }
             if (canceled_ || session_.closed) co_return TunnelConnectResult::failed;
             if (Clock::now() >= deadline) co_return TunnelConnectResult::timeout;

@@ -5,7 +5,7 @@ import dns.cache;
 import dns.shared_cache;
 
 namespace d=dns;
-using Cache=dns_hp_experiment::GroupSnapshot;
+using Cache=dns_shared::GroupSnapshot;
 namespace { thread_local int fail_after=-1; thread_local bool injected=false; }
 void* operator new(std::size_t size) {
     if (fail_after>=0 && fail_after--==0) { fail_after=-1; injected=true; throw std::bad_alloc(); }

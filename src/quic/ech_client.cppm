@@ -17,6 +17,7 @@ export namespace quic {
         EchClient(EchConfig const& config, crypto::HpkeSender sender);
     public:
         [[nodiscard]] static auto create(EchConfig const& config) -> std::optional<EchClient>;
+        [[nodiscard]] auto public_name() const noexcept -> std::string_view { return public_name_; }
         // `inner` already contains the final generated key shares. The caller
         // retains its uncompressed encoding for TLS transcript processing.
         [[nodiscard]] auto seal(tls::ClientHello const& inner, bool retry = false)

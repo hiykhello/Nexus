@@ -8,6 +8,7 @@ import struct
 import subprocess
 import tempfile
 from dns_rule_support import DnsPeer, Echo, connect, exact, free_port, nexus_process, stream_request, udp_client, datagram_request, ss_client
+from singbox_version import require_singbox_version
 
 parser = argparse.ArgumentParser()
 parser.add_argument("binary", type=pathlib.Path)
@@ -142,9 +143,7 @@ dns {{
 
 
 if args.ss:
-    revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-    if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout:
-        raise RuntimeError("unexpected sing-box revision")
+    require_singbox_version()
 for workers in (1, 2):
     for strategy in ("prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"):
         for disabled in (False, True):

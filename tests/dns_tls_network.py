@@ -319,9 +319,9 @@ if __name__=="__main__":
                 content=config.read_text().replace('routing { final "direct"; }', """
     routing {
       rulesets { "dns" path="dns.kdl" format="kdl"; }
-      tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {
-        rule action="hijack-dns" rule-set="dns"
-        rule action="route" outbound="direct"
+      rules sniff-timeout-ms=100 unknown="skip" udp=#true {
+        - action="hijack-dns" rule-set="dns"
+        - action="route" outbound="direct"
       }
       final "direct"
     }""")

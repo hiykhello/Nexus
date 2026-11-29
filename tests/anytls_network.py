@@ -14,6 +14,7 @@ import time
 
 from dns_rule_support import exact, free_port
 from detour_network import running
+from singbox_version import require_singbox_version
 
 
 class Origin:
@@ -156,9 +157,7 @@ def main():
     parser.add_argument("--pool-fixture", type=pathlib.Path)
     args = parser.parse_args()
     fixture = args.fixture.resolve()
-    revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-    if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], capture_output=True, text=True, check=True).stdout:
-        raise RuntimeError("unexpected sing-box revision")
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix="nexus-anytls-network-") as directory:
         root = pathlib.Path(directory)
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", root / "key", "-out", root / "cert",

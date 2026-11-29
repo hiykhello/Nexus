@@ -251,9 +251,9 @@ namespace {
             inbounds { inbound "local" type="socks5" { listen host="127.0.0.1" port=1080; authentication "none"; }; }
             outbounds { outbound "direct" type="direct"; }
             routing {
-                tcp-program sniff-timeout-ms=500 unknown="skip" udp=#true {
-                    rule action="route-options" udp-adaptive-timeout=#true { network "udp"; }
-                    rule action="route" outbound="direct" udp-timeout-ms=12000 { network "udp"; port 5353; }
+                rules sniff-timeout-ms=500 unknown="skip" udp=#true {
+                    - action="route-options" udp-adaptive-timeout=#true { network "udp"; }
+                    - action="route" outbound="direct" udp-timeout-ms=12000 { network "udp"; port 5353; }
                 }
                 final "direct"
             }

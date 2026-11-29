@@ -67,15 +67,15 @@ dns {{
     server "upstream" type="udp" host="127.0.0.1" port={peer.port}
     rule domain="denied.test" action="reject"
     rule network="tcp" source-interface="{DEVICE}" action="route" server="upstream"
-    rule action="reject"
+    - action="reject"
     final "upstream"
 }}
 routing {{
     rulesets {{ "target" path="target.kdl" format="kdl"; }}
-    tcp-program sniff-timeout-ms=150 unknown="skip" {{
-        rule action="sniff" rule-set="target"
-        rule action="hijack-dns" rule-set="target"
-        rule action="reject"
+    rules sniff-timeout-ms=150 unknown="skip" udp=#false {{
+        - action="sniff" rule-set="target"
+        - action="hijack-dns" rule-set="target"
+        - action="reject"
     }}
     final "direct"
 }}

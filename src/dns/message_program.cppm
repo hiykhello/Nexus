@@ -22,6 +22,40 @@ import capy;
 import corosio;
 
 export namespace dns {
+    [[nodiscard]] inline auto describe_resolve_error(detail::ResolveError error) noexcept -> std::string_view {
+        using E = detail::ResolveError;
+        switch (error) {
+        case E::state: return "state";
+        case E::random: return "random";
+        case E::transport: return "transport";
+        case E::timeout: return "timeout";
+        case E::canceled: return "canceled";
+        case E::protocol: return "protocol";
+        case E::alias_loop: return "alias-loop";
+        case E::limit: return "limit";
+        case E::name_not_found: return "nxdomain";
+        case E::no_data: return "no-data";
+        case E::referral: return "referral";
+        case E::indeterminate: return "indeterminate";
+        case E::server_failure: return "servfail";
+        case E::refused: return "refused";
+        case E::policy_rejected: return "policy-rejected";
+        case E::invalid_request: return "invalid-request";
+        case E::policy_dropped: return "policy-dropped";
+        case E::budget_exhausted: return "budget-exhausted";
+        }
+        return "unknown";
+    }
+
+    [[nodiscard]] inline auto should_warn_resolve_error(detail::ResolveError error) noexcept -> bool {
+        using E = detail::ResolveError;
+        return error != E::canceled && error != E::policy_rejected && error != E::policy_dropped &&
+            error != E::no_data && error != E::name_not_found;
+    }
+
+    using ExchangeFailureObserver = functional::copyable_function<void(
+        std::string_view, std::uint16_t, std::optional<std::size_t>, detail::ResolveError) const>;
+
     struct MessageUpstreamSnapshot {
         std::span<MessageUpstream const> upstreams;
         std::size_t fallback;
@@ -29,6 +63,7 @@ export namespace dns {
         bool disable_cache;
         ReverseCache* reverse_cache = nullptr;
         bool independent_cache = false;
+        ExchangeFailureObserver on_exchange_failure{};
     };
 
     struct MessageRuleSnapshot {
@@ -58,6 +93,8 @@ export namespace dns {
         bool disable_cache_;
         bool independent_cache_=false;
         ReverseCache* reverse_cache_=nullptr;
+        ExchangeFailureObserver on_exchange_failure_{};
+        std::optional<std::size_t> last_failed_server_;
         MessageExchange* active_=nullptr;
         MessageRaceProgram* racing_=nullptr;
         std::span<ResponseRaceMode const> modes_;
@@ -146,6 +183,27 @@ export namespace dns {
             }
             return std::nullopt;
         }
+        [[nodiscard]] static auto normalize_https_owner(std::string_view name, std::uint16_t type) noexcept -> std::string_view {
+            if (type != 65 || !name.starts_with('_')) return name;
+            auto dot1 = name.find('.');
+            if (dot1 == name.npos || dot1 <= 1 || dot1 > 6) return name;
+            std::uint32_t port = 0;
+            for (std::size_t i = 1; i < dot1; ++i) {
+                char c = name[i];
+                if (c < '0' || c > '9') return name;
+                port = port * 10u + static_cast<std::uint32_t>(c - '0');
+            }
+            if (port == 0 || port > 65535u) return name;
+            auto rest = name.substr(dot1 + 1);
+            constexpr std::string_view prefix = "_https.";
+            if (rest.size() <= prefix.size()) return name;
+            for (std::size_t i = 0; i < prefix.size(); ++i) {
+                char c = rest[i];
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                if (c != prefix[i]) return name;
+            }
+            return rest.substr(prefix.size());
+        }
         static auto record_https_ech_reverse(ReverseCache& reverse,std::uint64_t view,QueryMessage const& query,
             std::span<std::uint8_t const> wire,std::uint64_t now_ms) noexcept -> std::size_t {
             if (query.question.klass != 1 || (query.question.type != 65 && query.question.type != 64)) return 0;
@@ -194,11 +252,16 @@ export namespace dns {
                         }
                     }
                 }
-                if (malformed || !pub_name) continue;
-                if (reverse.record_ech_public_name(view, rec.name, *pub_name, rec.ttl, now_ms, tok) == ReverseRecord::stored)
+                if (malformed) continue;
+                auto const rec_origin = normalize_https_owner(rec.name, rec.type);
+                auto const q_origin = normalize_https_owner(query.question.name, query.question.type);
+                if (hint_count > 0)
+                    (void)reverse.record(view, q_origin, std::span<Address const>(hints.data(), hint_count), rec.ttl, now_ms, tok);
+                if (!pub_name) continue;
+                if (reverse.record_ech_public_name(view, rec_origin, *pub_name, rec.ttl, now_ms, tok) == ReverseRecord::stored)
                     ++recorded;
-                if (query.question.name != rec.name &&
-                    reverse.record_ech_public_name(view, query.question.name, *pub_name, rec.ttl, now_ms, tok) == ReverseRecord::stored)
+                if (q_origin != rec_origin &&
+                    reverse.record_ech_public_name(view, q_origin, *pub_name, rec.ttl, now_ms, tok) == ReverseRecord::stored)
                     ++recorded;
                 for (std::size_t i = 0; i < hint_count; ++i) {
                     if (reverse.record_ech_public_name(view, hints[i], *pub_name, rec.ttl, now_ms, tok) == ReverseRecord::stored)
@@ -214,9 +277,11 @@ export namespace dns {
             :context_(context),rules_(rules),upstreams_(upstreams),fallback_(fallback),cache_(cache),override_budget_(override_budget),
              view_(policy_view),disable_cache_(disable_cache),independent_cache_(independent_cache),reverse_cache_(reverse_cache),modes_(modes) {}
         MessageProgram(corosio::io_context& context,std::span<policy::DnsRule const> rules,
-            MessageUpstreamSnapshot const& resolver,std::optional<std::uint64_t> policy_view) noexcept
+            MessageUpstreamSnapshot const& resolver,std::optional<std::uint64_t> policy_view)
             :MessageProgram(context,rules,resolver.upstreams,resolver.fallback,resolver.cache,
-                resolver.disable_cache,{},nullptr,policy_view,resolver.reverse_cache,resolver.independent_cache) {}
+                resolver.disable_cache,{},nullptr,policy_view,resolver.reverse_cache,resolver.independent_cache) {
+            on_exchange_failure_=resolver.on_exchange_failure;
+        }
         MessageProgram(MessageProgram const&)=delete;
         auto operator=(MessageProgram const&) -> MessageProgram& = delete;
         auto cancel() noexcept -> void {canceled_=true;if(active_)active_->cancel();if(racing_)racing_->cancel();}
@@ -233,7 +298,11 @@ export namespace dns {
         auto run(QueryMessage query,Clock::time_point deadline,policy::DnsContext context)
             -> capy::task<std::expected<Bytes,detail::ResolveError>> {
             auto result=co_await run_inner(query,deadline,context);
-            if (!result) co_return std::unexpected(result.error());
+            if (!result) {
+                if (on_exchange_failure_ && should_warn_resolve_error(result.error()))
+                    on_exchange_failure_(query.question.name,query.question.type,last_failed_server_,result.error());
+                co_return std::unexpected(result.error());
+            }
             if (result->record_reverse && reverse_cache_)
                 record_reverse_answer(*reverse_cache_,view_.value_or(0),query,result->wire);
             co_return std::move(result->wire);
@@ -351,8 +420,11 @@ export namespace dns {
                 bool eligible_reverse=!local_synthetic && !operation.stale_cache();
                 if(canceled_ || (!wire && wire.error()==Error::canceled))co_return std::unexpected(Error::canceled);
                 if(!wire) {
+                    last_failed_server_=step->server;
                     if(wire.error()==Error::budget_exhausted)co_return std::unexpected(Error::limit);
                     if(step->action!=policy::DnsAction::evaluate)co_return std::unexpected(wire.error());
+                    if(on_exchange_failure_ && should_warn_resolve_error(wire.error()))
+                        on_exchange_failure_(query.question.name,query.question.type,step->server,wire.error());
                     if(!walk.failed())co_return std::unexpected(Error::state);
                     continue;
                 }

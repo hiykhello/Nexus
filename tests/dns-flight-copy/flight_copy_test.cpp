@@ -8,7 +8,7 @@ import capy;
 import corosio;
 import dns.group_singleflight;
 
-namespace hp=dns_hp_experiment;
+namespace hp=dns_shared;
 namespace d=dns;
 namespace io = ::corosio;
 using Error=d::detail::ResolveError;

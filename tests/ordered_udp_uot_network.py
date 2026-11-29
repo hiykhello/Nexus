@@ -10,11 +10,10 @@ import sys
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
 nexus=pathlib.Path(sys.argv[1]).resolve()
-revision="824dbcfb4dd0a95921840b1737b950cde590241e"
-if f"Revision: {revision}" not in subprocess.run(["sing-box","version"],capture_output=True,text=True,check=True).stdout:
-    raise RuntimeError("unexpected sing-box revision")
+require_singbox_version()
 def port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0)); return sock.getsockname()[1]
@@ -39,7 +38,7 @@ inbound "local" type="socks5" {{ listen host="127.0.0.1" port={listen}; authenti
 outbound "direct" type="direct"
 outbound "first" type="shadowsocks" {{ server host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
 outbound "second" type="shadowsocks" {{ server host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
-routing {{ rulesets {{ "second-ip" path="ip.kdl" format="kdl"; }}; tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {{ rule action="route" rule-set="second-ip" outbound="second"; rule action="route" outbound="first"; }}; final "first"; }}
+routing {{ rulesets {{ "second-ip" path="ip.kdl" format="kdl"; }}; rules sniff-timeout-ms=100 unknown="skip" udp=#true {{ - action="route" rule-set="second-ip" outbound="second"; - action="route" outbound="first"; }}; final "first"; }}
 ''')
     subprocess.run(["sing-box","check","-c",root/"box.json"],check=True,capture_output=True)
     box=subprocess.Popen(["sing-box","run","-c",root/"box.json"],stderr=subprocess.PIPE)

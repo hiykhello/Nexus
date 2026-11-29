@@ -254,11 +254,83 @@ namespace {
         (void)ctx.run_for(std::chrono::seconds(3));
         return ok_auto && ok_hybrid && ok_deadline && ok_cancel;
     }
+
+    auto test_egress_reset_and_link_local_scope() -> bool {
+        using namespace platform::network;
+        auto make_v4_addr = [](std::uint32_t idx, std::array<std::uint8_t, 4> ip, std::uint8_t prefix = 24) {
+            Address a{}; a.index = idx; a.family = constants::af_inet; a.prefix = prefix; a.scope = constants::rt_scope_universe;
+            std::ranges::copy(ip, a.local.begin());
+            return a;
+        };
+        auto make_v6_addr = [](std::uint32_t idx, std::array<std::uint8_t, 16> ip, std::uint8_t prefix = 64) {
+            Address a{}; a.index = idx; a.family = constants::af_inet6; a.prefix = prefix; a.scope = constants::rt_scope_universe;
+            a.local = ip;
+            return a;
+        };
+        Snapshot base{};
+        base.generation = 1;
+        base.default_interface_index = 2;
+        base.links = {
+            Link{.index = 2, .flags = constants::iff_up | constants::iff_lower_up, .name = "eth0"},
+            Link{.index = 3, .flags = constants::iff_up | constants::iff_lower_up, .name = "wlan0"},
+        };
+        base.addresses = {
+            make_v4_addr(2, {192, 168, 1, 10}),
+            make_v6_addr(2, {0x20, 0x01, 0x0d, 0xb8, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0x11, 0x11}, 64),
+        };
+        EgressResetTracker tracker;
+        EgressResetScope def_scope{};
+        if (tracker.observe(base, def_scope)) return false; // baseline
+        // Neighbor-only update: no reset
+        auto neigh = base; neigh.generation = 2; neigh.neighbors.push_back(Neighbor{.index = 2, .family = constants::af_inet});
+        if (tracker.observe(neigh, def_scope)) return false;
+        // Unrelated docker0 / veth churn: no reset
+        auto veth = neigh; veth.generation = 3;
+        veth.links.push_back(Link{.index = 9, .flags = constants::iff_up | constants::iff_lower_up, .name = "veth42"});
+        veth.addresses.push_back(make_v4_addr(9, {172, 17, 0, 2}, 16));
+        if (tracker.observe(veth, def_scope)) return false;
+        // IPv6 privacy address suffix rotation inside same /64: no reset
+        auto priv = veth; priv.generation = 4;
+        priv.addresses.push_back(make_v6_addr(2, {0x20, 0x01, 0x0d, 0xb8, 0, 1, 0, 2, 0xaa, 0xbb, 0xcc, 0xdd, 1, 2, 3, 4}, 128));
+        if (tracker.observe(priv, def_scope)) return false;
+        // IPv6 /64 prefix change on default interface: triggers reset
+        auto pfx = priv; pfx.generation = 5;
+        pfx.addresses.push_back(make_v6_addr(2, {0x20, 0x01, 0x0d, 0xb8, 0, 9, 0, 9, 0, 0, 0, 0, 0, 0, 0, 1}, 64));
+        if (!tracker.observe(pfx, def_scope)) return false;
+        // Default interface switch: triggers reset
+        auto switched = pfx; switched.generation = 6; switched.default_interface_index = 3;
+        if (!tracker.observe(switched, def_scope)) return false;
+        // Explicit bind_interface ignores default_interface_index switch
+        EgressResetTracker bound_tracker;
+        EgressResetScope bound_scope{.bind_interface = "eth0"};
+        if (bound_tracker.observe(base, bound_scope)) return false;
+        auto sw2 = base; sw2.generation = 2; sw2.default_interface_index = 3;
+        if (bound_tracker.observe(sw2, bound_scope)) return false;
+        auto eth_ip = sw2; eth_ip.generation = 3; eth_ip.addresses[0] = make_v4_addr(2, {192, 168, 1, 99});
+        if (!bound_tracker.observe(eth_ip, bound_scope)) return false;
+        // !auto_detect_interface && routing_mark != 0 skips reset
+        EgressResetTracker mark_tracker;
+        EgressResetScope mark_scope{.auto_detect_interface = false, .routing_mark = 0x100};
+        if (mark_tracker.observe(base, mark_scope)) return false;
+        if (mark_tracker.observe(switched, mark_scope)) return false;
+        // IPv6 link-local scope_id fallback
+        io::ipv6_address::bytes_type ll_bytes{0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+        io::ipv6_address::bytes_type gl_bytes{0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+        platform::TcpSocketOptions opts{}; opts.binding.interface_index = 7;
+        auto ll_ep = net::apply_link_local_scope(io::endpoint(io::ipv6_address(ll_bytes, 0), 443), opts);
+        if (ll_ep.address().to_v6().scope_id() != 7) return false;
+        auto scoped_ep = net::apply_link_local_scope(io::endpoint(io::ipv6_address(ll_bytes, 3), 443), opts);
+        if (scoped_ep.address().to_v6().scope_id() != 3) return false;
+        auto gl_ep = net::apply_link_local_scope(io::endpoint(io::ipv6_address(gl_bytes, 0), 443), opts);
+        if (gl_ep.address().to_v6().scope_id() != 0) return false;
+        return true;
+    }
 }
 
 auto main() -> int {
     if (!test_interface_plan()) return 1;
     if (!test_auto_detect_and_hybrid()) return 2;
+    if (!test_egress_reset_and_link_local_scope()) return 3;
     for (bool uring:{false,true}) {
         if (uring && !io::has_uring) continue;
         for (bool ipv6:{false,true}) if (!run(uring,ipv6)) return 1;

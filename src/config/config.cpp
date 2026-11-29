@@ -424,7 +424,7 @@ namespace config {
             return error("Tailscale outbound requires 1..16 workers and one SOCKS5 or mixed inbound");
         if (auto valid=configure_tun_strict_route(result); !valid) return std::unexpected(valid.error());
         auto fallback=outbound(*route->default_outbound);
-        if (!fallback || *fallback==1) return error("default-outbound must name a direct or tunnel outbound");
+        if (!fallback || *fallback==1) return error("routing final must name a direct or tunnel outbound");
         if (std::ranges::any_of(result.inbounds,[](auto const& entry) {
             return !entry.unix_path.empty() || (entry.fixed_tcp && !entry.fixed_tcp->unix_path.empty());
         }) && (*fallback!=0 || route->ordered_tcp ||
@@ -447,7 +447,8 @@ namespace config {
         {
             std::vector<std::string> avail, used_r;
             avail.reserve(route->files.size()); for (auto const& f : route->files) avail.push_back(f.name);
-            if (auto ok=validate_tun_rule_set_refs(result,avail,!route->ordered_tcp,used_r); !ok) return std::unexpected(ok.error());
+            bool check_unused = routing_detail::collect_used_rule_sets(*route, result, used_r);
+            if (auto ok=validate_tun_rule_set_refs(result,avail,check_unused,used_r); !ok) return std::unexpected(ok.error());
         }
         if(route->ordered_tcp) {
             auto dns_udp_in=[](auto const& e){return e.type==Inbound::socks5||e.type==Inbound::mixed||e.type==Inbound::fixed_udp||e.type==Inbound::trojan||e.type==Inbound::vless||e.type==Inbound::anytls||e.type==Inbound::snell||(e.type==Inbound::tproxy&&e.transparent_udp)||(e.tun&&!e.tun->connect_ip_outbound);};
@@ -461,7 +462,7 @@ namespace config {
                 std::optional<BlockRules> file;
                 if(rule.set) {file=std::ranges::find(route->files,*rule.set,&NamedRouteFile::name)->file;file->ip_cidr_match_source=rule.ip_cidr_match_source;}
                 std::size_t index=0;
-                if(rule.outbound) {auto selected=outbound(*rule.outbound);if(!selected)return error("tcp-program outbound not found");index=*selected;}
+                if(rule.outbound) {auto selected=outbound(*rule.outbound);if(!selected)return error("routing rule outbound not found");index=*selected;}
                 program.rules.push_back({std::move(file),rule.action,rule.domain,index,rule.connect_timeout_ms,rule.outbound,rule.route_only,rule.predicates,rule.set,rule.reject_method,rule.reject_no_drop,rule.tls_record_fragment,rule.tls_fragment_min,rule.tls_fragment_max,rule.tcp_prefix,rule.tcp_prefix_len,rule.udp_timeout_ms,rule.udp_adaptive_timeout,rule.override_address,rule.override_port,rule.tls_fragment_fallback_delay_ms,rule.extra});
             }
             result.ordered_tcp=std::move(program);

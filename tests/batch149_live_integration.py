@@ -165,9 +165,9 @@ outbound "direct" type="direct"
 outbound "up4" type="socks4" {{ server host="127.0.0.1" port={p_open}; userid "alice"; }}
 outbound "up4a" type="socks4a" {{ server host="127.0.0.1" port={p_open}; userid "bob"; }}
 routing {{
-    tcp-program sniff-timeout-ms=500 unknown="skip" {{
-        rule action="route" outbound="up4" {{ inbound "in4"; }}
-        rule action="route" outbound="up4a" {{ inbound "in4a"; }}
+    rules sniff-timeout-ms=500 unknown="skip" udp=#false {{
+        - action="route" outbound="up4" {{ inbound "in4"; }}
+        - action="route" outbound="up4a" {{ inbound "in4a"; }}
     }}
     final "direct"
 }}
@@ -204,9 +204,9 @@ role "client"
 inbound "fudp" type="fixed-udp" {{ listen host="127.0.0.1" port={p_fudp}; target host="127.0.0.1" port={udp_port}; idle-timeout-ms 5000; }}
 outbound "direct" type="direct"
 routing {{
-    tcp-program sniff-timeout-ms=500 unknown="skip" udp=#true {{
-        rule action="route-options" udp-adaptive-timeout=#true {{ network "udp"; }}
-        rule action="route" outbound="direct" {{ network "udp"; }}
+    rules sniff-timeout-ms=500 unknown="skip" udp=#true {{
+        - action="route-options" udp-adaptive-timeout=#true {{ network "udp"; }}
+        - action="route" outbound="direct" {{ network "udp"; }}
     }}
     final "direct"
 }}
@@ -447,9 +447,9 @@ inbound "local" type="socks5" { listen host="127.0.0.1" port=1080; authenticatio
 outbound "direct" type="direct"
 outbound "proxy" type="socks5" { server host="127.0.0.1" port=1081; }
 routing {
-    tcp-program sniff-timeout-ms=500 unknown="skip" udp=#true {
-        rule action="route-options" udp-adaptive-timeout=#true { network "udp"; }
-        rule action="route" outbound="proxy" { domain-suffix "example.com"; }
+    rules sniff-timeout-ms=500 unknown="skip" udp=#true {
+        - action="route-options" udp-adaptive-timeout=#true { network "udp"; }
+        - action="route" outbound="proxy" { domain-suffix "example.com"; }
     }
     final "direct"
 }

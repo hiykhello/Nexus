@@ -9,19 +9,19 @@ export namespace relay::udp_runtime {
     // Group, reader and refresh owner outlive every query, including cancellation.
     template<bool EnableRefresh>
     class BasicGroupCacheSetup {
-        dns_hp_experiment::GroupSnapshot* group_=nullptr;
+        dns_shared::GroupSnapshot* group_=nullptr;
         std::size_t group_index_=0,reader_index_=0;
-        std::optional<dns_hp_experiment::GroupBinding> cache_;
-        std::optional<dns_hp_experiment::GroupSnapshot::Reader> reader_;
-        using GroupRefresh=dns::detail::BasicRefreshOwner<dns_hp_experiment::GroupBinding>;
+        std::optional<dns_shared::GroupBinding> cache_;
+        std::optional<dns_shared::GroupSnapshot::Reader> reader_;
+        using GroupRefresh=dns::detail::BasicRefreshOwner<dns_shared::GroupBinding>;
         struct NoRefresh {};
         struct WithRefresh { dns::detail::RefreshBudget* budget=nullptr; std::optional<GroupRefresh> owner; };
         [[no_unique_address]] std::conditional_t<EnableRefresh,WithRefresh,NoRefresh> refresh_;
     public:
-        using Lookup=shadowsocks::detail::UdpCachedLookup<dns_hp_experiment::GroupBinding,EnableRefresh>;
+        using Lookup=shadowsocks::detail::UdpCachedLookup<dns_shared::GroupBinding,EnableRefresh>;
         [[nodiscard]] auto active() const noexcept -> bool { return cache_.has_value(); }
         [[nodiscard]] auto configured() const noexcept -> bool { return group_!=nullptr; }
-        [[nodiscard]] auto bind(dns_hp_experiment::GroupSnapshot& owner,std::size_t group,std::size_t reader,
+        [[nodiscard]] auto bind(dns_shared::GroupSnapshot& owner,std::size_t group,std::size_t reader,
                                                  dns::detail::RefreshBudget* budget=nullptr) -> bool {
             if (active() || !owner.supports_binding(group,reader,1)) return false;
             if constexpr (!EnableRefresh) { if (budget) return false; }

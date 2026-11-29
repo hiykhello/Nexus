@@ -33,6 +33,8 @@ export namespace hysteria2 {
             explicit CertificatePolicy(ClientProfile const& profile) noexcept:profile_(profile) {}
             auto operator()(std::span<std::span<std::uint8_t const> const> chain) const
                 -> std::expected<void,tls::CertificateTrustError>;
+            auto verify_outer_dns(std::span<std::span<std::uint8_t const> const> chain,std::string_view dns_name) const
+                -> std::expected<void,tls::CertificateTrustError>;
         };
 #ifdef NEXUS_QUIC_RESUMPTION
         using Tickets=tls::ResumptionCache<>;

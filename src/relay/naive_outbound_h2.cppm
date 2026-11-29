@@ -96,7 +96,8 @@ namespace relay::naive_out_detail {
         auto connect(Clock::time_point dl) -> capy::task<bool> {
             auto ech = co_await ech_.resolve(state_, context_, ech_dns_, bootstrap_, port_, dl, quic_ech::Transport::tcp);
             if (state_.closed || !ech) co_return false;
-            co_return co_await inner_->start(dl, *ech ? &**ech : nullptr) == tls::detail::ConnectResult::connected;
+            co_return co_await inner_->start(dl, *ech ? &**ech : nullptr,
+                [&](std::span<std::uint8_t const> wire) { return ech_.record_retry_configs(port_, wire, quic_ech::Transport::tcp); }) == tls::detail::ConnectResult::connected;
         }
         auto application() noexcept -> tls::detail::ApplicationConnection<Socket>* { return inner_->application(); }
         auto negotiated_alpn() const noexcept -> std::string_view {

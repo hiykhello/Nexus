@@ -8,13 +8,12 @@ import functional;
 import dns.message;
 import dns.cache;
 import dns.corosio_resolver;
-import dns.reverse;
 import dns.shared_cache;
 import dns.shared_coordinator;
 import capy;
 import corosio;
 
-namespace hp=dns_hp_experiment;
+namespace hp=dns_shared;
 namespace io = ::corosio;
 using Clock=std::chrono::steady_clock;
 using namespace std::chrono_literals;
@@ -237,97 +236,6 @@ auto run_threaded(bool uring) -> void {
     b.stop();
     std::println("{}: exported coordinator crossed two executor threads and drained",uring ? "io_uring" : "epoll");
 }
-#ifdef NEXUS_TEST_DNS_REVERSE_OBSERVATION
-auto run_reverse(bool uring) -> void {
-    using dns::Address;
-    auto now=[] { return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count()); };
-    auto context=io::make_io_context(uring);
-    Peer peer; std::array<std::size_t,1> capacities{1};
-    hp::GroupSnapshot cache(capacities,hp::GroupSnapshot::SharedCapacity{32},1,5000,1024*1024);
-    hp::GroupBinding binding(cache,0); auto reader=cache.reader(0);
-    hp::Coordinator coordinator(4,8); hp::CoordinatorOwner owner(context,binding,coordinator);
-    dns::ReverseCache reverse(16,42,{11,17});
-    auto family=hp::CoordinatedStrategy::ipv4_only;
-    auto ip=[](unsigned last) { return Address{{127,0,0,static_cast<std::uint8_t>(last)},4}; };
-    {
-        hp::CoordinatorQuery first(owner,&reader,family); first.observe_reverse_for_test(reverse); State result;
-        launch(context,first,peer.endpoint,"observed.example.test",result); drive(context,30ms);
-        auto packet=peer.receive(); peer.reply(std::move(packet),101); drive(context);
-        auto name=reverse.lookup(1,ip(101),now());
-        require(success(result,101) && name && name->view()=="observed.example.test" && !reverse.lookup(2,ip(101),now()),
-                "network reverse observation or view isolation failed");
-        require(reverse.clear(),"reverse clear failed");
-        hp::CoordinatorQuery hit(owner,&reader,family); hit.observe_reverse_for_test(reverse); State cached;
-        launch(context,hit,peer.endpoint,"observed.example.test",cached); drive(context,30ms);
-        require(success(cached,101) && peer.empty() && reverse.lookup(1,ip(101),now()).has_value(),
-                "fresh cache hit did not publish reverse observation");
-    }
-    {
-        hp::CoordinatorQuery other(owner,&reader,family); other.observe_reverse_for_test(reverse); State result;
-        launch(context,other,peer.endpoint,"different.example.test",result,2); drive(context,30ms);
-        auto packet=peer.receive(); peer.reply(std::move(packet),101); drive(context);
-        auto first=reverse.lookup(1,ip(101),now()),second=reverse.lookup(2,ip(101),now());
-        require(success(result,101) && first && second && first->view()=="observed.example.test" &&
-                second->view()=="different.example.test","same IP views mixed reverse observations");
-        hp::CoordinatorQuery conflict(owner,&reader,family); conflict.observe_reverse_for_test(reverse); State other_name;
-        launch(context,conflict,peer.endpoint,"conflict.example.test",other_name); drive(context,30ms);
-        packet=peer.receive(); peer.reply(std::move(packet),101); drive(context);
-        require(success(other_name,101) && !reverse.lookup(1,ip(101),now()) && reverse.lookup(2,ip(101),now()),
-                "same-view conflict affected the wrong view or remained definite");
-        require(reverse.clear(),"reverse view clear failed");
-    }
-    {
-        hp::CoordinatorQuery dual(owner,&reader,hp::CoordinatedStrategy::prefer_ipv4); dual.observe_reverse_for_test(reverse); State result;
-        launch(context,dual,peer.endpoint,"dual.example.test",result); drive(context,30ms);
-        auto first=peer.receive(); peer.reply_dual(std::move(first),false); drive(context,30ms);
-        auto second=peer.receive(); peer.reply_dual(std::move(second),false); drive(context);
-        Address v6{{0x20,0x01,0x0d,0xb8,0,0,0,0,0,0,0,0,0,0,0,1},16};
-        require(result.done && result.result && *result.result && (**result.result).size()==2 &&
-                reverse.lookup(1,ip(105),now()) && reverse.lookup(1,v6,now()),"dual-family observation failed");
-        require(reverse.clear(),"dual reverse clear failed");
-        hp::CoordinatorQuery mismatch(owner,&reader,hp::CoordinatedStrategy::prefer_ipv4); mismatch.observe_reverse_for_test(reverse); State bad;
-        launch(context,mismatch,peer.endpoint,"mismatch.example.test",bad); drive(context,30ms);
-        first=peer.receive(); peer.reply_dual(std::move(first),false); drive(context,30ms);
-        second=peer.receive(); peer.reply_dual(std::move(second),true); drive(context);
-        require(bad.done && bad.result && !*bad.result && bad.result->error()==hp::CoordinatedError::protocol &&
-                !reverse.lookup(1,ip(105),now()) && !reverse.lookup(1,v6,now()),"inconsistent families published reverse observation");
-    }
-    {
-        hp::CoordinatorQuery pending(owner,&reader,family); pending.observe_reverse_for_test(reverse); State result;
-        launch(context,pending,peer.endpoint,"late.example.test",result); drive(context,30ms);
-        auto packet=peer.receive(); require(reverse.clear(),"reverse generation clear failed");
-        peer.reply(std::move(packet),102); drive(context);
-        require(success(result,102) && !reverse.lookup(1,ip(102),now()),"late query crossed reverse epoch");
-    }
-    {
-        hp::CoordinatorQuery pending(owner,&reader,family); pending.observe_reverse_for_test(reverse); State result;
-        launch(context,pending,peer.endpoint,"cancel.example.test",result); drive(context,30ms);
-        auto packet=peer.receive(); pending.cancel(); drive(context,30ms); peer.reply(std::move(packet),103); drive(context);
-        require(canceled(result) && !reverse.lookup(1,ip(103),now()),"canceled query published reverse observation");
-    }
-    {
-        hp::CoordinatorQuery initial(owner,&reader,family); State result;
-        launch(context,initial,peer.endpoint,"stale.example.test",result); drive(context,30ms);
-        auto packet=peer.receive(); peer.reply(std::move(packet),104,3); drive(context);
-        require(success(result,104),"seed stale cache failed");
-        std::this_thread::sleep_for(2200ms);
-        auto prior=binding.lookup_stale({1,"stale.example.test",1},now(),reader);
-        require(prior && *prior,"stale seed unavailable");
-        hp::CoordinatorQuery stale(owner,&reader,family,false,false,false,true); stale.observe_reverse_for_test(reverse); State cached;
-        launch(context,stale,peer.endpoint,"stale.example.test",cached); drive(context,30ms);
-        auto reverse_hit=reverse.lookup(1,ip(104),now());
-        if (!success(cached,104) || reverse_hit) {
-            std::cerr << "stale diagnostic: done=" << cached.done << " result=" << bool(cached.result)
-                      << " success=" << success(cached,104) << " reverse=" << bool(reverse_hit) << '\n';
-            owner.stop(); drive(context,100ms);
-            require(false,"stale response published reverse observation");
-        }
-    }
-    owner.stop(); drive(context,100ms);
-    require(owner.drained() && coordinator.counts()==std::pair<std::size_t,std::size_t>{0,0},"reverse owner did not drain");
-    std::println("{}: experimental reverse observation network, cache, stale, epoch and cancellation passed",uring ? "io_uring" : "epoll");
-}
-#endif
 // With no network permits, these results must come from the initial cache
 // lookup. Check the exported production path, including cross-group adoption.
 auto run_initial_cache(bool uring) -> void {
@@ -453,14 +361,8 @@ int main() {
     try {
         run_initial_cache(false); run(false);
         run_threaded(false);
-#ifdef NEXUS_TEST_DNS_REVERSE_OBSERVATION
-        run_reverse(false);
-#endif
         if (io::has_uring) {
             run_initial_cache(true); run(true); run_threaded(true);
-#ifdef NEXUS_TEST_DNS_REVERSE_OBSERVATION
-            run_reverse(true);
-#endif
         }
     } catch (std::exception const& error) { std::cerr << "coordinator module: " << error.what() << '\n'; return 1; }
 }

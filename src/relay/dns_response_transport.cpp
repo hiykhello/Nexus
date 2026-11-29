@@ -49,10 +49,10 @@ namespace relay::dns_detail {
 
         struct LocalResponseLookup {
             corosio::io_context& context;
-            dns_hp_experiment::ResponseCoordinatorOwner* owner;
-            dns_hp_experiment::LocalViewBinding* views;
+            dns_shared::ResponseCoordinatorOwner* owner;
+            dns_shared::LocalViewBinding* views;
             std::optional<dns::ClientSubnet> subnet;
-            std::optional<dns_hp_experiment::ResponseCoordinatorQuery> active;
+            std::optional<dns_shared::ResponseCoordinatorQuery> active;
             std::optional<dns::detail::MessageQuery> message;
             auto cancel() noexcept -> void { if (active) active->cancel(); if (message) message->cancel(); }
             auto resolve(std::shared_ptr<dns::LocalSnapshot const> const& snapshot, corosio::endpoint upstream,
@@ -144,10 +144,10 @@ namespace relay::dns_detail {
                 co_return std::unexpected(Error::state);
             auto view = active_dns_view(session, current, upstream, subnet);
             if (!view) co_return std::unexpected(Error::limit);
-            dns_hp_experiment::ResponseCoordinatorQuery operation(*session.dns->response_coordinator);
+            dns_shared::ResponseCoordinatorQuery operation(*session.dns->response_coordinator);
             struct Registration { void*& operation; void (*&cancel)(void*) noexcept; ~Registration() { cancel = nullptr; operation = nullptr; } } registration{dns_operation, cancel_dns};
             dns_operation = &operation;
-            cancel_dns = [](void* value) noexcept { static_cast<dns_hp_experiment::ResponseCoordinatorQuery*>(value)->cancel(); };
+            cancel_dns = [](void* value) noexcept { static_cast<dns_shared::ResponseCoordinatorQuery*>(value)->cancel(); };
             auto response = co_await operation.resolve(upstream, *view, {name, type}, deadline, server.tcp, routing.edns, disabled, subnet, protection);
             if (session.closed || canceled) co_return std::unexpected(Error::canceled);
             if (response) co_return RawSelection{std::move(*response), upstream, server.tcp, name, false, protection};

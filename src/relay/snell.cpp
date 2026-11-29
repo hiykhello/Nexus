@@ -362,19 +362,20 @@ namespace relay {
             using Worker = SnellWorker; using Node = SnellNode; using Pool = snell::ClientPool<Node>;
             Session& session_; Worker& worker_;
             bool local_, starting_ = false, ready_ = false, finished_ = false, upload_started_ = false, download_started_ = false;
-            std::stop_source stop_; std::optional<typename Pool::Lease> lease_; pro::proxy<TunnelFacade> legacy_;
+            // Non-pooled direct tunnel used for UDP packet mode (`connect_packets`).
+            std::stop_source stop_; std::optional<typename Pool::Lease> lease_; pro::proxy<TunnelFacade> packet_tunnel_;
         public:
             SnellPooledTunnel(Session& session, Worker& worker, bool local) : session_(session), worker_(worker), local_(local) {}
             ~SnellPooledTunnel() { cancel(); }
             auto cancel() noexcept -> void {
-                stop_.request_stop(); if (legacy_) legacy_->cancel();
+                stop_.request_stop(); if (packet_tunnel_) packet_tunnel_->cancel();
                 if (lease_ && !finished_) { auto node = lease_->hold(); finished_ = node->finish(); if (!finished_) node->cancel(); }
             }
             auto connect(corosio::endpoint ep) -> capy::task<TunnelConnectResult> { return connect_until(ep, session_.started + std::chrono::milliseconds(worker_.profile.timeout)); }
             auto connect_domain(std::string_view d, std::uint16_t p, Clock::time_point dl) { return connect_until(corosio::endpoint(corosio::ipv4_address{}, p), dl, d); }
             auto connect_until(corosio::endpoint endpoint, Clock::time_point deadline, std::string_view domain = {})
                 -> capy::task<TunnelConnectResult> {
-                if (starting_ || ready_ || legacy_ || stop_.stop_requested() || session_.closed) co_return TunnelConnectResult::failed;
+                if (starting_ || ready_ || packet_tunnel_ || stop_.stop_requested() || session_.closed) co_return TunnelConnectResult::failed;
                 if (Clock::now() >= deadline) co_return TunnelConnectResult::timeout;
                 starting_ = true;
                 struct Guard { SnellPooledTunnel& self; bool done = false; ~Guard() { self.starting_ = false; if (!done) self.cancel(); } } guard{*this};
@@ -386,25 +387,25 @@ namespace relay {
                 ready_ = true; guard.done = true; co_return result;
             }
             auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
-                if (starting_ || ready_ || legacy_ || stop_.stop_requested() || session_.closed) co_return TunnelConnectResult::failed;
+                if (starting_ || ready_ || packet_tunnel_ || stop_.stop_requested() || session_.closed) co_return TunnelConnectResult::failed;
                 starting_ = true;
                 struct Guard { SnellPooledTunnel& self; bool done = false; ~Guard() { self.starting_ = false; if (!done) self.cancel(); } } guard{*this};
-                legacy_ = pro::make_proxy<TunnelFacade, SnellDirectTunnel>(worker_.mode, session_, worker_.env.context,
+                packet_tunnel_ = pro::make_proxy<TunnelFacade, SnellDirectTunnel>(worker_.mode, session_, worker_.env.context,
                     worker_.profile, local_, worker_.options, worker_.detour);
-                auto result = co_await legacy_->connect_packets(deadline);
+                auto result = co_await packet_tunnel_->connect_packets(deadline);
                 if (stop_.stop_requested() || session_.closed) co_return TunnelConnectResult::failed;
                 if (result == TunnelConnectResult::connected) { ready_ = true; guard.done = true; }
                 co_return result;
             }
             auto send(std::span<std::uint8_t const> data) -> capy::task<bool> {
-                if (legacy_) co_return co_await legacy_->send(data);
+                if (packet_tunnel_) co_return co_await packet_tunnel_->send(data);
                 if (!ready_ || stop_.stop_requested()) co_return false;
                 auto result = co_await lease_->node().stream()->send(data, Clock::now() + std::chrono::seconds(300));
                 if (result) session_.touched = Clock::now();
                 co_return result;
             }
             auto read(std::span<std::uint8_t> data) -> capy::task<std::expected<std::size_t, std::string>> {
-                if (legacy_) co_return co_await legacy_->read(data);
+                if (packet_tunnel_) co_return co_await packet_tunnel_->read(data);
                 if (!ready_ || stop_.stop_requested()) co_return std::unexpected("Snell stream closed");
                 auto* stream = lease_->node().stream();
                 auto result = co_await stream->read(data, Clock::now() + std::chrono::seconds(300));
@@ -420,12 +421,12 @@ namespace relay {
                 co_return *result;
             }
             auto close_output() -> capy::task<bool> {
-                if (legacy_) co_return co_await legacy_->close_output();
+                if (packet_tunnel_) co_return co_await packet_tunnel_->close_output();
                 if (!ready_ || stop_.stop_requested()) co_return false;
                 co_return co_await lease_->node().stream()->close_output(Clock::now() + std::chrono::seconds(300));
             }
             auto relay_dir(bool up) -> capy::task<bool> {
-                if (legacy_) co_return co_await (up ? legacy_->upload() : legacy_->download());
+                if (packet_tunnel_) co_return co_await (up ? packet_tunnel_->upload() : packet_tunnel_->download());
                 auto& flag = up ? upload_started_ : download_started_;
                 if (!ready_ || flag) co_return false;
                 flag = true;

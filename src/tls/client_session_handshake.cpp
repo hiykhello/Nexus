@@ -3,9 +3,9 @@ import std;
 namespace tls {
     ClientSessionHandshake::ClientSessionHandshake(ClientHelloDriver&& hello, std::vector<crypto::Bytes>&& anchors, crypto::Bytes&& name, PeerNameKind kind, std::int64_t time) noexcept
         : hello_(std::move(hello)), anchors_(std::move(anchors)), name_(std::move(name)), kind_(kind), time_(time) {}
-    ClientSessionHandshake::ClientSessionHandshake(ClientSessionHandshake&& o) noexcept : state_(o.state_), hello_(std::move(o.hello_)), handshake_(std::move(o.handshake_)), anchors_(std::move(o.anchors_)), name_(std::move(o.name_)), kind_(o.kind_), time_(o.time_), pins_(std::move(o.pins_)) { o.state_=State::failed; }
+    ClientSessionHandshake::ClientSessionHandshake(ClientSessionHandshake&& o) noexcept : state_(o.state_), hello_(std::move(o.hello_)), handshake_(std::move(o.handshake_)), anchors_(std::move(o.anchors_)), name_(std::move(o.name_)), kind_(o.kind_), time_(o.time_), pins_(std::move(o.pins_)), ech_rejected_(o.ech_rejected_), ech_retry_configs_(std::move(o.ech_retry_configs_)) { o.state_=State::failed; o.ech_rejected_=false; }
     auto ClientSessionHandshake::operator=(ClientSessionHandshake&& o) noexcept -> ClientSessionHandshake& {
-        if (this!=&o) { state_=o.state_; hello_=std::move(o.hello_); handshake_=std::move(o.handshake_); anchors_=std::move(o.anchors_); name_=std::move(o.name_); kind_=o.kind_; time_=o.time_;pins_=std::move(o.pins_); o.state_=State::failed; } return *this;
+        if (this!=&o) { state_=o.state_; hello_=std::move(o.hello_); handshake_=std::move(o.handshake_); anchors_=std::move(o.anchors_); name_=std::move(o.name_); kind_=o.kind_; time_=o.time_; pins_=std::move(o.pins_); ech_rejected_=o.ech_rejected_; ech_retry_configs_=std::move(o.ech_retry_configs_); o.state_=State::failed; o.ech_rejected_=false; } return *this;
     }
     auto ClientSessionHandshake::create(ClientTlsConfig config) -> std::expected<ClientSessionHandshake,ClientSessionHandshakeError> {
         if (config.trust_anchors.empty()) return std::unexpected(ClientSessionHandshakeError::invalid_configuration);

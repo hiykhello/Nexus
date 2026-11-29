@@ -88,8 +88,8 @@ routing {
     rulesets {
         vip { domain "vip.example"; }
     }
-    tcp-program sniff-timeout-ms=500 unknown="skip" {
-        rule action="route" rule-set="vip" domain-source="reverse" outbound="block"
+    rules sniff-timeout-ms=500 unknown="skip" udp=#false {
+        - action="route" rule-set="vip" domain-source="reverse" outbound="block"
     }
     final "direct"
 }
@@ -120,9 +120,9 @@ routing {
         vip { domain "vip.example"; }
         geoip-like { ip-cidr "10.0.0.0/8"; }
     }
-    tcp-program sniff-timeout-ms=500 unknown="skip" {
-        rule action="route" rule-set="geoip-like" outbound="block"
-        rule action="route" rule-set="vip" domain-source="reverse" outbound="block"
+    rules sniff-timeout-ms=500 unknown="skip" udp=#false {
+        - action="route" rule-set="geoip-like" outbound="block"
+        - action="route" rule-set="vip" domain-source="reverse" outbound="block"
     }
     final "direct"
 }

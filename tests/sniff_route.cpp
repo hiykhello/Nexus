@@ -146,7 +146,7 @@ int main() {
     auto matched=multiple->next({.candidates=std::span<ProgramAddress const>(addresses)});
     auto one=multiple->next({.candidates=std::span<ProgramAddress const>(addresses).first(1)});
     auto none=multiple->preflight({.candidates=std::span<ProgramAddress const>{}});
-    auto unresolved=multiple->preflight({});
+    auto unresolved=multiple->preflight(ProgramInput{});
     if(!matched || !*matched || (**matched).action.outbound!=1 || !one || !*one || (**one).action.kind!=ProgramActionKind::reject ||
        !none || none->kind!=ProgramPreflightKind::step || !none->step || none->step->action.kind!=ProgramActionKind::reject ||
        !unresolved || unresolved->kind!=ProgramPreflightKind::uncertain ||

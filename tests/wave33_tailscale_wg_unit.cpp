@@ -20,24 +20,19 @@ import wireguard.port_types;
 import wireguard.routing;
 
 namespace {
-    auto require(bool cond, char const* msg) -> void {
-        if (!cond) { std::cerr << "FAIL: " << msg << '\n'; std::exit(1); }
-    }
-
+    auto require(bool cond, char const* msg) -> void { if (!cond) { std::cerr << "FAIL: " << msg << '\n'; std::exit(1); } }
     auto hex_key(std::span<std::uint8_t const, 32> key) -> std::string {
         constexpr char kHex[] = "0123456789abcdef";
         std::string out; out.reserve(64);
         for (auto b : key) { out.push_back(kHex[b >> 4]); out.push_back(kHex[b & 0x0f]); }
         return out;
     }
-
     auto frame_map_json(std::string_view json) -> std::vector<std::uint8_t> {
         std::vector<std::uint8_t> out(4 + json.size());
         auto n = static_cast<std::uint32_t>(json.size());
         out[0] = static_cast<std::uint8_t>(n); out[1] = static_cast<std::uint8_t>(n >> 8);
         out[2] = static_cast<std::uint8_t>(n >> 16); out[3] = static_cast<std::uint8_t>(n >> 24);
-        std::copy(json.begin(), json.end(), out.begin() + 4);
-        return out;
+        std::copy(json.begin(), json.end(), out.begin() + 4); return out;
     }
 
     auto make_ipv4_udp(std::array<std::uint8_t, 4> src, std::array<std::uint8_t, 4> dst,
@@ -180,6 +175,13 @@ namespace {
 
         auto r_nx = resolver->resolve("ghost.tailnet.ts.net", md::QueryType::a);
         require(r_nx.authoritative_local && r_nx.nxdomain, "MagicDNS authoritative NXDOMAIN inside tailnet suffix");
+        auto r_via = resolver->resolve("10-20-30-40-via-0x10a.tailnet.ts.net.", md::QueryType::aaaa);
+        require(r_via.authoritative_local && !r_via.nxdomain && r_via.ipv6.size() == 1 &&
+                r_via.ipv6[0] == std::array<std::uint8_t, 16>{0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0, 0x0b, 0x1a, 0, 0, 0x01, 0x0a, 10, 20, 30, 40}, "MagicDNS 4via6 AAAA");
+        auto r_via_a = resolver->resolve("10-0-0-1-via-7", md::QueryType::a);
+        auto r_via_bad = resolver->resolve("256-0-0-1-via-1.tailnet.ts.net", md::QueryType::aaaa);
+        require(r_via_a.authoritative_local && !r_via_a.nxdomain && r_via_a.ipv4.empty() && r_via_a.ipv6.empty() &&
+                r_via_bad.authoritative_local && r_via_bad.nxdomain, "MagicDNS 4via6 A NODATA & invalid octet NXDOMAIN");
 
         auto split_eng = resolver->select_upstreams("api.eng.corp.internal");
         require(split_eng.size() == 1 && split_eng[0].addr == "10.99.1.53" && split_eng[0].port == 5353,

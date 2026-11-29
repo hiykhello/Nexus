@@ -11,6 +11,7 @@ import time
 
 from detour_network import Dns, exact, exchange, reserve, running
 from record_limit_password_cli import Observer, grease
+from singbox_version import require_singbox_version
 
 
 def configuration(root, ports, chain, port, dns, workers, public, fingerprint="tls13-randomized", fast=False, group="x25519"):
@@ -40,9 +41,7 @@ outbound "direct" type="direct"
 
 def main():
     binary = pathlib.Path(sys.argv[1]).resolve()
-    revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-    if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout:
-        raise RuntimeError("unexpected sing-box revision")
+    require_singbox_version()
     output = subprocess.run(["sing-box", "generate", "reality-keypair"], check=True, capture_output=True, text=True).stdout
     keys = dict(line.split(": ", 1) for line in output.splitlines() if ": " in line)
     public = base64.urlsafe_b64decode(keys["PublicKey"] + "=").hex()

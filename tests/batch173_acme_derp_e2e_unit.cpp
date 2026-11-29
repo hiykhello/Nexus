@@ -297,9 +297,9 @@ namespace {
             auto c1 = acme::generate_alpn01_cert("edge.example.com", dig);
             auto c2 = acme::generate_alpn01_cert("edge.example.com", dig);
             require(c1 && c2, "seed mismatched fixtures");
-            std::ofstream(tmp / "fullchain.pem", std::ios::binary).write(c1->cert_pem.data(), static_cast<std::streamsize>(c1->cert_pem.size()));
-            std::ofstream(tmp / "privkey.pem", std::ios::binary).write(c2->key_pem.data(), static_cast<std::streamsize>(c2->key_pem.size()));
-            std::filesystem::permissions(tmp / "privkey.pem", std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
+            std::string paired = c2->key_pem + "\n" + c1->cert_pem;
+            std::ofstream(tmp / "credential.pem", std::ios::binary).write(paired.data(), static_cast<std::streamsize>(paired.size()));
+            std::filesystem::permissions(tmp / "credential.pem", std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
         }
         logging::Runtime logs;
         std::atomic_bool hook_fired{false};

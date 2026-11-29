@@ -20,6 +20,7 @@ from pathlib import Path
 
 from dns_rule_support import free_port, nexus_process, proxy_client, question, udp_client
 from ordered_quic_ss_fragment_network import fragments
+from singbox_version import require_singbox_version
 
 
 TRANSPORTS = ('socks', 'trojan', 'uot')
@@ -86,8 +87,8 @@ def receive(origin, expected, description):
 
 
 def configure(root, kinds, fronts, dns, upstreams):
-    inbounds, extra, rules = [], [], ['rule action="sniff"',
-        'rule action="route" rule-set="hello" domain-source="sniffed" outbound="direct"']
+    inbounds, extra, rules = [], [], ['- action="sniff"',
+        '- action="route" rule-set="hello" domain-source="sniffed" outbound="direct"']
     files = ['hello path="hello.kdl" format="kdl"']
     for kind in kinds:
         listen = f'listen host="127.0.0.1" port={fronts[kind]};'
@@ -104,14 +105,14 @@ def configure(root, kinds, fronts, dns, upstreams):
             tag = f'edge-{kind}'
             (root / f'{tag}.kdl').write_text(f'schema-version 2\nkind "predicate"\nrule type="inbound" value="{kind}"\n')
             files.append(f'"{tag}" path="{tag}.kdl" format="kdl"')
-            rules.append(f'rule action="route" rule-set="{tag}" outbound="{tag}"')
+            rules.append(f'- action="route" rule-set="{tag}" outbound="{tag}"')
             extra.append(f'''outbound "{tag}" type="vless" {{
  server host="127.0.0.1" port={upstreams[kind].getsockname()[1]}; connect-timeout-ms 20000
  authentication {{ uuid-file "{root / 'uuid'}"; }}
  tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
 }}''')
-    rules.append('rule action="resolve"')
-    rules.append('rule action="route" outbound="direct"')
+    rules.append('- action="resolve"')
+    rules.append('- action="route" outbound="direct"')
     path = root / 'config.kdl'
     path.write_text(f'''schema-version 1
 role "server"
@@ -120,7 +121,7 @@ inbounds {{ {'; '.join(inbounds)}; }}
 outbound "direct" type="direct" {{ connect-timeout-ms 20000; }}
 {chr(10).join(extra)}
 dns {{ servers {{ udp "resolver" host="127.0.0.1" port={dns.getsockname()[1]}; }}; final "resolver"; strategy "ipv4_only"; disable-cache #true; }}
-routing {{ rulesets {{ {'; '.join(files)}; }}; tcp-program sniff-timeout-ms=9000 unknown="skip" udp=#true {{ {'; '.join(rules)}; }}; final "direct"; }}
+routing {{ rulesets {{ {'; '.join(files)}; }}; rules sniff-timeout-ms=9000 unknown="skip" udp=#true {{ {'; '.join(rules)}; }}; final "direct"; }}
 ''')
     return path
 
@@ -219,9 +220,7 @@ def main():
     args = parser.parse_args()
     kinds = tuple(dict.fromkeys(args.transport or TRANSPORTS))
     if 'uot' in kinds:
-        version = subprocess.run(['sing-box', 'version'], check=True, capture_output=True, text=True).stdout
-        if 'Revision: 824dbcfb4dd0a95921840b1737b950cde590241e' not in version:
-            raise RuntimeError('unexpected sing-box revision')
+        require_singbox_version()
     first, second = fragments(args.fixture)
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)

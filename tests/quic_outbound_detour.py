@@ -110,8 +110,8 @@ outbound "edge" type="{protocol}" {{
 }}
 dns {{ server "test" type="udp" host="127.0.0.1" port={self.dns.port}; final "test"; strategy "ipv4_only"; }}
 routing {{
-  tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {{
-    rule action="route" outbound="edge"
+  rules sniff-timeout-ms=100 unknown="skip" udp=#true {{
+    - action="route" outbound="edge"
   }}
   final "edge"
 }}

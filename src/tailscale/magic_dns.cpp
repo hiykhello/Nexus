@@ -106,6 +106,58 @@ namespace tailscale::magic_dns {
             return std::string(dot == std::string_view::npos ? fqdn : fqdn.substr(0, dot));
         }
 
+        // Tailscale 4via6 MagicDNS: <a-b-c-d>-via-<siteID> (bare or under ts.net /
+        // tailscale.net / magic_dns_suffix) maps to fd7a:115c:a1e0:b1a:<site32>:<ipv4>.
+        auto lookup_via_host(std::string_view norm, std::string_view suffix) noexcept
+            -> std::optional<std::array<std::uint8_t, 16>> {
+            auto dot = norm.find('.');
+            auto first = (dot == std::string_view::npos) ? norm : norm.substr(0, dot);
+            auto parent = (dot == std::string_view::npos) ? std::string_view{} : norm.substr(dot + 1);
+            if (!parent.empty() && !label_suffix_match(parent, "ts.net") &&
+                !label_suffix_match(parent, "tailscale.net") &&
+                (suffix.empty() || !label_suffix_match(parent, suffix)))
+                return std::nullopt;
+            auto via_pos = first.find("-via-");
+            if (via_pos == std::string_view::npos) return std::nullopt;
+            auto addr_label = first.substr(0, via_pos);
+            auto site_label = first.substr(via_pos + 5);
+            if (addr_label.empty() || site_label.empty()) return std::nullopt;
+            std::array<std::uint8_t, 4> ip4{};
+            std::size_t pos = 0;
+            for (std::size_t i = 0; i < 4; ++i) {
+                auto next = addr_label.find('-', pos);
+                if ((i < 3 && next == std::string_view::npos) || (i == 3 && next != std::string_view::npos))
+                    return std::nullopt;
+                auto part = (i < 3) ? addr_label.substr(pos, next - pos) : addr_label.substr(pos);
+                if (part.empty() || part.size() > 3 || (part.size() > 1 && part.front() == '0'))
+                    return std::nullopt;
+                unsigned val = 0;
+                for (char c : part) {
+                    if (c < '0' || c > '9') return std::nullopt;
+                    val = val * 10u + static_cast<unsigned>(c - '0');
+                }
+                if (val > 255u) return std::nullopt;
+                ip4[i] = static_cast<std::uint8_t>(val);
+                pos = next + 1;
+            }
+            int base = 10;
+            std::string_view digits = site_label;
+            if (digits.starts_with("0x")) { base = 16; digits.remove_prefix(2); }
+            else if (digits.starts_with("0o")) { base = 8; digits.remove_prefix(2); }
+            else if (digits.starts_with("0b")) { base = 2; digits.remove_prefix(2); }
+            else if (digits.size() > 1 && digits.front() == '0') { base = 8; digits.remove_prefix(1); }
+            if (digits.empty()) return std::nullopt;
+            std::uint32_t site_id = 0;
+            auto [end, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), site_id, base);
+            if (ec != std::errc{} || end != digits.data() + digits.size()) return std::nullopt;
+            return std::array<std::uint8_t, 16>{
+                0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0, 0x0b, 0x1a,
+                static_cast<std::uint8_t>(site_id >> 24), static_cast<std::uint8_t>(site_id >> 16),
+                static_cast<std::uint8_t>(site_id >> 8), static_cast<std::uint8_t>(site_id),
+                ip4[0], ip4[1], ip4[2], ip4[3],
+            };
+        }
+
         auto append_peer_records(snapshot::Peer const& peer, std::string_view suffix,
                                  std::unordered_map<std::string, HostRecord>& by_fqdn,
                                  std::unordered_map<std::string, std::string>& by_short) -> void {
@@ -328,6 +380,11 @@ namespace tailscale::magic_dns {
         auto norm = normalize_name(qname);
         if (norm.empty()) return out;
 
+        if (auto via = lookup_via_host(norm, snap->config.magic_dns_suffix)) {
+            out.authoritative_local = true;
+            if (qtype == QueryType::aaaa || qtype == QueryType::any) out.ipv6.push_back(*via);
+            return out;
+        }
         if (auto it = snap->by_fqdn.find(norm); it != snap->by_fqdn.end()) {
             filter_answers(it->second, qtype, out);
             return out;

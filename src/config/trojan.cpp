@@ -325,12 +325,14 @@ namespace config {
         return {};
     }
     auto validate_trojan(Config& result,std::string_view direct,std::optional<std::string> const& block) -> std::expected<void,std::string> {
-        for (std::size_t i=0;i<result.trojan_outbounds.size();++i) {
-            auto& entry=result.trojan_outbounds[i];
-            if (entry.name==direct || (block && entry.name==*block) ||
-                std::ranges::any_of(result.vless_outbounds,[&](auto const& other) { return other.name==entry.name; }) ||
-                std::ranges::any_of(result.shadowsocks_outbounds,[&](auto const& other) { return other.name==entry.name; }) ||
-                std::ranges::any_of(std::span(result.trojan_outbounds).first(i),[&](auto const& other) { return other.name==entry.name; })) return error("outbound names must be unique");
+        std::unordered_set<std::string_view> seen;
+        seen.reserve(2 + result.vless_outbounds.size() + result.shadowsocks_outbounds.size() + result.trojan_outbounds.size());
+        seen.insert(direct);
+        if (block) seen.insert(*block);
+        for (auto const& other : result.vless_outbounds) seen.insert(other.name);
+        for (auto const& other : result.shadowsocks_outbounds) seen.insert(other.name);
+        for (auto& entry : result.trojan_outbounds) {
+            if (!seen.insert(entry.name).second) return error("outbound names must be unique");
             if (auto valid=validate_password_tls_outbound(entry.config,result,"Trojan"); !valid) return valid;
         }
         return {};

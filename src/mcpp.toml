@@ -16,8 +16,7 @@ nexus.ngcpp-proxy = "=0.1.0"
 
 [features]
 io-uring = ["capy-corosio/io-uring"]
-ring-queue = ["containers/ring-queue"]
-logging = { implies = ["ring-queue"], sources = [
+logging = { sources = [
     "logging/core.cppm", "logging/core.cpp", "logging/fd_posix.cppm", "logging/fd_windows.cppm", "logging/logging.cppm", "logging/logging.cpp",
     "logging/record.cppm", "logging/record.cpp", "logging/sink.cppm", "logging/sink_posix.cpp", "logging/sink_windows.cpp",
     "logging/sink_group.cpp", "logging/journald_disabled.cpp",
@@ -88,7 +87,7 @@ masque-core = { implies = ["quic-core"], sources = ["masque/datagram.cppm", "mas
 masque-session = { implies = ["masque-core", "http3-core", "quic-transport"], sources = ["masque/udp_session.cppm", "masque/session.cppm"] }
 masque-server = { implies = ["masque-session"], sources = ["masque/connect_udp.cppm", "masque/connect_udp.cpp", "masque/target.cppm", "masque/target.cpp", "masque/udp_owner.cppm", "masque/bearer.cppm", "masque/ip_server.cppm", "masque/ip_server.cpp", "masque/server.cppm"] }
 test-masque-host-lifetime = { implies = ["masque-server"], defines = ["NEXUS_TEST_MASQUE_HOST_LIFETIME"] }
-hysteria2-core = { implies = ["quic-core", "ring-queue"], sources = ["hysteria2/wire.cppm", "hysteria2/wire.cpp", "hysteria2/auth.cppm", "hysteria2/udp.cppm", "hysteria2/sessions.cppm", "hysteria2/fragments.cppm", "hysteria2/dispatch.cppm"] }
+hysteria2-core = { implies = ["quic-core"], sources = ["hysteria2/wire.cppm", "hysteria2/wire.cpp", "hysteria2/auth.cppm", "hysteria2/udp.cppm", "hysteria2/sessions.cppm", "hysteria2/fragments.cppm", "hysteria2/dispatch.cppm"] }
 quic-retry = { implies = ["quic-shared-port"], sources = ["quic/retry_token.cppm", "quic/retry_packet.cppm", "quic/retry_admission.cppm"] }
 quic-shared-port = { implies = ["quic-transport", "datagram-driver"], sources = ["quic/cid_registry.cppm", "quic/endpoint_path.cppm", "quic/pmtud_native.cppm", "quic/datagram_session.cppm", "quic/datagram_port.cppm"] }
 hysteria2-support = { implies = ["hysteria2-core", "http3-core", "quic-transport"], sources = ["quic/native_memory.cppm", "hysteria2/credential.cppm", "hysteria2/transport_options.cppm"] }
@@ -106,8 +105,6 @@ grpc = { implies = ["http2"], sources = ["transport/grpc/session.cppm", "transpo
 grpc-tls = { implies = ["grpc", "tls"], sources = ["transport/grpc/connection.cppm"] }
 h2mux = { implies = ["http2"], sources = ["transport/mux/h2mux_policy.cppm", "transport/mux/h2mux_session.cppm"] }
 test-http2-allocator = { implies = ["http2"], defines = ["NEXUS_TEST_HTTP2_ALLOCATOR"] }
-# Exercise the real stream-rotation path near ID exhaustion in a dedicated graph.
-test-xudp-rotation = { implies = ["vless"], defines = ["NEXUS_TEST_XUDP_ROTATION"] }
 udp-direct = { sources = ["net/udp_direct.cpp", "net/udp_direct.cppm"] }
 stream-datagrams = { implies = ["udp-direct"], sources = ["net/stream_datagram_quic.cppm", "net/stream_datagram_reply.cppm", "net/stream_datagrams.cppm"] }
 uot-direct = { implies = ["udp-direct"], sources = ["uot/direct.cppm"] }

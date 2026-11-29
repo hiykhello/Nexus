@@ -64,23 +64,6 @@ export namespace shadowsocks::detail {
         }
 
         template<class Listener>
-        static auto send_legacy(Listener& owner, std::uint64_t token, std::span<UdpPeer const> candidates,
-            std::optional<std::string_view> inbound, std::chrono::steady_clock::time_point deadline)
-            -> std::expected<UdpResolvedAction, UdpResolveError> {
-            using Clock = std::chrono::steady_clock;
-            auto selected = owner.state_.dispatcher().select_route(token, candidates, Clock::now());
-            if (!selected) return std::unexpected(UdpResolveError::dispatch);
-            std::array target{selected->target};
-            UdpTunnelReplySink sink = [&owner](UdpSessionHandle const& session, UdpPeer source, std::span<std::uint8_t const> payload) {
-                return owner.queue_tunnel_reply(session, source, payload);
-            };
-            auto sent = owner.ordered_->send(owner.context_, owner.state_.dispatcher(), token, selected->outbound,
-                target, inbound, deadline, std::move(sink));
-            if (!sent) return std::unexpected(sent.error());
-            return UdpResolvedAction::complete;
-        }
-
-        template<class Listener>
         static auto start_resolution(Listener& owner, UdpPending pending, UdpPeer source,
             std::optional<std::string_view> inbound, std::chrono::steady_clock::time_point deadline,
             std::shared_ptr<OrderedUdpDecision> decision = {}) -> bool {
@@ -141,11 +124,6 @@ export namespace shadowsocks::detail {
                         return std::unexpected(UdpResolveError::state);
                     }
                     return advance_ordered(owner, *decision, token, deadline_ref);
-                };
-            else if (owner.ordered_)
-                handler = [&owner, inbound](std::uint64_t token, std::span<UdpPeer const> candidates,
-                    Clock::time_point& until) {
-                    return send_legacy(owner, token, candidates, inbound, until);
                 };
             auto started = owner.resolver_.start(std::move(pending), plan.upstream, plan.view, Clock::now(), deadline,
                 owner.dns_options_.strategy, plan.tcp, owner.dns_options_.disable_cache, owner.dns_options_.edns,

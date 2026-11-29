@@ -1,12 +1,15 @@
 import std;
 import capy;
 import corosio;
+import proxy.v4;
 import config;
 import cli.dns_transports;
 import dns.corosio_query;
+import dns.corosio_resolver;
 import dns.input_budget;
 import dns.local_config;
 import dns.message;
+import dns.message_program;
 import dns.quic_query;
 import dns.tls_query;
 import tls.certificate_trust;
@@ -146,6 +149,78 @@ routing {{
         auto s2 = dns::system_local_snapshots().acquire();
         require(static_cast<bool>(s2), "local snapshot restarts cleanly after stop");
         dns::stop_system_local_snapshots();
+    }
+
+    // 5. DoT dead reused connection 2s liveness timeout + 1-shot retry & DNS exchange failure classification.
+    {
+        require(!dns::should_warn_resolve_error(dns::detail::ResolveError::canceled), "skip canceled warn");
+        require(!dns::should_warn_resolve_error(dns::detail::ResolveError::policy_rejected), "skip policy_rejected warn");
+        require(!dns::should_warn_resolve_error(dns::detail::ResolveError::policy_dropped), "skip policy_dropped warn");
+        require(!dns::should_warn_resolve_error(dns::detail::ResolveError::no_data), "skip no_data warn");
+        require(!dns::should_warn_resolve_error(dns::detail::ResolveError::name_not_found), "skip nxdomain warn");
+        require(dns::should_warn_resolve_error(dns::detail::ResolveError::transport), "warn on transport");
+        require(dns::should_warn_resolve_error(dns::detail::ResolveError::timeout), "warn on timeout");
+        require(dns::describe_resolve_error(dns::detail::ResolveError::timeout) == "timeout", "describe timeout");
+
+        struct FakeDotStream {
+            bool blackhole_second = false;
+            int sends = 0;
+            bool canceled = false;
+            capy::async_event wake;
+            std::deque<std::uint8_t> rx;
+            explicit FakeDotStream(bool bh) : blackhole_second(bh) {}
+            auto start(std::chrono::steady_clock::time_point) -> capy::task<bool> { co_return true; }
+            auto send(std::span<std::uint8_t const> bytes, std::chrono::steady_clock::time_point) -> capy::task<bool> {
+                ++sends;
+                if (blackhole_second && sends >= 2) co_return true; // blackhole reused connection
+                if (bytes.size() < 4) co_return false;
+                // Minimal valid DNS NOERROR response echoing query question with 0 answers.
+                std::vector<std::uint8_t> resp(bytes.begin() + 2, bytes.end());
+                resp[2] = 0x81; resp[3] = 0x80;
+                rx.push_back(static_cast<std::uint8_t>(resp.size() >> 8));
+                rx.push_back(static_cast<std::uint8_t>(resp.size()));
+                rx.insert(rx.end(), resp.begin(), resp.end());
+                wake.set();
+                co_return true;
+            }
+            auto read(std::span<std::uint8_t> out) -> capy::task<std::size_t> {
+                while (rx.empty() && !canceled) {
+                    wake.clear();
+                    auto [ec] = co_await wake.wait();
+                    if (ec) co_return 0;
+                }
+                if (canceled && rx.empty()) co_return 0;
+                auto n = std::min(out.size(), rx.size());
+                for (std::size_t i = 0; i < n; ++i) { out[i] = rx.front(); rx.pop_front(); }
+                co_return n;
+            }
+            auto cancel() noexcept -> void { canceled = true; wake.set(); }
+        };
+        auto opens = std::make_shared<int>(0);
+        auto dot = dns::make_routed_tls_query([opens](corosio::io_context&, corosio::endpoint) -> dns::TlsDnsStream {
+            int n = ++(*opens);
+            return pro::make_proxy<dns::TlsDnsStreamFacade, FakeDotStream>(n == 1);
+        }, std::chrono::seconds(2));
+        require(dot.has_value(), "create routed DoT query");
+        corosio::io_context dot_io;
+        auto ep = corosio::endpoint(corosio::ipv4_address({127, 0, 0, 1}), 853);
+        dns::QueryMessage q{0x1234, 0x0100, {"liveness.test", 1}, std::nullopt};
+        bool ok1 = false, ok2 = false;
+        std::chrono::milliseconds retry_ms{0};
+        capy::run_async(dot_io.get_executor())([&]() -> capy::task<> {
+            auto r1 = co_await (*dot)(dot_io, ep, q, 0x1234, std::chrono::steady_clock::now() + std::chrono::seconds(5),
+                dns::default_upstream_receive_budget(), {});
+            ok1 = r1.has_value() && r1->rcode == 0;
+            auto t0 = std::chrono::steady_clock::now();
+            auto r2 = co_await (*dot)(dot_io, ep, q, 0x1235, t0 + std::chrono::seconds(8),
+                dns::default_upstream_receive_budget(), {});
+            retry_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0);
+            ok2 = r2.has_value() && r2->rcode == 0;
+            dns::stop_tls_queries(dot_io);
+        }());
+        dot_io.run();
+        require(ok1 && ok2 && *opens == 2 && retry_ms >= std::chrono::milliseconds(1800) && retry_ms < std::chrono::milliseconds(6000),
+            "DoT reused connection blackhole triggers 2s liveness timeout and 1-shot retry");
     }
 
     std::cout << "BATCH 166 EXTRA DNS TRANSPORTS UNIT TESTS PASSED\n";

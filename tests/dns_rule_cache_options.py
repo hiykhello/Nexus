@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 from dns_rule_support import DnsPeer, Echo, connect, exact, free_port, nexus_process, stream_request, udp_client, datagram_request, ss_client
+from singbox_version import require_singbox_version
 
 parser = argparse.ArgumentParser()
 parser.add_argument("binary", type=pathlib.Path)
@@ -33,11 +34,7 @@ if args.local:
     for source, target in ((local_path / "resolv", "/etc/resolv.conf"), (local_path / "hosts", "/etc/hosts")):
         subprocess.run(["mount", "--bind", source, target], check=True)
 if args.ss:
-    revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-    if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout:
-        raise RuntimeError("unexpected sing-box revision")
-
-
+    require_singbox_version()
 def run(workers, disabled, v6):
     with tempfile.TemporaryDirectory(prefix="nexus-dns-cache-options-") as directory:
         root, front, ss_port = pathlib.Path(directory), free_port(), free_port()

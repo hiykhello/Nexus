@@ -7,6 +7,7 @@ import sniff.route_tcp;
 import platform.ip_address;
 import net.ordered_datagram;
 import dns.message;
+import dns.reverse;
 import dns.input_budget;
 import dns.message_program;
 import dns.local_config;
@@ -153,7 +154,35 @@ namespace relay {
             auto read=[&](sniff::TcpSniffer& target,Clock::time_point limit) {
                 return reader ? reader(reader_context,target,limit) : sniff::read_tcp_sniff(session.client,target,limit);
             };
-            auto result=co_await sniff::run_tcp_route_with_reader(program,cursor,input,sniffer,read,sniff_deadline,true,unknown_policy);
+            struct EchCheck {
+                dns::ReverseCache* cache;
+                std::uint64_t view;
+                rules::ProgramInput const* input;
+                std::vector<corosio::endpoint> const* endpoints;
+                static auto matches(void const* ctx,std::string_view outer_sni) noexcept -> bool {
+                    auto const& self=*static_cast<EchCheck const*>(ctx);
+                    if (!self.cache) return false;
+                    auto now_ms=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        Clock::now().time_since_epoch()).count());
+                    std::optional<dns::Address> addr;
+                    if (self.input->ip) {
+                        if (auto parsed=platform::parse_ip_address(*self.input->ip)) {
+                            dns::Address a{}; a.size=parsed->size;
+                            std::copy_n(parsed->bytes.begin(),parsed->size,a.bytes.begin()); addr=a;
+                        }
+                    } else if (self.endpoints && !self.endpoints->empty()) {
+                        auto ip=self.endpoints->front().address(); dns::Address a{};
+                        if (ip.is_v4()) { a.size=4; auto b=ip.to_v4().to_bytes(); std::ranges::copy(b,a.bytes.begin()); addr=a; }
+                        else if (ip.is_v6()) { a.size=16; auto b=ip.to_v6().to_bytes(); std::ranges::copy(b,a.bytes.begin()); addr=a; }
+                    }
+                    auto dom=self.input->fakeip_domain ? self.input->fakeip_domain :
+                        (self.input->explicit_domain ? self.input->explicit_domain : self.input->reverse_domain);
+                    return self.cache->matches_ech_public_name(self.view,outer_sni,dom,addr,now_ms);
+                }
+            };
+            EchCheck ech_check{session.reverse_cache,session.reverse_view,&input,&endpoints};
+            auto result=co_await sniff::run_tcp_route_with_reader(program,cursor,input,sniffer,read,sniff_deadline,true,unknown_policy,
+                sniff::EchOuterNameFilter{&ech_check,&EchCheck::matches});
             if(result.override_destination_with_sniff) sniff_override_destination=true;
             if(session.closed)co_return OrderedTcpResult{Stop::canceled};
             if(result.stop==Stop::options) {

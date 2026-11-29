@@ -310,13 +310,13 @@ routing {{
         rs-bad-pin {{ port {bad_pin_port}; }}
     }}
     final "direct"
-    tcp-program sniff-timeout-ms=1000 unknown="skip" {{
-        rule rule-set="rs-rst" action="reject" method="default" no-drop=#true
-        rule rule-set="rs-drop" action="reject" method="drop"
-        rule rule-set="rs-frag" action="route-options" tls-record-fragment=#true tls-fragment-min=12 tls-fragment-max=32
-        rule rule-set="rs-pref" action="route-options" tcp-prefix="4e455855535052453a"
-        rule rule-set="rs-good-pin" action="route" outbound="good-https"
-        rule rule-set="rs-bad-pin" action="route" outbound="bad-https"
+    rules sniff-timeout-ms=1000 unknown="skip" udp=#false {{
+        - rule-set="rs-rst" action="reject" method="default" no-drop=#true
+        - rule-set="rs-drop" action="reject" method="drop"
+        - rule-set="rs-frag" action="route-options" tls-record-fragment=#true tls-fragment-min=12 tls-fragment-max=32
+        - rule-set="rs-pref" action="route-options" tcp-prefix="4e455855535052453a"
+        - rule-set="rs-good-pin" action="route" outbound="good-https"
+        - rule-set="rs-bad-pin" action="route" outbound="bad-https"
     }}
 }}
 ''', encoding="utf-8")

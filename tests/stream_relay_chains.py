@@ -9,16 +9,13 @@ import sys
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
 NEXUS = pathlib.Path(sys.argv[1]).resolve()
-REVISION = "824dbcfb4dd0a95921840b1737b950cde590241e"
 UUID = "00010203-0405-0607-0809-0a0b0c0d0e0f"
 METHOD = "2022-blake3-aes-128-gcm"
 PASSWORD = base64.b64encode(bytes(range(16))).decode()
-if f"Revision: {REVISION}" not in subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout:
-    raise RuntimeError("unexpected sing-box revision")
-
-
+require_singbox_version()
 def free_ports(count):
     sockets = [socket.socket() for _ in range(count)]
     try:

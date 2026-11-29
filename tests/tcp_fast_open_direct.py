@@ -79,7 +79,7 @@ try:
         root = pathlib.Path(directory)
         front = free_port()
         config = root / 'client.kdl'
-        ordered = 'tcp-program sniff-timeout-ms=100 unknown="skip" { rule action="sniff"; rule action="route" outbound="direct"; };' if os.getenv('NEXUS_TEST_ORDERED') else ''
+        ordered = 'rules sniff-timeout-ms=100 unknown="skip" udp=#false { - action="sniff"; - action="route" outbound="direct"; };' if os.getenv('NEXUS_TEST_ORDERED') else ''
         config.write_text(f'''schema-version 1
 role "client"
 inbound "local" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}

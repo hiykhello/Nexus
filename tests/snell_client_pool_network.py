@@ -12,12 +12,10 @@ import time
 from pathlib import Path
 from detour_network import exact, reserve, running, socks
 from dns_rule_support import Echo, udp_client
+from singbox_version import require_singbox_version
 
 binary = Path(sys.argv[1]).resolve(strict=True)
-revision = '824dbcfb4dd0a95921840b1737b950cde590241e'
-if f'Revision: {revision}' not in subprocess.check_output(['sing-box', 'version'], text=True):
-    raise RuntimeError('unexpected sing-box revision')
-
+require_singbox_version()
 class Relay:
     def __init__(self, port, destination):
         self.server = socket.socket(); self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

@@ -119,10 +119,10 @@ routing {{ final "direct"; }}
             rule.write_text(f'schema-version 2\nkind "predicate"\nrule type="port" value="{listener}"\n')
             content = config.read_text().replace(f'  listen host="127.0.0.1" port={listener}\n', '')
             content = content.replace('routing { final "direct"; }', '''routing {
-  rulesets {{ "dns" path="dns.kdl" format="kdl"; }}
-  tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {
-    rule action="hijack-dns" rule-set="dns"
-    rule action="route" outbound="direct"
+  rulesets { "dns" path="dns.kdl" format="kdl"; }
+  rules sniff-timeout-ms=100 unknown="skip" udp=#true {
+    - action="hijack-dns" rule-set="dns"
+    - action="route" outbound="direct"
   }
   final "direct"
 }''')

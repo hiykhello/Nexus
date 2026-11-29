@@ -8,10 +8,10 @@ import subprocess
 import sys
 import tempfile
 from dns_rule_support import DnsPeer, Echo, exact, free_port, nexus_process, stream_request, wire_name
+from singbox_version import require_singbox_version
 
 binary = pathlib.Path(sys.argv[1]).resolve()
-revision = '824dbcfb4dd0a95921840b1737b950cde590241e'
-assert f'Revision: {revision}' in subprocess.run(['sing-box', 'version'], check=True, capture_output=True, text=True).stdout
+require_singbox_version()
 
 def query(name, qtype, ident):
     return struct.pack('!HHHHHH', ident, 0x100, 1, 0, 0, 0) + wire_name(name) + struct.pack('!HH', qtype, 1)

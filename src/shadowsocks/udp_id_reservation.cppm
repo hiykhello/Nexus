@@ -12,7 +12,7 @@ export namespace shadowsocks {
     };
     enum class UdpIdError { invalid_state, exhausted, storage, busy };
 
-    // Experimental single-owner allocator. Recovery starts at the persisted
+    // Single-owner allocator. Recovery starts at the persisted
     // bound and deliberately skips any IDs left unused by the prior process.
     class UdpIdReservation {
         using Commit=functional::function_ref<bool(UdpIdWatermark) noexcept>;

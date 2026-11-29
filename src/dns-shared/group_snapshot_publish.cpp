@@ -4,7 +4,7 @@ import std;
 import dns.cache;
 import dns.message;
 
-namespace dns_hp_experiment {
+namespace dns_shared {
     auto GroupSnapshot::clear_locked(std::uint64_t now) -> std::expected<void, Error> {
         auto* current = current_.load();
         now = current->initialized ? std::max(now, current->now) : now;

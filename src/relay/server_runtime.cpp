@@ -357,12 +357,9 @@ namespace relay {
         if (state.dns) state.dns->stop_message_refresh();
         visit_sessions(state.sessions,[](Session& session) { session.close(); });
         state.stop_outbound_contexts();
-#ifdef NEXUS_TEST_DNS_GROUP_REFRESH
-        if (state.dns && state.dns->refresh) stop_group_refresh(state.dns->refresh.get());
-#endif
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
+#ifdef NEXUS_DNS_SHARED
         if (state.dns && state.dns->coordinator) state.dns->coordinator->stop();
-#if defined(NEXUS_DNS_SHARED) && defined(NEXUS_DNS_RESPONSE)
+#ifdef NEXUS_DNS_RESPONSE
         if (state.dns && state.dns->response_coordinator) state.dns->response_coordinator->stop();
 #endif
 #endif
@@ -372,9 +369,9 @@ namespace relay {
         } else {
             auto self_drained = [&] {
                 bool dns_ok = !state.dns
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
+#ifdef NEXUS_DNS_SHARED
                     || ((!state.dns->coordinator || state.dns->coordinator->drained())
-#if defined(NEXUS_DNS_SHARED) && defined(NEXUS_DNS_RESPONSE)
+#ifdef NEXUS_DNS_RESPONSE
                         && (!state.dns->response_coordinator || state.dns->response_coordinator->drained())
 #endif
                        )
@@ -399,23 +396,15 @@ namespace relay {
 #ifdef NEXUS_TPROXY_UDP
         state.transparent_udp.reset();
 #endif
-#ifdef NEXUS_TEST_DNS_GROUP_REFRESH
-        if (state.dns && state.dns->refresh) {
-            if (!group_refresh_drained(state.dns->refresh.get())) std::terminate();
-            state.dns->refresh.reset();
-        }
-#endif
-#if defined(NEXUS_DNS_SHARED) || defined(NEXUS_TEST_DNS_COORDINATOR)
+#ifdef NEXUS_DNS_SHARED
         if (state.dns && state.dns->coordinator) {
             if (!state.dns->coordinator->drained()) std::terminate();
             state.dns->coordinator.reset(); state.dns->views.reset();
-#ifdef NEXUS_DNS_SHARED
 #ifdef NEXUS_DNS_RESPONSE
             if (state.dns->response_coordinator && !state.dns->response_coordinator->drained()) std::terminate();
             state.dns->response_coordinator.reset();
 #endif
             state.dns->local_views.reset();
-#endif
         }
 #endif
     }

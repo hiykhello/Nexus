@@ -51,13 +51,13 @@ routing {{
       "slow" path="slow.kdl" format="kdl"
       "dns" path="dns.kdl" format="kdl"
   }}
-  tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {{
-    rule action="route-options" rule-set="slow" connect-timeout-ms=220
-    rule action="route-options" rule-set="slow" connect-timeout-ms=3000
-    rule action="route-options" rule-set="dns" connect-timeout-ms=300
-    rule action="hijack-dns" rule-set="dns"
-    rule action="resolve"
-    rule action="route" outbound="direct"
+  rules sniff-timeout-ms=100 unknown="skip" udp=#true {{
+    - action="route-options" rule-set="slow" connect-timeout-ms=220
+    - action="route-options" rule-set="slow" connect-timeout-ms=3000
+    - action="route-options" rule-set="dns" connect-timeout-ms=300
+    - action="hijack-dns" rule-set="dns"
+    - action="resolve"
+    - action="route" outbound="direct"
   }}
   final "direct"
 }}

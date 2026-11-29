@@ -36,7 +36,7 @@ export namespace shadowsocks::detail {
             UdpListenerAdmission admission{allow_new, &rejected, identity};
             auto pending = owner.sniff_owner_ ?
                 owner.state_.dispatcher().begin_ordered(owner.state_.key(), wire, remote, now, seconds, deadline, admission) :
-                owner.state_.dispatcher().begin(owner.state_.key(), wire, remote, now, seconds, deadline, policy, admission, bool(owner.ordered_));
+                owner.state_.dispatcher().begin(owner.state_.key(), wire, remote, now, seconds, deadline, policy, admission, false);
             if (!pending) return rejected != UdpSessionError::packet && rejected != UdpSessionError::other_listener_generation;
             struct PendingGuard {
                 UdpDispatcher& dispatcher;
@@ -71,11 +71,7 @@ export namespace shadowsocks::detail {
                 std::copy_n(a.begin() + 1, size, target.address.begin());
                 target.port = static_cast<std::uint16_t>((static_cast<unsigned>(a[size + 1]) << 8) | a[size + 2]);
                 std::array candidates{target};
-                if (owner.ordered_)
-                    guard.transferred = ListenerRouteOps::send_legacy(owner, pending->token, candidates,
-                        policy ? policy->inbound() : std::nullopt, deadline).has_value();
-                else
-                    (void)owner.state_.dispatcher().complete(pending->token, candidates, now);
+                (void)owner.state_.dispatcher().complete(pending->token, candidates, now);
             }
             return true;
         }

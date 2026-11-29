@@ -34,7 +34,7 @@ outbound "direct" type="direct"
 {extra}
 routing {{
   {sets}
-  tcp-program sniff-timeout-ms=1000 unknown="skip" {{
+  rules sniff-timeout-ms=1000 unknown="skip" udp=#false {{
     {program}
   }}
   final "direct"
@@ -95,10 +95,10 @@ dns {{
 '''
             for only in (True,False):
                 name = f"original-{protocol}-{int(only)}.test"
-                action = 'rule { action "resolve" route-only=#true; }' if only else 'rule action="resolve" route-only=#false'
+                action = '- { action "resolve" route-only=#true; }' if only else '- action="resolve" route-only=#false'
                 conf.write_text(config(front,f'''{action}
-rule action="route" outbound="edge" {{ ip-cidr "127.0.0.0/8"; }}
-rule action="reject"''',extra))
+- action="route" outbound="edge" {{ ip-cidr "127.0.0.0/8"; }}
+- action="reject"''',extra))
                 with nexus_process(binary,conf):
                     captured = work.submit(capture_proxy,edge,root,protocol)
                     stream_request(front,origin.port,name)
@@ -110,9 +110,9 @@ rule action="reject"''',extra))
                     f"{name}:{origin.port}","resolved-ip=127.0.0.1"],text=True)
                 assert ("resolve(route-only)" in explain)==only and "outbound=edge" in explain,explain
                 print(f"PASS {protocol} route-only={only}: local CIDR matched, peer received kind={kind} target={remote}")
-        conf.write_text(config(front,'''rule action="resolve" route-only=#true
-rule action="route" outbound="direct" { ip-cidr "127.0.0.0/8"; }
-rule action="reject"''',extra[extra.index("\ndns {"):]))
+        conf.write_text(config(front,'''- action="resolve" route-only=#true
+- action="route" outbound="direct" { ip-cidr "127.0.0.0/8"; }
+- action="reject"''',extra[extra.index("\ndns {"):]))
         with nexus_process(binary,conf):
             stream_request(front,origin.port,"direct-reuse.test")
             assert dns.count("direct-reuse.test",1)==1
@@ -128,10 +128,10 @@ def logical(binary, root):
     replace(alias, (prologue+'rule-set "corp"\n').encode())
     good = (prologue+'ip-cidr "127.0.0.0/8"\n').encode()
     replace(rules, good)
-    conf.write_text(config(front,'''rule action="route" outbound="direct" {
+    conf.write_text(config(front,'''- action="route" outbound="direct" {
     all { rule-set "alias"; not { port 443; }; }
 }
-rule action="reject"''',sets='''rulesets {
+- action="reject"''',sets='''rulesets {
     corp path="corp.kdl" format="kdl"
     alias path="alias.kdl" format="kdl"
   }'''))
@@ -216,9 +216,9 @@ def tls_routes(binary, root):
             for predicate, allowed in [('protocol "tls"',{"plain","real","grease"}),
                                        ('protocol "tls-ech"',{"real","grease"}),
                                        ('tls-ech #true',{"real","grease"}),('tls-ech #false',{"plain"})]:
-                conf.write_text(config(front,f'''rule action="sniff"
-rule action="route" outbound="direct" {{ {predicate}; }}
-rule action="reject"'''))
+                conf.write_text(config(front,f'''- action="sniff"
+- action="route" outbound="direct" {{ {predicate}; }}
+- action="reject"'''))
                 with nexus_process(binary,conf), ThreadPoolExecutor(1) as worker:
                     for socks in (False,True):
                         for name, args, evidence in modes:
@@ -237,9 +237,9 @@ rule action="reject"'''))
                         f"127.0.0.1:{port}",*metadata],text=True)
                     assert ("outbound=direct" in detail)==(mode in allowed),detail
                 print(f"PASS {predicate} over HTTP CONNECT and SOCKS5: {', '.join(sorted(allowed))}")
-            conf.write_text(config(front,'''rule action="sniff"
-rule action="route" outbound="direct" { not { tls-ech #true; }; }
-rule action="reject"'''))
+            conf.write_text(config(front,'''- action="sniff"
+- action="route" outbound="direct" { not { tls-ech #true; }; }
+- action="reject"'''))
             with nexus_process(binary,conf), Echo() as origin:
                 with socket.create_connection(("127.0.0.1",front),timeout=4) as active:
                     active.sendall(b"\5\1\0")

@@ -76,9 +76,9 @@ def policy(root, source=None, ordered=False):
         declaration += '        deny path="deny.kdl" format="kdl"\n'
     declaration += '    }\n'
     actions = '''
-    tcp-program sniff-timeout-ms=50 unknown="skip" udp=#true {
-        rule action="route" rule-set="allow" outbound="direct"
-        rule action="reject"
+    rules sniff-timeout-ms=50 unknown="skip" udp=#true {
+        - action="route" rule-set="allow" outbound="direct"
+        - action="reject"
     }
 ''' if ordered else '''
     rules {
@@ -323,9 +323,9 @@ inbound "app" type="socks5" {{ listen host="127.0.0.1" port=1080; authentication
 outbound "direct" type="direct"
 routing {{
     rulesets {{ "metadata" path="{file}" format="{codec}"; }}
-    tcp-program sniff-timeout-ms=50 unknown="skip" {{
-        rule action="route" rule-set="metadata" outbound="direct"
-        rule action="reject"
+    rules sniff-timeout-ms=50 unknown="skip" udp=#false {{
+        - action="route" rule-set="metadata" outbound="direct"
+        - action="reject"
     }}
     final "direct"
 }}
@@ -352,12 +352,12 @@ role "client"
 inbound "app" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
 outbound "direct" type="direct"
 routing {{
-    tcp-program sniff-timeout-ms=50 unknown="skip" {{
-        rule action="reject" {{ dscp 0; }}
-        rule action="reject" {{ not {{ dscp 46; }}; }}
-        rule action="reject" {{ not {{ source-mac "02:00:00:00:00:11"; }}; }}
-        rule action="reject" {{ not {{ gateway-mac "02:00:00:00:00:21"; }}; }}
-        rule action="route" outbound="direct"
+    rules sniff-timeout-ms=50 unknown="skip" udp=#false {{
+        - action="reject" {{ dscp 0; }}
+        - action="reject" {{ not {{ dscp 46; }}; }}
+        - action="reject" {{ not {{ source-mac "02:00:00:00:00:11"; }}; }}
+        - action="reject" {{ not {{ gateway-mac "02:00:00:00:00:21"; }}; }}
+        - action="route" outbound="direct"
     }}
     final "direct"
 }}

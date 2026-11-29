@@ -275,11 +275,11 @@ inbounds {
 outbounds { outbound "direct" type="direct"; }
 routing {
     final "direct"
-    tcp-program sniff-timeout-ms=1000 unknown="skip" {
-        rule action="route-options" tls-record-fragment=#true tls-fragment-min=8 tls-fragment-max=24 tcp-prefix="47455420"
-        rule action="reject" method="drop"
-        rule action="reject" no-drop=#true
-        rule action="route" outbound="direct"
+    rules sniff-timeout-ms=1000 unknown="skip" udp=#false {
+        - action="route-options" tls-record-fragment=#true tls-fragment-min=8 tls-fragment-max=24 tcp-prefix="47455420"
+        - action="reject" method="drop"
+        - action="reject" no-drop=#true
+        - action="route" outbound="direct"
     }
 }
 )");

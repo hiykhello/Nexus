@@ -7,14 +7,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from singbox_version import require_singbox_revision
 
 fixture = pathlib.Path(sys.argv[1]).resolve()
-revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-version = subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout
-if f"Revision: {revision}" not in version:
-    raise RuntimeError("unexpected sing-box revision")
-
-
+revision = require_singbox_revision()
 def exact(sock, size):
     data = b""
     while len(data) < size:

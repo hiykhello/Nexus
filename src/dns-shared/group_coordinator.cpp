@@ -7,10 +7,9 @@ import dns.corosio_local;
 import dns.message;
 import dns.cache;
 import dns.shared_cache;
-import dns.reverse;
 import capy;
 import corosio;
-namespace dns_hp_experiment {
+namespace dns_shared {
     namespace d=dns;
     Coordinator::Coordinator(std::size_t flights,std::size_t waiters) : group_(flights,waiters) {}
     Coordinator::~Coordinator()=default;

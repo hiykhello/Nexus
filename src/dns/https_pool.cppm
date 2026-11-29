@@ -53,6 +53,7 @@ export namespace dns::doh_detail {
         Channel channel_;
         Clock::time_point last_used_ = Clock::now();
         std::size_t waiting_ = 0;
+        std::uint64_t served_epoch_ = 0;
         bool stopped_ = false;
 
         auto discard(Ticket ticket) noexcept -> void {
@@ -95,6 +96,8 @@ export namespace dns::doh_detail {
         }
 
         [[nodiscard]] auto idle() const noexcept -> bool { return !waiting_; }
+        [[nodiscard]] auto reusable() const noexcept -> bool { return served_epoch_ > 0; }
+        [[nodiscard]] auto served_epoch() const noexcept -> std::uint64_t { return served_epoch_; }
 
         [[nodiscard]] auto evict(Clock::time_point now) noexcept -> bool {
             return idle() && (stopped_ || channel_.failure() || channel_.goaway() ||
@@ -109,7 +112,8 @@ export namespace dns::doh_detail {
         }
 
         auto query(QueryMessage const& question, std::uint16_t id, Bytes wire,
-            Clock::time_point deadline, InputBudget& budget, std::stop_token stop)
+            Clock::time_point deadline, InputBudget& budget, std::stop_token stop,
+            bool check_reused_liveness = false)
             -> capy::task<std::expected<Response, Error>> {
             auto fail = [&](Error error) {
                 return stop.stop_requested() ? Error::canceled : Clock::now() >= deadline ? Error::timeout : error;
@@ -127,7 +131,10 @@ export namespace dns::doh_detail {
             if (!submitted) co_return std::unexpected(fail(Error::transport));
             auto ticket = *submitted;
             slots_[ticket.slot].emplace(Slot{ticket, std::move(pending)});
+            auto const epoch_before = served_epoch_;
             ++waiting_;
+            bool const probe_liveness = check_reused_liveness && waiting_ == 1 && epoch_before > 0;
+            auto const liveness_deadline = probe_liveness ? std::min(deadline, Clock::now() + std::chrono::seconds(2)) : deadline;
             struct Registration {
                 H2Connection& owner;
                 Ticket ticket;
@@ -136,9 +143,42 @@ export namespace dns::doh_detail {
             std::stop_callback cancellation(stop, [this] noexcept { channel_.notify_waiters(); });
 
             detail::Body body(budget);
-            auto accepted = co_await detail::receive_h2(channel_, ticket, deadline, body, stop);
-            if (!accepted || stop.stop_requested() || Clock::now() >= deadline)
-                co_return std::unexpected(fail(body.error));
+            bool headers_accepted = false, accepted = false;
+            while (!stop.stop_requested() && Clock::now() < deadline) {
+                auto response = channel_.response(ticket);
+                if (!response || response->failure) break;
+                if (!headers_accepted && response->status) {
+                    if (!std::ranges::all_of(response->headers, [&](auto const& field) {
+                        return body.field(field.name, field.value);
+                    }) || !body.begin(response->status)) break;
+                    headers_accepted = true;
+                }
+                auto bytes = channel_.peek(ticket);
+                if (!bytes) break;
+                if (!bytes->empty()) {
+                    if (!body.append(*bytes) || !channel_.consume(ticket, bytes->size())) break;
+                    continue;
+                }
+                if (response->closed) { accepted = headers_accepted && response->remote_end && body.complete(); break; }
+                bool const probing = probe_liveness && !headers_accepted && served_epoch_ == epoch_before;
+                auto const wait_until = probing ? liveness_deadline : deadline;
+                if (!co_await channel_.wait_change(wait_until)) {
+                    if (probing && !stop.stop_requested() && Clock::now() < deadline && !stopped_ && !channel_.failure()) {
+                        if (served_epoch_ == epoch_before) {
+                            this->stop();
+                            co_return std::unexpected(Error::transport);
+                        }
+                        continue;
+                    }
+                    break;
+                }
+            }
+            if (!accepted || stop.stop_requested() || Clock::now() >= deadline) {
+                auto err = (body.error == Error::budget_exhausted) ? body.error
+                    : (stopped_ || channel_.failure() || channel_.goaway()) ? Error::transport : body.error;
+                co_return std::unexpected(fail(err));
+            }
+            ++served_epoch_;
             co_return detail::finish(std::move(body), question, id);
         }
 

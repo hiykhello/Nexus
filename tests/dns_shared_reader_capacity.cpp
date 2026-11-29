@@ -12,7 +12,7 @@ namespace {
         std::string text="schema-version 1\nrole \"server\"\nworkers 16\ninbounds {\n";
         for(unsigned i=0;i<16;++i)
             text+=std::format("inbound \"ss{}\" type=\"shadowsocks\" {{ listen host=\"127.0.0.1\" port={}; method \"2022-blake3-aes-128-gcm\"; key-file \"/unused-reader-capacity.key\"; }}\n",i,20000+i);
-        text+="}\noutbounds { outbound \"direct\" type=\"direct\"; }\nrouting { final \"direct\"; tcp-program sniff-timeout-ms=500 unknown=\"skip\" udp=#true { rule action=\"route\" outbound=\"direct\"; }; }\n";
+        text+="}\noutbounds { outbound \"direct\" type=\"direct\"; }\nrouting { final \"direct\"; rules sniff-timeout-ms=500 unknown=\"skip\" udp=#true { - action=\"route\" outbound=\"direct\"; }; }\n";
         auto parsed=config::parse_kdl(text);
         if(!parsed)throw std::runtime_error(parsed.error());
         return std::move(*parsed);
@@ -57,7 +57,7 @@ auto main() -> int {
         catch(std::out_of_range const&) {overflow=true;}
         require(overflow,"out-of-range reader accepted");
         overflow=false;
-        try {relay::SharedDnsGeneration invalid(listeners+1,dns_hp_experiment::GroupSnapshot::readers_max+1);}
+        try {relay::SharedDnsGeneration invalid(listeners+1,dns_shared::GroupSnapshot::readers_max+1);}
         catch(std::out_of_range const&) {overflow=true;}
         require(overflow,"reader allocation ceiling not enforced");
 

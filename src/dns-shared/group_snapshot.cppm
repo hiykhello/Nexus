@@ -4,7 +4,7 @@ import std;
 import dns.cache;
 import dns.message;
 
-export namespace dns_hp_experiment {
+export namespace dns_shared {
     class GroupSnapshot {
     public:
         struct BudgetExceeded {};
@@ -236,7 +236,7 @@ export namespace dns_hp_experiment {
         [[nodiscard]] auto charged_bytes() -> std::size_t;
         [[nodiscard]] auto peak_charged_bytes() -> std::size_t;
         [[nodiscard]] auto size(std::size_t group) -> std::size_t;
-#ifdef DNS_GROUP_INSPECT_EXPERIMENT
+#ifdef NEXUS_TEST_DNS_GROUP_INSPECT
         [[nodiscard]] auto page_count(std::size_t group) -> std::size_t;
         [[nodiscard]] auto contains_member(std::size_t group, Key const& key) -> bool;
         [[nodiscard]] auto total_members() -> std::size_t;

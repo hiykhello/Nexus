@@ -26,6 +26,7 @@ export namespace net {
         if(stop.stop_requested())co_return FastOpenResult{std::make_error_code(std::errc::operation_canceled)};
         if(Clock::now()>=deadline)co_return FastOpenResult{std::make_error_code(std::errc::timed_out)};
         if(socket.is_open())co_return FastOpenResult{std::make_error_code(std::errc::already_connected)};
+        endpoint=apply_link_local_scope(endpoint,options);
         if(auto error=prepare_tcp_socket(socket,endpoint,options,deadline))co_return FastOpenResult{error,0,false,true};
         if(!socket.is_open()) {
             if(auto error=socket.open(endpoint.address().family()))co_return FastOpenResult{error,0,false,true};

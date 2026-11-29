@@ -8,12 +8,11 @@ import tempfile
 import threading
 from pathlib import Path
 from dns_rule_support import connect, exact, free_port, nexus_process, proxy_client
+from singbox_version import require_singbox_version
 
 
 def main(binary):
-    revision='824dbcfb4dd0a95921840b1737b950cde590241e'
-    if f'Revision: {revision}' not in subprocess.run(['sing-box','version'],check=True,capture_output=True,text=True).stdout:
-        raise RuntimeError('unexpected sing-box revision')
+    require_singbox_version()
     with tempfile.TemporaryDirectory() as directory:
         root=Path(directory);front=free_port();password=base64.b64encode(bytes(range(16))).decode()
         (root/'key').write_text(password);(root/'key').chmod(0o600)
@@ -23,7 +22,7 @@ def main(binary):
 role "server"
 inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }}
 outbound "direct" type="direct" {direct_options}
-routing {{ rulesets {{ "blocked" path="rule.kdl" format="kdl"; }}; tcp-program sniff-timeout-ms=100 unknown="skip" {{ rule action="sniff"; rule action="reject" rule-set="blocked" domain-source="sniffed"; rule action="route" outbound="direct"; }}; final "direct"; }}
+routing {{ rulesets {{ "blocked" path="rule.kdl" format="kdl"; }}; rules sniff-timeout-ms=100 unknown="skip" udp=#false {{ - action="sniff"; - action="reject" rule-set="blocked" domain-source="sniffed"; - action="route" outbound="direct"; }}; final "direct"; }}
 ''')
         target=socket.socket();target.bind(('127.0.0.1',0));target.listen(4);target.settimeout(5);port=target.getsockname()[1]
         errors=[];payload=b'GET / HTTP/1.1\r\nHost: ok.example\r\n\r\nbody'

@@ -54,7 +54,7 @@ def test(binary, root, listen_host):
     config = root / "fixed.kdl"
     with DnsPeer() as dns, origin("127.0.0.1", b"ipv4") as first, origin("::1", b"ipv6") as second:
         def write(target, port, reject=False):
-            action = 'rule action="reject";' if reject else 'rule action="route" outbound="direct";'
+            action = '- action="reject";' if reject else '- action="route" outbound="direct";'
             config.write_text(f'''schema-version 1
 role "server"
 workers 2
@@ -68,7 +68,7 @@ inbounds {{
 outbound "direct" type="direct"
 routing {{
     final "direct"
-    tcp-program sniff-timeout-ms=100 unknown="skip" {{
+    rules sniff-timeout-ms=100 unknown="skip" udp=#false {{
         {action}
     }}
 }}

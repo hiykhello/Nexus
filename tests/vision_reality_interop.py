@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from singbox_version import require_singbox_version
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -20,7 +21,6 @@ parser.add_argument('--nexus', type=pathlib.Path, default=optional_nexus(), requ
 args = parser.parse_args()
 FIXTURE = args.fixture.resolve()
 NEXUS = args.nexus.resolve()
-REVISION = '824dbcfb4dd0a95921840b1737b950cde590241e'
 PAYLOAD = b'Vision Reality bidirectional payload'
 
 def free_port():
@@ -28,9 +28,7 @@ def free_port():
         sock.bind(('127.0.0.1', 0))
         return sock.getsockname()[1]
 
-version = subprocess.run(['sing-box', 'version'], check=True, capture_output=True, text=True).stdout
-if f'Revision: {REVISION}' not in version:
-    raise RuntimeError('unexpected sing-box revision')
+require_singbox_version()
 keys = subprocess.run(['sing-box', 'generate', 'reality-keypair'], check=True, capture_output=True, text=True).stdout
 values = dict(line.split(': ', 1) for line in keys.splitlines() if ': ' in line)
 public = base64.urlsafe_b64decode(values['PublicKey'] + '=')

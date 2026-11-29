@@ -76,10 +76,10 @@ def configure(root, front, dns_port, peer, trojan, other, outbound, ordered):
     for scheme in ("trojan", "uot"):
         (root / f"{scheme}.kdl").write_text(
             f'schema-version 2\nkind "predicate"\nrule type="domain-suffix" value="{scheme}.test"\n')
-    route = f'''tcp-program sniff-timeout-ms=100 unknown="skip" udp=#true {{
-        rule action="route" rule-set="trojan" domain-source="fakeip" outbound="edge"
-        rule action="route" rule-set="uot" domain-source="fakeip" outbound="{outbound}"
-        rule action="reject"
+    route = f'''rules sniff-timeout-ms=100 unknown="skip" udp=#true {{
+        - action="route" rule-set="trojan" domain-source="fakeip" outbound="edge"
+        - action="route" rule-set="uot" domain-source="fakeip" outbound="{outbound}"
+        - action="reject"
     }}''' if ordered else f'''rules {{
         - rule-set="trojan" to="edge"
         - rule-set="uot" to="{outbound}"

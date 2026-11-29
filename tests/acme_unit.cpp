@@ -231,13 +231,13 @@ int main() {
         assert(!acme::CertificateStore::load_from_dir(tmp_dir).has_value());
     }
 
-    // R6 P1-3: Cold-start load_from_dir rejects mismatched legacy fullchain.pem+privkey.pem and mismatched credential.pem;
-    // existing valid gen 1 survives failed mismatched renewal.
+    // R6 P1-3: Cold-start load_from_dir only reads paired credential.pem (split files are ignored)
+    // and rejects mismatched credential.pem; existing valid gen 1 survives failed mismatched renewal.
     {
         std::filesystem::remove_all(tmp_dir);
         std::filesystem::create_directories(tmp_dir);
         write_file_mode(tmp_dir / "fullchain.pem", sample_cert->cert_pem, false);
-        write_file_mode(tmp_dir / "privkey.pem", sample_cert2->key_pem, true);
+        write_file_mode(tmp_dir / "privkey.pem", sample_cert->key_pem, true);
         assert(!acme::CertificateStore::load_from_dir(tmp_dir).has_value());
 
         write_file_mode(tmp_dir / "credential.pem", sample_cert2->key_pem + "\n" + sample_cert->cert_pem, true);

@@ -56,10 +56,10 @@ inbounds {{
 outbounds {{ direct "direct" {direct_options}; }}
 routing {{
     rulesets {{ "blocked" path="blocked.kdl" format="kdl"; }}
-    tcp-program sniff-timeout-ms=100 unknown="skip" {{
-        rule action="sniff"
-        rule action="reject" rule-set="blocked" domain-source="sniffed"
-        rule action="route" outbound="direct"
+    rules sniff-timeout-ms=100 unknown="skip" udp=#false {{
+        - action="sniff"
+        - action="reject" rule-set="blocked" domain-source="sniffed"
+        - action="route" outbound="direct"
     }}
     final "direct"
 }}

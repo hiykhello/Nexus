@@ -7,7 +7,7 @@ static auto hex(std::string_view text) -> Bytes {
     Bytes b; for (std::size_t i=0;i<text.size();i+=2) b.push_back(static_cast<std::uint8_t>((nibble(text[i])<<4)|nibble(text[i+1]))); return b;
 }
 int main() {
-    // Produced by experiments/uot-vector using SagerNet sing v0.5.1.
+    // Reference vectors verified against SagerNet sing v0.5.1.
     constexpr std::array samples{
         std::pair{"0101c00002010035","00c000020100350004deadbeef"},
         std::pair{"010420010db800000000000000000000000101bb","0120010db800000000000000000000000101bb0004deadbeef"},

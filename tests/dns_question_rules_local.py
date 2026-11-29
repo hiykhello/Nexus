@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 from dns_rule_support import DnsPeer, Echo, connect, exact, free_port, nexus_process, stream_request, udp_client, datagram_request, ss_client
+from singbox_version import require_singbox_version
 
 parser = argparse.ArgumentParser()
 parser.add_argument("binary", type=pathlib.Path)
@@ -20,9 +21,7 @@ parser.add_argument("--ss", action="store_true")
 args = parser.parse_args()
 binary = args.binary.resolve()
 if args.ss:
-    revision = "824dbcfb4dd0a95921840b1737b950cde590241e"
-    if f"Revision: {revision}" not in subprocess.run(["sing-box", "version"], check=True, capture_output=True, text=True).stdout:
-        raise RuntimeError("unexpected sing-box revision")
+    require_singbox_version()
 if not args.inside:
     subprocess.run(["unshare", "-Urnm", sys.executable, __file__, binary, "--inside"] + (["--ss"] if args.ss else []), check=True)
     sys.exit(0)

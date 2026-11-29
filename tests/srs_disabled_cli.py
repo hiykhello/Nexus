@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix='nexus-srs-disabled-') as directory:
         raise RuntimeError(f'disabled conversion was not rejected: {convert.stderr}')
     for ordered in (False, True):
         config = root / 'config.kdl'
-        rule = ('tcp-program sniff-timeout-ms=100 unknown="skip" { rule action="reject" rule-set="deny" ip-cidr-match-source=#true; }'
+        rule = ('rules sniff-timeout-ms=100 unknown="skip" udp=#false { - action="reject" rule-set="deny" ip-cidr-match-source=#true; }'
                 if ordered else 'rules { - rule-set="deny" to="reject" ip-cidr-match-source=#true; }')
         config.write_text(f'''schema-version 1
 role "client"

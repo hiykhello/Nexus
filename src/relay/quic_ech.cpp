@@ -26,6 +26,71 @@ namespace relay {
                     return lower(static_cast<unsigned char>(x)) == lower(static_cast<unsigned char>(y));
                 });
             }
+
+            struct RetryCacheKey {
+                Transport transport = Transport::quic;
+                std::uint16_t port = 0;
+                std::string dns_name;
+                std::string server_name;
+                auto operator==(RetryCacheKey const&) const -> bool = default;
+            };
+
+            struct RetryCacheEntry {
+                RetryCacheKey key;
+                quic::EchConfig config;
+                Clock::time_point expires_at;
+            };
+
+            constexpr std::size_t kMaxRetryCacheEntries = 256;
+            constexpr auto kRetryCacheTtl = std::chrono::minutes(10);
+
+            struct RetryCache {
+                std::mutex mutex;
+                std::deque<RetryCacheEntry> entries;
+            };
+
+            auto retry_cache() -> RetryCache& {
+                static RetryCache cache;
+                return cache;
+            }
+
+            auto make_retry_key(Profile const& profile, std::uint16_t port, Transport transport) -> RetryCacheKey {
+                return RetryCacheKey{transport, port, profile.dns_name, profile.server_name};
+            }
+        }
+
+        auto clear_retry_cache() noexcept -> void {
+            auto& cache = retry_cache();
+            std::lock_guard lock(cache.mutex);
+            cache.entries.clear();
+        }
+
+        auto Profile::lookup_override(std::uint16_t port, Transport transport) const -> std::optional<quic::EchConfig> {
+            if (server_name.empty()) return std::nullopt;
+            auto key = make_retry_key(*this, port, transport);
+            auto now = Clock::now();
+            auto& cache = retry_cache();
+            std::lock_guard lock(cache.mutex);
+            std::erase_if(cache.entries, [&](auto const& e) { return e.expires_at <= now; });
+            for (auto const& e : cache.entries) {
+                if (e.key == key) return e.config;
+            }
+            return std::nullopt;
+        }
+
+        auto Profile::record_retry_configs(std::uint16_t port, std::span<std::uint8_t const> wire,
+                                           Transport transport) const -> std::optional<quic::EchConfig> {
+            if (wire.empty() || server_name.empty()) return std::nullopt;
+            auto selected = quic::select_ech_config(wire);
+            if (!selected || same_dns_name(selected->public_name, server_name)) return std::nullopt;
+            auto key = make_retry_key(*this, port, transport);
+            auto now = Clock::now();
+            auto& cache = retry_cache();
+            std::lock_guard lock(cache.mutex);
+            std::erase_if(cache.entries, [&](auto const& e) { return e.expires_at <= now || e.key == key; });
+            while (cache.entries.size() >= kMaxRetryCacheEntries) cache.entries.pop_front();
+            cache.entries.push_back(RetryCacheEntry{std::move(key), *selected, now + kRetryCacheTtl});
+            return std::move(*selected);
         }
 
         auto Profile::load(config::QuicEchOptions const& options, std::string_view name, bool dns_available)
@@ -216,6 +281,7 @@ namespace relay {
         auto Profile::resolve(Session& session, corosio::io_context& context, DnsSlot& slot,
                               std::optional<std::size_t> bootstrap, std::uint16_t port, Clock::time_point deadline,
                               Transport transport) const -> capy::task<Result> {
+            if (auto cached = lookup_override(port, transport)) co_return cached;
             if (dns_name.empty()) {
                 if (config && !server_name.empty() && same_dns_name(config->public_name, server_name))
                     co_return std::unexpected("ECH public_name must differ from server-name");

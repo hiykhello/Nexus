@@ -4,7 +4,7 @@ import std;
 import dns.cache;
 import dns.message;
 
-namespace dns_hp_experiment {
+namespace dns_shared {
     auto GroupSnapshot::node_charge(Key const& key, Answer const& answer) noexcept -> std::size_t {
         auto bytes = sizeof(Node) + key.name.capacity() + 1 + answer.canonical_name.capacity() + 1 +
             answer.chain.capacity() * sizeof(std::string) + answer.addresses.capacity() * sizeof(dns::Address);

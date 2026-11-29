@@ -36,7 +36,7 @@ namespace endpoint {
             Clock::time_point deadline;
             std::optional<io::local_stream_socket> wake_reader,wake_writer;
             std::optional<process::WakeRegistration> notification;
-            std::optional<local::LocalAddressResolver> active;
+            std::optional<local::DirectLocalResolver> active;
             std::expected<void,std::string> result;
             std::exception_ptr exception;
             bool done=false,joined=false;

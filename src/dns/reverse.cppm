@@ -403,6 +403,16 @@ export namespace dns {
             if (!normalized || scope) return {};
             return lookup_ech_key(view,2,std::span<std::uint8_t const>(normalized->bytes.data(),normalized->size),now);
         }
+        [[nodiscard]] auto matches_ech_public_name(std::uint64_t view,std::string_view outer_sni,
+            std::optional<std::string_view> target_domain,std::optional<Address> target_address,
+            std::uint64_t now,std::uint32_t scope=0) noexcept -> bool {
+            if (!outer_sni.empty() && outer_sni.back()=='.') outer_sni.remove_suffix(1);
+            if (!name_valid(outer_sni)) return false;
+            auto eq=[&](ReverseName const& f) noexcept { auto v=f.view();
+                return v.size()==outer_sni.size() && std::equal(v.begin(),v.end(),outer_sni.begin(),[](char x,char y){return lower(x)==lower(y);}); };
+            if (target_domain) if (auto f=lookup_ech_public_name(view,*target_domain,now); f && eq(*f)) return true;
+            return target_address && [&](auto f){ return f && eq(*f); }(lookup_ech_public_name(view,*target_address,now,scope));
+        }
     };
 
     // Stages both families until the resolver has accepted the entire result.

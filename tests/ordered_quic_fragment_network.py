@@ -24,7 +24,7 @@ def main(binary, fixture):
 role "client"
 inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 outbound "direct" type="direct"
-routing {{ rulesets {{ "block" path="block.kdl" format="kdl"; }}; tcp-program sniff-timeout-ms=300 unknown="skip" udp=#true {{ rule action="sniff"; rule action="reject" rule-set="block" domain-source="sniffed"; rule action="route" outbound="direct"; }}; final "direct"; }}
+routing {{ rulesets {{ "block" path="block.kdl" format="kdl"; }}; rules sniff-timeout-ms=300 unknown="skip" udp=#true {{ - action="sniff"; - action="reject" rule-set="block" domain-source="sniffed"; - action="route" outbound="direct"; }}; final "direct"; }}
 ''')
         def header(sock): return b'\x00\x00\x00\x01' + socket.inet_aton('127.0.0.1') + struct.pack('!H', sock.getsockname()[1])
         with nexus_process(binary, str(config)), udp_client(front) as (client, relay):
@@ -46,8 +46,8 @@ routing {{ rulesets {{ "block" path="block.kdl" format="kdl"; }}; tcp-program sn
             if data != first: raise RuntimeError('timeout replay changed packet')
             origin.sendto(data, peer); response, _ = client.recvfrom(4096)
             if response != header(origin)+first: raise RuntimeError('timeout replay reply mismatch')
-        config.write_text(config.read_text().replace('rule action="reject" rule-set="block" domain-source="sniffed"',
-                                                     'rule action="route" rule-set="block" domain-source="sniffed" outbound="direct"'))
+        config.write_text(config.read_text().replace('- action="reject" rule-set="block" domain-source="sniffed"',
+                                                     '- action="route" rule-set="block" domain-source="sniffed" outbound="direct"'))
         with nexus_process(binary, str(config)), udp_client(front) as (client, relay):
             client.sendto(header(origin)+first, relay); client.sendto(header(origin)+second, relay)
             received = [origin.recvfrom(4096)[0], origin.recvfrom(4096)[0]]

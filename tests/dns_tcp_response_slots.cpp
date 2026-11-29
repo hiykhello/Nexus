@@ -28,9 +28,9 @@ auto main(int argc,char** argv) -> int {
     if(uring)return 77;io::io_context context(io::epoll);
 #endif
     std::array<std::size_t,1> capacities{1};
-    dns_hp_experiment::GroupSnapshot group(capacities,dns_hp_experiment::GroupSnapshot::SharedCapacity{32},1);
-    dns_hp_experiment::Coordinator coordinator(16,64);
-    dns_hp_experiment::ViewRegistry views(4,65536,32);
+    dns_shared::GroupSnapshot group(capacities,dns_shared::GroupSnapshot::SharedCapacity{32},1);
+    dns_shared::Coordinator coordinator(16,64);
+    dns_shared::ViewRegistry views(4,65536,32);
     dns::ResponseCache responses(32);
     relay::DnsRouting routing;relay::DnsServer first;first.address[0]=127;first.address[3]=1;first.port=port(argv[1]);
     auto second=first;second.port=port(argv[2]);routing.servers={first,second};
@@ -62,7 +62,7 @@ auto main(int argc,char** argv) -> int {
         auto local=std::make_shared<dns::LocalSnapshot>();dns::LocalServer address;address.address[0]=127;address.address[3]=1;
         local->hosts.push_back({"local.test",address});
         state.routing.servers.push_back(relay::DnsServer{});
-        dns_hp_experiment::LocalViewRegistry registry;state.local_views.emplace(registry);
+        dns_shared::LocalViewRegistry registry;state.local_views.emplace(registry);
         relay::DnsSlot slot;bool done=false,ok=false;
         auto local_task=[&]() -> capy::task<> {
             auto result=co_await relay::resolve_response_owned(session,context,slot,2,"local.test",1,Clock::now()+std::chrono::seconds(2),local,true);

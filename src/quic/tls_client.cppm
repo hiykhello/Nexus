@@ -32,6 +32,9 @@ export namespace quic {
         std::optional<tls::HandshakeDecoder> decoder_;
         std::optional<tls::Secret> exporter_;
         std::unique_ptr<EchClient> ech_;
+        crypto::Bytes ech_outer_first_,ech_outer_retry_;
+        bool ech_rejected_=false,ech_retry_authenticated_=false;
+        std::string ech_public_name_;
         crypto::Bytes ech_retry_configs_;
         crypto::Hash cipher_hash_=crypto::Hash::sha256;
         std::uint16_t cipher_suite_=0;
@@ -48,9 +51,23 @@ export namespace quic {
                 auto transcript=exchange_->hello_transcript();
                 auto accepted=verify_ech_acceptance(transcript.first,wire,transcript.retry,transcript.second);
                 if (!accepted) {
-                    auto alert=accepted.error()==EchHandshakeError::rejected ? 121 :
-                        accepted.error()==EchHandshakeError::crypto ? 80 : 50;
-                    return fail(connection,alert,ngtcp2::err_crypto,recovery...);
+                    if constexpr (requires(CertificatePolicy const& p,std::span<std::span<std::uint8_t const> const> c,std::string_view n) { p.verify_outer_dns(c,n); }) {
+                        bool non_retry=false;
+                        if (wire.size()>=4) { if (auto sh=tls::ServerHello::parse(wire.subspan(4)); sh && !sh->is_retry()) non_retry=true; }
+                        if (accepted.error()==EchHandshakeError::rejected && !ech_outer_first_.empty() && non_retry) {
+                            ech_public_name_.assign(ech_->public_name());
+                            exchange_->switch_to_outer_transcript(std::move(ech_outer_first_),std::move(ech_outer_retry_));
+                            ech_outer_first_.clear(); ech_outer_retry_.clear(); ech_.reset(); ech_rejected_=true;
+                        } else {
+                            auto alert=accepted.error()==EchHandshakeError::rejected ? 121 :
+                                accepted.error()==EchHandshakeError::crypto ? 80 : 50;
+                            return fail(connection,alert,ngtcp2::err_crypto,recovery...);
+                        }
+                    } else {
+                        auto alert=accepted.error()==EchHandshakeError::rejected ? 121 :
+                            accepted.error()==EchHandshakeError::crypto ? 80 : 50;
+                        return fail(connection,alert,ngtcp2::err_crypto,recovery...);
+                    }
                 }
             }
             auto received=exchange_->receive(wire,recovery...); if (!received) return fail(connection,received.error()==tls::ClientHelloDriverError::crypto_error ? 80 : 47,ngtcp2::err_crypto,recovery...);
@@ -67,6 +84,7 @@ export namespace quic {
                     auto sealed=ech_->seal(exchange_->current_hello(),true);
                     if (!sealed) return fail(connection,80,ngtcp2::err_crypto,recovery...);
                     outer=std::move(*sealed);
+                    ech_outer_retry_=outer;
                     outbound=outer;
                 }
                 auto error=connection.submit_crypto(NGTCP2_ENCRYPTION_LEVEL_INITIAL,outbound);
@@ -74,7 +92,7 @@ export namespace quic {
                 if (!exchange_->retry_sent()) return fail(connection,80,ngtcp2::err_crypto,recovery...);
                 return 0;
             }
-            ech_.reset();
+            ech_.reset(); ech_outer_first_.clear(); ech_outer_retry_.clear();
             auto raw=exchange_->take_flight(recovery...); if (!raw) return fail(connection,raw.error()==tls::ClientHelloDriverError::crypto_error ? 80 : 47,ngtcp2::err_crypto,recovery...);
             auto keys=raw->handshake_secrets(); if (!keys) return fail(connection,80,ngtcp2::err_crypto,recovery...);
             auto suite=tls_packet_suite(keys->cipher_suite); if (!suite) return fail(connection,47,ngtcp2::err_crypto,recovery...);
@@ -111,7 +129,17 @@ export namespace quic {
                 return 0;
             }
             if (type==11 || compressed) {
-                auto result=flight_->certificate_with(wire,policy_,tls::ServerCredential::max_certificate_list_size+4);
+                auto result=[&] {
+                    if constexpr (requires(CertificatePolicy const& p,std::span<std::span<std::uint8_t const> const> c,std::string_view n) { p.verify_outer_dns(c,n); }) {
+                        if (ech_rejected_) {
+                            auto outer_policy=[this](std::span<std::span<std::uint8_t const> const> chain) {
+                                return policy_.verify_outer_dns(chain,ech_public_name_);
+                            };
+                            return flight_->certificate_with(wire,outer_policy,tls::ServerCredential::max_certificate_list_size+4);
+                        }
+                    }
+                    return flight_->certificate_with(wire,policy_,tls::ServerCredential::max_certificate_list_size+4);
+                }();
                 if (!result) return fail(connection,result.error().alert,ngtcp2::err_crypto,recovery...);
                 expected_message_=15; return 0;
             }
@@ -121,6 +149,10 @@ export namespace quic {
                 expected_message_=20; return 0;
             }
             auto secrets=flight_->server_finished(wire,recovery...); if (!secrets) return fail(connection,secrets.error().alert,ngtcp2::err_crypto,recovery...);
+            if (ech_rejected_) {
+                ech_retry_authenticated_=true;
+                return fail(connection,121,ngtcp2::err_crypto,recovery...);
+            }
             auto finished=flight_->client_finished(recovery...); if (!finished) return fail(connection,finished.error().alert,ngtcp2::err_crypto,recovery...);
             auto suite=tls_packet_suite(secrets->cipher_suite); if (!suite) return fail(connection,47,ngtcp2::err_crypto,recovery...);
             auto error=connection.submit_crypto(NGTCP2_ENCRYPTION_LEVEL_HANDSHAKE,*finished);
@@ -161,7 +193,7 @@ export namespace quic {
         }
         template<class... Recovery> auto cancel(Recovery&... recovery) noexcept -> void {
             using Resumption=tls::RecoveryPolicy<Recovery...>;
-            if constexpr(Resumption::enabled) tls::recovery_policy(recovery...).cancel(); state_=State::failed; template_.reset(); exchange_.reset(); flight_.reset(); decoder_.reset(); exporter_.reset(); ech_.reset(); ech_retry_configs_.clear(); }
+            if constexpr(Resumption::enabled) tls::recovery_policy(recovery...).cancel(); state_=State::failed; template_.reset(); exchange_.reset(); flight_.reset(); decoder_.reset(); exporter_.reset(); ech_.reset(); ech_outer_first_.clear(); ech_outer_retry_.clear(); ech_rejected_=false; ech_public_name_.clear(); if (!ech_retry_authenticated_) ech_retry_configs_.clear(); }
         template<class Connection,class... Recovery> auto start(Connection& connection,Recovery&... recovery) -> int {
             using Resumption=tls::RecoveryPolicy<Recovery...>;
             using namespace ngtcp2;
@@ -196,6 +228,7 @@ export namespace quic {
                     auto sealed=ech_->seal(exchange_->first_hello());
                     if (!sealed) return fail(connection,80,ngtcp2::err_crypto,recovery...);
                     outer=std::move(*sealed);
+                    ech_outer_first_=outer;
                     outbound=outer;
                 }
                 if constexpr(tls::EarlyDataPolicy<Resumption>) {

@@ -9,6 +9,7 @@ import cli.outbounds;
 import relay;
 import dns.local_config;
 import dns.corosio_query;
+import dns.corosio_resolver;
 import cli.dns_fakeip_backend;
 import dns.message_program;
 import dns.reverse;
@@ -34,7 +35,14 @@ namespace cli {
     struct DnsMessageRuntime::Impl {
         logging::Runtime const& logs_;
 
-        explicit Impl(logging::Runtime const& logs) : logs_(logs) {}
+        explicit Impl(logging::Runtime const& logs) : logs_(logs) {
+            relay::set_dns_exchange_failure_hook(this, [&logs = logs_](
+                std::string_view qname, std::uint16_t qtype, std::size_t server, dns::detail::ResolveError error) {
+                logs.emit(logging::Level::warn, logging::Domain::dns, 122, {},
+                    "DNS exchange failed: server=#{} qname={} qtype={} error={}",
+                    server, logs.private_text(qname), qtype, dns::describe_resolve_error(error));
+            });
+        }
 
         struct Program {
             config::DnsRouting routing;
@@ -262,7 +270,17 @@ namespace cli {
                 catch (std::runtime_error const& error) {return std::unexpected(error.what());}
             }
             program->reverse_cache=std::move(reverse);
-            program->resolver={program->upstreams,routing.final,program->cache.get(),routing.disable_cache,program->reverse_cache.get(),routing.independent_cache};
+            std::vector<std::string> server_names;
+            server_names.reserve(routing.servers.size());
+            for (auto const& s : routing.servers) server_names.push_back(s.name);
+            dns::ExchangeFailureObserver failure_log = [&logs = logs_, names = std::move(server_names)](
+                std::string_view qname, std::uint16_t qtype, std::optional<std::size_t> server, dns::detail::ResolveError error) {
+                std::string_view sname = (server && *server < names.size()) ? std::string_view(names[*server]) : std::string_view("unknown");
+                logs.emit(logging::Level::warn, logging::Domain::dns, 122, {},
+                    "DNS exchange failed: server={} qname={} qtype={} error={}",
+                    sname, logs.private_text(qname), qtype, dns::describe_resolve_error(error));
+            };
+            program->resolver={program->upstreams,routing.final,program->cache.get(),routing.disable_cache,program->reverse_cache.get(),routing.independent_cache,std::move(failure_log)};
             program_=std::move(program);
             return {};
         }
@@ -408,6 +426,7 @@ namespace cli {
         }
 
         auto stop() noexcept -> void {
+            relay::clear_dns_exchange_failure_hook(this);
             LiveDnsQueryHub::instance().unregister_hooks(this);
             if (live_hook_gate_) { live_hook_gate_->deactivate_and_drain(); live_hook_gate_.reset(); }
             if (worker_.joinable()) {

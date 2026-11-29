@@ -119,6 +119,9 @@ namespace openvpn {
             if (plain->size() == ping_magic.size() &&
                 std::equal(plain->begin(), plain->end(), ping_magic.begin())) {
                 out.keepalive_received = true;
+            } else if (plain->size() >= occ_magic.size() &&
+                       std::equal(occ_magic.begin(), occ_magic.end(), plain->begin())) {
+                // Drop OpenVPN OCC control frames on the data channel.
             } else if (!plain->empty()) {
                 out.ip_packets.push_back(std::move(*plain));
             }

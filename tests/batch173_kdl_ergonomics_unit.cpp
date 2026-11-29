@@ -57,26 +57,26 @@ routing {
     rulesets {
         geo-ads path="/tmp/ads.srs" format="srs"
     }
-    tcp-program sniff-timeout-ms=300 unknown="skip" udp=#true {
-        rule action="sniff"
-        rule action="resolve" route-only=#true
-        rule action="route" outbound="direct" {
+    rules sniff-timeout-ms=300 unknown="skip" udp=#true {
+        - action="sniff"
+        - action="resolve" route-only=#true
+        - action="route" outbound="direct" {
             or {
                 domain-suffix "lan"
                 domain-suffix "local"
             }
         }
-        rule action="route" rule-set="geo-ads" outbound="block"
-        rule action="reject" method="drop" {
+        - action="route" rule-set="geo-ads" outbound="block"
+        - action="reject" method="drop" {
             domain "blocked.test"
         }
-        rule action="hijack-dns" {
+        - action="hijack-dns" {
             port 53
         }
-        rule action="bypass" outbound="direct" {
+        - action="bypass" outbound="direct" {
             dscp 46 48
         }
-        rule action="route" outbound="direct" {
+        - action="route" outbound="direct" {
             source-port 5000
         }
     }

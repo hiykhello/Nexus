@@ -86,12 +86,12 @@ inbounds {
 }
 outbounds { outbound "direct" type="direct"; }
 routing {
-    tcp-program sniff-timeout-ms=500 unknown="skip" udp=#true {
-        rule action="sniff"
-        rule action="route-options" tls-record-fragment=#true tls-fragment-min=8 tls-fragment-max=32 tls-fragment-fallback-delay-ms=45 override-port=8443 {
+    rules sniff-timeout-ms=500 unknown="skip" udp=#true {
+        - action="sniff"
+        - action="route-options" tls-record-fragment=#true tls-fragment-min=8 tls-fragment-max=32 tls-fragment-fallback-delay-ms=45 override-port=8443 {
             protocol "rdp"
         }
-        rule action="route" outbound="direct" override-address="198.51.100.2" {
+        - action="route" outbound="direct" override-address="198.51.100.2" {
             ip-is-cgnat #true
         }
     }

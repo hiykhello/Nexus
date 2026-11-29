@@ -77,10 +77,6 @@ profile-linux-epoll = [
     "openvpn", "openconnect",
 ]
 profile-linux-uring = ["profile-linux-epoll", "io-uring"]
-state-unit = []
-state-fakeip-dns-unit = []
-ruleset-cache-unit = []
-routing-batch93a-unit = []
 test-bins = []
 logging = ["protocols/logging"]
 log-journald = ["protocols/log-journald"]
@@ -144,7 +140,6 @@ xhttp-vless = { implies = ["vless", "relay-runtime/xhttp-vless"], defines = ["NE
 test-grpc-runtime = ["grpc-vless", "relay-runtime/test-grpc-runtime"]
 test-grpc-startup = ["grpc-vless", "relay-runtime/test-grpc-startup"]
 test-grpc-lifecycle = ["grpc-vless", "relay-runtime/test-grpc-lifecycle"]
-test-httpupgrade-fixture = []
 test-http3-fixture = { implies = ["http3-core", "hysteria2-core", "quic-tls"], sources = ["tests/support/quic_tls_link.cppm", "tests/support/http3_link.cppm"] }
 test-datagram-fixture = { implies = ["datagram-driver", "test-http3-fixture"], sources = ["tests/support/quic_datagram_link.cppm"] }
 quic-retry = ["crypto", "protocols/quic-retry"]
@@ -178,10 +173,6 @@ masque-outbound = { implies = ["quic-tls", "quic-shared-port", "protocols/masque
 wireguard-outbound = { implies = ["wireguard", "relay-runtime/wireguard"], defines = ["NEXUS_ENABLE_WIREGUARD"] }
 ssh = { implies = ["crypto", "protocols/ssh", "relay-runtime/ssh"], defines = ["NEXUS_ENABLE_SSH"] }
 naive = { implies = ["tls", "http2", "quic-tls", "quic-retry", "quic-shared-port", "packet-stream-socket", "masque-server", "protocols/naive", "relay-runtime/naive"], defines = ["NEXUS_ENABLE_NAIVE"] }
-test-http-header-fixture = []
-test-dns-resource = []
-test-rules-bench = []
-test-dns-reverse = ["dns/reverse"]
 test-source-route = { implies = ["relay-runtime/test-source-route"], defines = ["NEXUS_TEST_SOURCE_ROUTE"] }
 memory-budget = { implies = ["protocols/memory-budget"], sources = ["src/tools/svc_watchdog.cpp", "!src/tools/svc_watchdog_disabled.cpp"] }
 acme = { implies = ["tls", "protocols/acme"], sources = ["src/tools/svc_acme_dns01.cppm", "src/tools/svc_acme.cpp", "!src/tools/svc_acme_disabled.cpp"] }
@@ -199,9 +190,6 @@ tor = { implies = ["relay-runtime/tor"], defines = ["NEXUS_ENABLE_TOR"], sources
 [feature-deps.wireguard-endpoint]
 wireguard-endpoint = { path = "src/endpoint" }
 
-[feature-deps.wireguard-host-dns]
-wireguard-endpoint = { path = "src/endpoint", features = ["host-dns-resolved"] }
-
 [feature-deps.crypto-primitives]
 crypto = { path = "src/crypto" }
 
@@ -213,7 +201,7 @@ dns-group-udp = { path = "src/udp-shared", default-features = false }
 tun = { path = "src/tun", features = ["default-network"] }
 
 [feature-deps.tun-host-dns]
-wireguard-endpoint = { path = "src/endpoint", features = ["host-dns-resolved"] }
+wireguard-endpoint = { path = "src/endpoint" }
 
 [feature-deps.masque-outbound]
 tun = { path = "src/tun", default-features = false }
@@ -273,22 +261,22 @@ main = "src/tools/main.cpp"
 [targets.routing-batch93a-unit]
 kind = "bin"
 main = "tests/routing_batch93a_unit.cpp"
-required_features = ["routing-batch93a-unit"]
+required_features = ["test-bins"]
 
 [targets.state-ruleset-cache-unit]
 kind = "bin"
 main = "tests/state_ruleset_cache_unit.cpp"
-required_features = ["ruleset-cache-unit"]
+required_features = ["test-bins"]
 
 [targets.state-fakeip-dns-unit]
 kind = "bin"
 main = "tests/state_fakeip_dns_unit.cpp"
-required_features = ["state-fakeip-dns-unit"]
+required_features = ["test-bins"]
 
 [targets.state-unit]
 kind = "bin"
 main = "tests/state_unit.cpp"
-required_features = ["state-unit"]
+required_features = ["test-bins"]
 
 [targets.logging-unit]
 kind = "bin"
@@ -572,17 +560,17 @@ required_features = ["anytls", "test-bins"]
 [targets.httpupgrade-fixture]
 kind = "bin"
 main = "tests/httpupgrade_fixture.cpp"
-required_features = ["test-httpupgrade-fixture"]
+required_features = ["test-bins"]
 
 [targets.httpupgrade-tls-fixture]
 kind = "bin"
 main = "tests/httpupgrade_tls_fixture.cpp"
-required_features = ["test-httpupgrade-fixture", "http2-tls"]
+required_features = ["http2-tls", "test-bins"]
 
 [targets.httpupgrade-tls-stress]
 kind = "bin"
 main = "tests/httpupgrade_tls_stress.cpp"
-required_features = ["test-httpupgrade-fixture", "http2-tls"]
+required_features = ["http2-tls", "test-bins"]
 
 [targets.wireguard-noise-vectors]
 kind = "bin"
@@ -1159,32 +1147,32 @@ required_features = ["ss2022", "test-bins"]
 [targets.dns-reverse-test]
 kind = "bin"
 main = "tests/dns_reverse.cpp"
-required_features = ["test-dns-reverse"]
+required_features = ["test-bins"]
 
 [targets.dns-reverse-allocation-test]
 kind = "bin"
 main = "tests/dns_reverse_allocation.cpp"
-required_features = ["test-dns-reverse"]
+required_features = ["test-bins"]
 
 [targets.rules-private-fixture]
 kind = "bin"
 main = "tests/rules_private_fixture.cpp"
-required_features = ["test-rules-bench"]
+required_features = ["test-bins"]
 
 [targets.dns-shared-reader-capacity]
 kind = "bin"
 main = "tests/dns_shared_reader_capacity.cpp"
-required_features = ["test-dns-resource"]
+required_features = ["test-bins"]
 
 [targets.dns-shared-production-memory]
 kind = "bin"
 main = "tests/dns_shared_production_memory.cpp"
-required_features = ["test-dns-resource"]
+required_features = ["test-bins"]
 
 [targets.http-header-compat-fixture]
 kind = "bin"
 main = "tests/http_header_compat_fixture.cpp"
-required_features = ["test-http-header-fixture"]
+required_features = ["test-bins"]
 
 [test]
 discover = [

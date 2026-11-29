@@ -12,8 +12,7 @@ protocols = { path = ".." }
 [features]
 io-uring = ["protocols/io-uring"]
 dns-response = { defines = ["NEXUS_DNS_RESPONSE"], sources = ["response_coordinator.cpp"] }
-test-inspect = { defines = ["DNS_GROUP_INSPECT_EXPERIMENT"] }
-test-reverse-observation = { defines = ["NEXUS_TEST_DNS_REVERSE_OBSERVATION"], implies = ["dns/reverse"] }
+test-inspect = { defines = ["NEXUS_TEST_DNS_GROUP_INSPECT"] }
 
 [build]
 sources = [
