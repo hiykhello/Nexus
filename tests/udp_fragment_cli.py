@@ -18,7 +18,8 @@ import time
 import udp_fragment_network as net
 from anytls_test_peer import address
 from dns_rule_support import nexus_process, proxy_client, udp_client
-from socket_binding_network import client_config, client_node, server_config, REVISION
+from singbox_version import require_singbox_version
+from socket_binding_network import client_config, client_node, server_config
 from tcp_keepalive_network import reserve
 
 
@@ -37,8 +38,7 @@ def main():
             "--parent-net", net.namespace("net")], check=True)
         return
     assert net.namespace("net") != args.parent_net and net.namespace("user") != args.parent_user
-    if f"Revision: {REVISION}" not in net.command(["sing-box", "version"]).stdout:
-        raise RuntimeError("unexpected fixed peer revision")
+    require_singbox_version()
     evidence.parent.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="nexus-udp-fragment-cli-"))
     net.command(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",

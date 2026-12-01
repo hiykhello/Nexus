@@ -33,9 +33,13 @@ with tempfile.TemporaryDirectory(prefix="nexus-mptcp-tls-") as directory:
             config = root / "config.kdl"
             config.write_text(f'''schema-version 1
 role "client"
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{ {direct_options} }}
-outbound "remote" type="trojan" {{ server host="127.0.0.1" port={peer_port}; authentication {{ password-file "{root / 'password'}"; }}; tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}; {node_options} }}
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ {direct_options} }}
+  outbound "remote" type="trojan" {{ server host="127.0.0.1" port={peer_port}; authentication {{ password-file "{root / 'password'}"; }}; tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}; {node_options} }}
+}}
 routing {{ final "remote"; }}
 ''')
             failures = []

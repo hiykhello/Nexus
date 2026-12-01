@@ -295,8 +295,12 @@ def test_udp_probe_direct_and_socks5(nexus: str, root: Path) -> None:
     cfg = root / "socks5-udp.kdl"
     cfg.write_text(
         'schema-version 1\nrole "client"\n'
-        f'inbound "s5" type="socks5" {{ listen host="127.0.0.1" port={socks_port}; authentication "none"; }}\n'
-        'outbound "direct" type="direct"\n'
+        'inbounds {\n'
+        f'  inbound "s5" type="socks5" {{ listen host="127.0.0.1" port={socks_port}; authentication "none"; }}\n'
+        '}\n'
+        'outbounds {\n'
+        '  outbound "direct" type="direct"\n'
+        '}\n'
         'routing { final "direct"; }\n',
         encoding="utf-8",
     )

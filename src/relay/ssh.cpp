@@ -408,6 +408,7 @@ namespace relay {
             std::nullopt,
             options.configured() || fast_open
         };
+        factory.pinned_egress = PinnedEgress::from(options.binding);
         factory.start_context = [borrowed](OutboundContext const& env, TunnelFactory const* detour, bool direct) {
             auto fast = direct && env.direct_options ? env.direct_options->tcp_fast_open.value_or(false) : borrowed->fast_open;
             return detour ? ssh_initialize<1>(*borrowed, env, detour, direct)

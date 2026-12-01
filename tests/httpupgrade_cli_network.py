@@ -53,14 +53,18 @@ def client_config(root, front, remote, workers, dns, lower=None, **options):
     path.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{ {outbound(root, remote, **options)}
- {fast_open}
- {detour}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
-{lower_config}
-dns {{ server "remote" type="udp" host="127.0.0.1" port={dns.port}; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{ {outbound(root, remote, **options)}
+   {fast_open}
+   {detour}
+  }}
+  {lower_config}
+}}
+dns {{ servers {{ server "remote" type="udp" host="127.0.0.1" port={dns.port}; }}; }}
 routing {{ final "edge"; }}
 ''')
     return path
@@ -71,18 +75,26 @@ def server_config(root, front, workers, dns, host=HOST):
     path.write_text(f'''schema-version 1
 role "server"
 workers {workers}
-inbound "upgrade-in" type="vless" {{ listen host="127.0.0.1" port={front};
- authentication {{ user "bob" uuid-file="{root / 'uuid'}"; user "alice" uuid-file="{root / 'alice'}"; }}
- tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
- {transport_kdl(host, PATH, response=True)}
+inbounds {{
+  inbound "upgrade-in" type="vless" {{ listen host="127.0.0.1" port={front};
+   authentication {{ user "bob" uuid-file="{root / 'uuid'}"; user "alice" uuid-file="{root / 'alice'}"; }}
+   tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+   {transport_kdl(host, PATH, response=True)}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{
- server "remote" type="udp" host="127.0.0.1" port={dns.port}
- rule domain="identity.test" auth-user="alice" action="reject"
- rule domain="source.test" source-ip-cidr="127.0.0.1/32" source-port-range="1-65535" action="reject"
- rule domain="listener.test" inbound="upgrade-in" action="reject"
- rule domain="network.test" network="udp" action="reject"
+ servers {{
+   server "remote" type="udp" host="127.0.0.1" port={dns.port}
+ }}
+ rules {{
+   - domain="identity.test" auth-user="alice" action="reject"
+   - domain="source.test" source-ip-cidr="127.0.0.1/32" source-port-range="1-65535" action="reject"
+   - domain="listener.test" inbound="upgrade-in" action="reject"
+   - domain="network.test" network="udp" action="reject"
+ }}
  final "remote"
 }}
 routing {{ final "direct"; }}

@@ -26,9 +26,13 @@ for workers,timeout_ms in ((1,800),(2,800),(2,12000)):
         config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-dns {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; }}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct" {{ connect-timeout-ms {timeout_ms}; }}
+dns {{ servers {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ connect-timeout-ms {timeout_ms}; }}
+}}
 routing {{ final "direct"; }}
 ''')
         process=subprocess.Popen([binary,'run','--config',config],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)

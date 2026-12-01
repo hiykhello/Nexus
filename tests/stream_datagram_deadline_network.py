@@ -39,8 +39,12 @@ def exercise(binary, ordered):
         config=root/'config.kdl'
         config.write_text(f'''schema-version 1
 role "server"
-inbound "trojan" type="trojan" {{ listen host="127.0.0.1" port={front}; authentication {{ user "bob" password-file="{root/'password'}"; }}; tls {{ certificate-file "{root/'cert'}"; private-key-file "{root/'key'}"; }}; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "trojan" type="trojan" {{ listen host="127.0.0.1" port={front}; authentication {{ user "bob" password-file="{root/'password'}"; }}; tls {{ certificate-file "{root/'cert'}"; private-key-file "{root/'key'}"; }}; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{ servers {{ udp "resolver" host="127.0.0.1" port={dns.port}; }}; final "resolver"; strategy "ipv4_only"; disable-cache #true; }}
 routing {{ {program} final "direct"; }}
 ''')

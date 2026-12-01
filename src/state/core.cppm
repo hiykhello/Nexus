@@ -1,14 +1,13 @@
 export module state.core;
 import std;
-import functional;
 
 export namespace state {
     enum class Tier : std::uint8_t { authority = 1, lease, cache, secret };
-    enum class CommitState : std::uint8_t { accepted, visible, committed, uncertain };
+    enum class CommitState : std::uint8_t { committed, uncertain };
     enum class Stage : std::uint8_t {
         validate, directory, lock_file, lock, open, read, format, version, checksum, revision,
         stale_epoch, remove_stage, create_stage, write, sync_stage, close_stage, replace, sync_directory,
-        isolate, capacity, stopped, worker, remove_blob, remove_index, scan, digest
+        isolate, capacity, worker, remove_blob, remove_index, scan, digest
     };
 
     struct StateError {
@@ -73,7 +72,5 @@ export namespace state {
         // Serializes epoch advancement with publication. Clear/delete work
         // can be queued for the returned epoch after this call.
         [[nodiscard]] auto advance(this ClearEpoch& self) -> std::expected<std::uint64_t, StateError>;
-        auto publish(this ClearEpoch& self, std::uint64_t expected,
-                     functional::function_ref<std::expected<void, StateError>()> action) -> std::expected<void, StateError>;
     };
 }

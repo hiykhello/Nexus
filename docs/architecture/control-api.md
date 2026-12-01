@@ -1,6 +1,6 @@
 # Nexus 原生控制面与 BEVE IPC
 
-Linux CLI 提供本机控制 socket。本文后半的 HTTP/JSON 与跨平台 BEVE IPC 为设计草案。
+Linux CLI 提供本机控制 socket（Windows 提供 Named Pipe），HTTP/JSON 控制面（`/v1/*`、`/v1/ws`、`/metrics` 与内置 Web 控制台）均已实装；本文末尾的跨平台 BEVE IPC 为设计草案。
 
 ## Linux 本机控制
 
@@ -48,40 +48,36 @@ UDP 记录完整转交的 payload。统计按所有者的逻辑关联划分，�
 
 ## HTTP/JSON API
 
-采用 HTTP/1.1，远程部署可组合自研 TLS；HTTP framing 与证书校验遵守[HTTP](http.md)和[TLS](tls.md)设计。根路径为 `/v1`，路径、JSON 结构和操作均为待验证草案；API 主版本与配置/BEVE schema 分开。响应 `Content-Type: application/json`；错误形态为 `{"error":{"code":"...","message":"...","request_id":"..."}}`，不包含凭据或内部栈。未知字段/操作、状态码、分页和兼容规则须形成版本化规范和测试样本。
+采用自研 HTTP/1.1 控制面服务（`control-http` 特性启用），根路径为 `/v1`；响应 `Content-Type: application/json`，错误形态为 `{"error":{"code":"...","message":"..."}}`，不包含凭据或内部栈。所有变更类请求与读取路由均受常量时间 `Authorization: Bearer <token>` 鉴权与可选 `cors-allow-origin` 保护，禁止 URL query 传参携带 `token=`。
 
-| 方法与路径 | 拟定语义 |
+| 方法与路径 | 实装语义 |
 | --- | --- |
-| `GET /v1/status` | 返回进程实例 ID、版本、已编译/启用能力、当前路由 generation 与可公开健康状态；健康状态区分运行中和依赖可用 |
-| `GET /v1/outbounds` | 列出具名出口的类型、TCP/UDP/L3 等能力与运行状态，不返回节点凭据 |
-| `GET /v1/selectors` | 列出 selector、允许成员、当前选择与所属配置代次 |
-| `PUT /v1/selectors/{id}` | JSON `{"member":"edge","generation":"7"}`；仅对存在且允许操作的 selector 生效；代次或成员已变化时 409；成功返回新的选择。已建立会话保持原决策 |
-| `GET /v1/sessions` | 有界分页返回会话 ID、开始时间、入站、原目标与已知的域名来源、出口链、命中规则及双向字节；附快照代次/分页游标和是否还有后续页 |
-| `DELETE /v1/sessions/{id}` | 请求取消该会话，接受后 202；活动/已结束状态以会话状态或事件为准，不因已接收取消就声称资源已全部释放 |
-| `GET /v1/rules` | 按配置顺序有界分页返回当前规则的可公开表示、动作与 generation，不将索引次序当规则次序 |
-| `GET /v1/stats` | 返回进程实例、单调采样间隔、双向累计和速率、活跃会话数及受限聚合指标；各字段定义见下文 |
-| `POST /v1/config/reloads` | 对已配置的主配置发起重新加载，返回 202 和操作 ID；不接收任意路径、任意远程 URL 或秘密配置内容 |
-| `GET /v1/operations/{id}` | 返回重载进行中、成功或失败及实际提交的 generation、可公开诊断；操作状态有界保留并可过期 |
-| `GET /v1/events?topics=stats,sessions,operations` | Server-Sent Events（SSE）流；事件 `id`、`event`、JSON `data` 含实例与序号，供经授权的客户端接收有界更新 |
+| `GET /v1/health` | 返回 `{"status":"ok","instance":"..."}` 轻量健康探活 |
+| `GET /v1/status` | 返回进程实例 ID、监听器、上下行累计字节与活动连接数汇总；支持 `?stream=1` SSE 实时流 |
+| `GET /v1/mode` / `PUT /v1/mode` | 读取或切换全局出站模式（`rule` / `global` / `direct` 及可选 `outbound`） |
+| `GET /v1/outbounds` | 列出策略组及成员类型、选中项、健康状态与探活延迟，不返回节点凭据 |
+| `PUT /v1/groups/{tag}` | JSON `{"member":"edge"}` 或 `{"auto":true}` 切换策略组选择（自动组支持临时覆盖与恢复自动优选）；已建立会话保持原决策 |
+| `POST /v1/groups/{tag}/probe` | 异步触发指定策略组的成员探活，返回 `202 Accepted` |
+| `POST /v1/outbounds/{tag}/probe` | 对指定具名出站执行实时延迟探活 |
+| `GET /v1/connections` | 返回活动连接快照（支持 `?stream=1` SSE 实时流） |
+| `GET /v1/connections/{id}` | 查询指定数值 ID 的活动连接详情 |
+| `DELETE /v1/connections` / `DELETE /v1/connections/{id}` | 关闭全部或单个活动连接 |
+| `GET /v1/rules` | 按配置顺序返回当前路由规则的公开摘要（`index`/`type`/`action`/`target`/`summary`） |
+| `GET /v1/dns/query` | 执行实时 DNS 查询（`?name=...&type=A&server=...`） |
+| `GET /v1/logs` | 读取增量/筛选日志缓冲，支持 `?stream=1` SSE 实时流 |
+| `GET /v1/events` | 按游标（`?cursor=0`）拉取控制面操作与选择事件 |
+| `GET /v1/diagnostics` | 返回控制面鉴权/拒绝/超时与监听器诊断统计 |
+| `POST /v1/log-level` | 动态调整全局或单域日志级别（`{"domain":"global","level":"debug"}`） |
+| `POST /v1/reload` | 异步触发主配置重载，返回 `202 Accepted`；不接收任意路径或远程 URL |
+| `POST /v1/cache/fakeip/flush` | 清空运行中 FakeIP 映射表 |
+| `POST /v1/state/clear-cache` | 清理指定范围缓存（`all` / `dns` / `rulesets` / `fakeip`） |
+| `POST /v1/network-change` | 通知宿主网络切换并触发相关探活/刷新 |
 | `GET /v1/ws` | 多路复用 RFC 6455 WebSocket 实时流（`logs` / `connections` / `metrics`），与既有 SSE 路由 100% 共存 |
+| `GET /metrics` | OpenMetrics 低基数指标端点（需同时启用 `metrics-openmetrics` 特性与 `metrics=#true`） |
 
-selector 请求使用 generation 避免从旧页面修改新配置；同一 selector 的变更串行化，成功响应是提交后的值。`POST` 接受只表示排队，具体结果以 operation 状态为准。重载先解析、校验和编译候选，再按[路由引擎](routing-engine.md)发布；成功记录已提交 generation，失败保留旧规则。路由快照和系统网络修改不自动组成全局事务；操作状态须区分整体成功、失败/回滚和恢复仍需处理，不能在网络状态未恢复时只报告路由已更新。
+策略组变更串行化发布；重载先解析、校验和编译候选，再按[路由引擎](routing-engine.md)原子发布，失败保留旧规则。路径参数仅做一次严格 URL 解码并限定长度，绝不作为文件路径使用。
 
-分页 token 绑定进程实例、查询条件与可用的有限快照，限制创建成本和过期时间；并发变化可采用固定短期快照或明确标注弱一致，不承诺无成本全局一致。过期 token 应返回明确错误，客户端重新查询。路径参数只做一次正确 URL 解码并限定长度，不能作为文件路径。规则和会话读取都受独立的敏感信息权限控制。
-
-示例状态与统计响应如下，字段和数值仅用于说明（`instance_id` 在进程重启时变化）：
-
-```json
-{"instance_id":"example-instance","version":"0.0.0-dev","route_generation":"7","capabilities":["sessions.read","stats.read","selectors.write"]}
-```
-
-```json
-{"instance_id":"example-instance","sample_interval_ms":1000,"upload_bytes_total":"1250000","download_bytes_total":"8400000","upload_bytes_per_second":1024.0,"download_bytes_per_second":4096.0,"active_sessions":3}
-```
-
-所有可能超过 JavaScript 安全整数范围的累计字节、代次与序号在 JSON 中编码为十进制字符串；小范围的会话数量和采样间隔使用 JSON 整数，速率为有限非负数，单位 B/s。拒绝无法精确解析的输入、负数和超范围数值。不同进程实例的计数/代次不能直接比较；这只是示意性 wire 约定，其他响应字段、状态码和版本兼容需实现后固定。
-
-SSE 客户端用支持自定义请求头的 `fetch` 流发送 Bearer token，而不是把秘密放入 URL；每条事件的序号使客户端能够检测丢失或重连。首版不保证事件历史重放，断线或发现序号缺口后调用快照 API 重建状态；`Last-Event-ID` 不意味着历史一定可用。慢消费者合并中间统计快照或断开，不能无限排队。多通道订阅优先走下文 `GET /v1/ws` 多路复用 WebSocket，并与既有 SSE 路由保持完全兼容。
+SSE 客户端通过支持自定义请求头的 `fetch` 流发送 Bearer token，禁止把秘密放入 URL；多通道订阅优先走下文 `GET /v1/ws` 多路复用 WebSocket，并与既有 SSE 路由保持完全兼容。
 
 ### 多路复用 RFC 6455 WebSocket（`GET /v1/ws`）
 

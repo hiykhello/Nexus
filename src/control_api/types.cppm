@@ -74,6 +74,26 @@ export namespace control_api {
         std::string summary;
     };
 
+    struct ComponentHealth {
+        std::string state = "disabled";
+        bool healthy = true;
+        std::size_t count = 0;
+        std::string detail;
+    };
+
+    struct RuntimeComponents {
+        ComponentHealth listeners{.state = "running", .healthy = true, .count = 0, .detail = {}};
+        ComponentHealth dns{.state = "disabled", .healthy = true, .count = 0, .detail = {}};
+        ComponentHealth tun{.state = "disabled", .healthy = true, .count = 0, .detail = {}};
+    };
+
+    struct ReloadSummary {
+        std::uint64_t last_operation_id = 0;
+        std::string last_state;
+        bool restart_required = false;
+        std::vector<std::string> restart_reasons;
+    };
+
     struct ControlSnapshot {
         std::string instance;
         unsigned workers = 1;
@@ -88,5 +108,7 @@ export namespace control_api {
         std::vector<RuleMetric> rules;
         std::string route_mode = "rule";
         std::string global_outbound;
+        RuntimeComponents components{};
+        ReloadSummary reload{};
     };
 }

@@ -40,13 +40,17 @@ def check_masque(binary, peer_binary):
             config = root / "config.kdl"
             config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="masque" {{
-    server host="{host}" port={port}
-    authority "localhost"
-    authentication {{ bearer-file "{token}"; }}
-    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="masque" {{
+      server host="{host}" port={port}
+      authority "localhost"
+      authentication {{ bearer-file "{token}"; }}
+      tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')
@@ -84,29 +88,37 @@ def check_tun(binary):
         edge = root / "edge.kdl"
         edge.write_text(f'''schema-version 1
 role "server"
-inbound "edge" type="vless" {{
-    listen host="127.0.0.1" port={edge_port}
-    authentication {{ user "test" uuid-file="{uuid}"; }}
-    tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+inbounds {{
+  inbound "edge" type="vless" {{
+      listen host="127.0.0.1" port={edge_port}
+      authentication {{ user "test" uuid-file="{uuid}"; }}
+      tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         config = root / "config.kdl"
         config.write_text(f'''schema-version 1
 role "client"
-inbound "tun" type="tun" {{
-    interface-name "{MARKER}"
-    inet4-address "198.51.100.1/32"
-    inet6-address "2001:db8:2::1/128"
-    endpoint-independent-nat #true
+inbounds {{
+  inbound "tun" type="tun" {{
+      interface-name "{MARKER}"
+      inet4-address "198.51.100.1/32"
+      inet6-address "2001:db8:2::1/128"
+      endpoint-independent-nat #true
+  }}
 }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{
-    server host="127.0.0.1" port={edge_port}
-    packet-encoding "fixed"
-    authentication {{ uuid-file "{uuid}"; }}
-    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{
+      server host="127.0.0.1" port={edge_port}
+      packet-encoding "fixed"
+      authentication {{ uuid-file "{uuid}"; }}
+      tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

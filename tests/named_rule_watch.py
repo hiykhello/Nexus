@@ -26,18 +26,24 @@ def configure(root, selected, fallback, upstream, timeout=3000):
     config = root / "nexus.kdl"
     config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
-outbound "direct" type="direct" {{ inet4-bind-address "127.0.0.4"; }}
-outbound "edge" type="trojan" {{
-  server host="upstream.test" port={upstream}
-  bootstrap-resolver "fallback"
-  detour "direct"
-  authentication {{ password-file "{root / 'password'}"; }}
-  tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ inet4-bind-address "127.0.0.4"; }}
+  outbound "edge" type="trojan" {{
+    server host="upstream.test" port={upstream}
+    bootstrap-resolver "fallback"
+    detour "direct"
+    authentication {{ password-file "{root / 'password'}"; }}
+    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
 }}
 dns {{
-  server "fallback" type="udp" host="127.0.0.1" port={fallback.port}
-  server "selected" type="udp" host="127.0.0.1" port={selected.port}
+  servers {{
+    server "fallback" type="udp" host="127.0.0.1" port={fallback.port}
+    server "selected" type="udp" host="127.0.0.1" port={selected.port}
+  }}
   final "fallback"; strategy "ipv4_only";
 }}
 http-clients {{
@@ -52,12 +58,16 @@ def detour(root, upstream):
     config = root / "trojan.kdl"
     config.write_text(f'''schema-version 1
 role "server"
-inbound "edge" type="trojan" {{
-  listen host="127.0.0.1" port={upstream}
-  authentication {{ user "update" password-file="{root / 'password'}"; }}
-  tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+inbounds {{
+  inbound "edge" type="trojan" {{
+    listen host="127.0.0.1" port={upstream}
+    authentication {{ user "update" password-file="{root / 'password'}"; }}
+    tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+  }}
 }}
-outbound "direct" type="direct" {{ inet4-bind-address "127.0.0.3"; }}
+outbounds {{
+  outbound "direct" type="direct" {{ inet4-bind-address "127.0.0.3"; }}
+}}
 routing {{ final "direct"; }}
 ''')
     return config

@@ -49,8 +49,10 @@ inbounds {{
  socks5 "bob" {{ listen host="127.0.0.1" port={ports[1]}; authentication "password" username="bob" password-file="{password}"; }}
  socks5 "anonymous" {{ listen host="127.0.0.1" port={ports[2]}; authentication "none"; }}
 }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{ rulesets {{ "users" path="rules.kdl" format="kdl"; }}; rules {{ - rule-set="users" to="reject"; }}; final "direct"; }}
 ''')
     server=subprocess.Popen([binary,'run','--config',root/'config.kdl'],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)

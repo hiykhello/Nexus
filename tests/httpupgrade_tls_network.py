@@ -13,7 +13,8 @@ import subprocess
 import tempfile
 import threading
 
-from grpc_network import REVISION, UUID, PAYLOAD, box, exact, free_port, origin
+from grpc_network import UUID, PAYLOAD, box, exact, free_port, origin
+from singbox_version import require_singbox_version
 from grpc_tls_network import certificates, untouched_target
 
 PATH = "/nexus-upgrade"
@@ -315,8 +316,7 @@ def main():
     parser.add_argument("--epoll-only", action="store_true")
     args = parser.parse_args()
     peer = args.peer.resolve()
-    if f"Revision: {REVISION}" not in subprocess.run([peer, "version"], capture_output=True, text=True, check=True).stdout:
-        raise RuntimeError("unexpected fixed HTTPUpgrade peer")
+    require_singbox_version(peer)
     binary = args.fixture.resolve()
     with tempfile.TemporaryDirectory(prefix="nexus-httpupgrade-tls-") as directory:
         root = pathlib.Path(directory)

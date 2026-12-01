@@ -142,7 +142,7 @@ namespace cli {
             };
             auto is_singleton = [](std::string_view name) noexcept -> bool {
                 return name == "schema-version" || name == "role" || name == "workers" || name == "state" ||
-                       name == "control" || name == "log" || name == "certificate" || name == "memory-watchdog" ||
+                       name == "control" || name == "log" || name == "certificate" || name == "services" ||
                        name == "shutdown-grace-ms" || name == "sessions-per-listener" || name == "tcp-splice-pipes" || name == "ntp";
             };
             bool strip_tun = false, ov_has_tun = false, strip_inbounds = false;
@@ -159,16 +159,14 @@ namespace cli {
                         else if (c.name == "strip-inbounds") strip_inbounds = *b;
                         else return std::unexpected("unsupported host-override directive: " + c.name);
                     }
-                } else if (n.name == "inbound") { if (is_tun(n)) ov_has_tun = true; ov_inbounds.push_back(std::move(n)); }
-                else if (n.name == "inbounds") {
+                } else if (n.name == "inbounds") {
                     if (n.tag || !n.arguments.empty() || !n.properties.empty()) return std::unexpected("host-override: invalid inbounds block");
                     for (auto& c : n.children) { if (is_tun(c)) ov_has_tun = true; ov_inbounds.push_back(std::move(c)); }
                 } else if (is_singleton(n.name)) ov_singletons.push_back(std::move(n));
                 else ov_others.push_back(std::move(n));
             }
-            if (strip_inbounds) std::erase_if(*base_doc, [](auto const& n) { return n.name == "inbound" || n.name == "inbounds"; });
+            if (strip_inbounds) std::erase_if(*base_doc, [](auto const& n) { return n.name == "inbounds"; });
             else if (strip_tun || ov_has_tun) {
-                std::erase_if(*base_doc, [&](auto const& n) { return n.name == "inbound" && is_tun(n); });
                 for (auto& n : *base_doc) if (n.name == "inbounds") std::erase_if(n.children, is_tun);
             }
             for (auto& s : ov_singletons) {
@@ -182,7 +180,6 @@ namespace cli {
             for (auto& in : ov_inbounds) {
                 auto name = in_name(in); bool replaced = false;
                 if (!name.empty()) for (auto& n : *base_doc) {
-                    if (n.name == "inbound" && in_name(n) == name) { n = canonical_in(std::move(in)); replaced = true; break; }
                     if (n.name == "inbounds") {
                         for (auto& c : n.children) if (in_name(c) == name) { c = std::move(in); replaced = true; break; }
                         if (replaced) break;
@@ -268,8 +265,6 @@ namespace cli {
                         n.name=="log" || n.name=="state" || n.name=="workers" || n.name=="http-clients") {
                         if (auto [it,ok]=singletons.emplace(n.name,fname); !ok)
                             return std::unexpected(std::format("duplicate {} block in {} (already defined in {})",n.name,fname,it->second));
-                    } else if (n.name=="inbound" || n.name=="outbound") {
-                        if (auto ok=check_named(n.name=="inbound" ? inbounds : outbounds,n.name,n); !ok) return std::unexpected(std::move(ok.error()));
                     } else if (n.name=="inbounds" || n.name=="outbounds") {
                         for (auto const& c : n.children) {
                             if (n.name=="outbounds" && (c.name=="auto-detect-interface" || c.name=="interface" ||
@@ -296,16 +291,6 @@ namespace cli {
             config.masque_outbounds,config.wireguard_outbounds,config.ssh_outbounds,config.naive_outbounds,
             config.openvpn_outbounds,config.openconnect_outbounds,config.tailscale_outbounds,config.tcp_proxy_outbounds);
         return names;
-    }
-
-    auto relay_rule_format(config::RuleFormat format) noexcept -> relay::RuleFormat {
-        using C = config::RuleFormat; using R = relay::RuleFormat;
-        switch (format) {
-        case C::kdl: return R::kdl; case C::beve: return R::beve; case C::srs: return R::srs;
-        case C::nxmm: return R::nxmm; case C::json: return R::json; case C::domain_list: return R::domain_list;
-        case C::ipcidr_list: return R::ipcidr_list; case C::classical: return R::classical; case C::adguard: return R::adguard;
-        }
-        std::unreachable();
     }
 
     auto rule_input_format(config::RuleFormat format) noexcept -> rules::InputFormat {
@@ -382,8 +367,8 @@ namespace cli {
         RouteFiles result;
         if(!config.ordered_tcp)return result;
 
-        std::filesystem::path cache_dir = !input.cache_dir().empty() ? input.cache_dir() :
-            (config.state && !config.state->cache_directory.empty() ? std::filesystem::path(config.state->cache_directory) : std::filesystem::path{});
+        std::filesystem::path cache_dir = (config.state && !config.state->cache_directory.empty())
+            ? std::filesystem::path(config.state->cache_directory) : std::filesystem::path{};
         std::uint64_t nxmm_max_bytes = config.state ? config.state->ruleset_cache_max_bytes : rules::max_input_bytes;
         auto mapped_budget = static_cast<std::size_t>(std::min<std::uint64_t>(
             std::max<std::uint64_t>(rules::max_input_bytes, nxmm_max_bytes), std::numeric_limits<std::uint32_t>::max()));

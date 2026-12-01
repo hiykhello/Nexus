@@ -65,10 +65,14 @@ rule type="and" {{
     (root/'server.kdl').write_text(f'''schema-version 1
 role "server"
 workers 2
-dns {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; }}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+dns {{ servers {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{ rulesets {{ "block" path="block.kdl" format="kdl"; }}; rules {{ - rule-set="block" to="reject"; }}; final "direct"; }}
 ''')
     stop = threading.Event(); queries = []; errors = []; packets = []

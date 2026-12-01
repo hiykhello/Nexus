@@ -31,27 +31,27 @@ flowchart LR
 - 跨线程只传拥有所有权的消息或稳定只读快照，不传借用视图、socket 引用、协程帧地址或未受保护的可变状态。消息队列按项数和字节有界，有明确满队列、唤醒、关闭和丢弃语义；唤醒不能丢失，消费者退出前必须排空或明确拒绝。后台完成使用 worker/任务 ID 与代次检查，关闭后迟到结果不能访问已销毁对象。实际投递 API 和可跨线程关闭的行为以固定 Corosio 版本实测为准。
 - CPU 重计算、同步文件、系统 DNS 和数据库不能阻塞网络 worker。前者由有界工作服务承接，数据库由专门 owner 串行访问。系统 `getaddrinfo` 不能保证可中断：取消等待不表示任务已经停止，其配额、内存及 worker 服务必须存活至真正完成；全局线程和队列上限不能随网络 worker 数线性无界增长。Corosio 当前 resolver 使用 context 的线程池，多个 context 的线程数和生命周期必须测量并受总预算约束，不能假定天然共享。
 
-固定 Corosio 版本在 POSIX 下的阻塞线程池按 `io_context` 分配，默认一个线程，首次提交工作时启动；`io_context_options::thread_pool_size` 最小为 1，常规 resolver 和部分文件 I/O 共享该 context 的池。GCC 16/Linux epoll 的受控 `getaddrinfo` 门闩测试使用三个 context、每个三个请求：默认设置下同时有三个调用进入，设置每池两个线程后同时有六个进入，所有请求释放后完成。测试证明此场景下的调用并发，不证明线程创建失败、取消、公平性或跨 context 共享池能力。由此推论：不能直接为每个网络 worker 默认启用系统 resolver 并声称存在独立于 worker 数的全局线程预算；必须设计集中式解析服务，或明确将各 context 池计入总预算并限制 worker 数。
+固定 Corosio 版本在 POSIX 下的阻塞线程池按 `io_context` 分配，默认一个线程，首次提交工作时启动；`io_context_options::thread_pool_size` 最小为 1，常规 resolver 和部分文件 I/O 共享该 context 的池。Linux (Clang llvm@23.1.6) epoll 的受控 `getaddrinfo` 门闩测试使用三个 context、每个三个请求：默认设置下同时有三个调用进入，设置每池两个线程后同时有六个进入，所有请求释放后完成。测试证明此场景下的调用并发，不证明线程创建失败、取消、公平性或跨 context 共享池能力。由此推论：不能直接为每个网络 worker 默认启用系统 resolver 并声称存在独立于 worker 数的全局线程预算；必须设计集中式解析服务，或明确将各 context 池计入总预算并限制 worker 数。
 
 Mixed 会话持有 stop source，关闭时请求停止并关闭各 I/O owner；握手、HTTP 上传/排空和两方向转发共享停止令牌。转发使用 Capy `quitter`，正常完成由回调计数，异常或停止回调关闭会话；每个任务持有共享会话直至完成。单、双 worker 的活跃 SOCKS 转发停止回归验证两端关闭和重启，半关闭、HTTP 上传及经 VLESS 互通对端的 Mixed 转发回归通过。VLESS/SS 入站的两个转发子任务使用同一停止令牌和 `quitter`，各自完成或停止时由回调计数；父协程不绑定该令牌，等待子任务排空后才释放借用的连接对象。VLESS 真实连接停止、异常注入、链式出站、背压和半关闭，以及 SS 单/双 worker 互通、活动连接停止和半关闭已验证。VLESS/SS 出站连接各自拥有停止源，连接阶段通过 `quitter` 传播停止；传输入口检查停止状态，取消仍显式通知 resolver、socket 和 relay。 代理直连候选现在共享会话启动后的 10 秒绝对连接 deadline；deadline 通过 Corosio timeout 取消挂起 connect，并在超时或错误后关闭目标 socket。真实 VLESS 挂起 TLS 握手后停止不再尝试后续候选，SS 的 DNS 超时和活动会话停止互通通过。受控系统解析器测试对 VLESS 和 SS 出站分别验证单、双 worker：会话超时后其他握手仍可进行，停止等待阻塞解析返回再完成。系统 resolver 的阻塞调用仍可能延迟停止。
 
-固定版本的初步实测：`nexus-io-threads-test` 在 GCC 16、Linux 的 epoll 和 io_uring 下，通过四个生产线程向一个持有 work guard 的 worker 投递 1000 个独立协程，验证全部执行且运行于该 context；还验证空闲机会后的跨线程唤醒、释放 guard 后排空，以及 `stop()` 保留队列、`restart()` 后执行。io_uring 在沙箱外运行。测试使用裸 coroutine handle 的一次性独立任务，不覆盖被其他协程等待的 continuation、生产队列、resolver、投递与销毁竞态或所有调度交错；`stop()` 不是排空完成信号。
+固定版本的初步实测：`nexus-io-threads-test` 在 Clang (llvm@23.1.6)、Linux 的 epoll 和 io_uring 下，通过四个生产线程向一个持有 work guard 的 worker 投递 1000 个独立协程，验证全部执行且运行于该 context；还验证空闲机会后的跨线程唤醒、释放 guard 后排空，以及 `stop()` 保留队列、`restart()` 后执行。io_uring 在沙箱外运行。测试使用裸 coroutine handle 的一次性独立任务，不覆盖被其他协程等待的 continuation、生产队列、resolver、投递与销毁竞态或所有调度交错；`stop()` 不是排空完成信号。
 
-当前单 worker 路径在 GCC 16/Linux io_uring 下经过单 CPU 亲和性测试：启动、一次 `poll` 和停止前后，`/proc/self/task` 中的用户态线程数没有增加。该测试没有启动 DNS、连接或其他后台任务，不能推断整个进程在所有工作负载下始终单线程；多 worker 尚未实现。
+当前单 worker 路径在 Linux (Clang llvm@23.1.6) io_uring 下经过单 CPU 亲和性测试：启动、一次 `poll` 和停止前后，`/proc/self/task` 中的用户态线程数没有增加。该测试没有启动 DNS、连接或其他后台任务，不能推断整个进程在所有工作负载下始终单线程；多 worker 尚未实现。
 
 Linux 代理主配置顶层 `workers` 缺省为 `1`，并支持显式整数（上限随宿主可用并行度动态确定，移除旧的硬编码 `1..16` 限制）、`"auto"`、`"max"`、`"max-N"` 及可选上限属性 `max=M`。多 worker 为每个线程构建独立 context、`SO_REUSEPORT` 监听器与动态每 worker 出站表，共享全局会话配额；规则和认证配置在启动前复制，公开控制方法由一个协调线程调用。worker 发生未预期退出时停止其他 worker 并通过 `healthy()` 通知 CLI，CLI 报错退出；停止会等待每个 worker 完成取消并 join。系统解析池仍是每 context 一份，线程数随 worker 数增加；当前尚无独立于 worker 数的全局解析池。多 worker VLESS 共享不可变的启动快照，每条隧道拥有快照引用并创建独立 TLS 状态。全仓当前统一以 Clang（`llvm@23.1.6`）+ 静态 `libc++` 在 `epoll` / `io_uring` 下持续回归覆盖多 worker SOCKS/Mixed/HTTP/VLESS/SS-2022 并发转发、会话配额回收、握手期限、端口冲突重试、启动中途故障回滚与热重载。
 
 Linux 监听器通过 Corosio 公开的原生句柄设置 `SO_REUSEPORT`，系统调用错误直接经 `expected` 返回。第二个 worker 的选项设置注入 `EACCES` 时，错误码正确返回，资源回到基线，同一服务器对象与端口可重启并完成 SOCKS 握手。
 
-监听运行中收到 `ECONNABORTED` 时重新接受连接，其他 accept 错误仍报告 worker 故障。GCC 16/io_uring 单、双 worker 注入一次该错误后服务保持健康、后续 SOCKS 协商成功；单、双 worker 注入 `EIO` 则报告故障并在停止后恢复资源。双 worker 测试不保证后续连接分配到发生故障的同一 worker。
+监听运行中收到 `ECONNABORTED` 时重新接受连接，其他 accept 错误仍报告 worker 故障。Linux io_uring (Clang llvm@23.1.6) 单、双 worker 注入一次该错误后服务保持健康、后续 SOCKS 协商成功；单、双 worker 注入 `EIO` 则报告故障并在停止后恢复资源。双 worker 测试不保证后续连接分配到发生故障的同一 worker。
 
-每个服务器实例保存首个报告的运行期故障类型及可用的原始系统错误码，跨 worker 通过互斥锁发布，不依赖共享的进程级最后错误。记录在停止后保留，下次有效启动时清除；故障类型的固定描述不分配，CLI 需要系统消息时才格式化。GCC 16/io_uring 在单、双 worker 注入 accept `EIO`，验证类型、系统码、停止保留、重启清除及 CLI 输出；同时发生多个故障时以先取得锁的报告为准。双 worker 屏障同步注入 `EIO` 和 `ENOSPC` 的 20 次回归验证了读取的错误在停止后不变、资源回收与重启；测试未独立测量抢锁顺序，也不是长期高负载测试。
+每个服务器实例保存首个报告的运行期故障类型及可用的原始系统错误码，跨 worker 通过互斥锁发布，不依赖共享的进程级最后错误。记录在停止后保留，下次有效启动时清除；故障类型的固定描述不分配，CLI 需要系统消息时才格式化。Linux io_uring (Clang llvm@23.1.6) 在单、双 worker 注入 accept `EIO`，验证类型、系统码、停止保留、重启清除及 CLI 输出；同时发生多个故障时以先取得锁的报告为准。双 worker 屏障同步注入 `EIO` 和 `ENOSPC` 的 20 次回归验证了读取的错误在停止后不变、资源回收与重启；测试未独立测量抢锁顺序，也不是长期高负载测试。
 
 ## 监听、流归属与共享状态
 
 Linux TCP 首个多 worker 原型优先评估每 worker 一个 `SO_REUSEPORT` 监听 socket，由内核分发新连接；这是候选而非已验证的最终选择。须继续验证启动/关闭和失败回滚语义；如无法满足则评估单 listener 接受后安全移交原生 FD；不得跨 context 移动已登记的 Corosio socket 而没有明确支持。`port=0` 时首个绑定确定端口，其他 worker 加入同一端口，任一步失败必须撤销全部监听并报告失败；不同平台分别选择可验证的接入方式。Linux 允许多个同端口 socket 使用 `SO_REUSEPORT`，不保证所有工作负载均匀或延迟最优：[socket(7)](https://man7.org/linux/man-pages/man7/socket.7.html)。
 
-固定 Corosio 的 `tcp_acceptor::set_option(socket_option::reuse_port(true))` 可在绑定前设置该选项。GCC 16/Linux 本地测试以首个监听器绑定端口 0，再将第二个独立 context 绑定到所分配的同一端口；epoll 和 io_uring 各完成 128 次顺序 TCP 连接、返回 worker 标记，并由各 owner 关闭监听器和排空 accept。两次样本均观察到两个 worker 收到连接，不保证公平性或负载下的分布。尚未验证启动中途失败回滚、代理会话、并发背压或完整生产停机。
+固定 Corosio 的 `tcp_acceptor::set_option(socket_option::reuse_port(true))` 可在绑定前设置该选项。Linux (Clang llvm@23.1.6) 本地测试以首个监听器绑定端口 0，再将第二个独立 context 绑定到所分配的同一端口；epoll 和 io_uring 各完成 128 次顺序 TCP 连接、返回 worker 标记，并由各 owner 关闭监听器和排空 accept。两次样本均观察到两个 worker 收到连接，不保证公平性或负载下的分布。尚未验证启动中途失败回滚、代理会话、并发背压或完整生产停机。
 
 TUN、UDP、QUIC 和 FakeIP 不能简单套用 TCP 连接接入：每个有状态流的报文和回包必须路由到相同 owner，分片键与 NAT、映射、回包过滤及重绑定语义一致；队列重排、丢包、worker 退出及分片数变化需单独设计。FakeIP 地址分配和持久状态需要全局唯一 owner 或已证明的分区规则，不能使用各 worker 独立分配池。
 
@@ -65,9 +65,9 @@ DNS 首版可每 worker 持有自己的 `AddressCache` 和在途登记，避免�
 
 协调器先停止接纳并阻止新任务，再向所有 owner 发取消/关闭，等待网络协程、后台结果与资源回收；最后停止事件循环、join worker，再销毁 context 和共享状态。阻塞系统调用无法取消时，不承诺固定时间内完全退出；如需有界退出，必须另行定义进程级策略而非提前销毁仍被访问的对象。启动中途失败须按相反顺序回滚；工作线程异常须汇报协调器、停止受影响服务并完成资源回收，不能无声退出。
 
-代理使用可共享的 `SessionQuota` 租约管理 64 个会话额度：原子计数限制成功预留数，租约随会话最后一个 owner 及其资源释放，跨线程争用测试覆盖上限、移动和释放；多 worker 共享同一个进程内 quota。GCC 16 epoll 和 io_uring 下既有并发转发、64 会话、超额拒绝和回收测试通过。此前 io_uring 测试失败时，系统调用跟踪观察到测试客户端的 connect/recv 返回 EINTR；测试现处理 EINTR 和短读后回归通过。这解释了跟踪到的失败，不能证明所有此前失败均同因或覆盖所有 io_uring 竞态。
+代理使用可共享的 `SessionQuota` 租约管理 64 个会话额度：原子计数限制成功预留数，租约随会话最后一个 owner 及其资源释放，跨线程争用测试覆盖上限、移动和释放；多 worker 共享同一个进程内 quota。Clang (llvm@23.1.6) epoll 和 io_uring 下既有并发转发、64 会话、超额拒绝和回收测试通过。此前 io_uring 测试失败时，系统调用跟踪观察到测试客户端的 connect/recv 返回 EINTR；测试现处理 EINTR 和短读后回归通过。这解释了跟踪到的失败，不能证明所有此前失败均同因或覆盖所有 io_uring 竞态。
 
-代理分离启动的 accept、握手、转发和 HTTP 上传/排空任务配置显式异常回调：会话任务异常关闭会话，accept 任务异常使该 worker 退出；避免 Capy 默认异常处理终止进程。回调与会话都由所属 worker 驱动，其他在途协程持有会话直至取消完成。GCC 16/io_uring 双 worker 注入一次 accept `EIO`，验证 `healthy()` 报故障、停止后 FD/线程恢复及同端口重启；SOCKS 配额、Mixed 和 HTTP 上传回归通过。独立 Capy/Corosio 测试在 epoll 和 io_uring 下令分离协程抛出 `std::runtime_error`，验证错误回调在所属 context 运行且其他任务仍完成。测试专用构建在监听成功、设置运行状态后、启动 accept 协程前抛异常，验证单 worker 与第二个 worker 的回滚、同端口重启及 SOCKS 握手；这验证项目异常回滚路径，并不模拟第三方启动内部的异常。同一测试构建还在读取首字节后的握手协程内抛异常：单、双 worker 下连续 70 个失败会话均关闭，预先进入握手的另一会话仍能完成认证协商，服务保持健康，停止后 FD/线程回到基线；双 worker 不保证会话分布到不同 worker。尚未在 accept、转发或 HTTP 协程内直接注入异常，也未覆盖启动时分配失败和其他竞态。
+代理分离启动的 accept、握手、转发和 HTTP 上传/排空任务配置显式异常回调：会话任务异常关闭会话，accept 任务异常使该 worker 退出；避免 Capy 默认异常处理终止进程。回调与会话都由所属 worker 驱动，其他在途协程持有会话直至取消完成。Linux io_uring (Clang llvm@23.1.6) 双 worker 注入一次 accept `EIO`，验证 `healthy()` 报故障、停止后 FD/线程恢复及同端口重启；SOCKS 配额、Mixed 和 HTTP 上传回归通过。独立 Capy/Corosio 测试在 epoll 和 io_uring 下令分离协程抛出 `std::runtime_error`，验证错误回调在所属 context 运行且其他任务仍完成。测试专用构建在监听成功、设置运行状态后、启动 accept 协程前抛异常，验证单 worker 与第二个 worker 的回滚、同端口重启及 SOCKS 握手；这验证项目异常回滚路径，并不模拟第三方启动内部的异常。同一测试构建还在读取首字节后的握手协程内抛异常：单、双 worker 下连续 70 个失败会话均关闭，预先进入握手的另一会话仍能完成认证协商，服务保持健康，停止后 FD/线程回到基线；双 worker 不保证会话分布到不同 worker。尚未在 accept、转发或 HTTP 协程内直接注入异常，也未覆盖启动时分配失败和其他竞态。
 
 ## 验证和迁移顺序
 

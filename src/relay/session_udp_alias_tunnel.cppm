@@ -4,6 +4,7 @@ import std;
 import capy;
 import corosio;
 import containers.lru_slab;
+import containers.swiss_group;
 import net.datagram_frame;
 import net.lazy_readers;
 import relay.request_backend;
@@ -22,7 +23,6 @@ import :session_interface;
 import :session_udp_types;
 
 namespace relay::session_udp_detail {
-#ifdef NEXUS_ENABLE_SOCKS_UDP
 #ifdef NEXUS_ENABLE_FAKEIP
     struct UotAliasTunnels {
         static constexpr std::size_t limit = alias_udp_slots;
@@ -37,18 +37,13 @@ namespace relay::session_udp_detail {
 
         struct AliasKeyHash {
             auto operator()(AliasKey const& k) const noexcept -> std::size_t {
-                std::uint64_t h = 14695981039346656037ull;
-                auto mix = [&](std::uint64_t v) noexcept { h = (h ^ v) * 1099511628211ull; };
-                auto mix_peer = [&](socks5::UdpPeer const& p) noexcept {
-                    mix((static_cast<std::uint64_t>(p.address_type) << 16) | p.port);
-                    std::uint64_t a = 0, b = 0;
-                    std::memcpy(&a, p.address.data(), 8); mix(a);
-                    if (p.address_type == 4) { std::memcpy(&b, p.address.data() + 8, 8); mix(b); }
+                auto hash_peer = [](socks5::UdpPeer const& p) noexcept -> std::uint64_t {
+                    return containers::mul_mix64(
+                        containers::fast_hash_u64((static_cast<std::uint64_t>(p.address_type) << 16) | p.port),
+                        containers::fast_hash_bytes(std::span<std::uint8_t const>(p.address.data(), p.address_type == 4 ? 16u : 8u)));
                 };
-                mix(static_cast<std::uint64_t>(k.outbound));
-                mix_peer(k.alias);
-                mix_peer(k.target);
-                return static_cast<std::size_t>(h ^ (h >> 32));
+                auto h = containers::mul_mix64(containers::fast_hash_u64(static_cast<std::uint64_t>(k.outbound)), hash_peer(k.alias));
+                return static_cast<std::size_t>(containers::mul_mix64(h, hash_peer(k.target)));
             }
         };
 
@@ -362,5 +357,4 @@ namespace relay::session_udp_detail {
         -> capy::task<capy::results<>>;
     auto uot_reader(Session& session, socks5::UdpIngress& ingress, UotState& state, std::size_t index)
         -> capy::task<capy::results<>>;
-#endif
 }

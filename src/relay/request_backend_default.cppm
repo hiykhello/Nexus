@@ -1,3 +1,3 @@
-// Common request types remain available without the experimental FakeIP path.
+// Common request types when FakeIP is disabled.
 export module relay.request_backend;
 export import socks5;

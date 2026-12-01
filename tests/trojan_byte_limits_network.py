@@ -9,7 +9,7 @@ import tempfile
 
 from detour_network import running, socks
 from dns_rule_support import free_port, nexus_process
-from hy2_outbound_singbox import REVISION
+from singbox_version import require_singbox_version
 from principal_limits_network import usage
 from udp_bind_port_network import certificate
 
@@ -25,13 +25,17 @@ def check(binary, root):
     config.write_text(f'''schema-version 1
 role "server"
 control socket="{control}"
-inbound "edge" type="trojan" {{
- listen host="127.0.0.1" port={front}
- authentication {{ user "alice" password-file="{secret}"; }}
- tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
- user-limits {{ user "alice" byte-quota=12; }}
+inbounds {{
+  inbound "edge" type="trojan" {{
+   listen host="127.0.0.1" port={front}
+   authentication {{ user "alice" password-file="{secret}"; }}
+   tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+   user-limits {{ user "alice" byte-quota=12; }}
+  }}
 }}
-outbound "direct" type="direct" {{ tcp-fast-open #true; }}
+outbounds {{
+  outbound "direct" type="direct" {{ tcp-fast-open #true; }}
+}}
 routing {{
  rules unknown="skip" sniff-timeout-ms=1000 udp=#false {{
    - action="sniff"
@@ -66,7 +70,7 @@ routing {{
 
 
 if __name__ == "__main__":
-    assert f"Revision: {REVISION}" in subprocess.check_output(["sing-box", "version"], text=True)
+    require_singbox_version()
     binary = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="nexus-trojan-byte-quota-") as folder:
         check(binary, Path(folder))

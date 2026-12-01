@@ -22,10 +22,14 @@ with tempfile.TemporaryDirectory(prefix="nexus-uot-bootstrap-cancel-") as direct
     with socket.socket() as reserved: reserved.bind(("127.0.0.1",0)); port=reserved.getsockname()[1]
     (root/"config.kdl").write_text(f'''schema-version 1
 role "client"
-dns {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="shadowsocks" {{ server host="edge.test" port=8443; bootstrap-resolver "dns"; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
+dns {{ servers {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="shadowsocks" {{ server host="edge.test" port=8443; bootstrap-resolver "dns"; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
+}}
 routing {{ final "edge"; }}
 ''')
     proxy=subprocess.Popen([nexus,"run","--config",root/"config.kdl"],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)

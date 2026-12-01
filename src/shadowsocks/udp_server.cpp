@@ -41,31 +41,45 @@ namespace shadowsocks {
         if (!response) return std::unexpected(response.error());
         return std::optional{std::move(*response)};
     }
+    namespace {
+        auto encode_relay_reply(UdpServerSessions& sessions, std::span<std::uint8_t const> psk,
+            UdpRelayReply const& reply, std::chrono::steady_clock::time_point now, std::uint64_t wall)
+            -> std::expected<std::optional<UdpResponse>,UdpServerFailure> {
+            std::array<std::uint8_t,19> address{};
+            address[0]=reply.source.family==4 ? 1 : 4;
+            auto size=reply.source.family==4 ? 4u : 16u;
+            std::copy_n(reply.source.address.begin(),size,address.begin()+1);
+            address[size+1]=static_cast<std::uint8_t>(reply.source.port>>8);
+            address[size+2]=static_cast<std::uint8_t>(reply.source.port);
+            auto addr_span=std::span(address).first(size+3);
+            // The encrypted datagram must fit the client's IP family as well as
+            // the SS-2022 framing. A large upstream reply is a packet-level drop,
+            // not a reason to stop unrelated sessions or the listener.
+            auto peer=sessions.peer(reply.session);
+            if (peer) {
+                auto framing=udp_cipher_overhead(sessions.method())+19;
+                auto limit=peer->family==4 ? std::size_t{65507} : std::size_t{65527};
+                if (reply.payload.size()>limit-framing-addr_span.size()) return std::optional<UdpResponse>{};
+            }
+            auto response=sessions.response(psk,reply.session,addr_span,reply.payload,{},now,wall);
+            if (!response) return std::unexpected(UdpServerFailure{response.error()});
+            return std::optional{std::move(*response)};
+        }
+    }
     auto UdpServer::poll(std::span<std::uint8_t const> psk,std::chrono::steady_clock::time_point now,std::uint64_t wall)
         -> std::expected<std::optional<UdpResponse>,UdpServerFailure> {
         auto result=relay_.poll();
         if (!result) return std::unexpected(UdpServerFailure{result.error()});
         if (!*result) return std::optional<UdpResponse>{};
-        auto& reply=**result;
-        std::vector<std::uint8_t> address;
-        address.reserve(reply.source.family==4 ? 7 : 19);
-        address.push_back(reply.source.family==4 ? 1 : 4);
-        auto size=reply.source.family==4 ? 4 : 16;
-        address.insert(address.end(),reply.source.address.begin(),reply.source.address.begin()+size);
-        address.push_back(static_cast<std::uint8_t>(reply.source.port>>8));
-        address.push_back(static_cast<std::uint8_t>(reply.source.port));
-        // The encrypted datagram must fit the client's IP family as well as
-        // the SS-2022 framing. A large upstream reply is a packet-level drop,
-        // not a reason to stop unrelated sessions or the listener.
-        auto peer=sessions_->peer(reply.session);
-        if (peer) {
-            auto framing=udp_cipher_overhead(sessions_->method())+19;
-            auto limit=peer->family==4 ? std::size_t{65507} : std::size_t{65527};
-            if (reply.payload.size()>limit-framing-address.size()) return std::optional<UdpResponse>{};
-        }
-        auto response=sessions_->response(psk,reply.session,address,reply.payload,{},now,wall);
-        if (!response) return std::unexpected(UdpServerFailure{response.error()});
-        return std::optional{std::move(*response)};
+        return encode_relay_reply(*sessions_,psk,**result,now,wall);
+    }
+    auto UdpServer::poll_session(std::uint64_t key,std::span<std::uint8_t const> psk,
+        std::chrono::steady_clock::time_point now,std::uint64_t wall)
+        -> std::expected<std::optional<UdpResponse>,UdpServerFailure> {
+        auto result=relay_.poll_session(key);
+        if (!result) return std::unexpected(UdpServerFailure{result.error()});
+        if (!*result) return std::optional<UdpResponse>{};
+        return encode_relay_reply(*sessions_,psk,**result,now,wall);
     }
     auto UdpServer::expire(std::chrono::steady_clock::time_point now,std::uint64_t wall)
         -> std::expected<std::size_t,UdpSessionError> {

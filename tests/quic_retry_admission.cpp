@@ -73,6 +73,20 @@ auto main()->int{
     q::RetryAdmission<2,8,entropy::fill,false> steady;require(bool(steady.initialize()),"uninstrumented production policy initialized");allocation::observe=true;
     for(unsigned i=0;i<10000;++i){auto current=now+20ms*(i+1);require(!*steady.inspect(first,peer,current,1200),"steady unvalidated Initial");auto reply=steady.output(wire,current);require(reply && *reply && bool(steady.transmitted((**reply).token,current)),"steady native Retry actual output/commit");}
     steady.stop();allocation::observe=false;require(allocation::calls==0 && steady.drained(),"uninstrumented full policy lifecycle C++ ordinary/array/aligned new0");
+    q::RetryAdmission<8,8,entropy::fill,true> custom;
+    require(!custom.configure_rate_limit({10001,500}),"reject burst above limit");
+    require(!custom.configure_rate_limit({4,100001}),"reject rate above limit");
+    require(custom.configure_rate_limit({4,1000}) && bool(custom.initialize()),"custom rate limit configured");
+    require(!custom.configure_rate_limit({4,500}),"cannot reconfigure after initialize");
+    for(unsigned i=0;i<4;++i){require(!*custom.inspect(first,peer,now,1200),"custom burst");auto pkt=custom.output(wire,now);require(pkt && *pkt && bool(custom.transmitted((**pkt).token,now)),"custom burst send");}
+    require(!*custom.inspect(first,peer,now+999us,1200) && !custom.pending(),"no refill before 1ms at 1000/s");
+    require(!*custom.inspect(first,peer,now+1ms,1200) && custom.pending()==1,"exact 1ms refill at 1000/s");
+    auto c_pkt=custom.output(wire,now+1ms);require(c_pkt && *c_pkt && bool(custom.transmitted((**c_pkt).token,now+1ms)),"custom refill send");
+    custom.stop();require(custom.drained(),"custom rate policy drained");
+    q::RetryAdmission<8,8,entropy::fill,true> unlimited;
+    require(unlimited.configure_rate_limit({0,0,true}) && bool(unlimited.initialize()),"unlimited rate configured");
+    for(unsigned i=0;i<32;++i){require(!*unlimited.inspect(first,peer,now,1200),"unlimited same-tick burst");auto pkt=unlimited.output(wire,now);require(pkt && *pkt && bool(unlimited.transmitted((**pkt).token,now)),"unlimited send");}
+    unlimited.stop();require(unlimited.drained() && unlimited.statistics().committed==32 && unlimited.statistics().throttled==0,"unlimited drained");
     static_assert(sizeof(q::RetryAdmission<2,8,entropy::fill,false>)+sizeof(q::RetryStatistics)==sizeof(Policy));
     std::println("QUIC stateless Retry policy={} queue2 uninstrumented={} default_queue8_uninstrumented={} optional_counter_bytes={} steady10000_Cppnew={}, no-native-owner before token, response<=146/1200, token/peer/time/type/pressure/rate/sealed/expiry/cancel/entropy/collision/native-failure/recovery validated",sizeof(Policy),sizeof(q::RetryAdmission<2,8,entropy::fill,false>),sizeof(q::RetryAdmission<>),sizeof(q::RetryStatistics),allocation::calls);
 }

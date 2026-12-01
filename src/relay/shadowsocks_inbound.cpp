@@ -8,14 +8,7 @@ module;
 #include <boost/corosio/io_context.hpp>
 #include <boost/corosio/tcp_socket.hpp>
 #include <boost/corosio/endpoint.hpp>
-#ifdef NEXUS_ENABLE_SOCKS_UDP
 #include <boost/corosio/delay.hpp>
-#endif
-#ifdef NEXUS_TEST_UOT_WRITE_RACE
-#include <unistd.h>
-#include <fcntl.h>
-#include <cerrno>
-#endif
 module relay;
 import std;
 import coro.quitter;
@@ -117,38 +110,7 @@ namespace relay {
             auto close_output() { return incoming.close_output(); }
             auto cancel() noexcept -> void { incoming.cancel(); }
         };
-#ifdef NEXUS_TEST_UOT_WRITE_RACE
-        struct UotHooks {
-            template<class State>
-            static auto after_send(State& state,bool sent) -> capy::task<bool> {
-                if (auto gate=std::getenv("NEXUS_TEST_UOT_INBOUND_RACE")) {
-                    auto fd=std::atoi(gate);
-                    (void)::fcntl(fd,F_SETFL,::fcntl(fd,F_GETFL)|O_NONBLOCK);
-                    char release;
-                    while (!state.session.closed) {
-                        auto n=::read(fd,&release,1);
-                        if (n==1) { if (release=='f') sent=false; break; }
-                        if (n==0 || (errno!=EAGAIN && errno!=EWOULDBLOCK && errno!=EINTR)) { sent=false; break; }
-                        auto [error]=co_await corosio::delay(std::chrono::milliseconds(1));
-                        if (error) { sent=false; break; }
-                    }
-                }
-                co_return sent;
-            }
-            template<class State>
-            static auto queue_full(State& state,std::size_t size) -> void {
-                if (std::getenv("NEXUS_TEST_UOT_QUEUE_TRACE")) {
-                    std::fprintf(stderr,"uot queue full %zu %zu %zu\n",state.pending.size(),state.pending_bytes,size); std::fflush(stderr);
-                }
-            }
-            template<class State>
-            static auto reply_pending(State&) -> void {
-                if (std::getenv("NEXUS_TEST_UOT_INBOUND_RACE")) { std::fputs("uot inbound reply pending\n",stderr); std::fflush(stderr); }
-            }
-        };
-#else
         using UotHooks=net::stream_datagrams::NoHooks;
-#endif
         struct DynamicTcpGuard {
             std::shared_ptr<ShadowsocksDynamicUser> user;
             ~DynamicTcpGuard() { if (user) user->tcp_sessions.fetch_sub(1, std::memory_order_relaxed); }
@@ -230,7 +192,6 @@ namespace relay {
                 }
             }
             Incoming incoming(session.client,key,std::move(*request));
-#ifdef NEXUS_ENABLE_SOCKS_UDP
             auto address=incoming.address();
             if (address.size()==uot::v2_destination.size()+4 && address[0]==3 && address[1]==uot::v2_destination.size() &&
                 std::ranges::equal(address.subspan(2,uot::v2_destination.size()),uot::v2_destination) &&
@@ -262,7 +223,6 @@ namespace relay {
                 catch (...) { session.close(); state.cancel(); }
                 fail(); co_return;
             }
-#endif
             auto addr = incoming.address();
             if (addr.size() > 262) { fail(); co_return; }
             std::array<std::uint8_t, 265> bytes{5, 1, 0};

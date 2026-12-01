@@ -36,10 +36,14 @@ with tempfile.TemporaryDirectory(prefix="nexus-uot-config-") as directory:
     (root/"nexus.kdl").write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={listen}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "first" type="shadowsocks" {{ server host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; {fast_open} }}
-outbound "second" type="shadowsocks" {{ server host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; {fast_open} }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={listen}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "first" type="shadowsocks" {{ server host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; {fast_open} }}
+  outbound "second" type="shadowsocks" {{ server host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; {fast_open} }}
+}}
 routing {{ rulesets {{ "second-ip" path="ip.kdl" format="kdl"; }}; rules {{ - rule-set="second-ip" to="second"; }}; final "first"; }}
 ''')
     subprocess.run(["sing-box","check","-c",root/"box.json"],check=True,capture_output=True)

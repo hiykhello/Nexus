@@ -17,6 +17,7 @@ import quic.retry_admission;
 import quic.retry_token;
 import quic.tls_server;
 import net.datagram_driver;
+import platform.udp_batch;
 import tls.ech_server;
 import tls.server_credential;
 import ngtcp2;
@@ -80,17 +81,28 @@ export namespace hysteria2 {
             Bundle(Listener& listener,Registry& registry,quic::SessionHandle owner,corosio::endpoint const& peer,ConnectionState&& connection,std::optional<tls::ServerCredential>&& dynamic_credential)
                 :connection(std::move(connection)),tls(std::move(dynamic_credential),listener.credential_,"h3",listener.ech_keys_),memory(listener.options_.native_bytes),policy{listener.hooks_,registry,owner,listener.work_},
                 app(tls,policy,true,memory.http3(),{},ServerAuth{listener.options_.udp,true,0},
-                    listener.options_.congestion,listener.options_.receive_windows.max_stream),session(tls,app,listener.local_),peer(peer),owner(owner){}
+                    listener.options_.congestion,TransportProfile<Streams,Window>::auto_stream_window(listener.options_)),session(tls,app,listener.local_),peer(peer),owner(owner){}
         };
         struct Factory {
             using Session=NativeSession;using ControlFailure=quic::RetryFailure;
-            Listener& listener;quic::RetryAdmission<> retry;
+            static constexpr std::size_t kAutoRetryThreshold=16;
+            Listener& listener;quic::RetryAdmission<64> retry;
             std::optional<quic::RetryClaims> permit;std::optional<ControlFailure> error;
-            std::array<std::optional<Bundle>,Sessions> bundles;
+            std::array<std::unique_ptr<Bundle>,Sessions> bundles;
             explicit Factory(Listener& listener) noexcept:listener(listener){}
             auto admit(ngtcp2::ngtcp2_pkt_hd const& initial,corosio::endpoint const& peer,Clock::time_point now,std::size_t bytes) noexcept -> bool {
-                permit.reset();auto result=retry.inspect(initial,peer,now,bytes);
-                if(!result){if(!error)error=result.error();return false;}permit=*result;return permit.has_value();
+                permit.reset();
+                if(bytes<1200 || initial.version!=1 || initial.type!=ngtcp2::NGTCP2_PKT_INITIAL ||
+                   initial.dcid.datalen<8 || initial.dcid.datalen>20 || initial.scid.datalen>20 || !peer.port()) return false;
+                auto const mode=listener.options_.stateless_retry;
+                if(initial.tokenlen==0 && (mode==StatelessRetry::off ||
+                   (mode==StatelessRetry::auto_mode && listener.port_.size()<kAutoRetryThreshold && !retry.pending())))
+                    return true;
+                auto result=retry.inspect(initial,peer,now,bytes);
+                if(!result){if(!error)error=result.error();return false;}
+                permit=*result;
+                if(permit.has_value())return true;
+                return mode==StatelessRetry::off && initial.tokenlen>0;
             }
             auto control_failure() const noexcept {return error;}
             auto control_output(std::span<std::uint8_t> bytes,Clock::time_point now) noexcept -> std::expected<std::optional<net::DatagramOutput>,ControlFailure> {
@@ -106,8 +118,11 @@ export namespace hysteria2 {
                 corosio::endpoint const& peer,Clock::time_point now) noexcept -> std::expected<Session*,int> {
                 namespace n = ::ngtcp2;
                 try {
-                    if(!permit || !std::ranges::equal(permit->retry.bytes(),std::span(initial.dcid.data).first(initial.dcid.datalen)))return std::unexpected(n::err_callback_failure);
-                    auto verified=*permit;permit.reset();auto& entry=bundles[owner.slot];if(entry)return std::unexpected(n::err_callback_failure);
+                    auto verified=std::exchange(permit,std::nullopt);
+                    if(verified && !std::ranges::equal(verified->retry.bytes(),std::span(initial.dcid.data).first(initial.dcid.datalen)))return std::unexpected(n::err_callback_failure);
+                    if(!verified && listener.options_.stateless_retry==StatelessRetry::always)return std::unexpected(n::err_callback_failure);
+                    if(listener.options_.max_sessions && listener.port_.size()>=*listener.options_.max_sessions)return static_cast<Session*>(nullptr);
+                    auto& entry=bundles[owner.slot];if(entry)return std::unexpected(n::err_callback_failure);
                     std::optional<ConnectionState> connection;
                     if constexpr(requires{listener.hooks_.admit(owner,peer);})connection=listener.hooks_.admit(owner,peer);
                     else connection.emplace();
@@ -120,12 +135,16 @@ export namespace hysteria2 {
                         if(!cur)return std::unexpected(n::err_callback_failure);
                         dyn_cred.emplace(std::move(*cur));
                     } else if(!listener.credential_)return std::unexpected(n::err_callback_failure);
-                    entry.emplace(listener,registry,owner,peer,std::move(*connection),std::move(dyn_cred));auto parameters=TransportProfile<Streams,Window>::parameters(listener.options_);
+                    entry=std::make_unique<Bundle>(listener,registry,owner,peer,std::move(*connection),std::move(dyn_cred));auto parameters=TransportProfile<Streams,Window>::parameters(listener.options_);
                     auto settings=TransportProfile<Streams,Window>::settings(listener.options_);
                     if(!parameters || !settings){entry.reset();return std::unexpected(n::err_invalid_argument);}
-                    n::ngtcp2_cid_init(&parameters->original_dcid,verified.original.data.data(),verified.original.size);parameters->original_dcid_present=1;
-                    parameters->retry_scid=initial.dcid;parameters->retry_scid_present=1;
-                    settings->token=initial.token;settings->tokenlen=initial.tokenlen;settings->token_type=n::NGTCP2_TOKEN_TYPE_RETRY;
+                    if(verified){
+                        n::ngtcp2_cid_init(&parameters->original_dcid,verified->original.data.data(),verified->original.size);parameters->original_dcid_present=1;
+                        parameters->retry_scid=initial.dcid;parameters->retry_scid_present=1;
+                        settings->token=initial.token;settings->tokenlen=initial.tokenlen;settings->token_type=n::NGTCP2_TOKEN_TYPE_RETRY;
+                    } else {
+                        parameters->original_dcid=initial.dcid;parameters->original_dcid_present=1;
+                    }
                     n::ngtcp2_cid cid{};n::ngtcp2_cid_init(&cid,source.data(),source.size());
                     auto code=entry->session.start(true,initial.scid,cid,peer,*settings,*parameters,entry->memory.transport(),now);
                     if(code){entry->session.request_stop();entry->session.stop();entry->session.drain();listener.clean_&=!entry->memory.used() && entry->app.clean();if((code==n::err_nomem || code==n::err_callback_failure) && !listener.initialization_failure_)listener.initialization_failure_=InitializationFailure{owner,code};entry.reset();return std::unexpected(code);}
@@ -291,11 +310,18 @@ export namespace hysteria2 {
         ~Listener(){stop();port_.drain();if(!drained())std::terminate();}
         auto prepare(corosio::endpoint local,bool reuse=false) -> std::expected<corosio::endpoint,PrepareFailure> {
             if(prepared_ || started_ || stopped_)return std::unexpected(PrepareFailure{std::make_error_code(std::errc::operation_not_permitted)});
+            bool const rate_limited=options_.retry_burst.has_value() ||
+                (options_.retry_rate_per_second && *options_.retry_rate_per_second>0);
+            quic::RetryRateLimit retry_limit=rate_limited
+                ? quic::RetryRateLimit{options_.retry_burst.value_or(64),options_.retry_rate_per_second.value_or(500),false}
+                : quic::RetryRateLimit{0,0,true};
+            if(!factory_.retry.configure_rate_limit(retry_limit)){stop();return std::unexpected(PrepareFailure{std::make_error_code(std::errc::invalid_argument)});}
             auto key=factory_.retry.initialize();if(!key){factory_.error=key.error();stop();return std::unexpected(PrepareFailure{key.error()});}
             if(auto error=socket_.open(local.address().family())){stop();return std::unexpected(PrepareFailure{error});}
             if(local.address().is_v6())if(auto error=socket_.set_option(corosio::socket_option::v6_only(true))){stop();return std::unexpected(PrepareFailure{error});}
             if(reuse)if(auto error=socket_.set_option(corosio::socket_option::reuse_port(true))){stop();return std::unexpected(PrepareFailure{error});}
             if(auto error=socket_.bind(local)){stop();return std::unexpected(PrepareFailure{error});}
+            platform::tune_udp_buffers(static_cast<int>(socket_.native_handle()));
             local_=socket_.local_endpoint();prepared_=true;return local_;
         }
         auto start() -> void {

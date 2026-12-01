@@ -222,11 +222,15 @@ def test_config_validation(binary):
             cfg = Path(tmp) / f"bad-{idx}.kdl"
             cfg.write_text(f'''schema-version 1
 role "client"
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port=18080; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "g" type="url-test" {{
-    member "direct"
-    {snippet}
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port=18080; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "g" type="url-test" {{
+      member "direct"
+      {snippet}
+  }}
 }}
 routing {{ final "g"; }}
 ''')
@@ -247,25 +251,29 @@ def test_expected_status_and_override(binary):
             cfg.write_text(f'''schema-version 1
 role "client"
 control socket="{control}"
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "fast" type="socks5" {{ server host="127.0.0.1" port={fast.port}; }}
-outbound "slow" type="socks5" {{ server host="127.0.0.1" port={slow.port}; }}
-outbound "strict204" type="fallback" {{
-    member "direct"
-    probe-url "http://127.0.0.1:{stub.server_port}/check"
-    probe-expected-status 204
-    probe-interval-ms 500
-    probe-timeout-ms 1200
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
-outbound "auto" type="url-test" {{
-    member "slow"
-    member "fast"
-    probe-url "http://127.0.0.1:{stub.server_port}/check"
-    probe-expected-status "200..204"
-    probe-interval-ms 500
-    probe-timeout-ms 1200
-    tolerance-ms 10
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "fast" type="socks5" {{ server host="127.0.0.1" port={fast.port}; }}
+  outbound "slow" type="socks5" {{ server host="127.0.0.1" port={slow.port}; }}
+  outbound "strict204" type="fallback" {{
+      member "direct"
+      probe-url "http://127.0.0.1:{stub.server_port}/check"
+      probe-expected-status 204
+      probe-interval-ms 500
+      probe-timeout-ms 1200
+  }}
+  outbound "auto" type="url-test" {{
+      member "slow"
+      member "fast"
+      probe-url "http://127.0.0.1:{stub.server_port}/check"
+      probe-expected-status "200..204"
+      probe-interval-ms 500
+      probe-timeout-ms 1200
+      tolerance-ms 10
+  }}
 }}
 routing {{ final "auto"; }}
 ''')
@@ -321,23 +329,27 @@ def test_h2_ping(binary):
             cfg.write_text(f'''schema-version 1
 role "client"
 control socket="{control}"
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "h2c" type="fallback" {{
-    member "direct"
-    probe-mode "h2-ping"
-    probe-url "http://127.0.0.1:{h2c_srv.port}/"
-    probe-interval-ms 500
-    probe-timeout-ms 1200
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
-outbound "h2tls" type="fallback" {{
-    member "direct"
-    probe-mode "h2-ping"
-    probe-url "https://127.0.0.1:{h2_tls_srv.port}/"
-    probe-server-name "localhost"
-    probe-ca-file "{root / "cert"}"
-    probe-interval-ms 500
-    probe-timeout-ms 1200
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "h2c" type="fallback" {{
+      member "direct"
+      probe-mode "h2-ping"
+      probe-url "http://127.0.0.1:{h2c_srv.port}/"
+      probe-interval-ms 500
+      probe-timeout-ms 1200
+  }}
+  outbound "h2tls" type="fallback" {{
+      member "direct"
+      probe-mode "h2-ping"
+      probe-url "https://127.0.0.1:{h2_tls_srv.port}/"
+      probe-server-name "localhost"
+      probe-ca-file "{root / "cert"}"
+      probe-interval-ms 500
+      probe-timeout-ms 1200
+  }}
 }}
 routing {{ final "h2tls"; }}
 ''')

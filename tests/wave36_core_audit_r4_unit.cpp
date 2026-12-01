@@ -316,12 +316,12 @@ routing { final "direct"; }
             return http.handle_direct_http_for_test(make_http_req(method, target, body), snap, cmd);
         };
 
-        // 1. POST /v1/groups/{tag}/select with {"auto":true}
-        auto r1 = send("POST", "/v1/groups/auto/select", R"({"auto":true})");
+        // 1. PUT /v1/groups/{tag} with {"auto":true}
+        auto r1 = send("PUT", "/v1/groups/auto", R"({"auto":true})");
         require(r1.starts_with("HTTP/1.1 200") && r1.contains(R"("selected":"direct")") && !r1.contains(R"("selected":"--auto")"),
-            "POST /select {\"auto\":true} resolves actual member");
+            "PUT /v1/groups/{tag} {\"auto\":true} resolves actual member");
         require(last_args.size() == 3 && last_args[0] == "select" && last_args[1] == "auto" && last_args[2] == "--auto",
-            "POST /select {\"auto\":true} invokes select <tag> --auto");
+            "PUT /v1/groups/{tag} {\"auto\":true} invokes select <tag> --auto");
         require(snap_calls == 0, "wire selected=direct avoids extra snapshot call");
 
         // 2. PUT /v1/groups/{tag} with {"member":"--auto"}
@@ -352,7 +352,7 @@ routing { final "direct"; }
             std::string_view(R"({})"),
             std::string_view("{bad"),
         }) {
-            auto resp = send("POST", "/v1/groups/auto/select", bad);
+            auto resp = send("PUT", "/v1/groups/auto", bad);
             require(resp.starts_with("HTTP/1.1 400"), "invalid group select body returns 400: " + std::string(bad));
         }
         require(cmd_calls == 0, "invalid group select bodies invoke command 0 times");

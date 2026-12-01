@@ -30,20 +30,28 @@ rule type="source-interface" value="{NAME}"
         config = root / "config.kdl"
         config.write_text(f'''schema-version 1
 role "client"
-inbound "tun" type="tun" {{
-    interface-name "{NAME}"
-    inet4-address "198.18.0.1/32"
-    inet6-address "2001:db8:aaaa::1/128"
+inbounds {{
+  inbound "tun" type="tun" {{
+      interface-name "{NAME}"
+      inet4-address "198.18.0.1/32"
+      inet6-address "2001:db8:aaaa::1/128"
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{
     listen host="127.0.0.1" port={port}
-    server "answer" type="udp" host="127.0.0.1" port={origin.port}
-    rule domain="interface-a.test" source-interface="{NAME}" action="route" server="answer"
-    rule domain="interface-b.test" rule-set="iface" action="route" server="answer"
+    servers {{
+        server "answer" type="udp" host="127.0.0.1" port={origin.port}
+    }}
+    rules {{
+        - domain="interface-a.test" source-interface="{NAME}" action="route" server="answer"
+        - domain="interface-b.test" rule-set="iface" action="route" server="answer"
+        - source-interface="wrong" invert=#true action="route" server="answer"
+        - action="reject"
+    }}
     rulesets {{ "iface" path="via-tun.kdl" format="kdl"; }}
-    rule source-interface="wrong" invert=#true action="route" server="answer"
-    rule action="reject"
     final "answer"
 }}
 routing {{

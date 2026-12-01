@@ -212,9 +212,7 @@ namespace {
 #ifdef NEXUS_DNS_RESPONSE
         features.push_back("dns-response");
 #endif
-#ifdef NEXUS_ENABLE_SOCKS_UDP
         features.push_back("socks-udp");
-#endif
         if (as_json) {
             std::string fl = "[";
             for (std::size_t i = 0; i < features.size(); ++i) {

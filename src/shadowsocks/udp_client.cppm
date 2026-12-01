@@ -46,39 +46,4 @@ export namespace shadowsocks {
         [[nodiscard]] auto receive(std::span<std::uint8_t const> wire, Clock::time_point now, std::uint64_t wall)
             -> std::expected<UdpPacket,UdpClientError>;
     };
-
-    // Single-key, single-executor owner. Historical IDs are
-    // retained until destruction; capacity exhaustion fails closed. An
-    // independent owner or a restart is not coordinated by this object.
-    // A previously unseen server ID may already have collided with a locally
-    // emitted ID before its first response; detection cannot undo that event.
-    class UdpClientPool {
-        using Clock=std::chrono::steady_clock;
-        using Id=std::array<std::uint8_t,8>;
-        struct ActiveSession { std::uint64_t key=0; std::unique_ptr<UdpClientSession> session; };
-        std::array<std::uint8_t,32> key_{};
-        std::size_t key_size_=0, active_limit_, history_limit_, server_limit_;
-        std::optional<std::uint64_t> next_;
-        bool exhausted_=false, failed_=false;
-        std::optional<Clock::time_point> last_;
-        Clock::time_point anchor_mono_{};
-        std::uint64_t anchor_wall_=0, last_wall_=0;
-        udp_detail::FlatU64Set clients_;
-        udp_detail::FlatU64Map servers_;
-        containers::IntrusiveLruTable<ActiveSession> active_;
-        [[nodiscard]] auto advance(Clock::time_point now, std::uint64_t wall) noexcept -> bool;
-    public:
-        UdpClientPool(std::span<std::uint8_t const> key, std::size_t active_limit,
-                      std::size_t history_limit, std::size_t server_limit);
-        ~UdpClientPool();
-        UdpClientPool(UdpClientPool const&)=delete;
-        auto operator=(UdpClientPool const&) -> UdpClientPool& = delete;
-        [[nodiscard]] auto open() -> std::expected<Id,UdpClientError>;
-        [[nodiscard]] auto close(Id id) noexcept -> bool;
-        [[nodiscard]] auto request(Id id, std::span<std::uint8_t const> address,
-            std::span<std::uint8_t const> payload, std::span<std::uint8_t const> padding,
-            Clock::time_point now, std::uint64_t wall) -> std::expected<std::vector<std::uint8_t>,UdpClientError>;
-        [[nodiscard]] auto receive(Id id, std::span<std::uint8_t const> wire, Clock::time_point now,
-            std::uint64_t wall) -> std::expected<UdpPacket,UdpClientError>;
-    };
 }

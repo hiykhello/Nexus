@@ -142,10 +142,14 @@ def run_benchmark(nexus: pathlib.Path, payload_mib: int, iterations: int) -> dic
             cfg = pathlib.Path(td) / "bench.kdl"
             cfg.write_text(
                 f'schema-version 1\nrole "client"\n'
-                f'inbound "s5" type="socks5" {{ listen host="127.0.0.1" port={s5_port}; authentication "none"; }}\n'
-                f'inbound "hc" type="http" {{ listen host="127.0.0.1" port={http_port}; authentication "none"; }}\n'
-                f'inbound "mx" type="mixed" {{ listen host="127.0.0.1" port={mix_port}; authentication "none"; }}\n'
-                f'outbound "direct" type="direct"\n'
+                f'inbounds {{\n'
+                f'  inbound "s5" type="socks5" {{ listen host="127.0.0.1" port={s5_port}; authentication "none"; }}\n'
+                f'  inbound "hc" type="http" {{ listen host="127.0.0.1" port={http_port}; authentication "none"; }}\n'
+                f'  inbound "mx" type="mixed" {{ listen host="127.0.0.1" port={mix_port}; authentication "none"; }}\n'
+                f'}}\n'
+                f'outbounds {{\n'
+                f'  outbound "direct" type="direct"\n'
+                f'}}\n'
                 f'routing {{ final "direct"; }}\n',
                 encoding="utf-8",
             )

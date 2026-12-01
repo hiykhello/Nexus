@@ -1,10 +1,8 @@
 export module shadowsocks.udp_sessions;
 import std;
-import functional;
 import shadowsocks.key;
 import shadowsocks.udp_packet;
 import shadowsocks.udp_replay;
-import shadowsocks.udp_id_reservation;
 import net.principal_bytes;
 
 export namespace shadowsocks::udp_detail {
@@ -66,54 +64,6 @@ export namespace shadowsocks::udp_detail {
         }
         auto swap(FlatU64Set& other) noexcept -> void {
             table_.swap(other.table_); std::swap(size_,other.size_); std::swap(has_zero_,other.has_zero_);
-        }
-    };
-
-    // Append-only flat open-addressed uint64_t -> uint64_t map (zero node mallocs).
-    class FlatU64Map {
-        struct Slot { std::uint64_t key=0,value=0; };
-        std::vector<Slot> table_;
-        std::size_t size_=0;
-        bool has_zero_=false;
-        std::uint64_t zero_value_=0;
-        auto rehash(std::size_t cap) -> void {
-            std::vector<Slot> next(cap);
-            std::size_t const mask=cap-1;
-            for (auto const& s:table_) {
-                if (!s.key) continue;
-                auto pos=hash_u64(s.key)&mask;
-                while (next[pos].key) pos=(pos+1)&mask;
-                next[pos]=s;
-            }
-            table_.swap(next);
-        }
-    public:
-        [[nodiscard]] auto size() const noexcept -> std::size_t { return size_; }
-        [[nodiscard]] auto find(std::uint64_t k) const noexcept -> std::optional<std::uint64_t> {
-            if (!k) return has_zero_ ? std::optional(zero_value_) : std::nullopt;
-            if (table_.empty()) return std::nullopt;
-            std::size_t const mask=table_.size()-1;
-            auto pos=hash_u64(k)&mask;
-            for (;;) {
-                auto const& cur=table_[pos];
-                if (cur.key==k) return cur.value;
-                if (!cur.key) return std::nullopt;
-                pos=(pos+1)&mask;
-            }
-        }
-        [[nodiscard]] auto contains(std::uint64_t k) const noexcept -> bool { return find(k).has_value(); }
-        auto emplace(std::uint64_t k,std::uint64_t v) -> bool {
-            if (!k) { if (has_zero_) return false; has_zero_=true; zero_value_=v; ++size_; return true; }
-            if (table_.empty()) rehash(32);
-            else if ((size_+1)*2>table_.size()) rehash(table_.size()*2);
-            std::size_t const mask=table_.size()-1;
-            auto pos=hash_u64(k)&mask;
-            for (;;) {
-                auto& cur=table_[pos];
-                if (cur.key==k) return false;
-                if (!cur.key) { cur={k,v}; ++size_; return true; }
-                pos=(pos+1)&mask;
-            }
         }
     };
 
@@ -317,7 +267,7 @@ export namespace shadowsocks {
         auto operator<=>(UdpPeer const&) const = default;
     };
     enum class UdpSessionError { packet, invalid_peer, time_reversed, duplicate, too_old, full, missing, random, exhausted, key_mismatch,
-                                 storage, durability_required, busy, invalid_state, session_id_conflict, other_listener_generation, admission, byte_quota };
+                                 invalid_state, session_id_conflict, other_listener_generation, admission, byte_quota };
     struct UdpRequestIdentity {
         std::array<std::uint8_t,16> header;
         std::string_view user;
@@ -352,8 +302,6 @@ export namespace shadowsocks {
         UdpSessionHandle session;
         std::size_t payload_size=0;
     };
-    struct UdpStoredSession { std::array<std::uint8_t,8> id; UdpReplaySnapshot replay; };
-    struct UdpClockSample { std::chrono::steady_clock::time_point monotonic; std::uint64_t wall; };
     // One serialized owner for one PSK across all listeners and workers. The
     // caller must preserve it while that key is active. The first authenticated
     // packet binds the PSK; mismatched keys fail closed. Removing this object or
@@ -387,33 +335,12 @@ export namespace shadowsocks {
         bool server_ids_exhausted_=false;
         std::uint64_t next_generation_=1;
         bool generations_exhausted_=false;
-        bool durable_=false;
-        bool recovered_=false;
-        bool storage_failed_=false;
-        bool committing_=false;
-        std::uint64_t durable_wall_=0;
-        std::unique_ptr<UdpIdReservation> durable_ids_;
-        using Commit = functional::function_ref<bool(std::array<std::uint8_t,8> const&, UdpReplaySnapshot const&, std::uint64_t) noexcept>;
-        using IdCommit = functional::function_ref<bool(UdpIdWatermark) noexcept>;
-        using WallCommit = functional::function_ref<bool(std::uint64_t) noexcept>;
-        using SampleClock = functional::function_ref<std::optional<UdpClockSample>() noexcept>;
         auto touch_order(std::uint32_t idx) noexcept -> void;
         auto allocate_server_id(std::array<std::uint8_t,8> client) -> std::expected<std::array<std::uint8_t,8>,UdpSessionError>;
         auto advance(Clock::time_point now, std::uint64_t wall) -> bool;
-        auto receive_impl(std::span<std::uint8_t const> psk, std::span<std::uint8_t const> wire,
-            UdpPeer peer, Clock::time_point now, std::uint64_t wall, std::optional<Commit> commit,
-            std::optional<SampleClock> sample,UdpReceiveScope scope)
-            -> std::expected<UdpAccepted,UdpSessionError>;
-        auto response_impl(std::span<std::uint8_t const> psk, std::array<std::uint8_t,8> client,
-            std::span<std::uint8_t const> address, std::span<std::uint8_t const> payload,
-            std::span<std::uint8_t const> padding, Clock::time_point now, std::uint64_t wall,
-            std::optional<IdCommit> commit, std::optional<WallCommit> wall_commit,
-            std::optional<SampleClock> sample) -> std::expected<UdpResponse,UdpSessionError>;
     public:
-        // Durable mode is experimental: expiry and actual trusted storage are
-        // not implemented, so it is not suitable for the live service.
-        explicit UdpServerSessions(std::size_t capacity, bool durable=false,CipherMethod method=CipherMethod::aes)
-            : capacity_(capacity),method_(method),durable_(durable) {}
+        explicit UdpServerSessions(std::size_t capacity, CipherMethod method=CipherMethod::aes)
+            : capacity_(capacity),method_(method) {}
         [[nodiscard]] auto method() const noexcept -> CipherMethod {return method_;}
         ~UdpServerSessions();
         [[nodiscard]] auto has_history() const noexcept -> bool {return key_size_!=0;}
@@ -426,31 +353,18 @@ export namespace shadowsocks {
         }
         UdpServerSessions(UdpServerSessions const&) = delete;
         auto operator=(UdpServerSessions const&) -> UdpServerSessions& = delete;
-        [[nodiscard]] auto restore_durable(std::span<std::uint8_t const> psk,
-            std::span<UdpStoredSession const> records, std::uint64_t watermark,
-            Clock::time_point now, std::uint64_t wall, UdpIdWatermark ids, std::uint64_t block_size)
-            -> std::expected<void,UdpSessionError>;
         [[nodiscard]] auto receive(std::span<std::uint8_t const> psk, std::span<std::uint8_t const> wire,
             UdpPeer peer, Clock::time_point now, std::uint64_t wall,UdpReceiveScope scope={})
             -> std::expected<UdpAccepted,UdpSessionError>;
-        [[nodiscard]] auto receive_durable(std::span<std::uint8_t const> psk, std::span<std::uint8_t const> wire,
-            UdpPeer peer, Clock::time_point now, std::uint64_t wall, Commit commit, SampleClock sample) -> std::expected<UdpAccepted,UdpSessionError>;
         [[nodiscard]] auto response(std::span<std::uint8_t const> psk, std::array<std::uint8_t,8> client,
             std::span<std::uint8_t const> address, std::span<std::uint8_t const> payload,
             std::span<std::uint8_t const> padding, Clock::time_point now, std::uint64_t wall)
-            -> std::expected<UdpResponse,UdpSessionError>;
-        [[nodiscard]] auto response_durable(std::span<std::uint8_t const> psk, std::array<std::uint8_t,8> client,
-            std::span<std::uint8_t const> address, std::span<std::uint8_t const> payload,
-            std::span<std::uint8_t const> padding, Clock::time_point now, std::uint64_t wall,
-            IdCommit commit, WallCommit wall_commit, SampleClock sample)
             -> std::expected<UdpResponse,UdpSessionError>;
         [[nodiscard]] auto expire(Clock::time_point now, std::uint64_t wall,
             std::optional<std::uint64_t> listener_generation={})
             -> std::expected<std::vector<std::array<std::uint8_t,8>>,UdpSessionError>;
         [[nodiscard]] auto peer(std::array<std::uint8_t,8> id) const -> std::optional<UdpPeer>;
         auto retire_listener(std::uint64_t listener_generation,Clock::time_point now) noexcept -> void;
-        [[nodiscard]] auto authorize_durable(UdpAccepted const& packet, SampleClock sample)
-            -> std::expected<void,UdpSessionError>;
         [[nodiscard]] auto current(UdpAccepted const& packet,std::optional<std::uint64_t> listener_generation={}) const noexcept -> bool;
         [[nodiscard]] auto retire(UdpSessionHandle const& session,Clock::time_point now) noexcept -> bool;
         [[nodiscard]] auto current(UdpSessionHandle const& session,std::optional<std::uint64_t> listener_generation={}) const noexcept -> bool;

@@ -337,7 +337,7 @@ EOF
             --exclude='./target' --exclude='./mcpp/epoll/target' \
             --exclude='./mcpp/linux-musl-mimalloc/target' --exclude='./.git' \
             --exclude='./android' --exclude='./apple' --exclude='./desktop' \
-            --exclude='./web' --exclude='./.mcpp' \
+            --exclude='./web' --exclude='./.mcpp' --exclude='./mcpp/linux-musl-mimalloc/.mcpp' \
             -cf - . | tar -C "$stage_dir" -xf -
         local rdir="$stage_dir/mcpp/linux-musl-mimalloc/.mcpp/.xlings/data/runtimedir"
         mkdir -p "$rdir"
@@ -366,7 +366,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     echo "  mode:     $MODE"
     echo "  arch:     $ARCH ($DOCKER_PLATFORM)"
     echo "  profile:  $PROFILE"
-    echo "  features: ${FEATURES:-<default 50/51 Linux epoll+srs+tailscale>}"
+    echo "  features: ${FEATURES:-<default full Linux epoll+srs+tailscale>}"
     echo "  manifest: $ROOT/mcpp/linux-musl-mimalloc/mcpp.toml"
     echo "  image:    $IMAGE"
     echo "  out:      $OUT_BIN"
@@ -473,8 +473,10 @@ tar -C /work \
     --exclude="./desktop" \
     --exclude="./web" \
     --exclude="./.mcpp" \
+    --exclude="./mcpp/linux-musl-mimalloc/.mcpp" \
     -cf - . | tar -C /tmp/nexus-src -xf -
 
+rm -rf /tmp/nexus-src/mcpp/linux-musl-mimalloc/.mcpp
 cp -a /musl-xpkgs/.mcpp /tmp/nexus-src/mcpp/linux-musl-mimalloc/.mcpp
 
 set -- --native --offline --arch "$NEXUS_BUILD_ARCH" --profile "$NEXUS_BUILD_PROFILE" --out "/out/$NEXUS_OUT_NAME" --no-verify

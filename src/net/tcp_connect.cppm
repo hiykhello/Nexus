@@ -138,14 +138,6 @@ export namespace net {
             std::shared_ptr<platform::network::FallbackMemory> fallback_memory;
         };
 
-        [[nodiscard]] inline auto tcp_interfaces(platform::TcpSocketOptions const& options,bool ipv6)
-            -> platform::network::InterfaceCandidates {
-            if (options.binding.network) return (*options.binding.network)(ipv6);
-            platform::network::InterfaceCandidates result;
-            result.indices.push_back(0); result.tiers.push_back(0);
-            return result;
-        }
-
         inline auto merge_candidates(InterfacePlan& plan, platform::network::InterfaceCandidates cands, bool ipv6) -> void {
             if (!plan.fallback_memory && cands.fallback_memory) plan.fallback_memory = std::move(cands.fallback_memory);
             if (plan.fallback_delay.count() == 0) plan.fallback_delay = cands.fallback_delay;
@@ -219,9 +211,6 @@ export namespace net {
 
         [[nodiscard]] inline auto plan_tcp_interfaces(platform::TcpSocketOptions const& options, bool has_v4, bool has_v6) -> InterfacePlan {
             return plan_tcp_interfaces(options, has_v4, has_v6, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-        }
-        inline auto tcp_attempt_deadline(platform::SocketDeadline deadline, platform::network::InterfaceCandidates const& interfaces, std::size_t candidate) -> platform::SocketDeadline {
-            return candidate + 1 == interfaces.indices.size() ? deadline : std::min(deadline, std::chrono::steady_clock::now() + interfaces.fallback_delay);
         }
         [[nodiscard]] inline auto tcp_planned_deadline(platform::SocketDeadline deadline, InterfacePlan const& plan, bool has_later_iface, bool has_later_ep, bool dual_stack, bool has_deferred) -> platform::SocketDeadline {
             auto stop = deadline; auto const now = std::chrono::steady_clock::now();

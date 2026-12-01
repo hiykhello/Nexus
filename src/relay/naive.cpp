@@ -92,6 +92,7 @@ namespace relay::naive_out_detail {
                 if (!append) *it = std::move(w); else vec.push_back(std::move(w));
                 return true;
             };
+            factory.pinned_egress = PinnedEgress::from(raw->options.binding);
             factory.stop_context = [raw](corosio::io_context& ctx) noexcept {
                 std::lock_guard lock(raw->mutex);
                 for (auto& w : raw->physical) if (w && &w->environment.context == &ctx) w->stop();
@@ -156,6 +157,7 @@ namespace relay::naive_out_detail {
                 if (!append) *it = std::move(w); else arr.push_back(std::move(w));
                 return true;
             };
+            f.pinned_egress = PinnedEgress::from(raw->options.binding);
             f.stop_context = [raw](corosio::io_context& ctx) noexcept {
                 std::lock_guard lock(raw->mutex);
                 for (auto& w : raw->physical) if (w && &w->environment.context == &ctx) w->stop();

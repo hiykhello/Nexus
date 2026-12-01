@@ -168,6 +168,29 @@ export namespace http2 {
             if (!all_closed()) return error(ClientError::truncated);
             return {};
         }
+        auto start_shutdown() noexcept -> std::expected<void,ClientFailure> {
+            if (!core_.usable()) return error();
+            state().local_draining=true;
+            auto rc=detail::h2::nghttp2_submit_shutdown_notice(core_.native());
+            if (rc) {
+                state().core_fail(detail::CoreError::http2,rc);
+                stop_native(*core_.failure());
+                return std::unexpected(*core_.failure());
+            }
+            return {};
+        }
+        auto finish_shutdown() noexcept -> std::expected<void,ClientFailure> {
+            if (!core_.usable()) return error();
+            state().local_draining=true;
+            auto last=detail::h2::nghttp2_session_get_last_proc_stream_id(core_.native());
+            auto rc=detail::h2::nghttp2_submit_goaway(core_.native(),0,last,detail::h2::NGHTTP2_NO_ERROR,nullptr,0);
+            if (rc) {
+                state().core_fail(detail::CoreError::http2,rc);
+                stop_native(*core_.failure());
+                return std::unexpected(*core_.failure());
+            }
+            return {};
+        }
         auto accept() noexcept -> std::optional<StreamTicket> {
             if (!core_.usable()) return {};
             for (std::size_t i=0;i<Capacity;++i)

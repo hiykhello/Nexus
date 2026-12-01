@@ -122,7 +122,11 @@ export namespace cli::run_detail {
                     [this]() noexcept { udp->stop(); },
                     [this] { return udp->healthy(); },
                     {}, {},
-                    [this](std::chrono::milliseconds) { udp->poll(); }
+                    [this](std::chrono::milliseconds wait) {
+                        if (udp->uses_shared_context()) udp->poll(std::chrono::milliseconds(0));
+                        else if (udp_owns_wait()) udp->poll(wait);
+                        else udp->poll(std::chrono::milliseconds(1));
+                    }
                 })) return std::unexpected("cannot register proxy host services");
             auto canceled = [] { return stopped.load(std::memory_order_relaxed); };
             auto started = lifecycle.start(canceled);
@@ -139,7 +143,8 @@ export namespace cli::run_detail {
 
         auto healthy() const -> bool { return lifecycle.healthy(); }
         auto poll(std::chrono::milliseconds wait) -> void {
-            lifecycle.poll(udp->wait(wait));
+            auto slice = udp_owns_wait() ? std::min(wait, std::chrono::milliseconds(20)) : udp->wait(wait);
+            lifecycle.poll(slice);
             poll_retired();
         }
         auto drain(std::chrono::milliseconds grace) -> void { lifecycle.drain(grace); }
@@ -151,6 +156,13 @@ export namespace cli::run_detail {
     private:
         static auto ordinary(auto const& listener) noexcept -> bool {
             return !listener.hy2 && !listener.masque && !listener.tuic && !listener.tun;
+        }
+
+        [[nodiscard]] auto udp_owns_wait() const noexcept -> bool {
+            if (shared_io || !udp->has_listeners() || udp->uses_shared_context()) return false;
+            return std::ranges::all_of(listeners, [](auto const& item) {
+                return !ordinary(item) || item.server->has_workers();
+            });
         }
 
         auto start_listeners(unsigned workers, bool traffic_stats, std::shared_ptr<relay::TcpAdmission> const& admission)
@@ -224,6 +236,7 @@ export namespace cli::run_detail {
                 shared_dns_maint.poll(*shared_io, now);
                 return;
             }
+            if (udp_owns_wait()) return;
             bool polled = false;
             for (auto& listener : listeners) if (ordinary(listener)) {
                 listener.server->poll(wait);

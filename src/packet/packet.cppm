@@ -117,20 +117,6 @@ export namespace packet {
     [[nodiscard]] auto parse_icmp_echo6(std::span<std::uint8_t const> packet) noexcept -> std::expected<IcmpEcho6View, PacketError>;
     [[nodiscard]] auto make_icmp_echo4(IcmpEcho4View message, std::size_t mtu = 1500) -> std::expected<Bytes, PacketError>;
     [[nodiscard]] auto make_icmp_echo6(IcmpEcho6View message, std::size_t mtu = 1500) -> std::expected<Bytes, PacketError>;
-    struct IcmpPtb4View {
-        Address4 source{}, destination{};
-        std::uint16_t next_hop_mtu = 0;
-        std::span<std::uint8_t const> quote;
-    };
-    struct IcmpPtb6View {
-        Address6 source{}, destination{};
-        std::uint32_t next_hop_mtu = 0;
-        std::span<std::uint8_t const> quote;
-    };
-    [[nodiscard]] auto parse_icmp_ptb4(std::span<std::uint8_t const> packet) noexcept -> std::expected<IcmpPtb4View, PacketError>;
-    [[nodiscard]] auto parse_icmp_ptb6(std::span<std::uint8_t const> packet) noexcept -> std::expected<IcmpPtb6View, PacketError>;
-    [[nodiscard]] auto make_icmp_ptb4(IcmpPtb4View message, std::size_t mtu = 1500) -> std::expected<Bytes, PacketError>;
-    [[nodiscard]] auto make_icmp_ptb6(IcmpPtb6View message, std::size_t mtu = 1500) -> std::expected<Bytes, PacketError>;
     // The caller has validated the invoking UDP packet. Return no error
     // packet for non-unicast endpoints or an MTU too small for its quote.
     [[nodiscard]] auto udp_administratively_prohibited(std::span<std::uint8_t const> packet,std::size_t mtu)

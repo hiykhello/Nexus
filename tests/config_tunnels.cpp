@@ -202,9 +202,9 @@ routing { final "edge"; }
     combined = replace(combined, "to=\"reject\"", "to=\"ss\"");
     auto combined_config = config::parse_kdl(combined);
     if (!combined_config || combined_config->default_outbound != 2 || !combined_config->ordered_tcp || combined_config->ordered_tcp->rules[0].outbound != 3) return 1;
-    if (!vless || !vless->vless || vless->vless->host != "127.0.0.1" || vless->vless->port != 443 ||
-        vless->vless->uuid_file != "/tmp/edge.uuid" || vless->vless->server_name != "edge.example" ||
-        vless->vless->ca_file != "/tmp/ca.pem" || vless->vless->key_exchange != config::TlsKeyExchange::x25519) {
+    if (!vless || vless->vless_outbounds.empty() || vless->vless_outbounds[0].config.host != "127.0.0.1" || vless->vless_outbounds[0].config.port != 443 ||
+        vless->vless_outbounds[0].config.uuid_file != "/tmp/edge.uuid" || vless->vless_outbounds[0].config.server_name != "edge.example" ||
+        vless->vless_outbounds[0].config.ca_file != "/tmp/ca.pem" || vless->vless_outbounds[0].config.key_exchange != config::TlsKeyExchange::x25519) {
         std::cerr << "vless configuration rejected\n"; return 1;
     }
     for (auto [name, value] : {std::pair{"native", config::TlsFingerprint::native},
@@ -218,57 +218,57 @@ routing { final "edge"; }
                                std::pair{"edge", config::TlsFingerprint::edge},
                                std::pair{"random", config::TlsFingerprint::random}}) {
         auto shaped = config::parse_kdl(replace(vless_config, "verify #true", std::string("fingerprint \"") + name + "\"; verify #true"));
-        if (!shaped || !shaped->vless || shaped->vless->fingerprint != value) return 1;
+        if (!shaped || shaped->vless_outbounds.empty() || shaped->vless_outbounds[0].config.fingerprint != value) return 1;
     }
     if (config::parse_kdl(replace(vless_config, "verify #true", "fingerprint \"unknown-browser\"; verify #true")) ||
         config::parse_kdl(replace(vless_config, "verify #true", "fingerprint \"native\"; fingerprint \"tls13-grease\"; verify #true"))) return 1;
     auto grpc_tls = replace(vless_config, "authentication { uuid-file", "transport \"grpc\"; authentication { uuid-file");
     for (auto name : {"native", "tls13-grease", "tls13-randomized", "chrome", "firefox", "safari", "ios", "android", "edge", "random"}) {
         auto parsed = config::parse_kdl(replace(grpc_tls, "verify #true", std::string("fingerprint \"") + name + "\"; verify #true"));
-        if (!parsed || !parsed->vless || !parsed->vless->grpc) return 1;
+        if (!parsed || parsed->vless_outbounds.empty() || !parsed->vless_outbounds[0].config.grpc) return 1;
     }
     for (auto limit : {64, 1024, 16385}) {
         auto limited = config::parse_kdl(replace(vless_config, "verify #true", std::string("record-size-limit ") + std::to_string(limit) + "; verify #true"));
-        if (!limited || !limited->vless || limited->vless->record_size_limit != limit) return 1;
+        if (!limited || limited->vless_outbounds.empty() || limited->vless_outbounds[0].config.record_size_limit != limit) return 1;
     }
     for (auto bad : {"0", "63", "16386", "-1", "\"64\"", "64; record-size-limit 64"})
         if (config::parse_kdl(replace(vless_config, "verify #true", std::string("record-size-limit ") + bad + "; verify #true"))) return 1;
-    if (vless->vless->vision) return 1;
+    if (vless->vless_outbounds[0].config.vision) return 1;
     auto vless_timeout = replace(vless_config, "server host=\"127.0.0.1\"", "connect-timeout-ms 1500; server host=\"127.0.0.1\"");
     auto parsed_vless_timeout = config::parse_kdl(vless_timeout);
-    if (!parsed_vless_timeout || !parsed_vless_timeout->vless || parsed_vless_timeout->vless->connect_timeout_ms != 1500 ||
-        vless->vless->connect_timeout_ms != 10000) return 1;
+    if (!parsed_vless_timeout || parsed_vless_timeout->vless_outbounds.empty() || parsed_vless_timeout->vless_outbounds[0].config.connect_timeout_ms != 1500 ||
+        vless->vless_outbounds[0].config.connect_timeout_ms != 10000) return 1;
     for (auto value : {"0", "3600001", "-1", "\"500\"", "500; connect-timeout-ms 500"})
         if (config::parse_kdl(replace(vless_timeout, "1500", value))) return 1;
     auto vision_config = replace(vless_config, "authentication { uuid-file", "flow \"xtls-rprx-vision\"; authentication { uuid-file");
     auto vision = config::parse_kdl(vision_config);
-    if (!vision || !vision->vless || !vision->vless->vision) return 1;
+    if (!vision || vision->vless_outbounds.empty() || !vision->vless_outbounds[0].config.vision) return 1;
     for (auto bad : {replace(vision_config, "xtls-rprx-vision", "unknown"),
                      replace(vision_config, "flow \"xtls-rprx-vision\";", "flow \"xtls-rprx-vision\"; flow \"xtls-rprx-vision\";")})
         if (config::parse_kdl(bad)) return 1;
     auto hybrid = config::parse_kdl(replace(vless_config, "verify #true", "verify #true; key-exchange \"x25519-mlkem768\""));
-    if (!hybrid || !hybrid->vless || hybrid->vless->key_exchange != config::TlsKeyExchange::x25519_mlkem768) return 1;
+    if (!hybrid || hybrid->vless_outbounds.empty() || hybrid->vless_outbounds[0].config.key_exchange != config::TlsKeyExchange::x25519_mlkem768) return 1;
     auto strict = config::parse_kdl(replace(vless_config, "verify #true", "verify #true; key-exchange \"x25519-mlkem768-only\""));
-    if (!strict || !strict->vless || strict->vless->key_exchange != config::TlsKeyExchange::x25519_mlkem768_only) return 1;
+    if (!strict || strict->vless_outbounds.empty() || strict->vless_outbounds[0].config.key_exchange != config::TlsKeyExchange::x25519_mlkem768_only) return 1;
     auto classical = config::parse_kdl(replace(vless_config, "verify #true", "verify #true; key-exchange \"x25519\""));
-    if (!classical || !classical->vless || classical->vless->key_exchange != config::TlsKeyExchange::x25519) return 1;
+    if (!classical || classical->vless_outbounds.empty() || classical->vless_outbounds[0].config.key_exchange != config::TlsKeyExchange::x25519) return 1;
     auto reality_config = replace(vless_config, "ca-file \"/tmp/ca.pem\"; verify #true", "reality { public-key \"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\"; short-id \"0123\"; }");
     auto reality = config::parse_kdl(reality_config);
-    if (!reality || !reality->vless || !reality->vless->reality || reality->vless->reality->public_key[31] != 31 ||
-        reality->vless->reality->short_id[0] != 1 || reality->vless->reality->short_id[1] != 0x23 || reality->vless->reality->short_id[2] != 0) return 1;
+    if (!reality || reality->vless_outbounds.empty() || !reality->vless_outbounds[0].config.reality || reality->vless_outbounds[0].config.reality->public_key[31] != 31 ||
+        reality->vless_outbounds[0].config.reality->short_id[0] != 1 || reality->vless_outbounds[0].config.reality->short_id[1] != 0x23 || reality->vless_outbounds[0].config.reality->short_id[2] != 0) return 1;
     if (config::parse_kdl(replace(reality_config, "short-id \"0123\"", "short-id \"123\"")) ||
         config::parse_kdl(replace(reality_config, "short-id \"0123\"", "short-id \"zz\"")) ||
         config::parse_kdl(replace(reality_config, "reality {", "ca-file \"/tmp/ca.pem\"; reality {"))) return 1;
     auto shaped_reality = config::parse_kdl(replace(reality_config, "reality {", "fingerprint \"tls13-randomized\"; reality {"));
-    if (!shaped_reality || !shaped_reality->vless || shaped_reality->vless->fingerprint != config::TlsFingerprint::tls13_randomized) return 1;
+    if (!shaped_reality || shaped_reality->vless_outbounds.empty() || shaped_reality->vless_outbounds[0].config.fingerprint != config::TlsFingerprint::tls13_randomized) return 1;
     for (auto group : {"x25519-mlkem768", "x25519-mlkem768-only"}) {
         auto configured = config::parse_kdl(replace(reality_config, "reality {", std::string("key-exchange \"") + group + "\"; reality {"));
-        if (!configured || !configured->vless || !configured->vless->reality) return 1;
+        if (!configured || configured->vless_outbounds.empty() || !configured->vless_outbounds[0].config.reality) return 1;
     }
     auto bootstrap_config = replace(vless_config, "server host=\"127.0.0.1\"", "bootstrap-resolver \"boot\"; server host=\"edge.example\"");
     bootstrap_config = "dns { servers { server \"boot\" type=\"udp\" host=\"127.0.0.1\"; }; }\n" + bootstrap_config;
     auto vless_bootstrap = config::parse_kdl(bootstrap_config);
-    if (!vless_bootstrap || !vless_bootstrap->vless || vless_bootstrap->vless->bootstrap_index != 0) {
+    if (!vless_bootstrap || vless_bootstrap->vless_outbounds.empty() || vless_bootstrap->vless_outbounds[0].config.bootstrap_index != 0) {
         std::cerr << "bootstrap: " << (vless_bootstrap ? "missing index" : vless_bootstrap.error()) << '\n'; return 1;
     }
     if (config::parse_kdl(replace(bootstrap_config, "bootstrap-resolver \"boot\"", "bootstrap-resolver \"missing\"")) ||

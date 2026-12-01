@@ -128,15 +128,19 @@ with tempfile.TemporaryDirectory(prefix="nexus-vless-hybrid-outbound-") as direc
         exchange="x25519-mlkem768-only" if strict else "x25519-mlkem768"
         server_host="edge.test" if mode in ("bootstrap", "bootstrap-chain") else "127.0.0.1"
         resolver='bootstrap-resolver "boot";' if mode in ("bootstrap", "bootstrap-chain") else ''
-        dns_config=f'dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; }}' if mode in ("bootstrap", "bootstrap-chain") else ''
+        dns_config=f'dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; }}' if mode in ("bootstrap", "bootstrap-chain") else ''
         if mode=="bootstrap-chain":
-            dns_config=f'dns {{ server "root" type="udp" host="127.0.0.1" port={dns_root.getsockname()[1]}; server "boot" type="udp" host="leaf.test" port={dns.getsockname()[1]} domain-resolver="root"; strategy "ipv4_only"; }}'
+            dns_config=f'dns {{ servers {{ server "root" type="udp" host="127.0.0.1" port={dns_root.getsockname()[1]}; server "boot" type="udp" host="leaf.test" port={dns.getsockname()[1]} domain-resolver="root"; }}; strategy "ipv4_only"; }}'
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{ {resolver} server host="{server_host}" port={upstream.getsockname()[1]}; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; key-exchange "{exchange}"; }}; }}
+}}
 {dns_config}
-outbound "edge" type="vless" {{ {resolver} server host="{server_host}" port={upstream.getsockname()[1]}; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; key-exchange "{exchange}"; }}; }}
 routing {{ final "edge"; }}
 ''')
         env=os.environ.copy()

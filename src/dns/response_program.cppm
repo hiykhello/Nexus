@@ -44,6 +44,19 @@ export namespace dns {
         }
         return true;
     }
+    [[nodiscard]] inline auto rule_has_response_ip_predicate(ResponseRule const& rule) noexcept -> bool {
+        if (!rule.match_response) return false;
+        return rule.rule_set_needs_response || rule.inline_needs_response ||
+            (rule.response && (rule.response->address || rule.response->address_private || rule.response->address_any));
+    }
+    [[nodiscard]] inline auto response_is_clean_nodata(Response const& response) noexcept -> bool {
+        if (response.rcode != 0) return false;
+        for (auto const& record : response.records) {
+            if (record.section == Section::answer && record.klass == 1 && (record.type == 1 || record.type == 28))
+                return false;
+        }
+        return true;
+    }
     // Evaluate one complete rule against the response generation selected by
     // the caller. A missing response remains unknown, including under invert.
     // Address cache belongs to that generation and must not be shared across
@@ -51,12 +64,14 @@ export namespace dns {
     [[nodiscard]] inline auto response_rule_truth(ResponseRule const& rule,std::string_view name,std::uint16_t type,
         policy::DnsContext const& context,Response const* response,
         std::optional<std::vector<rules::ProgramAddress>>& addresses,InputBudget* address_budget=nullptr,
-        std::optional<InputBudget::Lease>* address_lease=nullptr,std::optional<std::size_t> address_limit={}) noexcept
+        std::optional<InputBudget::Lease>* address_lease=nullptr,std::optional<std::size_t> address_limit={},
+        bool* nodata_ip_miss=nullptr) noexcept
         -> std::expected<std::optional<rules::Matcher::Truth>,ResponseProgramError> {
         using Truth=rules::Matcher::Truth;
         auto input=context;input.response_addresses.reset();
         auto question=policy::dns_question_truth(rule,name,type,input);
         if(!question)return std::optional<Truth>{};
+        bool const question_passed=*question!=Truth::no;
         if(*question==Truth::unknown && rule.match_response && (rule.rule_set_needs_response || rule.inline_needs_response) && response) {
             if(!addresses) {
                 try {
@@ -93,6 +108,10 @@ export namespace dns {
             if(matched==ResponseTruth::no)combined=Truth::no;
             else if(matched==ResponseTruth::unknown && combined==Truth::yes)combined=Truth::unknown;
         }
+        if(nodata_ip_miss && question_passed && combined==Truth::no && response &&
+           rule_has_response_ip_predicate(rule) && response_is_clean_nodata(*response) &&
+           (!rule.response || !rule.response->rcode || *rule.response->rcode==0))
+            *nodata_ip_miss=true;
         if(rule.invert && combined!=Truth::unknown)combined=combined==Truth::yes ? Truth::no : Truth::yes;
         return std::optional<Truth>{combined};
     }
@@ -114,11 +133,14 @@ export namespace dns {
             std::optional<InputBudget::Lease> addresses_lease;
             std::optional<std::vector<rules::ProgramAddress>> addresses;
             bool ttl_changed=false;
+            std::size_t server=0;
         };
         InputBudget& response_budget_;
         std::optional<SavedResponse> anonymous_;
         std::vector<SavedResponse> named_;
         std::optional<std::string_view> pending_tag_,selected_tag_;
+        std::size_t pending_server_=0;
+        std::optional<std::size_t> nodata_ip_server_,selected_server_;
         auto find(std::optional<std::string_view> tag) noexcept -> SavedResponse* {
             if(!tag)return anonymous_ ? &*anonymous_ : nullptr;
             auto item=std::ranges::find_if(named_,[&](auto const& value){return value.tag==tag;});
@@ -150,10 +172,15 @@ export namespace dns {
                 using Truth=rules::Matcher::Truth;
                 auto* tested=rule.match_response ? find(view(rule.match_response_tag)) : nullptr;
                 std::optional<std::vector<rules::ProgramAddress>> unused;
+                bool nodata_miss=false;
                 auto truth=response_rule_truth(rule,name,type,context,tested ? &tested->response : nullptr,tested ? tested->addresses : unused,
-                    tested ? &response_budget_ : nullptr,tested ? &tested->addresses_lease : nullptr);
+                    tested ? &response_budget_ : nullptr,tested ? &tested->addresses_lease : nullptr,{},&nodata_miss);
                 if(!truth)return std::unexpected(truth.error());
-                if(!*truth || **truth!=Truth::yes)continue;
+                bool matched=*truth && **truth==Truth::yes;
+                if(nodata_miss && tested && (type==1 || type==28) &&
+                   ((!rule.invert && !matched) || (rule.invert && matched && rule.action==ResponseAction::route)))
+                    nodata_ip_server_=tested->server;
+                if(!matched)continue;
                 switch (rule.action) {
                 case ResponseAction::route_options:
                     if (rule.disable_cache) disable_cache_=*rule.disable_cache;
@@ -168,12 +195,13 @@ export namespace dns {
                     if (rule.strategy) strategy_=rule.strategy;
                     continue;
                 case ResponseAction::evaluate:
-                    waiting_=true;pending_tag_=view(rule.evaluate_tag);
+                    waiting_=true;pending_tag_=view(rule.evaluate_tag);pending_server_=rule.server;
                     if(!pending_tag_)anonymous_.reset();
                     break;
                 case ResponseAction::respond:
                     selected_tag_=view(rule.match_response_tag);
-                    if (!find(selected_tag_)) { terminal_=true;return std::unexpected(ResponseProgramError::missing_response); }
+                    if (auto* chosen=find(selected_tag_); !chosen) { terminal_=true;return std::unexpected(ResponseProgramError::missing_response); }
+                    else selected_server_=chosen->server;
                     terminal_=true;responded_=true;break;
                 case ResponseAction::route: case ResponseAction::reject: case ResponseAction::predefined: terminal_=true;break;
                 default: return std::unexpected(ResponseProgramError::invalid_rule);
@@ -196,15 +224,17 @@ export namespace dns {
             auto lease=response_budget_.acquire(*bytes);if(!lease)return std::unexpected(ResponseProgramError::resource_limit);
             if(pending_tag_) {
                 if(named_.size()>=policy::max_named_dns_responses || find(pending_tag_))return std::unexpected(ResponseProgramError::invalid_state);
-                try {named_.push_back({pending_tag_,std::move(*lease),std::move(response),{},{},false});}
+                try {named_.push_back({pending_tag_,std::move(*lease),std::move(response),{},{},false,pending_server_});}
                 catch(std::bad_alloc const&) {return std::unexpected(ResponseProgramError::resource_limit);}
-            } else anonymous_.emplace(SavedResponse{{},std::move(*lease),std::move(response),{},{},false});
+            } else anonymous_.emplace(SavedResponse{{},std::move(*lease),std::move(response),{},{},false,pending_server_});
             pending_tag_.reset();waiting_=false;return {};
         }
         // A failed evaluate must not expose a previous response. The caller
         // retains the original transport error and decides whether to stop.
         auto failed() noexcept -> bool { if (!waiting_) return false;pending_tag_.reset();waiting_=false;return true; }
         [[nodiscard]] auto response() const noexcept -> Response const* { return anonymous_ ? &anonymous_->response : nullptr; }
+        [[nodiscard]] auto nodata_ip_server() const noexcept -> std::optional<std::size_t> { return nodata_ip_server_; }
+        [[nodiscard]] auto selected_server() const noexcept -> std::optional<std::size_t> { return selected_server_; }
         // The walk retains the reservation after transfer and must outlive
         // the returned response, including any asynchronous continuation.
         [[nodiscard]] auto take_response() noexcept -> std::optional<Response> {

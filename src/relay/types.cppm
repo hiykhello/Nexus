@@ -48,6 +48,12 @@ export namespace relay {
         std::string protocol = "connect-ip";
         std::vector<std::pair<std::string, std::string>> headers;
     };
+    struct Hysteria2DialTuning {
+        bool connection_reuse = true;
+        std::size_t max_streams_per_connection = 48;
+        std::uint32_t pool_idle_timeout_ms = 60000;
+        std::string_view congestion_control = "cubic";
+    };
 
     class Server;
     struct Session;
@@ -105,7 +111,6 @@ export namespace relay {
         ::support_copy<pro::constraint_level::nothrow>
         ::build {};
     using MeshLink = pro::proxy<MeshLinkFacade>;
-    struct NaiveUserFile { std::string name, username, password_file; };
     enum class Inbound { socks5, mixed, vless, shadowsocks, trojan, anytls, snell, shadowtls, redirect, tproxy, http, fixed_tcp, fixed_udp, naive };
     struct RoutingOnly {};
     enum class RuleFormat { kdl, beve, srs, nxmm, json, domain_list, ipcidr_list, classical, adguard };

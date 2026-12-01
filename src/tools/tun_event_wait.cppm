@@ -1,7 +1,6 @@
 // Event-driven descriptor & epoll wake helper for the TUN pump loop.
 module;
 #if !defined(_WIN32)
-#include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
 #if defined(__linux__)

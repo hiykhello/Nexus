@@ -4,7 +4,6 @@ import config.kdl_common;
 import glaze;
 import dns.local_config;
 import net.udp_socket;
-import packet.tun_network_types;
 import platform.socket_options;
 import wireguard.routing;
 import wireguard;

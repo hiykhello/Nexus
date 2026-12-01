@@ -43,26 +43,30 @@ def verify(cli, fixture):
         for host in TARGETS:
             config.write_text(f'''schema-version 1
 role "client"
-inbound "tun" type="tun" {{
-    interface-name "{NAME}"
-    connect-ip-outbound "edge"
-    connect-ip-route "198.51.100.32/28"
-    connect-ip-route "2001:db8:42::/96"
+inbounds {{
+  inbound "tun" type="tun" {{
+      interface-name "{NAME}"
+      connect-ip-outbound "edge"
+      connect-ip-route "198.51.100.32/28"
+      connect-ip-route "2001:db8:42::/96"
+  }}
 }}
-outbound "direct" type="direct" {{
-    network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=350 {{
-        interface "primary" type="ethernet"
-        interface "backup" type="wifi"
-    }}
-}}
-outbound "edge" type="masque" {{
-    mode "connect-ip"
-    server host="{host}" port={port}
-    authority "localhost"
-    detour "direct"
-    connect-timeout-ms 2400
-    authentication {{ bearer-file "{token}"; }}
-    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+outbounds {{
+  outbound "direct" type="direct" {{
+      network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=350 {{
+          interface "primary" type="ethernet"
+          interface "backup" type="wifi"
+      }}
+  }}
+  outbound "edge" type="masque" {{
+      mode "connect-ip"
+      server host="{host}" port={port}
+      authority "localhost"
+      detour "direct"
+      connect-timeout-ms 2400
+      authentication {{ bearer-file "{token}"; }}
+      tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
 }}
 routing {{ final "direct"; }}
 ''')

@@ -287,7 +287,7 @@ export namespace cli::run_detail {
                 auto const& group = config.selectors[i];
                 if (group.mode != config::OutboundGroupMode::fallback && group.mode != config::OutboundGroupMode::url_test &&
                     (group.mode != config::OutboundGroupMode::load_balance || group.probe.url.empty())) continue;
-                auto parsed = parse_probe_target(group.probe.url, group.probe.mode);
+                auto parsed = parse_probe_target(group.probe.url);
                 if (!parsed) return std::unexpected(group.name + ": " + parsed.error());
                 auto sni = group.probe.server_name.empty() ? std::move(parsed->host) : group.probe.server_name;
                 health.jobs_.push_back({i, group.name, group.members, parsed->target, std::move(parsed->request),

@@ -41,15 +41,15 @@ log {
 
 ## 部署角色与协议
 
-| 节点 | 草案字段及语义 |
+| 节点（位于 `inbounds` / `outbounds` 块内） | 字段及语义 |
 | --- | --- |
-| `inbound ... type="mixed"` | 回环监听可显式使用 `authentication "none"` 或 `authentication "password" username="alice" password-file="/etc/nexus/secrets/mixed.password"`。密码模式覆盖 SOCKS5 用户名密码和 HTTP/1.1 Basic CONNECT、正向转发。用户名不能含冒号，转发不会携带代理凭据。UDP 关联使用 SOCKS5。 |
-| `inbound ... type="tun"` | `device name=... mtu=...`、多个 CIDR `address`、`auto-route`、多个 `route-include`、`strict-bypass`；`sniff` 的 `enabled`、字节/毫秒预算及 `target-mode "metadata-only"`。自动接管和防环回须按平台实际创建资源，禁止降级成静默回环 |
-| `outbound ... type="vless"` | `server host=... port=...`、`bootstrap-resolver`、`authentication { uuid-file ... }`、`tls`；可选 `flow "xtls-rprx-vision"` 启用 Vision TCP 流控。TLS `server-name` 为验证名和 SNI、`ca-file` 为信任锚、`verify #true` 启用身份校验；`key-exchange` 可选 `x25519`、`x25519-mlkem768`（允许回退到 X25519）或 `x25519-mlkem768-only`（不通告 X25519）；端口/拨号名和验证名各自独立 |
+| `inbounds { mixed "<name>" { ... } }` | 回环监听可显式使用 `authentication "none"` 或 `authentication "password" username="alice" password-file="/etc/nexus/secrets/mixed.password"`。密码模式覆盖 SOCKS5 用户名密码和 HTTP/1.1 Basic CONNECT、正向转发。用户名不能含冒号，转发不会携带代理凭据。UDP 关联使用 SOCKS5。 |
+| `inbounds { tun "<name>" { ... } }` | `interface-name`、`mtu`、`inet4-address`、`inet6-address`、`auto-route`、`strict-route`、`auto-redirect`；自动接管和防环回须按平台实际创建资源，禁止降级成静默回环 |
+| `outbounds { vless "<name>" { ... } }` | `server host=... port=...`、`bootstrap-resolver`、`authentication { uuid-file ... }`、`tls`；可选 `flow "xtls-rprx-vision"` 启用 Vision TCP 流控。TLS `server-name` 为验证名和 SNI、`ca-file` 为信任锚、`verify #true` 启用身份校验；`key-exchange` 可选 `x25519`、`x25519-mlkem768`（允许回退到 X25519）或 `x25519-mlkem768-only`（不通告 X25519）；端口/拨号名和验证名各自独立 |
 
-| `inbound ... type="vless"` | `listen`、`authentication` 中的多个 `user name uuid-file=...`、TLS `certificate-file` 与 `private-key-file` 或 `reality`；可选 `flow "xtls-rprx-vision"` 要求此监听的所有用户使用 Vision TCP 流控。server 证书须匹配 client 验证名并链到其信任锚；两个 UUID 文件的内容须相同 |
-| `outbound ... type="direct"` / `"block"` | 前者经平台保护的连接器直接连接目标，后者拒绝流与数据报；server 示例用 `destination-policy` 限制可连接 IP |
-| `outbound ... type="selector"` | 多个 `member` 和初始 `selected`；成员存在、能力适配且不形成依赖环。控制面修改仅影响之后的路由决策；选择 direct 会直接发送业务流量 |
+| `inbounds { vless "<name>" { ... } }` | `listen`、`authentication` 中的多个 `user name uuid-file=...`、TLS `certificate-file` 与 `private-key-file` 或 `reality`；可选 `flow "xtls-rprx-vision"` 要求此监听的所有用户使用 Vision TCP 流控。server 证书须匹配 client 验证名并链到其信任锚；两个 UUID 文件的内容须相同 |
+| `outbounds { direct "<name>"; block "<name>"; }` | 前者经平台保护的连接器直接连接目标，后者拒绝流与数据报；`direct`、`block` 可省略同名参数 |
+| `outbounds { selector "<name>" { ... } }` | 多个 `member`（或 `members "a" "b"`）和初始 `selected`；成员存在、能力适配且不形成依赖环。控制面修改仅影响之后的路由决策；选择 direct 会直接发送业务流量 |
 
 HTTPUpgrade 承载使用 VLESS 节点内的 `transport "httpupgrade" { host "cover.example"; path "/nexus-upgrade"; header "X-Test" "value"; }`。配置及 API 已接线，单/双 worker 双端固定对端互通、Trojan detour、XUDP、身份/头拒绝和原期限已验证；支持边界见 [支持矩阵](../planning/proxy-kernel-support-matrix.md)。本实现要求经过身份校验的普通 TLS，协商 `http/1.1`；与 Reality 或 Vision 的复合配置当前拒绝。它在 HTTP 101 后直接传输 VLESS 字节，不使用 WebSocket 掩码或数据帧。
 
@@ -84,9 +84,9 @@ X25519 私钥文件包含 64 位十六进制字符，并须满足私有文件权
 
 ## DNS、Fake-IP 与 TUN
 
-已实现的具名 DNS 服务器写在 `dns { servers { server ... } }` 中，具体字段和兼容性见[配置示例](examples/README.md)。
+已实现的具名 DNS 服务器写在 `dns { servers { ... } }` 中，DNS 规则写在 `dns { rules { - ... } }` 中，具体字段见[配置示例](examples/README.md)。
 
-启用 `dns-tls` 后可配置 `server "protected" type="tls" host="192.0.2.53" server-name="dns.example.test" ca-file="/etc/nexus/dns-ca.pem"`。默认端口为 853，可用 `port` 覆盖。若 `host` 是域名，须用 `domain-resolver` 指定独立的引导解析器。TLS 按 `server-name` 校验证书，握手和 DNS 问答共用查询期限。认证或握手失败会返回查询错误。物理 DoT 按 worker、上游 TLS 配置和实际端点复用连接，每条连接最多同时处理 32 个查询。取消只结束对应的查询。已复用连接发生传输故障时可在原期限内新建连接重试一次。
+启用 `dns-tls` 后可在 `dns { servers { ... } }` 中配置 `tls "protected" host="192.0.2.53" server-name="dns.example.test" ca-file="/etc/nexus/dns-ca.pem"`。默认端口为 853，可用 `port` 覆盖。若 `host` 是域名，须用 `domain-resolver` 指定独立的引导解析器。TLS 按 `server-name` 校验证书，握手和 DNS 问答共用查询期限。认证或握手失败会返回查询错误。物理 DoT 按 worker、上游 TLS 配置和实际端点复用连接，每条连接最多同时处理 32 个查询。取消只结束对应的查询。已复用连接发生传输故障时可在原期限内新建连接重试一次。
 
 启用 `dns-https` 时可用 `type="https"`，默认端口 443，`path` 默认为 `"/dns-query"`。使用 POST 发送二进制 DNS 消息。直连及经代理的 HTTP/2 按执行器、上游配置和实际端点复用连接，每条连接支持最多 8 个在途查询。HTTP/1.1 每次查询建立独立连接。启用 `dns-quic` 时可用 `type="quic"`，默认端口 853。DoQ 对同一上游短期复用 QUIC 连接，每个查询使用独立双向流。两种类型沿用 DoT 的证书核验和 bootstrap 配置。显式构建特性 `dns-https3` 启用 `type="https3"`，默认端口为 443，沿用 DoH 的 `path` 和服务器身份配置。此类型使用 HTTP/3 POST，处理 HTTP Age，并在所选路径失败时返回查询错误。连接按执行器、上游配置和实际端点复用，每条连接最多并发四个查询，空闲 15 秒可被回收。取消或拒绝结束对应请求流。
 
@@ -112,21 +112,21 @@ SOCKS5 UDP 的 FakeIP 回复保留请求中的合成地址和端口。经 Trojan
 
 FakeIP 持久化统一使用顶层 `state { directory "..."; }` 下的 `fakeip/` 子目录（见下文[持久状态与缓存](#持久状态与缓存)），要求当前进程用户拥有且权限为 `0700`，自动初始化 `fakeip.meta` / `fakeip.wal` / `fakeip.ckpt`。重启后保留已记录的池范围并按 `fakeip-crash-mode`（`range-reserve` 或 `per-mapping`）恢复映射。
 
-内部 A/AAAA 解析的有序 DNS 规则可使用 `rule domain-suffix="example.test" query-type="AAAA" server="remote"`；`domain` 与 `domain-suffix` 二选一，query type 可单独使用。query type 支持 `"A"`、`"AAAA"` 或 1..65535 的整数，当前地址解析只产生 A/AAAA。省略 query type 的旧规则继续作用于两种问题，同一条的条件同时满足后首命中选择服务器。不同服务器的结果须通过规范名、正负答复和地址数量检查后才合并；local 的 hosts、搜索域及在途快照继续保留。DNS 还支持 `domain-keyword` 和 `domain-wildcard`（`*.example.test` 只匹配一层标签），四种域名条件同条最多一个。`action="route"` 选择 server，省略 action 兼容旧行为；`action="reject"` 不带 server，令内部地址解析直接失败。显式 action 可无条件首命中。实际查询的一族被拒绝时整次解析不读缓存、不发上游问题，SOCKS 报规则拒绝、HTTP 报 403；单族策略不会检查未查询的另一族。显式 bootstrap 不应用业务拒绝规则，上游 REFUSED 保持 DNS 错误。执行边界见 [支持矩阵](../planning/proxy-kernel-support-matrix.md)。
+内部 A/AAAA 解析的有序 DNS 规则可在 `dns { rules { ... } }` 中使用 `- domain-suffix="example.test" query-type="AAAA" server="remote"`；`domain` 与 `domain-suffix` 二选一，query type 可单独使用。query type 支持 `"A"`、`"AAAA"` 或 1..65535 的整数，当前地址解析只产生 A/AAAA。省略 query type 的规则作用于两种问题，同一条的条件同时满足后首命中选择服务器。不同服务器的结果须通过规范名、正负答复和地址数量检查后才合并；local 的 hosts、搜索域及在途快照继续保留。DNS 还支持 `domain-keyword` 和 `domain-wildcard`（`*.example.test` 只匹配一层标签），四种域名条件同条最多一个。`action="route"` 选择 server，省略 action 时默认 `route`；`action="reject"` 不带 server，令内部地址解析直接失败。显式 action 可无条件首命中。实际查询的一族被拒绝时整次解析不读缓存、不发上游问题，SOCKS 报规则拒绝、HTTP 报 403；单族策略不会检查未查询的另一族。显式 bootstrap 不应用业务拒绝规则，上游 REFUSED 保持 DNS 错误。执行边界见 [支持矩阵](../planning/proxy-kernel-support-matrix.md)。
 
-DNS 问题规则可在 `dns` 块的 `rulesets` 中声明并引用独立规则集，例如 `rulesets { q path="q.srs" format="srs" }`（或 `rulesets { q { path "q.srs"; format "srs" } }`）与 `rules { - rule-set "q" to="remote" }`；也支持 KDL 和 BEVE。规则集与同条规则的其他条件按 AND 组合，适用于消息监听及内部地址解析；SRS 依赖 `srs` 构建功能。支持的条件、来源选项及上下文限制见[规则集](rule-sets.md)。
+DNS 问题规则可在 `dns` 块的 `rulesets` 中声明并引用独立规则集，例如 `rulesets { q path="q.srs" format="srs" }`（或 `rulesets { q { path "q.srs"; format "srs" } }`）与 `rules { - rule-set "q" to="remote" }`；也支持 KDL、BEVE 和 NXMM。规则集与同条规则的其他条件按 AND 组合，适用于消息监听及内部地址解析；SRS 依赖 `srs` 构建功能。支持的条件、来源选项及上下文限制见[规则集](rule-sets.md)。
 
 问题条件 `query-class` 可使用 `"IN"`、`"CH"`、`"HS"`、`"ANY"` 或 1..65535 的整数，与其他条件同时匹配。消息监听使用请求中的 class；内部 A/AAAA 地址解析使用 IN。`"ANY"` 匹配查询中的 class 255，不作为通配符。
 
 启用 `dns-response` 时，`query-dnssec` 匹配 EDNS 的 DO 位，`query-checking-disabled` 和 `query-authenticated-data` 分别匹配请求头的 CD 和 AD 位。三个条件都接受 `#true` 或 `#false`。没有 EDNS 的报文按 DO 清零处理。内部地址解析没有客户端报文时，这些条件取 unknown。
 
-`rule ... action="route-options" disable-cache=#true` 修改缓存选项后继续扫描，不能带 server；`route` 可以用同名布尔属性在终止时覆盖此前设置。`#false` 允许覆盖全局 disable-cache。A/AAAA 分别取得有效设置；相同 local 服务器仍保留一个双栈搜索操作，不因缓存选项不同而分开搜索。禁用缓存的问题不读写缓存或加入查询合并，沿既有有界交换通路执行；另一族可照常复用。显式 bootstrap 使用全局缓存设置。此动作也支持下述期限和 TTL 选项，其余查询/响应选项尚未实现。
+`- ... action="route-options" disable-cache=#true` 修改缓存选项后继续扫描，不能带 server；`route` 可以用同名布尔属性在终止时覆盖此前设置。`#false` 允许覆盖全局 disable-cache。A/AAAA 分别取得有效设置；相同 local 服务器仍保留一个双栈搜索操作，不因缓存选项不同而分开搜索。禁用缓存的问题不读写缓存或加入查询合并，沿既有有界交换通路执行；另一族可照常复用。显式 bootstrap 使用全局缓存设置。此动作也支持下述期限和 TTL 选项。
 
-DNS `action="reject"` 可选 `reject-method="reply"`（默认，消息监听返回 REFUSED）或 `reject-method="drop"`（消息监听不回复该请求；TCP 继续读取后续帧）。内部地址解析的两种方式均立即返回策略拒绝。其他拒绝选项和动态限速尚未实现。
+DNS `action="reject"` 可选 `reject-method="reply"`（默认，消息监听返回 REFUSED）或 `reject-method="drop"`（消息监听不回复该请求；TCP 继续读取后续帧）。内部地址解析的两种方式均立即返回策略拒绝。
 
 DNS 问题规则也接受以下业务上下文条件，可以单独使用或与域名、query-type 组合，同条所有条件均须匹配。`network` 表示触发解析的业务流量，和 DNS 上游的 UDP/TCP 传输无关。
 
-可选 `invert=#true` 对整条规则的条件合取取反，例如 `rule domain-suffix="allowed.test" auth-user="alice" invert=#true action="reject"`。已知任一条件不匹配时反转后匹配；所有已知条件匹配但身份等上下文缺失时保持 unknown，不因取反而命中。无条件显式动作的条件为真，因此反转后不会命中。`invert=#false` 等同省略，非布尔值被拒绝。规则仍按原顺序执行，继续型选项和终止动作的语义不变。
+可选 `invert=#true` 对整条规则的条件合取取反，例如 `- domain-suffix="allowed.test" auth-user="alice" invert=#true action="reject"`。已知任一条件不匹配时反转后匹配；所有已知条件匹配但身份等上下文缺失时保持 unknown，不因取反而命中。无条件显式动作的条件为真，因此反转后不会命中。`invert=#false` 等同省略，非布尔值被拒绝。规则仍按原顺序执行，继续型选项和终止动作的语义不变。
 
 启用 `dns-response` 后，`evaluate` 查询上游并保留答复，后续规则可用 `match-response=#true` 和 `response-rcode`、`response-section`、`response-record-type`、`response-record-name`、`response-record-class`、`response-ip-cidr` 匹配，再选择 `respond`、`route` 或 `reject`。区段为 `answer`、`authority` 或 `additional`；区段、类型、名称和类可单独指定，或组合匹配同一记录。IP 条件匹配 answer 中的 A/AAAA 记录。`respond` 使用最近一次成功求得的完整答复；无答复时不能响应。Shadowsocks UDP 需要 `dns-response-ss`；未启用时配置拒绝响应条件和动作。其余 RR 内容及 DNS 动作仍待实现。
 
@@ -164,7 +164,7 @@ DNS 问题规则也接受以下业务上下文条件，可以单独使用或与�
 | `inbound` | 精确监听器名称 |
 | `auth-user` | 验证成功的 SOCKS 用户名或 VLESS UUID 对应的配置用户名 |
 
-例如 `rule domain-suffix="internal.test" network="udp" inbound="edge" auth-user="alice" action="reject"`。原生 SOCKS UDP 使用已接纳数据报的来源地址和端口；SS UDP 使用通过认证的数据报来源；TCP、SS UoT 和 VLESS XUDP 使用承载流对端。匿名 SOCKS/HTTP、单密钥 SS 及没有提供用户名的独立 VLESS API 保留未知身份，未提供监听名的独立代理 API 同样保留未知。缺失条件字段不会被猜测或当作已匹配。routed TUN 提供真实设备名，UDP TPROXY 的解析和 DNS 劫持使用接收报文的入口接口。独立 DNS UDP/TCP 监听器和普通 SOCKS 等未取得入接口的入口将其视为 unknown。显式节点/DNS 服务器 bootstrap 不借用这些业务条件；先执行问题规则，再按实际服务器和缓存选项查询，拒绝规则仍先于已预热的共享缓存。
+例如 `- domain-suffix="internal.test" network="udp" inbound="edge" auth-user="alice" action="reject"`。原生 SOCKS UDP 使用已接纳数据报的来源地址和端口；SS UDP 使用通过认证的数据报来源；TCP、SS UoT 和 VLESS XUDP 使用承载流对端。匿名 SOCKS/HTTP、单密钥 SS 及没有提供用户名的独立 VLESS API 保留未知身份，未提供监听名的独立代理 API 同样保留未知。缺失条件字段不会被猜测或当作已匹配。routed TUN 提供真实设备名，UDP TPROXY 的解析和 DNS 劫持使用接收报文的入口接口。独立 DNS UDP/TCP 监听器和普通 SOCKS 等未取得入接口的入口将其视为 unknown。显式节点/DNS 服务器 bootstrap 不借用这些业务条件；先执行问题规则，再按实际服务器和缓存选项查询，拒绝规则仍先于已预热的共享缓存。
 
 `dns` 中的 `resolver name type="udp"` 包含 IP 字面量 `server host=... port=...` 和明确的 `outbound`；主 `default-resolver` 给普通解析，`bootstrap-resolver` 专门用于节点名解析。此处 UDP 是示例选择，不表示其加密；业务 DNS 和 bootstrap 通过 direct 出口会向相应上游暴露查询。解析器依赖自身、selector、代理节点的循环须拒绝；出站 socket 必须执行相应 TUN 绕行策略。
 
@@ -199,7 +199,7 @@ control http-listen="127.0.0.1:9090" bearer-token-file="/etc/nexus/secrets/contr
 - 提供 `GET /v1/health`、`GET /v1/status`、`GET /v1/outbounds`、`GET /v1/connections`（上限 64 条）、`PUT /v1/groups/{tag}`（支持 `{"member":"..."}` 或 `{"auto":true}`）、`POST /v1/log-level`、`POST /v1/reload`、`POST /v1/state/clear-cache`；开启 `metrics=#true` 且启用 `metrics-openmetrics` 特性时暴露 `GET /metrics`（仅包含固定低基数标签，禁止域名、客户端 IP、URL、端口或用户自由文本进入标签）。
 - 并发 HTTP 控制面连接上限 32、请求头上限 8 KiB、请求体上限 4 KiB、单连接出队缓冲上限 64 KiB、写停滞超时 3 秒自动断开慢消费者，不阻塞代理数据面。
 
-`control` 可用 `selector-state-directory="/var/lib/nexus/selectors"` 保存手动选择。目录须已创建，由运行账户所有，权限为 `0700`。为每个运行实例使用独立目录，运行中保留稳定的 `instance.lock`。有效的已保存选择覆盖启动和重载配置中的 `selected`。可读取既有 NXSEL1 快照，下一次成功选择会写入带 BLAKE3 校验的 NXST01 封装。损坏或未知版本的选择快照保留在原处并拒绝启动。目录同步失败时，已替换的选择仍会发布，控制端收到 `selector-active-persistence-uncertain`。要改用配置基线，可在进程停止时迁出该目录的 `selectors.state`。
+`control` 可用 `selector-state-directory="/var/lib/nexus/selectors"` 保存手动选择。目录须已创建，由运行账户所有，权限为 `0700`。为每个运行实例使用独立目录，运行中保留稳定的 `instance.lock`。有效的已保存选择覆盖启动和重载配置中的 `selected`。快照采用带 BLAKE3 校验的 `NXST01` / `NXSEL2` 封装（单文件上限 16 MiB，最多支持 65535 组）。损坏或未知版本的选择快照保留在原处并拒绝启动。目录同步失败时，已替换的选择仍会发布，控制端收到 `selector-active-persistence-uncertain`。要改用配置基线，可在进程停止时迁出该目录的 `selectors.state`。
 
 ## 持久状态与缓存
 
@@ -233,7 +233,7 @@ direct、SS 和 VLESS 出站可设置 `connect-timeout-ms 12000`，取值为 1 �
 
 目标解析出多个地址时，某个候选出站到期后仍会检查后续地址，后续出站使用各自的剩余期限；若没有候选成功，超时结果不会被随后可重试的连接失败覆盖。
 
-SS 和 VLESS 出站可添加 `detour "entry"`，通过名为 `entry` 的出站连接本节点的服务器。例如路由选中 `exit`，且 `exit` 的 detour 是 `middle`、`middle` 的 detour 是 `entry` 时，实际连接顺序为 entry → middle → exit → 目标。省略 detour 或显式指向 direct 时直接连接本节点；block、缺失引用、自引用和环在启动前拒绝。最多配置 16 个隧道出站，仅被 detour 引用的依赖节点也可保留。节点域名使用各自的 `bootstrap-resolver`，省略时使用本地解析，不重新执行业务路由。
+SS 和 VLESS 出站可添加 `detour "entry"`，通过名为 `entry` 的出站连接本节点的服务器。例如路由选中 `exit`，且 `exit` 的 detour 是 `middle`、`middle` 的 detour 是 `entry` 时，实际连接顺序为 entry → middle → exit → 目标。省略 detour 或显式指向 direct 时直接连接本节点；block、缺失引用、自引用和环在启动前拒绝。最多配置 65535 个隧道出站，仅被 detour 引用的依赖节点也可保留。节点域名使用各自的 `bootstrap-resolver`，省略时使用本地解析，不重新执行业务路由。
 
 整条链使用路由所选末节点的 `connect-timeout-ms`：目标解析、各节点解析、连接和握手持续消耗同一预算；依赖节点不会重新开始计时，也不会用自己的配置期限截短此次建立。流承载 UDP 的每次 UoT/XUDP 建立同样使用末节点的一次期限；承载方式由末节点决定，中间节点只承载 TCP。已验证两/三层 SS、普通 TLS、Reality、Vision 链路及 SOCKS UDP 的 UoT/XUDP，测试入口为 `tests/detour_network.py` 和 `tests/detour_reality.py`；Vision 直通切换的独立观测、更多异步分配故障和性能对照仍待验证。原生 SS UDP 的有序路径可使用代理数据报出站，其 detour 链路仍待验证；TUN UDP 尚未接入该能力。
 
@@ -248,10 +248,12 @@ direct、SS 和 VLESS 的 TCP 拨号支持 `tcp-keepalive #true` 或 `#false`、
 Linux 的直连出站可按系统网络快照选择接口。例如优先使用配置为 ethernet 的 `eth0`，在该地址族缺少可用主接口时选用配置为 wifi 的 `wlan0`。
 
 ```kdl
-outbound "direct" type="direct" {
-    network strategy="prefer" type="ethernet" fallback="wifi" {
-        interface "eth0" type="ethernet"
-        interface "wlan0" type="wifi"
+outbounds {
+    direct "direct" {
+        network strategy="prefer" type="ethernet" fallback="wifi" {
+            interface "eth0" type="ethernet"
+            interface "wlan0" type="wifi"
+        }
     }
 }
 ```
@@ -280,7 +282,7 @@ Shadowsocks 2022 入站可识别 UoT v2 目标并按规则转发数据报到 dir
 
 `mcpp build --features trojan` 的 CLI 支持 Trojan 入站和出站，成对配置见[客户端](examples/trojan/client.kdl)和[服务端](examples/trojan/server.kdl)。它们使用回环监听，须自行提供密码文件、含 `localhost` SAN 的证书及对应私钥；客户端用该证书建立信任。密码文件须满足 PrivateFile 的普通文件、当前属主及私有权限检查，去掉一个末尾换行后长度为 1..4096 字节。服务端的 `authentication` 包含 1..64 个具名 `user`，相同密码和重复名称拒绝；密码派生为 SHA-224 小写 hex 后清理临时明文，入站按固定长度恒时比较，不记录凭据。
 
-入站必须配置 `certificate-file` 和 `private-key-file`。出站必须配置 `password-file`、`server-name`、`ca-file`、`verify #true`，可配置既有 `key-exchange`、`bootstrap-resolver`、`detour`、`connect-timeout-ms` 和 TCP 保活参数。detour 与物理 socket 参数的归属、全链一次绝对期限沿用上文契约；节点 DNS、TLS 和认证头不重新启动预算。配置总量仍为 16 个隧道出口，合计 SS/VLESS/Trojan。
+入站必须配置 `certificate-file` 和 `private-key-file`。出站必须配置 `password-file`、`server-name`、`ca-file`、`verify #true`，可配置既有 `key-exchange`、`bootstrap-resolver`、`detour`、`connect-timeout-ms` 和 TCP 保活参数。detour 与物理 socket 参数的归属、全链一次绝对期限沿用上文契约；节点 DNS、TLS 和认证头不重新启动预算。配置总上限为 65535 个隧道出口。
 
 VLESS、Trojan 和 AnyTLS 出站的 `tls` 块可选 `fingerprint`，默认 `native`。可选 `tls13-grease`、`tls13-randomized` 及 TLS 1.3 形状 `chrome`、`firefox`、`safari`、`ios`、`android`、`edge`、`random`。认证、信任根、SNI 和所选 `key-exchange` 保持生效。配置适用于物理 TCP、TCP Fast Open 和代理 detour 内层 TLS。VLESS 普通 TLS、Reality、Vision、HTTPUpgrade 和 gRPC 支持该字段。Reality 的客户端形状会在需要时补充 Ed25519 签名方案，以完成协议认证。
 
@@ -327,16 +329,20 @@ WireGuard endpoint 可配置 `require-cookie #true` 始终要求握手 cookie；
 
 ```kdl
 // 单用户 SS-2022 客户端/服务端片段，密钥文件内容须一致
-outbound "ss" type="shadowsocks" {
-    server host="ss.example.net" port=8388
-    bootstrap-resolver "bootstrap"
-    method "2022-blake3-aes-256-gcm"
-    key-file "/etc/nexus/secrets/ss.key"
+outbounds {
+    shadowsocks "ss" {
+        server host="ss.example.net" port=8388
+        bootstrap-resolver "bootstrap"
+        method "2022-blake3-aes-256-gcm"
+        key-file "/etc/nexus/secrets/ss.key"
+    }
 }
-inbound "ss-in" type="shadowsocks" {
-    listen host="127.0.0.1" port=8388
-    method "2022-blake3-aes-256-gcm"
-    key-file "/etc/nexus/secrets/ss.key"
+inbounds {
+    shadowsocks "ss-in" {
+        listen host="127.0.0.1" port=8388
+        method "2022-blake3-aes-256-gcm"
+        key-file "/etc/nexus/secrets/ss.key"
+    }
 }
 ```
 
@@ -346,24 +352,28 @@ AES EIH 支持 TCP、UoT v2 和原生 UDP 入站。入站用 `key-file` 指定�
 
 ```kdl
 // 客户端片段：Hysteria 2 的 UDP/QUIC 出站
-outbound "hy2" type="hysteria2" {
-    server host="hy.example.net" port=443
-    bootstrap-resolver "bootstrap"
-    authentication { password-file "/etc/nexus/secrets/hy2.password"; }
-    tls {
-        server-name "hy.example.net"
-        ca-file "/etc/nexus/ca/hy-ca.pem"
-        verify #true
+outbounds {
+    hysteria2 "hy2" {
+        server host="hy.example.net" port=443
+        bootstrap-resolver "bootstrap"
+        authentication { password-file "/etc/nexus/secrets/hy2.password"; }
+        tls {
+            server-name "hy.example.net"
+            ca-file "/etc/nexus/ca/hy-ca.pem"
+            verify #true
+        }
     }
 }
 
 // 服务端片段：对应认证与证书内容由部署者提供
-inbound "hy2-in" type="hysteria2" {
-    listen host="0.0.0.0" port=443
-    authentication { user "alice" password-file="/etc/nexus/secrets/hy2.password"; }
-    tls {
-        certificate-file "/etc/nexus/tls/hy-fullchain.pem"
-        private-key-file "/etc/nexus/tls/hy-private.pem"
+inbounds {
+    hysteria2 "hy2-in" {
+        listen host="0.0.0.0" port=443
+        authentication { user "alice" password-file="/etc/nexus/secrets/hy2.password"; }
+        tls {
+            certificate-file "/etc/nexus/tls/hy-fullchain.pem"
+            private-key-file "/etc/nexus/tls/hy-private.pem"
+        }
     }
 }
 ```
@@ -455,15 +465,21 @@ SS 原生 UDP 按认证会话及代次、来源、入站和原目标隔离暂存
 
 ```kdl
 dns {
-    server "private" type="udp" host="192.0.2.53"
-    server "public" type="udp" host="198.51.100.53"
-    rule domain-suffix="internal.example" server="private"
+    servers {
+        udp "private" host="192.0.2.53"
+        udp "public" host="198.51.100.53"
+    }
+    rules {
+        - domain-suffix="internal.example" server="private"
+    }
     view "dial" final="public"
     final "private"
 }
-outbound "edge" type="http-connect" {
-    server host="edge.internal.example" port=8080
-    domain-resolver "dial"
+outbounds {
+    http-connect "edge" {
+        server host="edge.internal.example" port=8080
+        domain-resolver "dial"
+    }
 }
 ```
 
@@ -537,7 +553,7 @@ selector "preferred" {
 }
 ```
 
-`member` 可引用实际出站或另一选择器。每组允许 1–16 个各不相同的成员，最多 16 组。省略 `selected` 时选择首个成员。解析会检查全部成员和 detour 构成的依赖图，包括当前未选中的路径。规则及动作用实际选中的叶子出站执行，所用协议和 detour 仍受该调用路径的能力约束。
+`member` 可引用实际出站或另一选择器。每组允许 1–65535 个各不相同的成员，最多 65535 组。省略 `selected` 时选择首个成员。解析会检查全部成员和 detour 构成的依赖图，包括当前未选中的路径。规则及动作用实际选中的叶子出站执行，所用协议和 detour 仍受该调用路径的能力约束。
 
 普通 `nexus run --config` 可以在配置文件中修改 `selected` 后发送 SIGHUP。选择和规则文件共同发布。组名、成员、出站配置、规则结构和 DNS 上游沿用启动配置。仅切换选择器时继续使用现有监听器。会改变运行中 detour 的实际底层出站时需要重启。将选择切到 `direct` 后，新会话可直接连接业务目标。
 
@@ -618,10 +634,12 @@ transport "xhttp" {
 `type="socks5"` 与 `type="http-connect"` 可作为具名 TCP 出站或 TCP 下层。省略 `authentication` 时分别使用 SOCKS5 无认证或无 Proxy-Authorization 的 HTTP/1.1 CONNECT。配置用户名及私有密码文件时分别使用 SOCKS5 用户名密码和 HTTP Basic。HTTP Basic 的用户名不能包含冒号。两种出站均在物理连接上发送代理握手，业务目的地址按现有路由和 DNS 选择后发送给上游。
 
 ```kdl
-outbound "upstream" type="http-connect" {
-    server host="127.0.0.1" port=8080
-    authentication username="proxy-user" password-file="/run/secrets/proxy-password"
-    connect-timeout-ms 3000
+outbounds {
+    http-connect "upstream" {
+        server host="127.0.0.1" port=8080
+        authentication username="proxy-user" password-file="/run/secrets/proxy-password"
+        connect-timeout-ms 3000
+    }
 }
 ```
 
@@ -633,12 +651,14 @@ SOCKS5 出站可显式配置 `udp #true`，使用上游 UDP ASSOCIATE。控制�
 
 ## HTTP 与固定 TCP 入站
 
-`inbound` 的 `type="http"` 接受 HTTP/1.1 CONNECT 和正向转发，使用 Mixed 的 HTTP 认证和路由。监听端点为 `127.0.0.1` 或 `::1`，配置 `authentication "none"` 或 `authentication "password"`。同一个入站只处理 HTTP 请求。
+`inbounds` 块中的 `http` 入站接受 HTTP/1.1 CONNECT 和正向转发，使用 Mixed 的 HTTP 认证和路由。监听端点为 `127.0.0.1` 或 `::1`，配置 `authentication "none"` 或 `authentication "password"`。同一个入站只处理 HTTP 请求。
 
 ```kdl
-inbound "app-port" type="fixed-tcp" {
-    listen host="127.0.0.1" port=18080
-    target host="internal.example" port=8080
+inbounds {
+    fixed-tcp "app-port" {
+        listen host="127.0.0.1" port=18080
+        target host="internal.example" port=8080
+    }
 }
 ```
 
@@ -666,14 +686,16 @@ WireGuard 出站可用 `detour "direct"` 继承 direct 的物理 UDP 参数，�
 schema-version 1
 role "server"
 workers 1
-inbound "masque" type="masque" {
-  listen host="127.0.0.1" port=9443
-  authority "localhost"
-  authentication { bearer-file "/etc/nexus/masque-token"; }
-  tls { certificate-file "/etc/nexus/cert.pem"; private-key-file "/etc/nexus/key.pem"; }
-  allow cidr="127.0.0.0/8" first-port=1 last-port=65535
+inbounds {
+  masque "masque" {
+    listen host="127.0.0.1" port=9443
+    authority "localhost"
+    authentication { bearer-file "/etc/nexus/masque-token"; }
+    tls { certificate-file "/etc/nexus/cert.pem"; private-key-file "/etc/nexus/key.pem"; }
+    allow cidr="127.0.0.0/8" first-port=1 last-port=65535
+  }
 }
-outbound "direct" type="direct"
+outbounds { direct "direct"; }
 routing { final "direct"; }
 ```
 
@@ -683,7 +705,7 @@ routing { final "direct"; }
 
 ## Linux TUN 严格路由
 
-普通 TUN 入站的 `stack` 只接受 `"system"`，可省略。它使用 Linux TUN 和 Nexus 内置的 TCP/UDP 引擎。
+普通 TUN 入站直接使用 Linux TUN 和 Nexus 内置的 TCP/UDP 引擎（已移除旧的 `stack` 字段）。
 
 普通 TUN 入站可用 `device-fd 3 ownership="borrow"` 接入宿主配置好的 Linux TUN。文件描述符须已在当前进程打开，使用非阻塞读写和无额外头部的 IP 包。默认 `borrow` 会复制描述符，停止时关闭副本。`ownership="adopt"` 在接入时接管原描述符，结束或启动回滚时关闭。每次重新启动接管模式须提供有效的新描述符。`interface-name` 可指定预期设备名，省略时从描述符获取。宿主负责设备 MTU、地址、路由和防回环，`mtu` 应与宿主设备一致。这种方式可用于 CLI 继承或宿主进程提供的描述符，不能与 Nexus 管理 TUN 地址、自动路由、严格路由或 CONNECT-IP TUN 同时使用。
 
@@ -712,13 +734,15 @@ routed TUN 可设置 `udp-reply-fragment #true`。超设备 MTU 的已授权 UDP
 `auto-redirect #true` 要求 `auto-route #true`，并隐式启用 `strict-route`。外部 `device-fd`、CONNECT-IP TUN 和显式 `strict-route #false` 与该选项冲突。默认关闭。
 
 ```kdl
-inbound "system" type="tun" {
-    interface-name "nexus0"
-    inet4-address "198.19.0.1/32"
-    inet6-address "2001:db8:100::1/128"
-    auto-route #true
-    auto-redirect #true
-    route-exclude-private #true
+inbounds {
+    tun "system" {
+        interface-name "nexus0"
+        inet4-address "198.19.0.1/32"
+        inet6-address "2001:db8:100::1/128"
+        auto-route #true
+        auto-redirect #true
+        route-exclude-private #true
+    }
 }
 ```
 
@@ -739,19 +763,23 @@ CLI 的严格路由由独立网络进程持有。代理停止或单独异常退�
 启用 `masque-ip-endpoint` 后，Linux TUN 入站可选用具名 CONNECT-IP 出站转发原始 IP 包。
 
 ```kdl
-inbound "office" type="tun" {
-  interface-name "nx-office"
-  connect-ip-outbound "edge"
-  connect-ip-route "198.51.100.32/28"
-  connect-ip-route "2001:db8:42::/96"
-  mtu 1280
+inbounds {
+  tun "office" {
+    interface-name "nx-office"
+    connect-ip-outbound "edge"
+    connect-ip-route "198.51.100.32/28"
+    connect-ip-route "2001:db8:42::/96"
+    mtu 1280
+  }
 }
-outbound "edge" type="masque" {
-  mode "connect-ip"
-  server host="192.0.2.10" port=443
-  authority "edge.example"
-  authentication { bearer-file "/etc/nexus/masque-token"; }
-  tls { server-name "edge.example"; ca-file "/etc/nexus/masque-ca.pem"; verify #true; }
+outbounds {
+  masque "edge" {
+    mode "connect-ip"
+    server host="192.0.2.10" port=443
+    authority "edge.example"
+    authentication { bearer-file "/etc/nexus/masque-token"; }
+    tls { server-name "edge.example"; ca-file "/etc/nexus/masque-ca.pem"; verify #true; }
+  }
 }
 ```
 
@@ -814,7 +842,9 @@ endpoint "mesh" type="tailscale" {
 `tailscale-outbound` 也提供用户态出站。使用绝对路径 `endpoint-file` 引用上述 Tailscale 端点配置，并将该出站选为默认或通过流量规则选择它。当前支持单 worker 及一个 SOCKS5 或 Mixed 入站。进程内的 TCP/UDP 引擎承载业务，内核无需安装 TUN 和路由。
 
 ```kdl
-outbound "mesh" type="tailscale" {
-  endpoint-file "/etc/nexus/tailnet.kdl"
+outbounds {
+  tailscale "mesh" {
+    endpoint-file "/etc/nexus/tailnet.kdl"
+  }
 }
 ```

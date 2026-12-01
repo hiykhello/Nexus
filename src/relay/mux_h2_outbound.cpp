@@ -419,6 +419,7 @@ namespace relay {
         out.packet_dual_family = cfg.only_tcp ? dual_family : true;
         out.packet_fixed_peer = cfg.only_tcp ? fixed_peer : false;
 
+        out.pinned_egress = profile->inner->pinned_egress;
         out.start_context = [profile](OutboundContext const& env, TunnelFactory const* d, bool dir) -> bool {
             if (profile->inner->start_context && !profile->inner->start_context(env, d, dir)) return false;
             std::lock_guard lock(profile->mutex);

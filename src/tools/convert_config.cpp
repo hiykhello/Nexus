@@ -60,10 +60,10 @@ auto nexus_convert_config(int argc, char** argv) -> int {
             opts.ca_file = std::string(*v);
         } else if (arg == "--include") {
             auto v = next(); if (!v) return v.error();
-            opts.filter.include_regex = std::string(*v);
+            opts.filter.include_regexes.emplace_back(*v);
         } else if (arg == "--exclude") {
             auto v = next(); if (!v) return v.error();
-            opts.filter.exclude_regex = std::string(*v);
+            opts.filter.exclude_regexes.emplace_back(*v);
         } else if (arg == "--tag-prefix") {
             auto v = next(); if (!v) return v.error();
             opts.filter.tag_prefix = std::string(*v);

@@ -107,28 +107,34 @@ inbounds {{
  socks5 "bob-in" {{ listen host="127.0.0.1" port={ports[4]}; authentication "password" username="bob" password-file="{password}"; }}
  {ss}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{
- server "first" type="udp" host="127.0.0.1" port={first.port}
- server "second" type="tcp" host="127.0.0.1" port={second.port}
- server "named" type="udp" host="upstream.test" port={second.port} domain-resolver="first"
- rule domain="network.test" network="udp" action="reject"
- rule domain="source.test" source-ip-cidr="127.0.0.2/32" action="reject"
- rule domain="private.test" source-ip-is-private=#true network="udp" action="reject"
- rule domain="v6-source.test" source-ip-cidr="::1/128" action="reject"
- rule domain="tcp-port.test" source-port={tcp_port} action="reject"
- rule domain="udp-port.test" source-port={udp_port} network="udp" action="reject"
- rule domain="range.test" source-port-range="{udp_port}-{udp_port}" action="reject"
- rule domain="listener.test" inbound="blocked" action="reject"
- rule domain="identity.test" auth-user="alice" action="reject"
- rule domain="and.test" inbound="allowed" auth-user="alice" network="udp" action="reject"
- rule domain="split.test" inbound="allowed" network="udp" query-type="AAAA" server="second"
- rule domain="option.test" inbound="allowed" network="udp" action="route-options" disable-cache=#true
- rule domain="option.test" query-type=1 action="route" server="first" disable-cache=#false
- rule domain="business.test" auth-user="alice" server="named"
- rule domain="upstream.test" auth-user="alice" action="reject"
- rule domain="ss.test" inbound="blocked-ss" action="reject"
- rule domain="ss-unknown.test" auth-user="alice" action="reject"
+ servers {{
+   server "first" type="udp" host="127.0.0.1" port={first.port}
+   server "second" type="tcp" host="127.0.0.1" port={second.port}
+   server "named" type="udp" host="upstream.test" port={second.port} domain-resolver="first"
+ }}
+ rules {{
+   - domain="network.test" network="udp" action="reject"
+   - domain="source.test" source-ip-cidr="127.0.0.2/32" action="reject"
+   - domain="private.test" source-ip-is-private=#true network="udp" action="reject"
+   - domain="v6-source.test" source-ip-cidr="::1/128" action="reject"
+   - domain="tcp-port.test" source-port={tcp_port} action="reject"
+   - domain="udp-port.test" source-port={udp_port} network="udp" action="reject"
+   - domain="range.test" source-port-range="{udp_port}-{udp_port}" action="reject"
+   - domain="listener.test" inbound="blocked" action="reject"
+   - domain="identity.test" auth-user="alice" action="reject"
+   - domain="and.test" inbound="allowed" auth-user="alice" network="udp" action="reject"
+   - domain="split.test" inbound="allowed" network="udp" query-type="AAAA" server="second"
+   - domain="option.test" inbound="allowed" network="udp" action="route-options" disable-cache=#true
+   - domain="option.test" query-type=1 action="route" server="first" disable-cache=#false
+   - domain="business.test" auth-user="alice" server="named"
+   - domain="upstream.test" auth-user="alice" action="reject"
+   - domain="ss.test" inbound="blocked-ss" action="reject"
+   - domain="ss-unknown.test" auth-user="alice" action="reject"
+ }}
  final "first"
 }}
 routing {{ final "direct"; }}

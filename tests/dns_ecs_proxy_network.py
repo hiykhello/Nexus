@@ -89,30 +89,36 @@ inbounds {{
  mixed "in" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
  shadowsocks "ss" {{ listen host="127.0.0.1" port={ss_port}; method "2022-blake3-aes-128-gcm"; key-file "{key_file}"; }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{
- {server}
- rule domain="one.test" action="route-options" client-subnet="198.51.100.1/24"
- rule domain="two.test" action="evaluate" server="a" client-subnet="203.0.113.1/24"
- rule domain="two.test" action="respond" match-response=#true
- rule domain="split.test" inbound="ss" action="route" server="a" client-subnet="198.51.100.0/24"
- rule domain="split.test" inbound="in" action="route" server="a" client-subnet="203.0.113.0/24"
- rule domain="split-eval.test" inbound="ss" action="evaluate" server="a" client-subnet="198.51.100.0/24"
- rule domain="split-eval.test" inbound="in" action="evaluate" server="a" client-subnet="203.0.113.0/24"
- rule domain="split-eval.test" action="respond" match-response=#true
- rule domain="short" action="route-options" client-subnet="198.51.100.0/24"
- rule domain="negative" action="route-options" client-subnet="198.51.100.0/24"
- rule domain="hold.test" action="route-options" client-subnet="198.51.100.0/24"
- rule domain="alias.test" action="evaluate" server="a" client-subnet="203.0.113.0/24"
- rule domain="alias.test" action="respond" match-response=#true
- rule domain="bad.test" action="route" server="a" client-subnet="203.0.113.0/24"
- rule domain="formerr.test" action="route" server="a" client-subnet="203.0.113.0/24"
- rule domain="parallel.test" action="route" server="a" client-subnet="198.51.100.0/24"
- rule domain="parallel-eval.test" action="evaluate" server="a" client-subnet="198.51.100.0/24"
- rule domain="parallel-eval.test" action="respond" match-response=#true
- rule domain="host.test" action="evaluate" server="a" client-subnet="198.51.100.0/24"
- rule domain="host.test" action="respond" match-response=#true
+ servers {{
+   {server}
+ }}
+ rules {{
+   - domain="one.test" action="route-options" client-subnet="198.51.100.1/24"
+   - domain="two.test" action="evaluate" server="a" client-subnet="203.0.113.1/24"
+   - domain="two.test" action="respond" match-response=#true
+   - domain="split.test" inbound="ss" action="route" server="a" client-subnet="198.51.100.0/24"
+   - domain="split.test" inbound="in" action="route" server="a" client-subnet="203.0.113.0/24"
+   - domain="split-eval.test" inbound="ss" action="evaluate" server="a" client-subnet="198.51.100.0/24"
+   - domain="split-eval.test" inbound="in" action="evaluate" server="a" client-subnet="203.0.113.0/24"
+   - domain="split-eval.test" action="respond" match-response=#true
+   - domain="short" action="route-options" client-subnet="198.51.100.0/24"
+   - domain="negative" action="route-options" client-subnet="198.51.100.0/24"
+   - domain="hold.test" action="route-options" client-subnet="198.51.100.0/24"
+   - domain="alias.test" action="evaluate" server="a" client-subnet="203.0.113.0/24"
+   - domain="alias.test" action="respond" match-response=#true
+   - domain="bad.test" action="route" server="a" client-subnet="203.0.113.0/24"
+   - domain="formerr.test" action="route" server="a" client-subnet="203.0.113.0/24"
+   - domain="parallel.test" action="route" server="a" client-subnet="198.51.100.0/24"
+   - domain="parallel-eval.test" action="evaluate" server="a" client-subnet="198.51.100.0/24"
+   - domain="parallel-eval.test" action="respond" match-response=#true
+   - domain="host.test" action="evaluate" server="a" client-subnet="198.51.100.0/24"
+   - domain="host.test" action="respond" match-response=#true
+ }}
  final "a"
 }}
 ''')

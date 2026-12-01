@@ -1,6 +1,5 @@
 # OpenWrt package Makefile template for Nexus (supports both .apk on OpenWrt 25+ and .ipk on OpenWrt 24-)
-# Place a prebuilt static musl binary (e.g. aarch64-linux-musl / x86_64-linux-musl) at $(PKG_BUILD_DIR)/nexus
-# or wire Build/Compile to invoke mcpp with --profile openwrt-musl.
+# Place a prebuilt static musl binary (built via scripts/build-linux-musl-mimalloc.sh) at $(PKG_BUILD_DIR)/nexus.
 
 include $(TOPDIR)/rules.mk
 

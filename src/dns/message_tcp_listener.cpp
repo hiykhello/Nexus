@@ -1,6 +1,17 @@
 module;
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <sys/socket.h>
 #include <netinet/in.h>
+#endif
 #include <cstring>
 #include <cerrno>
 
@@ -30,7 +41,11 @@ namespace dns {
                 :socket(std::move(peer)),connection(socket,context,rules,upstreams,fallback,cache,disable_cache,input_budget,query_budget,&rule_source) {
                 sockaddr_storage address{};
                 socklen_t size=sizeof(address);
+#if defined(_WIN32)
+                if (::getpeername(static_cast<SOCKET>(socket.native_handle()),reinterpret_cast<sockaddr*>(&address),&size)!=0) return;
+#else
                 if (::getpeername(socket.native_handle(),reinterpret_cast<sockaddr*>(&address),&size)<0) return;
+#endif
                 if (address.ss_family==AF_INET && size>=sizeof(sockaddr_in)) {
                     auto const& remote=reinterpret_cast<sockaddr_in const&>(address);
                     source_size=4;
@@ -94,9 +109,7 @@ namespace dns {
                 timeout_<=std::chrono::milliseconds::zero() || !valid_upstream)
                 return std::make_error_code(std::errc::invalid_argument);
             if(auto error=acceptor_.open(endpoint.address().family()))return error;
-            int enabled=1;
-            if (::setsockopt(acceptor_.native_handle(),SOL_SOCKET,SO_REUSEADDR,&enabled,sizeof(enabled))<0) {
-                auto error=std::error_code(errno,std::generic_category());
+            if (auto error=corosio::set_listener_address_reuse(acceptor_)) {
                 acceptor_.close();
                 return error;
             }

@@ -87,8 +87,10 @@ def policy(root, source=None, ordered=False):
     }
 '''
     return f'''
-outbound "direct" type="direct"
-outbound "block" type="block"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "block" type="block"
+}}
 routing {{{declaration}{actions}
     final "direct"
 }}
@@ -118,16 +120,18 @@ def check_tun(binary, root, ordered):
         config.write_text('''schema-version 1
 role "client"
 log { privacy "verbose"; }
-inbound "tun" type="tun" {
-    interface-name "nx-meta"
-    inet4-address "198.51.100.1/32"
-    inet6-address "2001:db8:2::1/128"
-    auto-route #true
-    strict-route #true
-    include-routing-mark 0x20 mask=0xf0
-    exclude-routing-mark 0x23
-    route-exclude-private #true
-    route-exclude "10.0.0.0/8"
+inbounds {
+  inbound "tun" type="tun" {
+      interface-name "nx-meta"
+      inet4-address "198.51.100.1/32"
+      inet6-address "2001:db8:2::1/128"
+      auto-route #true
+      strict-route #true
+      include-routing-mark 0x20 mask=0xf0
+      exclude-routing-mark 0x23
+      route-exclude-private #true
+      route-exclude "10.0.0.0/8"
+  }
 }
 ''' + policy(root, ordered=ordered))
         before = snapshot()
@@ -207,13 +211,15 @@ def check_tun_forwarded(binary, root, ordered):
         config.write_text('''schema-version 1
 role "client"
 log { privacy "verbose"; }
-inbound "tun" type="tun" {
-    interface-name "nx-forwarded"
-    inet4-address "198.51.100.1/32"
-    inet6-address "2001:db8:2::1/128"
-    auto-route #true
-    strict-route #true
-    include-routing-mark 0x2a
+inbounds {
+  inbound "tun" type="tun" {
+      interface-name "nx-forwarded"
+      inet4-address "198.51.100.1/32"
+      inet6-address "2001:db8:2::1/128"
+      auto-route #true
+      strict-route #true
+      include-routing-mark 0x2a
+  }
 }
 ''' + policy(root, "02:00:00:00:00:11", ordered))
         code = """
@@ -319,8 +325,12 @@ def check_rules(binary, root):
         config.write_text(f'''schema-version 1
 role "client"
 log {{ privacy "verbose"; }}
-inbound "app" type="socks5" {{ listen host="127.0.0.1" port=1080; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "app" type="socks5" {{ listen host="127.0.0.1" port=1080; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{
     rulesets {{ "metadata" path="{file}" format="{codec}"; }}
     rules sniff-timeout-ms=50 unknown="skip" udp=#false {{
@@ -349,8 +359,12 @@ routing {{
     port = free_port()
     config.write_text(f'''schema-version 1
 role "client"
-inbound "app" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "app" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{
     rules sniff-timeout-ms=50 unknown="skip" udp=#false {{
         - action="reject" {{ dscp 0; }}
@@ -368,13 +382,17 @@ routing {{
 
     template = '''schema-version 1
 role "client"
-inbound "tun" type="tun" {
-    inet4-address "198.51.100.1/32"
-    auto-route #true
-    strict-route #true
-    OPTIONS
+inbounds {
+  inbound "tun" type="tun" {
+      inet4-address "198.51.100.1/32"
+      auto-route #true
+      strict-route #true
+      OPTIONS
+  }
 }
-outbound "direct" type="direct"
+outbounds {
+  outbound "direct" type="direct"
+}
 routing { final "direct"; }
 '''
     command = [binary, "rule", "explain", config, "tun", "tcp", "192.0.2.2:443"]

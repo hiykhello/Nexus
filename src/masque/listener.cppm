@@ -11,6 +11,7 @@ import masque.host;
 import masque.config;
 import masque.ip_server;
 import net.datagram_driver;
+import platform.socket_options;
 import quic.cid_registry;
 import quic.datagram_port;
 import quic.datagram_session;
@@ -210,6 +211,7 @@ export namespace masque {
             if(prepared_ || stopped_)return std::unexpected(std::make_error_code(std::errc::operation_not_permitted));
             if(!factory_.retry.initialize()) {stop();return std::unexpected(std::make_error_code(std::errc::io_error));}
             if(auto error=socket_.open(local.address().family()))return std::unexpected(error);
+            platform::disable_udp_connreset(static_cast<int>(socket_.native_handle()));
             if(local.address().is_v6())if(auto error=socket_.set_option(corosio::socket_option::v6_only(true)))return std::unexpected(error);
             if(reuse)if(auto error=socket_.set_option(corosio::socket_option::reuse_port(true)))return std::unexpected(error);
             if(auto error=socket_.bind(local))return std::unexpected(error);local_=socket_.local_endpoint();prepared_=true;return local_;

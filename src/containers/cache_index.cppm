@@ -1,14 +1,14 @@
 export module containers.cache_index;
 export import containers.flat_id_map;
+import containers.swiss_group;
 import std;
 
 export namespace containers {
-    // Flat fixed-slot CLOCK (Second-Chance) table with O(1) open-addressed
+    // Flat fixed-slot CLOCK (Second-Chance) table with O(1) SwissTable SIMD
     // hash lookup and 1-byte atomic access bits (zero dirty writes on hot hits).
     template<class Entry>
     class ClockTable {
         static constexpr std::uint32_t kEmpty = std::numeric_limits<std::uint32_t>::max();
-        static constexpr std::uint32_t kTombstone = kEmpty - 1;
 
         struct Slot {
             std::optional<Entry> value;
@@ -20,53 +20,15 @@ export namespace containers {
         std::size_t size_ = 0;
         std::size_t next_alloc_ = 0;
         std::size_t hand_ = 0;
-        std::size_t tombstones_ = 0;
-        std::size_t bucket_mask_ = 0;
         std::uint32_t free_head_ = kEmpty;
         std::vector<Slot> slots_;
         std::unique_ptr<std::atomic<std::uint8_t>[]> accessed_;
-        std::vector<std::uint32_t> buckets_;
+        SwissSlotIndex index_;
 
-        static auto next_pow2(std::size_t n) noexcept -> std::size_t {
-            std::size_t p = 8;
-            while (p < n) p <<= 1;
-            return p;
-        }
-
-        auto insert_bucket(std::size_t hash, std::uint32_t idx) noexcept -> void {
-            auto pos = hash & bucket_mask_;
-            for (;;) {
-                auto cur = buckets_[pos];
-                if (cur == kEmpty || cur == kTombstone) {
-                    if (cur == kTombstone && tombstones_) --tombstones_;
-                    buckets_[pos] = idx;
-                    return;
-                }
-                pos = (pos + 1) & bucket_mask_;
-            }
-        }
-
-        auto remove_bucket(std::size_t hash, std::uint32_t idx) noexcept -> void {
-            auto pos = hash & bucket_mask_;
-            for (;;) {
-                auto cur = buckets_[pos];
-                if (cur == kEmpty) return;
-                if (cur == idx) {
-                    buckets_[pos] = kTombstone;
-                    ++tombstones_;
-                    return;
-                }
-                pos = (pos + 1) & bucket_mask_;
-            }
-        }
-
-        auto rehash_if_needed() noexcept -> void {
-            if (buckets_.empty() || tombstones_ * 4 <= buckets_.size()) return;
-            std::ranges::fill(buckets_, kEmpty);
-            tombstones_ = 0;
-            for (std::size_t i = 0; i < next_alloc_; ++i) {
-                if (slots_[i].value) insert_bucket(slots_[i].hash, static_cast<std::uint32_t>(i));
-            }
+        [[nodiscard]] auto slot_hash() const noexcept {
+            return [this](std::uint32_t idx) noexcept -> std::uint64_t {
+                return static_cast<std::uint64_t>(slots_[idx].hash);
+            };
         }
 
     public:
@@ -75,15 +37,25 @@ export namespace containers {
             slots_.resize(capacity_);
             accessed_ = std::make_unique<std::atomic<std::uint8_t>[]>(capacity_);
             for (std::size_t i = 0; i < capacity_; ++i) accessed_[i].store(0, std::memory_order_relaxed);
-            auto bsz = next_pow2(capacity_ * 2 + 1);
-            bucket_mask_ = bsz - 1;
-            buckets_.assign(bsz, kEmpty);
+            index_.reserve_empty(capacity_);
         }
 
         ClockTable(ClockTable const&) = delete;
         auto operator=(ClockTable const&) -> ClockTable& = delete;
-        ClockTable(ClockTable&&) noexcept = default;
-        auto operator=(ClockTable&&) noexcept -> ClockTable& = default;
+        ClockTable(ClockTable&& o) noexcept
+            : capacity_(std::exchange(o.capacity_, 0)), size_(std::exchange(o.size_, 0)),
+              next_alloc_(std::exchange(o.next_alloc_, 0)), hand_(std::exchange(o.hand_, 0)),
+              free_head_(std::exchange(o.free_head_, kEmpty)), slots_(std::move(o.slots_)),
+              accessed_(std::move(o.accessed_)), index_(std::move(o.index_)) {}
+        auto operator=(ClockTable&& o) noexcept -> ClockTable& {
+            if (this != &o) {
+                capacity_ = std::exchange(o.capacity_, 0); size_ = std::exchange(o.size_, 0);
+                next_alloc_ = std::exchange(o.next_alloc_, 0); hand_ = std::exchange(o.hand_, 0);
+                free_head_ = std::exchange(o.free_head_, kEmpty); slots_ = std::move(o.slots_);
+                accessed_ = std::move(o.accessed_); index_ = std::move(o.index_);
+            }
+            return *this;
+        }
 
         [[nodiscard]] auto size() const noexcept -> std::size_t { return size_; }
         [[nodiscard]] auto capacity() const noexcept -> std::size_t { return capacity_; }
@@ -91,15 +63,10 @@ export namespace containers {
 
         template<class Pred>
         [[nodiscard]] auto find(std::size_t hash, Pred&& matches) const noexcept -> std::optional<std::uint32_t> {
-            if (buckets_.empty() || !size_) return {};
-            auto pos = hash & bucket_mask_;
-            for (;;) {
-                auto cur = buckets_[pos];
-                if (cur == kEmpty) return {};
-                if (cur != kTombstone && slots_[cur].hash == hash && slots_[cur].value && matches(*slots_[cur].value))
-                    return cur;
-                pos = (pos + 1) & bucket_mask_;
-            }
+            if (!size_) return {};
+            return index_.find(static_cast<std::uint64_t>(hash), [&](std::uint32_t cur) noexcept {
+                return slots_[cur].hash == hash && slots_[cur].value && matches(*slots_[cur].value);
+            });
         }
 
         auto touch(std::uint32_t idx) const noexcept -> void {
@@ -112,13 +79,12 @@ export namespace containers {
 
         auto erase(std::uint32_t idx) noexcept -> void {
             if (idx >= next_alloc_ || !slots_[idx].value) return;
-            remove_bucket(slots_[idx].hash, idx);
+            index_.erase(static_cast<std::uint64_t>(slots_[idx].hash), idx);
             slots_[idx].value.reset();
             slots_[idx].next_free = free_head_;
             free_head_ = idx;
             accessed_[idx].store(0, std::memory_order_relaxed);
             --size_;
-            rehash_if_needed();
         }
 
         template<class MatchPred, class ExpiredPred>
@@ -141,9 +107,8 @@ export namespace containers {
                 slots_[idx].hash = hash;
                 slots_[idx].value.emplace(std::move(entry));
                 accessed_[idx].store(0, std::memory_order_relaxed);
-                insert_bucket(hash, idx);
+                index_.insert(static_cast<std::uint64_t>(hash), idx, slot_hash());
                 ++size_;
-                rehash_if_needed();
                 return idx;
             }
             std::uint32_t victim = 0;
@@ -158,13 +123,12 @@ export namespace containers {
                 accessed_[idx].store(0, std::memory_order_relaxed);
                 victim = idx;
             }
-            if (slots_[victim].value) remove_bucket(slots_[victim].hash, victim);
+            if (slots_[victim].value) index_.erase(static_cast<std::uint64_t>(slots_[victim].hash), victim);
             else ++size_;
             slots_[victim].hash = hash;
             slots_[victim].value.emplace(std::move(entry));
             accessed_[victim].store(0, std::memory_order_relaxed);
-            insert_bucket(hash, victim);
-            rehash_if_needed();
+            index_.insert(static_cast<std::uint64_t>(hash), victim, slot_hash());
             return victim;
         }
 
@@ -174,7 +138,7 @@ export namespace containers {
             for (std::size_t i = 0; i < next_alloc_; ++i) {
                 if (slots_[i].value && pred(*slots_[i].value)) {
                     auto idx = static_cast<std::uint32_t>(i);
-                    remove_bucket(slots_[i].hash, idx);
+                    index_.erase(static_cast<std::uint64_t>(slots_[i].hash), idx);
                     slots_[i].value.reset();
                     slots_[i].next_free = free_head_;
                     free_head_ = idx;
@@ -182,7 +146,6 @@ export namespace containers {
                     --size_;
                 }
             }
-            rehash_if_needed();
         }
 
         template<class Fn>
@@ -198,21 +161,19 @@ export namespace containers {
                 slots_[i].next_free = kEmpty;
                 accessed_[i].store(0, std::memory_order_relaxed);
             }
-            if (!buckets_.empty()) std::ranges::fill(buckets_, kEmpty);
+            index_.clear();
             free_head_ = kEmpty;
             size_ = 0;
             next_alloc_ = 0;
             hand_ = 0;
-            tombstones_ = 0;
         }
     };
 
     // Zero-node-allocation O(1) LRU table backed by a contiguous array,
-    // intrusive uint32_t index doubly-linked list, and flat hash index.
+    // intrusive uint32_t index doubly-linked list, and SwissTable SIMD hash index.
     template<class Entry>
     class IntrusiveLruTable {
         static constexpr std::uint32_t kNull = std::numeric_limits<std::uint32_t>::max();
-        static constexpr std::uint32_t kTombstone = kNull - 1;
 
         struct Node {
             std::optional<Entry> value;
@@ -222,57 +183,16 @@ export namespace containers {
         };
 
         std::vector<Node> nodes_;
-        std::vector<std::uint32_t> buckets_;
-        std::size_t bucket_mask_ = 0;
+        SwissSlotIndex index_;
         std::size_t size_ = 0;
-        std::size_t tombstones_ = 0;
         std::uint32_t head_ = kNull;
         std::uint32_t tail_ = kNull;
         std::uint32_t free_head_ = kNull;
 
-        static auto next_pow2(std::size_t n) noexcept -> std::size_t {
-            std::size_t p = 16;
-            while (p < n) p <<= 1;
-            return p;
-        }
-
-        auto ensure_buckets(std::size_t target) -> void {
-            if (!buckets_.empty() && (size_ + tombstones_ + 1) * 2 < buckets_.size()) return;
-            auto bsz = next_pow2(std::max<std::size_t>(target * 2 + 2, buckets_.size() * (size_ * 2 >= buckets_.size() ? 2 : 1)));
-            buckets_.assign(bsz, kNull);
-            bucket_mask_ = bsz - 1;
-            tombstones_ = 0;
-            for (std::uint32_t cur = head_; cur != kNull; cur = nodes_[cur].next) {
-                insert_bucket(nodes_[cur].hash, cur);
-            }
-        }
-
-        auto insert_bucket(std::size_t hash, std::uint32_t idx) noexcept -> void {
-            auto pos = hash & bucket_mask_;
-            for (;;) {
-                auto cur = buckets_[pos];
-                if (cur == kNull || cur == kTombstone) {
-                    if (cur == kTombstone && tombstones_) --tombstones_;
-                    buckets_[pos] = idx;
-                    return;
-                }
-                pos = (pos + 1) & bucket_mask_;
-            }
-        }
-
-        auto remove_bucket(std::size_t hash, std::uint32_t idx) noexcept -> void {
-            if (buckets_.empty()) return;
-            auto pos = hash & bucket_mask_;
-            for (;;) {
-                auto cur = buckets_[pos];
-                if (cur == kNull) return;
-                if (cur == idx) {
-                    buckets_[pos] = kTombstone;
-                    ++tombstones_;
-                    return;
-                }
-                pos = (pos + 1) & bucket_mask_;
-            }
+        [[nodiscard]] auto node_hash() const noexcept {
+            return [this](std::uint32_t idx) noexcept -> std::uint64_t {
+                return static_cast<std::uint64_t>(nodes_[idx].hash);
+            };
         }
 
         auto unlink(std::uint32_t idx) noexcept -> void {
@@ -294,10 +214,24 @@ export namespace containers {
 
     public:
         IntrusiveLruTable() = default;
+        IntrusiveLruTable(IntrusiveLruTable const&) = default;
+        auto operator=(IntrusiveLruTable const&) -> IntrusiveLruTable& = default;
+        IntrusiveLruTable(IntrusiveLruTable&& o) noexcept
+            : nodes_(std::move(o.nodes_)), index_(std::move(o.index_)),
+              size_(std::exchange(o.size_, 0)), head_(std::exchange(o.head_, kNull)),
+              tail_(std::exchange(o.tail_, kNull)), free_head_(std::exchange(o.free_head_, kNull)) {}
+        auto operator=(IntrusiveLruTable&& o) noexcept -> IntrusiveLruTable& {
+            if (this != &o) {
+                nodes_ = std::move(o.nodes_); index_ = std::move(o.index_);
+                size_ = std::exchange(o.size_, 0); head_ = std::exchange(o.head_, kNull);
+                tail_ = std::exchange(o.tail_, kNull); free_head_ = std::exchange(o.free_head_, kNull);
+            }
+            return *this;
+        }
         explicit IntrusiveLruTable(std::size_t reserve_count) {
             if (reserve_count) {
                 nodes_.reserve(reserve_count);
-                ensure_buckets(reserve_count);
+                index_.reserve_empty(reserve_count);
             }
         }
 
@@ -309,15 +243,10 @@ export namespace containers {
 
         template<class Pred>
         [[nodiscard]] auto find(std::size_t hash, Pred&& matches) const noexcept -> std::optional<std::uint32_t> {
-            if (buckets_.empty() || !size_) return {};
-            auto pos = hash & bucket_mask_;
-            for (;;) {
-                auto cur = buckets_[pos];
-                if (cur == kNull) return {};
-                if (cur != kTombstone && nodes_[cur].hash == hash && nodes_[cur].value && matches(*nodes_[cur].value))
-                    return cur;
-                pos = (pos + 1) & bucket_mask_;
-            }
+            if (!size_) return {};
+            return index_.find(static_cast<std::uint64_t>(hash), [&](std::uint32_t cur) noexcept {
+                return nodes_[cur].hash == hash && nodes_[cur].value && matches(*nodes_[cur].value);
+            });
         }
 
         [[nodiscard]] auto at(std::uint32_t idx) noexcept -> Entry& { return *nodes_[idx].value; }
@@ -330,7 +259,6 @@ export namespace containers {
         }
 
         auto insert_front(std::size_t hash, Entry entry) -> std::uint32_t {
-            ensure_buckets(size_ + 1);
             std::uint32_t idx = 0;
             if (free_head_ != kNull) {
                 idx = free_head_;
@@ -340,9 +268,16 @@ export namespace containers {
                 nodes_.emplace_back();
             }
             nodes_[idx].hash = hash;
-            nodes_[idx].value.emplace(std::move(entry));
+            try {
+                nodes_[idx].value.emplace(std::move(entry));
+                index_.insert(static_cast<std::uint64_t>(hash), idx, node_hash());
+            } catch (...) {
+                nodes_[idx].value.reset();
+                nodes_[idx].next = free_head_;
+                free_head_ = idx;
+                throw;
+            }
             link_front(idx);
-            insert_bucket(hash, idx);
             ++size_;
             return idx;
         }
@@ -350,7 +285,7 @@ export namespace containers {
         auto erase(std::uint32_t idx) noexcept -> void {
             if (idx >= nodes_.size() || !nodes_[idx].value) return;
             unlink(idx);
-            remove_bucket(nodes_[idx].hash, idx);
+            index_.erase(static_cast<std::uint64_t>(nodes_[idx].hash), idx);
             nodes_[idx].value.reset();
             nodes_[idx].next = free_head_;
             free_head_ = idx;
@@ -366,10 +301,8 @@ export namespace containers {
 
         auto clear() noexcept -> void {
             nodes_.clear();
-            buckets_.clear();
-            bucket_mask_ = 0;
+            index_.reset();
             size_ = 0;
-            tombstones_ = 0;
             head_ = kNull;
             tail_ = kNull;
             free_head_ = kNull;

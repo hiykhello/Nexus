@@ -159,11 +159,10 @@ namespace config {
             for (auto& node : doc) {
                 if (node.name == "outbounds")
                     for (auto& child : node.children) remove_selection(child);
-                else remove_selection(node);
             }
         }
         auto strip_dns_policy_scope(auto& doc) -> void {
-            std::erase_if(doc, [](auto const& node) { return node.name == "inbound" || node.name == "inbounds"; });
+            std::erase_if(doc, [](auto const& node) { return node.name == "inbounds"; });
             for (auto& node : doc)
                 if (node.name == "dns")
                     std::erase_if(node.children, [](auto const& field) { return field.name == "listen"; });

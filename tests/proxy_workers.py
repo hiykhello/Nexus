@@ -14,11 +14,15 @@ with socket.socket() as reservation:
 config = f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{
-    listen host="127.0.0.1" port={port}
-    authentication "none"
+inbounds {{
+  inbound "local" type="socks5" {{
+      listen host="127.0.0.1" port={port}
+      authentication "none"
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 '''
 with tempfile.TemporaryDirectory() as directory:

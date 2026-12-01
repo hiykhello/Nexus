@@ -243,7 +243,11 @@ namespace relay {
         cached_route_version = ver;
         if (!gen || route_snapshot_index >= gen->size()) { cached_route_snapshot.reset(); return {}; }
         auto const* snap = &(*gen)[route_snapshot_index];
-        return cached_route_snapshot = std::shared_ptr<RouteSnapshot const>(std::move(gen), snap);
+        // Give each worker its own refcount control block so multi-worker
+        // sessions do not bounce a shared RouteGeneration refcount across cores.
+        struct WorkerRoutePin { decltype(gen) generation; };
+        auto pin = std::make_shared<WorkerRoutePin>(WorkerRoutePin{std::move(gen)});
+        return cached_route_snapshot = std::shared_ptr<RouteSnapshot const>(std::move(pin), snap);
     }
 
     auto ingress_metadata(platform::network::Monitor const* monitor,net::UdpEndpoint const& source,
@@ -312,11 +316,11 @@ namespace relay {
 
     auto Server::activate_context()->std::expected<void,std::error_code> {
         if(running)return std::unexpected(std::make_error_code(std::errc::operation_in_progress));
-#ifdef NEXUS_DNS_SHARED
         if (this->dns_routing && !this->dns) {
             if (!dns_group || !dns_group->supports_binding(dns_group_index,dns_reader_base,1))
                 return std::unexpected(std::make_error_code(std::errc::invalid_argument));
             this->dns=std::make_unique<DnsState>(*this->dns_routing,*dns_group,dns_group_index,dns_reader_base);
+            this->dns->wire_clear_epoch=this->dns_wire_clear_epoch;
         }
         if (dns && !dns->coordinator) {
             if (!dns_coordinator || !dns_view_registry || !dns_view_registry->sealed() ||
@@ -335,9 +339,6 @@ namespace relay {
 #endif
             dns->optimistic=dns_optimistic;
         }
-#else
-        if (this->dns_routing && !this->dns) this->dns=std::make_unique<DnsState>(*this->dns_routing);
-#endif
         this->local_dns=std::make_unique<LocalDnsState>();
         dns::resume_tls_queries(context);
         dns::resume_https_queries(context);
@@ -351,7 +352,6 @@ namespace relay {
         if(running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())return std::unexpected(std::make_error_code(std::errc::operation_in_progress));
         if(!count)return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         { std::lock_guard lock(state.failure_mutex); state.failure_state.reset(); }
-#ifdef NEXUS_DNS_SHARED
         // A standalone restart may change the number of workers. Retire the
         // previous, fully drained generation before registering fresh readers.
         if (state.owned_dns_generation) {
@@ -381,8 +381,8 @@ namespace relay {
             state.dns.reset();
             state.dns=std::make_unique<DnsState>(routing,*state.dns_group,state.dns_group_index,
                 count==1 && !child_workers ? std::optional<std::size_t>{state.dns_reader_base} : std::nullopt);
+            state.dns->wire_clear_epoch=state.dns_wire_clear_epoch;
         }
-#endif
         stopping=false;failed=false;return {};
     }
     auto Server::inherit_routing(Server const& parent,std::size_t index,std::size_t count,
@@ -412,9 +412,12 @@ namespace relay {
 #endif
                 if (direct_mark) this->direct_tcp_options.binding.routing_mark=direct_mark;
                 this->dns_routing=parent.dns_routing;
-#ifdef NEXUS_DNS_SHARED
-                if (parent.dns) this->dns=std::make_unique<DnsState>(parent.dns->routing,*parent.dns_group,
-                                                                      parent.dns_group_index,parent.dns_reader_base+index);
+                this->dns_wire_clear_epoch=parent.dns_wire_clear_epoch;
+                if (parent.dns) {
+                    this->dns=std::make_unique<DnsState>(parent.dns->routing,*parent.dns_group,
+                                                          parent.dns_group_index,parent.dns_reader_base+index);
+                    this->dns->wire_clear_epoch=this->dns_wire_clear_epoch;
+                }
                 this->dns_coordinator=parent.dns_coordinator;
                 this->dns_view_registry=parent.dns_view_registry;
 #ifdef NEXUS_DNS_RESPONSE
@@ -423,9 +426,6 @@ namespace relay {
                 this->dns_local_registry=parent.dns_local_registry;
                 this->dns_profiles=parent.dns_profiles;
                 this->dns_optimistic=parent.dns_optimistic;
-#else
-                if (parent.dns) this->dns=std::make_unique<DnsState>(*parent.dns_routing,&parent.dns->cache);
-#endif
 #ifdef NEXUS_ENABLE_FAKEIP
                 this->fakeip=parent.fakeip;
                 this->fakeip_view=parent.fakeip_view;

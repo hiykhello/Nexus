@@ -17,7 +17,8 @@ from pathlib import Path
 
 from detour_network import exact, reserve, running, socks
 from dns_rule_support import Echo, nexus_process, udp_client
-from tuic_singbox import REVISION, launch_singbox, start_tcp_echo, start_udp_echo, stop_proc
+from singbox_version import require_singbox_version
+from tuic_singbox import launch_singbox, start_tcp_echo, start_udp_echo, stop_proc
 
 
 def make_cert(root, cn="allowed.example"):
@@ -69,8 +70,12 @@ def test_bidirectional_socks_udp_nat(binary, root):
         nx_cfg.write_text(f'''schema-version 1
 role "server"
 workers 2
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={nx_socks}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={nx_socks}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         sb_cfg = root / "sb_socks_cli.json"
@@ -104,9 +109,13 @@ routing {{ final "direct"; }}
         nx_cli.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={nx_cli_p}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "sb" type="socks5" {{ server host="127.0.0.1" port={sb_srv_p}; udp #true; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={nx_cli_p}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "sb" type="socks5" {{ server host="127.0.0.1" port={sb_srv_p}; udp #true; }}
+}}
 routing {{ final "sb"; }}
 ''')
         sb = launch_singbox(sb_srv, sb_srv_p)
@@ -156,8 +165,12 @@ def test_bidirectional_http_connect_and_forward(binary, root):
         nx_cfg.write_text(f'''schema-version 1
 role "server"
 workers 2
-inbound "http" type="http" {{ listen host="127.0.0.1" port={nx_http}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "http" type="http" {{ listen host="127.0.0.1" port={nx_http}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         sb_cfg = root / "sb_http_cli.json"
@@ -193,9 +206,13 @@ routing {{ final "direct"; }}
         nx_cli.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="http" {{ listen host="127.0.0.1" port={nx_cli_p}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "sb" type="http-connect" {{ server host="127.0.0.1" port={sb_srv_p}; }}
+inbounds {{
+  inbound "local" type="http" {{ listen host="127.0.0.1" port={nx_cli_p}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "sb" type="http-connect" {{ server host="127.0.0.1" port={sb_srv_p}; }}
+}}
 routing {{ final "sb"; }}
 ''')
         sb = launch_singbox(sb_srv, sb_srv_p)
@@ -249,13 +266,17 @@ def test_multihop_detour_and_sniff_replay(binary, root):
         nx2_cfg.write_text(f'''schema-version 1
 role "server"
 workers 2
-inbound "trojan" type="trojan" {{
-    listen host="127.0.0.1" port={nx2_trojan}
-    authentication {{ user "u" password-file="{root / 'trojan.pwd'}"; }}
-    tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
+inbounds {{
+  inbound "trojan" type="trojan" {{
+      listen host="127.0.0.1" port={nx2_trojan}
+      authentication {{ user "u" password-file="{root / 'trojan.pwd'}"; }}
+      tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
+  }}
 }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{
     rules sniff-timeout-ms=1000 unknown="skip" udp=#false {{
         - action="sniff"
@@ -280,12 +301,16 @@ routing {{
         nx1_cfg.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={nx1_socks}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "mid" type="shadowsocks" {{
-    server host="127.0.0.1" port={sb_ss}
-    method "2022-blake3-aes-128-gcm"
-    key-file "{root / 'psk'}"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={nx1_socks}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "mid" type="shadowsocks" {{
+      server host="127.0.0.1" port={sb_ss}
+      method "2022-blake3-aes-128-gcm"
+      key-file "{root / 'psk'}"
+  }}
 }}
 routing {{ final "mid"; }}
 ''')
@@ -324,8 +349,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("binary", type=Path)
     args = p.parse_args()
-    ver = subprocess.check_output(["sing-box", "version"], text=True)
-    assert f"Revision: {REVISION}" in ver, ver
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix="nexus-batch97a-") as d:
         root = Path(d)
         test_bidirectional_socks_udp_nat(args.binary.resolve(), root)

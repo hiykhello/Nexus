@@ -30,8 +30,12 @@ with tempfile.TemporaryDirectory(prefix='nexus-direct-connect-') as directory:
     config=root/'config.kdl'; config.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct" {{ connect-timeout-ms 800; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ connect-timeout-ms 800; }}
+}}
 routing {{ final "direct"; }}
 ''')
     process=subprocess.Popen([binary,'run','--config',config],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)

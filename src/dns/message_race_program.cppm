@@ -138,6 +138,12 @@ export namespace dns {
                     if (auto* publisher=upstreams_[step.server].fakeip) {
                         if (auto wire=publisher->query_wire(query)) {
                             owner.stop();
+                            if (walk.nodata_ip_server() && query.question.klass==1 &&
+                                (query.question.type==1 || query.question.type==28)) {
+                                auto nodata=synthetic_message(query,policy::PredefinedResponse{.rcode=0});
+                                if (!nodata) co_return std::unexpected(Error::protocol);
+                                co_return std::move(*nodata);
+                            }
                             co_return publication_->respond(*publisher,query,*wire,step.rewrite_ttl,view_);
                         }
                     }
@@ -237,6 +243,14 @@ export namespace dns {
                 if(!wire)co_return std::unexpected(Error::protocol);co_return std::move(*wire);
             }
             if (!apply_message_question(context,query)) co_return std::unexpected(Error::invalid_request);
+#ifdef NEXUS_DNS_FAKEIP
+            if (query.question.klass==1 && query.question.type==12) {
+                for (auto const& upstream : upstreams_) {
+                    if (!upstream.fakeip) continue;
+                    if (auto ptr=fakeip_ptr_response(*upstream.fakeip,query,view_)) co_return std::move(*ptr);
+                }
+            }
+#endif
             RaceAdmission admission;if(!admission.acquired())co_return std::unexpected(Error::limit);
             Owner owner(context_);owner_=&owner;
             std::expected<Bytes,Error> result=std::unexpected(Error::state);

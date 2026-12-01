@@ -82,8 +82,12 @@ try:
         ordered = 'rules sniff-timeout-ms=100 unknown="skip" udp=#false { - action="sniff"; - action="route" outbound="direct"; };' if os.getenv('NEXUS_TEST_ORDERED') else ''
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{ tcp-fast-open #true; }}
+inbounds {{
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ tcp-fast-open #true; }}
+}}
 routing {{ {ordered} final "direct"; }}
 ''')
         with nexus_process(pathlib.Path(sys.argv[1]).resolve(), config):

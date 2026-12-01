@@ -1,9 +1,5 @@
 // Private framed datagram reader shared by ordinary and FakeIP UDP streams.
 module;
-#ifdef NEXUS_TEST_UOT_WRITE_RACE
-#include <cstdio>
-#include <cstdlib>
-#endif
 
 module relay;
 import :session_udp_types;
@@ -18,7 +14,6 @@ import socks5.udp_tunnel_authorization;
 import uot;
 
 namespace relay::session_udp_detail {
-#ifdef NEXUS_ENABLE_SOCKS_UDP
     auto uot_read_framed(Session& session, socks5::UdpIngress& ingress,
         pro::proxy<TunnelFacade>& tunnel, socks5::UdpTunnelAuthorization& authorization, net::DatagramFraming framing,
         net::ProxyAddress peer, socks5::UdpPeer const* alias, bool const* closing, Clock::time_point* touched)
@@ -41,17 +36,7 @@ namespace relay::session_udp_detail {
                 socks5::UdpPeer source{packet->destination.family == uot::Family::ipv4 ? std::uint8_t{1} : std::uint8_t{4},
                     {}, packet->destination.port};
                 std::copy_n(packet->destination.bytes.begin(), packet->destination.length, source.address.begin());
-#ifdef NEXUS_TEST_UOT_WRITE_RACE
-                bool reported_pending = false;
-#endif
                 while (active() && authorization.classify(source) == socks5::UdpTunnelReply::pending) {
-#ifdef NEXUS_TEST_UOT_WRITE_RACE
-                    if (!reported_pending && std::getenv("NEXUS_TEST_UOT_WRITE_RACE")) {
-                        std::fputs("uot reply pending\n", stderr);
-                        std::fflush(stderr);
-                        reported_pending = true;
-                    }
-#endif
                     ingress.changed().clear();
                     if (!active() || authorization.classify(source) != socks5::UdpTunnelReply::pending) break;
                     auto [error] = co_await io::timeout(ingress.changed().wait(), Clock::now() + 5ms);
@@ -80,5 +65,4 @@ namespace relay::session_udp_detail {
             }
         }
     }
-#endif
 }

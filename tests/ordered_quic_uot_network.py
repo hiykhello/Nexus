@@ -21,8 +21,12 @@ def main(binary, fixture):
         (root/'rule.kdl').write_text('schema-version 2\nkind "predicate"\nrule type="domain" value="example.com"\n')
         (root/'config.kdl').write_text(f'''schema-version 1
 role "server"
-inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ rulesets {{ "blocked" path="rule.kdl" format="kdl"; }}; rules sniff-timeout-ms=300 unknown="skip" udp=#true {{ - action="sniff"; - action="reject" rule-set="blocked" domain-source="sniffed"; - action="route" outbound="direct"; }}; final "direct"; }}
 ''')
         origin.bind(('127.0.0.1',0));other.bind(('127.0.0.1',0));origin.settimeout(.4);other.settimeout(3)

@@ -31,22 +31,30 @@ inbounds {{
     tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
   }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         with DotServer(root, host, family) as dot:
             config = root / "front.kdl"
             source = f'''schema-version 1
 role "client"
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "dns-proxy" type="trojan" {{
-  server host="127.0.0.1" port={lower}
-  authentication {{ password-file "{password}"; }}
-  tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "dns-proxy" type="trojan" {{
+    server host="127.0.0.1" port={lower}
+    authentication {{ password-file "{password}"; }}
+    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
 }}
 dns {{
-  server "upstream" type="tls" host="{host}" port={dot.port} server-name="dot.test" ca-file="{dot.cert}" detour="dns-proxy"
+  servers {{
+    server "upstream" type="tls" host="{host}" port={dot.port} server-name="dot.test" ca-file="{dot.cert}" detour="dns-proxy"
+  }}
   final "upstream"
   strategy "ipv4_only"
   disable-cache #true

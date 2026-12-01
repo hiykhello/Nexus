@@ -2,7 +2,6 @@ module openvpn.wire;
 import std;
 import crypto;
 import encoding.endian;
-import platform.ip_address;
 
 namespace openvpn {
     namespace {
@@ -259,34 +258,6 @@ namespace openvpn {
         auto opts = read_km_string(wire, off);
         if (!opts) return std::unexpected(opts.error());
         km.options = std::move(*opts);
-        return km;
-    }
-
-    auto derive_data_keys(std::span<std::uint8_t const> master_secret, std::span<std::uint8_t const> client_random,
-                          std::span<std::uint8_t const> server_random, bool server_role) -> std::expected<KeyMaterial, std::string> {
-        if (master_secret.empty() || client_random.empty() || server_random.empty())
-            return std::unexpected("empty key derivation input");
-        std::vector<std::uint8_t> salt;
-        salt.reserve(client_random.size() + server_random.size());
-        salt.insert(salt.end(), client_random.begin(), client_random.end());
-        salt.insert(salt.end(), server_random.begin(), server_random.end());
-        auto prk = crypto::hkdf_extract(crypto::Hash::sha256, salt, master_secret);
-        if (!prk) return std::unexpected("hkdf_extract failed");
-        struct VecWipe { std::vector<std::uint8_t>& v; ~VecWipe() { crypto::cleanse(v); } } prk_wipe{*prk};
-        constexpr std::string_view kInfo = "Nexus OpenVPN v2 data keys";
-        auto expanded = crypto::hkdf_expand(
-            crypto::Hash::sha256, *prk, std::span(reinterpret_cast<std::uint8_t const*>(kInfo.data()), kInfo.size()), 80);
-        if (!expanded || expanded->size() != 80) {
-            if (expanded) crypto::cleanse(*expanded);
-            return std::unexpected("hkdf_expand failed");
-        }
-        VecWipe exp_wipe{*expanded};
-        KeyMaterial km;
-        auto const& b = *expanded;
-        std::copy_n(b.begin() + (server_role ? 32 : 0), 32, km.tx_key.begin());
-        std::copy_n(b.begin() + (server_role ? 0 : 32), 32, km.rx_key.begin());
-        std::copy_n(b.begin() + (server_role ? 72 : 64), 8, km.tx_iv.begin());
-        std::copy_n(b.begin() + (server_role ? 64 : 72), 8, km.rx_iv.begin());
         return km;
     }
 

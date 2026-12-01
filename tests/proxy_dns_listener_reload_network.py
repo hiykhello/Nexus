@@ -33,14 +33,20 @@ workers 2
 shutdown-grace-ms 2000
 log {{ privacy "verbose"; }}
 control socket="{path.parent / 'control.sock'}"
-inbound "front" type="socks5" {{ listen host="127.0.0.1" port={proxy_port}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "front" type="socks5" {{ listen host="127.0.0.1" port={proxy_port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 '''
     if dns_port is not None:
         source += f'''dns {{
     listen host="{dns_host}" port={dns_port}
-    server "res" type="udp" host="127.0.0.1" port={upstream}
+    servers {{
+        server "res" type="udp" host="127.0.0.1" port={upstream}
+    }}
     final "res"
     strategy "ipv4_only"
 }}

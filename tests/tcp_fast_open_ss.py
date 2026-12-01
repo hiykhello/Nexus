@@ -10,12 +10,11 @@ import tempfile
 from anytls_network import Origin
 from anytls_proxy_network import begin, payload, reply, targets_closed
 from dns_rule_support import free_port, nexus_process
-from grpc_network import REVISION, box
+from grpc_network import box
+from singbox_version import require_singbox_version
 
 binary = pathlib.Path(sys.argv[1]).resolve()
-version = subprocess.run(['sing-box', 'version'], check=True, capture_output=True, text=True).stdout
-if f'Revision: {REVISION}' not in version:
-    raise RuntimeError('unexpected sing-box revision')
+require_singbox_version()
 with tempfile.TemporaryDirectory(prefix='nexus-tfo-ss-') as directory:
     root = pathlib.Path(directory)
     key = base64.b64encode(bytes(range(16))).decode()
@@ -31,10 +30,14 @@ with tempfile.TemporaryDirectory(prefix='nexus-tfo-ss-') as directory:
         config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={remote};
- method "2022-blake3-aes-128-gcm"; key-file "{keyfile}"; tcp-fast-open #true; }}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={remote};
+   method "2022-blake3-aes-128-gcm"; key-file "{keyfile}"; tcp-fast-open #true; }}
+}}
 routing {{ final "edge"; }}
 ''')
         with box('sing-box', root, server, remote), Origin(expected=1) as origin:

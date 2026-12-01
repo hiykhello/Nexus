@@ -35,8 +35,6 @@ import std;
 export namespace platform {
 #if defined(__linux__)
     namespace linux_random_abi {
-        using GetrandomSignature=std::ptrdiff_t (*)(void*,std::size_t,unsigned int);
-        using ErrnoLocationSignature=int* (*)() noexcept;
         inline constexpr unsigned int nonblocking_flag=1;
     }
 #endif

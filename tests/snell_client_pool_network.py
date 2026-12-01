@@ -70,10 +70,14 @@ with tempfile.TemporaryDirectory(prefix='snell-pool-') as folder:
             config = root/'nexus.kdl'; config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-{direct}
-{lower_config}
-outbound "edge" type="snell" {{ server host="127.0.0.1" port={gateway}; version 4; psk-file "{psk}"; obfs "http"; reuse #true; {extra} }}
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  {direct}
+  {lower_config}
+  outbound "edge" type="snell" {{ server host="127.0.0.1" port={gateway}; version 4; psk-file "{psk}"; obfs "http"; reuse #true; {extra} }}
+}}
 routing {{ final "edge"; }}
 ''')
             payload = bytes(range(251))*100; errors = []; origin_stop = threading.Event()

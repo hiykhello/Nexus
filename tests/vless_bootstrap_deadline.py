@@ -31,10 +31,14 @@ with tempfile.TemporaryDirectory(prefix="nexus-vless-bootstrap-deadline-") as di
         config=root/"proxy.kdl"
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{ bootstrap-resolver "boot"; server host="edge.test" port={upstream.getsockname()[1]}; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{ bootstrap-resolver "boot"; server host="edge.test" port={upstream.getsockname()[1]}; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}; }}
+}}
 routing {{ final "edge"; }}
 ''')
         env=os.environ.copy(); env["LD_PRELOAD"]=str(guard)

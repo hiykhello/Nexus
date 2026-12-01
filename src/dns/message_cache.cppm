@@ -2,6 +2,7 @@ export module dns.message_cache;
 import std;
 import functional;
 import containers.cache_index;
+import containers.swiss_group;
 import dns.message;
 import dns.input_budget;
 import dns.corosio_resolver;
@@ -85,15 +86,14 @@ export namespace dns {
             return a.view.matches(b.view) && a.query==b.query;
         }
         static auto hash_key(Key const& k) noexcept -> std::size_t {
-            std::size_t h=14695981039346656037ull;
-            auto mix=[&](std::uint64_t v) noexcept { h^=v; h*=1099511628211ull; };
-            mix(k.view.upstream);
-            mix(k.view.policy_view);
-            mix(k.view.scope);
-            mix((std::uint64_t(k.view.port)<<3) | (std::uint64_t(k.view.ipv6)<<2) | (std::uint64_t(k.view.tcp)<<1) | std::uint64_t(k.view.local));
-            for (auto b : k.view.address) mix(b);
-            for (auto b : k.query) mix(b);
-            return h;
+            auto h=containers::mul_mix64(
+                containers::fast_hash_u64(k.view.upstream),containers::fast_hash_u64(k.view.policy_view));
+            h=containers::mul_mix64(h,containers::fast_hash_u64((static_cast<std::uint64_t>(k.view.scope)<<32) |
+                (static_cast<std::uint64_t>(k.view.port)<<3) | (static_cast<std::uint64_t>(k.view.ipv6)<<2) |
+                (static_cast<std::uint64_t>(k.view.tcp)<<1) | static_cast<std::uint64_t>(k.view.local)));
+            h=containers::mul_mix64(h,containers::fast_hash_bytes(std::span<std::uint8_t const>(k.view.address)));
+            return static_cast<std::size_t>(containers::mul_mix64(
+                h,containers::fast_hash_bytes(std::span<std::uint8_t const>(k.query))));
         }
         static auto size(Entry const& entry) noexcept -> std::size_t {
             auto const& r=entry.response;

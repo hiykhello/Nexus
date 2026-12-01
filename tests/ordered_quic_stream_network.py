@@ -26,8 +26,12 @@ def main(binary, fixture, protocol=False):
         (root/'rule.kdl').write_text(f'schema-version 2\nkind "predicate"\nrule {predicate}\n')
         (root/'config.kdl').write_text(f'''schema-version 1
 role "server"
-inbound "trojan" type="trojan" {{ listen host="127.0.0.1" port={port}; authentication {{ user "bob" password-file="{root/'password'}"; }}; tls {{ certificate-file "{root/'cert'}"; private-key-file "{root/'key'}"; }}; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "trojan" type="trojan" {{ listen host="127.0.0.1" port={port}; authentication {{ user "bob" password-file="{root/'password'}"; }}; tls {{ certificate-file "{root/'cert'}"; private-key-file "{root/'key'}"; }}; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ rulesets {{ "blocked" path="rule.kdl" format="kdl"; }}; rules sniff-timeout-ms=300 unknown="skip" udp=#true {{ - action="sniff"; - action="reject" rule-set="blocked" domain-source="sniffed"; - action="route" outbound="direct"; }}; final "direct"; }}
 ''')
         def frame(sock,payload):

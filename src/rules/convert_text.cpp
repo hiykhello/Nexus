@@ -1,5 +1,6 @@
 module rules.convert_external;
 import std;
+import containers.flat_hash_map;
 import platform.ip_address;
 import rules.regex;
 
@@ -181,12 +182,12 @@ namespace rules {
     auto parse_adguard_list(std::string_view input, bool lenient) -> std::expected<RuleSet, Error> {
         if (input.size() > max_input_bytes) return std::unexpected(Error{ErrorCode::limit, "AdGuard filter exceeds 256 MiB"});
         std::vector<Rule> allow, block;
-        std::unordered_set<std::string> seen;
+        containers::FlatHashMap<std::string, std::uint8_t, containers::FlatStringHash, std::equal_to<>> seen;
         auto push_unique = [&](std::vector<Rule>& dst, Rule r) -> bool {
             if (seen.size() >= max_rules) return false;
             std::string key;
             append_rule_key(r, key);
-            if (seen.insert(std::move(key)).second) dst.push_back(std::move(r));
+            if (seen.try_emplace(std::move(key), std::uint8_t{1}).second) dst.push_back(std::move(r));
             return true;
         };
         while (!input.empty()) {
@@ -239,13 +240,13 @@ namespace rules {
 
     auto merge_rule_sets(std::span<RuleSet const> sets) -> std::expected<RuleSet, Error> {
         RuleSet out{{}, 2};
-        std::unordered_set<std::string> seen;
+        containers::FlatHashMap<std::string, std::uint8_t, containers::FlatStringHash, std::equal_to<>> seen;
         std::string key;
         for (auto const& set : sets) {
             for (auto const& rule : set.rules) {
                 key.clear();
                 append_rule_key(rule, key);
-                if (!seen.insert(key).second) continue;
+                if (!seen.try_emplace(key, std::uint8_t{1}).second) continue;
                 if (out.rules.size() >= max_rules)
                     return std::unexpected(Error{ErrorCode::limit, "merged rule count exceeds limit"});
                 out.rules.push_back(rule);

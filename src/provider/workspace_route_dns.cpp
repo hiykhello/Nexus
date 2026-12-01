@@ -120,7 +120,12 @@ namespace provider::ws_detail {
             auto ip = platform::parse_ip_address(s.substr(0, slash));
             unsigned pfx = 0; auto ps = s.substr(slash + 1);
             auto [e, ec] = std::from_chars(ps.data(), ps.data() + ps.size(), pfx);
-            if (!ip || ip->size != 16 || ec != std::errc{} || e != ps.data() + ps.size() || pfx < 7 || pfx > 96 || ((ip->bytes[0] & 0xfeu) != 0xfcu)) {
+            auto ok_v6 = [](std::array<std::uint8_t, 16> const& b, unsigned p) noexcept {
+                if (p > 96) return false;
+                if (p >= 7 && (b[0] & 0xfeu) == 0xfcu) return true;
+                return p >= 64 && b[0] == 0x01u && std::ranges::all_of(std::span(b).subspan(1, 7), [](std::uint8_t x) noexcept { return x == 0u; });
+            };
+            if (!ip || ip->size != 16 || ec != std::errc{} || e != ps.data() + ps.size() || !ok_v6(ip->bytes, pfx)) {
                 warnings.push_back("ignored invalid fake_ip_v6_pool '" + std::string(s) + "'"); return {};
             }
             for (unsigned bit = pfx; bit < 128; ++bit)
@@ -199,7 +204,6 @@ namespace provider::ws_detail {
             for (auto const& n : nodes) {
                 if (n.name == "default" && def_srv.empty()) def_srv = arg0(n);
                 else if (n.name == "final" && final_srv.empty()) final_srv = arg0(n);
-                else if (n.name == "server" && first_srv.empty()) first_srv = arg0(n);
                 else if (n.name == "servers" && first_srv.empty())
                     for (auto const& ch : n.children) { first_srv = arg0(ch); if (!first_srv.empty()) break; }
             }

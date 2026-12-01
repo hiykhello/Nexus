@@ -110,12 +110,16 @@ def check(binary, root, kind, mode, route, remote, lower):
         config.write_text(f'''schema-version 1
 role "client"
 workers 1
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-{direct}
-{lower_node}
-outbound "edge" type="{kind}" {{ server host="127.0.0.1" port={observer.port};
- authentication {{ password-file "{root / 'password'}"; }}
- tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; {fingerprint} verify #true; }}; {extra} }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  {direct}
+  {lower_node}
+  outbound "edge" type="{kind}" {{ server host="127.0.0.1" port={observer.port};
+   authentication {{ password-file "{root / 'password'}"; }}
+   tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; {fingerprint} verify #true; }}; {extra} }}
+}}
 routing {{ final "edge"; }}
 ''')
         with nexus_process(str(binary), str(config)):
@@ -147,12 +151,16 @@ def check_reconnect(binary, root, kind, route, remote, lower):
         config.write_text(f'''schema-version 1
 role "client"
 workers 1
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-{lower_node}
-outbound "edge" type="{kind}" {{ server host="127.0.0.1" port={observer.port};
- authentication {{ password-file "{root / 'password'}"; }}
- tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; fingerprint "tls13-randomized"; verify #true; }}; {extra} }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  {lower_node}
+  outbound "edge" type="{kind}" {{ server host="127.0.0.1" port={observer.port};
+   authentication {{ password-file "{root / 'password'}"; }}
+   tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; fingerprint "tls13-randomized"; verify #true; }}; {extra} }}
+}}
 routing {{ final "edge"; }}
 ''')
         with nexus_process(str(binary), str(config)):
@@ -183,11 +191,15 @@ def check_wrong_name(binary, root, kind, remote):
         config.write_text(f'''schema-version 1
 role "client"
 workers 1
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="{kind}" {{ server host="127.0.0.1" port={observer.port};
- authentication {{ password-file "{root / 'password'}"; }}
- tls {{ server-name "wrong.example"; ca-file "{root / 'cert'}"; fingerprint "tls13-randomized"; verify #true; }} }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="{kind}" {{ server host="127.0.0.1" port={observer.port};
+   authentication {{ password-file "{root / 'password'}"; }}
+   tls {{ server-name "wrong.example"; ca-file "{root / 'cert'}"; fingerprint "tls13-randomized"; verify #true; }} }}
+}}
 routing {{ final "edge"; }}
 ''')
         with nexus_process(str(binary), str(config)):

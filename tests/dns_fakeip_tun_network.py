@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as directory, DnsPeer() as dns, Echo() as ech
     if policy_view:
         rule_file=root/"dns.kdl"
         rule_file.write_text('schema-version 2\nkind "predicate"\nrule type="domain" value="unrelated.test"\n')
-        dns_rules='rulesets { reload path="dns.kdl" format="kdl"; }\n  rule rule-set="reload" action="reject"'
+        dns_rules='rulesets { reload path="dns.kdl" format="kdl"; }\n  rules { - rule-set="reload" action="reject"; }'
     config.write_text(f"""schema-version 1
 role "client"
 inbounds {{
@@ -69,7 +69,9 @@ outbounds {{ direct "direct"; }}
 state {{ directory "{state}"; }}
 dns {{
   listen host="127.0.0.1" port={listener}
-  server "business" type="udp" host="127.0.0.1" port={dns.port}
+  servers {{
+    server "business" type="udp" host="127.0.0.1" port={dns.port}
+  }}
   final "business"
   strategy "ipv4_only"
   {dns_rules}

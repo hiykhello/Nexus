@@ -30,7 +30,7 @@ export namespace tls::detail {
         }
     };
 
-    inline auto chrome155_trust_anchors_payload() -> std::vector<std::uint8_t> {
+    inline auto chrome_trust_anchors_payload() -> std::vector<std::uint8_t> {
         // Chrome 155 Root Store Trust Anchor IDs in lexicographic order (draft-ietf-tls-trust-anchor-ids).
         constexpr std::array<std::uint8_t, 8> prefix_a_tails{0x01, 0x06, 0x0d, 0x0e, 0x0f, 0x12, 0x13, 0x14};
         constexpr std::array<std::uint8_t, 9> prefix_b_tails{0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x12, 0x13};
@@ -54,7 +54,7 @@ export namespace tls::detail {
         if (spec.delegated_credentials) hello.extensions.push_back({34, {0, 8, 4, 3, 5, 3, 6, 3, 8, 7}});
         if (transport == HandshakeTransport::tcp && spec.alps_h2 && std::ranges::contains(alpn, std::string_view("h2")))
             hello.extensions.push_back({0x44cd, {0, 3, 2, 'h', '2'}});
-        if (spec.trust_anchors) hello.extensions.push_back({0xca34, chrome155_trust_anchors_payload()});
+        if (spec.trust_anchors) hello.extensions.push_back({0xca34, chrome_trust_anchors_payload()});
         if (spec.grease_ech && !real_ech) {
             auto size = random.sample(4);
             if (!size) return false;

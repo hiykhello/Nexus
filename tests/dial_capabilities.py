@@ -11,9 +11,13 @@ from detour_network import reserve
 def reject(binary, config, direct, outbound, error, route="direct"):
     config.write_text(f'''schema-version 1
 role "client"
-inbound "entry" type="socks5" {{ listen host="127.0.0.1" port={reserve()}; authentication "none"; }}
-outbound "direct" type="direct" {{ {direct} }}
-{outbound}
+inbounds {{
+  inbound "entry" type="socks5" {{ listen host="127.0.0.1" port={reserve()}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ {direct} }}
+  {outbound}
+}}
 routing {{ final "{route}"; }}
 ''')
     result = subprocess.run([binary, "run", "--config", config], capture_output=True, text=True, timeout=4)

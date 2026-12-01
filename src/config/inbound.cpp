@@ -40,7 +40,7 @@ namespace config {
         }
     }
 
-    auto fixed_tcp_inbound(Node const& node, Config& result) -> std::expected<std::uint16_t, std::string> {
+    auto fixed_tcp_inbound(Node const& node, InboundConfig& result) -> std::expected<std::uint16_t, std::string> {
         auto name = argument(node);
         if (!name || !valid_name(*name) || node.properties.size() != 1 || node.children.size() != 2)
             return error("fixed-tcp inbound requires listen and target");
@@ -52,7 +52,7 @@ namespace config {
                     (unix_path->front() != '/' && unix_path->front() != '@'))
                     return error("unix-path requires an absolute path or Linux @name of at most 107 bytes");
                 if (field.name == "listen" && !listen_port && result.unix_path.empty()) result.unix_path = *unix_path;
-                else if (field.name == "target" && !result.fixed_tcp_inbound) result.fixed_tcp_inbound.emplace("", 0, *unix_path);
+                else if (field.name == "target" && !result.fixed_tcp) result.fixed_tcp.emplace("", 0, *unix_path);
                 else return error("duplicate or invalid fixed-tcp unix-path");
                 continue;
             }
@@ -65,21 +65,21 @@ namespace config {
             if (field.name == "listen" && !listen_port && result.unix_path.empty() && (*host == "127.0.0.1" || *host == "::1")) {
                 listen_port = static_cast<std::uint16_t>(*number);
                 result.listen_ipv6 = *host == "::1";
-            } else if (field.name == "target" && !result.fixed_tcp_inbound && endpoint_name(*host)) {
+            } else if (field.name == "target" && !result.fixed_tcp && endpoint_name(*host)) {
                 auto authority = host->contains(':') ? "[" + *host + "]:" + std::to_string(*number) :
                     *host + ":" + std::to_string(*number);
                 if (http::parse_destination_authority(authority).status != http::ConnectStatus::accepted)
                     return error("invalid fixed-tcp target");
-                result.fixed_tcp_inbound.emplace(*host, static_cast<std::uint16_t>(*number));
+                result.fixed_tcp.emplace(*host, static_cast<std::uint16_t>(*number));
             } else return error("fixed-tcp requires one loopback listen and one target");
         }
-        if ((!listen_port && result.unix_path.empty()) || !result.fixed_tcp_inbound)
+        if ((!listen_port && result.unix_path.empty()) || !result.fixed_tcp)
             return error("fixed-tcp inbound requires listen and target");
-        result.inbound = Inbound::fixed_tcp;
+        result.type = Inbound::fixed_tcp;
         return listen_port;
     }
 
-    auto fixed_udp_inbound(Node const& node, Config& result) -> std::expected<std::uint16_t, std::string> {
+    auto fixed_udp_inbound(Node const& node, InboundConfig& result) -> std::expected<std::uint16_t, std::string> {
         auto name = argument(node);
         if (!name || !valid_name(*name) || node.properties.size() != 1 || node.children.size() < 2 || node.children.size() > 3)
             return error("fixed-udp inbound requires listen and target");
@@ -120,12 +120,12 @@ namespace config {
             } else return error("fixed-udp requires one listen and one target");
         }
         if (!listen_seen || !target_seen) return error("fixed-udp inbound requires listen and target");
-        result.inbound = Inbound::fixed_udp;
-        result.fixed_udp_inbound = std::move(cfg);
+        result.type = Inbound::fixed_udp;
+        result.fixed_udp = std::move(cfg);
         return listen_port;
     }
 
-    auto inbound(Node const& raw_node, Config& result) -> std::expected<std::uint16_t, std::string> {
+    auto inbound(Node const& raw_node, InboundConfig& result) -> std::expected<std::uint16_t, std::string> {
         auto name = argument(raw_node);
         auto type = text_property(raw_node, "type");
         ListenOptions listen_opts{};
@@ -142,14 +142,14 @@ namespace config {
             if (!port) return port;
             result.listen = listen_opts;
             auto set_l = [&](auto& opt) { if (opt) opt->listen = listen_opts; };
-            set_l(result.vless_inbound); set_l(result.shadowsocks_inbound); set_l(result.trojan_inbound);
-            set_l(result.anytls_inbound); set_l(result.snell_inbound); set_l(result.hysteria2_inbound);
-            set_l(result.masque_inbound); set_l(result.shadowtls_inbound); set_l(result.tuic_inbound);
-            set_l(result.http_inbound); set_l(result.naive_inbound);
-            if (result.fixed_udp_inbound) {
-                result.fixed_udp_inbound->listen = listen_opts;
-                if (listen_opts.udp_timeout_ms && result.fixed_udp_inbound->idle_timeout_ms == 60000)
-                    result.fixed_udp_inbound->idle_timeout_ms = *listen_opts.udp_timeout_ms;
+            set_l(result.vless); set_l(result.shadowsocks); set_l(result.trojan);
+            set_l(result.anytls); set_l(result.snell); set_l(result.hysteria2);
+            set_l(result.masque); set_l(result.shadowtls); set_l(result.tuic);
+            set_l(result.http); set_l(result.naive);
+            if (result.fixed_udp) {
+                result.fixed_udp->listen = listen_opts;
+                if (listen_opts.udp_timeout_ms && result.fixed_udp->idle_timeout_ms == 60000)
+                    result.fixed_udp->idle_timeout_ms = *listen_opts.udp_timeout_ms;
             }
             return port;
         };
@@ -168,9 +168,9 @@ namespace config {
             if (listen.name != "listen" || listen.tag || !listen.arguments.empty() || !listen.children.empty() ||
                 listen.properties.size() != 2 || !address || !number || !*number || *number > 65535)
                 return error("transparent inbound requires a numeric listen host and port 1..65535");
-            result.inbound = *type == "redirect" ? Inbound::redirect : Inbound::tproxy;
+            result.type = *type == "redirect" ? Inbound::redirect : Inbound::tproxy;
             result.listen_ipv6 = address->size == 16;
-            result.redirect_inbound = address->bytes;
+            result.redirect_address = address->bytes;
             result.redirect_host = *host;
             if (node.children.size() == 2) {
                 auto const& udp = node.children[found == node.children.begin() ? 1 : 0];
@@ -189,47 +189,42 @@ namespace config {
             auto entry = parse_masque_inbound(*stripped);
             if (!entry) return std::unexpected(entry.error());
             apply_shared_tls(*entry->masque, std::move(stls));
-            result.inbound = Inbound::masque; result.listen_ipv6 = entry->listen_ipv6;
-            result.masque_inbound = std::move(entry->masque); return finish(entry->port);
+            result.type = Inbound::masque; result.listen_ipv6 = entry->listen_ipv6;
+            result.masque = std::move(entry->masque); return finish(entry->port);
         }
         if (type && *type == "shadowtls") {
             auto entry = parse_shadowtls_inbound(node); if (!entry) return std::unexpected(entry.error());
-            result.inbound = Inbound::shadowtls; result.listen_ipv6 = entry->listen_ipv6;
-            result.shadowtls_inbound = std::move(entry->shadowtls); return finish(entry->port);
+            result.type = Inbound::shadowtls; result.listen_ipv6 = entry->listen_ipv6;
+            result.shadowtls = std::move(entry->shadowtls); return finish(entry->port);
         }
         if (type && *type == "tuic") {
             auto entry = parse_tuic_inbound(node); if (!entry) return std::unexpected(entry.error());
-            result.inbound = Inbound::tuic; result.listen_ipv6 = entry->listen_ipv6;
-            result.tuic_inbound = std::move(entry->tuic); return finish(entry->port);
+            result.type = Inbound::tuic; result.listen_ipv6 = entry->listen_ipv6;
+            result.tuic = std::move(entry->tuic); return finish(entry->port);
         }
         if (type && *type == "tun") {
             auto entry = parse_tun_inbound(node); if (!entry) return std::unexpected(entry.error());
-            result.inbound = Inbound::tun; result.tun_inbound = std::move(entry->tun); return entry->port;
+            result.type = Inbound::tun; result.tun = std::move(entry->tun); return entry->port;
         }
         if (type && *type == "snell") {
             auto entry = parse_snell_inbound(node); if (!entry) return std::unexpected(entry.error());
-            result.inbound = Inbound::snell; result.listen_ipv6 = entry->listen_ipv6;
-            result.snell_inbound = std::move(entry->snell); return finish(entry->port);
+            result.type = Inbound::snell; result.listen_ipv6 = entry->listen_ipv6;
+            result.snell = std::move(entry->snell); return finish(entry->port);
         }
         if (type && *type == "hysteria2") {
             auto entry = parse_hysteria2_inbound(node); if (!entry) return std::unexpected(entry.error());
-            auto& h = *entry->hysteria2;
-            if (h.certificate_provider.empty()) h.certificate_provider = h.connection.certificate_provider;
-            if (h.ech_key_file.empty()) h.ech_key_file = h.connection.ech_key_file;
-            if (h.alpn.empty()) h.alpn = h.connection.alpn;
-            h.cert_hot_reload = h.cert_hot_reload || h.connection.cert_hot_reload;
-            result.inbound = Inbound::hysteria2; result.listen_ipv6 = entry->listen_ipv6;
-            result.hysteria2_inbound = std::move(entry->hysteria2); return finish(entry->port);
+            result.type = Inbound::hysteria2; result.listen_ipv6 = entry->listen_ipv6;
+            result.hysteria2 = std::move(entry->hysteria2); return finish(entry->port);
         }
         if (type && *type == "anytls") {
             auto entry = parse_anytls_inbound(node); if (!entry) return std::unexpected(entry.error());
-            result.inbound = Inbound::anytls; result.listen_ipv6 = entry->listen_ipv6;
-            result.anytls_inbound = std::move(entry->anytls); return finish(entry->port);
+            result.type = Inbound::anytls; result.listen_ipv6 = entry->listen_ipv6;
+            result.anytls = std::move(entry->anytls); return finish(entry->port);
         }
         if (type && *type == "trojan") {
             auto entry = parse_trojan_inbound(node); if (!entry) return std::unexpected(entry.error());
-            result.inbound = Inbound::trojan; result.listen_ipv6 = entry->listen_ipv6;
-            result.trojan_inbound = std::move(entry->trojan); return finish(entry->port);
+            result.type = Inbound::trojan; result.listen_ipv6 = entry->listen_ipv6;
+            result.trojan = std::move(entry->trojan); return finish(entry->port);
         }
         if (type && *type == "naive") {
             LocalSharedTls stls;
@@ -238,8 +233,8 @@ namespace config {
             auto entry = parse_naive_inbound(*stripped);
             if (!entry) return std::unexpected(entry.error());
             apply_shared_tls(*entry->naive, std::move(stls));
-            result.inbound = Inbound::naive; result.listen_ipv6 = entry->listen_ipv6;
-            result.naive_inbound = std::move(entry->naive); return finish(entry->port);
+            result.type = Inbound::naive; result.listen_ipv6 = entry->listen_ipv6;
+            result.naive = std::move(entry->naive); return finish(entry->port);
         }
         if (!name || !valid_name(*name) || node.properties.size() != 1 || !type ||
             (*type != "socks5" && *type != "mixed" && *type != "http" && *type != "vless" && *type != "shadowsocks"))
@@ -478,7 +473,7 @@ namespace config {
                 if (!http_cfg.http2 && !http_cfg.http3) return error("TLS HTTP inbound requires http2 or http3");
                 http_cfg.listen_host = std::move(listen_host_str);
                 http_cfg.listen_address = listen_ip_parsed->bytes;
-                result.http_inbound = std::move(http_cfg);
+                result.http = std::move(http_cfg);
             }
         }
         if (ss.method == "2022-blake3-chacha20-poly1305" && !ss.users.empty())
@@ -489,10 +484,10 @@ namespace config {
             return error("invalid VLESS XHTTP TLS or flow options");
         if (vless.multiplex && vless.multiplex->enabled && (vless.vision || vless.xhttp))
             return error("VLESS inbound multiplex cannot be combined with vision or xhttp");
-        result.inbound = *type == "mixed" ? Inbound::mixed : *type == "http" ? Inbound::http :
+        result.type = *type == "mixed" ? Inbound::mixed : *type == "http" ? Inbound::http :
             *type == "vless" ? Inbound::vless : *type == "shadowsocks" ? Inbound::shadowsocks : Inbound::socks5;
-        if (*type == "vless") result.vless_inbound = std::move(vless);
-        if (*type == "shadowsocks") result.shadowsocks_inbound = std::move(ss);
+        if (*type == "vless") result.vless = std::move(vless);
+        if (*type == "shadowsocks") result.shadowsocks = std::move(ss);
         return finish(port);
     }
 }

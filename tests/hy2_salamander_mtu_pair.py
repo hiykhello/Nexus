@@ -246,23 +246,31 @@ def run(binary, mtu, hold, plain, drop, parallel, stop, restore, delayed, datagr
             server.write_text(f'''schema-version 1
 role "server"
 workers 2
-inbound "edge" type="hysteria2" {{ listen host="{host}" port={port};
- authentication {{ user "test" password-file="{root / 'password'}"; }}
- tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
- {server_quic}
+inbounds {{
+  inbound "edge" type="hysteria2" {{ listen host="{host}" port={port};
+   authentication {{ user "test" password-file="{root / 'password'}"; }}
+   tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+   {server_quic}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
             client.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="hysteria2" {{ server host="{host}" port={port}; udp-fragment #false;
- authentication {{ password-file "{root / 'password'}"; }}
- tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
- {client_quic}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="hysteria2" {{ server host="{host}" port={port}; udp-fragment #false;
+   authentication {{ password-file "{root / 'password'}"; }}
+   tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+   {client_quic}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

@@ -39,12 +39,16 @@ def greet(port):
 def configuration(port, rule_format):
     return f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{
-  listen host="127.0.0.1" port={port}
-  authentication "none"
+inbounds {{
+  inbound "local" type="socks5" {{
+    listen host="127.0.0.1" port={port}
+    authentication "none"
+  }}
 }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{
   rulesets {{ "blocked" path="rules/blocked.{rule_format}" format="{rule_format}"; }}
   rules {{ - rule-set="blocked" to="reject"; }}
@@ -126,7 +130,7 @@ def run_invalid(root):
   tls { server-name "edge.example"; ca-file "/tmp/ca.pem"; verify #true; }
 }
 '''
-    text = configuration(port, "kdl").replace('routing {', vless + 'routing {')
+    text = configuration(port, "kdl").replace('}\nrouting {', vless + '}\nrouting {')
     config.write_text(text.replace('final "direct"', 'final "edge"'))
     result = subprocess.run([server, "run", "--config", config], cwd="/", capture_output=True, timeout=5)
     expected = b"UUID file:" if crypto else b"VLESS outbound is not yet available"
@@ -146,7 +150,7 @@ def run_invalid(root):
         config.write_text(config.read_text().replace("/tmp/edge.uuid", str(uuid)).replace("/tmp/ca.pem", str(ca)))
         valid_text = config.read_text()
         bad_outbound = vless.replace('"edge"', '"bad"').replace('/tmp/ca.pem', str(ca))
-        config.write_text(valid_text.replace('routing {', bad_outbound + 'routing {').replace('outbound="reject"', 'outbound="bad"'))
+        config.write_text(valid_text.replace('}\nrouting {', bad_outbound + '}\nrouting {').replace('outbound="reject"', 'outbound="bad"'))
         failed = subprocess.run([server, "run", "--config", config], cwd="/", capture_output=True, timeout=5)
         assert failed.returncode != 0 and b"UUID file:" in failed.stderr, failed.stderr
         with socket.socket() as probe:

@@ -79,9 +79,13 @@ with tempfile.TemporaryDirectory(prefix='snell-http-obfs-') as directory:
                 config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="snell" {{ server host="127.0.0.1" port={gateway}; version 4; psk-file "{psk}"; obfs "http"; obfs-host "example.test"; obfs-uri "/hello"; }}
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="snell" {{ server host="127.0.0.1" port={gateway}; version 4; psk-file "{psk}"; obfs "http"; obfs-host "example.test"; obfs-uri "/hello"; }}
+}}
 routing {{ final "edge"; }}
 ''')
                 box_config = {'log': {'level': 'warn'},
@@ -94,8 +98,12 @@ routing {{ final "edge"; }}
                 config.write_text(f'''schema-version 1
 role "server"
 workers {workers}
-inbound "edge" type="snell" {{ listen host="127.0.0.1" port={edge}; version 5; psk-file "{psk}"; replay-window-seconds 60; obfs "http"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "edge" type="snell" {{ listen host="127.0.0.1" port={edge}; version 5; psk-file "{psk}"; replay-window-seconds 60; obfs "http"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
                 box_config = {'log': {'level': 'warn'},

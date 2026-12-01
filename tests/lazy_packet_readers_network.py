@@ -100,8 +100,10 @@ def configure(root, fronts, upstream, workers):
 role "server"
 workers {workers}
 inbounds {{ {'; '.join(inbounds[kind] for kind in fronts)}; }}
-outbound "direct" type="direct"
-{outbounds}
+outbounds {{
+  outbound "direct" type="direct"
+  {outbounds}
+}}
 routing {{ rulesets {{ "second" path="second.kdl" format="kdl"; }};
  rules {{ - rule-set="second" to="second"; }}; final "first"; }}
 ''')

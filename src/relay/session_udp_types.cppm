@@ -16,7 +16,6 @@ import :tunnel_facade;
 import :session_interface;
 
 namespace relay::session_udp_detail {
-#ifdef NEXUS_ENABLE_SOCKS_UDP
 #ifdef NEXUS_ENABLE_VLESS
     struct XudpStream {
         pro::proxy<TunnelFacade>* tunnel = nullptr;
@@ -84,5 +83,4 @@ namespace relay::session_udp_detail {
         pro::proxy<TunnelFacade>& tunnel, socks5::UdpTunnelAuthorization& authorization, net::DatagramFraming framing,
         net::ProxyAddress peer, socks5::UdpPeer const* alias = nullptr, bool const* closing = nullptr,
         Clock::time_point* touched = nullptr) -> capy::task<>;
-#endif
 }

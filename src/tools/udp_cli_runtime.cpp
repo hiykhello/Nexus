@@ -5,7 +5,6 @@ import config;
 import cli.dns_transports;
 import rules;
 import rules.rule_input;
-import crypto;
 import relay;
 import relay.principal_limits;
 import shadowsocks.key;
@@ -31,23 +30,25 @@ namespace cli {
         keys_[index] = std::move(keys);
     }
 
-    auto ShadowsocksUdpRuntime::configure(config::Config const& config, std::span<std::string const> rules_data,
-        std::span<std::size_t const> rule_data_index, std::span<rules::ProgramRule const> ordered_rules,
-        relay::Server* parent, std::span<relay::Server* const> traffic, std::span<DnsProtection const> protection,
-        std::span<std::shared_ptr<rules::MmapMatcher const> const> rules_mmaps) -> std::expected<void, std::string> {
+    auto ShadowsocksUdpRuntime::configure(config::Config const& config,
+        std::span<rules::ProgramRule const> ordered_rules,
+        relay::Server* parent, std::span<relay::Server* const> traffic, std::span<DnsProtection const> protection)
+        -> std::expected<void, std::string> {
         if (config.ordered_tcp && !config.ordered_tcp->udp) { decltype(keys_){}.swap(keys_); return {}; }
         if (!std::ranges::any_of(config.inbounds, [](auto const& item) { return item.shadowsocks.has_value(); })) {
             return {};
         }
         if (!ingress_ && (dynamic_users_ || std::ranges::any_of(keys_, [](auto const& keys) { return keys && !keys->users.empty(); })))
             stage_admission(nullptr, 1);
-        (void)rules_data; (void)rule_data_index; (void)rules_mmaps;
         auto native_outbound = std::ranges::any_of(config.shadowsocks_outbounds, [](auto const& entry) { return entry.config.udp_native; });
         if (config.ordered_tcp || native_outbound || uses_proxy_dns(config.dns)) {
             if (!parent) return std::unexpected("UDP routing parent is unavailable");
             routing_ = std::make_unique<relay::Server>(relay::RoutingOnly{});
             routing_->inherit_routing(*parent, 0, 1);
             inbounds_.emplace(routing_->executor_context());
+        } else if (parent && parent->uses_shared_context()) {
+            inbounds_.emplace(parent->executor_context());
+            shared_context_ = true;
         } else inbounds_.emplace();
         if (config.ordered_tcp || native_outbound) {
             auto program = rules::RouteProgram::compile(ordered_rules, 2 + config.tunnel_count());
@@ -78,25 +79,27 @@ namespace cli {
             auto const& keys = *keys_[i];
             auto primary = std::span(keys.primary.bytes).first(size);
             auto* traffic_listener = traffic.empty() ? nullptr : traffic[i];
+            auto listen = relay::udp_runtime::make_udp_listen_endpoint(entry.port, entry.listen_ipv6, entry.listen_address);
+            if (!listen) return std::unexpected("shadowsocks UDP: " + listen.error());
             if (keys.users.empty()) {
                 if (method == shadowsocks::CipherMethod::aes && dynamic_users_) {
-                    auto added = inbounds_->add_dynamic_base(primary, entry.port, *policy, traffic_listener, dynamic_users_);
+                    auto added = inbounds_->add_dynamic_base(primary, *listen, *policy, traffic_listener, dynamic_users_);
                     if (!added) return std::unexpected("shadowsocks UDP: " + added.error());
                     continue;
                 }
-                auto added = inbounds_->add(primary, entry.port, *policy, traffic_listener, method);
+                auto added = inbounds_->add(primary, *listen, *policy, traffic_listener, method);
                 if (!added) return std::unexpected("shadowsocks UDP: " + added.error());
                 continue;
             }
             if (method == shadowsocks::CipherMethod::aes && dynamic_users_) {
-                auto added = inbounds_->add_dynamic_base(primary, entry.port, *policy, traffic_listener, dynamic_users_);
+                auto added = inbounds_->add_dynamic_base(primary, *listen, *policy, traffic_listener, dynamic_users_);
                 if (!added) return std::unexpected("shadowsocks UDP: " + added.error());
             }
             auto identity = std::make_shared<shadowsocks::detail::UdpIdentitySecret const>(primary);
             auto* principals = traffic_listener ? traffic_listener->principal_policy() : nullptr;
             for (auto const& user : keys.users) {
                 auto key = std::span(user.secret.bytes).first(size);
-                auto added = inbounds_->add(key, entry.port, *policy, traffic_listener, method,
+                auto added = inbounds_->add(key, *listen, *policy, traffic_listener, method,
                     shadowsocks::detail::UdpIdentityRoute{identity, shadowsocks::identity_hash(key), user.name,
                         principals ? principals->find(user.name) : nullptr});
                 if (!added) return std::unexpected("shadowsocks UDP: " + added.error());
@@ -138,9 +141,12 @@ namespace cli {
     auto ShadowsocksUdpRuntime::healthy() const noexcept -> bool { return !inbounds_ || inbounds_->healthy(); }
     auto ShadowsocksUdpRuntime::failed() const noexcept -> bool { return !healthy(); }
     auto ShadowsocksUdpRuntime::wait(std::chrono::milliseconds value) const noexcept -> std::chrono::milliseconds {
-        return inbounds_ ? std::min(value, std::chrono::milliseconds(5)) : value;
+        if (!inbounds_ || shared_context_) return value;
+        return std::min(value, std::chrono::milliseconds(2));
     }
-    auto ShadowsocksUdpRuntime::poll() -> void { if (inbounds_) inbounds_->poll(std::chrono::milliseconds(1)); }
+    auto ShadowsocksUdpRuntime::poll(std::chrono::milliseconds wait) -> void {
+        if (inbounds_) inbounds_->poll(wait);
+    }
     auto ShadowsocksUdpRuntime::stop() noexcept -> void {
         if (inbounds_) inbounds_->stop();
         if (routing_active_) { routing_->stop(); routing_active_ = false; }

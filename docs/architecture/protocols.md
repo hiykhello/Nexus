@@ -40,7 +40,7 @@ client/server 是部署角色，inbound/outbound 是会话职责。SOCKS 入站�
 
 ## 单个协议的组织
 
-每个协议独立形成 `nexus.protocol.<name>` 家族，最初可用同一命名模块下的内部 partition 区分 codec、client、server。只有确有独立编译、裁剪或导出需要时再拆为命名子模块；不为每个文件创建模块。
+每个协议独立形成 `protocol.<name>` 家族，最初可用同一命名模块下的内部 partition 区分 codec、client、server。只有确有独立编译、裁剪或导出需要时再拆为命名子模块；不为每个文件创建模块。
 
 协议核心共享端点编码、版本、消息结构和必要密码逻辑，client/server 保持不同状态机、凭据与错误应答；不能为了复用强行制造万能握手函数。可复用 codec 仅导出需要的类型，不将协议私有消息塞入 core。
 

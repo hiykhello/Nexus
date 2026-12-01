@@ -97,13 +97,9 @@ auto buffer_size(Sized auto const& value) -> std::size_t {
 
 用户已放开异常限制；项目继续使用标准 C++ 库（`libc++` / `import std;`）与现有依赖，Capy 保留异常运行。内存分配失败导致进程退出是预期行为，无需将其转成可恢复错误或重试。`nexus` 不再替换全局分配函数，普通分配使用标准库行为；实际退出机制取决于异常边界与第三方实现。
 
-容器选择需分别考虑容量、分配和元素操作。标准动态容器没有通用的可恢复分配失败插入接口；对于合理且编译期确定的上限，项目在独立叶子包 `containers`（`src/containers/inplace_vector.cppm`）中提供 `containers::inplace_vector<T, N>`，其 `try_push_back` / `try_emplace_back` 可在容量满时返回空结果而不分配堆内存。Boost `static_vector` 也不能仅因有内嵌存储就断言插入绝不抛异常：元素操作可能抛异常，关闭溢出异常选项也要求调用方严格保证容量（[Boost 文档](https://www.boost.org/latest/doc/html/container/configurable_containers.html)）。
+容器选择需分别考虑容量、分配和元素操作。标准动态容器没有通用的可恢复分配失败插入接口；对于合理且编译期确定的上限，项目在独立叶子包 `containers`（`src/containers/inplace_vector.cppm`）中提供 `containers::inplace_vector<T, N>`，其 `try_push_back` / `try_emplace_back` 可在容量满时返回空结果而不分配堆内存。
 
-运行时配置上限的队列可评估预分配环形队列，以显式结果处理队满和背压；单 owner 结构无需为此引入无锁 SPSC。预分配槽位不会消除所持 `vector` 等元素的动态分配，也不能保证其他异常路径消失。替换流表时须保留既有对象地址稳定性、生命周期、删除和满容量语义；不能将队列直接当作链表的等价替代。采用可失败分配容器时，应分别评估第三方依赖和错误契约，内存耗尽、容量限制和 I/O 故障均作为可预期结果报告。
-
-Abseil 也是容器与工具库候选，按具体使用场景评估而非整体替换标准库。`absl::InlinedVector` 是小缓冲优化，超出实际内嵌容量后仍动态分配，并非固定容量容器；`flat_hash_map` 重哈希使元素指针失效，`node_hash_map` 保持节点地址但单独分配节点（[Abseil 容器指南](https://abseil.io/docs/cpp/guides/container)）。上游明确声明 `flat_hash_map` 不具备异常安全保证（[头文件](https://github.com/abseil/abseil-cpp/blob/master/absl/container/flat_hash_map.h)），因此混合异常代码时需审查操作及回滚，不能把禁用异常等同完整故障处理。`ABSL_ALLOCATOR_NOTHROW` 是对默认分配器行为的构建期声明，不是分配策略本身，必须按整个构建及实际分配路径验证，不应只因可执行文件替换了部分分配函数就全局启用。
-
-本机系统 Abseil 20260817.0 用 GCC 16 `-fno-exceptions` 编译简单消费者，计数分配器观察到 `InlinedVector` 填满实际初始容量前无分配、随后增长分配；`flat_hash_map` 基本插入和查找通过。实际初始容量可大于模板参数。此实验链接系统预构建库，未验证其编译选项、故障语义、项目 Modules 接入或性能，也未将 Abseil 纳入正式依赖；正式选用前须锁定版本并验证这些方面。
+运行时配置上限的队列可评估预分配环形队列（如 `containers.ring_queue`），以显式结果处理队满和背压；单 owner 结构无需为此引入无锁 SPSC。预分配槽位不会消除所持 `vector` 等元素的动态分配，也不能保证其他异常路径消失。替换流表时须保留既有对象地址稳定性、生命周期、删除和满容量语义；不能将队列直接当作链表的等价替代。采用可失败分配容器时，应分别评估第三方依赖和错误契约，内存耗尽、容量限制和 I/O 故障均作为可预期结果报告。
 
 ## 结果检查与错误类型
 

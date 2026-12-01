@@ -1,15 +1,8 @@
-module;
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <cstring>
-#include <unistd.h>
-#include <cerrno>
-
 export module ss_udp.listener;
 import std;
 import containers.ring_queue;
 import platform.socket_options;
+import platform.udp_batch;
 import platform.wall_clock;
 import crypto;
 import shadowsocks.key;
@@ -27,6 +20,7 @@ export import ss_udp.listener_ingress;
 export import ss_udp.listener_traffic;
 export import ss_udp.listener_route;
 import ss_udp.listener_receive;
+import ss_udp.relay_waiter;
 export import ss_udp.resolve;
 
 #ifdef NEXUS_TEST_UDP_PENDING
@@ -42,8 +36,6 @@ extern "C" void nexus_test_udp_send_before_write();
 
 
 export namespace shadowsocks::detail {
-    using UdpDnsServer = UdpResponseServer;
-    using UdpDnsRule = policy::DnsRule;
     using UdpDnsRouting = UdpResponseRouting;
 
     template<class Lookup>
@@ -77,9 +69,11 @@ export namespace shadowsocks::detail {
 #ifdef NEXUS_DNS_RESPONSE
         bool has_response_program_=false;
 #endif
-        bool started_=false,stopped_=false,timer_active_=false,timer_waiting_=false,attached_=false,stop_ordered_=true;
+        bool started_=false,stopped_=false,timer_active_=false,timer_waiting_=false,relay_active_=false,attached_=false,stop_ordered_=true;
         std::size_t receive_active_=0;
-        std::stop_source timer_stop_;
+        std::stop_source timer_stop_,relay_stop_;
+        UdpRelayWaiter relay_waiter_;
+        udp_capy::async_event send_space_;
         std::chrono::milliseconds tick_interval_;
         // A Corosio UDP socket permits one send and one receive in flight,
         // not multiple sends. Keep an independent bounded FIFO per socket.
@@ -115,7 +109,7 @@ export namespace shadowsocks::detail {
         static auto select_cache(OwnedCache& owned,Cache* borrowed) -> Cache& {
             if (borrowed) return *borrowed;
             if constexpr (std::same_as<Cache,dns::AddressCache>) return owned.emplace(256);
-            else throw std::invalid_argument("experimental UDP cache required");
+            else throw std::invalid_argument("shared UDP cache required");
         }
         static auto wall() -> std::optional<std::uint64_t> {
             auto value=platform::calibrated_wall_seconds();
@@ -142,7 +136,7 @@ export namespace shadowsocks::detail {
         auto validate_dns() -> bool {
             if (!dns_routing_) return true;
             auto& routing=*dns_routing_;
-            if (routing.servers.empty() || routing.servers.size()>64 || routing.rules.size()>256 ||
+            if (routing.servers.empty() || routing.servers.size()>64 || routing.rules.size()>65535 ||
                 routing.fallback>=routing.servers.size()) return false;
             for (auto& server:routing.servers) {
                 auto const& ep=server.endpoint;
@@ -227,7 +221,7 @@ export namespace shadowsocks::detail {
             auto& sender=senders_[index];
             while (!stopped_ && !sender.slots.empty()) {
                 auto response=sender.pop();
-                struct PendingGuard { std::size_t& count; ~PendingGuard() { --count; } } guard{send_pending_};
+                struct PendingGuard { std::size_t& count; udp_capy::async_event& space; ~PendingGuard() { if (--count<16) space.set(); } } guard{send_pending_,send_space_};
 #ifdef NEXUS_TEST_UDP_SEND_DELAY
                 nexus_test_udp_send_begin(index);
                 struct SendGuard { std::size_t index; ~SendGuard() { nexus_test_udp_send_end(index); } } observed{index};
@@ -295,7 +289,7 @@ export namespace shadowsocks::detail {
             : context_(context),ingress_(ingress),generation_(generation),state_(state),cache_(select_cache(owned_cache_,borrowed_cache)),
               local_source_(dns::system_local_snapshots()),
               resolver_(state.dispatcher(),context,cache_,pending,&local_source_,&local_rotation_,reader,extra),
-              upstream_(upstream),dns_options_(dns_options),dns_routing_(std::move(dns_routing)),ordered_(std::move(ordered)),tick_interval_(tick_interval) {}
+              upstream_(upstream),dns_options_(dns_options),dns_routing_(std::move(dns_routing)),ordered_(std::move(ordered)),relay_waiter_(context),tick_interval_(tick_interval) {}
         // A borrowed cache must outlive this listener and its completions. All
         // its users must share one executor and identical DNS view assignments.
         // Stop and drain before destruction; releasing the lease earlier would
@@ -303,6 +297,7 @@ export namespace shadowsocks::detail {
         ~BasicUdpListener() {
             if (attached_) {
                 if (!stopped_ || !drained()) std::terminate();
+                state_.dispatcher().observe_fds({});
                 if (ordered_ && stop_ordered_) { try { ordered_->finish(); } catch (...) { std::terminate(); } }
                 traffic_.reset();
                 state_.set_attached(false);
@@ -340,6 +335,7 @@ export namespace shadowsocks::detail {
                     auto socket=std::make_unique<udp_io::udp_socket>(context_);
                     auto receiver=bind_socket(*socket,listens[index],identity_route(index)!=nullptr);
                     if (!receiver) {sockets_.clear();return receiver.error();}
+                    platform::tune_udp_buffers(socket->native_handle());
                     receivers.set(index,*receiver);
                     sockets_.push_back(std::move(socket));
                 }
@@ -369,12 +365,65 @@ export namespace shadowsocks::detail {
             try { udp_capy::run_async(context_.get_executor(),timer_stop_.get_token(),[this] { timer_active_=false; },
                 [this](std::exception_ptr) noexcept { timer_active_=false; stop(); })(drive()); }
             catch (...) { timer_active_=false; stop(); throw; }
+            if (relay_waiter_.enabled()) {
+                state_.dispatcher().observe_fds({&relay_waiter_,
+                    [](void* p,int fd,std::uint64_t k) noexcept { static_cast<UdpRelayWaiter*>(p)->add(fd,k); },
+                    [](void* p,int fd) noexcept { static_cast<UdpRelayWaiter*>(p)->remove(fd); }});
+                relay_active_=true;
+                try { udp_capy::run_async(context_.get_executor(),relay_stop_.get_token(),[this] { relay_active_=false; },
+                    [this](std::exception_ptr) noexcept { relay_active_=false; stop(); })(relay_loop()); }
+                catch (...) { relay_active_=false; stop(); throw; }
+            }
             return {};
         }
         [[nodiscard]] auto local_endpoint(std::size_t index=0) const -> udp_io::endpoint {
             return sockets_.at(index)->local_endpoint();
         }
     private:
+        auto enqueue_response(UdpResponse&& response) -> bool {
+            auto index=response.peer.ingress;
+            if (index>=senders_.size()) return true;
+            auto& sender=senders_[index];
+            sender.push(std::move(response)); ++send_pending_;
+#ifdef NEXUS_TEST_UDP_SEND_DELAY
+            nexus_test_udp_send_queue(sender.slots.size(),send_pending_);
+#endif
+            if (!sender.active) {
+                try { start_send(index); } catch (...) { stop(); throw; }
+            }
+            return !stopped_;
+        }
+        [[nodiscard]] auto drain_session(std::uint64_t key) -> bool {
+            auto now=Clock::now(); auto seconds=wall(); if (!seconds) { stop(); return false; }
+            for (unsigned i=0;i<16 && !stopped_ && send_pending_<16;++i) {
+                auto response=state_.dispatcher().poll_session(key,state_.key(),now,*seconds);
+                if (!response) {
+                    if (std::holds_alternative<UdpRelayFailure>(response.error())) return true;
+                    stop(); return false;
+                }
+                if (!*response) break;
+                if (!enqueue_response(std::move(**response))) return false;
+            }
+            return !stopped_;
+        }
+        auto relay_loop() -> udp_capy::task<> {
+            std::array<std::uint64_t,32> ready{};
+            while (!stopped_) {
+                if (send_pending_>=16) {
+                    send_space_.clear();
+                    if (stopped_) break;
+                    if (send_pending_>=16) {
+                        auto [ec]=co_await send_space_.wait();
+                        if (ec || stopped_) break;
+                        continue;
+                    }
+                }
+                auto count=co_await relay_waiter_.wait_ready(ready);
+                if (stopped_ || count==0) break;
+                for (std::size_t i=0;i<count && !stopped_ && send_pending_<16;++i)
+                    if (!drain_session(ready[i])) co_return;
+            }
+        }
         // At most 16 responses are being sent or waiting across all sockets.
         [[nodiscard]] auto tick() -> bool {
             if (!started_ || stopped_) return false;
@@ -392,16 +441,7 @@ export namespace shadowsocks::detail {
                     stop(); return false;
                 }
                 if (!*response) break;
-                auto index=(**response).peer.ingress;
-                if (index>=senders_.size()) continue;
-                auto& sender=senders_[index];
-                sender.push(std::move(**response)); ++send_pending_;
-#ifdef NEXUS_TEST_UDP_SEND_DELAY
-                nexus_test_udp_send_queue(sender.slots.size(),send_pending_);
-#endif
-                if (!sender.active) {
-                    try { start_send(index); } catch (...) { stop(); throw; }
-                }
+                if (!enqueue_response(std::move(**response))) return false;
             }
             return true;
         }
@@ -409,9 +449,13 @@ export namespace shadowsocks::detail {
         auto stop() noexcept -> void {
             if (stopped_) return;
             stopped_=true;
+            if (attached_) state_.dispatcher().observe_fds({});
             if (ingress_) ingress_->remove(this);
             for (auto& receive : receive_stops_) receive.request_stop();
             timer_stop_.request_stop();
+            relay_stop_.request_stop();
+            relay_waiter_.stop();
+            send_space_.set();
             resolver_.stop();
             if (sniff_owner_) sniff_owner_->stop();
             if (ordered_ && stop_ordered_) { try { ordered_->stop(); } catch (...) { std::terminate(); } }
@@ -430,7 +474,7 @@ export namespace shadowsocks::detail {
         }
         [[nodiscard]] auto drained() const noexcept -> bool {
             if (ordered_ && stop_ordered_) { try { if (!ordered_->drained()) return false; } catch (...) { std::terminate(); } }
-            return !receive_active_ && !timer_active_ && !send_active_ && !send_pending_ && resolver_.drained() &&
+            return !receive_active_ && !timer_active_ && !relay_active_ && !send_active_ && !send_pending_ && resolver_.drained() &&
                 (!sniff_owner_ || sniff_owner_->empty());
         }
     };

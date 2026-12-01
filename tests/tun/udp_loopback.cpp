@@ -4,7 +4,6 @@
 #include <unistd.h>
 import std;
 import udp.route;
-import rules;
 
 namespace u = udp;
 namespace p = ::packet;
@@ -84,9 +83,7 @@ namespace {
         auto remote = endpoint6(*server);
         p::Bytes payload{'h', 'e', 'l', 'l', 'o'};
         p::MemoryLink link;
-        auto rules = ::rules::Matcher::compile({{{"ip-cidr", "2001:db8:1::/48"}}});
-        if (!rules) return false;
-        u::RoutedBridge6 bridge(std::move(*rules), u::Mapping::endpoint_independent,
+        u::RoutedBridge6 bridge(u::Mapping::endpoint_independent,
                                 u::Filtering::address_port_dependent, {1, 1, 100});
         auto packet = p::make_udp6(client.address, remote.address, client.port, remote.port, payload);
         if (!packet || !link.send(p::Side::first, *packet)) return false;
@@ -128,18 +125,16 @@ int main() {
     auto remote = endpoint(*origin_socket);
     p::Bytes payload{'h', 'e', 'l', 'l', 'o'};
     p::MemoryLink link;
-    auto rules = ::rules::Matcher::compile({{{"ip-cidr", "192.0.2.0/24"}}});
-    if (!rules) return 1;
     u::RetirementHandler retire{&outbound, [](void* context, u::FlowId) noexcept {
         auto& socket = *static_cast<Socket*>(context);
         if (socket.fd >= 0) { ::close(socket.fd); socket.fd = -1; }
     }};
-    u::RoutedBridge4 bridge(std::move(*rules), u::Mapping::endpoint_independent,
+    u::RoutedBridge4 bridge(u::Mapping::endpoint_independent,
                             u::Filtering::address_port_dependent, {1, 1, 100}, 1500, retire);
-    auto blocked_packet = p::make_udp4(client.address, {192, 0, 2, 1}, client.port, 53, payload);
-    if (!blocked_packet) return 1;
-    auto denied = bridge.prepare(*blocked_packet, 0);
-    if (denied || std::get<u::RouteError>(denied.error()) != u::RouteError::blocked || bridge.size() != 0) return 1;
+    auto invalid_packet = p::make_udp4(client.address, {0, 0, 0, 0}, client.port, 53, payload);
+    if (!invalid_packet) return 1;
+    auto denied = bridge.prepare(*invalid_packet, 0);
+    if (denied || std::get<u::RouteError>(denied.error()) != u::RouteError::invalid_target || bridge.size() != 0) return 1;
     auto request = p::make_udp4(client.address, remote.address, client.port, remote.port, payload);
     if (!request || !link.send(p::Side::first, *request)) return 1;
     auto queued = link.receive(p::Side::second);

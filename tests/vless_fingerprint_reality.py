@@ -18,9 +18,13 @@ def configuration(root, ports, chain, port, dns, workers, public, fingerprint="t
     text = f'''schema-version 1
 role "client"
 workers {workers}
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns}; strategy "ipv4_only"; }}
-inbound "in" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns}; }}; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "in" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 '''
     for index, kind in enumerate(chain):
         text += f'outbound "n{index}" type="{"trojan" if kind == "trojan" else "vless"}" {{ server host="{kind}.test" port={ports[kind]}; bootstrap-resolver "boot";'

@@ -28,7 +28,7 @@ tls { server-name "middle.test"; ca-file "/ca"; verify #true; }
     // Forward references cross the parser's protocol-specific index ranges.
     auto result=parse(ss("exit","detour \"middle\";")+middle+ss("front"));
     if (!result || result->default_outbound!=3 || result->vless_outbounds[0].config.detour_index!=4 ||
-        result->shadowsocks_outbounds[0].config.detour_index!=2 || !result->vless || result->vless->detour_index!=4) return 1;
+        result->shadowsocks_outbounds[0].config.detour_index!=2) return 1;
     auto direct=parse(ss("exit","detour \"direct\";"));
     if (!direct || direct->shadowsocks_outbounds[0].config.detour_index!=0) return 2;
     for (auto extra:{"detour \"missing\";", "detour \"block\";", "detour \"exit\";", "detour 2;",

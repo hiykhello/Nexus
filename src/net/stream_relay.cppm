@@ -92,8 +92,8 @@ export namespace net::stream_relay {
         if constexpr (requires { adapter.delegates(); adapter.delegate(); })
             if (adapter.delegates()) co_return co_await adapter.delegate();
         if (!adapter.start()) co_return false;
-        PooledRelayBuffer<16640, 64> small_buf;
-        PooledRelayBuffer<65536, 32> large_buf;
+        PooledRelayBuffer<16384, 16> small_buf;
+        PooledRelayBuffer<65536, 8> large_buf;
         if (!small_buf.acquire()) { adapter.read_failed(); co_return false; }
         std::size_t total_bytes=0;
         bool large_failed=false;
@@ -103,7 +103,7 @@ export namespace net::stream_relay {
                 if (large_buf.acquire()) small_buf.reset();
                 else large_failed=true;
             }
-            auto buf=large_buf ? std::span<std::uint8_t>(large_buf.get(),65536) : std::span<std::uint8_t>(small_buf.get(),16640);
+            auto buf=large_buf ? std::span<std::uint8_t>(large_buf.get(),large_buf.size) : std::span<std::uint8_t>(small_buf.get(),small_buf.size);
             std::size_t got=0;
             bool need_async_read=true;
 #if !defined(_WIN32)
@@ -123,6 +123,7 @@ export namespace net::stream_relay {
                             if (adapter.invalid_read(std::error_code{}, got, buf.size())) {
                                 adapter.read_failed(); co_return false;
                             }
+                            try_nonblock_read=(got==buf.size());
                             need_async_read=false;
                         } else if (r==0) {
                             if constexpr (Adapter::locked_output) {
@@ -158,7 +159,7 @@ export namespace net::stream_relay {
                     break;
                 }
                 got=read_size<Adapter>(result);
-                if constexpr (Adapter::socket_input) try_nonblock_read=true;
+                if constexpr (Adapter::socket_input) try_nonblock_read=(got==buf.size());
             }
             adapter.after_read();
             total_bytes+=got;

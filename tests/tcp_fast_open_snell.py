@@ -24,11 +24,15 @@ with tempfile.TemporaryDirectory(prefix='snell-tfo-') as folder:
          config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.port}; strategy "ipv4_only"; }}
-inbound "in" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-{direct}
-{lower}
-outbound "edge" type="snell" {{ server host="snell.test" port={snell_port}; version 4; psk-file "{psk}"; bootstrap-resolver "boot"; {extra} {obfs} {reuse} }}
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.port}; }}; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "in" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  {direct}
+  {lower}
+  outbound "edge" type="snell" {{ server host="snell.test" port={snell_port}; version 4; psk-file "{psk}"; bootstrap-resolver "boot"; {extra} {obfs} {reuse} }}
+}}
 routing {{ final "edge"; }}
 ''')
          with socket.socket() as origin:

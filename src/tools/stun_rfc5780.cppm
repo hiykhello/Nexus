@@ -11,7 +11,6 @@ module;
 #include <netdb.h>
 #include <poll.h>
 #include <sys/socket.h>
-#include <unistd.h>
 #endif
 
 export module cli.stun_rfc5780;

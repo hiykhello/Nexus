@@ -12,10 +12,14 @@ with tempfile.TemporaryDirectory(prefix='nexus-race-disabled-') as directory:
     for field in ('race=#false', 'speculative=#false', 'race=#true', 'speculative=#true'):
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
-dns {{ server "a" type="udp" host="127.0.0.1"; rule action="route" server="a" {field}; }}
+dns {{ servers {{ server "a" type="udp" host="127.0.0.1"; }}; rules {{ - action="route" server="a" {field}; }}; }}
 ''')
         result = subprocess.run([str(binary), 'run', '--config', str(config)], capture_output=True, text=True, timeout=5)
         if result.returncode == 0 or 'unavailable in this build' not in result.stderr or 'listening' in result.stdout:

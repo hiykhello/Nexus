@@ -18,6 +18,7 @@ import std;
 import capy;
 import corosio;
 import config;
+import cli.proxy_control_operations;
 import control_api;
 import control_api.types;
 import net.stream_datagram_reply;
@@ -369,6 +370,84 @@ namespace {
         mux.reset_flows();
         require(!mux.next_tick_ms(100).has_value(), "L3Mux reset clears timer deadline");
     }
+
+    auto test_171e_reload_restart_contract_and_component_health() -> void {
+        using namespace cli::run_detail;
+        constexpr std::string_view kBase =
+            "schema-version 1\nrole \"client\"\nworkers 1\n"
+            "inbounds { inbound \"s\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; }; }\n"
+            "outbounds { outbound \"direct\" type=\"direct\"; }\nrouting { final \"direct\"; }\n";
+        constexpr std::string_view kRestart =
+            "schema-version 1\nrole \"client\"\nworkers 2\n"
+            "inbounds { inbound \"s\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1081; authentication \"none\"; }; }\n"
+            "outbounds { outbound \"direct\" type=\"direct\"; }\n"
+            "dns { servers { server \"u\" type=\"udp\" host=\"127.0.0.1\" port=5353; }; final \"u\"; }\n"
+            "routing { final \"direct\"; }\n";
+        auto running = config::parse_kdl(kBase);
+        auto candidate = config::parse_kdl(kRestart);
+        require(running.has_value() && candidate.has_value(), "parse reload test configs");
+        auto reasons = classify_reload_restart_reasons(*running, *candidate, false, false, true, "configuration change requires restart");
+        require(std::ranges::contains(reasons, std::string("workers")), "classify detects workers");
+        require(std::ranges::contains(reasons, std::string("listeners")), "classify detects listeners");
+        require(std::ranges::contains(reasons, std::string("dns-root")), "classify detects dns-root");
+        require(std::ranges::contains(reasons, std::string("outbound-credentials")), "classify detects outbound-credentials");
+
+        ControlOperations ops;
+        auto unix_q = ops.queue_reload();
+        require(unix_q && *unix_q == "id=1 state=pending\n", "unix reload format stays exact");
+        ops.finish_reload(ReloadOutcome{.ok = false, .restart_required = false, .error = "parse error"});
+        auto unix_op = ops.operation("1");
+        require(unix_op && *unix_op == "id=1 action=reload state=failed control-generation=1\nreason=reload-failed\n",
+            "non-restart failure keeps exact legacy operation format");
+        require(!ops.reload_status().restart_required, "parse error does not flag restart_required");
+
+        auto http_q = ops.queue_reload(true, reasons, true);
+        require(http_q && http_q->contains("id=2 state=pending restart-required=1 restart-reasons="), "http reload includes restart metadata");
+        ops.finish_reload(ReloadOutcome{.ok = false, .restart_required = true, .restart_reasons = reasons, .error = "requires restart"});
+        auto rs = ops.reload_status();
+        require(rs.restart_required && rs.last_state == "failed" && !rs.restart_reasons.empty(), "reload_status tracks restart_required");
+
+        control_api::HttpControlServer http;
+        bool degraded = false;
+        auto snap_fn = [&](control_api::SnapshotFields, std::optional<std::uint64_t>) {
+            control_api::ControlSnapshot s{};
+            s.instance = "inst-171e";
+            s.listeners.push_back({0, 1080, 0, 0, 0});
+            s.components.listeners = {"running", true, 1, {}};
+            s.components.dns = {"running", true, 1, "listener"};
+            s.components.tun = {degraded ? "degraded" : "running", !degraded, 1, degraded ? "tun-failed" : ""};
+            auto st = ops.reload_status();
+            s.reload = {st.last_operation_id, st.last_state, st.restart_required, st.restart_reasons};
+            return s;
+        };
+        auto cmd_fn = [&](std::span<std::string_view const> args) -> std::expected<std::string, std::string> {
+            if (args.size() == 1 && args[0] == "reload") return ops.queue_reload(true, reasons, true);
+            if (args.size() == 2 && args[0] == "operation") return ops.operation(args[1]);
+            return std::unexpected("unused");
+        };
+        auto r_rel = http.handle_direct_http_for_test("POST /v1/reload HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n", snap_fn, cmd_fn);
+        require(r_rel.starts_with("HTTP/1.1 202") && r_rel.contains("\"operation_id\":3") &&
+            r_rel.contains("\"restart_required\":true") && r_rel.contains("\"workers\""), "POST /v1/reload reports restart_required + reasons");
+        auto r_op = http.handle_direct_http_for_test("GET /v1/operations/2 HTTP/1.1\r\nHost: x\r\n\r\n", snap_fn, cmd_fn);
+        require(r_op.starts_with("HTTP/1.1 200") && r_op.contains("\"state\":\"failed\"") &&
+            r_op.contains("\"restart_required\":true") && r_op.contains("\"dns-root\""), "GET /v1/operations/2 reports structured reload failure");
+        auto r_h1 = http.handle_direct_http_for_test("GET /v1/health HTTP/1.1\r\nHost: x\r\n\r\n", snap_fn, cmd_fn);
+        require(r_h1.starts_with("HTTP/1.1 200") && r_h1.contains("\"status\":\"ok\"") &&
+            r_h1.contains("\"restart_required\":true") && r_h1.contains("\"components\":{\"listeners\":") &&
+            r_h1.contains("\"dns\":{\"state\":\"running\",\"healthy\":true,\"count\":1,\"detail\":\"listener\"}") &&
+            r_h1.contains("\"tun\":{\"state\":\"running\",\"healthy\":true,\"count\":1}"), "GET /v1/health exposes per-component health");
+        auto r_st = http.handle_direct_http_for_test("GET /v1/status HTTP/1.1\r\nHost: x\r\n\r\n", snap_fn, cmd_fn);
+        require(r_st.starts_with("HTTP/1.1 200") && r_st.contains("\"listeners\":1") &&
+            r_st.contains("\"restart_required\":true") && r_st.contains("\"components\":{"), "GET /v1/status preserves listeners count + adds components");
+        degraded = true;
+        auto r_h2 = http.handle_direct_http_for_test("GET /v1/health HTTP/1.1\r\nHost: x\r\n\r\n", snap_fn, cmd_fn);
+        require(r_h2.starts_with("HTTP/1.1 503") && r_h2.contains("\"status\":\"degraded\"") &&
+            r_h2.contains("\"tun\":{\"state\":\"degraded\",\"healthy\":false,\"count\":1,\"detail\":\"tun-failed\"}"),
+            "GET /v1/health returns 503 degraded when TUN unhealthy");
+        ops.finish_reload(ReloadOutcome{.ok = true});
+        require(!ops.reload_status().restart_required && ops.reload_status().restart_reasons.empty(),
+            "successful reload clears restart_required");
+    }
 }
 
 int main() {
@@ -376,6 +455,7 @@ int main() {
     test_171b_control_http_lazy_and_sse();
     test_171c_tun_engine_bridge_and_wait();
     test_171d_direct_wait_and_l3_mux();
+    test_171e_reload_restart_contract_and_component_health();
     std::cout << "batch171-event-loop-unit: ALL PASSED\n";
     return 0;
 }

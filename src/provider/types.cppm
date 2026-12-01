@@ -26,7 +26,8 @@ export namespace provider {
         std::string host;
         std::uint16_t port = 0;
         std::string username, secret, method;
-        std::string sni, ca_file, certificate_sha256, fingerprint;
+        std::string sni, fingerprint;
+        std::vector<std::string> certificate_sha256;
         std::vector<std::string> alpn;
         bool tls_enabled = true;
         bool skip_cert_verify = false;
@@ -54,7 +55,7 @@ export namespace provider {
     };
 
     struct ProviderFilter {
-        std::string include_regex, exclude_regex, tag_prefix, detour, ca_file;
+        std::string tag_prefix, detour, ca_file;
         std::vector<std::string> include_regexes, exclude_regexes;
         auto operator==(ProviderFilter const&) const -> bool = default;
     };
@@ -184,7 +185,6 @@ export namespace provider {
         std::vector<ParsedProxy> proxies;
         std::vector<ParsedGroup> groups;
         std::vector<ParsedRule> rules;
-        std::vector<std::string> dns_servers;
         std::string default_outbound = "direct";
         std::uint16_t inbound_port = 7890;
         std::string inbound_type = "mixed";

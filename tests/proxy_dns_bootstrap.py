@@ -121,12 +121,18 @@ def scenario(mode, workers):
 role "client"
 workers {workers}
 dns {{
-    server "leaf" type="tcp" host="leaf.test" port={leaf.getsockname()[1]} domain-resolver="root"
-    server "root" type="udp" host="127.0.0.1" port={root.getsockname()[1]}
+    servers {{
+        server "leaf" type="tcp" host="leaf.test" port={leaf.getsockname()[1]} domain-resolver="root"
+        server "root" type="udp" host="127.0.0.1" port={root.getsockname()[1]}
+    }}
     strategy "ipv4_only"
 }}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
             env = os.environ.copy()

@@ -63,7 +63,9 @@ export namespace hysteria2 {
             }
         };
     public:
-        using ApplicationType=Application<ClientProfile::Tls,Hooks,16,16384>;
+        static constexpr std::size_t max_streams=64;
+        static constexpr std::size_t default_window=262144;
+        using ApplicationType=Application<ClientProfile::Tls,Hooks,max_streams,default_window>;
         using Session=quic::DatagramSession<ClientProfile::Tls,ApplicationType>;
     private:
         struct Bundle {
@@ -76,7 +78,7 @@ export namespace hysteria2 {
                 capy::async_event& changed,corosio::endpoint const& local,ClientProfile const& profile)
                 :tls(std::move(value)),hooks(registry,owner,changed),memory(profile.transport().native_bytes),
                  application(*tls,hooks,false,memory.http3(),profile.credential(),ServerAuth{false,true,0},
-                     profile.transport().congestion,profile.transport().receive_windows.max_stream),session(*tls,application,local) {}
+                     profile.transport().congestion,TransportProfile<max_streams,default_window>::auto_stream_window(profile.transport())),session(*tls,application,local) {}
         };
         struct Factory {
             using Session=typename BasicClient::Session;
@@ -167,8 +169,8 @@ export namespace hysteria2 {
             if (!crypto::random_bytes(source_bytes) || !crypto::random_bytes(destination_bytes) || !port_.registry().insert(*reserved,source_bytes))
                 return std::unexpected("cannot create QUIC connection identifiers");
             auto tls=profile_.tls_client(peer,ech,tickets);if (!tls) return std::unexpected(tls.error());
-            auto settings=TransportProfile<16,16384>::settings(profile_.transport());
-            auto parameters=TransportProfile<16,16384>::parameters(profile_.transport());
+            auto settings=TransportProfile<max_streams,default_window>::settings(profile_.transport());
+            auto parameters=TransportProfile<max_streams,default_window>::parameters(profile_.transport());
             if (!settings || !parameters) return std::unexpected("invalid QUIC transport configuration");
             factory_.bundle=std::make_unique<Bundle>(std::move(*tls),port_.registry(),*reserved,driver_.changed(),local_,profile_);
             ngtcp2::ngtcp2_cid source{},destination{};
@@ -276,6 +278,7 @@ export namespace hysteria2 {
             factory_.business_joined=true;
             if (!driver_.running()) {port_.stop();port_.drain();}
             else port_.maintain();
+            driver_.changed().set();
         }
         // The caller must also join any scheduled run() task before destruction.
         auto drained() const noexcept -> bool {return !driver_.running() && port_.drained();}

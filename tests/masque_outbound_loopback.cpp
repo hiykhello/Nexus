@@ -161,7 +161,7 @@ auto main() -> int {
             if (!client.start(*bound)) { result = 11; co_return; }
             auto ops = [&]() -> capy::task<capy::results<>> {
                 struct Fin { m::Client<>& c; ~Fin() { c.finish(); } } fin{client};
-                if (!co_await client.connect_udp("127.0.0.1", echo_port, deadline)) { result = 12; co_return capy::results<>{}; }
+                if (!co_await client.connect_udp("127.0.0.1", echo_port, deadline) || client.connect_status() != 200) { result = 12; co_return capy::results<>{}; }
                 std::string_view msg = "hello-masque-udp";
                 if (!client.send(as_u8(msg))) { result = 13; co_return capy::results<>{}; }
                 auto rx = co_await client.receive(deadline);
@@ -184,7 +184,7 @@ auto main() -> int {
             if (!bad_client.start(*bound)) { result = 16; co_return; }
             auto ops = [&]() -> capy::task<capy::results<>> {
                 struct Fin { m::Client<>& c; ~Fin() { c.finish(); } } fin{bad_client};
-                if (co_await bad_client.connect_udp("127.0.0.1", echo_port, Clock::now() + std::chrono::seconds(3))) {
+                if (co_await bad_client.connect_udp("127.0.0.1", echo_port, Clock::now() + std::chrono::seconds(3)) || bad_client.connect_status() < 400) {
                     result = 17;
                 }
                 co_return capy::results<>{};

@@ -51,14 +51,18 @@ def configure(root, front, dns, port, tun, ordered, trojan):
     path.write_text(f'''schema-version 1
 role "client"
 log {{ privacy "verbose"; }}
-{inbound}
+inbounds {{
+  {inbound}
+}}
 outbounds {{
     direct "direct" {{ inet4-bind-address "{BIND if tun else '127.0.0.2'}"; }}
     block "block"
     {trojan}
 }}
 dns {{
-    server "up" type="udp" host="127.0.0.1" port={dns}
+    servers {{
+        server "up" type="udp" host="127.0.0.1" port={dns}
+    }}
     disable-cache #true
     final "up"
 }}

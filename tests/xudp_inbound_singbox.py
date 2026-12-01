@@ -62,9 +62,13 @@ rule type="and" { rule type="source-ip-cidr" value="127.0.0.0/8"; rule type="sou
     (root/'server.kdl').write_text(f'''schema-version 1
 role "server"
 workers 2
-inbound "edge" type="vless" {{ listen host="127.0.0.1" port={front};{flow} authentication {{ user "test" uuid-file="{root/'uuid'}"; }}; tls {{ {tls} }}; }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+inbounds {{
+  inbound "edge" type="vless" {{ listen host="127.0.0.1" port={front};{flow} authentication {{ user "test" uuid-file="{root/'uuid'}"; }}; tls {{ {tls} }}; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{ {routing}final "direct"; }}
 ''')
     out = {'type': 'vless', 'server': '127.0.0.1', 'server_port': front, 'uuid': UUID,

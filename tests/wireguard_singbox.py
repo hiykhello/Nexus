@@ -175,7 +175,9 @@ def check_bound_port_conflict(socks_port, destination_port):
 
 
 def main():
-    nexus_bin = sys.argv[1] if len(sys.argv) > 1 else "/tmp/nexus-full-test"
+    if len(sys.argv) < 2:
+        raise SystemExit("usage: wireguard_singbox.py <nexus-binary>")
+    nexus_bin = sys.argv[1]
     if not os.path.exists(SINGBOX):
         print("skipping: /usr/bin/sing-box not found")
         return
@@ -222,23 +224,27 @@ def main():
 
         nx_cfg = f'''schema-version 1
 role "client"
-inbound "socks" type="socks5" {{
-    listen host="127.0.0.1" port={socks_port}
-    authentication "none"
+inbounds {{
+  inbound "socks" type="socks5" {{
+      listen host="127.0.0.1" port={socks_port}
+      authentication "none"
+  }}
 }}
-outbound "direct" type="direct" {{
-    inet4-bind-address "127.0.0.1"
-    udp-bind-port {bind_port}
-}}
-outbound "wg" type="wireguard" {{
-    server host="127.0.0.1" port={wg_port}
-    detour "direct"
-    private-key-file "{root / 'c.key'}"
-    peer-public-key-file "{root / 's.pub'}"
-    preshared-key-file "{root / 'psk'}"
-    local-address "10.9.0.2/32"
-    local-address "fd09::2/128"
-    mtu 1420
+outbounds {{
+  outbound "direct" type="direct" {{
+      inet4-bind-address "127.0.0.1"
+      udp-bind-port {bind_port}
+  }}
+  outbound "wg" type="wireguard" {{
+      server host="127.0.0.1" port={wg_port}
+      detour "direct"
+      private-key-file "{root / 'c.key'}"
+      peer-public-key-file "{root / 's.pub'}"
+      preshared-key-file "{root / 'psk'}"
+      local-address "10.9.0.2/32"
+      local-address "fd09::2/128"
+      mtu 1420
+  }}
 }}
 routing {{ final "wg"; }}
 '''
@@ -252,24 +258,28 @@ routing {{ final "wg"; }}
         hop_config = root / "hop.kdl"
         hop_config.write_text(f'''schema-version 1
 role "server"
-inbound "hop" type="shadowsocks" {{
-    listen host="127.0.0.1" port={hop_port}
-    method "2022-blake3-aes-128-gcm"
-    key-file "{key}"
+inbounds {{
+  inbound "hop" type="shadowsocks" {{
+      listen host="127.0.0.1" port={hop_port}
+      method "2022-blake3-aes-128-gcm"
+      key-file "{key}"
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         layered = root / "layered.kdl"
-        lower = f'''outbound "hop" type="shadowsocks" {{
-    server host="127.0.0.1" port={hop_port}
-    method "2022-blake3-aes-128-gcm"
-    key-file "{key}"
-    udp-over-tcp "v2"
-}}
+        lower = f'''  outbound "hop" type="shadowsocks" {{
+      server host="127.0.0.1" port={hop_port}
+      method "2022-blake3-aes-128-gcm"
+      key-file "{key}"
+      udp-over-tcp "v2"
+  }}
 '''
         layered.write_text(nx_cfg.replace(f'port={socks_port}', f'port={layered_port}', 1)
-                           .replace('\noutbound "wg"', '\n' + lower + 'outbound "wg"')
+                           .replace('\n  outbound "wg"', '\n' + lower + '  outbound "wg"')
                            .replace('detour "direct"', 'detour "hop"'))
 
         def exchange(front):

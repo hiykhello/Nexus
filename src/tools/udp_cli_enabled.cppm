@@ -26,6 +26,7 @@ export namespace cli {
         std::unique_ptr<relay::Server> routing_;
         std::optional<relay::udp_runtime::CoordinatorUdpInbounds> inbounds_;
         bool routing_active_ = false;
+        bool shared_context_ = false;
     public:
         ShadowsocksUdpRuntime() = default;
         ShadowsocksUdpRuntime(ShadowsocksUdpRuntime const&) = delete;
@@ -43,21 +44,20 @@ export namespace cli {
             if (ingress_) ingress_->publish(generation_);
         }
         [[nodiscard]] auto has_listeners() const noexcept -> bool { return inbounds_.has_value(); }
+        [[nodiscard]] auto uses_shared_context() const noexcept -> bool { return shared_context_; }
         [[nodiscard]] auto idle() const noexcept -> bool { return !inbounds_ || inbounds_->idle(); }
         auto resize(std::size_t count, bool has_shadowsocks) -> void;
         auto remember(std::size_t index, std::span<std::uint8_t const> bytes,
             std::span<relay::ShadowsocksUserKey const> users) -> void;
-        [[nodiscard]] auto configure(config::Config const&, std::span<std::string const>,
-            std::span<std::size_t const>, std::span<rules::ProgramRule const> = {},
+        [[nodiscard]] auto configure(config::Config const&, std::span<rules::ProgramRule const> = {},
             relay::Server* = nullptr, std::span<relay::Server* const> = {},
-            std::span<DnsProtection const> = {},
-            std::span<std::shared_ptr<rules::MmapMatcher const> const> = {}) -> std::expected<void, std::string>;
+            std::span<DnsProtection const> = {}) -> std::expected<void, std::string>;
         [[nodiscard]] auto bind_shared_dns(relay::SharedDnsGeneration&, std::size_t, std::size_t) -> bool;
         [[nodiscard]] auto start() -> std::expected<void, std::string>;
         [[nodiscard]] auto healthy() const noexcept -> bool;
         [[nodiscard]] auto failed() const noexcept -> bool;
         [[nodiscard]] auto wait(std::chrono::milliseconds) const noexcept -> std::chrono::milliseconds;
-        auto poll() -> void;
+        auto poll(std::chrono::milliseconds = std::chrono::milliseconds(1)) -> void;
         auto stop() noexcept -> void;
     };
 }

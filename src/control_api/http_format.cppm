@@ -10,12 +10,26 @@ export namespace control_api::http_detail {
         return encoding::json_quote(in);
     }
 
+    inline auto skip_json_ws(std::string_view body, std::size_t& pos) noexcept -> void {
+        while (pos < body.size() && (body[pos] == ' ' || body[pos] == '\t' || body[pos] == '\r' || body[pos] == '\n'))
+            ++pos;
+    }
+
+    inline auto wire_kv(std::string_view line, std::string_view key) noexcept -> std::string_view {
+        std::size_t pos = 0;
+        while (pos < line.size()) {
+            auto sp = line.find(' ', pos);
+            auto tok = sp == std::string_view::npos ? line.substr(pos) : line.substr(pos, sp - pos);
+            if (tok.size() > key.size() && tok.starts_with(key) && tok[key.size()] == '=')
+                return tok.substr(key.size() + 1);
+            if (sp == std::string_view::npos) break;
+            pos = sp + 1;
+        }
+        return {};
+    }
+
     inline auto parse_json_string_at(std::string_view body, std::size_t& pos, std::string& out) -> bool {
-        auto skip_ws = [&]() noexcept {
-            while (pos < body.size() && (body[pos] == ' ' || body[pos] == '\t' || body[pos] == '\r' || body[pos] == '\n'))
-                ++pos;
-        };
-        skip_ws();
+        skip_json_ws(body, pos);
         if (pos >= body.size() || body[pos] != '"') return false;
         ++pos;
         out.clear();
@@ -61,33 +75,29 @@ export namespace control_api::http_detail {
 
     inline auto skip_json_value_at(std::string_view body, std::size_t& pos, unsigned depth) -> bool {
         if (depth > 32) return false;
-        auto skip_ws = [&]() noexcept {
-            while (pos < body.size() && (body[pos] == ' ' || body[pos] == '\t' || body[pos] == '\r' || body[pos] == '\n'))
-                ++pos;
-        };
-        skip_ws();
+        skip_json_ws(body, pos);
         if (pos >= body.size()) return false;
         char c = body[pos];
         if (c == '"') { std::string tmp; return parse_json_string_at(body, pos, tmp); }
         if (c == '{') {
-            ++pos; skip_ws();
+            ++pos; skip_json_ws(body, pos);
             if (pos < body.size() && body[pos] == '}') { ++pos; return true; }
             for (;;) {
                 std::string k;
                 if (!parse_json_string_at(body, pos, k)) return false;
-                skip_ws(); if (pos >= body.size() || body[pos++] != ':') return false;
+                skip_json_ws(body, pos); if (pos >= body.size() || body[pos++] != ':') return false;
                 if (!skip_json_value_at(body, pos, depth + 1)) return false;
-                skip_ws(); if (pos >= body.size()) return false;
+                skip_json_ws(body, pos); if (pos >= body.size()) return false;
                 if (body[pos] == '}') { ++pos; return true; }
                 if (body[pos++] != ',') return false;
             }
         }
         if (c == '[') {
-            ++pos; skip_ws();
+            ++pos; skip_json_ws(body, pos);
             if (pos < body.size() && body[pos] == ']') { ++pos; return true; }
             for (;;) {
                 if (!skip_json_value_at(body, pos, depth + 1)) return false;
-                skip_ws(); if (pos >= body.size()) return false;
+                skip_json_ws(body, pos); if (pos >= body.size()) return false;
                 if (body[pos] == ']') { ++pos; return true; }
                 if (body[pos++] != ',') return false;
             }
@@ -117,38 +127,29 @@ export namespace control_api::http_detail {
 
     inline auto is_valid_json_object(std::string_view body) -> bool {
         std::size_t pos = 0;
-        auto skip_ws = [&]() noexcept {
-            while (pos < body.size() && (body[pos] == ' ' || body[pos] == '\t' || body[pos] == '\r' || body[pos] == '\n'))
-                ++pos;
-        };
-        skip_ws();
+        skip_json_ws(body, pos);
         if (pos >= body.size() || body[pos] != '{') return false;
         if (!skip_json_value_at(body, pos, 0)) return false;
-        skip_ws();
+        skip_json_ws(body, pos);
         return pos == body.size();
     }
 
     inline auto find_json_field_pos(std::string_view body, std::string_view key) -> std::optional<std::size_t> {
         std::size_t pos = 0;
-        auto skip_ws = [&]() noexcept {
-            while (pos < body.size() && (body[pos] == ' ' || body[pos] == '\t' || body[pos] == '\r' || body[pos] == '\n'))
-                ++pos;
-        };
-        skip_ws();
+        skip_json_ws(body, pos);
         if (pos >= body.size() || body[pos++] != '{') return {};
-        skip_ws();
+        skip_json_ws(body, pos);
         if (pos < body.size() && body[pos] == '}') return {};
         std::string cur_key;
         for (;;) {
             if (!parse_json_string_at(body, pos, cur_key)) return {};
-            skip_ws();
+            skip_json_ws(body, pos);
             if (pos >= body.size() || body[pos++] != ':') return {};
-            skip_ws();
+            skip_json_ws(body, pos);
             if (cur_key == key) return pos;
             if (!skip_json_value_at(body, pos, 1)) return {};
-            skip_ws();
-            if (pos >= body.size()) return {};
-            if (body[pos] == '}') return {};
+            skip_json_ws(body, pos);
+            if (pos >= body.size() || body[pos] == '}') return {};
             if (body[pos++] != ',') return {};
         }
     }
@@ -207,20 +208,44 @@ export namespace control_api::http_detail {
         return build_http_response(status, reason, "application/json", body);
     }
 
+    inline auto render_string_array_json(std::span<std::string const> items) -> std::string {
+        std::string out = "[";
+        for (std::size_t i = 0; i < items.size(); ++i) { if (i) out.push_back(','); out += json_escape(items[i]); }
+        out.push_back(']');
+        return out;
+    }
+
+    inline auto render_component_health_json(control_api::ComponentHealth const& c, std::size_t count_override = 0) -> std::string {
+        std::string out = std::format("{{\"state\":{},\"healthy\":{},\"count\":{}",
+            json_escape(c.state), c.healthy ? "true" : "false", std::max(c.count, count_override));
+        if (!c.detail.empty()) out += std::format(",\"detail\":{}", json_escape(c.detail));
+        out.push_back('}');
+        return out;
+    }
+
+    inline auto render_components_json(control_api::ControlSnapshot const& snap) -> std::string {
+        return std::format("{{\"listeners\":{},\"dns\":{},\"tun\":{}}}",
+            render_component_health_json(snap.components.listeners, snap.listeners.size()),
+            render_component_health_json(snap.components.dns), render_component_health_json(snap.components.tun));
+    }
+
+    inline auto render_health_json(control_api::ControlSnapshot const& snap) -> std::pair<bool, std::string> {
+        bool ok = snap.components.listeners.healthy && snap.components.dns.healthy && snap.components.tun.healthy;
+        return {ok, std::format("{{\"status\":{},\"instance\":{},\"restart_required\":{},\"restart_reasons\":{},\"components\":{}}}\n",
+            ok ? "\"ok\"" : "\"degraded\"", json_escape(snap.instance), snap.reload.restart_required ? "true" : "false",
+            render_string_array_json(snap.reload.restart_reasons), render_components_json(snap))};
+    }
+
     inline auto render_status_json(control_api::ControlSnapshot const& snap) -> std::string {
-        std::uint64_t up = 0, down = 0;
-        std::size_t active = 0;
-        for (auto const& l : snap.listeners) {
-            up += l.upload_bytes;
-            down += l.download_bytes;
-            active += l.active_sessions;
-        }
+        std::uint64_t up = 0, down = 0; std::size_t active = 0;
+        for (auto const& l : snap.listeners) { up += l.upload_bytes; down += l.download_bytes; active += l.active_sessions; }
         return std::format(
-            "{{\"instance\":{},\"state\":\"running\",\"workers\":{},\"listeners\":{},"
-            "\"control_generation\":\"{}\",\"active_sessions\":{},"
-            "\"upload_bytes_total\":\"{}\",\"download_bytes_total\":\"{}\"}}\n",
-            json_escape(snap.instance), snap.workers, snap.listeners.size(),
-            snap.control_generation, active, up, down);
+            "{{\"instance\":{},\"state\":\"running\",\"workers\":{},\"listeners\":{},\"control_generation\":\"{}\","
+            "\"active_sessions\":{},\"upload_bytes_total\":\"{}\",\"download_bytes_total\":\"{}\","
+            "\"restart_required\":{},\"restart_reasons\":{},\"components\":{}}}\n",
+            json_escape(snap.instance), snap.workers, snap.listeners.size(), snap.control_generation, active, up, down,
+            snap.reload.restart_required ? "true" : "false", render_string_array_json(snap.reload.restart_reasons),
+            render_components_json(snap));
     }
 
     inline auto render_mode_json(control_api::ControlSnapshot const& snap) -> std::string {
@@ -359,31 +384,19 @@ export namespace control_api::http_detail {
     };
 
     inline auto parse_logs_wire(std::string_view wire) -> ParsedLogWire {
-        auto kv = [](std::string_view line, std::string_view key) -> std::string_view {
-            auto needle = std::string(key) + "=";
-            auto pos = line.find(needle);
-            if (pos == std::string_view::npos) return {};
-            auto val = line.substr(pos + needle.size());
-            auto sp = val.find(' ');
-            return sp == std::string_view::npos ? val : val.substr(0, sp);
-        };
         ParsedLogWire parsed;
         auto nl = wire.find('\n');
         auto head = nl == std::string_view::npos ? wire : wire.substr(0, nl);
         auto rest = nl == std::string_view::npos ? std::string_view{} : wire.substr(nl + 1);
-        if (auto v = kv(head, "latest"); !v.empty()) parsed.latest_seq = std::string(v);
-        if (auto v = kv(head, "evicted"); !v.empty()) parsed.evicted = std::string(v);
+        if (auto v = wire_kv(head, "latest"); !v.empty()) parsed.latest_seq = std::string(v);
+        if (auto v = wire_kv(head, "evicted"); !v.empty()) parsed.evicted = std::string(v);
         while (!rest.empty()) {
             auto end = rest.find('\n');
             auto line = end == std::string_view::npos ? rest : rest.substr(0, end);
             rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end + 1);
             if (line.empty()) continue;
-            auto seq = kv(line, "seq");
-            auto ts = kv(line, "ts");
-            auto lvl = kv(line, "level");
-            auto dom = kv(line, "domain");
-            auto ev = kv(line, "event");
-            auto sess = kv(line, "session");
+            auto seq = wire_kv(line, "seq"), ts = wire_kv(line, "ts"), lvl = wire_kv(line, "level");
+            auto dom = wire_kv(line, "domain"), ev = wire_kv(line, "event"), sess = wire_kv(line, "session");
             std::string_view msg;
             if (auto mp = line.find("msg="); mp != std::string_view::npos) {
                 msg = line.substr(mp + 4);
@@ -413,12 +426,8 @@ export namespace control_api::http_detail {
 
     inline auto render_logs_json(std::string_view wire) -> std::string {
         auto parsed = parse_logs_wire(wire);
-        std::string out = std::format("{{\"latest_seq\":{},\"evicted\":{},\"entries\":[",
-            parsed.latest_seq, parsed.evicted);
-        for (std::size_t i = 0; i < parsed.entry_jsons.size(); ++i) {
-            if (i) out.push_back(',');
-            out += parsed.entry_jsons[i];
-        }
+        std::string out = std::format("{{\"latest_seq\":{},\"evicted\":{},\"entries\":[", parsed.latest_seq, parsed.evicted);
+        for (std::size_t i = 0; i < parsed.entry_jsons.size(); ++i) { if (i) out.push_back(','); out += parsed.entry_jsons[i]; }
         out += "]}\n";
         return out;
     }
@@ -439,43 +448,26 @@ export namespace control_api::http_detail {
         auto parsed = parse_logs_wire(wire);
         advance_log_cursor(cursor, parsed);
         std::string out;
-        for (auto const& item : parsed.entry_jsons) {
-            out += "event: log\ndata: ";
-            out += item;
-            out += "\n\n";
-        }
+        for (auto const& item : parsed.entry_jsons) { out += "event: log\ndata: "; out += item; out += "\n\n"; }
         return out;
     }
 
     inline auto render_diagnostics_json(control_api::ControlSnapshot const& snap) -> std::string {
         return std::format(
-            "{{\"instance\":{},\"control_generation\":\"{}\",\"authorized_requests\":{},"
-            "\"unauthorized_requests\":{},\"expired_requests\":{},\"reply_failed\":{},"
-            "\"listeners\":{},\"active_connections\":{}}}\n",
-            json_escape(snap.instance), snap.control_generation, snap.authorized_requests,
-            snap.unauthorized_requests, snap.expired_requests, snap.reply_failed,
-            snap.listeners.size(), snap.connections.size());
+            "{{\"instance\":{},\"control_generation\":\"{}\",\"authorized_requests\":{},\"unauthorized_requests\":{},"
+            "\"expired_requests\":{},\"reply_failed\":{},\"listeners\":{},\"active_connections\":{}}}\n",
+            json_escape(snap.instance), snap.control_generation, snap.authorized_requests, snap.unauthorized_requests,
+            snap.expired_requests, snap.reply_failed, snap.listeners.size(), snap.connections.size());
     }
 
     inline auto render_events_json(std::string_view wire) -> std::string {
-        auto kv = [](std::string_view line, std::string_view key) -> std::string_view {
-            auto needle = std::string(key) + "=";
-            auto pos = line.find(needle);
-            if (pos == std::string_view::npos) return {};
-            auto val = line.substr(pos + needle.size());
-            auto sp = val.find(' ');
-            return sp == std::string_view::npos ? val : val.substr(0, sp);
-        };
         auto nl = wire.find('\n');
         auto head = nl == std::string_view::npos ? wire : wire.substr(0, nl);
         auto rest = nl == std::string_view::npos ? std::string_view{} : wire.substr(nl + 1);
-        auto next_v = kv(head, "next");
-        auto latest_v = kv(head, "latest");
+        auto next_v = wire_kv(head, "next"), latest_v = wire_kv(head, "latest");
         std::string out = std::format("{{\"instance\":{},\"next\":{},\"latest\":{},\"gap\":{},\"events\":[",
-            json_escape(kv(head, "instance")),
-            next_v.empty() ? "0" : next_v,
-            latest_v.empty() ? "0" : latest_v,
-            kv(head, "gap") == "1" ? "true" : "false");
+            json_escape(wire_kv(head, "instance")), next_v.empty() ? "0" : next_v,
+            latest_v.empty() ? "0" : latest_v, wire_kv(head, "gap") == "1" ? "true" : "false");
         bool first = true;
         while (!rest.empty()) {
             auto end = rest.find('\n');
@@ -484,10 +476,8 @@ export namespace control_api::http_detail {
             if (line.empty()) continue;
             if (!first) out.push_back(',');
             first = false;
-            auto id_v = kv(line, "id");
-            auto ev_v = kv(line, "event");
-            auto gen_v = kv(line, "control-generation");
-            auto op_v = kv(line, "operation");
+            auto id_v = wire_kv(line, "id"), ev_v = wire_kv(line, "event");
+            auto gen_v = wire_kv(line, "control-generation"), op_v = wire_kv(line, "operation");
             out += std::format("{{\"id\":{},\"event\":{},\"control_generation\":{}",
                 id_v.empty() ? "0" : id_v, json_escape(ev_v), gen_v.empty() ? "0" : gen_v);
             if (!op_v.empty()) out += std::format(",\"operation\":{}", op_v);

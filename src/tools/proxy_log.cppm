@@ -1,6 +1,7 @@
 // Logging, readiness reporting, and config reload diagnostic helpers for CLI host.
 export module cli.proxy_log;
 import std;
+import cli.proxy_control_operations;
 import cli.proxy_listener;
 import cli.route_files;
 import config;
@@ -147,12 +148,102 @@ export namespace cli::run_detail {
         return {};
     }
 
+    inline auto strict_tun_hijack_tuple(config::Config const& cfg) noexcept -> std::tuple<bool, bool, bool> {
+        bool has_hijack = cfg.ordered_tcp && std::ranges::any_of(cfg.ordered_tcp->rules,
+            [](auto const& r) { return r.action == config::OrderedTcpAction::hijack_dns; });
+        bool tcp_dns = false;
+        for (auto const& in : cfg.inbounds) {
+            if (!in.tun || !in.tun->strict_route) continue;
+            tcp_dns = in.tun->dns_hijack_tcp || (has_hijack && cfg.dns.has_value());
+            break;
+        }
+        return {has_hijack, tcp_dns, cfg.ordered_tcp && cfg.ordered_tcp->udp && has_hijack};
+    }
+
+    inline auto preflight_reload_outcome(
+        logging::Runtime const& logs,
+        std::string_view path,
+        bool config_is_dir,
+        std::string_view host_override_path,
+        config::Config const& running,
+        std::string_view running_source,
+        bool tcp_admission_reloadable,
+        bool has_routed_tun,
+        bool has_providers,
+        std::string_view outbound_secrets_id,
+        auto&& expand_source,
+        auto&& fingerprint_secrets) -> ReloadOutcome {
+        try {
+            auto raw = cli::read_config_source(path, config_is_dir, host_override_path);
+            if (!raw) return {.ok = false, .error = std::move(raw.error())};
+            auto input = expand_source(*raw);
+            if (!input) return {.ok = false, .error = std::move(input.error())};
+            auto candidate = config::parse_kdl(*input);
+            if (!candidate) return {.ok = false, .error = std::move(candidate.error())};
+            if (auto ok = protect_host_override_path(candidate->log_protected_paths, host_override_path); !ok)
+                return {.ok = false, .error = std::move(ok.error())};
+            auto log_opts = candidate->log.value_or(logging::Config{});
+            auto log_ok = logs.validate_reload(log_opts, path, candidate->log_protected_paths);
+            auto next_sec = fingerprint_secrets(*candidate);
+            bool secrets_changed = next_sec && (*next_sec != outbound_secrets_id);
+            if (!log_ok) {
+                bool rr = error_implies_restart(log_ok.error());
+                auto reasons = rr ? classify_reload_restart_reasons(running, *candidate,
+                    tcp_admission_reloadable, has_routed_tun, secrets_changed, log_ok.error()) : std::vector<std::string>{};
+                return {.ok = false, .restart_required = rr, .restart_reasons = std::move(reasons), .error = log_ok.error()};
+            }
+            auto cur_ids = config::reload_identities(running_source);
+            auto nxt_ids = config::reload_identities(*input);
+            if (!cur_ids || !nxt_ids) return {.ok = false};
+            std::string_view hint;
+            if (tcp_admission_reloadable) {
+                if (!reloadable_tcp(*candidate)) hint = "listener change requires restart";
+                else if (!has_providers && nxt_ids->process != cur_ids->process)
+                    hint = "configuration change requires restart";
+                else if (has_providers) {
+                    auto proc_reasons = classify_reload_restart_reasons(running, *candidate, true, false, false);
+                    if (!proc_reasons.empty()) hint = "configuration change requires restart";
+                }
+            } else if (has_routed_tun) {
+                bool has_strict = std::ranges::any_of(running.inbounds, [](auto const& in) { return in.tun && in.tun->strict_route; });
+                bool had_rev = running.dns && running.dns->reverse_mapping;
+                bool want_rev = candidate->dns && candidate->dns->reverse_mapping;
+                bool had_dl = running.dns && running.dns->listen;
+                bool want_dl = candidate->dns && candidate->dns->listen;
+                bool dl_changed = (had_dl != want_dl) || (had_dl && (running.dns->listen->address != candidate->dns->listen->address ||
+                    running.dns->listen->ipv6 != candidate->dns->listen->ipv6 || running.dns->listen->port != candidate->dns->listen->port));
+                if (secrets_changed) hint = "changing outbound credentials requires restart";
+                else if (nxt_ids->tun_live != cur_ids->tun_live || running.inbounds.size() != candidate->inbounds.size())
+                    hint = "configuration change requires restart";
+                else if (has_strict && strict_tun_hijack_tuple(running) != strict_tun_hijack_tuple(*candidate))
+                    hint = "changing TUN strict-route DNS hijack requires restart";
+                else if (had_rev != want_rev) hint = "changing DNS reverse-mapping requires restart";
+                else if (dl_changed) hint = "changing DNS listen endpoint requires restart";
+            } else {
+                if (secrets_changed) hint = "changing outbound credentials requires restart";
+                else if (nxt_ids->full != cur_ids->full) hint = "configuration change requires restart";
+            }
+            if (!hint.empty()) {
+                auto reasons = classify_reload_restart_reasons(running, *candidate,
+                    tcp_admission_reloadable, has_routed_tun, secrets_changed, hint);
+                return {.ok = false, .restart_required = true, .restart_reasons = std::move(reasons), .error = std::string(hint)};
+            }
+            return {.ok = true};
+        } catch (...) {
+            return {.ok = false};
+        }
+    }
+
     inline auto reload_logging_and_routes(logging::Runtime& logs, std::string_view path, bool config_is_dir,
                                           std::uint64_t previous, std::uint64_t const& generation,
                                           auto&& routes, auto&& prepare_source,
-                                          std::string_view host_override_path = {}) -> bool {
+                                          std::string_view host_override_path = {},
+                                          config::Config const* running_cfg = nullptr,
+                                          bool tcp_admission_reloadable = false,
+                                          bool has_routed_tun = false) -> ReloadOutcome {
         using logging::Domain;
         using logging::Level;
+        std::optional<config::Config> parsed_candidate;
         auto reload = [&]() -> std::expected<void, std::string> {
             auto raw = cli::read_config_source(path, config_is_dir, host_override_path);
             if (!raw) return std::unexpected(std::move(raw.error()));
@@ -161,6 +252,7 @@ export namespace cli::run_detail {
             auto config = config::parse_kdl(*input);
             if (!config) return std::unexpected(std::move(config.error()));
             if (auto ok = protect_host_override_path(config->log_protected_paths, host_override_path); !ok) return ok;
+            if (running_cfg) parsed_candidate = *config;
             auto options = config->log.value_or(logging::Config{});
             auto validated = logs.validate_reload(options, path, config->log_protected_paths);
             if (!validated) return validated;
@@ -179,12 +271,21 @@ export namespace cli::run_detail {
             if (!result) {
                 logs.emit(Level::warn, Domain::route, 103, {.generation = generation},
                     "traffic rule reload failed: {}", logs.private_text(result.error()));
-                return false;
+                bool rr = error_implies_restart(result.error());
+                std::vector<std::string> reasons;
+                if (rr) {
+                    if (running_cfg && parsed_candidate)
+                        reasons = classify_reload_restart_reasons(*running_cfg, *parsed_candidate,
+                            tcp_admission_reloadable, has_routed_tun,
+                            result.error().contains("outbound credentials"), result.error());
+                    else reasons.emplace_back("config");
+                }
+                return {.ok = false, .restart_required = rr, .restart_reasons = std::move(reasons), .error = std::move(result.error())};
             }
             if (previous != generation)
                 logs.emit(Level::info, Domain::route, 102, {.generation = generation}, "listeners reloaded generation={}", generation);
             else logs.emit(Level::info, Domain::route, 102, {.generation = generation}, "traffic rules reloaded");
-            return true;
+            return {.ok = true};
         } catch (std::bad_alloc const&) {
             logs.emit(Level::error, Domain::route, 103, {.generation = generation}, "traffic rule reload failed: out of memory");
         } catch (std::system_error const& error) {
@@ -194,15 +295,7 @@ export namespace cli::run_detail {
             logs.emit(Level::error, Domain::route, 103, {.generation = generation},
                 "traffic rule reload failed: {}", logs.private_text(error.what()));
         }
-        return false;
-    }
-
-    inline auto reload_logging_and_routes(logging::Runtime& logs, std::string_view path, bool config_is_dir,
-                                          std::uint64_t previous, std::uint64_t const& generation,
-                                          auto&& routes, std::string_view host_override_path = {}) -> bool {
-        return reload_logging_and_routes(logs, path, config_is_dir, previous, generation, routes,
-            [](std::string_view raw) -> std::expected<std::string, std::string> { return std::string(raw); },
-            host_override_path);
+        return {.ok = false};
     }
 
     inline auto report_exit(logging::Runtime& logs, bool failed, bool udp_failed, std::uint64_t generation,

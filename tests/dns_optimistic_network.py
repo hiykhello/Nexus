@@ -35,10 +35,16 @@ def verify(binary, host, ipv6):
         config.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{
-  server "upstream" type="udp" host="{host}" port={peer.port}
+  servers {{
+    server "upstream" type="udp" host="{host}" port={peer.port}
+  }}
   final "upstream"
   strategy "ipv4_only"
   optimistic-cache-seconds 5
@@ -104,11 +110,17 @@ def verify_listener(binary, host, ipv6, intercept=False):
             listener = free_port()
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{
   listen host="127.0.0.1" port={listener}
-  server "upstream" type="udp" host="{host}" port={peer.port}
+  servers {{
+    server "upstream" type="udp" host="{host}" port={peer.port}
+  }}
   final "upstream"
   optimistic-cache-seconds 5
 }}

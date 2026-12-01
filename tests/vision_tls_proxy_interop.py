@@ -33,9 +33,13 @@ with tempfile.TemporaryDirectory(prefix='nexus-vision-tls-') as directory:
     (root/'nexus.kdl').write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{ server host="127.0.0.1" port={front}; flow "xtls-rprx-vision"; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "cover.example"; ca-file "{root/'cert'}"; verify #true; }}; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{ server host="127.0.0.1" port={front}; flow "xtls-rprx-vision"; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "cover.example"; ca-file "{root/'cert'}"; verify #true; }}; }}
+}}
 routing {{ final "edge"; }}
 ''')
     server=subprocess.Popen(['sing-box','run','-c',root/'box.json'],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)

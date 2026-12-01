@@ -63,7 +63,9 @@ def verify(binary, fixture, mode):
 role "client"
 control socket="{control}"
 workers 2
-inbound "input" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+inbounds {{
+    inbound "input" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
 outbounds {{
     direct "direct" {{ inet4-bind-address "127.0.0.2"; }}
     {upstream}
@@ -72,7 +74,9 @@ outbounds {{
 }}
 dns {{
     listen host="127.0.0.1" port={listen}
-    server "secure" type="https" host="127.0.0.1" port={port} path="/resolve?profile=edge" server-name="dns.test" ca-file="{cert}" detour="nested"
+    servers {{
+        server "secure" type="https" host="127.0.0.1" port={port} path="/resolve?profile=edge" server-name="dns.test" ca-file="{cert}" detour="nested"
+    }}
     final "secure"
     strategy "ipv4_only"
 }}
@@ -147,7 +151,9 @@ def verify_balance(binary, fixture):
         config = root / "client.kdl"
         config.write_text(f'''schema-version 1
 role "client"
-inbound "input" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+inbounds {{
+    inbound "input" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
 outbounds {{
     direct "direct" {{ inet4-bind-address "127.0.0.2"; }}
     {upstream}
@@ -156,8 +162,12 @@ outbounds {{
 }}
 dns {{
     listen host="127.0.0.1" port={listen}
-    {definitions}
-    rule domain-suffix="secondary.test" action="route" server="resolver-1"
+    servers {{
+        {definitions}
+    }}
+    rules {{
+        - domain-suffix="secondary.test" action="route" server="resolver-1"
+    }}
     final "resolver-0"
     disable-cache #true
 }}

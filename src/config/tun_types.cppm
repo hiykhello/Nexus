@@ -39,7 +39,6 @@ export namespace config {
         bool auto_route = false, strict_route = false, auto_redirect = false;
         bool host_dns_resolved = false;
         std::string host_dns_server;
-        std::string stack = "system";
         std::size_t tcp_flows = 256, tcp_buffer = 262144;
         std::uint32_t udp_idle_ms = 60000;
         std::optional<std::uint32_t> socket_mark;

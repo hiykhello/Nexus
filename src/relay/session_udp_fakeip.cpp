@@ -9,7 +9,7 @@ import socks5;
 import socks5.udp_ingress;
 
 namespace relay::session_udp_detail {
-#if defined(NEXUS_ENABLE_SOCKS_UDP) && defined(NEXUS_ENABLE_FAKEIP)
+#ifdef NEXUS_ENABLE_FAKEIP
     auto udp_fakeip_target(Session& session, socks5::UdpDatagram const& packet)
         -> std::expected<dns::SharedFakeIpRequest, dns::FakeIpRegistryError> {
         socks5::Request request;

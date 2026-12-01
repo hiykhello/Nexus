@@ -34,14 +34,14 @@ mcpp 工作区使用固定版本的 libcrypto 源文件清单并保留必要平�
 
 后续决策已将约束修订为“允许 BoringSSL libcrypto 作为密码底座，TLS 协议和指纹仍自研；不使用 BoringSSL/OpenSSL libssl，不引入独立 OpenSSL 实现作为回退”。这确实引入 BoringSSL 依赖，不能继续写“完全不依赖 BoringSSL/OpenSSL”。
 
-Linux 实验依赖固定上游提交 `e651545da6e26e1f4420723a3b69a78ed1b9c51d`；GCC 16 下仅构建静态 crypto 目标，已验证 SHA-256 与 AES-128-GCM 空消息已知答案及篡改拒绝。项目级 API、其他算法、平台及完整发布链接图仍待验证；接入步骤见[工作区构建](../build/mcpp-workspace.md)。
+Linux 实验依赖固定上游提交 `e651545da6e26e1f4420723a3b69a78ed1b9c51d`；Clang (llvm@23.1.6) 下仅构建静态 crypto 目标，已验证 SHA-256 与 AES-128-GCM 空消息已知答案及篡改拒绝。项目级 API、其他算法、平台及完整发布链接图仍待验证；接入步骤见[工作区构建](../build/mcpp-workspace.md)。
 
 后续验证涵盖算法已知答案、错误与资源回收、随机源和 fork 行为、不同硬件路径、证书负例、TLS 互操作及最终链接输入；原语通过不替代 TLS 状态机及模糊测试。
 
 ## 当前实验模块
 
-Linux 可选的 `nexus.crypto` 通过私有实现调用锁定的 libcrypto，对外只暴露项目类型：SHA-256/SHA-384、HKDF extract/expand、AES-128/256-GCM、ChaCha20-Poly1305 与 XChaCha20-Poly1305。AEAD 每次创建独立上下文，验证密钥和 nonce 长度，认证失败不返回明文；调用方负责同一密钥下 nonce 唯一性与算法使用限额。返回字节容器及输入密钥由调用方持有，不自动清除；可显式调用 `cleanse`，但无法保证擦除之前发生的全部副本。HKDF 限制 PRK 长度和 255 个摘要块，不能用作密码拉伸。
+Linux 可选的 `crypto` 通过私有实现调用锁定的 libcrypto，对外只暴露项目类型：SHA-256/SHA-384、HKDF extract/expand、AES-128/256-GCM、ChaCha20-Poly1305 与 XChaCha20-Poly1305。AEAD 每次创建独立上下文，验证密钥和 nonce 长度，认证失败不返回明文；调用方负责同一密钥下 nonce 唯一性与算法使用限额。返回字节容器及输入密钥由调用方持有，不自动清除；可显式调用 `cleanse`，但无法保证擦除之前发生的全部副本。HKDF 限制 PRK 长度和 255 个摘要块，不能用作密码拉伸。
 
-GCC 16 实验测试覆盖 SHA-2、[RFC 5869](https://www.rfc-editor.org/rfc/rfc5869.html) HKDF、AES-GCM 和 [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439.html) ChaCha20-Poly1305 已知答案；XChaCha20-Poly1305 使用锁定上游携带的 libsodium 生成样本，四种 AEAD 均验证关联数据篡改、空消息及密钥/nonce 长度。此结果不证明完整密钥管理、密码学审计、TLS 或任何协议互操作；证书及协议仍待接入。
+Clang (llvm@23.1.6) 实验测试覆盖 SHA-2、[RFC 5869](https://www.rfc-editor.org/rfc/rfc5869.html) HKDF、AES-GCM 和 [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439.html) ChaCha20-Poly1305 已知答案；XChaCha20-Poly1305 使用锁定上游携带的 libsodium 生成样本，四种 AEAD 均验证关联数据篡改、空消息及密钥/nonce 长度。此结果不证明完整密钥管理、密码学审计、TLS 或任何协议互操作；证书及协议仍待接入。
 
-随机输出使用 BoringSSL `RAND_bytes`；该版本获取不到足够随机数据时会终止进程，不能保证返回可恢复错误。X25519 私钥和共享值使用不可复制对象，移动时清理源存储、析构时清理自身；调用方仍须避免自行复制借用视图并尽量缩短寿命。导入的原始密钥由调用方负责清理，返回的共享值必须经协议指定的 KDF 处理。对端长度无效或产生全零共享值时拒绝。GCC 16 已验证 [RFC 7748 第 6.1 节](https://www.rfc-editor.org/rfc/rfc7748.html#section-6.1)双方公钥和共享秘密、低阶输入拒绝、移动后源对象失效及随机生成密钥的协商；这不证明随机源的统计质量或完整协议安全。
+随机输出使用 BoringSSL `RAND_bytes`；该版本获取不到足够随机数据时会终止进程，不能保证返回可恢复错误。X25519 私钥和共享值使用不可复制对象，移动时清理源存储、析构时清理自身；调用方仍须避免自行复制借用视图并尽量缩短寿命。导入的原始密钥由调用方负责清理，返回的共享值必须经协议指定的 KDF 处理。对端长度无效或产生全零共享值时拒绝。Clang (llvm@23.1.6) 已验证 [RFC 7748 第 6.1 节](https://www.rfc-editor.org/rfc/rfc7748.html#section-6.1)双方公钥和共享秘密、低阶输入拒绝、移动后源对象失效及随机生成密钥的协商；这不证明随机源的统计质量或完整协议安全。

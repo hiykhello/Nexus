@@ -36,13 +36,21 @@ def main(binary):
         config = root / "config.kdl"
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{
-  server "peer" type="udp" host="127.0.0.1" port={dns.port}
+  servers {{
+    server "peer" type="udp" host="127.0.0.1" port={dns.port}
+  }}
   strategy "ipv4_only"
-  rule domain="local.test" inbound="local" network="udp" action="predefined" {{
+  rules {{
+    - domain="local.test" inbound="local" network="udp" action="predefined" {{
     record section="answer" name="@" type=1 address="192.0.2.9" ttl=60
+    }}
   }}
   final "peer"
 }}

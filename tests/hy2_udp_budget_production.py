@@ -13,7 +13,7 @@ import time
 from detour_network import reserve
 from dns_rule_support import Echo, udp_client
 from hy2_outbound_detour import udp_port
-from hy2_outbound_singbox import REVISION
+from singbox_version import require_singbox_version
 from udp_bind_port_network import certificate
 
 
@@ -26,8 +26,7 @@ def wait_for(predicate, timeout=5):
 
 
 def run(binary, lower):
-    if f'Revision: {REVISION}' not in subprocess.check_output(['sing-box', 'version'], text=True):
-        raise RuntimeError('unexpected sing-box revision')
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix='hy2-production-budget-') as directory:
         root = Path(directory)
         certificate(root)
@@ -57,13 +56,17 @@ def run(binary, lower):
         path.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="hysteria2" {{ server host="127.0.0.1" port={peer_port}; {detour}
- authentication {{ password-file "{password}"; }}
- tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
-{lower_config}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="hysteria2" {{ server host="127.0.0.1" port={peer_port}; {detour}
+   authentication {{ password-file "{password}"; }}
+   tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
+  {lower_config}
+}}
 routing {{ final "edge"; }}
 ''')
         peer_log = (root / 'box.log').open('w+b')

@@ -103,7 +103,7 @@ endpoint "wireguard" type="wireguard" {{
   mtu 1420
 }}
 '''
-            config.write_text(direct_config.replace("dns {", wg+"dns {", 1))
+            config.write_text(direct_config.replace("}\ndns {", wg + "}\ndns {", 1))
             with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3)) as capture:
                 capture.bind(("doh94a", 0))
                 capture.setblocking(False)

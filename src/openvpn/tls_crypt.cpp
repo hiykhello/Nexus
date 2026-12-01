@@ -1,14 +1,13 @@
 module;
-#include <openssl/x509v3.h>
+
+#include <openssl/aes.h>
+#include <openssl/mem.h>
+
 module openvpn.tls_crypt;
 import std;
-import boringssl;
 import crypto;
-import tls.server_credential;
 
 namespace openvpn {
-    using namespace boringssl;
-
     namespace {
         auto write_be32(std::span<std::uint8_t> out, std::size_t off, std::uint32_t v) noexcept -> void {
             out[off] = static_cast<std::uint8_t>(v >> 24);
@@ -346,110 +345,5 @@ namespace openvpn {
         plain.insert(plain.end(), body.begin(), body.end());
         crypto::cleanse(body);
         return plain;
-    }
-
-    MtlsCredentials::MtlsCredentials(tls::ServerCredential&& cred, std::array<std::uint8_t, 32> fp) noexcept
-        : cred_(std::move(cred)), leaf_sha256_(fp) {}
-
-    auto MtlsCredentials::load(std::span<std::uint8_t const> cert_pem_or_der,
-                               std::span<std::uint8_t const> key_pem_or_der)
-        -> std::expected<MtlsCredentials, std::string> {
-        auto cred = tls::ServerCredential::create_file_contents(cert_pem_or_der, key_pem_or_der);
-        if (!cred) return std::unexpected("failed to load mTLS certificate/private key");
-        auto digest = crypto::digest(crypto::Hash::sha256, cred->certificate());
-        if (!digest || digest->size() != 32) return std::unexpected("failed to hash mTLS certificate");
-        std::array<std::uint8_t, 32> fp{};
-        std::copy_n(digest->begin(), 32, fp.begin());
-        return MtlsCredentials(std::move(*cred), fp);
-    }
-
-    auto MtlsCredentials::generate_ephemeral_ed25519() -> std::expected<MtlsCredentials, std::string> {
-        auto cred = tls::ServerCredential::generate_ed25519();
-        if (!cred) return std::unexpected("failed to generate ephemeral Ed25519 mTLS credential");
-        auto digest = crypto::digest(crypto::Hash::sha256, cred->certificate());
-        if (!digest || digest->size() != 32) return std::unexpected("failed to hash mTLS certificate");
-        std::array<std::uint8_t, 32> fp{};
-        std::copy_n(digest->begin(), 32, fp.begin());
-        return MtlsCredentials(std::move(*cred), fp);
-    }
-
-    auto MtlsCredentials::certificate_der() const noexcept -> std::span<std::uint8_t const> {
-        return cred_.certificate();
-    }
-
-    auto MtlsCredentials::chain_der() const noexcept -> std::span<crypto::Bytes const> {
-        return cred_.chain();
-    }
-
-    auto MtlsCredentials::signature_schemes() const noexcept -> std::span<std::uint16_t const> {
-        return cred_.signature_schemes();
-    }
-
-    auto MtlsCredentials::sign_certificate_verify(std::uint16_t scheme, crypto::Hash hash,
-                                                  std::span<std::uint8_t const> transcript_hash) const
-        -> std::expected<crypto::Bytes, std::string> {
-        auto sig = cred_.sign(scheme, hash, transcript_hash);
-        if (!sig) return std::unexpected("mTLS CertificateVerify signing failed");
-        return std::move(*sig);
-    }
-
-    auto verify_mtls_peer_chain(std::span<std::uint8_t const> leaf_der,
-                                std::span<crypto::Bytes const> chain_der,
-                                std::span<std::uint8_t const> ca_pem_or_der,
-                                std::int64_t unix_time_s) -> std::expected<void, std::string> {
-        if (leaf_der.empty() || ca_pem_or_der.empty())
-            return std::unexpected("empty mTLS certificate or CA anchor");
-        struct X509Del { auto operator()(X509* p) const noexcept -> void { X509_free(p); } };
-        struct BioDel { auto operator()(BIO* p) const noexcept -> void { BIO_free(p); } };
-        struct StoreDel { auto operator()(X509_STORE* p) const noexcept -> void { X509_STORE_free(p); } };
-        struct CtxDel { auto operator()(X509_STORE_CTX* p) const noexcept -> void { X509_STORE_CTX_free(p); } };
-        struct StackDel { auto operator()(X509Stack* p) const noexcept -> void { sk_X509_free(p); } };
-        auto parse_der_x509 = [](std::span<std::uint8_t const> der) -> X509* {
-            auto const* p = der.data();
-            X509* x = d2i_X509(nullptr, &p, static_cast<long>(der.size()));
-            if (x && p != der.data() + der.size()) { X509_free(x); return nullptr; }
-            return x;
-        };
-        std::unique_ptr<X509, X509Del> leaf(parse_der_x509(leaf_der));
-        if (!leaf) return std::unexpected("invalid DER client certificate");
-
-        std::unique_ptr<X509_STORE, StoreDel> store(X509_STORE_new());
-        if (!store) return std::unexpected("X509_STORE allocation failed");
-        std::size_t added = 0;
-        if (auto* bio = BIO_new_mem_buf(ca_pem_or_der.data(), static_cast<int>(ca_pem_or_der.size()))) {
-            std::unique_ptr<BIO, BioDel> bio_guard(bio);
-            while (auto* ca = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr)) {
-                std::unique_ptr<X509, X509Del> ca_guard(ca);
-                if (X509_STORE_add_cert(store.get(), ca) == 1) ++added;
-            }
-            ERR_clear_error();
-        }
-        if (added == 0) {
-            if (auto* ca = parse_der_x509(ca_pem_or_der)) {
-                std::unique_ptr<X509, X509Del> ca_guard(ca);
-                if (X509_STORE_add_cert(store.get(), ca) == 1) ++added;
-            }
-        }
-        if (added == 0) return std::unexpected("no valid CA certificates in trust anchor");
-
-        std::unique_ptr<X509Stack, StackDel> untrusted(sk_X509_new_null());
-        std::vector<std::unique_ptr<X509, X509Del>> chain_holders;
-        for (auto const& c : chain_der) {
-            auto* x = parse_der_x509(c);
-            if (!x) return std::unexpected("invalid intermediate DER certificate");
-            chain_holders.emplace_back(x);
-            sk_X509_push(untrusted.get(), x);
-        }
-        std::unique_ptr<X509_STORE_CTX, CtxDel> ctx(X509_STORE_CTX_new());
-        if (!ctx || X509_STORE_CTX_init(ctx.get(), store.get(), leaf.get(), untrusted.get()) != 1)
-            return std::unexpected("X509_STORE_CTX initialization failed");
-        auto* param = X509_STORE_CTX_get0_param(ctx.get());
-        if (X509_VERIFY_PARAM_set_purpose(param, X509_PURPOSE_SSL_CLIENT) != 1)
-            return std::unexpected("failed to set SSL_CLIENT verification purpose");
-        X509_VERIFY_PARAM_set_time_posix(param, unix_time_s);
-        X509_VERIFY_PARAM_set_depth(param, 8);
-        if (X509_verify_cert(ctx.get()) != 1)
-            return std::unexpected("mTLS client certificate chain verification failed");
-        return {};
     }
 }

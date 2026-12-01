@@ -28,6 +28,7 @@ export namespace dns_shared {
 #endif
             std::optional<d::ClientSubnet> subnet;
             std::shared_ptr<d::detail::ProtectedQuery const> protection{};
+            std::uint64_t generation = 0;
         };
         struct Flight;
         struct Waiter {
@@ -67,10 +68,12 @@ export namespace dns_shared {
             Clock::time_point until{};
             bool tcp = false, edns = false, used = false;
             std::optional<d::ClientSubnet> subnet;
+            std::uint64_t generation = 0;
             [[nodiscard]] auto matches(Key const& key) const noexcept -> bool {
                 return used && view == key.cache.view && type == key.cache.type &&
                        std::string_view(name.data(), length) == key.cache.name && upstream == key.upstream &&
-                       tcp == key.tcp && edns == key.edns && subnet == key.subnet && key.use_cache;
+                       tcp == key.tcp && edns == key.edns && subnet == key.subnet &&
+                       generation == key.generation && key.use_cache;
             }
             auto set(Key const& key, Clock::time_point end) noexcept -> void {
                 if (key.cache.name.size() > name.size()) std::terminate();
@@ -82,6 +85,7 @@ export namespace dns_shared {
                 tcp = key.tcp;
                 edns = key.edns;
                 subnet = key.subnet;
+                generation = key.generation;
                 until = end;
                 used = true;
             }
@@ -102,7 +106,7 @@ export namespace dns_shared {
         static auto same(Key const& a, Key const& b) noexcept -> bool {
             return a.cache.view == b.cache.view && a.cache.type == b.cache.type && a.cache.name == b.cache.name &&
                    a.upstream == b.upstream && a.tcp == b.tcp && a.edns == b.edns && a.use_cache == b.use_cache &&
-                   a.subnet == b.subnet && a.protection == b.protection
+                   a.subnet == b.subnet && a.protection == b.protection && a.generation == b.generation
 #ifdef NEXUS_DNS_RESPONSE
                    && a.raw_response == b.raw_response
 #endif

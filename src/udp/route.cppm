@@ -1,19 +1,16 @@
 export module udp.route;
 export import udp;
-import rules;
 import std;
 
 export namespace udp {
-    enum class RouteError { blocked, invalid_packet, invalid_target, policy_error };
+    enum class RouteError { invalid_packet, invalid_target };
     using RoutedError = std::variant<RouteError, BridgeError>;
-    // A policy snapshot is owned for the lifetime of the bridge.
     class RoutedBridge4 {
-        rules::Matcher policy_;
         Bridge4 bridge_;
     public:
-        RoutedBridge4(rules::Matcher policy, Mapping mapping, Filtering filtering, Limits limits = {}, std::size_t mtu = 1500,
+        RoutedBridge4(Mapping mapping, Filtering filtering, Limits limits = {}, std::size_t mtu = 1500,
                       RetirementHandler retirement = {})
-            : policy_(std::move(policy)), bridge_(mapping, filtering, limits, mtu, retirement) {}
+            : bridge_(mapping, filtering, limits, mtu, retirement) {}
         [[nodiscard]] auto prepare(std::span<std::uint8_t const> input, std::uint64_t now)
             -> std::expected<OutboundDatagram, RoutedError>;
         [[nodiscard]] auto prepare_parsed(packet::Udp4View const& parsed, std::uint64_t now)
@@ -29,12 +26,11 @@ export namespace udp {
         [[nodiscard]] auto size() const noexcept -> std::size_t { return bridge_.size(); }
     };
     class RoutedBridge6 {
-        rules::Matcher policy_;
         Bridge6 bridge_;
     public:
-        RoutedBridge6(rules::Matcher policy, Mapping mapping, Filtering filtering, Limits limits = {}, std::size_t mtu = 1500,
+        RoutedBridge6(Mapping mapping, Filtering filtering, Limits limits = {}, std::size_t mtu = 1500,
                       RetirementHandler retirement = {})
-            : policy_(std::move(policy)), bridge_(mapping, filtering, limits, mtu, retirement) {}
+            : bridge_(mapping, filtering, limits, mtu, retirement) {}
         [[nodiscard]] auto prepare(std::span<std::uint8_t const> input, std::uint64_t now)
             -> std::expected<OutboundDatagram6, RoutedError>;
         [[nodiscard]] auto prepare_parsed(packet::Udp6View const& parsed, std::uint64_t now)

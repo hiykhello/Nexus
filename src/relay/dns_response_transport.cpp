@@ -52,6 +52,7 @@ namespace relay::dns_detail {
             dns_shared::ResponseCoordinatorOwner* owner;
             dns_shared::LocalViewBinding* views;
             std::optional<dns::ClientSubnet> subnet;
+            std::uint32_t rule_scope = 0;
             std::optional<dns_shared::ResponseCoordinatorQuery> active;
             std::optional<dns::detail::MessageQuery> message;
             auto cancel() noexcept -> void { if (active) active->cancel(); if (message) message->cancel(); }
@@ -65,10 +66,14 @@ namespace relay::dns_detail {
                     co_return response;
                 }
                 if (!owner || !views) co_return std::unexpected(dns::detail::ResolveError::state);
-                auto view = views->view(snapshot, upstream, subnet);
-                if (!view) co_return std::unexpected(view.error());
+                auto view = views->view(snapshot, upstream, subnet, rule_scope);
+                std::uint64_t active_view = 0;
+                bool bypass = disabled;
+                if (view) active_view = *view;
+                else if (view.error() == dns::detail::ResolveError::limit) bypass = true;
+                else co_return std::unexpected(view.error());
                 active.emplace(*owner);
-                auto response = co_await active->resolve(upstream, *view, {name, type}, deadline, tcp, false, disabled, subnet);
+                auto response = co_await active->resolve(upstream, active_view, {name, type}, deadline, tcp, false, bypass, subnet);
                 active.reset();
                 co_return response;
             }
@@ -77,7 +82,8 @@ namespace relay::dns_detail {
         auto response_local(Session& session, corosio::io_context& context, std::string const& name, std::uint16_t type,
             Clock::time_point deadline, LocalSnapshotRef retained, bool disabled, void*& dns_operation, void (*&cancel_dns)(void*) noexcept,
             bool const& canceled, std::size_t* rotation_override = nullptr,
-            std::optional<std::string_view> fixed_candidate = {}, std::optional<dns::ClientSubnet> subnet = {})
+            std::optional<std::string_view> fixed_candidate = {}, std::optional<dns::ClientSubnet> subnet = {},
+            std::uint32_t rule_scope = 0)
             -> capy::task<std::expected<RawSelection, dns::detail::ResolveError>> {
             using Error = dns::detail::ResolveError;
             if (session.closed || canceled) co_return std::unexpected(Error::canceled);
@@ -85,7 +91,7 @@ namespace relay::dns_detail {
                 co_return std::unexpected(Error::state);
             auto& state = *session.dns;
             LocalResponseLookup lookup{context, state.response_coordinator ? &*state.response_coordinator : nullptr,
-                state.local_views ? &*state.local_views : nullptr, subnet};
+                state.local_views ? &*state.local_views : nullptr, subnet, rule_scope};
             auto rotation = rotation_override ? *rotation_override : ((*retained)->config.rotate ? session.local_dns->rotation++ : 0);
             dns::detail::BasicLocalResponseResolver resolver(lookup, *retained, rotation, rotation_override, subnet);
             struct Registration { void*& operation; void (*&cancel)(void*) noexcept; ~Registration() { cancel = nullptr; operation = nullptr; } } registration{dns_operation, cancel_dns};
@@ -102,7 +108,7 @@ namespace relay::dns_detail {
     auto response_server(Session& session, corosio::io_context& context, std::size_t selected,
         std::string const& name, std::uint16_t type, Clock::time_point deadline, LocalSnapshotRef retained, bool disabled,
         void*& dns_operation, void (*&cancel_dns)(void*) noexcept, bool const& canceled, std::size_t* rotation_override,
-        std::optional<std::string_view> fixed_candidate, std::optional<dns::ClientSubnet> subnet)
+        std::optional<std::string_view> fixed_candidate, std::optional<dns::ClientSubnet> subnet, std::uint32_t rule_scope)
         -> capy::task<std::expected<RawSelection, dns::detail::ResolveError>> {
         using Error = dns::detail::ResolveError;
         if (session.closed || canceled) co_return std::unexpected(Error::canceled);
@@ -126,7 +132,7 @@ namespace relay::dns_detail {
         }
         if (upstreams.empty())
             co_return co_await response_local(session, context, name, type, deadline, retained, disabled,
-                dns_operation, cancel_dns, canceled, rotation_override, fixed_candidate, subnet);
+                dns_operation, cancel_dns, canceled, rotation_override, fixed_candidate, subnet, rule_scope);
         auto const& server = routing.servers[current];
         auto const& protection = active_dns_protection(session, current);
         for (auto const& upstream : upstreams) {
@@ -142,13 +148,17 @@ namespace relay::dns_detail {
             }
             if (!session.dns->response_coordinator || cancel_dns)
                 co_return std::unexpected(Error::state);
-            auto view = active_dns_view(session, current, upstream, subnet);
-            if (!view) co_return std::unexpected(Error::limit);
+            auto view = active_dns_view(session, current, upstream, subnet, rule_scope);
+            std::uint64_t active_view = 0;
+            bool bypass = disabled;
+            if (view) active_view = *view;
+            else if (view.error() == dns_shared::ViewRegistry::Error::limit) bypass = true;
+            else co_return std::unexpected(view.error() == dns_shared::ViewRegistry::Error::allocation ? Error::limit : Error::state);
             dns_shared::ResponseCoordinatorQuery operation(*session.dns->response_coordinator);
             struct Registration { void*& operation; void (*&cancel)(void*) noexcept; ~Registration() { cancel = nullptr; operation = nullptr; } } registration{dns_operation, cancel_dns};
             dns_operation = &operation;
             cancel_dns = [](void* value) noexcept { static_cast<dns_shared::ResponseCoordinatorQuery*>(value)->cancel(); };
-            auto response = co_await operation.resolve(upstream, *view, {name, type}, deadline, server.tcp, routing.edns, disabled, subnet, protection);
+            auto response = co_await operation.resolve(upstream, active_view, {name, type}, deadline, server.tcp, routing.edns, bypass, subnet, protection);
             if (session.closed || canceled) co_return std::unexpected(Error::canceled);
             if (response) co_return RawSelection{std::move(*response), upstream, server.tcp, name, false, protection};
             if (response.error() != Error::transport) co_return std::unexpected(response.error());

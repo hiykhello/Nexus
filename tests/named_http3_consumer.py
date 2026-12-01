@@ -17,9 +17,13 @@ with tempfile.TemporaryDirectory(prefix="nexus-named-http-") as temp, DnsPeer() 
     rules.write_bytes(b'schema-version 2\nkind "predicate"\nrule type="domain" value="test.invalid"\n' + b'\n' * 140000)
     config.write_text(f'''schema-version 1
 role "client"
-inbound "input" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
-outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; }}
-dns {{ server "bootstrap" type="udp" host="127.0.0.1" port={dns.port}; final "bootstrap"; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "input" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; }}
+}}
+dns {{ servers {{ server "bootstrap" type="udp" host="127.0.0.1" port={dns.port}; }}; final "bootstrap"; strategy "ipv4_only"; }}
 http-clients {{
     updates {{ outbound "physical"; domain-resolver "bootstrap"; ca-file "{root / 'cert'}"; protocol "h3"; }}
 }}

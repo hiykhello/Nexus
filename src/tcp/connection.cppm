@@ -69,8 +69,6 @@ export namespace tcp {
             }
             return result;
         }
-        auto set_pmtu(std::uint16_t mtu, bool ipv6 = false) noexcept -> void;
-        [[nodiscard]] auto effective_mss() const noexcept -> std::uint16_t { return effective_mss_; }
         [[nodiscard]] auto peer_window() const noexcept -> std::uint32_t { return peer_window_; }
         [[nodiscard]] auto window_scaling_enabled() const noexcept -> bool { return handshake_.window_scaling_enabled(); }
         [[nodiscard]] auto srtt_ms() const noexcept -> std::optional<std::uint64_t> { return send_.srtt_ms(); }

@@ -37,23 +37,43 @@ role "server"
 workers 2
 inbounds {{ socks5 "local" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
  shadowsocks "ss" {{ listen host="127.0.0.1" port={ss_port}; method "2022-blake3-aes-128-gcm"; key-file "{key_path}"; }} }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{ listen host="127.0.0.1" port={dns_port};
- server "good" type="udp" host="127.0.0.1" port={good.port};
- server "bad" type="udp" host="127.0.0.1" port={bad.port};
- server "named-bad" type="udp" host="malformed.bootstrap.test" port=53 domain-resolver="bad";
- rule domain="timeout.stop.test" action="evaluate" server="bad" timeout-ms=8000;
- rule domain="bootstrap.test" action="evaluate" server="named-bad" tag="bootstrap" timeout-ms=120;
- rule match-response="bootstrap" invert=#true action="reject";
- rule domain-suffix="tag.test" action="evaluate" server="good" tag="saved";
- rule domain-suffix="tag.test" action="evaluate" server="bad" tag="failed" timeout-ms=120;
- rule match-response="failed" invert=#true action="reject";
- rule domain-suffix="tag.test" match-response="saved" action="respond";
- rule domain-suffix="anonymous.test" action="evaluate" server="good";
- rule domain-suffix="anonymous.test" action="evaluate" server="bad" timeout-ms=120;
- rule match-response=#true invert=#true action="reject";
- rule action="route" server="good";
+ servers {{
+   server "good" type="udp" host="127.0.0.1" port={good.port};
+   server "bad" type="udp" host="127.0.0.1" port={bad.port};
+   server "named-bad" type="udp" host="malformed.bootstrap.test" port=53 domain-resolver="bad";
+ }}
+
+
+
+ rules {{
+   - domain="timeout.stop.test" action="evaluate" server="bad" timeout-ms=8000;
+   - domain="bootstrap.test" action="evaluate" server="named-bad" tag="bootstrap" timeout-ms=120;
+   - match-response="bootstrap" invert=#true action="reject";
+   - domain-suffix="tag.test" action="evaluate" server="good" tag="saved";
+   - domain-suffix="tag.test" action="evaluate" server="bad" tag="failed" timeout-ms=120;
+   - match-response="failed" invert=#true action="reject";
+   - domain-suffix="tag.test" match-response="saved" action="respond";
+   - domain-suffix="anonymous.test" action="evaluate" server="good";
+   - domain-suffix="anonymous.test" action="evaluate" server="bad" timeout-ms=120;
+   - match-response=#true invert=#true action="reject";
+   - action="route" server="good";
+ }}
+
+
+
+
+
+
+
+
+
+
+
  strategy "ipv4_only"; disable-cache #true;
 }}
 ''')

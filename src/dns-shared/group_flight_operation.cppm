@@ -113,8 +113,13 @@ export namespace dns_shared {
               network_timeout_(std::clamp(timeout, std::chrono::milliseconds(1), std::chrono::milliseconds(30000))) {}
         FlightOwner(FlightOwner const&) = delete;
         ~FlightOwner() { if (!active_.empty()) std::terminate(); }
+        [[nodiscard]] auto cache_generation() const noexcept -> std::uint64_t {
+            if constexpr (requires { cache_.generation(); }) return cache_.generation();
+            else return 0;
+        }
         [[nodiscard]] auto start_refresh(FlightGroup::Key key) -> bool {
             if (stopped_) return false;
+            key.generation = cache_generation();
             auto joined = group_.join_background(std::move(key));
             if (!joined) return false;
             if (joined->leader) start(joined->flight);
@@ -217,6 +222,7 @@ export namespace dns_shared {
                         co_return std::move(cached->answer);
                     }
                 }
+                if constexpr (requires { owner_.cache_generation(); }) key.generation = owner_.cache_generation();
                 waiter_.emplace();
                 std::expected<FlightGroup::Joined, Error> joined = std::unexpected(Error::state);
                 try { joined = group_.join(std::move(key), *waiter_); }

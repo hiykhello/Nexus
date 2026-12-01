@@ -83,11 +83,17 @@ def configuration(root, dns):
     path = root / "client.kdl"
     path.write_text(f'''schema-version 1
 role "client"
-inbound "front" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "front" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{
-    server "numeric" type="udp" host="127.0.0.1" port={dns.port}
+    servers {{
+        server "numeric" type="udp" host="127.0.0.1" port={dns.port}
+    }}
     final "numeric"
     strategy "ipv4_only"
 }}

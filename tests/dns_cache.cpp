@@ -45,9 +45,8 @@ namespace {
         }
         if (burst.size()!=152) return 113;
 
-        // 2. Snapshot AddressCache pending burst + refresh counter tracking.
-        d::AddressCache snap(16,5000,true,2);
-        auto reader=snap.reader(0);
+        // 2. Shared AddressCache pending burst + refresh counter tracking.
+        d::AddressCache snap(16,5000,true);
         std::vector<d::CacheToken> snap_tokens;
         for (int i=0;i<100;++i) {
             auto t=snap.begin_query({1,"s"+std::to_string(i)+".test",1});
@@ -63,7 +62,7 @@ namespace {
         if (!snap.cancel_query(**r0)) return 118;
         auto r1=snap.begin_refresh({1,"s1.test",1},2000,1);
         if (!r1 || !*r1 || !snap.publish({1,"s1.test",1},short_ans,2000,**r1)) return 119;
-        if (auto hit=snap.lookup({1,"s1.test",1},2000,reader); !hit || !*hit) return 120;
+        if (auto hit=snap.lookup({1,"s1.test",1},2000); !hit || !*hit) return 120;
         for (int i=2;i<100;++i) if (!snap.cancel_query(snap_tokens[i])) return 121;
 
         // 3. ResponseCache pending burst & sent_edns isolation.
@@ -192,7 +191,7 @@ auto main() -> int {
     auto wrong=*cache.begin_query(key);
     stale=cache.publish({2,"other.test",1},answer,11005,wrong);
     if (stale || stale.error()!=d::CacheError::stale_query || !cache.cancel_query(wrong)) return 32;
-    d::AddressCache bounded(1,0,false,0,4096);
+    d::AddressCache bounded(1,0,false,4096);
     std::vector<d::CacheToken> tokens;
     for (int i=0; i<4096; ++i) {
         auto t=bounded.begin_query(key);

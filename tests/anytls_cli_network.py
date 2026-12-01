@@ -56,14 +56,18 @@ def client_config(root, front, remote, workers, lower=None, max_sessions=1):
     path.write_text(f'''schema-version 1
 role "server"
 workers {workers}
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-{direct}
-outbound "edge" type="anytls" {{ {connection(root, remote)}
- pool {{ max-sessions {max_sessions}; min-idle 1; idle-timeout-ms 30000; check-interval-ms 30000; }}
- {fast_open}
- {detour}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
-{lower_config}
+outbounds {{
+  {direct}
+  outbound "edge" type="anytls" {{ {connection(root, remote)}
+   pool {{ max-sessions {max_sessions}; min-idle 1; idle-timeout-ms 30000; check-interval-ms 30000; }}
+   {fast_open}
+   {detour}
+  }}
+  {lower_config}
+}}
 routing {{ final "edge"; }}
 ''')
     return path
@@ -79,13 +83,19 @@ inbounds {{ anytls "ain" {{ listen host="{host}" port={front};
  authentication {{ user "alice" password-file="{root / 'alice'}"; user "bob" password-file="{root / 'bob'}"; }}
  tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
 }} }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{
- server "dns" type="udp" host="127.0.0.1" port={dns.port}
- rule domain="identity.test" auth-user="alice" action="reject"
- rule domain="network.test" network="udp" action="reject"
- rule domain="source.test" source-ip-cidr="{prefix}" source-port-range="1-65535" action="reject"
- rule domain="listener.test" inbound="ain" action="reject"
+ servers {{
+   server "dns" type="udp" host="127.0.0.1" port={dns.port}
+ }}
+ rules {{
+   - domain="identity.test" auth-user="alice" action="reject"
+   - domain="network.test" network="udp" action="reject"
+   - domain="source.test" source-ip-cidr="{prefix}" source-port-range="1-65535" action="reject"
+   - domain="listener.test" inbound="ain" action="reject"
+ }}
  final "dns"
 }}
 routing {{ final "direct"; }}
@@ -116,8 +126,8 @@ def pool_references(binary, root):
             source = config.read_text().replace("workers 1", f'workers 1\ncontrol socket="{control}"')
             source = source.replace("idle-timeout-ms 30000; check-interval-ms 30000;",
                                     "idle-timeout-ms 200; check-interval-ms 50;")
-            source = source.replace('routing { final "edge"; }', '''
-outbound "selected" type="selector" { member "direct"; member "edge"; selected "direct"; }
+            source = source.replace('}\nrouting { final "edge"; }', '''  outbound "selected" type="selector" { member "direct"; member "edge"; selected "direct"; }
+}
 routing { final "selected"; }''')
             config.write_text(source)
 

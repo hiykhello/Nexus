@@ -16,13 +16,13 @@ namespace relay::session_detail {
         std::array<std::uint8_t, 1024> buf{};
         std::size_t pos = 0;
         std::size_t end = 0;
+        bool nonblock_hint = true;
 
         [[nodiscard]] auto avail() const noexcept -> std::size_t { return end - pos; }
         [[nodiscard]] auto tail() const noexcept -> std::span<std::uint8_t const> {
             return std::span(buf).subspan(pos, end - pos);
         }
         auto fill_some() -> capy::task<bool>;
-        auto ensure(std::size_t n) -> capy::task<bool>;
         auto read_exact(std::span<std::uint8_t> dst) -> capy::task<bool>;
         auto read_byte(std::uint8_t& out) -> capy::task<bool>;
     };
@@ -53,10 +53,8 @@ namespace relay::session_detail {
     auto ordered_connect(Session& session, io::io_context& context, socks5::Request const& request,
         std::span<std::uint8_t const> prefix, ConnectReply response, bool redirect_dns = false,
         bool dns_hijack_only = false) -> capy::task<>;
-#ifdef NEXUS_ENABLE_SOCKS_UDP
     auto udp_associate(Session& session, io::io_context& context, rules::RouteProgram const& policy,
         socks5::Request const& request) -> capy::task<>;
-#endif
     auto socks4_handshake(Session& session, io::io_context& context, rules::RouteProgram const& policy,
         std::optional<Credentials> const& credentials, HandshakeReader& reader) -> capy::task<>;
     auto http_handshake(Session& session, io::io_context& context, rules::RouteProgram const& policy,

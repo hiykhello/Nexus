@@ -28,7 +28,6 @@ export namespace control_api {
             SnapshotBuilder, CommandHandler) -> std::string { return {}; }
         [[nodiscard]] auto handle_direct_http_for_test(this HttpControlServer&, std::string_view,
             ScopedSnapshotBuilder, CommandHandler) -> std::string { return {}; }
-        auto poll(this HttpControlServer&, SnapshotBuilder, CommandHandler) -> void {}
         auto poll(this HttpControlServer&, ScopedSnapshotBuilder, CommandHandler) -> void {}
         [[nodiscard]] auto listen_native_fd(this HttpControlServer const&) noexcept -> int { return -1; }
         [[nodiscard]] auto next_poll_delay(this HttpControlServer const&) noexcept

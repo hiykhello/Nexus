@@ -35,9 +35,13 @@ with tempfile.TemporaryDirectory(prefix='nexus-local-reload-') as directory, soc
     (path/'config').write_text(f'''schema-version 1
 role "client"
 workers 2
-dns {{ server "local" type="local"; strategy "ipv4_only"; }}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
+dns {{ servers {{ server "local" type="local"; }}; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
     env=os.environ.copy(); env['LD_PRELOAD']=str(path/'guard.so')

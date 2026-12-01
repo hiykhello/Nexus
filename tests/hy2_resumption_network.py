@@ -67,14 +67,19 @@ def verify(binary, peer_bin, require_resumption):
     server host="{host}" port={ports[group]}
     authentication {{ password-file "{password}"; }}
     tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}
+    quic {{ connection-reuse #false; }}
 }}
 ''')
             path = root / "config.kdl"
             path.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-{"".join(outbounds)}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  {"".join(outbounds)}
+}}
 routing {{
     rulesets {{
 {chr(10).join(rule_sets)}

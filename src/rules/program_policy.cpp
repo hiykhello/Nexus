@@ -70,7 +70,7 @@ namespace rules {
             };
             for (auto const& n : set.rules) visit(visit, n);
             if (source != SourceMetadata::provided && ns)
-                return std::unexpected(Error{ErrorCode::invalid_rule, "source metadata is not yet available in production routing"});
+                return std::unexpected(Error{ErrorCode::invalid_rule, "source metadata is not available in this routing context"});
             if (auth != AuthMetadata::provided && na)
                 return std::unexpected(Error{ErrorCode::invalid_rule, "authenticated user metadata is not available"});
             if (ni && !bound_inbound)
@@ -83,7 +83,7 @@ namespace rules {
             if (rule.mmap) {
                 bool match_src = rule.mmap_match_source || rule.mmap->ip_cidr_match_source();
                 if (source != SourceMetadata::provided && match_src && rule.mmap->has_ip())
-                    return std::unexpected(Error{ErrorCode::invalid_rule, "source metadata is not yet available in production routing"});
+                    return std::unexpected(Error{ErrorCode::invalid_rule, "source metadata is not available in this routing context"});
                 needs_source |= match_src && rule.mmap->has_ip();
                 if (rule.mmap->tail_beve_bytes() > 0) {
                     auto dec = parse_beve(rule.mmap->tail_beve());

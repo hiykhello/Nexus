@@ -67,7 +67,6 @@ export namespace masque {
         Application application_;
         Transport* transport_=nullptr;
         std::array<std::optional<std::pair<std::int64_t,std::uint64_t>>,Streams> aborts_{};
-        std::size_t cursor_=0;
         bool stopping_=false;
         bool ip_withdrawing_=false;
         auto find(std::int64_t id) noexcept -> State* {for(auto& s:states_)if(s && s->id==id)return &*s;return nullptr;}
@@ -120,7 +119,6 @@ export namespace masque {
         auto observe_traffic(StreamAccounting accounting) noexcept -> void {accounting_=accounting;}
         auto attach(Transport& transport) noexcept -> void {transport_=&transport;application_.attach(transport);}
         auto application() noexcept -> Application& {return application_;}
-        auto attach_transport(Transport& transport) noexcept -> void {attach(transport);}
         auto request_stop() noexcept -> void {stop();}
         auto stopping() const noexcept -> bool {return stopping_;}
         auto time(std::uint64_t now) noexcept -> void {application_.time(now);}

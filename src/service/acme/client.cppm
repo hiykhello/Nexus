@@ -16,9 +16,6 @@ export namespace acme {
     [[nodiscard]] auto create_order(AcmeDirectory const& dir, EcAccountKey const& key, std::string_view kid,
                                     std::span<std::string const> domains, std::string& nonce, HttpExchangeFn http)
         -> std::expected<AcmeOrder, std::string>;
-    [[nodiscard]] auto prepare_challenge(AcmeOrder const& order, ChallengeType preferred, EcAccountKey const& key,
-                                         std::string_view kid, std::string& nonce, HttpExchangeFn http)
-        -> std::expected<std::vector<AcmeChallenge>, std::string>;
     [[nodiscard]] auto ensure_certificate(AcmeConfig const& cfg, CertificateStore& store, EcAccountKey const& key,
                                           HttpExchangeFn http, ChallengeHooks const& hooks, std::int64_t now_epoch)
         -> std::expected<bool, std::string>;

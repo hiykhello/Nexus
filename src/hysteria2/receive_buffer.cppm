@@ -6,10 +6,16 @@ export namespace hysteria2 {
     // Receive bytes have no borrowed readers. Free consumed blocks promptly,
     // and charge every block to the connection's QUIC/HTTP3 allocator.
     class ReceiveBuffer {
+        // Reserve room for both Block::next and quic::NativeMemory's max_align_t
+        // allocation header so every block malloc lands exactly in mimalloc's
+        // 16 KiB bin instead of spilling into the 20 KiB size class.
+        static constexpr std::size_t kAllocatorHeaderBytes=alignof(std::max_align_t);
+        static constexpr std::size_t kTargetAllocBytes=16384;
         struct Block {
             Block* next;
-            std::array<std::uint8_t,16384> data;
+            std::array<std::uint8_t,kTargetAllocBytes-kAllocatorHeaderBytes-sizeof(Block*)> data;
         };
+        static_assert(sizeof(Block)+kAllocatorHeaderBytes==kTargetAllocBytes);
         nghttp3::nghttp3_mem memory_;
         Block* head_=nullptr;
         Block* tail_=nullptr;
@@ -37,10 +43,27 @@ export namespace hysteria2 {
 
         auto append(std::span<std::uint8_t const> bytes) noexcept -> bool {
             if (bytes.size()>limit_-size_) return false;
+            auto* saved_tail=tail_;
+            auto saved_written=written_;
+            auto saved_size=size_;
             while (!bytes.empty()) {
                 if (!tail_ || written_==tail_->data.size()) {
                     auto* storage=memory_.malloc(sizeof(Block),memory_.user_data);
-                    if (!storage) return false;
+                    if (!storage) {
+                        auto* extra=saved_tail ? saved_tail->next : head_;
+                        if (saved_tail) saved_tail->next=nullptr;
+                        else head_=nullptr;
+                        while (extra) {
+                            auto* next=extra->next;
+                            std::destroy_at(extra);
+                            memory_.free(extra,memory_.user_data);
+                            extra=next;
+                        }
+                        tail_=saved_tail;
+                        written_=saved_written;
+                        size_=saved_size;
+                        return false;
+                    }
                     auto* block=::new(storage) Block;
                     block->next=nullptr;
                     if (tail_) tail_->next=block;

@@ -56,10 +56,14 @@ def scenario(root, workers, shadowsocks, retry=False, timeout=False, delayed_ret
         config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; disable-cache #true; }}
-{outbound}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  {outbound}
+}}
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; disable-cache #true; }}
 routing {{ final "edge"; }}
 ''')
         process=subprocess.Popen([binary,'run','--config',config],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
@@ -176,10 +180,14 @@ def overlapping_handshakes(root, workers, shadowsocks, established=False):
         config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; disable-cache #true; }}
-{outbound}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  {outbound}
+}}
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; disable-cache #true; }}
 routing {{ final "edge"; }}
 ''')
         process=subprocess.Popen([binary,'run','--config',config],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
@@ -262,10 +270,14 @@ def pending_bootstrap(root, workers, shadowsocks):
         config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; disable-cache #true; }}
-{outbound}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  {outbound}
+}}
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; disable-cache #true; }}
 routing {{ final "edge"; }}
 ''')
         process=subprocess.Popen([binary,'run','--config',config],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
@@ -330,10 +342,14 @@ def unspecified_bootstrap(root, workers, shadowsocks):
         config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; disable-cache #true; }}
-{outbound}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  {outbound}
+}}
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; disable-cache #true; }}
 routing {{ final "edge"; }}
 ''')
         process=subprocess.Popen([binary,'run','--config',config],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)

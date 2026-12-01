@@ -53,12 +53,16 @@ def run(root):
     config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "local" type="mixed" {{
-    listen host="127.0.0.1" port={port}
-    authentication "none"
+inbounds {{
+  inbound "local" type="mixed" {{
+      listen host="127.0.0.1" port={port}
+      authentication "none"
+  }}
 }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{
     rulesets {{ "blocked" path="blocked.kdl" format="kdl"; }}
     rules {{ - rule-set="blocked" to="reject"; }}
@@ -256,11 +260,15 @@ def password_auth(root):
     config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "local" type="mixed" {{
-    listen host="127.0.0.1" port={port}
-    authentication "password" username="alice" password-file="{secret}"
+inbounds {{
+  inbound "local" type="mixed" {{
+      listen host="127.0.0.1" port={port}
+      authentication "password" username="alice" password-file="{secret}"
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
     valid = b"pRoXy-aUtHoRiZaTiOn: bAsIc " + base64.b64encode(b"alice:hello:world") + b"\r\n"

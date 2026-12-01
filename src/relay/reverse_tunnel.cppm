@@ -1,5 +1,6 @@
 export module relay.reverse_tunnel;
 import std;
+import containers.flat_id_map;
 
 export namespace relay::reverse_tunnel {
     inline constexpr std::uint16_t protocol_magic = 0x4E52; // "NR"
@@ -41,7 +42,7 @@ export namespace relay::reverse_tunnel {
         bool registered_{false};
         std::uint32_t generation_{0};
         std::int64_t last_heartbeat_ms_{0};
-        std::map<std::uint32_t, StreamState> streams_;
+        containers::FlatIdMap<std::uint32_t, StreamState> streams_;
 
     public:
         explicit TunnelSession(std::string token, std::size_t max_streams = 256)

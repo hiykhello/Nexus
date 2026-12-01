@@ -110,8 +110,6 @@ export namespace rules {
         [[nodiscard]] static auto eval_mmap(MmapMatcher const&, Matcher const*, Prepared const&, bool) noexcept -> Truth;
         [[nodiscard]] auto first_indexed_match(Prepared const&, std::size_t, std::size_t,
             std::uint8_t idx_mask = 0x0fu) const noexcept -> std::size_t;
-        [[nodiscard]] auto has_ip_root(std::size_t, std::size_t) const noexcept -> bool;
-        [[nodiscard]] auto has_domain_root(std::size_t, std::size_t) const noexcept -> bool;
         [[nodiscard]] auto first_match(Prepared const&) const noexcept -> std::optional<std::size_t>;
         [[nodiscard]] auto first_match(Prepared const&, std::size_t, std::size_t) const noexcept -> std::optional<std::size_t>;
         auto rebind_text_views() noexcept -> void;
@@ -147,18 +145,41 @@ export namespace rules {
 
         [[nodiscard]] auto choose(std::size_t outbound, std::string_view host) const noexcept -> std::size_t {
             if (outbound < physical_count) return outbound;
-            std::uint64_t hash = 14695981039346656037ull;
             if (host.ends_with('.')) host.remove_suffix(1);
-            for (unsigned char byte : host) {
-                if (byte >= 'A' && byte <= 'Z') byte = static_cast<unsigned char>(byte + ('a' - 'A'));
-                hash = (hash ^ byte) * 1099511628211ull;
+            auto mix64 = [](std::uint64_t x) noexcept -> std::uint64_t {
+                x ^= x >> 30;
+                x *= 0xbf58476d1ce4e5b9ull;
+                x ^= x >> 27;
+                x *= 0x94d049bb133111ebull;
+                return x ^ (x >> 31);
+            };
+            auto fold_lower8 = [](std::uint64_t w) noexcept -> std::uint64_t {
+                constexpr std::uint64_t hi = 0x8080808080808080ull;
+                std::uint64_t const lo = w & ~hi;
+                std::uint64_t const upper = (~w & hi) & ((lo + 0x3f3f3f3f3f3f3f3full) & hi) &
+                                            (((lo + 0x2525252525252525ull) & hi) ^ hi);
+                return w | (upper >> 2);
+            };
+            std::uint64_t hash = 0x9e3779b97f4a7c15ull ^ host.size();
+            char const* p = host.data();
+            std::size_t rem = host.size();
+            while (rem >= 8) {
+                std::uint64_t w = 0;
+                std::memcpy(&w, p, 8);
+                hash = mix64(hash ^ fold_lower8(w));
+                p += 8; rem -= 8;
+            }
+            if (rem > 0) {
+                std::uint64_t tail = 0;
+                std::memcpy(&tail, p, rem);
+                hash = mix64(hash ^ fold_lower8(tail));
             }
             for (std::size_t depth = 0; outbound >= physical_count; ++depth) {
                 if (depth == groups.size()) return 1;
                 auto index = outbound - physical_count;
                 if (index >= groups.size() || groups[index].empty()) return 1;
                 auto const& members = groups[index];
-                hash = (hash ^ outbound) * 1099511628211ull;
+                hash = mix64(hash ^ static_cast<std::uint64_t>(outbound));
                 outbound = members[hash % members.size()];
             }
             return outbound;

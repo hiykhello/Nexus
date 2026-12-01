@@ -12,7 +12,8 @@ import subprocess
 import tempfile
 import threading
 
-from grpc_network import REVISION, UUID, SERVICE, PAYLOAD, box, exact, free_port, origin
+from grpc_network import UUID, SERVICE, PAYLOAD, box, exact, free_port, origin
+from singbox_version import require_singbox_version
 
 
 @contextlib.contextmanager
@@ -200,8 +201,8 @@ def main():
     args = parser.parse_args()
     peers = ((args.standard.resolve(), False), (args.lite.resolve(), True))
     for peer, lite in peers:
-        version = subprocess.run([peer, "version"], capture_output=True, text=True, check=True).stdout
-        if f"Revision: {REVISION}" not in version or (("with_grpc" in version) == lite):
+        version = require_singbox_version(peer)
+        if ("with_grpc" in version) == lite:
             raise RuntimeError(f"unexpected standard/lite peer: {version}")
     binary = args.fixture.resolve()
     with tempfile.TemporaryDirectory(prefix="nexus-grpc-tls-") as directory:

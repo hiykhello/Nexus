@@ -152,9 +152,13 @@ def run(root):
     config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-{direct}
-outbound "block" type="block"
+inbounds {{
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  {direct}
+  outbound "block" type="block"
+}}
 routing {{ rulesets {{ "blocked" path="blocked.kdl" format="kdl"; }}; rules {{ - rule-set="blocked" to="block"; }}; final "direct"; }}
 ''')
     (root / 'blocked.kdl').write_text('schema-version 2\nkind "predicate"\nrule type="domain-suffix" value="blocked.test"\n')

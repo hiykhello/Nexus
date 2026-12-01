@@ -22,10 +22,14 @@ with tempfile.TemporaryDirectory(prefix='nexus-record-limit-proxy-') as director
     config.write_text(f'''schema-version 1
 role "client"
 workers 1
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="trojan" {{ server host="127.0.0.1" port={listener.getsockname()[1]};
- authentication {{ password-file "{password}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; fingerprint "tls13-randomized"; record-size-limit 1024; verify #true; }} }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="trojan" {{ server host="127.0.0.1" port={listener.getsockname()[1]};
+   authentication {{ password-file "{password}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; fingerprint "tls13-randomized"; record-size-limit 1024; verify #true; }} }}
+}}
 routing {{ final "edge"; }}
 ''')
     errors=[];records=[];observed_offer=[]

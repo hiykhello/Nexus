@@ -20,9 +20,13 @@ with tempfile.TemporaryDirectory(prefix='nexus-srs-disabled-') as directory:
                 if ordered else 'rules { - rule-set="deny" to="reject" ip-cidr-match-source=#true; }')
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{ rulesets {{ deny path="{fixture}" format="srs"; }}; {rule}; final "direct"; }}
 ''')
         run = subprocess.run([str(binary), 'run', '--config', str(config)], capture_output=True, text=True, timeout=5)
@@ -30,11 +34,18 @@ routing {{ rulesets {{ deny path="{fixture}" format="srs"; }}; {rule}; final "di
             raise RuntimeError(f'disabled routing was not rejected: {run.stderr}')
     config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
-dns {{ server "a" type="udp" host="127.0.0.1"; rulesets {{ deny path="{fixture}" format="srs"; }};
- rule rule-set="deny" ip-cidr-match-source=#true action="reject"; }}
+dns {{
+  servers {{ server "a" type="udp" host="127.0.0.1"; }}
+  rulesets {{ deny path="{fixture}" format="srs"; }}
+  rules {{ - rule-set="deny" ip-cidr-match-source=#true action="reject"; }}
+}}
 ''')
     run = subprocess.run([str(binary), 'run', '--config', str(config)], capture_output=True, text=True, timeout=5)
     if run.returncode == 0 or 'SRS rule sets require the srs build feature' not in run.stderr or 'listening' in run.stdout:
@@ -43,7 +54,7 @@ dns {{ server "a" type="udp" host="127.0.0.1"; rulesets {{ deny path="{fixture}"
     run = subprocess.run([str(binary), 'run', '--config', str(config)], capture_output=True, text=True, timeout=5)
     if run.returncode == 0 or 'DNS response rules are unavailable in this build' not in run.stderr or 'listening' in run.stdout:
         raise RuntimeError(f'disabled DNS response rule was not rejected: {run.stderr}')
-    config.write_text(config.read_text().replace('rule rule-set="deny" match-response=#true action="respond"', 'rule action="evaluate" server="a" tag="answer"; rule rule-set="deny" match-response="answer" action="respond"'))
+    config.write_text(config.read_text().replace('- rule-set="deny" match-response=#true action="respond"', '- action="evaluate" server="a" tag="answer"; - rule-set="deny" match-response="answer" action="respond"'))
     run = subprocess.run([str(binary), 'run', '--config', str(config)], capture_output=True, text=True, timeout=5)
     if run.returncode == 0 or 'DNS response rules are unavailable in this build' not in run.stderr or 'listening' in run.stdout:
         raise RuntimeError(f'disabled named DNS response was not rejected: {run.stderr}')

@@ -53,12 +53,6 @@ export namespace dns::detail {
         }
     };
 
-    struct SnapshotKeyEqual {
-        auto operator()(CacheKey const& a, CacheKey const& b) const noexcept -> bool {
-            return a.view == b.view && a.type == b.type && a.name == b.name;
-        }
-    };
-
     // O(1) bounded dual-indexed pending table:
     //  - unique monotonic query/sequence -> slot via intrusive bucket chain
     //  - key_hash -> slot chain (supports multiple concurrent pending entries per key)

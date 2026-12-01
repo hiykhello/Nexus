@@ -18,7 +18,9 @@ module;
 
 module relay;
 import std;
+import containers.flat_hash_map;
 import containers.ring_queue;
+import containers.swiss_group;
 import proxy.v4;
 import rules;
 import http.connect;
@@ -43,13 +45,13 @@ namespace relay {
             auto operator==(EndpointKey const&) const noexcept -> bool = default;
         };
         struct EndpointKeyHash {
+            using is_avalanching = void;
             auto operator()(EndpointKey const& k) const noexcept -> std::size_t {
-                std::uint64_t h = 14695981039346656037ull, a = 0, b = 0;
-                auto mix = [&](std::uint64_t v) noexcept { h = (h ^ v) * 1099511628211ull; };
-                mix((static_cast<std::uint64_t>(k.family) << 16) | k.port);
-                std::memcpy(&a, k.addr.data(), 8); mix(a);
-                if (k.family == 6) { std::memcpy(&b, k.addr.data() + 8, 8); mix(b); }
-                return static_cast<std::size_t>(h);
+                std::uint64_t a = 0, b = 0;
+                std::memcpy(&a, k.addr.data(), 8);
+                if (k.family == 6) std::memcpy(&b, k.addr.data() + 8, 8);
+                auto const meta = (static_cast<std::uint64_t>(k.family) << 16) | k.port;
+                return static_cast<std::size_t>(containers::mul_mix64(a ^ containers::fast_hash_u64(meta), b ^ 0x9e3779b97f4a7c15ull));
             }
         };
         auto make_endpoint_key(io::endpoint const& ep) noexcept -> EndpointKey {
@@ -166,7 +168,7 @@ namespace relay {
         Server& server_; io::udp_socket socket_; std::string target_host_;
         std::uint16_t target_port_; net::ProxyAddress target_addr_{};
         std::chrono::milliseconds idle_timeout_;
-        std::unordered_map<EndpointKey, std::shared_ptr<Flow>, EndpointKeyHash> flows_;
+        containers::FlatHashMap<EndpointKey, std::shared_ptr<Flow>, EndpointKeyHash> flows_;
         containers::BoundedRing<DownPacket, kMaxDownQueue> tx_down_; PacketBufPool buf_pool_; capy::async_event tx_down_ev_;
         bool stopping_ = false, draining_ = false, down_writer_active_ = false;
         std::size_t active_tasks_ = 0; bool* server_active_flag_ = nullptr;

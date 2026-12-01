@@ -221,7 +221,7 @@ namespace {
         )");
         expect(ok_naive.has_value(), ok_naive ? "151B: naive KDL ok" : ("151B: naive KDL failed: " + ok_naive.error()));
         if (ok_naive) {
-            expect(ok_naive->inbound == config::Inbound::naive && !ok_naive->inbounds.empty() &&
+            expect(!ok_naive->inbounds.empty() && ok_naive->inbounds[0].type == config::Inbound::naive &&
                    ok_naive->inbounds[0].naive &&
                    ok_naive->inbounds[0].naive->protocol == config::NaiveProtocol::both &&
                    ok_naive->inbounds[0].naive->fallback_status == 200 &&

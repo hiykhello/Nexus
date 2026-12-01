@@ -1,7 +1,6 @@
 module openconnect.auth;
 import std;
 import crypto;
-import tls.server_credential;
 
 namespace openconnect {
     namespace {
@@ -12,17 +11,6 @@ namespace openconnect {
                     crypto::cleanse(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(s.data()), s.size()));
             }
         };
-
-        [[nodiscard]] auto hex_lower(std::span<std::uint8_t const> bytes) -> std::string {
-            constexpr char kHex[] = "0123456789abcdef";
-            std::string out;
-            out.reserve(bytes.size() * 2);
-            for (auto b : bytes) {
-                out.push_back(kHex[b >> 4]);
-                out.push_back(kHex[b & 0x0f]);
-            }
-            return out;
-        }
 
         [[nodiscard]] auto escape_xml(std::string_view text) -> std::string {
             std::string out;
@@ -108,43 +96,6 @@ namespace openconnect {
             if (eq_icase(val, "disabled")) return std::uint16_t{0};
             return parse_u16(val, 0, 3600);
         }
-    }
-
-    ClientMtlsAuth::ClientMtlsAuth(tls::ServerCredential&& cred, std::array<std::uint8_t, 32> fp, std::string hex) noexcept
-        : cred_(std::move(cred)), leaf_sha256_(fp), fingerprint_hex_(std::move(hex)) {}
-
-    auto ClientMtlsAuth::load(std::span<std::uint8_t const> cert_pem_or_der,
-                              std::span<std::uint8_t const> key_pem_or_der)
-        -> std::expected<ClientMtlsAuth, std::string> {
-        auto cred = tls::ServerCredential::create_file_contents(cert_pem_or_der, key_pem_or_der);
-        if (!cred) return std::unexpected("failed to load OpenConnect mTLS client certificate/key");
-        auto digest = crypto::digest(crypto::Hash::sha256, cred->certificate());
-        if (!digest || digest->size() != 32) return std::unexpected("failed to hash OpenConnect client certificate");
-        std::array<std::uint8_t, 32> fp{};
-        std::copy_n(digest->begin(), 32, fp.begin());
-        return ClientMtlsAuth(std::move(*cred), fp, hex_lower(fp));
-    }
-
-    auto ClientMtlsAuth::generate_ephemeral_ed25519() -> std::expected<ClientMtlsAuth, std::string> {
-        auto cred = tls::ServerCredential::generate_ed25519();
-        if (!cred) return std::unexpected("failed to generate OpenConnect ephemeral Ed25519 mTLS key");
-        auto digest = crypto::digest(crypto::Hash::sha256, cred->certificate());
-        if (!digest || digest->size() != 32) return std::unexpected("failed to hash OpenConnect client certificate");
-        std::array<std::uint8_t, 32> fp{};
-        std::copy_n(digest->begin(), 32, fp.begin());
-        return ClientMtlsAuth(std::move(*cred), fp, hex_lower(fp));
-    }
-
-    auto ClientMtlsAuth::certificate_der() const noexcept -> std::span<std::uint8_t const> { return cred_.certificate(); }
-    auto ClientMtlsAuth::chain_der() const noexcept -> std::span<crypto::Bytes const> { return cred_.chain(); }
-    auto ClientMtlsAuth::signature_schemes() const noexcept -> std::span<std::uint16_t const> { return cred_.signature_schemes(); }
-
-    auto ClientMtlsAuth::sign_certificate_verify(std::uint16_t scheme, crypto::Hash hash,
-                                                 std::span<std::uint8_t const> transcript_hash) const
-        -> std::expected<crypto::Bytes, std::string> {
-        auto sig = cred_.sign(scheme, hash, transcript_hash);
-        if (!sig) return std::unexpected("OpenConnect mTLS CertificateVerify signing failed");
-        return std::move(*sig);
     }
 
     auto build_config_auth_xml(AuthRequest const& req) -> std::string {

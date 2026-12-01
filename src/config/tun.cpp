@@ -1,5 +1,6 @@
 module config;
 import std;
+import containers.swiss_group;
 import config.kdl_common;
 import platform.socket_options;
 import glaze;
@@ -38,9 +39,7 @@ namespace config {
         auto valid_cidr(std::string_view text, bool ipv6) -> bool { return canonical_cidr_key(text, ipv6).has_value(); }
         struct CidrKeyHash {
             auto operator()(std::array<std::uint8_t, 18> const& k) const noexcept -> std::size_t {
-                std::size_t h = 14695981039346656037ull;
-                for (auto b : k) h = (h ^ b) * 1099511628211ull;
-                return h;
+                return static_cast<std::size_t>(containers::fast_hash_bytes(std::span<std::uint8_t const>(k)));
             }
         };
 
@@ -86,7 +85,7 @@ namespace config {
             return error("invalid TUN inbound");
         InboundConfig result{*tag, 0, Inbound::tun};
         TunInbound cfg;
-        bool if_seen=false,v4_seen=false,v6_seen=false,mtu_seen=false,auto_seen=false,strict_seen=false,stack_seen=false;
+        bool if_seen=false,v4_seen=false,v6_seen=false,mtu_seen=false,auto_seen=false,strict_seen=false;
         bool flows_seen=false,buf_seen=false,udp_seen=false,mark_seen=false,nat_seen=false,filter_seen=false;
         bool reject_seen=false,dns_tcp_seen=false,reply_fragment_seen=false,private_seen=false,redirect_seen=false;
         bool mptcp_seen=false,mq_seen=false,mode_seen=false,gso_seen=false;
@@ -186,11 +185,6 @@ namespace config {
                 auto v = boolean(child);
                 if (strict_seen || !v) return error("invalid TUN strict-route");
                 cfg.strict_route = *v; strict_seen = true;
-            } else if (child.name == "stack") {
-                auto v = scalar(child);
-                if (stack_seen || !v || *v != "system")
-                    return error("TUN stack must be system");
-                cfg.stack = *v; stack_seen = true;
             } else if (child.name == "tcp-flows") {
                 auto v = child.arguments.size() == 1 ? integer(child.arguments.front()) : std::nullopt;
                 if (flows_seen || child.tag || !child.properties.empty() || !child.children.empty() ||
@@ -348,7 +342,7 @@ namespace config {
 #endif
         if (cfg.connect_ip_outbound) {
             if (cfg.connect_ip_routes.empty() || v4_seen || v6_seen || auto_seen || strict_seen ||
-                stack_seen || flows_seen || buf_seen || udp_seen || nat_seen || filter_seen || reject_seen || dns_tcp_seen || reply_fragment_seen)
+                flows_seen || buf_seen || udp_seen || nat_seen || filter_seen || reject_seen || dns_tcp_seen || reply_fragment_seen)
                 return error("CONNECT-IP TUN requires explicit connect-ip-route entries and uses peer address assignment");
             if (!mtu_seen) cfg.mtu = 1280;
         } else if (!cfg.connect_ip_routes.empty()) return error("connect-ip-route requires connect-ip-outbound");
@@ -466,7 +460,6 @@ namespace config {
             return result;
         if (auto host_dns=configure_tun_host_dns(config,tun); !host_dns) return host_dns;
         tun.socket_mark = mark;
-        config.tun_inbound = tun;
         return {};
     }
 

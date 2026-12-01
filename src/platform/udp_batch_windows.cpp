@@ -4,6 +4,8 @@ module;
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mswsock.h>
+#include <mstcpip.h>
 #include <cerrno>
 module platform.udp_batch;
 import std;
@@ -11,7 +13,20 @@ import std;
 namespace platform {
     namespace {
         auto last_error(int err) noexcept -> std::error_code {
-            return {err, std::system_category()};
+            switch (err) {
+            case WSAEMSGSIZE: return std::make_error_code(std::errc::message_size);
+            case WSAECONNRESET: return std::make_error_code(std::errc::connection_reset);
+            case WSAECONNREFUSED: return std::make_error_code(std::errc::connection_refused);
+            case WSAENETUNREACH: return std::make_error_code(std::errc::network_unreachable);
+            case WSAEHOSTUNREACH: return std::make_error_code(std::errc::host_unreachable);
+            case WSAENETDOWN: return std::make_error_code(std::errc::network_down);
+            case WSAENOBUFS: return std::make_error_code(std::errc::no_buffer_space);
+            case WSAEACCES: return std::make_error_code(std::errc::permission_denied);
+            case WSAEADDRNOTAVAIL: return std::make_error_code(std::errc::address_not_available);
+            case WSAEINVAL: return std::make_error_code(std::errc::invalid_argument);
+            case WSAEOPNOTSUPP: return std::make_error_code(std::errc::operation_not_supported);
+            default: return {err, std::system_category()};
+            }
         }
 
         auto gso_unsupported_error(int err) noexcept -> bool {
@@ -23,6 +38,19 @@ namespace platform {
             std::uint16_t) noexcept -> int {
             return WSAEOPNOTSUPP;
         }
+    }
+
+    auto tune_udp_buffers(int fd, std::size_t target_bytes) noexcept -> void {
+        if (fd < 0) return;
+        SOCKET s = static_cast<SOCKET>(fd);
+        BOOL connreset = FALSE;
+        DWORD returned = 0;
+        (void)::WSAIoctl(s, SIO_UDP_CONNRESET, &connreset, sizeof(connreset),
+                         nullptr, 0, &returned, nullptr, nullptr);
+        if (target_bytes == 0) return;
+        int val = static_cast<int>(std::min<std::size_t>(target_bytes, 4 * 1024 * 1024));
+        (void)::setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<char const*>(&val), sizeof(val));
+        (void)::setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<char const*>(&val), sizeof(val));
     }
 
     auto recv_udp_batch(int fd, std::span<UdpRecvSlot> slots) noexcept

@@ -17,9 +17,13 @@ with tempfile.TemporaryDirectory(prefix='nexus-auth-ss-') as directory:
     (root/'rules.kdl').write_text('schema-version 2\nkind "predicate"\nrule type="not" { rule type="auth-user" value="alice"; }\n')
     (root/'config.kdl').write_text(f'''schema-version 1
 role "server"
-inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={port}; method "2022-blake3-aes-128-gcm"; key-file "{key}"; }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+inbounds {{
+  inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={port}; method "2022-blake3-aes-128-gcm"; key-file "{key}"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{ rulesets {{ "users" path="rules.kdl" format="kdl"; }}; rules {{ - rule-set="users" to="reject"; }}; final "direct"; }}
 ''')
     server=subprocess.Popen(['stdbuf','-oL',binary,'run','--config',root/'config.kdl'],stdout=subprocess.PIPE,stderr=subprocess.PIPE)

@@ -53,8 +53,10 @@ inbounds {{
  mixed "second" {{ listen host="127.0.0.1" port={ports[1]}; authentication "none"; }}
  mixed "ipv6" {{ listen host="::1" port={ipv6_port}; authentication "none"; }}
 }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{ rulesets {{ "rules" path="rules.kdl" format="kdl"; }}; rules {{ - rule-set="rules" to="reject"; }}; final "direct"; }}
 ''')
     stop=threading.Event(); errors=[]; received=[]

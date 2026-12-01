@@ -27,13 +27,17 @@ def run(binary, peer, family):
             config.write_text(f'''schema-version 1
 role "server"
 workers 1
-dns {{ server "test" type="udp" host="127.0.0.1" port={dns.port}; strategy "ipv4_only"; }}
-inbound "edge" type="hysteria2" {{ listen host="{host}" port={port};
- authentication {{ user "test" password-file="{root / 'password'}"; }}
- tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
- quic {{ salamander-password-file "{root / 'obfs'}"; }}
+dns {{ servers {{ server "test" type="udp" host="127.0.0.1" port={dns.port}; }}; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "edge" type="hysteria2" {{ listen host="{host}" port={port};
+   authentication {{ user "test" password-file="{root / 'password'}"; }}
+   tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+   quic {{ salamander-password-file "{root / 'obfs'}"; }}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
             payload = bytes(range(256)) * 512; errors = []

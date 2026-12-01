@@ -82,7 +82,7 @@ namespace cli {
             std::condition_variable shutdown_cv;
             bool shutdown_done = false;
             bool worker_done = false;
-            corosio::io_context io;
+            corosio::io_context io{corosio::unsafe_io_options()};
             corosio::tcp_acceptor acceptor{io};
             std::jthread worker;
 
@@ -214,8 +214,10 @@ namespace cli {
         std::ranges::stable_sort(st->upstreams, {}, &std::pair<std::string, corosio::endpoint>::first);
         auto dup = std::ranges::unique(st->upstreams, {}, &std::pair<std::string, corosio::endpoint>::first);
         st->upstreams.erase(dup.begin(), dup.end());
-        if (auto ec = st->acceptor.open(); ec)
+        if (auto ec = st->acceptor.open(listen_ep->address().family()); ec)
             return std::unexpected("sni-demux: acceptor open failed: " + ec.message());
+        if (auto ec = corosio::set_listener_address_reuse(st->acceptor); ec)
+            return std::unexpected("sni-demux: acceptor option failed: " + ec.message());
         if (auto ec = st->acceptor.bind(*listen_ep); ec)
             return std::unexpected("sni-demux: bind failed on " + cfg.listen_host + ": " + ec.message());
         if (auto ec = st->acceptor.listen(); ec)

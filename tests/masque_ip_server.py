@@ -35,41 +35,49 @@ def test_server(binary, peer, remote):
         server = root / "server.kdl"
         server.write_text(f'''schema-version 1
 role "server"
-inbound "edge" type="masque" {{
-    listen host="{local}" port={port}
-    authority "localhost"
-    authentication {{ bearer-file "{bearer}"; }}
-    tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
-    connect-ip {{
-        interface-name "nx-ip-server"
-        local-address "198.51.100.42"
-        local-address "2001:db8:60::42"
-        client-address "10.60.0.2"
-        client-address "fd60::2"
-        allow-ip "198.51.100.42/32"
-        allow-ip "2001:db8:60::42/128"
-    }}
+inbounds {{
+  inbound "edge" type="masque" {{
+      listen host="{local}" port={port}
+      authority "localhost"
+      authentication {{ bearer-file "{bearer}"; }}
+      tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+      connect-ip {{
+          interface-name "nx-ip-server"
+          local-address "198.51.100.42"
+          local-address "2001:db8:60::42"
+          client-address "10.60.0.2"
+          client-address "fd60::2"
+          allow-ip "198.51.100.42/32"
+          allow-ip "2001:db8:60::42/128"
+      }}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         client = root / "client.kdl"
         client.write_text(f'''schema-version 1
 role "client"
-inbound "tun" type="tun" {{
-    interface-name "nx-masque-ip"
-    connect-ip-outbound "edge"
-    connect-ip-route "198.51.100.42/32"
-    connect-ip-route "2001:db8:60::42/128"
+inbounds {{
+  inbound "tun" type="tun" {{
+      interface-name "nx-masque-ip"
+      connect-ip-outbound "edge"
+      connect-ip-route "198.51.100.42/32"
+      connect-ip-route "2001:db8:60::42/128"
+  }}
 }}
-outbound "direct" type="direct"
-outbound "edge" type="masque" {{
-    mode "connect-ip"
-    server host="{local}" port={port}
-    authority "localhost"
-    authentication {{ bearer-file "{bearer}"; }}
-    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
-    idle-timeout-ms 3000
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="masque" {{
+      mode "connect-ip"
+      server host="{local}" port={port}
+      authority "localhost"
+      authentication {{ bearer-file "{bearer}"; }}
+      tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+      idle-timeout-ms 3000
+  }}
 }}
 routing {{ final "direct"; }}
 ''')

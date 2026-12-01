@@ -170,8 +170,12 @@ with tempfile.TemporaryDirectory(prefix='nexus-expect-') as directory:
     config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
     proc = subprocess.Popen([binary, 'run', '--config', config], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

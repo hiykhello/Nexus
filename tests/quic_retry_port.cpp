@@ -49,7 +49,7 @@ struct Factory {
     auto destroy(q::SessionHandle owner,Session& session)noexcept->void{valid&=session.stops==1&&session.drains==1;++destroyed;sessions[owner.slot].reset();}
 };
 using Port=q::DatagramPort<Factory,2,3>;
-static_assert(sizeof(Port)==472);
+static_assert(sizeof(Port)==544);
 static_assert(std::same_as<Port::Failure,std::variant<q::DatagramPortError,q::RetryFailure>>);
 auto initial(std::span<std::uint8_t const> destination,std::span<std::uint8_t const> source,std::span<std::uint8_t const> token={}) -> std::array<std::uint8_t,1200>{
     std::array<std::uint8_t,1200> packet{};packet[0]=0xc0;packet[4]=1;std::size_t at=5;

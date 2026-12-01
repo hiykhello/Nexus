@@ -114,16 +114,20 @@ def run(binary, fixture, direct_binding=False, through_trojan=False, through_ss=
                 cfg = root / "ip.kdl"
                 cfg.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {physical}
-{lower}
-outbound "edge" type="masque" {{
-    mode "connect-ip"
-    {detour}
-    server host="127.0.0.1" port={port}
-    authority "localhost"
-    authentication {{ bearer-file "{secret}"; }}
-    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {physical}
+  {lower}
+  outbound "edge" type="masque" {{
+      mode "connect-ip"
+      {detour}
+      server host="127.0.0.1" port={port}
+      authority "localhost"
+      authentication {{ bearer-file "{secret}"; }}
+      tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

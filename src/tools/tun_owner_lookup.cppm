@@ -3,6 +3,7 @@ export module cli.tun_owner_lookup;
 import std;
 import containers.cache_index;
 import containers.inplace_vector;
+import containers.swiss_group;
 import platform.process_owner;
 import rules;
 
@@ -61,10 +62,9 @@ export namespace cli::tun_enabled {
         };
         struct KeyHash {
             auto operator()(Key const& k) const noexcept -> std::size_t {
-                std::size_t h = 14695981039346656037ull ^ k.ip_size;
-                for (std::size_t i = 0; i < k.ip_size; ++i) { h ^= k.ip[i]; h *= 1099511628211ull; }
-                h ^= k.port; h *= 1099511628211ull;
-                return h;
+                return static_cast<std::size_t>(containers::mul_mix64(
+                    containers::fast_hash_bytes(std::span<std::uint8_t const>(k.ip.data(), k.ip_size)),
+                    containers::fast_hash_u64((static_cast<std::uint64_t>(k.ip_size) << 16) | k.port)));
             }
         };
         struct Entry {
@@ -112,15 +112,5 @@ export namespace cli::tun_enabled {
         std::span<std::uint8_t const> remote_ip, std::uint16_t remote_port,
         rules::RouteProgram const& policy, auto const* ordered) -> std::optional<TunOwnerInfo> {
         return cache.lookup_or_query(now, local_ip, local_port, remote_ip, remote_port, policy, ordered);
-    }
-
-    inline auto populate_tun_owner(bool is_udp, std::span<std::uint8_t const> local_ip, std::uint16_t local_port,
-        std::span<std::uint8_t const> remote_ip, std::uint16_t remote_port,
-        rules::RouteProgram const& policy, auto const* ordered,
-        std::optional<std::uint32_t>& uid_out, std::string& proc_out) -> void {
-        if (auto info = lookup_tun_owner(is_udp, local_ip, local_port, remote_ip, remote_port, policy, ordered)) {
-            if (info->uid) uid_out = info->uid;
-            if (!info->process_path.empty()) proc_out = std::move(info->process_path);
-        }
     }
 }

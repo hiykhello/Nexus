@@ -2,7 +2,6 @@
 #include <sys/stat.h>
 
 import std;
-import platform.ip_address;
 import state.ruleset_cache;
 import state.file;
 import state.core;
@@ -383,7 +382,7 @@ namespace {
                 return cli::ManagedRulesetFetchResult{cached.hit->body,cached.hit->metadata.etag,true,cached.hit->metadata.fetched_at};
             return std::unexpected(result.error());
         }
-        release_pooled_client(client_pool,spec.http_client,url->authority,std::move(created->deps),std::move(created->client));
+        release_pooled_client(client_pool,spec.http_client,url->authority,std::move(created->deps),std::move(created->config_sig),std::move(created->client));
         if (result->status==304) {
             if (!conditional || validator.invalid || (validator.seen && entity_tag(validator.value)!=clean_tag))
                 return std::unexpected("unexpected or mismatched HTTP 304 for remote rule-set");
@@ -421,7 +420,7 @@ namespace {
         }
         auto created = acquire_pooled_client(client_pool, config, spec.http_client, url->authority);
         if (!created) {
-            if (offline_fallback && cached) return *cached;
+            if (offline_fallback && cached) { cached->from_cache = true; return *cached; }
             return std::unexpected(created.error());
         }
         auto& client = *created->client;
@@ -467,26 +466,22 @@ namespace {
         run_with_stop(context, stop, external_stop, done);
         if (external_stop.stop_requested()) return std::unexpected("HTTPS proxy-provider fetch canceled");
         if (!result) {
-            if (offline_fallback && cached && offline_error(result.error())) return *cached;
+            if (offline_fallback && cached && offline_error(result.error())) { cached->from_cache = true; return *cached; }
             return std::unexpected(result.error());
         }
-        release_pooled_client(client_pool, spec.http_client, url->authority, std::move(created->deps), std::move(created->client));
+        release_pooled_client(client_pool, spec.http_client, url->authority, std::move(created->deps), std::move(created->config_sig), std::move(created->client));
         auto now = epoch_seconds();
         if (result->status == 304) {
             if (!conditional || validator.invalid || (validator.seen && entity_tag(validator.value) != clean_tag))
                 return std::unexpected("unexpected or mismatched HTTP 304 for proxy-provider");
             std::string tag = (validator.seen && !validator.invalid) ? validator.value : active_etag;
-            cli::ManagedProviderFetchResult res{cached ? cached->body : std::string{}, std::move(tag),
-                userinfo ? userinfo : (cached ? cached->userinfo : std::nullopt), true, now, csig, spec.format};
-            if (!cache_root.empty() && !res.body.empty()) (void)cli::write_provider_cache(cache_root, spec.name, spec.url, res);
-            return res;
+            return cli::ManagedProviderFetchResult{cached ? cached->body : std::string{}, std::move(tag),
+                userinfo ? userinfo : (cached ? cached->userinfo : std::nullopt), true, now, csig, spec.format, false};
         }
         if (result->body.empty()) return std::unexpected("empty HTTP 200 response for proxy-provider");
         if (auto parsed = provider::parse_subscription(result->body, spec.format); !parsed) return std::unexpected(parsed.error());
         std::string tag = (validator.seen && !validator.invalid) ? validator.value : std::string{};
-        cli::ManagedProviderFetchResult res{std::move(result->body), std::move(tag), userinfo, false, now, csig, spec.format};
-        if (!cache_root.empty()) (void)cli::write_provider_cache(cache_root, spec.name, spec.url, res);
-        return res;
+        return cli::ManagedProviderFetchResult{std::move(result->body), std::move(tag), userinfo, false, now, csig, spec.format, false};
     }
 }
 

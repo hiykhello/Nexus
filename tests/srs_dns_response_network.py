@@ -66,15 +66,26 @@ role "server"
 workers 2
 inbounds {{ socks5 "local" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
  shadowsocks "ss" {{ listen host="127.0.0.1" port={ss_port}; method "2022-blake3-aes-128-gcm"; key-file "{key_path}"; }} }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{ listen host="127.0.0.1" port={dns_port};
- server "first" type="udp" host="127.0.0.1" port={first.port};
- server "fallback" type="udp" host="127.0.0.1" port={fallback.port};
+ servers {{
+   server "first" type="udp" host="127.0.0.1" port={first.port};
+   server "fallback" type="udp" host="127.0.0.1" port={fallback.port};
+ }}
+
+
  rulesets {{ "response" path="rules.srs" format="srs"; }}
- rule action="evaluate" server="first";
- rule rule-set="response" match-response=#true action="respond";
- rule action="route" server="fallback";
+ rules {{
+   - action="evaluate" server="first";
+   - rule-set="response" match-response=#true action="respond";
+   - action="route" server="fallback";
+ }}
+
+
+
  strategy "ipv4_only"; disable-cache #true;
 }}
 ''')

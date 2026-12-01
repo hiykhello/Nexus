@@ -214,7 +214,7 @@ namespace provider::ws_detail {
             if (mode.empty()) mode = "vpn";
             if (mode == "vpn") {
                 auto mtu = std::clamp<std::uint16_t>(a.tun_mtu ? a.tun_mtu : 1500, 68, 65535);
-                ins << "  inbound \"tun-in\" type=\"tun\" {\n    stack \"system\"\n    mtu " << mtu
+                ins << "  inbound \"tun-in\" type=\"tun\" {\n    mtu " << mtu
                     << "\n    endpoint-independent-nat #false\n  }\n";
                 ++count;
             }
@@ -228,7 +228,7 @@ namespace provider::ws_detail {
             if (a.enable_socks && !a.socks_listen.empty())
                 if (auto ok = emit_proxy_in("local-socks", "socks5", a.socks_listen, a.allow_lan, a.lan_username, a.lan_password); !ok) return ok;
         } else if (h.platform == "ios") {
-            ins << "  inbound \"tun-in\" type=\"tun\" {\n    device-mode \"bridge\"\n    stack \"system\"\n"
+            ins << "  inbound \"tun-in\" type=\"tun\" {\n    device-mode \"bridge\"\n"
                 << "    mtu 1500\n    endpoint-independent-nat #false\n  }\n";
             ++count;
         } else {
@@ -263,7 +263,7 @@ namespace provider::ws_detail {
                 if (auto ok = emit_desktop_in("lan-in", "mixed", "lan_listen", d.lan_listen, false, d.lan_username, d.lan_password); !ok) return ok;
             if (d.enable_tun) {
                 auto mtu = std::clamp<std::uint16_t>(d.tun_mtu ? d.tun_mtu : 1500, 68, 65535);
-                ins << "  inbound \"tun-in\" type=\"tun\" {\n    stack \"system\"\n";
+                ins << "  inbound \"tun-in\" type=\"tun\" {\n";
                 if (!d.tun_interface_name.empty()) ins << "    interface-name " << kdl_quote(d.tun_interface_name) << '\n';
                 ins << "    mtu " << mtu << '\n';
                 if (!d.tun_inet4.empty()) ins << "    inet4-address " << kdl_quote(d.tun_inet4) << '\n';
@@ -334,11 +334,9 @@ namespace provider::ws_detail {
                     if (k == "type") if (auto* s = std::get_if<std::string>(&v.data); s && *s == "tun") return true;
                 return false;
             };
-            std::erase_if(*base_doc, is_tun);
             std::size_t remaining_inbounds = 0;
             for (auto& n : *base_doc) {
                 if (n.name == "inbounds") { std::erase_if(n.children, is_tun); remaining_inbounds += n.children.size(); }
-                else if (n.name == "inbound" || n.name == "mixed" || n.name == "socks5" || n.name == "http") ++remaining_inbounds;
             }
             auto inject_inbound = [&](std::string const& snippet) {
                 if (auto d = glaze::read_kdl<glaze::KdlDocument>(snippet); d && !d->empty()) {
@@ -352,7 +350,7 @@ namespace provider::ws_detail {
             };
             if (lower_ascii(h.android.run_mode) != "proxy_only") {
                 auto mtu = std::clamp<std::uint16_t>(h.android.tun_mtu ? h.android.tun_mtu : 1500, 68, 65535);
-                inject_inbound("inbound \"tun-in\" type=\"tun\" { stack \"system\"; mtu " + std::to_string(mtu) + "; endpoint-independent-nat #false; }\n");
+                inject_inbound("inbound \"tun-in\" type=\"tun\" { mtu " + std::to_string(mtu) + "; endpoint-independent-nat #false; }\n");
             } else if (remaining_inbounds == 0) {
                 auto listen = h.android.local_listen.empty() ? std::string_view("127.0.0.1:7890") : std::string_view(h.android.local_listen);
                 if (auto hp = platform::split_host_port(listen, true))
@@ -429,7 +427,6 @@ namespace provider::ws_detail {
                 }
             };
             if (t_obs != tdoc->end()) for (auto const& ch : t_obs->children) import_ob(ch);
-            for (auto const& n : *tdoc) if (n.name == "outbound") import_ob(n);
 
             if (!tmpl.proxy_detour.empty()) {
                 for (auto& ob : c_obs->children) {

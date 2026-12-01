@@ -1,5 +1,5 @@
 -- Official BLAKE3 C implementation at the pinned upstream revision.
--- BLAKE3_SIMD_TYPE=none in upstream CMake selects these three files and macros.
+-- Upstream portable C sources plus the aarch64 NEON guard source.
 package = {
   spec = "1", namespace = "nexus", name = "blake3-source",
   description = "Pinned portable BLAKE3 C sources", licenses = { "Apache-2.0", "CC0-1.0" },

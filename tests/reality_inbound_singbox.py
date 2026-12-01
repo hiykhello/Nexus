@@ -3,7 +3,9 @@ from test_paths import require_nexus, require_fixture
 import base64
 import concurrent.futures
 import json
+import os
 import pathlib
+import shutil
 import socket
 import ssl
 import subprocess
@@ -56,8 +58,12 @@ with tempfile.TemporaryDirectory(prefix='nexus-reality-inbound-') as directory:
     (path/'nexus.kdl').write_text(f'''schema-version 1
 role "server"
 workers 2
-inbound "edge" type="vless" {{ listen host="127.0.0.1" port={front}; {flow} authentication {{ user "test" uuid-file="{uuid}"; }}; tls {{ reality {{ private-key-file "{path/'secret'}"; {credentials} server-name "localhost"; short-id "0102030405060708"; fallback host="localhost" port={cover.getsockname()[1]}; }}; }}; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "edge" type="vless" {{ listen host="127.0.0.1" port={front}; {flow} authentication {{ user "test" uuid-file="{uuid}"; }}; tls {{ reality {{ private-key-file "{path/'secret'}"; {credentials} server-name "localhost"; short-id "0102030405060708"; fallback host="localhost" port={cover.getsockname()[1]}; }}; }}; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
     cfg={'log':{'level':'warn'},'inbounds':[{'type':'socks','listen':'127.0.0.1','listen_port':socks}],
@@ -65,7 +71,7 @@ routing {{ final "direct"; }}
             'tls':{'enabled':True,'server_name':'localhost','utls':{'enabled':True,'fingerprint':'chrome'},'reality':{'enabled':True,'public_key':public64,'short_id':'0102030405060708'}}}]}
     if vision: cfg['outbounds'][0]['flow']='xtls-rprx-vision'
     if xray:
-        binary=pathlib.Path('/tmp/nexus-xray-bin/main')
+        binary=pathlib.Path(os.environ.get('XRAY_BIN') or shutil.which('xray') or 'xray')
         version=subprocess.run(['go','version','-m',binary],check=True,capture_output=True,text=True).stdout
         if '\tmod\tgithub.com/xtls/xray-core\tv1.260327.0\th1:g4TzxMwyPrxslZh6uD+FiG3lXKTrnNO+b4ky2OhogHE=' not in version: raise RuntimeError('unexpected Xray version')
         user={'id':'00010203-0405-0607-0809-0a0b0c0d0e0f','encryption':'none'}

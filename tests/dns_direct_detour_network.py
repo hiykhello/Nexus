@@ -34,7 +34,7 @@ def verify(binary, fixture, protocol, host, fast_open=False):
         with upstream(fixture, root, protocol, host) as (port, cert, observation):
             if protocol == "tls":
                 write_config(config, observation, front, listen)
-                source = config.read_text().replace('outbounds { direct "direct"; }', 'outbound "egress" type="direct"')
+                source = config.read_text().replace('outbounds { direct "direct"; }', 'outbounds { outbound "egress" type="direct"; }')
                 source = source.replace('final "direct"', 'final "egress"')
                 source = source.replace(f'ca-file="{cert}"', f'ca-file="{cert}" detour="egress"')
                 source = source.replace('final "protected"', 'disable-cache #true\n    final "protected"')

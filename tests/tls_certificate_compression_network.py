@@ -27,12 +27,16 @@ def check(binary, peer, root, fingerprint, algorithm, expected, name="localhost"
         config = root / "trojan.kdl"
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="trojan" {{
-    server host="127.0.0.1" port={listener.getsockname()[1]};
-    authentication {{ password-file "{password}"; }}
-    tls {{ server-name "{name}"; ca-file "{root / 'cert'}"; fingerprint "{fingerprint}"; verify #true; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="trojan" {{
+      server host="127.0.0.1" port={listener.getsockname()[1]};
+      authentication {{ password-file "{password}"; }}
+      tls {{ server-name "{name}"; ca-file "{root / 'cert'}"; fingerprint "{fingerprint}"; verify #true; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')
@@ -77,12 +81,16 @@ def check_quic(binary, peer, root, fingerprint, algorithm, host="127.0.0.1", cip
         config = root / "hy2.kdl"
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="hysteria2" {{
-    server host="{host}" port={listener.getsockname()[1]};
-    authentication {{ password-file "{password}"; }}
-    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; fingerprint "{fingerprint}"; verify #true; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="hysteria2" {{
+      server host="{host}" port={listener.getsockname()[1]};
+      authentication {{ password-file "{password}"; }}
+      tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; fingerprint "{fingerprint}"; verify #true; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

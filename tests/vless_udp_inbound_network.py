@@ -39,12 +39,16 @@ def check(cli, root, ordered):
     conf = root / "server.kdl"
     conf.write_text(f'''schema-version 1
 role "server"
-inbound "edge" type="vless" {{
-    listen host="127.0.0.1" port={port}
-    authentication {{ user "test" uuid-file="{root / 'uuid'}"; }}
-    tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+inbounds {{
+  inbound "edge" type="vless" {{
+      listen host="127.0.0.1" port={port}
+      authentication {{ user "test" uuid-file="{root / 'uuid'}"; }}
+      tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ {program}final "direct"; }}
 ''')
     tls = ssl.create_default_context(cafile=root / "cert")

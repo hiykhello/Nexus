@@ -218,14 +218,18 @@ def run_e2e(nexus_bin):
             stls_srv_cfg = root / "stls_srv.kdl"
             stls_srv_cfg.write_text(f'''schema-version 1
 role "server"
-inbound "stls-in" type="shadowtls" {{
-    listen host="127.0.0.1" port={stls_listen_port}
-    handshake host="127.0.0.1" port={cover_port}
-    target host="127.0.0.1" port={tcp_port}
-    strict-tls13 #true
-    authentication {{ user "u1" password-file="{pass_f}"; }}
+inbounds {{
+  inbound "stls-in" type="shadowtls" {{
+      listen host="127.0.0.1" port={stls_listen_port}
+      handshake host="127.0.0.1" port={cover_port}
+      target host="127.0.0.1" port={tcp_port}
+      strict-tls13 #true
+      authentication {{ user "u1" password-file="{pass_f}"; }}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
             s_proc, s_port = launch_nexus(nexus_bin, stls_srv_cfg, "ShadowTLS listening on ")
@@ -236,13 +240,17 @@ routing {{ final "direct"; }}
                 stls_cli_cfg = root / f"stls_cli_{fp}.kdl"
                 stls_cli_cfg.write_text(f'''schema-version 1
 role "client"
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={socks_listen_port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "stls" type="shadowtls" {{
-    server host="127.0.0.1" port={s_port}
-    strict-tls13 #true
-    authentication {{ password-file "{pass_f}"; }}
-    tls {{ server-name "localhost"; ca-file "{cert}"; fingerprint "{fp}"; verify #true; }}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={socks_listen_port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "stls" type="shadowtls" {{
+      server host="127.0.0.1" port={s_port}
+      strict-tls13 #true
+      authentication {{ password-file "{pass_f}"; }}
+      tls {{ server-name "localhost"; ca-file "{cert}"; fingerprint "{fp}"; verify #true; }}
+  }}
 }}
 routing {{ final "stls"; }}
 ''')
@@ -270,13 +278,17 @@ routing {{ final "stls"; }}
             tuic_srv_cfg = root / "tuic_srv.kdl"
             tuic_srv_cfg.write_text(f'''schema-version 1
 role "server"
-inbound "tuic-in" type="tuic" {{
-    listen host="127.0.0.1" port={tuic_listen_port}
-    congestion-control "bbr"
-    authentication {{ user "u1" uuid-file="{uuid_f}" password-file="{pass_f}"; }}
-    tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
+inbounds {{
+  inbound "tuic-in" type="tuic" {{
+      listen host="127.0.0.1" port={tuic_listen_port}
+      congestion-control "bbr"
+      authentication {{ user "u1" uuid-file="{uuid_f}" password-file="{pass_f}"; }}
+      tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
             t_proc, t_port = launch_nexus(nexus_bin, tuic_srv_cfg, "TUIC listening on ")
@@ -286,13 +298,17 @@ routing {{ final "direct"; }}
             tuic_cli_cfg = root / "tuic_cli.kdl"
             tuic_cli_cfg.write_text(f'''schema-version 1
 role "client"
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={tuic_socks_port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "tuic-out" type="tuic" {{
-    server host="127.0.0.1" port={t_port}
-    congestion-control "bbr"
-    authentication {{ uuid-file "{uuid_f}"; password-file "{pass_f}"; }}
-    tls {{ server-name "localhost"; ca-file "{cert}"; fingerprint "firefox"; verify #true; }}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={tuic_socks_port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "tuic-out" type="tuic" {{
+      server host="127.0.0.1" port={t_port}
+      congestion-control "bbr"
+      authentication {{ uuid-file "{uuid_f}"; password-file "{pass_f}"; }}
+      tls {{ server-name "localhost"; ca-file "{cert}"; fingerprint "firefox"; verify #true; }}
+  }}
 }}
 routing {{ final "tuic-out"; }}
 ''')
@@ -310,14 +326,18 @@ routing {{ final "tuic-out"; }}
             mq_srv_cfg = root / "mq_srv.kdl"
             mq_srv_cfg.write_text(f'''schema-version 1
 role "server"
-inbound "masque-in" type="masque" {{
-    listen host="127.0.0.1" port={mq_listen_port}
-    authority "localhost"
-    authentication {{ bearer-file "{bearer_f}"; }}
-    tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
-    allow cidr="127.0.0.0/8" first-port=1 last-port=65535
+inbounds {{
+  inbound "masque-in" type="masque" {{
+      listen host="127.0.0.1" port={mq_listen_port}
+      authority "localhost"
+      authentication {{ bearer-file "{bearer_f}"; }}
+      tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
+      allow cidr="127.0.0.0/8" first-port=1 last-port=65535
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
             m_proc, m_port = launch_nexus(nexus_bin, mq_srv_cfg, "MASQUE listening on ")
@@ -327,13 +347,17 @@ routing {{ final "direct"; }}
             mq_cli_cfg = root / "mq_cli.kdl"
             mq_cli_cfg.write_text(f'''schema-version 1
 role "client"
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={mq_socks_port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "mq-out" type="masque" {{
-    server host="127.0.0.1" port={m_port}
-    authority "localhost"
-    authentication {{ bearer-file "{bearer_f}"; }}
-    tls {{ server-name "localhost"; ca-file "{cert}"; fingerprint "safari"; verify #true; }}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={mq_socks_port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "mq-out" type="masque" {{
+      server host="127.0.0.1" port={m_port}
+      authority "localhost"
+      authentication {{ bearer-file "{bearer_f}"; }}
+      tls {{ server-name "localhost"; ca-file "{cert}"; fingerprint "safari"; verify #true; }}
+  }}
 }}
 routing {{ final "mq-out"; }}
 ''')

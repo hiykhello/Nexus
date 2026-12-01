@@ -102,7 +102,6 @@ export namespace cli {
 
     class RuleFileInput {
         std::filesystem::path config_path_;
-        std::filesystem::path cache_dir_;
         std::map<std::string,std::string,std::less<>> files_;
         std::map<std::string,std::shared_ptr<rules::MmapMatcher const>,std::less<>> mmaps_;
         bool allow_unfetched_remote_=false;
@@ -110,8 +109,6 @@ export namespace cli {
         explicit RuleFileInput(std::string_view config_path,bool allow_unfetched_remote=false)
             : config_path_(config_path),allow_unfetched_remote_(allow_unfetched_remote) {}
         auto seed(std::string key,std::string content) -> void { files_.insert_or_assign(std::move(key),std::move(content)); }
-        auto set_cache_dir(std::filesystem::path dir) -> void { cache_dir_=std::move(dir); }
-        [[nodiscard]] auto cache_dir() const noexcept -> std::filesystem::path const& { return cache_dir_; }
         [[nodiscard]] auto allows_unfetched_remote() const noexcept -> bool { return allow_unfetched_remote_; }
         [[nodiscard]] auto read(std::string const& path) -> std::expected<std::string_view,std::string>;
         [[nodiscard]] auto open_mapped(std::string const& path,
@@ -121,12 +118,10 @@ export namespace cli {
     struct RouteFiles {
         std::vector<std::string> data;
         std::vector<std::shared_ptr<rules::MmapMatcher const>> data_mmaps;
-        std::vector<std::size_t> indices;
         std::vector<rules::ProgramRule> ordered;
         std::vector<std::pair<std::string, std::vector<std::string>>> tun_cidrs;
     };
 
-    [[nodiscard]] auto relay_rule_format(config::RuleFormat format) noexcept -> relay::RuleFormat;
     [[nodiscard]] auto rule_input_format(config::RuleFormat format) noexcept -> rules::InputFormat;
 
     struct ProjectedRoutes {

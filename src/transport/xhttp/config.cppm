@@ -62,7 +62,7 @@ export namespace xhttp {
         auto operator==(Profile const&) const -> bool = default;
     };
 
-    // The pinned Xray reference defaults ordinary HTTP to packet-up and
+    // Ordinary HTTP defaults to packet-up and
     // selects streaming modes for REALITY according to downlink topology.
     [[nodiscard]] constexpr auto select_mode(Mode mode,HttpVersion version,bool reality,bool separate) noexcept -> Mode {
         if (mode!=Mode::automatic) return mode;

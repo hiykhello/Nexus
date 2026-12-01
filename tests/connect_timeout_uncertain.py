@@ -28,10 +28,14 @@ with tempfile.TemporaryDirectory(prefix='nexus-timeout-route-') as directory, so
     config=root/'config.kdl'; config.write_text(f'''schema-version 1
 role "client"
 workers 2
-dns {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; }}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct" {{ connect-timeout-ms 800; }}
-outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={upstream.getsockname()[1]}; connect-timeout-ms 2200; method "2022-blake3-aes-128-gcm"; key-file "{key}"; }}
+dns {{ servers {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ connect-timeout-ms 800; }}
+  outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={upstream.getsockname()[1]}; connect-timeout-ms 2200; method "2022-blake3-aes-128-gcm"; key-file "{key}"; }}
+}}
 routing {{ rulesets {{ "by-ip" path="rules.kdl" format="kdl"; }}; rules {{ - rule-set="by-ip" to="edge"; }}; final "direct"; }}
 ''')
     process=subprocess.Popen([binary,'run','--config',config],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)

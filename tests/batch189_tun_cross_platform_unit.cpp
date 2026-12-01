@@ -23,7 +23,6 @@ import packet.tun_network_windows;
 import cli.tun_host;
 import cli.tun_enabled;
 import state.fakeip;
-import udp.direct;
 
 namespace {
     auto require(bool ok, std::string_view msg) -> void {
@@ -213,18 +212,6 @@ namespace {
         require(st.output_error.has_value() && !st2.output_error.has_value(),
             "non-temporary FdPump write error drops bad packet without wedging");
         ::close(sv[0]);
-
-        auto reject_cb = +[](int, void*) -> int { return EACCES; };
-        nexus_core_set_protect_fd_callback(reject_cb, nullptr);
-        udp::Direct4 d4(rules::Matcher{}, udp::Mapping::endpoint_independent,
-            udp::Filtering::endpoint_independent, udp::Limits{16, 4, 5000}, 1500);
-        std::vector<std::uint8_t> u4(29, 0);
-        u4[0] = 0x45; u4[3] = 29; u4[8] = 64; u4[9] = 17;
-        u4[12] = 10; u4[15] = 2; u4[16] = 198; u4[17] = 51; u4[18] = 100; u4[19] = 1;
-        u4[20] = 0x10; u4[21] = 0; u4[22] = 0x00; u4[23] = 53; u4[25] = 9;
-        auto sub = d4.submit(u4, 1);
-        require(!sub.has_value(), "udp::Direct4 honors protect_fd rejection");
-        nexus_core_set_protect_fd_callback(nullptr, nullptr);
 
         // NEXUS_TUN_FD_SOCK SCM_RIGHTS handoff end-to-end test.
         auto sock_path = std::filesystem::temp_directory_path() /

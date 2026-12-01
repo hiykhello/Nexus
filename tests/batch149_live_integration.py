@@ -152,24 +152,30 @@ def test_149_1_socks4(tmp: pathlib.Path, echo_port: int) -> None:
     cfg_srv, cfg_cli = tmp / "s4_srv.kdl", tmp / "s4_cli.kdl"
     cfg_srv.write_text(f'''schema-version 1
 role "client"
-inbound "open" type="socks5" {{ listen host="127.0.0.1" port={p_open}; authentication "none"; }}
-inbound "locked" type="socks5" {{ listen host="127.0.0.1" port={p_auth}; authentication "password" username="u1" password-file="{pw}"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "open" type="socks5" {{ listen host="127.0.0.1" port={p_open}; authentication "none"; }}
+  inbound "locked" type="socks5" {{ listen host="127.0.0.1" port={p_auth}; authentication "password" username="u1" password-file="{pw}"; }}
+}}
+outbounds {{ outbound "direct" type="direct"; }}
 routing {{ final "direct"; }}
 ''')
     cfg_cli.write_text(f'''schema-version 1
 role "client"
-inbound "in4" type="socks5" {{ listen host="127.0.0.1" port={p_c4}; authentication "none"; }}
-inbound "in4a" type="socks5" {{ listen host="127.0.0.1" port={p_c4a}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "up4" type="socks4" {{ server host="127.0.0.1" port={p_open}; userid "alice"; }}
-outbound "up4a" type="socks4a" {{ server host="127.0.0.1" port={p_open}; userid "bob"; }}
+inbounds {{
+  inbound "in4" type="socks5" {{ listen host="127.0.0.1" port={p_c4}; authentication "none"; }}
+  inbound "in4a" type="socks5" {{ listen host="127.0.0.1" port={p_c4a}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "up4" type="socks4" {{ server host="127.0.0.1" port={p_open}; userid "alice"; }}
+  outbound "up4a" type="socks4a" {{ server host="127.0.0.1" port={p_open}; userid "bob"; }}
+}}
 routing {{
-    rules sniff-timeout-ms=500 unknown="skip" udp=#false {{
-        - action="route" outbound="up4" {{ inbound "in4"; }}
-        - action="route" outbound="up4a" {{ inbound "in4a"; }}
-    }}
-    final "direct"
+  rules sniff-timeout-ms=500 unknown="skip" udp=#false {{
+    - action="route" outbound="up4" {{ inbound "in4"; }}
+    - action="route" outbound="up4a" {{ inbound "in4a"; }}
+  }}
+  final "direct"
 }}
 ''')
     ps, pc = start_nexus(cfg_srv), start_nexus(cfg_cli)
@@ -201,14 +207,14 @@ def test_149_2_fixed_udp(tmp: pathlib.Path, udp_port: int) -> None:
     p_fudp, cfg = free_port(socket.SOCK_DGRAM), tmp / "fixed_udp.kdl"
     cfg.write_text(f'''schema-version 1
 role "client"
-inbound "fudp" type="fixed-udp" {{ listen host="127.0.0.1" port={p_fudp}; target host="127.0.0.1" port={udp_port}; idle-timeout-ms 5000; }}
-outbound "direct" type="direct"
+inbounds {{ inbound "fudp" type="fixed-udp" {{ listen host="127.0.0.1" port={p_fudp}; target host="127.0.0.1" port={udp_port}; idle-timeout-ms 5000; }}; }}
+outbounds {{ outbound "direct" type="direct"; }}
 routing {{
-    rules sniff-timeout-ms=500 unknown="skip" udp=#true {{
-        - action="route-options" udp-adaptive-timeout=#true {{ network "udp"; }}
-        - action="route" outbound="direct" {{ network "udp"; }}
-    }}
-    final "direct"
+  rules sniff-timeout-ms=500 unknown="skip" udp=#true {{
+    - action="route-options" udp-adaptive-timeout=#true {{ network "udp"; }}
+    - action="route" outbound="direct" {{ network "udp"; }}
+  }}
+  final "direct"
 }}
 ''')
     proc = start_nexus(cfg)
@@ -239,24 +245,16 @@ def test_149_3_trojan_anytls_transports(tmp: pathlib.Path, cert: pathlib.Path, k
             srv_kdl, cli_kdl = tmp / f"{proto}_{tname}_srv.kdl", tmp / f"{proto}_{tname}_cli.kdl"
             srv_kdl.write_text(f'''schema-version 1
 role "server"
-inbound "in" type="{proto}" {{
-    listen host="127.0.0.1" port={p_srv}
-    authentication {{ user "u1" password-file="{pw}"; }}
-    tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
-    {tblock}
-}}
-outbound "direct" type="direct"
+inbounds {{ inbound "in" type="{proto}" {{ listen host="127.0.0.1" port={p_srv}; authentication {{ user "u1" password-file="{pw}"; }}; tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}; {tblock}; }}; }}
+outbounds {{ outbound "direct" type="direct"; }}
 routing {{ final "direct"; }}
 ''')
             cli_kdl.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={p_cli}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "up" type="{proto}" {{
-    server host="127.0.0.1" port={p_srv}
-    authentication {{ password-file "{pw}"; }}
-    tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}
-    {tblock}
+inbounds {{ inbound "local" type="socks5" {{ listen host="127.0.0.1" port={p_cli}; authentication "none"; }}; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "up" type="{proto}" {{ server host="127.0.0.1" port={p_srv}; authentication {{ password-file="{pw}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}; {tblock}; }}
 }}
 routing {{ final "up"; }}
 ''')
@@ -287,15 +285,17 @@ def test_149_4_snell_v5(tmp: pathlib.Path, echo_port: int) -> None:
     srv_kdl, cli_kdl = tmp / "snell_srv.kdl", tmp / "snell_cli.kdl"
     srv_kdl.write_text(f'''schema-version 1
 role "server"
-inbound "sn" type="snell" {{ listen host="127.0.0.1" port={p_srv}; version 5; psk-file "{psk}"; replay-window-seconds 60; }}
-outbound "direct" type="direct"
+inbounds {{ inbound "sn" type="snell" {{ listen host="127.0.0.1" port={p_srv}; version 5; psk-file "{psk}"; replay-window-seconds 60; }}; }}
+outbounds {{ outbound "direct" type="direct"; }}
 routing {{ final "direct"; }}
 ''')
     cli_kdl.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={p_cli}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "up" type="snell" {{ server host="127.0.0.1" port={p_srv}; version 5; psk-file "{psk}"; }}
+inbounds {{ inbound "local" type="socks5" {{ listen host="127.0.0.1" port={p_cli}; authentication "none"; }}; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "up" type="snell" {{ server host="127.0.0.1" port={p_srv}; version 5; psk-file "{psk}"; }}
+}}
 routing {{ final "up"; }}
 ''')
     ps, pc = start_nexus(srv_kdl), start_nexus(cli_kdl)
@@ -352,23 +352,16 @@ def test_149_5_hy2_port_hopping(tmp: pathlib.Path, cert: pathlib.Path, key: path
     srv_kdl, cli_kdl = tmp / "hy2_srv.kdl", tmp / "hy2_cli.kdl"
     srv_kdl.write_text(f'''schema-version 1
 role "server"
-inbound "hy" type="hysteria2" {{
-    listen host="127.0.0.1" port={p_hy2_srv}
-    authentication {{ user "u1" password-file="{pw}"; }}
-    tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
-}}
-outbound "direct" type="direct"
+inbounds {{ inbound "hy" type="hysteria2" {{ listen host="127.0.0.1" port={p_hy2_srv}; authentication {{ user "u1" password-file="{pw}"; }}; tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}; }}; }}
+outbounds {{ outbound "direct" type="direct"; }}
 routing {{ final "direct"; }}
 ''')
     cli_kdl.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={p_cli}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "up" type="hysteria2" {{
-    server host="127.0.0.1" port={hop_ports[0]}
-    authentication {{ password-file "{pw}"; }}
-    tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}
-    quic {{ ports "{hop_ports[0]}-{hop_ports[-1]}"; hop-interval-ms 600; }}
+inbounds {{ inbound "local" type="socks5" {{ listen host="127.0.0.1" port={p_cli}; authentication "none"; }}; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "up" type="hysteria2" {{ server host="127.0.0.1" port={hop_ports[0]}; authentication {{ password-file "{pw}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}; quic {{ ports "{hop_ports[0]}-{hop_ports[-1]}"; hop-interval-ms 600; }}; }}
 }}
 routing {{ final "up"; }}
 ''')
@@ -409,8 +402,8 @@ def test_149_6_dashboard_root(tmp: pathlib.Path) -> None:
     cfg.write_text(f'''schema-version 1
 role "client"
 control http-listen="127.0.0.1:{p_http}" bearer-token-file="{tok_file}" dashboard-root="{dash}" metrics=#true
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={p_socks}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{ inbound "local" type="socks5" {{ listen host="127.0.0.1" port={p_socks}; authentication "none"; }}; }}
+outbounds {{ outbound "direct" type="direct"; }}
 routing {{ final "direct"; }}
 ''')
     proc = start_nexus(cfg)
@@ -438,20 +431,18 @@ def test_149_7_rule_explain(tmp: pathlib.Path) -> None:
     cfg.write_text('''schema-version 1
 role "client"
 dns {
-    server "dns-local" type="udp" host="127.0.0.1" port=5353
-    server "dns-remote" type="udp" host="127.0.0.1" port=5354
-    rule domain-suffix="example.com" server="dns-remote"
-    final "dns-local"
+  servers { server "dns-local" type="udp" host="127.0.0.1" port=5353; server "dns-remote" type="udp" host="127.0.0.1" port=5354; }
+  rules { - domain-suffix="example.com" server="dns-remote"; }
+  final "dns-local"
 }
-inbound "local" type="socks5" { listen host="127.0.0.1" port=1080; authentication "none"; }
-outbound "direct" type="direct"
-outbound "proxy" type="socks5" { server host="127.0.0.1" port=1081; }
+inbounds { inbound "local" type="socks5" { listen host="127.0.0.1" port=1080; authentication "none"; }; }
+outbounds { outbound "direct" type="direct"; outbound "proxy" type="socks5" { server host="127.0.0.1" port=1081; }; }
 routing {
-    rules sniff-timeout-ms=500 unknown="skip" udp=#true {
-        - action="route-options" udp-adaptive-timeout=#true { network "udp"; }
-        - action="route" outbound="proxy" { domain-suffix "example.com"; }
-    }
-    final "direct"
+  rules sniff-timeout-ms=500 unknown="skip" udp=#true {
+    - action="route-options" udp-adaptive-timeout=#true { network "udp"; }
+    - action="route" outbound="proxy" { domain-suffix "example.com"; }
+  }
+  final "direct"
 }
 ''')
     def run_ex(*args: str) -> subprocess.CompletedProcess[str]:

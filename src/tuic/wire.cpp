@@ -12,12 +12,6 @@ namespace tuic {
         auto read_u16(std::span<std::uint8_t const> src) noexcept -> std::uint16_t {
             return static_cast<std::uint16_t>((static_cast<std::uint16_t>(src[0]) << 8) | src[1]);
         }
-        auto valid_header_version_cmd(std::span<std::uint8_t const> input, Command expected) noexcept -> WireError {
-            if (input.size() < 2) return WireError::incomplete;
-            if (input[0] != version) return WireError::unsupported_version;
-            if (input[1] != static_cast<std::uint8_t>(expected)) return WireError::unsupported_command;
-            return static_cast<WireError>(-1);
-        }
     }
 
     auto parse_uuid(std::string_view text) noexcept -> std::optional<std::array<std::uint8_t, 16>> {

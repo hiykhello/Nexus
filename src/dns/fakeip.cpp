@@ -1,5 +1,6 @@
 module dns.fakeip;
 import std;
+import containers.swiss_group;
 namespace dns {
     namespace {
         auto canonicalize_to(std::string_view input,std::array<char,255>& storage) noexcept
@@ -18,12 +19,8 @@ namespace dns {
         }
     }
     auto FakeIpPool::forward_hash(std::uint64_t view,std::string_view domain) noexcept -> std::size_t {
-        std::uint64_t h=14695981039346656037ull^(view*0x9e3779b97f4a7c15ull);
-        for (unsigned char c:domain) { h^=c; h*=1099511628211ull; }
-        h^=h>>33;
-        h*=0xff51afd7ed558ccdull;
-        h^=h>>33;
-        return static_cast<std::size_t>(h);
+        return static_cast<std::size_t>(containers::mul_mix64(
+            containers::fast_hash_u64(view),containers::fast_hash_bytes(domain)));
     }
     auto FakeIpPool::index_find(std::uint64_t view,std::string_view domain) const noexcept
         -> std::optional<std::size_t> {

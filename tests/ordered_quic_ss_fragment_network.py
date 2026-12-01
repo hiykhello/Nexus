@@ -80,8 +80,12 @@ class Scenario:
         path.write_text(f'''schema-version 1
 role "server"
 workers 2
-inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={self.front}; method "2022-blake3-aes-128-gcm"; key-file "{self.root / 'key'}"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={self.front}; method "2022-blake3-aes-128-gcm"; key-file "{self.root / 'key'}"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{ servers {{ udp "resolver" host="127.0.0.1" port={self.dns.port}; }}; final "resolver"; strategy "ipv4_only"; disable-cache #true; }}
 routing {{ rulesets {{ "name" path="rule.kdl" format="kdl"; }}; rules sniff-timeout-ms= udp=#false{timeout} unknown="skip" udp=#true {{ {'; '.join(rules)}; }}; final "direct"; }}
 ''')

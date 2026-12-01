@@ -4,6 +4,7 @@ import capy;
 import corosio;
 import rules;
 import relay.dns_state;
+import platform.network_state;
 
 namespace relay {
     auto OutboundContext::prewarm_allowed() const noexcept -> bool {
@@ -215,12 +216,29 @@ namespace relay {
             }
         }
     }
-    auto Server::reap_outbound_contexts() noexcept -> void {
+    auto Server::reap_outbound_contexts(platform::network::Snapshot const* prev,
+        platform::network::Snapshot const* curr) noexcept -> void {
         if (!outbound_contexts_started) return;
         auto const& factories=borrowed_outbounds ? *borrowed_outbounds : outbounds;
+        auto should_reap=[&](std::size_t idx) noexcept -> bool {
+            if (!prev || !curr) return true;
+            std::size_t cur=idx;
+            for (std::size_t hops=0;hops<factories.size() && factories[cur].detour && *factories[cur].detour<factories.size();++hops)
+                cur=*factories[cur].detour;
+            auto const& leaf=factories[cur];
+            auto pin=leaf.pinned_egress;
+            if (!pin.pinned() && leaf.detour_direct) pin=PinnedEgress::from(direct_tcp_options.binding);
+            if (!pin.pinned()) return true;
+            if (pin.network_namespace || pin.routing_mark_only) return false;
+            platform::network::EgressResetScope scope{};
+            scope.bind_interface=pin.bind_interface;
+            scope.interface_index=pin.interface_index;
+            try { return platform::network::egress_scope_changed(*prev,*curr,scope); }
+            catch (...) { return false; }
+        };
         for(auto idx : outbound_context_order) {
             auto const& factory=factories[idx];
-            if(factory.reap_context)factory.reap_context(context);
+            if(factory.reap_context && should_reap(idx))factory.reap_context(context);
         }
     }
     auto Server::outbound_contexts_quiesced() const noexcept -> bool {

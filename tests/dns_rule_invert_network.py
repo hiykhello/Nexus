@@ -57,13 +57,19 @@ inbounds {{
  socks5 "bob" {{ listen host="127.0.0.1" port={ports[2]}; authentication "password" username="bob" password-file="{password}"; }}
  {ss}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{
- server "first" type="udp" host="127.0.0.1" port={dns.port}
- rule domain="protected.test" auth-user="alice" invert=#true action="reject"
- rule action="route-options" disable-cache=#true
- rule action="route" server="first"
+ servers {{
+   server "first" type="udp" host="127.0.0.1" port={dns.port}
+ }}
+ rules {{
+   - domain="protected.test" auth-user="alice" invert=#true action="reject"
+   - action="route-options" disable-cache=#true
+   - action="route" server="first"
+ }}
  strategy "ipv4_only"
 }}
 ''')

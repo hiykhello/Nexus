@@ -23,6 +23,7 @@ export namespace dns {
             std::optional<Response> response;
             std::optional<std::vector<rules::ProgramAddress>> addresses;
             bool ready=false,ttl_changed=false;
+            std::size_t server=0;
         };
         struct Armed {std::size_t index;ResponseStep step;};
         std::span<ResponseRule const> rules_;
@@ -36,6 +37,7 @@ export namespace dns {
         std::array<std::optional<Armed>,64> armed_{};
         std::optional<Ticket> anonymous_;
         std::optional<Ticket> selected_;
+        std::optional<std::size_t> nodata_ip_server_,selected_server_;
         std::optional<ResponseStep> held_;
         Race race_;
         static constexpr std::size_t max_response_bytes=2*1024*1024;
@@ -69,7 +71,7 @@ export namespace dns {
         }
         auto start(ResponseStep step,bool bind) noexcept -> std::expected<Event,ResponseProgramError> {
             auto ticket=race_.start();if(!ticket)return std::unexpected(ResponseProgramError::resource_limit);
-            auto& item=slots_[ticket->index];item.ticket=*ticket;
+            auto& item=slots_[ticket->index];item.ticket=*ticket;item.server=step.server;
             if(bind) {
                 item.tag=step.response_tag;
                 if(item.tag) {
@@ -103,13 +105,19 @@ export namespace dns {
             -> std::expected<std::optional<rules::Matcher::Truth>,ResponseProgramError> {
             std::optional<std::vector<rules::ProgramAddress>> unused;
             auto before=item && item->addresses ? item->addresses->capacity() : 0;
+            bool nodata_miss=false;
             auto result=response_rule_truth(rule,name,type,context,item && item->response ? &*item->response : nullptr,item ? item->addresses : unused,
-                nullptr,nullptr,max_response_bytes-bytes_);
+                nullptr,nullptr,max_response_bytes-bytes_,&nodata_miss);
             auto after=item && item->addresses ? item->addresses->capacity() : 0;
             if(after>before) {
                 auto count=after-before;
                 if(count>(max_response_bytes-bytes_)/sizeof(rules::ProgramAddress))return std::unexpected(ResponseProgramError::resource_limit);
                 bytes_+=count*sizeof(rules::ProgramAddress);
+            }
+            if(result && nodata_miss && item && (type==1 || type==28)) {
+                bool matched=*result && **result==rules::Matcher::Truth::yes;
+                if((!rule.invert && !matched) || (rule.invert && matched && rule.action==ResponseAction::route))
+                    nodata_ip_server_=item->server;
             }
             return result;
         }
@@ -139,6 +147,8 @@ export namespace dns {
             if(!terminal_ || selected_!=ticket || !item || !item->response)return {};
             auto result=std::move(item->response);item->response.reset();return result;
         }
+        [[nodiscard]] auto nodata_ip_server() const noexcept -> std::optional<std::size_t> { return nodata_ip_server_; }
+        [[nodiscard]] auto selected_server() const noexcept -> std::optional<std::size_t> { return selected_server_; }
         auto next(std::string_view name,std::uint16_t type,policy::DnsContext const& context={}) noexcept
             -> std::expected<Event,ResponseProgramError> {
             if(terminal_ || (!modes_.empty() && modes_.size()!=rules_.size()))return std::unexpected(ResponseProgramError::invalid_state);
@@ -170,7 +180,7 @@ export namespace dns {
                         if(!selected)selected=find(step.response_tag);
                         auto* item=selected ? slot(*selected) : nullptr;
                         if(!item || !item->response)return std::unexpected(ResponseProgramError::missing_response);
-                        selected_=selected;
+                        selected_=selected;selected_server_=item->server;
                     }
                     terminal_=true;return Event{Kind::commit,step,selected};
                 }

@@ -21,12 +21,16 @@ def config(root, front, quota, ordered):
 role "client"
 workers 2
 control socket="{root / 'control'}"
-inbound "local" type="mixed" {{
- listen host="127.0.0.1" port={front}
- authentication "password" username="alice" password-file="{root / 'alice'}"
- user-limits {{ user "alice" byte-quota={quota}; }}
+inbounds {{
+  inbound "local" type="mixed" {{
+   listen host="127.0.0.1" port={front}
+   authentication "password" username="alice" password-file="{root / 'alice'}"
+   user-limits {{ user "alice" byte-quota={quota}; }}
+  }}
 }}
-outbound "direct" type="direct" {{ tcp-fast-open #true; }}
+outbounds {{
+  outbound "direct" type="direct" {{ tcp-fast-open #true; }}
+}}
 routing {{
  {program}
  final "direct"

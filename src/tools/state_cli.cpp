@@ -1,7 +1,6 @@
 import std;
 import cli.route_files;
 import config;
-import rulefile;
 import state.dns_cache;
 import state.ruleset_cache;
 import state.maintenance;

@@ -9,9 +9,7 @@ ss-udp-runtime = { path = "../udp-runtime", default-features = false }
 relay-runtime = { path = "../relay", default-features = false }
 
 [features]
-default = ["standard-proxy"]
 dns-response = { implies = ["relay-runtime/dns-response", "ss-udp-runtime/dns-response", "dns-group-core/dns-response"], defines = ["NEXUS_DNS_RESPONSE"] }
-standard-proxy = ["relay-runtime/dns-standard", "relay-runtime/request-standard"]
 
 [build]
 sources = ["udp_group.cppm", "udp_coordinator.cppm"]

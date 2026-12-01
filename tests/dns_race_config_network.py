@@ -33,15 +33,21 @@ role "server"
 workers 2
 inbounds {{ socks5 "local" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
  shadowsocks "ss" {{ listen host="127.0.0.1" port={ss_port}; method "2022-blake3-aes-128-gcm"; key-file "{key_file}"; }} }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{ listen host="127.0.0.1" port={dns_port};
- server "slow" type="udp" host="127.0.0.1" port={slow.port};
- server "fast" type="udp" host="127.0.0.1" port={fast.port};
- rule action="evaluate" server="slow" tag="slow";
- rule match-response="slow" race=#true action="respond";
- rule action="evaluate" server="fast" tag="fast" speculative=#true;
- rule match-response="fast" race=#true action="respond";
+ servers {{
+   server "slow" type="udp" host="127.0.0.1" port={slow.port};
+   server "fast" type="udp" host="127.0.0.1" port={fast.port};
+ }}
+ rules {{
+   - action="evaluate" server="slow" tag="slow";
+   - match-response="slow" race=#true action="respond";
+   - action="evaluate" server="fast" tag="fast" speculative=#true;
+   - match-response="fast" race=#true action="respond";
+ }}
  strategy "ipv4_only"; disable-cache #true;
 }}
 '''
@@ -51,10 +57,10 @@ dns {{ listen host="127.0.0.1" port={dns_port};
                 text.replace('race=#true action="respond"', 'race=#true speculative=#true action="respond"', 1),
                 text.replace('speculative=#true;', 'speculative="yes";'),
                 text.replace('race=#true action="respond"', 'race=#true action="evaluate" server="slow"', 1)]
-    variants.append(text.replace(' rule action="evaluate" server="slow" tag="slow";',
-        ' rule action="evaluate" server="slow";\n' * 33 + ' rule action="evaluate" server="slow" tag="slow";'))
-    variants.append(text.replace(' rule match-response="slow" race=#true action="respond";',
-        ' rule match-response="slow" race=#true action="respond";\n' * 65))
+    variants.append(text.replace('   - action="evaluate" server="slow" tag="slow";',
+        '   - action="evaluate" server="slow";\n' * 33 + '   - action="evaluate" server="slow" tag="slow";'))
+    variants.append(text.replace('   - match-response="slow" race=#true action="respond";',
+        '   - match-response="slow" race=#true action="respond";\n' * 65))
     for variant in variants:
         invalid.write_text(variant)
         result = subprocess.run([str(binary), 'run', '--config', str(invalid)], capture_output=True, timeout=5)

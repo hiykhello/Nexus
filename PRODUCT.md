@@ -36,7 +36,7 @@ Nexus is built from scratch in C++26 Modules (`corosio` + `ngcpp/proxy`, custom 
 
 - **Product name:** Nexus
 - **Existing brand mark:** `desktop/ui/icons/nexus-prism.svg` and Android adaptive launcher / notification icons (`android/app/src/main/res/drawable/ic_launcher_foreground.xml`, `android/core-bridge/src/main/res/drawable/ic_nexus_notification.xml`).
-- **Standing category-canon commitment:** Modern flagship proxy-client Bento card console calibrated to the craft bar of `Clash Verge Rev` and `FlClash` — crisp single-level proportional cards (`10px–12px`) on a distinct cool-slate/obsidian canvas ground, continuous user-adjustable window/surface transparency (`Theme.window-opacity` / `surfaceAlpha`), and full-capability server, subscription group, routing, DNS, and inbound configuration workflows.
+- **Standing category-canon commitment:** Modern flagship proxy-client Bento card console — crisp single-level proportional cards (`10px–12px`) on a distinct cool-slate/obsidian canvas ground, continuous user-adjustable window/surface transparency (`Theme.window-opacity` / `surfaceAlpha`), and full-capability server, subscription group, routing, DNS, and inbound configuration workflows.
 
 ## Evidence on Hand
 

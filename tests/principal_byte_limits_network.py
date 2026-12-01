@@ -10,7 +10,8 @@ import time
 from anytls_network import Origin
 from anytls_test_peer import Peer, address, datagram
 from dns_rule_support import Echo, free_port, nexus_process
-from principal_limits_network import REVISION, shadowsocks, tls_peer, usage
+from principal_limits_network import shadowsocks, tls_peer, usage
+from singbox_version import require_singbox_version
 from proxy_listener_reload_network import reload
 from udp_bind_port_network import certificate
 
@@ -49,13 +50,17 @@ role "server"
 workers 2
 shutdown-grace-ms 10000
 control socket="{control}"
-inbound "edge" type="anytls" {{
- listen host="127.0.0.1" port={front}
- authentication {{ user "alice" password-file="{root / 'alice'}"; user "bob" password-file="{root / 'bob'}"; }}
- tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
- user-limits {{ user "alice" byte-quota={quota}; user "bob" bytes-per-second=100 burst-bytes=8; }}
+inbounds {{
+  inbound "edge" type="anytls" {{
+   listen host="127.0.0.1" port={front}
+   authentication {{ user "alice" password-file="{root / 'alice'}"; user "bob" password-file="{root / 'bob'}"; }}
+   tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+   user-limits {{ user "alice" byte-quota={quota}; user "bob" bytes-per-second=100 burst-bytes=8; }}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         replacement.replace(path)
@@ -109,14 +114,12 @@ if __name__ == "__main__":
             secret.chmod(0o600)
         certificate(root)
         if "--ss" in sys.argv[2:]:
-            version = subprocess.check_output(["sing-box", "version"], text=True)
-            assert f"Revision: {REVISION}" in version
+            require_singbox_version()
             for ordered in (False, True):
                 shadowsocks(binary, root, byte_limits=True, ordered=ordered)
                 print(f"SS-2022 shared TCP/native UDP quota passed, ordered={ordered}", flush=True)
         elif "--quic" in sys.argv[2:] or "--tls" in sys.argv[2:]:
-            version = subprocess.check_output(["sing-box", "version"], text=True)
-            assert f"Revision: {REVISION}" in version
+            require_singbox_version()
             cases = (("hysteria2", False), ("tuic", False), ("tuic", True)) if "--quic" in sys.argv[2:] else (
                 ("trojan", False), ("vless", False), ("vless-grpc", False))
             for protocol, over_stream in cases:

@@ -1,6 +1,5 @@
 module;
 #include <cerrno>
-#include <netinet/in.h>
 #include <sys/socket.h>
 #include <cstring>
 
@@ -76,33 +75,30 @@ namespace relay {
                 pos = 0;
                 end = rem;
             }
-            int const fd = session.client.native_handle();
+            auto const space = buf.size() - end;
+            int const fd = nonblock_hint ? session.client.native_handle() : -1;
             if (fd >= 0) {
                 for (;;) {
-                    ssize_t const r = ::recv(fd, buf.data() + end, buf.size() - end, MSG_DONTWAIT);
+                    ssize_t const r = ::recv(fd, buf.data() + end, space, MSG_DONTWAIT);
                     if (r > 0) {
-                        end += static_cast<std::size_t>(r);
+                        auto const got = static_cast<std::size_t>(r);
+                        end += got;
+                        nonblock_hint = (got == space);
                         session.touched = Clock::now();
                         co_return true;
                     }
                     if (r == 0) co_return false;
                     if (errno == EINTR) continue;
-                    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) { nonblock_hint = false; break; }
                     co_return false;
                 }
             }
             auto [error, n] = co_await session.client.read_some(
-                capy::mutable_buffer(buf.data() + end, buf.size() - end));
+                capy::mutable_buffer(buf.data() + end, space));
             if (error || n == 0) co_return false;
             end += n;
+            nonblock_hint = (n == space);
             session.touched = Clock::now();
-            co_return true;
-        }
-
-        auto HandshakeReader::ensure(std::size_t n) -> capy::task<bool> {
-            while (avail() < n) {
-                if (!co_await fill_some()) co_return false;
-            }
             co_return true;
         }
 
@@ -378,12 +374,11 @@ namespace relay {
             if (greeting.status == socks5::Status::invalid_version) { fail(); co_return false; }
             std::array<std::uint8_t, 2> selected{5, greeting.status == socks5::Status::accepted ? method : std::uint8_t{255}};
             if (!co_await write_all(session.client, selected, session) || selected[1] == 255) { fail(); co_return false; }
+            reader.nonblock_hint = false;
             if (credentials && !co_await authenticate(session, *credentials, reader)) { fail(); co_return false; }
             if (!co_await reader.read_exact(std::span(buffer).first(4))) { fail(); co_return false; }
             auto head = socks5::parse_request(std::span(buffer).first(4)
-#ifdef NEXUS_ENABLE_SOCKS_UDP
                                               ,true
-#endif
             );
             if (head.status != socks5::Status::incomplete) {
                 auto code = head.status == socks5::Status::unsupported_command ? 7 :
@@ -400,20 +395,16 @@ namespace relay {
             }
             if (!co_await reader.read_exact(std::span(buffer).subspan(offset, length + 2))) { fail(); co_return false; }
             auto request = socks5::parse_request(std::span(buffer).first(offset + length + 2)
-#ifdef NEXUS_ENABLE_SOCKS_UDP
                                                  ,true
-#endif
             );
             if (request.status != socks5::Status::accepted) {
                 (void)co_await reply(session.client, 1, {}, session);
                 fail(); co_return false;
             }
-#ifdef NEXUS_ENABLE_SOCKS_UDP
             if (request.command==3) {
                 if(session.ordered_tcp && !session.ordered_tcp->udp) { (void)co_await reply(session.client,7,{},session);fail();co_return false; }
                 co_await udp_associate(session,context,policy,request); co_return false;
             }
-#endif
             session.begin_traffic(TrafficProtocol::socks5,request.port);
             auto tail = reader.tail();
             if(session.ordered_tcp) {co_await ordered_connect(session,context,request,tail,ConnectReply::socks5);co_return false;}

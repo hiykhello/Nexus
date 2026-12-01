@@ -56,10 +56,16 @@ auto nexus_provider(int argc, char** argv) -> int {
     auto raw = cli::read_config_source(cfg_path, is_dir);
     if (!raw) { std::cerr << "provider: " << raw.error() << '\n'; return 1; }
     cli::ProxyProviderManager mgr;
+    if (sub == "inspect") {
+        auto staged = mgr.prepare_readonly(*raw, cfg_path, offline);
+        if (!staged) { std::cerr << "provider: " << staged.error() << '\n'; return 1; }
+        print_summaries(staged->summaries());
+        return 0;
+    }
     auto expanded = mgr.prepare_initial(*raw, cfg_path, offline);
     if (!expanded) { std::cerr << "provider: " << expanded.error() << '\n'; return 1; }
     print_summaries(mgr.summaries());
-    if (sub == "sync" && !out_path.empty()) {
+    if (!out_path.empty()) {
         std::ofstream out(out_path, std::ios::out | std::ios::trunc);
         if (!out) { std::cerr << "provider: cannot write " << out_path << '\n'; return 1; }
         out << *expanded;

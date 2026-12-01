@@ -59,6 +59,8 @@ namespace platform {
         if (fd >= 0) (void)::close(fd);
     }
 
+    auto disable_udp_connreset(int) noexcept -> void {}
+
     auto open_physical_socket(bool ipv6, bool datagram, bool multipath,
         std::string const& network_namespace) noexcept -> std::expected<int, std::error_code> {
         if (multipath || !network_namespace.empty())
@@ -125,6 +127,4 @@ namespace platform {
         (void)socket_detail::set(fd, IPPROTO_TCP, TCP_NODELAY, 1);
         (void)socket_detail::set(fd, SOL_SOCKET, SO_NOSIGPIPE, 1);
     }
-
-    auto enable_tcp_quickack(int) noexcept -> void {}
 }

@@ -36,8 +36,10 @@ inbounds {
     endpoint-independent-nat #false
   }
 }
-outbound "direct" type="direct"
-outbound "block" type="block"
+outbounds {
+  outbound "direct" type="direct"
+  outbound "block" type="block"
+}
 routing {
   rulesets { "policy" path="route.kdl" format="kdl"; }
   rules { - rule-set="policy" to="block"; }

@@ -30,18 +30,26 @@ def verify(cli, root, dns, protocol):
     (root / "target.kdl").write_text(f'schema-version 2\nkind "predicate"\nrule type="port" value="{target_port}"\n')
     config.write_text(f'''schema-version 1
 role "server"
-inbound "edge" type="{protocol}" {{
-    listen host="127.0.0.1" port={port}
-    authentication {{ user "test" {auth}; }}
-    tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+inbounds {{
+  inbound "edge" type="{protocol}" {{
+      listen host="127.0.0.1" port={port}
+      authentication {{ user "test" {auth}; }}
+      tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+  }}
 }}
 dns {{
-    server "answer" type="udp" host="127.0.0.1" port={dns.port}
-    server "other" type="udp" host="127.0.0.1" port=9
-    rule domain-suffix="test" network="udp" source-ip-cidr="127.0.0.1/32" inbound="edge" auth-user="test" server="answer"
+    servers {{
+        server "answer" type="udp" host="127.0.0.1" port={dns.port}
+        server "other" type="udp" host="127.0.0.1" port=9
+    }}
+    rules {{
+        - domain-suffix="test" network="udp" source-ip-cidr="127.0.0.1/32" inbound="edge" auth-user="test" server="answer"
+    }}
     final "other"
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{
     rulesets {{ "dns-port" path="target.kdl" format="kdl"; }}
     rules sniff-timeout-ms=200 udp=#true unknown="skip" {{

@@ -71,7 +71,7 @@ namespace {
         ++outputs; for (std::size_t i=0;i<bytes.size();++i) bytes[i]=static_cast<std::uint8_t>(i*73);
         if (action==3) driver->finish();
         if (action==11) return std::unexpected(Failure::output);
-        return net::DatagramOutput{io::endpoint(io::ipv4_address::loopback(),1234),action==12 ? bytes.size()+1 : bytes.size(),91,action==19 || action==21,action==22 || action==23};
+        return net::DatagramOutput{io::endpoint(io::ipv4_address::loopback(),1234),action==12 ? bytes.size()+1 : bytes.size(),91,action==19 || action==21 || action==24,action==22 || action==23 || action==25};
     }
     auto Protocol::transmitted(std::uint64_t token,Clock::time_point) -> std::expected<void,Failure> {
         ++transmissions; broken|=!alive || !business || socket.send_active || token!=91;
@@ -113,10 +113,10 @@ namespace {
             auto [error]=co_await io::delay(12ms); if (error) co_return capy::results<>{error};
             socket.input(trial.mode==17 ? 0 : 3);
             if (trial.mode==17) { auto [error]=co_await io::delay(2ms); (void)error; trial.driver.finish(); }
-        } else if (trial.mode==6 || trial.mode==7 || trial.mode==15 || trial.mode==19 || trial.mode==20 || trial.mode==21 || trial.mode==22 || trial.mode==23) {
+        } else if (trial.mode==6 || trial.mode==7 || trial.mode==15 || trial.mode==19 || trial.mode==20 || trial.mode==21 || trial.mode==22 || trial.mode==23 || trial.mode==24 || trial.mode==25) {
             auto [error]=co_await io::delay(12ms); if (error) co_return capy::results<>{error};
             socket.writable.set();
-            if (trial.mode==19 || trial.mode==22) {
+            if (trial.mode==19 || trial.mode==22 || trial.mode==24 || trial.mode==25) {
                 for (unsigned i=0;i<100 && !protocol.transmissions;++i) {auto [error]=co_await io::delay(1ms);if(error)co_return capy::results<>{error};}
                 trial.controller_ok=protocol.transmissions==1 && trial.driver.running();trial.driver.finish();
             }
@@ -142,6 +142,7 @@ namespace {
         if (mode==4 || mode==13) socket.hold=false;
         if (mode==6) socket.send_error=std::make_error_code(std::errc::permission_denied);
         if (mode==19 || mode==20 || mode==22) socket.send_error=std::make_error_code(std::errc::message_size);
+        if (mode==24 || mode==25) socket.send_error=std::error_code(net::kWsaMsgSize,std::system_category());
         if (mode==21 || mode==23) socket.send_error=std::make_error_code(std::errc::permission_denied);
         if (mode==7) socket.short_send=true;
         if (mode==15) protocol.stalled=true;
@@ -167,17 +168,20 @@ namespace {
         case 18: success=fault(trial,net::DatagramError::canceled); break;
         case 19: success=!trial.driver.failure() && protocol.transmissions==1 && !trial.task_error; break;
         case 20: case 21: success=fault(trial,net::DatagramError::send) && !protocol.transmissions; break;
-        case 22: success=!trial.driver.failure() && protocol.transmissions==1 && protocol.mtu_rejections==1 && !trial.task_error; break;
+        case 22: case 25: success=!trial.driver.failure() && protocol.transmissions==1 && protocol.mtu_rejections==1 && !trial.task_error; break;
         case 23: success=fault(trial,net::DatagramError::send) && !protocol.transmissions && !protocol.mtu_rejections; break;
+        case 24: success=!trial.driver.failure() && protocol.transmissions==1 && !protocol.mtu_rejections && !trial.task_error; break;
         }
         if (!success) { std::println("driver details mode={} failure={} task={} expiry={} received={} output={} tx={}",mode,trial.driver.failure() ? static_cast<int>(trial.driver.failure()->index()) : -1,trial.task_error,protocol.expiries,protocol.received,protocol.outputs,protocol.transmissions); return 2; }
         return 0;
     }
 }
 auto main() -> int {
+    if (!net::is_message_size_error(std::error_code(net::kWsaMsgSize,std::system_category())) ||
+        net::is_message_size_error(std::make_error_code(std::errc::permission_denied))) return 1;
     for (bool uring:{false,true}) {
         if (uring && !io::has_uring) continue;
-        for (unsigned mode=0;mode<24;++mode) if (auto error=scenario(uring,mode)) { std::println("datagram driver backend={} scenario={} failed {}",uring,mode,error); return 1; }
+        for (unsigned mode=0;mode<26;++mode) if (auto error=scenario(uring,mode)) { std::println("datagram driver backend={} scenario={} failed {}",uring,mode,error); return 1; }
     }
-    std::println("datagram driver 48 deterministic cases passed: pending send, deadlines, stop, PMTU probe and ordinary packet rejection, I/O faults and drain; direct owner={} bytes",sizeof(Protocol::Driver));
+    std::println("datagram driver 52 deterministic cases passed: pending send, deadlines, stop, PMTU probe and ordinary packet rejection (incl. WSAEMSGSIZE 10040), I/O faults and drain; direct owner={} bytes",sizeof(Protocol::Driver));
 }

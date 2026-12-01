@@ -20,7 +20,6 @@ import socks5.udp_ingress;
 import socks5.udp_route;
 
 namespace relay {
-#ifdef NEXUS_ENABLE_SOCKS_UDP
     namespace session_udp_detail {
         namespace {
             auto udp_control(Session& session, socks5::UdpIngress& ingress) -> capy::task<capy::results<>> {
@@ -430,5 +429,4 @@ namespace relay {
             ingress.close(); association->close(); session.close(); session.done = true;
         }
     }
-#endif
 }

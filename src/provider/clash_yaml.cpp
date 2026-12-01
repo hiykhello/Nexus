@@ -4,6 +4,24 @@ import :detail;
 
 namespace provider::detail {
     namespace {
+        auto append_yaml_pins(YamlVal const* val, std::vector<std::string>& out, std::string_view field)
+            -> std::expected<void, std::string> {
+            if (!val || val->kind == YamlVal::Kind::null_v) return {};
+            if (val->kind == YamlVal::Kind::str_v) {
+                if (!val->sval.empty()) out.push_back(val->sval);
+                return {};
+            }
+            if (val->kind == YamlVal::Kind::arr_v) {
+                for (auto const& item : val->arr) {
+                    if (item.kind != YamlVal::Kind::str_v || item.sval.empty())
+                        return std::unexpected("invalid " + std::string(field) + " entry");
+                    out.push_back(item.sval);
+                }
+                return {};
+            }
+            return std::unexpected("invalid " + std::string(field) + " type");
+        }
+
         auto convert_clash_proxy(YamlVal const& item) -> std::expected<ParsedProxy, std::string> {
             auto type_v = item.get("type");
             if (!type_v) return std::unexpected("proxy missing type");
@@ -25,7 +43,6 @@ namespace provider::detail {
             else if (auto* v2 = item.get("fingerprint")) p.fingerprint = v2->as_str();
             if (auto* v = item.get("servername")) p.sni = v->as_str();
             else if (auto* v2 = item.get("sni")) p.sni = v2->as_str();
-            if (auto* v = item.get("ca")) p.ca_file = v->as_str();
             if (auto* smux = item.get("smux"); smux && smux->kind == YamlVal::Kind::map_v) {
                 if (auto* en = smux->get("enabled"); en && en->as_bool()) {
                     p.mux_enabled = true;
@@ -82,20 +99,28 @@ namespace provider::detail {
                     (item.get("user") ? item.get("user")->as_str() : std::string{});
                 p.secret = item.get("password") ? item.get("password")->as_str() : std::string{};
                 if (auto* pk = item.get("private-key")) p.path = pk->as_str();
-                if (auto* fp = item.get("host-key-sha256")) {
-                    if (fp->kind == YamlVal::Kind::arr_v && !fp->arr.empty()) p.certificate_sha256 = fp->arr.front().as_str();
-                    else p.certificate_sha256 = fp->as_str();
-                }
+                if (auto ok = append_yaml_pins(item.get("host-key-sha256"), p.certificate_sha256, "host-key-sha256"); !ok)
+                    return std::unexpected(ok.error());
                 if (auto* ci = item.get("cipher")) p.method = ci->as_str();
                 return p;
             } else if (kind == "socks5") {
                 p.protocol = ProxyProtocol::socks5;
-                p.tls_enabled = false;
+                p.tls_enabled = item.get("tls") && (item.get("tls")->as_bool(false) || item.get("tls")->kind == YamlVal::Kind::map_v);
+                if (p.tls_enabled) return std::unexpected("TLS over SOCKS5 is not supported: " + p.tag);
+                for (auto key : {"certificate-sha256", "certificate_sha256",
+                                 "certificate-public-key-sha256", "certificate_public_key_sha256"}) {
+                    if (auto ok = append_yaml_pins(item.get(key), p.certificate_sha256, key); !ok)
+                        return std::unexpected(ok.error());
+                }
+                if (!p.certificate_sha256.empty())
+                    return std::unexpected("TLS certificate pin over SOCKS5 is not supported: " + p.tag);
                 p.username = item.get("username") ? item.get("username")->as_str() : std::string{};
                 p.secret = item.get("password") ? item.get("password")->as_str() : std::string{};
                 return p;
             } else if (kind == "http") {
                 p.protocol = ProxyProtocol::http_connect;
+                if (auto* tv = item.get("tls"); tv && tv->kind == YamlVal::Kind::map_v)
+                    return std::unexpected("unsupported nested tls map on HTTP proxy: " + p.tag);
                 p.tls_enabled = item.get("tls") ? item.get("tls")->as_bool(false) : false;
                 p.username = item.get("username") ? item.get("username")->as_str() : std::string{};
                 p.secret = item.get("password") ? item.get("password")->as_str() : std::string{};
@@ -119,6 +144,11 @@ namespace provider::detail {
                 return std::unexpected("unsupported Clash proxy type: " + kind);
             }
             if (p.sni.empty() && p.tls_enabled) p.sni = p.host;
+            for (auto key : {"certificate-sha256", "certificate_sha256",
+                             "certificate-public-key-sha256", "certificate_public_key_sha256"}) {
+                if (auto ok = append_yaml_pins(item.get(key), p.certificate_sha256, key); !ok)
+                    return std::unexpected(ok.error());
+            }
             if (auto* ro = item.get("reality-opts")) {
                 if (auto* pk = ro->get("public-key")) p.reality_public_key = pk->as_str();
                 if (auto* sid = ro->get("short-id")) p.reality_short_id = sid->as_str();
@@ -230,12 +260,6 @@ namespace provider::detail {
                 else if (kind == "network") k = "network";
                 else if (kind == "rule-set") k = "rule-set";
                 if (!k.empty()) doc.rules.push_back({std::move(k), std::move(val), std::move(target), false});
-            }
-        }
-        if (auto* dns = root->get("dns")) {
-            for (auto const* k : {"nameserver", "fallback"}) {
-                if (auto* arr = dns->get(k); arr && arr->kind == YamlVal::Kind::arr_v)
-                    for (auto const& s : arr->arr) if (!s.as_str().empty()) doc.dns_servers.push_back(s.as_str());
             }
         }
         if (doc.proxies.empty() && doc.groups.empty() && !doc.warnings.empty())

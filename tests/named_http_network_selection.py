@@ -94,14 +94,18 @@ def check(binary, quic_fixture=None):
                     stack.enter_context(run_quic(command, authority(target, origin), source))
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{
-  network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=125 {{
-    interface "primary" type="ethernet"
-    interface "backup" type="wifi"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{
+    network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=125 {{
+      interface "primary" type="ethernet"
+      interface "backup" type="wifi"
+    }}
   }}
 }}
-dns {{ server "bootstrap" type="local"; final "bootstrap"; }}
+dns {{ servers {{ server "bootstrap" type="local"; }}; final "bootstrap"; }}
 http-clients {{
   updates {{ outbound "direct"; domain-resolver "bootstrap"; ca-file "{cert}"; timeout-ms 950; }}
 }}

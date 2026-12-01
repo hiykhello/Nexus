@@ -32,14 +32,18 @@ def run_case(binary, peer_binary, root, lazy, payload):
         option = "lazy-tcp-response #true;" if lazy else ""
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="hysteria2" {{
-    server host="127.0.0.1" port={port}
-    authentication {{ password-file "{root / 'password'}"; }}
-    tls {{ server-name "localhost"; ca-file "{root / 'cert.pem'}"; verify #true; }}
-    connect-timeout-ms 2000
-    quic {{ {option} }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="hysteria2" {{
+      server host="127.0.0.1" port={port}
+      authentication {{ password-file "{root / 'password'}"; }}
+      tls {{ server-name "localhost"; ca-file "{root / 'cert.pem'}"; verify #true; }}
+      connect-timeout-ms 2000
+      quic {{ {option} }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

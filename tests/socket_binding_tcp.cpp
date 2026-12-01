@@ -313,6 +313,26 @@ namespace {
         EgressResetScope mark_scope{.auto_detect_interface = false, .routing_mark = 0x100};
         if (mark_tracker.observe(base, mark_scope)) return false;
         if (mark_tracker.observe(switched, mark_scope)) return false;
+        // Explicit interface_index and network_namespace ignore unrelated default NIC switches
+        EgressResetTracker idx_tracker;
+        EgressResetScope idx_scope{.interface_index = 2};
+        if (idx_tracker.observe(base, idx_scope)) return false;
+        if (idx_tracker.observe(sw2, idx_scope)) return false;
+        if (!idx_tracker.observe(eth_ip, idx_scope)) return false;
+        EgressResetTracker ns_tracker;
+        EgressResetScope ns_scope{.network_namespace = "/var/run/netns/isolated"};
+        if (ns_tracker.observe(base, ns_scope)) return false;
+        if (ns_tracker.observe(switched, ns_scope)) return false;
+        if (egress_scope_changed(base, sw2, bound_scope)) return false;
+        if (egress_scope_changed(base, sw2, idx_scope)) return false;
+        if (!egress_scope_changed(base, sw2, def_scope)) return false;
+        if (!egress_scope_changed(base, eth_ip, idx_scope)) return false;
+        EgressResetTracker delta_tracker;
+        auto snap1 = std::make_shared<Snapshot const>(base);
+        auto snap2 = std::make_shared<Snapshot const>(sw2);
+        if (delta_tracker.observe_change(snap1, def_scope)) return false;
+        auto delta = delta_tracker.observe_change(snap2, def_scope);
+        if (!delta || delta->first != snap1 || delta->second != snap2) return false;
         // IPv6 link-local scope_id fallback
         io::ipv6_address::bytes_type ll_bytes{0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
         io::ipv6_address::bytes_type gl_bytes{0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};

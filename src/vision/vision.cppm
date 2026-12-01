@@ -48,7 +48,7 @@ export namespace vision {
     };
     enum class ReceiveStatus { detecting, padded, plain, direct, closed, invalid, truncated };
     struct ReceiveStep { std::size_t consumed=0, written=0; ReceiveStatus status=ReceiveStatus::detecting; };
-    // Mirrors the pinned Xray filter's first-eight-buffer heuristic. Feed the
+    // Mirrors the Vision protocol's first-eight-buffer inspection heuristic. Feed the
     // actual directional chunks in executor order; this is a traffic heuristic,
     // not TLS authentication or a general TLS parser.
     class TrafficFilter {
@@ -64,7 +64,7 @@ export namespace vision {
         [[nodiscard]] auto direct_eligible() const noexcept -> bool { return direct_; }
         [[nodiscard]] auto cipher() const noexcept -> std::uint16_t { return cipher_; }
     };
-    // Tests complete TLS application record framing as Xray does, including
+    // Tests complete TLS application record framing per Vision wire semantics, including
     // its empty-input result. The writer must separately require nonempty data.
     [[nodiscard]] auto complete_application_records(std::span<std::uint8_t const>) noexcept -> bool;
     enum class SendStatus { padding, plain, direct, pending, failed };
@@ -100,7 +100,7 @@ export namespace vision {
         [[nodiscard]] auto random_bound(TrafficFilter const&,std::size_t size,bool initial=false) const noexcept -> std::size_t;
         [[nodiscard]] auto prepare(TrafficFilter const&,std::span<std::uint8_t const>,std::size_t random_value,bool initial=false)
             -> std::expected<SendBlock,SendError>;
-        // One Xray-sized input buffer (8171..8192 bytes). The plan and prepare
+        // Standard Vision input buffer size (8171..8192 bytes). The plan and prepare
         // must use identical input and filter state, under the same writer.
         [[nodiscard]] auto plan_large(TrafficFilter const&,std::span<std::uint8_t const>) const noexcept -> std::expected<LargePlan,SendError>;
         [[nodiscard]] auto prepare_large(TrafficFilter const&,std::span<std::uint8_t const>,std::array<std::size_t,2>)

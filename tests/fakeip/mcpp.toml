@@ -16,7 +16,7 @@ owner = ["fakeip-base", "relay-runtime/test-fakeip-abandon"]
 io-uring = ["capy-corosio/io-uring"]
 
 [feature-deps.fakeip-base]
-relay-runtime = { path = "../../src/relay", default-features = false, features = ["dns-standard", "test-fakeip"] }
+relay-runtime = { path = "../../src/relay", default-features = false, features = ["test-fakeip"] }
 
 [targets.proxy-fakeip-fixture]
 kind = "bin"

@@ -56,9 +56,13 @@ def scenario(mode, stage, guard):
         (path/'server.kdl').write_text(f'''schema-version 1
 role "server"
 workers 2
-dns {{ server "leaf" type="udp" host="leaf.test" port={leaf.getsockname()[1]} domain-resolver="middle"; server "middle" type="udp" host="middle.test" port={middle.getsockname()[1]} domain-resolver="root"; server "root" type="udp" host="127.0.0.1" port={root.getsockname()[1]}; strategy "ipv4_only"; disable-cache #true; }}
-inbound "edge" type="vless" {{ listen host="127.0.0.1" port={front}; authentication {{ user "test" uuid-file="{path/'uuid'}"; }}; tls {{ reality {{ private-key-file "{path/'secret'}"; server-name "localhost"; short-id ""; fallback host="cover.test" port={cover.getsockname()[1]}; fallback-resolver "leaf"; }}; }}; }}
-outbound "direct" type="direct"
+dns {{ servers {{ server "leaf" type="udp" host="leaf.test" port={leaf.getsockname()[1]} domain-resolver="middle"; server "middle" type="udp" host="middle.test" port={middle.getsockname()[1]} domain-resolver="root"; server "root" type="udp" host="127.0.0.1" port={root.getsockname()[1]}; }}; strategy "ipv4_only"; disable-cache #true; }}
+inbounds {{
+  inbound "edge" type="vless" {{ listen host="127.0.0.1" port={front}; authentication {{ user "test" uuid-file="{path/'uuid'}"; }}; tls {{ reality {{ private-key-file "{path/'secret'}"; server-name "localhost"; short-id ""; fallback host="cover.test" port={cover.getsockname()[1]}; fallback-resolver "leaf"; }}; }}; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         env = os.environ.copy(); env['LD_PRELOAD'] = str(guard)

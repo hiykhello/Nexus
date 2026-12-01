@@ -46,21 +46,25 @@ def test(binary, peer, root):
             path = root / "warp.kdl"
             config = f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="masque" {{
-  server host="127.0.0.1" port={port}
-  authority "localhost"
-  authentication {{ bearer-file "{bearer}"; }}
-  tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
-  mode "connect-ip"
-  protocol "cf-connect-ip"
-  path "/"
-  header "Cf-Connect-Proto" "cf-connect-ip"
-  header "User-Agent" "warp-fixture"
-  local-address "10.10.0.2/32"
-  local-address "fd10::2/128"
-  mtu 1280
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="masque" {{
+    server host="127.0.0.1" port={port}
+    authority "localhost"
+    authentication {{ bearer-file "{bearer}"; }}
+    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+    mode "connect-ip"
+    protocol "cf-connect-ip"
+    path "/"
+    header "Cf-Connect-Proto" "cf-connect-ip"
+    header "User-Agent" "warp-fixture"
+    local-address "10.10.0.2/32"
+    local-address "fd10::2/128"
+    mtu 1280
+  }}
 }}
 routing {{ final "edge"; }}
 '''

@@ -297,18 +297,45 @@ extern "C" {
             constexpr std::string_view os = "linux";
 #endif
 #if defined(__aarch64__) || defined(_M_ARM64)
-            constexpr std::string_view arch = "arm64";
+            constexpr std::string_view arch = "aarch64";
 #elif defined(__x86_64__) || defined(_M_X64)
-            constexpr std::string_view arch = "amd64";
+            constexpr std::string_view arch = "x86_64";
 #else
             constexpr std::string_view arch = "unknown";
 #endif
+            bool const running = g_core_running.load(std::memory_order_acquire);
+            auto h = running ? cli::run_detail::read_runtime_health() : cli::run_detail::CoreComponentHealthState{};
+            if (!running || !h.active) {
+                h.listeners_state = running ? "starting" : "stopped";
+                h.listeners_healthy = true;
+                h.listeners_count = 0;
+                h.dns_state = "disabled";
+                h.dns_healthy = true;
+                h.tun_state = "disabled";
+                h.tun_healthy = true;
+                h.restart_required = false;
+                h.restart_reasons.clear();
+            }
+            std::string reasons_json = "[";
+            for (std::size_t i = 0; i < h.restart_reasons.size() && i < 4 && reasons_json.size() < 72; ++i) {
+                if (i) reasons_json.push_back(',');
+                reasons_json.push_back('"');
+                reasons_json += h.restart_reasons[i];
+                reasons_json.push_back('"');
+            }
+            reasons_json.push_back(']');
             auto json = std::format(
-                "{{\"version\":\"0.1.0\",\"os\":\"{}\",\"arch\":\"{}\",\"running\":{},\"protect_fd\":{},\"tun_bridge\":{},\"features\":\"{}\"}}",
-                os, arch, g_core_running.load(std::memory_order_acquire) ? "true" : "false",
+                "{{\"version\":\"0.1.0\",\"os\":\"{}\",\"arch\":\"{}\",\"running\":{},\"protect_fd\":{},\"tun_bridge\":{},\"features\":\"{}\","
+                "\"restart_required\":{},\"restart_reasons\":{},\"components\":{{\"listeners\":{{\"state\":\"{}\",\"healthy\":{},\"count\":{}}},"
+                "\"dns\":{{\"state\":\"{}\",\"healthy\":{}}},\"tun\":{{\"state\":\"{}\",\"healthy\":{}}}}}}}",
+                os, arch, running ? "true" : "false",
                 platform::has_protect_fd_callback() ? "true" : "false",
                 platform::global_tun_bridge() ? "true" : "false",
-                feature_list_literal());
+                feature_list_literal(),
+                h.restart_required ? "true" : "false", reasons_json,
+                h.listeners_state, h.listeners_healthy ? "true" : "false", h.listeners_count,
+                h.dns_state, h.dns_healthy ? "true" : "false",
+                h.tun_state, h.tun_healthy ? "true" : "false");
             if (out_len) *out_len = json.size();
             if (!out_buf || out_cap <= json.size()) return -4;
             std::ranges::copy(json, out_buf);

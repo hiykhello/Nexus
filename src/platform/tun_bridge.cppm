@@ -219,12 +219,6 @@ export namespace platform {
         else s.fd_override = ExternalTunFdOverride{fd, adopt, skip_ioctl};
     }
 
-    [[nodiscard]] inline auto peek_external_tun_fd() noexcept -> std::optional<ExternalTunFdOverride> {
-        auto& s = tun_bridge_detail::state();
-        std::lock_guard lock(s.mutex);
-        return s.fd_override;
-    }
-
     [[nodiscard]] inline auto consume_external_tun_fd() noexcept -> std::optional<ExternalTunFdOverride> {
         auto& s = tun_bridge_detail::state();
         std::lock_guard lock(s.mutex);

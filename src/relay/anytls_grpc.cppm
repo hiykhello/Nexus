@@ -313,6 +313,7 @@ namespace relay::anytls_grpc {
             { std::lock_guard lock(borrowed->mutex); worker = grpc_pool::find(*borrowed, Mode::layered, context); }
             return worker ? pro::make_proxy<TunnelFacade, Tunnel>(session, worker->client, borrowed->timeout, local) : pro::proxy<TunnelFacade>{};
         }, std::nullopt, need_direct};
+        factory.pinned_egress = PinnedEgress::from(borrowed->options.binding);
         factory.start_context = [borrowed](OutboundContext const& environment, TunnelFactory const* detour, bool direct) {
             auto fast = direct && environment.direct_options ? environment.direct_options->tcp_fast_open.value_or(false) : borrowed->fast_open;
             return detour ? initialize(*borrowed, Mode::layered, environment, detour, direct)

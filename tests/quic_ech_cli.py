@@ -57,16 +57,20 @@ def make_config(root, protocol, upstream, ech, dns=None):
         "tuic": f'authentication {{ uuid-file "{root / "uuid"}"; password-file "{root / "password"}"; }}',
         "masque": f'mode "connect-ip"; authority "localhost"; authentication {{ bearer-file "{root / "bearer"}"; }}',
     }[protocol]
-    nameserver = f'dns {{ server "control" type="udp" host="127.0.0.1" port={dns}; final "control"; }}' if dns else ""
+    nameserver = f'dns {{ servers {{ server "control" type="udp" host="127.0.0.1" port={dns}; }}; final "control"; }}' if dns else ""
     cfg.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="{protocol}" {{
-    server host="127.0.0.1" port={upstream}
-    {options}
-    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; {ech}; }}
-    connect-timeout-ms 1800
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="{protocol}" {{
+      server host="127.0.0.1" port={upstream}
+      {options}
+      tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; {ech}; }}
+      connect-timeout-ms 1800
+  }}
 }}
 routing {{ final "edge"; }}
 {nameserver}

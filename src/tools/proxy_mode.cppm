@@ -23,21 +23,20 @@ export namespace cli::run_detail {
             sync(cfg);
         }
 
+        static auto resolve_global(config::Config const& cfg, std::string_view preferred)
+            -> std::pair<std::size_t, std::string> {
+            auto target = preferred.empty() ? std::string_view(cfg.default_outbound_name) : preferred;
+            if (auto idx = config::distributed_outbound_index(cfg, target); idx && *idx != 1)
+                return {*idx, std::string(target)};
+            if (auto idx = config::distributed_outbound_index(cfg, cfg.default_outbound_name); idx && *idx != 1)
+                return {*idx, cfg.default_outbound_name};
+            return {0, cfg.direct_outbound_name};
+        }
+
         auto sync(config::Config const& cfg) -> void {
-            auto target = global_outbound_name.empty() ? std::string_view(cfg.default_outbound_name)
-                                                       : std::string_view(global_outbound_name);
-            if (auto idx = config::distributed_outbound_index(cfg, target); idx && *idx != 1) {
-                shared->global_outbound.store(*idx, std::memory_order_release);
-                if (global_outbound_name.empty()) global_outbound_name = cfg.default_outbound_name;
-                return;
-            }
-            if (auto idx = config::distributed_outbound_index(cfg, cfg.default_outbound_name); idx && *idx != 1) {
-                shared->global_outbound.store(*idx, std::memory_order_release);
-                global_outbound_name = cfg.default_outbound_name;
-            } else {
-                shared->global_outbound.store(0, std::memory_order_release);
-                global_outbound_name = cfg.direct_outbound_name;
-            }
+            auto [idx, name] = resolve_global(cfg, global_outbound_name);
+            shared->global_outbound.store(idx, std::memory_order_release);
+            global_outbound_name = std::move(name);
         }
         auto sync(std::optional<config::Config> const& running) -> void { if (running) sync(*running); }
 
@@ -63,26 +62,24 @@ export namespace cli::run_detail {
             if (args.size() > 3) return std::unexpected("invalid-command-or-arguments");
             auto parsed = rules::parse_route_mode(args[1]);
             if (!parsed) return std::unexpected("invalid-mode");
-            auto prev_mode = shared->mode.load(std::memory_order_acquire);
-            auto prev_global = shared->global_outbound.load(std::memory_order_acquire);
-            auto prev_name = global_outbound_name;
+            auto next_global = shared->global_outbound.load(std::memory_order_acquire);
+            auto next_name = global_outbound_name;
             if (args.size() == 3) {
                 if (!running) return std::unexpected("unknown-outbound");
                 auto idx = config::distributed_outbound_index(*running, args[2]);
                 if (!idx || *idx == 1) return std::unexpected("unknown-outbound");
-                global_outbound_name = std::string(args[2]);
-                shared->global_outbound.store(*idx, std::memory_order_release);
+                next_global = *idx;
+                next_name = std::string(args[2]);
             } else if (*parsed == rules::RouteMode::global && running) {
-                sync(running);
+                std::tie(next_global, next_name) = resolve_global(*running, global_outbound_name);
             }
+            // Persist snapshot BEFORE publishing to data-plane workers so a failed
+            // save never opens a window where concurrent connections dial the new mode.
+            auto saved = save_fn(rules::route_mode_name(*parsed), next_name);
+            if (!saved) return std::unexpected(std::move(saved.error()));
+            global_outbound_name = std::move(next_name);
+            shared->global_outbound.store(next_global, std::memory_order_release);
             shared->mode.store(*parsed, std::memory_order_release);
-            auto saved = save_fn(rules::route_mode_name(*parsed), global_outbound_name);
-            if (!saved) {
-                global_outbound_name = std::move(prev_name);
-                shared->global_outbound.store(prev_global, std::memory_order_release);
-                shared->mode.store(prev_mode, std::memory_order_release);
-                return std::unexpected(std::move(saved.error()));
-            }
             operations.published();
             operations.record(ControlOps::EventKind::mode_changed);
             if (!*saved) return std::unexpected("mode-active-persistence-uncertain");

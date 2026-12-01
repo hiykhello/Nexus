@@ -18,8 +18,12 @@ with tempfile.TemporaryDirectory(prefix='nexus-direct-tfo-blackhole-') as direct
     config = root / 'client.kdl'
     config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{ tcp-fast-open #true; connect-timeout-ms 300; }}
+inbounds {{
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ tcp-fast-open #true; connect-timeout-ms 300; }}
+}}
 routing {{ final "direct"; }}
 ''')
     with nexus_process(pathlib.Path(sys.argv[1]).resolve(), config):

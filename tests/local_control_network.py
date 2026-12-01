@@ -87,10 +87,14 @@ def check(binary, folder):
     source = f'''schema-version 1
 role "client"
 control socket="{control}" read-uid=1
-inbound "input" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "blocked" type="block"
-outbound "private-selector" type="selector" {{ member "direct"; member "blocked"; }}
+inbounds {{
+  inbound "input" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "blocked" type="block"
+  outbound "private-selector" type="selector" {{ member "direct"; member "blocked"; }}
+}}
 routing {{ final "direct"; }}
 '''
     config.write_text(source)

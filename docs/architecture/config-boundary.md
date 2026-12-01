@@ -26,7 +26,7 @@ Standard Pillars composition layout inside the ephemeral `runtime/` directory:
 - `00-host.kdl` — `schema-version`, `role`, `workers`, `state`, `control` (`socket` / `http-listen`), `log`, process singletons (`memory-watchdog`, `shutdown-grace-ms`, `sessions-per-listener`, `tcp-splice-pipes`, `ntp`)
 - `10-inbounds.kdl` — host-managed listeners (`mixed`/`socks5`/`http` and/or platform `tun`)
 - `20-dns.kdl` — selected DNS preset
-- `30-outbounds.kdl` — `direct`, `block`, active subscription/group nodes, and `outbound "proxy" type="selector"` with `selected "<active_node_id>"`
+- `30-outbounds.kdl` — `direct`, `block`, active subscription/group nodes, and `outbounds { selector "proxy" { ... } }` with `selected "<active_node_id>"`
 - `40-routing.kdl` — selected Routing preset
 
 ### 2.2 AST Host Override (`--host-override <file>`)
@@ -39,21 +39,23 @@ host-override {
 }
 state { directory "/var/lib/nexus"; }
 control socket="/run/nexus/control.sock"
-inbound "android-tun" type="tun" {
-    device-fd 3
-    mtu 1500
+inbounds {
+    tun "android-tun" {
+        device-fd 3
+        mtu 1500
+    }
 }
 ```
 
 Merge semantics (strictly AST-level, zero regex rewriting):
 1. **`host-override { ... }` directives** (stripped from the merged output):
-   - `strip-tun #true`: removes all `type="tun"` inbounds from the base document (both top-level `inbound` and inside `inbounds { ... }`, including ergonomic `tun "..."` shorthand).
-   - `strip-inbounds #true`: removes all base inbounds (top-level `inbound` and `inbounds { ... }`).
+   - `strip-tun #true`: removes all TUN inbounds from the base document's `inbounds { ... }` block.
+   - `strip-inbounds #true`: removes all base inbounds from `inbounds { ... }`.
    - Unknown directives or non-boolean arguments fail validation.
 2. **Top-level singletons**: `schema-version`, `role`, `workers`, `state`, `control`, `log`, `certificate`, `memory-watchdog`, `shutdown-grace-ms`, `sessions-per-listener`, `tcp-splice-pipes`, and `ntp` in `host-override.kdl` replace matching base singletons in place (or append if absent; `schema-version` inserts at document start if absent).
 3. **Inbound merging**:
-   - Any `type="tun"` inbound in `host-override.kdl` automatically strips pre-existing base TUN inbounds before insertion (regardless of `host-override { strip-tun ... }` directive order).
-   - An override inbound whose name matches a base inbound replaces it in place; otherwise it appends into the base `inbounds { ... }` container if present (or as a canonical top-level `inbound` otherwise), preserving Nexus's rule against mixing `inbounds { ... }` with top-level `inbound`.
+   - Any TUN inbound in `host-override.kdl` automatically strips pre-existing base TUN inbounds before insertion (regardless of `host-override { strip-tun ... }` directive order).
+   - An override inbound whose name matches a base inbound replaces it in place; otherwise it appends into the base `inbounds { ... }` container (creating `inbounds { ... }` if absent).
    - Empty `inbounds { }` blocks left after stripping are removed cleanly.
 4. **Hot reload persistence**: `nexus run [--traffic-stats] [--host-override <file>] (--config|-c <file> | --config-dir|-C <dir>)` accepts `--host-override` before or after `--config`/`--config-dir` and re-applies `host-override.kdl` on every `SIGHUP` / Control API / provider / remote rule-set reload.
 
@@ -159,8 +161,8 @@ Desktop and Mobile clients persist canonical **Layer 1** `workspace.json` (`0600
   - `full_template`: optional KDL overlay (`append_proxies_only`, `proxy_detour`).
 - **`host.json`** (host-only, never synced; unknown UI-only keys ignored by Core):
   - Common: `platform` (`desktop-linux`, `desktop-windows`, `desktop-macos`, `android`, `ios`), `log_level`, `log_file`, `workers` (default `1`, integer `>= 1`, no hardcoded `16` cap; clamped to host parallelism `H` at parse time with startup warning), `workers_spec` (optional string `"auto"`, `"max"`, `"max-<K>"`, `"auto-<K>"`; overrides `workers` when non-empty and validated before KDL emission), `workers_max` (optional integer `>= 1`, emitted as `max=<M>` alongside `workers_spec`), `state_dir`, `cache_dir`, `control_socket`, `control_http_listen`, `control_bearer_file`, `ca_file`, `include_sibling_nodes_in_selector`, `max_selector_members`.
-  - `desktop`: mixed/second-local/LAN listeners (with `0600` password auth), TUN (`stack "system"`, MTU, CIDRs, `auto-route`, `strict-route` with Linux single-inbound mixed suppression), and physical bind options.
-  - `android`: `run_mode` (`vpn` vs `proxy_only`), optional local mixed listener, TUN (`stack "system"`, MTU, `endpoint-independent-nat #false`, omitting `auto-route`/`inet4-address` for external `tun-fd`), `protect_socket_path` (propagated to `direct`, non-detoured physical outbounds, and explicit `detour="direct"` on direct encrypted DNS), and `dns_listen`.
+  - `desktop`: mixed/second-local/LAN listeners (with `0600` password auth), TUN (MTU, CIDRs, `auto-route`, `strict-route` with Linux single-inbound mixed suppression), and physical bind options.
+  - `android`: `run_mode` (`vpn` vs `proxy_only`), optional local mixed listener, TUN (MTU, `endpoint-independent-nat #false`, omitting `auto-route`/`inet4-address` for external `tun-fd`), `protect_socket_path` (propagated to `direct`, non-detoured physical outbounds, and explicit `detour="direct"` on direct encrypted DNS), and `dns_listen`.
 
 ### 4.3 7-Stage Compiler Guarantees
 1. **Fail-Closed `proxy_chain`**: missing/deleted/cyclic hops, `full_custom_kdl` hops, `vless+xhttp` hops, and non-`selector` policy groups (`url-test`/`fallback`/`load-balance`) fail compilation cleanly with zero newly created secret files left behind.

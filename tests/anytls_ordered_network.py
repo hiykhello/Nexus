@@ -21,18 +21,26 @@ def verify(cli, root, dns, origin):
     config = root / "config.kdl"
     config.write_text(f'''schema-version 1
 role "server"
-inbound "edge" type="anytls" {{
-    listen host="127.0.0.1" port={front}
-    authentication {{ user "test" password-file="{root / 'password'}"; }}
-    tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+inbounds {{
+  inbound "edge" type="anytls" {{
+      listen host="127.0.0.1" port={front}
+      authentication {{ user "test" password-file="{root / 'password'}"; }}
+      tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+  }}
 }}
 dns {{
-    server "answer" type="udp" host="127.0.0.1" port={dns.port}
-    server "other" type="udp" host="127.0.0.1" port=9
-    rule domain-suffix="test" network="udp" inbound="edge" auth-user="test" server="answer"
+    servers {{
+        server "answer" type="udp" host="127.0.0.1" port={dns.port}
+        server "other" type="udp" host="127.0.0.1" port=9
+    }}
+    rules {{
+        - domain-suffix="test" network="udp" inbound="edge" auth-user="test" server="answer"
+    }}
     final "other"
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{
     rulesets {{
         "dns-port" path="dns-port.kdl" format="kdl"

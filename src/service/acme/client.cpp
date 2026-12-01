@@ -169,18 +169,6 @@ namespace acme {
                          std::move(wire->certificate), std::move(wire->authorizations)};
     }
 
-    auto prepare_challenge(AcmeOrder const& order, ChallengeType preferred, EcAccountKey const& key,
-                           std::string_view kid, std::string& nonce, HttpExchangeFn http)
-        -> std::expected<std::vector<AcmeChallenge>, std::string> {
-        AcmeDirectory empty{};
-        auto prepared = prepare_challenges_with_dir(empty, order, preferred, key, kid, nonce, http);
-        if (!prepared) return std::unexpected(std::move(prepared.error()));
-        std::vector<AcmeChallenge> out;
-        out.reserve(prepared->size());
-        for (auto& entry : *prepared) out.push_back(std::move(entry.second));
-        return out;
-    }
-
     auto ensure_certificate(AcmeConfig const& cfg, CertificateStore& store, EcAccountKey const& key,
                             HttpExchangeFn http, ChallengeHooks const& hooks, std::int64_t now_epoch)
         -> std::expected<bool, std::string> {

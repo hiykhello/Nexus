@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Batch 158/170 offline release pipeline using mcpp fetch --to / --from + mcpp pack --offline --locked.
+# Offline release pipeline using mcpp fetch --to / --from + mcpp pack --offline --locked.
 # Usage:
 #   ./scripts/release-offline-bundle.sh [--dry-run] [--bundle-dir <dir>] [--out-dir <dir>] [--profile <feat>] [--opt-profile <size|release|speed>] [--version <v>]
 
@@ -35,7 +35,7 @@ case "$OPT_PROFILE" in
 esac
 
 LOCK_FILE="$ROOT/mcpp/epoll/mcpp.lock"
-EXPECTED_LOCK_SHA="5da3ae56d02ac0811654c4123958477182ea78d7652d74d82687c7cc92b18b5b"
+EXPECTED_LOCK_SHA="a00652fa429d8c96ad7d25b86624b2b4ddbfc642d4f7a557584bf7ca7351a174"
 ACTUAL_LOCK_SHA="$(sha256sum "$LOCK_FILE" | awk '{print $1}')"
 if [ "$ACTUAL_LOCK_SHA" != "$EXPECTED_LOCK_SHA" ]; then
     echo "error: lockfile digest mismatch before offline release: $ACTUAL_LOCK_SHA" >&2

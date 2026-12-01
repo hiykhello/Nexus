@@ -54,12 +54,16 @@ inbounds {{ socks5 "local" {{ listen host="127.0.0.1" port={front}; authenticati
 outbounds {{ direct "direct"; block "drop"; }}
 dns {{
   listen host="127.0.0.1" port={dns_port}
-  server "business" type="udp" host="127.0.0.1" port={dns.port}
+  servers {{
+    server "business" type="udp" host="127.0.0.1" port={dns.port}
+  }}
   disable-cache #true
   strategy "ipv4_only"
   final "business"
   rulesets {{ "dns" path="dns.kdl" format="kdl"; }}
-  rule rule-set="dns" action="reject"
+  rules {{
+    - rule-set="dns" action="reject"
+  }}
 }}
 routing {{
   rulesets {{ "traffic" path="route.kdl" format="kdl"; }}

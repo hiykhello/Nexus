@@ -127,12 +127,16 @@ def main():
             (path / "nexus.kdl").write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={proxy_port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{
- server host="127.0.0.1" port={front}
- authentication {{ uuid-file "{path / 'uuid'}"; }}
- tls {{ server-name "cover.example"; {'key-exchange "x25519-mlkem768-only";' if args.hybrid_only else 'key-exchange "x25519-mlkem768";' if args.hybrid else ''} reality {{ public-key "{public.hex()}"; short-id "0123456789abcdef"; }}; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={proxy_port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{
+   server host="127.0.0.1" port={front}
+   authentication {{ uuid-file "{path / 'uuid'}"; }}
+   tls {{ server-name "cover.example"; {'key-exchange "x25519-mlkem768-only";' if args.hybrid_only else 'key-exchange "x25519-mlkem768";' if args.hybrid else ''} reality {{ public-key "{public.hex()}"; short-id "0123456789abcdef"; }}; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

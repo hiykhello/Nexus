@@ -29,6 +29,7 @@ export namespace shadowsocks::detail {
 #ifdef NEXUS_DNS_RESPONSE
         std::optional<dns_shared::ResponseCoordinatorQuery> response_resolver_;
         std::shared_ptr<dns::detail::ProtectedQuery const> response_protection_;
+        bool response_force_uncached_=false;
 #endif
         std::unique_ptr<dns_shared::LocalCoordinatedResolver> local_resolver_;
         template<bool Full>
@@ -66,42 +67,54 @@ export namespace shadowsocks::detail {
         auto resolve_local_impl(udp_io::io_context&,std::shared_ptr<dns::LocalSnapshot const> snapshot,
             dns::detail::AddressStrategy family,std::size_t rotation,bool disable_cache,std::string const& name,
             std::chrono::steady_clock::time_point deadline,
-            std::optional<dns::detail::FamilyCachePolicy> cache_policy={},std::optional<dns::ClientSubnet> subnet={})
+            std::optional<dns::detail::FamilyCachePolicy> cache_policy={},std::optional<dns::ClientSubnet> subnet={},
+            std::uint32_t rule_scope=0)
             -> udp_capy::task<std::expected<dns::detail::AddressResult<Full>,dns::detail::ResolveError>> {
             if (!extra_.owner || !reader_ || !extra_.local_views)
                 return fail_local<Full>(dns::detail::ResolveError::state);
             local_resolver_=std::make_unique<dns_shared::LocalCoordinatedResolver>(
-                *extra_.owner,*reader_,*extra_.local_views,snapshot,family,rotation,disable_cache,cache_policy,subnet);
+                *extra_.owner,*reader_,*extra_.local_views,snapshot,family,rotation,disable_cache,cache_policy,subnet,rule_scope);
             if constexpr (Full) return local_resolver_->resolve_answer(name,deadline);
             else return local_resolver_->resolve(name,deadline);
         }
         auto resolve_local(udp_io::io_context& context,std::shared_ptr<dns::LocalSnapshot const> snapshot,
             dns::detail::AddressStrategy family,std::size_t rotation,bool disable_cache,std::string const& name,
             std::chrono::steady_clock::time_point deadline,
-            std::optional<dns::detail::FamilyCachePolicy> cache_policy={},std::optional<dns::ClientSubnet> subnet={})
+            std::optional<dns::detail::FamilyCachePolicy> cache_policy={},std::optional<dns::ClientSubnet> subnet={},
+            std::uint32_t rule_scope=0)
             -> udp_capy::task<std::expected<std::vector<dns::Address>,dns::detail::ResolveError>> {
-            return resolve_local_impl<false>(context,std::move(snapshot),family,rotation,disable_cache,name,deadline,cache_policy,subnet);
+            return resolve_local_impl<false>(context,std::move(snapshot),family,rotation,disable_cache,name,deadline,cache_policy,subnet,rule_scope);
         }
         auto resolve_local_answer(udp_io::io_context& context,std::shared_ptr<dns::LocalSnapshot const> snapshot,
             dns::detail::AddressStrategy family,std::size_t rotation,bool disable_cache,std::string const& name,
             std::chrono::steady_clock::time_point deadline,
-            std::optional<dns::detail::FamilyCachePolicy> cache_policy={},std::optional<dns::ClientSubnet> subnet={})
+            std::optional<dns::detail::FamilyCachePolicy> cache_policy={},std::optional<dns::ClientSubnet> subnet={},
+            std::uint32_t rule_scope=0)
             -> udp_capy::task<std::expected<dns::AddressAnswer,dns::detail::ResolveError>> {
-            return resolve_local_impl<true>(context,std::move(snapshot),family,rotation,disable_cache,name,deadline,cache_policy,subnet);
+            return resolve_local_impl<true>(context,std::move(snapshot),family,rotation,disable_cache,name,deadline,cache_policy,subnet,rule_scope);
         }
         auto finish_local() noexcept -> void { local_resolver_.reset(); }
         auto prepare(udp_io::io_context&,udp_io::endpoint upstream,std::uint64_t view,bool tcp,
                      dns::detail::AddressStrategy family,bool disable_cache,bool edns,
-                     std::optional<dns::detail::FamilyCachePolicy> cache_policy={},std::optional<dns::ClientSubnet> subnet={})
+                     std::optional<dns::detail::FamilyCachePolicy> cache_policy={},std::optional<dns::ClientSubnet> subnet={},
+                     std::uint32_t rule_scope=0)
             -> std::expected<std::uint64_t,dns::detail::ResolveError> {
             if (!extra_.owner || !extra_.views || !reader_ || !view)
                 return std::unexpected(dns::detail::ResolveError::state);
-            auto bound=extra_.views->view(static_cast<std::size_t>(view-1),upstream,subnet);
-            if (!bound) return std::unexpected(bound.error()==dns_shared::ViewRegistry::Error::limit ||
-                bound.error()==dns_shared::ViewRegistry::Error::allocation ?
+            auto bound=extra_.views->view(static_cast<std::size_t>(view-1),upstream,subnet,rule_scope);
+            std::uint64_t active_view=0;
+            bool bypass_cache=disable_cache;
+            auto effective_policy=cache_policy;
+            if (bound) active_view=*bound;
+            else if (bound.error()==dns_shared::ViewRegistry::Error::limit) {
+                bypass_cache=true;
+                effective_policy=dns::detail::FamilyCachePolicy{true,true};
+            } else return std::unexpected(bound.error()==dns_shared::ViewRegistry::Error::allocation ?
                 dns::detail::ResolveError::limit : dns::detail::ResolveError::state);
-            resolver_.emplace(*extra_.owner,reader_,strategy(family),tcp,disable_cache,edns,extra_.optimistic,cache_policy,subnet,extra_.views->protection(static_cast<std::size_t>(view-1)));
-            return *bound;
+            resolver_.emplace(*extra_.owner,reader_,strategy(family),tcp,bypass_cache,edns,
+                bypass_cache ? false : extra_.optimistic,effective_policy,subnet,
+                extra_.views->protection(static_cast<std::size_t>(view-1)));
+            return active_view;
         }
         auto run(udp_io::endpoint upstream,std::uint64_t view,std::string const& name,
                  std::chrono::steady_clock::time_point deadline) -> udp_capy::task<dns_shared::CoordinatedResult> {
@@ -116,26 +129,39 @@ export namespace shadowsocks::detail {
             -> std::expected<dns::AddressAnswer,dns::detail::ResolveError> { return result; }
         auto finish() noexcept -> void { resolver_.reset(); }
 #ifdef NEXUS_DNS_RESPONSE
-        auto raw_prepare(udp_io::endpoint upstream,std::uint64_t view,std::optional<dns::ClientSubnet> subnet={}) -> std::expected<std::uint64_t,dns::detail::ResolveError> {
+        auto raw_prepare(udp_io::endpoint upstream,std::uint64_t view,std::optional<dns::ClientSubnet> subnet={},
+            std::uint32_t rule_scope=0) -> std::expected<std::uint64_t,dns::detail::ResolveError> {
             if (!extra_.response_owner || !extra_.views || !view) return std::unexpected(dns::detail::ResolveError::state);
-            auto bound=extra_.views->view(static_cast<std::size_t>(view-1),upstream,subnet);
-            if (!bound) return std::unexpected(dns::detail::ResolveError::limit);
+            auto bound=extra_.views->view(static_cast<std::size_t>(view-1),upstream,subnet,rule_scope);
+            std::uint64_t active_view=0;
+            response_force_uncached_=false;
+            if (bound) active_view=*bound;
+            else if (bound.error()==dns_shared::ViewRegistry::Error::limit) response_force_uncached_=true;
+            else return std::unexpected(bound.error()==dns_shared::ViewRegistry::Error::allocation ?
+                dns::detail::ResolveError::limit : dns::detail::ResolveError::state);
             response_resolver_.emplace(*extra_.response_owner);
             response_protection_=extra_.views->protection(static_cast<std::size_t>(view-1));
-            return *bound;
+            return active_view;
         }
-        auto raw_local_prepare(std::shared_ptr<dns::LocalSnapshot const> const& snapshot,udp_io::endpoint upstream,std::optional<dns::ClientSubnet> subnet={})
+        auto raw_local_prepare(std::shared_ptr<dns::LocalSnapshot const> const& snapshot,udp_io::endpoint upstream,
+            std::optional<dns::ClientSubnet> subnet={},std::uint32_t rule_scope=0)
             -> std::expected<std::uint64_t,dns::detail::ResolveError> {
             if (!extra_.response_owner || !extra_.local_views) return std::unexpected(dns::detail::ResolveError::state);
-            auto bound=extra_.local_views->view(snapshot,upstream,subnet);if (!bound) return std::unexpected(bound.error());
-            response_resolver_.emplace(*extra_.response_owner);return *bound;
+            auto bound=extra_.local_views->view(snapshot,upstream,subnet,rule_scope);
+            std::uint64_t active_view=0;
+            response_force_uncached_=false;
+            if (bound) active_view=*bound;
+            else if (bound.error()==dns::detail::ResolveError::limit) response_force_uncached_=true;
+            else return std::unexpected(bound.error());
+            response_resolver_.emplace(*extra_.response_owner);
+            return active_view;
         }
         auto raw_run(udp_io::endpoint upstream,std::uint64_t view,std::string const& name,std::uint16_t type,
             std::chrono::steady_clock::time_point deadline,bool tcp,bool edns,bool disabled,std::optional<dns::ClientSubnet> subnet={})
             -> udp_capy::task<std::expected<dns::Response,dns::detail::ResolveError>> {
-            return response_resolver_->resolve(upstream,view,{name,type},deadline,tcp,edns,disabled,subnet,response_protection_);
+            return response_resolver_->resolve(upstream,view,{name,type},deadline,tcp,edns,disabled || response_force_uncached_,subnet,response_protection_);
         }
-        auto raw_finish() noexcept -> void {response_resolver_.reset();response_protection_.reset();}
+        auto raw_finish() noexcept -> void {response_resolver_.reset();response_protection_.reset();response_force_uncached_=false;}
 #endif
         static auto map(dns_shared::CoordinatedResult result)
             -> std::expected<std::vector<dns::Address>,dns::detail::ResolveError> {

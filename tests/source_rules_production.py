@@ -24,9 +24,13 @@ rule type="not" { rule type="source-port" value="5000"; }
         config=root/'config.kdl'
         config.write_text(f'''schema-version 1
 role "server"
-inbound "in" type="{inbound}" {{ listen host="127.0.0.1" port={port}; {settings} }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+inbounds {{
+  inbound "in" type="{inbound}" {{ listen host="127.0.0.1" port={port}; {settings} }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{ rulesets {{ "rules" path="rules.kdl" format="kdl"; }}; rules {{ - rule-set="rules" to="reject"; }}; final "direct"; }}
 ''')
         proc=subprocess.Popen(['stdbuf','-oL',binary,'run','--config',config],stdout=subprocess.PIPE,stderr=subprocess.PIPE)

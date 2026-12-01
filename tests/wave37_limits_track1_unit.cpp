@@ -403,7 +403,7 @@ namespace {
         require(cfg->http_clients.size() == 24, "24 http-clients");
         require(cfg->http_clients[0].headers.size() == 24, "24 custom headers on http-client");
         require(cfg->proxy_providers.size() == 72, "72 proxy-providers");
-        require(cfg->proxy_providers[0].filter.include_regex == long_regex, "include regex > 256B");
+        require(!cfg->proxy_providers[0].filter.include_regexes.empty() && cfg->proxy_providers[0].filter.include_regexes[0] == long_regex, "include regex > 256B");
         require(cfg->proxy_providers[0].filter.include_regexes.size() == 2, "dynamic multi-include regex list");
         require(cfg->proxy_providers[0].filter.tag_prefix == long_prefix, "tag-prefix > 32B");
         {

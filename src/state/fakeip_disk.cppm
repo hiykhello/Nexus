@@ -9,7 +9,6 @@ export namespace state {
     inline constexpr std::size_t fakeip_wal_limit_max = 64 * 1024 * 1024;
     inline constexpr std::size_t fakeip_wal_limit_override_min = 64 * 1024;
     inline constexpr std::size_t fakeip_wal_bytes_per_addr = 32;
-    inline constexpr std::size_t fakeip_wal_limit = fakeip_wal_limit_min;
     inline constexpr std::uint64_t fakeip_max_pool_size = 1ull << 20;
     inline constexpr std::uint32_t fakeip_range = 256;
 

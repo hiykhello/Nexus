@@ -264,8 +264,8 @@ namespace cli::tun_enabled {
             udp4_aliases.init(cfg.tcp_flows); udp6_aliases.init(cfg.tcp_flows);
 #endif
             table4.emplace(std::move(*t4)); table6.emplace(std::move(*t6));
-            engine4.emplace(tcp4_link, *table4, rules::Matcher{}, cfg.mtu);
-            engine6.emplace(tcp6_link, *table6, rules::Matcher{}, cfg.mtu);
+            engine4.emplace(tcp4_link, *table4, cfg.mtu);
+            engine6.emplace(tcp6_link, *table6, cfg.mtu);
             auto map = cfg.endpoint_independent_nat ? udp::Mapping::endpoint_independent : udp::Mapping::address_port_dependent;
             auto filtering=udp::Filtering::address_port_dependent;
             if (cfg.udp_filtering==config::TunUdpFiltering::address_dependent) filtering=udp::Filtering::address_dependent;
@@ -291,8 +291,8 @@ namespace cli::tun_enabled {
             auto reply_mtu=cfg.udp_reply_fragment ? std::size_t{65575} : cfg.mtu;
             if (cfg.udp_reply_fragment && !udp_reply_fragments.seed())
                 return std::unexpected("cannot initialize TUN fragment identification");
-            udp4.emplace(rules::Matcher{}, map, filtering, ul, reply_mtu, r4);
-            udp6.emplace(rules::Matcher{}, map, filtering, ul, reply_mtu, r6);
+            udp4.emplace(map, filtering, ul, reply_mtu, r4);
+            udp6.emplace(map, filtering, ul, reply_mtu, r6);
             return {};
         }
 

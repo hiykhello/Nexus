@@ -20,9 +20,13 @@ for mode in ("success","failure","cancel"):
         with socket.socket() as reserve: reserve.bind(("127.0.0.1",0)); port=reserve.getsockname()[1]
         (root/"server.kdl").write_text(f'''schema-version 1
 role "server"
-inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={port}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }}
-outbound "direct" type="direct"
-outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={upstream.getsockname()[1]}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
+inbounds {{
+  inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={port}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={upstream.getsockname()[1]}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
+}}
 routing {{ final "edge"; }}
 ''')
         peer_read,peer_write=os.pipe(); gate_read,gate_write=os.pipe(); peer=server=client=None

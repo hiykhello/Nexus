@@ -118,8 +118,10 @@ def configure(root, kinds, fronts, dns, upstreams):
 role "server"
 workers 2
 inbounds {{ {'; '.join(inbounds)}; }}
-outbound "direct" type="direct" {{ connect-timeout-ms 20000; }}
-{chr(10).join(extra)}
+outbounds {{
+  outbound "direct" type="direct" {{ connect-timeout-ms 20000; }}
+  {chr(10).join(extra)}
+}}
 dns {{ servers {{ udp "resolver" host="127.0.0.1" port={dns.getsockname()[1]}; }}; final "resolver"; strategy "ipv4_only"; disable-cache #true; }}
 routing {{ rulesets {{ {'; '.join(files)}; }}; rules sniff-timeout-ms=9000 unknown="skip" udp=#true {{ {'; '.join(rules)}; }}; final "direct"; }}
 ''')

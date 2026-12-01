@@ -16,7 +16,7 @@ from anytls_network import Origin
 from anytls_test_peer import Peer, address, datagram
 from detour_network import running, socks
 from dns_rule_support import Echo, connect, datagram_request, exact, free_port, nexus_process, udp_client
-from hy2_outbound_singbox import REVISION
+from singbox_version import require_singbox_version
 from shadowsocks_identity_network import reject
 from proxy_listener_reload_network import reload
 from udp_bind_port_network import certificate
@@ -52,12 +52,16 @@ def mixed(binary, root):
 role "client"
 workers 2
 control socket="{control}"
-inbound "local" type="mixed" {{
- listen host="127.0.0.1" port={front}
- authentication "password" username="alice" password-file="{root / 'alice'}"
- user-limits {{ user "alice" connections=1; }}
+inbounds {{
+  inbound "local" type="mixed" {{
+   listen host="127.0.0.1" port={front}
+   authentication "password" username="alice" password-file="{root / 'alice'}"
+   user-limits {{ user "alice" connections=1; }}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
     with nexus_process(binary, config), Echo() as origin:
@@ -97,13 +101,17 @@ role "server"
 workers 2
 shutdown-grace-ms 10000
 control socket="{control}"
-inbound "edge" type="anytls" {{
- listen host="127.0.0.1" port={front}
- authentication {{ user "alice" password-file="{root / 'alice'}"; user "bob" password-file="{root / 'bob'}"; }}
- tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
- user-limits {{ user "alice" connections=2 streams={streams}; user "bob" connections=1 streams=1; }}
+inbounds {{
+  inbound "edge" type="anytls" {{
+   listen host="127.0.0.1" port={front}
+   authentication {{ user "alice" password-file="{root / 'alice'}"; user "bob" password-file="{root / 'bob'}"; }}
+   tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+   user-limits {{ user "alice" connections=2 streams={streams}; user "bob" connections=1 streams=1; }}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         candidate.replace(config)
@@ -169,7 +177,9 @@ inbounds {{ shadowsocks "ss" {{
  authentication {{ user "alice" key-file="{root / 'alice.key'}"; user "bob" key-file="{root / 'bob.key'}"; }}
  user-limits {{ user "alice" connections={alice_connections}{alice_limit}; user "bob" connections=1; }}
 }} }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{
  {tcp_program}
  final "direct"
@@ -251,14 +261,18 @@ def tls_peer(binary, root, protocol, byte_limits=False, udp_over_stream=False):
 role "server"
 workers {1 if protocol == "tuic" else 2}
 control socket="{control}"
-inbound "edge" type="{wire_protocol}" {{
- listen host="127.0.0.1" port={front}
- authentication {{ {users} }}
- tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
- {transport}
- user-limits {{ user "alice" connections={alice_connections}{alice_limits}; user "bob" connections=1{bob_streams}; }}
+inbounds {{
+  inbound "edge" type="{wire_protocol}" {{
+   listen host="127.0.0.1" port={front}
+   authentication {{ {users} }}
+   tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+   {transport}
+   user-limits {{ user "alice" connections={alice_connections}{alice_limits}; user "bob" connections=1{bob_streams}; }}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
 
@@ -369,8 +383,7 @@ if __name__ == "__main__":
         if selection == ["--extended"]:
             selection = [*basic, *extended]
         if any(protocol in extended for protocol in selection):
-            version = subprocess.check_output(["sing-box", "version"], text=True)
-            assert f"Revision: {REVISION}" in version
+            require_singbox_version()
         for protocol in selection or basic:
             if protocol in basic:
                 basic[protocol](binary, root)

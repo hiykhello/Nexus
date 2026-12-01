@@ -87,13 +87,21 @@ def config_text(protocol, front, port, host, upstream, cert, bootstrap, identity
     resolver = ' domain-resolver="bootstrap"' if host == "resolver.test" else ""
     return f'''schema-version 1
 role "client"
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{
   listen host="127.0.0.1" port={port}
-  server "bootstrap" type="udp" host="127.0.0.1" port={bootstrap}
-  server "secure" {carrier} host="{host}" port={upstream}{resolver} server-name="{identity}" ca-file="{cert}" bind-interface="lo"
-  rule domain="held.test" action="route" server="secure" timeout-ms=850
+  servers {{
+    server "bootstrap" type="udp" host="127.0.0.1" port={bootstrap}
+    server "secure" {carrier} host="{host}" port={upstream}{resolver} server-name="{identity}" ca-file="{cert}" bind-interface="lo"
+  }}
+  rules {{
+    - domain="held.test" action="route" server="secure" timeout-ms=850
+  }}
   final "secure"
   disable-cache #true
 }}

@@ -23,9 +23,13 @@ with tempfile.TemporaryDirectory(prefix="nexus-uot-slow-") as directory, socket.
     (root / "server.kdl").write_text(f'''schema-version 1
 role "server"
 workers 2
-inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={port}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }}
-outbound "direct" type="direct"
-outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={downstream.getsockname()[1]}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
+inbounds {{
+  inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={port}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={downstream.getsockname()[1]}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
+}}
 routing {{ final "edge"; }}
 ''')
     server = subprocess.Popen([server_binary, "run", "--config", root / "server.kdl"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=dict(os.environ, NEXUS_TEST_UOT_QUEUE_TRACE="1"))

@@ -16,14 +16,18 @@ with tempfile.TemporaryDirectory(prefix='nexus-masque-disabled-') as directory:
     config.write_text(f'''schema-version 1
 role "server"
 workers 1
-inbound "masque" type="masque" {{
- listen host="127.0.0.1" port={port}
- authority "localhost"
- authentication {{ bearer-file "{token}"; }}
- tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
- allow cidr="127.0.0.0/8" first-port=1 last-port=65535
+inbounds {{
+  inbound "masque" type="masque" {{
+   listen host="127.0.0.1" port={port}
+   authority "localhost"
+   authentication {{ bearer-file "{token}"; }}
+   tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
+   allow cidr="127.0.0.0/8" first-port=1 last-port=65535
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
     result = subprocess.run([binary, 'run', '--config', config], capture_output=True, text=True, timeout=10)

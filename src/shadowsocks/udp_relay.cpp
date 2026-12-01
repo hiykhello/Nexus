@@ -12,6 +12,36 @@ namespace shadowsocks {
         auto peer(net::UdpEndpoint const& source) -> UdpPeer { return {source.family,source.address,source.port}; }
     }
     UdpRelay::~UdpRelay() { clear(); }
+    auto UdpRelay::sync_fds(Entry& entry, std::uint64_t key) noexcept -> void {
+        if (!fd_observer_.opened) return;
+        auto fds = entry.socket.native_handles();
+        for (std::size_t i = 0; i < 2; ++i) {
+            if (fds[i] >= 0 && fds[i] != entry.observed_fds[i]) {
+                if (entry.observed_fds[i] >= 0 && fd_observer_.closing)
+                    fd_observer_.closing(fd_observer_.owner, entry.observed_fds[i]);
+                entry.observed_fds[i] = fds[i];
+                fd_observer_.opened(fd_observer_.owner, fds[i], key);
+            }
+        }
+    }
+    auto UdpRelay::unobserve_fds(Entry& entry) noexcept -> void {
+        for (int& fd : entry.observed_fds) {
+            if (fd >= 0) {
+                if (fd_observer_.closing) fd_observer_.closing(fd_observer_.owner, fd);
+                fd = -1;
+            }
+        }
+    }
+    auto UdpRelay::observe_fds(UdpRelayFdObserver observer) noexcept -> void {
+        constexpr auto kNull=udp_detail::IntrusiveU64Table<Entry>::kNull;
+        for (auto cur=sockets_.head();cur!=kNull;cur=sockets_.next_of(cur))
+            sockets_.at(cur).observed_fds={-1,-1};
+        fd_observer_=observer;
+        if (fd_observer_.opened) {
+            for (auto cur=sockets_.head();cur!=kNull;cur=sockets_.next_of(cur))
+                sync_fds(sockets_.at(cur), sockets_.key_of(cur));
+        }
+    }
     auto UdpRelay::close(std::array<std::uint8_t,8> session) noexcept -> void {
         constexpr auto kNull=udp_detail::IntrusiveU64Table<Entry>::kNull;
         auto found=sockets_.find(udp_detail::id_to_u64(session));
@@ -21,13 +51,17 @@ namespace shadowsocks {
             auto next=sockets_.next_of(idx);
             cursor_=(next!=kNull) ? next : (sockets_.head()!=idx ? sockets_.head() : kNull);
         }
+        unobserve_fds(sockets_.at(idx));
         sockets_.at(idx).socket.close();
         sockets_.erase(idx);
         if (sockets_.empty()) cursor_=kNull;
     }
     auto UdpRelay::clear() noexcept -> void {
         constexpr auto kNull=udp_detail::IntrusiveU64Table<Entry>::kNull;
-        for (auto cur=sockets_.head();cur!=kNull;cur=sockets_.next_of(cur)) sockets_.at(cur).socket.close();
+        for (auto cur=sockets_.head();cur!=kNull;cur=sockets_.next_of(cur)) {
+            unobserve_fds(sockets_.at(cur));
+            sockets_.at(cur).socket.close();
+        }
         sockets_.clear();
         cursor_=kNull;
     }
@@ -60,9 +94,33 @@ namespace shadowsocks {
             auto e=system_failure(sent.error());
             if (!exists) targets.erase(pos);
             if (fresh) close(session);
+            else sync_fds(entry, key);
             return std::unexpected(e);
         }
+        sync_fds(entry, key);
         return {};
+    }
+    auto UdpRelay::poll_entry(std::uint32_t idx, std::span<std::uint8_t> buffer)
+        -> std::expected<std::optional<UdpRelayReply>,UdpRelayFailure> {
+        auto& entry=sockets_.at(idx);
+        auto const session=udp_detail::u64_to_id(sockets_.key_of(idx));
+        auto received=entry.socket.receive(buffer);
+        if (!received) {
+            auto error=system_failure(received.error());
+            close(session);
+            return std::unexpected(error);
+        }
+        if (!*received || !(**received).valid) return std::optional<UdpRelayReply>{};
+        auto const& packet=**received;
+        auto source=peer(packet.source);
+        if (!std::ranges::binary_search(entry.targets,source)) return std::optional<UdpRelayReply>{};
+        return std::optional{UdpRelayReply{session,source,{buffer.begin(),buffer.begin()+packet.size}}};
+    }
+    auto UdpRelay::poll_session(std::uint64_t key) -> std::expected<std::optional<UdpRelayReply>,UdpRelayFailure> {
+        auto found=sockets_.find(key);
+        if (!found) return std::optional<UdpRelayReply>{};
+        std::array<std::uint8_t,65536> buffer{};
+        return poll_entry(*found, buffer);
     }
     auto UdpRelay::poll() -> std::expected<std::optional<UdpRelayReply>,UdpRelayFailure> {
         constexpr auto kNull=udp_detail::IntrusiveU64Table<Entry>::kNull;
@@ -74,19 +132,10 @@ namespace shadowsocks {
             auto next=sockets_.next_of(cur);
             if (next==kNull) next=sockets_.head();
             cursor_=next;
-            auto& entry=sockets_.at(cur);
-            auto const session=udp_detail::u64_to_id(sockets_.key_of(cur));
-            auto received=entry.socket.receive(buffer);
-            if (!received) {
-                auto error=system_failure(received.error());
-                close(session);
-                return std::unexpected(error);
-            }
-            if (!*received || !(**received).valid) { cur=next; continue; }
-            auto const& packet=**received;
-            auto source=peer(packet.source);
-            if (!std::ranges::binary_search(entry.targets,source)) { cur=next; continue; }
-            return std::optional{UdpRelayReply{session,source,{buffer.begin(),buffer.begin()+packet.size}}};
+            auto reply=poll_entry(cur, buffer);
+            if (!reply) return std::unexpected(reply.error());
+            if (*reply) return reply;
+            cur=next;
         }
         return std::optional<UdpRelayReply>{};
     }

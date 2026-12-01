@@ -74,10 +74,14 @@ with contextlib.ExitStack() as stack, tempfile.TemporaryDirectory() as directory
         'rule type="domain-suffix" value="blocked.test"\nrule type="ip-cidr" value="127.0.0.2/32"\n')
     config.write_text(f'''schema-version 1
 role "client"
-dns {{ server "upstream" type="{'tcp' if tcp else 'udp'}" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; }}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+dns {{ servers {{ server "upstream" type="{'tcp' if tcp else 'udp'}" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{ rulesets {{ "deny" path="deny.kdl" format="kdl"; }}; rules {{ - rule-set="deny" to="reject"; }}; final "direct"; }}
 ''')
     proc = subprocess.Popen([binary, 'run', '--config', str(config)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

@@ -108,13 +108,11 @@ namespace state {
     }
 
     auto commit_snapshot(InstanceLock const& instance, SnapshotSpec const& spec, std::uint64_t revision,
-                         std::uint64_t epoch, std::span<std::byte const> payload, ClearEpoch* barrier,
-                         std::optional<OnVisible> visible)
+                         std::uint64_t epoch, std::span<std::byte const> payload)
         -> std::expected<CommitReceipt, StateError> {
         auto valid = validate_snapshot(spec);
         if (!valid || payload.size() > spec.envelope.max_payload || revision == 0)
             return std::unexpected(StateError{Stage::validate});
-        if (barrier && epoch != barrier->current()) return std::unexpected(StateError{Stage::stale_epoch});
 
         auto dir = instance.directory();
         {
@@ -145,12 +143,8 @@ namespace state {
         if (!written) return abort(written.error());
         if (!closed) return abort(closed.error());
 
-        auto publish = [&]() -> std::expected<void, StateError> {
-            return rename_dir_file(dir, spec.staging_name, spec.name, false, Stage::replace);
-        };
-        auto published = barrier ? barrier->publish(epoch, publish) : publish();
+        auto published = rename_dir_file(dir, spec.staging_name, spec.name, false, Stage::replace);
         if (!published) return abort(published.error());
-        if (visible) (*visible)();
         if (auto synced = sync_handle(dir, Stage::sync_directory, true); !synced)
             return CommitReceipt{CommitState::uncertain, synced.error()};
         return CommitReceipt{CommitState::committed, {}};

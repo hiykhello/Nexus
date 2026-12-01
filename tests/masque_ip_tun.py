@@ -168,19 +168,23 @@ def inner(binary, fixture, direct_binding=False):
             config = root / "tun.kdl"
             config.write_text(f'''schema-version 1
 role "client"
-inbound "tun" type="tun" {{
-    interface-name "{NAME}"
-    connect-ip-outbound "edge"
-    connect-ip-route "198.51.100.32/28"
-    connect-ip-route "2001:db8:42::/96"
+inbounds {{
+  inbound "tun" type="tun" {{
+      interface-name "{NAME}"
+      connect-ip-outbound "edge"
+      connect-ip-route "198.51.100.32/28"
+      connect-ip-route "2001:db8:42::/96"
+  }}
 }}
-outbound "direct" type="direct"
-outbound "edge" type="masque" {{
-    mode "connect-ip"
-    server host="127.0.0.1" port={port}
-    authority "localhost"
-    authentication {{ bearer-file "{token}"; }}
-    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="masque" {{
+      mode "connect-ip"
+      server host="127.0.0.1" port={port}
+      authority "localhost"
+      authentication {{ bearer-file "{token}"; }}
+      tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
 }}
 routing {{ final "direct"; }}
 ''')
@@ -267,7 +271,11 @@ def layered(binary, fixture, through_ss, named_chain=False):
             stack.enter_context(nexus_process(str(binary), head))
             dns = stack.enter_context(DnsPeer())
             dns.delays.update({(name, 28): .12 for name in ("head.test", "middle.test")})
-            bootstrap = f'''dns {{ server "bootstrap" type="udp" host="127.0.0.1" port={dns.port};
+            bootstrap = f'''dns {{
+ servers {{
+   server "bootstrap" type="udp" host="127.0.0.1" port={dns.port};
+ }}
+
   final "bootstrap"; strategy "ipv6_only"; }}'''
             lower = lower.replace(f'host="127.0.0.1" port={relay_port}', f'host="middle.test" port={relay_port}')
             lower = lower.replace('  authentication', '  detour "head"\n  bootstrap-resolver "bootstrap"\n  connect-timeout-ms 50\n  authentication')
@@ -287,21 +295,25 @@ outbound "head" type="trojan" {{
         config = root / "detour.kdl"
         body = f'''schema-version 1
 role "client"
-inbound "tun" type="tun" {{
-  interface-name "{NAME}"
-  connect-ip-outbound "edge"
-  connect-ip-route "198.51.100.32/28"
-  connect-ip-route "2001:db8:42::/96"
+inbounds {{
+  inbound "tun" type="tun" {{
+    interface-name "{NAME}"
+    connect-ip-outbound "edge"
+    connect-ip-route "198.51.100.32/28"
+    connect-ip-route "2001:db8:42::/96"
+  }}
 }}
-outbound "direct" type="direct"
-{lower}
-outbound "edge" type="masque" {{
-  mode "connect-ip"
-  server host="127.0.0.1" port={port}
-  detour "lower"
-  authority "localhost"
-  authentication {{ bearer-file "{token}"; }}
-  tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+outbounds {{
+  outbound "direct" type="direct"
+  {lower}
+  outbound "edge" type="masque" {{
+    mode "connect-ip"
+    server host="127.0.0.1" port={port}
+    detour "lower"
+    authority "localhost"
+    authentication {{ bearer-file "{token}"; }}
+    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
 }}
 {bootstrap}
 routing {{ final "direct"; }}

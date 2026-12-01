@@ -19,12 +19,6 @@ export namespace openvpn {
 
     enum class Transport : std::uint8_t { udp, tcp };
 
-    enum class TlsAuthMode : std::uint8_t {
-        none = 0,
-        tls_auth = 1,
-        tls_crypt = 2,
-    };
-
     enum class KeyDirection : std::int8_t {
         bidirectional = -1,
         client_0 = 0,
@@ -115,11 +109,5 @@ export namespace openvpn {
         std::uint64_t remote_session_id = 0;
         std::optional<std::uint32_t> packet_id;
         std::vector<std::uint8_t> payload;
-    };
-
-    struct DataV2Header {
-        std::uint8_t key_id = 0;
-        std::uint32_t peer_id = 0;
-        std::uint32_t packet_id = 0;
     };
 }

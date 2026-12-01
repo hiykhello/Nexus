@@ -1,6 +1,3 @@
-module;
-#include <cstring>
-
 module control_api;
 
 import std;
@@ -119,12 +116,15 @@ namespace control_api {
                 return fetch_snapshot(snapshot, f, cid);
             };
 
-            if (method == "GET" && path == "/v1/health")
-                return with_cors(build_http_response(200, "OK", "application/json",
-                    std::format("{{\"status\":\"ok\",\"instance\":{}}}\n", json_escape(fetch(SnapshotFields::meta).instance))));
+            if (method == "GET" && path == "/v1/health") {
+                auto [ok, hbody] = render_health_json(fetch(SnapshotFields::meta));
+                return with_cors(build_http_response(ok ? 200 : 503, ok ? "OK" : "Service Unavailable", "application/json", hbody));
+            }
             if (method == "GET" && path == "/v1/status")
                 return with_cors(build_http_response(200, "OK", "application/json",
                     render_status_json(fetch(SnapshotFields::meta | SnapshotFields::listeners))));
+            if (method == "GET" && path.starts_with("/v1/operations/"))
+                return with_cors(handle_get_operation(path.substr(15), command));
             if (method == "GET" && path == "/v1/mode")
                 return with_cors(build_http_response(200, "OK", "application/json", render_mode_json(fetch(SnapshotFields::meta))));
             if (method == "GET" && path == "/v1/outbounds")
@@ -215,13 +215,8 @@ namespace control_api {
                 return with_cors(build_http_response(200, "OK", "application/json",
                     std::format("{{\"domain\":{},\"level\":{}}}\n", json_escape(domain), json_escape(*level))));
             }
-            if (method == "POST" && path == "/v1/reload") {
-                std::array<std::string_view, 1> args{"reload"};
-                auto res = command(args);
-                if (!res) return with_cors(json_error(409, "Conflict", res.error(), res.error()));
-                return with_cors(build_http_response(202, "Accepted", "application/json",
-                    std::format("{{\"state\":\"pending\",\"detail\":{}}}\n", json_escape(*res))));
-            }
+            if (method == "POST" && path == "/v1/reload")
+                return with_cors(handle_http_reload(command));
             if (method == "POST" && path == "/v1/cache/fakeip/flush")
                 return with_cors(handle_fakeip_flush(command));
             if (method == "POST" && path == "/v1/state/clear-cache")
@@ -352,10 +347,6 @@ namespace control_api {
         ScopedSnapshotBuilder snapshot, CommandHandler command) -> std::string {
         if (!self.impl_) self.impl_ = std::make_unique<Impl>();
         return self.impl_->handle_request(raw, snapshot, command);
-    }
-
-    auto HttpControlServer::poll(this HttpControlServer& self, SnapshotBuilder snapshot, CommandHandler command) -> void {
-        self.poll([&](SnapshotFields, std::optional<std::uint64_t>) { return snapshot(); }, command);
     }
 
     auto HttpControlServer::poll(this HttpControlServer& self, ScopedSnapshotBuilder snapshot, CommandHandler command) -> void {

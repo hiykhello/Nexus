@@ -33,10 +33,14 @@ with tempfile.TemporaryDirectory(prefix="nexus-vless-bootstrap-") as directory:
             timeout_node={"short-timeout": "connect-timeout-ms 800;", "long-timeout": "connect-timeout-ms 12000;"}.get(mode, "")
             config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{ {timeout_node} bootstrap-resolver "boot"; server host="edge.test" port=443; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{ {timeout_node} bootstrap-resolver "boot"; server host="edge.test" port=443; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}; }}
+}}
 routing {{ final "edge"; }}
 ''')
             env=os.environ.copy(); env["LD_PRELOAD"]=str(guard)
@@ -101,10 +105,14 @@ with tempfile.TemporaryDirectory(prefix="nexus-vless-deadline-") as directory, s
     config=root/"proxy.kdl"
     config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{ connect-timeout-ms 1500; bootstrap-resolver "boot"; server host="edge.test" port={upstream.getsockname()[1]}; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{ connect-timeout-ms 1500; bootstrap-resolver "boot"; server host="edge.test" port={upstream.getsockname()[1]}; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}; }}
+}}
 routing {{ final "edge"; }}
 ''')
     env=os.environ.copy(); env["LD_PRELOAD"]=str(guard)
@@ -150,10 +158,14 @@ with tempfile.TemporaryDirectory(prefix="nexus-vless-bootstrap-stop-") as direct
         config.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; disable-cache #true; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{ bootstrap-resolver "boot"; server host="edge.test" port=443; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; disable-cache #true; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{ bootstrap-resolver "boot"; server host="edge.test" port=443; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}; }}
+}}
 routing {{ final "edge"; }}
 ''')
         env=os.environ.copy(); env["LD_PRELOAD"]=str(guard)

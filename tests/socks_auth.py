@@ -38,11 +38,15 @@ def connect(port):
 def config(port, password, inbound='socks5', username='alice'):
     return f'''schema-version 1
 role "client"
-inbound "local" type="{inbound}" {{
-  listen host="127.0.0.1" port={port}
-  authentication "password" username="{username}" password-file="{password}"
+inbounds {{
+  inbound "local" type="{inbound}" {{
+    listen host="127.0.0.1" port={port}
+    authentication "password" username="{username}" password-file="{password}"
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 '''
 

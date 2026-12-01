@@ -24,9 +24,9 @@ namespace cli::hy2_enabled {
         if(index>=profiles_.size() || profiles_[index])return std::unexpected("invalid Hysteria2 listener index");
         auto const& cfg=*entry.hysteria2;
         auto profile=std::make_unique<Profile>();
-        auto const& provider=!cfg.certificate_provider.empty() ? cfg.certificate_provider : cfg.connection.certificate_provider;
-        auto const& ech_path=!cfg.ech_key_file.empty() ? cfg.ech_key_file : cfg.connection.ech_key_file;
-        bool const hot_reload=cfg.cert_hot_reload || cfg.connection.cert_hot_reload;
+        auto const& provider=cfg.connection.certificate_provider;
+        auto const& ech_path=cfg.connection.ech_key_file;
+        bool const hot_reload=cfg.connection.cert_hot_reload;
         if(!provider.empty()){
             if(provider!="acme" || !acme_credential)return std::unexpected("Hysteria2 TLS certificate-provider '"+provider+"' is unavailable");
             profile->atomic_credential=std::static_pointer_cast<tls::AtomicServerCredential>(acme_credential);
@@ -59,6 +59,15 @@ namespace cli::hy2_enabled {
         profile->options.receive_windows=cfg.transport.receive_windows;
         profile->options.disable_path_mtu_discovery=cfg.transport.disable_path_mtu_discovery;
         profile->options.congestion={cfg.transport.send_bps,cfg.transport.receive_bps,cfg.transport.ignore_client_bandwidth,cfg.transport.disable_compensation};
+        profile->options.cc=cfg.transport.congestion_control=="bbr" ? hysteria2::CongestionControl::bbr :
+                            cfg.transport.congestion_control=="reno" ? hysteria2::CongestionControl::reno :
+                            hysteria2::CongestionControl::cubic;
+        profile->options.stateless_retry=cfg.transport.stateless_retry=="always" ? hysteria2::StatelessRetry::always :
+                                         cfg.transport.stateless_retry=="off" ? hysteria2::StatelessRetry::off :
+                                         hysteria2::StatelessRetry::auto_mode;
+        profile->options.max_sessions=cfg.transport.max_sessions;
+        if(cfg.transport.retry_burst)profile->options.retry_burst=*cfg.transport.retry_burst;
+        profile->options.retry_rate_per_second=cfg.transport.retry_rate_per_second;
         if(cfg.transport.salamander_password_file){
             auto value=rulefile::read_password_file(*cfg.transport.salamander_password_file);
             if(!value)return std::unexpected(value.error());

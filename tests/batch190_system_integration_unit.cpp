@@ -139,8 +139,8 @@ namespace {
             "    type: ss\n"
             "    server: 198.51.100.2\n"
             "    port: 8388\n"
-            "    cipher: chacha20-ietf-poly1305\n"
-            "    password: secret\n";
+            "    cipher: 2022-blake3-aes-128-gcm\n"
+            "    password: AQIDBAUGBwgJCgsMDQ4PEA==\n";
         std::size_t need = 0;
         int rc_sz = nexus_core_convert_config("clash", clash_yaml, nullptr, 0, &need, err, sizeof(err));
         require(rc_sz == -4 && need > 32, "convert_config size query");

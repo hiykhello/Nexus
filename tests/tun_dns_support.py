@@ -28,9 +28,13 @@ with DnsPeer(host="192.0.2.2") as ipv4, DnsPeer(ipv6=True, host="2001:db8:1::2")
         dns = root / "strict-dns.kdl"
         dns.write_text(config[:config.index("routing {")] + f'''dns {{
     listen host="127.0.0.1" port={listen}
-    server "v4" type="udp" host="192.0.2.2" port={udp_port}
-    server "v6" type="tcp" host="2001:db8:1::2" port={tcp_port}
-    rule query-type="AAAA" server="v6"
+    servers {{
+        server "v4" type="udp" host="192.0.2.2" port={udp_port}
+        server "v6" type="tcp" host="2001:db8:1::2" port={tcp_port}
+    }}
+    rules {{
+        - query-type="AAAA" server="v6"
+    }}
     final "v4"
 }}
 routing {{

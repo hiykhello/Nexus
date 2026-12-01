@@ -24,9 +24,13 @@ def main(binary):
         front = free_port(); elapsed = []; errors = []
         (root / 'config.kdl').write_text(f'''schema-version 1
 role "server"
-inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'key'}"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{ connect-timeout-ms 250; server host="127.0.0.1" port={upstream.getsockname()[1]}; authentication {{ uuid-file "{root / 'uuid'}"; }}; tls {{ server-name "cover.example"; ca-file "{root / 'cert'}"; verify #true; }} }}
+inbounds {{
+  inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'key'}"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{ connect-timeout-ms 250; server host="127.0.0.1" port={upstream.getsockname()[1]}; authentication {{ uuid-file "{root / 'uuid'}"; }}; tls {{ server-name "cover.example"; ca-file "{root / 'cert'}"; verify #true; }} }}
+}}
 routing {{ rules sniff-timeout-ms=100 unknown="skip" udp=#true {{ - action="route" outbound="edge"; }}; final "edge"; }}
 ''')
         def hold():

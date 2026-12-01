@@ -12,7 +12,8 @@ import threading
 import time
 
 from dns_rule_support import DnsPeer, Echo, exact, free_port, nexus_process
-from shadowtls_singbox import REVISION, launch_singbox, stop_proc
+from shadowtls_singbox import launch_singbox, stop_proc
+from singbox_version import require_singbox_version
 
 
 def open_socks(port, host, destination_port, accepted=True):
@@ -49,8 +50,7 @@ routing {{ final "{selected}"; }}
 
 
 def authenticated(binary, root):
-    version = subprocess.check_output(["sing-box", "version"], text=True)
-    assert f"Revision: {REVISION}" in version, version
+    require_singbox_version()
     password = root / "password"
     password.write_text("secret:tested\n")
     password.chmod(0o600)
@@ -89,7 +89,9 @@ def authenticated(binary, root):
                     host = "proxy.test" if bootstrap else "127.0.0.1"
                     dns = f'''
 dns {{
-    server "peer-dns" type="udp" host="{dns_peer.host}" port={dns_peer.port}
+    servers {{
+        server "peer-dns" type="udp" host="{dns_peer.host}" port={dns_peer.port}
+    }}
     final "peer-dns"
 }}
 ''' if bootstrap else ""
@@ -189,7 +191,9 @@ inbounds {{
         authentication "password" username="alice" password-file="{password}"
     }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         with Echo() as origin, nexus_process(binary, config):

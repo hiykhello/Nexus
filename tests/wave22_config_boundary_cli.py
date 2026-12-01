@@ -67,7 +67,9 @@ def test_check_and_host_override(nexus: str, root: Path, repo: Path) -> None:
         '    strip-tun #true\n'
         '}\n'
         'workers 2\n'
-        'inbound "local-in" type="mixed" { listen host="127.0.0.1" port=17890; authentication "none"; }\n'
+        'inbounds {\n'
+        '    inbound "local-in" type="mixed" { listen host="127.0.0.1" port=17890; authentication "none"; }\n'
+        '}\n'
     )
 
     # 1. check without --print-merged prints configuration valid
@@ -131,7 +133,9 @@ def test_check_and_host_override(nexus: str, root: Path, repo: Path) -> None:
     )
     rich_ov = root / "rich-ov.kdl"
     rich_ov.write_text(
-        'inbound "host-tun" type="tun" { device-fd 7; mtu 1500; }\n'
+        'inbounds {\n'
+        '    inbound "host-tun" type="tun" { device-fd 7; mtu 1500; }\n'
+        '}\n'
         'state { directory "' + str(root / "state") + '"; }\n'
     )
     rr_rich = run_cli(nexus, "check", "--config", str(rich), "--host-override", str(rich_ov), "--print-merged")
@@ -155,12 +159,67 @@ def test_check_and_host_override(nexus: str, root: Path, repo: Path) -> None:
     # 5. Override TUN placed BEFORE host-override { strip-tun #false; } still strips base TUN
     ov_order = root / "ov-order.kdl"
     ov_order.write_text(
-        'inbound "new-tun" type="tun" { device-fd 5; mtu 1500; }\n'
+        'inbounds {\n'
+        '    inbound "new-tun" type="tun" { device-fd 5; mtu 1500; }\n'
+        '}\n'
         'host-override { strip-tun #false; }\n'
     )
     r_ord = run_cli(nexus, "check", "--config", str(base), "--host-override", str(ov_order), "--print-merged")
     assert r_ord.returncode == 0, r_ord.stderr
     assert "base-tun" not in r_ord.stdout and "new-tun" in r_ord.stdout, r_ord.stdout
+
+    # 6. check --print-merged with password-bearing proxy-provider materializes 0600 secrets so printed KDL is runnable
+    sub_dir = root / "prov-merged"
+    sub_dir.mkdir()
+    sub_file = sub_dir / "sub.txt"
+    sub_cache = sub_dir / "cache"
+    sub_file.write_text("trojan://merged-pass-v1@198.51.100.10:443?sni=edge.test#edge\n")
+    prov_cfg = sub_dir / "prov.kdl"
+    p_merged = pick_free_port()
+    prov_cfg.write_text(
+        f'schema-version 1\nrole "client"\ncertificate {{ store "system"; }}\n'
+        f'proxy-providers {{\n  provider "sub" {{ type "file"; path "{sub_file}"; cache-dir "{sub_cache}"; }}\n}}\n'
+        f'inbounds {{ inbound "in" type="socks5" {{ listen host="127.0.0.1" port={p_merged}; authentication "none"; }} }}\n'
+        f'outbounds {{ direct "direct"; selector "g" {{ use "sub"; }} }}\n'
+        f'routing {{ final "g"; }}\n'
+    )
+    # check WITHOUT --print-merged must write ZERO secret files
+    r_ro = run_cli(nexus, "check", "-c", str(prov_cfg))
+    assert r_ro.returncode == 0, r_ro.stderr
+    assert not list(sub_cache.rglob("*.secret")) if sub_cache.exists() else True
+    # check --print-merged on invalid config must also write ZERO secret files
+    bad_prov_cfg = sub_dir / "bad-prov.kdl"
+    bad_prov_cfg.write_text(prov_cfg.read_text().replace('final "g"', 'final "missing-outbound"'))
+    r_bad_pm = run_cli(nexus, "check", "-c", str(bad_prov_cfg), "--print-merged")
+    assert r_bad_pm.returncode != 0
+    assert not list(sub_cache.rglob("*.secret")) if sub_cache.exists() else True
+    # check --print-merged on valid config writes 0600 secret and outputs standalone runnable KDL
+    r_pm1 = run_cli(nexus, "check", "-c", str(prov_cfg), "--print-merged")
+    assert r_pm1.returncode == 0, r_pm1.stderr
+    assert "proxy-providers" not in r_pm1.stdout and "password-file" in r_pm1.stdout, r_pm1.stdout
+    secs_v1 = list(sub_cache.rglob("*.secret"))
+    assert len(secs_v1) == 1 and secs_v1[0].read_text() == "merged-pass-v1", secs_v1
+    assert (secs_v1[0].stat().st_mode & 0o777) == 0o600
+    eff_kdl = sub_dir / "00-effective.kdl"
+    eff_kdl.write_text(r_pm1.stdout)
+    assert run_cli(nexus, "check", "-c", str(eff_kdl)).returncode == 0
+    # Rotate password and re-run check --print-merged: new secret written, old preserved
+    sub_file.write_text("trojan://merged-pass-v2@198.51.100.10:443?sni=edge.test#edge\n")
+    r_pm2 = run_cli(nexus, "check", "-c", str(prov_cfg), "--print-merged")
+    assert r_pm2.returncode == 0, r_pm2.stderr
+    secs_v2 = sorted(sub_cache.rglob("*.secret"))
+    assert len(secs_v2) == 2 and {p.read_text() for p in secs_v2} == {"merged-pass-v1", "merged-pass-v2"}
+    eff_kdl.write_text(r_pm2.stdout)
+    proc_eff = subprocess.Popen([nexus, "run", "-c", str(eff_kdl)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        wait_port(p_merged)
+    finally:
+        proc_eff.terminate()
+        try:
+            proc_eff.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc_eff.kill()
+            proc_eff.wait()
 
 
 def test_convert_nodes_json(nexus: str, root: Path) -> None:

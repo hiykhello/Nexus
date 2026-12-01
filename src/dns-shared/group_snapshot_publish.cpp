@@ -12,12 +12,14 @@ namespace dns_shared {
         if (current->generation == std::numeric_limits<std::uint64_t>::max()) return std::unexpected(Error::generation_exhausted);
         Builder builder{*this, clone(*current)};
         for (auto& index : builder.root->groups) if (index) { drop_index(index); index = nullptr; }
-        builder.root->generation = current->generation + 1;
+        auto next_gen = current->generation + 1;
+        builder.root->generation = next_gen;
         builder.root->now = now;
         builder.root->initialized = true;
         pending_.clear();
         next_query_ = 0;
         builder.publish();
+        generation_.store(next_gen, std::memory_order_release);
         auto state = gate_.load();
         if (state & 1) gate_.store(state + 1);
         else if (state <= std::numeric_limits<std::uint64_t>::max() - 2) gate_.store(state + 2);

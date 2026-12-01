@@ -35,9 +35,8 @@ export namespace control_api::http_detail {
         std::string in, out;
         std::size_t out_offset = 0;
         WsAuthState auth = WsAuthState::pending_auth;
-        std::uint8_t channels = 0, frag_opcode = 0;
+        std::uint8_t channels = 0;
         std::string log_cursor{"0"}, frag_buf;
-        std::vector<std::string> log_filters;
         std::chrono::milliseconds interval{1000};
         bool frag_active = false, closing = false;
         StreamClock::time_point auth_deadline{}, idle_deadline{}, next_log_poll{}, next_snap_poll{}, last_ping_sent{};
@@ -297,10 +296,8 @@ export namespace control_api::http_detail {
     }
 
     inline auto push_ws_logs(WsPeer& peer, StreamCommandFn command) -> void {
-        std::vector<std::string> owned{"logs", "since=" + peer.log_cursor, "limit=64"};
-        owned.insert(owned.end(), peer.log_filters.begin(), peer.log_filters.end());
-        std::vector<std::string_view> args; args.reserve(owned.size());
-        for (auto const& s : owned) args.emplace_back(s);
+        std::string since = "since=" + peer.log_cursor;
+        std::array<std::string_view, 3> args{"logs", since, "limit=64"};
         if (auto res = command(args); res) {
             auto parsed = parse_logs_wire(*res);
             advance_log_cursor(peer.log_cursor, parsed);
@@ -415,7 +412,7 @@ export namespace control_api::http_detail {
                 continue;
             }
             if (peer.frag_active) { queue_ws_close(peer, 1002, "unfinished fragment"); break; }
-            if (!frame.fin) { peer.frag_active = true; peer.frag_opcode = frame.opcode; peer.frag_buf = std::move(frame.payload); continue; }
+            if (!frame.fin) { peer.frag_active = true; peer.frag_buf = std::move(frame.payload); continue; }
             handle_ws_text_message(peer, frame.payload, expected_token, now, fetch_snap, command, authorized, unauthorized);
         }
     }

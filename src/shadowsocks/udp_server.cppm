@@ -40,7 +40,11 @@ export namespace shadowsocks {
         [[nodiscard]] auto tunnel_response(std::span<std::uint8_t const> psk,UdpSessionHandle const& session,UdpPeer source,
             std::span<std::uint8_t const> payload,std::chrono::steady_clock::time_point now,std::uint64_t wall)
             -> std::expected<std::optional<UdpResponse>,UdpSessionError>;
+        auto observe_fds(UdpRelayFdObserver observer) noexcept -> void { relay_.observe_fds(observer); }
         [[nodiscard]] auto poll(std::span<std::uint8_t const> psk,std::chrono::steady_clock::time_point now,std::uint64_t wall)
+            -> std::expected<std::optional<UdpResponse>,UdpServerFailure>;
+        [[nodiscard]] auto poll_session(std::uint64_t key,std::span<std::uint8_t const> psk,
+            std::chrono::steady_clock::time_point now,std::uint64_t wall)
             -> std::expected<std::optional<UdpResponse>,UdpServerFailure>;
         [[nodiscard]] auto expire(std::chrono::steady_clock::time_point now,std::uint64_t wall)
             -> std::expected<std::size_t,UdpSessionError>;

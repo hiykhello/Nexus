@@ -5,6 +5,12 @@ import dns.fakeip_target;
 import dns.fakeip_response;
 export namespace dns {
     enum class FakeIpRegistryError { invalid, overlap, full, missing, inactive, unknown, wrong_view, clock, capacity, stale, quarantine, unsealed, sealed };
+    enum class FakeIpPtrStatus : std::uint8_t { not_fakeip, unmapped, mapped };
+    struct FakeIpPtrLookup {
+        FakeIpPtrStatus status = FakeIpPtrStatus::not_fakeip;
+        std::string domain{};
+        std::uint32_t ttl = 0;
+    };
     // Single-executor registry owns each pool for its entire lifetime. Retired
     // ranges stay reserved. The registry must outlive all responses and
     // target handles. No operation provides restart safety.
@@ -42,6 +48,9 @@ export namespace dns {
         // Null success denotes an address outside every registered range.
         [[nodiscard]] auto acquire(std::uint32_t address,std::uint64_t view,std::chrono::steady_clock::time_point now)
             -> std::expected<std::unique_ptr<FakeIpTarget>,FakeIpRegistryError>;
+        // Read-only PTR lookup without pinning or mutating leases.
+        [[nodiscard]] auto lookup_ptr(std::uint32_t address,std::uint64_t view,std::chrono::steady_clock::time_point now)
+            -> std::expected<FakeIpPtrLookup,FakeIpRegistryError>;
         // Evicts all unpinned entries across active pools while preserving pinned leases.
         auto flush_unpinned() noexcept -> std::size_t;
     };

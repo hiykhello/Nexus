@@ -132,4 +132,44 @@ export namespace cli::run_detail {
         })) return std::string(name);
         return std::format("{:?}", name);
     }
+
+    struct CoreComponentHealthState {
+        bool active = false;
+        std::string listeners_state = "stopped";
+        bool listeners_healthy = true;
+        std::size_t listeners_count = 0;
+        std::string dns_state = "disabled";
+        bool dns_healthy = true;
+        std::string tun_state = "disabled";
+        bool tun_healthy = true;
+        bool restart_required = false;
+        std::vector<std::string> restart_reasons;
+    };
+
+    inline auto runtime_health_mutex() noexcept -> std::mutex& {
+        static std::mutex mu;
+        return mu;
+    }
+
+    inline auto runtime_health_storage() noexcept -> CoreComponentHealthState& {
+        static CoreComponentHealthState state{};
+        return state;
+    }
+
+    inline auto publish_runtime_health(CoreComponentHealthState next) -> void {
+        std::lock_guard lock(runtime_health_mutex());
+        runtime_health_storage() = std::move(next);
+    }
+
+    inline auto read_runtime_health() -> CoreComponentHealthState {
+        std::lock_guard lock(runtime_health_mutex());
+        return runtime_health_storage();
+    }
+
+    inline auto clear_runtime_health() noexcept -> void {
+        try {
+            std::lock_guard lock(runtime_health_mutex());
+            runtime_health_storage() = CoreComponentHealthState{};
+        } catch (...) {}
+    }
 }

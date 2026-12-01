@@ -428,8 +428,8 @@ namespace config {
             if (in.trojan) { if (auto ok = check_cert_provider(in.trojan->certificate_provider); !ok) return ok; }
             if (in.anytls) { if (auto ok = check_cert_provider(in.anytls->certificate_provider); !ok) return ok; }
             if (in.hysteria2) {
-                auto const& cp = !in.hysteria2->certificate_provider.empty() ? in.hysteria2->certificate_provider : in.hysteria2->connection.certificate_provider;
-                auto const& alpn = !in.hysteria2->alpn.empty() ? in.hysteria2->alpn : in.hysteria2->connection.alpn;
+                auto const& cp = in.hysteria2->connection.certificate_provider;
+                auto const& alpn = in.hysteria2->connection.alpn;
                 if (auto ok = check_quic_tls("Hysteria2", cp, alpn); !ok) return ok;
             }
             if (in.tuic) {

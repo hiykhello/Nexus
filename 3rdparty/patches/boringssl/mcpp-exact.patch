@@ -1,17 +1,5 @@
---- a/boringssl-e651545da6e26e1f4420723a3b69a78ed1b9c51d/crypto/x509/x_name.cc
-+++ b/boringssl-e651545da6e26e1f4420723a3b69a78ed1b9c51d/crypto/x509/x_name.cc
-@@ -268,6 +268,9 @@
-   }
- 
-   UniquePtr<X509NameCache> new_cache = MakeUnique<X509NameCache>();
-+  if (!new_cache) {
-+    return nullptr;
-+  }
-   // Cache the DER encoding, including the outer TLV.
-   ScopedCBB cbb;
-   CBB seq;
---- a/boringssl-e651545da6e26e1f4420723a3b69a78ed1b9c51d/crypto/x509/x_pubkey.cc
-+++ b/boringssl-e651545da6e26e1f4420723a3b69a78ed1b9c51d/crypto/x509/x_pubkey.cc
+--- a/boringssl-e9c7cc6aa4d3b755410958b2b9432b3e1e770956/crypto/x509/x_pubkey.cc
++++ b/boringssl-e9c7cc6aa4d3b755410958b2b9432b3e1e770956/crypto/x509/x_pubkey.cc
 @@ -39,6 +39,19 @@
  
  namespace {

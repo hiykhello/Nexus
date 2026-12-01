@@ -142,18 +142,26 @@ def test_zero_implicit_dns_and_reverse_mapping(nexus_bin: Path, root: Path):
     cfg_path = root / "reverse.kdl"
     cfg_path.write_text(f'''schema-version 1
 role "client"
-inbound "socks" type="socks5" {{
-    listen host="127.0.0.1" port={socks_port}
-    authentication "none"
+inbounds {{
+  inbound "socks" type="socks5" {{
+      listen host="127.0.0.1" port={socks_port}
+      authentication "none"
+  }}
 }}
-outbound "direct" type="direct"
-outbound "block" type="block"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "block" type="block"
+}}
 dns {{
     listen host="127.0.0.1" port={dns_port}
     reverse-mapping #true
-    server "spy" type="udp" host="127.0.0.1" port={spy.port}
-    rule domain-suffix="reverse.test" query-type="HTTPS" action="predefined" predefined-rcode="NOERROR"
-    rule domain-suffix="reverse.test" query-type="SVCB" action="predefined" predefined-rcode="NOERROR"
+    servers {{
+        server "spy" type="udp" host="127.0.0.1" port={spy.port}
+    }}
+    rules {{
+        - domain-suffix="reverse.test" query-type="HTTPS" action="predefined" predefined-rcode="NOERROR"
+        - domain-suffix="reverse.test" query-type="SVCB" action="predefined" predefined-rcode="NOERROR"
+    }}
     final "spy"
 }}
 routing {{
@@ -273,14 +281,20 @@ log {{
 state {{
     cache-directory "{cache_dir}"
 }}
-inbound "socks" type="socks5" {{
-    listen host="127.0.0.1" port={socks_port}
-    authentication "none"
+inbounds {{
+  inbound "socks" type="socks5" {{
+      listen host="127.0.0.1" port={socks_port}
+      authentication "none"
+  }}
 }}
-outbound "direct" type="direct"
-outbound "block" type="block"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "block" type="block"
+}}
 dns {{
-    server "spy" type="udp" host="127.0.0.1" port={spy.port}
+    servers {{
+        server "spy" type="udp" host="127.0.0.1" port={spy.port}
+    }}
     final "spy"
 }}
 http-clients {{
@@ -374,12 +388,16 @@ def test_working_dir_and_config_dir_cli(nexus_bin: Path, root: Path):
     cfgd.mkdir()
     (wd / "rel-rules.kdl").write_text('schema-version 2\nkind "predicate"\ndomain "rel.example"\n')
     (cfgd / "00-base.kdl").write_text('schema-version 1\nrole "client"\n')
-    (cfgd / "10-main.kdl").write_text('''inbound "socks" type="socks5" {
-    listen host="127.0.0.1" port=18080
-    authentication "none"
+    (cfgd / "10-main.kdl").write_text('''inbounds {
+  inbound "socks" type="socks5" {
+      listen host="127.0.0.1" port=18080
+      authentication "none"
+  }
 }
-outbound "direct" type="direct"
-outbound "block" type="block"
+outbounds {
+  outbound "direct" type="direct"
+  outbound "block" type="block"
+}
 routing {
     rulesets { local path="rel-rules.kdl" format="kdl"; }
     rules { - rule-set="local" to="block"; }
@@ -390,7 +408,7 @@ routing {
     res = subprocess.run([str(nexus_bin), "-D", str(wd), "check", "-C", str(cfgd)],
                          capture_output=True, text=True)
     assert res.returncode == 0 and "configuration valid" in res.stdout, f"check failed: {res.stdout} {res.stderr}"
-    (cfgd / "20-dup.kdl").write_text('inbound "socks" type="socks5" { listen host="127.0.0.1" port=18081; authentication "none"; }\n')
+    (cfgd / "20-dup.kdl").write_text('inbounds { inbound "socks" type="socks5" { listen host="127.0.0.1" port=18081; authentication "none"; }; }\n')
     dup = subprocess.run([str(nexus_bin), "-D", str(wd), "check", "-C", str(cfgd)],
                          capture_output=True, text=True)
     assert dup.returncode != 0 and "20-dup.kdl" in dup.stderr and "10-main.kdl" in dup.stderr, dup.stderr

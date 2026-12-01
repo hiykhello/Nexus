@@ -177,8 +177,10 @@ inbounds {{
     endpoint-independent-nat #false
   }}
 }}
-outbound "direct" type="direct"
-outbound "block" type="block"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "block" type="block"
+}}
 routing {{
   rules udp=#true {{
     {rule_line}
@@ -300,10 +302,14 @@ inbounds {{
     endpoint-independent-nat #false
   }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{
   listen host="127.0.0.1" port={dns_listen}
-  server "up" type="udp" host="127.0.0.1" port={upstream_port}
+  servers {{
+    server "up" type="udp" host="127.0.0.1" port={upstream_port}
+  }}
   final "up"
 }}
 routing {{
@@ -367,7 +373,9 @@ inbounds {
   inbound "socks-v6" type="socks5" { listen host="::1" port=17891; authentication "none"; }
   inbound "tun-in" type="tun" { interface-name "nx-v"; inet4-address "198.51.100.1/32"; auto-route #true; strict-route #true; }
 }
-outbound "direct" type="direct"
+outbounds {
+  outbound "direct" type="direct"
+}
 routing { final "direct"; }
 ''')
     assert good.returncode == 0, good.stderr
@@ -378,7 +386,9 @@ inbounds {
   inbound "mixed-in" type="mixed" { listen host="0.0.0.0" port=17890; authentication "none"; }
   inbound "tun-in" type="tun" { interface-name "nx-v"; inet4-address "198.51.100.1/32"; auto-route #true; strict-route #true; }
 }
-outbound "direct" type="direct"
+outbounds {
+  outbound "direct" type="direct"
+}
 routing { final "direct"; }
 ''')
     assert bad_any.returncode != 0 and "loopback mixed, socks5 or http" in bad_any.stderr, bad_any.stderr
@@ -389,7 +399,9 @@ inbounds {
   inbound "tun-a" type="tun" { interface-name "nx-a"; inet4-address "198.51.100.1/32"; auto-route #true; strict-route #true; }
   inbound "tun-b" type="tun" { interface-name "nx-b"; inet4-address "198.51.100.2/32"; }
 }
-outbound "direct" type="direct"
+outbounds {
+  outbound "direct" type="direct"
+}
 routing { final "direct"; }
 ''')
     assert bad_two_tun.returncode != 0 and "loopback mixed, socks5 or http" in bad_two_tun.stderr, bad_two_tun.stderr
@@ -423,9 +435,13 @@ inbounds {{
     strict-route #true
   }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{
-  server "up" type="udp" host="192.0.2.2" port=53
+  servers {{
+    server "up" type="udp" host="192.0.2.2" port=53
+  }}
   final "up"
 }}
 '''

@@ -1,8 +1,7 @@
 -- Fixed upstream commit and archive; the interface below is byte-identical to
 -- include/proxy/v4/proxy.ixx (SHA-256 91d957186597e0ae20178230789305c7f51de46c5bd0b499c538176479115538).
--- Form B in mcpp 2026.10.30.1 cannot declare module_extensions, and GCC
--- rejects module declarations from #include, so materialize the original
--- interface as .cppm. Update it together with the pinned source archive.
+-- Materializes upstream proxy.ixx as .cppm for uniform C++26 module builds.
+-- Update it together with the pinned source archive.
 package = {
     spec = "1", namespace = "nexus", name = "ngcpp-proxy",
     description = "Nexus pinned ngcpp proxy", licenses = { "MIT" },

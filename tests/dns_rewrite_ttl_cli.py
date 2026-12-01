@@ -25,18 +25,26 @@ config = f'''schema-version 1
 role "client"
 dns {{
   listen host="127.0.0.1" port={listen}
-  server "a" type="udp" host="127.0.0.1" port={upstream.getsockname()[1]}
-  rule action="route-options" rewrite-ttl=7
-  rule domain="route.test" action="route" server="a" rewrite-ttl=0
-  rule domain="evaluate.test" action="evaluate" server="a" rewrite-ttl=3
-  rule domain="evaluate.test" action="respond" match-response=#true response-record-ttl-min=3 response-record-ttl-max=3
-  rule domain="after.test" action="evaluate" server="a" rewrite-ttl=3
-  rule domain="after.test" action="route-options" rewrite-ttl=9
-  rule domain="after.test" action="respond" match-response=#true response-record-ttl-min=3 response-record-ttl-max=3
-  rule domain="synthetic.test" action="predefined" {{ record section="answer" name="@" type=1 address="192.0.2.1" ttl=60; }}
+  servers {{
+    server "a" type="udp" host="127.0.0.1" port={upstream.getsockname()[1]}
+  }}
+  rules {{
+    - action="route-options" rewrite-ttl=7
+    - domain="route.test" action="route" server="a" rewrite-ttl=0
+    - domain="evaluate.test" action="evaluate" server="a" rewrite-ttl=3
+    - domain="evaluate.test" action="respond" match-response=#true response-record-ttl-min=3 response-record-ttl-max=3
+    - domain="after.test" action="evaluate" server="a" rewrite-ttl=3
+    - domain="after.test" action="route-options" rewrite-ttl=9
+    - domain="after.test" action="respond" match-response=#true response-record-ttl-min=3 response-record-ttl-max=3
+    - domain="synthetic.test" action="predefined" {{ record section="answer" name="@" type=1 address="192.0.2.1" ttl=60; }}
+  }}
 }}
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={proxy}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={proxy}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 '''
 failures = []

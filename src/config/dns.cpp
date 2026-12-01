@@ -239,7 +239,7 @@ namespace config {
                 views.emplace_back(*name,*fallback);
             } else if (child.name=="rule-set") {
                 auto parsed=parse_rule_set_spec(child);
-                if (!parsed || rule_files.size()>=256 ||
+                if (!parsed || rule_files.size()>=max_tunnel_outbounds ||
                     std::ranges::any_of(rule_files,[&](auto const& file){return file.name==parsed->first;}))
                     return error(parsed ? "duplicate or too many DNS rule-set entries" : parsed.error());
                 rule_files.push_back({std::move(parsed->first),std::move(parsed->second)});

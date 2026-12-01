@@ -128,7 +128,7 @@ export namespace cli::run_detail {
             for (std::size_t index = 0; index < listeners.size(); ++index)
                 traffic.push_back(config.inbounds[index].shadowsocks ? listeners[index].server.get() : nullptr);
         }
-        return udp.configure(config, files.data, files.indices, files.ordered, server, traffic, protections, files.data_mmaps);
+        return udp.configure(config, files.ordered, server, traffic, protections);
     }
 
     inline auto same_tcp_binding(Listener const& first, Listener const& second) noexcept -> bool {
@@ -340,7 +340,7 @@ export namespace cli::run_detail {
         if (config.ordered_tcp) {
             auto const& program = *config.ordered_tcp;
             auto configured = server.set_ordered_tcp(route_files.ordered, config.default_outbound, program.sniff_timeout_ms, program.skip_unknown, program.udp);
-            if (!configured) { return std::unexpected("invalid tcp-program: " + configured.error()); }
+            if (!configured) { return std::unexpected("invalid routing rules: " + configured.error()); }
         }
         return {};
     }

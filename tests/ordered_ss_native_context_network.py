@@ -33,7 +33,9 @@ inbounds {{
  shadowsocks "blocked" {{ listen host="127.0.0.1" port={blocked}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'key'}"; }}
  shadowsocks "allowed" {{ listen host="127.0.0.1" port={allowed}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'key'}"; }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{ servers {{ udp "resolver" host="127.0.0.1" port={dns.port}; }}; final "resolver"; strategy "ipv4_only"; disable-cache #true; }}
 routing {{
   rulesets {{

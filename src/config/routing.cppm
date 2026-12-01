@@ -262,17 +262,9 @@ export namespace config::routing_detail {
                         return error("invalid routing rule");
                     rules::RuleSet predicates{.version = 2};
                     for (auto const& operand : item.children) {
-                        if (operand.name == "action") {
-                            if (action || route_only_value || !(action = argument(operand)) || !operand.children.empty())
-                                return error("invalid or duplicate routing rule action");
-                            route_only_value = property(operand, "route-only");
-                            if (operand.properties.size() != bool(route_only_value))
-                                return error("invalid routing rule action options");
-                        } else {
-                            auto predicate = rules::decode_kdl_predicate(operand, 1, predicate_count);
-                            if (!predicate) return error(std::move(predicate.error().message));
-                            predicates.rules.push_back(std::move(*predicate));
-                        }
+                        auto predicate = rules::decode_kdl_predicate(operand, 1, predicate_count);
+                        if (!predicate) return error(std::move(predicate.error().message));
+                        predicates.rules.push_back(std::move(*predicate));
                     }
                     if (!action || (set && !predicates.rules.empty()))
                         return error("routing rule requires one action and one predicate form");

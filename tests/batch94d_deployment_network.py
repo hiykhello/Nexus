@@ -28,12 +28,16 @@ def socks_udp(binary, root):
         cfg = root / "udp.kdl"
         source = f'''schema-version 1
 role "client"
-inbound "socks" type="socks5" {{
-  listen host="{local}" port={port}
-  authentication "none"
-  udp-advertise-ip "{advertised}"
+inbounds {{
+  inbound "socks" type="socks5" {{
+    listen host="{local}" port={port}
+    authentication "none"
+    udp-advertise-ip "{advertised}"
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 '''
         cfg.write_text(source.replace(advertised, "invalid-host"))
@@ -115,8 +119,12 @@ def uds(binary, root):
             cfg = root / "uds.kdl"
             config = f'''schema-version 1
 role "client"
-inbound "local" type="fixed-tcp" {{ listen {listen}; target {target}; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="fixed-tcp" {{ listen {listen}; target {target}; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 '''
             cfg.write_text(config)

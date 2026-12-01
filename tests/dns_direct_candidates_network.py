@@ -61,17 +61,25 @@ def check(binary, fixture, protocol):
             config.write_text(f'''schema-version 1
 role "client"
 control socket="{root}/control.sock"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front_port}; authentication "none"; }}
-outbound "egress" type="direct" {{
-    network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=125 {{
-        interface "primary" type="ethernet"
-        interface "backup" type="wifi"
-    }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front_port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "egress" type="direct" {{
+      network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=125 {{
+          interface "primary" type="ethernet"
+          interface "backup" type="wifi"
+      }}
+  }}
 }}
 dns {{
     listen host="127.0.0.1" port={dns_port}
-    server "secure" type="{transport}" host="{host}" port={connect_port}{http_path} server-name="dns.test" ca-file="{cert}" detour="egress"
-    rule domain-suffix="test" action="route" server="secure" timeout-ms=950
+    servers {{
+        server "secure" type="{transport}" host="{host}" port={connect_port}{http_path} server-name="dns.test" ca-file="{cert}" detour="egress"
+    }}
+    rules {{
+        - domain-suffix="test" action="route" server="secure" timeout-ms=950
+    }}
     final "secure"
     disable-cache #true
 }}

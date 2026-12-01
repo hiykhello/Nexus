@@ -144,9 +144,7 @@ namespace relay {
         auto lease = quota.try_acquire();
         if (!lease) return;
         auto session = std::make_unique<Session>(context); session->client = std::move(accepted);
-#if defined(__linux__)
-        platform::enable_tcp_quickack(session->client.native_handle());
-#else
+#if !defined(__linux__)
         platform::tune_tcp_low_latency(session->client.native_handle());
 #endif
         session->udp_advertise = udp_advertise; attach_session(*session, std::move(*lease));
@@ -180,7 +178,7 @@ namespace relay {
         custom_inbound |= inbound_type == Inbound::shadowsocks;
 #endif
 #ifdef NEXUS_ENABLE_NAIVE
-        custom_inbound |= inbound_type == Inbound::naive || (inbound_type == Inbound::http && (http_modern_tcp_enabled || borrowed_http_modern_inbound));
+        custom_inbound |= inbound_type == Inbound::naive || (inbound_type == Inbound::http && http_modern_tcp_enabled);
 #endif
         if (custom_inbound) { capy::run_async(context.get_executor(), [] {}, session_error(*session))(launch()); return; }
 #ifdef NEXUS_TEST_ROOT_LAUNCH
@@ -428,7 +426,7 @@ namespace relay {
         if ((want_h3_only || want_dual_h3) && count!=1) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
 #endif
         if (!count || (shared_context && count!=1) ||
-            (endpoint.address().is_v6() && !xhttp_listener && inbound!=Inbound::socks5 && inbound!=Inbound::mixed && inbound!=Inbound::http && inbound!=Inbound::naive && inbound!=Inbound::fixed_tcp && inbound!=Inbound::fixed_udp && inbound!=Inbound::trojan && inbound!=Inbound::anytls && inbound!=Inbound::snell && inbound!=Inbound::shadowtls && inbound!=Inbound::redirect && inbound!=Inbound::tproxy))
+            (endpoint.address().is_v6() && !xhttp_listener && inbound!=Inbound::socks5 && inbound!=Inbound::mixed && inbound!=Inbound::http && inbound!=Inbound::naive && inbound!=Inbound::fixed_tcp && inbound!=Inbound::fixed_udp && inbound!=Inbound::shadowsocks && inbound!=Inbound::trojan && inbound!=Inbound::anytls && inbound!=Inbound::snell && inbound!=Inbound::shadowtls && inbound!=Inbound::redirect && inbound!=Inbound::tproxy))
             return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         drain_requested.store(false,std::memory_order_relaxed); drain_complete.store(false,std::memory_order_relaxed);
         if(auto prepared=prepare_routing(count);!prepared)return std::unexpected(prepared.error());
@@ -462,12 +460,9 @@ namespace relay {
         state.stopping=false; state.failed=false;
         auto bound=endpoint.port();
         try {
-#ifndef NEXUS_DNS_SHARED
-            if (state.dns_routing && !state.dns) state.dns=std::make_unique<DnsState>(*state.dns_routing);
-#endif
             retained_listeners.reserve(count);
             for (unsigned i=0;i<count;++i) {
-                auto worker=std::make_unique<Server>();
+                auto worker=std::unique_ptr<Server>(new Server(WorkerContext{}));
                 worker->splice_max_idle_pipes=std::max<std::size_t>(2,std::min<std::size_t>(state.splice_max_idle_pipes,(state.splice_max_idle_pipes*2)/count));
                 worker->inherit_routing(state,i,count);
                 int shared_fd=(previous && i<previous->retained_listeners.size()) ? previous->retained_listeners[i].fd : -1;

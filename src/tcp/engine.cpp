@@ -58,7 +58,7 @@ namespace tcp {
             incoming_ = std::move(**incoming); incoming_iss_ = iss;
         }
         report.input = true;
-        auto result = dispatch_routed(table_, policy_, *incoming_, incoming_iss_, now, mtu_);
+        auto result = dispatch(table_, *incoming_, incoming_iss_, now, mtu_);
         incoming_.reset();
         if (!result) { report.rejected = result.error(); return report; }
         if (result->id) report.id = result->id;
@@ -233,7 +233,7 @@ namespace tcp {
             incoming_ = std::move(**incoming); incoming_iss_ = iss;
         }
         report.input = true;
-        auto result = dispatch_routed(table_, policy_, *incoming_, incoming_iss_, now, mtu_);
+        auto result = dispatch(table_, *incoming_, incoming_iss_, now, mtu_);
         incoming_.reset();
         if (!result) { report.rejected = result.error(); return report; }
         if (result->id) report.id = result->id;

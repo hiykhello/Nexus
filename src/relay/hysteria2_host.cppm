@@ -30,7 +30,7 @@ export namespace relay {
         struct Worker {
             Server routing{RoutingOnly{}};
             Hysteria2Business hooks;
-            hysteria2::Listener<Hysteria2Business,16,16,16384> listener;
+            Hysteria2Business::Listener listener;
             static auto inherit(Server&,Server&,std::size_t,std::size_t,std::span<hysteria2::Password const>,std::span<std::string const>,config::Hysteria2Masquerade const&) -> Hysteria2Business;
             Worker(Server&,std::size_t,std::size_t,std::span<hysteria2::Password const>,std::span<std::string const>,tls::ServerCredential const*,std::shared_ptr<tls::AtomicServerCredential>,hysteria2::TransportOptions,config::Hysteria2Masquerade const&,std::shared_ptr<tls::EchServerKeys const>);
             ~Worker();

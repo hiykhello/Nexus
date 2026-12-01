@@ -1,5 +1,6 @@
 export module dns.corosio_cached;
 import std;
+import containers.flat_id_map;
 export import dns.address_sequence;
 export import dns.cache;
 
@@ -27,7 +28,7 @@ export namespace dns::detail {
         dns_io::io_context& context_;
         Cache& cache_;
         RefreshBudget* budget_;
-        std::map<std::uint64_t,std::unique_ptr<Entry>> active_;
+        containers::FlatIdMap<std::uint64_t,std::unique_ptr<Entry>> active_;
         std::vector<Backoff> backoff_;
         std::size_t limit_;
         std::chrono::milliseconds timeout_,retry_delay_;
@@ -72,8 +73,9 @@ export namespace dns::detail {
         }
         auto done(std::uint64_t id,bool failed) noexcept -> void {
             auto it=active_.find(id); if (it==active_.end()) return;
-            if (failed) (void)cache_.cancel_query(it->second->token);
+            auto owned=std::move(it->second);
             active_.erase(it);
+            if (failed) (void)cache_.cancel_query(owned->token);
         }
     public:
         BasicRefreshOwner(dns_io::io_context& context,Cache& cache,std::size_t limit,
@@ -103,18 +105,32 @@ export namespace dns::detail {
             auto id=++next_id_;
             try {
                 auto entry=std::make_unique<Entry>(std::move(*canonical),**token,std::move(lease),context_,tcp,edns);
-                auto [it,inserted]=active_.emplace(id,std::move(entry));
-                if (!inserted) { (void)cache_.cancel_query(**token); return false; }
+                auto* raw=entry.get();
+                if (!active_.emplace(id,std::move(entry)).second) { (void)cache_.cancel_query(**token); return false; }
                 try {
                     dns_capy::run_async(context_.get_executor(),[this,id] { done(id,false); },
-                        [this,id](std::exception_ptr) noexcept { done(id,true); })(run(*it->second,upstream,now+timeout_));
-                } catch (...) { active_.erase(it); throw; }
+                        [this,id](std::exception_ptr) noexcept { done(id,true); })(run(*raw,upstream,now+timeout_));
+                } catch (...) { active_.erase(id); throw; }
             } catch (...) { (void)cache_.cancel_query(**token); throw; }
             return true;
         }
         auto stop() noexcept -> void {
             stopped_=true;
-            for (auto& [id,entry]:active_) { entry->canceled=true; entry->resolver.cancel(); }
+            for (bool mutated=true; mutated; ) {
+                mutated=false;
+                for (std::size_t i=0; i<active_.size(); ++i) {
+                    auto* entry=(active_.begin()+static_cast<std::ptrdiff_t>(i))->second.get();
+                    if (entry->canceled) continue;
+                    entry->canceled=true;
+                    auto const before=active_.size();
+                    entry->resolver.cancel();
+                    if (active_.size()!=before ||
+                        (active_.begin()+static_cast<std::ptrdiff_t>(i))->second.get()!=entry) {
+                        mutated=true;
+                        break;
+                    }
+                }
+            }
         }
         [[nodiscard]] auto active() const noexcept -> std::size_t { return active_.size(); }
         [[nodiscard]] auto drained() const noexcept -> bool { return active_.empty(); }
@@ -123,12 +139,17 @@ export namespace dns::detail {
 }
 
 export namespace dns::detail {
+    template<class Cache> struct CacheReaderTrait { using type = void; };
+    template<class Cache> requires requires { typename Cache::Reader; }
+    struct CacheReaderTrait<Cache> { using type = typename Cache::Reader; };
+    template<class Cache> using CacheReader = typename CacheReaderTrait<Cache>::type;
+
     // One operation per object; cache and object live until the task completes.
     // All cache access and cancellation occur on the same owner/executor.
     template<class Cache>
     class BasicCachedAddressResolver {
         Cache& cache_;
-        typename Cache::Reader* reader_;
+        CacheReader<Cache>* reader_;
         AddressResolver resolver_;
         BasicRefreshOwner<Cache>* refresh_;
         bool started_=false, canceled_=false, disable_cache_=false, tcp_only_=false, edns_=false;
@@ -139,7 +160,7 @@ export namespace dns::detail {
         }
     public:
         BasicCachedAddressResolver(dns_io::io_context& context, Cache& cache, bool tcp_only=false, bool disable_cache=false, bool edns=false,
-                                   BasicRefreshOwner<Cache>* refresh=nullptr,typename Cache::Reader* reader=nullptr,std::optional<ClientSubnet> subnet={},
+                                   BasicRefreshOwner<Cache>* refresh=nullptr,CacheReader<Cache>* reader=nullptr,std::optional<ClientSubnet> subnet={},
                                    ProtectedQuery const* protection=nullptr)
             : cache_(cache), reader_(reader), resolver_(context,tcp_only,edns,subnet,protection), refresh_(protection ? nullptr : refresh), disable_cache_(disable_cache || subnet.has_value()),tcp_only_(tcp_only),edns_(edns) {}
         auto cancel() noexcept -> void { canceled_=true; resolver_.cancel(); }
@@ -156,14 +177,26 @@ export namespace dns::detail {
                 co_return answer;
             }
             CacheKey key{view,question.name,question.type};
-            auto cached=reader_ ? cache_.lookup(key,now_ms(),*reader_) : cache_.lookup(key,now_ms());
+            auto cached=[&]{
+                if constexpr (!std::is_void_v<CacheReader<Cache>>)
+                    return reader_ ? cache_.lookup(key,now_ms(),*reader_) : cache_.lookup(key,now_ms());
+                else return cache_.lookup(key,now_ms());
+            }();
             if (!cached && cached.error()==CacheError::reader_required) co_return std::unexpected(ResolveError::state);
             if (cached && *cached) co_return std::move(**cached);
-            auto negative=reader_ ? cache_.lookup_negative(key,now_ms(),*reader_) : cache_.lookup_negative(key,now_ms());
+            auto negative=[&]{
+                if constexpr (!std::is_void_v<CacheReader<Cache>>)
+                    return reader_ ? cache_.lookup_negative(key,now_ms(),*reader_) : cache_.lookup_negative(key,now_ms());
+                else return cache_.lookup_negative(key,now_ms());
+            }();
             if (negative && *negative) co_return std::unexpected(**negative==NegativeKind::name_not_found ?
                 ResolveError::name_not_found : ResolveError::no_data);
             if (refresh_) {
-                auto stale=reader_ ? cache_.lookup_stale(key,now_ms(),*reader_) : cache_.lookup_stale(key,now_ms());
+                auto stale=[&]{
+                    if constexpr (!std::is_void_v<CacheReader<Cache>>)
+                        return reader_ ? cache_.lookup_stale(key,now_ms(),*reader_) : cache_.lookup_stale(key,now_ms());
+                    else return cache_.lookup_stale(key,now_ms());
+                }();
                 if (stale && *stale) {
                     try { (void)refresh_->start(key,upstream,tcp_only_,edns_); } catch (...) {}
                     co_return std::move((**stale).answer);
@@ -202,7 +235,7 @@ export namespace dns::detail {
     class BasicDualAddressResolver {
         dns_io::io_context& context_;
         Cache& cache_;
-        typename Cache::Reader* reader_;
+        CacheReader<Cache>* reader_;
         BasicRefreshOwner<Cache>* refresh_;
         std::unique_ptr<BasicCachedAddressResolver<Cache>> active_;
         bool started_=false, canceled_=false, tcp_only_=false, edns_=false;
@@ -213,7 +246,7 @@ export namespace dns::detail {
     public:
         BasicDualAddressResolver(dns_io::io_context& context, Cache& cache, bool tcp_only=false,
                                  AddressStrategy strategy=AddressStrategy::prefer_ipv4, bool disable_cache=false, bool edns=false,
-                                 BasicRefreshOwner<Cache>* refresh=nullptr,typename Cache::Reader* reader=nullptr,
+                                 BasicRefreshOwner<Cache>* refresh=nullptr,CacheReader<Cache>* reader=nullptr,
                                  std::optional<FamilyCachePolicy> cache_policy={},std::optional<ClientSubnet> subnet={},
                                  ProtectedQuery const* protection=nullptr)
             : context_(context), cache_(cache), reader_(reader), refresh_(refresh), tcp_only_(tcp_only), edns_(edns),

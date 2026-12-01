@@ -10,14 +10,13 @@ import threading
 from anytls_network import Origin
 from anytls_proxy_network import CountedRelay, begin, payload, reply, targets_closed
 from dns_rule_support import free_port, nexus_process
-from grpc_network import REVISION, SERVICE, UUID, box
+from grpc_network import SERVICE, UUID, box
+from singbox_version import require_singbox_version
 from grpc_tls_network import certificates, server_config
 import subprocess
 
 binary = pathlib.Path(sys.argv[1]).resolve()
-version = subprocess.run(['sing-box', 'version'], check=True, capture_output=True, text=True).stdout
-if f'Revision: {REVISION}' not in version:
-    raise RuntimeError('unexpected sing-box revision')
+require_singbox_version()
 with tempfile.TemporaryDirectory(prefix='nexus-tfo-grpc-') as directory:
     root = pathlib.Path(directory)
     certificates(root)
@@ -34,14 +33,18 @@ with tempfile.TemporaryDirectory(prefix='nexus-tfo-grpc-') as directory:
             config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-{direct}
-outbound "edge" type="vless" {{
- server host="127.0.0.1" port={relay.port}
- authentication {{ uuid-file "{uuid}"; }}
- tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
- {dial}
- transport "grpc" {{ service-name "{SERVICE}"; response-policy "sing-box-lite"; }}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  {direct}
+  outbound "edge" type="vless" {{
+   server host="127.0.0.1" port={relay.port}
+   authentication {{ uuid-file "{uuid}"; }}
+   tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+   {dial}
+   transport "grpc" {{ service-name "{SERVICE}"; response-policy "sing-box-lite"; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

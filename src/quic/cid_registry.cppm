@@ -31,38 +31,76 @@ export namespace quic {
         std::size_t next_alloc_=0;
         Index free_head_=kEmpty;
 
+        static auto mix64(std::uint64_t x) noexcept -> std::uint64_t {
+            x^=x>>33;
+            x*=0xff51afd7ed558ccdULL;
+            return x^(x>>32);
+        }
         static auto hash_cid(std::span<std::uint8_t const> id) noexcept -> std::size_t {
-            std::uint64_t h=14695981039346656037ULL^id.size();
-            for (auto b:id) { h^=b; h*=1099511628211ULL; }
-            h^=h>>33; h*=0xff51afd7ed558ccdULL; h^=h>>33;
-            return static_cast<std::size_t>(h);
+            auto const n=id.size();
+            auto const* p=id.data();
+            if (n==8) [[likely]] {
+                std::uint64_t v=0;
+                std::memcpy(&v,p,8);
+                return static_cast<std::size_t>(mix64(v));
+            }
+            std::uint64_t h=0x9e3779b97f4a7c15ULL^n;
+            if (n>8) {
+                std::size_t off=0;
+                while (n-off>=8) {
+                    std::uint64_t w=0;
+                    std::memcpy(&w,p+off,8);
+                    h=mix64(h^w);
+                    off+=8;
+                }
+                if (off<n) {
+                    std::uint64_t tail=0;
+                    std::memcpy(&tail,p+n-8,8);
+                    h=mix64(h^tail);
+                }
+                return static_cast<std::size_t>(h);
+            }
+            std::uint64_t v=0;
+            if (n>=4) {
+                std::uint32_t lo=0,hi=0;
+                std::memcpy(&lo,p,4);
+                std::memcpy(&hi,p+n-4,4);
+                v=(static_cast<std::uint64_t>(hi)<<32)|lo;
+            } else if (n>0) {
+                v=static_cast<std::uint64_t>(p[0])
+                    |(static_cast<std::uint64_t>(p[n>>1])<<8)
+                    |(static_cast<std::uint64_t>(p[n-1])<<16);
+            }
+            return static_cast<std::size_t>(mix64(h^v));
         }
         static auto same(Entry const& entry,std::span<std::uint8_t const> id) noexcept -> bool {
-            return entry.size==id.size() && std::ranges::equal(std::span(entry.bytes).first(entry.size),id);
+            if (entry.size!=id.size()) return false;
+            if (entry.size==8) [[likely]] {
+                std::uint64_t a=0,b=0;
+                std::memcpy(&a,entry.bytes.data(),8);
+                std::memcpy(&b,id.data(),8);
+                return a==b;
+            }
+            return entry.size==0 || std::memcmp(entry.bytes.data(),id.data(),entry.size)==0;
         }
-        auto find_bucket(std::span<std::uint8_t const> id) const noexcept -> std::optional<std::size_t> {
+        auto find_bucket(std::span<std::uint8_t const> id) const noexcept -> std::size_t {
             auto pos=hash_cid(id)&BucketMask;
             for (;;) {
                 auto idx=buckets_[pos];
-                if (idx==kEmpty) return std::nullopt;
+                if (idx==kEmpty) return BucketCount;
                 if (same(ids_[idx],id)) return pos;
                 pos=(pos+1)&BucketMask;
             }
         }
         auto erase_bucket(std::size_t hole) noexcept -> void {
-            for (;;) {
-                auto cur=(hole+1)&BucketMask;
-                for (;;) {
-                    auto idx=buckets_[cur];
-                    if (idx==kEmpty) { buckets_[hole]=kEmpty; return; }
-                    auto const& e=ids_[idx];
-                    auto ideal=hash_cid(std::span(e.bytes).first(e.size))&BucketMask;
-                    if (((hole-ideal)&BucketMask)<((cur-ideal)&BucketMask)) {
-                        buckets_[hole]=idx;
-                        hole=cur;
-                        break;
-                    }
-                    cur=(cur+1)&BucketMask;
+            for (auto cur=(hole+1)&BucketMask;; cur=(cur+1)&BucketMask) {
+                auto idx=buckets_[cur];
+                if (idx==kEmpty) { buckets_[hole]=kEmpty; return; }
+                auto const& e=ids_[idx];
+                auto ideal=hash_cid(std::span(e.bytes).first(e.size))&BucketMask;
+                if (((hole-ideal)&BucketMask)<((cur-ideal)&BucketMask)) {
+                    buckets_[hole]=idx;
+                    hole=cur;
                 }
             }
         }
@@ -103,7 +141,7 @@ export namespace quic {
                 return std::unexpected(CidError::capacity);
             }
             auto& entry=ids_[idx];
-            std::ranges::copy(id,entry.bytes.begin());
+            std::memcpy(entry.bytes.data(),id.data(),id.size());
             entry.owner=owner;
             entry.next_owner=slot.head;
             entry.next_free=kEmpty;
@@ -115,23 +153,27 @@ export namespace quic {
         }
         auto find(std::span<std::uint8_t const> id) const noexcept -> std::optional<SessionHandle> {
             if (id.empty() || id.size()>20) return {};
-            auto pos=find_bucket(id);
-            if (!pos) return {};
-            auto const& entry=ids_[buckets_[*pos]];
-            return live(entry.owner) ? std::optional(entry.owner) : std::nullopt;
+            auto pos=hash_cid(id)&BucketMask;
+            for (;;) {
+                auto idx=buckets_[pos];
+                if (idx==kEmpty) return {};
+                auto const& entry=ids_[idx];
+                if (same(entry,id)) return live(entry.owner) ? std::optional(entry.owner) : std::nullopt;
+                pos=(pos+1)&BucketMask;
+            }
         }
         auto remove(SessionHandle owner,std::span<std::uint8_t const> id) noexcept -> bool {
             if (!live(owner) || id.empty() || id.size()>20) return false;
             auto pos=find_bucket(id);
-            if (!pos) return false;
-            auto idx=buckets_[*pos];
+            if (pos==BucketCount) return false;
+            auto idx=buckets_[pos];
             if (ids_[idx].owner!=owner) return false;
             auto& slot=slots_[owner.slot];
             Index* link=&slot.head;
             while (*link!=kEmpty && *link!=idx) link=&ids_[*link].next_owner;
             if (*link==idx) *link=ids_[idx].next_owner;
             --slot.cid_count;
-            erase_bucket(*pos);
+            erase_bucket(pos);
             ids_[idx]={};
             ids_[idx].next_free=free_head_;
             free_head_=idx;
@@ -142,7 +184,7 @@ export namespace quic {
             auto& slot=slots_[owner.slot];
             for (Index idx=slot.head;idx!=kEmpty;) {
                 auto next=ids_[idx].next_owner;
-                if (auto pos=find_bucket(std::span(ids_[idx].bytes).first(ids_[idx].size))) erase_bucket(*pos);
+                if (auto pos=find_bucket(std::span(ids_[idx].bytes).first(ids_[idx].size)); pos!=BucketCount) erase_bucket(pos);
                 ids_[idx]={};
                 ids_[idx].next_free=free_head_;
                 free_head_=idx;

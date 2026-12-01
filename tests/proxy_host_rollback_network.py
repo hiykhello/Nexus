@@ -39,7 +39,9 @@ inbounds {{
 outbounds {{ direct "direct"; }}
 dns {{
   listen host="127.0.0.1" port={dns_port}
-  server "business" type="local"
+  servers {{
+    server "business" type="local"
+  }}
   final "business"
 }}
 routing {{ final "direct"; }}

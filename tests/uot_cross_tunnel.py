@@ -40,10 +40,14 @@ for order in ((1, 2), (2, 1)):
                 reserved.bind(("127.0.0.1", 0)); listen_port = reserved.getsockname()[1]
             (root / "config.kdl").write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={listen_port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "first" type="shadowsocks" {{ server host="127.0.0.1" port={listeners[0].getsockname()[1]}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
-outbound "second" type="shadowsocks" {{ server host="127.0.0.1" port={listeners[1].getsockname()[1]}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={listen_port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "first" type="shadowsocks" {{ server host="127.0.0.1" port={listeners[0].getsockname()[1]}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
+  outbound "second" type="shadowsocks" {{ server host="127.0.0.1" port={listeners[1].getsockname()[1]}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
+}}
 routing {{ rulesets {{ "second" path="second.kdl" format="kdl"; }}; rules {{ - rule-set="second" to="second"; }}; final "first"; }}
 ''')
             proxy = subprocess.Popen([nexus, "run", "--config", root / "config.kdl"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

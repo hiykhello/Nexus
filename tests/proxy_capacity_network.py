@@ -53,7 +53,9 @@ def report(**fields):
 def config_text(root, front, cap, pipes, dns_port=0, upstream=None, extra_inbound=""):
     dns = f"""dns {{
     listen host="127.0.0.1" port={dns_port}
-    server "upstream" type="udp" host="127.0.0.1" port={upstream}
+    servers {{
+        server "upstream" type="udp" host="127.0.0.1" port={upstream}
+    }}
     final "upstream"
 }}
 """ if upstream is not None else ""
@@ -64,9 +66,13 @@ sessions-per-listener {cap}
 tcp-splice-pipes {pipes}
 shutdown-grace-ms 4000
 control socket="{root / 'control'}"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-{extra_inbound}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+  {extra_inbound}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 {dns}"""
 

@@ -30,11 +30,11 @@ int main() {
         assert(decoded.acks == reset_req.acks && decoded.remote_session_id == reset_req.remote_session_id);
         assert(decoded.packet_id == 7 && decoded.payload == reset_req.payload);
 
-        std::array<std::uint8_t, 32> secret{};
-        std::array<std::uint8_t, 16> crand{}, srand{};
-        secret[0] = 0x42; crand[0] = 0x11; srand[0] = 0x22;
-        auto km_cli = *openvpn::derive_data_keys(secret, crand, srand, false);
-        auto km_srv = *openvpn::derive_data_keys(secret, crand, srand, true);
+        std::array<std::uint8_t, 48> pre_master{};
+        std::array<std::uint8_t, 32> cr1{}, sr1{}, cr2{}, sr2{};
+        pre_master[0] = 0x42; cr1[0] = 0x11; sr1[0] = 0x22; cr2[0] = 0x33; sr2[0] = 0x44;
+        auto km_cli = *openvpn::derive_key_method2_keys(pre_master, cr1, sr1, cr2, sr2, 0x101, 0x202, false);
+        auto km_srv = *openvpn::derive_key_method2_keys(pre_master, cr1, sr1, cr2, sr2, 0x101, 0x202, true);
 
         openvpn::DataChannel cli, srv;
         assert(cli.init(openvpn::Cipher::aes_256_gcm, km_cli, 0x001234u, 2).has_value());
@@ -54,15 +54,6 @@ int main() {
         assert(cc_cli.init(openvpn::Cipher::chacha20_poly1305, km_cli, 77, 0).has_value());
         assert(cc_srv.init(openvpn::Cipher::chacha20_poly1305, km_srv, 77, 0).has_value());
         assert(*cc_srv.open_data_v2(*cc_cli.seal_data_v2(msg)) == msg);
-
-        openvpn::SessionStateMachine fsm({.remote_host = "vpn.example.com", .remote_port = 1194}, 0x101);
-        assert(fsm.begin_connect().has_value());
-        assert(fsm.state() == openvpn::SessionState::hard_reset_sent);
-        assert(fsm.on_control_packet({.opcode = openvpn::Opcode::control_hard_reset_server_v2, .session_id = 0x202, .packet_id = 0}).has_value());
-        assert(fsm.state() == openvpn::SessionState::tls_handshake && fsm.remote_session_id() == 0x202);
-        fsm.mark_established();
-        auto recon = fsm.trigger_reconnect(0x303);
-        assert(fsm.state() == openvpn::SessionState::reconnecting && fsm.generation() == 2 && recon.session_id == 0x303);
     }
 
     // 2. OpenConnect XML auth + CSTP framing + DPD/reconnect

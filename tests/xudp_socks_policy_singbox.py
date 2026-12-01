@@ -68,11 +68,15 @@ with tempfile.TemporaryDirectory(prefix="nexus-xudp-policy-") as directory:
     flow=' flow "xtls-rprx-vision";' if vision else ''
     (root/"config.kdl").write_text(f'''schema-version 1
 role "client"
-dns {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={listen}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
-outbound "edge" type="vless" {{ server host="127.0.0.1" port={front};{flow} authentication {{ uuid-file "{root/'uuid'}"; }}; tls {{ server-name "cover.example"; ca-file "{root/'cert'}"; verify #true; }} }}
+dns {{ servers {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={listen}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+  outbound "edge" type="vless" {{ server host="127.0.0.1" port={front};{flow} authentication {{ uuid-file "{root/'uuid'}"; }}; tls {{ server-name "cover.example"; ca-file "{root/'cert'}"; verify #true; }} }}
+}}
 routing {{ rulesets {{ "block" path="block.kdl" format="kdl"; }}; rules {{ - rule-set="block" to="reject"; }}; final "edge"; }}
 ''')
     subprocess.run(["sing-box","check","-c",root/"box.json"],capture_output=True,check=True)

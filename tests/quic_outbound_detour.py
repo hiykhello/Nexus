@@ -16,7 +16,8 @@ import time
 from detour_network import running
 from dns_rule_support import DnsPeer, Echo, free_port, nexus_process, stream_request, udp_client
 from named_http3_detour import private_file, trojan_listener
-from tuic_singbox import REVISION, socks5_tcp_echo, stop_proc
+from tuic_singbox import socks5_tcp_echo, stop_proc
+from singbox_version import require_singbox_version
 from udp_bind_port_network import certificate
 
 
@@ -100,15 +101,19 @@ class Fixture:
             fields = 'authority "localhost";'
         self.file.write_text(f'''schema-version 1
 role "client"
-inbound "front" type="socks5" {{ listen host="127.0.0.1" port={self.front}; authentication "none"; }}
-outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; udp-bind-port {self.source_port}; }}
-{lower}
-outbound "edge" type="{protocol}" {{
-  server host="quic.test" port={port}; bootstrap-resolver "test"; detour "{detour}";
-  authentication {{ {auth} }}; {self.tls};
-  connect-timeout-ms {timeout}; {fields} {extra}
+inbounds {{
+  inbound "front" type="socks5" {{ listen host="127.0.0.1" port={self.front}; authentication "none"; }}
 }}
-dns {{ server "test" type="udp" host="127.0.0.1" port={self.dns.port}; final "test"; strategy "ipv4_only"; }}
+outbounds {{
+  outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; udp-bind-port {self.source_port}; }}
+  {lower}
+  outbound "edge" type="{protocol}" {{
+    server host="quic.test" port={port}; bootstrap-resolver "test"; detour "{detour}";
+    authentication {{ {auth} }}; {self.tls};
+    connect-timeout-ms {timeout}; {fields} {extra}
+  }}
+}}
+dns {{ servers {{ server "test" type="udp" host="127.0.0.1" port={self.dns.port}; }}; final "test"; strategy "ipv4_only"; }}
 routing {{
   rules sniff-timeout-ms=100 unknown="skip" udp=#true {{
     - action="route" outbound="edge"
@@ -238,8 +243,7 @@ def check_pending(f, echo):
 
 
 def main(binary, peer):
-    if f"Revision: {REVISION}" not in subprocess.check_output(["sing-box", "version"], text=True):
-        raise RuntimeError("unexpected sing-box revision")
+    require_singbox_version()
     with tempfile.TemporaryDirectory() as directory, DnsPeer() as dns, Echo() as echo:
         f = Fixture(Path(directory), binary, dns)
         trojan, ss = free_port(), free_port()

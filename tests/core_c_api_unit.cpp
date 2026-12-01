@@ -60,12 +60,36 @@ namespace {
         assert(nexus_core_run_args(4, missing_dir_argv) == 2);
 
         char* const argv[] = {a0.data(), a1.data(), a2.data(), a3.data(), a4.data()};
-        std::jthread stopper([] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        std::atomic<bool> saw_live_health{false};
+        std::jthread stopper([&] {
+            for (int tries = 0; tries < 200; ++tries) {
+                char live_json[512]{};
+                size_t live_len = 0;
+                if (nexus_core_runtime_info_json(live_json, sizeof(live_json), &live_len) == 0) {
+                    std::string_view sv(live_json, live_len);
+                    if (sv.contains("\"running\":true") &&
+                        sv.contains("\"listeners\":{\"state\":\"running\",\"healthy\":true,\"count\":1}") &&
+                        sv.contains("\"dns\":{\"state\":\"disabled\",\"healthy\":true}") &&
+                        sv.contains("\"tun\":{\"state\":\"disabled\",\"healthy\":true}") &&
+                        sv.contains("\"restart_required\":false")) {
+                        saw_live_health.store(true, std::memory_order_release);
+                        break;
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
             nexus_core_request_stop();
         });
         assert(nexus_core_run_args(5, argv) == 0);
         stopper.join();
+        assert(saw_live_health.load(std::memory_order_acquire));
+        {
+            char after_json[512]{};
+            size_t after_len = 0;
+            assert(nexus_core_runtime_info_json(after_json, sizeof(after_json), &after_len) == 0);
+            std::string_view sv(after_json, after_len);
+            assert(sv.contains("\"running\":false") && sv.contains("\"listeners\":{\"state\":\"stopped\",\"healthy\":true,\"count\":0}"));
+        }
 
         assert(std::signal(SIGINT, prev) == custom_sigint_handler);
         assert(!g_sigint_called.load(std::memory_order_relaxed));
@@ -169,7 +193,7 @@ int main() {
     assert(nexus_core_check_config_text("bad {", err_buf, sizeof(err_buf)) != 0);
 
     size_t conv_len = 0;
-    const char* uri = "ss://YWVzLTEyOC1nY206c2VjcmV0@198.51.100.3:8388#node1\n";
+    const char* uri = "ss://MjAyMi1ibGFrZTMtYWVzLTEyOC1nY206QVFJREJBVUdCd2dKQ2dzTURRNFBFQT09@198.51.100.3:8388#node1\n";
     assert(nexus_core_convert_config("uri", uri, nullptr, 0, &conv_len, err_buf, sizeof(err_buf)) == -4);
     assert(conv_len > 16 && conv_len < 4096);
     char conv_buf[4096]{};
@@ -178,7 +202,14 @@ int main() {
 
     char info_json[512]{};
     size_t info_len = 0;
-    assert(nexus_core_runtime_info_json(info_json, sizeof(info_json), &info_len) == 0 && info_len > 20);
+    assert(nexus_core_runtime_info_json(info_json, sizeof(info_json), &info_len) == 0 && info_len > 20 && info_len < sizeof(info_json));
+    {
+        std::string_view sv(info_json, info_len);
+        assert(sv.contains("\"restart_required\":false"));
+        assert(sv.contains("\"restart_reasons\":[]"));
+        assert(sv.contains("\"components\":{\"listeners\":{\"state\":\"stopped\",\"healthy\":true,\"count\":0},"));
+        assert(sv.contains("\"dns\":{\"state\":\"disabled\",\"healthy\":true},\"tun\":{\"state\":\"disabled\",\"healthy\":true}}"));
+    }
 
     auto tmp_dir = make_temp_dir("nexus-capi");
     {

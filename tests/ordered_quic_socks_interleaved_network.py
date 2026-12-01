@@ -63,8 +63,12 @@ def configure(root, front, a, b, unknown='reject', early=False, repeated=False):
     path = root / 'config.kdl'
     path.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{
  rulesets {{
      "a" path="a.kdl" format="kdl"
@@ -172,8 +176,12 @@ def cursor_dns(binary, root, front, packets, origin):
                         if complete else '- action="reject" rule-set="a" domain-source="sniffed"; - action="route" outbound="direct";')
             config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{ servers {{ udp "resolver" host="127.0.0.1" port={dns.socket.getsockname()[1]}; }}; final "resolver"; strategy "ipv4_only"; disable-cache #true; }}
 routing {{ rulesets {{ "a" path="a.kdl" format="kdl"; }}; rules sniff-timeout-ms=1000 unknown="skip" udp=#true {{
  - action="resolve"

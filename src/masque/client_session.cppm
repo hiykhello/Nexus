@@ -324,6 +324,9 @@ export namespace masque {
             return pkt;
         }
         auto rx_event() noexcept -> capy::async_event& { return driver_.changed(); }
+        [[nodiscard]] auto connect_status() const noexcept -> std::uint16_t {
+            return factory_.bundle ? factory_.bundle->hooks.connect_status : 0;
+        }
         auto ready() const noexcept -> bool {
             return factory_.bundle && factory_.bundle->hooks.ready && !factory_.bundle->app.stopping() && driver_.running();
         }

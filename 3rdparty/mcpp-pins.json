@@ -6,12 +6,6 @@
     "sha256": "2f22efe35fb222e01c790c595d4f617c17408af681f94a006b7960fba14fb48a",
     "url": "https://github.com/cppalliance/capy/archive/93e5f15ab964a64f80fa2d10e4860ae02319831f.tar.gz",
     "descriptor": "3rdparty/mcpp-index/pkgs/n/nexus.capy-source.lua",
-    "patches": [
-      {
-        "path": "3rdparty/patches/capy/cpo_modules.patch",
-        "sha256": "20b6ea33549bf0a25f27812772389f097fd43f1453829e2ffd4916da646d2639"
-      }
-    ],
     "source_root": "capy-93e5f15ab964a64f80fa2d10e4860ae02319831f",
     "mcpp_patch": {
       "path": "3rdparty/patches/capy/mcpp-exact.patch",
@@ -25,16 +19,6 @@
     "sha256": "9a3f3fe366ea5eadf14cee72bb18a6951f5d18c3b074f5d2a3ad0fd211ba2c8a",
     "url": "https://github.com/cppalliance/corosio/archive/bc952757610c8b80d82bf862af712f41ca6aca21.tar.gz",
     "descriptor": "3rdparty/mcpp-index/pkgs/n/nexus.corosio-source.lua",
-    "patches": [
-      {
-        "path": "3rdparty/patches/corosio/thread_local_modules.patch",
-        "sha256": "b1d7a479d8e34c9e7701f54dfa9e62ec425efc300a58cdcfbefa3f2b5f8fbdbf"
-      },
-      {
-        "path": "3rdparty/patches/corosio/empty_datagram.patch",
-        "sha256": "5e3f1a7a86169a45273759cde0ec8b48d22aef53b167a5ace0d6a19937b8901d"
-      }
-    ],
     "source_root": "corosio-bc952757610c8b80d82bf862af712f41ca6aca21",
     "mcpp_patch": {
       "path": "3rdparty/patches/corosio/mcpp-exact.patch",
@@ -51,35 +35,25 @@
     "source_root": "proxy-9d9749d63766cdd9affb5ea7953237e38ce5ab63"
   },
   "glaze": {
-    "version": "0.1.1",
-    "revision": "4e3230a6c1a3e665a6d81ca18e804291f894e876",
-    "archive": "4e3230a6c1a3e665a6d81ca18e804291f894e876.tar.gz",
-    "sha256": "d3f83cf958aed10f7e27dc672cb05d755773ce5572eed90c20a463b46b4a66c4",
-    "url": "https://github.com/hiykhello/glaze-kdl/archive/4e3230a6c1a3e665a6d81ca18e804291f894e876.tar.gz",
+    "version": "0.1.2",
+    "revision": "0cc1e93fa7720debdb657df530177d6b9b78ee89",
+    "archive": "0cc1e93fa7720debdb657df530177d6b9b78ee89.tar.gz",
+    "sha256": "6052cb74b4223a7ab2a0a669f29ec63b69d4711fe83cc5132ca17be6dbfcb287",
+    "url": "https://github.com/hiykhello/glaze-kdl/archive/0cc1e93fa7720debdb657df530177d6b9b78ee89.tar.gz",
     "descriptor": "3rdparty/mcpp-index/pkgs/n/nexus.glaze-kdl.lua",
-    "source_root": "glaze-kdl-4e3230a6c1a3e665a6d81ca18e804291f894e876"
+    "source_root": "glaze-kdl-0cc1e93fa7720debdb657df530177d6b9b78ee89"
   },
   "boringssl": {
-    "version": "0.1.2",
-    "revision": "e651545da6e26e1f4420723a3b69a78ed1b9c51d",
-    "archive": "e651545da6e26e1f4420723a3b69a78ed1b9c51d.tar.gz",
-    "sha256": "8df889167a2ca2237073cfed3147ac7b2f548f7dbf3daf4928a0ae6504d2013f",
-    "url": "https://github.com/google/boringssl/archive/e651545da6e26e1f4420723a3b69a78ed1b9c51d.tar.gz",
+    "version": "0.1.3",
+    "revision": "e9c7cc6aa4d3b755410958b2b9432b3e1e770956",
+    "archive": "e9c7cc6aa4d3b755410958b2b9432b3e1e770956.tar.gz",
+    "sha256": "5532201502fda51733a3dbc0efcf1811d593d23a825fc4860c80a59b8b81f8c3",
+    "url": "https://github.com/google/boringssl/archive/e9c7cc6aa4d3b755410958b2b9432b3e1e770956.tar.gz",
     "descriptor": "3rdparty/mcpp-index/pkgs/n/nexus.boringssl-crypto-source.lua",
-    "source_root": "boringssl-e651545da6e26e1f4420723a3b69a78ed1b9c51d",
-    "patches": [
-      {
-        "path": "3rdparty/patches/boringssl/x509_name_allocation.patch",
-        "sha256": "59a5895158eacd1ef56303d5b8264851db4be798f42bcbd3a55f0dc8caa4040f"
-      },
-      {
-        "path": "3rdparty/patches/boringssl/x509_pubkey_allocation_error.patch",
-        "sha256": "422ed3fb7607312cee9190200eebbec3f6c6b8f9e03db0771a21b1f2fc28e926"
-      }
-    ],
+    "source_root": "boringssl-e9c7cc6aa4d3b755410958b2b9432b3e1e770956",
     "mcpp_patch": {
       "path": "3rdparty/patches/boringssl/mcpp-exact.patch",
-      "sha256": "d24d02c07946278ed0a81fd601f8596c7db9de1721b58f03fbf4d4cc9330174c"
+      "sha256": "9e031de848db5ed5bfd3bf717a6130f4cf0281c886f4f1b5c75d75634256f4f3"
     }
   },
   "blake3": {
@@ -158,12 +132,12 @@
     "source_root": "inplace_vector-c7fe76da307f0d6fda5023b2d2ebef7e3f7b18d1"
   },
   "mimalloc": {
-    "version": "3.6.1",
-    "revision": "3.6.1",
-    "archive": "v3.6.1.tar.gz",
-    "sha256": "2672e6a99d4579fb4bb32d9de0d63aa424ce600d31fbfaf06eb74d940d2e07a6",
-    "url": "https://github.com/microsoft/mimalloc/archive/refs/tags/v3.6.1.tar.gz",
+    "version": "3.7.1",
+    "revision": "3.7.1",
+    "archive": "v3.7.1.tar.gz",
+    "sha256": "8bc9f820eaf3dad3509d7930d80c40512bc51e04989641f892ee64c46b7ab0d8",
+    "url": "https://github.com/microsoft/mimalloc/archive/refs/tags/v3.7.1.tar.gz",
     "descriptor": "3rdparty/mcpp-index/pkgs/n/nexus.mimalloc-source.lua",
-    "source_root": "mimalloc-3.6.1"
+    "source_root": "mimalloc-3.7.1"
   }
 }

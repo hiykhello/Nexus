@@ -17,13 +17,20 @@ export namespace cli::masque_enabled {
     // policy outlive every worker and are erased only after all joins.
     class Runtime {
         struct Worker {
-            corosio::io_context context;
+            relay::Server& accounting;
+            relay::Server routing{relay::RoutingOnly{}};
             masque::Listener<> listener;
-            Worker(bool uring,masque::HostConfig const& config,tls::ServerCredential const* credential,
-                std::shared_ptr<tls::AtomicServerCredential> atomic_credential,
-                masque::IpServerPort* ip,relay::Server& accounting,std::shared_ptr<tls::EchServerKeys const> ech_keys)
-                :context(corosio::make_io_context(uring)),
-                 listener(context,config,credential,std::move(atomic_credential),dns::system_local_snapshots(),ip,&accounting,std::move(ech_keys)) {}
+            static auto inherit_context(relay::Server& routing,relay::Server& parent,std::size_t index,std::size_t count)
+                -> corosio::io_context& {
+                routing.inherit_routing(parent,index,count);
+                return routing.executor_context();
+            }
+            Worker(relay::Server& parent,std::size_t index,std::size_t count,masque::HostConfig const& config,
+                tls::ServerCredential const* credential,std::shared_ptr<tls::AtomicServerCredential> atomic_credential,
+                masque::IpServerPort* ip,std::shared_ptr<tls::EchServerKeys const> ech_keys)
+                :accounting(parent),
+                 listener(inherit_context(routing,parent,index,count),config,credential,std::move(atomic_credential),
+                     dns::system_local_snapshots(),ip,&parent,std::move(ech_keys)) {}
         };
         struct Profile {
             std::optional<tls::ServerCredential> credential;
@@ -40,17 +47,17 @@ export namespace cli::masque_enabled {
                 :credential(std::move(key)),atomic_credential(std::move(atomic_key)),ech_keys(std::move(ech)),config(std::move(value)) {}
         };
         std::vector<std::unique_ptr<Profile>> profiles_;
-        bool uring_;
         static auto loop(Profile&,Worker&) noexcept -> void;
         static auto stop_profile(Profile&) noexcept -> void;
     public:
-        explicit Runtime(bool uring):uring_(uring) {}
+        explicit Runtime(bool) noexcept {}
         Runtime(Runtime const&)=delete;auto operator=(Runtime const&) -> Runtime& = delete;
         ~Runtime(){stop();}
         auto resize(std::size_t count) -> void {profiles_.resize(count);}
         auto configure(std::size_t,config::InboundConfig const&,std::shared_ptr<void> const& acme_credential={},
             cli::CertReloaderHub* cert_reloaders=nullptr,logging::Runtime const* logs=nullptr) -> std::expected<void,std::string>;
         auto start(std::size_t,relay::Server&,std::uint16_t,unsigned) -> std::expected<std::uint16_t,std::string>;
+        [[nodiscard]] auto queue_outbound_probe(std::size_t,std::shared_ptr<relay::OutboundProbe>) -> bool;
         auto healthy() const noexcept -> bool {return std::ranges::all_of(profiles_,[](auto const& p){return !p || !p->failed.load(std::memory_order_acquire);});}
         auto failure() const -> std::optional<std::string> {return healthy() ? std::nullopt : std::optional<std::string>{"MASQUE listener worker failed"};}
         auto stop() noexcept -> void {for(auto& p:profiles_)if(p)stop_profile(*p);}

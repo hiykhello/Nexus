@@ -1,7 +1,6 @@
 import std;
 import corosio;
 import dns.cache;
-import dns.cache_snapshot;
 import dns.corosio_query;
 import dns.message;
 import dns.quic_query_runtime;
@@ -95,7 +94,7 @@ namespace {
         check(cache.size() == 600, "AddressCache stores 600 published entries cleanly");
 
         // Configurable custom pending cap > 4096 enforces exact boundary.
-        dns::AddressCache custom_pending(32, 0, false, 0, 5000);
+        dns::AddressCache custom_pending(32, 0, false, 5000);
         check(custom_pending.max_pending() == 5000, "custom max_pending reflected");
         std::vector<dns::CacheToken> ctoks;
         ctoks.reserve(5000);
@@ -104,84 +103,7 @@ namespace {
         check(!denied && denied.error() == dns::CacheError::query_limit, "custom pending cap enforced at 5001");
         check(custom_pending.cancel_query(ctoks.back()).has_value() &&
               custom_pending.begin_query({1, "overflow.test", 1}).has_value(), "pending cap recovers after cancel");
-
-        // 2. Ordered snapshot AddressCache > 256 & > 512 entries + > 4096 pending.
-        dns::AddressCache snap_cache(1024, 5000, true, 2);
-        check(snap_cache.capacity() == 1024 && snap_cache.max_pending() == 32768,
-            "snapshot AddressCache supports capacity > 256 and pending > 4096");
-        auto reader = snap_cache.reader(0);
-        std::vector<dns::CacheToken> stoks;
-        stoks.reserve(pending_burst);
-        for (std::size_t i = 0; i < pending_burst; ++i) {
-            auto t = snap_cache.begin_query({1, std::format("s{}.snap.test", i), 1});
-            check(t.has_value(), "snapshot cache allows > 4096 pending queries");
-            if (!t) break;
-            stoks.push_back(*t);
-        }
-        constexpr std::size_t snap_entries = 700;
-        for (std::size_t i = 0; i < snap_entries && i < stoks.size(); ++i) {
-            auto host = std::format("s{}.snap.test", i);
-            check(snap_cache.publish({1, host, 1}, make_ipv4_answer(host, static_cast<std::uint32_t>(i)), 2000, stoks[i]).has_value(),
-                "publish snapshot entry past 256/512 cap");
-        }
-        for (std::size_t i = snap_entries; i < stoks.size(); ++i)
-            check(snap_cache.cancel_query(stoks[i]).has_value(), "cancel remaining snapshot pending");
-        check(snap_cache.size() == snap_entries, "ordered snapshot holds all 700 entries without 256 truncation");
-        for (std::size_t i = 0; i < snap_entries; ++i) {
-            auto hit = snap_cache.lookup({1, std::format("s{}.snap.test", i), 1}, 2500, reader);
-            check(hit && *hit && (**hit).addresses.size() == 1 &&
-                  (**hit).addresses[0].bytes[2] == static_cast<std::uint8_t>((i >> 8) & 0xffu) &&
-                  (**hit).addresses[0].bytes[3] == static_cast<std::uint8_t>(i & 0xffu),
-                "ordered snapshot lookup round-trip across 700 entries");
-        }
-
-        // 3. Hashed BasicSnapshotState<false> > 512 entries + tombstone compaction.
-        dns::detail::BasicSnapshotState<false> hashed(1024, 5000, 2);
-        auto hreader = hashed.reader(0);
-        for (std::size_t i = 0; i < snap_entries; ++i) {
-            auto host = std::format("u{}.hash.test", i);
-            auto tok = hashed.begin_query({1, host, 1});
-            check(tok && hashed.publish({1, host, 1}, make_ipv4_answer(host, static_cast<std::uint32_t>(i)), 3000, *tok).has_value(),
-                "hashed snapshot publish past 512");
-        }
-        check(hashed.size() == snap_entries, "hashed snapshot holds all 700 entries");
-        for (std::size_t i = 0; i < 300; ++i) {
-            auto host = std::format("u{}.hash.test", i);
-            auto tok = hashed.begin_query({1, host, 1});
-            check(tok && hashed.invalidate({1, host, 1}, 3100, *tok).has_value(), "hashed snapshot invalidate triggers compaction");
-        }
-        for (std::size_t i = 0; i < 300; ++i) {
-            auto miss = hashed.lookup({1, std::format("u{}.hash.test", i), 1}, 3100, hreader);
-            check(miss && !*miss, "invalidated hashed entry removed");
-        }
-        for (std::size_t i = 300; i < snap_entries; ++i) {
-            auto hit = hashed.lookup({1, std::format("u{}.hash.test", i), 1}, 3100, hreader);
-            check(hit && *hit && (**hit).addresses[0].bytes[3] == static_cast<std::uint8_t>(i & 0xffu),
-                "surviving hashed entries intact after compaction");
-        }
-
-        // Small-capacity hashed snapshot (cap=32, slot_count=64 -> compaction threshold 16, not 128).
-        dns::detail::BasicSnapshotState<false> small_hash(32, 5000, 2);
-        auto sreader = small_hash.reader(0);
-        for (std::size_t i = 0; i < 32; ++i) {
-            auto host = std::format("sm{}.hash.test", i);
-            auto tok = small_hash.begin_query({1, host, 1});
-            check(tok && small_hash.publish({1, host, 1}, make_ipv4_answer(host, static_cast<std::uint32_t>(i)), 4000, *tok).has_value(),
-                "small hashed snapshot publish");
-        }
-        for (std::size_t i = 0; i < 16; ++i) {
-            auto host = std::format("sm{}.hash.test", i);
-            auto tok = small_hash.begin_query({1, host, 1});
-            check(tok && small_hash.invalidate({1, host, 1}, 4100, *tok).has_value(), "small hashed snapshot invalidate");
-        }
-        check(small_hash.tombstones() == 0 && small_hash.size() == 16,
-            "small hashed snapshot (cap=32) compacts tombstones at slot_count/4 instead of waiting for 128");
-        for (std::size_t i = 16; i < 32; ++i) {
-            auto hit = small_hash.lookup({1, std::format("sm{}.hash.test", i), 1}, 4100, sreader);
-            check(hit && *hit && (**hit).addresses[0].bytes[3] == static_cast<std::uint8_t>(i),
-                "small hashed snapshot survivors intact after compaction");
-        }
-        std::cout << "  [PASS] DNS pending (>4096) & ordered/hashed snapshot (>512 + small compaction) scale tests\n";
+        std::cout << "  [PASS] DNS AddressCache pending (>4096) & capacity (>512) scale tests\n";
     }
 
     struct FakeDoqPolicy {

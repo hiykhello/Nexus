@@ -9,6 +9,7 @@ module;
 #include <boost/corosio/ipv6_address.hpp>
 module relay.tuic_host;
 import std;
+import containers.flat_id_map;
 import relay;
 import relay.session_quota;
 import relay.principal_limits;
@@ -66,7 +67,7 @@ namespace relay {
                     :session(s),quota(std::move(lease)),principal_lease(std::move(principal_quota)),principal(budget),
                      traffic(std::move(registration)),route(std::move(snapshot)) {}
             };
-            std::unordered_map<std::uint64_t, UdpEntry> udp_sockets;
+            containers::FlatIdMap<std::uint64_t, std::unique_ptr<UdpEntry>> udp_sockets;
             std::array<std::size_t, 32> active_tasks{};
 
             std::array<std::optional<SessionQuota::Lease>,32> principals;
@@ -93,7 +94,10 @@ namespace relay {
                 udp_sockets.erase(key);
             }
             auto transport_closed(quic::SessionHandle h) noexcept -> void {
-                std::erase_if(udp_sockets,[&](auto const& item) { return item.second.session==h; });
+                for (auto it = udp_sockets.begin(); it != udp_sockets.end(); ) {
+                    if (it->second->session == h) it = udp_sockets.erase(it);
+                    else ++it;
+                }
                 std::erase_if(pending_udp,[&](auto const& item) { return item.first==h; });
             }
             auto session_drained(quic::SessionHandle h) const noexcept -> bool {
@@ -230,9 +234,11 @@ namespace relay {
                         handle_stream(w, st.session, st.stream, std::move(st.target)));
                 }
                 auto now=Clock::now();
-                std::erase_if(w.hooks.udp_sockets,[&](auto const& item) {
-                    return item.second.traffic.close_requested() || now-item.second.touched>=std::chrono::minutes(5);
-                });
+                for (auto it = w.hooks.udp_sockets.begin(); it != w.hooks.udp_sockets.end(); ) {
+                    if (it->second->traffic.close_requested() || now - it->second->touched >= std::chrono::minutes(5))
+                        it = w.hooks.udp_sockets.erase(it);
+                    else ++it;
+                }
                 for (auto& [h,pkt] : udps) {
                     if (pkt.destination.type!=tuic::AddressType::ipv4 &&
                         pkt.destination.type!=tuic::AddressType::ipv6) continue;
@@ -249,7 +255,7 @@ namespace relay {
                         pkt.destination.address,pkt.destination.port};
                     std::uint64_t key=(std::uint64_t{h.slot}<<16) | pkt.assoc_id;
                     auto it=w.hooks.udp_sockets.find(key);
-                    auto snapshot=it==w.hooks.udp_sockets.end() ? w.routing.current_route_snapshot() : it->second.route;
+                    auto snapshot=it==w.hooks.udp_sockets.end() ? w.routing.current_route_snapshot() : it->second->route;
                     auto const& policy=snapshot ? snapshot->matcher : w.routing.routing_policy();
                     auto v4=destination.family==4;
                     auto selected=net::udp_select(policy,{v4 ? net::UdpTargetKind::ipv4 : net::UdpTargetKind::ipv6,
@@ -264,10 +270,10 @@ namespace relay {
                         auto principal=budget ? budget->acquire(PrincipalResource::stream) : std::nullopt;
                         if (budget && !principal) continue;
                         auto traffic=w.routing.track_traffic(TrafficProtocol::tuic_udp,ConnectPath::datagrams,source,destination.port,true);
-                        it=w.hooks.udp_sockets.try_emplace(key,h,std::move(*lease),std::move(traffic),std::move(snapshot),
-                            std::move(principal),budget).first;
+                        it=w.hooks.udp_sockets.emplace(key,std::make_unique<TuicHooks::UdpEntry>(h,std::move(*lease),
+                            std::move(traffic),std::move(snapshot),std::move(principal),budget)).first;
                     }
-                    auto& entry=it->second;
+                    auto& entry=*it->second;
                     auto credit=entry.reserve(true,pkt.payload.size(),Clock::now());
                     if (!credit) continue;
                     auto authorization=entry.sources.begin(destination);
@@ -281,7 +287,8 @@ namespace relay {
                         entry.traffic.count(true,pkt.payload.size());
                     }
                 }
-                for (auto& [key, entry] : w.hooks.udp_sockets) {
+                for (auto& [key, entry_ptr] : w.hooks.udp_sockets) {
+                    auto& entry = *entry_ptr;
                     std::array<std::uint8_t, 65535> rx{};
                     for (int k = 0; k < 8; ++k) {
                         auto pkt=entry.socket.receive(rx);

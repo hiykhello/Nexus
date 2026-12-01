@@ -97,17 +97,23 @@ def run(workers):
 role "server"
 workers {workers}
 inbounds {{ {chr(10).join(inbounds)} }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{
- server "first" type="udp" host="127.0.0.1" port={first.port}
- server "second" type="tcp" host="127.0.0.1" port={second.port}
- rule domain="identity.test" auth-user="alice" action="reject"
- rule domain="network.test" network="udp" action="reject"
- rule domain="source.test" network="udp" source-ip-cidr="127.0.0.1/32" source-port-range="1-65535" action="reject"
- rule domain="listener.test" inbound="vision" action="reject"
- rule domain="listener.test" inbound="trojan" action="reject"
- rule domain="split.test" auth-user="bob" network="udp" query-type=28 server="second"
- rule domain="split.test" inbound="ss" network="udp" query-type=28 server="second"
+ servers {{
+   server "first" type="udp" host="127.0.0.1" port={first.port}
+   server "second" type="tcp" host="127.0.0.1" port={second.port}
+ }}
+ rules {{
+   - domain="identity.test" auth-user="alice" action="reject"
+   - domain="network.test" network="udp" action="reject"
+   - domain="source.test" network="udp" source-ip-cidr="127.0.0.1/32" source-port-range="1-65535" action="reject"
+   - domain="listener.test" inbound="vision" action="reject"
+   - domain="listener.test" inbound="trojan" action="reject"
+   - domain="split.test" auth-user="bob" network="udp" query-type=28 server="second"
+   - domain="split.test" inbound="ss" network="udp" query-type=28 server="second"
+ }}
  final "first"
 }}
 routing {{ final "direct"; }}

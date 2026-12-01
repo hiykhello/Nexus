@@ -73,13 +73,15 @@ export namespace shadowsocks::detail {
             UdpResolvePlan plan{owner.upstream_, 1, owner.dns_options_.tcp_only, {}};
             std::optional<UdpResolvePlan> alternate;
             std::optional<dns::detail::FamilyCachePolicy> cache_policy;
+            auto family = owner.dns_options_.strategy;
 #ifdef NEXUS_DNS_RESPONSE
             UdpResponseRouting const* response_routing = nullptr;
             UdpResponseContext response_context{};
 #endif
             if (owner.dns_routing_) {
                 auto name = std::string_view(reinterpret_cast<char const*>(a.data() + 2), a[1]);
-                auto types = dns::detail::address_types(owner.dns_options_.strategy);
+                auto types = dns::detail::address_types(family);
+                auto count = dns::detail::address_type_count(family);
                 auto* packet = owner.state_.dispatcher().pending_packet(pending.token);
                 auto auth_user = packet ? packet->auth_user : std::nullopt;
                 policy::DnsContext input{.network = rules::Network::udp, .source_port = source.port,
@@ -87,7 +89,7 @@ export namespace shadowsocks::detail {
                     .inbound = inbound, .auth_user = auth_user};
 #ifdef NEXUS_DNS_RESPONSE
                 if (owner.has_response_program_) {
-                    for (unsigned i = 0; i < dns::detail::address_type_count(owner.dns_options_.strategy); ++i)
+                    for (unsigned i = 0; i < count; ++i)
                         if (policy::dns_preflight_reject(owner.dns_routing_->rules, name, types[i], input)) return false;
                     response_routing = &*owner.dns_routing_;
                     response_context.source = source.address;
@@ -97,20 +99,72 @@ export namespace shadowsocks::detail {
                     response_context.auth_user = auth_user;
                 } else {
 #endif
-                    auto selected = policy::select_question_dns_action(owner.dns_routing_->rules, name, types[0],
-                        owner.dns_routing_->fallback, owner.dns_options_.disable_cache, input);
-                    auto second = dns::detail::address_type_count(owner.dns_options_.strategy) == 2 ?
-                        policy::select_question_dns_action(owner.dns_routing_->rules, name, types[1],
-                            owner.dns_routing_->fallback, owner.dns_options_.disable_cache, input) : selected;
-                    if (selected.action == policy::DnsAction::reject || second.action == policy::DnsAction::reject)
+                    auto select = [&](std::uint16_t qt) {
+                        return policy::select_question_dns_action(owner.dns_routing_->rules, name, qt,
+                            owner.dns_routing_->fallback, owner.dns_options_.disable_cache, input);
+                    };
+                    auto selected = select(types[0]);
+                    auto second = count == 2 ? select(types[1]) : selected;
+                    if (selected.action != policy::DnsAction::route || second.action != policy::DnsAction::route)
                         return false;
+                    if (selected.strategy && (count == 1 || selected.strategy == second.strategy)) {
+                        using S = rules::DnsRuleStrategy;
+                        using F = dns::detail::AddressStrategy;
+                        auto reordered = *selected.strategy == S::prefer_ipv4 ? F::prefer_ipv4 :
+                            *selected.strategy == S::prefer_ipv6 ? F::prefer_ipv6 :
+                            *selected.strategy == S::ipv4_only ? F::ipv4_only : F::ipv6_only;
+                        if (reordered != family) {
+                            auto old_first = types[0];
+                            auto old_count = count;
+                            family = reordered;
+                            types = dns::detail::address_types(family);
+                            count = dns::detail::address_type_count(family);
+                            if (old_count == 2 && types[0] != old_first) std::swap(selected, second);
+                            else if (old_count == 1) {
+                                if (count == 2) {
+                                    if (types[0] == old_first) second = select(types[1]);
+                                    else { second = selected; selected = select(types[0]); }
+                                } else {
+                                    selected = select(types[0]);
+                                    second = selected;
+                                }
+                                if (selected.action != policy::DnsAction::route || second.action != policy::DnsAction::route)
+                                    return false;
+                            }
+                            if (count == 1) second = selected;
+                        }
+                    }
+                    auto want = [](std::uint16_t qt, policy::DnsDecision const& dec) noexcept {
+                        return !dec.strategy ||
+                            !((*dec.strategy == rules::DnsRuleStrategy::ipv4_only && qt == 28) ||
+                              (*dec.strategy == rules::DnsRuleStrategy::ipv6_only && qt == 1));
+                    };
+                    if (count == 2) {
+                        bool w0 = want(types[0], selected), w1 = want(types[1], second);
+                        if (!w0 && !w1) return false;
+                        if (!w0) {
+                            types[0] = types[1]; selected = second; count = 1;
+                            family = types[0] == 1 ? dns::detail::AddressStrategy::ipv4_only : dns::detail::AddressStrategy::ipv6_only;
+                        } else if (!w1) {
+                            count = 1; second = selected;
+                            family = types[0] == 1 ? dns::detail::AddressStrategy::ipv4_only : dns::detail::AddressStrategy::ipv6_only;
+                        }
+                    } else if (!want(types[0], selected)) {
+                        return false;
+                    }
                     cache_policy.emplace();
                     (*cache_policy)[types[0] == 1 ? 0 : 1] = selected.disable_cache;
-                    if (dns::detail::address_type_count(owner.dns_options_.strategy) == 2)
-                        (*cache_policy)[types[1] == 1 ? 0 : 1] = second.disable_cache;
+                    if (count == 2) (*cache_policy)[types[1] == 1 ? 0 : 1] = second.disable_cache;
+                    auto scope0 = owner.dns_routing_->independent_cache && selected.rule
+                        ? static_cast<std::uint32_t>(*selected.rule + 1) : 0u;
+                    auto scope1 = owner.dns_routing_->independent_cache && second.rule
+                        ? static_cast<std::uint32_t>(*second.rule + 1) : 0u;
                     plan = owner.dns_plan(selected.server);
-                    if (dns::detail::address_type_count(owner.dns_options_.strategy) == 2 && second.server != selected.server)
+                    plan.rule_scope = scope0;
+                    if (count == 2 && (second.server != selected.server || scope1 != scope0)) {
                         alternate = owner.dns_plan(second.server);
+                        alternate->rule_scope = scope1;
+                    }
 #ifdef NEXUS_DNS_RESPONSE
                 }
 #endif
@@ -126,12 +180,12 @@ export namespace shadowsocks::detail {
                     return advance_ordered(owner, *decision, token, deadline_ref);
                 };
             auto started = owner.resolver_.start(std::move(pending), plan.upstream, plan.view, Clock::now(), deadline,
-                owner.dns_options_.strategy, plan.tcp, owner.dns_options_.disable_cache, owner.dns_options_.edns,
+                family, plan.tcp, owner.dns_options_.disable_cache, owner.dns_options_.edns,
                 std::move(plan.hops), std::move(alternate), cache_policy
 #ifdef NEXUS_DNS_RESPONSE
                 , response_routing, response_context
 #endif
-                , std::move(handler));
+                , std::move(handler), plan.rule_scope);
             return started.has_value();
         }
 

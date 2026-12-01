@@ -16,7 +16,7 @@ import time
 
 from detour_network import running
 from dns_rule_support import DnsPeer, free_port, nexus_process
-from hy2_outbound_singbox import REVISION
+from singbox_version import require_singbox_version
 from named_http_rule_fetch import RULES
 from quic_ech_cli import generate
 from tuic_singbox import stop_proc
@@ -89,12 +89,18 @@ class Fixture:
         ech = self.ech if ech is None else ech
         self.config.write_text(f'''schema-version 1
 role "client"
-inbound "front" type="socks5" {{ listen host="127.0.0.1" port={self.front}; authentication "none"; }}
-outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; udp-bind-port {self.direct_port}; }}
-{outbounds}
+inbounds {{
+  inbound "front" type="socks5" {{ listen host="127.0.0.1" port={self.front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; udp-bind-port {self.direct_port}; }}
+  {outbounds}
+}}
 dns {{
-  server "bootstrap" type="udp" host="127.0.0.1" port={self.bootstrap_dns.port}
-  server "origin" type="udp" host="127.0.0.1" port={self.origin_dns.port}
+  servers {{
+    server "bootstrap" type="udp" host="127.0.0.1" port={self.bootstrap_dns.port}
+    server "origin" type="udp" host="127.0.0.1" port={self.origin_dns.port}
+  }}
   final "bootstrap"; strategy "ipv4_only";
 }}
 http-clients {{
@@ -154,12 +160,16 @@ def trojan_listener(fixture, port):
     config = fixture.root / "relay.kdl"
     config.write_text(f'''schema-version 1
 role "server"
-inbound "edge" type="trojan" {{
-  listen host="127.0.0.1" port={port}
-  authentication {{ user "rules" password-file="{fixture.secret}"; }}
-  tls {{ certificate-file "{fixture.root / 'cert'}"; private-key-file "{fixture.root / 'key'}"; }}
+inbounds {{
+  inbound "edge" type="trojan" {{
+    listen host="127.0.0.1" port={port}
+    authentication {{ user "rules" password-file="{fixture.secret}"; }}
+    tls {{ certificate-file "{fixture.root / 'cert'}"; private-key-file "{fixture.root / 'key'}"; }}
+  }}
 }}
-outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.3"; }}
+outbounds {{
+  outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.3"; }}
+}}
 routing {{ final "physical"; }}
 ''')
     return config
@@ -267,9 +277,7 @@ def check_pending(f):
 
 
 def main(binary, peer):
-    version = subprocess.check_output(["sing-box", "version"], text=True)
-    if f"Revision: {REVISION}" not in version:
-        raise RuntimeError("unexpected sing-box revision")
+    require_singbox_version()
     with tempfile.TemporaryDirectory() as directory, DnsPeer() as origin_dns, DnsPeer() as bootstrap_dns:
         fixture = Fixture(binary, Path(directory), origin_dns, bootstrap_dns)
         trojan_port = free_port()

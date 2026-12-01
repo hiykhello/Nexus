@@ -1,4 +1,4 @@
-// Wire header and flow-control codecs for xtaci/sagernet smux v1 & v2 (little-endian).
+// Wire header and flow-control codecs for smux v1 & v2 (little-endian).
 export module mux.smux_wire;
 import std;
 import encoding.endian;

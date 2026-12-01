@@ -96,7 +96,7 @@ routing { final "edge"; }
     for (auto value : {"0", "3600001", "-1", "\"500\"", "500; connect-timeout-ms 500"})
         if (config::parse_kdl(replace(direct_timeout, "12500", value))) return 1;
     auto ipv6 = config::parse_kdl(replace(complete, "listen host=\"127.0.0.1\"", "listen host=\"::1\""));
-    if (!ipv6 || !ipv6->listen_ipv6 || ipv6->inbounds.size() != 1 || !ipv6->inbounds[0].listen_ipv6) return 1;
+    if (!ipv6 || ipv6->inbounds.size() != 1 || !ipv6->inbounds[0].listen_ipv6) return 1;
     for (auto host : {"::1%lo", "[::1]", "not-an-ip", "256.0.0.1"})
         if (config::parse_kdl(replace(complete, "127.0.0.1", host))) return 1;
 
@@ -137,14 +137,14 @@ routing { final "edge"; }
         config::parse_kdl(replace(ss_boot, "edge.test", "127.0.0.1")) ||
         config::parse_kdl(replace(ss_boot, "bootstrap-resolver \"boot\";", "bootstrap-resolver \"boot\"; bootstrap-resolver \"boot\";"))) return 1;
 
-    if (!config || config->port != 1080 || !config->ordered_tcp || config->ordered_tcp->rules.empty() ||
+    if (!config || config->inbounds.empty() || config->inbounds[0].port != 1080 || !config->ordered_tcp || config->ordered_tcp->rules.empty() ||
         !config->ordered_tcp->rules[0].file || config->ordered_tcp->rules[0].file->path != "rules/blocked.kdl" ||
         config->ordered_tcp->rules[0].file->format != config::RuleFormat::kdl) {
         std::cerr << "valid configuration rejected\n"; return 1;
     }
     auto grouped_config = config::parse_kdl("dns { servers { server \"system\" type=\"local\"; server \"up\" type=\"udp\" host=\"127.0.0.1\"; }; final \"up\"; }\n" + complete);
     if (!grouped_config || !grouped_config->dns || grouped_config->dns->servers.size() != 2 || grouped_config->dns->final != 1 ||
-        grouped_config->port != 1080 || !grouped_config->ordered_tcp || grouped_config->ordered_tcp->rules.empty()) return 1;
+        grouped_config->inbounds.empty() || grouped_config->inbounds[0].port != 1080 || !grouped_config->ordered_tcp || grouped_config->ordered_tcp->rules.empty()) return 1;
     for (auto bad : {"inbounds {}\n", "outbounds {}\n", "inbounds { other; }\n", "outbounds { other; }\n",
                      "inbounds x=1 {}\n", "outbounds \"x\" {}\n", "inbound \"extra\" type=\"socks5\" {}\n",
                      "outbound \"extra\" type=\"direct\"\n"})
@@ -321,12 +321,12 @@ routing { final "edge"; }
         if (config::parse_kdl(std::string(bad_w) + complete)) return 1;
 
     auto mixed = config::parse_kdl(replace(complete, "type=\"socks5\"", "type=\"mixed\""));
-    if (!mixed || mixed->inbound != config::Inbound::mixed) return 1;
+    if (!mixed || mixed->inbounds.empty() || mixed->inbounds[0].type != config::Inbound::mixed) return 1;
     auto authenticated = replace(complete, "authentication \"none\"", "authentication \"password\" username=\"alice\" password-file=\"/tmp/password\"");
     auto auth = config::parse_kdl(authenticated);
-    if (!auth || !auth->password_auth || auth->password_auth->username != "alice" || auth->password_auth->password_file != "/tmp/password") return 1;
+    if (!auth || auth->inbounds.empty() || !auth->inbounds[0].password_auth || auth->inbounds[0].password_auth->username != "alice" || auth->inbounds[0].password_auth->password_file != "/tmp/password") return 1;
     auto auth_mixed = config::parse_kdl(replace(authenticated, "type=\"socks5\"", "type=\"mixed\""));
-    if (!auth_mixed || !auth_mixed->password_auth) return 1;
+    if (!auth_mixed || auth_mixed->inbounds.empty() || !auth_mixed->inbounds[0].password_auth) return 1;
     auto binary = config::parse_kdl(replace(complete, "format=\"kdl\"", "format=\"beve\""));
     if (!binary || !binary->ordered_tcp || binary->ordered_tcp->rules.empty() ||
         !binary->ordered_tcp->rules[0].file || binary->ordered_tcp->rules[0].file->format != config::RuleFormat::beve) return 1;
@@ -336,7 +336,7 @@ inbounds { inbound "local" type="socks5" { listen host="127.0.0.1" port=65535; a
 outbounds { outbound "direct" type="direct"; }
 routing { final "direct"; }
 )");
-    if (!minimal || minimal->port != 65535 || minimal->ordered_tcp) { std::cerr << "direct-only rejected\n"; return 1; }
+    if (!minimal || minimal->inbounds.empty() || minimal->inbounds[0].port != 65535 || minimal->ordered_tcp) { std::cerr << "direct-only rejected\n"; return 1; }
 
     for (auto lan : {"0.0.0.0", "::", "192.168.1.10"}) {
         for (auto kind : {"socks5", "mixed", "http"}) {
@@ -403,10 +403,70 @@ routing { final "lb"; })")) return 1;
         {complete + "dns {}\n", "unsupported top-level node"},
         {replace(complete, "role \"client\"", "role (x)\"client\""), "tagged role"},
         {std::string(config::max_config_bytes + 1, ' '), "oversized input"},
+        {R"(schema-version 1
+role "server"
+inbounds {
+    shadowsocks "ss" { listen host="127.0.0.1" port=8388; method "2022-blake3-aes-128-gcm"; key-file "/tmp/ss.key"; }
+    fixed-udp "u" { listen host="127.0.0.1" port=8388; target host="127.0.0.1" port=9000; }
+}
+outbounds { direct "direct"; }
+routing { final "direct"; }
+)", "shadowsocks native UDP overlaps fixed-udp on same IPv4 port"},
+        {R"(schema-version 1
+role "server"
+inbounds {
+    shadowsocks "ss" { listen host="0.0.0.0" port=8388; method "2022-blake3-aes-128-gcm"; key-file "/tmp/ss.key"; }
+    fixed-udp "u" { listen host="127.0.0.2" port=8388; target host="127.0.0.1" port=9000; }
+}
+outbounds { direct "direct"; }
+routing { final "direct"; }
+)", "shadowsocks wildcard native UDP overlaps fixed-udp on same IPv4 port"},
+        {R"(schema-version 1
+role "server"
+inbounds {
+    shadowsocks "ss" { listen host="::1" port=8388; method "2022-blake3-aes-128-gcm"; key-file "/tmp/ss.key"; }
+    fixed-udp "u" { listen host="::1" port=8388; target host="127.0.0.1" port=9000; }
+}
+outbounds { direct "direct"; }
+routing { final "direct"; }
+)", "shadowsocks native UDP overlaps fixed-udp on same IPv6 port"},
     };
     for (auto const& [input, description] : cases) {
         if (config::parse_kdl(input)) {
             std::cerr << "invalid configuration accepted: " << description << '\n'; return 1;
+        }
+    }
+    if (!config::parse_kdl(R"(schema-version 1
+role "server"
+inbounds {
+    shadowsocks "ss" { listen host="127.0.0.2" port=8388; method "2022-blake3-aes-128-gcm"; key-file "/tmp/ss.key"; }
+    fixed-udp "u" { listen host="127.0.0.1" port=8388; target host="127.0.0.1" port=9000; }
+}
+outbounds { direct "direct"; }
+routing { final "direct"; }
+)")) { std::cerr << "distinct IPv4 SS + fixed-udp should be accepted\n"; return 1; }
+    if (!config::parse_kdl(R"(schema-version 1
+role "server"
+inbounds {
+    shadowsocks "ss" { listen host="127.0.0.1" port=8388; method "2022-blake3-aes-128-gcm"; key-file "/tmp/ss.key"; }
+    fixed-udp "u" { listen host="127.0.0.1" port=8388; target host="127.0.0.1" port=9000; }
+}
+outbounds { direct "direct"; }
+routing { rules udp=#false { - action="route" outbound="direct"; }; final "direct"; }
+)")) { std::cerr << "SS without native UDP + fixed-udp on same port should be accepted\n"; return 1; }
+    auto fakeip_cfg = [](std::string_view v6) {
+        return std::string("schema-version 1\nrole \"client\"\nstate { directory \"/tmp/nexus-fakeip-test\"; }\ninbounds { socks5 \"in\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; } }\noutbounds { direct \"direct\"; }\ndns { listen host=\"127.0.0.1\" port=5353; servers { server \"fake\" type=\"udp\" host=\"127.0.0.1\" port=5354; }; final \"fake\"; fake-ip server=\"fake\" ipv4-pool=\"198.18.0.0/16\" ipv6-pool=\"") + std::string(v6) + "\"; }\nrouting { final \"direct\"; }\n";
+    };
+    for (std::string_view ok_v6 : {"100::/64", "100::/96", "100::1:0:0/96", "fc00::/18", "fd15:4231::/96"}) {
+        auto parsed = config::parse_kdl(fakeip_cfg(ok_v6));
+        if (!parsed) {
+            std::cerr << "valid fake-ip ipv6-pool rejected: " << ok_v6 << ": " << parsed.error() << '\n'; return 1;
+        }
+    }
+    for (std::string_view bad_v6 : {"100::/63", "100::/32", "100::1/64", "101::/64", "2001:db8::/64", "fe80::/64", "ff00::/64", "::1/96", "fd15::/97"}) {
+        auto parsed = config::parse_kdl(fakeip_cfg(bad_v6));
+        if (parsed || parsed.error().find("ipv6-pool") == std::string::npos) {
+            std::cerr << "invalid fake-ip ipv6-pool wrong result: " << bad_v6 << '\n'; return 1;
         }
     }
     std::cout << "KDL configuration parsing and validation passed\n";

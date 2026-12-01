@@ -58,7 +58,7 @@ namespace dns_shared {
                                        bool tcp,bool disable_cache,bool edns,bool optimistic,
                                        std::optional<d::detail::FamilyCachePolicy> cache_policy,std::optional<d::ClientSubnet> subnet,
                                        std::shared_ptr<d::detail::ProtectedQuery const> protection)
-        : resolver_(owner.context_,owner.cache_,reader,owner.group_,owner.owner_,strategy(family),tcp,disable_cache,edns,nullptr,optimistic,cache_policy,subnet,std::move(protection)) {}
+        : resolver_(owner.context_,owner.cache_,reader,owner.group_,owner.owner_,strategy(family),tcp,disable_cache,edns,optimistic,cache_policy,subnet,std::move(protection)) {}
     CoordinatorQuery::~CoordinatorQuery()=default;
     auto CoordinatorQuery::cancel() noexcept -> void { resolver_.cancel(); }
     auto CoordinatorQuery::resolve_native(io::endpoint upstream,std::uint64_t view,std::string name,
@@ -79,9 +79,10 @@ namespace dns_shared {
     }
     LocalCoordinatedResolver::LocalCoordinatedResolver(CoordinatorOwner& owner,GroupBinding::Reader& reader,
         LocalViewBinding& views,std::shared_ptr<d::LocalSnapshot const> snapshot,d::detail::AddressStrategy family,
-        std::size_t rotation,bool disable_cache,std::optional<d::detail::FamilyCachePolicy> cache_policy,std::optional<d::ClientSubnet> subnet)
+        std::size_t rotation,bool disable_cache,std::optional<d::detail::FamilyCachePolicy> cache_policy,
+        std::optional<d::ClientSubnet> subnet,std::uint32_t rule_scope)
         : owner_(owner),reader_(reader),views_(views),snapshot_(std::move(snapshot)),family_(family),
-          rotation_(rotation),disable_cache_(disable_cache),cache_policy_(cache_policy),subnet_(subnet) {}
+          rotation_(rotation),disable_cache_(disable_cache),cache_policy_(cache_policy),subnet_(subnet),rule_scope_(rule_scope) {}
     auto LocalCoordinatedResolver::cancel() noexcept -> void { canceled_=true; if (active_) active_->cancel(); }
     auto LocalCoordinatedResolver::finish() noexcept -> void { active_.reset(); }
     template<bool Full>
@@ -89,8 +90,15 @@ namespace dns_shared {
         std::string const& name,std::chrono::steady_clock::time_point deadline)
         -> capy::task<std::expected<d::detail::AddressResult<Full>,d::detail::ResolveError>> {
         if (canceled_) co_return std::unexpected(d::detail::ResolveError::canceled);
-        auto view=views_.view(snapshot_,endpoint,subnet_);
-        if (!view) co_return std::unexpected(view.error());
+        auto view=views_.view(snapshot_,endpoint,subnet_,rule_scope_);
+        std::uint64_t active_view=0;
+        bool bypass_cache=disable_cache_;
+        auto effective_policy=cache_policy_;
+        if (view) active_view=*view;
+        else if (view.error()==d::detail::ResolveError::limit) {
+            bypass_cache=true;
+            effective_policy=d::detail::FamilyCachePolicy{true,true};
+        } else co_return std::unexpected(view.error());
         CoordinatedStrategy selected;
         switch (family) {
         case d::detail::AddressStrategy::prefer_ipv4: selected=CoordinatedStrategy::prefer_ipv4; break;
@@ -99,9 +107,9 @@ namespace dns_shared {
         case d::detail::AddressStrategy::ipv6_only: selected=CoordinatedStrategy::ipv6_only; break;
         default: std::terminate();
         }
-        active_.emplace(owner_,&reader_,selected,tcp,disable_cache_,false,false,cache_policy_,subnet_);
-        if constexpr (Full) co_return co_await active_->resolve_answer(endpoint,*view,name,deadline);
-        else co_return co_await active_->resolve_native(endpoint,*view,name,deadline);
+        active_.emplace(owner_,&reader_,selected,tcp,bypass_cache,false,false,effective_policy,subnet_);
+        if constexpr (Full) co_return co_await active_->resolve_answer(endpoint,active_view,name,deadline);
+        else co_return co_await active_->resolve_native(endpoint,active_view,name,deadline);
     }
     template<bool Full>
     auto LocalCoordinatedResolver::resolve_local(std::string name,std::chrono::steady_clock::time_point deadline)

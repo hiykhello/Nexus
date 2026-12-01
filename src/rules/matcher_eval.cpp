@@ -458,16 +458,6 @@ namespace rules {
         return best;
     }
 
-    auto Matcher::has_ip_root(std::size_t first, std::size_t last) const noexcept -> bool {
-        auto it = std::lower_bound(ip_roots_.begin(), ip_roots_.end(), first);
-        return it != ip_roots_.end() && *it < last;
-    }
-
-    auto Matcher::has_domain_root(std::size_t first, std::size_t last) const noexcept -> bool {
-        auto it = std::lower_bound(domain_roots_.begin(), domain_roots_.end(), first);
-        return it != domain_roots_.end() && *it < last;
-    }
-
     auto Matcher::first_match(Prepared const& prepared) const noexcept -> std::optional<std::size_t> {
         if (mmap_ && eval_mmap(*mmap_, nullptr, prepared, mmap_->ip_cidr_match_source()) == Truth::yes) return 0;
         return first_match(prepared, 0, roots_.size());

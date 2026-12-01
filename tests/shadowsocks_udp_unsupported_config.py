@@ -25,10 +25,14 @@ with tempfile.TemporaryDirectory(prefix="nexus-udp-outbound-") as directory:
             config.write_text(f'''schema-version 1
 role "server"
 workers 2
-inbound "ss-in" type="shadowsocks" {{ listen host="127.0.0.1" port={port}; method "2022-blake3-aes-{size*8}-gcm"; key-file "{key}"; }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
-outbound "ss-out" type="shadowsocks" {{ server host="127.0.0.1" port={outbound.getsockname()[1]}; method "2022-blake3-aes-{size*8}-gcm"; key-file "{key}"; }}
+inbounds {{
+  inbound "ss-in" type="shadowsocks" {{ listen host="127.0.0.1" port={port}; method "2022-blake3-aes-{size*8}-gcm"; key-file "{key}"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+  outbound "ss-out" type="shadowsocks" {{ server host="127.0.0.1" port={outbound.getsockname()[1]}; method "2022-blake3-aes-{size*8}-gcm"; key-file "{key}"; }}
+}}
 routing {{ rulesets {{ "allow" path="direct.kdl" format="kdl"; }}; rules {{ - rule-set="allow" to="direct"; }}; final "ss-out"; }}
 ''')
             server = subprocess.Popen(["stdbuf", "-oL", nexus, "run", "--config", config],

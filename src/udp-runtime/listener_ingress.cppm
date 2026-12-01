@@ -9,6 +9,7 @@ module;
 
 export module ss_udp.listener_ingress;
 import std;
+import capy;
 import corosio;
 import crypto;
 import relay;
@@ -62,8 +63,10 @@ export namespace shadowsocks::detail {
         std::vector<std::unique_ptr<Key>> keys_;
         std::vector<Binding> bindings_;
         std::uint64_t generation_ = 0;
+        capy::async_event generation_event_;
     public:
         [[nodiscard]] auto generation() const noexcept -> std::uint64_t { return generation_; }
+        [[nodiscard]] auto generation_event() noexcept -> capy::async_event& { return generation_event_; }
 
         struct Datagram { UdpPeer source; std::size_t size; };
 
@@ -136,7 +139,7 @@ export namespace shadowsocks::detail {
             auto state = std::make_unique<Key>();
             state->bytes.assign(key.begin(), key.end());
             state->method = method;
-            state->sessions = std::make_shared<UdpServerSessions>(capacity, false, method);
+            state->sessions = std::make_shared<UdpServerSessions>(capacity, method);
             auto sessions = state->sessions;
             keys_.push_back(std::move(state));
             return sessions;
@@ -168,6 +171,7 @@ export namespace shadowsocks::detail {
 
         auto publish(std::uint64_t next) noexcept -> void {
             generation_ = next;
+            generation_event_.set();
             for (auto const& active : bindings_) {
                 if (active.generation != next) continue;
                 for (auto const& previous : bindings_) {

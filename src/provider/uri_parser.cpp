@@ -7,14 +7,14 @@ namespace provider {
     using namespace detail;
 
     namespace {
-        auto parse_query(std::string_view query) -> std::map<std::string, std::string> {
-            std::map<std::string, std::string> kv;
+        auto parse_query(std::string_view query) -> std::vector<std::pair<std::string, std::string>> {
+            std::vector<std::pair<std::string, std::string>> kv;
             while (!query.empty()) {
                 auto amp = query.find('&');
                 auto pair = amp == std::string_view::npos ? query : query.substr(0, amp);
                 auto eq = pair.find('=');
                 if (eq != std::string_view::npos)
-                    kv[lower_ascii(percent_decode(pair.substr(0, eq)))] = percent_decode(pair.substr(eq + 1));
+                    kv.emplace_back(lower_ascii(percent_decode(pair.substr(0, eq))), percent_decode(pair.substr(eq + 1)));
                 if (amp == std::string_view::npos) break;
                 query.remove_prefix(amp + 1);
             }
@@ -79,7 +79,7 @@ namespace provider {
             fragment = percent_decode(rest.substr(hash + 1));
             rest = rest.substr(0, hash);
         }
-        std::map<std::string, std::string> query;
+        std::vector<std::pair<std::string, std::string>> query;
         if (auto q = rest.find('?'); q != std::string_view::npos) {
             query = parse_query(rest.substr(q + 1));
             rest = rest.substr(0, q);
@@ -112,8 +112,11 @@ namespace provider {
         out.tag = sanitize_tag(fragment, scheme + "-" + out.host);
 
         auto qget = [&](std::initializer_list<char const*> keys) -> std::string {
-            for (auto* k : keys)
-                if (auto it = query.find(k); it != query.end() && !it->second.empty()) return it->second;
+            for (auto* k : keys) {
+                for (auto it = query.rbegin(); it != query.rend(); ++it) {
+                    if (it->first == k && !it->second.empty()) return it->second;
+                }
+            }
             return {};
         };
 
@@ -195,14 +198,30 @@ namespace provider {
         out.sni = qget({"sni", "peer"});
         if (out.sni.empty() && out.tls_enabled) out.sni = out.host;
         out.fingerprint = qget({"fp"});
-        out.certificate_sha256 = qget({"host-key-sha256", "host_key_sha256", "certificate-sha256", "pinsha256", "pcs"});
+        constexpr std::array<std::string_view, 8> kPinKeys{
+            "host-key-sha256", "host_key_sha256", "certificate-sha256", "certificate_sha256",
+            "certificate-public-key-sha256", "certificate_public_key_sha256", "pinsha256", "pcs"
+        };
+        for (auto const& [k, v] : query) {
+            if (v.empty() || !std::ranges::contains(kPinKeys, std::string_view(k))) continue;
+            std::string_view rest_pins = v;
+            for (;;) {
+                auto comma = rest_pins.find(',');
+                auto tok = rest_pins.substr(0, comma);
+                out.certificate_sha256.emplace_back(tok);
+                if (comma == std::string_view::npos) break;
+                rest_pins.remove_prefix(comma + 1);
+            }
+        }
         out.flow = qget({"flow"});
         out.reality_public_key = qget({"pbk"});
         out.reality_short_id = qget({"sid"});
         if (is_truthy(qget({"insecure", "allowinsecure"}))) out.skip_cert_verify = true;
         auto sec = lower_ascii(qget({"security"}));
         if (sec == "none") out.tls_enabled = false;
-        else if (sec == "tls" || sec == "reality") out.tls_enabled = true;
+        else if (sec == "tls" || sec == "reality" || is_truthy(qget({"tls"}))) out.tls_enabled = true;
+        if (out.protocol == ProxyProtocol::socks5 && out.tls_enabled)
+            return std::unexpected("TLS over SOCKS5 is not supported: " + out.tag);
 
         auto rt = lower_ascii(qget({"type"}));
         out.transport = rt == "ws" ? "websocket" : (rt == "splithttp" ? "xhttp" : rt);
@@ -248,25 +267,19 @@ namespace provider {
     auto apply_filter(std::vector<ParsedProxy>& proxies, ProviderFilter const& filter)
         -> std::expected<void, std::string> {
         std::vector<rules::BoundedRegex> inc_list, exc_list;
-        auto add_patterns = [](std::string_view single, std::span<std::string const> many,
+        auto add_patterns = [](std::span<std::string const> many,
                                std::vector<rules::BoundedRegex>& dst, std::string_view label)
             -> std::expected<void, std::string> {
-            auto push = [&](std::string_view pat) -> std::expected<void, std::string> {
-                if (pat.empty()) return {};
+            for (auto const& pat : many) {
+                if (pat.empty()) continue;
                 auto compiled = compile_filter_regex(pat);
                 if (!compiled) return std::unexpected("invalid provider " + std::string(label) + " filter regex");
                 for (auto& re : *compiled) dst.push_back(std::move(re));
-                return {};
-            };
-            if (!many.empty()) {
-                for (auto const& pat : many) if (auto ok = push(pat); !ok) return ok;
-            } else if (!single.empty()) {
-                if (auto ok = push(single); !ok) return ok;
             }
             return {};
         };
-        if (auto ok = add_patterns(filter.include_regex, filter.include_regexes, inc_list, "include"); !ok) return ok;
-        if (auto ok = add_patterns(filter.exclude_regex, filter.exclude_regexes, exc_list, "exclude"); !ok) return ok;
+        if (auto ok = add_patterns(filter.include_regexes, inc_list, "include"); !ok) return ok;
+        if (auto ok = add_patterns(filter.exclude_regexes, exc_list, "exclude"); !ok) return ok;
         std::vector<ParsedProxy> kept;
         std::unordered_set<std::string> used_tags;
         kept.reserve(proxies.size());
@@ -283,7 +296,6 @@ namespace provider {
                 unique = std::format("{}-{}", base, n);
             p.tag = std::move(unique);
             if (!filter.detour.empty() && p.detour.empty()) p.detour = filter.detour;
-            if (!filter.ca_file.empty() && p.ca_file.empty()) p.ca_file = filter.ca_file;
             kept.push_back(std::move(p));
         }
         proxies = std::move(kept);

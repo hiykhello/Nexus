@@ -25,8 +25,12 @@ def source(port, extra="", control_path=None, reader=False):
     return f'''schema-version 1
 role "client"
 {control_node}
-inbound "private-input" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "private-input" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 {extra}
 '''
@@ -208,7 +212,9 @@ def dns_diagnostics(binary, folder):
 state {{ cache-directory "{cache}"; }}
 dns {{
     listen host="127.0.0.1" port={dns_port}
-    server "numeric" type="udp" host="127.0.0.1" port={upstream_port}
+    servers {{
+        server "numeric" type="udp" host="127.0.0.1" port={upstream_port}
+    }}
     final "numeric"
 }}'''))
     with launch(binary, config, port, stderr):

@@ -5,6 +5,7 @@
 #include <unistd.h>
 import std;
 import state;
+import state.maintenance;
 
 using namespace std::chrono_literals;
 
@@ -168,64 +169,19 @@ namespace {
         auto old_cache = state::load_snapshot(locked, cache, state::DamagePolicy::isolate);
         check(!old_cache && old_cache.error().stage == Stage::version && old_cache.error().replaced &&
               !fs::exists(root.path() / cache.name), "isolate unknown cache schema for cold start");
-    }
 
-    auto owner(fs::path const& path, bool publication_phase) -> void {
-        if (publication_phase) {
-            auto locked = instance(path);
-            check(state::commit_snapshot(locked, spec, 1, 4, bytes("seed")).has_value(), "seed persisted epoch");
-        }
-        int ready[2], release[2];
-        check(::pipe2(ready, O_CLOEXEC) == 0 && ::pipe2(release, O_CLOEXEC) == 0, "open test gates");
-        check(::setenv("NEXUS_STATE_READY_FD", std::to_string(ready[1]).c_str(), 1) == 0 &&
-              ::setenv("NEXUS_STATE_RELEASE_FD", std::to_string(release[0]).c_str(), 1) == 0, "set fault gates");
-        auto created = state::StateOwner::start(instance(path), spec, {.requests=2, .bytes=8});
-        check(created.has_value(), "start bounded owner");
-        auto& writer = **created;
-        auto epoch = writer.current_epoch();
-        check(epoch == (publication_phase ? 4 : 0), "owner restores epoch on reopen");
-        auto moved = writer.submit(publication_phase ? 2 : 1, epoch, bytes("old!"));
-        check(moved && moved->state == CommitState::accepted, "accept first owning request");
-        pollfd input{ready[0], POLLIN, 0};
-        char token;
-        check(::poll(&input, 1, 3000) == 1 && ::read(ready[0], &token, 1) == 1, "writer reached fsync gate");
-        if (publication_phase) {
-            check(moved->publication.wait_for(0ms) == std::future_status::ready &&
-                  moved->publication.get() == CommitState::visible &&
-                  moved->result.wait_for(0ms) == std::future_status::timeout,
-                  "rename publishes a visible receipt while directory fsync is pending");
-            auto pending = writer.drain(state::Clock::now() + 10ms);
-            check(!pending.completed && pending.pending == 1, "visible still counts as pending");
-            check(::write(release[1], "x", 1) == 1, "release directory fsync");
-            auto committed = moved->result.get();
-            check(committed && committed->state == CommitState::committed &&
-                  writer.drain(state::Clock::now() + 2s).completed, "durable receipt follows directory sync");
-            for (auto fd : {ready[0], ready[1], release[0], release[1]}) ::close(fd);
-            std::println("PASS accepted, visible and durable receipts with persisted epoch restore");
-            return;
-        }
-        auto over = writer.submit(2, 0, bytes("five!"));
-        check(!over && over.error().stage == Stage::capacity, "in-flight bytes count against quota");
-        auto old = writer.submit(2, 0, bytes("next"));
-        auto full = writer.submit(3, 0, {});
-        check(old && !full && full.error().stage == Stage::capacity, "queue item quota includes active work");
-        auto next = writer.advance_epoch();
-        check(next && *next == 1, "advance clear epoch while old batch is prepared");
-        auto timed_out = writer.drain(state::Clock::now() + 10ms);
-        check(!timed_out.completed && timed_out.pending == 2 && timed_out.bytes == 8 &&
-              moved->result.wait_for(0ms) == std::future_status::timeout, "timed-out drain reports true pending work");
-        check(::write(release[1], "x", 1) == 1, "release blocked fsync");
-        check(!moved->publication.get() && !old->publication.get(), "rejected requests never report visible");
-        auto rejected = moved->result.get();
-        auto queued = old->result.get();
-        check(!rejected && rejected.error().stage == Stage::stale_epoch && !rejected.error().replaced &&
-              !queued && queued.error().stage == Stage::stale_epoch, "reject both in-flight and queued old epochs");
-        auto drained = writer.drain(state::Clock::now() + 2s);
-        auto after = writer.submit(3, *next, bytes("done"));
-        check(drained.completed && drained.pending == 0 && drained.bytes == 0 && !after &&
-              after.error().stage == Stage::stopped && !fs::exists(path / spec.name), "drained owner cannot publish old data");
-        for (auto fd : {ready[0], ready[1], release[0], release[1]}) ::close(fd);
-        std::println("PASS owner capacity, in-flight epoch barrier, deadlines and actual receipts");
+        // Confirm legacy NXSEL1 payload is rejected even inside a valid NXST01 envelope, while NXSEL2 succeeds.
+        const state::SnapshotSpec sel_spec{"selectors.state", ".selectors.next",
+            {.max_payload = 16u * 1024u * 1024u, .fingerprint = {std::byte{'S'}, std::byte{'E'}, std::byte{'L'}}}};
+        check(state::commit_snapshot(locked, sel_spec, 1, 0, bytes(std::string_view("NXSEL1\x01\x06manual\x06direct", 21))).has_value(),
+              "write NXST01-wrapped legacy NXSEL1 fixture");
+        check(state::inspect_selectors(root.path()).health == "damaged",
+              "inspect_selectors explicitly rejects NXST01-wrapped legacy NXSEL1");
+        check(state::commit_snapshot(locked, sel_spec, 2, 0, bytes(std::string_view("NXSEL2\x01\x00\x06manual\x06direct", 22))).has_value(),
+              "write NXST01-wrapped NXSEL2 fixture");
+        auto sel_info = state::inspect_selectors(root.path());
+        check(sel_info.health == "ok" && sel_info.entries == 1,
+              "inspect_selectors accepts NXST01-wrapped NXSEL2 with exact entry count");
     }
 }
 
@@ -240,10 +196,6 @@ auto main(int argc, char** argv) -> int {
     check(argc >= 3, "expected mode and directory");
     auto mode = std::string_view(argv[1]);
     auto path = fs::path(argv[2]);
-    if (mode == "owner" || mode == "owner-visible") {
-        owner(path, mode == "owner-visible");
-        return 0;
-    }
     auto locked = instance(path);
     if (mode == "write") {
         check(argc == 5, "write requires revision and value");

@@ -6,7 +6,6 @@ import openvpn.wire;
 import openvpn.control;
 import openvpn.session;
 import openvpn.tls_crypt;
-import openvpn.server;
 import openconnect.types;
 import openconnect.auth;
 import openconnect.cstp;
@@ -165,123 +164,15 @@ namespace {
                     !enc_dirty.contains("ping"), "P2-7 strip injected + R8 P2-3 omit unset ping");
         }
         require(!parse_push_reply("PUSH_REPLYbogus").has_value(), "P2-7 PUSH_REPLY delimiter");
-
-        // 2. Pure BoringSSL-libcrypto mTLS credential & signing.
-        auto mtls = MtlsCredentials::generate_ephemeral_ed25519();
-        require(mtls && !mtls->certificate_der().empty() && !mtls->signature_schemes().empty(), "mTLS Ed25519 credential");
-        std::array<std::uint8_t, 32> th{}; th.fill(0x5a);
-        auto sig = mtls->sign_certificate_verify(mtls->signature_schemes()[0], crypto::Hash::sha256, th);
-        require(sig && !sig->empty(), "mTLS CertificateVerify sign");
-        auto now_s = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-        require(verify_mtls_peer_chain(mtls->certificate_der(), {}, mtls->certificate_der(), now_s).has_value(), "mTLS self-anchor verify");
-        auto other_ca = MtlsCredentials::generate_ephemeral_ed25519();
-        require(!verify_mtls_peer_chain(mtls->certificate_der(), {}, other_ca->certificate_der(), now_s).has_value(), "mTLS wrong CA fails closed");
-        std::vector<std::uint8_t> trailed(mtls->certificate_der().begin(), mtls->certificate_der().end()); trailed.push_back(0x00);
-        require(!verify_mtls_peer_chain(trailed, {}, mtls->certificate_der(), now_s).has_value(), "P2-4 reject trailing DER bytes");
-
-        // 3. Full OpenVPN ServerSession <-> client handshake with tls-crypt + mTLS + P_DATA_V2!
-        auto pem = make_static_key_pem();
-        auto static_key = parse_static_key_v1(pem);
-        {
-            ServerOptions bad_mtls{}; bad_mtls.require_client_cert = true; ServerSession bad_srv;
-            require(!bad_srv.init(std::move(bad_mtls), 1).has_value(), "P1-1 reject require_client_cert without CA");
-        }
-        ServerOptions sopts{};
-        sopts.cipher = Cipher::aes_256_gcm;
-        sopts.peer_id = 42;
-        sopts.tls_auth_mode = TlsAuthMode::tls_crypt;
-        sopts.static_key_pem = pem;
-        sopts.require_client_cert = true;
-        sopts.client_ca_pem.assign(reinterpret_cast<char const*>(mtls->certificate_der().data()), mtls->certificate_der().size());
-        sopts.push_config = push;
-        sopts.auth_callback = [&](std::string_view u, std::string_view p, std::span<std::uint8_t const> cert) {
-            return u == "alice" && p == "s3cr3t" && !cert.empty();
-        };
-
-        ServerSession server;
-        require(server.init(std::move(sopts), 0xfeedfacecafebeefull).has_value(), "ServerSession init");
-        require(!server.verify_client_certificate({}, {}, now_s).has_value(), "P1-1 reject empty leaf cert");
-        ControlChannel cli_ctrl(0x1020304050607080ull, false);
-        TlsCryptCodec cli_tc;
-        require(cli_tc.init(*static_key, false), "client tls-crypt init");
-
-        // Step A: Client Hard Reset -> Server Hard Reset.
-        auto reset_plain = encode_control_packet(cli_ctrl.begin_client_reset(1000));
-        auto reset_wire = cli_tc.wrap(*reset_plain, 1700000100u);
-        auto srv_step1 = server.on_wire_packet(*reset_wire, 1000, 1700000100u);
-        require(srv_step1 && srv_step1->wire_packets.size() == 1 && server.state() == ServerState::tls_handshake,
-                "server handled client hard reset");
-        auto srv_reset_plain = cli_tc.unwrap(srv_step1->wire_packets[0]);
-        require(srv_reset_plain.has_value(), "client unwrapped server reset");
-        auto srv_reset_pkt = decode_control_packet(*srv_reset_plain);
-        require(srv_reset_pkt && cli_ctrl.on_packet(*srv_reset_pkt, 1010).has_value() && cli_ctrl.handshake_started(),
-                "client accepted server hard reset");
-
-        // Step B: Verify mTLS client cert requirement & TLS establishment.
-        require(!server.on_tls_established().has_value(), "server rejects TLS ready before mTLS cert verified");
-        require(!server.verify_client_certificate(other_ca->certificate_der(), {}, now_s).has_value(), "P1-1 reject untrusted leaf");
-        require(server.verify_client_certificate(mtls->certificate_der(), {}, now_s).has_value(), "server bind client cert");
-        require(server.on_tls_established().has_value() && server.state() == ServerState::awaiting_key_method2,
-                "server ready for KeyMethod2");
-        {
-            std::vector<std::uint8_t> huge(17000, 0x41);
-            require(!server.on_tls_plaintext(huge).has_value(), "P1-2 reject >16 KiB KeyMethod2 buffer");
-        }
-
-        // Step C: KeyMethod2 exchange + PUSH_REQUEST / PUSH_REPLY.
-        KeyMethod2Client km_cli{};
-        require(crypto::random_bytes(km_cli.pre_master) && crypto::random_bytes(km_cli.random1) && crypto::random_bytes(km_cli.random2), "rng km2");
-        km_cli.options = "V4,dev-type tun,cipher AES-256-GCM"; km_cli.username = "alice"; km_cli.password = "s3cr3t";
-        auto km_cli_wire = encode_key_method2_client(km_cli); require(km_cli_wire.has_value(), "encode km2 client");
-        auto srv_km = server.on_tls_plaintext(*km_cli_wire);
-        require(srv_km && !srv_km->tls_tx_plaintext.empty() && server.state() == ServerState::awaiting_push_request, "server processed KeyMethod2");
-        auto km_srv = decode_key_method2_server(srv_km->tls_tx_plaintext); require(km_srv.has_value(), "client decoded KeyMethod2Server");
-        auto cli_km = derive_key_method2_keys(km_cli.pre_master, km_cli.random1, km_srv->random1, km_cli.random2, km_srv->random2,
-                                              cli_ctrl.local_session_id(), cli_ctrl.remote_session_id(), false);
-        require(cli_km.has_value(), "client derived data keys");
-
-        // R8 P1-1: unterminated 12-byte PUSH_REQUEST must NOT establish; 13th NUL byte completes it.
-        constexpr std::string_view kPushReqNoNul = "PUSH_REQUEST";
-        auto srv_unterm = server.on_tls_plaintext(
-            std::span(reinterpret_cast<std::uint8_t const*>(kPushReqNoNul.data()), kPushReqNoNul.size()));
-        require(srv_unterm && srv_unterm->tls_tx_plaintext.empty() && !server.established(), "R8 P1-1 reject unterminated PUSH_REQUEST");
-        constexpr std::array<std::uint8_t, 1> kNul{0};
-        auto srv_push = server.on_tls_plaintext(kNul);
-        require(srv_push && server.established(), "R8 P1-1 NUL-terminated PUSH_REQUEST established");
-        std::string_view push_sv(reinterpret_cast<char const*>(srv_push->tls_tx_plaintext.data()),
-                                 srv_push->tls_tx_plaintext.size());
-        auto recv_push = parse_push_reply(push_sv);
-        require(recv_push && recv_push->peer_id == 42 && recv_push->redirect_gateway, "client parsed server PUSH_REPLY");
-
-        // Step D: Bidirectional P_DATA_V2 + keepalive ping round-trip!
-        DataChannel cli_data;
-        require(cli_data.init(Cipher::aes_256_gcm, *cli_km, 42, 0).has_value(), "client DataChannel init");
-        std::vector<std::uint8_t> ip_c2s{0x45, 0x00, 0x00, 0x1c, 1, 2, 3, 4, 64, 17, 0, 0, 10, 8, 0, 2, 10, 8, 0, 1, 0, 1, 0, 2, 0, 8, 0, 0};
-        auto c2s_wire = cli_data.seal_data_v2(ip_c2s);
-        require(c2s_wire.has_value(), "client seal P_DATA_V2");
-        auto srv_data = server.on_wire_packet(*c2s_wire, 1100, 1700000101u);
-        require(srv_data && srv_data->ip_packets.size() == 1 && srv_data->ip_packets[0] == ip_c2s, "server decrypted C2S IP packet");
-
-        auto ping_wire = cli_data.seal_data_v2(ping_magic);
-        auto srv_ping = server.on_wire_packet(*ping_wire, 1110, 1700000102u);
-        require(srv_ping && srv_ping->keepalive_received && srv_ping->ip_packets.empty(), "server detected OpenVPN ping_magic");
-        std::vector<std::uint8_t> occ_pkt(occ_magic.begin(), occ_magic.end()); occ_pkt.push_back(0x00);
-        auto srv_occ = server.on_wire_packet(*cli_data.seal_data_v2(occ_pkt), 1115, 1700000103u);
-        require(srv_occ && !srv_occ->keepalive_received && srv_occ->ip_packets.empty(), "server dropped OpenVPN OCC frame");
-
-        auto s2c_wire = server.seal_ip_packet(ip_c2s);
-        require(s2c_wire && cli_data.open_data_v2(*s2c_wire) == ip_c2s, "server/client S2C P_DATA_V2 round-trip");
     }
 
-    auto test_openconnect_mtls_dtls_and_fallback() -> void {
+    auto test_openconnect_dtls_and_fallback() -> void {
         using namespace openconnect;
-        // 1. mTLS XML/HTTP auth phase & DTLS header negotiation.
-        auto mtls = ClientMtlsAuth::generate_ephemeral_ed25519();
-        require(mtls && mtls->fingerprint_hex().size() == 64, "OpenConnect ClientMtlsAuth");
+        // 1. Auth XML/HTTP phase & DTLS header negotiation.
         AuthRequest req{};
         req.group = "corp-mtls";
         req.client_cert_auth = true;
-        req.client_cert_fingerprint_hex = std::string(mtls->fingerprint_hex());
+        req.client_cert_fingerprint_hex = std::string(64, 'a');
         auto http_req = build_http_auth_request("vpn.example.com", req, false);
         require(http_req.contains("X-Client-Cert-SHA256: ") && http_req.contains("<auth/>") && !http_req.contains("<password>"),
                 "mTLS cert-only XML auth request");
@@ -492,7 +383,7 @@ namespace {
 int main() {
     test_openvpn_tls_auth_and_tls_crypt();
     test_openvpn_push_mtls_and_server();
-    test_openconnect_mtls_dtls_and_fallback();
+    test_openconnect_dtls_and_fallback();
     test_kdl_openvpn_and_openconnect_config();
     std::cout << "wave33_openvpn_openconnect_unit: ALL PASSED\n";
     return 0;

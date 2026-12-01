@@ -1,6 +1,4 @@
 module;
-#include <cerrno>
-#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 export module state.file;

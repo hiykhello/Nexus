@@ -1,6 +1,5 @@
 export module state.snapshot;
 import std;
-import functional;
 export import state.core;
 export import state.file;
 export import state.lock;
@@ -30,12 +29,9 @@ export namespace state {
                                      DamagePolicy policy = DamagePolicy::preserve)
         -> std::expected<std::optional<SnapshotData>, StateError>;
 
-    // Callers serialize snapshot access within their instance lock. The
-    // publication callback runs after rename and before directory fsync.
-    using OnVisible = functional::function_ref<void() noexcept>;
+    // Callers serialize snapshot access within their instance lock.
     [[nodiscard]] auto commit_snapshot(InstanceLock const& instance, SnapshotSpec const& spec,
                                        std::uint64_t revision, std::uint64_t epoch,
-                                       std::span<std::byte const> payload, ClearEpoch* barrier = nullptr,
-                                       std::optional<OnVisible> visible = {})
+                                       std::span<std::byte const> payload)
         -> std::expected<CommitReceipt, StateError>;
 }

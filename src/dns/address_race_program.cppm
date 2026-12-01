@@ -63,6 +63,8 @@ export namespace dns {
         std::optional<Response> response;
         std::optional<detail::EvaluatedResponseMeta> metadata;
         std::optional<AddressRaceResult> route;
+        std::optional<std::size_t> selected_server{};
+        std::optional<std::size_t> nodata_ip_server{};
     };
     // Preserve the first resolved local search candidate for later evaluates
     // and the other address family. Parallel completions are observed on the
@@ -94,6 +96,8 @@ export namespace dns {
         std::span<ResponseRaceMode const> modes_;
         std::size_t fallback_;
         bool disabled_,started_=false,canceled_=false;
+        std::optional<std::uint32_t> rewrite_ttl_override_;
+        std::optional<ClientSubnet> subnet_override_;
         Owner* owner_=nullptr;
         std::array<Slot,32> slots_{};
         template<class Factory>
@@ -119,14 +123,15 @@ export namespace dns {
                 }
                 auto* selected=std::get_if<detail::LocalResponseSelection>(&*value->value);
                 if(!selected)return std::unexpected(Error::state);
-                if(slot.step.rewrite_ttl) {
+                if(auto eff_rewrite = rewrite_ttl_override_ ? rewrite_ttl_override_ : slot.step.rewrite_ttl) {
                     auto const& wire=selected->response.wire;
                     if(wire.size()<2)return std::unexpected(Error::protocol);
                     auto id=static_cast<std::uint16_t>((std::uint16_t(wire[0])<<8)|wire[1]);
-                    if(!rewrite_response(selected->response,id,slot.step.rewrite_ttl))return std::unexpected(Error::protocol);
+                    if(!rewrite_response(selected->response,id,eff_rewrite))return std::unexpected(Error::protocol);
                 }
+                auto eff_subnet = subnet_override_ ? subnet_override_ : slot.step.subnet.value_or(std::nullopt);
                 slot.metadata.emplace(detail::EvaluatedResponseMeta{selected->upstream,selected->tcp,std::move(selected->question),
-                    selected->local,selected->response.records.empty(),slot.deadline,slot.step.subnet.value_or(std::nullopt),selected->protection});
+                    selected->local,selected->response.records.empty(),slot.deadline,eff_subnet,selected->protection});
                 if constexpr (requires { factory.completed(slot.step,*slot.metadata); })factory.completed(slot.step,*slot.metadata);
                 auto completed=walk.complete(*slot.ticket,std::move(selected->response));
                 if(!completed)return std::unexpected(completed.error()==ResponseProgramError::resource_limit ? Error::limit : Error::state);
@@ -192,13 +197,17 @@ export namespace dns {
                         if(!decision.route)co_return std::unexpected(Error::state);
                     }
                 }
+                decision.selected_server=walk.selected_server();
+                decision.nodata_ip_server=walk.nodata_ip_server();
                 co_return decision;
             }
         }
     public:
         AddressRaceProgram(corosio::io_context& context,std::span<policy::DnsRule const> rules,
-            std::span<ResponseRaceMode const> modes,std::size_t fallback,bool disabled=false) noexcept
-            :context_(context),rules_(rules),modes_(modes),fallback_(fallback),disabled_(disabled) {}
+            std::span<ResponseRaceMode const> modes,std::size_t fallback,bool disabled=false,
+            std::optional<std::uint32_t> rewrite_ttl_override={},std::optional<ClientSubnet> subnet_override={}) noexcept
+            :context_(context),rules_(rules),modes_(modes),fallback_(fallback),disabled_(disabled),
+             rewrite_ttl_override_(rewrite_ttl_override),subnet_override_(subnet_override) {}
         AddressRaceProgram(AddressRaceProgram const&)=delete;
         auto operator=(AddressRaceProgram const&) -> AddressRaceProgram& = delete;
         auto cancel() noexcept -> void {canceled_=true;if(owner_)owner_->stop();}

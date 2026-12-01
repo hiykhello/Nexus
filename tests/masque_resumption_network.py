@@ -50,9 +50,13 @@ def verify(binary, fixture, enabled):
         config.write_text(f'''schema-version 1
 role "client"
 workers 2
-{chr(10).join(entries)}
-outbound "direct" type="direct"
-{chr(10).join(edges)}
+inbounds {{
+  {chr(10).join(entries)}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  {chr(10).join(edges)}
+}}
 routing {{
     rulesets {{
 {chr(10).join(rs for rs, _ in rules)}

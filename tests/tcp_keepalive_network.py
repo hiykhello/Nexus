@@ -60,9 +60,13 @@ def direct(binary, root, workers, mode):
     config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.port}; strategy "ipv4_only"; }}
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct" {{ {fields} }}
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.port}; }}; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ {fields} }}
+}}
 routing {{ final "direct"; }}
 ''')
     connections = 0
@@ -120,8 +124,12 @@ def preparation_failure(binary, root, configured=None, port=None, label="direct"
     config = root / "failure.kdl"
     config.write_text(configured or f'''schema-version 1
 role "client"
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct" {{ {SETTINGS} }}
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ {SETTINGS} }}
+}}
 routing {{ final "direct"; }}
 ''')
     with socket.socket() as origin:

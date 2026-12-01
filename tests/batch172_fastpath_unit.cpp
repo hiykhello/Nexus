@@ -176,9 +176,7 @@ namespace {
         require(conn->time_wait_deadline().has_value(), "TIME_WAIT armed");
         require(conn->input(ack_fin_pair, 5).has_value(), "duplicate FIN in TIME_WAIT after release_storage");
 
-        rules::Matcher empty_m;
-        require(empty_m.empty(), "default Matcher is empty");
-        udp::RoutedBridge4 rb4(std::move(empty_m), udp::Mapping::endpoint_independent, udp::Filtering::endpoint_independent);
+        udp::RoutedBridge4 rb4(udp::Mapping::endpoint_independent, udp::Filtering::endpoint_independent);
         auto parsed_u4 = packet::parse_udp4(*u4);
         auto prep = rb4.prepare_parsed(*parsed_u4, 10);
         require(prep && prep->payload.size() == 513, "RoutedBridge4::prepare_parsed fast path");

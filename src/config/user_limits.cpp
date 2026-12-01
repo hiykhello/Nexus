@@ -6,9 +6,9 @@ import config.kdl_common;
 
 namespace config {
     using namespace config::kdl;
-    auto inbound(Node const& node, Config& result) -> std::expected<std::uint16_t, std::string>;
+    auto inbound(Node const& node, InboundConfig& result) -> std::expected<std::uint16_t, std::string>;
 
-    auto inbound_with_limits(Node const& node, Config& parsed, Node const*& limits)
+    auto inbound_with_limits(Node const& node, InboundConfig& parsed, Node const*& limits)
         -> std::expected<std::uint16_t, std::string> {
         auto found = std::ranges::find(node.children, std::string_view("user-limits"), &Node::name);
         if (found == node.children.end()) return inbound(node, parsed);

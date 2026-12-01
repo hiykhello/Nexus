@@ -104,6 +104,8 @@ export namespace platform::network {
         std::string_view bind_interface{};
         bool auto_detect_interface = false;
         std::uint32_t routing_mark = 0;
+        std::uint32_t interface_index = 0;
+        std::string_view network_namespace{};
         auto operator==(EgressResetScope const&) const -> bool = default;
     };
 
@@ -130,6 +132,10 @@ export namespace platform::network {
         if (!scope.bind_interface.empty()) {
             for (auto const& link : snap.links)
                 if (link.name == scope.bind_interface) { target = &link; break; }
+        } else if (scope.interface_index != 0) {
+            for (auto const& link : snap.links)
+                if (link.index == scope.interface_index) { target = &link; break; }
+            fp.interface_index = scope.interface_index;
         } else if (snap.default_interface_index != 0) {
             for (auto const& link : snap.links)
                 if (link.index == snap.default_interface_index) { target = &link; break; }
@@ -165,32 +171,59 @@ export namespace platform::network {
         return fp;
     }
 
+    [[nodiscard]] inline auto egress_scope_changed(Snapshot const& previous, Snapshot const& current,
+        EgressResetScope const& scope) -> bool {
+        if (!scope.network_namespace.empty()) return false;
+        if (!scope.auto_detect_interface && scope.routing_mark != 0 &&
+            scope.bind_interface.empty() && scope.interface_index == 0) return false;
+        return compute_egress_fingerprint(previous, scope) != compute_egress_fingerprint(current, scope);
+    }
+
     class EgressResetTracker {
         bool initialized_ = false;
         std::uint64_t last_generation_ = 0;
         std::string last_bind_interface_;
+        std::string last_network_namespace_;
         bool last_auto_detect_ = false;
         std::uint32_t last_routing_mark_ = 0;
+        std::uint32_t last_interface_index_ = 0;
         EgressFingerprint last_{};
+        std::shared_ptr<Snapshot const> last_snapshot_{};
     public:
         [[nodiscard]] auto observe(Snapshot const& snap, EgressResetScope const& scope) -> bool {
             bool const scope_changed = !initialized_ || last_bind_interface_ != scope.bind_interface ||
-                last_auto_detect_ != scope.auto_detect_interface || last_routing_mark_ != scope.routing_mark;
+                last_network_namespace_ != scope.network_namespace ||
+                last_auto_detect_ != scope.auto_detect_interface || last_routing_mark_ != scope.routing_mark ||
+                last_interface_index_ != scope.interface_index;
             if (!scope_changed && snap.generation == last_generation_) return false;
             last_generation_ = snap.generation;
             auto next = compute_egress_fingerprint(snap, scope);
             if (scope_changed) {
                 initialized_ = true;
                 last_bind_interface_ = std::string(scope.bind_interface);
+                last_network_namespace_ = std::string(scope.network_namespace);
                 last_auto_detect_ = scope.auto_detect_interface;
                 last_routing_mark_ = scope.routing_mark;
+                last_interface_index_ = scope.interface_index;
                 last_ = std::move(next);
                 return false;
             }
-            bool const skip = !scope.auto_detect_interface && scope.routing_mark != 0 && scope.bind_interface.empty();
+            bool const skip = !scope.network_namespace.empty() ||
+                (!scope.auto_detect_interface && scope.routing_mark != 0 &&
+                 scope.bind_interface.empty() && scope.interface_index == 0);
             bool const changed = !skip && (next != last_);
             last_ = std::move(next);
             return changed;
+        }
+
+        [[nodiscard]] auto observe_change(std::shared_ptr<Snapshot const> const& snap, EgressResetScope const& scope)
+            -> std::optional<std::pair<std::shared_ptr<Snapshot const>, std::shared_ptr<Snapshot const>>> {
+            if (!snap) return std::nullopt;
+            auto prev = last_snapshot_;
+            bool const changed = observe(*snap, scope);
+            last_snapshot_ = snap;
+            if (!changed) return std::nullopt;
+            return std::pair{std::move(prev), snap};
         }
     };
 

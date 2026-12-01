@@ -17,7 +17,7 @@ namespace platform {
     // Compile-time Linux LP64 ABI constant verification across x86_64 & aarch64.
     static_assert(sizeof(long) == 8 && sizeof(void*) == 8, "Linux socket option boundary requires x86-64 / aarch64 LP64");
     static_assert(AF_INET == 2 && AF_INET6 == 10 && SOL_SOCKET == 1);
-    static_assert(IPPROTO_TCP == 6 && TCP_NODELAY == 1 && TCP_QUICKACK == 12 && TCP_USER_TIMEOUT == 18);
+    static_assert(IPPROTO_TCP == 6 && TCP_NODELAY == 1 && TCP_USER_TIMEOUT == 18);
     static_assert(SO_REUSEADDR == 2 && SO_KEEPALIVE == 9 && SO_REUSEPORT == 15);
     static_assert(SO_BINDTODEVICE == 25 && SO_MARK == 36 && SO_DOMAIN == 39);
     static_assert(O_CLOEXEC == 524288 && O_NONBLOCK == 2048);
@@ -239,12 +239,8 @@ namespace platform {
         if (fd < 0) return;
         using namespace linux_socket_abi;
         (void)socket_detail::set(fd, tcp_level, tcp_nodelay, 1);
-        (void)socket_detail::set(fd, tcp_level, TCP_QUICKACK, 1);
         if (user_timeout_ms > 0) (void)socket_detail::set(fd, tcp_level, tcp_user_timeout, user_timeout_ms);
     }
 
-    auto enable_tcp_quickack(int fd) noexcept -> void {
-        if (fd < 0) return;
-        (void)socket_detail::set(fd, linux_socket_abi::tcp_level, TCP_QUICKACK, 1);
-    }
+    auto disable_udp_connreset(int) noexcept -> void {}
 }

@@ -60,13 +60,17 @@ def nexus_command(binary, root, role, port, edge, protocol, mode, cover=None, ke
               max-time-difference 15; fallback host="{HOST}" port={cover};
             }}; }}'''
         config = f'''
-inbound "edge" type="vless" {{
-  listen host="{HOST}" port={port}
-  authentication {{ user "test" uuid-file="{root / 'uuid'}"; }}
-  {security}
-  {transport}
+inbounds {{
+  inbound "edge" type="vless" {{
+    listen host="{HOST}" port={port}
+    authentication {{ user "test" uuid-file="{root / 'uuid'}"; }}
+    {security}
+    {transport}
+  }}
 }}
-{direct}
+outbounds {{
+  {direct}
+}}
 routing {{ final "direct"; }}
 '''
     else:
@@ -75,13 +79,17 @@ routing {{ final "direct"; }}
             security = f'''tls {{ server-name "localhost"; fingerprint "chrome"; key-exchange "x25519-mlkem768";
               reality {{ public-key "{keys[1].hex()}"; short-id "{SHORT}"; }}; }}'''
         config = f'''
-inbound "local" type="socks5" {{ listen host="{HOST}" port={port}; authentication "none"; }}
-{direct}
-outbound "edge" type="vless" {{
-  server host="{HOST}" port={edge}
-  authentication {{ uuid-file "{root / 'uuid'}"; }}
-  {security}
-  {transport}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="{HOST}" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  {direct}
+  outbound "edge" type="vless" {{
+    server host="{HOST}" port={edge}
+    authentication {{ uuid-file "{root / 'uuid'}"; }}
+    {security}
+    {transport}
+  }}
 }}
 routing {{ final "edge"; }}
 '''

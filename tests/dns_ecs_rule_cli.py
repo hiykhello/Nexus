@@ -66,31 +66,39 @@ with tempfile.TemporaryDirectory(prefix="nexus-ecs-rule-") as directory:
 role "client"
 dns {{
   listen host="127.0.0.1" port={listen}
-  server "a" type="udp" host="127.0.0.1" port={upstream.getsockname()[1]}
-  rule domain="set.test" action="route" server="a" client-subnet="198.51.100.129/24"
-  rule domain="remove.test" action="route" server="a" remove-client-subnet=#true
-  rule domain="eval.test" action="evaluate" server="a" client-subnet="198.51.100.0/24"
-  rule domain="eval.test" action="respond" match-response=#true
-  rule domain="named.test" action="evaluate" server="a" tag="first" client-subnet="198.51.100.0/24"
-  rule domain="named.test" action="evaluate" server="a" tag="second" client-subnet="203.0.113.0/24"
-  rule domain="named.test" action="respond" match-response="first"
-  rule domain="inherit.test" action="route-options" client-subnet="198.51.100.0/24"
-  rule domain="inherit.test" action="evaluate" server="a" client-subnet="203.0.113.0/24"
-  rule domain="inherit.test" action="route" server="a" match-response=#true
-  rule domain="removed.test" action="route-options" client-subnet="198.51.100.0/24"
-  rule domain="removed.test" action="route" server="a" remove-client-subnet=#true
-  rule domain="retry.test" action="route" server="a" client-subnet="198.51.100.0/24"
-  rule domain="flags.test" query-class="IN" query-type="A" action="evaluate" server="a" tag="flags"
-  rule domain="flags.test" query-checking-disabled=#true match-response="flags" response-authenticated-data=#false action="reject"{race}
-  rule domain="flags.test" query-checking-disabled=#false match-response="flags" response-authenticated-data=#true action="reject"{race}
-  rule domain="flags.test" query-checking-disabled=#true match-response="flags" response-authenticated-data=#true action="respond"{race}
-  rule domain="flags.test" query-checking-disabled=#false match-response="flags" response-authenticated-data=#false action="respond"{race}
-  rule domain="flags.test" action="reject"
-  rule domain="ad-gate.test" query-authenticated-data=#true action="route" server="a"
-  rule domain="ad-gate.test" query-authenticated-data=#false action="reject"
+  servers {{
+    server "a" type="udp" host="127.0.0.1" port={upstream.getsockname()[1]}
+  }}
+  rules {{
+    - domain="set.test" action="route" server="a" client-subnet="198.51.100.129/24"
+    - domain="remove.test" action="route" server="a" remove-client-subnet=#true
+    - domain="eval.test" action="evaluate" server="a" client-subnet="198.51.100.0/24"
+    - domain="eval.test" action="respond" match-response=#true
+    - domain="named.test" action="evaluate" server="a" tag="first" client-subnet="198.51.100.0/24"
+    - domain="named.test" action="evaluate" server="a" tag="second" client-subnet="203.0.113.0/24"
+    - domain="named.test" action="respond" match-response="first"
+    - domain="inherit.test" action="route-options" client-subnet="198.51.100.0/24"
+    - domain="inherit.test" action="evaluate" server="a" client-subnet="203.0.113.0/24"
+    - domain="inherit.test" action="route" server="a" match-response=#true
+    - domain="removed.test" action="route-options" client-subnet="198.51.100.0/24"
+    - domain="removed.test" action="route" server="a" remove-client-subnet=#true
+    - domain="retry.test" action="route" server="a" client-subnet="198.51.100.0/24"
+    - domain="flags.test" query-class="IN" query-type="A" action="evaluate" server="a" tag="flags"
+    - domain="flags.test" query-checking-disabled=#true match-response="flags" response-authenticated-data=#false action="reject"{race}
+    - domain="flags.test" query-checking-disabled=#false match-response="flags" response-authenticated-data=#true action="reject"{race}
+    - domain="flags.test" query-checking-disabled=#true match-response="flags" response-authenticated-data=#true action="respond"{race}
+    - domain="flags.test" query-checking-disabled=#false match-response="flags" response-authenticated-data=#false action="respond"{race}
+    - domain="flags.test" action="reject"
+    - domain="ad-gate.test" query-authenticated-data=#true action="route" server="a"
+    - domain="ad-gate.test" query-authenticated-data=#false action="reject"
+  }}
 }}
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={proxy}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={proxy}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
     process = subprocess.Popen([str(Path(sys.argv[1]).resolve()), "run", "--config", str(config)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)

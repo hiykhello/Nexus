@@ -15,7 +15,7 @@ def __getattr__(name):
     if name == "ASYNC_CLIENT" and os.environ.get("NEXUS_TEST_HTTPS_CLIENT"):
         return Path(os.environ["NEXUS_TEST_HTTPS_CLIENT"]).resolve()
     fixtures = {
-        "CLIENT": "nexus-tls-openssl-client-test",
+        "CLIENT": "tls-openssl-client",
         "ASYNC_CLIENT": "nexus-tls-corosio-openssl-test",
         "VLESS_CLIENT": "nexus-vless-tls-test",
     }

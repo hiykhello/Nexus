@@ -59,14 +59,11 @@ export namespace relay {
         std::shared_ptr<platform::network::Monitor const> network_monitor;
         std::shared_ptr<TrafficRegistry> traffic;
         std::size_t traffic_slot_limit = 0;
-#ifdef NEXUS_DNS_SHARED
         // A standalone server owns its generation; CLI listeners may borrow one.
         std::unique_ptr<SharedDnsGeneration> owned_dns_generation;
-#endif
         // Pending DNS tasks borrow this worker-local state until context shutdown.
         std::unique_ptr<DnsState> dns;
         std::unique_ptr<LocalDnsState> local_dns;
-#ifdef NEXUS_DNS_SHARED
         // The generation owner outlives all servers and their tasks.
         dns_shared::GroupSnapshot* dns_group = nullptr;
         std::size_t dns_group_index = 0, dns_reader_base = 0;
@@ -77,8 +74,8 @@ export namespace relay {
         dns_shared::ViewRegistry* dns_view_registry = nullptr;
         dns_shared::LocalViewRegistry* dns_local_registry = nullptr;
         std::vector<dns_shared::ViewRegistry::Profile> dns_profiles;
+        std::shared_ptr<std::atomic<std::uint64_t>> dns_wire_clear_epoch = std::make_shared<std::atomic<std::uint64_t>>(0);
         bool dns_optimistic = false;
-#endif
         // Session coroutines also borrow the policy and credentials.
         rules::RouteProgram policy;
         std::shared_ptr<OrderedTcpPolicy const> ordered_tcp;
@@ -144,11 +141,8 @@ export namespace relay {
         DirectBufferPool direct_buffers;
         SplicePipePool splice_pipe_pool;
         std::size_t splice_max_idle_pipes = SplicePipePool::kMaxIdlePipes;
-#if BOOST_COROSIO_HAVE_LIBURING
-        std::optional<io::io_context> owned_context{std::in_place, io::uring};
-#else
-        std::optional<io::io_context> owned_context{std::in_place};
-#endif
+        struct WorkerContext {};
+        std::optional<io::io_context> owned_context;
         io::io_context& context;
         bool shared_context = false;
         bool accept_task_active = false;
@@ -203,6 +197,8 @@ export namespace relay {
         std::atomic_bool drain_requested{false}, drain_complete{false};
         std::shared_ptr<std::atomic_bool const> memory_shed;
         std::atomic<std::uint8_t> memory_reclaim_requested{0};
+        std::mutex network_change_mutex;
+        std::shared_ptr<platform::network::Snapshot const> pending_net_prev, pending_net_curr;
         std::shared_ptr<ShadowsocksUserDirectory> ss_dynamic_users;
         std::shared_ptr<GroupRuntimeHooks> group_hooks;
         bool find_process_enabled = false;
@@ -213,9 +209,12 @@ export namespace relay {
         bool outbound_contexts_started = false;
         std::vector<std::uint32_t> outbound_context_order;
         auto start_outbound_contexts() -> bool; auto stop_outbound_contexts() noexcept -> void;
-        auto finish_outbound_contexts() noexcept -> void; auto reap_outbound_contexts() noexcept -> void;
+        auto finish_outbound_contexts() noexcept -> void;
+        auto reap_outbound_contexts(platform::network::Snapshot const* prev = nullptr,
+            platform::network::Snapshot const* curr = nullptr) noexcept -> void;
         [[nodiscard]] auto outbound_contexts_quiesced() const noexcept -> bool;
-        auto apply_memory_reclaim(std::uint8_t level) noexcept -> void;
+        auto apply_memory_reclaim(std::uint8_t level, platform::network::Snapshot const* prev = nullptr,
+            platform::network::Snapshot const* curr = nullptr) noexcept -> void;
         mutable std::mutex failure_mutex;
         std::optional<RuntimeFailure> failure_state;
         auto record_failure(RuntimeFailure value) -> void;
@@ -251,6 +250,7 @@ export namespace relay {
             nullptr, +[](ModernHttp3Inbound*) {}
         };
 #endif
+        explicit Server(WorkerContext);
     public:
         Server();
         explicit Server(RoutingOnly);
@@ -280,6 +280,7 @@ export namespace relay {
         auto begin_drain() noexcept -> void;
         [[nodiscard]] auto drained() const noexcept -> bool;
         [[nodiscard]] auto queue_outbound_probe(std::shared_ptr<OutboundProbe>) -> bool;
+        auto transfer_pending_probes(Server& target) noexcept -> void;
         auto start_pending_probe() -> void;
         auto maintain_dns_transports() noexcept -> void { dns_tls_maintenance.poll(context); }
         auto set_memory_shed(std::shared_ptr<std::atomic_bool const> flag) noexcept -> void;
@@ -287,6 +288,8 @@ export namespace relay {
             return memory_shed && memory_shed->load(std::memory_order_acquire);
         }
         auto request_memory_reclaim(std::uint8_t level) noexcept -> void;
+        auto request_network_change(std::shared_ptr<platform::network::Snapshot const> previous,
+            std::shared_ptr<platform::network::Snapshot const> current) noexcept -> void;
         auto set_shadowsocks_dynamic_users(std::shared_ptr<ShadowsocksUserDirectory> users) noexcept -> void;
         [[nodiscard]] auto set_session_limit(std::size_t maximum) -> bool;
         [[nodiscard]] auto set_principal_policy(std::shared_ptr<PrincipalPolicy const> snapshot) noexcept -> bool;
@@ -312,14 +315,14 @@ export namespace relay {
         [[nodiscard]] static auto create() -> std::expected<std::unique_ptr<Server>, std::error_code>;
         [[nodiscard]] static auto create_shared(io::io_context& external_context) -> std::expected<std::unique_ptr<Server>, std::error_code>;
         [[nodiscard]] auto uses_shared_context() const noexcept -> bool { return shared_context; }
+        [[nodiscard]] auto has_workers() const noexcept -> bool { return !workers.empty(); }
         auto prepare_poll() -> std::chrono::milliseconds;
         auto finish_poll(Clock::time_point now, bool maintain_dns = true) -> void;
         ~Server();
-#ifdef NEXUS_DNS_SHARED
         // Set after DNS routing and before the generation is sealed or started.
         [[nodiscard]] auto bind_shared_dns(SharedDnsGeneration&, std::size_t group, std::size_t reader_base)
             -> std::expected<void, std::error_code>;
-#endif
+        auto clear_dns_caches() noexcept -> void;
         Server(Server const&) = delete;
         auto operator=(Server const&) -> Server& = delete;
 
@@ -365,15 +368,10 @@ export namespace relay {
         [[nodiscard]] auto set_listen_options(config::ListenOptions options) -> std::expected<void, std::string>;
         auto set_detour_target(Server* target) noexcept -> void;
         auto set_inbound_tls_runtime(InboundTlsRuntime rt) -> void { inbound_tls_runtime = std::move(rt); }
-        [[nodiscard]] auto listening_endpoint() const noexcept -> io::endpoint { return bound_listener; }
         // Replace the complete dependency set while stopped. Index 0 means
         // direct; tunnel indexes start at 2. Cycles and block are rejected.
         [[nodiscard]] auto set_outbound_detours(std::span<OutboundDetour const>) -> std::expected<void, std::string>;
         // Bootstrap indexes refer to DNS servers; prepare the authenticated outbound before starting.
-        [[nodiscard]] auto prepare_vless(std::string_view host, std::uint16_t port,
-            std::string_view uuid_file, std::string_view server_name, std::string_view ca_file,
-            TlsKeyExchange key_exchange = TlsKeyExchange::x25519, std::optional<std::size_t> bootstrap = {}, std::optional<Reality> reality = {}, bool vision = false, std::uint32_t timeout_ms = 10000, TcpSocketOptions tcp_options = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, bool fast_open = false, TlsFingerprint fingerprint = TlsFingerprint::native, std::optional<std::uint16_t> record_size_limit = {}, bool packetaddr = false, bool fixed_udp = false)
-            -> std::expected<void, std::string>;
         [[nodiscard]] auto add_vless(std::string_view host, std::uint16_t port,
             std::string_view uuid_file, std::string_view server_name, std::string_view ca_file,
             TlsKeyExchange key_exchange = TlsKeyExchange::x25519, std::optional<std::size_t> bootstrap = {}, std::optional<Reality> reality = {}, bool vision = false, std::uint32_t timeout_ms = 10000, TcpSocketOptions tcp_options = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, bool fast_open = false, TlsFingerprint fingerprint = TlsFingerprint::native, std::optional<std::uint16_t> record_size_limit = {}, bool packetaddr = false, bool fixed_udp = false, std::optional<xhttp::Profile> xhttp = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, QuicEchOptions const& ech = {}, config::OutboundTlsFragment const& tls_fragment = {}, std::span<std::string const> alpn = {})
@@ -402,7 +400,7 @@ export namespace relay {
         [[nodiscard]] auto add_hysteria2(std::string_view host, std::uint16_t port, std::string_view password_file, std::string_view server_name,
             std::string_view ca_file, TlsKeyExchange exchange, std::optional<std::size_t> bootstrap, std::uint32_t timeout_ms,
             TcpSocketOptions options, std::uint32_t handshake_ms, std::uint32_t idle_ms, std::size_t native_bytes, bool udp,
-            std::optional<std::string_view> salamander_file = {}, std::optional<std::size_t> max_udp_payload_size = {}, bool disable_path_mtu_discovery = false, std::uint64_t send_bps = 0, std::uint64_t receive_bps = 0, bool disable_compensation = false, TlsFingerprint fingerprint = TlsFingerprint::native, bool lazy_tcp_response = false, QuicEchOptions const& ech = {}, quic::ReceiveWindows windows = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::span<config::PortRange const> port_ranges = {}, std::uint32_t hop_interval_ms = 0, std::uint32_t hop_interval_max_ms = 0) -> std::expected<std::size_t, std::string>;
+            std::optional<std::string_view> salamander_file = {}, std::optional<std::size_t> max_udp_payload_size = {}, bool disable_path_mtu_discovery = false, std::uint64_t send_bps = 0, std::uint64_t receive_bps = 0, bool disable_compensation = false, TlsFingerprint fingerprint = TlsFingerprint::native, bool lazy_tcp_response = false, QuicEchOptions const& ech = {}, quic::ReceiveWindows windows = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::span<config::PortRange const> port_ranges = {}, std::uint32_t hop_interval_ms = 0, std::uint32_t hop_interval_max_ms = 0, Hysteria2DialTuning tuning = {}) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto prepare_trojan_inbound(std::string_view certificate, std::string_view key,
             std::span<std::string const> password_files, std::span<std::string const> names = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, std::optional<config::InboundMultiplexConfig> multiplex = {}, std::optional<config::FallbackTarget> fallback = {}, std::span<std::pair<std::string, config::FallbackTarget> const> fallback_for_alpn = {}) -> std::expected<void, std::string>;
         [[nodiscard]] auto prepare_snell_inbound(std::string_view psk, std::optional<std::string_view> user, std::uint32_t replay_window_seconds, std::shared_ptr<SnellReplayRegistry> registry, bool http_obfs = false) -> std::expected<void, std::string>;
@@ -427,11 +425,6 @@ export namespace relay {
             TlsFingerprint fingerprint = TlsFingerprint::native, std::uint32_t handshake_ms = 10000, std::uint32_t idle_ms = 300000,
             std::size_t native_bytes = 8 * 1024 * 1024, std::optional<std::size_t> bootstrap = {},
             std::uint32_t timeout_ms = 10000, TcpSocketOptions options = {}, MasqueIpOptions ip = {}, QuicEchOptions const& ech = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}) -> std::expected<std::size_t, std::string>;
-        [[nodiscard]] auto add_wireguard(std::string_view host, std::uint16_t port, std::string_view private_key_file,
-            std::string_view peer_public_key_file, std::optional<std::string_view> preshared_key_file,
-            bool has_v4, std::array<std::uint8_t, 4> local_v4, bool has_v6, std::array<std::uint8_t, 16> local_v6,
-            bool warp, std::array<std::uint8_t, 3> reserved, std::uint16_t mtu = 1420, std::uint16_t keepalive_s = 0,
-            std::optional<std::size_t> bootstrap = {}, std::uint32_t timeout_ms = 10000, TcpSocketOptions options = {}) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_wireguard(config::WireGuardOutbound const&) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_ssh(std::string_view host, std::uint16_t port, std::string_view user,
             std::optional<std::string_view> password_file, std::optional<std::string_view> private_key_file,

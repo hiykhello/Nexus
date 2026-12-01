@@ -180,15 +180,50 @@ export namespace utility {
 
     struct TransparentStringHash {
         using is_transparent = void;
-        [[nodiscard]] auto operator()(std::string_view sv) const noexcept -> std::size_t {
-            return std::hash<std::string_view>{}(sv);
+        using is_avalanching = void;
+
+        [[nodiscard]] static auto mul_mix64(std::uint64_t a, std::uint64_t b) noexcept -> std::uint64_t {
+#if defined(__SIZEOF_INT128__)
+            __extension__ unsigned __int128 r = static_cast<unsigned __int128>(a) * b;
+            return static_cast<std::uint64_t>(r) ^ static_cast<std::uint64_t>(r >> 64);
+#else
+            a = (a ^ (a >> 30)) * 0xbf58476d1ce4e5b9ull;
+            b = (b ^ (b >> 27)) * 0x94d049bb133111ebull;
+            auto const x = a ^ b;
+            return x ^ (x >> 31);
+#endif
         }
-        [[nodiscard]] auto operator()(std::string const& s) const noexcept -> std::size_t {
-            return std::hash<std::string_view>{}(s);
+
+        [[nodiscard]] static auto hash_bytes(std::string_view sv) noexcept -> std::size_t {
+            constexpr std::uint64_t kS0 = 0xa0761d6478bd642full;
+            constexpr std::uint64_t kS1 = 0xe7037ed1a0b428dbull;
+            constexpr std::uint64_t kS2 = 0x8ebc6af09c88c6e3ull;
+            auto const* p = reinterpret_cast<std::uint8_t const*>(sv.data());
+            std::size_t const n = sv.size();
+            std::uint64_t seed = kS0 ^ static_cast<std::uint64_t>(n), a = 0, b = 0;
+            auto read8 = [](std::uint8_t const* q) noexcept { std::uint64_t v = 0; std::memcpy(&v, q, 8); return v; };
+            auto read4 = [](std::uint8_t const* q) noexcept { std::uint32_t v = 0; std::memcpy(&v, q, 4); return v; };
+            if (n <= 16) {
+                if (n >= 8) { a = read8(p); b = read8(p + n - 8); }
+                else if (n >= 4) { a = read4(p); b = read4(p + n - 4); }
+                else if (n > 0) {
+                    a = (static_cast<std::uint64_t>(p[0]) << 16) |
+                        (static_cast<std::uint64_t>(p[n >> 1]) << 8) | static_cast<std::uint64_t>(p[n - 1]);
+                }
+            } else {
+                auto const* cur = p;
+                for (std::size_t rem = n; rem > 16; cur += 16, rem -= 16)
+                    seed = mul_mix64(read8(cur) ^ kS1, read8(cur + 8) ^ seed);
+                a = read8(p + n - 16);
+                b = read8(p + n - 8);
+            }
+            return static_cast<std::size_t>(
+                mul_mix64(kS1 ^ static_cast<std::uint64_t>(n), mul_mix64(a ^ kS1, b ^ seed ^ kS2)));
         }
-        [[nodiscard]] auto operator()(char const* s) const noexcept -> std::size_t {
-            return std::hash<std::string_view>{}(s);
-        }
+
+        [[nodiscard]] auto operator()(std::string_view sv) const noexcept -> std::size_t { return hash_bytes(sv); }
+        [[nodiscard]] auto operator()(std::string const& s) const noexcept -> std::size_t { return hash_bytes(s); }
+        [[nodiscard]] auto operator()(char const* s) const noexcept -> std::size_t { return hash_bytes(s); }
     };
 
     template<class Key, class Value>

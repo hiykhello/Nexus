@@ -134,7 +134,6 @@ export namespace config {
         std::optional<FallbackTarget> fallback;
         std::vector<std::pair<std::string, FallbackTarget>> fallback_for_alpn;
     };
-    using TrojanUser = PasswordTlsUser;
     using TrojanInbound = PasswordTlsInbound;
     using AnyTlsInbound = PasswordTlsInbound;
     struct SnellInbound {
@@ -154,10 +153,14 @@ export namespace config {
         std::optional<std::size_t> max_udp_payload_size;
         bool disable_path_mtu_discovery = false;
         std::uint64_t send_bps = 0, receive_bps = 0;
-        bool ignore_client_bandwidth = false, disable_compensation = false, lazy_tcp_response = false;
+        bool ignore_client_bandwidth = false, disable_compensation = false, lazy_tcp_response = false, connection_reuse = true;
         quic::ReceiveWindows receive_windows;
         std::vector<PortRange> port_ranges;
         std::uint32_t hop_interval_ms = 0, hop_interval_max_ms = 0;
+        std::optional<std::uint32_t> retry_burst, retry_rate_per_second;
+        std::string stateless_retry = "auto", congestion_control = "cubic";
+        std::optional<std::size_t> max_sessions, max_streams_per_connection;
+        std::optional<std::uint32_t> pool_idle_timeout_ms;
     };
     struct Hysteria2Inbound {
         PasswordTlsInbound connection;
@@ -165,9 +168,6 @@ export namespace config {
         std::string listen_host;
         std::array<std::uint8_t, 16> listen_address{};
         ListenOptions listen{};
-        std::string certificate_provider, ech_key_file;
-        std::vector<std::string> alpn;
-        bool cert_hot_reload = false;
         Hysteria2Masquerade masquerade{};
     };
     struct MasqueDestination {
@@ -259,8 +259,8 @@ export namespace config {
     struct FixedTcpTarget { std::string host; std::uint16_t port; std::string unix_path; };
     struct InboundConfig {
         std::string name;
-        std::uint16_t port;
-        Inbound type;
+        std::uint16_t port = 0;
+        Inbound type = Inbound::socks5;
         std::optional<PasswordAuth> password_auth;
         std::optional<VlessInbound> vless;
         std::optional<ShadowsocksInbound> shadowsocks;

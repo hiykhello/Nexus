@@ -286,8 +286,8 @@ inbounds {
 outbounds { outbound "direct" type="direct" }; routing { final "direct" })kdl");
         if (!parsed) std::cerr << "hy2/tuic KDL err: " << parsed.error() << '\n';
         require(parsed.has_value() && parsed->inbounds.size() == 4, "parse KDL with Hy2/TUIC acme/reload/ech");
-        require(parsed->inbounds[0].hysteria2->certificate_provider == "acme" && parsed->inbounds[0].hysteria2->ech_key_file == "/tmp/ech.key", "hy2 acme+ech");
-        require(parsed->inbounds[1].hysteria2->cert_hot_reload && parsed->inbounds[2].tuic->certificate_provider == "acme", "hy2 reload & tuic acme");
+        require(parsed->inbounds[0].hysteria2->connection.certificate_provider == "acme" && parsed->inbounds[0].hysteria2->connection.ech_key_file == "/tmp/ech.key", "hy2 acme+ech");
+        require(parsed->inbounds[1].hysteria2->connection.cert_hot_reload && parsed->inbounds[2].tuic->certificate_provider == "acme", "hy2 reload & tuic acme");
         require(parsed->inbounds[2].tuic->ech_key_file == "/tmp/ech.key" && parsed->inbounds[3].tuic->cert_hot_reload, "tuic ech & reload");
 
         auto m_acme = config::parse_kdl(R"kdl(schema-version 1; role "server"

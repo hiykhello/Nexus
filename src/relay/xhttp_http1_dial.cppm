@@ -111,7 +111,7 @@ namespace relay::vless_xhttp {
                 auto negotiated = tls_->negotiated();
                 if (!negotiated) co_return false;
                 if (version_ == xhttp::HttpVersion::http2) {
-                    // Xray's REALITY listener starts HTTP/2 without an ALPN selection.
+                    // REALITY listeners may start HTTP/2 without an ALPN selection.
                     if (negotiated->alpn) {
                         if (!std::ranges::equal(*negotiated->alpn, std::string_view("h2"))) co_return false;
                     } else if (!reality_) co_return false;

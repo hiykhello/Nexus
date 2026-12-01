@@ -4,9 +4,9 @@ import state.snapshot;
 
 namespace cli {
     namespace {
-        constexpr std::string_view version="NXSEL1";
-        constexpr std::size_t max_choices=16;
-        constexpr std::size_t max_snapshot=version.size()+1+max_choices*512;
+        constexpr std::string_view version="NXSEL2";
+        constexpr std::size_t max_choices=65535;
+        constexpr std::uint32_t max_snapshot=16u*1024u*1024u;
         constexpr std::string_view mode_version="NXMOD1";
         constexpr std::size_t max_mode_snapshot=mode_version.size()+2+255;
 
@@ -57,11 +57,13 @@ namespace cli {
         }
 
         auto decode(std::string_view bytes) -> std::expected<std::vector<SelectorChoice>,std::string> {
-            if (bytes.size()<=version.size() || !bytes.starts_with(version))
+            if (bytes.size()<version.size()+2 || !bytes.starts_with(version))
                 return error("has an unsupported or damaged format");
             bytes.remove_prefix(version.size());
-            auto count=static_cast<unsigned char>(bytes.front());
-            bytes.remove_prefix(1);
+            auto count=static_cast<std::uint16_t>(
+                static_cast<unsigned char>(bytes[0]) |
+                (static_cast<unsigned>(static_cast<unsigned char>(bytes[1])) << 8));
+            bytes.remove_prefix(2);
             if (count>max_choices) return error("has too many choices");
             auto name=[&]() -> std::optional<std::string_view> {
                 if (bytes.empty()) return {};
@@ -181,7 +183,9 @@ namespace cli {
         } else found->member=member;
 
         std::string payload(version);
-        payload.push_back(static_cast<char>(choices.size()));
+        auto count=static_cast<std::uint16_t>(choices.size());
+        payload.push_back(static_cast<char>(count & 0xffu));
+        payload.push_back(static_cast<char>((count >> 8) & 0xffu));
         auto append=[&](std::string_view name) {
             payload.push_back(static_cast<char>(static_cast<unsigned char>(name.size())));
             payload.append(name);

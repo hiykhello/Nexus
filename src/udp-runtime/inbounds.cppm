@@ -30,6 +30,8 @@ export namespace relay::detail {
         }
         result.options.disable_cache=source.disable_cache; result.options.edns=source.edns;
         result.routing.fallback=source.final;
+        result.routing.independent_cache=source.independent_cache;
+        result.routing.servers.reserve(source.servers.size());
         for (auto const& server:source.servers) {
             shadowsocks::detail::udp_io::endpoint endpoint;
             if (server.ipv6) endpoint={shadowsocks::detail::udp_io::ipv6_address(server.address),server.port};
@@ -41,6 +43,7 @@ export namespace relay::detail {
             // System resolution ignores transport settings in the TCP path too.
             result.routing.servers.push_back({endpoint,server.port!=0 && server.tcp,server.host,server.resolver,server.protection});
         }
+        result.routing.rules.reserve(source.rules.size());
         for (auto const& rule:source.rules) result.routing.rules.push_back(rule);
         return result;
     }
@@ -51,7 +54,7 @@ export namespace relay::udp_runtime {
     auto udp_dns_config(config::Config const& config) -> relay::DnsRouting {
         relay::DnsRouting result;
         if (config.dns) {
-            auto const& dns=*config.dns; result.final=dns.final; result.disable_cache=dns.disable_cache; result.edns=dns.edns;
+            auto const& dns=*config.dns; result.final=dns.final; result.disable_cache=dns.disable_cache; result.independent_cache=dns.independent_cache; result.edns=dns.edns;
             result.optimistic_cache_seconds=dns.optimistic_cache_seconds;
             switch (dns.strategy) {
             case config::DnsStrategy::automatic: break;
@@ -66,6 +69,7 @@ export namespace relay::udp_runtime {
                     entry={up.address,up.ipv6,up.port,up.tcp,up.host,up.resolver}; }
                 result.servers.push_back(std::move(entry));
             }
+            result.rules.reserve(dns.rules.size());
             for (auto const& rule:dns.rules) result.rules.push_back(rule);
         } else result.servers.push_back({});
         return result;
@@ -88,6 +92,20 @@ export namespace relay::udp_runtime {
         auto stop_end() noexcept -> void { cache_.reset(); }
     };
 
+    [[nodiscard]] inline auto make_udp_listen_endpoint(std::uint16_t port, bool ipv6,
+        std::optional<std::array<std::uint8_t, 16>> const& address) -> std::expected<udp_io::endpoint, std::string> {
+        if (!port) return std::unexpected("invalid UDP listener port");
+        if (!address)
+            return ipv6 ? udp_io::endpoint(udp_io::ipv6_address::loopback(), port)
+                        : udp_io::endpoint(udp_io::ipv4_address::loopback(), port);
+        if (ipv6) return udp_io::endpoint(udp_io::ipv6_address(*address), port);
+        if (std::ranges::any_of(std::span(*address).subspan(4), [](auto byte) { return byte != 0; }))
+            return std::unexpected("invalid IPv4 UDP listener address");
+        udp_io::ipv4_address::bytes_type bytes{};
+        std::copy_n(address->begin(), bytes.size(), bytes.begin());
+        return udp_io::endpoint(udp_io::ipv4_address(bytes), port);
+    }
+
     // Setup selects the cache and query owner at compile time. It must retain
     // all borrowed objects until stop_end(), after listeners and tasks drain.
     template<class Setup>
@@ -95,6 +113,10 @@ export namespace relay::udp_runtime {
         using Lookup=typename Setup::Lookup;
         using State=shadowsocks::detail::UdpListenerState;
         using Listener=shadowsocks::detail::BasicUdpListener<Lookup>;
+        static auto valid_listen_endpoint(udp_io::endpoint const& ep) noexcept -> bool {
+            return ep.port() != 0 &&
+                (ep.address().is_v4() || (ep.address().is_v6() && ep.address().to_v6().scope_id() == 0));
+        }
         struct Group {
             State* state;
             containers::inplace_vector<udp_io::endpoint,16> endpoints;
@@ -105,7 +127,7 @@ export namespace relay::udp_runtime {
         struct DynamicBase {
             std::shared_ptr<shadowsocks::detail::UdpIdentitySecret const> secret;
             std::uint8_t key_len = 0;
-            std::uint16_t port = 0;
+            udp_io::endpoint listen{};
             rules::RouteProgram policy;
             Server* traffic = nullptr;
             std::shared_ptr<relay::ShadowsocksUserDirectory> users;
@@ -147,7 +169,7 @@ export namespace relay::udp_runtime {
             for (auto it = dynamic_active_.begin(); it != dynamic_active_.end(); ) {
                 bool keep = false;
                 for (std::size_t i = 0; i < dynamic_bases_.size() && !keep; ++i)
-                    if (it->group->endpoints[0].port() == dynamic_bases_[i].port && alive_in(dynamic_bases_[i], *snaps[i], it->entry.get()))
+                    if (it->group->endpoints[0] == dynamic_bases_[i].listen && alive_in(dynamic_bases_[i], *snaps[i], it->entry.get()))
                         keep = true;
                 if (keep) { ++it; continue; }
                 it->listener->stop();
@@ -160,7 +182,7 @@ export namespace relay::udp_runtime {
                 for (auto const& entry : *snaps[i]) {
                     if (entry->key_len != base.key_len || !entry->admits()) continue;
                     bool exists = std::ranges::any_of(dynamic_active_, [&](auto const& a) {
-                        return a.entry.get() == entry.get() && a.group->endpoints[0].port() == base.port;
+                        return a.entry.get() == entry.get() && a.group->endpoints[0] == base.listen;
                     });
                     if (exists) continue;
                     auto* st = registry_.find(entry->key_span(), shadowsocks::CipherMethod::aes);
@@ -177,7 +199,7 @@ export namespace relay::udp_runtime {
                     if (st->attached()) continue;
                     auto grp = std::make_unique<Group>();
                     grp->state = st;
-                    grp->endpoints.emplace_back(udp_io::ipv4_address::loopback(), base.port);
+                    grp->endpoints.push_back(base.listen);
                     grp->policies.push_back(base.policy);
                     grp->traffic_listeners.push_back(base.traffic);
                     grp->identities.push_back(shadowsocks::detail::UdpIdentityRoute{
@@ -217,11 +239,11 @@ export namespace relay::udp_runtime {
             if (!groups_.empty() || setup_.active() || !binding.valid()) return false;
             binding_=std::move(binding); return true;
         }
-        [[nodiscard]] auto add(std::span<std::uint8_t const> key,std::uint16_t port,rules::RouteProgram const& policy,
+        [[nodiscard]] auto add(std::span<std::uint8_t const> key,udp_io::endpoint listen,rules::RouteProgram const& policy,
             Server* traffic=nullptr,shadowsocks::CipherMethod method=shadowsocks::CipherMethod::aes,
             std::optional<shadowsocks::detail::UdpIdentityRoute> identity={})
             -> std::expected<void,std::string> {
-            if (setup_.active() || !port) return std::unexpected("invalid UDP listener state");
+            if (setup_.active() || !valid_listen_endpoint(listen)) return std::unexpected("invalid UDP listener state");
             if (identity && (!ingress_ || !identity->secret || method!=shadowsocks::CipherMethod::aes))
                 return std::unexpected("invalid UDP identity route");
             auto* state=registry_.find(key,method);
@@ -231,7 +253,7 @@ export namespace relay::udp_runtime {
                     replay={ingress_->replay(key,64,method),generation_};
                     if (!replay.sessions) return std::unexpected("native UDP replay owner capacity exhausted");
                 } else if (method!=shadowsocks::CipherMethod::aes)
-                    replay.sessions=std::make_shared<shadowsocks::UdpServerSessions>(64,false,method);
+                    replay.sessions=std::make_shared<shadowsocks::UdpServerSessions>(64,method);
                 auto created=registry_.add(key,policy,64,64,64,&binding_,std::move(replay));
                 if (!created) return std::unexpected("cannot create UDP key owner");
                 state=*created;
@@ -240,30 +262,40 @@ export namespace relay::udp_runtime {
             auto group=std::ranges::find(groups_,state,&Group::state);
             if (group==groups_.end() || group->endpoints.size()>=16) return std::unexpected("too many UDP listeners for one key");
             group->policies.push_back(policy);
-            group->endpoints.emplace_back(udp_io::ipv4_address::loopback(),port);
+            group->endpoints.push_back(listen);
             group->traffic_listeners.push_back(traffic);
             group->identities.push_back(std::move(identity));
+            return {};
+        }
+        [[nodiscard]] auto add(std::span<std::uint8_t const> key,std::uint16_t port,rules::RouteProgram const& policy,
+            Server* traffic=nullptr,shadowsocks::CipherMethod method=shadowsocks::CipherMethod::aes,
+            std::optional<shadowsocks::detail::UdpIdentityRoute> identity={})
+            -> std::expected<void,std::string> {
+            return add(key,udp_io::endpoint(udp_io::ipv4_address::loopback(),port),policy,traffic,method,std::move(identity));
+        }
+        [[nodiscard]] auto add_dynamic_base(std::span<std::uint8_t const> primary, udp_io::endpoint listen,
+            rules::RouteProgram const& policy, Server* traffic, std::shared_ptr<relay::ShadowsocksUserDirectory> users)
+            -> std::expected<void, std::string> {
+            if (setup_.active() || !valid_listen_endpoint(listen) || (primary.size() != 16 && primary.size() != 32) || !users)
+                return std::unexpected("invalid dynamic UDP listener state");
+            if (!ingress_) { owned_ingress_.emplace(); ingress_ = &*owned_ingress_; }
+            bool bound = std::ranges::any_of(groups_, [&](Group const& g) {
+                return std::ranges::any_of(g.endpoints, [&](auto const& e) { return e == listen; });
+            });
+            auto secret = std::make_shared<shadowsocks::detail::UdpIdentitySecret const>(primary);
+            if (!bound) {
+                auto added = add(primary, listen, policy, traffic, shadowsocks::CipherMethod::aes,
+                    shadowsocks::detail::UdpIdentityRoute{secret, {}, {}, nullptr, {}, true});
+                if (!added) return added;
+            }
+            dynamic_bases_.push_back({std::move(secret), static_cast<std::uint8_t>(primary.size()),
+                listen, policy, traffic, std::move(users)});
             return {};
         }
         [[nodiscard]] auto add_dynamic_base(std::span<std::uint8_t const> primary, std::uint16_t port,
             rules::RouteProgram const& policy, Server* traffic, std::shared_ptr<relay::ShadowsocksUserDirectory> users)
             -> std::expected<void, std::string> {
-            if (setup_.active() || !port || (primary.size() != 16 && primary.size() != 32) || !users)
-                return std::unexpected("invalid dynamic UDP listener state");
-            if (!ingress_) { owned_ingress_.emplace(); ingress_ = &*owned_ingress_; }
-            auto ep = udp_io::endpoint(udp_io::ipv4_address::loopback(), port);
-            bool port_bound = std::ranges::any_of(groups_, [&](Group const& g) {
-                return std::ranges::any_of(g.endpoints, [&](auto const& e) { return e == ep; });
-            });
-            auto secret = std::make_shared<shadowsocks::detail::UdpIdentitySecret const>(primary);
-            if (!port_bound) {
-                auto added = add(primary, port, policy, traffic, shadowsocks::CipherMethod::aes,
-                    shadowsocks::detail::UdpIdentityRoute{secret, {}, {}, nullptr, {}, true});
-                if (!added) return added;
-            }
-            dynamic_bases_.push_back({std::move(secret), static_cast<std::uint8_t>(primary.size()),
-                port, policy, traffic, std::move(users)});
-            return {};
+            return add_dynamic_base(primary, udp_io::endpoint(udp_io::ipv4_address::loopback(), port), policy, traffic, std::move(users));
         }
         [[nodiscard]] auto start(DnsRouting const& routing) -> std::error_code {
             if (setup_.active()) return std::make_error_code(std::errc::operation_in_progress);

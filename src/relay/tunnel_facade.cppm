@@ -9,6 +9,7 @@ import corosio;
 import functional;
 import proxy.v4;
 import net.datagram_frame;
+import platform.socket_options;
 import :types;
 
 namespace relay {
@@ -71,6 +72,24 @@ namespace relay {
         ::add_convention<TunnelDownload, capy::task<bool>()>
         ::add_convention<TunnelCloseOutput, capy::task<bool>()>
         ::add_convention<TunnelCancel, void() noexcept>::build {};
+    struct PinnedEgress {
+        std::string bind_interface;
+        std::uint32_t interface_index = 0;
+        bool network_namespace = false;
+        bool routing_mark_only = false;
+        [[nodiscard]] auto pinned() const noexcept -> bool {
+            return !bind_interface.empty() || interface_index != 0 || network_namespace || routing_mark_only;
+        }
+        [[nodiscard]] static auto from(platform::SocketBinding const& b) -> PinnedEgress {
+            auto name = b.interface_name();
+            return {
+                std::string(name),
+                b.interface_index,
+                !b.network_namespace.empty(),
+                !b.auto_detect_interface && b.routing_mark.value_or(0) != 0 && name.empty() && b.interface_index == 0
+            };
+        }
+    };
     struct TunnelFactory {
         functional::move_only_function<pro::proxy<TunnelFacade>(Session&, io::io_context&, bool, TcpSocketOptions const*) const> create;
         std::uint32_t timeout_ms;
@@ -89,6 +108,11 @@ namespace relay {
         bool packet_dual_family = false;
         bool packet_fixed_peer = false;
         bool remote_domain_dial = false;
+        // Optional explicit NIC pin for isolating this outbound from unrelated default-NIC resets.
+        PinnedEgress pinned_egress{};
+        // Optional native HTTP/transport probe hook for datagram-only tunnels (e.g. MASQUE CONNECT-UDP).
+        functional::move_only_function<capy::task<std::optional<std::uint16_t>>(
+            Session&, io::io_context&, OutboundProbe const&, TunnelFactory const*) const> probe_outbound;
         // Only the terminal relay owns cancellation of the inbound socket.
         auto operator()(Session& session, io::io_context& context, bool relay_local = true) const -> pro::proxy<TunnelFacade>;
     };

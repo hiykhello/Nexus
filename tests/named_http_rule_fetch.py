@@ -206,11 +206,17 @@ def main(binary):
         def configure(ca, resolver="selected", outbound="physical", protocol="http/1.1"):
             cfg.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; }}
+}}
 dns {{
-  server "fallback" type="udp" host="127.0.0.1" port={fallback.port}
-  server "selected" type="udp" host="127.0.0.1" port={selected.port}
+  servers {{
+    server "fallback" type="udp" host="127.0.0.1" port={fallback.port}
+    server "selected" type="udp" host="127.0.0.1" port={selected.port}
+  }}
   final "fallback"
   strategy "ipv4_only"
 }}

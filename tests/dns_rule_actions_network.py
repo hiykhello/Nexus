@@ -36,19 +36,35 @@ inbounds {{
  mixed "in" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
  {ss}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{
- server "first" type="udp" host="127.0.0.1" port={first.port};
- server "fallback" type="udp" host="127.0.0.1" port={fallback.port};
- server "prewarm" type="tcp" host="cached.rules.test" port={first.port} domain-resolver="first";
- rule domain="warmer.rules.test" action="route" server="prewarm";
- rule domain="allow.blocked.test" action="route" server="first";
- rule domain="cached.rules.test" action="reject";
- rule domain-suffix="blocked.test" action="reject";
- rule domain="blocked-family.rules.test" query-type={first_type} action="reject";
- rule domain="opposite.rules.test" query-type={opposite} action="reject";
- rule action="route" server="first";
+ servers {{
+   server "first" type="udp" host="127.0.0.1" port={first.port};
+   server "fallback" type="udp" host="127.0.0.1" port={fallback.port};
+   server "prewarm" type="tcp" host="cached.rules.test" port={first.port} domain-resolver="first";
+ }}
+
+
+
+ rules {{
+   - domain="warmer.rules.test" action="route" server="prewarm";
+   - domain="allow.blocked.test" action="route" server="first";
+   - domain="cached.rules.test" action="reject";
+   - domain-suffix="blocked.test" action="reject";
+   - domain="blocked-family.rules.test" query-type={first_type} action="reject";
+   - domain="opposite.rules.test" query-type={opposite} action="reject";
+   - action="route" server="first";
+ }}
+
+
+
+
+
+
+
  final "fallback";
  strategy "{strategy}";
  disable-cache {'#true' if disabled else '#false'};
@@ -114,12 +130,22 @@ def reject_all():
         config = root / "server.kdl"
         config.write_text(f'''schema-version 1
 role "server"
-inbound "in" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "in" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{
- server "first" type="udp" host="127.0.0.1" port={peer.port};
- rule action="reject";
+ servers {{
+   server "first" type="udp" host="127.0.0.1" port={peer.port};
+ }}
+
+ rules {{
+   - action="reject";
+ }}
+
 }}
 ''')
         with nexus_process(binary, config), udp_client(front) as (client, relay):

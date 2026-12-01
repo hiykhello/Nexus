@@ -17,8 +17,12 @@ with tempfile.TemporaryDirectory(prefix='nexus-direct-tfo-connect-') as director
     config.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{ tcp-fast-open #true; }}
+inbounds {{
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ tcp-fast-open #true; }}
+}}
 routing {{ final "direct"; }}
 ''')
     with nexus_process(binary, config):

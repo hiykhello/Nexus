@@ -28,7 +28,5 @@ namespace relay {
             auto resolve(Session&, corosio::io_context&, DnsSlot&, std::optional<std::size_t>, std::uint16_t,
                          Clock::time_point, Transport = Transport::quic) const -> capy::task<Result>;
         };
-
-        auto clear_retry_cache() noexcept -> void;
     }
 }

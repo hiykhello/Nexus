@@ -482,7 +482,6 @@ inline constexpr auto nv_flag_never_index = 0x01U;
 inline constexpr auto data_flag_eof = 0x01U;
 inline constexpr auto data_flag_none = 0x00U;
 inline constexpr auto err_callback_failure = -902;
-inline constexpr auto err_h3_frame_unexpected = -601;
 inline constexpr auto err_nomem = -901;
 inline constexpr auto err_wouldblock = -103;
 inline constexpr auto h3_no_error = 0x0100;
@@ -498,7 +497,6 @@ export namespace nghttp3 {
     using nghttp3_abi::nghttp3_nv;
     using nghttp3_abi::nghttp3_rcbuf;
     using nghttp3_abi::nghttp3_ssize;
-    using nghttp3_abi::nghttp3_tstamp;
     using nghttp3_abi::nghttp3_data_reader;
     using nghttp3_abi::nghttp3_settings_default_versioned;
     using nghttp3_abi::nghttp3_conn_client_new_versioned;
@@ -512,14 +510,12 @@ export namespace nghttp3 {
     using nghttp3_abi::nghttp3_conn_add_ack_offset;
     using nghttp3_abi::nghttp3_conn_submit_request;
     using nghttp3_abi::nghttp3_conn_submit_response;
-    using nghttp3_abi::nghttp3_conn_submit_trailers;
     using nghttp3_abi::nghttp3_conn_block_stream;
     using nghttp3_abi::nghttp3_conn_unblock_stream;
     using nghttp3_abi::nghttp3_conn_shutdown_stream_read;
     using nghttp3_abi::nghttp3_conn_shutdown_stream_write;
     using nghttp3_abi::nghttp3_conn_close_stream2;
     using nghttp3_abi::nghttp3_conn_resume_stream;
-    using nghttp3_abi::nghttp3_conn_set_stream_user_data;
     using nghttp3_abi::nghttp3_rcbuf_get_buf;
     using nghttp3_abi::nghttp3_rcbuf_incref;
     using nghttp3_abi::nghttp3_rcbuf_decref;
@@ -533,7 +529,6 @@ export namespace nghttp3 {
     using nghttp3_abi::data_flag_eof;
     using nghttp3_abi::data_flag_none;
     using nghttp3_abi::err_callback_failure;
-    using nghttp3_abi::err_h3_frame_unexpected;
     using nghttp3_abi::err_nomem;
     using nghttp3_abi::err_wouldblock;
     using nghttp3_abi::h3_no_error;

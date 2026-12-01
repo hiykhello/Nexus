@@ -111,6 +111,26 @@ def generated_files(name: str, descriptor: bytes) -> dict[str, bytes]:
         if descriptor.count(b'["' + path.encode() + b'"] = ' + literal) != 1:
             raise ValueError("Glaze: generated anchor declaration differs")
         return {path: b"int nexus_glaze_kdl_headers_anchor(void) { return 0; }\n"}
+    if name == "beman_inplace_vector":
+        path = "mcpp_generated/nexus_beman_inplace_vector_anchor.c"
+        literal = b'"int nexus_beman_inplace_vector_headers_anchor(void) { return 0; }\\n"'
+        if descriptor.count(b'["' + path.encode() + b'"] = ' + literal) != 1:
+            raise ValueError("beman_inplace_vector: generated anchor declaration differs")
+        return {path: b"int nexus_beman_inplace_vector_headers_anchor(void) { return 0; }\n"}
+    if name == "blake3":
+        path = "mcpp_generated/blake3_neon_guard.c"
+        body = (b'#if defined(__aarch64__) || defined(_M_ARM64)\n'
+                b'#include "blake3_neon.c"\n'
+                b'#else\n'
+                b'typedef int blake3_neon_guard_unused;\n'
+                b'#endif\n')
+        return {path: body}
+    if name == "mimalloc":
+        path = "mcpp_generated/mimalloc_static.cpp"
+        literal = b'"#include \\"static.c\\"\\n"'
+        if descriptor.count(b'["' + path.encode() + b'"] = ' + literal) != 1:
+            raise ValueError("mimalloc: generated wrapper declaration differs")
+        return {path: b'#include "static.c"\n'}
     return {}
 
 

@@ -17,7 +17,7 @@ export namespace cli::run_detail {
         std::string host;
     };
 
-    inline auto parse_probe_target(std::string_view url, config::OutboundProbeMode = config::OutboundProbeMode::http)
+    inline auto parse_probe_target(std::string_view url)
         -> std::expected<ParsedProbeTarget, std::string> {
         bool use_tls = url.starts_with("https://");
         if (url.size() > 2048 || (!use_tls && !url.starts_with("http://")) ||
@@ -176,10 +176,13 @@ export namespace cli::run_detail {
             scope.bind_interface = b.interface_name();
             scope.auto_detect_interface = b.auto_detect_interface;
             scope.routing_mark = b.routing_mark.value_or(0);
+            scope.interface_index = b.interface_index;
+            scope.network_namespace = b.network_namespace;
         }
-        if (!tracker.observe(*snap, scope)) return;
+        auto delta = tracker.observe_change(snap, scope);
+        if (!delta) return;
         if (group_health) group_health->invalidate_network();
-        for (auto& l : listeners) l.server->request_memory_reclaim(2);
+        for (auto& l : listeners) l.server->request_network_change(delta->first, delta->second);
         dns_messages.reclaim_memory(true);
         if (reverse_cache) (void)reverse_cache->clear();
         control_operations.record(std::remove_cvref_t<decltype(control_operations)>::EventKind::network_changed);

@@ -13,6 +13,7 @@ module relay:tproxy_reply_cache;
 import std;
 import config.listen_types;
 import containers.cache_index;
+import containers.swiss_group;
 import net.udp_socket;
 import platform.socket_options;
 import relay.listener_options;
@@ -154,14 +155,11 @@ namespace relay::tproxy_detail {
         }
 
         static auto hash_key(Key const& k) noexcept -> std::size_t {
-            std::uint64_t h = 14695981039346656037ull, a0 = 0, a1 = 0;
-            auto mix = [&](std::uint64_t v) noexcept { h = (h ^ v) * 1099511628211ull; };
-            mix((static_cast<std::uint64_t>(k.family) << 24) | (static_cast<std::uint64_t>(k.has_mark) << 16) | k.port);
-            std::memcpy(&a0, k.address.data(), 8); mix(a0);
-            if (k.family == 6) { std::memcpy(&a1, k.address.data() + 8, 8); mix(a1); }
-            mix(k.mark);
-            mix(k.netns);
-            return static_cast<std::size_t>(h ^ (h >> 32));
+            auto h = containers::mul_mix64(
+                containers::fast_hash_u64((static_cast<std::uint64_t>(k.family) << 24) | (static_cast<std::uint64_t>(k.has_mark) << 16) | k.port),
+                containers::fast_hash_bytes(std::span<std::uint8_t const>(k.address.data(), k.family == 6 ? 16u : 8u)));
+            return static_cast<std::size_t>(containers::mul_mix64(
+                h, containers::mul_mix64(containers::fast_hash_u64(k.mark), containers::fast_hash_u64(k.netns))));
         }
 
         auto find_idx(Key const& key, std::size_t hash) const noexcept -> std::optional<std::uint32_t> {

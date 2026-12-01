@@ -231,21 +231,25 @@ def run_interop(nexus_bin, user_limits=False, byte_limits=False, fast_open=False
                 trace = root / f"trace-{fp}" if fast_open else None
                 nx_cli_cfg.write_text(f'''schema-version 1
 role "client"
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={nx_socks_port}; authentication "none"; }}
-outbound "direct" type="direct" {{ inet4-bind-address "127.0.0.2"; {inherited} }}
-outbound "stls" type="shadowtls" {{
-    server host="127.0.0.1" port={stls_relay.port}
-    {detour}
-    {own}
-    strict-tls13 #true
-    authentication {{ password-file "{pass_f}"; }}
-    tls {{ server-name "localhost"; ca-file "{cert}"; fingerprint "{fp}"; verify #true; }}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={nx_socks_port}; authentication "none"; }}
 }}
-outbound "ss" type="shadowsocks" {{
-    server host="127.0.0.1" port={sb_stls_port}
-    method "2022-blake3-aes-128-gcm"
-    key-file "{ss_key_f}"
-    detour "stls"
+outbounds {{
+  outbound "direct" type="direct" {{ inet4-bind-address "127.0.0.2"; {inherited} }}
+  outbound "stls" type="shadowtls" {{
+      server host="127.0.0.1" port={stls_relay.port}
+      {detour}
+      {own}
+      strict-tls13 #true
+      authentication {{ password-file "{pass_f}"; }}
+      tls {{ server-name "localhost"; ca-file "{cert}"; fingerprint "{fp}"; verify #true; }}
+  }}
+  outbound "ss" type="shadowsocks" {{
+      server host="127.0.0.1" port={sb_stls_port}
+      method "2022-blake3-aes-128-gcm"
+      key-file "{ss_key_f}"
+      detour "stls"
+  }}
 }}
 routing {{ final "ss"; }}
 ''')
@@ -280,20 +284,24 @@ routing {{ final "ss"; }}
             nx_srv_cfg.write_text(f'''schema-version 1
 role "server"
 {control_node}
-inbound "stls-in" type="shadowtls" {{
-    listen host="127.0.0.1" port={nx_stls_port}
-    handshake host="127.0.0.1" port={cover_port}
-    target host="127.0.0.1" port={nx_ss_port}
-    strict-tls13 #true
-    authentication {{ user "u1" password-file="{pass_f}"; }}
-    {limits_node}
+inbounds {{
+  inbound "stls-in" type="shadowtls" {{
+      listen host="127.0.0.1" port={nx_stls_port}
+      handshake host="127.0.0.1" port={cover_port}
+      target host="127.0.0.1" port={nx_ss_port}
+      strict-tls13 #true
+      authentication {{ user "u1" password-file="{pass_f}"; }}
+      {limits_node}
+  }}
+  inbound "ss-in" type="shadowsocks" {{
+      listen host="127.0.0.1" port={nx_ss_port}
+      method "2022-blake3-aes-128-gcm"
+      key-file "{ss_key_f}"
+  }}
 }}
-inbound "ss-in" type="shadowsocks" {{
-    listen host="127.0.0.1" port={nx_ss_port}
-    method "2022-blake3-aes-128-gcm"
-    key-file "{ss_key_f}"
+outbounds {{
+  outbound "direct" type="direct"
 }}
-outbound "direct" type="direct"
 routing {{ final "direct"; }}
 ''')
             nx_srv, actual_stls_port = launch_nexus(nexus_bin, nx_srv_cfg, "ShadowTLS listening on ")

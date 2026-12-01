@@ -69,7 +69,7 @@ namespace config {
     auto inbound(kdl::Node const&, Config&) -> std::expected<std::uint16_t, std::string>;
     auto fixed_tcp_inbound(kdl::Node const&, Config&) -> std::expected<std::uint16_t, std::string>;
     auto fixed_udp_inbound(kdl::Node const&, Config&) -> std::expected<std::uint16_t, std::string>;
-    auto inbound_with_limits(kdl::Node const&, Config&, kdl::Node const*&) -> std::expected<std::uint16_t, std::string>;
+    auto inbound_with_limits(kdl::Node const&, InboundConfig&, kdl::Node const*&) -> std::expected<std::uint16_t, std::string>;
     auto parse_user_limits(InboundConfig&, kdl::Node const*) -> std::expected<void, std::string>;
     auto parse_http_clients(kdl::Node const&) -> std::expected<std::vector<NamedHttpClient>, std::string>;
     auto parse_state_options(kdl::Node const&) -> std::expected<StateOptions, std::string>;
@@ -158,70 +158,15 @@ namespace config {
                 auto name=argument(node);
                 if (!name || result.inbounds.size()>=16 || std::ranges::any_of(result.inbounds,
                     [&](auto const& entry) { return entry.name==*name; })) return error("invalid or duplicate inbound name");
-                Config parsed_inbound;
+                InboundConfig parsed_inbound;
+                parsed_inbound.name = *name;
                 Node const* limit=nullptr;
                 auto port=inbound_with_limits(node,parsed_inbound,limit);
                 if (!port) return std::unexpected(port.error());
-                auto listen_address=[](bool ipv6,auto const& explicit_addr,auto const& hy2,auto const& snell,auto const& masque,auto const& shadowtls,auto const& tuic,auto const& redirect,auto const& fudp,auto const& naive,auto const& http) {
-                    std::array<std::uint8_t,16> address{};
-                    if (explicit_addr) return *explicit_addr;
-                    if (hy2) return hy2->listen_address;
-                    if (snell) return snell->listen_address;
-                    if (masque) return masque->listen_address;
-                    if (shadowtls) return shadowtls->listen_address;
-                    if (tuic) return tuic->listen_address;
-                    if (redirect) return *redirect;
-                    if (fudp) return fudp->listen_address;
-                    if (naive) return naive->listen_address;
-                    if (http && http->has_tls) return http->listen_address;
-                    if (ipv6) address[15]=1;
-                    else {address[0]=127;address[3]=1;}
-                    return address;
-                };
-                auto uses_tcp=[](Inbound kind,auto const& naive,auto const& http,bool transparent_udp) noexcept {
-                    if (transparent_udp) return true;
-                    if (kind==Inbound::naive) return !naive || naive->protocol!=NaiveProtocol::h3;
-                    if (kind==Inbound::http) return !http || !http->has_tls || http->http2 || !http->http3;
-                    return kind!=Inbound::hysteria2 && kind!=Inbound::masque && kind!=Inbound::tuic && kind!=Inbound::fixed_udp;
-                };
-                auto uses_udp=[](Inbound kind,auto const& naive,auto const& http,bool transparent_udp) noexcept {
-                    if (transparent_udp) return true;
-                    if (kind==Inbound::naive) return naive && naive->protocol!=NaiveProtocol::h2;
-                    if (kind==Inbound::http) return http && http->has_tls && http->http3;
-                    return kind==Inbound::hysteria2 || kind==Inbound::masque || kind==Inbound::tuic || kind==Inbound::fixed_udp;
-                };
-                auto address=listen_address(parsed_inbound.listen_ipv6,parsed_inbound.listen_address,parsed_inbound.hysteria2_inbound,parsed_inbound.snell_inbound,parsed_inbound.masque_inbound,parsed_inbound.shadowtls_inbound,parsed_inbound.tuic_inbound,parsed_inbound.redirect_inbound,parsed_inbound.fixed_udp_inbound,parsed_inbound.naive_inbound,parsed_inbound.http_inbound);
-                auto wildcard=[](auto const& value) {return std::ranges::all_of(value,[](auto byte){return byte==0;});};
-                auto right_tcp=uses_tcp(parsed_inbound.inbound,parsed_inbound.naive_inbound,parsed_inbound.http_inbound,parsed_inbound.transparent_udp);
-                auto right_udp=uses_udp(parsed_inbound.inbound,parsed_inbound.naive_inbound,parsed_inbound.http_inbound,parsed_inbound.transparent_udp);
-                if (std::ranges::any_of(result.inbounds,[&](auto const& entry) {
-                    if (entry.type==Inbound::tun || parsed_inbound.inbound==Inbound::tun)
-                        return tun_endpoints_overlap(entry.tun,parsed_inbound.tun_inbound);
-                    if (!entry.unix_path.empty() || !parsed_inbound.unix_path.empty())
-                        return entry.unix_path==parsed_inbound.unix_path;
-                    if (entry.listen.netns!=parsed_inbound.listen.netns) return false;
-                    if (entry.port!=*port || entry.listen_ipv6!=parsed_inbound.listen_ipv6) return false;
-                    auto left_tcp=uses_tcp(entry.type,entry.naive,entry.http,entry.transparent_udp);
-                    auto left_udp=uses_udp(entry.type,entry.naive,entry.http,entry.transparent_udp);
-                    if (!((left_tcp && right_tcp) || (left_udp && right_udp))) return false;
-                    auto existing=listen_address(entry.listen_ipv6,entry.listen_address,entry.hysteria2,entry.snell,entry.masque,entry.shadowtls,entry.tuic,entry.redirect_address,entry.fixed_udp,entry.naive,entry.http);
-                    return existing==address || wildcard(existing) || wildcard(address);
-                })) return error("inbound listen endpoints overlap");
-                result.inbounds.push_back({*name,*port,parsed_inbound.inbound,std::move(parsed_inbound.password_auth),std::move(parsed_inbound.vless_inbound),std::move(parsed_inbound.shadowsocks_inbound),parsed_inbound.listen_ipv6,std::move(parsed_inbound.trojan_inbound),std::move(parsed_inbound.anytls_inbound),std::move(parsed_inbound.hysteria2_inbound),std::move(parsed_inbound.snell_inbound),std::move(parsed_inbound.masque_inbound),std::move(parsed_inbound.shadowtls_inbound),std::move(parsed_inbound.tuic_inbound),std::move(parsed_inbound.tun_inbound),parsed_inbound.redirect_inbound,parsed_inbound.listen_address,std::move(parsed_inbound.redirect_host),std::move(parsed_inbound.listen_host),parsed_inbound.transparent_udp});
-                auto& entry=result.inbounds.back();
-                entry.fixed_tcp=std::move(parsed_inbound.fixed_tcp_inbound);
-                entry.fixed_udp=std::move(parsed_inbound.fixed_udp_inbound);
-                entry.unix_path=std::move(parsed_inbound.unix_path);
-                entry.udp_advertise_ip=parsed_inbound.udp_advertise_ip;
-                entry.naive=std::move(parsed_inbound.naive_inbound);
-                entry.http=std::move(parsed_inbound.http_inbound); entry.listen=std::move(parsed_inbound.listen);
-                if (auto limits=parse_user_limits(entry,limit); !limits)
+                parsed_inbound.port = *port;
+                result.inbounds.push_back(std::move(parsed_inbound));
+                if (auto limits=parse_user_limits(result.inbounds.back(),limit); !limits)
                     return std::unexpected(limits.error());
-                if (!inbound_seen) {
-                    result.port=*port; result.inbound=result.inbounds.back().type;
-                    result.listen_ipv6=result.inbounds.back().listen_ipv6;
-                    result.password_auth=result.inbounds.back().password_auth; result.listen=result.inbounds.back().listen;
-                }
                 inbound_seen = true;
             } else if (node.name == "outbound") {
                 auto name = argument(node);
@@ -323,6 +268,64 @@ namespace config {
         if (result.log) result.log_protected_paths = logging_paths(*document);
         if (!version_seen || !role_seen || !inbound_seen || !direct || !route)
             return error("schema-version, role, inbound, direct outbound and routing are required");
+        {
+            bool ss_native_udp = !route->ordered_tcp || route->ordered_tcp->udp;
+            auto listen_address=[](InboundConfig const& entry) {
+                std::array<std::uint8_t,16> address{};
+                if (entry.listen_address) return *entry.listen_address;
+                if (entry.hysteria2) return entry.hysteria2->listen_address;
+                if (entry.snell) return entry.snell->listen_address;
+                if (entry.masque) return entry.masque->listen_address;
+                if (entry.shadowtls) return entry.shadowtls->listen_address;
+                if (entry.tuic) return entry.tuic->listen_address;
+                if (entry.redirect_address) return *entry.redirect_address;
+                if (entry.fixed_udp) return entry.fixed_udp->listen_address;
+                if (entry.naive) return entry.naive->listen_address;
+                if (entry.http && entry.http->has_tls) return entry.http->listen_address;
+                if (entry.listen_ipv6) address[15]=1;
+                else {address[0]=127;address[3]=1;}
+                return address;
+            };
+            auto uses_tcp=[](InboundConfig const& entry) noexcept {
+                if (entry.transparent_udp) return true;
+                if (entry.type==Inbound::naive) return !entry.naive || entry.naive->protocol!=NaiveProtocol::h3;
+                if (entry.type==Inbound::http) return !entry.http || !entry.http->has_tls || entry.http->http2 || !entry.http->http3;
+                if (entry.type==Inbound::vless && entry.vless && entry.vless->xhttp &&
+                    entry.vless->xhttp->endpoint.version==xhttp::HttpVersion::http3) return false;
+                return entry.type!=Inbound::hysteria2 && entry.type!=Inbound::masque && entry.type!=Inbound::tuic && entry.type!=Inbound::fixed_udp;
+            };
+            auto uses_udp=[ss_native_udp](InboundConfig const& entry) noexcept {
+                if (entry.transparent_udp) return true;
+                if (entry.type==Inbound::shadowsocks) return ss_native_udp;
+                if (entry.type==Inbound::naive) return entry.naive && entry.naive->protocol!=NaiveProtocol::h2;
+                if (entry.type==Inbound::http) return entry.http && entry.http->has_tls && entry.http->http3;
+                if (entry.type==Inbound::vless && entry.vless && entry.vless->xhttp &&
+                    entry.vless->xhttp->endpoint.version==xhttp::HttpVersion::http3) return true;
+                return entry.type==Inbound::hysteria2 || entry.type==Inbound::masque || entry.type==Inbound::tuic || entry.type==Inbound::fixed_udp;
+            };
+            auto wildcard=[](auto const& value) {return std::ranges::all_of(value,[](auto byte){return byte==0;});};
+            for (std::size_t i=0; i<result.inbounds.size(); ++i) {
+                auto const& right=result.inbounds[i];
+                auto address=listen_address(right);
+                auto right_tcp=uses_tcp(right), right_udp=uses_udp(right);
+                for (std::size_t j=0; j<i; ++j) {
+                    auto const& entry=result.inbounds[j];
+                    if (entry.type==Inbound::tun || right.type==Inbound::tun) {
+                        if (tun_endpoints_overlap(entry.tun,right.tun)) return error("inbound listen endpoints overlap");
+                        continue;
+                    }
+                    if (!entry.unix_path.empty() || !right.unix_path.empty()) {
+                        if (entry.unix_path==right.unix_path) return error("inbound listen endpoints overlap");
+                        continue;
+                    }
+                    if (entry.listen.netns!=right.listen.netns || entry.port!=right.port || entry.listen_ipv6!=right.listen_ipv6) continue;
+                    if (!((uses_tcp(entry) && right_tcp) || (uses_udp(entry) && right_udp))) continue;
+                    auto existing=listen_address(entry);
+                    if (existing==address || wildcard(existing) || wildcard(address))
+                        return error("inbound listen endpoints overlap");
+                }
+            }
+        }
         if (auto bound=bind_outbound_selectors(result,*direct,block); !bound) return std::unexpected(bound.error());
         for(auto& client:result.http_clients) {
             if(!result.dns) return error("HTTP client requires a DNS block");
@@ -434,7 +437,6 @@ namespace config {
         result.default_outbound_name=*route->default_outbound;
         result.direct_outbound_name=*direct;
         result.block_outbound_name=block;
-        if (!result.vless_outbounds.empty()) result.vless=result.vless_outbounds.front().config;
         if (auto checked=valid_fakeip_routing(result,*route); !checked) return std::unexpected(std::move(checked.error()));
         auto tun_dns_tcp=std::ranges::any_of(result.inbounds,[](auto const& entry) {
             return entry.tun && entry.tun->dns_hijack_tcp;

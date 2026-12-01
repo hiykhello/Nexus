@@ -108,7 +108,6 @@ inbounds {
         mtu 1420
         auto-route #true
         strict-route #true
-        stack "system"
         tcp-flows 512
         tcp-buffer 65536
         udp-idle-ms 30000
@@ -129,9 +128,9 @@ routing { final "direct"; }
         tun_parsed->direct_tcp_options.binding.routing_mark != 42u ||
         tun_parsed->inbounds.front().tun->endpoint_independent_nat)
         return 5;
-    std::string unsupported_stack = tun_cfg;
-    unsupported_stack.replace(unsupported_stack.find("system"), std::string_view("system").size(), "gvisor");
-    if (config::parse_kdl(unsupported_stack))
+    if (config::parse_kdl("schema-version 1\nrole \"client\"\ninbounds { inbound \"t\" type=\"tun\" {\n    stack \"system\"\n    inet4-address \"10.77.0.1/24\"\n}; }\noutbounds { outbound \"d\" type=\"direct\"; }\nrouting { final \"d\"; }\n"))
+        return 5;
+    if (config::parse_kdl("schema-version 1\nrole \"client\"\ninbounds { inbound \"t\" type=\"tun\" {\n    stack \"gvisor\"\n    inet4-address \"10.77.0.1/24\"\n}; }\noutbounds { outbound \"d\" type=\"direct\"; }\nrouting { final \"d\"; }\n"))
         return 5;
     if (config::parse_kdl("schema-version 1\nrole \"client\"\ninbounds { inbound \"t\" type=\"tun\" {\n    auto-route #true\n}; }\noutbounds { outbound \"d\" type=\"direct\"; }\nrouting { final \"d\"; }\n"))
         return 6;

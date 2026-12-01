@@ -7,7 +7,6 @@ export import dns.shared_coordinator;
 import std;
 import dns.response_cache;
 
-#ifdef NEXUS_DNS_SHARED
 export namespace relay {
     // One configuration generation is shared by its listeners and executors.
     // All borrowers must stop and release their readers before it is destroyed.
@@ -40,6 +39,14 @@ export namespace relay {
         [[nodiscard]] auto registry() noexcept -> dns_shared::ViewRegistry& { return registry_; }
         [[nodiscard]] auto local_registry() noexcept -> dns_shared::LocalViewRegistry& { return local_registry_; }
         auto seal() noexcept -> void { registry_.seal(); }
+        auto clear_caches() noexcept -> void {
+            auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            auto now_ms = ms < 0 ? std::uint64_t{0} : static_cast<std::uint64_t>(ms);
+            if (cache_) (void)cache_->clear(now_ms);
+#ifdef NEXUS_DNS_RESPONSE
+            if (response_cache_) (void)response_cache_->clear();
+#endif
+        }
     };
 }
-#endif

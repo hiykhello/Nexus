@@ -117,6 +117,7 @@ namespace relay {
             bool launched_ = false;
             bool opened_ = false;
             bool canceled_ = false;
+            capy::async_event opened_event_;
             std::vector<std::uint8_t> rx_buf_;
             std::size_t rx_off_ = 0;
             net::ProxyAddress remote_addr_{};
@@ -130,6 +131,7 @@ namespace relay {
 
             auto cancel() noexcept -> void {
                 if (std::exchange(canceled_, true)) return;
+                opened_event_.set();
                 dns_.cancel();
                 if (connection_) connection_->stop();
             }
@@ -187,6 +189,7 @@ namespace relay {
                     auto connected = co_await connection_->client.connect_udp(remote_host_, remote_addr_.port, open_deadline);
                     if (!connected || canceled_ || session_.closed) co_return false;
                     opened_ = true;
+                    opened_event_.set();
                 }
                 if (frame.destination != remote_addr_) co_return false;
                 bool ok = connection_->client.send(frame.payload);
@@ -197,8 +200,10 @@ namespace relay {
             auto read(std::span<std::uint8_t> bytes) -> capy::task<std::expected<std::size_t, std::string>> {
                 if (canceled_ || !launched_) co_return std::unexpected("MASQUE closed");
                 while (!opened_) {
+                    opened_event_.clear();
+                    if (opened_) break;
                     if (canceled_ || session_.closed) co_return std::unexpected("MASQUE closed");
-                    auto [ec] = co_await io::delay(std::chrono::milliseconds(5));
+                    auto [ec] = co_await opened_event_.wait();
                     if (ec) co_return std::unexpected("MASQUE interrupted");
                 }
                 for (;;) {
@@ -263,6 +268,55 @@ namespace relay {
             },
             timeout_ms, {}, std::nullopt, options.configured()};
         factory.packet_fixed_peer=!profile->ip.enabled;
+        factory.pinned_egress = PinnedEgress::from(options.binding);
+        if (!profile->ip.enabled) {
+            factory.probe_outbound = [profile](Session& s, io::io_context& ctx, OutboundProbe const& probe,
+                TunnelFactory const* lower) -> capy::task<std::optional<std::uint16_t>> {
+                DnsSlot dns;
+                bool stopped = false;
+                std::shared_ptr<MasqueConnection> connection;
+                struct Cleanup {
+                    std::shared_ptr<MasqueConnection>& conn;
+                    ~Cleanup() { if (conn) conn->stop(); }
+                } cleanup{connection};
+                std::stop_callback stop_cb(s.stop.get_token(), [&]() noexcept {
+                    stopped = true;
+                    dns.cancel();
+                    if (connection) connection->stop();
+                });
+                auto eps = profile->bootstrap
+                    ? co_await resolve_bootstrap_owned(s, ctx, dns, *profile->bootstrap, profile->host, profile->port, probe.deadline)
+                    : co_await resolve_local_owned(s, ctx, dns, profile->host, profile->port, probe.deadline);
+                if (stopped || s.closed || !eps || eps->empty()) co_return std::nullopt;
+                auto ech = co_await profile->ech.resolve(s, ctx, dns, profile->bootstrap, profile->port, probe.deadline);
+                if (stopped || s.closed || !ech || Clock::now() >= probe.deadline) co_return std::nullopt;
+                auto binding = lower ? platform::SocketBinding{} :
+                    (s.direct_tcp_options && !profile->options.configured() ? s.direct_tcp_options->binding : profile->options.binding);
+                auto connected = co_await start_masque_connection(s, ctx, *profile, std::move(binding), lower,
+                    eps->front(), *ech ? &**ech : nullptr, probe.deadline, stopped, connection);
+                if (connected != TunnelConnectResult::connected || !connection || stopped || s.closed)
+                    co_return std::nullopt;
+                std::string target_host;
+                if (probe.target.address_type == 3 && probe.target.address_length > 0) {
+                    target_host.assign(reinterpret_cast<char const*>(probe.target.address.data()), probe.target.address_length);
+                } else if (probe.target.address_type == 1 && probe.target.address_length == 4) {
+                    io::ipv4_address::bytes_type raw{};
+                    std::copy_n(probe.target.address.begin(), 4, raw.begin());
+                    target_host = io::ipv4_address(raw).to_string();
+                } else if (probe.target.address_type == 4 && probe.target.address_length == 16) {
+                    io::ipv6_address::bytes_type raw{};
+                    std::copy_n(probe.target.address.begin(), 16, raw.begin());
+                    target_host = io::ipv6_address(raw).to_string();
+                } else {
+                    target_host = probe.tls_server_name;
+                }
+                if (target_host.empty() || !probe.target.port) co_return std::nullopt;
+                auto ok = co_await connection->client.connect_udp(target_host, probe.target.port, probe.deadline);
+                auto status = connection->client.connect_status();
+                if (ok && status == 0) status = 200;
+                co_return status ? std::optional<std::uint16_t>{status} : std::nullopt;
+            };
+        }
         factory.through = [profile](Session& session, io::io_context& context, TunnelFactory const& lower,
                                     bool relay_local) -> pro::proxy<TunnelFacade> {
             if (profile->ip.enabled)

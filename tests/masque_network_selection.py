@@ -57,19 +57,21 @@ role "client"
 inbounds {{
     socks5 "local" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
-outbound "direct" type="direct" {{
-    network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=350 {{
-        interface "primary" type="ethernet"
-        interface "backup" type="wifi"
-    }}
-}}
-outbound "edge" type="masque" {{
-    server host="{host}" port={port}
-    authority "localhost"
-    detour "direct"
-    connect-timeout-ms 2100
-    authentication {{ bearer-file "{token}"; }}
-    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+outbounds {{
+  outbound "direct" type="direct" {{
+      network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=350 {{
+          interface "primary" type="ethernet"
+          interface "backup" type="wifi"
+      }}
+  }}
+  outbound "edge" type="masque" {{
+      server host="{host}" port={port}
+      authority "localhost"
+      detour "direct"
+      connect-timeout-ms 2100
+      authentication {{ bearer-file "{token}"; }}
+      tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

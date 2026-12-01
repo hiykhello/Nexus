@@ -382,11 +382,4 @@ export namespace cli::run_detail {
             });
         }
     };
-
-    inline auto is_config_flag(std::string_view arg) noexcept -> bool {
-        return arg == "--config" || arg == "-c" || arg == "--config-dir" || arg == "-C";
-    }
-    inline auto is_config_dir_flag(std::string_view arg) noexcept -> bool {
-        return arg == "--config-dir" || arg == "-C";
-    }
 }

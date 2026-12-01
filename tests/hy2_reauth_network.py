@@ -16,7 +16,7 @@ import time
 
 from dns_rule_support import nexus_process
 from hy2_outbound_detour import udp_port
-from hy2_outbound_singbox import REVISION
+from singbox_version import require_singbox_version
 from udp_bind_port_network import certificate
 
 
@@ -118,8 +118,7 @@ def main():
             process = None
             try:
                 if args.reference:
-                    version = subprocess.check_output(['sing-box', 'version'], text=True)
-                    if f'Revision: {REVISION}' not in version: raise RuntimeError('unexpected sing-box revision')
+                    require_singbox_version()
                     config = root/'singbox.json'
                     config.write_text(json.dumps({'log': {'level': 'warn'},
                         'inbounds': [{'type': 'hysteria2', 'listen': host, 'listen_port': port,
@@ -136,12 +135,16 @@ def main():
                     config.write_text(f'''schema-version 1
 role "server"
 workers 1
-inbound "edge" type="hysteria2" {{ listen host="{host}" port={port};
- authentication {{ user "test" password-file="{password}"; }}
- tls {{ certificate-file "{root/'cert'}"; private-key-file "{root/'key'}"; }}
- quic {{ send-bps 40000; receive-bps 300000; ignore-client-bandwidth #true; }}
+inbounds {{
+  inbound "edge" type="hysteria2" {{ listen host="{host}" port={port};
+   authentication {{ user "test" password-file="{password}"; }}
+   tls {{ certificate-file "{root/'cert'}"; private-key-file "{root/'key'}"; }}
+   quic {{ send-bps 40000; receive-bps 300000; ignore-client-bandwidth #true; }}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
                     selected_rate = min(40000, second_rate if args.case == 'first-wrong' else args.first_rate)

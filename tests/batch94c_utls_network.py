@@ -40,12 +40,16 @@ def command(binary, root, front, upstream, fingerprint, name, ca):
     config = root / "trojan.kdl"
     config.write_text(f'''schema-version 1
 role "client"
-outbound "direct" type="direct"
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "node" type="trojan" {{
-  server host="127.0.0.1" port={upstream}
-  authentication {{ password-file "{root / "password"}"; }}
-  tls {{ server-name "{name}"; ca-file "{root / ca}"; verify #true; fingerprint "{fingerprint}"; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "node" type="trojan" {{
+    server host="127.0.0.1" port={upstream}
+    authentication {{ password-file "{root / "password"}"; }}
+    tls {{ server-name "{name}"; ca-file "{root / ca}"; verify #true; fingerprint "{fingerprint}"; }}
+  }}
+}}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
 routing {{ final "node"; }}
 ''')
@@ -184,10 +188,16 @@ def alps_exchange(binary, fixture, root):
     with DnsPeer() as dns:
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={reserve()}; authentication "none"; }}
-outbound "physical" type="direct"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={reserve()}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "physical" type="direct"
+}}
 dns {{
-  server "bootstrap" type="udp" host="127.0.0.1" port={dns.port}
+  servers {{
+    server "bootstrap" type="udp" host="127.0.0.1" port={dns.port}
+  }}
   final "bootstrap"
   strategy "ipv4_only"
 }}

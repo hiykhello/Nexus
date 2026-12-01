@@ -11,7 +11,8 @@ import time
 
 from detour_network import reserve, socks, exact
 from dns_rule_support import Echo, nexus_process, udp_client
-from hy2_outbound_singbox import REVISION, active_stop, candidate_fallback, half_close, reject_password
+from hy2_outbound_singbox import active_stop, candidate_fallback, half_close, reject_password
+from singbox_version import require_singbox_version
 from udp_bind_port_network import certificate
 
 
@@ -38,9 +39,7 @@ def lower(kind, root, port):
 
 
 def run(binary, kinds, salamander=False, payload_limit=None, disable_pmtud=False):
-    version = subprocess.check_output(['sing-box', 'version'], text=True)
-    if f'Revision: {REVISION}' not in version:
-        raise RuntimeError('unexpected sing-box revision')
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix='nexus-hy2-detour-') as directory:
         root = Path(directory)
         certificate(root)
@@ -93,14 +92,18 @@ def run(binary, kinds, salamander=False, payload_limit=None, disable_pmtud=False
                         path.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="hysteria2" {{ server host="{host}" port={edge_port}; detour "lower";
- authentication {{ password-file "{root / 'password'}"; }}
- tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
- {quic}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
-{lower(kind, root, ports[kind])}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="hysteria2" {{ server host="{host}" port={edge_port}; detour "lower";
+   authentication {{ password-file "{root / 'password'}"; }}
+   tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+   {quic}
+  }}
+  {lower(kind, root, ports[kind])}
+}}
 routing {{ final "edge"; }}
 ''')
                         with Echo() as echo, nexus_process(str(binary), str(path)):

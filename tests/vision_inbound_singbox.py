@@ -41,8 +41,12 @@ with tempfile.TemporaryDirectory(prefix='nexus-vision-inbound-') as directory:
     (root/'nexus.kdl').write_text(f'''schema-version 1
 role "server"
 workers 2
-inbound "edge" type="vless" {{ listen host="127.0.0.1" port={front}; flow "xtls-rprx-vision"; authentication {{ user "test" uuid-file="{uuid}"; }}; tls {{ certificate-file "{root/'cert'}"; private-key-file "{root/'key'}"; }}; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "edge" type="vless" {{ listen host="127.0.0.1" port={front}; flow "xtls-rprx-vision"; authentication {{ user "test" uuid-file="{uuid}"; }}; tls {{ certificate-file "{root/'cert'}"; private-key-file "{root/'key'}"; }}; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
     config={'log':{'level':'warn'},'inbounds':[{'type':'socks','listen':'127.0.0.1','listen_port':port}],
@@ -56,9 +60,13 @@ routing {{ final "direct"; }}
     (root/'client.kdl').write_text(f"""schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{ server host="127.0.0.1" port={front}; flow "xtls-rprx-vision"; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{root/'cert'}"; verify #true; }}; {fast_open} }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{ server host="127.0.0.1" port={front}; flow "xtls-rprx-vision"; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{root/'cert'}"; verify #true; }}; {fast_open} }}
+}}
 routing {{ final "edge"; }}
 """)
     client_cmd=[args.nexus,'run','--config',root/'client.kdl'] if nexus_client else ['sing-box','run','-c',root/'box.json']

@@ -94,25 +94,33 @@ def configure(root, protocol, side, port, remote=0, large=False, idle=800):
         file.write_text(f'''schema-version 1
 role "server"
 control socket="{root/"control.sock"}"
-inbound "edge" type="{protocol}" {{
-    listen host="127.0.0.1" port={port}
-    authentication {{ {inbound_auth} }}
-    {tls}
-    {transport}
+inbounds {{
+  inbound "edge" type="{protocol}" {{
+      listen host="127.0.0.1" port={port}
+      authentication {{ {inbound_auth} }}
+      {tls}
+      {transport}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
     else:
         file.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="{protocol}" {{
-    server host="127.0.0.1" port={remote}
-    authentication {{ {outbound_auth} }}
-    {tls}
-    {transport}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="{protocol}" {{
+      server host="127.0.0.1" port={remote}
+      authentication {{ {outbound_auth} }}
+      {tls}
+      {transport}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

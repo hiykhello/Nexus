@@ -1,6 +1,5 @@
 export module tcp.dispatch;
 export import tcp.table;
-export import rules;
 import std;
 
 namespace tcp {
@@ -9,7 +8,7 @@ namespace tcp {
 }
 
 export namespace tcp {
-    enum class DispatchError { invalid_packet, invalid_target, unknown_flow, table_error, output_error, blocked, policy_error };
+    enum class DispatchError { invalid_packet, invalid_target, unknown_flow, table_error, output_error };
     struct DispatchFailure {
         DispatchError error;
         std::optional<packet::PacketError> packet_error;
@@ -29,15 +28,7 @@ export namespace tcp {
     [[nodiscard]] auto dispatch(ConnectionTable& table, std::span<std::uint8_t const> bytes,
                                 std::uint32_t iss, std::uint64_t now, std::size_t mtu = 1500)
         -> std::expected<DispatchResult, DispatchFailure>;
-    [[nodiscard]] auto dispatch_routed(ConnectionTable& table, rules::Matcher const& policy,
-                                       std::span<std::uint8_t const> bytes, std::uint32_t iss,
-                                       std::uint64_t now, std::size_t mtu = 1500)
-        -> std::expected<DispatchResult, DispatchFailure>;
     [[nodiscard]] auto dispatch(ConnectionTable6& table, std::span<std::uint8_t const> bytes,
                                 std::uint32_t iss, std::uint64_t now, std::size_t mtu = 1500)
-        -> std::expected<DispatchResult, DispatchFailure>;
-    [[nodiscard]] auto dispatch_routed(ConnectionTable6& table, rules::Matcher const& policy,
-                                       std::span<std::uint8_t const> bytes, std::uint32_t iss,
-                                       std::uint64_t now, std::size_t mtu = 1500)
         -> std::expected<DispatchResult, DispatchFailure>;
 }

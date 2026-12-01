@@ -2,37 +2,13 @@ import std;
 import tcp.dispatch;
 namespace p = ::packet;
 namespace t = tcp;
-template<class Table, class View, class Make>
-auto source_policy(View syn, Make make, std::string_view cidr) -> bool {
-    auto policy=::rules::Matcher::compile({{{"source-ip-cidr",std::string(cidr)},{"source-port","1234"}},2});
-    auto table=Table::create(2,8);
-    if (!policy || !table) return false;
-    auto wire=make(syn);
-    auto blocked=t::dispatch_routed(*table,*policy,*wire,50,0);
-    if (blocked || blocked.error().error!=t::DispatchError::blocked || table->size()) return false;
-    syn.source.back()=2;
-    wire=make(syn);
-    blocked=t::dispatch_routed(*table,*policy,*wire,50,0);
-    if (blocked || blocked.error().error!=t::DispatchError::blocked || table->size()) return false;
-    syn.source.back()=1;
-    syn.source_port=4321;
-    wire=make(syn);
-    blocked=t::dispatch_routed(*table,*policy,*wire,50,0);
-    if (blocked || blocked.error().error!=t::DispatchError::blocked || table->size()) return false;
-    syn.source.back()=2;
-    wire=make(syn);
-    auto allowed=t::dispatch_routed(*table,*policy,*wire,50,0);
-    return allowed && allowed->opened && table->size()==1;
-}
 template<class Table, class View, class Make, class Address>
 auto invalid_syns(View syn, Make make, std::initializer_list<Address> addresses) -> bool {
-    auto table=Table::create(1,8); ::rules::Matcher policy;
+    auto table=Table::create(1,8);
     auto rejected=[&](View bad) {
         auto wire=make(bad); if (!wire) return false;
         auto plain=t::dispatch(*table,*wire,50,0);
-        auto routed=t::dispatch_routed(*table,policy,*wire,50,0);
-        return !plain && plain.error().error==t::DispatchError::invalid_target &&
-               !routed && routed.error().error==t::DispatchError::invalid_target && !table->size();
+        return !plain && plain.error().error==t::DispatchError::invalid_target && !table->size();
     };
     for (auto flags : {2,0xc2}) {
         syn.flags=flags;
@@ -43,7 +19,7 @@ auto invalid_syns(View syn, Make make, std::initializer_list<Address> addresses)
         auto bad=syn; bad.source_port=0; if (!rejected(bad)) return false;
         bad=syn; bad.destination_port=0; if (!rejected(bad)) return false;
     }
-    auto wire=make(syn); auto good=t::dispatch_routed(*table,policy,*wire,50,0);
+    auto wire=make(syn); auto good=t::dispatch(*table,*wire,50,0);
     return good && good->opened && good->reply && table->size()==1;
 }
 template<class Table, class View, class Make, class Parse>
@@ -105,15 +81,10 @@ auto challenge_limit() -> bool {
 }
 int main() {
     auto table6=t::ConnectionTable6::create(2,8,{1,1000});
-    auto policy6=::rules::Matcher::compile({{{"ip-cidr","192.0.2.0/24"},{"ip-cidr","2001:db8:1::/48"}}});
-    if (!table6 || !policy6) return 1;
+    if (!table6) return 1;
     p::Tcp6View syn6{.source={0x20,1,0x0d,0xb8,0,0,0,0,0,0,0,0,0,0,0,1},
                      .destination={0x20,1,0x0d,0xb8,0,2,0,0,0,0,0,0,0,0,0,2},
                      .source_port=1234,.destination_port=80,.sequence=99,.flags=0xc2,.window=8};
-    if (!source_policy<t::ConnectionTable6>(syn6,[](auto v) { return p::make_tcp6(v); },"2001:db8::1/128")) return 1;
-    p::Tcp4View source_syn{.source={10,0,0,1},.destination={10,0,0,3},.source_port=1234,
-                           .destination_port=80,.sequence=99,.flags=2,.window=8};
-    if (!source_policy<t::ConnectionTable>(source_syn,[](auto v) { return p::make_tcp4(v); },"10.0.0.1/32")) return 1;
     if (!invalid_syns<t::ConnectionTable6>(syn6,[](auto v) { return p::make_tcp6(v); },
             {p::Address6{},p::Address6{0xff,2},p::Address6{0xfe,0x80},
              p::Address6{0,0,0,0,0,0,0,0,0,0,255,255,0,0,0,0},
@@ -126,18 +97,12 @@ int main() {
             if (result || result.error().error!=t::DispatchError::unknown_flow) return 1;
         }
     }
-    auto denied6=syn6; denied6.destination[5]=1;
-    auto raw6=p::make_tcp6(denied6); if (!raw6) return 1;
-    auto blocked6=t::dispatch_routed(*table6,*policy6,*raw6,50,0);
-    if (blocked6 || blocked6.error().error!=t::DispatchError::blocked || table6->size()) return 1;
-    denied6.destination={0,0,0,0,0,0,0,0,0,0,255,255,192,0,2,1};
-    raw6=p::make_tcp6(denied6); blocked6=t::dispatch_routed(*table6,*policy6,*raw6,50,0);
-    if (blocked6 || blocked6.error().error!=t::DispatchError::blocked || table6->size()) return 1;
-    denied6.destination={}; raw6=p::make_tcp6(denied6); blocked6=t::dispatch_routed(*table6,*policy6,*raw6,50,0);
+    auto denied6=syn6;
+    denied6.destination={}; auto raw6=p::make_tcp6(denied6); auto blocked6=t::dispatch(*table6,*raw6,50,0);
     if (blocked6 || blocked6.error().error!=t::DispatchError::invalid_target || table6->size()) return 1;
     raw6=p::make_tcp6(syn6); if (!raw6) return 1;
     if (t::dispatch(*table6,*raw6,50,0,59).error().error!=t::DispatchError::output_error || table6->size()) return 1;
-    auto opened6=t::dispatch_routed(*table6,*policy6,*raw6,50,0);
+    auto opened6=t::dispatch(*table6,*raw6,50,0);
     if (!opened6 || !opened6->opened || !opened6->reply || table6->size()!=1) return 1;
     auto synack6=p::parse_tcp6(*opened6->reply);
     if (!synack6 || synack6->source!=syn6.destination || synack6->destination!=syn6.source ||

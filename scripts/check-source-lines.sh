@@ -32,10 +32,7 @@ done < <(rg --files --hidden -0 \
     -g '*.c' -g '*.cc' -g '*.cpp' -g '*.cxx' -g '*.h' -g '*.hpp' \
     -g '*.hxx' -g '*.ixx' -g '*.cppm' -g '*.lua' -g '*.py' -g '*.sh' \
     -g '*.kt' -g '*.swift' -g '*.slint' -g '*.ts' -g '*.tsx' \
-    -g '!3rdparty/modules/ngtcp2.cppm' -g '!3rdparty/modules/nghttp3.cppm' \
-    -g '!3rdparty/mcpp-index/pkgs/n/nexus.corosio-source.lua' \
-    -g '!3rdparty/mcpp-index/pkgs/n/nexus.capy-source.lua' \
-    -g '!3rdparty/mcpp-index/pkgs/n/nexus.boringssl-crypto-source.lua')
+    -g '!3rdparty/modules/ngtcp2.cppm' -g '!3rdparty/modules/nghttp3.cppm')
 
 if (( checked == 0 )); then
     printf 'FAIL: checked 0 source files\n' >&2

@@ -19,6 +19,7 @@ import dns.https_query;
 import dns.quic_query;
 import relay.dns_backend;
 import relay.dns_state;
+import platform.network_state;
 import corosio;
 
 #if defined(NEXUS_TEST_VLESS_ABANDON) || defined(NEXUS_TEST_SS_ABANDON) || defined(NEXUS_TEST_TUNNEL_PROFILE) || defined(NEXUS_TEST_DNS_OWNER) || defined(NEXUS_TEST_FAKEIP_ABANDON)
@@ -56,8 +57,19 @@ namespace relay {
     }
 
 
-    Server::Server() : context(*owned_context), listener(std::in_place, *owned_context) {}
-    Server::Server(RoutingOnly) : context(*owned_context) {}
+#if BOOST_COROSIO_HAVE_LIBURING
+    Server::Server() : owned_context(std::in_place, io::uring), context(*owned_context), listener(std::in_place, *owned_context) {}
+    Server::Server(WorkerContext)
+        : owned_context(std::in_place, io::uring, io::unsafe_io_options()), context(*owned_context), listener(std::in_place, *owned_context) {}
+    Server::Server(RoutingOnly)
+        : owned_context(std::in_place, io::uring, io::unsafe_io_options()), context(*owned_context) {}
+#else
+    Server::Server() : owned_context(std::in_place), context(*owned_context), listener(std::in_place, *owned_context) {}
+    Server::Server(WorkerContext)
+        : owned_context(std::in_place, io::unsafe_io_options()), context(*owned_context), listener(std::in_place, *owned_context) {}
+    Server::Server(RoutingOnly)
+        : owned_context(std::in_place, io::unsafe_io_options()), context(*owned_context) {}
+#endif
     Server::Server(io::io_context& external_context)
         : owned_context(std::nullopt), context(external_context), shared_context(true), listener(std::in_place, external_context) {}
     Server::~Server() {
@@ -73,9 +85,9 @@ namespace relay {
     auto make_shared_io_context() -> std::expected<std::unique_ptr<io::io_context>, std::error_code> {
         try {
 #if BOOST_COROSIO_HAVE_LIBURING
-            return std::make_unique<io::io_context>(io::uring);
+            return std::make_unique<io::io_context>(io::uring, io::unsafe_io_options());
 #else
-            return std::make_unique<io::io_context>();
+            return std::make_unique<io::io_context>(io::unsafe_io_options());
 #endif
         } catch (std::system_error const& error) { return std::unexpected(error.code()); }
     }
@@ -116,6 +128,19 @@ namespace relay {
         return true;
     }
 
+    auto Server::transfer_pending_probes(Server& target) noexcept -> void {
+        if (&target == this) return;
+        std::deque<std::shared_ptr<OutboundProbe>> moved;
+        {
+            std::lock_guard lock(probe_mutex);
+            moved.swap(pending_probes);
+        }
+        for (auto& probe : moved) {
+            if (!target.queue_outbound_probe(probe))
+                probe->result.store(1, std::memory_order_release);
+        }
+    }
+
     auto Server::run_probe(std::shared_ptr<OutboundProbe> probe) -> capy::task<> {
         auto started=Clock::now();
         auto lease=acquire_session();
@@ -128,6 +153,25 @@ namespace relay {
                 if (probe->mode==OutboundProbeMode::h2_ping) {
                     if (auto rtt=co_await probe_h2_ping(session,*probe)) {
                         measurement=*rtt+2;
+                    }
+                } else if (auto ob=probe->route.default_outbound_fast();
+                           ob && *ob>=2 && session.tunnel_factories &&
+                           *ob-2<session.tunnel_factories->size() &&
+                           (*session.tunnel_factories)[*ob-2].probe_outbound) {
+                    auto const& factories=*session.tunnel_factories;
+                    auto const& factory=factories[*ob-2];
+                    TunnelFactory const* lower=factory.detour && *factory.detour<factories.size() ?
+                        &factories[*factory.detour] : nullptr;
+                    if (auto status=co_await factory.probe_outbound(session,context,*probe,lower); status && *status) {
+                        probe->status_code.store(*status,std::memory_order_relaxed);
+                        bool const ok = probe->expected_status.empty() ? (*status>=200 && *status<300) :
+                            std::ranges::any_of(probe->expected_status,[code=*status](auto const& r) {
+                                return code>=r.low && code<=r.high;
+                            });
+                        if (ok) {
+                            auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-started);
+                            measurement=static_cast<std::uint32_t>(elapsed.count())+2;
+                        }
                     }
                 } else if (co_await probe_http(session,*probe)) {
                     auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-started);
@@ -226,18 +270,30 @@ namespace relay {
         for (auto& w : workers) w->request_memory_reclaim(level);
     }
 
+    auto Server::request_network_change(std::shared_ptr<platform::network::Snapshot const> previous,
+        std::shared_ptr<platform::network::Snapshot const> current) noexcept -> void {
+        if (!current) return;
+        {
+            std::lock_guard lock(network_change_mutex);
+            if (!pending_net_prev) pending_net_prev = previous;
+            pending_net_curr = current;
+        }
+        for (auto& w : workers) w->request_network_change(previous, current);
+    }
+
     auto Server::set_shadowsocks_dynamic_users(std::shared_ptr<ShadowsocksUserDirectory> users) noexcept -> void {
         ss_dynamic_users=std::move(users);
         for (auto& w : workers) w->set_shadowsocks_dynamic_users(ss_dynamic_users);
     }
 
-    auto Server::apply_memory_reclaim(std::uint8_t level) noexcept -> void {
+    auto Server::apply_memory_reclaim(std::uint8_t level, platform::network::Snapshot const* prev,
+        platform::network::Snapshot const* curr) noexcept -> void {
         if (level>=1) {
             direct_buffers.clear();
             splice_pipe_pool.clear();
             dns::reap_idle_tls_queries(context,Clock::time_point::max());
             dns::reap_idle_https_queries(context,Clock::time_point::max());
-            reap_outbound_contexts();
+            reap_outbound_contexts(prev,curr);
         }
         if (level>=2) {
             if (dns && dns->message_cache) dns->message_cache->clear_entries();
@@ -247,7 +303,15 @@ namespace relay {
 
     auto Server::prepare_poll() -> std::chrono::milliseconds {
         if (!workers.empty()) return std::chrono::milliseconds::max();
+        if (dns) dns->sync_wire_clear();
         if (auto rl = memory_reclaim_requested.exchange(0, std::memory_order_acq_rel)) apply_memory_reclaim(rl);
+        std::shared_ptr<platform::network::Snapshot const> net_prev, net_curr;
+        {
+            std::lock_guard lock(network_change_mutex);
+            net_prev = std::exchange(pending_net_prev, {});
+            net_curr = std::exchange(pending_net_curr, {});
+        }
+        if (net_curr) apply_memory_reclaim(2, net_prev.get(), net_curr.get());
         start_pending_probe();
         auto cap = std::chrono::milliseconds::max();
         if (splice_pipe_pool.has_idle()) cap = std::min(cap, std::chrono::milliseconds(100));
@@ -357,11 +421,9 @@ namespace relay {
         if (state.dns) state.dns->stop_message_refresh();
         visit_sessions(state.sessions,[](Session& session) { session.close(); });
         state.stop_outbound_contexts();
-#ifdef NEXUS_DNS_SHARED
         if (state.dns && state.dns->coordinator) state.dns->coordinator->stop();
 #ifdef NEXUS_DNS_RESPONSE
         if (state.dns && state.dns->response_coordinator) state.dns->response_coordinator->stop();
-#endif
 #endif
         if (full_io_shutdown) {
             state.context.restart();
@@ -369,13 +431,11 @@ namespace relay {
         } else {
             auto self_drained = [&] {
                 bool dns_ok = !state.dns
-#ifdef NEXUS_DNS_SHARED
                     || ((!state.dns->coordinator || state.dns->coordinator->drained())
 #ifdef NEXUS_DNS_RESPONSE
                         && (!state.dns->response_coordinator || state.dns->response_coordinator->drained())
 #endif
                        )
-#endif
                     ;
                 return state.sessions.empty() && !state.accept_task_active && state.active_probes.load(std::memory_order_acquire)==0 &&
                        dns_ok && state.outbound_contexts_quiesced();
@@ -396,7 +456,6 @@ namespace relay {
 #ifdef NEXUS_TPROXY_UDP
         state.transparent_udp.reset();
 #endif
-#ifdef NEXUS_DNS_SHARED
         if (state.dns && state.dns->coordinator) {
             if (!state.dns->coordinator->drained()) std::terminate();
             state.dns->coordinator.reset(); state.dns->views.reset();
@@ -406,7 +465,6 @@ namespace relay {
 #endif
             state.dns->local_views.reset();
         }
-#endif
     }
 
     auto Server::run_worker_thread(Server* ptr) -> void {

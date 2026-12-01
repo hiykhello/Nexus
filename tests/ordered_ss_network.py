@@ -20,8 +20,12 @@ def main(binary):
         direct_options = '{ tcp-fast-open #true; }' if os.getenv("NEXUS_TEST_TFO_DIRECT") else ""
         (root/'config.kdl').write_text(f'''schema-version 1
 role "server"
-inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }}
-outbound "direct" type="direct" {direct_options}
+inbounds {{
+  inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {direct_options}
+}}
 routing {{ rulesets {{ "blocked" path="rule.kdl" format="kdl"; }}; rules sniff-timeout-ms=100 unknown="skip" udp=#false {{ - action="sniff"; - action="reject" rule-set="blocked" domain-source="sniffed"; - action="route" outbound="direct"; }}; final "direct"; }}
 ''')
         target=socket.socket();target.bind(('127.0.0.1',0));target.listen(4);target.settimeout(5);port=target.getsockname()[1]

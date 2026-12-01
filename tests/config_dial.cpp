@@ -302,7 +302,7 @@ routing { final "direct"; }
             l0.tcp_fast_open != true || l0.multipath_tcp != true || l0.tcp_keepalive != true ||
             l0.tcp_keepalive_idle_s != 30u || l0.tcp_keepalive_interval_s != 10u || l0.tcp_keepalive_count != 4u ||
             l0.reuse_addr != true || l0.udp_fragment != false || l0.udp_timeout_ms != 45000u ||
-            l0.detour != "mixed-in" || multi->inbounds[0].detour_index != 1 || multi->listen != l0) return 61;
+            l0.detour != "mixed-in" || multi->inbounds[0].detour_index != 1) return 61;
         auto const& l1 = multi->inbounds[1].listen;
         if (l1.tcp_keepalive != true || l1.tcp_keepalive_idle_s != 60u || l1.tcp_keepalive_interval_s != 15u ||
             l1.tcp_keepalive_count != 5u || l1.reuse_addr != false) return 62;

@@ -14,6 +14,12 @@ export namespace quic {
         int native=0;
     };
     struct RetryStatistics {std::uint64_t queued=0,committed=0,expired=0,throttled=0,invalid=0,validated=0;};
+    struct RetryRateLimit {
+        std::size_t burst=0;
+        std::uint32_t rate_per_second=0;
+        bool unlimited=false;
+        auto operator==(RetryRateLimit const&) const noexcept -> bool = default;
+    };
     template<bool Enabled>struct RetryStatisticsStorage {};
     template<>struct RetryStatisticsStorage<true> {RetryStatistics value;};
     // Stateless address validation owns no native connection. Its bounded
@@ -35,15 +41,33 @@ export namespace quic {
         std::uint64_t next_token_=1;
         net::DatagramClock::time_point refill_{};
         std::size_t quota_=Capacity;
+        std::size_t burst_=Capacity;
+        std::uint64_t rate_remainder_=0;
+        std::uint32_t rate_per_second_=50;
         bool initialized_=false,rate_started_=false,stopped_=false,joined_=false;
         [[no_unique_address]] RetryStatisticsStorage<TrackStatistics> statistics_;
         static auto failure(RetryTokenError error) noexcept -> RetryFailure {return {RetryFailure::Stage::token,error,0};}
         auto refill(net::DatagramClock::time_point now) noexcept -> void {
             if(!rate_started_){rate_started_=true;refill_=now;return;}
             if(now<=refill_)return;
-            auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(now-refill_).count();
-            if(elapsed<20)return;
-            auto credit=static_cast<std::size_t>(std::min<std::int64_t>(Capacity,elapsed/20));quota_=std::min(Capacity,quota_+credit);refill_=now;
+            constexpr std::uint64_t ns_per_sec=1000000000ULL;
+            auto const elapsed_ns=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now-refill_).count());
+            auto const whole_sec=elapsed_ns/ns_per_sec;
+            auto const rem_ns=elapsed_ns%ns_per_sec;
+            auto const rate=static_cast<std::uint64_t>(rate_per_second_);
+            if(whole_sec>=burst_ || whole_sec*rate>=burst_){
+                quota_=burst_;rate_remainder_=0;refill_=now;return;
+            }
+            auto const sub_num=rem_ns*rate+rate_remainder_;
+            auto const credit=whole_sec*rate+(sub_num/ns_per_sec);
+            if(!credit)return;
+            if(credit>=burst_-quota_){
+                quota_=burst_;rate_remainder_=0;
+            } else {
+                quota_+=static_cast<std::size_t>(credit);
+                rate_remainder_=sub_num%ns_per_sec;
+            }
+            refill_=now;
         }
         static auto cid(ngtcp2::ngtcp2_cid const& input) noexcept -> RetryCid {
             RetryCid out;out.size=static_cast<std::uint8_t>(input.datalen);std::ranges::copy(std::span(input.data).first(input.datalen),out.data.begin());return out;
@@ -55,6 +79,18 @@ export namespace quic {
         RetryAdmission(RetryAdmission const&)=delete;
         auto operator=(RetryAdmission const&) -> RetryAdmission& = delete;
         ~RetryAdmission(){stop();}
+        auto configure_rate_limit(RetryRateLimit limit) noexcept -> bool {
+            if(initialized_ || stopped_)return false;
+            if(limit.unlimited){
+                burst_=Capacity;quota_=Capacity;rate_per_second_=0;rate_remainder_=0;return true;
+            }
+            if(limit.burst>10000 || limit.rate_per_second>100000)return false;
+            burst_=limit.burst ? limit.burst : Capacity;
+            quota_=burst_;
+            rate_per_second_=limit.rate_per_second ? limit.rate_per_second : 50;
+            rate_remainder_=0;
+            return true;
+        }
         auto initialize() noexcept -> std::expected<void,RetryFailure> {
             if(initialized_ || stopped_)return std::unexpected(RetryFailure{});
             auto key=authority_.initialize();if(!key)return std::unexpected(failure(key.error()));
@@ -83,12 +119,12 @@ export namespace quic {
                 if(checked.error()==RetryTokenError::invalid || checked.error()==RetryTokenError::expired){if constexpr(TrackStatistics)++statistics_.value.invalid;return std::optional<RetryClaims>{};}
                 return std::unexpected(failure(checked.error()));
             }
-            (void)expire(now);refill(now);
+            (void)expire(now);if(rate_per_second_)refill(now);
             auto free=std::ranges::find_if(entries_,[](auto const& entry){return !entry;});
-            if(!quota_ || free==entries_.end()){if constexpr(TrackStatistics)++statistics_.value.throttled;return std::optional<RetryClaims>{};}
+            if((rate_per_second_ && !quota_) || free==entries_.end()){if constexpr(TrackStatistics)++statistics_.value.throttled;return std::optional<RetryClaims>{};}
             if(!next_token_)return std::unexpected(failure(RetryTokenError::exhausted));
             free->emplace(Entry{cid(initial.dcid),cid(initial.scid),peer,now+std::chrono::milliseconds(250),next_token_++});
-            --quota_;if constexpr(TrackStatistics)++statistics_.value.queued;return std::optional<RetryClaims>{};
+            if(rate_per_second_)--quota_;if constexpr(TrackStatistics)++statistics_.value.queued;return std::optional<RetryClaims>{};
         }
         auto output(std::span<std::uint8_t> bytes,net::DatagramClock::time_point now) noexcept
             -> std::expected<std::optional<net::DatagramOutput>,RetryFailure> {

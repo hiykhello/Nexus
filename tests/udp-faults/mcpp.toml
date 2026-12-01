@@ -8,7 +8,7 @@ protocols = { path = "../../src" }
 policy = { path = "../../src/rules" }
 
 [features]
-send = ["protocols/uot-direct"]
+send = ["protocols/udp-direct"]
 ingress = []
 ss-relay = ["protocols/ss2022"]
 
@@ -33,11 +33,6 @@ ldflags = ["-Wl,--wrap=socket", "-Wl,--wrap=setsockopt", "-Wl,--wrap=sendto", "-
 [targets.socks-udp-direct]
 kind = "bin"
 main = "socks5_udp_direct.cpp"
-required_features = ["send"]
-
-[targets.uot-direct]
-kind = "bin"
-main = "uot_direct.cpp"
 required_features = ["send"]
 
 [targets.socks-udp-ingress]

@@ -1,6 +1,5 @@
 module state.core;
 import std;
-import functional;
 import blake3;
 
 namespace state {
@@ -95,7 +94,7 @@ namespace state {
             "read file", "invalid envelope", "unsupported schema", "checksum mismatch", "invalid revision",
             "stale clear epoch", "remove staging file", "create staging file", "write file", "sync staging file",
             "close staging file", "replace snapshot", "sync directory", "isolate damaged file", "queue capacity",
-            "owner stopped", "start worker", "remove cache blob", "remove cache index", "scan cache directory", "hash cache content"
+            "start worker", "remove cache blob", "remove cache index", "scan cache directory", "hash cache content"
         };
         return names[std::to_underlying(stage)];
     }
@@ -107,13 +106,5 @@ namespace state {
             return std::unexpected(StateError{Stage::validate});
         self.epoch_.store(++epoch, std::memory_order_release);
         return epoch;
-    }
-
-    auto ClearEpoch::publish(this ClearEpoch& self, std::uint64_t expected,
-                             functional::function_ref<std::expected<void, StateError>()> action)
-        -> std::expected<void, StateError> {
-        std::lock_guard lock(self.gate_);
-        if (expected != self.current()) return std::unexpected(StateError{Stage::stale_epoch});
-        return action();
     }
 }

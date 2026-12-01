@@ -1,6 +1,7 @@
-// Process-local operation state and bounded control event history.
+// Process-local operation state, hot-reload restart classification & bounded control event history.
 export module cli.proxy_control_operations;
 import std;
+import config;
 
 export namespace cli::run_detail {
     inline auto control_number(std::string_view text) noexcept -> std::optional<std::uint64_t> {
@@ -8,6 +9,185 @@ export namespace cli::run_detail {
         auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
         if (error != std::errc{} || end != text.data() + text.size()) return {};
         return value;
+    }
+
+    struct ReloadOutcome {
+        bool ok = false;
+        bool restart_required = false;
+        std::vector<std::string> restart_reasons;
+        std::string error;
+    };
+
+    struct ReloadStatus {
+        std::uint64_t last_operation_id = 0;
+        std::string last_state;
+        bool restart_required = false;
+        std::vector<std::string> restart_reasons;
+    };
+
+    inline auto join_restart_reasons(std::span<std::string const> reasons) -> std::string {
+        std::string out;
+        for (std::size_t i = 0; i < reasons.size(); ++i) {
+            if (i) out.push_back(',');
+            out += reasons[i];
+        }
+        return out;
+    }
+
+    inline auto error_implies_restart(std::string_view err) noexcept -> bool {
+        return err.contains("requires restart") || err.contains("require restart") ||
+            err == "configured inbound has an independent packet routing context" ||
+            err == "no traffic rule files configured";
+    }
+
+    inline auto classify_reload_restart_reasons(
+        config::Config const& running,
+        config::Config const& candidate,
+        bool tcp_admission_reloadable,
+        bool has_routed_tun,
+        bool secrets_changed,
+        std::string_view error_hint = {}) -> std::vector<std::string> {
+        std::vector<std::string> reasons;
+        auto add = [&](std::string_view reason) {
+            if (!std::ranges::contains(reasons, reason)) reasons.emplace_back(reason);
+        };
+        if (error_hint.contains("log sinks")) add("log");
+        if (error_hint.contains("TUN strict-route DNS hijack")) add("tun-strict-route-dns-hijack");
+        if (error_hint.contains("TUN kernel route address sets")) add("tun-route-sets");
+        if (error_hint.contains("DNS reverse-mapping")) add("dns-reverse-mapping");
+        if (error_hint.contains("DNS listen endpoint")) add("dns-listen");
+        if (error_hint.contains("response-phase DNS rules")) add("dns-response-rules");
+        if (error_hint.contains("outbound bootstrap resolver")) add("outbound-bootstrap");
+        if (error_hint.contains("outbound credentials")) add("outbound-credentials");
+        if (error_hint.contains("listener change requires restart")) add("listeners");
+
+        auto same_state = [](std::optional<config::StateOptions> const& a, std::optional<config::StateOptions> const& b) noexcept {
+            if (a.has_value() != b.has_value()) return false;
+            if (!a) return true;
+            return a->directory == b->directory && a->cache_directory == b->cache_directory &&
+                a->dns_cache_max_bytes == b->dns_cache_max_bytes &&
+                a->ruleset_cache_max_bytes == b->ruleset_cache_max_bytes &&
+                a->fakeip_per_mapping == b->fakeip_per_mapping;
+        };
+        auto same_ntp = [](std::optional<config::NtpConfig> const& a, std::optional<config::NtpConfig> const& b) noexcept {
+            if (a.has_value() != b.has_value()) return false;
+            if (!a) return true;
+            return a->host == b->host && a->port == b->port &&
+                a->interval_ms == b->interval_ms && a->timeout_ms == b->timeout_ms;
+        };
+        auto same_tun = [](std::optional<config::TunInbound> const& a, std::optional<config::TunInbound> const& b) noexcept {
+            if (a.has_value() != b.has_value()) return false;
+            if (!a) return true;
+            return a->interface_name == b->interface_name && a->inet4_address == b->inet4_address &&
+                a->inet6_address == b->inet6_address && a->mtu == b->mtu &&
+                a->auto_route == b->auto_route && a->strict_route == b->strict_route &&
+                a->auto_redirect == b->auto_redirect && a->host_dns_resolved == b->host_dns_resolved &&
+                a->host_dns_server == b->host_dns_server && a->tcp_flows == b->tcp_flows &&
+                a->tcp_buffer == b->tcp_buffer && a->udp_idle_ms == b->udp_idle_ms &&
+                a->socket_mark == b->socket_mark && a->endpoint_independent_nat == b->endpoint_independent_nat &&
+                a->udp_filtering == b->udp_filtering && a->dns_hijack_tcp == b->dns_hijack_tcp &&
+                a->connect_ip_outbound == b->connect_ip_outbound && a->multi_queue == b->multi_queue &&
+                a->gso == b->gso && a->extra.bridge_mode == b->extra.bridge_mode &&
+                a->extra.device_fd_skip_ioctl == b->extra.device_fd_skip_ioctl;
+        };
+        auto same_dns_listen = [](std::optional<config::DnsListen> const& a, std::optional<config::DnsListen> const& b) noexcept {
+            if (a.has_value() != b.has_value()) return false;
+            if (!a) return true;
+            return a->address == b->address && a->ipv6 == b->ipv6 && a->port == b->port;
+        };
+        auto same_fakeip = [](std::optional<config::DnsFakeIp> const& a, std::optional<config::DnsFakeIp> const& b) noexcept {
+            if (a.has_value() != b.has_value()) return false;
+            if (!a) return true;
+            return a->first == b->first && a->last == b->last && a->ttl_seconds == b->ttl_seconds &&
+                a->state_directory == b->state_directory && a->upstream == b->upstream &&
+                a->per_mapping == b->per_mapping && a->ipv6 == b->ipv6;
+        };
+        auto same_inbound_core = [&](config::InboundConfig const& a, config::InboundConfig const& b) noexcept {
+            return a.name == b.name && a.type == b.type && a.port == b.port && a.listen_ipv6 == b.listen_ipv6 &&
+                a.listen_host == b.listen_host && a.listen_address == b.listen_address &&
+                a.unix_path == b.unix_path && a.transparent_udp == b.transparent_udp &&
+                a.listen == b.listen && same_tun(a.tun, b.tun);
+        };
+
+        if (running.workers != candidate.workers) add("workers");
+        if (running.control_socket != candidate.control_socket || running.control_read_uid != candidate.control_read_uid ||
+            running.control_http != candidate.control_http || running.selector_state_directory != candidate.selector_state_directory)
+            add("control");
+        if (!same_state(running.state, candidate.state)) add("state");
+        if (!same_ntp(running.ntp, candidate.ntp)) add("ntp");
+        if (running.services != candidate.services) add("services");
+        if (running.direct_network != candidate.direct_network) add("direct-network");
+        if (running.shutdown_grace_ms != candidate.shutdown_grace_ms ||
+            running.sessions_per_listener != candidate.sessions_per_listener ||
+            running.tcp_splice_pipes != candidate.tcp_splice_pipes)
+            add("process-options");
+
+        bool had_tun = std::ranges::any_of(running.inbounds, [](auto const& in) { return in.tun.has_value(); });
+        bool want_tun = std::ranges::any_of(candidate.inbounds, [](auto const& in) { return in.tun.has_value(); });
+        bool tun_changed = (had_tun != want_tun);
+        if (!tun_changed && had_tun) {
+            std::vector<config::InboundConfig const*> rtuns, ctuns;
+            for (auto const& in : running.inbounds) if (in.tun) rtuns.push_back(&in);
+            for (auto const& in : candidate.inbounds) if (in.tun) ctuns.push_back(&in);
+            if (rtuns.size() != ctuns.size()) tun_changed = true;
+            else for (std::size_t i = 0; i < rtuns.size(); ++i)
+                if (rtuns[i]->name != ctuns[i]->name || !same_tun(rtuns[i]->tun, ctuns[i]->tun)) { tun_changed = true; break; }
+        }
+        if (tun_changed) add("tun");
+
+        bool listeners_changed = running.inbounds.size() != candidate.inbounds.size();
+        if (!listeners_changed) {
+            for (std::size_t i = 0; i < running.inbounds.size(); ++i)
+                if (!same_inbound_core(running.inbounds[i], candidate.inbounds[i])) { listeners_changed = true; break; }
+        }
+        if (!tcp_admission_reloadable && listeners_changed) add("listeners");
+
+        if (!tcp_admission_reloadable) {
+            bool had_dns = running.dns.has_value(), want_dns = candidate.dns.has_value();
+            if (had_dns != want_dns) {
+                add("dns-root");
+            } else if (had_dns) {
+                if (!same_dns_listen(running.dns->listen, candidate.dns->listen)) add("dns-listen");
+                if (!same_fakeip(running.dns->fakeip, candidate.dns->fakeip)) add("dns-fakeip");
+                if (running.dns->reverse_mapping != candidate.dns->reverse_mapping) add("dns-reverse-mapping");
+                if (!has_routed_tun && (running.dns->servers != candidate.dns->servers ||
+                    running.dns->final != candidate.dns->final || running.dns->strategy != candidate.dns->strategy ||
+                    running.dns->disable_cache != candidate.dns->disable_cache ||
+                    running.dns->independent_cache != candidate.dns->independent_cache ||
+                    running.dns->edns != candidate.dns->edns))
+                    add("dns-root");
+            }
+            if (secrets_changed) add("outbound-credentials");
+        }
+
+        bool outbounds_changed = running.tunnel_count() != candidate.tunnel_count() ||
+            running.default_outbound_name != candidate.default_outbound_name ||
+            running.direct_outbound_name != candidate.direct_outbound_name ||
+            running.block_outbound_name != candidate.block_outbound_name ||
+            running.selectors.size() != candidate.selectors.size();
+        if (!outbounds_changed) {
+            for (std::size_t i = 0; i < running.selectors.size(); ++i) {
+                auto const& a = running.selectors[i];
+                auto const& b = candidate.selectors[i];
+                if (a.name != b.name || a.mode != b.mode || a.members != b.members) { outbounds_changed = true; break; }
+            }
+        }
+        if (outbounds_changed && !error_hint.empty()) add("outbounds");
+
+        if (!has_routed_tun && !error_hint.empty()) {
+            bool routing_changed = running.ordered_tcp.has_value() != candidate.ordered_tcp.has_value();
+            if (!routing_changed && running.ordered_tcp) {
+                routing_changed = running.ordered_tcp->udp != candidate.ordered_tcp->udp ||
+                    running.ordered_tcp->skip_unknown != candidate.ordered_tcp->skip_unknown ||
+                    running.ordered_tcp->sniff_timeout_ms != candidate.ordered_tcp->sniff_timeout_ms ||
+                    running.ordered_tcp->rules.size() != candidate.ordered_tcp->rules.size() ||
+                    running.ordered_tcp->sets.size() != candidate.ordered_tcp->sets.size();
+            }
+            if (routing_changed) add("routing");
+        }
+
+        if (reasons.empty() && error_implies_restart(error_hint)) add("config");
+        return reasons;
     }
 
     class ControlOperations {
@@ -28,6 +208,8 @@ export namespace cli::run_detail {
             std::uint64_t id = 0;
             std::uint64_t generation = 0;
             State state = State::pending;
+            bool restart_required = false;
+            std::vector<std::string> restart_reasons;
         };
 
         std::array<Reload, 64> reloads_{};
@@ -37,6 +219,9 @@ export namespace cli::run_detail {
         std::uint64_t generation_ = 1;
         Reload* pending_ = nullptr;
         std::string fallback_instance_;
+        std::string last_reload_state_;
+        bool last_restart_required_ = false;
+        std::vector<std::string> last_restart_reasons_;
 
         static auto generate_instance_id() -> std::string {
             static std::atomic<std::uint64_t> seq{0};
@@ -77,6 +262,10 @@ export namespace cli::run_detail {
         [[nodiscard]] auto pending() const noexcept -> bool { return pending_ != nullptr; }
         auto published() noexcept -> void { ++generation_; }
 
+        [[nodiscard]] auto reload_status() const -> ReloadStatus {
+            return {last_, last_reload_state_, last_restart_required_, last_restart_reasons_};
+        }
+
         auto record(EventKind kind, std::uint64_t operation = 0) noexcept -> void {
             events_[++event_sequence_ % events_.size()] = {kind, generation_, operation};
         }
@@ -101,25 +290,62 @@ export namespace cli::run_detail {
             return result;
         }
 
-        auto queue_reload() -> std::expected<std::string, std::string> {
+        auto queue_reload(bool preflight_restart_required = false,
+            std::span<std::string const> preflight_reasons = {},
+            bool include_restart_fields = false) -> std::expected<std::string, std::string> {
             if (pending_) return std::unexpected("reload-busy");
             auto id = last_ + 1;
-            auto response = std::format("id={} state=pending\n", id);
             auto& operation = reloads_[id % reloads_.size()];
-            operation = {id, generation_, State::pending};
+            operation = {id, generation_, State::pending, preflight_restart_required,
+                std::vector<std::string>(preflight_reasons.begin(), preflight_reasons.end())};
             pending_ = &operation;
             last_ = id;
+            last_reload_state_ = "pending";
+            if (preflight_restart_required) {
+                last_restart_required_ = true;
+                last_restart_reasons_ = operation.restart_reasons;
+            }
             record(EventKind::reload_queued, id);
-            return response;
+            if (!include_restart_fields) return std::format("id={} state=pending\n", id);
+            if (!preflight_restart_required) return std::format("id={} state=pending restart-required=0\n", id);
+            return std::format("id={} state=pending restart-required=1 restart-reasons={}\n",
+                id, join_restart_reasons(operation.restart_reasons));
+        }
+
+        auto finish_reload(ReloadOutcome const& outcome) -> void {
+            if (outcome.ok) {
+                published();
+                last_restart_required_ = false;
+                last_restart_reasons_.clear();
+                last_reload_state_ = "succeeded";
+            } else {
+                last_reload_state_ = "failed";
+                if (outcome.restart_required) {
+                    last_restart_required_ = true;
+                    last_restart_reasons_ = outcome.restart_reasons;
+                }
+            }
+            record(outcome.ok ? EventKind::reload_succeeded : EventKind::reload_failed, pending_ ? pending_->id : 0);
+            if (!pending_) return;
+            pending_->state = outcome.ok ? State::succeeded : State::failed;
+            pending_->generation = generation_;
+            pending_->restart_required = !outcome.ok && outcome.restart_required;
+            pending_->restart_reasons = pending_->restart_required ? outcome.restart_reasons : std::vector<std::string>{};
+            pending_ = nullptr;
         }
 
         auto finish_reload(bool success) noexcept -> void {
-            if (success) published();
-            record(success ? EventKind::reload_succeeded : EventKind::reload_failed, pending_ ? pending_->id : 0);
-            if (!pending_) return;
-            pending_->state = success ? State::succeeded : State::failed;
-            pending_->generation = generation_;
-            pending_ = nullptr;
+            try {
+                finish_reload(ReloadOutcome{.ok = success});
+            } catch (...) {
+                if (success) published();
+                record(success ? EventKind::reload_succeeded : EventKind::reload_failed, pending_ ? pending_->id : 0);
+                if (pending_) {
+                    pending_->state = success ? State::succeeded : State::failed;
+                    pending_->generation = generation_;
+                    pending_ = nullptr;
+                }
+            }
         }
 
         auto operation(std::string_view argument) const -> std::expected<std::string, std::string> {
@@ -132,6 +358,11 @@ export namespace cli::run_detail {
             auto response = std::format("id={} action=reload state={} control-generation={}\n",
                 record.id, state, record.generation);
             if (record.state == State::failed) response += "reason=reload-failed\n";
+            if (record.restart_required) {
+                response += "restart-required=1\n";
+                if (!record.restart_reasons.empty())
+                    response += std::format("restart-reasons={}\n", join_restart_reasons(record.restart_reasons));
+            }
             return response;
         }
     };

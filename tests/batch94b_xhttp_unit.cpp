@@ -1,6 +1,10 @@
 import std;
 import config;
-import xhttp;
+import xhttp.config;
+import xhttp.wire;
+import xhttp.client;
+import xhttp.server;
+import xhttp.xmux;
 import memory.budget;
 import http2.client;
 import http2.server_streams;

@@ -38,9 +38,13 @@ def main(binary):
                 (root / 'rule.kdl').write_text('schema-version 2\nkind "predicate"\nrule type="domain" value="blocked.example"\n')
                 (root / 'config.kdl').write_text(f'''schema-version 1
 role "server"
-inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'key'}"; }}
-outbound "direct" type="direct"
-{tunnel}
+inbounds {{
+  inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'key'}"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  {tunnel}
+}}
 dns {{ servers {{ udp "resolver" host="127.0.0.1" port={dns.port}; }}; final "resolver"; strategy "ipv4_only"; disable-cache #true; }}
 routing {{ rulesets {{ "blocked" path="rule.kdl" format="kdl"; }}; rules sniff-timeout-ms=100 unknown="skip" udp=#true {{ - action="sniff"; - action="reject" rule-set="blocked" domain-source="sniffed"; - action="resolve"; - action="route" outbound="{outbound}"; }}; final "{outbound}"; }}
 ''')

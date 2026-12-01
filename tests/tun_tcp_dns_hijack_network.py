@@ -56,17 +56,25 @@ def run(cli):
         (root / "target.kdl").write_text('schema-version 2\nkind "predicate"\nrule type="port" value="53"\n')
         path.write_text(f'''schema-version 1
 role "client"
-inbound "tun" type="tun" {{
-    interface-name "{DEVICE}"
-    inet4-address "198.18.0.1/32"
-    inet6-address "2001:db8:aaaa::1/128"
-    dns-hijack-tcp #true
+inbounds {{
+  inbound "tun" type="tun" {{
+      interface-name "{DEVICE}"
+      inet4-address "198.18.0.1/32"
+      inet6-address "2001:db8:aaaa::1/128"
+      dns-hijack-tcp #true
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{
-    server "upstream" type="udp" host="127.0.0.1" port={peer.port}
-    rule domain="denied.test" action="reject"
-    rule network="tcp" source-interface="{DEVICE}" action="route" server="upstream"
+    servers {{
+        server "upstream" type="udp" host="127.0.0.1" port={peer.port}
+    }}
+    rules {{
+        - domain="denied.test" action="reject"
+        - network="tcp" source-interface="{DEVICE}" action="route" server="upstream"
+    }}
     - action="reject"
     final "upstream"
 }}

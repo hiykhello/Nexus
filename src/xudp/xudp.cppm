@@ -2,7 +2,7 @@ export module xudp;
 import std;
 
 export namespace xudp {
-    // Xray-compatible UDP frames inside the VLESS Mux stream. Routing,
+    // XUDP multiplexed UDP frames inside the VLESS Mux stream. Routing,
     // session allocation and reconnect semantics are owned by the caller.
     enum class Family { ipv4, domain, ipv6 };
     struct Address {
@@ -24,7 +24,7 @@ export namespace xudp {
     };
     struct Result { Status status=Status::incomplete; std::size_t consumed=0; Frame frame{}; };
     // Parsing borrows the input. Unknown metadata trailers are ignored as in
-    // Xray's mux parser; limits keep malformed peers from forcing unbounded memory.
+    // wire framing; limits keep malformed peers from forcing unbounded memory.
     [[nodiscard]] auto parse(std::span<std::uint8_t const>,std::size_t max_payload=65535) noexcept -> Result;
     [[nodiscard]] auto encode(Frame const&) -> std::expected<std::vector<std::uint8_t>,Status>;
     class Decoder {

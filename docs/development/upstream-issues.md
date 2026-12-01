@@ -8,19 +8,18 @@
 - **Capy / Corosio 固定版本**：
   - Capy：`93e5f15ab964a64f80fa2d10e4860ae02319831f`（`0.2.9`）
   - Corosio：`bc952757610c8b80d82bf862af712f41ca6aca21`（`0.3.13`）
-- **现保留上游补丁（共 3 项，经 `mcpp-pins.json` 与锁文件固定）**：
-  1. [cpo_modules.patch](../../3rdparty/patches/capy/cpo_modules.patch)：将 Capy 缓冲 CPO（`begin`、`end`、`buffer_size`、`buffer_empty`、`buffer_copy`、`front`）改为具名函数对象类型与 `inline constexpr`，支持在 C++26 命名模块中导出而不暴露 TU-local 匿名类型。
-  2. [thread_local_modules.patch](../../3rdparty/patches/corosio/thread_local_modules.patch)：将 Corosio `thread_local_ptr<T>::ptr_` 改为类内 `inline static`，避免跨模块实现单元链接重复定义。
-  3. **空数据报修复**（`empty_datagram.patch` / 精确补丁）：移除 `uring_udp_socket::submit_send` 与 `uring_local_datagram_socket::submit_send` 在 0 字节 `iovec` 时跳过系统调用直接报成功的分支，使 `io_uring` 与 `epoll` 在 0 字节 UDP/local datagram 语义上保持一致。
+- **现保留上游精确补丁（经 `3rdparty/mcpp-pins.json` 与锁文件固定）**：
+  1. [capy/mcpp-exact.patch](../../3rdparty/patches/capy/mcpp-exact.patch)：将 Capy 缓冲 CPO（`begin`、`end`、`buffer_size`、`buffer_empty`、`buffer_copy`、`front`）改为具名函数对象类型与 `inline constexpr`，支持在 C++26 命名模块中导出而不暴露 TU-local 匿名类型。
+  2. [corosio/mcpp-exact.patch](../../3rdparty/patches/corosio/mcpp-exact.patch)：合并了两处修复——① 将 Corosio `thread_local_ptr<T>::ptr_` 改为类内 `inline static`，避免跨模块实现单元链接重复定义；② 移除 `uring_udp_socket::submit_send` 与 `uring_local_datagram_socket::submit_send` 在 0 字节 `iovec` 时跳过系统调用直接报成功的分支，使 `io_uring` 与 `epoll` 在 0 字节 UDP/local datagram 语义上保持一致。
 - **已撤销并收敛的历史补丁**：`when_all_startup.patch`、`run_async_startup.patch`、`cold_allocation.patch`、`timeout_allocation.patch`、`persistent_timer.patch`（业务与测试中 `timer.cancel_wait()` 全部改用 Corosio `io::timeout` + `capy::async_event` + 截止时间重设检查）与 `cleanup_lifetime.patch`。
 
 ## 现存补丁的验证与升级复查要点
 
-### 1. Capy 缓冲 CPO 模块导出（`cpo_modules.patch`）
+### 1. Capy 缓冲 CPO 模块导出（`capy/mcpp-exact.patch`）
 - **背景**：在 global module fragment 包含 `boost/corosio/tcp_socket.hpp` 并经命名模块导出时，匿名类型的 CPO 会触发模块导出诊断。
 - **验收**：独立模块消费者通过命名模块导入 `corosio`/`capy` 并验证 CPO 类型与跨翻译单元身份；升级 Capy 时先检查上游是否已具名化上述 CPO，再决定是否撤下补丁。
 
-### 2. Corosio `thread_local_ptr` 类内定义（`thread_local_modules.patch`）
+### 2. Corosio `thread_local_ptr` 类内定义（`corosio/mcpp-exact.patch`）
 - **背景**：头文件中的非 `inline` 线程局部变量定义在多模块实现单元中可能引发重复符号。
 - **验收**：补丁改为类内 `inline static` 并保持零初始化语义；升级 Corosio 时核对上游头文件是否已采用 `inline static`。
 

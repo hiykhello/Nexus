@@ -35,7 +35,6 @@ export namespace tcp {
     class MemoryEngine {
         packet::MemoryLink& link_;
         ConnectionTable& table_;
-        rules::Matcher policy_;
         std::optional<packet::Bytes> incoming_;
         std::uint32_t incoming_iss_ = 0;
         std::optional<packet::Bytes> pending_;
@@ -55,8 +54,6 @@ export namespace tcp {
     public:
         MemoryEngine(packet::MemoryLink& link, ConnectionTable& table, std::size_t mtu = 1500)
             : link_(link), table_(table), mtu_(mtu) {}
-        MemoryEngine(packet::MemoryLink& link, ConnectionTable& table, rules::Matcher policy, std::size_t mtu = 1500)
-            : link_(link), table_(table), policy_(std::move(policy)), mtu_(mtu) {}
         ~MemoryEngine();
         // Discard retained input and output during terminal stack shutdown.
         auto discard() noexcept -> void;
@@ -85,7 +82,6 @@ export namespace tcp {
     class MemoryEngine6 {
         packet::MemoryLink& link_;
         ConnectionTable6& table_;
-        rules::Matcher policy_;
         std::optional<packet::Bytes> incoming_;
         std::uint32_t incoming_iss_ = 0;
         std::optional<packet::Bytes> pending_;
@@ -105,8 +101,6 @@ export namespace tcp {
     public:
         MemoryEngine6(packet::MemoryLink& link, ConnectionTable6& table, std::size_t mtu = 1500)
             : link_(link), table_(table), mtu_(mtu) {}
-        MemoryEngine6(packet::MemoryLink& link, ConnectionTable6& table, rules::Matcher policy, std::size_t mtu = 1500)
-            : link_(link), table_(table), policy_(std::move(policy)), mtu_(mtu) {}
         ~MemoryEngine6();
         auto discard() noexcept -> void;
         MemoryEngine6(MemoryEngine6 const&) = delete;

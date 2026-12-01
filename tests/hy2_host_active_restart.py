@@ -11,7 +11,7 @@ import time
 from detour_network import exact, socks
 from dns_rule_support import proxy_client, udp_client
 from udp_bind_port_network import certificate
-from hy2_outbound_singbox import REVISION
+from singbox_version import require_singbox_version
 
 
 def ready_line(process):
@@ -40,8 +40,7 @@ def closed(sock):
 
 
 def run(fixture):
-    if f'Revision: {REVISION}' not in subprocess.check_output(['sing-box', 'version'], text=True):
-        raise RuntimeError('unexpected sing-box revision')
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix='hy2-active-restart-') as directory:
         root = Path(directory); certificate(root)
         process = subprocess.Popen([str(fixture), str(root / 'cert'), str(root / 'key'), 'active'],

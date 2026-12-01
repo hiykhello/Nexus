@@ -290,15 +290,19 @@ log {{ level "warn"; ring-level "trace"; ring-capacity 512; }}
 certificate {{ ca-file "{cert_file}"; }}
 ntp {{ server host="127.0.0.1" port={sntp.port}; interval-ms 60000; timeout-ms 1500; }}
 control socket="{ctrl_sock}" http-listen="127.0.0.1:{http_port}" bearer-token-file="{token_file}" metrics=#true
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={port_val}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "good-https" type="http-connect" {{
-    server host="127.0.0.1" port={https_proxy.port}
-    tls {{ server-name "localhost"; verify #true; certificate-sha256 "{cert_sha256}"; }}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={port_val}; authentication "none"; }}
 }}
-outbound "bad-https" type="http-connect" {{
-    server host="127.0.0.1" port={https_proxy.port}
-    tls {{ server-name "localhost"; verify #true; certificate-sha256 "0000000000000000000000000000000000000000000000000000000000000000"; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "good-https" type="http-connect" {{
+      server host="127.0.0.1" port={https_proxy.port}
+      tls {{ server-name "localhost"; verify #true; certificate-sha256 "{cert_sha256}"; }}
+  }}
+  outbound "bad-https" type="http-connect" {{
+      server host="127.0.0.1" port={https_proxy.port}
+      tls {{ server-name "localhost"; verify #true; certificate-sha256 "0000000000000000000000000000000000000000000000000000000000000000"; }}
+  }}
 }}
 routing {{
     rulesets {{

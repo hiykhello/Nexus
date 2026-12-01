@@ -31,13 +31,27 @@ namespace provider::detail {
                 return std::nullopt;
             }
             auto as_bool(bool def = false) const noexcept -> bool {
-                return kind == Kind::bool_v ? bval : (kind == Kind::int_v ? ival != 0 : def);
-            }
-            auto first_str() const -> std::string {
-                if (kind == Kind::arr_v) return arr.empty() ? std::string{} : arr.front().as_str();
-                return as_str();
+                return kind == JsonVal::Kind::bool_v ? bval : (kind == JsonVal::Kind::int_v ? ival != 0 : def);
             }
         };
+
+        auto append_pin_list(JsonVal const* val, std::vector<std::string>& out, std::string_view field)
+            -> std::expected<void, std::string> {
+            if (!val || val->kind == JsonVal::Kind::null_v) return {};
+            if (val->kind == JsonVal::Kind::str_v) {
+                if (!val->sval.empty()) out.push_back(val->sval);
+                return {};
+            }
+            if (val->kind == JsonVal::Kind::arr_v) {
+                for (auto const& item : val->arr) {
+                    if (item.kind != JsonVal::Kind::str_v || item.sval.empty())
+                        return std::unexpected("invalid " + std::string(field) + " entry");
+                    out.push_back(item.sval);
+                }
+                return {};
+            }
+            return std::unexpected("invalid " + std::string(field) + " type");
+        }
 
         auto append_utf8(std::string& out, unsigned cp) -> void {
             if (cp < 0x80) out.push_back(static_cast<char>(cp));
@@ -274,26 +288,29 @@ namespace provider::detail {
                 p.protocol = ProxyProtocol::ssh; p.tls_enabled = false;
                 p.username = get_str(ob, "user"); p.secret = get_str(ob, "password");
                 p.path = !get_str(ob, "private_key_path").empty() ? get_str(ob, "private_key_path") : get_str(ob, "private_key");
-                if (auto* hk = ob.get("host_key")) p.certificate_sha256 = hk->first_str();
+                if (auto ok = append_pin_list(ob.get("host_key"), p.certificate_sha256, "host_key"); !ok)
+                    return std::unexpected(ok.error());
                 return p;
             } else if (type == "socks") {
                 p.protocol = ProxyProtocol::socks5; p.tls_enabled = false;
                 p.username = get_str(ob, "username"); p.secret = get_str(ob, "password");
-                return p;
             } else if (type == "http") {
                 p.protocol = ProxyProtocol::http_connect; p.tls_enabled = false;
                 p.username = get_str(ob, "username"); p.secret = get_str(ob, "password");
             } else {
                 return std::unexpected("unsupported sing-box outbound type: " + type);
             }
-            if (auto* tls = ob.get("tls"); tls && tls->kind == JsonVal::Kind::obj_v) {
+            if (auto* tls = ob.get("tls"); tls && tls->kind != JsonVal::Kind::null_v) {
+                if (tls->kind != JsonVal::Kind::obj_v) return std::unexpected("invalid tls block on " + p.tag);
                 if (auto* en = tls->get("enabled")) p.tls_enabled = en->as_bool(true);
+                if (p.protocol == ProxyProtocol::socks5 && p.tls_enabled)
+                    return std::unexpected("TLS over SOCKS5 is not supported: " + p.tag);
                 if (auto* sni = tls->get("server_name")) p.sni = sni->as_str();
                 if (auto* ins = tls->get("insecure")) p.skip_cert_verify = ins->as_bool(false);
-                if (auto* ca = tls->get("certificate_path")) p.ca_file = ca->as_str();
-                if (auto* pin = tls->get("certificate_sha256")) p.certificate_sha256 = pin->first_str();
-                if (p.certificate_sha256.empty())
-                    if (auto* pin = tls->get("certificate_public_key_sha256")) p.certificate_sha256 = pin->first_str();
+                if (auto ok = append_pin_list(tls->get("certificate_sha256"), p.certificate_sha256, "certificate_sha256"); !ok)
+                    return std::unexpected(ok.error());
+                if (auto ok = append_pin_list(tls->get("certificate_public_key_sha256"), p.certificate_sha256, "certificate_public_key_sha256"); !ok)
+                    return std::unexpected(ok.error());
                 if (auto* alpn = tls->get("alpn")) {
                     if (alpn->kind == JsonVal::Kind::arr_v) {
                         for (auto const& a : alpn->arr) if (auto s = a.as_str(); !s.empty()) p.alpn.push_back(std::move(s));
@@ -419,7 +436,7 @@ namespace provider::detail {
                     auto ol = lower_ascii(out);
                     auto target = (ol == "direct") ? "direct" : (ol == "block") ? "block" : sanitize_tag(out, "direct");
                     bool inv = r.get("invert") && r.get("invert")->as_bool();
-                    for (std::string_view k : {"domain", "domain_suffix", "domain_keyword", "domain_regex", "ip_cidr", "source_ip_cidr", "port", "port_range", "source_port", "source_port_range", "protocol", "process_name", "process_path", "package_name", "network", "rule_set", "dns_server_address", "dns_search_domain"}) {
+                    for (std::string_view k : {"domain", "domain_suffix", "domain_keyword", "domain_regex", "ip_cidr", "source_ip_cidr", "port", "port_range", "source_port", "source_port_range", "protocol", "process_name", "process_path", "package_name", "network", "rule_set"}) {
                         auto const* v = r.get(k);
                         if (!v) continue;
                         std::string kk(k);
@@ -428,28 +445,6 @@ namespace provider::detail {
                         if (v->kind == JsonVal::Kind::arr_v) { for (auto const& el : v->arr) emit(el.as_str()); }
                         else emit(v->as_str());
                     }
-                }
-            }
-        }
-        if (auto* dns = root->get("dns")) {
-            if (auto* srvs = dns->get("servers"); srvs && srvs->kind == JsonVal::Kind::arr_v) {
-                for (auto const& s : srvs->arr) {
-                    if (auto* a = s.get("address"); a && !a->as_str().empty()) {
-                        doc.dns_servers.push_back(a->as_str());
-                        continue;
-                    }
-                    auto ty = lower_ascii(s.get("type") ? s.get("type")->as_str() : std::string{});
-                    if (ty == "local" || ty == "dhcp" || ty == "mdns") { doc.dns_servers.push_back(ty); continue; }
-                    auto srv = s.get("server") ? s.get("server")->as_str() : std::string{};
-                    if (ty.empty() || srv.empty()) continue;
-                    std::string host = srv.contains(':') && !srv.starts_with('[') ? "[" + srv + "]" : srv;
-                    std::string port_s;
-                    if (auto* sp = s.get("server_port"); sp && sp->as_int() && *sp->as_int() > 0 && *sp->as_int() <= 65535)
-                        port_s = ":" + std::to_string(*sp->as_int());
-                    std::string path_s = (ty == "https" || ty == "h3") && s.get("path") ? s.get("path")->as_str() : std::string{};
-                    if (!path_s.empty() && path_s.front() != '/') path_s.insert(path_s.begin(), '/');
-                    if (ty == "udp" || ty == "tcp" || ty == "tls" || ty == "https" || ty == "quic" || ty == "h3")
-                        doc.dns_servers.push_back(ty + "://" + host + port_s + path_s);
                 }
             }
         }

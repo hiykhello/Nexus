@@ -204,15 +204,21 @@ shutdown-grace-ms 400
 control http-listen="127.0.0.1:{ctrl}" bearer-token-file="{token_file}" metrics=#true
 dns {{
     listen host="127.0.0.1" port={dns_port}
-    server "up" type="udp" host="127.0.0.1" port={dport}
+    servers {{
+        server "up" type="udp" host="127.0.0.1" port={dport}
+    }}
     final "up"
 }}
-inbound "mixed" type="mixed" {{
-    listen host="127.0.0.1" port={front}
-    authentication "none"
+inbounds {{
+  inbound "mixed" type="mixed" {{
+      listen host="127.0.0.1" port={front}
+      authentication "none"
+  }}
 }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{
     rulesets {{ "dyn" path="{rules}" format="kdl"; }}
     rules {{ - rule-set="dyn" to="reject"; }}

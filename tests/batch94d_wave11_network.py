@@ -22,12 +22,16 @@ def verify(binary, root):
         config = root / "server.kdl"
         config.write_text(f'''schema-version 1
 role "server"
-inbound "ss" type="shadowsocks" {{
-  listen host="127.0.0.1" port={port}
-  method "{method}"
-  key-file "{key}"
+inbounds {{
+  inbound "ss" type="shadowsocks" {{
+    listen host="127.0.0.1" port={port}
+    method "{method}"
+    key-file "{key}"
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         outbound = {"type": "shadowsocks", "server": "127.0.0.1", "server_port": port,

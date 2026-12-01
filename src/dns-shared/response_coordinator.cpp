@@ -81,6 +81,7 @@ namespace dns_shared {
     auto ResponseFlightOwner::stop() noexcept -> void { stopped_=true;for (auto& [id,entry]:active_) { group_.retire(entry->flight);entry->query.cancel(); } }
     auto ResponseFlightOwner::available() const noexcept -> bool { return !stopped_; }
     auto ResponseFlightOwner::drained() const noexcept -> bool { return active_.empty(); }
+    auto ResponseFlightOwner::cache_generation() const noexcept -> std::uint64_t { return cache_.generation(); }
     auto ResponseOperationTraits::delivered(FlightGroup& group,FlightGroup::Waiter const& waiter) -> std::optional<Delivery> {
         auto raw=group.result_raw(waiter);if (!raw) return {};
         auto now=Clock::now();

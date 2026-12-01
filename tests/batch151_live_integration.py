@@ -257,19 +257,29 @@ def suite_1_h2_proxy(nexus: pathlib.Path, d: pathlib.Path, echo_port: int, http_
     pw = write_pw(d / "h2.pw", "pw151")
     sp_port, cp_port = free_port(), free_port()
     sp = start_nexus(nexus, write_kdl(d / "s1s.kdl", f'''schema-version 1; role "server"
-inbound "h2-in" type="http" {{
-    listen host="127.0.0.1" port={sp_port}; authentication "password" username="u" password-file="{pw}"
-    tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}; http2 #true
+inbounds {{
+  inbound "h2-in" type="http" {{
+      listen host="127.0.0.1" port={sp_port}; authentication "password" username="u" password-file="{pw}"
+      tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}; http2 #true
+  }}
 }}
-outbound "direct" type="direct"; routing {{ final "direct"; }}
+outbounds {{
+  outbound "direct" type="direct";
+}}
+ routing {{ final "direct"; }}
 '''), sp_port, "s1_srv")
     cp = start_nexus(nexus, write_kdl(d / "s1c.kdl", f'''schema-version 1; role "client"
-inbound "s5" type="socks5" {{ listen host="127.0.0.1" port={cp_port}; authentication "none"; }}
-outbound "hc" type="http-connect" {{
-    http-version "h2"; server host="127.0.0.1" port={sp_port}; authentication username="u" password-file="{pw}"
-    tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}
+inbounds {{
+  inbound "s5" type="socks5" {{ listen host="127.0.0.1" port={cp_port}; authentication "none"; }}
 }}
-outbound "direct" type="direct"; routing {{ final "hc"; }}
+outbounds {{
+  outbound "hc" type="http-connect" {{
+      http-version "h2"; server host="127.0.0.1" port={sp_port}; authentication username="u" password-file="{pw}"
+      tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}
+  }}
+  outbound "direct" type="direct";
+}}
+ routing {{ final "hc"; }}
 '''), cp_port, "s1_cli")
     try:
         payload = os.urandom(65536 + 123)
@@ -293,12 +303,17 @@ def suite_2_auto_h1_fallback(nexus: pathlib.Path, d: pathlib.Path, echo_port: in
     h1_port, cp_port = free_port(), free_port()
     stop_ev = threading.Event(); run_h1_py_proxy(cert, key, h1_port, stop_ev)
     cp = start_nexus(nexus, write_kdl(d / "s2c.kdl", f'''schema-version 1; role "client"
-inbound "s5" type="socks5" {{ listen host="127.0.0.1" port={cp_port}; authentication "none"; }}
-outbound "hc" type="http-connect" {{
-    http-version "auto"; server host="127.0.0.1" port={h1_port}
-    tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}
+inbounds {{
+  inbound "s5" type="socks5" {{ listen host="127.0.0.1" port={cp_port}; authentication "none"; }}
 }}
-outbound "direct" type="direct"; routing {{ final "hc"; }}
+outbounds {{
+  outbound "hc" type="http-connect" {{
+      http-version "auto"; server host="127.0.0.1" port={h1_port}
+      tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}
+  }}
+  outbound "direct" type="direct";
+}}
+ routing {{ final "hc"; }}
 '''), cp_port, "s2_cli")
     try:
         payload = b"auto-alpn-http11-fallback-" * 200
@@ -316,19 +331,29 @@ def suite_3_h3_proxy_and_connect_udp(nexus: pathlib.Path, d: pathlib.Path, echo_
     pw = write_pw(d / "h3.pw", "h3sec")
     sp_port, cp_port = free_port(udp=True), free_port()
     sp = start_nexus(nexus, write_kdl(d / "s3s.kdl", f'''schema-version 1; role "server"
-inbound "h3-in" type="http" {{
-    listen host="127.0.0.1" port={sp_port}; authentication "password" username="u3" password-file="{pw}"
-    tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}; http2 #false; http3 #true; connect-udp #true
+inbounds {{
+  inbound "h3-in" type="http" {{
+      listen host="127.0.0.1" port={sp_port}; authentication "password" username="u3" password-file="{pw}"
+      tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}; http2 #false; http3 #true; connect-udp #true
+  }}
 }}
-outbound "direct" type="direct"; routing {{ final "direct"; }}
+outbounds {{
+  outbound "direct" type="direct";
+}}
+ routing {{ final "direct"; }}
 '''), None, "s3_srv")
     cp = start_nexus(nexus, write_kdl(d / "s3c.kdl", f'''schema-version 1; role "client"
-inbound "s5" type="socks5" {{ listen host="127.0.0.1" port={cp_port}; authentication "none"; }}
-outbound "hc" type="http-connect" {{
-    http-version "h3"; server host="127.0.0.1" port={sp_port}; authentication username="u3" password-file="{pw}"; udp #true
-    tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}
+inbounds {{
+  inbound "s5" type="socks5" {{ listen host="127.0.0.1" port={cp_port}; authentication "none"; }}
 }}
-outbound "direct" type="direct"; routing {{ final "hc"; }}
+outbounds {{
+  outbound "hc" type="http-connect" {{
+      http-version "h3"; server host="127.0.0.1" port={sp_port}; authentication username="u3" password-file="{pw}"; udp #true
+      tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}
+  }}
+  outbound "direct" type="direct";
+}}
+ routing {{ final "hc"; }}
 '''), cp_port, "s3_cli")
     try:
         tcp_msg = b"h3-connect-tcp-payload-" * 300
@@ -341,24 +366,34 @@ outbound "direct" type="direct"; routing {{ final "hc"; }}
 
 def naive_cli_kdl(port: int, srv_port: int, user: str, pw: pathlib.Path, cert: pathlib.Path, proto: str, pad: bool) -> str:
     return f'''schema-version 1; role "client"
-inbound "s5" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "nv" type="naive" {{
-    protocol "{proto}"; server host="127.0.0.1" port={srv_port}; authentication username="{user}" password-file="{pw}"
-    tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}; padding {"#true" if pad else "#false"}
+inbounds {{
+  inbound "s5" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
 }}
-outbound "direct" type="direct"; routing {{ final "nv"; }}
+outbounds {{
+  outbound "nv" type="naive" {{
+      protocol "{proto}"; server host="127.0.0.1" port={srv_port}; authentication username="{user}" password-file="{pw}"
+      tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}; padding {"#true" if pad else "#false"}
+  }}
+  outbound "direct" type="direct";
+}}
+ routing {{ final "nv"; }}
 '''
 
 def suite_4_naive_h2(nexus: pathlib.Path, d: pathlib.Path, echo_port: int, cert: pathlib.Path, key: pathlib.Path) -> None:
     pw = write_pw(d / "n2.pw", "naivepw")
     sp_port, c1_port, c2_port = free_port(), free_port(), free_port()
     sp = start_nexus(nexus, write_kdl(d / "s4s.kdl", f'''schema-version 1; role "server"
-inbound "naive-in" type="naive" {{
-    listen host="127.0.0.1" port={sp_port}; protocol "h2"
-    tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
-    authentication {{ user "alice" username="alice" password-file="{pw}"; }}; padding #true; fallback-status 404
+inbounds {{
+  inbound "naive-in" type="naive" {{
+      listen host="127.0.0.1" port={sp_port}; protocol "h2"
+      tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
+      authentication {{ user "alice" username="alice" password-file="{pw}"; }}; padding #true; fallback-status 404
+  }}
 }}
-outbound "direct" type="direct"; routing {{ final "direct"; }}
+outbounds {{
+  outbound "direct" type="direct";
+}}
+ routing {{ final "direct"; }}
 '''), sp_port, "s4_srv")
     p1 = start_nexus(nexus, write_kdl(d / "s4p.kdl", naive_cli_kdl(c1_port, sp_port, "alice", pw, cert, "h2", True)), c1_port, "s4_pad")
     p2 = start_nexus(nexus, write_kdl(d / "s4n.kdl", naive_cli_kdl(c2_port, sp_port, "alice", pw, cert, "h2", False)), c2_port, "s4_nopad")
@@ -384,12 +419,17 @@ def suite_5_naive_h3_and_both(nexus: pathlib.Path, d: pathlib.Path, echo_port: i
     pw = write_pw(d / "n3.pw", "h3pass")
     sp_port, c3_port, c2_port = free_dual_port(), free_port(), free_port()
     sp = start_nexus(nexus, write_kdl(d / "s5s.kdl", f'''schema-version 1; role "server"
-inbound "naive-both" type="naive" {{
-    listen host="127.0.0.1" port={sp_port}; protocol "both"
-    tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
-    authentication {{ user "bob" username="bob" password-file="{pw}"; }}; padding #true; fallback-status 200
+inbounds {{
+  inbound "naive-both" type="naive" {{
+      listen host="127.0.0.1" port={sp_port}; protocol "both"
+      tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
+      authentication {{ user "bob" username="bob" password-file="{pw}"; }}; padding #true; fallback-status 200
+  }}
 }}
-outbound "direct" type="direct"; routing {{ final "direct"; }}
+outbounds {{
+  outbound "direct" type="direct";
+}}
+ routing {{ final "direct"; }}
 '''), sp_port, "s5_srv")
     p3 = start_nexus(nexus, write_kdl(d / "s5h3.kdl", naive_cli_kdl(c3_port, sp_port, "bob", pw, cert, "h3", True)), c3_port, "s5_h3")
     p2 = start_nexus(nexus, write_kdl(d / "s5h2.kdl", naive_cli_kdl(c2_port, sp_port, "bob", pw, cert, "h2", True)), c2_port, "s5_h2")

@@ -10,6 +10,7 @@ export namespace platform {
     [[nodiscard]] auto open_physical_socket(bool ipv6, bool datagram, bool multipath,
         std::string const& network_namespace) noexcept -> std::expected<int, std::error_code>;
     auto close_unadopted_socket(int fd) noexcept -> void;
+    auto disable_udp_connreset(int fd) noexcept -> void;
 
     struct RoutingMarkFilter {
         std::uint32_t mark = 0, mask = 0xffffffffU;
@@ -217,6 +218,4 @@ export namespace platform {
         SocketDeadline deadline = SocketDeadline::max()) noexcept -> std::error_code;
     // Best-effort low-latency & dead-peer eviction tuning for interactive TCP sockets.
     auto tune_tcp_low_latency(int fd, std::uint32_t user_timeout_ms = 20000) noexcept -> void;
-    // Best-effort re-arm TCP_QUICKACK on Linux to avoid 40ms delayed-ACK stalls.
-    auto enable_tcp_quickack(int fd) noexcept -> void;
 }

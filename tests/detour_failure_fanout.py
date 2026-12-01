@@ -107,9 +107,13 @@ def main():
         text = f'''schema-version 1
 role "client"
 workers {args.workers}
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.port}; strategy "ipv4_only"; edns #true; disable-cache {"#true" if args.no_cache else "#false"}; }}
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.port}; }}; strategy "ipv4_only"; edns #true; disable-cache {"#true" if args.no_cache else "#false"}; }}
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 '''
         for index in reversed(range(16)):
             detour = f'detour "n{index - 1}";' if index else ""

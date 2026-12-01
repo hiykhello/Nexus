@@ -62,9 +62,13 @@ def scenario(root, protocol, workers, mode):
     config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-{outbound}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  {outbound}
+}}
 routing {{ final "edge"; }}
 ''')
     ready_r, ready_w = os.pipe()

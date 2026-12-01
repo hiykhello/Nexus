@@ -5,7 +5,7 @@ version = "0.1.0"
 # Configuration and rule-file parsing share the rule model and its Glaze
 # adapter; this member owns those modules independently of the proxy runtime.
 [dependencies]
-nexus.glaze-kdl = "=0.1.1"
+nexus.glaze-kdl = "=0.1.2"
 containers = { path = "../containers" }
 crypto = { path = "../crypto" }
 functional = { path = "../functional" }

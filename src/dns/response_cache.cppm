@@ -17,6 +17,7 @@ export namespace dns {
         containers::IntrusiveLruTable<Entry> entries_;
         std::size_t capacity_,byte_capacity_,total_bytes_=0;
         std::uint64_t generation_=1,next_=0,last_now_=0;
+        std::atomic<std::uint64_t> visible_generation_{1};
         static auto same(CacheKey const& a,CacheKey const& b) noexcept -> bool {
             return a.view==b.view && a.type==b.type && a.name==b.name;
         }
@@ -79,6 +80,7 @@ export namespace dns {
             : capacity_(std::min<std::size_t>(capacity,4096)),byte_capacity_(byte_capacity) {}
         ResponseCache(ResponseCache const&)=delete;
         auto operator=(ResponseCache const&) -> ResponseCache& = delete;
+        [[nodiscard]] auto generation() const noexcept -> std::uint64_t { return visible_generation_.load(std::memory_order_acquire); }
         [[nodiscard]] auto begin(CacheKey key,bool sent_edns=false) -> std::expected<CacheToken,CacheError> {
             if (!normalize(key)) return std::unexpected(CacheError::invalid_key);
             auto const h=entry_hash(key,sent_edns);
@@ -165,7 +167,7 @@ export namespace dns {
         auto clear() -> std::expected<void,CacheError> {
             std::lock_guard lock(mutex_);
             if (generation_==std::numeric_limits<std::uint64_t>::max()) return std::unexpected(CacheError::generation_exhausted);
-            ++generation_;pending_.clear();entries_.clear();total_bytes_=0;return {};
+            ++generation_;visible_generation_.store(generation_,std::memory_order_release);pending_.clear();entries_.clear();total_bytes_=0;return {};
         }
     };
 }

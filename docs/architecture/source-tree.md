@@ -26,14 +26,14 @@ Nexus/
 │   ├── dns/                  # dns（DNS 视图、UDP/TCP/DoH 查询与 FakeIP 支持）
 │   ├── dns-shared/           # dns-group-core（共享 DNS 缓存核心与视图协调器）
 │   ├── tun/                  # tun（包栈、TCP/UDP 与 TUN 驱动）
-│   ├── relay/                # proxy-runtime（入站/出站分发、会话接管与服务端运行时）
+│   ├── relay/                # relay-runtime（入站/出站分发、会话接管与服务端运行时）
 │   ├── udp-runtime/          # ss-udp-runtime（SS-2022 UDP 入站生命周期管理）
 │   ├── udp-shared/           # dns-group-udp（UDP 运行时共享 DNS 适配）
 │   ├── endpoint/             # wireguard-endpoint（WireGuard / Tailscale 等端点装配）
-│   └── ...                   # 各协议、状态、日志、TLS/QUIC 与 CLI/C ABI 工具子目录
+│   └── ...                   # 各协议、传输、provider、service、状态、日志、TLS/QUIC 与 CLI/C ABI 工具子目录
 ├── tests/                    # 核心单元/夹具源码、test.* 测试模块、deps-tests（tests/deps/）及验证脚本
-├── mcpp/                     # 独立构建视图与多平台消费者包（epoll/host-consumer/android-arm64/darwin-arm64/ios-arm64/windows-x64）
-├── scripts/                  # 代码行数检查、QUIC/BoringSSL/nghttp2 生成、XCFramework 与构建辅助脚本
+├── mcpp/                     # 独立构建视图与多平台消费者包（epoll/linux-musl-mimalloc/host-consumer/android-arm64/darwin-arm64/ios-arm64/windows-x64）
+├── scripts/                  # 代码行数检查、QUIC/BoringSSL/nghttp2/Corosio 生成、Web 控制台嵌入、XCFramework 与构建打包脚本
 ├── desktop/                  # Linux/macOS/Windows 桌面端与 Slint UI、C++ 桥接及 Desktop CTest
 ├── android/                  # Android App 与 Kotlin CoreBridge
 ├── apple/                    # macOS/iOS Swift Package（NexusCoreBridge，含 EmbeddedCoreBridge）及测试
@@ -55,8 +55,8 @@ Nexus/
    - `encoding`（`src/encoding/`）：提供 `encoding.base64`、`encoding.base64_key`、`encoding.endian`、`encoding.hex` 与 `encoding.json`，供规则、WebSocket、配置与代理会话统一导入。
 3. **平台抽象包（`platform`，`src/platform/`）**：提供 `platform.ip_address`、`platform.os_fs`、`platform.process_owner`、`platform.unix_socket`（非 Windows 条件编译）、Netlink/resolved（`platform.netlink_abi` / `platform.dbus_wire` / `platform.resolved_bus`）与各平台 TUN/批量 UDP 后端适配。
 4. **核心运行时与协议目录**：
-   - 协议与基础设施模块（归属 `src/`，`protocols` 包）：`acme/`、`anytls/`、`config/`、`control_api/`、`coro/`、`grpc/`、`http/`、`http2/`、`httpupgrade/`、`hysteria2/`、`logging/`、`masque/`、`memory/`、`naive/`、`net/`、`ntp/`、`openconnect/`、`openvpn/`、`packet/`、`quic/`、`reality/`、`rulefile/`、`shadowsocks/`、`shadowtls/`、`snell/`、`sniff/`、`socks5/`、`ssh/`、`state/`、`tailscale/`、`tcp/`、`tls/`、`tools/`、`trojan/`、`tuic/`、`udp/`、`uot/`、`vision/`、`vless/`、`websocket/`、`wireguard/`、`xhttp/`、`xudp/`。
-   - 上层引擎与装配：`crypto`、`policy`、`dns`、`tun`、`proxy-runtime`、`ss-udp-runtime`、`wireguard-endpoint` 与 `src/tools/`（含 `core_c_api.cpp`）。
+   - 协议与基础设施模块（归属 `src/`，`protocols` 包）：`anytls/`、`config/`、`control_api/`、`coro/`、`http/`、`http2/`、`hysteria2/`、`logging/`、`masque/`、`memory/`、`naive/`、`net/`、`openconnect/`、`openvpn/`、`packet/`、`provider/`、`quic/`、`reality/`、`rulefile/`、`service/`（ACME/NTP/DERP 等）、`shadowsocks/`、`shadowtls/`、`snell/`、`sniff/`、`socks5/`、`ssh/`、`state/`、`tailscale/`、`tcp/`、`tls/`、`tools/`、`transport/`（`grpc/`、`httpupgrade/`、`mux/`、`websocket/`、`xhttp/`）、`trojan/`、`tuic/`、`udp/`、`uot/`、`vision/`、`vless/`、`wireguard/`、`xudp/`。
+   - 上层引擎与装配：`crypto`、`policy`、`dns`、`tun`、`relay-runtime`、`ss-udp-runtime`、`wireguard-endpoint` 与 `src/tools/`（含 `core_c_api.cpp`）。
 
 ---
 

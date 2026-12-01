@@ -1,11 +1,5 @@
 // SOCKS5 UDP tunnel sender and reader coroutine tasks.
 module;
-#ifdef NEXUS_TEST_UOT_WRITE_RACE
-#include <cerrno>
-#include <cstdlib>
-#include <fcntl.h>
-#include <unistd.h>
-#endif
 
 module relay;
 import :session_udp_alias_tunnel;
@@ -22,7 +16,6 @@ import xudp;
 import xudp.client_io;
 
 namespace relay::session_udp_detail {
-#ifdef NEXUS_ENABLE_SOCKS_UDP
     auto uot_sender(Session& session, io::io_context& context, socks5::UdpIngress& ingress, UotState& state)
         -> capy::task<capy::results<>> {
         using namespace std::chrono_literals;
@@ -179,22 +172,6 @@ namespace relay::session_udp_detail {
                     credit->complete(packet->packet.data.size());
                     session.count_traffic(true, packet->packet.data.size());
                 }
-#ifdef NEXUS_TEST_UOT_WRITE_RACE
-                // Hold the authorization transaction open after the peer can
-                // receive the frame, making the reply/write race reproducible.
-                if (auto gate = std::getenv("NEXUS_TEST_UOT_WRITE_RACE")) {
-                    auto fd = std::atoi(gate);
-                    (void)::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
-                    char release;
-                    while (!session.closed) {
-                        auto n = ::read(fd, &release, 1);
-                        if (n == 1) { if (release == 'f') sent = false; break; }
-                        if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) { sent = false; break; }
-                        auto [error] = co_await io::delay(1ms);
-                        if (error) { sent = false; break; }
-                    }
-                }
-#endif
                 sent = sent && !session.closed && Clock::now() < *state.active_deadline;
                 (void)slot.authorization.finish(*token, sent);
                 if (!sent || session.closed) { session.close(); break; }
@@ -250,5 +227,4 @@ namespace relay::session_udp_detail {
             }
         } catch (...) { session.close(); throw; }
     }
-#endif
 }

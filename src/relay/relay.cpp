@@ -14,9 +14,6 @@ module;
 #include <boost/corosio/ipv6_address.hpp>
 #include <boost/corosio/timeout.hpp>
 #include <boost/corosio/udp_socket.hpp>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <cerrno>
 
 module relay;
 import proxy.v4;
@@ -99,7 +96,7 @@ namespace relay {
             co_await (borrowed_naive_inbound ? *borrowed_naive_inbound : naive_inbound)(*session,context,policy);
             co_return;
         }
-        if (inbound_type==Inbound::http && (http_modern_tcp_enabled || borrowed_http_modern_inbound)) {
+        if (inbound_type==Inbound::http && http_modern_tcp_enabled) {
             co_await (borrowed_http_modern_inbound ? *borrowed_http_modern_inbound : http_modern_inbound)(*session,context,policy);
             co_return;
         }
@@ -119,7 +116,6 @@ namespace relay {
         co_await handshake(*session,context,policy,mode,credentials);
     }
 
-#ifdef NEXUS_DNS_SHARED
     auto Server::bind_shared_dns(SharedDnsGeneration& generation,std::size_t group,std::size_t reader_base)
         -> std::expected<void,std::error_code> {
         if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
@@ -154,7 +150,17 @@ namespace relay {
         dns_profiles=std::move(profiles); dns_optimistic=routing.optimistic_cache_seconds!=0;
         return {};
     }
+
+    auto Server::clear_dns_caches() noexcept -> void {
+        auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        auto now_ms=ms<0 ? std::uint64_t{0} : static_cast<std::uint64_t>(ms);
+        if (dns_group) (void)dns_group->clear(now_ms);
+#ifdef NEXUS_DNS_RESPONSE
+        if (dns_response_cache) (void)dns_response_cache->clear();
 #endif
+        if (dns_wire_clear_epoch) dns_wire_clear_epoch->fetch_add(1,std::memory_order_release);
+    }
 
 #ifdef NEXUS_ENABLE_FAKEIP
     auto Server::protects_fakeip(std::span<std::uint8_t const> address) const -> bool {
@@ -272,10 +278,8 @@ namespace relay {
             return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         this->dns_routing=std::move(routing);
         this->dns.reset();
-#ifdef NEXUS_DNS_SHARED
         dns_coordinator=nullptr; dns_view_registry=nullptr; dns_profiles.clear();
         dns_group=nullptr; dns_local_registry=nullptr; owned_dns_generation.reset();
-#endif
         return {};
     }
 
@@ -313,24 +317,6 @@ namespace relay {
         return index;
 #else
         (void)host; (void)port; (void)uuid_file; (void)server_name; (void)ca_file; (void)key_exchange; (void)bootstrap; (void)reality; (void)vision; (void)timeout_ms; (void)tcp_options; (void)transport; (void)grpc; (void)fast_open; (void)fingerprint; (void)record_size_limit; (void)packetaddr; (void)fixed_udp; (void)xhttp; (void)pins; (void)ech; (void)tls_fragment; (void)alpn;
-        return std::unexpected("VLESS outbound is not yet available in this build");
-#endif
-    }
-    auto Server::prepare_vless(std::string_view host, std::uint16_t port, std::string_view uuid_file,
-                               std::string_view server_name, std::string_view ca_file, TlsKeyExchange key_exchange, std::optional<std::size_t> bootstrap, std::optional<Reality> reality, bool vision, std::uint32_t timeout_ms,TcpSocketOptions tcp_options,std::optional<HttpUpgradeTransport> transport,std::optional<GrpcTransport> grpc,bool fast_open,TlsFingerprint fingerprint,std::optional<std::uint16_t> record_size_limit,bool packetaddr,bool fixed_udp) -> std::expected<void, std::string> {
-        if (this->running || (this->listener && this->listener->is_open()) || !this->sessions.empty() || !this->workers.empty())
-            return std::unexpected("stop the server before changing the outbound");
-#ifdef NEXUS_ENABLE_VLESS
-        if (bootstrap && (!this->dns_routing || *bootstrap>=this->dns_routing->resolver_count())) return std::unexpected("invalid bootstrap resolver");
-        auto factory=make_vless_factory(host,port,uuid_file,server_name,ca_file,key_exchange,bootstrap,reality,vision,timeout_ms,tcp_options,std::move(transport),std::move(grpc),fast_open,fingerprint,record_size_limit,packetaddr,fixed_udp);
-        if (!factory) return std::unexpected(factory.error());
-        std::vector<TunnelFactory> factories;
-        factories.push_back(std::move(*factory));
-        this->outbounds=std::move(factories);
-        this->max_bootstrap_index=bootstrap;
-        return set_route({},RuleFormat::kdl,RouteAction::block,RouteAction::vless);
-#else
-        (void)host; (void)port; (void)uuid_file; (void)server_name; (void)ca_file; (void)key_exchange; (void)bootstrap; (void)reality; (void)vision; (void)timeout_ms; (void)tcp_options; (void)transport; (void)grpc; (void)fast_open; (void)fingerprint; (void)record_size_limit; (void)packetaddr; (void)fixed_udp;
         return std::unexpected("VLESS outbound is not yet available in this build");
 #endif
     }

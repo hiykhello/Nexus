@@ -2,6 +2,7 @@ export module net.lazy_readers;
 import std;
 import capy;
 import containers.lru_slab;
+import containers.swiss_group;
 
 export namespace net {
     struct SlotSelection {
@@ -12,11 +13,7 @@ export namespace net {
     namespace detail {
         struct RouteSlotHash {
             auto operator()(std::uint64_t k) const noexcept -> std::size_t {
-                k ^= k >> 33;
-                k *= 0xff51afd7ed558ccdull;
-                k ^= k >> 33;
-                k *= 0xc4ceb9fe1a85ec53ull;
-                return static_cast<std::size_t>(k ^ (k >> 33));
+                return static_cast<std::size_t>(containers::fast_hash_u64(k));
             }
         };
 
@@ -30,9 +27,6 @@ export namespace net {
         template<class Peer>
         struct FixedPeerKeyHash {
             auto operator()(FixedPeerKey<Peer> const& k) const noexcept -> std::size_t {
-                std::uint64_t h = 14695981039346656037ull;
-                auto mix = [&](std::uint64_t v) noexcept { h = (h ^ v) * 1099511628211ull; };
-                mix(static_cast<std::uint64_t>(k.route));
                 std::uint8_t fam = 0;
                 bool is_v6 = false;
                 if constexpr (requires { k.peer.family; }) {
@@ -42,15 +36,11 @@ export namespace net {
                     fam = k.peer.address_type;
                     is_v6 = fam == 4;
                 }
-                mix((static_cast<std::uint64_t>(fam) << 16) | k.peer.port);
-                std::uint64_t a = 0, b = 0;
-                std::memcpy(&a, k.peer.address.data(), 8);
-                mix(a);
-                if (is_v6) {
-                    std::memcpy(&b, k.peer.address.data() + 8, 8);
-                    mix(b);
-                }
-                return static_cast<std::size_t>(h ^ (h >> 32));
+                auto h = containers::mul_mix64(
+                    containers::fast_hash_u64(static_cast<std::uint64_t>(k.route)),
+                    containers::fast_hash_u64((static_cast<std::uint64_t>(fam) << 16) | k.peer.port));
+                return static_cast<std::size_t>(containers::mul_mix64(
+                    h, containers::fast_hash_bytes(std::span<std::uint8_t const>(k.peer.address.data(), is_v6 ? 16u : 8u))));
             }
         };
 

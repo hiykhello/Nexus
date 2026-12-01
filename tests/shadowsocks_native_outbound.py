@@ -14,7 +14,8 @@ import time
 from detour_network import running
 from dns_rule_support import Echo, nexus_process, proxy_client, udp_client
 from shadowsocks_identity_network import DatagramTap, material, transfer
-from udp_bind_port_network import FAMILIES, REVISION, config, different_port, reserve_port, wire
+from singbox_version import require_singbox_version
+from udp_bind_port_network import FAMILIES, config, different_port, reserve_port, wire
 
 
 class ReplyTap(DatagramTap):
@@ -216,7 +217,7 @@ def main():
     parser.add_argument("binary", type=Path)
     options = parser.parse_args()
     binary = options.binary.resolve(strict=True)
-    assert REVISION in subprocess.check_output(["sing-box", "version"], text=True)
+    require_singbox_version()
     cases = (
         ("aes", 16, {"fixed_port": True}),
         ("aes", 32, {"ordered": True, "outer_ipv6": True}),

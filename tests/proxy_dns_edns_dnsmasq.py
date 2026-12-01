@@ -57,9 +57,13 @@ with tempfile.TemporaryDirectory(prefix="nexus-edns-dnsmasq-") as directory:
                 config = pathlib.Path(directory) / "proxy.kdl"
                 config.write_text(f'''schema-version 1
 role "client"
-dns {{ server "upstream" type="{transport}" host="127.0.0.1" port={dns_port}; strategy "ipv4_only"; edns #true; }}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={proxy_port}; authentication "none"; }}
-outbound "direct" type="direct"
+dns {{ servers {{ server "upstream" type="{transport}" host="127.0.0.1" port={dns_port}; }}; strategy "ipv4_only"; edns #true; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={proxy_port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
                 env = os.environ.copy()

@@ -24,12 +24,16 @@ def vless_proxy(directory, upstream_port, rule_action=None):
     config.write_text(f'''schema-version 1
 role "client"
 workers {PROXY_WORKERS}
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{
-  server host="127.0.0.1" port={upstream_port}
-  authentication {{ uuid-file "{directory / 'user.uuid'}"; }}
-  tls {{ server-name "server.example"; ca-file "{directory / 'root.pem'}"; verify #true; }}
+inbounds {{
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{
+    server host="127.0.0.1" port={upstream_port}
+    authentication {{ uuid-file "{directory / 'user.uuid'}"; }}
+    tls {{ server-name "server.example"; ca-file "{directory / 'root.pem'}"; verify #true; }}
+  }}
 }}
 routing {{ {routing} }}
 ''')

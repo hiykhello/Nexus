@@ -345,5 +345,86 @@ auto main() -> int {
         if (d::rewrite_response(malformed, 1, 42) || malformed.wire != before || malformed.records[0].ttl != 59) return 216;
         if (!d::rewrite_response(owned, 0x1234, {}) || owned.records[0].ttl != 42 || owned.wire[0] != 0x12 || owned.wire[1] != 0x34) return 217;
     }
+#ifdef NEXUS_DNS_RESPONSE
+    {
+        auto make_raw_reply = [](std::string_view name, std::uint16_t qtype, std::uint8_t rcode,
+            std::span<std::uint8_t const> rdata = {}) -> d::Response {
+            auto q = d::make_query(0x5555, {std::string(name), qtype});
+            auto wire = *q;
+            wire[2] = 0x81; wire[3] = static_cast<std::uint8_t>(0x80 | rcode);
+            if (!rdata.empty()) {
+                wire[7] = 1;
+                wire.insert(wire.end(), {0xc0, 0x0c, static_cast<std::uint8_t>(qtype >> 8), static_cast<std::uint8_t>(qtype),
+                    0, 1, 0, 0, 0, 60, static_cast<std::uint8_t>(rdata.size() >> 8), static_cast<std::uint8_t>(rdata.size())});
+                wire.insert(wire.end(), rdata.begin(), rdata.end());
+            }
+            return *d::parse_owned_response(std::move(wire), 0x5555, {std::string(name), qtype});
+        };
+        ::policy::DnsRule eval; eval.match_all = true; eval.action = ::policy::DnsAction::evaluate; eval.server = 0;
+        ::policy::DnsRule resp; resp.match_all = true; resp.match_response = true; resp.action = ::policy::DnsAction::respond;
+        resp.response = ::policy::ResponseCondition{.address = ::policy::ResponsePrefix{{10, 0, 0, 0}, 4, 8}};
+        ::policy::DnsRule fallback; fallback.match_all = true; fallback.action = ::policy::DnsAction::route; fallback.server = 1;
+        std::array pat_a{eval, resp, fallback};
+        for (auto& r : pat_a) if (!d::normalize_response_rule(r, 2)) return 220;
+        // Clean NODATA for AAAA records nodata_ip_server == 0
+        {
+            d::ResponseWalk walk(pat_a, 1);
+            auto s1 = walk.next("v4only.test", 28);
+            if (!s1 || s1->action != ::policy::DnsAction::evaluate) return 221;
+            if (!walk.evaluated(make_raw_reply("v4only.test", 28, 0))) return 222;
+            auto s2 = walk.next("v4only.test", 28);
+            if (!s2 || s2->action != ::policy::DnsAction::route || s2->server != 1 || walk.nodata_ip_server() != std::optional<std::size_t>{0}) return 223;
+        }
+        // NXDOMAIN does NOT set nodata_ip_server
+        {
+            d::ResponseWalk walk(pat_a, 1);
+            (void)walk.next("nx.test", 28);
+            if (!walk.evaluated(make_raw_reply("nx.test", 28, 3))) return 224;
+            auto s2 = walk.next("nx.test", 28);
+            if (!s2 || s2->action != ::policy::DnsAction::route || walk.nodata_ip_server().has_value()) return 225;
+        }
+        // Non-empty IP mismatch does NOT set nodata_ip_server
+        {
+            d::ResponseWalk walk(pat_a, 1);
+            (void)walk.next("foreign.test", 28);
+            std::array<std::uint8_t, 16> v6{0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+            if (!walk.evaluated(make_raw_reply("foreign.test", 28, 0, v6))) return 226;
+            auto s2 = walk.next("foreign.test", 28);
+            if (!s2 || s2->action != ::policy::DnsAction::route || walk.nodata_ip_server().has_value()) return 227;
+        }
+        // Matched respond sets selected_server == 0
+        {
+            d::ResponseWalk walk(pat_a, 1);
+            (void)walk.next("v4only.test", 1);
+            std::array<std::uint8_t, 4> v4{10, 1, 2, 3};
+            if (!walk.evaluated(make_raw_reply("v4only.test", 1, 0, v4))) return 228;
+            auto s2 = walk.next("v4only.test", 1);
+            if (!s2 || s2->action != ::policy::DnsAction::respond || walk.selected_server() != std::optional<std::size_t>{0} || walk.nodata_ip_server().has_value()) return 229;
+        }
+        // Inverted Pattern B (route fallback when NOT matching IP) also sets nodata_ip_server on NODATA
+        {
+            auto inv = resp; inv.action = ::policy::DnsAction::route; inv.server = 1; inv.invert = true;
+            ::policy::DnsRule accept; accept.match_all = true; accept.match_response = true; accept.action = ::policy::DnsAction::respond;
+            std::array pat_b{eval, inv, accept};
+            for (auto& r : pat_b) if (!d::normalize_response_rule(r, 2)) return 230;
+            d::ResponseWalk walk(pat_b, 1);
+            (void)walk.next("v4only.test", 28);
+            if (!walk.evaluated(make_raw_reply("v4only.test", 28, 0))) return 231;
+            auto s2 = walk.next("v4only.test", 28);
+            if (!s2 || s2->action != ::policy::DnsAction::route || walk.nodata_ip_server() != std::optional<std::size_t>{0}) return 232;
+        }
+        // Domain-mismatched IP rule does NOT set nodata_ip_server
+        {
+            auto other = resp; other.match_all = false; other.domain = "other.test";
+            std::array pat_c{eval, other, fallback};
+            for (auto& r : pat_c) if (!d::normalize_response_rule(r, 2)) return 233;
+            d::ResponseWalk walk(pat_c, 1);
+            (void)walk.next("site.test", 28);
+            if (!walk.evaluated(make_raw_reply("site.test", 28, 0))) return 234;
+            auto s2 = walk.next("site.test", 28);
+            if (!s2 || s2->action != ::policy::DnsAction::route || walk.nodata_ip_server().has_value()) return 235;
+        }
+    }
+#endif
     std::println("DNS query, EDNS/ECS, response walk and rewrite passed");
 }

@@ -1,5 +1,6 @@
 module udp;
 import std;
+import containers.swiss_group;
 import functional;
 import utility;
 
@@ -25,21 +26,9 @@ namespace udp {
 
     template <typename Endpoint>
     auto BasicFlowTable<Endpoint>::hash_endpoint(Endpoint const& ep) noexcept -> std::size_t {
-        std::uint64_t h = 14695981039346656037ull;
-        auto mix = [&](std::uint64_t v) noexcept { h = (h ^ v) * 1099511628211ull; };
-        if constexpr (sizeof(ep.address) == 4) {
-            std::uint32_t a = 0;
-            std::memcpy(&a, ep.address.data(), 4);
-            mix(a);
-        } else {
-            std::uint64_t a0 = 0, a1 = 0;
-            std::memcpy(&a0, ep.address.data(), 8);
-            std::memcpy(&a1, ep.address.data() + 8, 8);
-            mix(a0);
-            mix(a1);
-        }
-        mix(ep.port);
-        return static_cast<std::size_t>(h ^ (h >> 32));
+        return static_cast<std::size_t>(containers::mul_mix64(
+            containers::fast_hash_bytes(std::span<std::uint8_t const>(ep.address)),
+            containers::fast_hash_u64(ep.port)));
     }
 
     template <typename Endpoint>

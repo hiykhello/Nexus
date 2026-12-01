@@ -182,12 +182,7 @@ namespace config {
         }
         if (!listen || !auth || !tls) return error(label+" inbound requires listen, authentication and TLS");
         if (mode==Inbound::hysteria2) {
-            Hysteria2Inbound hy2{std::move(config),{},std::move(listen_host),listen_address};
-            hy2.certificate_provider=hy2.connection.certificate_provider;
-            hy2.ech_key_file=hy2.connection.ech_key_file;
-            hy2.alpn=hy2.connection.alpn;
-            hy2.cert_hot_reload=hy2.connection.cert_hot_reload;
-            result.hysteria2=std::move(hy2);
+            result.hysteria2=Hysteria2Inbound{std::move(config),{},std::move(listen_host),listen_address};
         } else if (mode==Inbound::anytls) result.anytls=std::move(config);
         else result.trojan=std::move(config);
         return result;

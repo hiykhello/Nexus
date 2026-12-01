@@ -101,7 +101,6 @@ export namespace tcp {
         [[nodiscard]] auto reclaim(ConnectionId id, std::uint64_t now) -> std::expected<bool, TableError>;
         [[nodiscard]] auto abort(ConnectionId id) noexcept -> bool;
         [[nodiscard]] auto size() const noexcept -> std::size_t { return active_count_; }
-        auto admission_limit(std::size_t limit) noexcept -> void { limit_ = std::min(limit, hard_limit_); }
     };
 
     using ConnectionTable = BasicConnectionTable<PassiveConnection, packet::Address4, packet::Tcp4View, Target4, Endpoints4>;

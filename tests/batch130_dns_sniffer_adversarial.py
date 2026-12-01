@@ -209,19 +209,27 @@ def test_suite(binary: Path):
                 cfg.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "fwd-raw" type="fixed-tcp" {{ listen host="127.0.0.1" port={fwd_raw}; target host="127.0.0.1" port={raw_port}; }}
-inbound "fwd-tls" type="fixed-tcp" {{ listen host="127.0.0.1" port={fwd_tls}; target host="127.0.0.1" port={tls_port}; }}
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={mixed_port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+inbounds {{
+  inbound "fwd-raw" type="fixed-tcp" {{ listen host="127.0.0.1" port={fwd_raw}; target host="127.0.0.1" port={raw_port}; }}
+  inbound "fwd-tls" type="fixed-tcp" {{ listen host="127.0.0.1" port={fwd_tls}; target host="127.0.0.1" port={tls_port}; }}
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={mixed_port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 dns {{
     listen host="127.0.0.1" port={dns_port}
-    server "good" type="udp" host="127.0.0.1" port={good_dns.port}
-    server "blackhole" type="udp" host="127.0.0.1" port={bad_port}
-    server "tc-spoof" type="udp" host="127.0.0.1" port={tc_port}
-    rule domain-suffix="race.test" action="evaluate" server="blackhole" tag="slow" timeout-ms=120
-    rule domain-suffix="race.test" action="route" server="good"
-    rule domain-suffix="tc.test" action="route" server="tc-spoof"
+    servers {{
+        server "good" type="udp" host="127.0.0.1" port={good_dns.port}
+        server "blackhole" type="udp" host="127.0.0.1" port={bad_port}
+        server "tc-spoof" type="udp" host="127.0.0.1" port={tc_port}
+    }}
+    rules {{
+        - domain-suffix="race.test" action="evaluate" server="blackhole" tag="slow" timeout-ms=120
+        - domain-suffix="race.test" action="route" server="good"
+        - domain-suffix="tc.test" action="route" server="tc-spoof"
+    }}
     final "good"
     strategy "ipv4_only"
     disable-cache #true

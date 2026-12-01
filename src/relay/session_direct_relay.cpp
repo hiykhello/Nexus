@@ -23,12 +23,13 @@ namespace relay::session_detail {
             if (upstream && allow_splice && (!session.direct_tcp_options || !session.direct_tcp_options->configured()))
                 platform::tune_tcp_low_latency(initial_out_fd);
 
-            std::array<std::uint8_t, 16384> small_buf;
+            // Keep the coroutine frame <= 16 KiB so it fits mimalloc's 16 KiB bin.
+            std::array<std::uint8_t, 14336> small_buf;
             DirectBufferPool::Lease large_buf;
             std::size_t total_bytes = 0;
             std::size_t burst_bytes = 0;
             std::size_t since_yield = 0;
-            bool try_nonblock_read = upstream;
+            bool try_nonblock_read = false;
 
             constexpr std::size_t kPromoteLargeBytes = 64 * 1024;
             constexpr std::size_t kPromoteSpliceBytes = 16 * 1024;
@@ -79,6 +80,8 @@ namespace relay::session_detail {
                         session.mark_half_closed();
                         (void)output.shutdown(io::shutdown_send);
                         co_return DirectOutcome::done_eof;
+                    } else {
+                        try_nonblock_read = (static_cast<std::size_t>(received) == cap);
                     }
                 }
                 if (need_async_read) {
@@ -92,7 +95,7 @@ namespace relay::session_detail {
                     }
                     if (ec || session.closed) co_return DirectOutcome::failed;
                     received = static_cast<ssize_t>(n);
-                    try_nonblock_read = true;
+                    try_nonblock_read = (n == cap);
                 }
 
                 std::optional<std::vector<std::uint8_t>> shaped;
@@ -175,7 +178,7 @@ namespace relay::session_detail {
         auto outcome = co_await relay_direct_buffered(session, upstream, true);
         if (outcome != DirectOutcome::promote_splice)
             co_return outcome == DirectOutcome::done_eof;
-        // 16 KiB small_buf frame is destroyed before relay_splice begins.
+        // Buffered small_buf frame (<= 16 KiB) is destroyed before relay_splice begins.
         auto transferred = co_await relay_splice(session, upstream, true);
         if (transferred.has_value()) co_return *transferred;
         if (session.closed) co_return false;

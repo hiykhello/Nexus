@@ -1,11 +1,9 @@
 module;
 #include <cerrno>
-#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/uio.h>
-#include <unistd.h>
 export module logging.fd;
 import std;
 import logging.sink;

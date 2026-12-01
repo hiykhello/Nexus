@@ -55,12 +55,16 @@ def trojan_server(binary, root, direct_address=None):
     config = root / "trojan.kdl"
     config.write_text(f'''schema-version 1
 role "server"
-inbound "edge" type="trojan" {{
-    listen host="127.0.0.1" port={port}
-    authentication {{ user "test" password-file="{password}"; }}
-    tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
+inbounds {{
+  inbound "edge" type="trojan" {{
+      listen host="127.0.0.1" port={port}
+      authentication {{ user "test" password-file="{password}"; }}
+      tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
+  }}
 }}
-{direct}
+outbounds {{
+  {direct}
+}}
 routing {{ final "direct"; }}
 ''')
     with running([binary, "run", "--config", str(config)], port, root / "trojan.log"):

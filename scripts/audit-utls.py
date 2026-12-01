@@ -123,7 +123,7 @@ def load_upstream_utls(utls_dir: Path | None, fetch: bool) -> tuple[str, str, st
     dirs: list[Path] = [utls_dir] if utls_dir else []
     if not dirs:
         gopath = Path(os.environ.get("GOPATH", Path.home() / "go"))
-        for pat in ("pkg/mod/github.com/refraction-networking/utls@*", "pkg/mod/github.com/metacubex/utls@*"):
+        for pat in ("pkg/mod/github.com/refraction-networking/utls@*",):
             dirs.extend(Path(p) for p in glob.glob(str(gopath / pat)))
     dirs = [d for d in dirs if (d / "u_common.go").exists() and (d / "u_parrots.go").exists()]
     if not dirs:

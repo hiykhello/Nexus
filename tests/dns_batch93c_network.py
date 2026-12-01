@@ -61,34 +61,40 @@ def views(binary, root):
         config = root / "view.kdl"
         front = free_port()
         outbounds = f'''
-outbound "direct" type="direct"
-outbound "edge" type="http-connect" {{
-    server host="HOST" port={peer.server_address[1]}
-    domain-resolver "RESOLVER"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="http-connect" {{
+      server host="HOST" port={peer.server_address[1]}
+      domain-resolver "RESOLVER"
+  }}
 }}
 routing {{ final "edge"; }}
 '''
         dns = f'''
 dns {{
-    server "matched" type="udp" host="127.0.0.1" port={matched.port}
-    server "fallback" type="udp" host="127.0.0.1" port={fallback.port}
-    server "default" type="udp" host="127.0.0.1" port={default.port}
-    rule domain="matched.test" server="matched"
+    servers {{
+        server "matched" type="udp" host="127.0.0.1" port={matched.port}
+        server "fallback" type="udp" host="127.0.0.1" port={fallback.port}
+        server "default" type="udp" host="127.0.0.1" port={default.port}
+    }}
+    rules {{
+        - domain="matched.test" server="matched"
+    }}
     view "dial" final="fallback"
     final "default"
     strategy "ipv4_only"
 }}
 '''
-        base = 'schema-version 1\nrole "client"\nlog { privacy "verbose"; }\n' + listener(front)
+        base = 'schema-version 1\nrole "client"\nlog { privacy "verbose"; }\ninbounds {\n  ' + listener(front) + '\n}\n'
         for host, resolver, upstream in (("matched.test", "dial", matched),
                                         ("fallthrough.test", "dial", fallback),
                                         ("evaluated.test", "dial", matched),
                                         ("physical.test", "matched", matched)):
             policy = dns
             if host == "evaluated.test":
-                policy = dns.replace('    view "dial"', '''
-    rule domain="evaluated.test" action="evaluate" server="matched" tag="candidate"
-    rule domain="evaluated.test" match-response="candidate" action="respond"
+                policy = dns.replace('    }}\n    view "dial"'.replace('}}', '}'), '''        - domain="evaluated.test" action="evaluate" server="matched" tag="candidate"
+        - domain="evaluated.test" match-response="candidate" action="respond"
+    }
     view "dial"''')
             config.write_text(base + outbounds.replace("HOST", host).replace("RESOLVER", resolver) + policy)
             before = len(peer.requests)
@@ -101,10 +107,11 @@ dns {{
             assert upstream.count(host, 1) == 1, upstream.seen
         assert not default.seen, default.seen
 
-        bad = dns.replace('rule domain="matched.test" server="matched"', '''
-    server "loop" type="tls" host="127.0.0.1" port=853 server-name="resolver.test" ca-file="/tmp/absent.pem" detour="edge"
-    rule domain="matched.test" server="loop"
-''')
+        bad = dns.replace(
+            '        server "default" type="udp" host="127.0.0.1" port=' + str(default.port),
+            '        server "default" type="udp" host="127.0.0.1" port=' + str(default.port) +
+            '\n        server "loop" type="tls" host="127.0.0.1" port=853 server-name="resolver.test" ca-file="/tmp/absent.pem" detour="edge"'
+        ).replace('- domain="matched.test" server="matched"', '- domain="matched.test" server="loop"')
         config.write_text(base + outbounds.replace("HOST", "matched.test").replace("RESOLVER", "dial") + bad)
         result = subprocess.run([binary, "run", "--config", config], capture_output=True, text=True, timeout=3)
         assert result.returncode and "dependency cycle" in result.stderr, result
@@ -156,12 +163,18 @@ def compression(binary, root):
     with WirePeer() as peer:
         config.write_text(f'''schema-version 1
 role "client"
-{listener(front)}
-outbound "direct" type="direct"
+inbounds {{
+  {listener(front)}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{
     listen host="127.0.0.1" port={port}
-    server "wire" type="tcp" host="127.0.0.1" port={peer.port}
+    servers {{
+        server "wire" type="tcp" host="127.0.0.1" port={peer.port}
+    }}
     final "wire"
 }}
 ''')
@@ -235,13 +248,19 @@ def local(binary, root):
     }''' if mode == "ordered" else ""
             config.write_text(f'''schema-version 1
 role "client"
-{listener(front)}
-outbound "direct" type="direct"
+inbounds {{
+  {listener(front)}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ {program}
     final "direct"
 }}
 dns {{
-    server "private" type="local"
+    servers {{
+        server "private" type="local"
+    }}
     final "private"
     strategy "ipv4_only"
 }}

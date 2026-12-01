@@ -182,6 +182,7 @@ namespace relay {
             v::Worker* worker = nullptr; { std::lock_guard lock(borrowed->mutex); worker = grpc_pool::find(*borrowed, v::Mode::layered, context); }
             return worker ? pro::make_proxy<TunnelFacade, v::Tunnel>(session, *worker, *borrowed, local) : pro::proxy<TunnelFacade>{};
         }, std::nullopt, options.configured() || transport.tcp_fast_open};
+        factory.pinned_egress = PinnedEgress::from(options.binding);
         factory.start_context = [borrowed](OutboundContext const& environment, TunnelFactory const* detour, bool direct) {
             auto fast = direct && environment.direct_options ? environment.direct_options->tcp_fast_open.value_or(false) : borrowed->fast_open;
             return detour ? v::initialize(*borrowed, v::Mode::layered, environment, detour, direct)

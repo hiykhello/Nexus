@@ -12,9 +12,13 @@ with tempfile.TemporaryDirectory(prefix='snell-reuse-config-') as folder:
         front, edge = reserve(), reserve(); config = root/f'{index}.kdl'
         config.write_text(f'''schema-version 1
 role "client"
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="snell" {{ server host="127.0.0.1" port={edge}; version 4; psk-file "{psk}"; {field} }}
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="snell" {{ server host="127.0.0.1" port={edge}; version 4; psk-file "{psk}"; {field} }}
+}}
 routing {{ final "edge"; }}
 ''')
         if accepted:

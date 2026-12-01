@@ -1,5 +1,6 @@
 module tcp.table;
 import std;
+import containers.swiss_group;
 
 namespace tcp {
     namespace {
@@ -24,24 +25,11 @@ namespace tcp {
 
     template<class Connection, class Address, class SegmentView, class Target, class Endpoints>
     auto BasicConnectionTable<Connection, Address, SegmentView, Target, Endpoints>::hash_tuple(TupleKey const& k) noexcept -> std::size_t {
-        std::uint64_t h = 14695981039346656037ull;
-        auto mix = [&](std::uint64_t v) noexcept { h = (h ^ v) * 1099511628211ull; };
-        if constexpr (sizeof(Address) == 4) {
-            std::uint32_t s = 0, d = 0;
-            std::memcpy(&s, k.source.data(), 4);
-            std::memcpy(&d, k.destination.data(), 4);
-            mix(s);
-            mix(d);
-        } else {
-            std::uint64_t s0 = 0, s1 = 0, d0 = 0, d1 = 0;
-            std::memcpy(&s0, k.source.data(), 8);
-            std::memcpy(&s1, k.source.data() + 8, 8);
-            std::memcpy(&d0, k.destination.data(), 8);
-            std::memcpy(&d1, k.destination.data() + 8, 8);
-            mix(s0); mix(s1); mix(d0); mix(d1);
-        }
-        mix((std::uint64_t(k.source_port) << 16) | k.destination_port);
-        return static_cast<std::size_t>(h ^ (h >> 32));
+        auto h = containers::mul_mix64(
+            containers::fast_hash_bytes(std::span<std::uint8_t const>(k.source)),
+            containers::fast_hash_bytes(std::span<std::uint8_t const>(k.destination)));
+        return static_cast<std::size_t>(containers::mul_mix64(
+            h, containers::fast_hash_u64((static_cast<std::uint64_t>(k.source_port) << 16) | k.destination_port)));
     }
 
     template<class Connection, class Address, class SegmentView, class Target, class Endpoints>

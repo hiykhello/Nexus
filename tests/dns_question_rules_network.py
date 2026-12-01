@@ -48,20 +48,37 @@ inbounds {{
  mixed "mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
  {optional_ss}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{
- server "first" type="udp" host="127.0.0.1" port={first.port};
- server "second" type="tcp" host="{second_host}" port={second.port} {dependency};
- server "bootstrap" type="udp" host="127.0.0.1" port={bootstrap.port};
- rule domain="ordered.rules.test" server="first";
- rule domain-keyword="KEYWORD-" query-type=1 server="first";
- rule domain-keyword="KEYWORD-" query-type=28 server="second";
- rule domain-wildcard="*.single.test" query-type=1 server="first";
- rule domain-wildcard="*.single.test" query-type=28 server="second";
- rule domain-suffix="rules.test" query-type="A" server="first";
- rule domain-suffix="rules.test" query-type=28 server="second";
- rule query-type="AAAA" server="second";
+ servers {{
+   server "first" type="udp" host="127.0.0.1" port={first.port};
+   server "second" type="tcp" host="{second_host}" port={second.port} {dependency};
+   server "bootstrap" type="udp" host="127.0.0.1" port={bootstrap.port};
+ }}
+
+
+
+ rules {{
+   - domain="ordered.rules.test" server="first";
+   - domain-keyword="KEYWORD-" query-type=1 server="first";
+   - domain-keyword="KEYWORD-" query-type=28 server="second";
+   - domain-wildcard="*.single.test" query-type=1 server="first";
+   - domain-wildcard="*.single.test" query-type=28 server="second";
+   - domain-suffix="rules.test" query-type="A" server="first";
+   - domain-suffix="rules.test" query-type=28 server="second";
+   - query-type="AAAA" server="second";
+ }}
+
+
+
+
+
+
+
+
  final "bootstrap";
  strategy "{'prefer_ipv6' if prefer_v6 else 'prefer_ipv4'}";
  disable-cache {'#true' if disabled else '#false'};

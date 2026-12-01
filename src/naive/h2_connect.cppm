@@ -8,7 +8,6 @@ import http2.client_channel;
 import tls.corosio_application;
 import tls.byte_stream;
 import net.stream_relay;
-import nghttp2;
 import capy;
 import corosio;
 
@@ -287,14 +286,6 @@ export namespace naive {
                 co_return StartResult::non_h2_tls;
             }
             co_return finish_adopt_connected(guard, deadline);
-        }
-
-        // Adopts an already TLS-connected connector whose negotiated ALPN is "h2".
-        auto adopt_connected(Clock::time_point deadline) -> StartResult {
-            if (starting_ || running_ || channel_ || canceled_ || !connector_) return StartResult::failed;
-            starting_ = true;
-            StartGuard guard{*this};
-            return finish_adopt_connected(guard, deadline);
         }
 
     private:

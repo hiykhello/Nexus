@@ -151,5 +151,22 @@ export namespace hysteria2 {
             (**packet).size+=8;
             return apply_hop(std::move(packet));
         }
+        auto output_batch(std::span<std::uint8_t> slab,net::DatagramClock::time_point now)
+            -> std::expected<std::optional<net::DatagramBatchOutput>,Failure>
+            requires requires { port_.output_batch(slab,now); } {
+            if (!password_) {
+                auto res=port_.output_batch(slab,now);
+                if (hopping_ && res && *res) {
+                    if (now>=next_hop_) { active_port_=pick_hop_port(); next_hop_=now+pick_hop_delay(); }
+                    (**res).peer=corosio::endpoint((**res).peer.address(),active_port_);
+                }
+                return res;
+            }
+            auto single=output(slab.first(std::min<std::size_t>(slab.size(),1500)),now);
+            if (!single) return std::unexpected(std::move(single.error()));
+            if (!*single) return std::optional<net::DatagramBatchOutput>{};
+            auto const& p=**single;
+            return net::DatagramBatchOutput{p.peer,p.size,static_cast<std::uint16_t>(p.size),p.token,p.mtu_probe,p.mtu_recoverable};
+        }
     };
 }

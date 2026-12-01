@@ -22,11 +22,15 @@ TARGETS = (
 def config(path, inbound):
     path.write_text(f'''schema-version 1
 role "client"
-inbound "host-tun" type="tun" {{
-    {inbound}
-    mtu 1400
+inbounds {{
+  inbound "host-tun" type="tun" {{
+      {inbound}
+      mtu 1400
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
     return path

@@ -62,7 +62,6 @@ export namespace cli {
 
     class OptionalServicesRuntime {
         std::vector<ServiceHandle> services_;
-        std::shared_ptr<void> acme_credential_;
     public:
         OptionalServicesRuntime() = default;
         ~OptionalServicesRuntime() { stop(); }
@@ -77,7 +76,6 @@ export namespace cli {
         auto poll(std::uint64_t now_ms, logging::Runtime&) noexcept -> void;
         auto stop() noexcept -> void;
         [[nodiscard]] auto active_count() const noexcept -> std::size_t { return services_.size(); }
-        [[nodiscard]] auto acme_credential_erased() const noexcept -> std::shared_ptr<void> { return acme_credential_; }
     };
 
     auto init_watchdog_service(config::MemoryWatchdogConfig const&, logging::Runtime&, WatchdogHooks hooks = {})

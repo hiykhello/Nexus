@@ -1,7 +1,6 @@
 export module openvpn.tls_crypt;
 import std;
 import crypto;
-import tls.server_credential;
 export import openvpn.types;
 
 export namespace openvpn {
@@ -80,36 +79,4 @@ export namespace openvpn {
         [[nodiscard]] auto unwrap(std::span<std::uint8_t const> wire_packet)
             -> std::expected<std::vector<std::uint8_t>, std::string>;
     };
-
-    // Pure BoringSSL-libcrypto mTLS client certificate & private key credential holder
-    // for OpenVPN client/server mutual TLS authentication.
-    class MtlsCredentials {
-        tls::ServerCredential cred_;
-        std::array<std::uint8_t, 32> leaf_sha256_{};
-        explicit MtlsCredentials(tls::ServerCredential&& cred, std::array<std::uint8_t, 32> fp) noexcept;
-    public:
-        [[nodiscard]] static auto load(std::span<std::uint8_t const> cert_pem_or_der,
-                                       std::span<std::uint8_t const> key_pem_or_der)
-            -> std::expected<MtlsCredentials, std::string>;
-
-        [[nodiscard]] static auto generate_ephemeral_ed25519()
-            -> std::expected<MtlsCredentials, std::string>;
-
-        [[nodiscard]] auto certificate_der() const noexcept -> std::span<std::uint8_t const>;
-        [[nodiscard]] auto chain_der() const noexcept -> std::span<crypto::Bytes const>;
-        [[nodiscard]] auto sha256_fingerprint() const noexcept -> std::span<std::uint8_t const, 32> { return leaf_sha256_; }
-        [[nodiscard]] auto signature_schemes() const noexcept -> std::span<std::uint16_t const>;
-        [[nodiscard]] auto sign_certificate_verify(std::uint16_t scheme, crypto::Hash hash,
-                                                   std::span<std::uint8_t const> transcript_hash) const
-            -> std::expected<crypto::Bytes, std::string>;
-        [[nodiscard]] auto credential() const noexcept -> tls::ServerCredential const& { return cred_; }
-    };
-
-    // Verify a peer's DER leaf + optional intermediate chain against one or more PEM/DER CA anchors
-    // using BoringSSL libcrypto X509_STORE.
-    [[nodiscard]] auto verify_mtls_peer_chain(std::span<std::uint8_t const> leaf_der,
-                                              std::span<crypto::Bytes const> chain_der,
-                                              std::span<std::uint8_t const> ca_pem_or_der,
-                                              std::int64_t unix_time_s)
-        -> std::expected<void, std::string>;
 }

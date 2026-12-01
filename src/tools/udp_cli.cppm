@@ -14,14 +14,15 @@ export namespace cli {
         auto publish_admission() noexcept -> void {}
         auto set_dynamic_users(std::shared_ptr<relay::ShadowsocksUserDirectory>) noexcept -> void {}
         [[nodiscard]] auto has_listeners() const noexcept -> bool {return false;}
+        [[nodiscard]] auto uses_shared_context() const noexcept -> bool {return false;}
         [[nodiscard]] auto idle() const noexcept -> bool {return true;}
         UdpRuntime(UdpRuntime const&)=delete;
         auto operator=(UdpRuntime const&) -> UdpRuntime& = delete;
         auto resize(std::size_t,bool) -> void {}
         auto remember(std::size_t,std::span<std::uint8_t const>,std::span<relay::ShadowsocksUserKey const>) -> void {}
-        [[nodiscard]] auto configure(config::Config const& configuration,std::span<std::string const>,std::span<std::size_t const>,
+        [[nodiscard]] auto configure(config::Config const& configuration,
             std::span<rules::ProgramRule const> = {},relay::Server* = nullptr,std::span<relay::Server* const> = {},
-            std::span<DnsProtection const> = {},std::span<std::shared_ptr<rules::MmapMatcher const> const> = {}) -> std::expected<void,std::string> {
+            std::span<DnsProtection const> = {}) -> std::expected<void,std::string> {
             if (std::ranges::any_of(configuration.inbounds,[](auto const& inbound) {
                 return inbound.shadowsocks.has_value();
             })) {
@@ -34,7 +35,7 @@ export namespace cli {
         [[nodiscard]] auto healthy() const noexcept -> bool { return true; }
         [[nodiscard]] auto failed() const noexcept -> bool { return false; }
         [[nodiscard]] auto wait(std::chrono::milliseconds value) const noexcept -> std::chrono::milliseconds { return value; }
-        auto poll() -> void {}
+        auto poll(std::chrono::milliseconds = std::chrono::milliseconds(1)) -> void {}
         auto stop() noexcept -> void {}
     };
 }

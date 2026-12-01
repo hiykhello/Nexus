@@ -1,74 +1,133 @@
 export module containers.flat_id_map;
+import containers.swiss_group;
 import std;
 
 export namespace containers {
     // Generation-safe O(1) flat open-addressed map keyed by full 64-bit integer IDs.
-    // Dense item vector gives O(active) iteration; power-of-2 bucket array uses
-    // backward-shift deletion (zero tombstones, zero per-node heap allocations).
+    // Dense item vector gives O(active) iteration; power-of-2 SwissTable ctrl/slot index
+    // probes 16 tags per SIMD step at 87.5% max load (zero per-node heap allocations).
     template<class Id, class Value>
     class FlatIdMap {
-        static constexpr std::uint32_t kNull = std::numeric_limits<std::uint32_t>::max();
         std::vector<std::pair<Id, Value>> items_;
-        std::vector<std::uint32_t> buckets_;
-        std::size_t mask_ = 0;
+        std::vector<ctrl_t> ctrl_;
+        std::vector<std::uint32_t> slots_;
+        std::size_t capacity_ = 0;
+        std::size_t growth_left_ = 0;
 
-        static constexpr auto hash_id(Id id) noexcept -> std::size_t {
-            std::uint64_t x = static_cast<std::uint64_t>(id);
-            x ^= x >> 30;
-            x *= 0xbf58476d1ce4e5b9ull;
-            x ^= x >> 27;
-            x *= 0x94d049bb133111ebull;
-            return static_cast<std::size_t>(x ^ (x >> 31));
+        [[nodiscard]] static constexpr auto hash_id(Id id) noexcept -> std::uint64_t {
+            return fast_hash_u64(static_cast<std::uint64_t>(id));
         }
 
-        static constexpr auto next_pow2(std::size_t n) noexcept -> std::size_t {
-            std::size_t p = 16;
-            while (p < n) p <<= 1;
-            return p;
+        auto set_ctrl(std::size_t pos, ctrl_t c) noexcept -> void {
+            ctrl_[pos] = c;
+            if (pos < kGroupWidth) ctrl_[capacity_ + pos] = c;
         }
 
-        auto insert_bucket(Id id, std::uint32_t idx) noexcept -> void {
-            for (std::size_t pos = hash_id(id) & mask_; ; pos = (pos + 1) & mask_) {
-                if (buckets_[pos] == kNull) { buckets_[pos] = idx; return; }
+        [[nodiscard]] auto find_first_non_full(std::size_t h1_val) const noexcept
+            -> std::pair<std::size_t, std::size_t> {
+            auto const mask = capacity_ - 1;
+            for (SwissProbeSeq seq(h1_val, mask); ; seq.next()) {
+                if (auto m = SwissGroup(ctrl_.data() + seq.offset).match_empty_or_deleted())
+                    return {seq.pos(m.lowest_bit()), seq.offset};
             }
         }
 
-        auto ensure_capacity(std::size_t target) -> void {
-            if (!buckets_.empty() && target * 2 <= buckets_.size()) return;
-            auto bsz = next_pow2(std::max<std::size_t>(target * 2, buckets_.size() * 2));
-            buckets_.assign(bsz, kNull);
-            mask_ = bsz - 1;
-            for (std::uint32_t i = 0; i < items_.size(); ++i) insert_bucket(items_[i].first, i);
+        auto allocate_empty(std::size_t cap) -> void {
+            ctrl_.assign(cap + kGroupWidth, kEmpty);
+            slots_.resize(cap);
+            capacity_ = cap;
+            growth_left_ = SwissSlotIndex::max_load(cap);
+        }
+
+        auto drop_deletes_without_resize() noexcept -> void {
+            for (std::size_t i = 0; i < capacity_; i += kGroupWidth)
+                SwissGroup(ctrl_.data() + i).convert_special_to_empty_and_full_to_deleted(ctrl_.data() + i);
+            std::memcpy(ctrl_.data() + capacity_, ctrl_.data(), kGroupWidth);
+            auto const mask = capacity_ - 1;
+            for (std::size_t i = 0; i < capacity_; ++i) {
+                while (ctrl_[i] == kDeleted) {
+                    auto const h = hash_id(items_[slots_[i]].first);
+                    auto const tag = h2(h);
+                    auto const [new_i, seq_off] = find_first_non_full(h1(h));
+                    if (((i - seq_off) & mask) < kGroupWidth) { set_ctrl(i, tag); break; }
+                    if (is_empty(ctrl_[new_i])) {
+                        slots_[new_i] = slots_[i];
+                        set_ctrl(new_i, tag);
+                        set_ctrl(i, kEmpty);
+                        break;
+                    }
+                    std::swap(slots_[i], slots_[new_i]);
+                    set_ctrl(new_i, tag);
+                }
+            }
+            growth_left_ = SwissSlotIndex::max_load(capacity_) - items_.size();
+        }
+
+        auto rehash_to(std::size_t new_cap) -> void {
+            ctrl_.assign(new_cap + kGroupWidth, kEmpty);
+            slots_.resize(new_cap);
+            capacity_ = new_cap;
+            growth_left_ = SwissSlotIndex::max_load(new_cap) - items_.size();
+            for (std::uint32_t i = 0; i < items_.size(); ++i) {
+                auto const h = hash_id(items_[i].first);
+                auto const pos = find_first_non_full(h1(h)).first;
+                set_ctrl(pos, h2(h));
+                slots_[pos] = i;
+            }
+        }
+
+        auto ensure_insert_space() -> void {
+            if (growth_left_ > 0) return;
+            if (capacity_ == 0) allocate_empty(kGroupWidth);
+            else if (items_.size() * 8 < capacity_ * 5) drop_deletes_without_resize();
+            else rehash_to(capacity_ * 2);
         }
 
         [[nodiscard]] auto find_bucket(Id id) const noexcept -> std::size_t {
-            if (buckets_.empty() || items_.empty()) return buckets_.size();
-            for (std::size_t pos = hash_id(id) & mask_; ; pos = (pos + 1) & mask_) {
-                auto cur = buckets_[pos];
-                if (cur == kNull) return buckets_.size();
-                if (items_[cur].first == id) return pos;
+            if (!capacity_ || items_.empty()) return capacity_;
+            auto const h = hash_id(id);
+            auto const tag = h2(h);
+            auto const mask = capacity_ - 1;
+            for (SwissProbeSeq seq(h1(h), mask); ; seq.next()) {
+                SwissGroup g(ctrl_.data() + seq.offset);
+                for (auto m = g.match_byte(tag); m; m.clear_lowest()) {
+                    auto const pos = seq.pos(m.lowest_bit());
+                    if (items_[slots_[pos]].first == id) return pos;
+                }
+                if (g.match_empty()) return capacity_;
             }
         }
 
-        auto erase_bucket_at(std::size_t pos) noexcept -> std::uint32_t {
-            auto idx = buckets_[pos];
-            std::size_t hole = pos;
-            for (std::size_t scan = (hole + 1) & mask_; buckets_[scan] != kNull; scan = (scan + 1) & mask_) {
-                auto cur = buckets_[scan];
-                auto ideal = hash_id(items_[cur].first) & mask_;
-                if (((scan - ideal) & mask_) >= ((scan - hole) & mask_)) {
-                    buckets_[hole] = cur;
-                    hole = scan;
+        [[nodiscard]] auto find_bucket_for_slot(Id id, std::uint32_t slot) const noexcept -> std::size_t {
+            auto const h = hash_id(id);
+            auto const tag = h2(h);
+            auto const mask = capacity_ - 1;
+            for (SwissProbeSeq seq(h1(h), mask); ; seq.next()) {
+                SwissGroup g(ctrl_.data() + seq.offset);
+                for (auto m = g.match_byte(tag); m; m.clear_lowest()) {
+                    auto const pos = seq.pos(m.lowest_bit());
+                    if (slots_[pos] == slot) return pos;
                 }
             }
-            buckets_[hole] = kNull;
+        }
+
+        auto erase_ctrl_at(std::size_t pos) noexcept -> void {
+            auto const mask = capacity_ - 1;
+            auto const before = SwissGroup(ctrl_.data() + ((pos - kGroupWidth) & mask)).match_empty();
+            auto const after = SwissGroup(ctrl_.data() + pos).match_empty();
+            bool const never_full = before && after && (before.leading_zeros() + after.lowest_bit() < kGroupWidth);
+            set_ctrl(pos, never_full ? kEmpty : kDeleted);
+            if (never_full) ++growth_left_;
+        }
+
+        auto erase_bucket_at(std::size_t pos) noexcept -> std::uint32_t {
+            auto const idx = slots_[pos];
+            erase_ctrl_at(pos);
             auto const last = static_cast<std::uint32_t>(items_.size() - 1);
             if (idx != last) {
-                auto moved_id = items_[last].first;
+                auto const moved_id = items_[last].first;
                 items_[idx] = std::move(items_[last]);
-                for (std::size_t p = hash_id(moved_id) & mask_; ; p = (p + 1) & mask_) {
-                    if (buckets_[p] == last) { buckets_[p] = idx; break; }
-                }
+                slots_[find_bucket_for_slot(moved_id, last)] = idx;
             }
             items_.pop_back();
             return idx;
@@ -78,42 +137,74 @@ export namespace containers {
         using iterator = typename std::vector<std::pair<Id, Value>>::iterator;
         using const_iterator = typename std::vector<std::pair<Id, Value>>::const_iterator;
 
+        FlatIdMap() noexcept = default;
+        FlatIdMap(FlatIdMap const&) = default;
+        auto operator=(FlatIdMap const&) -> FlatIdMap& = default;
+        FlatIdMap(FlatIdMap&& o) noexcept
+            : items_(std::move(o.items_)), ctrl_(std::move(o.ctrl_)), slots_(std::move(o.slots_)),
+              capacity_(std::exchange(o.capacity_, 0)), growth_left_(std::exchange(o.growth_left_, 0)) {}
+        auto operator=(FlatIdMap&& o) noexcept -> FlatIdMap& {
+            if (this != &o) {
+                items_ = std::move(o.items_); ctrl_ = std::move(o.ctrl_); slots_ = std::move(o.slots_);
+                capacity_ = std::exchange(o.capacity_, 0); growth_left_ = std::exchange(o.growth_left_, 0);
+            }
+            return *this;
+        }
+
         auto init(std::size_t reserve_count) -> void {
             clear();
             if (!reserve_count) return;
             items_.reserve(reserve_count);
-            auto bsz = next_pow2(reserve_count * 2);
-            buckets_.assign(bsz, kNull);
-            mask_ = bsz - 1;
+            auto const bsz = SwissSlotIndex::min_capacity_for(reserve_count);
+            if (bsz > capacity_) allocate_empty(bsz);
+        }
+
+        auto reserve(std::size_t count) -> void {
+            if (!count) return;
+            items_.reserve(count);
+            auto const bsz = SwissSlotIndex::min_capacity_for(count);
+            if (bsz <= capacity_) return;
+            if (capacity_ == 0) allocate_empty(bsz);
+            else rehash_to(bsz);
         }
 
         [[nodiscard]] auto size() const noexcept -> std::size_t { return items_.size(); }
         [[nodiscard]] auto empty() const noexcept -> bool { return items_.empty(); }
+        [[nodiscard]] auto capacity() const noexcept -> std::size_t { return capacity_; }
         [[nodiscard]] auto begin() noexcept -> iterator { return items_.begin(); }
         [[nodiscard]] auto end() noexcept -> iterator { return items_.end(); }
         [[nodiscard]] auto begin() const noexcept -> const_iterator { return items_.begin(); }
         [[nodiscard]] auto end() const noexcept -> const_iterator { return items_.end(); }
-        [[nodiscard]] auto contains(Id id) const noexcept -> bool { return find_bucket(id) < buckets_.size(); }
+        [[nodiscard]] auto contains(Id id) const noexcept -> bool { return find_bucket(id) < capacity_; }
 
         [[nodiscard]] auto find(Id id) noexcept -> iterator {
-            auto pos = find_bucket(id);
-            return pos < buckets_.size() ? items_.begin() + static_cast<std::ptrdiff_t>(buckets_[pos]) : items_.end();
+            auto const pos = find_bucket(id);
+            return pos < capacity_ ? items_.begin() + static_cast<std::ptrdiff_t>(slots_[pos]) : items_.end();
         }
         [[nodiscard]] auto find(Id id) const noexcept -> const_iterator {
-            auto pos = find_bucket(id);
-            return pos < buckets_.size() ? items_.begin() + static_cast<std::ptrdiff_t>(buckets_[pos]) : items_.end();
+            auto const pos = find_bucket(id);
+            return pos < capacity_ ? items_.begin() + static_cast<std::ptrdiff_t>(slots_[pos]) : items_.end();
         }
 
         template<class... Args>
         auto emplace(Id id, Args&&... args) -> std::pair<iterator, bool> {
-            if (auto pos = find_bucket(id); pos < buckets_.size())
-                return {items_.begin() + static_cast<std::ptrdiff_t>(buckets_[pos]), false};
-            ensure_capacity(items_.size() + 1);
-            auto idx = static_cast<std::uint32_t>(items_.size());
+            if (auto const pos = find_bucket(id); pos < capacity_)
+                return {items_.begin() + static_cast<std::ptrdiff_t>(slots_[pos]), false};
+            ensure_insert_space();
+            auto const idx = static_cast<std::uint32_t>(items_.size());
             items_.emplace_back(std::piecewise_construct, std::forward_as_tuple(id),
                                 std::forward_as_tuple(std::forward<Args>(args)...));
-            insert_bucket(id, idx);
+            auto const h = hash_id(id);
+            auto const pos = find_first_non_full(h1(h)).first;
+            if (is_empty(ctrl_[pos])) --growth_left_;
+            set_ctrl(pos, h2(h));
+            slots_[pos] = idx;
             return {items_.begin() + static_cast<std::ptrdiff_t>(idx), true};
+        }
+
+        template<class... Args>
+        auto try_emplace(Id id, Args&&... args) -> std::pair<iterator, bool> {
+            return emplace(id, std::forward<Args>(args)...);
         }
 
         auto operator[](Id id) -> Value& {
@@ -123,23 +214,26 @@ export namespace containers {
         }
 
         auto erase(Id id) noexcept -> std::size_t {
-            auto pos = find_bucket(id);
-            if (pos >= buckets_.size()) return 0;
+            auto const pos = find_bucket(id);
+            if (pos >= capacity_) return 0;
             (void)erase_bucket_at(pos);
             return 1;
         }
 
         auto erase(iterator it) noexcept -> iterator {
             if (it == items_.end()) return items_.end();
-            auto pos = find_bucket(it->first);
-            if (pos >= buckets_.size()) return items_.end();
-            auto idx = erase_bucket_at(pos);
+            auto const pos = find_bucket(it->first);
+            if (pos >= capacity_) return items_.end();
+            auto const idx = erase_bucket_at(pos);
             return items_.begin() + static_cast<std::ptrdiff_t>(idx);
         }
 
         auto clear() noexcept -> void {
             items_.clear();
-            std::ranges::fill(buckets_, kNull);
+            if (capacity_ > 0) {
+                std::memset(ctrl_.data(), static_cast<unsigned char>(kEmpty), capacity_ + kGroupWidth);
+                growth_left_ = SwissSlotIndex::max_load(capacity_);
+            }
         }
     };
 }

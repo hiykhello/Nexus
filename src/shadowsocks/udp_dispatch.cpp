@@ -41,9 +41,9 @@ namespace shadowsocks {
     auto UdpDispatcher::complete(std::uint64_t token,std::span<UdpPeer const> candidates,Clock::time_point now)
         -> std::expected<void,UdpDispatchError> {
         if (!advance(now)) return std::unexpected(UdpDispatchError::time_reversed);
-        auto node=pending_.extract(token);
-        if (node.empty()) return std::unexpected(UdpDispatchError::stale);
-        auto& entry=node.mapped(); bytes_-=entry.bytes;
+        auto it=pending_.find(token);
+        if (it==pending_.end()) return std::unexpected(UdpDispatchError::stale);
+        auto entry=std::move(it->second); pending_.erase(it); bytes_-=entry.bytes;
         if (now>=entry.deadline) return std::unexpected(UdpDispatchError::timeout);
         if (entry.selected) return std::unexpected(UdpDispatchError::route);
         if (candidates.size()>64) return std::unexpected(UdpDispatchError::limit);
@@ -62,34 +62,14 @@ namespace shadowsocks {
         }
         return std::unexpected(UdpDispatchError::no_candidate);
     }
-    auto UdpDispatcher::select_route(std::uint64_t token,std::span<UdpPeer const> candidates,Clock::time_point now)
-        -> std::expected<UdpDispatchRoute,UdpDispatchError> {
-        if (!advance(now)) return std::unexpected(UdpDispatchError::time_reversed);
-        auto it=pending_.find(token);
-        if (it==pending_.end()) return std::unexpected(UdpDispatchError::stale);
-        auto& entry=it->second;
-        if (now>=entry.deadline) return std::unexpected(UdpDispatchError::timeout);
-        if (entry.selected) return std::unexpected(UdpDispatchError::route);
-        if (candidates.size()>64) return std::unexpected(UdpDispatchError::limit);
-        for (auto const& candidate:candidates) {
-            auto outbound=server_.select_outbound(entry.packet,candidate,entry.policy,true);
-            if (outbound) {
-                entry.selected=true;
-                return UdpDispatchRoute{*outbound,candidate};
-            }
-            if (outbound.error()!=UdpRouteError::blocked && outbound.error()!=UdpRouteError::invalid_target)
-                return std::unexpected(UdpDispatchError::route);
-        }
-        return std::unexpected(UdpDispatchError::no_candidate);
-    }
     auto UdpDispatcher::pending_packet(std::uint64_t token) const noexcept -> UdpAccepted const* {
         auto it=pending_.find(token);return it==pending_.end() ? nullptr : &it->second.packet;
     }
     auto UdpDispatcher::complete_selected(std::uint64_t token,std::span<UdpPeer const> candidates,Clock::time_point now)
         -> std::expected<void,UdpDispatchError> {
         if(!advance(now))return std::unexpected(UdpDispatchError::time_reversed);
-        auto node=pending_.extract(token);if(node.empty())return std::unexpected(UdpDispatchError::stale);
-        auto& entry=node.mapped();bytes_-=entry.bytes;
+        auto it=pending_.find(token);if(it==pending_.end())return std::unexpected(UdpDispatchError::stale);
+        auto entry=std::move(it->second);pending_.erase(it);bytes_-=entry.bytes;
         if(now>=entry.deadline)return std::unexpected(UdpDispatchError::timeout);
         if(!entry.selected)return std::unexpected(UdpDispatchError::route);
         if(candidates.size()>64)return std::unexpected(UdpDispatchError::limit);
@@ -122,9 +102,9 @@ namespace shadowsocks {
     auto UdpDispatcher::take_selected(std::uint64_t token,UdpPeer candidate,Clock::time_point now)
         -> std::expected<UdpTunnelPacket,UdpDispatchError> {
         if (!advance(now)) return std::unexpected(UdpDispatchError::time_reversed);
-        auto node=pending_.extract(token);
-        if (node.empty()) return std::unexpected(UdpDispatchError::stale);
-        auto& entry=node.mapped();bytes_-=entry.bytes;
+        auto it=pending_.find(token);
+        if (it==pending_.end()) return std::unexpected(UdpDispatchError::stale);
+        auto entry=std::move(it->second); pending_.erase(it); bytes_-=entry.bytes;
         if (now>=entry.deadline) return std::unexpected(UdpDispatchError::timeout);
         if (!entry.selected) return std::unexpected(UdpDispatchError::route);
         if (!server_.current(entry.packet)) return std::unexpected(UdpDispatchError::session);

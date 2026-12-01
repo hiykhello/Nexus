@@ -14,7 +14,7 @@ from dns_rule_support import nexus_process
 from detour_network import reserve
 from network_selection_network import LINKS, TARGETS, default_route, peers, socks, stall_primary_connects, verify_tcp, verify_udp, udp
 from tailscale_endpoint_network import eventually, process
-from tuic_singbox import REVISION
+from singbox_version import require_singbox_version
 from udp_bind_port_network import certificate
 
 
@@ -58,19 +58,23 @@ def verify(binary):
         def write(host):
             config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{
-    network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=350 {{
-        interface "primary" type="ethernet"
-        interface "backup" type="wifi"
-    }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
-outbound "remote" type="tuic" {{
-    server host="{host}" port={port}
-    detour "direct"
-    connect-timeout-ms 2200
-    authentication {{ uuid-file "{uid}"; password-file "{password}"; }}
-    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+outbounds {{
+  outbound "direct" type="direct" {{
+      network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=350 {{
+          interface "primary" type="ethernet"
+          interface "backup" type="wifi"
+      }}
+  }}
+  outbound "remote" type="tuic" {{
+      server host="{host}" port={port}
+      detour "direct"
+      connect-timeout-ms 2200
+      authentication {{ uuid-file "{uid}"; password-file "{password}"; }}
+      tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
 }}
 routing {{ final "remote"; }}
 ''')
@@ -105,7 +109,6 @@ if __name__ == "__main__":
     if sys.argv[1] == "--namespace":
         verify(sys.argv[2])
     else:
-        version = subprocess.check_output(["sing-box", "version"], text=True)
-        assert f"Revision: {REVISION}" in version, version
+        require_singbox_version()
         cli = str(Path(sys.argv[1]).resolve(strict=True))
         subprocess.run(["unshare", "-Urn", sys.executable, __file__, "--namespace", cli], check=True, timeout=55)

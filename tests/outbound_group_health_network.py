@@ -71,17 +71,21 @@ def configure(config, inbound, control, address, port, role="client"):
     config.write_text(f'''schema-version 1
 role "{role}"
 control socket="{control}"
-{inbound}
-outbound "direct" type="direct"
-outbound "blocked" type="block"
-outbound "backup" type="fallback" {{
-    member "direct"
-    member "blocked"
-    probe-url "http://{address}:{port}/health"
-    probe-interval-ms 500
-    probe-timeout-ms 1700
+inbounds {{
+  {inbound}
 }}
-outbound "manual" type="selector" {{ member "backup"; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "blocked" type="block"
+  outbound "backup" type="fallback" {{
+      member "direct"
+      member "blocked"
+      probe-url "http://{address}:{port}/health"
+      probe-interval-ms 500
+      probe-timeout-ms 1700
+  }}
+  outbound "manual" type="selector" {{ member "backup"; }}
+}}
 routing {{ final "manual"; }}
 ''')
 

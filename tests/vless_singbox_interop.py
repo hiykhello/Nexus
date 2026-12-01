@@ -125,12 +125,16 @@ def vless_backpressure(directory, upstream_port):
         config.write_text(f'''schema-version 1
 role "client"
 workers {PROXY_WORKERS}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{
-  server host="127.0.0.1" port={upstream_port}
-  authentication {{ uuid-file "{directory / 'user.uuid'}"; }}
-  tls {{ server-name "server.example"; ca-file "{directory / 'root.pem'}"; verify #true; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{
+    server host="127.0.0.1" port={upstream_port}
+    authentication {{ uuid-file "{directory / 'user.uuid'}"; }}
+    tls {{ server-name "server.example"; ca-file "{directory / 'root.pem'}"; verify #true; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')
@@ -234,13 +238,17 @@ def vless_block(directory, upstream_port):
     config.write_text(f'''schema-version 1
 role "client"
 workers {PROXY_WORKERS}
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
-outbound "edge" type="vless" {{
-  server host="127.0.0.1" port={upstream_port}
-  authentication {{ uuid-file "{directory / 'user.uuid'}"; }}
-  tls {{ server-name "server.example"; ca-file "{directory / 'root.pem'}"; verify #true; }}
+inbounds {{
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+  outbound "edge" type="vless" {{
+    server host="127.0.0.1" port={upstream_port}
+    authentication {{ uuid-file "{directory / 'user.uuid'}"; }}
+    tls {{ server-name "server.example"; ca-file "{directory / 'root.pem'}"; verify #true; }}
+  }}
 }}
 routing {{ rulesets {{ "deny" path="deny.kdl" format="kdl"; }}; rules {{ - rule-set="deny" to="reject"; }}; final "edge"; }}
 ''')

@@ -1,6 +1,7 @@
-// Pointer-stable chunked dynamic slab with O(1) flat open-addressing hash index,
+// Pointer-stable chunked dynamic slab with O(1) SwissTable SIMD hash index,
 // O(1) intrusive doubly-linked LRU, O(1) freelist reuse, and configurable soft cap.
 export module containers.lru_slab;
+import containers.swiss_group;
 import std;
 
 export namespace containers {
@@ -8,7 +9,6 @@ export namespace containers {
         requires (ChunkSize >= 8 && (ChunkSize & (ChunkSize - 1)) == 0)
     class LruSlab {
         static constexpr std::uint32_t kNull = std::numeric_limits<std::uint32_t>::max();
-        static constexpr std::uint32_t kTombstone = kNull - 1;
         static constexpr std::size_t kChunkMask = ChunkSize - 1;
         static constexpr std::size_t kChunkShift = std::countr_zero(ChunkSize);
 
@@ -26,24 +26,15 @@ export namespace containers {
         };
 
         std::vector<std::unique_ptr<Chunk>> chunks_;
-        std::vector<std::uint32_t> buckets_;
-        std::size_t bucket_mask_ = 0;
+        SwissSlotIndex index_;
         std::size_t soft_cap_ = 4096;
         std::size_t size_ = 0;
         std::size_t allocated_ = 0;
-        std::size_t tombstones_ = 0;
-        std::size_t rehashes_ = 0;
         std::uint32_t head_ = kNull; // MRU
         std::uint32_t tail_ = kNull; // LRU
         std::uint32_t free_head_ = kNull;
         [[no_unique_address]] Hash hash_{};
         [[no_unique_address]] Eq eq_{};
-
-        static constexpr auto next_pow2(std::size_t n) noexcept -> std::size_t {
-            std::size_t p = 16;
-            while (p < n) p <<= 1;
-            return p;
-        }
 
         [[nodiscard]] auto node_at(std::uint32_t idx) noexcept -> Node& {
             return chunks_[idx >> kChunkShift]->nodes[idx & kChunkMask];
@@ -52,46 +43,10 @@ export namespace containers {
             return chunks_[idx >> kChunkShift]->nodes[idx & kChunkMask];
         }
 
-        auto insert_bucket(std::size_t h, std::uint32_t idx) noexcept -> void {
-            auto pos = h & bucket_mask_;
-            for (;;) {
-                auto cur = buckets_[pos];
-                if (cur == kNull || cur == kTombstone) {
-                    if (cur == kTombstone && tombstones_) --tombstones_;
-                    buckets_[pos] = idx;
-                    return;
-                }
-                pos = (pos + 1) & bucket_mask_;
-            }
-        }
-
-        auto remove_bucket(std::size_t h, std::uint32_t idx) noexcept -> void {
-            if (buckets_.empty()) return;
-            auto pos = h & bucket_mask_;
-            for (;;) {
-                auto cur = buckets_[pos];
-                if (cur == kNull) return;
-                if (cur == idx) {
-                    buckets_[pos] = kTombstone;
-                    ++tombstones_;
-                    return;
-                }
-                pos = (pos + 1) & bucket_mask_;
-            }
-        }
-
-        auto ensure_buckets(std::size_t target) -> bool {
-            if (!buckets_.empty() && (size_ + tombstones_ + 1) * 2 < buckets_.size()) return false;
-            auto desired = std::max<std::size_t>(target * 2 + 2,
-                buckets_.size() * (size_ * 2 >= buckets_.size() ? 2 : 1));
-            auto bsz = next_pow2(desired);
-            buckets_.assign(bsz, kNull);
-            bucket_mask_ = bsz - 1;
-            tombstones_ = 0;
-            ++rehashes_;
-            for (std::uint32_t cur = head_; cur != kNull; cur = node_at(cur).next)
-                insert_bucket(node_at(cur).hash, cur);
-            return true;
+        [[nodiscard]] auto node_hash() const noexcept {
+            return [this](std::uint32_t idx) noexcept -> std::uint64_t {
+                return static_cast<std::uint64_t>(node_at(idx).hash);
+            };
         }
 
         auto unlink(std::uint32_t idx) noexcept -> void {
@@ -122,12 +77,49 @@ export namespace containers {
             return static_cast<std::uint32_t>(allocated_++);
         }
 
+        template<class K, class... Args>
+        auto insert_new_slot(K&& k, Args&&... args) -> std::uint32_t {
+            auto const h = static_cast<std::size_t>(hash_(k));
+            auto const idx = allocate_slot();
+            auto& n = node_at(idx);
+            try {
+                n.key.emplace(std::forward<K>(k));
+                n.value.emplace(std::forward<Args>(args)...);
+                n.hash = h;
+                index_.insert(static_cast<std::uint64_t>(h), idx, node_hash());
+            } catch (...) {
+                n.value.reset();
+                n.key.reset();
+                n.next = free_head_;
+                free_head_ = idx;
+                throw;
+            }
+            n.occupied = true;
+            link_front(idx);
+            ++size_;
+            return idx;
+        }
+
     public:
         explicit LruSlab(std::size_t soft_cap = 4096) noexcept : soft_cap_(std::max<std::size_t>(soft_cap, 1)) {}
         LruSlab(LruSlab const&) = delete;
         auto operator=(LruSlab const&) -> LruSlab& = delete;
-        LruSlab(LruSlab&&) noexcept = default;
-        auto operator=(LruSlab&&) noexcept -> LruSlab& = default;
+        LruSlab(LruSlab&& o) noexcept
+            : chunks_(std::move(o.chunks_)), index_(std::move(o.index_)),
+              soft_cap_(o.soft_cap_), size_(std::exchange(o.size_, 0)),
+              allocated_(std::exchange(o.allocated_, 0)), head_(std::exchange(o.head_, kNull)),
+              tail_(std::exchange(o.tail_, kNull)), free_head_(std::exchange(o.free_head_, kNull)),
+              hash_(std::move(o.hash_)), eq_(std::move(o.eq_)) {}
+        auto operator=(LruSlab&& o) noexcept -> LruSlab& {
+            if (this != &o) {
+                chunks_ = std::move(o.chunks_); index_ = std::move(o.index_);
+                soft_cap_ = o.soft_cap_; size_ = std::exchange(o.size_, 0);
+                allocated_ = std::exchange(o.allocated_, 0); head_ = std::exchange(o.head_, kNull);
+                tail_ = std::exchange(o.tail_, kNull); free_head_ = std::exchange(o.free_head_, kNull);
+                hash_ = std::move(o.hash_); eq_ = std::move(o.eq_);
+            }
+            return *this;
+        }
 
         [[nodiscard]] auto size() const noexcept -> std::size_t { return size_; }
         [[nodiscard]] auto empty() const noexcept -> bool { return size_ == 0; }
@@ -135,7 +127,7 @@ export namespace containers {
         auto set_soft_cap(std::size_t cap) noexcept -> void { soft_cap_ = std::max<std::size_t>(cap, 1); }
         [[nodiscard]] auto allocated_slots() const noexcept -> std::size_t { return allocated_; }
         [[nodiscard]] auto chunk_count() const noexcept -> std::size_t { return chunks_.size(); }
-        [[nodiscard]] auto rehash_count() const noexcept -> std::size_t { return rehashes_; }
+        [[nodiscard]] auto rehash_count() const noexcept -> std::size_t { return index_.rehash_count(); }
         [[nodiscard]] auto lru_index() const noexcept -> std::optional<std::uint32_t> {
             return tail_ == kNull ? std::optional<std::uint32_t>{} : tail_;
         }
@@ -151,18 +143,12 @@ export namespace containers {
 
         template<class K>
         [[nodiscard]] auto find_index(K const& k) const noexcept -> std::optional<std::uint32_t> {
-            if (buckets_.empty() || !size_) return {};
+            if (!size_) return {};
             auto const h = static_cast<std::size_t>(hash_(k));
-            auto pos = h & bucket_mask_;
-            for (;;) {
-                auto cur = buckets_[pos];
-                if (cur == kNull) return {};
-                if (cur != kTombstone) {
-                    auto const& n = node_at(cur);
-                    if (n.occupied && n.hash == h && eq_(*n.key, k)) return cur;
-                }
-                pos = (pos + 1) & bucket_mask_;
-            }
+            return index_.find(static_cast<std::uint64_t>(h), [&](std::uint32_t cur) noexcept {
+                auto const& n = node_at(cur);
+                return n.occupied && n.hash == h && eq_(*n.key, k);
+            });
         }
 
         auto touch(std::uint32_t idx) noexcept -> void {
@@ -194,25 +180,7 @@ export namespace containers {
         [[nodiscard]] auto emplace(K&& k, Args&&... args) -> std::optional<std::uint32_t> {
             if (auto hit = find_index_and_touch(k)) return hit;
             if (size_ >= soft_cap_) return {};
-            ensure_buckets(size_ + 1);
-            auto idx = allocate_slot();
-            auto& n = node_at(idx);
-            auto const h = static_cast<std::size_t>(hash_(k));
-            n.key.emplace(std::forward<K>(k));
-            try {
-                n.value.emplace(std::forward<Args>(args)...);
-            } catch (...) {
-                n.key.reset();
-                n.next = free_head_;
-                free_head_ = idx;
-                throw;
-            }
-            n.hash = h;
-            n.occupied = true;
-            link_front(idx);
-            insert_bucket(h, idx);
-            ++size_;
-            return idx;
+            return insert_new_slot(std::forward<K>(k), std::forward<Args>(args)...);
         }
 
         // Inserts a new entry or touches an existing one. At soft_cap_, invokes
@@ -227,25 +195,7 @@ export namespace containers {
                 on_evict(victim, *vn.key, *vn.value);
                 erase(victim);
             }
-            ensure_buckets(size_ + 1);
-            auto idx = allocate_slot();
-            auto& n = node_at(idx);
-            auto const h = static_cast<std::size_t>(hash_(k));
-            n.key.emplace(std::forward<K>(k));
-            try {
-                n.value.emplace(std::forward<Args>(args)...);
-            } catch (...) {
-                n.key.reset();
-                n.next = free_head_;
-                free_head_ = idx;
-                throw;
-            }
-            n.hash = h;
-            n.occupied = true;
-            link_front(idx);
-            insert_bucket(h, idx);
-            ++size_;
-            return {idx, true};
+            return {insert_new_slot(std::forward<K>(k), std::forward<Args>(args)...), true};
         }
 
         // Re-binds the exact LRU slot in-place without destroying Value (preserves
@@ -256,7 +206,7 @@ export namespace containers {
             auto victim = tail_;
             auto& n = node_at(victim);
             on_evict(victim, *n.key, *n.value);
-            remove_bucket(n.hash, victim);
+            index_.erase(static_cast<std::uint64_t>(n.hash), victim);
             auto const h = static_cast<std::size_t>(hash_(new_key));
             n.key.emplace(std::forward<K>(new_key));
             n.hash = h;
@@ -264,7 +214,7 @@ export namespace containers {
                 unlink(victim);
                 link_front(victim);
             }
-            if (!ensure_buckets(size_)) insert_bucket(h, victim);
+            index_.insert(static_cast<std::uint64_t>(h), victim, node_hash());
             return victim;
         }
 
@@ -272,7 +222,7 @@ export namespace containers {
             if (!occupied(idx)) return false;
             auto& n = node_at(idx);
             unlink(idx);
-            remove_bucket(n.hash, idx);
+            index_.erase(static_cast<std::uint64_t>(n.hash), idx);
             n.value.reset();
             n.key.reset();
             n.occupied = false;
@@ -320,10 +270,9 @@ export namespace containers {
                 free_head_ = cur;
                 cur = nxt;
             }
-            if (!buckets_.empty()) std::ranges::fill(buckets_, kNull);
+            index_.clear();
             head_ = tail_ = kNull;
             size_ = 0;
-            tombstones_ = 0;
         }
     };
 }

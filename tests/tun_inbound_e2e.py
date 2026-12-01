@@ -140,14 +140,18 @@ def run_strict_route(nexus_bin):
         config.write_text('''schema-version 1
 role "client"
 log { privacy "verbose"; }
-inbound "tun" type="tun" {
-    interface-name "nx-strict"
-    inet4-address "198.51.100.1/32"
-    inet6-address "2001:db8:2::1/128"
-    auto-route #true
-    strict-route #true
+inbounds {
+  inbound "tun" type="tun" {
+      interface-name "nx-strict"
+      inet4-address "198.51.100.1/32"
+      inet6-address "2001:db8:2::1/128"
+      auto-route #true
+      strict-route #true
+  }
 }
-outbound "direct" type="direct"
+outbounds {
+  outbound "direct" type="direct"
+}
 routing { final "direct"; }
 ''')
         def rules():
@@ -203,11 +207,13 @@ routing { final "direct"; }
             proxy = root / "proxy.kdl"
             proxy.write_text(config.read_text().replace(
                 'routing { final "direct"; }',
-                f'''outbound "ss" type="shadowsocks" {{
-    server host="192.0.2.2" port=18082
-    method "2022-blake3-aes-128-gcm"
-    key-file "{key}"
-    udp-over-tcp "v2"
+                f'''outbounds {{
+  outbound "ss" type="shadowsocks" {{
+      server host="192.0.2.2" port=18082
+      method "2022-blake3-aes-128-gcm"
+      key-file "{key}"
+      udp-over-tcp "v2"
+  }}
 }}
 routing {{ final "ss"; }}'''))
             with process([*prefix, "/usr/bin/sing-box", "run", "-c", server]):
@@ -302,16 +308,20 @@ def run_netns_inner(nexus_bin, ordered=False, native_ss=False):
     }'''
         cfg_direct.write_text(f'''schema-version 1
 role "client"
-inbound "tun-in" type="tun" {{
-    interface-name "nx-e2e0"
-    inet4-address "10.88.0.1/24"
-    inet6-address "fd88::1/64"
-    mtu 1420
-    auto-route #true
-    socket-mark 42
+inbounds {{
+  inbound "tun-in" type="tun" {{
+      interface-name "nx-e2e0"
+      inet4-address "10.88.0.1/24"
+      inet6-address "fd88::1/64"
+      mtu 1420
+      auto-route #true
+      socket-mark 42
+  }}
 }}
-outbound "direct" type="direct"
-outbound "block" type="block"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "block" type="block"
+}}
 routing {{
     rulesets {{
         blk format="kdl" path="block.kdl"
@@ -391,13 +401,17 @@ routing {{
         cfg_srv = root / "ss_srv.kdl"
         cfg_srv.write_text(f'''schema-version 1
 role "server"
-inbound "ss-in" type="shadowsocks" {{
-    listen host="127.0.0.1" port={ss_port}
-    method "2022-blake3-aes-128-gcm"
-    key-file "{key_f}"
+inbounds {{
+  inbound "ss-in" type="shadowsocks" {{
+      listen host="127.0.0.1" port={ss_port}
+      method "2022-blake3-aes-128-gcm"
+      key-file "{key_f}"
+  }}
 }}
-outbound "direct" type="direct" {{
-    routing-mark 42
+outbounds {{
+  outbound "direct" type="direct" {{
+      routing-mark 42
+  }}
 }}
 routing {{ final "direct"; }}
 ''')
@@ -408,19 +422,23 @@ routing {{ final "direct"; }}
         udp_mode = 'udp-mode "native"' if native_ss else 'udp-over-tcp "v2"'
         cfg_tun_ss.write_text(f'''schema-version 1
 role "client"
-inbound "tun-in" type="tun" {{
-    interface-name "nx-e2e1"
-    inet4-address "10.88.0.1/24"
-    inet6-address "fd88::1/64"
-    mtu 1420
-    socket-mark 42
+inbounds {{
+  inbound "tun-in" type="tun" {{
+      interface-name "nx-e2e1"
+      inet4-address "10.88.0.1/24"
+      inet6-address "fd88::1/64"
+      mtu 1420
+      socket-mark 42
+  }}
 }}
-outbound "direct" type="direct"
-outbound "ss" type="shadowsocks" {{
-    server host="127.0.0.1" port={actual_ss}
-    method "2022-blake3-aes-128-gcm"
-    key-file "{key_f}"
-    {udp_mode}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "ss" type="shadowsocks" {{
+      server host="127.0.0.1" port={actual_ss}
+      method "2022-blake3-aes-128-gcm"
+      key-file "{key_f}"
+      {udp_mode}
+  }}
 }}
 routing {{ final "ss"; }}
 ''')

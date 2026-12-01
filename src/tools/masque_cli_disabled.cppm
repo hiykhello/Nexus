@@ -14,6 +14,7 @@ export namespace cli::masque_disabled {
             if(entry.masque)return std::unexpected("MASQUE is unavailable in this build");return {};
         }
         auto start(std::size_t,relay::Server&,std::uint16_t,unsigned) -> std::expected<std::uint16_t,std::string> {return std::unexpected("MASQUE is unavailable in this build");}
+        [[nodiscard]] auto queue_outbound_probe(std::size_t,std::shared_ptr<relay::OutboundProbe>) noexcept -> bool {return false;}
         auto healthy() const noexcept -> bool {return true;}
         auto failure() const -> std::optional<std::string> {return {};}
         auto stop() noexcept -> void {}

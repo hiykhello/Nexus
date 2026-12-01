@@ -124,6 +124,7 @@ export namespace dns_shared {
         std::chrono::milliseconds recovery_delay_;
         std::chrono::steady_clock::time_point recovery_deadline_{};
         std::atomic<std::uint64_t> gate_ = 0;
+        std::atomic<std::uint64_t> generation_{1};
         std::unique_ptr<Hazard[]> hazards_;
         RootPool pool_;
         Root* free_ = nullptr;
@@ -230,6 +231,7 @@ export namespace dns_shared {
         [[nodiscard]] static auto live_nodes() noexcept -> std::size_t { return Node::live.load(std::memory_order_relaxed); }
         [[nodiscard]] static auto peak_nodes() noexcept -> std::size_t { return Node::peak.load(std::memory_order_relaxed); }
         [[nodiscard]] auto fails_closed_on_allocation() const noexcept -> bool { return fail_closed_; }
+        [[nodiscard]] auto generation() const noexcept -> std::uint64_t { return generation_.load(std::memory_order_acquire); }
         [[nodiscard]] auto supports_binding(std::size_t group, std::size_t first_reader, std::size_t readers) const noexcept -> bool {
             return group < group_count_ && first_reader <= reader_count_ && readers <= reader_count_ - first_reader;
         }

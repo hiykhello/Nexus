@@ -117,14 +117,18 @@ with tempfile.TemporaryDirectory(prefix='nexus-vision-') as directory:
         config_path.write_text(f"""schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={proxy_port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{
- server host="127.0.0.1" port={front}
- flow "xtls-rprx-vision"
- authentication {{ uuid-file "{uuid}"; }}
- tls {{ server-name "cover.example"; reality {{ public-key "{public.hex()}"; short-id "0123456789abcdef"; }}; }}
- {fast_open}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={proxy_port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{
+   server host="127.0.0.1" port={front}
+   flow "xtls-rprx-vision"
+   authentication {{ uuid-file "{uuid}"; }}
+   tls {{ server-name "cover.example"; reality {{ public-key "{public.hex()}"; short-id "0123456789abcdef"; }}; }}
+   {fast_open}
+  }}
 }}
 routing {{ final "edge"; }}
 """)

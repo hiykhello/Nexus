@@ -75,9 +75,13 @@ def config(front, direct='', node='', inbound=None, ordered=False):
     return f'''schema-version 1
 role "client"
 workers 1
-{inbound}
-outbound "direct" type="direct" {{ {direct} }}
-{node}
+inbounds {{
+  {inbound}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ {direct} }}
+  {node}
+}}
 routing {{ {program} final "{final}"; }}
 '''
 

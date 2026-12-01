@@ -49,7 +49,6 @@ namespace dns {
     auto AddressCache::lookup(CacheKey key, std::uint64_t now)
         -> std::expected<std::optional<AddressAnswer>,CacheError> {
         if (!normalize(key)) return std::unexpected(CacheError::invalid_key);
-        if (snapshot_) return std::unexpected(CacheError::reader_required);
         auto const hash = key_hash(key);
         if (shared_) {
             std::shared_lock lock(mutex_);
@@ -80,18 +79,9 @@ namespace dns {
         answer.ttl=static_cast<std::uint32_t>(remaining);
         return std::optional<AddressAnswer>(std::move(answer));
     }
-    auto AddressCache::lookup(CacheKey key, std::uint64_t now, Reader& reader)
-        -> std::expected<std::optional<AddressAnswer>,CacheError> {
-        if (snapshot_) {
-            if (!reader.state_) throw std::invalid_argument("moved reader");
-            return snapshot_->lookup(std::move(key),now,*reader.state_);
-        }
-        return lookup(std::move(key),now);
-    }
     auto AddressCache::lookup_stale(CacheKey key, std::uint64_t now)
         -> std::expected<std::optional<StaleAddressAnswer>,CacheError> {
         if (!normalize(key)) return std::unexpected(CacheError::invalid_key);
-        if (snapshot_) return std::unexpected(CacheError::reader_required);
         auto const hash = key_hash(key);
         std::unique_lock lock(mutex_); now=ordered(now);
         if (auto result=advance(now); !result) return std::unexpected(result.error());
@@ -105,19 +95,9 @@ namespace dns {
         auto answer=entry.answer; answer.ttl=1;
         return std::optional<StaleAddressAnswer>(StaleAddressAnswer{std::move(answer),age});
     }
-    auto AddressCache::lookup_stale(CacheKey key, std::uint64_t now, Reader& reader)
-        -> std::expected<std::optional<StaleAddressAnswer>,CacheError> {
-        if (snapshot_) {
-            if (!reader.state_) throw std::invalid_argument("moved reader");
-            reader.state_->validate(*snapshot_);
-            return snapshot_->lookup_stale(std::move(key),now);
-        }
-        return lookup_stale(std::move(key),now);
-    }
     auto AddressCache::lookup_negative(CacheKey key, std::uint64_t now)
         -> std::expected<std::optional<NegativeKind>,CacheError> {
         if (!normalize(key)) return std::unexpected(CacheError::invalid_key);
-        if (snapshot_) return std::unexpected(CacheError::reader_required);
         auto const hash = key_hash(key);
         if (shared_) {
             std::shared_lock lock(mutex_); now=ordered(now);
@@ -139,16 +119,7 @@ namespace dns {
         entries_.touch(*idx);
         return entry.negative;
     }
-    auto AddressCache::lookup_negative(CacheKey key, std::uint64_t now, Reader& reader)
-        -> std::expected<std::optional<NegativeKind>,CacheError> {
-        if (snapshot_) {
-            if (!reader.state_) throw std::invalid_argument("moved reader");
-            return snapshot_->lookup_negative(std::move(key),now,*reader.state_);
-        }
-        return lookup_negative(std::move(key),now);
-    }
     auto AddressCache::begin_query(CacheKey key) -> std::expected<CacheToken,CacheError> {
-        if (snapshot_) return snapshot_->begin_query(std::move(key));
         if (!normalize(key)) return std::unexpected(CacheError::invalid_key);
         auto const hash = key_hash(key);
         std::unique_lock lock(mutex_);
@@ -167,7 +138,6 @@ namespace dns {
     }
     auto AddressCache::begin_refresh(CacheKey key, std::uint64_t now, std::size_t max_registered_refreshes)
         -> std::expected<std::optional<CacheToken>,CacheError> {
-        if (snapshot_) return snapshot_->begin_refresh(std::move(key),now,max_registered_refreshes);
         if (!normalize(key)) return std::unexpected(CacheError::invalid_key);
         auto const hash = key_hash(key);
         std::unique_lock lock(mutex_); now=ordered(now);
@@ -189,7 +159,6 @@ namespace dns {
         return std::optional<CacheToken>{CacheToken{generation_,query}};
     }
     auto AddressCache::cancel_query(CacheToken token) -> std::expected<void,CacheError> {
-        if (snapshot_) return snapshot_->cancel_query(token);
         std::unique_lock lock(mutex_);
         if (token.generation!=generation_) return std::unexpected(CacheError::stale_generation);
         auto pending=pending_.find_query(token.query);
@@ -200,7 +169,6 @@ namespace dns {
     }
     auto AddressCache::publish(CacheKey key, AddressAnswer answer, std::uint64_t now, CacheToken token)
         -> std::expected<void,CacheError> {
-        if (snapshot_) return snapshot_->publish(std::move(key),std::move(answer),now,token);
         if (!normalize(key)) return std::unexpected(CacheError::invalid_key);
         if (!valid_answer(answer,key.type)) return std::unexpected(CacheError::invalid_answer);
         auto const hash = key_hash(key);
@@ -235,7 +203,6 @@ namespace dns {
     }
     auto AddressCache::publish_negative(CacheKey key, NegativeKind kind, std::uint32_t ttl,
                                         std::uint64_t now, CacheToken token) -> std::expected<void,CacheError> {
-        if (snapshot_) return snapshot_->publish_negative(std::move(key),kind,ttl,now,token);
         if (!normalize(key)) return std::unexpected(CacheError::invalid_key);
         auto const hash = key_hash(key);
         std::unique_lock lock(mutex_); now=ordered(now);
@@ -268,7 +235,6 @@ namespace dns {
     }
     auto AddressCache::invalidate(CacheKey key, std::uint64_t now, CacheToken token)
         -> std::expected<void,CacheError> {
-        if (snapshot_) return snapshot_->invalidate(std::move(key),now,token);
         if (!normalize(key)) return std::unexpected(CacheError::invalid_key);
         auto const hash = key_hash(key);
         std::unique_lock lock(mutex_); now=ordered(now);
@@ -286,11 +252,10 @@ namespace dns {
         return {};
     }
     auto AddressCache::clear(std::uint64_t now) -> std::expected<void,CacheError> {
-        if (snapshot_) return snapshot_->clear(now);
         std::unique_lock lock(mutex_); now=ordered(now);
         if (initialized_ && now<now_) return std::unexpected(CacheError::time_reversed);
         if (generation_==std::numeric_limits<std::uint64_t>::max()) return std::unexpected(CacheError::generation_exhausted);
-        now_=now; initialized_=true; ++generation_; next_query_=0; entries_.clear(); pending_.clear(); refresh_count_=0;
+        now_=now; initialized_=true; ++generation_; visible_generation_.store(generation_,std::memory_order_release); next_query_=0; entries_.clear(); pending_.clear(); refresh_count_=0;
         min_evict_at_=std::numeric_limits<std::uint64_t>::max();
         return {};
     }

@@ -11,7 +11,7 @@ import tempfile
 from detour_network import exact, socks
 from dns_rule_support import connect, nexus_process, proxy_client, udp_client
 from tun_inbound_e2e import start_tcp_echo, start_udp_echo
-from tuic_singbox import REVISION
+from singbox_version import require_singbox_version
 from udp_bind_port_network import certificate
 
 
@@ -34,13 +34,17 @@ def peer_config(root, protocol, port):
     path = root / "proxy.kdl"
     path.write_text(f'''schema-version 1
 role "server"
-inbound "edge" type="{protocol}" {{
-    listen host="127.0.0.1" port={port}
-    authentication {{ {auth}; }}
-    tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+inbounds {{
+  inbound "edge" type="{protocol}" {{
+      listen host="127.0.0.1" port={port}
+      authentication {{ {auth}; }}
+      tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+  }}
 }}
-outbound "direct" type="direct"
-outbound "block" type="block"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "block" type="block"
+}}
 routing {{
     rulesets {{ "policy" path="route.kdl" format="kdl"; }}
     rules {{ - rule-set="policy" to="block"; }}
@@ -112,7 +116,7 @@ def check(binary, root, protocol):
 
 if __name__ == "__main__":
     binary = str(Path(sys.argv[1]).resolve())
-    assert f"Revision: {REVISION}" in subprocess.check_output(["sing-box", "version"], text=True)
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix="nexus-quic-reload-") as directory:
         root = Path(directory)
         certificate(root)

@@ -10,7 +10,7 @@ mcpp = ">=2026.11.21.1"
 nexus = { path = "../../../3rdparty/mcpp-index" }
 
 [dependencies]
-nexus.mimalloc-source = "=3.6.1"
+nexus.mimalloc-source = "=3.7.1"
 
 [build]
 dialect_cxxflags = ["-fstack-protector-strong"]

@@ -16,7 +16,6 @@ import functional;
 import platform.ip_address;
 import platform.network_state;
 import relay;
-import rules;
 import state.core;
 import state.dns_cache;
 import state.file;
@@ -64,7 +63,10 @@ export namespace cli::run_detail {
         dns::ReverseCache* reverse_cache = nullptr, RuntimeRouteModeController* route_mode = nullptr,
         AdHocOutboundProber* prober = nullptr, bool reload_supported = true,
         std::span<std::unique_ptr<RetiredTcpGeneration> const> retired_tcp = {},
-        std::pair<std::uint64_t, std::uint64_t> reclaimed_bytes = {0, 0})
+        std::pair<std::uint64_t, std::uint64_t> reclaimed_bytes = {0, 0},
+        std::optional<functional::function_ref<ReloadOutcome()>> reload_preflight = std::nullopt,
+        bool include_reload_restart = false,
+        CoreComponentHealthState const* component_health = nullptr)
         -> std::expected<std::string, std::string> {
         auto command = args.front();
         if (role == ControlRole::reader && command != "status" && command != "operation" &&
@@ -117,7 +119,11 @@ export namespace cli::run_detail {
         }
         if (command == "reload" && args.size() == 1) {
             if (!running || !reload_supported) return std::unexpected("reload-unavailable");
-            return operations.queue_reload();
+            if (include_reload_restart && reload_preflight) {
+                auto pre = (*reload_preflight)();
+                return operations.queue_reload(pre.restart_required, pre.restart_reasons, true);
+            }
+            return operations.queue_reload(false, {}, include_reload_restart);
         }
         if (command == "flush-fakeip" && args.size() == 1) {
             auto flushed = LiveDnsQueryHub::instance().flush_active_fakeip();
@@ -162,6 +168,9 @@ export namespace cli::run_detail {
             }
             if (clear_dns) {
                 if (reverse_cache) (void)reverse_cache->clear();
+                for (auto& listener : listeners) if (listener.server) listener.server->clear_dns_caches();
+                for (auto const& gen : retired_tcp)
+                    if (gen) for (auto& listener : gen->listeners) if (listener.server) listener.server->clear_dns_caches();
                 LiveDnsQueryHub::instance().clear_active_dns_caches();
             }
             std::optional<std::size_t> fakeip_flushed;
@@ -333,6 +342,16 @@ export namespace cli::run_detail {
                 auto const& t = totals[index];
                 result += std::format("listener={} port={} active={} upload={} download={}\n",
                     index, t.port, t.active, t.upload, t.download);
+            }
+            if (component_health) {
+                result += std::format("component=listeners state={} healthy={} count={}\n"
+                    "component=dns state={} healthy={}\ncomponent=tun state={} healthy={}\n",
+                    component_health->listeners_state, component_health->listeners_healthy ? 1 : 0, component_health->listeners_count,
+                    component_health->dns_state, component_health->dns_healthy ? 1 : 0,
+                    component_health->tun_state, component_health->tun_healthy ? 1 : 0);
+            }
+            if (auto rs = operations.reload_status(); rs.restart_required) {
+                result += std::format("restart-required=1 restart-reasons={}\n", join_restart_reasons(rs.restart_reasons));
             }
             if (running && role == ControlRole::administrator)
                 for (std::size_t idx = 0; idx < running->selectors.size(); ++idx) {

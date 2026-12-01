@@ -74,7 +74,7 @@ namespace relay {
     auto make_snell_factory(std::string_view, std::uint16_t, std::string_view, std::optional<std::string_view>, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, bool fast_open = false, bool http_obfs = false, std::string_view obfs_host = {}, std::string_view obfs_uri = {}, bool reuse = false) -> std::expected<TunnelFactory, std::string>;
 #endif
 #ifdef NEXUS_ENABLE_HY2_CLIENT
-    auto make_hysteria2_factory(std::string_view, std::uint16_t, std::string_view, std::string_view, std::string_view, TlsKeyExchange, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, std::uint32_t, std::uint32_t, std::size_t, bool, std::optional<std::string_view>, std::optional<std::size_t>, bool, std::uint64_t, std::uint64_t, bool, TlsFingerprint = TlsFingerprint::native, bool lazy_tcp_response = false, QuicEchOptions const& ech = {}, bool dns_available = false, quic::ReceiveWindows windows = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::span<config::PortRange const> port_ranges = {}, std::uint32_t hop_interval_ms = 0, std::uint32_t hop_interval_max_ms = 0) -> std::expected<TunnelFactory, std::string>;
+    auto make_hysteria2_factory(std::string_view, std::uint16_t, std::string_view, std::string_view, std::string_view, TlsKeyExchange, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, std::uint32_t, std::uint32_t, std::size_t, bool, std::optional<std::string_view>, std::optional<std::size_t>, bool, std::uint64_t, std::uint64_t, bool, TlsFingerprint = TlsFingerprint::native, bool lazy_tcp_response = false, QuicEchOptions const& ech = {}, bool dns_available = false, quic::ReceiveWindows windows = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::span<config::PortRange const> port_ranges = {}, std::uint32_t hop_interval_ms = 0, std::uint32_t hop_interval_max_ms = 0, Hysteria2DialTuning tuning = {}) -> std::expected<TunnelFactory, std::string>;
 #endif
 #ifdef NEXUS_ENABLE_SHADOWTLS
     auto make_shadowtls_factory(std::string_view, std::uint16_t, std::string_view, std::string_view, std::string_view,
@@ -197,7 +197,8 @@ namespace relay {
     export auto resolve_response_owned(Session&, io::io_context&, DnsSlot&, std::size_t selected, std::string name,
         std::uint16_t type, Clock::time_point deadline, std::shared_ptr<dns::LocalSnapshot const> snapshot,
         bool disable_cache, std::size_t* rotation = nullptr, std::optional<std::string> candidate = {},
-        std::optional<dns::ClientSubnet> subnet = {}) -> capy::task<std::expected<dns::detail::LocalResponseSelection, dns::detail::ResolveError>>;
+        std::optional<dns::ClientSubnet> subnet = {}, std::uint32_t rule_scope = 0)
+        -> capy::task<std::expected<dns::detail::LocalResponseSelection, dns::detail::ResolveError>>;
     export auto resolve_destination_race(Session&, io::io_context&, std::string name, std::uint16_t port, Clock::time_point deadline,
         policy::DnsContext input, std::span<dns::ResponseRaceMode const> modes)
         -> capy::task<std::expected<std::vector<io::endpoint>, dns::detail::ResolveError>>;
@@ -207,10 +208,8 @@ namespace relay {
     auto resolve_local_owned(Session& session, io::io_context& context, DnsSlot& slot, std::string name,
         std::uint16_t port, Clock::time_point deadline) -> capy::task<std::optional<std::vector<io::endpoint>>>;
     auto watch_client_error(Session& session) -> capy::task<capy::results<>>;
-#ifdef NEXUS_ENABLE_SOCKS_UDP
     export auto resolve_udp_domain(Session& session, io::io_context& context, std::string name,
         std::uint16_t port, Clock::time_point deadline, net::UdpEndpoint const* source = nullptr) -> capy::task<std::optional<std::vector<io::endpoint>>>;
-#endif
     // Endpoints and session must outlive the operation; action uses RouteAction's
     // direct/block values or the existing tunnel factory index encoding.
     auto dial_route_candidates(Session&, io::io_context&, std::span<io::endpoint const>, std::size_t, Clock::time_point,

@@ -31,8 +31,12 @@ def test_disabled_binary(binary):
         cfg.write_text(f'''schema-version 1
 role "client"
 control http-listen="127.0.0.1:{ctrl_port}" metrics=#true
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         res = subprocess.run([binary, "run", "--config", str(cfg)], capture_output=True, text=True, timeout=5)
@@ -47,8 +51,12 @@ def test_config_security_rejection(binary):
         cfg.write_text('''schema-version 1
 role "client"
 control http-listen="0.0.0.0:19090"
-inbound "in" type="socks5" { listen host="127.0.0.1" port=18080; authentication "none"; }
-outbound "direct" type="direct"
+inbounds {
+  inbound "in" type="socks5" { listen host="127.0.0.1" port=18080; authentication "none"; }
+}
+outbounds {
+  outbound "direct" type="direct"
+}
 routing { final "direct"; }
 ''')
         res = subprocess.run([binary, "run", "--config", str(cfg)], capture_output=True, text=True, timeout=5)
@@ -69,22 +77,26 @@ def test_http_control_and_metrics(binary):
         cfg.write_text(f'''schema-version 1
 role "client"
 control http-listen="127.0.0.1:{ctrl_port}" bearer-token-file="{token_file}" metrics=#true
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "blocked" type="block"
-outbound "alt" type="socks5" {{ server host="127.0.0.1" port=18081; }}
-outbound "choice" type="selector" {{
-    member "direct"
-    member "alt"
-    member "blocked"
-    selected "direct"
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
-outbound "auto_probe" type="url-test" {{
-    member "direct"
-    member "alt"
-    probe-url "http://127.0.0.1:1/generate_204"
-    probe-interval-ms 60000
-    probe-timeout-ms 500
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "blocked" type="block"
+  outbound "alt" type="socks5" {{ server host="127.0.0.1" port=18081; }}
+  outbound "choice" type="selector" {{
+      member "direct"
+      member "alt"
+      member "blocked"
+      selected "direct"
+  }}
+  outbound "auto_probe" type="url-test" {{
+      member "direct"
+      member "alt"
+      probe-url "http://127.0.0.1:1/generate_204"
+      probe-interval-ms 60000
+      probe-timeout-ms 500
+  }}
 }}
 routing {{ final "choice"; }}
 ''')

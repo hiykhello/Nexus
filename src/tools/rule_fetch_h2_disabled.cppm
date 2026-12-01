@@ -1,7 +1,6 @@
 export module cli.rule_fetch_h2;
 import std;
 import cli.rule_fetch_response;
-import http.header;
 import capy;
 import corosio;
 

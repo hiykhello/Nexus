@@ -5,7 +5,7 @@
 - [low-memory-client.kdl](low-memory-client.kdl)：面向 50 MiB 移动端扩展与 128 MiB OpenWrt 路由器的低内存客户端基线（`workers 1`、`tcp-splice-pipes 4`、有界 DNS/规则集缓存与本机控制面），已通过 `nexus check --config docs/configuration/examples/low-memory-client.kdl` 三产物实机校验。
 - [ergonomic-client.kdl](ergonomic-client.kdl)：展示规范 KDL 2.0 语法（`outbounds` 拨号默认项、`direct`/`block` 自动命名、`host:port` 短写、单用户 `vless` 直写 `uuid-file`、`members` 列表、`dns { default; final; rules }`、`routing { find-process; rules; final }` 与 `- ip-is-private to="direct"` 简写）。
 
-[socks5.kdl](socks5.kdl) 可由 Linux 实验代理使用：`nexus run --config docs/configuration/examples/socks5.kdl`。它监听 `127.0.0.1:1080`，对示例规则命中执行 block，其余 direct；IPv4 映射 IPv6 目标同时检查两种地址族的 IP 规则；规则文件相对配置文件所在目录解析。[mixed.kdl](mixed.kdl) 将入站类型改为 `mixed`，同一端口支持 SOCKS5、HTTP/1.1 CONNECT 及有限的单次 HTTP 正向代理（支持 Content-Length 和 chunked 请求体）。入站和出站分别放在 `inbounds` 和 `outbounds` 块，DNS 服务器放在 `dns { servers { ... } }` 中；分组内用协议类型作节点名，`dns` 和 `routing` 的规则写在 `rules` 块内，并以 `-` 开始每条规则。旧的顶层 `inbound`/`outbound` 和 `dns` 下直接 `server` 暂兼容，同类配置不得混用新旧写法。当前支持最多 16 个入站（名称和监听地址/端口组合不能重复；IPv4 与 IPv6 回环可共用端口）、一个 direct 出站、可选 block 出站和最多 16 个具名 VLESS、SS-2022 和 Trojan 隧道出站（合计），以及最多 256 组 KDL/BEVE 规则集和 256 条有序引用规则；`role` 为 `client` 或 `server`，当前只作校验，不改变行为。配置和单个规则文件各限 1 MiB，规则文件合计限 8 MiB，展开后的谓词合计限 16384 条；未知节点、属性及未支持的组合均拒绝，加载成功后才监听。当前不支持重载或 HTTP 连接复用；SOCKS5 UDP ASSOCIATE 的受限能力见 [SOCKS5 说明](../../architecture/protocols/socks5-mixed.md)，Mixed 仅支持无认证。SOCKS5/Mixed 监听地址可选 IPv4 回环 `127.0.0.1` 或 IPv6 回环 `::1`。SS-2022 入站支持下述有限 UDP 路径。
+[socks5.kdl](socks5.kdl) 可由 Linux 代理核心直接运行：`nexus run --config docs/configuration/examples/socks5.kdl`。它监听 `127.0.0.1:1080`，对示例规则命中执行 block，其余 direct；IPv4 映射 IPv6 目标同时检查两种地址族的 IP 规则；规则文件相对配置文件所在目录解析。[mixed.kdl](mixed.kdl) 将入站类型改为 `mixed`，同一端口支持 SOCKS5、HTTP/1.1 CONNECT 及单次 HTTP 正向代理（支持 Content-Length 和 chunked 请求体）。所有配置严格采用规范 KDL 2.0 语法：入站和出站分别放在 `inbounds { ... }` 和 `outbounds { ... }` 块中，DNS 服务器放在 `dns { servers { ... } }` 中；分组内用协议类型作节点名，`dns` 和 `routing` 的规则写在 `rules { - ... }` 块内（旧顶层 `inbound`/`outbound` 与裸 `dns` 下 `server`/`rule` 写法均已严格移除）。主配置上限为 `8 MiB`，入站/出站/策略组/规则集与有序规则数上限均为 `65535`，单个规则集文件上限 `256 MiB`、最多 `4,000,000` 条规则；未知节点、属性及未支持的组合均拒绝，加载成功后才监听。SOCKS5/Mixed 监听地址可选 IPv4 回环 `127.0.0.1` 或 IPv6 回环 `::1`。SS-2022 入站支持 TCP 与原生 UDP 路径。
 
 可使用带名称的 `dns` 服务器列表选择代理目标解析的上游服务器（未配置 `dns` 块时继续使用系统解析器；旧顶层 `dns-upstream` 已移除）：
 
@@ -26,7 +26,7 @@ dns {
 }
 ```
 
-`final` 可省略，默认选择第一个服务器；`udp` 和 `tcp` 的 `port` 可省略，默认为 53。`local` 使用现有系统解析器；`udp` 与 `tcp` 使用明文 DNS；`tcp` 直接发起 TCP 查询，每次查询建立连接。规则按顺序匹配，第一个命中选择服务器；`domain` 精确匹配，`domain-suffix` 匹配该域名及其子域名，忽略 ASCII 大小写且要求完整标签边界。无命中使用 `final`。域名采用不带末尾点的 ASCII 标签，最多声明 64 个服务器和 256 条规则。名称必须唯一，缺失的服务器引用、未知字段与不支持的类型会被拒绝。
+`final` 可省略，默认选择第一个服务器；`udp` 和 `tcp` 的 `port` 可省略，默认为 53。`local` 使用现有系统解析器；`udp` 与 `tcp` 使用明文 DNS；`tcp` 直接发起 TCP 查询，每次查询建立连接。规则按顺序匹配，第一个命中选择服务器；`domain` 精确匹配，`domain-suffix` 匹配该域名及其子域名，忽略 ASCII 大小写且要求完整标签边界。无命中使用 `final`。域名采用不带末尾点的 ASCII 标签，最多声明 64 个服务器和 65535 条规则。名称必须唯一，缺失的服务器引用、未知字段与不支持的类型会被拒绝。
 
 可选 `strategy` 为 `prefer_ipv4`、`prefer_ipv6`、`ipv4_only` 或 `ipv6_only`，作用于代理目标域名。显式上游按优先族顺序查询并返回地址，单族模式只查询该族；双族模式中任何临时故障仍使解析失败。`local` 使用系统解析后按策略过滤或排序，不能保证系统本身只查询一个地址族。未配置时显式上游按 A、AAAA 顺序查询，系统解析保留其原有顺序；指定 `bootstrap-resolver` 时，VLESS 上游域名也使用该策略。
 
@@ -48,7 +48,7 @@ dns {
 
 引导依赖可多级引用，启动前拒绝缺失引用与循环；数值地址不得指定 `domain-resolver`。引导查询与目标解析共用会话期限和地址族策略，不走普通 DNS 规则；未配置策略时，引导使用 IPv4 优先。某个服务器域名解析出多个地址时，传输错误可尝试该服务器的下一个地址，否定答案和其他错误不切换其他服务器。引导链只有显式引用 `local` 才调用系统解析器；系统 `getaddrinfo` 不可中断，停止可能等待它返回。尚不支持服务器组故障切换、出口选择或热重载。
 
-启用 `--crypto=y` 的 Linux 构建可将 VLESS/TLS 设为默认出站或规则集命中的出站：配置需提供 `server`、绝对路径的 `uuid-file`、TLS 的 `server-name` 和绝对路径 `ca-file`、`verify #true`。启动前加载并校验 UUID 和 CA；SOCKS5 CONNECT、Mixed HTTP CONNECT 和有限的单次普通 HTTP 请求可通过上游转发。每条规则的动作可选择 direct、block 或 VLESS，默认动作可选择 direct 或 VLESS；规则及默认动作按名称选择具体 VLESS 实例，每个实例都须被路由引用。域名在能确定阻断时先拒绝，否则使用配置的目标 DNS 解析器，逐个解析地址应用路由，选中的数字地址发送给对应出站。VLESS 上游默认使用系统解析器；在 VLESS 出站中加入 `bootstrap-resolver "boot"` 可使用 `dns` 中名为 `boot` 的服务器解析其域名。此字段要求节点 host 为域名，引用必须存在；不走普通 DNS 路由规则，查询失败不回退系统解析器。解析器为 `local` 或引导链引用 `local` 时仍会使用系统解析器。UDP、连接复用和生产级并发/故障覆盖尚未实现。默认 `--crypto=n` 构建明确拒绝 VLESS 配置。
+启用 `vless` 特性（或 `profile-embedded` / `profile-sidecar` / `profile-linux-*`）的构建可将 VLESS/TLS 设为默认出站或规则集命中的出站：配置需提供 `server`、绝对路径的 `uuid-file`、TLS 的 `server-name` 和绝对路径 `ca-file`、`verify #true`。启动前加载并校验 UUID 和 CA；SOCKS5 CONNECT、Mixed HTTP CONNECT 和单次普通 HTTP 请求可通过上游转发。每条规则的动作可选择 direct、block 或 VLESS，默认动作可选择 direct 或 VLESS；规则及默认动作按名称选择具体 VLESS 实例，每个实例都须被路由引用。域名在能确定阻断时先拒绝，否则使用配置的目标 DNS 解析器，逐个解析地址应用路由，选中的数字地址发送给对应出站。VLESS 上游默认使用系统解析器；在 VLESS 出站中加入 `bootstrap-resolver "boot"` 可使用 `dns` 中名为 `boot` 的服务器解析其域名。此字段要求节点 host 为域名，引用必须存在；不走普通 DNS 路由规则，查询失败不回退系统解析器。解析器为 `local` 或引导链引用 `local` 时仍会使用系统解析器。未启用 `vless` 特性的最小构建会明确拒绝 VLESS 配置。
 
 出站 TLS 默认使用 X25519。可在 `tls` 块中加入 `key-exchange "x25519-mlkem768"`，优先使用混合组，同时通告 X25519 以便对端通过 HelloRetryRequest 选择回退；显式 `key-exchange "x25519"` 与默认行为相同。混合模式允许回退，因此不能保证每条连接都使用混合密钥交换。使用 `key-exchange "x25519-mlkem768-only"` 时仅通告混合组，无法协商该组的对端会握手失败。
 
@@ -103,7 +103,7 @@ authentication "password" username="alice" password-file="/absolute/path/to/pass
 
 [client.kdl](client.kdl) 与 [server.kdl](server.kdl) 只演示 `tcp-forward`、`direct` 和默认路由；两者不是具有协议握手或认证的一组端到端配置，保留为早期结构参考。
 
-启用 `--crypto=y` 时，回环 VLESS/TLS 入站可配置为：
+启用 `vless` 特性时，回环 VLESS/TLS 入站可配置为：
 
 ```kdl
 inbounds { vless "edge" {
@@ -115,11 +115,11 @@ outbounds { direct "direct"; }
 routing { final "direct"; }
 ```
 
-配置还须包含 `schema-version 1` 和 `role "server"`。证书文件可为单个 DER 叶证书，或以叶证书开头、按发送顺序排列的 PEM 证书链（最多 16 个证书）；编码后的证书列表总长最多 1 MiB，每张证书的编码额外占 5 字节。私钥为未加密 DER 或 PEM，格式可分别选择。服务端检查叶证书与私钥匹配，但不校验证书链的签名、顺序、名称或有效期；配置者须提供正确的证书链。私钥及 UUID 文件须由当前用户拥有、权限不授予组或其他用户，且最终组件不能是符号链接。服务端支持 X25519 和 X25519MLKEM768 及其 HelloRetryRequest；当前不支持 cookie、ALPN、PSK 或 UDP。
+配置还须包含 `schema-version 1` 和 `role "server"`。证书文件可为单个 DER 叶证书，或以叶证书开头、按发送顺序排列的 PEM 证书链（最多 16 个证书）；编码后的证书列表总长最多 1 MiB，每张证书的编码额外占 5 字节。私钥为未加密 DER 或 PEM，格式可分别选择。服务端检查叶证书与私钥匹配，但不校验证书链的签名、顺序、名称或有效期；配置者须提供正确的证书链。私钥及 UUID 文件须由当前用户拥有、权限不授予组或其他用户，且最终组件不能是符号链接。服务端支持 X25519 和 X25519MLKEM768 及其 HelloRetryRequest。
 
-## SS-2022 TCP 出站实验
+## SS-2022 TCP 出站配置
 
-启用 `--crypto=y --ss2022=y` 后，可将默认路由指向 SS-2022 节点：
+启用 `ss2022` 特性后，可将默认路由指向 SS-2022 节点：
 
 ```kdl
 schema-version 1
@@ -136,11 +136,11 @@ outbounds {
 routing { final "edge"; }
 ```
 
-方法也支持 `2022-blake3-aes-256-gcm`。密钥文件须分别包含 16 或 32 字节 PSK 的标准带填充 Base64，可带一个末尾换行；须为当前用户拥有的私有常规文件，最终路径组件不能是符号链接。节点域名默认使用系统解析；可在出站中添加 `bootstrap-resolver "boot"`，引用 `dns` 配置中的命名解析器，失败时不回退系统解析。此选项要求节点为域名。代理目标域名先经目标 DNS 解析，逐个地址匹配路由，选中的数字地址发给 SS 节点；域名阻断可在解析前生效。当前仅 TCP 出站；独立对端测试覆盖短数据、8 条并发连接的双向 2 MiB 传输和活动会话停止。特定内核背压、异常注入及更多取消时序仍需验证。
+方法也支持 `2022-blake3-aes-256-gcm` 与 `2022-blake3-chacha20-poly1305`。密钥文件须分别包含 16 或 32 字节 PSK 的标准带填充 Base64，可带一个末尾换行；须为当前用户拥有的私有常规文件，最终路径组件不能是符号链接。节点域名默认使用系统解析；可在出站中添加 `bootstrap-resolver "boot"`，引用 `dns` 配置中的命名解析器，失败时不回退系统解析。此选项要求节点为域名。代理目标域名先经目标 DNS 解析，逐个地址匹配路由，选中的数字地址发给 SS 节点；域名阻断可在解析前生效。
 
-## SS-2022 入站实验
+## SS-2022 入站配置
 
-启用 `--crypto=y --ss2022=y` 后，可配置单用户入站：
+启用 `ss2022` 特性后，可配置单用户入站：
 
 ```kdl
 schema-version 1

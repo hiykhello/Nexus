@@ -43,7 +43,8 @@ export namespace dns_shared {
             }
         };
         using Endpoint = corosio::endpoint;
-        using ViewKey = std::tuple<std::size_t, Endpoint, std::optional<dns::ClientSubnet>, std::uint32_t>;
+        using ViewKey = std::tuple<std::size_t, Endpoint, std::optional<dns::ClientSubnet>>;
+        static constexpr std::uint32_t max_rule_scope = 0x7fffffffu;
         mutable std::mutex mutex_;
         std::vector<Policy> policies_;
         std::map<ViewKey, std::uint64_t> views_;
@@ -122,18 +123,22 @@ export namespace dns_shared {
         [[nodiscard]] auto view(Profile profile, Endpoint endpoint, std::optional<dns::ClientSubnet> subnet = {},
             std::uint32_t rule_scope = 0)
             -> std::expected<std::uint64_t, Error> {
+            if (rule_scope > max_rule_scope) return std::unexpected(Error::invalid);
             std::lock_guard lock(mutex_);
             if (profile.owner_ != this || profile.index_ >= policies_.size()) return std::unexpected(Error::wrong_owner);
             if (!sealed_) return std::unexpected(Error::not_sealed);
             if (!endpoint.port() || (subnet && !dns::valid_client_subnet(*subnet))) return std::unexpected(Error::invalid);
-            ViewKey key{profile.index_, endpoint, subnet, rule_scope};
-            if (auto found = views_.find(key); found != views_.end()) return found->second;
-            if (views_.size() >= max_views_ || views_.size() >= std::numeric_limits<std::uint64_t>::max())
+            auto pack = [rule_scope](std::uint64_t base) noexcept {
+                return base | (static_cast<std::uint64_t>(rule_scope) << 32);
+            };
+            ViewKey key{profile.index_, endpoint, subnet};
+            if (auto found = views_.find(key); found != views_.end()) return pack(found->second);
+            if (views_.size() >= max_views_ || views_.size() >= std::numeric_limits<std::uint32_t>::max())
                 return std::unexpected(Error::limit);
             auto id = static_cast<std::uint64_t>(views_.size()) + 1;
             try { views_.emplace(std::move(key), id); }
             catch (std::bad_alloc const&) { return std::unexpected(Error::allocation); }
-            return id;
+            return pack(id);
         }
         [[nodiscard]] auto counts() const noexcept -> std::pair<std::size_t, std::size_t> {
             std::lock_guard lock(mutex_);
@@ -147,19 +152,19 @@ export namespace dns_shared {
 
     class ViewBinding {
         using Endpoint = corosio::endpoint;
+        static constexpr std::uint32_t max_rule_scope = 0x7fffffffu;
         struct Entry {
             ViewRegistry::Profile profile;
             std::optional<Endpoint> endpoint;
             std::optional<dns::ClientSubnet> subnet;
-            std::uint32_t rule_scope = 0;
-            std::uint64_t view = 0;
+            std::uint64_t base_view = 0;
         };
         ViewRegistry& registry_;
         std::vector<Entry> entries_;
     public:
         ViewBinding(ViewRegistry& registry, std::span<ViewRegistry::Profile const> profiles) : registry_(registry) {
             entries_.reserve(profiles.size());
-            for (auto profile : profiles) entries_.push_back({profile, {}, {}, 0, {}});
+            for (auto profile : profiles) entries_.push_back({profile, {}, {}, 0});
         }
         ViewBinding(ViewBinding const&) = delete;
         [[nodiscard]] auto protection(std::size_t index) const noexcept -> std::shared_ptr<dns::detail::ProtectedQuery const> {
@@ -168,12 +173,16 @@ export namespace dns_shared {
         [[nodiscard]] auto view(std::size_t index, Endpoint endpoint, std::optional<dns::ClientSubnet> subnet = {},
             std::uint32_t rule_scope = 0)
             -> std::expected<std::uint64_t, ViewRegistry::Error> {
-            if (index >= entries_.size()) return std::unexpected(ViewRegistry::Error::invalid);
+            if (index >= entries_.size() || rule_scope > max_rule_scope) return std::unexpected(ViewRegistry::Error::invalid);
             auto& entry = entries_[index];
-            if (entry.endpoint && *entry.endpoint == endpoint && entry.subnet == subnet && entry.rule_scope == rule_scope) return entry.view;
-            auto result = registry_.view(entry.profile, endpoint, subnet, rule_scope);
-            if (result) { entry.endpoint = endpoint; entry.subnet = subnet; entry.rule_scope = rule_scope; entry.view = *result; }
-            return result;
+            auto pack = [rule_scope](std::uint64_t base) noexcept {
+                return base | (static_cast<std::uint64_t>(rule_scope) << 32);
+            };
+            if (entry.endpoint && *entry.endpoint == endpoint && entry.subnet == subnet) return pack(entry.base_view);
+            auto result = registry_.view(entry.profile, endpoint, subnet, 0);
+            if (!result) return result;
+            entry.endpoint = endpoint; entry.subnet = subnet; entry.base_view = *result;
+            return pack(*result);
         }
     };
 }

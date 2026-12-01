@@ -25,13 +25,18 @@ def certificates(root):
                     "-keyout", root/"key", "-out", root/"cert"], check=True, capture_output=True)
 
 
-def config(front, program, extra="", sets=""):
+def config(front, program, extra_out="", extra_dns="", sets=""):
     return f'''schema-version 1
 role "client"
 log {{ privacy "verbose"; }}
-inbound "front" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-{extra}
+inbounds {{
+  inbound "front" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  {extra_out}
+}}
+{extra_dns}
 routing {{
   {sets}
   rules sniff-timeout-ms=1000 unknown="skip" udp=#false {{
@@ -82,23 +87,24 @@ def route_only(binary, root):
         for protocol in ("trojan","vless"):
             endpoint = edge.getsockname()[1]
             field, file = ("password-file","pass") if protocol=="trojan" else ("uuid-file","uuid")
-            extra = f'''outbound "edge" type="{protocol}" {{
- server host="127.0.0.1" port={endpoint}
- authentication {{ {field} "{root/file}"; }}
- tls {{ server-name "localhost"; ca-file "{root/'cert'}"; verify #true; }}
-}}
-dns {{
- server "resolver" type="udp" host="127.0.0.1" port={dns.port}
- strategy "ipv4_only"
- final "resolver"
-}}
-'''
+            extra_out = f'''outbound "edge" type="{protocol}" {{
+  server host="127.0.0.1" port={endpoint}
+  authentication {{ {field} "{root/file}"; }}
+  tls {{ server-name "localhost"; ca-file "{root/'cert'}"; verify #true; }}
+}}'''
+            extra_dns = f'''dns {{
+  servers {{
+    server "resolver" type="udp" host="127.0.0.1" port={dns.port}
+  }}
+  strategy "ipv4_only"
+  final "resolver"
+}}'''
             for only in (True,False):
                 name = f"original-{protocol}-{int(only)}.test"
-                action = '- { action "resolve" route-only=#true; }' if only else '- action="resolve" route-only=#false'
+                action = '- action="resolve" route-only=#true' if only else '- action="resolve" route-only=#false'
                 conf.write_text(config(front,f'''{action}
 - action="route" outbound="edge" {{ ip-cidr "127.0.0.0/8"; }}
-- action="reject"''',extra))
+- action="reject"''',extra_out,extra_dns))
                 with nexus_process(binary,conf):
                     captured = work.submit(capture_proxy,edge,root,protocol)
                     stream_request(front,origin.port,name)
@@ -112,7 +118,7 @@ dns {{
                 print(f"PASS {protocol} route-only={only}: local CIDR matched, peer received kind={kind} target={remote}")
         conf.write_text(config(front,'''- action="resolve" route-only=#true
 - action="route" outbound="direct" { ip-cidr "127.0.0.0/8"; }
-- action="reject"''',extra[extra.index("\ndns {"):]))
+- action="reject"''',extra_dns=extra_dns))
         with nexus_process(binary,conf):
             stream_request(front,origin.port,"direct-reuse.test")
             assert dns.count("direct-reuse.test",1)==1

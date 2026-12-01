@@ -1,5 +1,6 @@
 export module shadowsocks.udp_dispatch;
 import std;
+import containers.flat_id_map;
 import net.principal_bytes;
 import platform.socket_options;
 import rules;
@@ -12,7 +13,6 @@ export namespace shadowsocks {
         std::optional<UdpRequestIdentity> identity{};
     };
     struct UdpPending { std::uint64_t token; std::vector<std::uint8_t> address; };
-    struct UdpDispatchRoute { std::size_t outbound; UdpPeer target; };
     struct UdpTunnelTicket { UdpSessionHandle session; UdpPeer target; UdpPeer source; };
     struct UdpTunnelPacket { UdpSessionHandle session; UdpPeer target; std::vector<std::uint8_t> payload; };
     // Single owner. Pending packets own their memory and are removed exactly
@@ -25,12 +25,13 @@ export namespace shadowsocks {
     class UdpDispatcher {
         using Clock=std::chrono::steady_clock;
         struct Entry { UdpAccepted packet; Clock::time_point deadline; std::size_t bytes; rules::RouteProgram const* policy; bool selected; };
+        static_assert(std::is_nothrow_move_constructible_v<Entry> && std::is_nothrow_move_assignable_v<Entry>);
         UdpRoutedServer server_;
         UdpTrafficObserver traffic_;
         auto begin_impl(std::span<std::uint8_t const>,std::span<std::uint8_t const>,UdpPeer,
             Clock::time_point,std::uint64_t,Clock::time_point,rules::RouteProgram const*,bool,UdpListenerAdmission,bool)
             -> std::expected<UdpPending,UdpDispatchError>;
-        std::map<std::uint64_t,Entry> pending_;
+        containers::FlatIdMap<std::uint64_t,Entry> pending_;
         std::size_t count_limit_,byte_limit_,bytes_=0;
         std::uint64_t next_=1;
         bool exhausted_=false;
@@ -63,11 +64,7 @@ export namespace shadowsocks {
         // successful send ends the operation. A socket failure ends it too.
         [[nodiscard]] auto complete(std::uint64_t token,std::span<UdpPeer const> candidates,Clock::time_point now)
             -> std::expected<void,UdpDispatchError>;
-        // Select a retained packet with its route matcher, then use the
-        // same direct and tunnel submission contract as an ordered decision.
-        [[nodiscard]] auto select_route(std::uint64_t token,std::span<UdpPeer const> candidates,Clock::time_point now)
-            -> std::expected<UdpDispatchRoute,UdpDispatchError>;
-        // The borrowed packet remains valid only while its pending token exists.
+        // The borrowed packet remains valid only until the next pending map mutation.
         [[nodiscard]] auto pending_packet(std::uint64_t token) const noexcept -> UdpAccepted const*;
         // Completes a direct decision without consulting the indexed policy.
         [[nodiscard]] auto complete_selected(std::uint64_t token,std::span<UdpPeer const> candidates,Clock::time_point now)
@@ -96,10 +93,17 @@ export namespace shadowsocks {
         [[nodiscard]] auto retire(UdpSessionHandle const&,Clock::time_point) noexcept -> bool;
         [[nodiscard]] auto cancel(std::uint64_t token) noexcept -> bool;
         [[nodiscard]] auto expire(Clock::time_point now,std::uint64_t wall) -> std::expected<std::size_t,UdpDispatchError>;
+        auto observe_fds(UdpRelayFdObserver observer) noexcept -> void { server_.observe_fds(observer); }
         [[nodiscard]] auto poll(std::span<std::uint8_t const> psk,Clock::time_point now,std::uint64_t wall)
             -> std::expected<std::optional<UdpResponse>,UdpServerFailure> {
             if (!advance(now)) return std::unexpected(UdpServerFailure{UdpSessionError::time_reversed});
             return server_.poll(psk,now,wall);
+        }
+        [[nodiscard]] auto poll_session(std::uint64_t key,std::span<std::uint8_t const> psk,
+            Clock::time_point now,std::uint64_t wall)
+            -> std::expected<std::optional<UdpResponse>,UdpServerFailure> {
+            if (!advance(now)) return std::unexpected(UdpServerFailure{UdpSessionError::time_reversed});
+            return server_.poll_session(key,psk,now,wall);
         }
         // Reconfiguration is safe only after external operations are drained.
         // Existing sessions and replay records survive the policy replacement.

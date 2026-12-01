@@ -210,11 +210,15 @@ def test_suite(binary):
             cfg.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "mixed" type="mixed" {{
-    listen host="127.0.0.1" port={front}
-    authentication "none"
+inbounds {{
+  inbound "mixed" type="mixed" {{
+      listen host="127.0.0.1" port={front}
+      authentication "none"
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
             with nexus_process(str(binary), str(cfg)):

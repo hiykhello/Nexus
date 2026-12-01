@@ -1,6 +1,5 @@
 export module cli.rule_explain_query;
 import std;
-import dns.policy;
 import http.connect;
 import platform.ip_address;
 import rules;

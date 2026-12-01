@@ -105,12 +105,16 @@ def run(binary):
         config = Path(temp) / "config.kdl"
         config.write_text(f'''schema-version 1
 role "client"
-inbound "tun" type="tun" {{
-    interface-name "{DEVICE}"
-    inet6-address "{LOCAL}/128"
-    mtu 1400
+inbounds {{
+  inbound "tun" type="tun" {{
+      interface-name "{DEVICE}"
+      inet6-address "{LOCAL}/128"
+      mtu 1400
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         echo = Path(__file__).resolve()

@@ -3,7 +3,7 @@ name = "uot-client-tests"
 version = "0.1.0"
 
 [dependencies]
-relay-runtime = { path = "../../src/relay", default-features = false, features = ["dns-standard", "request-standard", "test-uot-fixture", "io-uring"] }
+relay-runtime = { path = "../../src/relay", default-features = false, features = ["request-standard", "test-uot-fixture", "io-uring"] }
 
 [build]
 sources = []

@@ -2,7 +2,7 @@
 
 本切片提供 socket-free 的双端票据恢复，以及客户端 external PSK。它复用原 TLS Hello、HRR、密钥派生、证书验证、记录和 Finished 算法。它不是完整 uTLS、浏览器身份或生产 endpoint 配置实现。
 
-`nexus.protocols` 的 `tls-resumption` feature 显式引入恢复材料模块；普通 `tls` feature 只需要空的编译期模式定义。默认调用没有恢复实参，普通具体 owner 不保存恢复指针、optional、callback 或额外字段。启用路径由外层 owner 直接持材料，并把一个具体 policy 引用传入同一算法。
+`protocols` 的 `tls-resumption` feature 显式引入恢复材料模块；普通 `tls` feature 只需要空的编译期模式定义。默认调用没有恢复实参，普通具体 owner 不保存恢复指针、optional、callback 或额外字段。启用路径由外层 owner 直接持材料，并把一个具体 policy 引用传入同一算法。
 
 原 `obj.feed(bytes)` 一类默认调用源码保持。共享方法现在是默认空参数包的成员模板，其符号和方法地址取用方式会改变；不提供旧二进制 ABI 的兼容承诺。
 

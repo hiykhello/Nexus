@@ -49,14 +49,18 @@ for ipv6 in (False, True):
                 config.write_text(f'''schema-version 1
 role "server"
 workers 1
-inbound "edge" type="masque" {{
- listen host="{host}" port={port}
- authority "localhost"
- authentication {{ bearer-file "{token}"; }}
- tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
- allow cidr="{'::1/128' if ipv6 else '127.0.0.0/8'}" first-port=1 last-port=65535
+inbounds {{
+  inbound "edge" type="masque" {{
+   listen host="{host}" port={port}
+   authority "localhost"
+   authentication {{ bearer-file "{token}"; }}
+   tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
+   allow cidr="{'::1/128' if ipv6 else '127.0.0.0/8'}" first-port=1 last-port=65535
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
                 server = subprocess.Popen([binary, 'run', '--config', config], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

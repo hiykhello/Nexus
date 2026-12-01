@@ -11,24 +11,12 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parent.parent
-TUN_GROUPS = {
-    "udp-receive": (
-        {"recvfrom"},
-        {"udp-deferred-allocation", "udp-output-allocation", "udp-reply-allocation",
-         "udp-direct-fault", "udp-engine-fault"},
-    ),
-    "udp-send": ({"sendto"}, {"udp-send-fault", "transport-udp-send-fault"}),
-    "tcp-receive": ({"recv"}, {"tcp-direct-allocation"}),
-    "tcp-socket": ({"socket"}, {"tcp-stack-allocation"}),
-    "tcp-timeout": ({"poll", "socket", "close"}, {"tcp-direct-timeout"}),
-    "socket-mark": ({"setsockopt", "connect", "sendto"}, {"direct-socket-mark-failure"}),
-}
 UDP_GROUPS = {
-    "send": ({"sendto"}, {"socks-udp-direct", "uot-direct"}),
+    "send": ({"sendto"}, {"socks-udp-direct"}),
     "ingress": ({"sendto", "recvfrom"}, {"socks-udp-ingress"}),
     "ss-relay": ({"socket", "setsockopt", "sendto", "recvfrom"}, {"ss-udp-relay-fault"}),
 }
-SUITES = {"tun": ("tun-fault-tests", TUN_GROUPS), "udp": ("udp-fault-tests", UDP_GROUPS)}
+SUITES = {"udp": ("udp-fault-tests", UDP_GROUPS)}
 
 
 def run_artifact(artifact: dict) -> None:
@@ -69,7 +57,7 @@ def main() -> int:
             cmd.append("--offline")
         if args.home:
             cmd.extend(["--home", args.home])
-        cmd.extend(["build", "-p", f"nexus.{member}", "--features", group,
+        cmd.extend(["build", "-p", member, "--features", group,
                     "--profile", group, "--target", args.target, "--strict", "-j", "1",
                     "--message-format", "json"])
         print(f"Building {suite}/{group}", flush=True)

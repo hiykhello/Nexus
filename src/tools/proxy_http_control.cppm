@@ -2,11 +2,13 @@
 export module cli.proxy_http_control;
 import std;
 import cli.control;
+import cli.dns_message_runtime;
 import cli.proxy_control;
 import cli.proxy_control_operations;
 import cli.proxy_group_health;
 import cli.proxy_listener;
 import cli.proxy_mode;
+import cli.proxy_run_state;
 import config;
 import control_api;
 import control_api.types;
@@ -84,6 +86,77 @@ export namespace cli::run_detail {
         return out;
     }
 
+    template<class Listeners, class Udp, class Hy2, class Masque, class Tuic, class Tun>
+    auto build_runtime_components(
+        Listeners const& listeners,
+        std::optional<config::Config> const& running,
+        DnsMessageRuntime const& dns_messages,
+        Udp const& udp,
+        Hy2 const& hy2,
+        Masque const& masque,
+        Tuic const& tuic,
+        Tun const& tun) -> control_api::RuntimeComponents {
+        control_api::RuntimeComponents comp{};
+        std::size_t tun_count = 0;
+        bool ordinary_ok = true;
+        for (auto const& l : listeners) {
+            if (l.tun) { ++tun_count; continue; }
+            if (!l.hy2 && !l.masque && !l.tuic && l.server && !l.server->healthy()) ordinary_ok = false;
+        }
+        bool listeners_ok = ordinary_ok && hy2.healthy() && masque.healthy() && tuic.healthy() && udp.healthy();
+        comp.listeners.count = listeners.size();
+        comp.listeners.healthy = listeners_ok;
+        comp.listeners.state = listeners.empty() ? "disabled" : (listeners_ok ? "running" : "degraded");
+        if (!listeners_ok) {
+            comp.listeners.detail = !hy2.healthy() ? "hy2-failed" :
+                !masque.healthy() ? "masque-failed" : !tuic.healthy() ? "tuic-failed" :
+                !udp.healthy() ? "udp-failed" : "listener-failed";
+        }
+        bool has_dns = running && running->dns.has_value();
+        bool has_dns_listener = dns_messages.has_listeners();
+        bool dns_ok = !has_dns_listener || dns_messages.healthy();
+        comp.dns.count = has_dns ? running->dns->servers.size() : (has_dns_listener ? 1u : 0u);
+        comp.dns.healthy = dns_ok;
+        comp.dns.state = (!has_dns && !has_dns_listener) ? "disabled" : (dns_ok ? "running" : "degraded");
+        if (has_dns_listener) comp.dns.detail = dns_ok ? "listener" : "dns-listener-failed";
+        else if (has_dns) comp.dns.detail = "resolver";
+
+        bool tun_ok = tun_count == 0 || tun.healthy();
+        comp.tun.count = tun_count;
+        comp.tun.healthy = tun_ok;
+        comp.tun.state = tun_count == 0 ? "disabled" : (tun_ok ? "running" : "degraded");
+        if (tun_count > 0 && !tun_ok) comp.tun.detail = "tun-failed";
+        return comp;
+    }
+
+    template<class Listeners, class Udp, class Hy2, class Masque, class Tuic, class Tun>
+    auto sync_runtime_health(
+        Listeners const& listeners,
+        std::optional<config::Config> const& running,
+        DnsMessageRuntime const& dns_messages,
+        Udp const& udp,
+        Hy2 const& hy2,
+        Masque const& masque,
+        Tuic const& tuic,
+        Tun const& tun,
+        ControlOperations const& operations) -> control_api::RuntimeComponents {
+        auto comp = build_runtime_components(listeners, running, dns_messages, udp, hy2, masque, tuic, tun);
+        auto rs = operations.reload_status();
+        publish_runtime_health({
+            .active = true,
+            .listeners_state = comp.listeners.state,
+            .listeners_healthy = comp.listeners.healthy,
+            .listeners_count = comp.listeners.count,
+            .dns_state = comp.dns.state,
+            .dns_healthy = comp.dns.healthy,
+            .tun_state = comp.tun.state,
+            .tun_healthy = comp.tun.healthy,
+            .restart_required = rs.restart_required,
+            .restart_reasons = std::move(rs.restart_reasons),
+        });
+        return comp;
+    }
+
     template<class Listeners>
     auto build_control_api_snapshot(
         Listeners const& listeners,
@@ -98,7 +171,8 @@ export namespace cli::run_detail {
         control_api::SnapshotFields fields = control_api::SnapshotFields::all,
         std::optional<std::uint64_t> target_connection_id = std::nullopt,
         std::span<std::unique_ptr<RetiredTcpGeneration> const> retired_tcp = {},
-        std::pair<std::uint64_t, std::uint64_t> reclaimed_bytes = {0, 0}) -> control_api::ControlSnapshot {
+        std::pair<std::uint64_t, std::uint64_t> reclaimed_bytes = {0, 0},
+        std::optional<control_api::RuntimeComponents> const& components = std::nullopt) -> control_api::ControlSnapshot {
         control_api::ControlSnapshot snap{};
         bool need_meta = control_api::has_field(fields, control_api::SnapshotFields::meta);
         bool need_listeners = control_api::has_field(fields, control_api::SnapshotFields::listeners);
@@ -115,6 +189,18 @@ export namespace cli::run_detail {
             snap.instance = std::string(operations.resolve_instance(control.instance()));
             snap.workers = workers;
             snap.control_generation = operations.generation();
+            auto rs = operations.reload_status();
+            snap.reload = {rs.last_operation_id, std::move(rs.last_state), rs.restart_required, std::move(rs.restart_reasons)};
+            if (components) {
+                snap.components = *components;
+            } else {
+                snap.components.listeners = {listeners.empty() ? "disabled" : "running", true, listeners.size(), {}};
+                if (running && running->dns)
+                    snap.components.dns = {"running", true, running->dns->servers.size(), running->dns->listen ? "listener" : "resolver"};
+                std::size_t tun_n = running ? static_cast<std::size_t>(std::ranges::count_if(running->inbounds,
+                    [](auto const& in) { return in.tun.has_value(); })) : 0u;
+                if (tun_n > 0) snap.components.tun = {"running", true, tun_n, {}};
+            }
         }
         auto diag = control.diagnostics();
         snap.authorized_requests = diag.authorized;

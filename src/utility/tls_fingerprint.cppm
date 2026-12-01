@@ -105,7 +105,7 @@ export namespace utility {
         }
     }
 
-    // Permissive normalizer for external subscription imports (sing-box, Clash/Mihomo, share URIs).
+    // Permissive normalizer for external subscription and share URI imports.
     // Returns a canonical Nexus fingerprint name or empty string_view if unsupported.
     [[nodiscard]] constexpr auto normalize_external_tls_fingerprint(std::string_view raw) noexcept -> std::string_view {
         while (!raw.empty() && detail::is_ascii_space(raw.front())) raw.remove_prefix(1);

@@ -47,11 +47,13 @@ rule type="and" { rule type="source-ip-cidr" value="127.0.0.0/8"; rule type="ip-
     (root/"block.kdl").write_text(rules)
     (root/"server.kdl").write_text(f'''schema-version 1
 role "server"
-dns {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}
+dns {{ servers {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; }}
 inbounds {{ shadowsocks "ss" {{ listen host="127.0.0.1" port={port}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }} }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
-{edge}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+  {edge}
+}}
 routing {{ rulesets {{ "block" path="block.kdl" format="kdl"; }}; rules {{ - rule-set="block" to="reject"; }}; final "{'edge' if chain else 'direct'}"; }}
 ''')
     stop=threading.Event(); queries=[]; events=[]; packets=[]; errors=[]

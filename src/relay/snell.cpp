@@ -5,7 +5,7 @@ import snell.record;
 import snell.cipher;
 import snell.owner;
 import snell.client_owner;
-import snell.client_stream;
+import snell.client_owner;
 import snell.client_pool;
 import snell.client_start;
 import snell.async_record;

@@ -308,16 +308,20 @@ def write_config(root: Path, mode: str, upstream_port: int, tls_extra: str, dns_
         "vless": f'authentication {{ uuid-file "{root / "vless.uuid"}"; }}',
         "http-connect": "",
     }[mode]
-    dns_block = f'dns {{ server "echdns" type="udp" host="127.0.0.1" port={dns_port}; final "echdns"; }}' if dns_port else ""
+    dns_block = f'dns {{ servers {{ server "echdns" type="udp" host="127.0.0.1" port={dns_port}; }}; final "echdns"; }}' if dns_port else ""
     cfg.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="{mode}" {{
-    server host="127.0.0.1" port={upstream_port}
-    {auth}
-    tls {{ server-name "{INNER_SNI}"; ca-file "{root / 'cert.pem'}"; verify #true; {tls_extra}; }}
-    connect-timeout-ms 2500
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="{mode}" {{
+      server host="127.0.0.1" port={upstream_port}
+      {auth}
+      tls {{ server-name "{INNER_SNI}"; ca-file "{root / 'cert.pem'}"; verify #true; {tls_extra}; }}
+      connect-timeout-ms 2500
+  }}
 }}
 routing {{ final "edge"; }}
 {dns_block}

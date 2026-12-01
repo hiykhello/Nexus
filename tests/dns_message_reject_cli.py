@@ -15,14 +15,27 @@ listen,proxy=port(),port()
 while listen==proxy:proxy=port()
 config=f'''schema-version 1
 role "client"
-dns {{ listen host="127.0.0.1" port={listen}; server "unused" type="udp" host="127.0.0.1" port=53;
- rule domain="drop.test" action="reject" reject-method="drop";
- rule domain="refused.test" action="reject" reject-method="reply";
- rule query-class="CH" action="reject";
- rule action="predefined" {{ record section="answer" name="@" type=1 address="192.0.2.1"; }}
+dns {{ listen host="127.0.0.1" port={listen};
+ servers {{
+   server "unused" type="udp" host="127.0.0.1" port=53;
+ }}
+
+ rules {{
+   - domain="drop.test" action="reject" reject-method="drop";
+   - domain="refused.test" action="reject" reject-method="reply";
+   - query-class="CH" action="reject";
+   - action="predefined" {{ record section="answer" name="@" type=1 address="192.0.2.1"; }}
+ }}
+
+
+
 }}
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={proxy}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={proxy}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 '''
 def query(name,ident):

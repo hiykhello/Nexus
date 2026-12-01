@@ -232,6 +232,58 @@ export namespace quic {
             }
             return std::optional<net::DatagramOutput>{};
         }
+        auto output_batch(std::span<std::uint8_t> slab,net::DatagramClock::time_point now) -> std::expected<std::optional<net::DatagramBatchOutput>,Failure> {
+            auto wrap=[](std::expected<std::optional<net::DatagramOutput>,Failure>&& single) -> std::expected<std::optional<net::DatagramBatchOutput>,Failure> {
+                if(!single)return std::unexpected(std::move(single.error()));
+                if(!*single)return std::optional<net::DatagramBatchOutput>{};
+                auto const& p=**single;
+                return net::DatagramBatchOutput{p.peer,p.size,static_cast<std::uint16_t>(p.size),p.token,p.mtu_probe,p.mtu_recoverable};
+            };
+            if(stopped_)return std::optional<net::DatagramBatchOutput>{};
+            if constexpr(Graceful)if(quiescing_)return wrap(output(slab.first(std::min<std::size_t>(slab.size(),1500)),now));
+            if(pending_ || !enter())return std::unexpected(Failure{DatagramPortError::state});Call call{*this};
+            if constexpr(requires{factory_.control_output(slab,now);}){
+                auto packet=factory_.control_output(slab.first(std::min<std::size_t>(slab.size(),1500)),now);
+                if(!packet)return std::unexpected(Failure{packet.error()});
+                if(*packet){
+                    if((**packet).size>slab.size())return std::unexpected(Failure{DatagramPortError::invalid_output});
+                    if(token_==std::numeric_limits<std::uint64_t>::max())return std::unexpected(Failure{DatagramPortError::exhausted});
+                    pending_=Pending{SessionHandle{},(**packet).token,++token_};
+                    return net::DatagramBatchOutput{(**packet).peer,(**packet).size,static_cast<std::uint16_t>((**packet).size),token_,(**packet).mtu_probe,(**packet).mtu_recoverable};
+                }
+            }
+            if(active_count_){
+                std::size_t remaining=active_count_,pos=cursor_%active_count_;
+                while(remaining && active_count_){
+                    if(pos>=active_count_)pos=0;
+                    auto& entry=slots_[active_slots_[pos]];
+                    auto const before=active_count_;
+                    --remaining;
+                    if constexpr(requires{entry.session->output_batch(slab,now);}){
+                        auto batch=entry.session->output_batch(slab,now);
+                        if(!batch){failed(entry,batch.error());continue;}
+                        if(entry.session->stopping()){retire(entry);continue;}
+                        cursor_=pos+1;if(active_count_==before)++pos;
+                        if(!*batch)continue;
+                        if((**batch).total_size>slab.size())return std::unexpected(Failure{DatagramPortError::invalid_output});
+                        if(token_==std::numeric_limits<std::uint64_t>::max())return std::unexpected(Failure{DatagramPortError::exhausted});
+                        pending_=Pending{entry.owner,(**batch).token,++token_};(**batch).token=token_;
+                        return *batch;
+                    } else {
+                        auto packet=entry.session->output(slab.first(std::min<std::size_t>(slab.size(),1500)),now);
+                        if(!packet){failed(entry,packet.error());continue;}
+                        if(entry.session->stopping()){retire(entry);continue;}
+                        cursor_=pos+1;if(active_count_==before)++pos;
+                        if(!*packet)continue;
+                        if((**packet).size>slab.size())return std::unexpected(Failure{DatagramPortError::invalid_output});
+                        if(token_==std::numeric_limits<std::uint64_t>::max())return std::unexpected(Failure{DatagramPortError::exhausted});
+                        pending_=Pending{entry.owner,(**packet).token,++token_};
+                        return net::DatagramBatchOutput{(**packet).peer,(**packet).size,static_cast<std::uint16_t>((**packet).size),token_,(**packet).mtu_probe,(**packet).mtu_recoverable};
+                    }
+                }
+            }
+            return std::optional<net::DatagramBatchOutput>{};
+        }
         auto transmitted(std::uint64_t token,net::DatagramClock::time_point now) -> std::expected<void,Failure> {
             if(!pending_ || pending_->token!=token || !enter())return std::unexpected(Failure{DatagramPortError::invalid_token});Call call{*this};
             auto pending=*pending_;

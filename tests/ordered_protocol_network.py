@@ -102,8 +102,12 @@ def main(binary):
         config = root / "config.kdl"
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{
   rulesets {{
       "http" path="http.kdl" format="kdl"

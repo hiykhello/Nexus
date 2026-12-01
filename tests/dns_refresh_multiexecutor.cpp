@@ -52,8 +52,9 @@ struct Peer {
 };
 using OwnerCache=d::AddressCache;
 struct Generation {
+    struct Reader {};
     io::endpoint const upstream;
-    d::AddressCache cache{16,10000,true,2};
+    d::AddressCache cache{16,10000,true};
     d::detail::RefreshBudget budget{3};
     auto binding(std::size_t group) -> OwnerCache& {
         (void)group; return cache;
@@ -64,14 +65,12 @@ struct Generation {
     auto publish(std::size_t group,d::CacheKey key,d::AddressAnswer answer,std::uint64_t now,d::CacheToken token) {
         (void)group; return cache.publish(std::move(key),std::move(answer),now,token);
     }
-    auto reader(std::size_t index) { return cache.reader(index); }
-    template<class Reader>
-    auto lookup(std::size_t group,d::CacheKey key,std::uint64_t now,Reader& reader) {
-        (void)group; return cache.lookup(std::move(key),now,reader);
+    auto reader(std::size_t) -> Reader { return {}; }
+    auto lookup(std::size_t group,d::CacheKey key,std::uint64_t now,Reader&) {
+        (void)group; return cache.lookup(std::move(key),now);
     }
-    template<class Reader>
-    auto stale(std::size_t group,d::CacheKey key,std::uint64_t now,Reader& reader) {
-        (void)group; return cache.lookup_stale(std::move(key),now,reader);
+    auto stale(std::size_t group,d::CacheKey key,std::uint64_t now,Reader&) {
+        (void)group; return cache.lookup_stale(std::move(key),now);
     }
     explicit Generation(io::endpoint endpoint,std::uint8_t value) : upstream(endpoint) {
         auto stamp=now_ms()-1200;

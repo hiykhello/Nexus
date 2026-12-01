@@ -89,6 +89,7 @@ export namespace masque::detail {
         bool rejected = false;
         bool conn_closed = false;
         bool ip_mode = false;
+        std::uint16_t connect_status = 0;
         struct Response {
             std::int64_t id;
             std::size_t limit;
@@ -264,6 +265,10 @@ export namespace masque::detail {
             }
             for (auto const& [k, v] : fields) {
                 if (k == ":status") {
+                    unsigned code = 0;
+                    auto [end, err] = std::from_chars(v.data(), v.data() + v.size(), code);
+                    if (err == std::errc{} && end == v.data() + v.size() && code <= 999u)
+                        connect_status = static_cast<std::uint16_t>(code);
                     if (v == "200") ready = true;
                     else rejected = true;
                 }

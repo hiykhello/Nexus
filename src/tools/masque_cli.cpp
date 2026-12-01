@@ -62,14 +62,18 @@ namespace cli::masque_enabled {
         profile->address=value.listen_address;profile->ipv6=entry.listen_ipv6;profiles_[index]=std::move(profile);return {};
     }
     auto Runtime::loop(Profile& profile,Worker& worker) noexcept -> void {
+        auto& context=worker.routing.executor_context();
         try {
             while(!profile.stopped.load(std::memory_order_acquire)) {
+                worker.accounting.transfer_pending_probes(worker.routing);
+                worker.routing.start_pending_probe();
                 worker.listener.poll_ip();
                 if (!worker.listener.process_traffic_closes()) {
                     profile.failed.store(true,std::memory_order_release);
                     break;
                 }
-                worker.context.run_for(profile.ip ? std::chrono::milliseconds(5) : std::chrono::milliseconds(20));
+                context.run_for(profile.ip ? std::chrono::milliseconds(5) : std::chrono::milliseconds(20));
+                worker.routing.maintain_dns_transports();
                 if(worker.listener.failed()) {profile.failed.store(true,std::memory_order_release);break;}
             }
             if(profile.ip && !worker.listener.failed()) {
@@ -77,30 +81,44 @@ namespace cli::masque_enabled {
                 auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
                 while(std::chrono::steady_clock::now()<deadline) {
                     worker.listener.poll_ip();
-                    worker.context.run_for(std::chrono::milliseconds(5));
+                    context.run_for(std::chrono::milliseconds(5));
                 }
             }
             worker.listener.stop();
-            while(!worker.listener.drained()) {worker.context.restart();worker.context.run_for(std::chrono::milliseconds(20));}
+            while(!worker.listener.drained()) {context.restart();context.run_for(std::chrono::milliseconds(20));}
             if(!worker.listener.clean() || worker.listener.failed())profile.failed.store(true,std::memory_order_release);
+            worker.routing.stop();
         }catch(...) {
             profile.failed.store(true,std::memory_order_release);worker.listener.stop();
-            try {while(!worker.listener.drained()){worker.context.restart();worker.context.run_for(std::chrono::milliseconds(20));}}
+            try {
+                while(!worker.listener.drained()){context.restart();context.run_for(std::chrono::milliseconds(20));}
+                worker.routing.stop();
+            }
             catch(...) {std::terminate();}
         }
     }
     auto Runtime::start(std::size_t index,relay::Server& accounting,std::uint16_t port,unsigned count) -> std::expected<std::uint16_t,std::string> {
         if(count!=1)return std::unexpected("MASQUE requires exactly one worker until connection ID steering is implemented");
         if(index>=profiles_.size() || !profiles_[index] || !profiles_[index]->workers.empty())return std::unexpected("invalid MASQUE worker start");
+        auto prepared_routing=accounting.prepare_routing(count,true);
+        if(!prepared_routing)return std::unexpected(prepared_routing.error().message());
         auto& profile=*profiles_[index];std::uint16_t bound=port;profile.stopped=false;profile.failed=false;
         try {
             for(unsigned i=0;i<count;++i) {
-                auto worker=std::make_unique<Worker>(uring_,profile.config,profile.credential ? &*profile.credential : nullptr,profile.atomic_credential,profile.ip ? &profile.ip : nullptr,accounting,profile.ech_keys);
+                auto worker=std::make_unique<Worker>(accounting,i,count,profile.config,profile.credential ? &*profile.credential : nullptr,profile.atomic_credential,profile.ip ? &profile.ip : nullptr,profile.ech_keys);
+                auto activated=worker->routing.activate_context();
+                if(!activated) {stop_profile(profile);return std::unexpected(activated.error().message());}
                 corosio::endpoint local;
                 if(profile.ipv6)local={corosio::ipv6_address(profile.address),bound};
                 else {corosio::ipv4_address::bytes_type bytes{};std::ranges::copy(std::span(profile.address).first<4>(),bytes.begin());local={corosio::ipv4_address(bytes),bound};}
                 auto prepared=worker->listener.prepare(local,count>1);
-                if(!prepared) {auto error=prepared.error().message();worker->listener.stop();worker->context.restart();while(!worker->listener.drained())worker->context.run_for(std::chrono::milliseconds(20));stop_profile(profile);return std::unexpected(error);}
+                if(!prepared) {
+                    auto error=prepared.error().message();
+                    auto& context=worker->routing.executor_context();
+                    worker->listener.stop();context.restart();
+                    while(!worker->listener.drained())context.run_for(std::chrono::milliseconds(20));
+                    worker->routing.stop();stop_profile(profile);return std::unexpected(error);
+                }
                 bound=prepared->port();profile.workers.push_back(std::move(worker));
             }
             for(auto& worker:profile.workers)worker->listener.start();
@@ -108,6 +126,10 @@ namespace cli::masque_enabled {
         }catch(std::exception const& e) {auto error=std::string(e.what());stop_profile(profile);return std::unexpected(error);}
         catch(...) {stop_profile(profile);return std::unexpected("MASQUE worker startup failed");}
         return bound;
+    }
+    auto Runtime::queue_outbound_probe(std::size_t index,std::shared_ptr<relay::OutboundProbe> probe) -> bool {
+        return index<profiles_.size() && profiles_[index] && !profiles_[index]->workers.empty() &&
+            profiles_[index]->workers.front()->routing.queue_outbound_probe(std::move(probe));
     }
     auto Runtime::stop_profile(Profile& profile) noexcept -> void {
         profile.stopped.store(true,std::memory_order_release);

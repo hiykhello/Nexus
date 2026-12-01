@@ -289,8 +289,6 @@ export namespace config {
         std::vector<std::string> log_protected_paths;
         std::vector<NamedHttpClient> http_clients;
         std::string default_http_client;
-        std::uint16_t port = 0;
-        bool listen_ipv6 = false;
         std::vector<InboundConfig> inbounds;
         unsigned workers = 1, host_parallelism = 1;
         std::optional<unsigned> workers_clamped_from;
@@ -301,7 +299,6 @@ export namespace config {
         std::optional<std::uint32_t> control_read_uid;
         std::string selector_state_directory;
         std::optional<ControlHttpConfig> control_http;
-        Inbound inbound = Inbound::socks5;
         std::optional<OrderedTcpConfig> ordered_tcp;
         std::size_t default_outbound = 0;
         std::string default_outbound_name, direct_outbound_name;
@@ -309,25 +306,6 @@ export namespace config {
         std::uint32_t direct_connect_timeout_ms = 10000;
         TcpSocketOptions direct_tcp_options;
         std::optional<platform::network::Policy> direct_network;
-        std::optional<PasswordAuth> password_auth;
-        std::optional<VlessInbound> vless_inbound;
-        std::optional<ShadowsocksInbound> shadowsocks_inbound;
-        std::optional<TrojanInbound> trojan_inbound;
-        std::optional<AnyTlsInbound> anytls_inbound;
-        std::optional<Hysteria2Inbound> hysteria2_inbound;
-        std::optional<SnellInbound> snell_inbound;
-        std::optional<MasqueInbound> masque_inbound;
-        std::optional<ShadowTlsInbound> shadowtls_inbound;
-        std::optional<TuicInbound> tuic_inbound;
-        std::optional<TunInbound> tun_inbound;
-        std::optional<NaiveInbound> naive_inbound;
-        std::optional<HttpInbound> http_inbound;
-        bool transparent_udp=false;
-        std::optional<std::array<std::uint8_t,16>> redirect_inbound, listen_address;
-        std::string redirect_host, listen_host;
-        std::optional<FixedTcpTarget> fixed_tcp_inbound; std::optional<FixedUdpInbound> fixed_udp_inbound; std::string unix_path;
-        std::optional<platform::IpAddress> udp_advertise_ip;
-        std::optional<VlessOutbound> vless;
         std::vector<NamedVlessOutbound> vless_outbounds;
         std::vector<NamedShadowsocksOutbound> shadowsocks_outbounds;
         std::vector<NamedTrojanOutbound> trojan_outbounds;
@@ -353,7 +331,6 @@ export namespace config {
         }
         std::optional<DnsRouting> dns;
         std::optional<CertificateConfig> certificate; std::optional<NtpConfig> ntp; ServicesConfig services; std::vector<ProxyProviderConfig> proxy_providers;
-        ListenOptions listen{};
         RoutingDefaults defaults{};
     };
     [[nodiscard]] auto reselect_outbounds(Config const& running,Config const& requested)

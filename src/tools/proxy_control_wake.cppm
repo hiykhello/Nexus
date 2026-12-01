@@ -1,7 +1,6 @@
 // Event-driven control plane & self-pipe wakeup bridge for ProxyRun / ProxyHost.
 module;
 #if !defined(_WIN32)
-#include <cerrno>
 #include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>

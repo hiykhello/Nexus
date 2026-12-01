@@ -96,7 +96,7 @@ export namespace grpc {
     }
     inline auto success_trailers() noexcept -> std::array<FieldView,1> { return {{{"grpc-status","0"}}}; }
     // HTTP2 signals END_STREAM separately from message framing. Standard
-    // success requires grpc-status; the fixed sing-box lite exception is an
+    // success requires grpc-status; the lite compatibility mode exception is an
     // explicit policy and never selected by inspecting a missing trailer.
     class ResponseHeaders {
         ResponsePolicy policy_;

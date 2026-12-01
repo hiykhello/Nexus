@@ -124,7 +124,7 @@ namespace relay {
         auto dial_candidates(Session& session,io::io_context& context,
             std::span<io::endpoint const> destinations,Clock::time_point limit,Classifier& classify,
             std::span<std::uint8_t const> first={},bool* first_sent=nullptr,
-            std::optional<std::string_view> tunnel_domain={}) -> capy::task<std::uint8_t> {
+            std::optional<std::string_view> tunnel_domain={},std::optional<std::string_view> fallback_domain={}) -> capy::task<std::uint8_t> {
             if (session.closed) co_return 1;
             if (Clock::now()>=limit) co_return 6;
             std::vector<io::endpoint> interleaved;
@@ -278,8 +278,9 @@ namespace relay {
                     }
                     session.tunnel=factory(session,context);
                     if (!session.tunnel) co_return 1;
-                    auto connected_tunnel=tunnel_domain ?
-                        co_await session.tunnel->connect_domain(*tunnel_domain,routed_destination.port(),tunnel_deadline) :
+                    auto const dial_domain=tunnel_domain ? tunnel_domain : factory.remote_domain_dial ? fallback_domain : std::nullopt;
+                    auto connected_tunnel=dial_domain ?
+                        co_await session.tunnel->connect_domain(*dial_domain,routed_destination.port(),tunnel_deadline) :
                         co_await session.tunnel->connect_until(routed_destination,tunnel_deadline);
                     if (session.closed) co_return 1;
                     if (connected_tunnel==TunnelConnectResult::connected) {
@@ -404,7 +405,7 @@ namespace relay {
                 if (!matched) return {};
                 return TrafficRoute{TrafficRouteMode::indexed,matched->outbound,matched->rule,matched->predicate,traffic_endpoint(destination)};
             };
-            co_return co_await dial_candidates(session,context,destinations,limit,classify,first,first_sent);
+            co_return co_await dial_candidates(session,context,destinations,limit,classify,first,first_sent,{},domain_name);
         }
 
         auto dial_route_candidates(Session& session,io::io_context& context,

@@ -83,12 +83,16 @@ def run(binary):
         config = Path(temp) / "config.kdl"
         config.write_text(f'''schema-version 1
 role "client"
-inbound "tun" type="tun" {{
-    interface-name "{DEVICE}"
-    inet4-address "198.51.100.1/32"
-    inet6-address "2001:db8:2::1/128"
+inbounds {{
+  inbound "tun" type="tun" {{
+      interface-name "{DEVICE}"
+      inet4-address "198.51.100.1/32"
+      inet6-address "2001:db8:2::1/128"
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         with process([*route, sys.executable, Path(__file__).resolve(), "--origin"]) as peer:

@@ -2,7 +2,6 @@ module endpoint.bootstrap;
 import std;
 import endpoint.config;
 import net.udp_socket;
-import platform.netlink_abi;
 import endpoint.credentials;
 import endpoint.process_signals;
 import dns.local_config;

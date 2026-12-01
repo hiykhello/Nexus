@@ -120,9 +120,13 @@ with tempfile.TemporaryDirectory(prefix='nexus-tfo-commit-') as directory, Candi
         config = root / 'client.kdl'
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{ tcp-fast-open #true; }}
-dns {{ server "dns" type="udp" host="127.0.0.1" port={dns.port}; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ tcp-fast-open #true; }}
+}}
+dns {{ servers {{ server "dns" type="udp" host="127.0.0.1" port={dns.port}; }}; strategy "ipv4_only"; }}
 routing {{ final "direct"; }}
 ''')
         with nexus_process(pathlib.Path(sys.argv[1]).resolve(), config):

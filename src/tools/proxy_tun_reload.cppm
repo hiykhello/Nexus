@@ -137,6 +137,7 @@ export namespace cli::run_detail {
         struct PendingTunUpdate {
             std::size_t index;
             config::TunInbound tun;
+            config::TunInbound previous_tun;
             AppliedRouteSets sets;
         };
         std::string tun_live_identity;
@@ -176,8 +177,13 @@ export namespace cli::run_detail {
                 if (i >= applied_route_sets.size() ||
                     copy.route_includes != applied_route_sets[i].includes ||
                     copy.route_excludes != applied_route_sets[i].excludes) {
+                    auto prev_tun = *in.tun;
+                    if (i < applied_route_sets.size()) {
+                        prev_tun.route_includes = applied_route_sets[i].includes;
+                        prev_tun.route_excludes = applied_route_sets[i].excludes;
+                    }
                     AppliedRouteSets next_sets{copy.route_includes, copy.route_excludes};
-                    pending.push_back({i, std::move(copy), std::move(next_sets)});
+                    pending.push_back({i, std::move(copy), std::move(prev_tun), std::move(next_sets)});
                 }
             }
             return pending;
@@ -187,12 +193,31 @@ export namespace cli::run_detail {
             -> std::expected<void, std::string> {
             if (pending.empty()) return {};
             if (applied_route_sets.size() < inbound_count) applied_route_sets.resize(inbound_count);
-            for (auto& upd : pending) {
+            std::vector<std::size_t> applied_indices;
+            applied_indices.reserve(pending.size());
+            auto rollback = [&](std::string err) -> std::expected<void, std::string> {
+                std::string rb_err;
+                for (auto it = applied_indices.rbegin(); it != applied_indices.rend(); ++it) {
+                    auto const& prev = pending[*it];
+                    auto rb = apply_fn(prev.index, prev.previous_tun);
+                    if (!rb || !*rb) {
+                        applied_route_sets[prev.index] = prev.sets;
+                        if (!rb_err.empty()) rb_err += "; ";
+                        rb_err += std::format("rollback inbound #{} failed: {}", prev.index,
+                            !rb ? rb.error() : "inactive TUN device");
+                    }
+                }
+                if (!rb_err.empty()) err += " (" + rb_err + ")";
+                return std::unexpected(std::move(err));
+            };
+            for (std::size_t k = 0; k < pending.size(); ++k) {
+                auto const& upd = pending[k];
                 auto applied = apply_fn(upd.index, upd.tun);
-                if (!applied) return std::unexpected("TUN live route-set update failed: " + applied.error());
-                if (!*applied) return std::unexpected("changing TUN kernel route address sets requires restart");
-                applied_route_sets[upd.index] = std::move(upd.sets);
+                if (!applied) return rollback("TUN live route-set update failed: " + applied.error());
+                if (!*applied) return rollback("changing TUN kernel route address sets requires restart");
+                applied_indices.push_back(k);
             }
+            for (auto& upd : pending) applied_route_sets[upd.index] = std::move(upd.sets);
             return {};
         }
 
@@ -216,6 +241,44 @@ export namespace cli::run_detail {
                 [&](std::size_t idx, config::TunInbound const& tun) {
                     return cli::tun_enabled::update_active_tun_route_sets(listeners[idx].server.get(), tun);
                 });
+        }
+
+        auto apply_same_config(TunReloadRuntime rt, std::string_view config_path, config::Config requested,
+            std::span<SelectorChoice const> choices, std::string_view input) -> std::expected<bool, std::string> {
+            cli::RuleFileInput rule_input(config_path);
+            auto staged_remote = rt.remote_rulesets.prepare_reload(requested, input, rule_input);
+            if (!staged_remote) return std::unexpected(std::move(staged_remote.error()));
+            std::optional<config::Config> selection;
+            if (!rt.reload_config->selectors.empty() || (rt.reload_config->dns && !rt.reload_config->dns->rule_files.empty())) {
+                for (auto& group : requested.selectors) {
+                    if (group.mode == config::OutboundGroupMode::select) continue;
+                    auto active_group = std::ranges::find(rt.reload_config->selectors, group.name, &config::OutboundSelector::name);
+                    if (active_group != rt.reload_config->selectors.end()) group.selected = active_group->selected;
+                }
+                if (auto restored = overlay_selector_state(requested, choices); !restored)
+                    return std::unexpected(std::move(restored.error()));
+                auto selected = config::reselect_outbounds(*rt.reload_config, requested);
+                if (!selected) return std::unexpected(std::move(selected.error()));
+                if (requested.dns && !requested.dns->rule_files.empty()) {
+                    if (auto loaded = load_dns_rules(*requested.dns, rule_input); !loaded)
+                        return std::unexpected(std::move(loaded.error()));
+                    selected->dns->rules = std::move(requested.dns->rules);
+                    selected->dns->cache_rule_fingerprints = std::move(requested.dns->cache_rule_fingerprints);
+                }
+                selection.emplace(std::move(*selected));
+            }
+            auto const& cfg = selection ? *selection : *rt.reload_config;
+            auto files = cli::load_route_files(cfg, rule_input);
+            if (!files) return std::unexpected(std::move(files.error()));
+            auto replacing_dns = selection && selection->dns && !selection->dns->rule_files.empty();
+            auto published = publish_same_config_routes(rt.listeners, *rt.route_snapshots, cfg, *files,
+                replacing_dns, rt.group_health ? &*rt.group_health : nullptr);
+            if (!published) return std::unexpected(std::move(published.error()));
+            rt.remote_rulesets.commit_reload(std::move(*staged_remote));
+            bool selection_changed = selection.has_value();
+            if (selection) rt.reload_config = std::move(selection);
+            if (rt.group_route_files) *rt.group_route_files = std::move(*files);
+            return selection_changed;
         }
 
         auto ensure_identity(std::string_view source) -> std::expected<void, std::string> {
@@ -246,10 +309,6 @@ export namespace cli::run_detail {
                     tun_reload_detail::strict_tun_dns_hijack_state(requested)) {
                 return std::unexpected("changing TUN strict-route DNS hijack requires restart");
             }
-#ifndef NEXUS_DNS_SHARED
-            if (!running.dns && requested.dns)
-                return std::unexpected("adding DNS requires restart");
-#endif
             bool had_reverse = running.dns && running.dns->reverse_mapping;
             bool want_reverse = requested.dns && requested.dns->reverse_mapping;
             if (had_reverse != want_reverse)

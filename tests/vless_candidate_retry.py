@@ -57,12 +57,16 @@ with tempfile.TemporaryDirectory(prefix="nexus-vless-candidate-") as directory:
         config.write_text(f'''schema-version 1
 role "client"
 workers {args.workers}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-dns {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; }}
-outbound "direct" type="direct"
-{block_outbound}
-outbound "edge" type="vless" {{ server host="127.0.0.1" port={closed}; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}
- {transport_kdl() if args.httpupgrade else ''}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+dns {{ servers {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; }}
+outbounds {{
+  outbound "direct" type="direct"
+  {block_outbound}
+  outbound "edge" type="vless" {{ server host="127.0.0.1" port={closed}; authentication {{ uuid-file "{uuid}"; }}; tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}
+   {transport_kdl() if args.httpupgrade else ''}
+  }}
 }}
 routing {{ rulesets {{ first path="{rules}" format="kdl"; {block_route} }}; rules {{ - rule-set="first" to="edge"; {block_rule} }}; final "direct"; }}
 ''')

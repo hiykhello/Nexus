@@ -60,15 +60,19 @@ def check_peer(binary):
         path = Path(temp) / "config.kdl"
         config = f'''schema-version 1
 role "client"
-inbound "tun" type="tun" {{{{
-    interface-name "{DEVICE}"
-    inet4-address "{LOCAL4}/32"
-    inet6-address "{LOCAL6}/128"
-    auto-route #true
-    strict-route #true
-    host-dns "resolved"
-}}}}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "tun" type="tun" {{{{
+      interface-name "{DEVICE}"
+      inet4-address "{LOCAL4}/32"
+      inet6-address "{LOCAL6}/128"
+      auto-route #true
+      strict-route #true
+      host-dns "resolved"
+  }}}}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{{{
     listen host="{{listen}}" port={{port}}
     server "upstream" type="udp" host="127.0.0.1" port={peer.port}

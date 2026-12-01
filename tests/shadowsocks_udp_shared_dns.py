@@ -167,7 +167,9 @@ inbounds {{
  shadowsocks "second" {{ listen host="127.0.0.1" port={ports[1]}; method "2022-blake3-aes-128-gcm"; key-file "{key_files[1]}"; }}
  socks5 "tcp" {{ listen host="127.0.0.1" port={socks_port}; authentication "none"; }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{
  {dns_config}

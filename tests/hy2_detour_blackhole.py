@@ -25,12 +25,16 @@ def run(binary, stop):
             config.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "lower" type="shadowsocks" {{ server host="127.0.0.1" port={lower.getsockname()[1]}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'sskey'}"; udp-over-tcp "v2"; }}
-outbound "edge" type="hysteria2" {{ server host="127.0.0.1" port=443; detour "lower"; connect-timeout-ms {timeout};
- authentication {{ password-file "{root / 'password'}"; }}
- tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "lower" type="shadowsocks" {{ server host="127.0.0.1" port={lower.getsockname()[1]}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'sskey'}"; udp-over-tcp "v2"; }}
+  outbound "edge" type="hysteria2" {{ server host="127.0.0.1" port=443; detour "lower"; connect-timeout-ms {timeout};
+   authentication {{ password-file "{root / 'password'}"; }}
+   tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

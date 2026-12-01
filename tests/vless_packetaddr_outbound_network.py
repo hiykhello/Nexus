@@ -28,17 +28,21 @@ def verify(cli, root, port, fast_open, encoding, lower=None):
              if fast_open else "")
     cfg.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{
-    server host="127.0.0.1" port={port}
-    packet-encoding "{encoding}"
-    {dial}
-    {detour}
-    authentication {{ uuid-file "{root / 'uuid'}"; }}
-    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
-{lower_outbound}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{
+      server host="127.0.0.1" port={port}
+      packet-encoding "{encoding}"
+      {dial}
+      {detour}
+      authentication {{ uuid-file "{root / 'uuid'}"; }}
+      tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
+  {lower_outbound}
+}}
 routing {{ {rules}final "edge"; }}
 ''')
     with nexus_process(cli, cfg), udp_client(front) as (client, relay), contextlib.ExitStack() as stack:

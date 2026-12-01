@@ -21,19 +21,27 @@ with tempfile.TemporaryDirectory(prefix="nexus-question-deadline-") as directory
         bootstrap.delays = {("upstream.test", 1): delay, ("upstream.test", 28): delay}
         front = free_port()
         config = root / "server.kdl"
-        options = 'rule domain-suffix="rules.test" action="route-options" disable-cache=#true;' if args.cache_options else ""
+        options = '- domain-suffix="rules.test" action="route-options" disable-cache=#true;' if args.cache_options else ""
         config.write_text(f'''schema-version 1
 role "server"
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{ connect-timeout-ms 350; }}
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ connect-timeout-ms 350; }}
+}}
 routing {{ final "direct"; }}
 dns {{
- server "first" type="udp" host="127.0.0.1" port={first.port};
- server "second" type="udp" host="{'upstream.test' if named else '127.0.0.1'}" port={second.port} {'domain-resolver="bootstrap"' if named else ''};
- server "bootstrap" type="udp" host="127.0.0.1" port={bootstrap.port};
- {options}
- rule query-type=1 server="first";
- rule query-type=28 server="second";
+ servers {{
+   server "first" type="udp" host="127.0.0.1" port={first.port};
+   server "second" type="udp" host="{'upstream.test' if named else '127.0.0.1'}" port={second.port} {'domain-resolver="bootstrap"' if named else ''};
+   server "bootstrap" type="udp" host="127.0.0.1" port={bootstrap.port};
+ }}
+ rules {{
+   {options}
+   - query-type=1 server="first";
+   - query-type=28 server="second";
+ }}
 }}
 ''')
         with nexus_process(args.binary.resolve(), config):

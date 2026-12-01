@@ -59,12 +59,6 @@ namespace relay {
             }
         }
 
-        auto clear_retry_cache() noexcept -> void {
-            auto& cache = retry_cache();
-            std::lock_guard lock(cache.mutex);
-            cache.entries.clear();
-        }
-
         auto Profile::lookup_override(std::uint16_t port, Transport transport) const -> std::optional<quic::EchConfig> {
             if (server_name.empty()) return std::nullopt;
             auto key = make_retry_key(*this, port, transport);

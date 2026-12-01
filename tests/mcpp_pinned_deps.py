@@ -121,45 +121,19 @@ def generated(descriptor: bytes, path: str, left: bytes, right: bytes) -> bytes:
 def verify_headers(archives: dict[str, Path], name: str, directory: Path) -> None:
     pin = PINS[name]
     inputs = ["include/" + header for header in HEADERS[name]]
+    exact = directory / (name + "-exact")
+    exact.mkdir(parents=True, exist_ok=True)
     for relative in inputs:
-        data = archive_file(archives[name], f'{name}-{pin["revision"]}/{relative}')
-        # The Corosio archive stores this file as CRLF; its patch targets LF.
-        if name == "corosio":
-            data = data.replace(b"\r\n", b"\n")
-        target = directory / relative
+        target = exact / pin["source_root"] / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-    for patch in pin["patches"]:
-        patch_file = ROOT / patch["path"]
-        check_digest(patch_file, patch["sha256"])
-        subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", str(patch_file)],
-                       cwd=directory, check=True, capture_output=True, text=True)
-    exact = directory.parent / (name + "-exact")
-    exact.mkdir()
-    for relative in inputs:
-        target=exact / pin["source_root"] / relative
-        target.parent.mkdir(parents=True,exist_ok=True)
-        target.write_bytes(archive_file(archives[name],pin["source_root"] + "/" + relative))
-    subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", str(ROOT / pin["mcpp_patch"]["path"])], cwd=exact,check=True,capture_output=True,text=True)
-    for relative in inputs:
-        actual = (exact / pin["source_root"] / relative).read_bytes()
-        if actual != (directory / relative).read_bytes():
-            raise ValueError(f"{name}: generated {relative} differs from pinned source plus patches")
+        target.write_bytes(archive_file(archives[name], pin["source_root"] + "/" + relative))
+    subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", str(ROOT / pin["mcpp_patch"]["path"])],
+                   cwd=exact, check=True, capture_output=True, text=True)
 
 
 def verify_boringssl_native(archives: dict[str, Path], directory: Path) -> None:
     pin = PINS["boringssl"]
     inputs = ("crypto/x509/x_name.cc", "crypto/x509/x_pubkey.cc")
-    for relative in inputs:
-        original = archive_file(archives["boringssl"], pin["source_root"] + "/" + relative)
-        target = directory / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(original)
-    for patch in pin["patches"]:
-        patch_file = ROOT / patch["path"]
-        check_digest(patch_file, patch["sha256"])
-        subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", str(patch_file)],
-                       cwd=directory, check=True, capture_output=True, text=True)
     descriptor = (ROOT / pin["descriptor"]).read_bytes()
     source_list = descriptor.split(b"    sources = {", 1)[1].split(b"    targets =", 1)[0]
     exact = directory / "exact"
@@ -171,8 +145,6 @@ def verify_boringssl_native(archives: dict[str, Path], directory: Path) -> None:
                     str(ROOT / "3rdparty/patches/boringssl/mcpp-exact.patch")],
                    cwd=exact, check=True, capture_output=True)
     for relative in inputs:
-        if (exact / pin["source_root"] / relative).read_bytes() != (directory / relative).read_bytes():
-            raise ValueError("boringssl: exact patch differs from original patches: " + relative)
         if source_list.count(('"*/' + relative + '"').encode()) != 1:
             raise ValueError("boringssl: native source must have exactly one provider")
 

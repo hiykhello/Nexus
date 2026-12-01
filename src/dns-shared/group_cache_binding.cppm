@@ -36,6 +36,7 @@ export namespace dns_shared {
         }
     public:
         GroupBinding(GroupSnapshot& cache, std::size_t group) : cache_(cache), group_(group) {}
+        [[nodiscard]] auto generation() const noexcept -> std::uint64_t { return cache_.generation(); }
         auto begin_query(dns::CacheKey const& key) -> std::expected<Token, dns::CacheError> {
             auto result = foreground([&] { return cache_.begin_query(group_, key.view, key.name, key.type); });
             if (!result) return std::unexpected(result.error());

@@ -68,17 +68,31 @@ inbounds {{
  mixed "in" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
  {optional_ss}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{
- server "local" type="local";
- server "remote" type="udp" host="127.0.0.1" port={remote.port};
- server "named" type="udp" host="upstream.test" port={remote.port} domain-resolver="local";
- rule domain="no-a" server="local";
- rule domain="fresh.rules.test" server="local";
- rule domain-suffix="bootstrap.test" query-type=28 server="named";
- rule query-type={local_type} server="local";
- rule query-type={remote_type} server="remote";
+ servers {{
+   server "local" type="local";
+   server "remote" type="udp" host="127.0.0.1" port={remote.port};
+   server "named" type="udp" host="upstream.test" port={remote.port} domain-resolver="local";
+ }}
+
+
+
+ rules {{
+   - domain="no-a" server="local";
+   - domain="fresh.rules.test" server="local";
+   - domain-suffix="bootstrap.test" query-type=28 server="named";
+   - query-type={local_type} server="local";
+   - query-type={remote_type} server="remote";
+ }}
+
+
+
+
+
  strategy "prefer_ipv4";
 }}
 ''')

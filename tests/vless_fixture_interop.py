@@ -85,12 +85,16 @@ def vless_identity_failure(directory, upstream_port, selected=False):
             config.write_text(f'''schema-version 1
 role "client"
 workers {PROXY_WORKERS}
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{
-  server host="127.0.0.1" port={upstream_port}
-  authentication {{ uuid-file "{directory / 'user.uuid'}"; }}
-  tls {{ server-name "{name}"; ca-file "{ca}"; verify #true; }}
+inbounds {{
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{
+    server host="127.0.0.1" port={upstream_port}
+    authentication {{ uuid-file "{directory / 'user.uuid'}"; }}
+    tls {{ server-name "{name}"; ca-file "{ca}"; verify #true; }}
+  }}
 }}
 routing {{ {routing} }}
 ''')
@@ -177,12 +181,16 @@ def vless_bad_response(directory, truncated=False, close_delimited=False, clean=
         config.write_text(f'''schema-version 1
 role "client"
 workers {PROXY_WORKERS}
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{
-  server host="127.0.0.1" port={upstream.getsockname()[1]}
-  authentication {{ uuid-file "{directory / 'user.uuid'}"; }}
-  tls {{ server-name "server.example"; ca-file "{directory / 'root.pem'}"; verify #true; }}
+inbounds {{
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{
+    server host="127.0.0.1" port={upstream.getsockname()[1]}
+    authentication {{ uuid-file "{directory / 'user.uuid'}"; }}
+    tls {{ server-name "server.example"; ca-file "{directory / 'root.pem'}"; verify #true; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')
@@ -257,12 +265,16 @@ def vless_stalled_handshake(directory, expire=False):
         config.write_text(f'''schema-version 1
 role "client"
 workers {PROXY_WORKERS}
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{
-  server host="127.0.0.1" port={upstream.getsockname()[1]}
-  authentication {{ uuid-file "{directory / 'user.uuid'}"; }}
-  tls {{ server-name "server.example"; ca-file "{directory / 'root.pem'}"; verify #true; }}
+inbounds {{
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{
+    server host="127.0.0.1" port={upstream.getsockname()[1]}
+    authentication {{ uuid-file "{directory / 'user.uuid'}"; }}
+    tls {{ server-name "server.example"; ca-file "{directory / 'root.pem'}"; verify #true; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

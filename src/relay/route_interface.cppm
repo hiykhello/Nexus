@@ -97,10 +97,8 @@ namespace relay {
     export struct DnsRuntimeSnapshot {
         DnsRouting routing;
         std::uint64_t generation = 1;
-#ifdef NEXUS_DNS_SHARED
         std::shared_ptr<dns_shared::ViewRegistry> view_registry;
         std::vector<dns_shared::ViewRegistry::Profile> profiles;
-#endif
         [[nodiscard]] auto endpoint(std::size_t index) const -> corosio::endpoint {
             auto const& server = routing.servers[index];
             if (server.ipv6) return corosio::endpoint(corosio::ipv6_address(server.address), server.port);
@@ -116,7 +114,6 @@ namespace relay {
         if (generation == 0 || generation >= dns::detail::TransportSnapshot::generation_limit)
             return std::unexpected("DNS runtime generation exhausted");
         auto snapshot = std::make_shared<DnsRuntimeSnapshot>(DnsRuntimeSnapshot{std::move(routing), generation});
-#ifdef NEXUS_DNS_SHARED
         try {
             snapshot->view_registry = std::make_shared<dns_shared::ViewRegistry>(64, 1024 * 1024, 4096);
             snapshot->profiles.reserve(snapshot->routing.servers.size());
@@ -129,7 +126,6 @@ namespace relay {
         } catch (std::bad_alloc const&) {
             return std::unexpected("DNS reload: out of memory");
         }
-#endif
         return snapshot;
     }
     export struct GroupTagMap {

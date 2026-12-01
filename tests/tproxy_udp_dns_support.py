@@ -18,10 +18,16 @@ def verify_dns_hijack(binary, client_ns, family, listener_address, target_addres
         config.write_text(f'''schema-version 1
 role "client"
 inbounds {{ tproxy "local" {{ udp #true; listen host="{listener_address}" port={port}; }}; }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 dns {{
-    server "upstream" type="udp" host="127.0.0.1" port={origin.port}
-    rule inbound="local" source-interface="nxclienthost" domain="accepted.test" action="route" server="upstream"
+    servers {{
+        server "upstream" type="udp" host="127.0.0.1" port={origin.port}
+    }}
+    rules {{
+        - inbound="local" source-interface="nxclienthost" domain="accepted.test" action="route" server="upstream"
+    }}
     - action="reject"
     final "upstream"
 }}

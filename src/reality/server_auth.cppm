@@ -40,7 +40,7 @@ export namespace reality {
         std::span<std::string const> server_names;
         std::span<std::array<std::uint8_t,8> const> short_ids;
         std::optional<std::array<std::uint8_t,3>> min_version,max_version;
-        // Zero disables the clock-skew check, as in the pinned Xray server.
+        // Zero disables the clock-skew check.
         std::uint64_t max_time_difference_seconds=0;
         ReplayCache* replay_cache = nullptr;
     };
@@ -75,11 +75,11 @@ namespace reality {
         std::optional<std::span<std::uint8_t const>> x,hybrid; std::size_t cursor=0;
         while (auto share=shares->next(cursor)) {
             if (share->group==0x001d) {
-                if (share->key_exchange.size()!=32) return {};
+                if (x || share->key_exchange.size()!=32) return {};
                 x=share->key_exchange;
             }
             if (share->group==0x11ec) {
-                if (share->key_exchange.size()!=1216) return {};
+                if (hybrid || share->key_exchange.size()!=1216) return {};
                 hybrid=share->key_exchange.last(32);
             }
         }

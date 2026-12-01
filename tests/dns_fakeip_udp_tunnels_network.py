@@ -98,7 +98,9 @@ outbounds {{
 }}
 dns {{
     listen host="127.0.0.1" port={dns_port}
-    server "protected" type="udp" host="127.0.0.1" port={peer.port}
+    servers {{
+        server "protected" type="udp" host="127.0.0.1" port={peer.port}
+    }}
     final "protected"
     strategy "prefer_ipv4"
     fake-ip server="protected" ipv4-pool="198.18.0.0/29" ipv6-pool="fd15:4231::/96" ttl-seconds=2

@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import signal
 import socket
 import struct
@@ -18,11 +19,12 @@ from pathlib import Path
 
 from detour_network import exact, reserve, socks
 from dns_rule_support import nexus_process, udp_client
-from tuic_singbox import REVISION, launch_singbox, stop_proc
+from singbox_version import require_singbox_version
+from tuic_singbox import launch_singbox, stop_proc
 
 CLI_IP = "10.97.0.1"
 SRV_IP = "10.97.0.2"
-XRAY_BIN = Path(__file__).resolve().parents[1] / "target/batch94a/xray-pinned"
+XRAY_BIN = Path(os.environ.get("XRAY_BIN") or shutil.which("xray") or "xray")
 
 
 def run_cmd(*args):
@@ -168,9 +170,13 @@ def run_loss_jitter_corrupt(binary, root, cert, key, tp, up):
             cfg.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{ inet4-bind-address "{CLI_IP}"; }}
-{out_kdl}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ inet4-bind-address "{CLI_IP}"; }}
+  {out_kdl}
+}}
 routing {{ final "edge"; }}
 ''')
             with nexus_process(str(binary), str(cfg)):
@@ -201,13 +207,17 @@ routing {{ final "edge"; }}
             nx_xr.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{ inet4-bind-address "{CLI_IP}"; }}
-outbound "edge" type="vless" {{
-    server host="{SRV_IP}" port={xr_p}
-    authentication {{ uuid-file "{uidf}"; }}
-    tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}
-    transport "xhttp" {{ protocol "h2"; mode "stream-one"; path "/netem/"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ inet4-bind-address "{CLI_IP}"; }}
+  outbound "edge" type="vless" {{
+      server host="{SRV_IP}" port={xr_p}
+      authentication {{ uuid-file "{uidf}"; }}
+      tls {{ server-name "localhost"; ca-file "{cert}"; verify #true; }}
+      transport "xhttp" {{ protocol "h2"; mode "stream-one"; path "/netem/"; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')
@@ -235,10 +245,14 @@ def run_reorder_dup_and_mtu1280(binary, root, cert, key, tp, up):
     nx_cfg.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{ inet4-bind-address "{CLI_IP}"; }}
-outbound "edge" type="shadowsocks" {{
-    server host="{SRV_IP}" port={ss_p}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'psk'}"; udp-over-tcp "v2";
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ inet4-bind-address "{CLI_IP}"; }}
+  outbound "edge" type="shadowsocks" {{
+      server host="{SRV_IP}" port={ss_p}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'psk'}"; udp-over-tcp "v2";
+  }}
 }}
 routing {{ final "edge"; }}
 ''')
@@ -280,9 +294,13 @@ routing {{ final "edge"; }}
             c2.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={f2}; authentication "none"; }}
-outbound "direct" type="direct" {{ inet4-bind-address "{CLI_IP}"; }}
-{out_kdl}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={f2}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ inet4-bind-address "{CLI_IP}"; }}
+  {out_kdl}
+}}
 routing {{ final "edge"; }}
 ''')
             with nexus_process(str(binary), str(c2)):
@@ -302,8 +320,12 @@ def run_reload_halfdead_leak_soak(binary, root, tp):
 role "client"
 workers 2
 control http-listen="127.0.0.1:{ctrl}" metrics=#true
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{ inet4-bind-address "{CLI_IP}"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ inet4-bind-address "{CLI_IP}"; }}
+}}
 routing {{ final "direct"; }}
 ''')
     proc = subprocess.Popen([str(binary), "run", "--config", str(cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -360,7 +382,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("binary", type=Path)
     args = p.parse_args()
-    assert f"Revision: {REVISION}" in subprocess.check_output(["sing-box", "version"], text=True)
+    require_singbox_version()
     setup_veth_pair()
     tcp, tp, udp, up, stop = start_echo_on(SRV_IP)
     try:

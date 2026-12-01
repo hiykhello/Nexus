@@ -16,7 +16,8 @@ import tempfile
 from dns_rule_support import DnsPeer, Echo, exact, free_port, nexus_process, proxy_client, udp_client
 from httpupgrade_cli_network import ALICE, HOST, PATH, TARGET, address, begin, client_config, go_outbound, server_config, vless
 from httpupgrade_tls_network import UUID, certificates, client_context, header
-from shadowtls_singbox import REVISION, launch_singbox, stop_proc
+from shadowtls_singbox import launch_singbox, stop_proc
+from singbox_version import require_singbox_version
 
 
 def enable(config):
@@ -145,7 +146,7 @@ def run(binary, root, dns):
 
 if __name__=="__main__":
     binary=Path(sys.argv[1]).resolve(strict=True)
-    assert f"Revision: {REVISION}" in subprocess.check_output(["sing-box","version"],text=True)
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix="nexus-websocket-vless-") as directory, DnsPeer() as dns:
         root=Path(directory)
         certificates(root)

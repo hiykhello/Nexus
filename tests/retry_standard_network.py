@@ -3,7 +3,8 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from quic_udp_network import credential,ready
 from dns_rule_support import proxy_client
-from hy2_application_singbox import socks,payload,REVISION
+from hy2_application_singbox import socks,payload
+from singbox_version import require_singbox_revision
 
 def token_offset(wire):
     if len(wire)<7 or wire[0]&0xf0!=0xc0 or wire[1:5]!=b'\0\0\0\1':return None
@@ -96,9 +97,8 @@ def run(binary,root,cert,key,scheme,name,family,backend,total,mutation):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('binary',type=Path);p.add_argument('--report',type=Path,required=True);p.add_argument('--quick',action='store_true');p.add_argument('--mutations',action='store_true');p.add_argument('--backend',choices=('0','1','both'),default='both');args=p.parse_args()
-    binary=args.binary.resolve(strict=True);version=subprocess.run(['sing-box','version'],capture_output=True,text=True,check=True).stdout
-    if 'Revision: '+REVISION not in version:raise RuntimeError('fixed standard peer mismatch')
-    report={'complete':False,'binary_sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),'driver_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'peer_revision':REVISION,'cases':[]}
+    binary=args.binary.resolve(strict=True);peer_revision=require_singbox_revision()
+    report={'complete':False,'binary_sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),'driver_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'peer_revision':peer_revision,'cases':[]}
     try:
         with tempfile.TemporaryDirectory(prefix='hy2-real-retry-') as directory:
             root=Path(directory);algorithms=[('p256','EC',['-pkeyopt','ec_paramgen_curve:P-256'],'0x0403')]

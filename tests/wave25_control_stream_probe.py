@@ -246,22 +246,26 @@ workers 2
 shutdown-grace-ms 400
 log {{ level "info"; ring-level "info"; ring-capacity 256; }}
 control socket="{ctrl_sock}" http-listen="127.0.0.1:{ctrl_port}" bearer-token-file="{token_file}" metrics=#true
-inbound "mixed" type="mixed" {{
-    listen host="127.0.0.1" port={front_port}
-    authentication "none"
+inbounds {{
+  inbound "mixed" type="mixed" {{
+      listen host="127.0.0.1" port={front_port}
+      authentication "none"
+  }}
 }}
-outbound "direct" type="direct"
-outbound "block" type="block"
-outbound "upstream" type="http-connect" {{
-    server host="127.0.0.1" port={proxy_port}
-}}
-outbound "dead" type="http-connect" {{
-    server host="127.0.0.1" port={dead_port}
-}}
-outbound "sel" type="selector" {{
-    member "upstream"
-    member "direct"
-    selected "upstream"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "block" type="block"
+  outbound "upstream" type="http-connect" {{
+      server host="127.0.0.1" port={proxy_port}
+  }}
+  outbound "dead" type="http-connect" {{
+      server host="127.0.0.1" port={dead_port}
+  }}
+  outbound "sel" type="selector" {{
+      member "upstream"
+      member "direct"
+      selected "upstream"
+  }}
 }}
 routing {{
     rules {{

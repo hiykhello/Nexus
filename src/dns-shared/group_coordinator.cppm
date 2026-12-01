@@ -46,6 +46,7 @@ namespace dns_shared {
         auto stop() noexcept -> void;
         [[nodiscard]] auto available() const noexcept -> bool;
         [[nodiscard]] auto drained() const noexcept -> bool;
+        [[nodiscard]] auto cache_generation() const noexcept -> std::uint64_t;
     };
     struct ResponseOperationTraits {
         using Owner=ResponseFlightOwner;
@@ -165,38 +166,47 @@ export namespace dns_shared {
     class LocalViewRegistry {
         using Snapshot=dns::LocalSnapshot;
         using Endpoint=corosio::endpoint;
+        static constexpr std::uint32_t max_rule_scope=0x7fffffffu;
         struct Entry { std::weak_ptr<Snapshot const> snapshot; Endpoint endpoint; std::optional<dns::ClientSubnet> subnet; std::uint64_t id; };
         std::mutex mutex_;
         std::vector<Entry> entries_;
-        std::uint64_t next_=std::uint64_t{1}<<63;
+        std::uint32_t next_=0;
     public:
-        [[nodiscard]] auto view(std::shared_ptr<Snapshot const> const& snapshot,Endpoint endpoint,std::optional<dns::ClientSubnet> subnet={})
+        [[nodiscard]] auto view(std::shared_ptr<Snapshot const> const& snapshot,Endpoint endpoint,
+            std::optional<dns::ClientSubnet> subnet={},std::uint32_t rule_scope=0)
             -> std::expected<std::uint64_t,dns::detail::ResolveError> {
             using Error=dns::detail::ResolveError;
-            if (!snapshot || !endpoint.port() || (subnet && !dns::valid_client_subnet(*subnet))) return std::unexpected(Error::state);
+            if (!snapshot || !endpoint.port() || (subnet && !dns::valid_client_subnet(*subnet)) || rule_scope>max_rule_scope)
+                return std::unexpected(Error::state);
+            auto pack=[rule_scope](std::uint64_t base) noexcept { return base | (static_cast<std::uint64_t>(rule_scope)<<32); };
             std::lock_guard lock(mutex_);
             std::erase_if(entries_,[](Entry const& item) { return item.snapshot.expired(); });
-            for (auto const& item:entries_) if (item.endpoint==endpoint && item.subnet==subnet && item.snapshot.lock()==snapshot) return item.id;
-            if (entries_.size()>=4096 || next_==std::numeric_limits<std::uint64_t>::max())
+            for (auto const& item:entries_) if (item.endpoint==endpoint && item.subnet==subnet && item.snapshot.lock()==snapshot) return pack(item.id);
+            if (entries_.size()>=4096 || next_==std::numeric_limits<std::uint32_t>::max())
                 return std::unexpected(Error::limit);
-            try { auto id=next_; entries_.push_back({snapshot,endpoint,subnet,id}); ++next_; return id; }
+            try { auto id=(std::uint64_t{1}<<63)|static_cast<std::uint64_t>(next_); entries_.push_back({snapshot,endpoint,subnet,id}); ++next_; return pack(id); }
             catch (std::bad_alloc const&) { return std::unexpected(Error::limit); }
         }
     };
     class LocalViewBinding {
+        static constexpr std::uint32_t max_rule_scope=0x7fffffffu;
         LocalViewRegistry& registry_;
         std::weak_ptr<dns::LocalSnapshot const> snapshot_;
         std::optional<corosio::endpoint> endpoint_;
         std::optional<dns::ClientSubnet> subnet_;
-        std::uint64_t view_=0;
+        std::uint64_t base_view_=0;
     public:
         explicit LocalViewBinding(LocalViewRegistry& registry) : registry_(registry) {}
-        [[nodiscard]] auto view(std::shared_ptr<dns::LocalSnapshot const> const& snapshot,corosio::endpoint endpoint,std::optional<dns::ClientSubnet> subnet={})
+        [[nodiscard]] auto view(std::shared_ptr<dns::LocalSnapshot const> const& snapshot,corosio::endpoint endpoint,
+            std::optional<dns::ClientSubnet> subnet={},std::uint32_t rule_scope=0)
             -> std::expected<std::uint64_t,dns::detail::ResolveError> {
-            if (endpoint_ && *endpoint_==endpoint && subnet_==subnet && snapshot_.lock()==snapshot) return view_;
-            auto result=registry_.view(snapshot,endpoint,subnet);
-            if (result) { snapshot_=snapshot; endpoint_=endpoint; subnet_=subnet; view_=*result; }
-            return result;
+            if (rule_scope>max_rule_scope) return std::unexpected(dns::detail::ResolveError::state);
+            auto pack=[rule_scope](std::uint64_t base) noexcept { return base | (static_cast<std::uint64_t>(rule_scope)<<32); };
+            if (endpoint_ && *endpoint_==endpoint && subnet_==subnet && snapshot_.lock()==snapshot) return pack(base_view_);
+            auto result=registry_.view(snapshot,endpoint,subnet,0);
+            if (!result) return result;
+            snapshot_=snapshot; endpoint_=endpoint; subnet_=subnet; base_view_=*result;
+            return pack(*result);
         }
     };
     class LocalCoordinatedResolver {
@@ -209,6 +219,7 @@ export namespace dns_shared {
         bool disable_cache_,canceled_=false;
         std::optional<dns::detail::FamilyCachePolicy> cache_policy_;
         std::optional<dns::ClientSubnet> subnet_;
+        std::uint32_t rule_scope_=0;
         std::optional<CoordinatorQuery> active_;
         template<bool Full>
         auto resolve_endpoint(corosio::endpoint,bool,dns::detail::AddressStrategy,std::string const&,
@@ -221,7 +232,7 @@ export namespace dns_shared {
         LocalCoordinatedResolver(CoordinatorOwner&,GroupBinding::Reader&,LocalViewBinding&,
             std::shared_ptr<dns::LocalSnapshot const>,dns::detail::AddressStrategy,
             std::size_t rotation,bool disable_cache,std::optional<dns::detail::FamilyCachePolicy> cache_policy={},
-            std::optional<dns::ClientSubnet> subnet={});
+            std::optional<dns::ClientSubnet> subnet={},std::uint32_t rule_scope=0);
         LocalCoordinatedResolver(LocalCoordinatedResolver const&)=delete;
         auto operator=(LocalCoordinatedResolver const&) -> LocalCoordinatedResolver& = delete;
         auto cancel() noexcept -> void;

@@ -39,13 +39,17 @@ with tempfile.TemporaryDirectory(prefix='nexus-timeout-candidates-') as director
     config=root/'config.kdl'; config.write_text(f'''schema-version 1
 role "client"
 workers 2
-dns {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; }}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct" {{ connect-timeout-ms 800; }}
-outbound "short" type="shadowsocks" {{ server host="short-node.test" port={upstream.getsockname()[1]}; bootstrap-resolver "dns"; connect-timeout-ms 400; method "2022-blake3-aes-128-gcm"; key-file "{key}"; }}
-outbound "short2" type="shadowsocks" {{ server host="other-node.test" port={upstream.getsockname()[1]}; bootstrap-resolver "dns"; connect-timeout-ms 400; method "2022-blake3-aes-128-gcm"; key-file "{key}"; }}
-outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={upstream.getsockname()[1]}; connect-timeout-ms 2500; method "2022-blake3-aes-128-gcm"; key-file "{key}"; }}
-outbound "dead" type="shadowsocks" {{ server host="127.0.0.1" port={dead.getsockname()[1]}; connect-timeout-ms 2500; method "2022-blake3-aes-128-gcm"; key-file "{key}"; }}
+dns {{ servers {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ connect-timeout-ms 800; }}
+  outbound "short" type="shadowsocks" {{ server host="short-node.test" port={upstream.getsockname()[1]}; bootstrap-resolver "dns"; connect-timeout-ms 400; method "2022-blake3-aes-128-gcm"; key-file "{key}"; }}
+  outbound "short2" type="shadowsocks" {{ server host="other-node.test" port={upstream.getsockname()[1]}; bootstrap-resolver "dns"; connect-timeout-ms 400; method "2022-blake3-aes-128-gcm"; key-file "{key}"; }}
+  outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={upstream.getsockname()[1]}; connect-timeout-ms 2500; method "2022-blake3-aes-128-gcm"; key-file "{key}"; }}
+  outbound "dead" type="shadowsocks" {{ server host="127.0.0.1" port={dead.getsockname()[1]}; connect-timeout-ms 2500; method "2022-blake3-aes-128-gcm"; key-file "{key}"; }}
+}}
 routing {{ rulesets {{ "short" path="short.kdl" format="kdl"; "short2" path="short2.kdl" format="kdl"; "by-ip" path="rules.kdl" format="kdl"; "dead" path="dead.kdl" format="kdl"; }}; rules {{ - rule-set="short" to="short"; - rule-set="short2" to="short2"; - rule-set="by-ip" to="edge"; - rule-set="dead" to="dead"; }}; final "direct"; }}
 ''')
     process=subprocess.Popen([binary,'run','--config',config],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)

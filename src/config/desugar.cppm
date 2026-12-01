@@ -72,7 +72,7 @@ export namespace config::desugar_detail {
 
     inline auto desugar_route_predicate_children(Node& node) -> std::expected<void, std::string> {
         for (auto& c : node.children) {
-            if (c.name == "action" || c.name == "rule") continue;
+            if (c.name == "rule") continue;
             if (c.tag) return error("tagged predicate node in routing rule");
             if (c.name == "and" || c.name == "or" || c.name == "not" ||
                 c.name == "all" || c.name == "any") {
@@ -113,18 +113,12 @@ export namespace config::desugar_detail {
     using SubRuleMap = std::map<std::string, std::vector<Node>, std::less<>>;
 
     inline auto wrap_negated_predicates(Node& r) -> std::expected<void, std::string> {
-        std::vector<Node> preds, actions;
-        for (auto& c : r.children) {
-            if (c.name == "action") actions.push_back(std::move(c));
-            else preds.push_back(std::move(c));
-        }
-        if (preds.empty()) return error("invert=#true requires a predicate");
+        if (r.children.empty()) return error("invert=#true requires a predicate");
         Node inv{.name = "not"};
-        if (preds.size() == 1) inv.children.push_back(std::move(preds.front()));
-        else inv.children.push_back(Node{.name = "and", .children = std::move(preds)});
+        if (r.children.size() == 1) inv.children.push_back(std::move(r.children.front()));
+        else inv.children.push_back(Node{.name = "and", .children = std::move(r.children)});
         r.children.clear();
         r.children.push_back(std::move(inv));
-        for (auto& a : actions) r.children.push_back(std::move(a));
         return {};
     }
 

@@ -1,6 +1,5 @@
 module;
 #if defined(__APPLE__)
-#include <arpa/inet.h>
 #include <cerrno>
 #include <cstddef>
 #include <dlfcn.h>

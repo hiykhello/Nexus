@@ -31,12 +31,16 @@ def run(binary, shim, plain):
         server.write_text(f'''schema-version 1
 role "server"
 workers 1
-inbound "edge" type="hysteria2" {{ listen host="127.0.0.1" port={port};
- authentication {{ user "test" password-file="{root / 'password'}"; }}
- tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
- {quic}
+inbounds {{
+  inbound "edge" type="hysteria2" {{ listen host="127.0.0.1" port={port};
+   authentication {{ user "test" password-file="{root / 'password'}"; }}
+   tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+   {quic}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         wrapper = root / 'server'
@@ -51,13 +55,17 @@ exec {shlex.quote(str(binary))} "$@"
             config.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front[index]}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="hysteria2" {{ server host="127.0.0.1" port={port};
- inet4-bind-address "127.0.0.{index + 2}"; udp-fragment #false;
- authentication {{ password-file "{root / 'password'}"; }}
- tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
- {quic}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front[index]}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="hysteria2" {{ server host="127.0.0.1" port={port};
+   inet4-bind-address "127.0.0.{index + 2}"; udp-fragment #false;
+   authentication {{ password-file "{root / 'password'}"; }}
+   tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+   {quic}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

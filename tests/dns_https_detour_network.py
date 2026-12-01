@@ -52,7 +52,9 @@ inbounds {{
     tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
   }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         origin_dir = root / "doh"
@@ -72,21 +74,27 @@ routing {{ final "direct"; }}
             http_path = ' path="/resolve?profile=edge"' if transport != "quic" else ""
             source = f'''schema-version 1
 role "client"
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "dns-proxy" type="trojan" {{
-  server host="127.0.0.1" port={lower}
-  authentication {{ password-file "{password}"; }}
-  tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
-outbound "inner" type="selector" {{
-  member "dns-proxy"
-  member "direct"
-  selected "dns-proxy"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "dns-proxy" type="trojan" {{
+    server host="127.0.0.1" port={lower}
+    authentication {{ password-file "{password}"; }}
+    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
+  outbound "inner" type="selector" {{
+    member "dns-proxy"
+    member "direct"
+    selected "dns-proxy"
+  }}
+  outbound "dns-egress" type="selector" {{ member "inner"; }}
 }}
-outbound "dns-egress" type="selector" {{ member "inner"; }}
 dns {{
-  server "upstream" type="{transport}" host="{host}" port={port} server-name="dns.test" ca-file="{ca}"{http_path} detour="dns-egress"
+  servers {{
+    server "upstream" type="{transport}" host="{host}" port={port} server-name="dns.test" ca-file="{ca}"{http_path} detour="dns-egress"
+  }}
   final "upstream"
   strategy "ipv4_only"
   disable-cache #true
@@ -136,9 +144,10 @@ routing {{ final "direct"; }}
                     ).replace(
                         f'host="{host}" port={port} server-name',
                         f'host="resolver.test" port={port} domain-resolver="bootstrap" server-name',
-                    ).replace("dns {", f'''dns {{
+                    ).replace("dns {\n  servers {", f'''dns {{
   listen host="127.0.0.1" port={dns_port}
-  server "bootstrap" type="udp" host="127.0.0.1" port={bootstrap.port}''')
+  servers {{
+    server "bootstrap" type="udp" host="127.0.0.1" port={bootstrap.port}''')
                     config.write_text(configured)
                     with running([binary, "run", "--config", lower_config], lower, root / "lower.log"):
                         with nexus_process(binary, config):
@@ -152,13 +161,13 @@ routing {{ final "direct"; }}
                 key_file.write_bytes(base64.b64encode(key))
                 key_file.chmod(0o600)
                 ss_port = free_port()
-                ss = f'''inbound "ss" type="shadowsocks" {{
-  listen host="127.0.0.1" port={ss_port}
-  method "2022-blake3-aes-128-gcm"
-  key-file "{key_file}"
-}}
+                ss = f'''  inbound "ss" type="shadowsocks" {{
+    listen host="127.0.0.1" port={ss_port}
+    method "2022-blake3-aes-128-gcm"
+    key-file "{key_file}"
+  }}
 '''
-                config.write_text(source.replace('role "client"','role "server"') + ss)
+                config.write_text(source.replace('role "client"','role "server"').replace('}\noutbounds {', ss + '}\noutbounds {', 1))
                 with running([binary, "run", "--config", lower_config], lower, root / "lower.log"):
                     with nexus_process(binary, config, listeners=2), Echo() as echo, ss_client(root, ss_port, key) as (udp, relay):
                         datagram_request(udp, relay, echo.port, "ss-udp.test")

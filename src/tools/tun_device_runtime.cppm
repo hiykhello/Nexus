@@ -385,7 +385,17 @@ export namespace cli::tun_enabled {
             dev_pump.emplace(std::move(*p));
             return active_name;
         }
-        [[nodiscard]] auto update_route_sets(config::TunInbound const&) -> std::expected<void, std::string> { return {}; }
+        [[nodiscard]] auto update_route_sets(config::TunInbound const& next_cfg) -> std::expected<void, std::string> {
+            if (bridge_pump) return {};
+#if defined(__APPLE__)
+            if (darwin_network) return std::unexpected("live TUN route-set update is not supported on macOS; restart required");
+#elif defined(_WIN32)
+            if (windows_network) return std::unexpected("live TUN route-set update is not supported on Windows; restart required");
+#endif
+            if (next_cfg.auto_route || next_cfg.inet4_address || next_cfg.inet6_address)
+                return std::unexpected("live TUN route-set update is not supported on this platform; restart required");
+            return {};
+        }
 #endif
 
         template<class Validator> [[nodiscard]] auto step(Validator validator, void* ctx) -> PumpStepSummary {

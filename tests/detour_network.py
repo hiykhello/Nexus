@@ -232,9 +232,13 @@ def configuration(root, ports, chain, port, dns_port, workers, timeouts=()):
     text = f'''schema-version 1
 role "client"
 workers {workers}
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns_port}; strategy "ipv4_only"; }}
-inbound "in" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-{direct}
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns_port}; }}; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "in" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  {direct}
+}}
 '''
     for index in reversed(range(len(chain))):
         kind = chain[index]

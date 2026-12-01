@@ -150,9 +150,13 @@ def client_config(root, port, node, workers, direct=""):
     return f'''schema-version 1
 role "client"
 workers {workers}
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct" {{ {direct} }}
-{node}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ {direct} }}
+  {node}
+}}
 routing {{ final "{'edge' if node else 'direct'}"; }}
 '''
 
@@ -173,7 +177,9 @@ inbounds {{ {protocol} "edge-in" {{ listen host="127.0.0.1" port={port}; {auth}
 {tls}
 {special}
 }} }}
-outbound "direct" type="direct" {{ {fields} }}
+outbounds {{
+  outbound "direct" type="direct" {{ {fields} }}
+}}
 routing {{ final "direct"; }}
 '''
 

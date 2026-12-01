@@ -322,9 +322,9 @@ auto nexus_rule_explain(int argc,char** argv) -> int {
     auto data=::rulefile::read_regular_file(argv[1]);
     if (!data) return fail(data.error());
     cli::ProxyProviderManager providers;
-    auto expanded=providers.prepare_initial(*data,argv[1],true);
+    auto expanded=providers.prepare_readonly(*data,argv[1],true);
     if (!expanded) return fail(expanded.error());
-    auto config=config::parse_kdl(*expanded);
+    auto config=config::parse_kdl(expanded->expanded_kdl);
     if (!config) return fail(config.error());
     auto inbound=std::ranges::find(config->inbounds,std::string_view(argv[2]),&config::InboundConfig::name);
     if (inbound==config->inbounds.end()) return fail("unknown inbound");
@@ -401,9 +401,9 @@ auto nexus_check(int argc,char** argv) -> int {
     auto data=cli::read_config_source(path,is_dir,host_override);
     if (!data) return fail(data.error());
     cli::ProxyProviderManager providers;
-    auto expanded=providers.prepare_initial(*data,path,true);
+    auto expanded=providers.prepare_readonly(*data,path,true);
     if (!expanded) return fail(expanded.error());
-    auto cfg=config::parse_kdl(*expanded);
+    auto cfg=config::parse_kdl(expanded->expanded_kdl);
     if (!cfg) return fail(cfg.error());
 #ifndef NEXUS_ENABLE_NTP
     if (cfg->ntp) return fail("NTP is not available in this build");
@@ -420,8 +420,9 @@ auto nexus_check(int argc,char** argv) -> int {
         if (auto snap=routes.compile(*cfg,in.name); !snap) return fail(snap.error());
     }
     if (print_merged) {
-        std::cout << *expanded;
-        if (!expanded->empty() && expanded->back()!='\n') std::cout << '\n';
+        if (auto ok=expanded->persist_secrets(); !ok) return fail(ok.error());
+        std::cout << expanded->expanded_kdl;
+        if (!expanded->expanded_kdl.empty() && expanded->expanded_kdl.back()!='\n') std::cout << '\n';
     } else {
         std::cout << "configuration valid\n";
     }

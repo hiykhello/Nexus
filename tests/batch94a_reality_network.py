@@ -104,15 +104,19 @@ def server_config(binary, kind, root, port, cover, seed, xray):
         file = root / "server.kdl"
         file.write_text(f'''schema-version 1
 role "server"
-inbound "edge" type="vless" {{
-  listen host="127.0.0.1" port={port}
-  authentication {{ user "test" uuid-file="{root / 'uuid'}"; }}
-  tls {{ reality {{
-    private-key-file "{root / 'secret'}"; server-name "localhost"; short-id "{SHORT}";
-    max-time-difference 15; fallback host="127.0.0.1" port={cover};
-  }}; }}
+inbounds {{
+  inbound "edge" type="vless" {{
+    listen host="127.0.0.1" port={port}
+    authentication {{ user "test" uuid-file="{root / 'uuid'}"; }}
+    tls {{ reality {{
+      private-key-file "{root / 'secret'}"; server-name "localhost"; short-id "{SHORT}";
+      max-time-difference 15; fallback host="127.0.0.1" port={cover};
+    }}; }}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         return [binary, "run", "--config", file]
@@ -139,13 +143,17 @@ def client_config(binary, kind, root, port, server, public, mode, xray):
         file = root / "client.kdl"
         file.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{
-  server host="127.0.0.1" port={server}
-  authentication {{ uuid-file "{root / 'uuid'}"; }}
-  tls {{ server-name "localhost"; key-exchange "{group}"; {shape}
-         reality {{ public-key "{public.hex()}"; short-id "{SHORT}"; }}; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{
+    server host="127.0.0.1" port={server}
+    authentication {{ uuid-file "{root / 'uuid'}"; }}
+    tls {{ server-name "localhost"; key-exchange "{group}"; {shape}
+           reality {{ public-key "{public.hex()}"; short-id "{SHORT}"; }}; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

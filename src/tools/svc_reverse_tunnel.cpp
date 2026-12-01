@@ -103,7 +103,7 @@ namespace cli {
             std::mutex shutdown_mu;
             std::condition_variable shutdown_cv;
             bool shutdown_done = false, worker_done = false;
-            corosio::io_context io;
+            corosio::io_context io{corosio::unsafe_io_options()};
             corosio::tcp_acceptor ctrl_acc{io};
             corosio::tcp_acceptor expose_acc{io};
             std::jthread worker;
@@ -453,12 +453,15 @@ namespace cli {
         if (cfg.mode == "server") {
             auto exp_ep = parse_ip_ep(cfg.expose_host, cfg.expose_port);
             if (!exp_ep) return std::unexpected(exp_ep.error());
-            if (auto ec = st->ctrl_acc.open(); ec) return std::unexpected("reverse-tunnel ctrl open: " + ec.message());
-            if (auto ec = st->ctrl_acc.bind(*ctrl_ep); ec) return std::unexpected("reverse-tunnel ctrl bind: " + ec.message());
-            if (auto ec = st->ctrl_acc.listen(); ec) return std::unexpected("reverse-tunnel ctrl listen: " + ec.message());
-            if (auto ec = st->expose_acc.open(); ec) return std::unexpected("reverse-tunnel expose open: " + ec.message());
-            if (auto ec = st->expose_acc.bind(*exp_ep); ec) return std::unexpected("reverse-tunnel expose bind: " + ec.message());
-            if (auto ec = st->expose_acc.listen(); ec) return std::unexpected("reverse-tunnel expose listen: " + ec.message());
+            auto bind_acc = [](corosio::tcp_acceptor& acc, corosio::endpoint const& ep, std::string_view tag) -> std::expected<void, std::string> {
+                if (auto ec = acc.open(ep.address().family()); ec) return std::unexpected(std::format("reverse-tunnel {} open: {}", tag, ec.message()));
+                if (auto ec = corosio::set_listener_address_reuse(acc); ec) return std::unexpected(std::format("reverse-tunnel {} option: {}", tag, ec.message()));
+                if (auto ec = acc.bind(ep); ec) return std::unexpected(std::format("reverse-tunnel {} bind: {}", tag, ec.message()));
+                if (auto ec = acc.listen(); ec) return std::unexpected(std::format("reverse-tunnel {} listen: {}", tag, ec.message()));
+                return {};
+            };
+            if (auto r = bind_acc(st->ctrl_acc, *ctrl_ep, "ctrl"); !r) return std::unexpected(r.error());
+            if (auto r = bind_acc(st->expose_acc, *exp_ep, "expose"); !r) return std::unexpected(r.error());
             st->bound_control_port = st->ctrl_acc.local_endpoint().port();
             st->bound_expose_port = st->expose_acc.local_endpoint().port();
             capy::run_async(st->io.get_executor())(st->server_ctrl_accept());

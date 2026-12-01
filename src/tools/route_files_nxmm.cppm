@@ -215,12 +215,12 @@ export namespace cli::nxmm_detail {
             if (!index) return std::unexpected(std::move(index.error()));
             auto mm = data_mmaps[*index];
             if (mm && !mm->has_domain() && !mm->has_ip() && mm->tail_beve_bytes() == 0)
-                return std::unexpected("tcp-program rule-set must not be empty");
+                return std::unexpected("routing rule-set must not be empty");
             return mm;
         };
         auto load = [&](config::BlockRules const& file) -> std::expected<rules::RuleSet, std::string> {
             if (file.inline_rules) {
-                if (file.inline_rules->rules.empty()) return std::unexpected("tcp-program rule-set must not be empty");
+                if (file.inline_rules->rules.empty()) return std::unexpected("routing rule-set must not be empty");
                 return *file.inline_rules;
             }
             if (!file.url.empty() && allows_unfetched_remote && !has_seed(file.url)) {
@@ -234,7 +234,7 @@ export namespace cli::nxmm_detail {
                 ? rules::nxmm_to_ruleset(*data_mmaps[*index])
                 : rules::parse_rule_input(data[*index], input_format_for(file.format), file.ip_cidr_match_source);
             if (!set) return std::unexpected(std::move(set.error().message));
-            if (set->rules.empty()) return std::unexpected("tcp-program rule-set must not be empty");
+            if (set->rules.empty()) return std::unexpected("routing rule-set must not be empty");
             return std::move(*set);
         };
         std::map<std::string_view, rules::RuleSet> loaded;

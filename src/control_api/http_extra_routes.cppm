@@ -135,10 +135,6 @@ export namespace control_api::http_detail {
             auto tag = path.substr(11);
             if (!tag.empty() && !tag.contains('/')) return tag;
         }
-        if (method == "POST" && path.size() > 18 && path.starts_with("/v1/groups/") && path.ends_with("/select")) {
-            auto tag = path.substr(11, path.size() - 18);
-            if (!tag.empty() && !tag.contains('/')) return tag;
-        }
         return std::nullopt;
     }
 
@@ -421,5 +417,80 @@ export namespace control_api::http_detail {
                     *qid, json_escape(params->name), json_escape(params->type_name)));
         }
         return dns_query_error_response("dns-unavailable");
+    }
+
+    inline auto parse_csv_reasons(std::string_view csv) -> std::vector<std::string> {
+        std::vector<std::string> out;
+        while (!csv.empty()) {
+            auto c = csv.find(',');
+            auto tok = c == std::string_view::npos ? csv : csv.substr(0, c);
+            if (!tok.empty()) out.emplace_back(tok);
+            if (c == std::string_view::npos) break;
+            csv.remove_prefix(c + 1);
+        }
+        return out;
+    }
+
+    inline auto handle_http_reload(StreamCommandFn command) -> std::string {
+        std::array<std::string_view, 1> args{"reload"};
+        auto res = command(args);
+        if (!res) {
+            if (res.error() == "reload-unavailable")
+                return build_http_response(409, "Conflict", "application/json",
+                    "{\"error\":{\"code\":\"reload-unavailable\",\"message\":\"reload-unavailable\"},"
+                    "\"restart_required\":true,\"restart_reasons\":[\"listeners\"]}\n");
+            return json_error(409, "Conflict", res.error(), res.error());
+        }
+        auto nl = res->find('\n');
+        auto head = nl == std::string_view::npos ? std::string_view(*res) : std::string_view(*res).substr(0, nl);
+        auto id_sv = wire_kv(head, "id"), state_sv = wire_kv(head, "state");
+        std::string state = state_sv.empty() ? "pending" : (state_sv == "restart-required" ? "restart_required" : std::string(state_sv));
+        bool restart_required = (wire_kv(head, "restart-required") == "1" || state == "restart_required");
+        auto reasons = parse_csv_reasons(wire_kv(head, "restart-reasons"));
+        std::uint64_t op_id = 0;
+        if (!id_sv.empty()) {
+            auto [end, ec] = std::from_chars(id_sv.data(), id_sv.data() + id_sv.size(), op_id);
+            if (ec != std::errc{} || end != id_sv.data() + id_sv.size()) op_id = 0;
+        }
+        std::string body = std::format("{{\"state\":{}", json_escape(state));
+        if (op_id) body += std::format(",\"operation_id\":{}", op_id);
+        body += std::format(",\"restart_required\":{},\"restart_reasons\":{},\"detail\":{}}}\n",
+            restart_required ? "true" : "false", render_string_array_json(reasons), json_escape(*res));
+        if (state == "restart_required") return build_http_response(409, "Conflict", "application/json", body);
+        return build_http_response(state == "succeeded" ? 200 : 202, state == "succeeded" ? "OK" : "Accepted", "application/json", body);
+    }
+
+    inline auto handle_get_operation(std::string_view raw_id, StreamCommandFn command) -> std::string {
+        std::uint64_t oid = 0;
+        auto [end, ec] = std::from_chars(raw_id.data(), raw_id.data() + raw_id.size(), oid);
+        if (raw_id.empty() || raw_id.contains('/') || ec != std::errc{} || end != raw_id.data() + raw_id.size() || !oid)
+            return json_error(400, "Bad Request", "invalid-id", "expected numeric operation id");
+        std::array<std::string_view, 2> args{"operation", raw_id};
+        auto res = command(args);
+        if (!res) {
+            int code = res.error() == "unknown-operation" ? 404 : (res.error() == "invalid-id" ? 400 : 409);
+            return json_error(code, code == 404 ? "Not Found" : (code == 400 ? "Bad Request" : "Conflict"), res.error(), res.error());
+        }
+        std::string_view action = "reload", state = "pending", gen = "0", reason;
+        bool restart_required = false;
+        std::vector<std::string> reasons;
+        for (std::string_view rest(*res); !rest.empty();) {
+            auto nl = rest.find('\n');
+            auto line = nl == std::string_view::npos ? rest : rest.substr(0, nl);
+            rest = nl == std::string_view::npos ? std::string_view{} : rest.substr(nl + 1);
+            if (line.empty()) continue;
+            if (auto v = wire_kv(line, "action"); !v.empty()) action = v;
+            if (auto v = wire_kv(line, "state"); !v.empty()) state = v;
+            if (auto v = wire_kv(line, "control-generation"); !v.empty()) gen = v;
+            if (auto v = wire_kv(line, "reason"); !v.empty()) reason = v;
+            if (wire_kv(line, "restart-required") == "1") restart_required = true;
+            if (auto v = wire_kv(line, "restart-reasons"); !v.empty()) reasons = parse_csv_reasons(v);
+        }
+        std::string body = std::format(
+            "{{\"id\":{},\"action\":{},\"state\":{},\"control_generation\":{},\"restart_required\":{},\"restart_reasons\":{}",
+            oid, json_escape(action), json_escape(state), json_escape(gen),
+            restart_required ? "true" : "false", render_string_array_json(reasons));
+        if (!reason.empty()) body += std::format(",\"reason\":{}", json_escape(reason));
+        return build_http_response(200, "OK", "application/json", body + "}\n");
     }
 }

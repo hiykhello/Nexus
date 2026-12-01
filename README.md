@@ -14,9 +14,9 @@ Nexus 是采用 **C++26 Modules** 从零打造的现代通用代理平台（同�
 | 网络栈与透明代理 | 自研用户态 TUN（TCP/IP/UDP 栈、RFC 6298/7323、SACK/PMTU、`IFF_VNET_HDR` / 多队列）、原生 nftables `auto-redirect`、Linux REDIRECT / TPROXY TCP & UDP |
 | TLS 与密码学 | 自研 TLS 1.2/1.3 与现代浏览器指纹编排（含 1-RTT PSK 恢复与 ECH）；密码原语统一采用静态 BoringSSL `libcrypto`，不引入第三方 `libssl` |
 | HTTP 与 DNS | 自研 HTTP/1.1 + `nghttp2`（HTTP/2）+ `ngtcp2`/`nghttp3`（HTTP/3）具名客户端；多视图 DNS（UDP/TCP/DoT/DoH/DoQ/DoH3/`dhcp`/`mdns`）、乐观缓存、FakeIP 与嗅探 |
-| 配置与规则集 | KDL 2.0（[glaze-kdl](https://github.com/hiykhello/glaze-kdl)，`GLZ_REFLECTION26 = 0` 标准反射路径），支持 KDL/BEVE 双向转换、SRS 子集导入与远程热更新 |
-| 持久化与日志 | 四层崩溃安全状态存储（selector、FakeIP 段预留 + WAL、DNS 与规则集内容寻址缓存）；无锁异步日志管线（text/JSONL/轮转/journald）与低内存看门狗 |
-| 控制面与观测 | 本地 `NEXUS/1` UDS / Windows Named Pipe、Loopback HTTP `/v1/*`（Bearer 常量时间鉴权、策略组切换/`--auto`、断流、切网重探、日志级别、热重载、清缓存、`acme`、L4 SNI 分流、`ssmapi`）与低基数 OpenMetrics `/metrics` |
+| 配置与规则集 | KDL 2.0（[glaze-kdl](https://github.com/hiykhello/glaze-kdl)，`GLZ_REFLECTION26 = 0` 标准反射路径），支持 KDL/BEVE/NXMM 规则集转换、SRS 导入与远程热更新 |
+| 持久化与日志 | 四层崩溃安全状态存储（`NXSEL2` selector 快照、FakeIP 段预留 + WAL、DNS 与规则集内容寻址缓存）；无锁异步日志管线（text/JSONL/轮转/journald）与低内存看门狗 |
+| 控制面与观测 | 本地 `NEXUS/1` UDS / Windows Named Pipe、Loopback HTTP `/v1/*` + 多路复用 RFC 6455 `/v1/ws` + 内置 `#embed` Web 控制台（Bearer 常量时间鉴权、策略组切换/`--auto`、断流、切网重探、日志级别、热重载、清缓存、`acme`、L4 SNI 分流、`ssmapi`）与低基数 OpenMetrics `/metrics` |
 | 全平台与运维 | **Android**（Kotlin 2.x + Jetpack Compose + `VpnService`）、**Desktop**（Slint v1.19 + C++26 `import std;`）、**Apple**（Swift 6 + SwiftUI + `NEPacketTunnelProvider`）、**Web**（Vite 8 + Lit），附 `packaging/` systemd / OpenWrt / Shell 补全 |
 
 > 同机压测基线（Linux x86-64）：`epoll + splice` 吞吐 **19.2–19.6 Gbps**、CPU **46.7 ms/GiB**、**13.2 MiB RSS**、`io_uring + splice` 吞吐 **19.4–20.2 Gbps**。

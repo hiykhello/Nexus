@@ -35,29 +35,20 @@ namespace state {
             }
             return info.health=="ok";
         }
-
-        auto read_number(NativeHandle directory,std::string_view name,std::uint64_t offset,std::size_t width,bool big=false)
-            -> std::optional<std::uint64_t> {
-            auto fd=open_dir_read(directory,name,true,Stage::open);
-            if (!fd) return {};
-            std::array<std::byte,8> bytes{};
-            auto got=read_handle_at(fd->get(),offset,std::span(bytes).first(width),Stage::read);
-            if (!got || *got!=width) return {};
-            std::uint64_t result=0;
-            for (std::size_t i=0;i<width;++i)
-                result=(result<<8)|std::to_integer<unsigned>(bytes[big ? i : width-i-1]);
-            return result;
-        }
     }
 
     auto inspect_selectors(std::filesystem::path const& path) -> Inventory {
         auto [info,folder]=begin(path,"NXST01");
         if (!folder || !stat_files(folder->get(),info,[](auto name){return name=="selectors.state";})) return info;
         auto snapshot=inspect_snapshot(folder->get(),{"selectors.state",".selectors.next",
-            {.max_payload=8199,.fingerprint={std::byte{'S'},std::byte{'E'},std::byte{'L'}}}});
-        if (!snapshot || !*snapshot || (**snapshot).payload.size()<7) {info.health="damaged";return info;}
-        info.entries=std::to_integer<unsigned>((**snapshot).payload[6]);
-        if (info.entries>16) info.health="damaged";
+            {.max_payload=16u*1024u*1024u,.fingerprint={std::byte{'S'},std::byte{'E'},std::byte{'L'}}}});
+        if (!snapshot || !*snapshot || (**snapshot).payload.size()<8) {info.health="damaged";return info;}
+        auto const& p=(**snapshot).payload;
+        constexpr std::string_view magic{"NXSEL2"};
+        auto hdr=std::string_view(reinterpret_cast<char const*>(p.data()),6);
+        if (hdr!=magic) {info.health="damaged";return info;}
+        info.entries=static_cast<unsigned>(std::to_integer<unsigned>(p[6]) |
+            (std::to_integer<unsigned>(p[7]) << 8));
         return info;
     }
 
@@ -131,10 +122,10 @@ namespace state {
             auto view=*dns_shard_fingerprint(item.name);
             auto data=inspect_snapshot(dir,{item.name,".inspect.next",{.magic=dns_cache_magic,.tier=Tier::cache,
                 .max_payload=dns_shard_payload,.fingerprint=view}});
-            if (!data || !*data || (**data).payload.size()<2) {info.health="damaged";continue;}
+            if (!data || !*data || (**data).payload.size()<dns_shard_prefix_bytes) {info.health="damaged";continue;}
             Reader reader{(**data).payload};
             auto count=reader.number(2);
-            if (count>256) {info.health="damaged";continue;}
+            if (count>dns_shard_max_rows_for((**data).payload.size())) {info.health="damaged";continue;}
             info.entries+=count;
             if (info.health=="missing") info.health="ok";
         }

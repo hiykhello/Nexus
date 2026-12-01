@@ -1,5 +1,3 @@
-# Candidate standalone member: tests/dns-flight-copy/mcpp.toml.
-# Add this member deliberately when central validation is ready.
 [package]
 name = "dns-flight-copy-tests"
 version = "0.1.0"

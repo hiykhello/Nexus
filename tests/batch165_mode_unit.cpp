@@ -221,12 +221,17 @@ routing { final "direct"; })kdl";
         ctrl.sync(*running);
         cli::run_detail::ControlOperations ops;
 
-        // Hard write failure -> roll back in-memory mode and do NOT bump generation.
+        // Hard write failure -> never expose direct mode to data-plane during save, and do NOT bump generation.
         std::array<std::string_view, 2> cmd{"mode", "direct"};
+        bool saw_rule_during_save = false;
         auto hard = ctrl.handle_command_with(running, cli::ControlRole::administrator, cmd, ops,
-            [](std::string_view, std::string_view) -> std::expected<bool, std::string> { return std::unexpected("disk-full"); });
-        expect(!hard.has_value() && hard.error() == "disk-full" && ctrl.mode_name() == "rule" && ops.generation() == 1,
-            "hard save failure rolls back mode and preserves generation");
+            [&](std::string_view, std::string_view) -> std::expected<bool, std::string> {
+                saw_rule_during_save = ctrl.shared->mode.load(std::memory_order_acquire) == rules::RouteMode::rule;
+                return std::unexpected("disk-full");
+            });
+        expect(!hard.has_value() && hard.error() == "disk-full" && saw_rule_during_save &&
+               ctrl.mode_name() == "rule" && ops.generation() == 1,
+            "hard save failure never exposes direct mode during save and preserves generation");
 
         // Unconfirmed durability (save_route_mode returns false, e.g. dir fsync EIO) -> keep active mode, bump generation, return explicit error!
         auto unconfirmed = ctrl.handle_command_with(running, cli::ControlRole::administrator, cmd, ops,

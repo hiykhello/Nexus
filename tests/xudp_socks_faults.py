@@ -63,10 +63,14 @@ with tempfile.TemporaryDirectory(prefix='nexus-xudp-fault-') as directory:
         (root/'config').write_text(f'''schema-version 1
 role "client"
 workers {args.workers}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{ server host="127.0.0.1" port={listener.getsockname()[1]}; authentication {{ uuid-file "{root/'uuid'}"; }}; tls {{ server-name "cover.example"; ca-file "{root/'cert'}"; verify #true; }}
- {transport_kdl() if args.httpupgrade else ''}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{ server host="127.0.0.1" port={listener.getsockname()[1]}; authentication {{ uuid-file "{root/'uuid'}"; }}; tls {{ server-name "cover.example"; ca-file "{root/'cert'}"; verify #true; }}
+   {transport_kdl() if args.httpupgrade else ''}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

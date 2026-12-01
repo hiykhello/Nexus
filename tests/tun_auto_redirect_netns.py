@@ -92,7 +92,8 @@ role "client"
 log {{ privacy "verbose"; }}
 control socket="{control}"
 {state_block}
-inbound "tun" type="tun" {{
+inbounds {{
+  inbound "tun" type="tun" {{
     interface-name "nx-redirect"
     inet4-address "198.19.0.1/32"
     inet6-address "2001:db8:100::1/128"
@@ -103,12 +104,17 @@ inbound "tun" type="tun" {{
     endpoint-independent-nat {"#false" if fakeip else "#true"}
     dns-hijack-tcp #true
     {mark_config}
+  }}
 }}
-outbound "direct" type="direct"
-outbound "edge" type="http-connect" {{ server host="192.0.2.2" port=18082; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="http-connect" {{ server host="192.0.2.2" port=18082; }}
+}}
 dns {{
     {f'listen host="127.0.0.1" port={DNS_LISTEN}' if fakeip else ""}
-    server "wire" type="udp" host="127.0.0.1" port={dns.port}
+    servers {{
+        server "wire" type="udp" host="127.0.0.1" port={dns.port}
+    }}
     final "wire"
     {fake}
 }}

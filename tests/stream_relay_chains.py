@@ -98,17 +98,25 @@ def scenario(root, inbound, outbound, workers, upstream_ports, upstream):
     (root / "nexus.kdl").write_text(f'''schema-version 1
 role "server"
 workers {workers}
-{inbound_config}
-outbound "direct" type="direct"
-{outbound_config}
+inbounds {{
+  {inbound_config}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  {outbound_config}
+}}
 routing {{ final "edge"; }}
 ''')
     (root / "client.kdl").write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={socks}; authentication "none"; }}
-outbound "direct" type="direct"
-{nexus_outbound(inbound, front, root)}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={socks}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  {nexus_outbound(inbound, front, root)}
+}}
 routing {{ final "edge"; }}
 ''')
     nexus = subprocess.Popen([NEXUS, "run", "--config", root / "nexus.kdl"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

@@ -2,8 +2,6 @@ module;
 #include <arpa/inet.h>
 #include <net/if.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
-#include <unistd.h>
 #include <cerrno>
 #include <cstring>
 #include <proxy/proxy_macros.h>
@@ -12,6 +10,7 @@ module relay;
 import proxy.v4;
 import std;
 import containers.lru_slab;
+import containers.swiss_group;
 import net.udp_socket;
 import net.stream_datagrams;
 import relay.request_backend;
@@ -96,16 +95,11 @@ namespace relay {
         };
         struct FlowKeyHash {
             auto operator()(FlowKey const& k) const noexcept -> std::size_t {
-                std::uint64_t h = 14695981039346656037ull;
-                auto mix = [&](std::uint64_t v) noexcept { h = (h ^ v) * 1099511628211ull; };
-                mix((static_cast<std::uint64_t>(k.client.family) << 48) | (static_cast<std::uint64_t>(k.client.port) << 32) | k.ingress_ifindex);
-                mix((static_cast<std::uint64_t>(k.target.family) << 16) | k.target.port);
-                std::uint64_t a = 0, b = 0;
-                std::memcpy(&a, k.client.address.data(), 8); std::memcpy(&b, k.client.address.data() + 8, 8);
-                mix(a); if (k.client.family == 6) mix(b);
-                std::memcpy(&a, k.target.address.data(), 8); std::memcpy(&b, k.target.address.data() + 8, 8);
-                mix(a); if (k.target.family == 6) mix(b);
-                return static_cast<std::size_t>(h);
+                auto h = containers::mul_mix64(
+                    containers::fast_hash_u64((static_cast<std::uint64_t>(k.client.family) << 48) | (static_cast<std::uint64_t>(k.client.port) << 32) | k.ingress_ifindex),
+                    containers::fast_hash_u64((static_cast<std::uint64_t>(k.target.family) << 16) | k.target.port));
+                h = containers::mul_mix64(h, containers::fast_hash_bytes(std::span<std::uint8_t const>(k.client.address.data(), k.client.family == 6 ? 16u : 8u)));
+                return static_cast<std::size_t>(containers::mul_mix64(h, containers::fast_hash_bytes(std::span<std::uint8_t const>(k.target.address.data(), k.target.family == 6 ? 16u : 8u))));
             }
         };
         struct Flow {

@@ -36,10 +36,6 @@ export namespace openvpn {
     [[nodiscard]] auto decode_key_method2_client(std::span<std::uint8_t const> wire) -> std::expected<KeyMethod2Client, std::string>;
     [[nodiscard]] auto encode_key_method2_server(KeyMethod2Server const& km) -> std::expected<std::vector<std::uint8_t>, std::string>;
     [[nodiscard]] auto decode_key_method2_server(std::span<std::uint8_t const> wire) -> std::expected<KeyMethod2Server, std::string>;
-    [[nodiscard]] auto derive_data_keys(std::span<std::uint8_t const> master_secret,
-                                        std::span<std::uint8_t const> client_random,
-                                        std::span<std::uint8_t const> server_random,
-                                        bool server_role = false) -> std::expected<KeyMaterial, std::string>;
     [[nodiscard]] auto derive_key_method2_keys(
         std::span<std::uint8_t const, 48> pre_master,
         std::span<std::uint8_t const, 32> client_random1, std::span<std::uint8_t const, 32> server_random1,

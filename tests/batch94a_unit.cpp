@@ -63,6 +63,82 @@ routing {{ final "hy"; }}
         check(!config_windows(std::string(valid)+"; max-conn-receive-window 524288"),"duplicate field");
         check(config_windows("init-stream-receive-window 67108864; max-stream-receive-window 67108864; "
             "init-conn-receive-window 67108864; max-conn-receive-window 67108864; native-bytes 134217728").has_value(),"64 MiB windows");
+        auto reuse_default=config_windows("udp #true");
+        check(reuse_default && reuse_default->hysteria2_outbounds.front().config.transport.connection_reuse,"default connection-reuse true");
+        auto reuse_off=config_windows("connection-reuse #false; max-streams-per-connection 32; pool-idle-timeout-ms 120000; congestion-control \"bbr\"");
+        check(reuse_off && !reuse_off->hysteria2_outbounds.front().config.transport.connection_reuse &&
+            reuse_off->hysteria2_outbounds.front().config.transport.max_streams_per_connection==32 &&
+            reuse_off->hysteria2_outbounds.front().config.transport.pool_idle_timeout_ms==120000 &&
+            reuse_off->hysteria2_outbounds.front().config.transport.congestion_control=="bbr","explicit outbound pool & CC options");
+        check(!config_windows("stateless-retry \"off\""),"outbound rejects stateless-retry");
+        check(!config_windows("max-sessions 128"),"outbound rejects max-sessions");
+        check(!config_windows("congestion-control \"unknown\""),"reject unknown CC");
+        check(!config_windows("max-streams-per-connection 61"),"reject max-streams > 60");
+        using ProdProfile=hysteria2::TransportProfile<64,262144>;
+        auto prod_settings=ProdProfile::settings(hysteria2::TransportOptions{});
+        auto prod_params=ProdProfile::parameters(hysteria2::TransportOptions{});
+        check(prod_settings && prod_settings->max_stream_window==4*1024*1024 && prod_settings->max_window==6*1024*1024 &&
+            prod_params && prod_params->initial_max_data==4*1024*1024,"production auto-tuned windows within native_bytes");
+        check(!config_windows("retry-burst 64"),"outbound rejects retry-burst");
+        check(!config_windows("retry-rate-per-second 500"),"outbound rejects retry-rate-per-second");
+        auto inbound_retry=config::parse_kdl(R"kdl(schema-version 1
+role "server"
+inbounds {
+    inbound "hy" type="hysteria2" {
+        listen host="127.0.0.1" port=8443
+        authentication { user "u1" password-file="/private/password"; }
+        tls { certificate-file "/private/cert"; private-key-file "/private/key"; }
+        quic { retry-burst 128; retry-rate-per-second 2000; stateless-retry "always"; congestion-control "bbr"; max-sessions 200; }
+    }
+}
+outbounds { outbound "direct" type="direct"; }
+routing { final "direct"; }
+)kdl");
+        check(inbound_retry && inbound_retry->inbounds.front().hysteria2->transport.retry_burst==128 &&
+            inbound_retry->inbounds.front().hysteria2->transport.retry_rate_per_second==2000 &&
+            inbound_retry->inbounds.front().hysteria2->transport.stateless_retry=="always" &&
+            inbound_retry->inbounds.front().hysteria2->transport.congestion_control=="bbr" &&
+            inbound_retry->inbounds.front().hysteria2->transport.max_sessions==200,"inbound retry, CC & max-sessions config");
+        auto inbound_unlimited=config::parse_kdl(R"kdl(schema-version 1
+role "server"
+inbounds {
+    inbound "hy" type="hysteria2" {
+        listen host="127.0.0.1" port=8443
+        authentication { user "u1" password-file="/private/password"; }
+        tls { certificate-file "/private/cert"; private-key-file "/private/key"; }
+        quic { retry-rate-per-second 0; }
+    }
+}
+outbounds { outbound "direct" type="direct"; }
+routing { final "direct"; }
+)kdl");
+        check(inbound_unlimited && inbound_unlimited->inbounds.front().hysteria2->transport.retry_rate_per_second==0,"inbound retry unlimited config");
+        check(!config::parse_kdl(R"kdl(schema-version 1
+role "server"
+inbounds {
+    inbound "hy" type="hysteria2" {
+        listen host="127.0.0.1" port=8443
+        authentication { user "u1" password-file="/private/password"; }
+        tls { certificate-file "/private/cert"; private-key-file "/private/key"; }
+        quic { retry-burst 64; retry-rate-per-second 0; }
+    }
+}
+outbounds { outbound "direct" type="direct"; }
+routing { final "direct"; }
+)kdl"),"reject retry-burst with unlimited retry-rate-per-second 0");
+        check(!config::parse_kdl(R"kdl(schema-version 1
+role "server"
+inbounds {
+    inbound "hy" type="hysteria2" {
+        listen host="127.0.0.1" port=8443
+        authentication { user "u1" password-file="/private/password"; }
+        tls { certificate-file "/private/cert"; private-key-file "/private/key"; }
+        quic { connection-reuse #true; }
+    }
+}
+outbounds { outbound "direct" type="direct"; }
+routing { final "direct"; }
+)kdl"),"inbound rejects connection-reuse");
 
         quic::NativeMemory<> memory(40000);
         hysteria2::ReceiveBuffer buffer(memory.http3(),20000);

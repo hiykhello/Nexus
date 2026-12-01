@@ -12,7 +12,8 @@ import time
 from detour_network import exact, reserve, socks
 from dns_rule_support import Echo, nexus_process, proxy_client, udp_client
 from hy2_outbound_detour import udp_port
-from hy2_outbound_singbox import REVISION, half_close, reject_password
+from hy2_outbound_singbox import half_close, reject_password
+from singbox_version import require_singbox_version
 from udp_bind_port_network import certificate
 
 
@@ -56,8 +57,7 @@ def independent_half_close(peer, family, port, cert):
 
 
 def run(binary, peer, forbid_fragment, peer_receive_rate):
-    if f'Revision: {REVISION}' not in subprocess.check_output(['sing-box', 'version'], text=True):
-        raise RuntimeError('unexpected sing-box revision')
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix='nexus-hy2-salamander-') as directory:
         root = Path(directory); certificate(root)
         der = root / 'cert.der'
@@ -70,7 +70,9 @@ def run(binary, peer, forbid_fragment, peer_receive_rate):
             base = f'''schema-version 1
 role "client"
 workers 2
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 '''
             tls = {'enabled': True, 'certificate_path': str(root / 'cert'), 'key_path': str(root / 'key'), 'alpn': ['h3']}
             obfs = {'type': 'salamander', 'password': 'salamander-secret'}
@@ -83,11 +85,15 @@ outbound "direct" type="direct"
                 time.sleep(.25)
                 if box.poll() is not None: raise RuntimeError(f'sing-box failed: {box.communicate()}')
                 fragment = 'udp-fragment #false;' if forbid_fragment else ''
-                path.write_text(base + f'''inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "edge" type="hysteria2" {{ server host="{host}" port={port}; {fragment}
- authentication {{ password-file "{root / 'password'}"; }}
- tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
- quic {{ salamander-password-file "{root / 'obfs'}"; }}
+                path.write_text(base + f'''inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "edge" type="hysteria2" {{ server host="{host}" port={port}; {fragment}
+   authentication {{ password-file "{root / 'password'}"; }}
+   tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+   quic {{ salamander-password-file "{root / 'obfs'}"; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')
@@ -104,10 +110,12 @@ routing {{ final "edge"; }}
                 if box.poll() is None: box.terminate()
                 _, error = box.communicate(timeout=5)
                 if box.returncode: raise RuntimeError(f'sing-box server exit {box.returncode}: {error!r}')
-            path.write_text(base + f'''inbound "edge" type="hysteria2" {{ listen host="{host}" port={port};
- authentication {{ user "test" password-file="{root / 'password'}"; }}
- tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
- quic {{ salamander-password-file "{root / 'obfs'}"; }}
+            path.write_text(base + f'''inbounds {{
+  inbound "edge" type="hysteria2" {{ listen host="{host}" port={port};
+   authentication {{ user "test" password-file="{root / 'password'}"; }}
+   tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+   quic {{ salamander-password-file "{root / 'obfs'}"; }}
+  }}
 }}
 routing {{ final "direct"; }}
 ''')

@@ -4,7 +4,6 @@ import masque.bearer;
 import masque.target;
 import http.header;
 import net.udp_socket;
-import platform.ip_address;
 import dns.address_sequence;
 import ngtcp2;
 
@@ -29,7 +28,6 @@ export namespace masque {
             return !remaining || ((network.address[whole]^candidate.address[whole]) & (0xffu<<(8-remaining)))==0;
         }
     };
-    enum class HostConfigError { authority,credential,rules,timeout,memory };
     // Immutable owner configuration. Secrets are loaded by the caller using
     // the existing private-file boundary; an empty allowlist fails closed.
     struct HostConfig {

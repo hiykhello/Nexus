@@ -51,12 +51,16 @@ def queue(binary, root, workers, large=False, stop=False):
         config.write_text(f'''schema-version 1
 role "server"
 workers {workers}
-inbound "trojan" type="trojan" {{ listen host="127.0.0.1" port={port};
- authentication {{ user "tester" password-file="{root / 'password'}"; }}
- tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+inbounds {{
+  inbound "trojan" type="trojan" {{ listen host="127.0.0.1" port={port};
+   authentication {{ user "tester" password-file="{root / 'password'}"; }}
+   tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+  }}
 }}
-outbound "direct" type="direct"
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.port}; strategy "ipv4_only"; }}
+outbounds {{
+  outbound "direct" type="direct"
+}}
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.port}; }}; strategy "ipv4_only"; }}
 routing {{ final "direct"; }}
 ''')
 
@@ -115,14 +119,18 @@ def deadline(binary, root, workers, stop):
         config.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "remote" type="trojan" {{ server host="node.test" port={stalled.getsockname()[1]};
- authentication {{ password-file "{root / 'password'}"; }}
- tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
- bootstrap-resolver "boot"; connect-timeout-ms {5000 if stop else 800};
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
 }}
-dns {{ server "boot" type="udp" host="127.0.0.1" port={dns.port}; strategy "ipv4_only"; }}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "remote" type="trojan" {{ server host="node.test" port={stalled.getsockname()[1]};
+   authentication {{ password-file "{root / 'password'}"; }}
+   tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+   bootstrap-resolver "boot"; connect-timeout-ms {5000 if stop else 800};
+  }}
+}}
+dns {{ servers {{ server "boot" type="udp" host="127.0.0.1" port={dns.port}; }}; strategy "ipv4_only"; }}
 routing {{ final "remote"; }}
 ''')
 

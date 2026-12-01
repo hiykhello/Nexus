@@ -1,5 +1,6 @@
 export module snell.replay;
 import std;
+import containers.swiss_group;
 export namespace snell {
     // One fixed table per immutable credential epoch. Only authenticated salts
     // may be published; no unexpired entry is evicted to admit another salt.
@@ -14,8 +15,7 @@ export namespace snell {
         std::array<Entry,Capacity> entries_{};std::array<Index,buckets> heads_{};std::array<Index,Capacity> heap_{};
         std::size_t used_=0;Index free_=none;std::mutex lock_;
         static auto hash(std::span<std::uint8_t const,16> salt) noexcept ->std::size_t {
-            std::uint64_t h=14695981039346656037ULL;for(auto b:salt){h^=b;h*=1099511628211ULL;}
-            h^=h>>33;h*=0xff51afd7ed558ccdULL;h^=h>>33;return static_cast<std::size_t>(h)&(buckets-1);
+            return static_cast<std::size_t>(containers::fast_hash_bytes(salt))&(buckets-1);
         }
         auto less(Index a,Index b) const noexcept ->bool {return entries_[a].expires<entries_[b].expires;}
         auto push(Index index) noexcept ->void {

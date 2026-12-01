@@ -40,9 +40,10 @@ namespace relay {
                     auto ticket=owner.outgoing.submit(slot.id,++owner.packet_id,host,payload,budget);
                     if (!ticket) co_return ticket.error()!=h::UdpSendError::exhausted && ticket.error()!=h::UdpSendError::state;
                     credit->submit();
-                    struct CancelPending {UdpOwner& owner;bool done=false;~CancelPending(){if(!done){owner.outgoing.cancel();owner.parent.listener->notify();}}} guard{owner};
+                    struct CancelPending {UdpOwner& owner;bool done=false;~CancelPending(){if(!done){owner.outgoing.cancel();owner.outgoing_changed.set();owner.parent.listener->notify();}}} guard{owner};
                     owner.parent.listener->notify();
                     while (!session_closed() && Clock::now()<deadline) {
+                        owner.outgoing_changed.clear();
                         auto done=owner.outgoing.done(*ticket);
                         if (!done) co_return done.error()==h::UdpSendError::canceled && !session_closed();
                         if (*done) {
@@ -51,7 +52,7 @@ namespace relay {
                             slot.session.count_traffic(false,payload.size());
                             co_return true;
                         }
-                        auto [error]=co_await io::delay(std::chrono::milliseconds(5));
+                        auto [error]=co_await io::timeout(owner.outgoing_changed.wait(),deadline);
                         if (error) break;
                     }
                     co_return !session_closed();
@@ -74,7 +75,7 @@ namespace relay {
                 state=std::make_unique<State>(session,owner.parent.server.executor_context(),incoming,policy,
                     Resolve{*this},net::DatagramFraming{},net::ProxyAddress{},owner.source);
             }
-            auto stop() noexcept -> void {session.close();if(state)state->cancel();}
+            auto stop() noexcept -> void {session.close();if(state)state->cancel();owner.outgoing_changed.set();}
             ~Slot(){stop();}
         };
         struct Observer {
@@ -84,7 +85,7 @@ namespace relay {
         } observer{*this};
         Hysteria2Business& parent;quic::SessionHandle physical;ConnectionState& connection;net::UdpEndpoint source;
         std::size_t user=0;std::array<std::unique_ptr<Slot>,16> slots;h::UdpReceiver<Observer,16,16> receiver{observer,true,idle,256*1024};
-        h::UdpTransmitter outgoing;capy::async_mutex writer;std::uint16_t packet_id=0;bool stopping=false;
+        h::UdpTransmitter outgoing;capy::async_mutex writer;capy::async_event outgoing_changed;std::uint16_t packet_id=0;bool stopping=false;
         static constexpr auto idle=std::chrono::minutes(5);
         std::exception_ptr failure;std::error_code error;
         UdpOwner(Hysteria2Business& parent,quic::SessionHandle physical,ConnectionState& connection,net::UdpEndpoint peer,std::size_t user)
@@ -132,7 +133,7 @@ namespace relay {
             }catch(std::bad_alloc const&){(void)receiver.consume();return ngtcp2::err_nomem;}catch(...){(void)receiver.consume();return ngtcp2::err_callback_failure;}
             (void)receiver.consume();return 0;
         }
-        auto stop() noexcept -> void {if(std::exchange(stopping,true))return;receiver.close();outgoing.cancel();for(auto& slot:slots)if(slot)slot->stop();}
+        auto stop() noexcept -> void {if(std::exchange(stopping,true))return;receiver.close();outgoing.cancel();outgoing_changed.set();for(auto& slot:slots)if(slot)slot->stop();}
         auto drained()const noexcept -> bool {return std::ranges::all_of(slots,[](auto const& slot){return !slot || !slot->active;});}
     };
     Hysteria2Business::Hysteria2Business(Server& s,std::span<h::Password const> p,std::span<std::string const> n,config::Hysteria2Masquerade m):server(s),passwords(p),password_index(p),names(n),masquerade(std::move(m)){}
@@ -163,14 +164,14 @@ namespace relay {
         auto code=udp[owner.slot]->input(bytes);if(code && !udp_error)udp_error=code;return code;
     }
     auto Hysteria2Business::datagram_output(quic::SessionHandle owner) noexcept ->std::optional<h::UdpWriteView> {return udp[owner.slot]?udp[owner.slot]->outgoing.pending():std::nullopt;}
-    auto Hysteria2Business::datagram_accepted(quic::SessionHandle owner) noexcept ->void {if(udp[owner.slot])(void)udp[owner.slot]->outgoing.accepted();}
+    auto Hysteria2Business::datagram_accepted(quic::SessionHandle owner) noexcept ->void {if(udp[owner.slot]){(void)udp[owner.slot]->outgoing.accepted();udp[owner.slot]->outgoing_changed.set();}}
     auto Hysteria2Business::maintain_udp() noexcept ->void {
         for(std::size_t i=0;i<udp.size();++i)if(auto& owner=udp[i]){
             if(!listener->physical_live(owner->physical)){owner->stop();continue;}
             (void)owner->receiver.expire(Clock::now());owner->reap();
         }
     }
-    auto Hysteria2Business::datagram_rejected(quic::SessionHandle owner) noexcept ->void {if(udp[owner.slot])udp[owner.slot]->outgoing.cancel();}
+    auto Hysteria2Business::datagram_rejected(quic::SessionHandle owner) noexcept ->void {if(udp[owner.slot]){udp[owner.slot]->outgoing.cancel();udp[owner.slot]->outgoing_changed.set();}}
     auto Hysteria2Business::udp_failure() const noexcept ->bool {for(auto const& owner:udp)if(owner && (owner->failure || owner->error))return true;return udp_failed || udp_error!=0;}
     auto Hysteria2Business::stopping(quic::SessionHandle owner) noexcept ->void {if(udp[owner.slot])udp[owner.slot]->stop();}
     auto Hysteria2Business::drained(quic::SessionHandle owner) const noexcept ->bool {return !udp[owner.slot] || udp[owner.slot]->drained();}

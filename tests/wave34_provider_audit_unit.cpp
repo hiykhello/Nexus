@@ -77,7 +77,7 @@ namespace {
 #endif
 
         auto second = provider::convert_config_to_kdl(bad_reality_uri, {.secrets_dir = sec_dir.string()});
-        check(bool(second) && !second->second.empty(), "second invalid Reality import returns warning");
+        check(!second, "second invalid-only Reality import fails closed instead of generating direct config");
         auto after_kdl = rulefile::read_regular_file(secret_file.string());
         check(after_kdl && *after_kdl == "11111111-1111-1111-1111-111111111111",
               "R3 P1-1: failed convert_config_to_kdl must not delete or overwrite existing secret");
@@ -103,17 +103,21 @@ namespace {
 schema-version 1
 role "client"
 proxy-providers {{
-  provider "sub" {{ type "file"; path "{}"; cache-dir "{}"; }}
+  provider "sub" {{ type "file"; path "{}"; cache-dir "{}"; ca-file "{}"; }}
 }}
 inbounds {{ inbound "in" type="socks5" {{ listen "127.0.0.1:1080"; authentication "none"; }} }}
 outbounds {{ direct; selector "proxy" {{ use "sub"; }}; }}
 routing {{ final "proxy"; }}
-)kdl", sub.string(), pcache.string());
+)kdl", sub.string(), pcache.string(), (tmp.path / "ca.pem").string());
         write_text(cfg_path, raw_cfg);
         cli::ProxyProviderManager mgr;
         auto exp = mgr.prepare_initial(raw_cfg, cfg_path.string(), true);
         check(bool(exp), exp ? "provider initial load succeeds" : exp.error());
-        auto prov_sec = pcache / "secrets" / "sub-edge-uuid.secret";
+        auto parsed_exp = exp ? config::parse_kdl(*exp) : std::unexpected(std::string("no expanded kdl"));
+        check(bool(parsed_exp) && parsed_exp->vless_outbounds.size() == 1,
+              parsed_exp ? "provider expanded VLESS outbound parsed" : parsed_exp.error());
+        std::filesystem::path prov_sec = parsed_exp && !parsed_exp->vless_outbounds.empty()
+            ? std::filesystem::path(parsed_exp->vless_outbounds[0].config.uuid_file) : std::filesystem::path{};
         auto prov_before = rulefile::read_regular_file(prov_sec.string());
         check(prov_before && *prov_before == "11111111-1111-1111-1111-111111111111", "provider secret created");
 
@@ -366,7 +370,7 @@ routing {{ final "g"; }}
         if (!doc) return;
         check(doc->proxies.size() == 4, "4 proxies imported (3 outbounds + 1 endpoint)");
         check(doc->proxies[0].tag == "vl-ech" &&
-              doc->proxies[0].certificate_sha256 == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" &&
+              doc->proxies[0].certificate_sha256 == std::vector<std::string>{"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"} &&
               doc->proxies[0].alpn == std::vector<std::string>{"h2", "http/1.1"} &&
               doc->proxies[0].ech_dns && doc->proxies[0].ech_query_server_name == "ech.example" &&
               doc->proxies[0].mux_enabled && doc->proxies[0].mux_max_connections == 4 &&
@@ -375,7 +379,7 @@ routing {{ final "g"; }}
         check(doc->proxies[1].tag == "hy2-hop" && doc->proxies[1].hy2_ports == "20000:20010,30000" &&
               doc->proxies[1].hy2_hop_interval_ms == 30000 && doc->proxies[1].hy2_up_mbps == 50 &&
               doc->proxies[1].hy2_down_mbps == 200 &&
-              doc->proxies[1].certificate_sha256 == "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+              doc->proxies[1].certificate_sha256 == std::vector<std::string>{"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"},
               "Hysteria2 ports/hop/bps + pk_sha256 imported");
         check(doc->proxies[2].protocol == provider::ProxyProtocol::snell && doc->proxies[2].snell_version == 5, "Snell imported");
         check(doc->proxies[3].protocol == provider::ProxyProtocol::wireguard && doc->proxies[3].tag == "wg-ep" &&
@@ -383,8 +387,6 @@ routing {{ final "g"; }}
         check(doc->groups.size() == 1 &&
               doc->groups[0].members == std::vector<std::string>{"vl-ech", "wg-ep", "direct"},
               "Selector duplicate members deduplicated");
-        check(doc->dns_servers == std::vector<std::string>{"https://dns.google:443/dns-query", "udp://1.1.1.1:53", "local"},
-              "Typed 1.12+ DNS servers imported");
         provider::ConvertOptions opts{};
         opts.secrets_dir = (tmp.path / "sb115-sec").string();
         opts.ca_file = "/etc/ssl/certs/ca-certificates.crt";
@@ -392,6 +394,87 @@ routing {{ final "g"; }}
         check(kdl.has_value() && kdl->first.contains("ech-dns #true") && kdl->first.contains("ech-query-server-name \"ech.example\"") &&
               kdl->first.contains("alpn \"h2\" \"http/1.1\"") && kdl->first.contains("max-connections 4"),
               "KDL emission includes ECH, ALPN, and multiplex options");
+    }
+
+    auto test_tls_pin_base64_rotation_and_fail_closed(TempDir const& tmp) -> void {
+        constexpr std::string_view kPin1Hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        constexpr std::string_view kPin2Hex = "0101010101010101010101010101010101010101010101010101010101010101";
+        constexpr std::string_view kGoodJson = R"({
+          "outbounds": [
+            { "type": "vless", "tag": "pin-b64", "server": "pin.example", "server_port": 443,
+              "uuid": "11111111-1111-4111-8111-111111111111",
+              "tls": { "enabled": true, "server_name": "pin.example",
+                "certificate_public_key_sha256": [
+                  "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+                  "sha256/AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+                  "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+                ] } }
+          ]
+        })";
+        provider::ConvertOptions opts{};
+        opts.secrets_dir = (tmp.path / "pin-sec").string();
+        opts.ca_file = "/etc/ssl/certs/ca-certificates.crt";
+        auto conv = provider::convert_config_to_kdl(kGoodJson, opts);
+        check(conv.has_value(), conv ? "Base64 pin array converted" : "Base64 pin array failed: " + conv.error());
+        if (conv) {
+            auto expected = std::format("certificate-sha256 \"{}\" \"{}\"", kPin1Hex, kPin2Hex);
+            check(conv->first.contains(expected), "Base64 rotation pins emitted as canonical hex in order");
+            auto parsed = config::parse_kdl(conv->first);
+            check(parsed.has_value() && parsed->vless_outbounds.size() == 1 &&
+                  parsed->vless_outbounds[0].config.certificate_sha256.size() == 2,
+                  "emitted multi-pin KDL parses cleanly into 2 certificate pins");
+        }
+        for (auto [label, bad_pin] : std::array<std::pair<std::string_view, std::string_view>, 3>{{
+                {"malformed", "not-a-valid-sha256"},
+                {"bad-padding-bits", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQF="},
+                {"short-b64", "AQEBAQEBAQEBAQEBAQEBAQ=="}}}) {
+            auto bad_json = std::format(R"({{"outbounds":[{{"type":"vless","tag":"bad","server":"pin.example","server_port":443,"uuid":"11111111-1111-4111-8111-111111111111","tls":{{"enabled":true,"server_name":"pin.example","certificate_public_key_sha256":"{}"}}}}],"route":{{"final":"bad"}}}})", bad_pin);
+            check(!provider::convert_config_to_kdl(bad_json, opts).has_value(),
+                  std::format("invalid sole-proxy pin ({}) fails closed without falling back to final direct", label));
+            check(!provider::convert_config_to_nodes_json(bad_json, opts).has_value(),
+                  std::format("invalid pin ({}) rejected by convert_config_to_nodes_json", label));
+        }
+        constexpr std::string_view kBadFinalWithBackup = R"({"outbounds":[
+          {"type":"vless","tag":"edge","server":"pin.example","server_port":443,"uuid":"11111111-1111-4111-8111-111111111111",
+           "tls":{"enabled":true,"server_name":"pin.example","certificate_public_key_sha256":"BADPIN"}},
+          {"type":"socks","tag":"ok","server":"198.51.100.2","server_port":1080}
+        ],"route":{"final":"edge"}})";
+        check(!provider::convert_config_to_kdl(kBadFinalWithBackup, opts).has_value(),
+              "route.final pointing to dropped bad-pin proxy fails closed");
+        constexpr std::string_view kClashTlsSocks =
+            "proxies:\n  - name: s-tls\n    type: socks5\n    server: 198.51.100.3\n    port: 1080\n    username: u\n    password: p\n    tls: true\n"
+            "proxy-groups:\n  - name: Proxy\n    type: select\n    proxies: [s-tls, DIRECT]\nrules:\n  - MATCH,Proxy\n";
+        check(!provider::convert_config_to_kdl(kClashTlsSocks, opts).has_value(),
+              "Clash TLS SOCKS5 fails closed instead of downgrading to plaintext SOCKS5");
+        check(!provider::convert_config_to_kdl(R"({"outbounds":[{"type":"socks","tag":"s","server":"198.51.100.3","server_port":1080,"tls":{"enabled":true}}]})", opts).has_value() &&
+              !provider::convert_config_to_kdl(R"({"outbounds":[{"type":"http","tag":"h","server":"198.51.100.3","server_port":443,"tls":true}]})", opts).has_value() &&
+              !provider::parse_share_uri("socks5://u:p@198.51.100.3:1080/?security=tls#s").has_value(),
+              "TLS SOCKS5 and non-object HTTP tls rejected across sing-box and URI parsers");
+        auto uri = provider::parse_share_uri(
+            "hy2://pw@pin.example:443/?sni=pin.example&pinSHA256=47DEQpj8HBSa%2B%2FTImW%2B5JCeuQeRkm5NMpJWZG3hSuFU%3D,AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE%3D#hy-pin");
+        check(uri.has_value() && uri->certificate_sha256.size() == 2, "URI comma-separated Base64 pins preserved");
+    }
+
+    auto test_unknown_provider_use_rejected() -> void {
+        constexpr std::string_view kTypoKdl =
+            "schema-version 1\nrole \"client\"\nproxy-providers { file \"work\" { path \"/tmp/work.txt\"; } }\n"
+            "inbounds { inbound \"in\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; } }\n"
+            "outbounds { direct \"direct\"; block \"block\"; selector \"auto\" { use \"work\"; use \"bakcup\"; } }\nrouting { final \"auto\"; }\n";
+        auto manifest = config::parse_provider_manifest(kTypoKdl);
+        check(!manifest.has_value() && manifest.error().contains("bakcup"),
+              "parse_provider_manifest rejects typo provider alongside valid use");
+        std::map<std::string, std::vector<std::pair<std::string, std::string>>> pmap;
+        pmap["work"] = {{"edge", "  outbound \"edge\" type=\"socks5\" {\n    server host=\"198.51.100.1\" port=1080\n  }\n"}};
+        auto expanded = provider::expand_providers_in_kdl(kTypoKdl, pmap);
+        check(!expanded.has_value() && expanded.error().contains("bakcup"),
+              "expand_providers_in_kdl fails closed on unknown provider use");
+        constexpr std::string_view kPluralTypoKdl =
+            "schema-version 1\nrole \"client\"\nproxy-providers { file \"work\" { path \"/tmp/work.txt\"; } }\n"
+            "inbounds { inbound \"in\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; } }\n"
+            "outbounds { direct \"direct\"; block \"block\"; selector \"auto\" { use \"work\" \"bakcup\"; } }\nrouting { final \"auto\"; }\n";
+        check(!config::parse_provider_manifest(kPluralTypoKdl).has_value() &&
+              !provider::expand_providers_in_kdl(kPluralTypoKdl, pmap).has_value(),
+              "plural use containing unknown provider rejected in manifest and expansion");
     }
 }
 
@@ -402,6 +485,8 @@ int main() {
     test_r3_p1_4_forward_referenced_subgroups(tmp);
     test_r3_p2_3_use_and_member_order_independence(tmp);
     test_singbox_115_json_import(tmp);
+    test_tls_pin_base64_rotation_and_fail_closed(tmp);
+    test_unknown_provider_use_rejected();
     if (g_failures == 0) std::cout << "WAVE 34 PROVIDER AUDIT TESTS PASSED\n";
     return g_failures == 0 ? 0 : 1;
 }

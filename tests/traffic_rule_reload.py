@@ -34,11 +34,15 @@ http-clients {{
     path.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "first" type="socks5" {{ listen host="127.0.0.1" port={ports[0]}; authentication "none"; }}
-inbound "second" type="socks5" {{ listen host="127.0.0.1" port={ports[1]}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "deny" type="block"
-dns {{ server "dns" type="udp" host="127.0.0.1" port={dns}; final "dns"; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "first" type="socks5" {{ listen host="127.0.0.1" port={ports[0]}; authentication "none"; }}
+  inbound "second" type="socks5" {{ listen host="127.0.0.1" port={ports[1]}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "deny" type="block"
+}}
+dns {{ servers {{ server "dns" type="udp" host="127.0.0.1" port={dns}; }}; final "dns"; strategy "ipv4_only"; }}
 routing {{
   rulesets {{
       "primary" path="primary.kdl" format="kdl"
@@ -151,14 +155,14 @@ def check_ss_udp_boundary(binary, root, dns, echo):
         replace(primary, RULES.replace(b"fresh.test", b"unused.test"))
         ports = free_port(), free_port()
         cfg = configure(root, ports, dns.port, ordered=True, use_fetch=False)
-        extra = f'''inbound "ss" type="shadowsocks" {{
-  listen host="127.0.0.1" port={free_port()}
-  method "2022-blake3-aes-128-gcm"
-  key-file "{key}"
-}}
+        extra = f'''  inbound "ss" type="shadowsocks" {{
+    listen host="127.0.0.1" port={free_port()}
+    method "2022-blake3-aes-128-gcm"
+    key-file "{key}"
+  }}
 '''
         configuration = cfg.read_text().replace('role "client"', 'role "server"').replace(
-            'outbound "direct" type="direct"', extra + 'outbound "direct" type="direct"')
+            '}\noutbounds {', extra + '}\noutbounds {', 1)
         if not native_udp:
             configuration = configuration.replace("udp=#true", "udp=#false")
         cfg.write_text(configuration)

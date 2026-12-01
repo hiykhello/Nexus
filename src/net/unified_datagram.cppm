@@ -52,6 +52,7 @@ export namespace net {
         auto operator=(UnifiedDatagramSocket&&) -> UnifiedDatagramSocket& = delete;
 
         [[nodiscard]] auto is_layered() const noexcept -> bool { return layered_.has_value(); }
+        [[nodiscard]] auto native_handle() const noexcept -> int { return layered_ ? -1 : static_cast<int>(udp_.native_handle()); }
 
         auto prepare_physical(corosio::endpoint peer, platform::SocketBinding const* binding,
                               platform::SocketDeadline deadline) -> std::error_code {

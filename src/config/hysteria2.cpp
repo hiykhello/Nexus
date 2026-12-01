@@ -10,7 +10,7 @@ namespace config {
     auto validate_password_tls_outbound(PasswordTlsOutbound&,Config const&,std::string_view) -> std::expected<void,std::string>;
     namespace {
         auto parse_quic_options(glaze::KdlNode const& node,bool inbound) -> std::expected<Hysteria2Transport,std::string> {
-            Hysteria2Transport result;bool block=false;std::array<bool,11> fields{};
+            Hysteria2Transport result;bool block=false;std::array<bool,14> fields{};
             constexpr std::array<std::pair<std::string_view,std::size_t quic::ReceiveWindows::*>,4> windows{{
                 {"init-stream-receive-window",&quic::ReceiveWindows::initial_stream},
                 {"max-stream-receive-window",&quic::ReceiveWindows::max_stream},
@@ -93,6 +93,60 @@ namespace config {
                         if(fields[10] || !value)return kdl::error("invalid or duplicate Hysteria2 lazy TCP response option");
                         fields[10]=true;result.lazy_tcp_response=*value;continue;
                     }
+                    if(field.name=="connection-reuse") {
+                        if(inbound)return kdl::error("Hysteria2 connection-reuse is outbound only");
+                        auto value=kdl::boolean(field);
+                        if(fields[11] || !value)return kdl::error("invalid or duplicate Hysteria2 connection-reuse option");
+                        fields[11]=true;result.connection_reuse=*value;continue;
+                    }
+                    if(field.name=="retry-burst") {
+                        if(!inbound)return kdl::error("Hysteria2 retry-burst is inbound only");
+                        auto value=kdl::integer(field);
+                        if(result.retry_burst || !value || *value<1 || *value>10000)
+                            return kdl::error("Hysteria2 retry-burst must be 1..10000");
+                        result.retry_burst=static_cast<std::uint32_t>(*value);continue;
+                    }
+                    if(field.name=="retry-rate-per-second") {
+                        if(!inbound)return kdl::error("Hysteria2 retry-rate-per-second is inbound only");
+                        auto value=kdl::integer(field);
+                        if(result.retry_rate_per_second || !value || *value>100000)
+                            return kdl::error("Hysteria2 retry-rate-per-second must be 0..100000");
+                        result.retry_rate_per_second=static_cast<std::uint32_t>(*value);continue;
+                    }
+                    if(field.name=="stateless-retry") {
+                        if(!inbound)return kdl::error("Hysteria2 stateless-retry is inbound only");
+                        auto value=kdl::scalar(field);
+                        if(fields[12] || !value || (*value!="always" && *value!="auto" && *value!="off"))
+                            return kdl::error("Hysteria2 stateless-retry must be always, auto, or off");
+                        fields[12]=true;result.stateless_retry=*value;continue;
+                    }
+                    if(field.name=="congestion-control") {
+                        auto value=kdl::scalar(field);
+                        if(fields[13] || !value || (*value!="cubic" && *value!="bbr" && *value!="reno"))
+                            return kdl::error("Hysteria2 congestion-control must be cubic, bbr, or reno");
+                        fields[13]=true;result.congestion_control=*value;continue;
+                    }
+                    if(field.name=="max-sessions") {
+                        if(!inbound)return kdl::error("Hysteria2 max-sessions is inbound only");
+                        auto value=kdl::integer(field);
+                        if(result.max_sessions || !value || *value<1 || *value>256)
+                            return kdl::error("Hysteria2 max-sessions must be 1..256");
+                        result.max_sessions=static_cast<std::size_t>(*value);continue;
+                    }
+                    if(field.name=="max-streams-per-connection") {
+                        if(inbound)return kdl::error("Hysteria2 max-streams-per-connection is outbound only");
+                        auto value=kdl::integer(field);
+                        if(result.max_streams_per_connection || !value || *value<1 || *value>60)
+                            return kdl::error("Hysteria2 max-streams-per-connection must be 1..60");
+                        result.max_streams_per_connection=static_cast<std::size_t>(*value);continue;
+                    }
+                    if(field.name=="pool-idle-timeout-ms") {
+                        if(inbound)return kdl::error("Hysteria2 pool-idle-timeout-ms is outbound only");
+                        auto value=kdl::integer(field);
+                        if(result.pool_idle_timeout_ms || !value || *value<1000 || *value>86400000)
+                            return kdl::error("Hysteria2 pool-idle-timeout-ms must be 1000..86400000");
+                        result.pool_idle_timeout_ms=static_cast<std::uint32_t>(*value);continue;
+                    }
                     if(field.name=="send-bps" || field.name=="receive-bps") {
                         auto index=field.name=="send-bps" ? 6u : 7u;
                         auto value=kdl::integer(field);if(fields[index] || !value || *value>1000000000000ull)return kdl::error("invalid or duplicate Hysteria2 bandwidth");
@@ -124,6 +178,8 @@ namespace config {
                 result.hop_interval_ms=30000;
             if(result.hop_interval_max_ms && result.hop_interval_max_ms<result.hop_interval_ms)
                 return kdl::error("Hysteria2 hop-interval-max-ms must be >= hop-interval-ms");
+            if(result.retry_burst && result.retry_rate_per_second && *result.retry_rate_per_second==0)
+                return kdl::error("Hysteria2 retry-burst cannot be combined with retry-rate-per-second 0");
             if(result.salamander_password_file && result.max_udp_payload_size && *result.max_udp_payload_size<1208)
                 return kdl::error("Hysteria2 Salamander requires a UDP payload size of at least 1208");
             if (!result.receive_windows.valid(result.native_bytes))

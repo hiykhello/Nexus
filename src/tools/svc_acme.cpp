@@ -48,7 +48,10 @@ namespace cli {
             std::atomic_bool stopping{false};
             std::mutex cv_mu;
             std::condition_variable_any cv;
-            corosio::io_context io;
+            std::mutex shutdown_mu;
+            std::condition_variable shutdown_cv;
+            bool shutdown_done = false, worker_done = false;
+            corosio::io_context io{corosio::unsafe_io_options()};
             corosio::tcp_acceptor http01_acc{io};
             corosio::tcp_acceptor alpn01_acc{io};
             std::jthread io_thread;
@@ -64,15 +67,35 @@ namespace cli {
 
             ~AcmeRuntimeState() { stop(); }
 
+            auto close_on_io() noexcept -> void {
+                http01_acc.close();
+                alpn01_acc.close();
+            }
+
+            auto shutdown_task() -> capy::task<> {
+                close_on_io();
+                { std::lock_guard lk(shutdown_mu); shutdown_done = true; }
+                shutdown_cv.notify_all();
+                io.stop();
+                co_return;
+            }
+
             auto stop() noexcept -> void {
                 if (stopping.exchange(true, std::memory_order_acq_rel)) return;
                 renew_thread.request_stop();
                 cv.notify_all();
                 if (renew_thread.joinable()) renew_thread.join();
-                http01_acc.close();
-                alpn01_acc.close();
-                io.stop();
-                if (io_thread.joinable()) io_thread.join();
+                if (!io_thread.joinable()) {
+                    close_on_io();
+                } else {
+                    try {
+                        capy::run_async(io.get_executor())(shutdown_task());
+                        std::unique_lock lk(shutdown_mu);
+                        shutdown_cv.wait_for(lk, std::chrono::seconds(2), [&] { return shutdown_done || worker_done; });
+                    } catch (...) {}
+                    io.stop();
+                    io_thread.join();
+                }
             }
 
             auto serve_http01(corosio::tcp_socket sock) -> capy::task<> {
@@ -143,7 +166,7 @@ namespace cli {
 
             auto run_renewal_once() -> void {
                 auto http_fn = [this](acme::HttpRequest const& req) -> std::expected<acme::HttpResponse, std::string> {
-                    corosio::io_context cctx;
+                    corosio::io_context cctx{corosio::unsafe_io_options()};
                     std::expected<acme::HttpResponse, std::string> out = std::unexpected("acme HTTP did not complete");
                     capy::run_async(cctx.get_executor(),
                         [&](auto res) noexcept { out = std::move(res); },
@@ -272,7 +295,8 @@ namespace cli {
             -> std::expected<std::uint16_t, std::string> {
             auto ep = parse_ip_ep(host, port);
             if (!ep) return std::unexpected(ep.error());
-            if (auto ec = acc.open(); ec) return std::unexpected(std::format("acme {} open: {}", tag, ec.message()));
+            if (auto ec = acc.open(ep->address().family()); ec) return std::unexpected(std::format("acme {} open: {}", tag, ec.message()));
+            if (auto ec = corosio::set_listener_address_reuse(acc); ec) return std::unexpected(std::format("acme {} reuse: {}", tag, ec.message()));
             if (auto ec = acc.bind(*ep); ec) return std::unexpected(std::format("acme {} bind: {}", tag, ec.message()));
             if (auto ec = acc.listen(); ec) return std::unexpected(std::format("acme {} listen: {}", tag, ec.message()));
             return acc.local_endpoint().port();
@@ -291,7 +315,11 @@ namespace cli {
             capy::run_async(st->io.get_executor())(st->accept_loop(st->alpn01_acc, false));
             need_io = true;
         }
-        if (need_io) st->io_thread = std::jthread([ptr = st.get()] { ptr->io.run(); });
+        if (need_io) st->io_thread = std::jthread([ptr = st.get()] {
+            ptr->io.run();
+            { std::lock_guard lk(ptr->shutdown_mu); ptr->worker_done = true; }
+            ptr->shutdown_cv.notify_all();
+        });
         st->renew_thread = std::jthread([ptr = st.get()](std::stop_token tok) { ptr->renew_loop(tok); });
 
         logs.emit(logging::Level::info, logging::Domain::core, 101, {},

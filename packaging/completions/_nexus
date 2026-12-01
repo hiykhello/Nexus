@@ -1,28 +1,35 @@
 #compdef nexus
 
 _nexus() {
-    local -a commands rule_cmds control_cmds state_cmds endpoint_cmds
+    local -a commands rule_cmds control_cmds state_cmds endpoint_cmds provider_cmds workspace_cmds generate_cmds tools_cmds sysproxy_cmds service_cmds
     commands=(
         'run:Run proxy server from KDL configuration'
         'check:Validate KDL configuration without starting'
-        'rule:Convert, explain, fetch, or watch rule sets'
+        'rule:Convert, merge, explain, fetch, or watch rule sets'
         'endpoint:Check or run standalone protocol endpoints'
         'control:Send NEXUS/1 commands over local control socket'
         'state:Inspect, clear caches, or reset persistent state'
+        'generate:Generate UUIDs, keys, and self-signed certificates'
+        'tools:Run network diagnostics and utility probes'
+        'workspace:Compose and synchronize Nexus workspace configs'
         'convert-config:Convert external proxy/URI configs to Nexus KDL'
         'provider:Inspect or sync proxy providers'
         'system-proxy:Manage OS system proxy settings'
         'service:Manage systemd, launchd, or Windows service'
+        'version:Print Nexus version and build features'
     )
     rule_cmds=(
-        'convert:Convert rules between kdl, beve, and srs formats'
+        'convert:Convert rules between kdl, beve, nxmm, srs, json, and text formats'
+        'merge:Merge multiple rule sets into one output'
         'explain:Explain route decision for a synthetic flow'
         'fetch:Fetch remote ruleset with optional SHA-256 verification'
         'watch:Periodically refresh a remote ruleset'
     )
     control_cmds=(
         'status:Show listener and runtime status'
+        'mode:Query or switch routing mode (rule/global/direct)'
         'connections:List active connections'
+        'connection:Inspect a single active connection'
         'close:Close connection on a specific listener'
         'close-any:Close connection by global connection ID'
         'close-all:Close all active connections across listeners'
@@ -35,6 +42,7 @@ _nexus() {
         'network-change:Notify physical network generation change'
         'operation:Query control operation status'
         'events:Stream runtime control events'
+        'logs:Stream or inspect recent runtime logs'
         'diagnostics:Dump runtime diagnostics snapshot'
         'log-level:Update runtime log level'
     )
@@ -47,8 +55,48 @@ _nexus() {
         'check:Validate endpoint configuration'
         'run:Run endpoint'
     )
+    provider_cmds=(
+        'inspect:Inspect configured proxy providers'
+        'sync:Synchronize and expand proxy providers'
+    )
+    workspace_cmds=(
+        'compose:Compose workspace JSON + host config into KDL'
+        'share-uri:Encode node to share URI'
+        'parse-uri:Parse share URI into node JSON'
+        'sync-plan:Compute workspace sync plan'
+        'sync-merge:Merge remote workspace snapshot'
+    )
+    generate_cmds=(
+        'uuid:Generate random UUIDv4'
+        'rand-base64:Generate random base64 secret'
+        'reality-keypair:Generate X25519 REALITY keypair'
+        'wg-keypair:Generate WireGuard keypair'
+        'tls-self-signed:Generate self-signed TLS certificate'
+    )
+    tools_cmds=(
+        'fetch:HTTP fetch via configured client'
+        'connect:TCP connectivity check'
+        'ip-check:Query outbound public IP'
+        'dns-query:Run DNS query diagnostic'
+        'stun:Run RFC 5780 STUN NAT probe'
+    )
+    sysproxy_cmds=(
+        'status:Show OS system proxy status'
+        'on:Enable OS system proxy'
+        'off:Disable OS system proxy'
+    )
+    service_cmds=(
+        'install:Install OS background service'
+        'uninstall:Remove OS background service'
+        'start:Start service'
+        'stop:Stop service'
+        'restart:Restart service'
+        'status:Show service status'
+    )
 
     _arguments -C \
+        '(-D --directory)'{-D,--directory}'[Change working directory]:dir:_files -/' \
+        '(-V --version)'{-V,--version}'[Show version]' \
         '1:command:->cmd' \
         '*::arg:->args'
 
@@ -60,13 +108,18 @@ _nexus() {
             case "$words[1]" in
                 run)
                     _arguments \
-                        '--config[Configuration file]:config file:_files -g "*.kdl"' \
+                        '(-c --config)'{-c,--config}'[Configuration file]:config file:_files -g "*.kdl"' \
+                        '(-C --config-dir)'{-C,--config-dir}'[Configuration directory]:dir:_files -/' \
+                        '--host-override[Host override KDL file]:file:_files -g "*.kdl"' \
                         '--traffic-stats[Enable per-connection traffic stats]' \
                         '--help[Show help]'
                     ;;
                 check)
                     _arguments \
-                        '--config[Configuration file]:config file:_files -g "*.kdl"' \
+                        '(-c --config)'{-c,--config}'[Configuration file]:config file:_files -g "*.kdl"' \
+                        '(-C --config-dir)'{-C,--config-dir}'[Configuration directory]:dir:_files -/' \
+                        '--host-override[Host override KDL file]:file:_files -g "*.kdl"' \
+                        '--print-merged[Print merged KDL]' \
                         '--help[Show help]' \
                         '*:config file:_files -g "*.kdl"'
                     ;;
@@ -79,6 +132,8 @@ _nexus() {
                             '--cache-dir[Ruleset cache directory]:dir:_files -/' \
                             '--ruleset-cache-max-bytes[Maximum ruleset cache size]:bytes:' \
                             '--offline-cache[Allow offline cache fallback]' \
+                            '--overwrite[Overwrite destination file]' \
+                            '--lenient[Allow lenient conversion]' \
                             '--help[Show help]' \
                             '*:file:_files'
                     fi
@@ -95,7 +150,7 @@ _nexus() {
                         _describe -t state-commands 'state subcommand' state_cmds
                     else
                         _arguments \
-                            '--config[Configuration file]:config file:_files -g "*.kdl"' \
+                            '(-c --config)'{-c,--config}'[Configuration file]:config file:_files -g "*.kdl"' \
                             '--dns[Clear DNS cache]' \
                             '--rulesets[Clear ruleset cache]' \
                             '--target[Reset target]:target:(fakeip selectors)' \
@@ -108,13 +163,96 @@ _nexus() {
                         _describe -t endpoint-commands 'endpoint subcommand' endpoint_cmds
                     else
                         _arguments \
-                            '--config[Configuration file]:config file:_files -g "*.kdl"' \
+                            '(-c --config)'{-c,--config}'[Configuration file]:config file:_files -g "*.kdl"' \
                             '--resolve[Resolve endpoints during check]' \
                             '--help[Show help]'
                     fi
                     ;;
-                convert-config|provider|system-proxy|service)
-                    _arguments '--help[Show help]' '*:arg:_files'
+                provider)
+                    if (( CURRENT == 2 )); then
+                        _describe -t provider-commands 'provider subcommand' provider_cmds
+                    else
+                        _arguments \
+                            '(-c --config)'{-c,--config}'[Configuration file]:config file:_files -g "*.kdl"' \
+                            '(-C --config-dir)'{-C,--config-dir}'[Configuration directory]:dir:_files -/' \
+                            '--offline-cache[Allow offline cache]' \
+                            '(-o --output)'{-o,--output}'[Output KDL file]:file:_files' \
+                            '--help[Show help]'
+                    fi
+                    ;;
+                workspace)
+                    if (( CURRENT == 2 )); then
+                        _describe -t workspace-commands 'workspace subcommand' workspace_cmds
+                    else
+                        _arguments \
+                            '--workspace[Workspace JSON file]:file:_files' \
+                            '--host[Host config JSON file]:file:_files' \
+                            '--out[Output path]:file:_files' \
+                            '--secrets-dir[Secrets directory]:dir:_files -/' \
+                            '--help[Show help]'
+                    fi
+                    ;;
+                generate)
+                    _describe -t generate-commands 'generate subcommand' generate_cmds
+                    ;;
+                tools)
+                    _describe -t tools-commands 'tools subcommand' tools_cmds
+                    ;;
+                convert-config)
+                    _arguments \
+                        '--from[Source format]:format:' \
+                        '(-o --output)'{-o,--output}'[Output file]:file:_files' \
+                        '--emit-nodes-json[Emit portable nodes JSON]' \
+                        '--secrets-dir[Secrets directory]:dir:_files -/' \
+                        '--inline-placeholders[Emit inline secret placeholders]' \
+                        '--ca-file[Fallback CA file]:file:_files' \
+                        '--inbound-listen[Inbound listen address]:addr:' \
+                        '--inbound-type[Inbound type]:type:(mixed socks5 http)' \
+                        '--default-group[Default group name]:name:' \
+                        '--include[Include regex]:regex:' \
+                        '--exclude[Exclude regex]:regex:' \
+                        '--tag-prefix[Tag prefix]:prefix:' \
+                        '--help[Show help]' \
+                        '*:file:_files'
+                    ;;
+                system-proxy)
+                    if (( CURRENT == 2 )); then
+                        _describe -t sysproxy-commands 'system-proxy subcommand' sysproxy_cmds
+                    else
+                        _arguments \
+                            '--host[Proxy host]:host:' \
+                            '--port[HTTP proxy port]:port:' \
+                            '--http-port[HTTP proxy port]:port:' \
+                            '--socks-port[SOCKS proxy port]:port:' \
+                            '--bypass[Bypass list]:bypass:' \
+                            '--pac-url[PAC URL]:url:' \
+                            '--dry-run[Preview changes]' \
+                            '--shell-env[Emit shell export/unset lines]' \
+                            '--json[JSON output]' \
+                            '--help[Show help]'
+                    fi
+                    ;;
+                service)
+                    if (( CURRENT == 2 )); then
+                        _describe -t service-commands 'service subcommand' service_cmds
+                    else
+                        _arguments \
+                            '--config[Configuration file]:config file:_files -g "*.kdl"' \
+                            '--name[Service name]:name:' \
+                            '--description[Service description]:desc:' \
+                            '--binary[Binary path]:file:_files' \
+                            '--workdir[Working directory]:dir:_files -/' \
+                            '--log[Log path]:file:_files' \
+                            '--user[Service user]:user:' \
+                            '--output-dir[Output directory]:dir:_files -/' \
+                            '--render-target[Preview target]:target:(systemd launchd windows native)' \
+                            '--dry-run[Preview changes]' \
+                            '--json[JSON output]' \
+                            '--help[Show help]'
+                    fi
+                    ;;
+                version)
+                    _arguments '--json[JSON output]' '--help[Show help]'
                     ;;
             esac
             ;;

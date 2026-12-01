@@ -78,6 +78,27 @@ namespace dns {
         }
         return std::unique_ptr<FakeIpTarget>{};
     }
+    auto FakeIpRegistry::lookup_ptr(std::uint32_t address,std::uint64_t view,std::chrono::steady_clock::time_point now)
+        -> std::expected<FakeIpPtrLookup,FakeIpRegistryError> {
+        for (auto const& range:ranges_) {
+            if (address<range.first || address>range.last) continue;
+            if (!range.active || !range.pool || !range.pool->contains(address))
+                return FakeIpPtrLookup{FakeIpPtrStatus::unmapped};
+            if (range.quarantine_start && now<*range.quarantine_start)
+                return std::unexpected(FakeIpRegistryError::clock);
+            if (range.quarantine_end && now<*range.quarantine_end)
+                return FakeIpPtrLookup{FakeIpPtrStatus::unmapped};
+            auto mapping=range.pool->lookup(address,now);
+            if (!mapping) return std::unexpected(FakeIpRegistryError::clock);
+            if (!*mapping || (*mapping)->view!=view)
+                return FakeIpPtrLookup{FakeIpPtrStatus::unmapped};
+            auto raw_ttl=range.pool->ttl().count();
+            auto ttl=static_cast<std::uint32_t>(
+                std::clamp<std::int64_t>(raw_ttl,1,std::numeric_limits<std::uint32_t>::max()));
+            return FakeIpPtrLookup{FakeIpPtrStatus::mapped,std::move((*mapping)->domain),ttl};
+        }
+        return FakeIpPtrLookup{FakeIpPtrStatus::not_fakeip};
+    }
     auto FakeIpRegistry::flush_unpinned() noexcept -> std::size_t {
         std::size_t flushed=0;
         for (auto& range:ranges_) {

@@ -20,9 +20,13 @@ listen,proxy=free_port(),free_port()
 while proxy==listen:proxy=free_port()
 config=f'''schema-version 1
 role "client"
-dns {{ listen host="127.0.0.1" port={listen}; server "bootstrap" type="udp" host="127.0.0.1" port={bootstrap.getsockname()[1]}; server "remote" type="udp" host="resolver.test" port={first.getsockname()[1]} domain-resolver="bootstrap"; final "remote"; }}
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={proxy}; authentication "none"; }}
-outbound "direct" type="direct"
+dns {{ listen host="127.0.0.1" port={listen}; servers {{ server "bootstrap" type="udp" host="127.0.0.1" port={bootstrap.getsockname()[1]}; server "remote" type="udp" host="resolver.test" port={first.getsockname()[1]} domain-resolver="bootstrap"; }}; final "remote"; }}
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={proxy}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 '''
 stop=threading.Event();selected=[1];counts=[0,0];failures=[]

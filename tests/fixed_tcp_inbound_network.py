@@ -65,7 +65,9 @@ inbounds {{
         target host="{target}" port={port}
     }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{
     final "direct"
     rules sniff-timeout-ms=100 unknown="skip" udp=#false {{
@@ -73,7 +75,9 @@ routing {{
     }}
 }}
 dns {{
-    server "dns" type="udp" host="{dns.host}" port={dns.port}
+    servers {{
+        server "dns" type="udp" host="{dns.host}" port={dns.port}
+    }}
     final "dns"
 }}
 ''')

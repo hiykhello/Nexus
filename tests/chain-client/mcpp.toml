@@ -3,7 +3,7 @@ name = "chain-client-tests"
 version = "0.1.0"
 
 [dependencies]
-relay-runtime = { path = "../../src/relay", default-features = false, features = ["dns-standard", "request-standard", "test-chain-deadline", "io-uring"] }
+relay-runtime = { path = "../../src/relay", default-features = false, features = ["request-standard", "test-chain-deadline", "io-uring"] }
 
 [build]
 sources = []

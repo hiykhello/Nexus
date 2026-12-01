@@ -2,7 +2,6 @@ import std;
 import quic.packet_keys;
 import quic.varint;
 import sniff.quic;
-import sniff.quic_datagrams;
 
 // RFC 9001 Appendix A.2; IETF Trust Simplified BSD License.
 namespace {
@@ -181,23 +180,5 @@ auto main(int argc,char** argv) -> int {
         auto protected_name=packet(0,0,ech);
         return emit({&original,&protected_name,&tampered,&first,&second});
     }
-    using Clock=std::chrono::steady_clock;auto now=Clock::now();
-    QuicDatagramBuffer queued(2,first.size()+second.size(),now+std::chrono::seconds(1));
-    if(queued.push(first,now).status!=QuicBufferStatus::waiting || queued.front())return 17;
-    auto ready=queued.push(second,now);
-    if(ready.status!=QuicBufferStatus::known || ready.domain!="example.com" || queued.count()!=2)return 18;
-    if(!queued.front() || !std::ranges::equal(*queued.front(),first) || !queued.consume() ||
-       !queued.front() || !std::ranges::equal(*queued.front(),second) || !queued.consume() || queued.front())return 19;
-    QuicDatagramBuffer limited(1,first.size(),now+std::chrono::seconds(1));
-    if(limited.push(first,now).status!=QuicBufferStatus::waiting || limited.push(second,now).status!=QuicBufferStatus::full || limited.count()!=1)return 20;
-    if(limited.poll(now+std::chrono::seconds(1)).status!=QuicBufferStatus::expired || !limited.front() || !limited.consume())return 21;
-    QuicDatagramBuffer fallback(1,first.size(),now+std::chrono::seconds(1));
-    if(fallback.push(first,now).status!=QuicBufferStatus::waiting || fallback.push(second,now).status!=QuicBufferStatus::full ||
-       fallback.finish_unknown().status!=QuicBufferStatus::unknown || !fallback.front() || !fallback.consume())return 25;
-    QuicDatagramBuffer private_name(1,2048,now+std::chrono::seconds(1));
-    if(private_name.push(packet(0,0,ech),now).status!=QuicBufferStatus::unknown)return 22;
-    QuicDatagramBuffer canceled(1,2048,now+std::chrono::seconds(1));
-    if(canceled.push(first,now).status!=QuicBufferStatus::waiting)return 23;
-    canceled.close();if(canceled.count() || canceled.bytes() || canceled.front() || canceled.poll(now).status!=QuicBufferStatus::invalid_state)return 24;
     return 0;
 }

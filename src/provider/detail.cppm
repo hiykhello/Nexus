@@ -2,6 +2,7 @@ module provider:detail;
 import std;
 import encoding.base64;
 import encoding.hex;
+import encoding.json;
 import platform.ip_address;
 import rules.regex;
 import provider.types;
@@ -88,6 +89,86 @@ namespace provider::detail {
         return std::nullopt;
     }
 
+    inline auto decode_base64_32(std::string_view s) noexcept -> std::optional<std::array<std::uint8_t, 32>> {
+        if (s.size() != 43 && s.size() != 44) return std::nullopt;
+        if (s.size() == 44) {
+            if (s.back() != '=') return std::nullopt;
+            s.remove_suffix(1);
+        }
+        bool saw_std = false, saw_url = false;
+        std::array<std::uint8_t, 32> out{};
+        std::uint32_t acc = 0;
+        int bits = 0;
+        std::size_t idx = 0;
+        for (char ch : s) {
+            int val = -1;
+            if (ch >= 'A' && ch <= 'Z') val = ch - 'A';
+            else if (ch >= 'a' && ch <= 'z') val = ch - 'a' + 26;
+            else if (ch >= '0' && ch <= '9') val = ch - '0' + 52;
+            else if (ch == '+') { val = 62; saw_std = true; }
+            else if (ch == '/') { val = 63; saw_std = true; }
+            else if (ch == '-') { val = 62; saw_url = true; }
+            else if (ch == '_') { val = 63; saw_url = true; }
+            else return std::nullopt;
+            if (saw_std && saw_url) return std::nullopt;
+            acc = (acc << 6) | static_cast<std::uint32_t>(val);
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                if (idx >= out.size()) return std::nullopt;
+                out[idx++] = static_cast<std::uint8_t>((acc >> bits) & 0xffu);
+            }
+        }
+        if (idx != out.size() || bits != 2 || (acc & 0x03u) != 0) return std::nullopt;
+        return out;
+    }
+
+    inline auto normalize_sha256_pin(std::string_view pin) -> std::optional<std::string> {
+        auto s = trim(pin);
+        auto eq_ci = [](std::string_view a, std::string_view b) noexcept {
+            if (a.size() != b.size()) return false;
+            for (std::size_t i = 0; i < a.size(); ++i)
+                if (std::tolower(static_cast<unsigned char>(a[i])) != b[i]) return false;
+            return true;
+        };
+        if (s.size() >= 7 && (eq_ci(s.substr(0, 7), "sha256:") || eq_ci(s.substr(0, 7), "sha256/")))
+            s.remove_prefix(7);
+        else if (s.size() >= 8 && eq_ci(s.substr(0, 8), "sha-256:"))
+            s.remove_prefix(8);
+        if (s.size() == 64 && std::ranges::all_of(s, [](char c) { return hex_val(c) >= 0; }))
+            return lower_ascii(s);
+        if (s.size() == 95) {
+            std::string hex;
+            hex.reserve(64);
+            for (std::size_t i = 0; i < 32; ++i) {
+                if (hex_val(s[i * 3]) < 0 || hex_val(s[i * 3 + 1]) < 0) return std::nullopt;
+                if (i < 31 && s[i * 3 + 2] != ':') return std::nullopt;
+                hex.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(s[i * 3]))));
+                hex.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(s[i * 3 + 1]))));
+            }
+            return hex;
+        }
+        if (auto raw = decode_base64_32(s))
+            return hex_encode(*raw);
+        return std::nullopt;
+    }
+
+    inline auto normalize_sha256_pins(std::vector<std::string> const& raw, std::string_view tag,
+                                      std::string_view kind) -> std::expected<std::vector<std::string>, std::string> {
+        std::vector<std::string> out;
+        out.reserve(std::min<std::size_t>(raw.size(), 16));
+        for (auto const& item : raw) {
+            auto norm = normalize_sha256_pin(item);
+            if (!norm) return std::unexpected("invalid " + std::string(kind) + " pin on " + std::string(tag));
+            if (!std::ranges::contains(out, *norm)) {
+                if (out.size() >= 16)
+                    return std::unexpected(std::string(kind) + " exceeds 16 pins on " + std::string(tag));
+                out.push_back(std::move(*norm));
+            }
+        }
+        return out;
+    }
+
     struct YamlVal {
         enum class Kind { null_v, bool_v, int_v, str_v, arr_v, map_v } kind = Kind::null_v;
         bool bval = false;
@@ -122,51 +203,7 @@ namespace provider::detail {
     }
 
     inline auto json_escape(std::string_view s) -> std::string {
-        std::string out;
-        out.reserve(s.size() + 2);
-        out.push_back('"');
-        auto is_cont = [](unsigned char b) noexcept { return (b & 0xC0u) == 0x80u; };
-        for (std::size_t i = 0; i < s.size();) {
-            auto c = static_cast<unsigned char>(s[i]);
-            if (c < 0x80u) {
-                switch (c) {
-                case '"': out += "\\\""; break;
-                case '\\': out += "\\\\"; break;
-                case '\b': out += "\\b"; break;
-                case '\f': out += "\\f"; break;
-                case '\n': out += "\\n"; break;
-                case '\r': out += "\\r"; break;
-                case '\t': out += "\\t"; break;
-                default:
-                    if (c < 0x20u) out += std::format("\\u{:04x}", unsigned(c));
-                    else out.push_back(static_cast<char>(c));
-                    break;
-                }
-                ++i;
-            } else if (c >= 0xC2u && c <= 0xDFu && i + 1 < s.size() &&
-                       is_cont(static_cast<unsigned char>(s[i + 1]))) {
-                out.append(s.data() + i, 2);
-                i += 2;
-            } else if (c >= 0xE0u && c <= 0xEFu && i + 2 < s.size()) {
-                auto b1 = static_cast<unsigned char>(s[i + 1]);
-                auto b2 = static_cast<unsigned char>(s[i + 2]);
-                bool ok = is_cont(b1) && is_cont(b2) && !(c == 0xE0u && b1 < 0xA0u) && !(c == 0xEDu && b1 >= 0xA0u);
-                if (ok) { out.append(s.data() + i, 3); i += 3; }
-                else { out += "\\ufffd"; ++i; }
-            } else if (c >= 0xF0u && c <= 0xF4u && i + 3 < s.size()) {
-                auto b1 = static_cast<unsigned char>(s[i + 1]);
-                auto b2 = static_cast<unsigned char>(s[i + 2]);
-                auto b3 = static_cast<unsigned char>(s[i + 3]);
-                bool ok = is_cont(b1) && is_cont(b2) && is_cont(b3) && !(c == 0xF0u && b1 < 0x90u) && !(c == 0xF4u && b1 >= 0x90u);
-                if (ok) { out.append(s.data() + i, 4); i += 4; }
-                else { out += "\\ufffd"; ++i; }
-            } else {
-                out += "\\ufffd";
-                ++i;
-            }
-        }
-        out.push_back('"');
-        return out;
+        return encoding::json_quote(s);
     }
 
     struct StagedSecret {

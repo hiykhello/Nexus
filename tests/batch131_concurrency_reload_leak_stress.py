@@ -105,12 +105,16 @@ role "client"
 workers 2
 tcp-splice-pipes 16
 control http-listen="127.0.0.1:{ctrl}" metrics=#true
-inbound "mixed" type="mixed" {{
-    listen host="127.0.0.1" port={front}
-    authentication "none"
+inbounds {{
+  inbound "mixed" type="mixed" {{
+      listen host="127.0.0.1" port={front}
+      authentication "none"
+  }}
 }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{
     rulesets {{ "dyn" path="{rules}" format="kdl"; }}
     rules {{ - rule-set="dyn" to="reject"; }}

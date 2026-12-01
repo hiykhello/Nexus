@@ -16,6 +16,7 @@ import relay;
 import cli.tun_host;
 import cli.masque_tun;
 import packet.tun_network_types;
+import platform.platform_defaults;
 
 namespace cli::tun_enabled {
     namespace {
@@ -89,8 +90,8 @@ namespace cli::tun_enabled {
                 redirect.include_uids[redirect.include_uid_count++] = {r.min, r.max};
         for (auto user_id : extra.include_android_users) {
             if (redirect.include_uid_count < redirect.include_uids.size()) {
-                std::uint32_t base = user_id * 100000u;
-                redirect.include_uids[redirect.include_uid_count++] = {base, base + 99999u};
+                std::uint32_t base = user_id * platform::kAndroidMultiUserUidRange;
+                redirect.include_uids[redirect.include_uid_count++] = {base, base + platform::kAndroidMultiUserUidRange - 1u};
             }
         }
         for (auto const& r : extra.exclude_uids)

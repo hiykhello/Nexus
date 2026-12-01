@@ -58,12 +58,16 @@ with tempfile.TemporaryDirectory(prefix="nexus-uot-policy-") as directory:
     (root/"box.json").write_text(json.dumps(boxconfig))
     (root/"config.kdl").write_text(f'''schema-version 1
 role "client"
-dns {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={listen}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
-outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
-outbound "off" type="shadowsocks" {{ server host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }}
+dns {{ servers {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={listen}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+  outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
+  outbound "off" type="shadowsocks" {{ server host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }}
+}}
 routing {{ rulesets {{ "block" path="block.kdl" format="kdl"; "off" path="disabled.kdl" format="kdl"; }}; rules {{ - rule-set="block" to="reject"; - rule-set="off" to="off"; }}; final "edge"; }}
 ''')
     subprocess.run(["sing-box","check","-c",root/"box.json"],capture_output=True,check=True)

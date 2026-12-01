@@ -72,10 +72,15 @@ def run(root, rule, host, socks_code, http_status, tunnel=False):
             action = 'edge'
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
-{extra}routing {{
+inbounds {{
+  inbound "local" type="mixed" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+  {extra}
+}}
+routing {{
  rulesets {{ "blocked" path="rules.kdl" format="kdl"; }}
  rules {{ - rule-set="blocked" to="{action}"; }}
  final "direct"

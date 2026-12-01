@@ -1,6 +1,7 @@
 import std;
 import tls.fingerprint;
 import reality.client;
+import reality.server_auth;
 
 namespace t=tls;
 namespace r=reality;
@@ -35,5 +36,23 @@ int main() {
        }
     auto shape=t::make_fingerprint_hello("cover.example",{},{});if(!shape)return 12;
     if(r::create_client_session(shape->hello,std::span<std::uint16_t const>{},*public_key,identity))return 13;
-    std::println("48 shaped Reality first-Hello authentications, shared dual-key preference, freshness and exact-wire tamper rejection passed");
+    // 3-share PQ Firefox ClientHello (X25519MLKEM768 + X25519 + P-256) with REALITY auth.
+    auto ff_cfg=t::make_profile_fingerprint_config(t::Fingerprint::firefox,t::x25519_mlkem768_group,false);
+    auto ff_shape=t::make_fingerprint_hello("cover.example",{},ff_cfg,t::HandshakeTransport::tcp,{},std::uint16_t{0x0807});
+    if(!ff_shape || ff_shape->initial_groups().size()!=3)return 14;
+    auto ff_session=r::create_client_session(std::move(ff_shape->hello),ff_shape->initial_groups(),*public_key,identity);
+    if(!ff_session)return 15;
+    auto ff_rec=ff_session->initial_record();if(!ff_rec || ff_rec->size()<=5)return 16;
+    auto ff_wire=std::span(*ff_rec).subspan(5);
+    std::array<std::string,1> sni_allow{"cover.example"};
+    std::array<std::array<std::uint8_t,8>,1> sid_allow{identity.short_id};
+    r::ServerPolicy sp{.server_names=sni_allow,.short_ids=sid_allow,.max_time_difference_seconds=60};
+    auto auth=r::authenticate_server_hello(ff_wire,*server,sp,identity.timestamp);
+    if(!auth || auth->identity.short_id!=identity.short_id || auth->identity.version!=identity.version)return 17;
+    // Pure-NIST 3-share list without X25519/hybrid key must be rejected by REALITY.
+    t::FingerprintConfig nist_cfg;nist_cfg.group_count=3;nist_cfg.group_order={23,24,25,0,0};
+    nist_cfg.key_share_count=3;nist_cfg.key_share_groups={23,24,25};
+    auto nist_shape=t::make_fingerprint_hello("cover.example",{},nist_cfg);
+    if(!nist_shape || r::create_client_session(std::move(nist_shape->hello),nist_shape->initial_groups(),*public_key,identity))return 18;
+    std::println("48 shaped Reality + 3-share PQ Firefox ClientHello authentications, dual-key preference, freshness and exact-wire tamper rejection passed");
 }

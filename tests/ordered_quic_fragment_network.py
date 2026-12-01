@@ -22,8 +22,12 @@ def main(binary, fixture):
         config=root/'config.kdl'
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ rulesets {{ "block" path="block.kdl" format="kdl"; }}; rules sniff-timeout-ms=300 unknown="skip" udp=#true {{ - action="sniff"; - action="reject" rule-set="block" domain-source="sniffed"; - action="route" outbound="direct"; }}; final "direct"; }}
 ''')
         def header(sock): return b'\x00\x00\x00\x01' + socket.inet_aton('127.0.0.1') + struct.pack('!H', sock.getsockname()[1])

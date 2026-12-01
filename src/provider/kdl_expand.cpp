@@ -201,7 +201,7 @@ namespace provider {
         auto doc = glaze::read_kdl<glaze::KdlDocument>(raw_kdl);
         if (!doc) return std::unexpected(glaze::format_error(doc.error(), raw_kdl));
         std::erase_if(*doc, [](glaze::KdlNode const& n) {
-            return n.name == "proxy-providers" || n.name == "proxy-provider";
+            return n.name == "proxy-providers";
         });
 
         auto node_str = [](glaze::KdlValue const& v) -> std::string const* {
@@ -229,10 +229,6 @@ namespace provider {
             if (top.name == "outbounds") {
                 if (!outbounds_node) outbounds_node = &top;
                 for (auto const& ch : top.children) scan_existing(ch);
-            } else if (top.name == "outbound" || top.name == "direct" || top.name == "block" ||
-                       top.name == "selector" || top.name == "fallback" ||
-                       top.name == "url-test" || top.name == "load-balance") {
-                scan_existing(top);
             }
         }
         if (!outbounds_node) {
@@ -310,6 +306,7 @@ namespace provider {
                 }
             }
             if (!is_group) return {};
+            auto group_name = outbound_name(group);
             std::set<std::string> seen_members;
             std::set<std::string> from_use;
             std::vector<glaze::KdlNode> next_children;
@@ -339,17 +336,21 @@ namespace provider {
                     }
                     next_children.push_back(std::move(c));
                 } else if (c.name == "use") {
+                    if (c.tag || !c.properties.empty() || !c.children.empty() || c.arguments.empty())
+                        return std::unexpected("outbound group '" + group_name + "' has invalid use directive");
                     for (auto const& a : c.arguments) {
                         auto* pn = node_str(a);
-                        if (!pn) continue;
-                        if (auto it = provider_effective_tags.find(*pn); it != provider_effective_tags.end()) {
-                            for (auto const& tag : it->second) {
-                                if (seen_members.insert(tag).second) {
-                                    from_use.insert(tag);
-                                    next_children.push_back(glaze::KdlNode{
-                                        .name = "member",
-                                        .arguments = {glaze::KdlValue{tag, {}}}});
-                                }
+                        if (!pn || pn->empty())
+                            return std::unexpected("outbound group '" + group_name + "' has invalid use provider name");
+                        auto it = provider_effective_tags.find(*pn);
+                        if (it == provider_effective_tags.end())
+                            return std::unexpected("outbound group '" + group_name + "' references unknown proxy-provider: " + *pn);
+                        for (auto const& tag : it->second) {
+                            if (seen_members.insert(tag).second) {
+                                from_use.insert(tag);
+                                next_children.push_back(glaze::KdlNode{
+                                    .name = "member",
+                                    .arguments = {glaze::KdlValue{tag, {}}}});
                             }
                         }
                     }
@@ -365,9 +366,6 @@ namespace provider {
             if (top.name == "outbounds") {
                 for (auto& ch : top.children)
                     if (auto ok = expand_group(ch); !ok) return std::unexpected(ok.error());
-            } else if (top.name == "outbound" || top.name == "selector" || top.name == "fallback" ||
-                       top.name == "url-test" || top.name == "load-balance") {
-                if (auto ok = expand_group(top); !ok) return std::unexpected(ok.error());
             }
         }
         auto written = glaze::write_kdl(*doc);

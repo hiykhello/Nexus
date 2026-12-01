@@ -34,8 +34,12 @@ def scenario(mode):
         (path/'server.kdl').write_text(f'''schema-version 1
 role "server"
 workers 2
-inbound "edge" type="vless" {{ listen host="127.0.0.1" port={front}; authentication {{ user "test" uuid-file="{path/'uuid'}"; }}; tls {{ reality {{ private-key-file "{path/'secret'}"; server-name "localhost"; short-id ""; fallback host="127.0.0.1" port={port}; }}; }}; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "edge" type="vless" {{ listen host="127.0.0.1" port={front}; authentication {{ user "test" uuid-file="{path/'uuid'}"; }}; tls {{ reality {{ private-key-file "{path/'secret'}"; server-name "localhost"; short-id ""; fallback host="127.0.0.1" port={port}; }}; }}; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
         server = subprocess.Popen([require_nexus(), 'run', '--config', path/'server.kdl'], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

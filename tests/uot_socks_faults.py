@@ -24,9 +24,13 @@ with tempfile.TemporaryDirectory(prefix="nexus-uot-fault-") as directory:
             upstream.bind(("127.0.0.1",0)); upstream.listen(1); reserved.bind(("127.0.0.1",0)); port=reserved.getsockname()[1]; reserved.close()
             (root/"config.kdl").write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={upstream.getsockname()[1]}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="shadowsocks" {{ server host="127.0.0.1" port={upstream.getsockname()[1]}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; udp-over-tcp "v2"; }}
+}}
 routing {{ final "edge"; }}
 ''')
             read_fd,write_fd=os.pipe(); peer=proxy=None

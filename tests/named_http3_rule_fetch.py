@@ -37,9 +37,13 @@ def automatic(binary, fixture):
         dead.settimeout(4)
         config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
-outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; }}
-dns {{ server "resolver" type="udp" host="127.0.0.1" port={dns.port}; final "resolver"; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={free_port()}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; }}
+}}
+dns {{ servers {{ server "resolver" type="udp" host="127.0.0.1" port={dns.port}; }}; final "resolver"; strategy "ipv4_only"; }}
 http-clients {{
   updates {{
     outbound "physical"; domain-resolver "resolver"; ca-file "{root / 'cert'}";
@@ -102,9 +106,13 @@ def main(binary, fixture):
             ech_option = f'ech-config-file "{ech_file}";' if ech_file else ""
             config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; udp-bind-port {source_port}; }}
-dns {{ server "resolver" type="udp" host="127.0.0.1" port={dns.port}; final "resolver"; strategy "ipv4_only"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; udp-bind-port {source_port}; }}
+}}
+dns {{ servers {{ server "resolver" type="udp" host="127.0.0.1" port={dns.port}; }}; final "resolver"; strategy "ipv4_only"; }}
 http-clients {{
   updates {{
     outbound "physical"; domain-resolver "resolver"; ca-file "{root / 'cert'}";

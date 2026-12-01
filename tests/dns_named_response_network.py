@@ -42,19 +42,34 @@ role "server"
 workers 2
 inbounds {{ socks5 "local" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
  shadowsocks "ss" {{ listen host="127.0.0.1" port={ss_port}; method "2022-blake3-aes-128-gcm"; key-file "{key_path}"; }} }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{ listen host="127.0.0.1" port={dns_port};
- server "first" type="udp" host="127.0.0.1" port={first.port};
- server "second" type="udp" host="127.0.0.1" port={second.port};
+ servers {{
+   server "first" type="udp" host="127.0.0.1" port={first.port};
+   server "second" type="udp" host="127.0.0.1" port={second.port};
+ }}
+
+
  rulesets {{ "loopback" path="loopback.kdl" format="kdl"; }}
- rule action="evaluate" server="first" tag="first-result" rewrite-ttl=4;
- rule action="evaluate" server="second" tag="second-result" rewrite-ttl=7;
- rule domain-suffix="rule.test" rule-set="loopback" match-response="second-result" action="respond";
- rule domain-suffix="match.test" match-response="second-result" action="respond";
- rule domain="first.test" match-response="first-result" action="respond";
- rule action="evaluate" server="second";
- rule action="respond" match-response=#true;
+ rules {{
+   - action="evaluate" server="first" tag="first-result" rewrite-ttl=4;
+   - action="evaluate" server="second" tag="second-result" rewrite-ttl=7;
+   - domain-suffix="rule.test" rule-set="loopback" match-response="second-result" action="respond";
+   - domain-suffix="match.test" match-response="second-result" action="respond";
+   - domain="first.test" match-response="first-result" action="respond";
+   - action="evaluate" server="second";
+   - action="respond" match-response=#true;
+ }}
+
+
+
+
+
+
+
  strategy "ipv4_only"; disable-cache #true;
 }}
 ''')

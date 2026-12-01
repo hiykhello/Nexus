@@ -5,6 +5,7 @@ import hysteria2.client;
 import quic.ech_config;
 import hysteria2.sessions;
 import hysteria2.client_profile;
+import hysteria2.stream_state;
 import hysteria2.tcp_channel;
 import hysteria2.transport_options;
 import config;
@@ -18,151 +19,12 @@ import http.connect;
 import capy;
 import corosio;
 import :quic_ech;
+import :hysteria2_outbound_pool;
 
 namespace relay {
     namespace {
         namespace h=hysteria2;
-        struct Worker;
-        struct Profile {
-            std::string host;
-            std::uint16_t port;
-            std::optional<std::size_t> bootstrap;
-            std::uint32_t timeout;
-            std::unique_ptr<h::ClientProfile> client;
-            bool udp,lazy_tcp_response;
-            TcpSocketOptions options;
-            quic_ech::Profile ech;
-            std::mutex mutex;
-            // Per-worker stream/UDP routing contexts.
-            std::vector<std::unique_ptr<Worker>> physical;
-            std::vector<std::unique_ptr<Worker>> layered;
-            ~Profile();
-        };
-        struct LowerStream {
-            pro::proxy<TunnelFacade> tunnel;
-            auto send(std::span<std::uint8_t const> bytes) {return tunnel->send(bytes);}
-            auto read(std::span<std::uint8_t> bytes) {return tunnel->read(bytes);}
-            auto cancel() noexcept -> void {if(tunnel)tunnel->cancel();}
-        };
-        struct LowerSession {
-            Session session;
-            LowerStream stream;
-            explicit LowerSession(OutboundContext const& env):session(env.context) {
-                session.dns=env.dns;session.local_dns=env.local_dns;
-                session.tunnel_factories=env.factories;session.direct_tcp_options=env.direct_options;
-            }
-            ~LowerSession(){cancel();}
-            auto cancel() noexcept -> void {stream.cancel();session.close();}
-        };
-        struct Node {
-            using Client=h::BasicClient<net::UnifiedDatagramSocket>;
-            std::optional<LowerSession> lower;
-            Client client;
-            OutboundContext env;
-            TunnelFactory const* detour;
-            bool launched=false,done=false,released=false,shutdown_done=true,stopping=false;
-            explicit Node(OutboundContext const& value,Profile const& profile,TunnelFactory const* via)
-                :client(value.context,*profile.client),env(value),detour(via) {}
-            auto start(corosio::endpoint peer, Clock::time_point deadline, quic::EchConfig const* ech,
-                platform::SocketBinding const& binding,h::ClientProfile::Tickets* tickets) -> capy::task<TunnelConnectResult> {
-                if(stopping || Clock::now()>=deadline)co_return TunnelConnectResult::timeout;
-                if(detour) {
-                    lower.emplace(env);
-                    lower->stream.tunnel=(*detour)(lower->session,env.context,false);
-                    if(!lower->stream.tunnel)co_return TunnelConnectResult::failed;
-                    auto transport=lower->stream.tunnel->packet_transport();
-                    if(transport.kind==net::PacketTransportKind::none)co_return TunnelConnectResult::failed;
-                    auto connected=co_await lower->stream.tunnel->connect_packets(net::packet_peer_address(peer),deadline);
-                    if(stopping || lower->session.closed)co_return TunnelConnectResult::failed;
-                    if(connected!=TunnelConnectResult::connected)co_return connected;
-                    if(!client.socket().attach_detour(lower->stream,transport,peer) || !co_await client.socket().prepare_detour(deadline))
-                        co_return Clock::now()>=deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
-                }
-                if(stopping || Clock::now()>=deadline)co_return TunnelConnectResult::timeout;
-                std::error_code socket_error;
-                if (!client.start(peer,detour ? nullptr : &binding,ech,deadline,&socket_error,tickets)) {
-                    if (Clock::now()>=deadline) co_return TunnelConnectResult::timeout;
-                    co_return platform::network::retry_interface_error(socket_error) ?
-                        TunnelConnectResult::retryable : TunnelConnectResult::failed;
-                }
-                try {
-                    capy::run_async(env.context.get_executor(),[this](auto) noexcept {done=true;},
-                        [this](std::exception_ptr) noexcept {client.finish();done=true;})(client.run());
-                    launched=true;
-                } catch (...) {abort();throw;}
-                co_return TunnelConnectResult::connected;
-            }
-            auto shutdown() -> capy::task<capy::results<>> {
-                auto deadline=Clock::now()+std::chrono::milliseconds(250);
-                while (!client.shutdown_drained() && !client.shutdown_failed() && Clock::now()<deadline) {
-                    auto [error]=co_await corosio::delay(std::chrono::milliseconds(5));
-                    if (error) break;
-                }
-                client.finish();co_return capy::results<>{};
-            }
-            auto abort() noexcept -> void {stopping=true;client.finish();if(lower)lower->cancel();}
-            auto stop() noexcept -> void {
-                if (std::exchange(stopping,true)) return;
-                if (!launched || done) {client.finish();if(lower)lower->cancel();return;}
-                client.begin_shutdown();shutdown_done=false;
-                try {
-                    capy::run_async(env.context.get_executor(),[this](auto) noexcept {shutdown_done=true;},
-                        [this](std::exception_ptr) noexcept {client.finish();shutdown_done=true;})(shutdown());
-                } catch (...) {client.finish();shutdown_done=true;}
-            }
-            auto release() noexcept -> void {
-                if (std::exchange(released,true)) return;
-                stop();client.joined();
-            }
-        };
-        struct Worker {
-            OutboundContext env;
-            Profile const& profile;
-            TcpSocketOptions options;
-            TunnelFactory const* detour;
-            h::ClientProfile::Tickets tickets;
-            std::vector<std::unique_ptr<Node>> nodes;
-            bool stopped=false;
-            Worker(OutboundContext const& value,Profile const& source,TcpSocketOptions selected,TunnelFactory const* via)
-                :env(value),profile(source),options(std::move(selected)),detour(via) {}
-            auto collect() -> void {
-                std::erase_if(nodes,[](auto const& node) {
-                    return node->released && node->shutdown_done && (!node->launched || (node->done && node->client.drained()));
-                });
-            }
-            auto create() -> Node* {
-                collect();if(stopped || nodes.size()>=256)return nullptr;
-                auto node=std::make_unique<Node>(env,profile,detour);auto* result=node.get();
-                nodes.push_back(std::move(node));return result;
-            }
-            auto stop() noexcept -> void {stopped=true;for(auto& node:nodes)node->stop();}
-            auto quiesced() const noexcept -> bool {
-                return std::ranges::all_of(nodes,[](auto const& node){return node->shutdown_done;});
-            }
-            auto finish() -> void {collect();if(!nodes.empty())std::terminate();}
-        };
-        Profile::~Profile()=default;
-        auto slots(Profile& profile,bool is_layered) noexcept -> auto& {
-            return is_layered ? profile.layered : profile.physical;
-        }
-        auto find(Profile& profile,bool is_layered,corosio::io_context& context) noexcept -> Worker* {
-            for(auto const& worker:slots(profile,is_layered))if(worker && &worker->env.context==&context)return worker.get();
-            return nullptr;
-        }
-        auto initialize(Profile& profile,bool is_layered,OutboundContext const& env,TunnelFactory const* detour,bool direct) -> bool {
-            std::lock_guard lock(profile.mutex);if(find(profile,is_layered,env.context) || (direct && !env.direct_options))return false;
-            auto& entries=slots(profile,is_layered);auto slot=std::ranges::find_if(entries,[](auto const& worker){return !worker;});
-            auto worker=std::make_unique<Worker>(env,profile,direct ? *env.direct_options : profile.options,detour);
-            if(slot!=entries.end()) *slot=std::move(worker); else entries.push_back(std::move(worker));
-            return true;
-        }
-        auto stop(Profile& profile,bool is_layered,corosio::io_context& context) noexcept -> void {
-            Worker* worker=nullptr;{std::lock_guard lock(profile.mutex);worker=find(profile,is_layered,context);}if(worker)worker->stop();
-        }
-        auto finish(Profile& profile,bool is_layered,corosio::io_context& context) noexcept -> void {
-            std::lock_guard lock(profile.mutex);
-            for(auto& worker:slots(profile,is_layered))if(worker && &worker->env.context==&context){worker->finish();worker.reset();return;}
-        }
+        using namespace hy2_pool;
         class Tunnel {
             Session& session_;
             Worker& worker_;
@@ -174,19 +36,32 @@ namespace relay {
             std::uint16_t packet_id_=0;
             std::vector<std::uint8_t> reply_;
             std::size_t reply_offset_=0;
-            bool relay_local_,ready_=false,canceled_=false;
+            bool relay_local_,ready_=false,canceled_=false,pooled_node_=false;
             auto release() noexcept -> void {
                 channel_.reset();
                 if (node_ && udp_) (void)node_->client.close_udp(*udp_);
                 udp_.reset();
-                if (node_) {
-                    // Failed candidates must release a configured UDP source
-                    // port before the next candidate attempts to bind it.
-                    if (!ready_) node_->abort();
-                    node_->release();node_=nullptr;
+                if (auto* node=std::exchange(node_,nullptr)) {
+                    bool const was_pooled=std::exchange(pooled_node_,false);
+                    if (was_pooled) {
+                        if (node->active_streams) --node->active_streams;
+                        node->last_used=Clock::now();
+                        if (!node->pooled || !node->alive() || worker_.stopped) {
+                            node->pooled=false;
+                            if (node->active_streams==0) {
+                                if (!node->auth_ready) node->abort();
+                                node->release();
+                            }
+                        }
+                    } else {
+                        // Failed candidates must release a configured UDP source
+                        // port before the next candidate attempts to bind it.
+                        if (!ready_) node->abort();
+                        node->release();
+                    }
                 }
             }
-            auto authenticate(corosio::endpoint peer,Clock::time_point deadline,quic::EchConfig const* ech)
+            auto authenticate(corosio::endpoint peer,Clock::time_point deadline,quic::EchConfig const* ech,bool pool=false)
                 -> capy::task<TunnelConnectResult> {
                 auto binding=worker_.options.binding;
                 auto selecting=!worker_.detour && binding.network;
@@ -207,16 +82,36 @@ namespace relay {
                         binding.interface_index=candidates.indices[path];
                         node_=worker_.create();
                         if (!node_) co_return TunnelConnectResult::failed;
+                        pooled_node_=pool;
+                        if (pool) {
+                            node_->pooled=true;node_->connecting=true;node_->active_streams=1;
+                            node_->key_peer=peer;
+                            if (active_ech) node_->key_ech=active_ech->wire;
+                        }
+                        struct DialGuard {
+                            Node* n;bool finished=false;
+                            ~DialGuard() {
+                                if (n && !finished) {n->failed=true;n->pooled=false;n->connecting=false;n->ready_event.set();}
+                            }
+                        } dial_guard{pool ? node_ : nullptr};
                         auto started=co_await node_->start(peer,until,active_ech,binding,&worker_.tickets);
                         std::vector<std::uint8_t> retry_wire;
                         if (started==TunnelConnectResult::connected) {
                             auto authenticated=co_await node_->client.ready(until);
-                            if (authenticated && !canceled_ && !session_.closed && Clock::now()<until)
-                                co_return TunnelConnectResult::connected;
+                            if (authenticated && node_->alive()) {
+                                if (pool) {
+                                    node_->auth_ready=true;node_->connecting=false;node_->last_used=Clock::now();
+                                    dial_guard.finished=true;node_->ready_event.set();
+                                }
+                                if (!canceled_ && !session_.closed && Clock::now()<until)
+                                    co_return TunnelConnectResult::connected;
+                                release();co_return canceled_ || session_.closed ? TunnelConnectResult::failed : TunnelConnectResult::timeout;
+                            }
                             auto rc=node_->client.ech_retry_configs();
                             if (!rc.empty()) retry_wire.assign(rc.begin(),rc.end());
                             started=node_->client.retryable_handshake(until) ? TunnelConnectResult::retryable : TunnelConnectResult::failed;
                         }
+                        if (pool) {node_->failed=true;node_->pooled=false;node_->connecting=false;dial_guard.finished=true;node_->ready_event.set();}
                         release();
                         if (!ech_retried && active_ech && !retry_wire.empty() && !canceled_ && !session_.closed && Clock::now()<until) {
                             ech_retried=true;
@@ -232,6 +127,21 @@ namespace relay {
                 }
                 co_return Clock::now()>=deadline ? TunnelConnectResult::timeout : TunnelConnectResult::retryable;
             }
+            auto open_stream(std::string const& target,Clock::time_point deadline) -> capy::task<int> {
+                auto opened=node_->client.open_tcp(target);
+                if (!opened) co_return opened.error()==h::ApplicationError::capacity ? 1 : 2;
+                auto response_deadline=profile_.lazy_tcp_response ? h::StreamDeadline{deadline} : h::StreamDeadline{};
+                channel_.emplace(node_->client.application(),node_->client.driver(),*opened,std::nullopt,response_deadline);
+                if (!response_deadline) {
+                    auto accepted=co_await channel_->ready(deadline);
+                    if (!accepted) {
+                        auto f=channel_->failure();
+                        co_return (f && f->error==h::StreamError::rejected) ? 3 : 2;
+                    }
+                }
+                if (canceled_ || session_.closed || Clock::now()>=deadline) co_return 3;
+                co_return 0;
+            }
             static auto text(corosio::endpoint endpoint) -> std::string {
                 return endpoint.address().is_v6() ? "["+endpoint.address().to_v6().to_string()+"]:"+std::to_string(endpoint.port()) :
                     endpoint.address().to_v4().to_string()+":"+std::to_string(endpoint.port());
@@ -242,7 +152,7 @@ namespace relay {
             ~Tunnel(){release();}
             auto cancel() noexcept -> void {
                 if (std::exchange(canceled_,true)) return;
-                dns_.cancel();if (channel_) channel_->cancel();if (node_) node_->stop();
+                dns_.cancel();if (channel_) channel_->cancel();if (node_ && !pooled_node_) node_->stop();
                 if (ready_ && relay_local_) session_.client.cancel();
             }
             auto connect(corosio::endpoint destination) -> capy::task<TunnelConnectResult> {
@@ -261,25 +171,46 @@ namespace relay {
                 if (!endpoints || canceled_ || session_.closed) co_return Clock::now()>=deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
                 auto ech = co_await profile_.ech.resolve(session_, worker_.env.context, dns_, profile_.bootstrap, profile_.port, deadline);
                 if (!ech || canceled_ || session_.closed) co_return Clock::now()>=deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
+                bool const can_pool=profile_.connection_reuse && !(!worker_.detour && worker_.options.binding.network);
+                auto const* ech_ptr=*ech ? &**ech : nullptr;
                 for (auto const& peer:*endpoints) {
                     if (canceled_ || session_.closed) co_return TunnelConnectResult::failed;
                     if (!valid_destination(peer)) continue;
                     if (Clock::now()>=deadline) co_return TunnelConnectResult::timeout;
-                    auto started=co_await authenticate(peer,deadline,*ech ? &**ech : nullptr);
+                    if (can_pool) {
+                        Node* skip=nullptr;
+                        bool rejected=false;
+                        for (int attempt=0;attempt<2;++attempt) {
+                            auto* pooled=worker_.find_pooled(peer,ech_ptr,skip);
+                            if (!pooled) break;
+                            node_=pooled;pooled_node_=true;++node_->active_streams;
+                            while (node_->connecting && !canceled_ && !session_.closed && Clock::now()<deadline) {
+                                auto [err]=co_await corosio::timeout(node_->ready_event.wait(),deadline);
+                                if (err) break;
+                            }
+                            if (canceled_ || session_.closed || Clock::now()>=deadline) {
+                                release();co_return Clock::now()>=deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
+                            }
+                            if (node_->auth_ready && node_->alive()) {
+                                auto rc=co_await open_stream(target,deadline);
+                                if (rc==0) {ready_=true;co_return TunnelConnectResult::connected;}
+                                if (rc==3) {release();rejected=true;break;}
+                                if (rc==2) {node_->failed=true;node_->pooled=false;}
+                                skip=node_;release();continue;
+                            }
+                            skip=node_;release();
+                        }
+                        if (rejected) continue;
+                    }
+                    auto started=co_await authenticate(peer,deadline,ech_ptr,can_pool);
                     if (started!=TunnelConnectResult::connected) {
                         if (started==TunnelConnectResult::timeout) co_return started;
                         continue;
                     }
-                    auto opened=node_->client.open_tcp(target);
-                    if (!opened) {release();continue;}
-                    auto response_deadline=profile_.lazy_tcp_response ? h::StreamDeadline{deadline} : h::StreamDeadline{};
-                    channel_.emplace(node_->client.application(),node_->client.driver(),*opened,std::nullopt,response_deadline);
-                    if (!response_deadline) {
-                        auto accepted=co_await channel_->ready(deadline);
-                        if (!accepted) {release();continue;}
-                    }
-                    if (canceled_ || session_.closed || Clock::now()>=deadline) {release();continue;}
-                    ready_=true;co_return TunnelConnectResult::connected;
+                    auto rc=co_await open_stream(target,deadline);
+                    if (rc==0) {ready_=true;co_return TunnelConnectResult::connected;}
+                    if (rc==2 && pooled_node_) {node_->failed=true;node_->pooled=false;}
+                    release();
                 }
                 co_return Clock::now()>=deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
             }
@@ -399,8 +330,9 @@ namespace relay {
         std::uint32_t handshake_ms,std::uint32_t idle_ms,std::size_t native_bytes,bool udp,
         std::optional<std::string_view> salamander_file,std::optional<std::size_t> max_udp_payload_size,bool disable_path_mtu_discovery,std::uint64_t send_bps,std::uint64_t receive_bps,bool disable_compensation,TlsFingerprint fingerprint,bool lazy_tcp_response,
         QuicEchOptions const& ech, bool dns_available,quic::ReceiveWindows windows,std::span<std::array<std::uint8_t,32> const> pins,
-        std::span<config::PortRange const> port_ranges,std::uint32_t hop_interval_ms,std::uint32_t hop_interval_max_ms) -> std::expected<TunnelFactory,std::string> {
-        if (host.empty() || !port || !timeout || timeout>3600000 || !options.valid() || options.keepalive_configured() || options.bind_address_no_port.has_value() || options.multipath_tcp.has_value())
+        std::span<config::PortRange const> port_ranges,std::uint32_t hop_interval_ms,std::uint32_t hop_interval_max_ms,Hysteria2DialTuning tuning) -> std::expected<TunnelFactory,std::string> {
+        if (host.empty() || !port || !timeout || timeout>3600000 || !options.valid() || options.keepalive_configured() || options.bind_address_no_port.has_value() || options.multipath_tcp.has_value() ||
+            tuning.max_streams_per_connection<1 || tuning.max_streams_per_connection>60 || tuning.pool_idle_timeout_ms<1000 || tuning.pool_idle_timeout_ms>86400000)
             return std::unexpected("invalid or unsupported Hysteria2 dial options");
         auto shape=tls::parse_fingerprint(config::tls_fingerprint_name(fingerprint));
         if (!shape) return std::unexpected("invalid TLS fingerprint configuration");
@@ -408,6 +340,9 @@ namespace relay {
         h::TransportOptions transport{std::chrono::milliseconds(handshake_ms),std::chrono::milliseconds(idle_ms),native_bytes,udp};
         transport.receive_windows=windows;transport.max_udp_payload_size=max_udp_payload_size;transport.disable_path_mtu_discovery=disable_path_mtu_discovery;
         transport.congestion={send_bps,receive_bps,false,disable_compensation};
+        transport.cc=tuning.congestion_control=="bbr" ? h::CongestionControl::bbr :
+                     tuning.congestion_control=="reno" ? h::CongestionControl::reno :
+                     h::CongestionControl::cubic;
         for (auto const& r : port_ranges) transport.port_ranges.push_back({r.first,r.last});
         transport.hop_interval=std::chrono::milliseconds(hop_interval_ms);
         transport.hop_interval_max=std::chrono::milliseconds(hop_interval_max_ms);
@@ -415,7 +350,7 @@ namespace relay {
         if (!ech_profile) return std::unexpected(ech_profile.error());
         auto client=h::ClientProfile::load(server_name,ca_file,password_file,group,exchange==TlsKeyExchange::x25519_mlkem768_only,transport,salamander_file,*shape,pins);
         if (!client) return std::unexpected(client.error());
-        auto profile=std::make_unique<Profile>(std::string(host),port,bootstrap,timeout,std::move(*client),udp,lazy_tcp_response,options,std::move(*ech_profile));auto* borrowed=profile.get();
+        auto profile=std::make_unique<Profile>(std::string(host),port,bootstrap,timeout,std::move(*client),udp,lazy_tcp_response,tuning.connection_reuse,tuning.max_streams_per_connection,std::chrono::milliseconds(tuning.pool_idle_timeout_ms),options,std::move(*ech_profile));auto* borrowed=profile.get();
         TunnelFactory factory{[profile=std::move(profile)](Session& session,corosio::io_context& context,bool local,TcpSocketOptions const*) -> pro::proxy<TunnelFacade> {
             Worker* worker=nullptr;{std::lock_guard lock(profile->mutex);worker=find(*profile,false,context);}
             return worker ? pro::make_proxy<TunnelFacade,Tunnel>(session,*worker,*profile,local) : pro::proxy<TunnelFacade>{};
@@ -423,6 +358,7 @@ namespace relay {
             Worker* worker=nullptr;{std::lock_guard lock(borrowed->mutex);worker=find(*borrowed,true,context);}
             return worker ? pro::make_proxy<TunnelFacade,Tunnel>(session,*worker,*borrowed,local) : pro::proxy<TunnelFacade>{};
         },std::nullopt,options.configured()};
+        factory.pinned_egress = PinnedEgress::from(options.binding);
         factory.start_context=[borrowed](OutboundContext const& env,TunnelFactory const* detour,bool direct) {
             return detour ? initialize(*borrowed,true,env,detour,direct) : initialize(*borrowed,false,env,nullptr,direct);
         };

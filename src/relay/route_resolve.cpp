@@ -9,6 +9,7 @@ import net.ordered_datagram;
 import dns.message;
 import dns.reverse;
 import dns.input_budget;
+import dns.message_fakeip;
 import dns.message_program;
 import dns.local_config;
 import relay.dns_state;
@@ -280,26 +281,36 @@ namespace relay {
                 } else {
                     endpoints={corosio::endpoint(corosio::ipv6_address(literal->bytes),port)};
                 }
+                route_only=false;
             } else {
-                std::optional<platform::IpAddress> source;
-                auto source_bytes=input.source_ip_bytes;
-                if(input.source_ip) {
-                    if(source_bytes || !(source=platform::parse_ip_address(*input.source_ip)))
-                        co_return OrderedTcpResult{Stop::state_error};
-                    source_bytes=source->view();
+                domain=*ov_addr;
+                if (selected>=static_cast<std::size_t>(RouteAction::vless) && session.tunnel_factories) {
+                    auto idx=selected-static_cast<std::size_t>(RouteAction::vless);
+                    if (idx<session.tunnel_factories->size() && (*session.tunnel_factories)[idx].remote_domain_dial)
+                        remote_domain=true;
                 }
-                auto resolved=co_await resolve_destination(session,context,std::string(*ov_addr),port,deadline,
-                    {.network=input.network,.source_port=input.source_port,.source_ip_bytes=source_bytes});
-                if(!resolved) {
-                    auto error=resolved.error();
-                    auto code=error==dns::detail::ResolveError::timeout ? 6 :
-                        error==dns::detail::ResolveError::policy_rejected ? 2 : 4;
-                    co_return OrderedTcpResult{Stop::io_error,static_cast<std::uint8_t>(code),error};
+                if (remote_domain) {
+                    endpoints={corosio::endpoint(corosio::ipv4_address::loopback(),port)};
+                } else {
+                    std::optional<platform::IpAddress> source;
+                    auto source_bytes=input.source_ip_bytes;
+                    if(input.source_ip) {
+                        if(source_bytes || !(source=platform::parse_ip_address(*input.source_ip)))
+                            co_return OrderedTcpResult{Stop::state_error};
+                        source_bytes=source->view();
+                    }
+                    auto resolved=co_await resolve_destination(session,context,std::string(*ov_addr),port,deadline,
+                        {.network=input.network,.source_port=input.source_port,.source_ip_bytes=source_bytes});
+                    if(!resolved) {
+                        auto error=resolved.error();
+                        auto code=error==dns::detail::ResolveError::timeout ? 6 :
+                            error==dns::detail::ResolveError::policy_rejected ? 2 : 4;
+                        co_return OrderedTcpResult{Stop::io_error,static_cast<std::uint8_t>(code),error};
+                    }
+                    if(session.closed)co_return OrderedTcpResult{Stop::canceled};
+                    endpoints=std::move(*resolved);
                 }
-                if(session.closed)co_return OrderedTcpResult{Stop::canceled};
-                endpoints=std::move(*resolved);
             }
-            route_only=false;
         } else if (ov_port) {
             for (auto& ep : endpoints) ep=corosio::endpoint(ep.address(),ov_port);
         }
@@ -421,6 +432,15 @@ namespace relay {
             reservation=dns::default_listener_query_budget().acquire(*cost);
             if (!reservation) co_return std::nullopt;
         }
+#ifdef NEXUS_ENABLE_FAKEIP
+        if (session.fakeip && !(query->edns && query->edns->version!=0)) {
+            if (auto ptr=dns::fakeip_ptr_response(*session.fakeip,*query,session.fakeip_view)) {
+                if (!*ptr) co_return std::nullopt;
+                if (network==rules::Network::tcp) co_return std::move(**ptr);
+                co_return dns::udp_response_fits(*query,std::move(**ptr));
+            }
+        }
+#endif
         auto const* routing_ptr = dns_detail::active_dns_routing(session);
         if (!routing_ptr) co_return std::nullopt;
         auto const& routing = *routing_ptr;

@@ -16,6 +16,7 @@ import quic.optional_client_resumption;
 import tls.ech_server;
 import tls.server_credential;
 import net.datagram_driver;
+import platform.socket_options;
 import ngtcp2;
 import capy;
 import corosio;
@@ -255,6 +256,7 @@ export namespace tuic {
         auto prepare(corosio::endpoint local) -> std::expected<corosio::endpoint, std::error_code> {
             if (!factory_.retry.initialize()) return std::unexpected(std::make_error_code(std::errc::io_error));
             if (auto err = socket_.open(local.address().family())) return std::unexpected(err);
+            platform::disable_udp_connreset(static_cast<int>(socket_.native_handle()));
             if (auto err = socket_.bind(local)) { socket_.close(); return std::unexpected(err); }
             local_ = socket_.local_endpoint();
             return local_;

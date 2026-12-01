@@ -107,11 +107,15 @@ def scenario(binary, root, size, native=False):
     nexus_client.write_text(f'''schema-version 1
 role "client"
 workers 2
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={nexus_front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="shadowsocks" {{
- server host="127.0.0.1" port={box_edge}; method "{method}";
- identity-key-file "{identity}"; key-file "{alice}"; udp-over-tcp "v2";
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={nexus_front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="shadowsocks" {{
+   server host="127.0.0.1" port={box_edge}; method "{method}";
+   identity-key-file "{identity}"; key-file "{alice}"; udp-over-tcp "v2";
+  }}
 }}
 routing {{ final "edge"; }}
 ''')
@@ -210,10 +214,14 @@ def chacha20(binary, root):
     nexus_client = root / "nexus-client.kdl"
     nexus_client.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={nexus_front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="shadowsocks" {{
- server host="127.0.0.1" port={box_edge}; method "{method}"; key-file "{key_file}"; udp-over-tcp "v2";
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={nexus_front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="shadowsocks" {{
+   server host="127.0.0.1" port={box_edge}; method "{method}"; key-file "{key_file}"; udp-over-tcp "v2";
+  }}
 }}
 routing {{ final "edge"; }}
 ''')
@@ -222,7 +230,9 @@ routing {{ final "edge"; }}
 role "server"
 workers 2
 inbounds {{ shadowsocks "edge" {{ listen host="127.0.0.1" port={nexus_edge}; method "{method}"; key-file "{key_file}"; }} }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
     box_client = root / "box-client.json"

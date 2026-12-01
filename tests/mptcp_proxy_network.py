@@ -16,8 +16,12 @@ with tempfile.TemporaryDirectory(prefix="nexus-mptcp-") as directory:
     config = Path(directory) / "config.kdl"
     config.write_text(f'''schema-version 1
 role "client"
-inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{ multipath-tcp #true; }}
+inbounds {{
+  inbound "in" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ multipath-tcp #true; }}
+}}
 routing {{ final "direct"; }}
 ''')
     process = subprocess.Popen([str(binary), "run", "--config", str(config)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)

@@ -340,6 +340,17 @@ export namespace dns {
                 co_return RunOutcome{std::move(*wire),false};
             }
             if (!apply_message_question(context,query)) co_return std::unexpected(Error::invalid_request);
+#ifdef NEXUS_DNS_FAKEIP
+            if (query.question.klass==1 && query.question.type==12) {
+                for (auto const& upstream : upstreams_) {
+                    if (!upstream.fakeip) continue;
+                    if (auto ptr=fakeip_ptr_response(*upstream.fakeip,query,view_)) {
+                        if (!*ptr) co_return std::unexpected(ptr->error());
+                        co_return RunOutcome{std::move(**ptr),false};
+                    }
+                }
+            }
+#endif
             ResponseWalk walk(rules_,fallback_,disable_cache_);
             std::optional<ResponseEcsView> evaluated_query;
             bool evaluated_record_reverse=false;
@@ -404,6 +415,12 @@ export namespace dns {
 #ifdef NEXUS_DNS_FAKEIP
                 if (auto* publisher=upstreams_[step->server].fakeip; publisher && step->action==policy::DnsAction::route) {
                     if (auto wire=publisher->query_wire(query)) {
+                        if (walk.nodata_ip_server() && query.question.klass==1 &&
+                            (query.question.type==1 || query.question.type==28)) {
+                            auto nodata=synthetic_message(query,policy::PredefinedResponse{.rcode=0});
+                            if (!nodata) co_return std::unexpected(Error::protocol);
+                            co_return RunOutcome{std::move(*nodata),false};
+                        }
                         auto fake=publication_.respond(*publisher,query,*wire,step->rewrite_ttl,view_);
                         if (!fake) co_return std::unexpected(fake.error());
                         co_return RunOutcome{std::move(*fake),false};

@@ -23,15 +23,29 @@ role "server"
 workers 2
 inbounds {{ socks5 "local" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
  shadowsocks "ss" {{ listen host="127.0.0.1" port={ss_port}; method "2022-blake3-aes-128-gcm"; key-file "{key_path}"; }} }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
-dns {{ server "bootstrap" type="udp" host="127.0.0.1" port={bootstrap.port};
- server "named" type="udp" host="dns.bootstrap.test" port={upstream.port} domain-resolver="bootstrap";
- server "stalled" type="udp" host="stall.bootstrap.test" port={upstream.port} domain-resolver="bootstrap";
- rule domain-suffix="stop.test" action="evaluate" server="stalled" tag="wait" timeout-ms=8000;
- rule domain-suffix="ok.test" action="evaluate" server="named" tag="selected";
- rule match-response="selected" action="respond";
- rule action="route" server="bootstrap";
+dns {{
+ servers {{
+   server "bootstrap" type="udp" host="127.0.0.1" port={bootstrap.port};
+   server "named" type="udp" host="dns.bootstrap.test" port={upstream.port} domain-resolver="bootstrap";
+   server "stalled" type="udp" host="stall.bootstrap.test" port={upstream.port} domain-resolver="bootstrap";
+ }}
+
+
+
+ rules {{
+   - domain-suffix="stop.test" action="evaluate" server="stalled" tag="wait" timeout-ms=8000;
+   - domain-suffix="ok.test" action="evaluate" server="named" tag="selected";
+   - match-response="selected" action="respond";
+   - action="route" server="bootstrap";
+ }}
+
+
+
+
  strategy "ipv4_only"; disable-cache #true;
 }}
 ''')

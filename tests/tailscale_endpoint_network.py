@@ -260,8 +260,12 @@ def run_case(binary, fixture, root, child_prefix, mode):
                 proxy_config = directory / "proxy.kdl"
                 proxy_config.write_text(f'''schema-version 1
 role "client"
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct" {{ bind-interface "{DEVICE}"; }}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct" {{ bind-interface "{DEVICE}"; }}
+}}
 routing {{ final "direct"; }}
 ''')
                 with process(["stdbuf", "-oL", binary, "run", "--config", proxy_config]) as proxy:
@@ -392,9 +396,13 @@ rule type="ip-cidr" value="fd7a:115c:a1e0::2/128"
 ''')
         config.write_text(f'''schema-version 1
 role "client"
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "mesh" type="tailscale" {{ endpoint-file "{outbound}"; }}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "mesh" type="tailscale" {{ endpoint-file "{outbound}"; }}
+}}
 routing {{
     rulesets {{ "mesh-hosts" format="kdl" path="mesh-routes.kdl"; }}
     rules {{ - rule-set="mesh-hosts" to="mesh"; }}

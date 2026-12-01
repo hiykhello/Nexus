@@ -48,15 +48,6 @@ namespace tcp {
         // RFC 7323 §2.2: window in SYN-ACK itself is unscaled, clamped to 65535.
         return handshake_.syn_ack(static_cast<std::uint16_t>(std::min<std::size_t>(65535, receive_.window())));
     }
-    auto PassiveConnection::set_pmtu(std::uint16_t mtu, bool ipv6) noexcept -> void {
-        std::uint16_t hdr = ipv6 ? 60u : 40u;
-        std::uint16_t min_mtu = ipv6 ? 1280u : 576u;
-        if (mtu < min_mtu) mtu = min_mtu;
-        if (mtu > hdr) {
-            std::uint16_t candidate = static_cast<std::uint16_t>(mtu - hdr);
-            effective_mss_ = std::min(effective_mss_, candidate);
-        }
-    }
     namespace {
         auto core_segment(packet::Tcp6View v) -> packet::Tcp4View {
             return {.source_port=v.source_port,.destination_port=v.destination_port,.sequence=v.sequence,

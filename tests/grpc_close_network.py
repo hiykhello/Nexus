@@ -14,7 +14,8 @@ import tempfile
 import threading
 import time
 
-from grpc_network import PAYLOAD, REVISION, SERVICE, UUID, box, exact, free_port, origin
+from grpc_network import PAYLOAD, SERVICE, UUID, box, exact, free_port, origin
+from singbox_version import require_singbox_version
 from grpc_tls_network import certificates, client_config
 
 
@@ -147,8 +148,8 @@ def main():
     parser.add_argument("--evidence", type=pathlib.Path)
     args = parser.parse_args()
     peer = args.standard.resolve()
-    version = subprocess.run([peer, "version"], capture_output=True, text=True, check=True).stdout
-    if f"Revision: {REVISION}" not in version or "with_grpc" not in version:
+    version = require_singbox_version(peer)
+    if "with_grpc" not in version:
         raise RuntimeError("unexpected standard gRPC reference")
     evidence = {"complete": False, "expected_count": 4 if args.epoll_only else 8, "results": [],
                 "sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest()

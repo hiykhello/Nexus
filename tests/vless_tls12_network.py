@@ -8,21 +8,26 @@ import tempfile
 
 from dns_rule_support import Echo, exact, free_port, nexus_process
 from httpupgrade_tls_network import UUID, certificates
-from shadowtls_singbox import REVISION, launch_singbox, stop_proc
+from shadowtls_singbox import launch_singbox, stop_proc
+from singbox_version import require_singbox_version
 from tcp_proxy_outbounds_network import open_socks
 
 
 def write_config(path, root, front, remote, transport, name="localhost", extra=""):
     path.write_text(f'''schema-version 1
 role "client"
-inbound "entry" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{
-    server host="127.0.0.1" port={remote}
-    authentication {{ uuid-file "{root / 'uuid'}"; }}
-    tls {{ server-name "{name}"; ca-file "{root / 'cert'}"; fingerprint "tls12"; verify #true; }}
-    {transport}
-    {extra}
+inbounds {{
+  inbound "entry" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{
+      server host="127.0.0.1" port={remote}
+      authentication {{ uuid-file "{root / 'uuid'}"; }}
+      tls {{ server-name "{name}"; ca-file "{root / 'cert'}"; fingerprint "tls12"; verify #true; }}
+      {transport}
+      {extra}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')
@@ -80,7 +85,6 @@ def verify(binary, root):
 
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve(strict=True)
-    version = subprocess.check_output(["sing-box", "version"], text=True)
-    assert f"Revision: {REVISION}" in version, version
+    require_singbox_version()
     with tempfile.TemporaryDirectory(prefix="nexus-vless-tls12-") as directory:
         verify(binary, Path(directory))

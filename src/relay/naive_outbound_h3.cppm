@@ -313,6 +313,7 @@ namespace relay::naive_out_detail {
         std::size_t dgram_off_ = 0;
         bool ready_ = false, udp_opened_ = false, canceled_ = false;
         bool up_done_ = false, down_done_ = false;
+        capy::async_event udp_opened_event_;
 
         auto connect_auth(std::string authority, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
             if (ready_ || canceled_ || session_.closed) co_return TunnelConnectResult::failed;
@@ -345,6 +346,7 @@ namespace relay::naive_out_detail {
 
         auto cancel() noexcept -> void {
             if (std::exchange(canceled_, true)) return;
+            udp_opened_event_.set();
             stop_.request_stop();
             if (stream_) stream_->release();
             if (ready_ && relay_local_) session_.client.cancel();
@@ -424,6 +426,7 @@ namespace relay::naive_out_detail {
                     }
                     stream_ = std::move(*st);
                     udp_opened_ = true;
+                    udp_opened_event_.set();
                 }
                 auto frame = net::parse_datagram({}, {}, bytes);
                 if (frame.status != net::DatagramStatus::accepted || frame.consumed != bytes.size() ||
@@ -443,8 +446,10 @@ namespace relay::naive_out_detail {
             if (!ready_ || canceled_) co_return std::unexpected("HTTP/3 tunnel closed");
             if (worker_.enable_datagrams) {
                 while (!udp_opened_) {
+                    udp_opened_event_.clear();
+                    if (udp_opened_) break;
                     if (canceled_ || session_.closed) co_return std::unexpected("HTTP/3 UDP closed");
-                    auto [ec] = co_await corosio::delay(std::chrono::milliseconds(5));
+                    auto [ec] = co_await udp_opened_event_.wait();
                     if (ec) co_return std::unexpected("HTTP/3 UDP interrupted");
                 }
                 for (;;) {

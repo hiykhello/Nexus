@@ -49,19 +49,23 @@ def verify(binary):
             conf = root / "nexus.kdl"
             conf.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{
-    network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=350 {{
-        interface "primary" type="ethernet"
-        interface "backup" type="wifi"
-    }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
-outbound "edge" type="hysteria2" {{
-    server host="{host}" port={port}
-    detour "direct"
-    connect-timeout-ms 2400
-    authentication {{ password-file "{password}"; }}
-    tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+outbounds {{
+  outbound "direct" type="direct" {{
+      network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=350 {{
+          interface "primary" type="ethernet"
+          interface "backup" type="wifi"
+      }}
+  }}
+  outbound "edge" type="hysteria2" {{
+      server host="{host}" port={port}
+      detour "direct"
+      connect-timeout-ms 2400
+      authentication {{ password-file "{password}"; }}
+      tls {{ server-name "localhost"; ca-file "{root / 'cert'}"; verify #true; }}
+  }}
 }}
 routing {{ final "edge"; }}
 ''')

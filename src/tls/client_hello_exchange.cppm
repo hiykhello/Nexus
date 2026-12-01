@@ -18,7 +18,7 @@ export namespace tls {
         crypto::Bytes first_wire_,current_wire_,retry_wire_,server_wire_;
         std::optional<crypto::X25519Private> x_;
         std::optional<HybridClient> hybrid_;
-        containers::inplace_vector<crypto::EcPrivate,2> ec_;
+        containers::inplace_vector<crypto::EcPrivate,3> ec_;
         ClientHelloExchange(ClientHello&& hello,crypto::Bytes&& wire,HandshakeTransport transport);
         static auto frame(ClientHello const& hello) -> std::expected<crypto::Bytes,ClientHelloDriverError> {
             auto body=hello.encode();if (!body)return std::unexpected(ClientHelloDriverError::invalid_hello);
@@ -62,7 +62,7 @@ export namespace tls {
         if (!hello.validate_tls13() || (!Policy::enabled && hello.extension(41)) ||
             (hello.extension(42) && (!EarlyDataPolicy<Policy> || transport!=HandshakeTransport::quic)) ||
             hello.extension(44) || !hello.extension(51)) return std::unexpected(ClientHelloDriverError::invalid_hello);
-        if (!validate_handshake_transport(hello,transport) || initial_groups.size()>3) return std::unexpected(ClientHelloDriverError::invalid_hello);
+        if (!validate_handshake_transport(hello,transport) || initial_groups.size()>5) return std::unexpected(ClientHelloDriverError::invalid_hello);
         auto* groups=hello.extension(10);
         if (!groups || groups->data.size()<4 || ((std::size_t{groups->data[0]}<<8)|groups->data[1])!=groups->data.size()-2 || (groups->data.size()-2)%2) return std::unexpected(ClientHelloDriverError::invalid_hello);
         std::bitset<65536> seen;

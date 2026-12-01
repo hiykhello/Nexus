@@ -15,7 +15,8 @@ from dns_rule_support import Echo, free_port, nexus_process, udp_client
 from detour_network import exact, reserve
 from httpupgrade_cli_network import address
 from network_selection_network import TARGETS, peers, process, stall_primary_connects
-from shadowtls_singbox import REVISION, launch_singbox, stop_proc
+from shadowtls_singbox import launch_singbox, stop_proc
+from singbox_version import require_singbox_version
 
 
 def run(cli, root, echo):
@@ -33,12 +34,16 @@ def run(cli, root, echo):
     config=root/"nexus.kdl"
     config.write_text(f'''schema-version 1
 role "client"
-inbound "entry" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "upstream" type="socks5" {{
-    server host="127.0.0.1" port={remote}
-    authentication username="test" password-file="{secret}"
-    udp #true
+inbounds {{
+  inbound "entry" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "upstream" type="socks5" {{
+      server host="127.0.0.1" port={remote}
+      authentication username="test" password-file="{secret}"
+      udp #true
+  }}
 }}
 routing {{ final "upstream"; }}
 ''')
@@ -123,19 +128,23 @@ def network_selection(cli):
             for fast_open in ("#false", "#true"):
                 config.write_text(f'''schema-version 1
 role "client"
-inbound "entry" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct" {{
-    tcp-fast-open {fast_open}
-    network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=250 {{
-        interface "primary" type="ethernet"
-        interface "backup" type="wifi"
-    }}
+inbounds {{
+  inbound "entry" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
 }}
-outbound "upstream" type="socks5" {{
-    server host="{host}" port={remote}
-    detour "direct"
-    connect-timeout-ms 1500
-    udp #true
+outbounds {{
+  outbound "direct" type="direct" {{
+      tcp-fast-open {fast_open}
+      network strategy="prefer" type="ethernet" fallback="wifi" fallback-delay-ms=250 {{
+          interface "primary" type="ethernet"
+          interface "backup" type="wifi"
+      }}
+  }}
+  outbound "upstream" type="socks5" {{
+      server host="{host}" port={remote}
+      detour "direct"
+      connect-timeout-ms 1500
+      udp #true
+  }}
 }}
 routing {{ final "upstream"; }}
 ''')
@@ -167,8 +176,7 @@ if __name__ == "__main__":
         network_selection(Path(sys.argv[2]))
     else:
         binary = Path(sys.argv[1]).resolve(strict=True)
-        version = subprocess.check_output(["sing-box", "version"], text=True)
-        assert f"Revision: {REVISION}" in version
+        require_singbox_version()
         with tempfile.TemporaryDirectory(prefix="nexus-socks-upstream-udp-") as temp, Echo() as server:
             run(binary, Path(temp), server)
         subprocess.run(["unshare", "-Urn", sys.executable, __file__, "--namespace", str(binary)],

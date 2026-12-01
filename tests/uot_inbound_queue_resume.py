@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix="nexus-uot-queue-") as directory, socket
     (root/"key").write_text(base64.b64encode(bytes(range(16))).decode()); (root/"key").chmod(0o600)
     (root/"server.kdl").write_text(f'''schema-version 1
 role "server"
-dns {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv4_only"; }}
+dns {{ servers {{ server "dns" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv4_only"; }}
 inbounds {{ shadowsocks "ss" {{ listen host="127.0.0.1" port={port}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }} }}
 outbounds {{ direct "direct"; }}
 routing {{ final "direct"; }}

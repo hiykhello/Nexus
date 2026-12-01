@@ -12,18 +12,12 @@ import hashlib
 from pathlib import Path
 import re
 import tarfile
-import tempfile
-import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.2"
-PATCHES = (
-    ("3rdparty/patches/boringssl/x509_name_allocation.patch", "59a5895158eacd1ef56303d5b8264851db4be798f42bcbd3a55f0dc8caa4040f"),
-    ("3rdparty/patches/boringssl/x509_pubkey_allocation_error.patch", "422ed3fb7607312cee9190200eebbec3f6c6b8f9e03db0771a21b1f2fc28e926"),
-)
-PATCHED_SOURCES = ("crypto/x509/x_name.cc", "crypto/x509/x_pubkey.cc")
-REVISION = "e651545da6e26e1f4420723a3b69a78ed1b9c51d"
-SHA256 = "8df889167a2ca2237073cfed3147ac7b2f548f7dbf3daf4928a0ae6504d2013f"
+VERSION = "0.1.3"
+PATCHED_SOURCES = ("crypto/x509/x_pubkey.cc",)
+REVISION = "e9c7cc6aa4d3b755410958b2b9432b3e1e770956"
+SHA256 = "5532201502fda51733a3dbc0efcf1811d593d23a825fc4860c80a59b8b81f8c3"
 DESCRIPTOR = ROOT / "3rdparty/mcpp-index/pkgs/n/nexus.boringssl-crypto-source.lua"
 GROUPS = ("BCM_SOURCES", "BCM_SOURCES_ASM", "CRYPTO_SOURCES", "CRYPTO_SOURCES_ASM")
 
@@ -38,27 +32,6 @@ def descriptor(archive: Path) -> str:
         if member is None:
             raise ValueError("pinned archive has no gen/sources.cmake")
         cmake = member.read().decode("utf-8")
-        originals = {}
-        for name in PATCHED_SOURCES:
-            native = tar.extractfile(f"boringssl-{REVISION}/{name}")
-            if native is None:
-                raise ValueError("pinned archive has no " + name)
-            originals[name] = native.read()
-    with tempfile.TemporaryDirectory(prefix="nexus-boringssl-descriptor-") as temporary:
-        directory = Path(temporary)
-        for name, data in originals.items():
-            target = directory / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-        for name, expected in PATCHES:
-            patch = ROOT / name
-            if hashlib.sha256(patch.read_bytes()).hexdigest() != expected:
-                raise ValueError("BoringSSL patch SHA-256 differs: " + name)
-            subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i", str(patch)],
-                           cwd=directory, check=True, capture_output=True)
-        patched = {name: (directory / name).read_text(encoding="utf-8") for name in PATCHED_SOURCES}
-    if any("]==]" in data for data in patched.values()):
-        raise ValueError("patched source contains Lua delimiter")
     sources = []
     for group in GROUPS:
         matches = re.findall(r"set\(\s*" + group + r"\s+(.*?)\)", cmake, re.S)

@@ -95,7 +95,7 @@ export namespace cli::run_detail {
             }
 
             std::string_view url = url_arg.empty() ? kDefaultUrl : url_arg;
-            auto parsed = parse_probe_target(url, cfg_mode);
+            auto parsed = parse_probe_target(url);
             if (!parsed) return std::unexpected("invalid-probe-url");
             if (probe_mode == relay::OutboundProbeMode::h2_ping && !parsed->use_tls)
                 return std::unexpected("invalid-mode");
@@ -187,7 +187,7 @@ export namespace cli::run_detail {
     template<class Listeners>
     [[nodiscard]] inline auto listeners_support_outbound_probe(Listeners const& listeners) noexcept -> bool {
         return std::ranges::any_of(listeners, [](auto const& item) {
-            return !item.masque && (!item.tun || item.routed_tun);
+            return !item.tun || item.routed_tun;
         });
     }
 
@@ -196,7 +196,7 @@ export namespace cli::run_detail {
         TuicRuntime& tuic, std::shared_ptr<relay::OutboundProbe> probe) -> bool {
         for (std::size_t i = 0; i < listeners.size(); ++i) {
             auto const& l = listeners[i];
-            if (l.masque || (l.tun && !l.routed_tun)) continue;
+            if (l.tun && !l.routed_tun) continue;
             bool ok = false;
             if (l.routed_tun) ok = tun.queue_outbound_probe(i, probe);
             else if (l.hy2) ok = hy2.queue_outbound_probe(i, probe);

@@ -10,12 +10,15 @@ import platform.platform_defaults;
 
 namespace platform {
     namespace {
-        auto disable_udp_connreset(int fd) noexcept -> void {
-            if (fd < 0) return;
-            BOOL enable = FALSE;
-            DWORD returned = 0;
-            (void)::WSAIoctl(static_cast<SOCKET>(fd), SIO_UDP_CONNRESET, &enable, sizeof(enable),
-                             nullptr, 0, &returned, nullptr, nullptr);
+        auto socket_is_ipv6(int fd, bool fallback_ipv6) noexcept -> bool {
+            WSAPROTOCOL_INFOW info{};
+            int len = static_cast<int>(sizeof(info));
+            if (::getsockopt(static_cast<SOCKET>(fd), SOL_SOCKET, SO_PROTOCOL_INFOW,
+                reinterpret_cast<char*>(&info), &len) == 0) {
+                if (info.iAddressFamily == AF_INET6) return true;
+                if (info.iAddressFamily == AF_INET) return false;
+            }
+            return fallback_ipv6;
         }
 
         auto bind_interface_non_linux(int fd, std::string_view name, std::uint32_t index,
@@ -36,6 +39,14 @@ namespace platform {
                 return {static_cast<int>(::WSAGetLastError()), std::system_category()};
             return {};
         }
+    }
+
+    auto disable_udp_connreset(int fd) noexcept -> void {
+        if (fd < 0) return;
+        BOOL enable = FALSE;
+        DWORD returned = 0;
+        (void)::WSAIoctl(static_cast<SOCKET>(fd), SIO_UDP_CONNRESET, &enable, sizeof(enable),
+                         nullptr, 0, &returned, nullptr, nullptr);
     }
 
     namespace socket_detail {
@@ -76,10 +87,20 @@ namespace platform {
         if (datagram) disable_udp_connreset(fd);
         if (options.routing_mark || !options.network_namespace.empty())
             return std::make_error_code(std::errc::operation_not_supported);
+        bool const fallback_ipv6 = options.inet6_bind_address.has_value() && !options.inet4_bind_address.has_value();
         auto name = options.interface_name();
         if (!name.empty() || options.interface_index) {
-            bool ipv6 = options.inet6_bind_address.has_value() && !options.inet4_bind_address.has_value();
+            bool const ipv6 = socket_is_ipv6(fd, fallback_ipv6);
             if (auto error = bind_interface_non_linux(fd, name, options.interface_index, ipv6)) return error;
+        }
+        if (datagram && options.udp_fragment) {
+#if defined(IP_DONTFRAG) && defined(IPV6_DONTFRAG)
+            bool const ipv6 = socket_is_ipv6(fd, fallback_ipv6);
+            DWORD dval = *options.udp_fragment ? 0u : 1u;
+            if (::setsockopt(static_cast<SOCKET>(fd), ipv6 ? IPPROTO_IPV6 : IPPROTO_IP,
+                ipv6 ? IPV6_DONTFRAG : IP_DONTFRAG, reinterpret_cast<char const*>(&dval), sizeof(dval)) != 0)
+                return {static_cast<int>(::WSAGetLastError()), std::system_category()};
+#endif
         }
         if (auto error = invoke_protect_fd(fd)) return error;
         return options.protect_path.empty() ? std::error_code{} : std::make_error_code(std::errc::operation_not_supported);
@@ -143,5 +164,4 @@ namespace platform {
         (void)::setsockopt(static_cast<SOCKET>(fd), IPPROTO_TCP, TCP_NODELAY,
             reinterpret_cast<char const*>(&one), sizeof(one));
     }
-    auto enable_tcp_quickack(int) noexcept -> void {}
 }

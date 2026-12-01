@@ -3,6 +3,7 @@ import std;
 import crypto;
 import state.snapshot;
 import state.file;
+import state.serde;
 
 namespace state {
     namespace {
@@ -13,52 +14,22 @@ namespace state {
             return std::ranges::none_of(value, [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
         }
 
-        auto append(Bytes& bytes, std::uint64_t value, std::size_t size) -> void {
-            for (std::size_t i = 0; i < size; ++i) {
-                bytes.push_back(static_cast<std::byte>(value & 0xff));
-                value >>= 8;
-            }
-        }
-
-        auto append(Bytes& bytes, std::string_view value) -> void {
-            append(bytes, value.size(), 2);
+        auto append_text(Bytes& bytes, std::string_view value) -> void {
+            append_le(bytes, value.size(), 2);
             bytes.append_range(std::as_bytes(std::span(value)));
         }
 
-        struct Reader {
-            std::span<std::byte const> rest;
-            bool bad = false;
+        auto read_text(Reader& source) -> std::string {
+            auto part = source.take(source.number(2));
+            if (part.empty()) return {};
+            return {reinterpret_cast<char const*>(part.data()), part.size()};
+        }
 
-            auto take(this Reader& self, std::size_t size) noexcept -> std::span<std::byte const> {
-                if (size > self.rest.size()) {
-                    self.bad = true;
-                    return {};
-                }
-                auto part = self.rest.first(size);
-                self.rest = self.rest.subspan(size);
-                return part;
-            }
-
-            auto number(this Reader& self, std::size_t size) noexcept -> std::uint64_t {
-                auto part = self.take(size);
-                std::uint64_t value = 0;
-                for (auto byte : part | std::views::reverse)
-                    value = (value << 8) | std::to_integer<unsigned>(byte);
-                return value;
-            }
-
-            auto text(this Reader& self) -> std::string {
-                auto part = self.take(self.number(2));
-                if (part.empty()) return {};
-                return {reinterpret_cast<char const*>(part.data()), part.size()};
-            }
-
-            auto hash(this Reader& self) noexcept -> Fingerprint {
-                Fingerprint result{};
-                std::ranges::copy(self.take(result.size()), result.begin());
-                return result;
-            }
-        };
+        auto read_hash(Reader& source) noexcept -> Fingerprint {
+            Fingerprint result{};
+            std::ranges::copy(source.take(result.size()), result.begin());
+            return result;
+        }
 
         auto fresh_epoch() noexcept -> std::expected<std::uint64_t, StateError> {
             std::array<std::uint8_t, 8> raw{};
@@ -84,20 +55,20 @@ namespace state {
 
     auto encode_rulesets(std::span<RulesetRow const> rows) -> Bytes {
         Bytes bytes;
-        append(bytes, rows.size(), 2);
+        append_le(bytes, rows.size(), 2);
         for (auto const& [key, meta] : rows) {
-            append(bytes, key.canonical_url);
-            append(bytes, std::to_underlying(key.format), 1);
-            append(bytes, key.parser_version, 4);
+            append_text(bytes, key.canonical_url);
+            append_le(bytes, std::to_underlying(key.format), 1);
+            append_le(bytes, key.parser_version, 4);
             bytes.append_range(key.scope);
-            append(bytes, meta.etag);
-            append(bytes, meta.last_modified);
-            append(bytes, meta.response_target);
+            append_text(bytes, meta.etag);
+            append_text(bytes, meta.last_modified);
+            append_text(bytes, meta.response_target);
             bytes.append_range(meta.content_blake3);
             bytes.append_range(meta.content_sha256);
-            append(bytes, meta.fetched_at, 8);
-            append(bytes, meta.expires_at, 8);
-            append(bytes, meta.size_bytes, 4);
+            append_le(bytes, meta.fetched_at, 8);
+            append_le(bytes, meta.expires_at, 8);
+            append_le(bytes, meta.size_bytes, 4);
         }
         return bytes;
     }
@@ -127,16 +98,16 @@ namespace state {
         std::unordered_set<std::size_t, RowKeyHash, RowKeyEq> seen(0, RowKeyHash{&rows}, RowKeyEq{&rows});
         seen.reserve(size);
         for (std::size_t n = 0; n < size; ++n) {
-            RulesetKey key{source.text(), static_cast<RuleFormat>(source.number(1)),
-                static_cast<std::uint32_t>(source.number(4)), source.hash()};
-            RulesetMetadata meta{source.text(), source.text(), source.text(), source.hash(), source.hash(),
+            RulesetKey key{read_text(source), static_cast<RuleFormat>(source.number(1)),
+                static_cast<std::uint32_t>(source.number(4)), read_hash(source)};
+            RulesetMetadata meta{read_text(source), read_text(source), read_text(source), read_hash(source), read_hash(source),
                 source.number(8), source.number(8), static_cast<std::uint32_t>(source.number(4))};
-            if (source.bad || !valid_rule_key(key) || !valid_rule_metadata(meta))
+            if (source.invalid || !valid_rule_key(key) || !valid_rule_metadata(meta))
                 return std::unexpected(StateError{Stage::format});
             rows.push_back({std::move(key), std::move(meta)});
             if (!seen.insert(n).second) return std::unexpected(StateError{Stage::format});
         }
-        if (source.bad || !source.rest.empty()) return std::unexpected(StateError{Stage::format});
+        if (!source.complete()) return std::unexpected(StateError{Stage::format});
         return rows;
     }
 

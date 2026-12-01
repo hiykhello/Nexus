@@ -166,30 +166,31 @@ def scenario(workers, mode="success", ipv6=False, named_config=False, strategy=N
         config = pathlib.Path(tmp) / "proxy.kdl"
         if mode == "block":
             (pathlib.Path(tmp) / "blocked.kdl").write_text('schema-version 2\nkind "predicate"\nrule type="ip-cidr" value="127.0.0.0/8"\n')
-        routing = ('outbound "reject" type="block"\nrouting { rulesets { blocked path="blocked.kdl" format="kdl"; }; '
+        extra_outbound = '  outbound "reject" type="block"\n' if mode == "block" else ''
+        routing = ('routing { rulesets { blocked path="blocked.kdl" format="kdl"; }; '
                    'rules { - rule-set="blocked" to="reject"; }; final "direct"; }') if mode == "block" else 'routing { final "direct"; }'
         if named_config == "tcp":
-            dns_config = f'dns {{ server "tcp" type="tcp" host="{host}" port={dns.getsockname()[1]}; }}'
+            dns_config = f'dns {{ servers {{ server "tcp" type="tcp" host="{host}" port={dns.getsockname()[1]}; }}; }}'
         elif named_config is True:
-            dns_config = (f'dns {{ server "unused" type="udp" host="127.0.0.2"; '
-                          f'server "chosen" type="udp" host="{host}" port={dns.getsockname()[1]}; final "chosen"; }}')
+            dns_config = (f'dns {{ servers {{ server "unused" type="udp" host="127.0.0.2"; '
+                          f'server "chosen" type="udp" host="{host}" port={dns.getsockname()[1]}; }}; final "chosen"; }}')
         elif named_config == "local":
-            dns_config = 'dns { server "unused" type="udp" host="127.0.0.2"; server "system" type="local"; final "system"; }'
+            dns_config = 'dns { servers { server "unused" type="udp" host="127.0.0.2"; server "system" type="local"; }; final "system"; }'
         else:
-            dns_config = f'dns {{ server "up" type="udp" host="{host}" port={dns.getsockname()[1]}; final "up"; }}'
+            dns_config = f'dns {{ servers {{ server "up" type="udp" host="{host}" port={dns.getsockname()[1]}; }}; final "up"; }}'
         if strategy:
             server = ('server "chosen" type="local"' if named_config == "local" else
                       f'server "chosen" type="{"tcp" if named_config == "tcp" else "udp"}" host="{host}" port={dns.getsockname()[1]}')
-            dns_config = f'dns {{ {server}; strategy "{strategy}"; }}'
+            dns_config = f'dns {{ servers {{ {server}; }}; strategy "{strategy}"; }}'
         if bootstrap == "chain":
             leaf_type = "tcp" if named_config == "tcp" else "udp"
-            dns_config = (f'dns {{ server "leaf" type="{leaf_type}" host="leaf.test" port={dns.getsockname()[1]} domain-resolver="middle"; '
+            dns_config = (f'dns {{ servers {{ server "leaf" type="{leaf_type}" host="leaf.test" port={dns.getsockname()[1]} domain-resolver="middle"; '
                           f'server "middle" type="udp" host="middle.test" port={dns.getsockname()[1]} domain-resolver="root"; '
-                          f'server "root" type="udp" host="{host}" port={dns.getsockname()[1]}; '
+                          f'server "root" type="udp" host="{host}" port={dns.getsockname()[1]}; }}; '
                           + (f'strategy "{strategy}"; ' if strategy else '') + '}')
         elif bootstrap == "local":
-            dns_config = (f'dns {{ server "leaf" type="udp" host="localhost" port={dns.getsockname()[1]} domain-resolver="root"; '
-                          'server "root" type="local"; }')
+            dns_config = (f'dns {{ servers {{ server "leaf" type="udp" host="localhost" port={dns.getsockname()[1]} domain-resolver="root"; '
+                          'server "root" type="local"; }; }')
         if disable_cache:
             if not dns_config.startswith("dns {"):
                 raise RuntimeError("disable-cache requires a DNS block")
@@ -198,11 +199,15 @@ def scenario(workers, mode="success", ipv6=False, named_config=False, strategy=N
 role "client"
 workers {workers}
 {dns_config}
-inbound "local" type="socks5" {{
-  listen host="127.0.0.1" port={port}
-  authentication "none"
+inbounds {{
+  inbound "local" type="socks5" {{
+    listen host="127.0.0.1" port={port}
+    authentication "none"
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+{extra_outbound}}}
 {routing}
 ''')
         env = os.environ.copy()

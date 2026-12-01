@@ -25,10 +25,16 @@ def main(binary, fixture=None):
         def configure(protocol, limit=200000, timeout=1700, header=""):
             config.write_text(f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "physical" type="direct" {{ inet4-bind-address "127.0.0.2"; }}
+}}
 dns {{
-  server "bootstrap" type="udp" host="127.0.0.1" port={dns.port}
+  servers {{
+    server "bootstrap" type="udp" host="127.0.0.1" port={dns.port}
+  }}
   final "bootstrap"
   strategy "ipv4_only"
 }}

@@ -26,7 +26,9 @@ inbounds {{
  socks5 "local" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}
  shadowsocks "ss" {{ listen host="127.0.0.1" port={ss_port}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'key'}"; }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ rulesets {{ "block" path="block.kdl" format="kdl"; }}; rules sniff-timeout-ms=100 unknown="skip" udp=#true {{ - action="sniff"; - action="reject" rule-set="block" domain-source="sniffed"; - action="route" outbound="direct"; }}; final "direct"; }}
 ''')
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as origin:

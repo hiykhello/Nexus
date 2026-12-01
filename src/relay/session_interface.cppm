@@ -93,15 +93,6 @@ namespace relay {
         [[nodiscard]] auto process_path_view() const noexcept -> std::string_view {
             return extras ? std::string_view(extras->process_path) : std::string_view{};
         }
-        [[nodiscard]] auto source_user_view() const noexcept -> std::string_view {
-            return extras ? std::string_view(extras->source_user) : std::string_view{};
-        }
-        [[nodiscard]] auto package_name_view() const noexcept -> std::string_view {
-            return extras ? std::string_view(extras->package_name) : std::string_view{};
-        }
-        [[nodiscard]] auto process_paths_span() const noexcept -> std::span<std::string const> {
-            return extras ? std::span<std::string const>(extras->process_paths) : std::span<std::string const>{};
-        }
         [[nodiscard]] auto direct_shaping_pending() const noexcept -> bool {
             return extras && extras->direct_shaping.pending();
         }
@@ -195,11 +186,6 @@ namespace relay {
         // their own routes. The caller owns this slot until the session ends.
         net::UdpEndpoint* physical_peer = nullptr;
         auto record_physical_peer(io::endpoint const& endpoint) noexcept -> void;
-        auto process_metadata() const noexcept -> std::optional<std::string_view> {
-            auto path = process_path_view();
-            if (path.empty()) return {};
-            return path;
-        }
         SessionQuota* splice_pipes = nullptr;
         DirectBufferPool* direct_buffers = nullptr;
         SplicePipePool* splice_pipe_pool = nullptr;

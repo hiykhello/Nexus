@@ -85,7 +85,10 @@ export namespace shadowsocks::detail {
 #endif
             auto const& cancellation = owner.receive_stops_[index];
             while (!cancellation.stop_requested() && owner.ingress_ && owner.ingress_->generation() < owner.generation_) {
-                auto [error] = co_await udp_io::delay(std::chrono::milliseconds(2));
+                auto& event = owner.ingress_->generation_event();
+                event.clear();
+                if (owner.ingress_->generation() >= owner.generation_) break;
+                auto [error] = co_await event.wait();
                 if (error && !cancellation.stop_requested()) { owner.stop(); co_return; }
             }
             while (!cancellation.stop_requested()) {
@@ -155,6 +158,9 @@ export namespace shadowsocks::detail {
                 }
             }
             if (auto error = socket.open(endpoint.address().family())) return std::unexpected(error);
+            if (endpoint.address().is_v6()) {
+                if (auto error = socket.set_option(corosio::socket_option::v6_only(true))) return std::unexpected(error);
+            }
             if (auto error = socket.bind(endpoint)) return std::unexpected(error);
             return true;
         }

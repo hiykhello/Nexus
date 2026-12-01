@@ -97,7 +97,6 @@ namespace relay {
             ~RelayHooks() { nexus_test_vless_relay_frame_exit(); }
 #endif
         };
-#ifdef NEXUS_ENABLE_SOCKS_UDP
         struct MuxStream {
             Session& session; Incoming* incoming; VisionIncoming* vision;
             auto read(std::span<std::uint8_t> bytes) -> capy::task<std::expected<std::size_t,int>> {
@@ -149,7 +148,6 @@ namespace relay {
             try { (void)co_await capy::when_all(net::stream_datagrams::tasks(state)); }
             catch (...) { session.close(); state.cancel(); throw; }
         }
-#endif
         auto establish(Session& session,corosio::io_context& context,OwnedProfile const& owned,
                        std::shared_ptr<memory::Budget> budget,std::uint64_t start,std::uint64_t deadline)
             -> capy::task<std::optional<tls::detail::ServerAsyncResult>> {
@@ -219,11 +217,9 @@ namespace relay {
                 (void)connection.try_enable_ktls(tls::ApplicationRole::server);
 #endif
             auto state=vision ? profile.vision_handshake() : profile.vless_handshake(); if (!state) { fail(); co_return; }
-#ifdef NEXUS_ENABLE_SOCKS_UDP
             if (!vision && (!session.ordered_tcp || session.ordered_tcp->udp) && !state->allow_udp()) {
                 fail(); co_return;
             }
-#endif
             std::unique_ptr<Incoming> incoming;
             std::unique_ptr<VisionIncoming> vision_incoming;
             if (vision) vision_incoming=std::make_unique<VisionIncoming>(session.client,connection,std::move(*state));
@@ -234,9 +230,7 @@ namespace relay {
                 auto upgraded=co_await incoming->upgrade(*owned.transport,limit);
                 if (!upgraded || session.closed) { fail(); co_return; }
             }
-#ifdef NEXUS_ENABLE_SOCKS_UDP
             if (!(vision ? vision_incoming->allow_mux() : incoming->allow_mux())) { fail(); co_return; }
-#endif
             auto header=vision ? co_await vision_incoming->read_header() : co_await incoming->read_header(request_limit);
             if (!header || session.closed) { fail(); co_return; }
             if (!owned.names.empty()) {
@@ -247,7 +241,6 @@ namespace relay {
                 }
             }
             if (std::holds_alternative<vless::UserId>(*header)) {
-#ifdef NEXUS_ENABLE_SOCKS_UDP
                 auto accepted=vision ? co_await vision_incoming->complete_dial(true) : co_await incoming->complete_dial(true,request_limit);
                 if (!accepted || session.closed) { fail(); co_return; }
                 session.relaying=true; session.touched=Clock::now();
@@ -258,17 +251,12 @@ namespace relay {
                 try { (void)co_await capy::when_all(vless_mux::read(session,mux),vless_mux::poll(session,mux),vless_mux::timeout(session,mux,resolver)); }
                 catch (...) { mux.cancel(); }
                 fail(); co_return;
-#else
-                fail(); co_return;
-#endif
             }
             auto request=std::get_if<vless::TcpRequest>(&*header);
-#ifdef NEXUS_ENABLE_SOCKS_UDP
             if (request->command==vless::TargetCommand::udp) {
                 co_await serve_udp(session,context,policy,*incoming,*request,limit);
                 fail(); co_return;
             }
-#endif
             if (!vision && request->command==vless::TargetCommand::tcp && owned.multiplex && owned.multiplex->enabled &&
                 request->kind==vless::AddressKind::domain &&
                 mux::sing::is_mux_destination(

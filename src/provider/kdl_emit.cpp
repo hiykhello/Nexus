@@ -13,30 +13,6 @@ namespace provider {
                    m == "2022-blake3-chacha20-poly1305";
         }
 
-        auto normalize_sha256_pin(std::string_view pin) -> std::optional<std::string> {
-            auto s = trim(pin);
-            if (s.size() == 64 && std::ranges::all_of(s, [](char c) { return hex_val(c) >= 0; }))
-                return lower_ascii(s);
-            if (s.size() == 95) {
-                for (std::size_t i = 0; i < 32; ++i) {
-                    if (hex_val(s[i * 3]) < 0 || hex_val(s[i * 3 + 1]) < 0) return std::nullopt;
-                    if (i < 31 && s[i * 3 + 2] != ':') return std::nullopt;
-                }
-                return std::string(s);
-            }
-            return std::nullopt;
-        }
-
-        auto normalize_ssh_host_key(std::string_view raw) -> std::optional<std::string> {
-            auto s = trim(raw);
-            if (s.starts_with("SHA256:") || s.starts_with("sha256:")) {
-                auto rest = std::string(s.substr(7));
-                if (auto dec = base64_decode(rest); dec && dec->size() == 32)
-                    return "SHA256:" + rest;
-            }
-            return normalize_sha256_pin(s);
-        }
-
         auto normalize_path_leading(std::string_view p) -> std::string {
             if (p.empty()) return {};
             return p.front() == '/' ? std::string(p) : "/" + std::string(p);
@@ -47,6 +23,8 @@ namespace provider {
             os << "    tls {\n";
             os << "      server-name " << kdl_escape(p.sni.empty() ? p.host : p.sni) << '\n';
             if (allow_reality && !p.reality_public_key.empty()) {
+                if (!p.certificate_sha256.empty())
+                    return std::unexpected("cannot combine Reality with certificate-sha256 on " + p.tag);
                 auto pbk = normalize_reality_pbk(p.reality_public_key);
                 if (!pbk) return std::unexpected("invalid Reality public-key on " + p.tag);
                 os << "      reality {\n        public-key " << kdl_escape(*pbk) << '\n';
@@ -61,8 +39,13 @@ namespace provider {
             } else {
                 os << "      verify #true\n";
                 if (!fallback_ca.empty()) os << "      ca-file " << kdl_escape(fallback_ca) << '\n';
-                if (auto pin = normalize_sha256_pin(p.certificate_sha256))
-                    os << "      certificate-sha256 " << kdl_escape(*pin) << '\n';
+                if (!p.certificate_sha256.empty()) {
+                    auto pins = normalize_sha256_pins(p.certificate_sha256, p.tag, "certificate-sha256");
+                    if (!pins) return std::unexpected(pins.error());
+                    os << "      certificate-sha256";
+                    for (auto const& pin : *pins) os << ' ' << kdl_escape(pin);
+                    os << '\n';
+                }
             }
             if (!p.fingerprint.empty()) {
                 auto norm = utility::normalize_external_tls_fingerprint(p.fingerprint);
@@ -154,8 +137,11 @@ namespace provider {
     auto emit_outbound_kdl(ParsedProxy const& p, SecretWriter write_secret, std::string_view fallback_ca)
         -> std::expected<std::string, std::string> {
         if (p.host.empty() || p.port == 0) return std::unexpected("outbound missing server host or port: " + p.tag);
-        std::ostringstream os;
         auto proto_str = protocol_kdl_name(p.protocol);
+        if ((p.protocol == ProxyProtocol::shadowsocks || p.protocol == ProxyProtocol::snell ||
+             p.protocol == ProxyProtocol::wireguard) && !p.certificate_sha256.empty())
+            return std::unexpected("certificate-sha256 is not supported for " + std::string(proto_str) + " on " + p.tag);
+        std::ostringstream os;
         os << "  outbound " << kdl_escape(p.tag) << " type=" << kdl_escape(proto_str) << " {\n";
         os << "    server host=" << kdl_escape(p.host) << " port=" << p.port << '\n';
 
@@ -170,6 +156,8 @@ namespace provider {
             if (p.tls_enabled || !is_xhttp || !p.reality_public_key.empty()) {
                 if (auto ok = emit_tls_block(os, p, fallback_ca, p.transport.empty() || is_xhttp,
                         !is_vision && p.reality_public_key.empty() && !is_xhttp); !ok) return std::unexpected(ok.error());
+            } else if (!p.certificate_sha256.empty()) {
+                return std::unexpected("certificate-sha256 requires TLS on " + p.tag);
             }
             emit_transport_block(os, p, !is_vision);
             if (!is_vision && !is_xhttp) emit_multiplex_block(os, p);
@@ -252,12 +240,16 @@ namespace provider {
             if (auto ok = emit_tls_block(os, p, fallback_ca, false, false); !ok) return std::unexpected(ok.error());
             os << "    padding " << (p.padding ? "#true" : "#false") << '\n';
         } else if (p.protocol == ProxyProtocol::ssh) {
-            auto fp = normalize_ssh_host_key(p.certificate_sha256);
-            if (!fp) return std::unexpected("SSH requires host-key-sha256 pin (skipped " + p.tag + ")");
+            if (p.certificate_sha256.empty())
+                return std::unexpected("SSH requires host-key-sha256 pin (skipped " + p.tag + ")");
+            auto fps = normalize_sha256_pins(p.certificate_sha256, p.tag, "host-key-sha256");
+            if (!fps) return std::unexpected(fps.error());
             if (p.username.empty() || (p.secret.empty() && p.path.empty()))
                 return std::unexpected("SSH missing user or credential: " + p.tag);
             os << "    user " << kdl_escape(p.username) << '\n';
-            os << "    host-key-sha256 " << kdl_escape(*fp) << '\n';
+            os << "    host-key-sha256";
+            for (auto const& fp : *fps) os << ' ' << kdl_escape(fp);
+            os << '\n';
             if (!p.path.empty()) {
                 if (!p.path.contains("-----BEGIN ") || !p.path.contains('\n'))
                     return std::unexpected("rejected local private-key-file path from subscription on " + p.tag);
@@ -273,6 +265,8 @@ namespace provider {
                 p.method == "aes128-gcm@openssh.com")
                 os << "    cipher " << kdl_escape(p.method) << '\n';
         } else if (p.protocol == ProxyProtocol::socks5 || p.protocol == ProxyProtocol::http_connect) {
+            if (p.protocol == ProxyProtocol::socks5 && p.tls_enabled)
+                return std::unexpected("TLS over SOCKS5 is not supported on " + p.tag);
             if (!p.username.empty() && !p.secret.empty()) {
                 auto pf = write_secret(p.tag + "-pass", p.secret);
                 if (!pf) return std::unexpected(pf.error());
@@ -281,6 +275,8 @@ namespace provider {
             if (p.protocol == ProxyProtocol::socks5 && p.udp) os << "    udp #true\n";
             if (p.protocol == ProxyProtocol::http_connect && p.tls_enabled) {
                 if (auto ok = emit_tls_block(os, p, fallback_ca, false, false); !ok) return std::unexpected(ok.error());
+            } else if (!p.certificate_sha256.empty()) {
+                return std::unexpected("certificate-sha256 requires TLS on " + p.tag);
             }
         } else if (p.protocol == ProxyProtocol::wireguard) {
             if (p.wg_private_key.empty() || p.wg_peer_public_key.empty() ||
@@ -341,6 +337,10 @@ namespace provider {
             }
             valid_tags.insert(p.tag);
             emitted.emplace_back(p.tag, std::move(*kdl));
+        }
+        if (!doc.proxies.empty() && emitted.empty()) {
+            std::string reason = doc.warnings.empty() ? "no valid proxies could be emitted" : doc.warnings.back();
+            return std::unexpected("failed to import any valid proxy: " + reason);
         }
         if (any_insecure)
             doc.warnings.push_back("upstream skip-cert-verify/insecure was upgraded to verified TLS (specify --ca-file or trust system CAs)");
@@ -434,6 +434,19 @@ namespace provider {
         }
         for (auto const& gk : group_kdl) out << gk;
         out << "}\n";
+
+        bool has_provider_groups = std::ranges::any_of(group_candidates, [](auto const& rg) {
+            return rg.alive && !rg.group->use_providers.empty();
+        });
+        if (emitted.empty() && !has_provider_groups) {
+            std::string reason = doc.warnings.empty() ? "no valid proxies could be emitted" : doc.warnings.back();
+            return std::unexpected("failed to import any valid proxy: " + reason);
+        }
+        if (!doc.default_outbound.empty() && doc.default_outbound != "direct" &&
+            doc.default_outbound != "block" && !valid_tags.contains(doc.default_outbound)) {
+            std::string reason = doc.warnings.empty() ? "outbound was not emitted" : doc.warnings.back();
+            return std::unexpected("default outbound '" + doc.default_outbound + "' is unavailable: " + reason);
+        }
 
         std::string def_out = valid_tags.contains(doc.default_outbound) ? doc.default_outbound :
             (group_names.contains(def_group) ? def_group : (emitted.empty() ? "direct" : emitted.front().first));

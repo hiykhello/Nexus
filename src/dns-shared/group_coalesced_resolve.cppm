@@ -18,7 +18,6 @@ export namespace dns_shared {
         FlightOwner<Cache>& owner_;
         FlightOperation<Cache> flight_;
         io::io_context& context_;
-        d::detail::BasicRefreshOwner<Cache>* refresh_;
         std::optional<d::detail::AddressResolver> direct_;
         bool coordinated_refresh_ = false, started_ = false, canceled_ = false;
         static auto now_ms() noexcept -> std::uint64_t {
@@ -32,12 +31,9 @@ export namespace dns_shared {
         }
     public:
         CoalescedCachedResolver(io::io_context& context, Cache& cache, typename Cache::Reader* reader,
-                                FlightGroup& group, FlightOwner<Cache>& owner,
-                                d::detail::BasicRefreshOwner<Cache>* refresh = nullptr, bool coordinated_refresh = false)
+                                FlightGroup& group, FlightOwner<Cache>& owner, bool coordinated_refresh = false)
             : cache_(cache), reader_(reader), group_(group), owner_(owner), flight_(group, owner),
-              context_(context), refresh_(refresh), coordinated_refresh_(coordinated_refresh) {
-            if (refresh_ && coordinated_refresh_) throw std::invalid_argument("conflicting refresh owners");
-        }
+              context_(context), coordinated_refresh_(coordinated_refresh) {}
         CoalescedCachedResolver(CoalescedCachedResolver const&) = delete;
         auto cancel() noexcept -> void {
             canceled_ = true;
@@ -62,12 +58,11 @@ export namespace dns_shared {
                 if (entry.negative) return std::unexpected(*entry.negative == d::NegativeKind::name_not_found ?
                     Error::name_not_found : Error::no_data);
             }
-            if ((refresh_ && !key.subnet && !key.protection) || coordinated_refresh_) {
+            if (coordinated_refresh_) {
                 auto stale = reader_ ? cache_.lookup_stale(key.cache, now, *reader_) : cache_.lookup_stale(key.cache, now);
                 if (stale && *stale) {
                     try {
-                        if (refresh_) (void)refresh_->start(key.cache, key.upstream, key.tcp, key.edns);
-                        else (void)owner_.start_refresh(key);
+                        (void)owner_.start_refresh(key);
                     } catch (...) {}
                     return std::move((**stale).answer);
                 }
@@ -114,7 +109,6 @@ export namespace dns_shared {
         typename Cache::Reader* reader_;
         FlightGroup& group_;
         FlightOwner<Cache>& owner_;
-        d::detail::BasicRefreshOwner<Cache>* refresh_;
         std::optional<CoalescedCachedResolver<Cache>> active_;
         d::detail::AddressStrategy strategy_;
         bool tcp_, edns_, coordinated_refresh_, started_ = false, canceled_ = false;
@@ -125,15 +119,13 @@ export namespace dns_shared {
         CoalescedDualResolver(io::io_context& context, Cache& cache, typename Cache::Reader* reader,
                               FlightGroup& group, FlightOwner<Cache>& owner, d::detail::AddressStrategy strategy,
                               bool tcp = false, bool disable_cache = false, bool edns = false,
-                              d::detail::BasicRefreshOwner<Cache>* refresh = nullptr, bool coordinated_refresh = false,
+                              bool coordinated_refresh = false,
                               std::optional<d::detail::FamilyCachePolicy> cache_policy = {}, std::optional<d::ClientSubnet> subnet = {},
                               std::shared_ptr<d::detail::ProtectedQuery const> protection = {})
-            : context_(context), cache_(cache), reader_(reader), group_(group), owner_(owner), refresh_(refresh),
+            : context_(context), cache_(cache), reader_(reader), group_(group), owner_(owner),
               strategy_(strategy), tcp_(tcp), edns_(edns), coordinated_refresh_(coordinated_refresh), subnet_(subnet),
               disable_cache_(cache_policy.value_or(d::detail::FamilyCachePolicy{disable_cache, disable_cache})),
-              protection_(std::move(protection)) {
-            if (refresh_ && coordinated_refresh_) throw std::invalid_argument("conflicting refresh owners");
-        }
+              protection_(std::move(protection)) {}
         CoalescedDualResolver(CoalescedDualResolver const&) = delete;
         auto cancel() noexcept -> void { canceled_ = true; if (active_) active_->cancel(); }
     private:
@@ -151,17 +143,14 @@ export namespace dns_shared {
                 if (entry.negative) return std::unexpected(*entry.negative == d::NegativeKind::name_not_found ?
                     Error::name_not_found : Error::no_data);
             }
-            if ((refresh_ && !subnet_ && !protection_) || coordinated_refresh_) {
+            if (coordinated_refresh_) {
                 auto stale = reader_ ? cache_.lookup_stale(ck, now, *reader_) : cache_.lookup_stale(ck, now);
                 if (stale && *stale) {
                     try {
-                        if (refresh_) (void)refresh_->start(ck, upstream, tcp_, edns_);
-                        else {
-                            FlightGroup::Key key{std::move(ck), upstream, tcp_, edns_, true};
-                            key.subnet = subnet_;
-                            key.protection = protection_;
-                            (void)owner_.start_refresh(std::move(key));
-                        }
+                        FlightGroup::Key key{std::move(ck), upstream, tcp_, edns_, true};
+                        key.subnet = subnet_;
+                        key.protection = protection_;
+                        (void)owner_.start_refresh(std::move(key));
                     } catch (...) {}
                     return std::move((**stale).answer);
                 }
@@ -212,7 +201,7 @@ export namespace dns_shared {
                 if (auto hit = try_lookup_one(upstream, view, name, types[i], iter_now)) {
                     result = std::move(*hit);
                 } else {
-                    active_.emplace(context_, cache_, reader_, group_, owner_, refresh_, coordinated_refresh_);
+                    active_.emplace(context_, cache_, reader_, group_, owner_, coordinated_refresh_);
                     FlightGroup::Key key{{view, name, types[i]}, upstream, tcp_, edns_, !disable_cache_[types[i] == 1 ? 0 : 1]};
                     key.subnet = subnet_;
                     key.protection = protection_;

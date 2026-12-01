@@ -35,8 +35,12 @@ def main(binary, fixture, enabled=True):
         config = root / "config.kdl"
         template = f'''schema-version 1
 role "client"
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
-outbound "direct" type="direct"
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{
     rulesets {{
         DOMAIN_SET
@@ -119,7 +123,9 @@ inbounds {
     socket-mark 43
   }
 }
-outbound "physical" type="direct"
+outbounds {
+  outbound "physical" type="direct"
+}
 routing {
   rulesets { quic path="quic.kdl" format="kdl"; }
   rules sniff-timeout-ms=200 unknown="skip" udp=#true {

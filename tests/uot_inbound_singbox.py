@@ -48,9 +48,11 @@ with tempfile.TemporaryDirectory(prefix="nexus-uot-inbound-") as directory:
 role "server"
 workers 2
 inbounds {{ shadowsocks "ss" {{ listen host="127.0.0.1" port={ssport}; method "2022-blake3-aes-128-gcm"; key-file "{root/'key'}"; }} }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
-{edge}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+  {edge}
+}}
 routing {{ final "{'edge' if chain else 'direct'}"; }}
 ''')
     config={"log":{"level":"error"},"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":socksport}],

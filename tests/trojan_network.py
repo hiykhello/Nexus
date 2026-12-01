@@ -293,13 +293,17 @@ def cross_protocols(root, workers):
             config.write_text(f'''schema-version 1
 role "server"
 workers {workers}
-inbound "trojan" type="trojan" {{ listen host="127.0.0.1" port={front};
- authentication {{ user "bob" password-file="{root / 'bob'}"; }}
- tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }} }}
-inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={ss_front}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'psk'}"; }}
-outbound "direct" type="direct"
-outbound "edge" {edge}
-dns {{ server "remote" type="udp" host="127.0.0.1" port={dns.port}; }}
+inbounds {{
+  inbound "trojan" type="trojan" {{ listen host="127.0.0.1" port={front};
+   authentication {{ user "bob" password-file="{root / 'bob'}"; }}
+   tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }} }}
+  inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={ss_front}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'psk'}"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" {edge}
+}}
+dns {{ servers {{ server "remote" type="udp" host="127.0.0.1" port={dns.port}; }}; }}
 routing {{ final "edge"; }}
 ''')
             with nexus_process(binary, config, 2):
@@ -320,13 +324,17 @@ def run(root, workers):
         server.write_text(f'''schema-version 1
 role "server"
 workers {workers}
-inbound "trojan-in" type="trojan" {{
- listen host="127.0.0.1" port={front}
- authentication {{ user "alice" password-file="{root / 'alice'}"; user "bob" password-file="{root / 'bob'}"; }}
- tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+inbounds {{
+  inbound "trojan-in" type="trojan" {{
+   listen host="127.0.0.1" port={front}
+   authentication {{ user "alice" password-file="{root / 'alice'}"; user "bob" password-file="{root / 'bob'}"; }}
+   tls {{ certificate-file "{root / 'cert'}"; private-key-file "{root / 'key'}"; }}
+  }}
 }}
-outbound "direct" type="direct"
-dns {{ server "remote" type="udp" host="127.0.0.1" port={dns.port}; rule domain="blocked.test" auth-user="alice" action="reject"; }}
+outbounds {{
+  outbound "direct" type="direct"
+}}
+dns {{ servers {{ server "remote" type="udp" host="127.0.0.1" port={dns.port}; }}; rules {{ - domain="blocked.test" auth-user="alice" action="reject"; }}; }}
 routing {{ final "direct"; }}
 ''')
         with nexus_process(binary, server):
@@ -349,10 +357,14 @@ routing {{ final "direct"; }}
             local.write_text(f'''schema-version 1
 role "client"
 workers {workers}
-inbound "local" type="socks5" {{ listen host="127.0.0.1" port={socks}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "remote" type="trojan" {{ {outbound(root, front)} }}
-dns {{ server "remote" type="tcp" host="127.0.0.1" port={dns.port}; }}
+inbounds {{
+  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={socks}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "remote" type="trojan" {{ {outbound(root, front)} }}
+}}
+dns {{ servers {{ server "remote" type="tcp" host="127.0.0.1" port={dns.port}; }}; }}
 routing {{ final "remote"; }}
 ''')
             with nexus_process(binary, local):

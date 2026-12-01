@@ -23,86 +23,127 @@ import platform.udp_batch;
 export namespace net {
     using DatagramClock=std::chrono::steady_clock;
     using DatagramDeadline=std::optional<DatagramClock::time_point>;
+    inline constexpr int kWsaMsgSize = 10040;
+#if defined(_WIN32)
+    static_assert(kWsaMsgSize == WSAEMSGSIZE);
+#endif
+    // Matches POSIX EMSGSIZE and raw Windows WSAEMSGSIZE (10040) on toolchains
+    // where std::system_category() does not map WSA codes to std::errc.
+    [[nodiscard]] inline auto is_message_size_error(std::error_code const& error) noexcept -> bool {
+        return error && (error == std::errc::message_size ||
+            (error.category() == std::system_category() && error.value() == kWsaMsgSize));
+    }
     enum class DatagramError { canceled,deadline,receive,send,short_send,invalid_output,expiry_stalled,allocation,callback,already_started };
     struct DatagramFailure { DatagramError code; std::error_code system{}; };
     struct DatagramOutput { corosio::endpoint peer; std::size_t size=0; std::uint64_t token=0; bool mtu_probe=false,mtu_recoverable=false; };
+    struct DatagramBatchOutput { corosio::endpoint peer; std::size_t total_size=0; std::uint16_t segment_size=0; std::uint64_t token=0; bool mtu_probe=false,mtu_recoverable=false; };
+    namespace datagram_detail {
+        struct Slab { std::unique_ptr<std::uint8_t[]> data; std::size_t cap=0; bool in_use=false; };
+        struct SlabLease {
+            std::uint8_t* data=nullptr; bool* flag=nullptr;
+            SlabLease(std::uint8_t* d=nullptr,bool* f=nullptr) noexcept : data(d),flag(f) {}
+            ~SlabLease() { release(); }
+            SlabLease(SlabLease const&)=delete;
+            auto operator=(SlabLease const&) -> SlabLease& = delete;
+            SlabLease(SlabLease&& o) noexcept : data(std::exchange(o.data,nullptr)),flag(std::exchange(o.flag,nullptr)) {}
+            auto release() noexcept -> void { if (flag) { *flag=false; flag=nullptr; } data=nullptr; }
+            explicit operator bool() const noexcept { return data!=nullptr; }
+        };
+        inline auto acquire_slab(Slab& slab,std::size_t required) noexcept -> SlabLease {
+            if (slab.in_use) return {};
+            if (slab.cap<required) {
+                auto* fresh=new (std::nothrow) std::uint8_t[required];
+                if (!fresh) return {};
+                slab.data.reset(fresh); slab.cap=required;
+            }
+            slab.in_use=true; return {slab.data.get(),&slab.in_use};
+        }
+        inline auto recv_batch_slab(std::size_t required) noexcept -> SlabLease { thread_local Slab slab; return acquire_slab(slab,required); }
+        inline auto send_batch_slab(std::size_t required) noexcept -> SlabLease { thread_local Slab slab; return acquire_slab(slab,required); }
+        inline auto sockaddr_to_endpoint(sockaddr_storage const& storage,socklen_t len) noexcept -> std::optional<corosio::endpoint> {
+            if (storage.ss_family==AF_INET && len>=static_cast<socklen_t>(sizeof(sockaddr_in))) {
+                sockaddr_in addr{}; std::memcpy(&addr,&storage,sizeof(addr));
+                corosio::ipv4_address::bytes_type b{}; std::memcpy(b.data(),&addr.sin_addr,4);
+                return corosio::endpoint(corosio::ipv4_address(b),platform::net_to_host16(addr.sin_port));
+            }
+            if (storage.ss_family==AF_INET6 && len>=static_cast<socklen_t>(sizeof(sockaddr_in6))) {
+                sockaddr_in6 addr{}; std::memcpy(&addr,&storage,sizeof(addr));
+                corosio::ipv6_address::bytes_type b{}; std::memcpy(b.data(),&addr.sin6_addr,16);
+                return corosio::endpoint(corosio::ipv6_address(b),platform::net_to_host16(addr.sin6_port));
+            }
+            return std::nullopt;
+        }
+        inline auto endpoint_to_sockaddr(corosio::endpoint const& ep,sockaddr_storage& storage) noexcept -> socklen_t {
+            storage={};
+            if (ep.address().is_v6()) {
+                sockaddr_in6 addr{}; addr.sin6_family=AF_INET6; addr.sin6_port=platform::host_to_net16(ep.port());
+                auto v6=ep.address().to_v6(); auto b=v6.to_bytes();
+                std::memcpy(&addr.sin6_addr,b.data(),16); addr.sin6_scope_id=static_cast<std::uint32_t>(v6.scope_id());
+                std::memcpy(&storage,&addr,sizeof(addr)); return static_cast<socklen_t>(sizeof(addr));
+            }
+            sockaddr_in addr{}; addr.sin_family=AF_INET; addr.sin_port=platform::host_to_net16(ep.port());
+            auto b=ep.address().to_v4().to_bytes(); std::memcpy(&addr.sin_addr,b.data(),4);
+            std::memcpy(&storage,&addr,sizeof(addr)); return static_cast<socklen_t>(sizeof(addr));
+        }
+    }
     // One executor, one borrowed concrete UDP socket and one typed protocol.
     // Protocol request_stop gates business only; stop/drain may delete native
     // transport and H3 only after all three persistent tasks have joined.
     template<class Protocol,class Socket=corosio::udp_socket,
-        std::size_t ReceiveCapacity=65536,std::size_t SendCapacity=1500>
+        std::size_t ReceiveCapacity=4096,std::size_t SendCapacity=1500>
     class DatagramDriver {
         static_assert(ReceiveCapacity && ReceiveCapacity<=65536 && SendCapacity && SendCapacity<=65535);
     public:
         using Failure=std::variant<DatagramFailure,typename Protocol::Failure>;
     private:
-        static constexpr std::size_t kRecvBatch = 16;
-        static constexpr std::size_t kMaxSyncSendBurst = 32;
-        static auto sockaddr_to_endpoint(sockaddr_storage const& storage, socklen_t len) noexcept
-            -> std::optional<corosio::endpoint> {
-            if (storage.ss_family == AF_INET && len >= static_cast<socklen_t>(sizeof(sockaddr_in))) {
-                sockaddr_in addr{};
-                std::memcpy(&addr, &storage, sizeof(addr));
-                corosio::ipv4_address::bytes_type b{};
-                std::memcpy(b.data(), &addr.sin_addr, 4);
-                return corosio::endpoint(corosio::ipv4_address(b), platform::net_to_host16(addr.sin_port));
-            }
-            if (storage.ss_family == AF_INET6 && len >= static_cast<socklen_t>(sizeof(sockaddr_in6))) {
-                sockaddr_in6 addr{};
-                std::memcpy(&addr, &storage, sizeof(addr));
-                corosio::ipv6_address::bytes_type b{};
-                std::memcpy(b.data(), &addr.sin6_addr, 16);
-                return corosio::endpoint(corosio::ipv6_address(b), platform::net_to_host16(addr.sin6_port));
-            }
-            return std::nullopt;
-        }
-        static auto endpoint_to_sockaddr(corosio::endpoint const& ep, sockaddr_storage& storage) noexcept -> socklen_t {
-            storage = {};
-            if (ep.address().is_v6()) {
-                sockaddr_in6 addr{};
-                addr.sin6_family = AF_INET6;
-                addr.sin6_port = platform::host_to_net16(ep.port());
-                auto v6 = ep.address().to_v6();
-                auto b = v6.to_bytes();
-                std::memcpy(&addr.sin6_addr, b.data(), 16);
-                addr.sin6_scope_id = static_cast<std::uint32_t>(v6.scope_id());
-                std::memcpy(&storage, &addr, sizeof(addr));
-                return static_cast<socklen_t>(sizeof(addr));
-            }
-            sockaddr_in addr{};
-            addr.sin_family = AF_INET;
-            addr.sin_port = platform::host_to_net16(ep.port());
-            auto b = ep.address().to_v4().to_bytes();
-            std::memcpy(&addr.sin_addr, b.data(), 4);
-            std::memcpy(&storage, &addr, sizeof(addr));
-            return static_cast<socklen_t>(sizeof(addr));
-        }
-        static auto recv_batch_slab() -> std::pair<std::uint8_t*, bool*> {
-            thread_local std::unique_ptr<std::uint8_t[]> slab;
-            thread_local bool in_use = false;
-            if (in_use) return {nullptr, nullptr};
-            if (!slab) slab = std::make_unique_for_overwrite<std::uint8_t[]>(kRecvBatch * 65536);
-            return {slab.get(), &in_use};
-        }
+        static constexpr std::size_t kRecvBatch = 32;
+        static constexpr std::size_t kMaxSyncSendBurst = 64;
+        static constexpr std::size_t kSendBatchSlabSize = 65536;
         static auto is_transient_peer_send_error(std::error_code const& error) noexcept -> bool {
-            return error == std::errc::network_unreachable ||
-                   error == std::errc::host_unreachable ||
-                   error == std::errc::operation_not_permitted ||
-                   error == std::errc::permission_denied ||
-                   error == std::errc::message_size ||
-                   error == std::errc::connection_refused ||
-                   error == std::errc::no_buffer_space;
+            if (error == std::errc::network_unreachable || error == std::errc::host_unreachable ||
+                error == std::errc::operation_not_permitted || error == std::errc::permission_denied ||
+                is_message_size_error(error) || error == std::errc::connection_refused ||
+                error == std::errc::connection_reset || error == std::errc::no_buffer_space) return true;
+#if defined(_WIN32)
+            if (error.category() == std::system_category()) {
+                int const v = error.value();
+                return v == WSAENETUNREACH || v == WSAEHOSTUNREACH || v == WSAEACCES ||
+                       v == WSAECONNREFUSED || v == WSAECONNRESET || v == WSAENOBUFS || v == WSAENETDOWN;
+            }
+#endif
+            return false;
+        }
+        static auto is_transient_unconnected_recv_error(std::error_code const& error) noexcept -> bool {
+            if (!error) return false;
+            if (error == std::errc::connection_reset || error == std::errc::network_reset ||
+                error == std::errc::connection_refused || is_message_size_error(error)) return true;
+#if defined(_WIN32)
+            if (error.category() == std::system_category()) {
+                int const v = error.value();
+                return v == WSAECONNRESET || v == WSAENETRESET || v == WSAECONNREFUSED || v == ERROR_MORE_DATA;
+            }
+#endif
+            return false;
         }
         auto unconnected_socket() noexcept -> bool {
-#if !defined(_WIN32)
-            if constexpr (requires(Socket& s) { { s.native_handle() } -> std::same_as<int>; }) {
-                int const fd = socket_.native_handle();
+            if constexpr (requires(Socket& s) { s.native_handle(); }) {
+                auto const raw = socket_.native_handle();
+#if defined(_WIN32)
+                if (raw == static_cast<decltype(raw)>(-1)) return false;
+                auto const sock = static_cast<SOCKET>(raw);
+                if (sock == INVALID_SOCKET) return false;
+                sockaddr_storage peer{};
+                int len = static_cast<int>(sizeof(peer));
+                return ::getpeername(sock, reinterpret_cast<sockaddr*>(&peer), &len) == SOCKET_ERROR &&
+                       ::WSAGetLastError() == WSAENOTCONN;
+#else
+                int const fd = static_cast<int>(raw);
                 if (fd < 0) return false;
                 sockaddr_storage peer{};
                 socklen_t len = sizeof(peer);
                 return ::getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &len) != 0 && errno == ENOTCONN;
-            }
 #endif
+            }
             return false;
         }
         Socket& socket_;
@@ -111,6 +152,7 @@ export namespace net {
         capy::async_event write_work_,expiry_work_,changed_;
         DatagramDeadline deadline_;
         std::optional<Failure> failure_;
+        platform::UdpGsoSender gso_sender_;
         bool started_=false,running_=false,stopped_=false,finalized_=false;
         struct RunGuard {
             // One explicit activation bit shares the aligned owner pointer.
@@ -177,19 +219,20 @@ export namespace net {
                 auto [error,size]=co_await socket_.recv_from(capy::mutable_buffer(bytes.data(),bytes.size()),source);
                 auto now=DatagramClock::now();
                 if (stopped_ || expired(now)) break;
-                if (error || size>bytes.size()) { fail({DatagramError::receive,error}); break; }
+                if (error) {
+                    if (unconnected_socket() && is_transient_unconnected_recv_error(error)) continue;
+                    fail({DatagramError::receive, error}); break;
+                }
+                if (size>bytes.size()) { if (unconnected_socket()) continue; fail({DatagramError::receive,{}}); break; }
                 if (!invoke([&] { return protocol_.receive(source,std::span(bytes).first(size),now); })) break;
 #if !defined(_WIN32)
                 if constexpr (requires(Socket& s) { { s.native_handle() } -> std::same_as<int>; }) {
                     int const fd = socket_.native_handle();
                     if (!stopped_ && fd >= 0) {
-                        auto [slab, busy_flag] = recv_batch_slab();
-                        if (slab && busy_flag) {
-                            *busy_flag = true;
-                            struct BusyGuard { bool* f; ~BusyGuard() { *f = false; } } bg{busy_flag};
+                        if (auto slab = datagram_detail::recv_batch_slab(kRecvBatch * ReceiveCapacity)) {
                             std::array<platform::UdpRecvSlot, kRecvBatch> slots{};
                             for (std::size_t i = 0; i < kRecvBatch; ++i) {
-                                slots[i].data = slab + i * ReceiveCapacity;
+                                slots[i].data = slab.data + i * ReceiveCapacity;
                                 slots[i].capacity = ReceiveCapacity;
                             }
                             for (int round = 0; round < 2 && !stopped_; ++round) {
@@ -201,7 +244,7 @@ export namespace net {
                                         fail({DatagramError::receive, std::make_error_code(std::errc::message_size)});
                                         break;
                                     }
-                                    auto peer = sockaddr_to_endpoint(slots[i].peer, slots[i].peer_len);
+                                    auto peer = datagram_detail::sockaddr_to_endpoint(slots[i].peer, slots[i].peer_len);
                                     if (!peer) continue;
                                     if (!invoke([&] { return protocol_.receive(*peer, std::span(slots[i].data, slots[i].received), now); }))
                                         break;
@@ -229,6 +272,86 @@ export namespace net {
             while (!stopped_) {
                 if (sync_burst == 0) write_work_.clear();
                 if (expired(now)) break;
+#if !defined(_WIN32)
+                if constexpr (requires(Socket& s) { { s.native_handle() } -> std::same_as<int>; } &&
+                              requires(std::span<std::uint8_t> sp) { protocol_.output_batch(sp, now); }) {
+                    int const fd = socket_.native_handle();
+                    if (fd >= 0 && sync_burst < kMaxSyncSendBurst) {
+                        if (auto slab = datagram_detail::send_batch_slab(kSendBatchSlabSize)) {
+                            std::optional<DatagramBatchOutput> batch;
+                            if (!invoke([&] -> std::expected<void,typename Protocol::Failure> {
+                                auto result=protocol_.output_batch(std::span(slab.data,kSendBatchSlabSize),now);
+                                if (!result) return std::unexpected(std::move(result.error()));
+                                batch=std::move(*result); return {};
+                            })) break;
+                            if (!batch) {
+                                slab.release(); write_work_.clear(); flush_signals(); sync_burst = 0;
+                                auto [werr]=co_await write_work_.wait();
+                                if (werr && !stopped_) fail({DatagramError::canceled,werr});
+                                now = DatagramClock::now(); continue;
+                            }
+                            if (!batch->total_size || !batch->segment_size || batch->total_size>kSendBatchSlabSize || batch->segment_size>SendCapacity) {
+                                fail({DatagramError::invalid_output}); break;
+                            }
+                            sockaddr_storage ss{};
+                            auto const slen = datagram_detail::endpoint_to_sockaddr(batch->peer, ss);
+                            auto const* saddr = reinterpret_cast<sockaddr const*>(&ss);
+                            std::error_code error; std::size_t sent_bytes = 0; bool sent_sync = false;
+                            if (batch->total_size > batch->segment_size) {
+                                auto res = gso_sender_.send_segments(fd, saddr, slen, {slab.data, batch->total_size}, batch->segment_size);
+                                if (res) { sent_bytes = *res; sent_sync = (sent_bytes == batch->total_size); }
+                                else { error = res.error(); sent_sync = true; }
+                            } else {
+                                platform::UdpSendSlot slot{saddr, slen, slab.data, batch->total_size};
+                                auto res = platform::send_udp_batch(fd, std::span(&slot, 1));
+                                if (res && *res == 1) { sent_bytes = batch->total_size; sent_sync = true; }
+                                else if (!res) { error = res.error(); sent_sync = true; }
+                            }
+                            if (!sent_sync && !error) {
+                                auto const rem = batch->total_size - sent_bytes;
+                                std::unique_ptr<std::uint8_t[]> spill;
+                                if (rem <= bytes.size()) std::memcpy(bytes.data(), slab.data + sent_bytes, rem);
+                                else {
+                                    spill.reset(new (std::nothrow) std::uint8_t[rem]);
+                                    if (!spill) { fail({DatagramError::allocation}); break; }
+                                    std::memcpy(spill.get(), slab.data + sent_bytes, rem);
+                                }
+                                slab.release(); flush_signals(); sync_burst = 0;
+                                auto const* src = spill ? spill.get() : bytes.data();
+                                for (std::size_t off = 0; off < rem && !stopped_; ) {
+                                    auto const seg = std::min<std::size_t>(batch->segment_size, rem - off);
+                                    std::size_t n = 0;
+                                    std::tie(error, n) = co_await socket_.send_to(capy::const_buffer(src + off, seg), batch->peer);
+                                    if (error || n != seg) { if (!error) error = std::make_error_code(std::errc::io_error); break; }
+                                    off += n; sent_bytes += n;
+                                }
+                                now = DatagramClock::now();
+                            } else {
+                                slab.release();
+                                if (sent_sync && !error) {
+                                    ++sync_burst;
+                                    if (batch->total_size > batch->segment_size || (sync_burst & 7u) == 0u) now = DatagramClock::now();
+                                } else { sync_burst = 0; now = DatagramClock::now(); }
+                            }
+                            if (stopped_ || expired(now)) break;
+                            if constexpr (requires { protocol_.mtu_rejected(batch->token, now); }) {
+                                if (is_message_size_error(error) && !batch->mtu_probe && batch->mtu_recoverable && sent_bytes == 0) {
+                                    if (!invoke([&] { return protocol_.mtu_rejected(batch->token, now); })) break;
+                                    dirty = true; flush_signals(); continue;
+                                }
+                            }
+                            bool const drop_peer_error = error && (
+                                (batch->mtu_probe && is_message_size_error(error)) ||
+                                (unconnected_socket() && is_transient_peer_send_error(error)));
+                            if (error && !drop_peer_error) { fail({DatagramError::send, error}); break; }
+                            if (!invoke([&] { return protocol_.transmitted(batch->token, now); })) break;
+                            dirty = true;
+                            if (!sent_sync || error) flush_signals();
+                            continue;
+                        }
+                    }
+                }
+#endif
                 std::optional<DatagramOutput> packet;
                 if (!invoke([&] -> std::expected<void,typename Protocol::Failure> {
                     auto result=protocol_.output(bytes,now);
@@ -254,7 +377,7 @@ export namespace net {
                         int const fd = socket_.native_handle();
                         if (fd >= 0) {
                             sockaddr_storage ss{};
-                            auto slen = endpoint_to_sockaddr(packet->peer, ss);
+                            auto slen = datagram_detail::endpoint_to_sockaddr(packet->peer, ss);
                             platform::UdpSendSlot slot{reinterpret_cast<sockaddr const*>(&ss), slen, bytes.data(), packet->size};
                             auto res = platform::send_udp_batch(fd, std::span(&slot, 1));
                             if (res && *res == 1) {
@@ -282,20 +405,16 @@ export namespace net {
                 }
                 if (stopped_ || expired(now)) break;
                 if constexpr(requires {protocol_.mtu_rejected(packet->token,now);}) {
-                    if(error==std::errc::message_size && !packet->mtu_probe && packet->mtu_recoverable) {
+                    if(is_message_size_error(error) && !packet->mtu_probe && packet->mtu_recoverable) {
                         if (!invoke([&] {return protocol_.mtu_rejected(packet->token,now);})) break;
                         dirty = true;
                         if (!sent_sync) flush_signals();
                         continue;
                     }
                 }
-                // QUIC has already registered a PMTU probe for loss detection.
-                // A local MTU rejection is equivalent to losing that probe;
-                // commit its token so the transport can wait for its timer.
-                // On unconnected multi-peer server sockets, per-peer transient
-                // send errors drop only that packet instead of killing the server.
+                // Drop local PMTU probe rejections and per-peer transient errors on unconnected sockets.
                 bool const drop_peer_error = error && (
-                    (packet->mtu_probe && error == std::errc::message_size) ||
+                    (packet->mtu_probe && is_message_size_error(error)) ||
                     (unconnected_socket() && is_transient_peer_send_error(error)));
                 if (error && !drop_peer_error) { fail({DatagramError::send,error}); break; }
                 if (error) {

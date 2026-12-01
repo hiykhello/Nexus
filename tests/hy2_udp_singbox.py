@@ -14,7 +14,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from quic_udp_network import credential,ready
 from dns_rule_support import proxy_client,udp_client
 from tcp_keepalive_network import reserve
-from hy2_application_singbox import REVISION,payload
+from hy2_application_singbox import payload
+from singbox_version import require_singbox_revision
 NATIVE_PEER=Path(__file__).resolve().parent/'hy2-peer/hy2-library-peer'
 
 def pair(binary,root,cert,key,scheme,role,family,backend,size,standard):
@@ -81,9 +82,8 @@ def main():
     parser.add_argument('--native-peer',type=Path,default=NATIVE_PEER)
     args=parser.parse_args();binary=args.binary.resolve(strict=True)
     NATIVE_PEER=args.native_peer
-    version=subprocess.run(["sing-box","version"],capture_output=True,text=True,check=True).stdout
-    if f"Revision: {REVISION}" not in version:raise RuntimeError("fixed peer mismatch")
-    report={"complete":False,"expected":2 if args.quick else 48,"cases":[],"binary_sha256":hashlib.sha256(binary.read_bytes()).hexdigest(),"peer_revision":REVISION,
+    peer_revision=require_singbox_revision()
+    report={"complete":False,"expected":2 if args.quick else 48,"cases":[],"binary_sha256":hashlib.sha256(binary.read_bytes()).hexdigest(),"peer_revision":peer_revision,
             "peer_limit":"fixed sing-quic WritePacket caps user UDP payload to4096; Nexus pairs separately verify65000. Fixed sing-box SOCKS client empty reply can be lost; native-library peer verifies empty positive separately"}
     try:
         with tempfile.TemporaryDirectory(prefix="nexus-hy2-udp-singbox-") as directory:

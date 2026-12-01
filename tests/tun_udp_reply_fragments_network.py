@@ -91,14 +91,18 @@ def verify(binary):
                 enabled = "udp-reply-fragment #true" if expect else ""
                 config.write_text(f'''schema-version 1
 role "client"
-inbound "tun" type="tun" {{
-    interface-name "{DEVICE}"
-    inet4-address "198.51.100.1/32"
-    inet6-address "2001:db8:2::1/128"
-    mtu 1280
-    {enabled}
+inbounds {{
+  inbound "tun" type="tun" {{
+      interface-name "{DEVICE}"
+      inet4-address "198.51.100.1/32"
+      inet6-address "2001:db8:2::1/128"
+      mtu 1280
+      {enabled}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
                 with nexus_process(binary, config):

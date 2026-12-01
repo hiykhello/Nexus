@@ -17,6 +17,7 @@ import quic.retry_admission;
 import quic.retry_token;
 import quic.tls_server;
 import net.datagram_driver;
+import platform.socket_options;
 import hysteria2.transport_options;
 import masque.session;
 import rules;
@@ -325,6 +326,7 @@ namespace relay {
             used_ = true;
             if (!factory_.retry.initialize()) return std::unexpected(std::make_error_code(std::errc::io_error));
             if (auto ec = socket_.open(ep.address().family())) return std::unexpected(ec);
+            platform::disable_udp_connreset(static_cast<int>(socket_.native_handle()));
             if (ep.is_v6()) if (auto ec = socket_.set_option(corosio::socket_option::v6_only(true))) return std::unexpected(ec);
             if (auto ec = socket_.bind(ep)) return std::unexpected(ec);
             local_ = socket_.local_endpoint();

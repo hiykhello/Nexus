@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 import std;
+import cli.outbounds;
 import cli.proxy_listener;
 import cli.route_files;
 import cli.udp_enabled;
@@ -154,13 +155,13 @@ namespace {
                     "    deny path=\"net.nxmm\" format=\"nxmm\"\n"
                     "  }\n"
                     "  rules {\n"
-                    "    - kind=\"rule-set\" value=\"allow\" outbound=\"direct\"\n"
-                    "    - kind=\"rule-set\" value=\"deny\" outbound=\"block\"\n"
+                    "    - rule-set=\"allow\" to=\"direct\"\n"
+                    "    - rule-set=\"deny\" to=\"block\"\n"
                     "  }\n"
                     "  final \"direct\"\n")
                 : std::string(
                     "  rulesets { nx path=\"route.nxmm\" format=\"nxmm\"; }\n"
-                    "  rules { - kind=\"rule-set\" value=\"nx\" outbound=\"block\"; }\n"
+                    "  rules { - rule-set=\"nx\" to=\"block\"; }\n"
                     "  final \"direct\"\n");
             auto kdl = std::format(
                 "schema-version 1\nrole \"server\"\n"
@@ -178,12 +179,20 @@ namespace {
             auto files = cli::load_route_files(*cfg, cfg_path.string());
             check(files.has_value(), std::format("R6 P2-1 {} load_route_files", label));
             if (!files) return;
-            check(!files->indices.empty() && files->data[files->indices[0]].empty() &&
-                  files->data_mmaps[files->indices[0]] != nullptr,
-                  std::format("R6 P2-1 {} NXMM loaded into data_mmaps with empty data[]", label));
+            check(!files->ordered.empty() && files->ordered[0].mmap != nullptr &&
+                  files->ordered[0].predicates.rules.empty(),
+                  std::format("R6 P2-1 {} NXMM loaded zero-copy into ordered[0].mmap", label));
 
+            auto parent_srv = relay::Server::create();
+            check(parent_srv.has_value(), std::format("R6 P2-1 {} create parent relay::Server", label));
+            if (!parent_srv) return;
+            auto ob_ok = cli::configure_outbounds(**parent_srv, *cfg, {});
+            check(ob_ok.has_value(), ob_ok ? std::format("R6 P2-1 {} configure_outbounds", label)
+                : std::format("R6 P2-1 {} configure_outbounds: {}", label, ob_ok.error()));
+            if (!ob_ok) return;
             std::vector<cli::run_detail::Listener> listeners;
-            listeners.push_back(cli::run_detail::make_listener(nullptr, cfg->inbounds.front()));
+            listeners.push_back(cli::run_detail::make_listener(std::move(*parent_srv), cfg->inbounds.front()));
+            relay::SharedDnsGeneration dns_gen(1, 2, 0);
             cli::ShadowsocksUdpRuntime udp;
             udp.resize(1, true);
             udp.remember(0, psk, {});
@@ -193,7 +202,6 @@ namespace {
                 : std::format("R6 P2-1 {} configure_native_udp failed: {}", label, configured.error()));
             if (!configured) return;
 
-            relay::SharedDnsGeneration dns_gen(1, 1, 0);
             check(udp.bind_shared_dns(dns_gen, 0, 0), std::format("R6 P2-1 {} bind_shared_dns", label));
             dns_gen.seal();
             auto started = udp.start();
@@ -250,25 +258,32 @@ namespace {
         // 1b: default=direct, NXMM rule matches 127.0.0.1/32 -> block (proves NXMM blocks!).
         run_case("block", false, "r6-nxmm-block", false);
 
-        // 1c: Raw NXMM bytes fallback when caller omits data_mmaps.
+        // 1c: Raw in-memory NXMM bytes (MmapMatcher::open_bytes) via ordered ProgramRule.
         {
             std::uint16_t ss_port = alloc_udp_port();
             auto kdl = std::format(
                 "schema-version 1\nrole \"server\"\n"
                 "inbounds {{ shadowsocks \"ss\" {{ listen host=\"127.0.0.1\" port={}; method \"2022-blake3-aes-128-gcm\"; key-file \"{}\"; }} }}\n"
                 "outbounds {{ direct \"direct\"; block \"block\"; }}\n"
-                "routing {{ rulesets {{ nx path=\"route.nxmm\" format=\"nxmm\"; }}; rules {{ - kind=\"rule-set\" value=\"nx\" outbound=\"block\"; }}; final \"direct\"; }}\n",
+                "routing {{ final \"direct\"; }}\n",
                 ss_port, key_path.string());
             auto cfg = config::parse_kdl(kdl);
             check(cfg.has_value(), cfg ? "R6 P2-1 raw fallback parse_kdl" : ("R6 P2-1 raw fallback parse_kdl: " + cfg.error()));
             if (cfg) {
-                std::array<std::string, 1> raw_data{*nxmm};
-                std::array<std::size_t, 1> idx{0};
-                cli::ShadowsocksUdpRuntime udp;
-                udp.resize(1, true);
-                udp.remember(0, psk, {});
-                auto res = udp.configure(*cfg, raw_data, idx);
-                check(res.has_value(), res ? "R6 P2-1 raw NXMM bytes fallback succeeded" : ("R6 P2-1 raw fallback: " + res.error()));
+                auto mm = rules::MmapMatcher::open_bytes(*nxmm);
+                check(mm.has_value(), mm ? "R6 P2-1 MmapMatcher::open_bytes" : ("R6 P2-1 open_bytes: " + mm.error()));
+                if (mm) {
+                    auto mm_ptr = std::make_shared<rules::MmapMatcher const>(std::move(*mm));
+                    std::array<rules::ProgramRule, 1> raw_rules{{
+                        rules::ProgramRule{rules::RuleSet{.version = 2}, rules::ProgramAction{rules::ProgramActionKind::route, 1},
+                            rules::DomainSource::explicit_target, mm_ptr, false}
+                    }};
+                    cli::ShadowsocksUdpRuntime udp;
+                    udp.resize(1, true);
+                    udp.remember(0, psk, {});
+                    auto res = udp.configure(*cfg, raw_rules);
+                    check(res.has_value(), res ? "R6 P2-1 raw NXMM bytes fallback succeeded" : ("R6 P2-1 raw fallback: " + res.error()));
+                }
             }
         }
 
@@ -363,6 +378,103 @@ namespace {
 
         stop.store(true, std::memory_order_relaxed);
     }
+
+    auto test_ss_udp_listen_address_and_large_dns_rules(TempDir const& tmp) -> void {
+        std::uint16_t echo_port = 0;
+        auto echo_sock = make_loopback_udp(echo_port);
+        std::atomic<bool> stop_echo{false};
+        std::jthread echo_thr([&] {
+            std::array<std::uint8_t, 512> buf{};
+            while (!stop_echo.load(std::memory_order_relaxed)) {
+                if (!wait_readable(echo_sock.fd, 15)) continue;
+                sockaddr_in cli{}; socklen_t cl = sizeof(cli);
+                ssize_t n = ::recvfrom(echo_sock.fd, buf.data(), buf.size(), 0, reinterpret_cast<sockaddr*>(&cli), &cl);
+                if (n > 0) (void)::sendto(echo_sock.fd, buf.data(), static_cast<std::size_t>(n), 0, reinterpret_cast<sockaddr*>(&cli), cl);
+            }
+        });
+        auto key_path = tmp.path / "ss_addr.key";
+        write_file_bytes(key_path, "AQEBAQEBAQEBAQEBAQEBAQ==", true);
+        std::array<std::uint8_t, 16> psk{}; psk.fill(0x01);
+        std::uint16_t ss_port = 0;
+        {
+            UdpFd probe(::socket(AF_INET, SOCK_DGRAM, 0));
+            sockaddr_in sa{.sin_family = AF_INET, .sin_port = 0};
+            socklen_t len = sizeof(sa);
+            check(::inet_pton(AF_INET, "127.0.0.2", &sa.sin_addr) == 1 &&
+                  ::bind(probe.fd, reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0 &&
+                  ::getsockname(probe.fd, reinterpret_cast<sockaddr*>(&sa), &len) == 0, "alloc 127.0.0.2 UDP port");
+            ss_port = ntohs(sa.sin_port);
+        }
+        std::ostringstream dns_rules;
+        for (int i = 0; i < 260; ++i) dns_rules << "    - domain=\"r" << i << ".example\" server=\"sys\"\n";
+        auto kdl = std::format(
+            "schema-version 1\nrole \"server\"\n"
+            "inbounds {{ shadowsocks \"ss\" {{ listen host=\"127.0.0.2\" port={}; method \"2022-blake3-aes-128-gcm\"; key-file \"{}\"; }} }}\n"
+            "outbounds {{ direct \"direct\"; block \"block\"; }}\nrouting {{ final \"direct\"; }}\n"
+            "dns {{\n  servers {{ udp \"sys\" host=\"127.0.0.1\" port=5353; }}\n  rules {{\n{}  }}\n  final \"sys\"\n}}\n",
+            ss_port, key_path.string(), dns_rules.str());
+        auto cfg = config::parse_kdl(kdl);
+        check(cfg.has_value() && cfg->dns && cfg->dns->rules.size() == 260,
+              cfg ? "260 DNS rules + 127.0.0.2 SS inbound parsed" : "parse_kdl failed: " + cfg.error());
+        if (!cfg) { stop_echo = true; return; }
+        cli::RouteFiles files{};
+        auto parent_srv = relay::Server::create();
+        check(parent_srv.has_value() && cli::configure_outbounds(**parent_srv, *cfg, {}).has_value(), "create/configure parent server");
+        if (!parent_srv) { stop_echo = true; return; }
+        std::vector<cli::run_detail::Listener> listeners;
+        listeners.push_back(cli::run_detail::make_listener(std::move(*parent_srv), cfg->inbounds.front()));
+        relay::SharedDnsGeneration dns_gen(1, 2, 0);
+        cli::ShadowsocksUdpRuntime udp;
+        udp.resize(1, true);
+        udp.remember(0, psk, {});
+        auto configured = cli::run_detail::configure_native_udp(udp, *cfg, files, listeners, {}, false);
+        check(configured.has_value(), configured ? "configure_native_udp (127.0.0.2 + 260 DNS rules)" : configured.error());
+        if (!configured) { stop_echo = true; return; }
+        check(udp.bind_shared_dns(dns_gen, 0, 0), "bind_shared_dns (260 DNS rules)");
+        dns_gen.seal();
+        auto started = udp.start();
+        check(started.has_value(), started ? "udp.start succeeded on 127.0.0.2 with 260 DNS rules" : started.error());
+        if (!started) { stop_echo = true; return; }
+        auto v6_srv = relay::Server::create();
+        check(v6_srv.has_value() && (*v6_srv)->prepare_shadowsocks_inbound(psk, {}, relay::ShadowsocksCipher::aes).has_value(), "prepare IPv6 SS TCP server");
+        if (v6_srv) {
+            auto v6_bound = (*v6_srv)->start(0, relay::Inbound::shadowsocks, 1, true, std::nullopt);
+            check(v6_bound.has_value() && *v6_bound != 0, "SS-2022 TCP listener starts on IPv6 ::1");
+            (*v6_srv)->stop();
+        }
+        {
+            UdpFd other(::socket(AF_INET, SOCK_DGRAM, 0));
+            sockaddr_in sa{.sin_family = AF_INET, .sin_port = htons(ss_port), .sin_addr = {htonl(INADDR_LOOPBACK)}};
+            check(::bind(other.fd, reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0,
+                  "127.0.0.1:<port> stays free when SS inbound listens on 127.0.0.2");
+        }
+        std::atomic<bool> stop_udp{false};
+        std::jthread udp_thr([&] { while (!stop_udp.load(std::memory_order_relaxed)) udp.poll(); });
+        std::array<std::uint8_t, 8> cid{};
+        check(crypto::random_bytes(cid).has_value(), "127.0.0.2 client id random");
+        shadowsocks::UdpClientSession cli(psk, cid, 4);
+        std::array<std::uint8_t, 7> addr{1, 127, 0, 0, 1, static_cast<std::uint8_t>(echo_port >> 8), static_cast<std::uint8_t>(echo_port & 0xff)};
+        auto wall = static_cast<std::uint64_t>(platform::calibrated_wall_seconds());
+        constexpr std::string_view kMsg = "ss-udp-127-0-0-2";
+        auto req = cli.request(addr, {reinterpret_cast<std::uint8_t const*>(kMsg.data()), kMsg.size()}, {}, std::chrono::steady_clock::now(), wall);
+        check(req.has_value(), "encode 127.0.0.2 SS UDP request");
+        if (req) {
+            std::uint16_t cli_port = 0;
+            auto cli_sock = make_loopback_udp(cli_port);
+            sockaddr_in dst{.sin_family = AF_INET, .sin_port = htons(ss_port)};
+            check(::inet_pton(AF_INET, "127.0.0.2", &dst.sin_addr) == 1, "inet_pton 127.0.0.2");
+            (void)::sendto(cli_sock.fd, req->data(), req->size(), 0, reinterpret_cast<sockaddr*>(&dst), sizeof(dst));
+            std::array<std::uint8_t, 512> resp{};
+            auto got = recv_udp_with_timeout(cli_sock.fd, resp, 1000);
+            check(got.has_value(), "received SS UDP reply from 127.0.0.2");
+            if (got) {
+                auto pkt = cli.receive(std::span(resp).first(*got), std::chrono::steady_clock::now(), wall);
+                check(pkt.has_value() && std::string_view(reinterpret_cast<char const*>(pkt->payload.data()), pkt->payload.size()) == kMsg,
+                      "SS UDP echo payload matched on 127.0.0.2");
+            }
+        }
+        stop_udp = true; udp_thr.join(); udp.stop(); stop_echo = true;
+    }
 }
 
 auto main() -> int {
@@ -370,6 +482,7 @@ auto main() -> int {
         TempDir tmp;
         test_r6_p2_1_ss2022_native_udp_nxmm(tmp);
         test_r6_p2_2_fixed_udp_ordered_runtime_mode();
+        test_ss_udp_listen_address_and_large_dns_rules(tmp);
     } catch (std::exception const& ex) {
         std::cerr << "EXCEPTION: " << ex.what() << "\n";
         return 1;

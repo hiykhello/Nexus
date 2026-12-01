@@ -88,12 +88,6 @@ def main():
         ]:
             crash(args.unit, args.shim, root / phase, phase, expected)
         errors(args.unit, args.shim, root)
-        owner = root / "owner"
-        owner.mkdir(mode=0o700)
-        print(run(args.unit, "owner", owner, env=injected(args.shim, "hold-stage-sync", owner)))
-        visible = root / "visible-owner"
-        visible.mkdir(mode=0o700)
-        print(run(args.unit, "owner-visible", visible, env=injected(args.shim, "hold-dir-sync", visible)))
 
 
 if __name__ == "__main__":

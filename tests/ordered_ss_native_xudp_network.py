@@ -40,9 +40,13 @@ def main(binary):
             (root / 'config.kdl').write_text(f'''schema-version 1
 role "server"
 workers 2
-inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'ss-key'}"; }}
-outbound "direct" type="direct"
-outbound "edge" type="vless" {{ server host="127.0.0.1" port={upstream}; authentication {{ uuid-file "{root / 'uuid'}"; }}; tls {{ server-name "cover.example"; ca-file "{root / 'cert'}"; verify #true; }} }}
+inbounds {{
+  inbound "ss" type="shadowsocks" {{ listen host="127.0.0.1" port={front}; method "2022-blake3-aes-128-gcm"; key-file "{root / 'ss-key'}"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "edge" type="vless" {{ server host="127.0.0.1" port={upstream}; authentication {{ uuid-file "{root / 'uuid'}"; }}; tls {{ server-name "cover.example"; ca-file "{root / 'cert'}"; verify #true; }} }}
+}}
 dns {{ servers {{ udp "resolver" host="127.0.0.1" port={dns.port}; }}; final "resolver"; strategy "ipv4_only"; disable-cache #true; }}
 routing {{ rules sniff-timeout-ms=100 unknown="skip" udp=#true {{ - action="resolve"; - action="route" outbound="edge"; }}; final "edge"; }}
 ''')

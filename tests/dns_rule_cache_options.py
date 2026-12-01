@@ -84,7 +84,9 @@ inbounds {{
  mixed "in" {{ listen host="127.0.0.1" port={front}; authentication "none"; }}
  {ss}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 dns {{
  {server}

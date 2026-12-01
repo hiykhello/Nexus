@@ -64,10 +64,14 @@ with tempfile.TemporaryDirectory(prefix='nexus-xudp-inbound-faults-') as directo
     port = free_port()
     (root/'config.kdl').write_text(f'''schema-version 1
 role "server"
-dns {{ server "test" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; strategy "ipv6_only"; edns #false; }}
-inbound "edge" type="vless" {{ listen host="127.0.0.1" port={port}; authentication {{ user "test" uuid-file="{root/'uuid'}"; }}; tls {{ certificate-file "{root/'cert'}"; private-key-file "{root/'key'}"; }}; }}
-outbound "direct" type="direct"
-outbound "reject" type="block"
+dns {{ servers {{ server "test" type="udp" host="127.0.0.1" port={dns.getsockname()[1]}; }}; strategy "ipv6_only"; edns #false; }}
+inbounds {{
+  inbound "edge" type="vless" {{ listen host="127.0.0.1" port={port}; authentication {{ user "test" uuid-file="{root/'uuid'}"; }}; tls {{ certificate-file "{root/'cert'}"; private-key-file "{root/'key'}"; }}; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "reject" type="block"
+}}
 routing {{ rulesets {{ blocked path="{root/'block.kdl'}" format="kdl"; }}; rules {{ - rule-set="blocked" to="reject"; }}; final "direct"; }}
 ''')
     server = subprocess.Popen([require_nexus(), 'run', '--config', root/'config.kdl'], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

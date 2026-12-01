@@ -234,15 +234,19 @@ def run_controller(nexus_bin,controller,isolate_udp,recover):
                         idle += " heartbeat-ms 100;"
                 nx_cli_cfg.write_text(f'''schema-version 1
 role "client"
-inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={socks_port}; authentication "none"; }}
-outbound "direct" type="direct"
-outbound "tuic-out" type="tuic" {{
-    server host="127.0.0.1" port={sb_tuic_port}
-    congestion-control "{controller}"
-    udp-over-stream {uos}
-    {idle}
-    authentication {{ uuid-file "{uuid_f}"; password-file "{pass_f}"; }}
-    tls {{ server-name "localhost"; ca-file "{cert}"; fingerprint "{fp}"; verify #true; }}
+inbounds {{
+  inbound "socks" type="socks5" {{ listen host="127.0.0.1" port={socks_port}; authentication "none"; }}
+}}
+outbounds {{
+  outbound "direct" type="direct"
+  outbound "tuic-out" type="tuic" {{
+      server host="127.0.0.1" port={sb_tuic_port}
+      congestion-control "{controller}"
+      udp-over-stream {uos}
+      {idle}
+      authentication {{ uuid-file "{uuid_f}"; password-file "{pass_f}"; }}
+      tls {{ server-name "localhost"; ca-file "{cert}"; fingerprint "{fp}"; verify #true; }}
+  }}
 }}
 routing {{ final "tuic-out"; }}
 ''')
@@ -278,13 +282,17 @@ routing {{ final "tuic-out"; }}
             nx_srv_cfg = root / "nx_tuic_srv.kdl"
             nx_srv_cfg.write_text(f'''schema-version 1
 role "server"
-inbound "tuic-in" type="tuic" {{
-    listen host="127.0.0.1" port={nx_tuic_port}
-    congestion-control "{controller}"
-    authentication {{ user "u1" uuid-file="{uuid_f}" password-file="{pass_f}"; }}
-    tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
+inbounds {{
+  inbound "tuic-in" type="tuic" {{
+      listen host="127.0.0.1" port={nx_tuic_port}
+      congestion-control "{controller}"
+      authentication {{ user "u1" uuid-file="{uuid_f}" password-file="{pass_f}"; }}
+      tls {{ certificate-file "{cert}"; private-key-file "{key}"; }}
+  }}
 }}
-outbound "direct" type="direct"
+outbounds {{
+  outbound "direct" type="direct"
+}}
 routing {{ final "direct"; }}
 ''')
             nx_srv, actual_port = launch_nexus(nexus_bin, nx_srv_cfg, "TUIC listening on ")

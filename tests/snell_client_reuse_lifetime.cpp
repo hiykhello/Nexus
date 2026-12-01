@@ -5,7 +5,7 @@ import snell.cipher;
 import snell.async_record;
 import snell.owner;
 import snell.client_owner;
-import snell.client_stream;
+import snell.client_owner;
 import capy;
 import corosio;
 namespace s=snell;namespace io = ::corosio;

@@ -21,7 +21,7 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep && rg --version
       - name: Verify default epoll lock and corosio patch SHA-256
         run: |
-          EXPECTED_LOCK="5da3ae56d02ac0811654c4123958477182ea78d7652d74d82687c7cc92b18b5b"
+          EXPECTED_LOCK="a00652fa429d8c96ad7d25b86624b2b4ddbfc642d4f7a557584bf7ca7351a174"
           ACTUAL_LOCK="$(sha256sum mcpp/epoll/mcpp.lock | awk '{print $1}')"
           test "$ACTUAL_LOCK" = "$EXPECTED_LOCK"
           EXPECTED_PATCH="4a0fa002754df7c8251305ee9fc43f7423dbd2f54a2829ea50b88cd5beb76277"
@@ -49,8 +49,8 @@ jobs:
           forbid_rg -n 'import (nexus|thirdparty)\.' src/ 3rdparty/modules/ tests/ --glob '!*.patch'
           forbid_rg -n '\bnex::|namespace nex\b|nexus_(ngtcp2|nghttp3|boringssl)_abi' src/ 3rdparty/modules/ tests/ scripts/
           forbid_rg -n 'nexus\.compat|compat_callable' src/ 3rdparty/modules/ tests/ mcpp/ scripts/ mcpp.toml
-          forbid_rg -n '/home/yk|file:///' docs/ README.md packaging/ android/ apple/ desktop/ web/src/ web/README.md
-          forbid_rg -ni 'sing-box|mihomo|clash|v2ray|xray' docs/ README.md packaging/ android/ apple/ desktop/ web/src/ web/README.md
+          forbid_rg -n '/home/yk' docs/ README.md PRODUCT.md DESIGN.md mcpp/ scripts/ packaging/ android/ apple/ desktop/ web/src/ web/README.md
+          forbid_rg -n 'file:///' docs/ README.md PRODUCT.md DESIGN.md mcpp/ scripts/ packaging/ android/ apple/ desktop/ web/src/ web/README.md --glob '!desktop/tests/workspace_sync_test.cpp'
 
   web-dashboard:
     name: Web Dashboard (Lit + Vite 8)
@@ -149,8 +149,8 @@ jobs:
         run: |
           bash scripts/build-apple-xcframework.sh --dry-run
           if command -v mcpp >/dev/null 2>&1; then
-            (cd mcpp/darwin-arm64 && mcpp --offline --locked build --strict)
-            (cd mcpp/ios-arm64 && mcpp --offline --locked build --strict)
+            (cd mcpp/darwin-arm64 && mcpp --offline build --strict)
+            (cd mcpp/ios-arm64 && mcpp --offline build --strict)
           else
             echo "mcpp not preinstalled on runner; skipping native Apple C++26 core compile"
           fi

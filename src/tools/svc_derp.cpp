@@ -151,7 +151,7 @@ namespace cli {
             std::mutex shutdown_mu;
             std::condition_variable shutdown_cv;
             bool shutdown_done = false, worker_done = false;
-            corosio::io_context io;
+            corosio::io_context io{corosio::unsafe_io_options()};
             corosio::tcp_acceptor acceptor{io};
             std::jthread worker;
 
@@ -442,7 +442,8 @@ namespace cli {
             if (!cred) return std::unexpected("derp-server TLS credential: " + cred.error());
             st->tls_cred.emplace(std::move(*cred));
         }
-        if (auto ec = st->acceptor.open(); ec) return std::unexpected("derp-server open: " + ec.message());
+        if (auto ec = st->acceptor.open(ep.address().family()); ec) return std::unexpected("derp-server open: " + ec.message());
+        if (auto ec = corosio::set_listener_address_reuse(st->acceptor); ec) return std::unexpected("derp-server option: " + ec.message());
         if (auto ec = st->acceptor.bind(ep); ec) return std::unexpected("derp-server bind: " + ec.message());
         if (auto ec = st->acceptor.listen(); ec) return std::unexpected("derp-server listen: " + ec.message());
         st->bound_port = st->acceptor.local_endpoint().port();

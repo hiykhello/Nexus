@@ -3,7 +3,7 @@ import std;
 import dns.fakeip;
 import dns.fakeip_response;
 import dns.fakeip_target;
-import dns.fakeip_registry;
+export import dns.fakeip_registry;
 export namespace dns {
     // A single mutex serializes registry and pool operations across workers.
     // Handles retain the state; each individual handle still has one owner.
@@ -21,6 +21,26 @@ export namespace dns {
                 : lifetime(std::move(owner)),registry(limit),ipv6(prefix) {}
         };
         std::shared_ptr<State> state_;
+        [[nodiscard]] auto lookup_ptr_locked(std::span<std::uint8_t const> address,std::uint64_t view,
+            std::chrono::steady_clock::time_point now) const
+            -> std::expected<FakeIpPtrLookup,FakeIpRegistryError> {
+            if (!state_->sealed) return std::unexpected(FakeIpRegistryError::unsealed);
+            if (address.size()!=4 && address.size()!=16) return std::unexpected(FakeIpRegistryError::invalid);
+            if (address.size()==16 && state_->ipv6 && state_->ipv6->contains(address.first<16>())) {
+                if (!std::ranges::equal(address.first(12),state_->ipv6->network))
+                    return FakeIpPtrLookup{FakeIpPtrStatus::unmapped};
+                auto key=fakeip_ipv4_key(address.last(4));
+                if (!key) return FakeIpPtrLookup{FakeIpPtrStatus::unmapped};
+                auto result=state_->registry.lookup_ptr(*key,view,now);
+                if (!result) return std::unexpected(result.error());
+                if (result->status==FakeIpPtrStatus::not_fakeip)
+                    return FakeIpPtrLookup{FakeIpPtrStatus::unmapped};
+                return *result;
+            }
+            auto key=fakeip_ipv4_key(address);
+            if (!key) return FakeIpPtrLookup{FakeIpPtrStatus::not_fakeip};
+            return state_->registry.lookup_ptr(*key,view,now);
+        }
     public:
         class Response {
             std::shared_ptr<State> state_;
@@ -209,6 +229,17 @@ export namespace dns {
             if (!target) return std::unexpected(target.error());
             if (!*target) return std::unique_ptr<Target>{};
             return std::unique_ptr<Target>(new Target(state_,std::move(*target)));
+        }
+        [[nodiscard]] auto lookup_ptr(std::span<std::uint8_t const> address,std::uint64_t view,
+            std::chrono::steady_clock::time_point now) const
+            -> std::expected<FakeIpPtrLookup,FakeIpRegistryError> {
+            std::lock_guard guard(state_->mutex);
+            return lookup_ptr_locked(address,view,now);
+        }
+        [[nodiscard]] auto lookup_ptr(std::span<std::uint8_t const> address,std::uint64_t view) const
+            -> std::expected<FakeIpPtrLookup,FakeIpRegistryError> {
+            std::lock_guard guard(state_->mutex);
+            return lookup_ptr_locked(address,view,std::chrono::steady_clock::now());
         }
     };
 }

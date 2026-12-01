@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Packages a macOS release tarball bundling nexus CLI, optional libnexus_core.a,
+# Packages a macOS release tarball bundling nexus CLI, optional libnexus-core-apple.a,
 # C-API header, launchd plist template, shell completions, and SHA-256 manifest.
 #
 # Usage:

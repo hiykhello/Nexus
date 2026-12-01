@@ -16,11 +16,6 @@ import tls.profiles;
 import tls.server_credential;
 
 export namespace cli {
-    inline auto as_atomic_credential(std::shared_ptr<void> const& erased) noexcept
-        -> std::shared_ptr<tls::AtomicServerCredential> {
-        return std::static_pointer_cast<tls::AtomicServerCredential>(erased);
-    }
-
     inline auto make_atomic_credential_erased() -> std::shared_ptr<void> {
         return std::static_pointer_cast<void>(std::make_shared<tls::AtomicServerCredential>());
     }

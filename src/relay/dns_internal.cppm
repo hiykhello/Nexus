@@ -17,6 +17,7 @@ import relay.dns_state;
 import :types;
 import :route_interface;
 import :session_interface;
+import :internal_decls;
 
 namespace relay::dns_detail {
     using LocalSnapshotRef = std::shared_ptr<dns::LocalSnapshot const> const*;
@@ -42,14 +43,6 @@ namespace relay::dns_detail {
         return active_dns_routing(session)->servers[index].protection;
     }
 
-    [[nodiscard]] inline auto non_shared_dns_view(Session const& session, std::uint64_t base) noexcept -> std::uint64_t {
-        if (auto* transports = session.dns_transports()) return transports->address_view(base);
-        if (session.route_snapshot && session.route_snapshot->dns_runtime)
-            return (session.route_snapshot->dns_runtime->generation << dns::detail::TransportSnapshot::view_bits) | base;
-        return base;
-    }
-
-#ifdef NEXUS_DNS_SHARED
     [[nodiscard]] inline auto active_dns_view(Session const& session, std::size_t server_index,
         corosio::endpoint upstream, std::optional<dns::ClientSubnet> subnet = {}, std::uint32_t rule_scope = 0)
         -> std::expected<std::uint64_t, dns_shared::ViewRegistry::Error> {
@@ -69,7 +62,6 @@ namespace relay::dns_detail {
         if (!id) return std::unexpected(id.error());
         return transports ? transports->address_view(*id) : *id;
     }
-#endif
 
     auto strategy(Session const& session) -> dns::detail::AddressStrategy;
     auto endpoints(std::span<dns::Address const> addresses, std::uint16_t port) -> std::vector<corosio::endpoint>;
@@ -106,13 +98,14 @@ namespace relay::dns_detail {
         std::string const& name, std::uint16_t type, Clock::time_point deadline, LocalSnapshotRef retained,
         bool disabled, void*& dns_operation, void (*&cancel_dns)(void*) noexcept, bool const& canceled,
         std::size_t* rotation_override = nullptr, std::optional<std::string_view> fixed_candidate = {},
-        std::optional<dns::ClientSubnet> subnet = {})
+        std::optional<dns::ClientSubnet> subnet = {}, std::uint32_t rule_scope = 0)
         -> capy::task<std::expected<dns::detail::LocalResponseSelection, dns::detail::ResolveError>>;
 
     auto resolve_response_program(Session& session, corosio::io_context& context, std::string const& name,
         std::uint16_t port, dns::detail::AddressStrategy family, Clock::time_point deadline, policy::DnsContext input,
         void*& registered, void (*&cancel)(void*) noexcept, bool const* canceled = nullptr,
-        std::optional<std::size_t> view_final = {}, std::span<dns::ResponseRaceMode const> modes = {})
+        std::optional<std::size_t> view_final = {}, std::span<dns::ResponseRaceMode const> modes = {},
+        ResolveOverride ov = {})
         -> capy::task<std::expected<std::vector<corosio::endpoint>, dns::detail::ResolveError>>;
 #endif
 }

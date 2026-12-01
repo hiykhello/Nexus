@@ -8,10 +8,10 @@ from hy2_production_listener_network import Origin
 def main():
     p=argparse.ArgumentParser();p.add_argument('server',type=Path);p.add_argument('--retry-drivers',type=Path,default=Path(__file__).resolve().parent);p.add_argument('--quick',action='store_true');p.add_argument('--mutations',action='store_true');p.add_argument('--backend',choices=('0','1','both'),default='both');p.add_argument('--report',type=Path,required=True);a=p.parse_args()
     sys.path.insert(0,str(a.retry_drivers.resolve(strict=True)))
-    from retry_standard_network import Tap,payload,socks,REVISION
-    server=a.server.resolve(strict=True);version=subprocess.run(['sing-box','version'],capture_output=True,text=True,check=True).stdout
-    if 'Revision: '+REVISION not in version:raise RuntimeError('fixed peer revision differs')
-    r={'complete':False,'server_sha256':hashlib.sha256(server.read_bytes()).hexdigest(),'driver_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'retry_drivers':str(a.retry_drivers.resolve()),'peer_revision':REVISION,'cases':[]}
+    from retry_standard_network import Tap,payload,socks
+    from singbox_version import require_singbox_revision
+    server=a.server.resolve(strict=True);peer_revision=require_singbox_revision()
+    r={'complete':False,'server_sha256':hashlib.sha256(server.read_bytes()).hexdigest(),'driver_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),'retry_drivers':str(a.retry_drivers.resolve()),'peer_revision':peer_revision,'cases':[]}
     try:
         with tempfile.TemporaryDirectory(prefix='hy2-production-standard-') as tmp:
             root=Path(tmp);algorithms=[('p256','EC',['-pkeyopt','ec_paramgen_curve:P-256'])]

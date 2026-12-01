@@ -75,21 +75,25 @@ export namespace relay {
         if (fd < 0) return std::make_error_code(std::errc::bad_file_descriptor);
         auto tcp = to_tcp_socket_options(opt, fallback_mark);
         if (!tcp) return tcp.error();
+#if !defined(_WIN32)
         if (admission_reuse && !tcp->binding.reuse_addr) tcp->binding.reuse_addr = true;
+#else
+        (void)admission_reuse;
+#endif
         if (tcp->configured()) {
             if (auto err = platform::apply_tcp_options(fd, *tcp)) return err;
         }
-#if !defined(__linux__)
+#if defined(_WIN32)
+        // Windows SO_REUSEADDR allows port hijacking and conflicts with SO_EXCLUSIVEADDRUSE.
+        int exclusive = 1;
+        if (::setsockopt(static_cast<SOCKET>(fd), SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+            reinterpret_cast<char const*>(&exclusive), sizeof(exclusive)) != 0)
+            return {static_cast<int>(::WSAGetLastError()), std::system_category()};
+#elif !defined(__linux__)
         if (tcp->binding.reuse_addr) {
             int val = *tcp->binding.reuse_addr ? 1 : 0;
-#if defined(_WIN32)
-            if (::setsockopt(static_cast<SOCKET>(fd), SOL_SOCKET, SO_REUSEADDR,
-                reinterpret_cast<char const*>(&val), sizeof(val)) != 0)
-                return {static_cast<int>(::WSAGetLastError()), std::system_category()};
-#else
             if (::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)) < 0)
                 return {errno, std::generic_category()};
-#endif
         }
 #endif
         if (opt.tcp_fast_open) {
@@ -151,13 +155,17 @@ export namespace relay {
         } else if (auto err = acceptor.open(ipv6 ? corosio::family::v6 : corosio::family::v4)) {
             return err;
         }
-        if (auto err = apply_tcp_listen_options(acceptor.native_handle(), opt, ipv6, tproxy, admission_reuse, fallback_mark))
+        if (auto err = apply_tcp_listen_options(static_cast<int>(acceptor.native_handle()), opt, ipv6, tproxy, admission_reuse, fallback_mark))
             return err;
         if (ipv6) {
             if (auto err = acceptor.set_option(corosio::socket_option::v6_only(!dual_stack_v6))) return err;
         }
         if (reuse_port) {
+#if defined(_WIN32)
+            return std::make_error_code(std::errc::operation_not_supported);
+#else
             if (auto err = acceptor.set_option(corosio::socket_option::reuse_port(true))) return err;
+#endif
         }
         return acceptor.bind(endpoint);
     }
@@ -165,23 +173,25 @@ export namespace relay {
     [[nodiscard]] inline auto apply_udp_listen_options(int fd, config::ListenOptions const& opt, bool ipv6) noexcept
         -> std::error_code {
         if (fd < 0) return std::make_error_code(std::errc::bad_file_descriptor);
+        platform::disable_udp_connreset(fd);
         auto binding = to_socket_binding(opt);
         if (!binding) return binding.error();
         if (binding->configured()) {
             if (auto err = platform::apply_socket_binding(fd, *binding, true)) return err;
         }
 #if !defined(__linux__)
+#if defined(_WIN32)
+        int exclusive = 1;
+        if (::setsockopt(static_cast<SOCKET>(fd), SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+            reinterpret_cast<char const*>(&exclusive), sizeof(exclusive)) != 0)
+            return {static_cast<int>(::WSAGetLastError()), std::system_category()};
+#else
         if (binding->reuse_addr) {
             int val = *binding->reuse_addr ? 1 : 0;
-#if defined(_WIN32)
-            if (::setsockopt(static_cast<SOCKET>(fd), SOL_SOCKET, SO_REUSEADDR,
-                reinterpret_cast<char const*>(&val), sizeof(val)) != 0)
-                return {static_cast<int>(::WSAGetLastError()), std::system_category()};
-#else
             if (::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)) < 0)
                 return {errno, std::generic_category()};
-#endif
         }
+#endif
         if (binding->udp_fragment) {
             (void)ipv6;
 #if defined(IP_DONTFRAG) && defined(IPV6_DONTFRAG)
@@ -219,12 +229,16 @@ export namespace relay {
         } else if (auto err = sock.open(ipv6 ? corosio::family::v6 : corosio::family::v4)) {
             return err;
         }
-        if (auto err = apply_udp_listen_options(sock.native_handle(), opt, ipv6)) return err;
+        if (auto err = apply_udp_listen_options(static_cast<int>(sock.native_handle()), opt, ipv6)) return err;
         if (ipv6) {
             if (auto err = sock.set_option(corosio::socket_option::v6_only(true))) return err;
         }
         if (reuse_port) {
+#if defined(_WIN32)
+            return std::make_error_code(std::errc::operation_not_supported);
+#else
             if (auto err = sock.set_option(corosio::socket_option::reuse_port(true))) return err;
+#endif
         }
         return sock.bind(endpoint);
     }

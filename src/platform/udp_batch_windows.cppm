@@ -26,6 +26,8 @@ export namespace platform {
         std::size_t size = 0;
     };
 
+    auto tune_udp_buffers(int fd, std::size_t target_bytes = 4 * 1024 * 1024) noexcept -> void;
+
     [[nodiscard]] auto recv_udp_batch(int fd, std::span<UdpRecvSlot> slots) noexcept
         -> std::expected<std::size_t, std::error_code>;
 

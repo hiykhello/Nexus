@@ -16,24 +16,18 @@ namespace relay {
         // must be destroyed before the DNS state borrowed by that task.
         struct FixtureState {
             LocalDnsState local_dns;
-#ifdef NEXUS_DNS_SHARED
             SharedDnsGeneration generation{1,1};
             DnsState dns{DnsRouting{},generation.cache(),0,0};
-#endif
             io::io_context context{io::epoll};
             FixtureState() {
-#ifdef NEXUS_DNS_SHARED
                 generation.seal();
                 dns.local_views.emplace(generation.local_registry());
                 dns.coordinator.emplace(context,dns.cache,generation.coordinator());
-#endif
             }
             auto make_session() -> std::unique_ptr<Session> {
                 auto session=std::make_unique<Session>(context);
                 session->local_dns=&local_dns;
-#ifdef NEXUS_DNS_SHARED
                 session->dns=&dns;
-#endif
                 return session;
             }
         };

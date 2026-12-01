@@ -35,8 +35,8 @@ for manifest in "$ROOT/mcpp/darwin-arm64/mcpp.toml" "$ROOT/mcpp/ios-arm64/mcpp.t
 done
 
 if [ "$DRY_RUN" -eq 1 ]; then
-    echo "[dry-run] step 1: (cd mcpp/darwin-arm64 && mcpp --offline --locked build --release --strict)"
-    echo "[dry-run] step 2: (cd mcpp/ios-arm64 && mcpp --offline --locked build --release --strict)"
+    echo "[dry-run] step 1: (cd mcpp/darwin-arm64 && mcpp --offline build --release --strict)"
+    echo "[dry-run] step 2: (cd mcpp/ios-arm64 && mcpp --offline build --release --strict)"
     echo "[dry-run] step 3: stage $HEADER + module.modulemap (NexusCoreC)"
     echo "[dry-run] step 4: xcodebuild -create-xcframework -> $OUT_DIR/NexusCore.xcframework"
     exit 0
@@ -51,11 +51,11 @@ if ! command -v mcpp >/dev/null 2>&1; then
     exit 1
 fi
 
-(cd "$ROOT/mcpp/darwin-arm64" && mcpp --offline --locked build --release --strict)
-(cd "$ROOT/mcpp/ios-arm64" && mcpp --offline --locked build --release --strict)
+(cd "$ROOT/mcpp/darwin-arm64" && mcpp --offline build --release --strict)
+(cd "$ROOT/mcpp/ios-arm64" && mcpp --offline build --release --strict)
 
-MACOS_LIB="$(find "$ROOT/target" -name 'libnexus_core*.a' -path '*aarch64-macos*' | head -n 1)"
-IOS_LIB="$(find "$ROOT/target" -name 'libnexus_core*.a' -path '*aarch64-ios*' | head -n 1)"
+MACOS_LIB="$(find "$ROOT/mcpp/darwin-arm64/target" "$ROOT/target" -name 'libnexus-core*.a' -path '*aarch64-macos*' 2>/dev/null | head -n 1)"
+IOS_LIB="$(find "$ROOT/mcpp/ios-arm64/target" "$ROOT/target" -name 'libnexus-core*.a' -path '*aarch64-ios*' 2>/dev/null | head -n 1)"
 if [ -z "$MACOS_LIB" ] || [ -z "$IOS_LIB" ]; then
     echo "error: failed to locate built static libraries for macOS ($MACOS_LIB) or iOS ($IOS_LIB)" >&2
     exit 1

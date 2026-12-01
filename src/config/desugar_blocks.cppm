@@ -1,4 +1,4 @@
-// Strict Wave 38 KDL 2.0 domain-block desugaring helpers module.
+// Strict KDL 2.0 domain-block desugaring helpers module.
 export module config.desugar_blocks;
 import std;
 import glaze;
@@ -84,9 +84,6 @@ export namespace config::desugar_detail {
             }
             if (child.name == "client") {
                 return error("use http-clients { <name> { ... } } instead of client \"<name>\"");
-            }
-            for (auto& field : child.children) {
-                if (field.name == "detour") field.name = "outbound";
             }
             clients.push_back(std::move(child));
         }
@@ -247,8 +244,8 @@ export namespace config::desugar_detail {
             return error("multi-value rule-set in DNS rule cannot be combined with evaluate tag");
         if (auto logic = text_property(rule, "logic"); logic && *logic == "or")
             return error("multi-value rule-set in DNS rule cannot be combined with logic=\"or\"");
-        if (out.size() + rule_set_values.size() > 256u)
-            return error("expanded DNS rules exceed 256 limit");
+        if (out.size() + rule_set_values.size() > 65535u)
+            return error("expanded DNS rules exceed 65535 limit");
         for (auto& rs : rule_set_values) {
             Node copy = rule;
             copy.name = "rule";
