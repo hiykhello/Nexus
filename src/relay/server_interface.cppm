@@ -147,6 +147,7 @@ export namespace relay {
         bool shared_context = false;
         bool accept_task_active = false;
         bool context_registered = false;
+        bool worker_context = false, worker_stopped = false;
         std::optional<io::tcp_acceptor> listener;
         std::optional<io::posix_stream_descriptor> listener_readiness;
         struct RetainedListener {
@@ -208,7 +209,7 @@ export namespace relay {
         std::atomic_bool stopping{false}, failed{false};
         bool outbound_contexts_started = false;
         std::vector<std::uint32_t> outbound_context_order;
-        auto start_outbound_contexts() -> bool; auto stop_outbound_contexts() noexcept -> void;
+        auto start_outbound_contexts() -> bool; auto stop_outbound_contexts(std::optional<Clock::time_point> deadline = {}) noexcept -> void;
         auto finish_outbound_contexts() noexcept -> void;
         auto reap_outbound_contexts(platform::network::Snapshot const* prev = nullptr,
             platform::network::Snapshot const* curr = nullptr) noexcept -> void;
@@ -244,6 +245,7 @@ export namespace relay {
         auto start_xhttp3(io::endpoint) -> std::expected<std::uint16_t, std::error_code>;
         auto drain_xhttp3() noexcept -> void;
         auto stop_xhttp3() noexcept -> void;
+        auto xhttp3_drained() const noexcept -> bool;
 #endif
 #ifdef NEXUS_ENABLE_NAIVE
         std::unique_ptr<struct ModernHttp3Inbound, void(*)(ModernHttp3Inbound*)> modern_h3_inbound{

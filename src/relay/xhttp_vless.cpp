@@ -3,6 +3,7 @@ module;
 
 module relay;
 import std;
+import containers.flat_hash_map;
 import proxy.v4;
 import config;
 import crypto;
@@ -128,7 +129,7 @@ namespace relay {
             auto download = profile->down ? profile->down->endpoint.version : upload;
             struct Workers {
                 std::mutex mutex;
-                std::unordered_map<corosio::io_context*, std::shared_ptr<Worker>> contexts;
+                containers::FlatHashMap<corosio::io_context*, std::shared_ptr<Worker>> contexts;
                 auto get(corosio::io_context& context) noexcept -> std::shared_ptr<Worker> {
                     std::lock_guard lock(mutex);
                     auto it = contexts.find(&context);
@@ -144,6 +145,7 @@ namespace relay {
                 if (!worker) return {};
                 return pro::make_proxy<TunnelFacade, Tunnel<Stream>>(session, context, *profile, local, settings, std::move(worker));
             }, timeout, {}, std::nullopt, options.configured()};
+            factory.pinned_egress = PinnedEgress::from(options.binding);
             factory.start_context = [workers, mux, upload, download](OutboundContext const& env, TunnelFactory const*, bool) {
                 auto worker = std::make_shared<Worker>(env.context, mux, upload, download);
                 std::lock_guard lock(workers->mutex);
@@ -153,6 +155,9 @@ namespace relay {
             };
             factory.stop_context = [workers](corosio::io_context& context) noexcept {
                 if (auto worker = workers->get(context)) worker->stop();
+            };
+            factory.reap_context = [workers](corosio::io_context& context) noexcept {
+                if (auto worker = workers->get(context)) worker->reap();
             };
             factory.quiesced_context = [workers](corosio::io_context& context) noexcept {
                 auto worker = workers->get(context);

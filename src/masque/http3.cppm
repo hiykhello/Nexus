@@ -122,8 +122,21 @@ export namespace masque {
         }
         // Extended CONNECT may be requested after server SETTINGS are received.
         auto can_open_extended_connect() const noexcept -> bool {return !server_ && !stopped_ && peer_settings_ && peer_connect_;}
+        auto peer_supports_datagram() const noexcept -> bool {
+            return !stopped_ && peer_settings_ && peer_datagram_ && peer_transport_ && peer_max_frame_;
+        }
         auto can_send_datagram() const noexcept -> bool {
-            return !stopped_ && local_.sent_and_acked() && local_.datagram() && peer_settings_ && peer_datagram_ && peer_transport_ && peer_max_frame_;
+            return peer_supports_datagram() && local_.sent_and_acked() && local_.datagram();
+        }
+        auto datagram_eligible(std::uint64_t stream_id,Http3StreamState state,std::size_t payload_size,std::size_t payload_budget) const noexcept -> bool {
+            if(!peer_supports_datagram() || (local_.complete() && !local_.datagram()))return false;
+            if(!state.send_open || state.kind!=Http3StreamKind::datagram)return false;
+            std::array<std::uint8_t,8> scratch{};
+            auto length=write_http3_datagram_prefix(scratch,stream_id);
+            if(!length || *length>payload_budget || payload_size>payload_budget-*length || payload_size>quic::max_varint-*length)return false;
+            auto datagram_size=static_cast<std::uint64_t>(payload_size)+*length;
+            auto frame_header=1+quic::varint_size(datagram_size);
+            return frame_header<=peer_max_frame_ && datagram_size<=peer_max_frame_-frame_header;
         }
         // payload_budget is the actual HTTP Datagram byte budget derived from
         // peer QUIC limit and path capacity, including this stream prefix.

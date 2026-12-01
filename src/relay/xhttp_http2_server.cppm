@@ -5,6 +5,7 @@ import http2.server_streams;
 import http2.client_types;
 import http2.headers;
 import memory.budget;
+import net.stream_relay;
 import rules;
 import xhttp.config;
 import xhttp.server;
@@ -110,6 +111,7 @@ namespace relay::vless_xhttp {
         std::string_view method, target, authority;
         std::optional<std::size_t> length;
         std::vector<xhttp::Field> fields;
+        fields.reserve(view.headers.size());
         for (auto const& field : view.headers) {
             if (field.name == ":method") method = field.value;
             else if (field.name == ":path") target = field.value;
@@ -163,9 +165,15 @@ namespace relay::vless_xhttp {
 
     template<class Request>
     auto stream_upload(Request& request, InboundProfile const& profile, Split& split) -> capy::task<> {
-        std::array<std::uint8_t, 16384> input;
+        net::stream_relay::PooledRelayBuffer<16384, 16> input;
+        if (!input.acquire()) {
+            split.input.close();
+            split.sides.closed = true;
+            split.change.set();
+            co_return;
+        }
         auto const& limits = profile.transport.limits;
-        auto block = std::span(input).first(std::min({input.size(), limits.post_bytes, limits.buffer_bytes}));
+        auto block = std::span<std::uint8_t>(input.get(), std::min({input.size, limits.post_bytes, limits.buffer_bytes}));
         while (!split.sides.closed) {
             auto deadline = split.sides.paired() ? Clock::now() + std::chrono::minutes(5) : split.sides.deadline;
             auto size = co_await request.read(block, deadline);

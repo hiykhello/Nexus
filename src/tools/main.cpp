@@ -146,6 +146,9 @@ namespace {
 #if defined(BOOST_COROSIO_HAVE_LIBURING) && BOOST_COROSIO_HAVE_LIBURING
         features.push_back("io-uring");
 #endif
+#ifdef NEXUS_CLIENT_ONLY
+        features.push_back("client-only");
+#endif
 #ifdef NEXUS_ENABLE_CONTROL_HTTP
         features.push_back("control-http");
 #endif
@@ -164,11 +167,18 @@ namespace {
 #ifdef NEXUS_ENABLE_ANYTLS
         features.push_back("anytls");
 #endif
+#ifdef NEXUS_ENABLE_SS2022_CLIENT
+        features.push_back("ss2022-client");
+#endif
 #ifdef NEXUS_ENABLE_HY2
         features.push_back("hy2");
+#elif defined(NEXUS_ENABLE_HY2_CLIENT)
+        features.push_back("hy2-client");
 #endif
 #ifdef NEXUS_ENABLE_TUIC
         features.push_back("tuic");
+#elif defined(NEXUS_ENABLE_TUIC_CLIENT)
+        features.push_back("tuic-client");
 #endif
 #ifdef NEXUS_ENABLE_MASQUE
         features.push_back("masque");

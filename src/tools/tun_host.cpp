@@ -9,6 +9,7 @@ module;
 module cli.tun_host;
 import std;
 import containers.cache_index;
+import containers.flat_hash_map;
 import containers.inplace_vector;
 import containers.ring_queue;
 import config;
@@ -66,7 +67,7 @@ namespace cli::tun_enabled {
     namespace {
         using Clock = std::chrono::steady_clock;
         std::mutex g_active_tun_mutex;
-        std::unordered_map<relay::Server const*, TunHost*> g_active_tun_hosts;
+        containers::FlatHashMap<relay::Server const*, TunHost*> g_active_tun_hosts;
     }
 
     struct TunHost::Impl {

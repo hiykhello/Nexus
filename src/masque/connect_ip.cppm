@@ -41,6 +41,36 @@ export namespace masque {
         if(code==204 || code==205 || code==206)return std::unexpected(ConnectIpError::malformed);
         return code;
     }
+    enum class ConnectUdpStatus : std::uint8_t { informational, accepted, refused, malformed };
+    inline auto parse_capsule_protocol(std::span<std::pair<std::string, std::string> const> hdrs) noexcept -> bool {
+        bool saw = false, enabled = false;
+        for (auto const& [k, v] : hdrs) {
+            if (k != "capsule-protocol") continue;
+            if (saw) return false;
+            saw = true;
+            auto sv = http::trim_header_ows(v);
+            auto semi = sv.find(';');
+            enabled = http::trim_header_ows(semi == sv.npos ? sv : sv.substr(0, semi)) == "?1";
+        }
+        return saw && enabled;
+    }
+    inline auto classify_connect_udp_response(std::span<std::pair<std::string, std::string> const> hdrs,
+                                              std::uint16_t& status_out) noexcept -> ConnectUdpStatus {
+        std::string_view status; bool seen = false, has_body_hdr = false;
+        for (auto const& [k, v] : hdrs) {
+            if (k == ":status") { if (seen) return ConnectUdpStatus::malformed; seen = true; status = v; }
+            else if (k == "transfer-encoding" || (!k.empty() && k.front() == ':')) return ConnectUdpStatus::malformed;
+            else if (k == "content-length" || k == "content-type") has_body_hdr = true;
+        }
+        if (!seen || status.size() != 3 || !std::ranges::all_of(status, [](char c) { return c >= '0' && c <= '9'; }))
+            return ConnectUdpStatus::malformed;
+        unsigned code = unsigned(status[0] - '0') * 100u + unsigned(status[1] - '0') * 10u + unsigned(status[2] - '0');
+        if (code >= 100 && code < 200) return code == 101 ? ConnectUdpStatus::malformed : ConnectUdpStatus::informational;
+        status_out = static_cast<std::uint16_t>(code);
+        if (code < 200 || code >= 300) return ConnectUdpStatus::refused;
+        return (has_body_hdr || code == 204 || code == 205 || code == 206)
+            ? ConnectUdpStatus::malformed : ConnectUdpStatus::accepted;
+    }
     enum class IpTargetKind { any,prefix,hostname };
     struct ConnectIpScope {
         IpTargetKind kind=IpTargetKind::any;

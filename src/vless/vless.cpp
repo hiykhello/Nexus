@@ -79,13 +79,21 @@ namespace vless {
         return parse_target_request(input,false);
     }
     auto encode_vision_tcp_request(TcpRequest const& request) -> std::expected<std::vector<std::uint8_t>,EncodeError> {
-        auto result=encode_tcp_request(request);
-        if (!result) return result;
+        if (!request.port) return std::unexpected(EncodeError::invalid_port);
+        if (!valid_address(request.kind,request.address)) return std::unexpected(EncodeError::invalid_address);
         constexpr std::string_view flow="xtls-rprx-vision";
-        (*result)[17]=static_cast<std::uint8_t>(flow.size()+2);
-        result->insert(result->begin()+18,{0x0a,static_cast<std::uint8_t>(flow.size())});
-        result->insert(result->begin()+20,flow.begin(),flow.end());
-        return result;
+        std::vector<std::uint8_t> out;
+        out.reserve(24+flow.size()+request.address.size()+(request.kind==AddressKind::domain));
+        out.push_back(0); out.insert(out.end(),request.user.begin(),request.user.end());
+        out.push_back(static_cast<std::uint8_t>(flow.size()+2));
+        out.push_back(0x0a); out.push_back(static_cast<std::uint8_t>(flow.size()));
+        out.insert(out.end(),flow.begin(),flow.end());
+        out.push_back(static_cast<std::uint8_t>(TargetCommand::tcp));
+        out.push_back(static_cast<std::uint8_t>(request.port>>8)); out.push_back(static_cast<std::uint8_t>(request.port));
+        out.push_back(static_cast<std::uint8_t>(request.kind));
+        if (request.kind==AddressKind::domain) out.push_back(static_cast<std::uint8_t>(request.address.size()));
+        out.insert(out.end(),request.address.begin(),request.address.end());
+        return out;
     }
     auto parse_vision_tcp_request(std::span<std::uint8_t const> input) -> RequestResult {
         if (input.empty()) return {};

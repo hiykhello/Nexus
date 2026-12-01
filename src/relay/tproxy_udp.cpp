@@ -9,6 +9,7 @@ module;
 module relay;
 import proxy.v4;
 import std;
+import containers.flat_hash_map;
 import containers.lru_slab;
 import containers.swiss_group;
 import net.udp_socket;
@@ -126,7 +127,7 @@ namespace relay {
         bool listen_any_=false;
         std::optional<std::uint32_t> mark_;
         containers::LruSlab<FlowKey,std::shared_ptr<Flow>,FlowKeyHash> flows_;
-        std::unordered_map<std::uint32_t,std::array<char,IF_NAMESIZE>> ifname_cache_;
+        containers::FlatHashMap<std::uint32_t,std::array<char,IF_NAMESIZE>> ifname_cache_;
 #if !defined(__linux__)
         std::unique_ptr<std::uint8_t[]> payload_;
 #endif

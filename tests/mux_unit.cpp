@@ -82,16 +82,18 @@ namespace {
         require(dec && *dec == psh, "smux decode psh");
 
         for (auto cmd : {Command::syn, Command::fin, Command::nop}) {
-            FrameHeader h1{version_1, cmd, 0, 7};
-            require(decode_header(encode_header(h1)).value() == h1, "smux v1 control roundtrip");
+            FrameHeader h2{version_2, cmd, 0, 7};
+            require(decode_header(encode_header(h2)).value() == h2, "smux v2 control roundtrip");
+            require(!decode_header(encode_header(FrameHeader{1, cmd, 0, 7})).has_value(), "ver 1 control rejected");
             require(!decode_header(encode_header(FrameHeader{version_2, cmd, 1, 7})).has_value(), "control nonzero len rejected");
         }
         FrameHeader upd_hdr{version_2, Command::upd, upd_payload_size, 9};
         require(decode_header(encode_header(upd_hdr)).value() == upd_hdr, "smux upd header");
         require(!decode_header(encode_header(FrameHeader{0, Command::nop, 0, 0})).has_value(), "ver 0 rejected");
+        require(!decode_header(encode_header(FrameHeader{1, Command::psh, 0, 1})).has_value(), "ver 1 psh rejected");
         require(!decode_header(encode_header(FrameHeader{3, Command::nop, 0, 0})).has_value(), "ver 3 rejected");
         require(!decode_header(std::array<std::uint8_t, 8>{2, 5, 0, 0, 1, 0, 0, 0}).has_value(), "unknown cmd rejected");
-        require(!decode_header(encode_header(FrameHeader{version_1, Command::upd, 8, 1})).has_value(), "v1 upd rejected");
+        require(!decode_header(encode_header(FrameHeader{1, Command::upd, 8, 1})).has_value(), "ver 1 upd rejected");
         require(!decode_header(encode_header(FrameHeader{version_2, Command::upd, 7, 1})).has_value(), "bad upd len rejected");
 
         UpdPayload upd{0x11223344u, 0x00040000u};
@@ -346,12 +348,12 @@ namespace {
         require(c_ok && s_ok && csess.drained() && ssess.drained(), "v2 PaddingStream 20 msgs + drained");
     }
 
-    auto test_tcp_loopback_v1_concurrent() -> void {
+    auto test_tcp_loopback_v2_concurrent() -> void {
         io::io_context ctx;
         io::tcp_socket csock{ctx}, ssock{ctx};
-        require(make_tcp_loopback(ctx, csock, ssock), "tcp loopback v1 setup");
+        require(make_tcp_loopback(ctx, csock, ssock), "tcp loopback v2 concurrent setup");
         TcpLower cl{csock}, sl{ssock};
-        mux::smux::Session<TcpLower> csess(cl, true, mux::smux::version_1), ssess(sl, false, mux::smux::version_2);
+        mux::smux::Session<TcpLower> csess(cl, true, mux::smux::version_2), ssess(sl, false, mux::smux::version_2);
         std::atomic<int> s_done{0}, c_done{0};
         auto server_worker = [&]() -> capy::task<capy::results<>> {
             for (;;) {
@@ -365,7 +367,7 @@ namespace {
                     if (*r == 0) break;
                     data.insert(data.end(), buf.begin(), buf.begin() + *r);
                 }
-                if (ssess.protocol_version() == mux::smux::version_1 && co_await ssess.write_stream(*sid, data) &&
+                if (ssess.protocol_version() == mux::smux::version_2 && co_await ssess.write_stream(*sid, data) &&
                     co_await ssess.close_stream_output(*sid)) s_done.fetch_add(1, std::memory_order_relaxed);
                 ssess.release_stream(*sid);
             }
@@ -399,8 +401,8 @@ namespace {
         }());
         ctx.restart();
         (void)ctx.run_for(5s);
-        require(c_done == 4 && s_done == 4 && ssess.protocol_version() == mux::smux::version_1 &&
-                csess.drained() && ssess.drained(), "v1 auto-adopt concurrent streams + drained");
+        require(c_done == 4 && s_done == 4 && ssess.protocol_version() == mux::smux::version_2 &&
+                csess.drained() && ssess.drained(), "v2 concurrent streams + drained");
     }
 
     auto test_config_kdl_multiplex() -> void {
@@ -415,7 +417,7 @@ inbounds {
 outbounds {
     direct
     vless "vless-out" { server host="edge.example.test" port=443; authentication { uuid-file "/tmp/edge.uuid"; }; tls { server-name "edge.example.test"; ca-file "/tmp/ca.pem"; verify #true; }; multiplex { protocol "smux"; max-connections 4; min-streams 2; max-streams 16; padding #true; only-tcp #true; }; }
-    shadowsocks "ss-out" { server host="ss.example.test" port=8388; method "2022-blake3-aes-128-gcm"; key-file "/tmp/ss.key"; multiplex { protocol "smux-v1"; max-connections 2; min-streams 1; max-streams 8; }; }
+    shadowsocks "ss-out" { server host="ss.example.test" port=8388; method "2022-blake3-aes-128-gcm"; key-file "/tmp/ss.key"; multiplex { protocol "smux-v2"; max-connections 2; min-streams 1; max-streams 8; }; }
     trojan "trojan-out" { server host="tj.example.test" port=443; authentication { password-file "/tmp/pw"; }; tls { server-name "tj.example.test"; ca-file "/tmp/ca.pem"; verify #true; }; multiplex { enabled #false; }; }
     snell "snell-out" { server host="snell.example.test" port=6160; version 5; psk-file "/tmp/snell.psk"; multiplex { protocol "smux-v2"; max-connections 1; }; }
     selector "grp" { members "vless-out" "ss-out" "trojan-out" "snell-out"; }
@@ -437,7 +439,7 @@ routing { final "grp"; }
                 cfg->vless_outbounds[0].config.multiplex->max_streams == 16 && cfg->vless_outbounds[0].config.multiplex->padding &&
                 cfg->vless_outbounds[0].config.multiplex->only_tcp, "vless outbound multiplex");
         require(cfg->shadowsocks_outbounds.size() == 1 && cfg->shadowsocks_outbounds[0].config.multiplex &&
-                cfg->shadowsocks_outbounds[0].config.multiplex->protocol == config::MultiplexProtocol::smux_v1, "ss mux v1");
+                cfg->shadowsocks_outbounds[0].config.multiplex->protocol == config::MultiplexProtocol::smux_v2, "ss mux v2");
         require(cfg->trojan_outbounds.size() == 1 && cfg->trojan_outbounds[0].config.multiplex &&
                 !cfg->trojan_outbounds[0].config.multiplex->enabled, "trojan mux disabled");
         require(cfg->snell_outbounds.size() == 1 && cfg->snell_outbounds[0].config.multiplex &&
@@ -465,7 +467,7 @@ routing { final "v"; })kdl";
                 h2_cfg->vless_outbounds[0].config.multiplex->max_connections == 2 &&
                 h2_cfg->vless_outbounds[0].config.multiplex->max_streams == 32,
                 "h2mux outbound multiplex KDL");
-        for (std::string_view bad : {R"(protocol "yamux";)", R"(min-streams 8; max-streams 4;)", R"(min-streams 32; max-streams 16;)", R"(max-connections 0;)", R"(unknown-key #true;)"})
+        for (std::string_view bad : {R"(protocol "yamux";)", R"(protocol "smux-v3";)", R"(min-streams 8; max-streams 4;)", R"(min-streams 32; max-streams 16;)", R"(max-connections 0;)", R"(unknown-key #true;)"})
             require(!config::parse_kdl(wrap_out(bad)).has_value(), "invalid outbound mux rejected");
         constexpr std::string_view bad_in = R"kdl(schema-version 1
 role "server"
@@ -482,7 +484,7 @@ int main() {
     test_smux_streams();
     test_tcp_loopback_v2_large();
     test_tcp_loopback_padded_20();
-    test_tcp_loopback_v1_concurrent();
+    test_tcp_loopback_v2_concurrent();
     test_config_kdl_multiplex();
     std::cout << "MUX UNIT TESTS PASSED\n";
     return 0;

@@ -211,10 +211,8 @@ namespace config {
                     auto parsed=parse_snell_outbound(node);if(!parsed)return std::unexpected(parsed.error());
                     result.snell_outbounds.push_back({*name,std::move(*parsed)});
                 }
-                else if ((*type=="socks5" || *type=="http-connect" || *type=="socks4" || *type=="socks4a") && result.tcp_proxy_outbounds.size()<max_tunnel_outbounds) {
-                    auto protocol=*type=="socks5" ? TcpProxyProtocol::socks5 :
-                        *type=="socks4" ? TcpProxyProtocol::socks4 :
-                        *type=="socks4a" ? TcpProxyProtocol::socks4a : TcpProxyProtocol::http_connect;
+                else if ((*type=="socks5" || *type=="http-connect") && result.tcp_proxy_outbounds.size()<max_tunnel_outbounds) {
+                    auto protocol=*type=="socks5" ? TcpProxyProtocol::socks5 : TcpProxyProtocol::http_connect;
                     auto parsed=parse_tcp_proxy_outbound(node,protocol);
                     if (!parsed) return std::unexpected(parsed.error());
                     result.tcp_proxy_outbounds.push_back({*name,std::move(*parsed)});

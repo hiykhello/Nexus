@@ -46,36 +46,22 @@ namespace relay {
         }
     }
 
-    auto Server::record_failure(RuntimeFailure value) -> void {
-        std::lock_guard lock(failure_mutex);
-        if (!failure_state) failure_state=value;
-    }
-
-    auto Server::get_failure() const -> std::optional<RuntimeFailure> {
-        std::lock_guard lock(failure_mutex);
-        return failure_state;
-    }
-
-
+    auto Server::record_failure(RuntimeFailure value) -> void { std::lock_guard lock(failure_mutex); if (!failure_state) failure_state=value; }
+    auto Server::get_failure() const -> std::optional<RuntimeFailure> { std::lock_guard lock(failure_mutex); return failure_state; }
 #if BOOST_COROSIO_HAVE_LIBURING
     Server::Server() : owned_context(std::in_place, io::uring), context(*owned_context), listener(std::in_place, *owned_context) {}
-    Server::Server(WorkerContext)
-        : owned_context(std::in_place, io::uring, io::unsafe_io_options()), context(*owned_context), listener(std::in_place, *owned_context) {}
-    Server::Server(RoutingOnly)
-        : owned_context(std::in_place, io::uring, io::unsafe_io_options()), context(*owned_context) {}
+    Server::Server(WorkerContext) : owned_context(std::in_place, io::uring, io::unsafe_io_options()), context(*owned_context), worker_context(true), listener(std::in_place, *owned_context) {}
+    Server::Server(RoutingOnly) : owned_context(std::in_place, io::uring, io::unsafe_io_options()), context(*owned_context) {}
 #else
     Server::Server() : owned_context(std::in_place), context(*owned_context), listener(std::in_place, *owned_context) {}
-    Server::Server(WorkerContext)
-        : owned_context(std::in_place, io::unsafe_io_options()), context(*owned_context), listener(std::in_place, *owned_context) {}
-    Server::Server(RoutingOnly)
-        : owned_context(std::in_place, io::unsafe_io_options()), context(*owned_context) {}
+    Server::Server(WorkerContext) : owned_context(std::in_place, io::unsafe_io_options()), context(*owned_context), worker_context(true), listener(std::in_place, *owned_context) {}
+    Server::Server(RoutingOnly) : owned_context(std::in_place, io::unsafe_io_options()), context(*owned_context) {}
 #endif
-    Server::Server(io::io_context& external_context)
-        : owned_context(std::nullopt), context(external_context), shared_context(true), listener(std::in_place, external_context) {}
+    Server::Server(io::io_context& external_context) : owned_context(std::nullopt), context(external_context), shared_context(true), listener(std::in_place, external_context) {}
     Server::~Server() {
         publish_detour(false);
         detour_target.reset(); detour_enabled = false;
-        if(!listener)return;
+        if(!listener || worker_stopped)return;
 #if defined(NEXUS_TEST_VLESS_ABANDON) || defined(NEXUS_TEST_SS_ABANDON) || defined(NEXUS_TEST_TUNNEL_PROFILE) || defined(NEXUS_TEST_DNS_OWNER) || defined(NEXUS_TEST_FAKEIP_ABANDON)
         // Exercise member destruction with suspended tasks in the test target.
         if (nexus_test_skip_server_stop()) return;
@@ -110,10 +96,7 @@ namespace relay {
         return "unknown proxy failure";
     }
 
-    auto Server::healthy() const noexcept -> bool {
-        return this->running && !this->failed.load(std::memory_order_relaxed);
-    }
-
+    auto Server::healthy() const noexcept -> bool { return this->running && !this->failed.load(std::memory_order_relaxed); }
     auto Server::failure() const -> std::optional<RuntimeFailure> { return this->get_failure(); }
 
     auto Server::queue_outbound_probe(std::shared_ptr<OutboundProbe> probe) -> bool {
@@ -381,9 +364,10 @@ namespace relay {
             state.stopping=true;
             for (auto& worker : state.workers) worker->context.stop();
             for (auto& thread : state.threads) if (thread.joinable()) thread.join();
+            auto const launched = state.threads.size();
             state.threads.clear();
             // Workers without threads arise only on a partial thread-start failure.
-            for (auto& worker : state.workers) worker->stop();
+            for (std::size_t i = launched; i < state.workers.size(); ++i) state.workers[i]->stop();
             state.workers.clear();
             state.running=false;
             state.admission.reset();
@@ -418,41 +402,56 @@ namespace relay {
             dns::stop_https_queries(state.context);
             dns::stop_quic_queries(state.context);
         }
+        auto const deadline = Clock::now() + 2s;
         if (state.dns) state.dns->stop_message_refresh();
         visit_sessions(state.sessions,[](Session& session) { session.close(); });
-        state.stop_outbound_contexts();
+        state.stop_outbound_contexts(deadline);
         if (state.dns && state.dns->coordinator) state.dns->coordinator->stop();
 #ifdef NEXUS_DNS_RESPONSE
         if (state.dns && state.dns->response_coordinator) state.dns->response_coordinator->stop();
 #endif
-        if (full_io_shutdown) {
-            state.context.restart();
-            (void)state.context.run();
-        } else {
-            auto self_drained = [&] {
-                bool dns_ok = !state.dns
-                    || ((!state.dns->coordinator || state.dns->coordinator->drained())
+        auto owners_quiesced = [&] {
+            bool dns_ok = !state.dns || ((!state.dns->coordinator || state.dns->coordinator->drained())
 #ifdef NEXUS_DNS_RESPONSE
-                        && (!state.dns->response_coordinator || state.dns->response_coordinator->drained())
+                && (!state.dns->response_coordinator || state.dns->response_coordinator->drained())
 #endif
-                       )
-                    ;
-                return state.sessions.empty() && !state.accept_task_active && state.active_probes.load(std::memory_order_acquire)==0 &&
-                       dns_ok && state.outbound_contexts_quiesced();
-            };
-            for (int iter = 0; iter < 500 && !self_drained(); ++iter) {
-                state.context.restart();
-                if (!state.context.poll()) (void)state.context.run_for(1ms);
+            );
+            bool h3_ok = true;
+#ifdef NEXUS_ENABLE_NAIVE
+            h3_ok = h3_ok && state.modern_h3_drained();
+#endif
+#ifdef NEXUS_ENABLE_XHTTP_VLESS
+            h3_ok = h3_ok && state.xhttp3_drained();
+#endif
+            return !state.accept_task_active && state.active_probes.load(std::memory_order_acquire)==0 &&
+                   dns_ok && state.outbound_contexts_quiesced() && h3_ok;
+        };
+        auto const require_empty_sessions = !full_io_shutdown || state.worker_context;
+        auto self_drained = [&] { return owners_quiesced() && (!require_empty_sessions || state.sessions.empty()); };
+        bool drain_failed = false, context_quiesced = !full_io_shutdown;
+        try {
+            if (full_io_shutdown) {
+                while (Clock::now() < deadline) {
+                    state.context.restart(); auto const ran = state.context.run_one_until(deadline);
+                    if (Clock::now() >= deadline) break;
+                    if (self_drained()) { state.context.restart(); if (Clock::now() >= deadline) break; if (!state.context.poll_one() && state.context.stopped()) { context_quiesced = true; break; } }
+                    if (!ran && state.context.stopped()) std::this_thread::sleep_for(1ms);
+                }
+            } else {
+                while (!self_drained() && Clock::now() < deadline) {
+                    state.context.restart();
+                    if (!state.context.poll_one()) {
+                        auto const now = Clock::now(); if (now >= deadline) break;
+                        state.context.restart(); (void)state.context.run_one_until(std::min(now + 10ms, deadline));
+                    }
+                }
             }
-        }
-        state.direct_buffers.clear();
-        state.splice_pipe_pool.clear();
-        state.fixed_udp_inbound.reset();
-        state.cached_route_snapshot.reset();
-        state.cached_route_version = 0;
+        } catch (...) { drain_failed = true; }
+        if (drain_failed || !self_drained() || !context_quiesced) std::abort();
+        state.direct_buffers.clear(); state.splice_pipe_pool.clear();
+        state.fixed_udp_inbound.reset(); state.cached_route_snapshot.reset(); state.cached_route_version = 0;
         if (state.dns) state.dns->message_cache.reset();
-        state.admission.reset();
-        state.finish_outbound_contexts();
+        state.admission.reset(); state.finish_outbound_contexts();
 #ifdef NEXUS_TPROXY_UDP
         state.transparent_udp.reset();
 #endif
@@ -465,6 +464,7 @@ namespace relay {
 #endif
             state.dns->local_views.reset();
         }
+        if (state.worker_context) state.worker_stopped = true;
     }
 
     auto Server::run_worker_thread(Server* ptr) -> void {

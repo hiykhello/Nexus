@@ -30,4 +30,4 @@
 
 1. 项目自有 C++ 接口通过命名模块导出，内部实现拆分为模块实现单元或私有分片（`module :private;`），保持依赖图严格无环。
 2. 第三方头文件和宏仅进入对应封装模块的 Global Module Fragment，不向外泄露给业务消费者。
-3. 业务可失败操作优先返回 `std::expected`，正常缺失优先返回 `std::optional`；构建期通过 `tests/mcpp_sidecar_isolation.py` 与 `tests/mcpp_pinned_deps.py` 核验依赖裁剪与模块边界。
+3. 业务可失败操作优先返回 `std::expected`，正常缺失优先返回 `std::optional`；构建期通过原生 `mcpp --locked` 与 `tests/mcpp_sidecar_isolation.py` 核验依赖裁剪与模块边界。

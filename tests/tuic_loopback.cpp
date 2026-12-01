@@ -9,6 +9,7 @@
 import std;
 import crypto;
 import tuic.wire;
+import tuic.stream_output;
 import tuic.application;
 import tuic.client;
 import tuic.server;
@@ -66,6 +67,57 @@ namespace {
         return {std::istreambuf_iterator<char>(f), {}};
     }
 
+    auto test_tuic_lazy_buffers() -> int {
+        using Out = tuic::detail::StreamOutput<65536>;
+        using Rx = tuic::detail::StreamRx<65536>;
+        static_assert(sizeof(Out) < 512, "StreamOutput must lazily heap-allocate rather than embedding 64 KiB");
+        static_assert(sizeof(Rx) < 128, "StreamRx must lazily heap-allocate rather than embedding 64 KiB");
+
+        Out out;
+        if (!out.empty() || out.pending() || !out.view_reaches_end()) return 40;
+        std::vector<std::uint8_t> first(900);
+        for (std::size_t i = 0; i < first.size(); ++i) first[i] = static_cast<std::uint8_t>(i * 3u + 1u);
+        if (!out.append(first) || !out.pending()) return 41;
+        auto v0 = out.view();
+        if (v0[0].size() != 900 || !v0[1].empty()) return 42;
+        auto const* retained_ptr = v0[0].data();
+        out.submit(900);
+
+        // Grow across 1K -> 4K -> 16K while first 900 bytes stay un-ACKed (must retire old ring at stable address).
+        std::vector<std::uint8_t> second(5000);
+        for (std::size_t i = 0; i < second.size(); ++i) second[i] = static_cast<std::uint8_t>(i * 5u + 9u);
+        if (!out.append(second)) return 43;
+        if (retained_ptr[0] != first[0] || retained_ptr[899] != first[899]) return 44;
+
+        // 0-RTT rewind_unsent: consolidates retired + active into one ring so view_reaches_end() is true
+        // and the full first + second payload is replayed with identical STREAM/FIN packetization.
+        out.rewind_unsent();
+        if (!out.view_reaches_end()) return 45;
+        auto va = out.view();
+        std::vector<std::uint8_t> seen(va[0].begin(), va[0].end());
+        seen.insert(seen.end(), va[1].begin(), va[1].end());
+        std::vector<std::uint8_t> expected(first.begin(), first.end());
+        expected.insert(expected.end(), second.begin(), second.end());
+        if (seen != expected) return 48;
+        out.submit(expected.size());
+        if (!out.acknowledge(0, 900) || !out.acknowledge(900, second.size()) || !out.empty()) return 49;
+
+        // StreamRx wraparound + lazy growth + span linearization.
+        Rx rx;
+        if (!rx.empty() || rx.size() != 0) return 50;
+        if (!rx.append(first) || rx.size() != 900) return 51;
+        std::array<std::uint8_t, 500> pulled{};
+        if (rx.pull(pulled) != 500 || rx.size() != 400) return 52;
+        if (!rx.append(second) || rx.size() != 5400) return 53;
+        auto sp = rx.span();
+        if (sp.size() != 5400 || sp[0] != first[500] || sp[400] != second[0] || sp[5399] != second[4999]) return 54;
+        rx.consume(400);
+        if (rx.size() != 5000 || rx[0] != second[0]) return 55;
+        rx.clear();
+        if (!rx.empty() || rx.size() != 0) return 56;
+        return 0;
+    }
+
     struct ServerHooks {
         capy::async_event ev;
         std::deque<std::pair<quic::SessionHandle, tuic::StreamHandle>> tcp_accepts;
@@ -92,6 +144,7 @@ namespace {
 }
 
 auto main() -> int {
+    if (int rc = test_tuic_lazy_buffers(); rc != 0) return rc;
     auto tmp = make_temp_files();
     if (!tmp) return 1;
     auto cert = read_bytes(tmp->cert_file);
@@ -189,6 +242,35 @@ auto main() -> int {
                     tcp_rx.append(reinterpret_cast<char const*>(tmp_buf.data()), *r);
                 }
                 if (tcp_rx != tcp_msg) { result = 17; co_return capy::results<>{}; }
+
+                // Exercise O(1) stream_user_data dispatch and slot reclamation across 8 concurrent + 4 reused streams.
+                for (int wave = 0; wave < 2; ++wave) {
+                    int const count = wave == 0 ? 8 : 4;
+                    std::vector<std::shared_ptr<tuic::Client<>::Channel>> chans;
+                    for (int i = 0; i < count; ++i) {
+                        auto c = client.open_channel(tgt);
+                        if (!c) { result = 26; co_return capy::results<>{}; }
+                        chans.push_back(std::move(*c));
+                    }
+                    for (int i = 0; i < count; ++i) {
+                        std::string payload = std::format("tuic-o1-w{}-s{}-{}", wave, i, std::string(64, static_cast<char>('a' + i)));
+                        if (!co_await chans[i]->send(as_u8(payload)) || !co_await chans[i]->close_output()) {
+                            result = 27; co_return capy::results<>{};
+                        }
+                    }
+                    for (int i = 0; i < count; ++i) {
+                        std::string expected = std::format("tuic-o1-w{}-s{}-{}", wave, i, std::string(64, static_cast<char>('a' + i)));
+                        std::string got;
+                        std::array<std::uint8_t, 128> rbuf{};
+                        for (;;) {
+                            auto r = co_await chans[i]->read(rbuf);
+                            if (!r) { result = 28; co_return capy::results<>{}; }
+                            if (*r == 0) break;
+                            got.append(reinterpret_cast<char const*>(rbuf.data()), *r);
+                        }
+                        if (got != expected) { result = 29; co_return capy::results<>{}; }
+                    }
+                }
 
                 std::string_view udp_msg = "hello-tuic-udp";
                 if (!client.send_udp(7, tgt, as_u8(udp_msg))) { result = 18; co_return capy::results<>{}; }

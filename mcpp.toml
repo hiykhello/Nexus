@@ -51,7 +51,7 @@ profile-embedded = [
     "hy2-cli", "tuic", "wireguard-outbound",
     "tls-resumption", "quic-resumption",
     "dns-https", "dns-quic-resumption", "dns-fakeip", "dns-response-ss",
-    "http-client-h2", "srs",
+    "http-client-h2", "http2", "srs",
 ]
 profile-sidecar = [
     "profile-embedded",
@@ -67,11 +67,27 @@ profile-linux-epoll = [
     "openvpn", "openconnect",
 ]
 profile-linux-uring = ["profile-linux-epoll", "io-uring"]
+# - profile-client-only: slim Linux client build (SOCKS5/HTTP/TUN local inbounds, all client outbounds,
+#   DNS/FakeIP/Rules/Control API JSON; excludes server-only protocol inbounds, svc_* daemons, and embedded web assets).
+profile-client-only = [
+    "client-only",
+    "http-connect-tls", "quic-sniff",
+    "vless-client", "xhttp-vless-client", "grpc-vless-client",
+    "trojan-client", "ss2022-client", "anytls-client",
+    "hy2-client", "tuic-client", "masque-ip-endpoint",
+    "wireguard-outbound", "ssh", "naive-client",
+    "tls-resumption-client", "quic-resumption-client",
+    "dns-https", "dns-quic-resumption", "dns-https3", "dns-fakeip", "dns-response",
+    "http-client-h2", "http-client-h3", "srs",
+    "control-http-json", "ktls",
+]
+client-only = { defines = ["NEXUS_CLIENT_ONLY"] }
 test-bins = []
 logging = ["protocols/logging"]
 log-journald = ["protocols/log-journald"]
 ntp = { implies = ["protocols/ntp"], defines = ["NEXUS_ENABLE_NTP"], sources = ["src/tools/proxy_ntp_enabled.cpp", "!src/tools/proxy_ntp_disabled.cpp"] }
-control-http = { implies = ["crypto"], defines = ["NEXUS_ENABLE_CONTROL_HTTP"], sources = ["src/control_api/http_socket.cppm", "src/control_api/http_socket_posix.cpp", "src/control_api/http_socket_windows.cpp", "src/control_api/http_format.cppm", "src/control_api/http_stream.cppm", "src/control_api/http_extra_routes.cppm", "src/control_api/dashboard_static.cppm", "src/control_api/http_ws.cppm", "src/control_api/http_server.cppm", "src/control_api/http_server.cpp", "!src/control_api/control_api_disabled.cppm"] }
+control-http-json = { implies = ["crypto"], defines = ["NEXUS_ENABLE_CONTROL_HTTP"], sources = ["src/control_api/http_socket.cppm", "src/control_api/http_socket_posix.cpp", "src/control_api/http_socket_windows.cpp", "src/control_api/http_format.cppm", "src/control_api/http_stream.cppm", "src/control_api/http_extra_routes.cppm", "src/control_api/dashboard_static_disabled.cppm", "src/control_api/http_ws.cppm", "src/control_api/http_server.cppm", "src/control_api/http_server.cpp", "!src/control_api/control_api_disabled.cppm"] }
+control-http = { implies = ["control-http-json"], sources = ["src/control_api/dashboard_static.cppm", "!src/control_api/dashboard_static_disabled.cppm"] }
 metrics-openmetrics = { implies = ["control-http"], sources = ["src/control_api/openmetrics.cppm", "!src/control_api/openmetrics_disabled.cppm"] }
 srs = ["policy/srs"]
 tproxy-udp = ["relay-runtime/tproxy-udp"]
@@ -81,20 +97,24 @@ io-uring = ["protocols/io-uring", "platform/io-uring"]
 crypto = ["crypto-primitives"]
 crypto-primitives = []
 tls = { implies = ["crypto", "protocols/tls"], sources = ["src/tools/cert_reloader.cppm", "!src/tools/cert_reloader_disabled.cppm"] }
-tls-resumption = ["tls", "protocols/tls-resumption"]
+tls-resumption-client = ["tls", "protocols/tls-resumption-client"]
+tls-resumption = ["tls-resumption-client", "protocols/tls-resumption"]
 tls-certificate-compression = ["tls", "protocols/tls-certificate-compression"]
 ktls = { implies = ["tls", "protocols/ktls"], defines = ["NEXUS_ENABLE_KTLS"] }
 dns-fakeip = { implies = ["dns/fakeip", "relay-runtime/fakeip"], defines = ["NEXUS_ENABLE_FAKEIP"], sources = ["src/tools/dns_fakeip_backend.cppm", "!src/tools/dns_fakeip_backend_disabled.cppm"] }
 dns-tls = { implies = ["tls", "dns/tls-query"], sources = ["src/tools/dns_transports.cpp", "src/tools/dns_extra_transports.cpp", "!src/tools/dns_transports_disabled.cpp", "src/tools/dns_proxy_stream.cppm", "src/tools/dns_proxy_tls.cppm", "src/tools/dns_proxy_tls.cpp"] }
-dns-https = { implies = ["dns-tls", "http2", "dns/https-query"], sources = ["src/tools/dns_proxy_https.cpp", "!src/tools/dns_proxy_https_disabled.cpp"] }
-dns-quic = { implies = ["dns-tls", "quic-tls", "quic-shared-port", "packet-stream-socket", "dns/quic-query"], sources = ["src/tools/dns_proxy_quic.cpp", "!src/tools/dns_proxy_quic_disabled.cpp"] }
-dns-quic-resumption = ["dns-quic", "quic-resumption", "dns/quic-query-resumption"]
+dns-https = { implies = ["dns-tls", "http2-client", "dns/https-query"], sources = ["src/tools/dns_proxy_https.cpp", "!src/tools/dns_proxy_https_disabled.cpp"] }
+dns-quic = { implies = ["dns-tls", "quic-tls-client", "quic-shared-port", "packet-stream-socket", "dns/quic-query"], sources = ["src/tools/dns_proxy_quic.cpp", "!src/tools/dns_proxy_quic_disabled.cpp"] }
+dns-quic-resumption = ["dns-quic", "quic-resumption-client", "dns/quic-query-resumption"]
 dns-https3 = { implies = ["dns-https", "dns-quic", "dns/https3-query"], sources = ["src/tools/dns_https3.cpp", "!src/tools/dns_https3_disabled.cpp"] }
 http-client = { implies = ["tls", "protocols/http1-tls-client"], sources = ["src/tools/rule_fetch_url.cppm", "src/tools/rule_fetch_alternative.cppm", "src/tools/rule_fetch_response.cppm", "src/tools/rule_fetch_h2_disabled.cppm", "src/tools/rule_fetch_h3_disabled.cppm", "src/tools/rule_fetch_connection.cppm", "src/tools/named_http1_pool.cppm", "src/tools/named_http_client.cppm", "src/tools/named_http_client.cpp", "src/tools/rule_watch_client.cppm", "src/tools/rule_fetch_cache.cppm", "src/tools/rule_fetch.cpp", "!src/tools/rule_fetch_disabled.cpp", "src/tools/tools_fetch_types.cppm", "src/tools/tools_fetch_h2_disabled.cppm", "src/tools/tools_fetch_h3_disabled.cppm", "src/tools/tools_fetch.cpp", "!src/tools/tools_fetch_disabled.cpp"] }
-http-client-h2 = { implies = ["http-client", "http2"], sources = ["src/tools/rule_fetch_h2.cppm", "src/tools/rule_fetch_h2.cpp", "!src/tools/rule_fetch_h2_disabled.cppm", "src/tools/tools_fetch_h2.cppm", "!src/tools/tools_fetch_h2_disabled.cppm"] }
-http-client-h3 = { implies = ["http-client", "quic-tls", "quic-shared-port", "packet-stream-socket", "protocols/masque-client"], sources = ["src/tools/rule_fetch_h3.cppm", "src/tools/rule_fetch_h3.cpp", "!src/tools/rule_fetch_h3_disabled.cppm", "src/tools/tools_fetch_h3.cppm", "!src/tools/tools_fetch_h3_disabled.cppm"] }
+http-client-h2 = { implies = ["http-client", "http2-client"], sources = ["src/tools/rule_fetch_h2.cppm", "src/tools/rule_fetch_h2.cpp", "!src/tools/rule_fetch_h2_disabled.cppm", "src/tools/tools_fetch_h2.cppm", "!src/tools/tools_fetch_h2_disabled.cppm"] }
+http-client-h3 = { implies = ["http-client", "quic-tls-client", "quic-shared-port", "packet-stream-socket", "protocols/masque-client"], sources = ["src/tools/rule_fetch_h3.cppm", "src/tools/rule_fetch_h3.cpp", "!src/tools/rule_fetch_h3_disabled.cppm", "src/tools/tools_fetch_h3.cppm", "!src/tools/tools_fetch_h3_disabled.cppm"] }
+vless-client = { implies = ["tls", "relay-runtime/vless-outbound"], defines = ["NEXUS_ENABLE_VLESS"] }
 vless = { implies = ["tls", "relay-runtime/vless"], defines = ["NEXUS_ENABLE_VLESS"] }
+trojan-client = { implies = ["tls", "relay-runtime/trojan-outbound"], defines = ["NEXUS_ENABLE_TROJAN"] }
 trojan = { implies = ["tls", "relay-runtime/trojan"], defines = ["NEXUS_ENABLE_TROJAN"] }
+anytls-client = { implies = ["tls", "relay-runtime/anytls-outbound"], defines = ["NEXUS_ENABLE_ANYTLS"] }
 anytls = { implies = ["tls", "relay-runtime/anytls"], defines = ["NEXUS_ENABLE_ANYTLS"] }
 wireguard-endpoint = { implies = ["wireguard"], sources = ["src/tools/endpoint.cpp", "src/tools/tailscale_endpoint.cppm", "src/tools/tailscale_endpoint_disabled.cpp"] }
 wireguard-host-dns = { implies = ["wireguard-endpoint"], defines = ["NEXUS_ENDPOINT_HOST_DNS=1"] }
@@ -111,8 +131,10 @@ quic-crypto = ["crypto", "protocols/quic-crypto"]
 quic-sniff = ["quic-crypto", "protocols/quic-sniff"]
 quic-native = ["protocols/quic-native"]
 quic-transport = ["crypto", "protocols/quic-transport"]
-quic-tls = ["tls", "quic-transport", "protocols/quic-tls"]
-quic-resumption = ["quic-tls", "tls-resumption", "protocols/quic-resumption"]
+quic-tls-client = ["tls", "quic-transport", "protocols/quic-tls-client"]
+quic-tls = ["quic-tls-client", "protocols/quic-tls"]
+quic-resumption-client = ["quic-tls-client", "tls-resumption-client", "protocols/quic-resumption-client"]
+quic-resumption = ["quic-resumption-client", "quic-tls", "tls-resumption", "protocols/quic-resumption"]
 datagram-driver = ["protocols/datagram-driver"]
 packet-stream-socket = ["protocols/packet-stream-socket"]
 http3-core = ["protocols/http3-core"]
@@ -124,8 +146,10 @@ masque-ip-server = { implies = ["masque-cli"], sources = ["src/tools/masque_ip_s
 masque-host = { implies = ["masque-server", "quic-shared-port", "quic-tls", "protocols/hysteria2-support", "hysteria2-core", "protocols/quic-retry"], sources = ["src/masque/config.cppm", "src/masque/host.cppm", "src/masque/listener.cppm"] }
 test-masque-listener-start = { implies = ["masque-host"], defines = ["NEXUS_TEST_MASQUE_LISTENER_START"] }
 test-masque-host-lifetime = { implies = ["masque-host", "protocols/test-masque-host-lifetime"], defines = ["NEXUS_TEST_MASQUE_HOST_LIFETIME"] }
-grpc = ["http2", "protocols/grpc"]
+grpc = ["http2-client", "protocols/grpc"]
+grpc-vless-client = { implies = ["grpc", "vless-client", "relay-runtime/grpc-vless-outbound"], defines = ["NEXUS_ENABLE_GRPC_VLESS"] }
 grpc-vless = { implies = ["grpc", "vless", "relay-runtime/grpc-vless"], defines = ["NEXUS_ENABLE_GRPC_VLESS"] }
+xhttp-vless-client = { implies = ["vless-client", "relay-runtime/xhttp-vless-outbound"], defines = ["NEXUS_ENABLE_XHTTP_VLESS"] }
 xhttp-vless = { implies = ["vless", "relay-runtime/xhttp-vless"], defines = ["NEXUS_ENABLE_XHTTP_VLESS"] }
 test-grpc-runtime = ["grpc-vless", "relay-runtime/test-grpc-runtime"]
 test-grpc-startup = ["grpc-vless", "relay-runtime/test-grpc-startup"]
@@ -136,7 +160,7 @@ quic-retry = ["crypto", "protocols/quic-retry"]
 hysteria2-listener = ["crypto", "protocols/hysteria2-listener"]
 snell-core = ["crypto", "protocols/snell"]
 snell = ["snell-core", "relay-runtime/snell-outbound"]
-hy2-client = ["crypto", "protocols/hysteria2-client", "relay-runtime/hy2-outbound"]
+hy2-client = { implies = ["crypto", "protocols/hysteria2-client", "relay-runtime/hy2-outbound"], defines = ["NEXUS_ENABLE_HY2_CLIENT"] }
 test-hy2-production = { implies = ["test-hy2-retry-fixture", "hysteria2-listener"], sources = ["tests/support/hy2_production_resource_link.cppm", "tests/support/hy2_production_resource_link.cpp"] }
 test-hy2-retry-fixture = { implies = ["test-hy2-fixture", "quic-retry"], sources = ["tests/support/hy2_retry_port_link.cppm"] }
 test-hy2-retry-resource = { implies = ["test-hy2-retry-fixture"], sources = ["tests/support/hy2_retry_resource_link.cppm", "tests/support/hy2_retry_resource_link.cpp"] }
@@ -146,21 +170,25 @@ test-hy2-fixture = { implies = ["test-datagram-fixture", "hysteria2-application"
 test-hy2-resource = { implies = ["test-hy2-fixture"], sources = ["tests/support/hy2_resource_link.cppm", "tests/support/hy2_resource_link.cpp"] }
 
 # HTTP/2 provides bounded sessions/channels; CLI transport integration is separate.
-http2 = ["protocols/http2"]
+http2-client = ["protocols/http2-client"]
+http2 = ["http2-client", "protocols/http2"]
 h2mux = ["http2", "protocols/h2mux", "relay-runtime/h2mux"]
 hy2-cli = { implies = ["hy2-client", "hysteria2-listener", "relay-runtime/hy2-inbound"], defines = ["NEXUS_ENABLE_HY2"], sources = ["src/tools/hy2_cli.cppm", "src/tools/hy2_cli.cpp", "!src/tools/hy2_cli_enabled_disabled.cppm"] }
 dns-response = { implies = ["relay-runtime/dns-response"], defines = ["NEXUS_DNS_RESPONSE"] }
 dns-response-ss = { implies = ["dns-response", "ss2022", "ss-udp-runtime/dns-response", "dns-group-udp/dns-response"], defines = ["NEXUS_DNS_RESPONSE"] }
+ss2022-client = { implies = ["crypto", "protocols/ss2022-client", "relay-runtime/ss2022-outbound"], defines = ["NEXUS_ENABLE_SS2022_CLIENT"] }
 ss2022 = { implies = ["crypto", "protocols/ss2022", "relay-runtime/ss2022"], sources = ["src/tools/udp_cli_enabled.cppm", "src/tools/udp_cli_runtime.cpp", "src/tools/udp_cli_enabled.cpp"] }
 shadowtls = ["crypto", "protocols/shadowtls"]
 shadowtls-proxy = { implies = ["tls", "protocols/shadowtls-runtime", "relay-runtime/shadowtls"], defines = ["NEXUS_ENABLE_SHADOWTLS"] }
 tuic-core = ["crypto", "tls", "protocols/tuic-core"]
+tuic-client = { implies = ["tuic-core", "quic-tls-client", "quic-shared-port", "protocols/tuic-client", "relay-runtime/tuic-outbound"], defines = ["NEXUS_ENABLE_TUIC_CLIENT"] }
 tuic = { implies = ["tuic-core", "quic-tls", "quic-retry", "protocols/tuic", "relay-runtime/tuic"], defines = ["NEXUS_ENABLE_TUIC"], sources = ["src/tools/tuic_cli.cppm", "src/tools/tuic_cli.cpp", "!src/tools/tuic_cli_enabled_disabled.cppm"] }
 tun-inbound = { implies = ["platform/nftables"], defines = ["NEXUS_ENABLE_TUN"], sources = ["src/tools/tun_udp_fragments.cppm", "src/tools/tun_udp_reply_fragments.cppm", "src/tools/tun_owner_lookup.cppm", "src/tools/tun_tcp_dns.cppm", "src/tools/tun_tcp.cppm", "src/tools/tun_fakeip.cppm", "src/tools/tun_udp_proxy.cppm", "src/tools/tun_udp.cppm", "src/tools/tun_device_runtime.cppm", "src/tools/tun_event_wait.cppm", "src/tools/tun_host.cppm", "src/tools/tun_host.cpp", "src/tools/tun_network_owner.cppm", "src/tools/tun_network_owner.cpp", "src/tools/tun_resolved.cppm", "src/tools/tun_resolved_disabled.cpp", "src/tools/tun_cli.cppm", "src/tools/tun_cli.cpp", "src/tools/masque_tun.cppm", "src/tools/masque_tun_disabled.cpp", "!src/tools/tun_cli_enabled_disabled.cppm"] }
 masque-ip-endpoint = { implies = ["tun-inbound", "masque-outbound", "packet-stream-socket"], sources = ["src/tools/masque_tun.cpp", "src/tools/masque_tun_policy.cppm", "!src/tools/masque_tun_disabled.cpp"] }
-masque-outbound = { implies = ["quic-tls", "quic-shared-port", "protocols/masque-client", "relay-runtime/masque-outbound"], defines = ["NEXUS_ENABLE_MASQUE_OUTBOUND"] }
+masque-outbound = { implies = ["quic-tls-client", "quic-shared-port", "protocols/masque-client", "relay-runtime/masque-outbound"], defines = ["NEXUS_ENABLE_MASQUE_OUTBOUND"] }
 wireguard-outbound = { implies = ["wireguard", "relay-runtime/wireguard"], defines = ["NEXUS_ENABLE_WIREGUARD"] }
 ssh = { implies = ["crypto", "protocols/ssh", "relay-runtime/ssh"], defines = ["NEXUS_ENABLE_SSH"] }
+naive-client = { implies = ["tls", "http2-client", "quic-tls-client", "quic-shared-port", "packet-stream-socket", "protocols/naive-client", "relay-runtime/naive-outbound"], defines = ["NEXUS_ENABLE_NAIVE"] }
 naive = { implies = ["tls", "http2", "quic-tls", "quic-retry", "quic-shared-port", "packet-stream-socket", "masque-server", "protocols/naive", "relay-runtime/naive"], defines = ["NEXUS_ENABLE_NAIVE"] }
 test-source-route = { implies = ["relay-runtime/test-source-route"], defines = ["NEXUS_TEST_SOURCE_ROUTE"] }
 memory-budget = { implies = ["protocols/memory-budget"], sources = ["src/tools/svc_watchdog.cpp", "!src/tools/svc_watchdog_disabled.cpp"] }

@@ -22,17 +22,22 @@ namespace relay::vless_xhttp {
         Connection connection_;
         std::optional<Channel> channel_;
         std::array<std::optional<http2::StreamTicket>, capacity> retired_{};
+        std::size_t retired_count_ = 0;
         capy::async_event ready_;
         bool connecting_ = true, stopped_ = false;
         std::uint16_t last_status_ = 0;
 
         auto reap() noexcept -> void {
+            if (!retired_count_) return;
             for (auto& ticket : retired_) {
                 if (!ticket) continue;
                 auto state = channel_->response(*ticket);
                 if (state && !state->closed && !channel_->failure()) continue;
                 auto result = channel_->release(*ticket);
-                if (!result || *result) ticket.reset();
+                if (!result || *result) {
+                    ticket.reset();
+                    if (--retired_count_ == 0) return;
+                }
             }
         }
     public:
@@ -85,8 +90,12 @@ namespace relay::vless_xhttp {
         }
         auto open(xhttp::Request const& request, Peer const& peer, http2::BodyView body, Clock::time_point until)
             -> capy::task<std::optional<Ticket>> {
-            std::vector<http2::FieldView> fields{{":method", request.method}, {":scheme", peer.secure() ? "https" : "http"},
-                {":path", request.target}, {":authority", peer.endpoint.authority}};
+            std::vector<http2::FieldView> fields;
+            fields.reserve(5 + request.fields.size());
+            fields.push_back({":method", request.method});
+            fields.push_back({":scheme", peer.secure() ? "https" : "http"});
+            fields.push_back({":path", request.target});
+            fields.push_back({":authority", peer.endpoint.authority});
             for (auto const& [name, value] : request.fields) fields.push_back({name, value});
             auto length = std::to_string(body.bytes.size());
             if (body.end_stream && request.method == "POST") fields.push_back({"content-length", length});
@@ -136,7 +145,10 @@ namespace relay::vless_xhttp {
         }
         auto release(http2::StreamTicket stream) noexcept -> void {
             auto released = channel_->release(stream);
-            if (released && !*released) retired_[stream.slot] = stream;
+            if (released && !*released && stream.slot < retired_.size()) {
+                if (!retired_[stream.slot]) ++retired_count_;
+                retired_[stream.slot] = stream;
+            }
         }
     };
 }

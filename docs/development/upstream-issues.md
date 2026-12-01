@@ -8,7 +8,7 @@
 - **Capy / Corosio 固定版本**：
   - Capy：`93e5f15ab964a64f80fa2d10e4860ae02319831f`（`0.2.9`）
   - Corosio：`bc952757610c8b80d82bf862af712f41ca6aca21`（`0.3.13`）
-- **现保留上游精确补丁（经 `3rdparty/mcpp-pins.json` 与锁文件固定）**：
+- **现保留上游精确补丁（经 `3rdparty/mcpp-index` 与 `mcpp.lock` 固定）**：
   1. [capy/mcpp-exact.patch](../../3rdparty/patches/capy/mcpp-exact.patch)：将 Capy 缓冲 CPO（`begin`、`end`、`buffer_size`、`buffer_empty`、`buffer_copy`、`front`）改为具名函数对象类型与 `inline constexpr`，支持在 C++26 命名模块中导出而不暴露 TU-local 匿名类型。
   2. [corosio/mcpp-exact.patch](../../3rdparty/patches/corosio/mcpp-exact.patch)：合并了两处修复——① 将 Corosio `thread_local_ptr<T>::ptr_` 改为类内 `inline static`，避免跨模块实现单元链接重复定义；② 移除 `uring_udp_socket::submit_send` 与 `uring_local_datagram_socket::submit_send` 在 0 字节 `iovec` 时跳过系统调用直接报成功的分支，使 `io_uring` 与 `epoll` 在 0 字节 UDP/local datagram 语义上保持一致。
 - **已撤销并收敛的历史补丁**：`when_all_startup.patch`、`run_async_startup.patch`、`cold_allocation.patch`、`timeout_allocation.patch`、`persistent_timer.patch`（业务与测试中 `timer.cancel_wait()` 全部改用 Corosio `io::timeout` + `capy::async_event` + 截止时间重设检查）与 `cleanup_lifetime.patch`。

@@ -1,0 +1,493 @@
+#!/usr/bin/env python3
+"""Self-contained local loopback PGO training workload for Nexus.
+
+Exercises SOCKS5 (TCP bulk, short-connection CPS, UDP ASSOCIATE), HTTP
+(plain HTTP/1.1 forwarding and HTTP CONNECT), Shadowsocks-2022 (AES-128-GCM
+native UDP + ChaCha20-Poly1305 UoT v2), and Hysteria2 (QUIC TCP + UDP) using
+only the target Nexus binary and Python standard library loopback servers.
+"""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import contextlib
+import json
+import os
+from pathlib import Path
+import pty
+import secrets
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+
+def exact(sock: socket.socket, size: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < size:
+        chunk = sock.recv(size - len(buf))
+        if not chunk:
+            raise RuntimeError(f"unexpected EOF after {len(buf)}/{size} bytes")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def reserve_port(kind: int) -> int:
+    with socket.socket(socket.AF_INET, kind) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def reserve_dual_port() -> int:
+    for _ in range(64):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as ts:
+            ts.bind(("127.0.0.1", 0))
+            port = ts.getsockname()[1]
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as us:
+                try:
+                    us.bind(("127.0.0.1", port))
+                    return port
+                except OSError:
+                    continue
+    raise RuntimeError("failed to reserve a dual TCP/UDP port")
+
+
+class LoopbackEchoServer:
+    """Multithreaded local TCP echo, HTTP/1.1 origin, and UDP echo server."""
+
+    def __init__(self) -> None:
+        self._stop = threading.Event()
+        self._tcp = self._bind_tcp()
+        self._http = self._bind_tcp()
+        self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._udp.bind(("127.0.0.1", 0))
+        self._udp.settimeout(0.2)
+        self.tcp_port = self._tcp.getsockname()[1]
+        self.http_port = self._http.getsockname()[1]
+        self.udp_port = self._udp.getsockname()[1]
+        self._threads = [
+            threading.Thread(target=self._accept_loop, args=(self._tcp, self._handle_echo), daemon=True),
+            threading.Thread(target=self._accept_loop, args=(self._http, self._handle_http), daemon=True),
+            threading.Thread(target=self._serve_udp, daemon=True),
+        ]
+
+    @staticmethod
+    def _bind_tcp() -> socket.socket:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", 0))
+        s.listen(128)
+        s.settimeout(0.2)
+        return s
+
+    def __enter__(self) -> "LoopbackEchoServer":
+        for t in self._threads:
+            t.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._stop.set()
+        for s in (self._tcp, self._http, self._udp):
+            with contextlib.suppress(OSError):
+                s.close()
+        for t in self._threads:
+            t.join(timeout=3)
+
+    def _accept_loop(self, listener: socket.socket, handler) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=handler, args=(conn,), daemon=True).start()
+
+    @staticmethod
+    def _handle_echo(conn: socket.socket) -> None:
+        with conn:
+            conn.settimeout(10)
+            while True:
+                try:
+                    data = conn.recv(65536)
+                except OSError:
+                    break
+                if not data:
+                    break
+                conn.sendall(data)
+
+    @staticmethod
+    def _handle_http(conn: socket.socket) -> None:
+        body = b"nexus-pgo-http-ok\n" * 64
+        resp = (
+            f"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+        ).encode() + body
+        with conn:
+            conn.settimeout(5)
+            head = bytearray()
+            while b"\r\n\r\n" not in head and len(head) < 16384:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                head.extend(chunk)
+            conn.sendall(resp)
+
+    def _serve_udp(self) -> None:
+        while not self._stop.is_set():
+            try:
+                data, peer = self._udp.recvfrom(65535)
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            with contextlib.suppress(OSError):
+                self._udp.sendto(data, peer)
+
+
+@contextlib.contextmanager
+def run_nexus(binary: Path, config: Path, profraw_dir: Path, expected_listeners: int = 1):
+    env = os.environ.copy()
+    env["LLVM_PROFILE_FILE"] = str(profraw_dir / "nexus-%p-%m.profraw")
+    master_fd, slave_fd = pty.openpty()
+    proc = subprocess.Popen(
+        [str(binary), "run", "--config", str(config)],
+        stdout=slave_fd,
+        stderr=subprocess.PIPE,
+        env=env,
+        close_fds=True,
+    )
+    os.close(slave_fd)
+    output_buf = bytearray()
+    stop_drain = threading.Event()
+    raised = False
+
+    def drain_pty() -> None:
+        while not stop_drain.is_set():
+            r, _, _ = select.select([master_fd], [], [], 0.1)
+            if not r:
+                continue
+            try:
+                chunk = os.read(master_fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            output_buf.extend(chunk)
+
+    try:
+        deadline = time.monotonic() + 15.0
+        while output_buf.count(b"listening") < expected_listeners:
+            if proc.poll() is not None:
+                err = proc.stderr.read().decode(errors="replace") if proc.stderr else ""
+                raise RuntimeError(f"nexus exited early ({proc.returncode}): {output_buf.decode(errors='replace')} {err}")
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"nexus readiness timeout: {output_buf.decode(errors='replace')}")
+            if select.select([master_fd], [], [], 0.1)[0]:
+                with contextlib.suppress(OSError):
+                    output_buf.extend(os.read(master_fd, 4096))
+        threading.Thread(target=drain_pty, daemon=True).start()
+        yield proc
+    except BaseException:
+        raised = True
+        raise
+    finally:
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGTERM)
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+        stop_drain.set()
+        with contextlib.suppress(OSError):
+            os.close(master_fd)
+        stderr_out = ""
+        if proc.stderr:
+            stderr_out = proc.stderr.read().decode(errors="replace")
+            proc.stderr.close()
+        if not raised and proc.returncode not in (0, None):
+            raise RuntimeError(f"nexus exited with code {proc.returncode}: {stderr_out}")
+
+
+def socks5_connect(proxy_port: int, target_port: int) -> socket.socket:
+    sock = socket.create_connection(("127.0.0.1", proxy_port), timeout=8)
+    sock.settimeout(12)
+    sock.sendall(b"\x05\x01\x00")
+    if exact(sock, 2) != b"\x05\x00":
+        raise RuntimeError("SOCKS5 greeting rejected")
+    sock.sendall(b"\x05\x01\x00\x01" + socket.inet_aton("127.0.0.1") + struct.pack("!H", target_port))
+    rep = exact(sock, 10)
+    if rep[1] != 0:
+        raise RuntimeError(f"SOCKS5 connect failed: {rep[1]}")
+    return sock
+
+
+def exercise_socks5_tcp(proxy_port: int, echo_port: int, streams: int, bytes_per_stream: int, short_conns: int) -> None:
+    chunk = bytes(range(256)) * 256  # 64 KiB
+
+    def bulk_one() -> None:
+        with socks5_connect(proxy_port, echo_port) as s:
+            recv_total = 0
+
+            def reader() -> None:
+                nonlocal recv_total
+                while recv_total < bytes_per_stream:
+                    data = s.recv(65536)
+                    if not data:
+                        raise RuntimeError(f"bulk EOF at {recv_total}/{bytes_per_stream}")
+                    recv_total += len(data)
+
+            rt = threading.Thread(target=reader)
+            rt.start()
+            remaining = bytes_per_stream
+            while remaining > 0:
+                n = min(remaining, len(chunk))
+                s.sendall(chunk[:n])
+                remaining -= n
+            s.shutdown(socket.SHUT_WR)
+            rt.join(timeout=30)
+            if rt.is_alive() or recv_total != bytes_per_stream:
+                raise RuntimeError(f"bulk echo mismatch: {recv_total}/{bytes_per_stream}")
+
+    def cps_worker(count: int) -> None:
+        msg = b"nexus-pgo-cps-ping-0123456789abcdef"
+        for _ in range(count):
+            with socks5_connect(proxy_port, echo_port) as s:
+                s.sendall(msg)
+                if exact(s, len(msg)) != msg:
+                    raise RuntimeError("short-conn echo mismatch")
+
+    with ThreadPoolExecutor(max_workers=streams) as pool:
+        for f in [pool.submit(bulk_one) for _ in range(streams)]:
+            f.result()
+        per_worker = max(1, short_conns // streams)
+        for f in [pool.submit(cps_worker, per_worker) for _ in range(streams)]:
+            f.result()
+
+
+def exercise_socks5_udp(proxy_port: int, udp_echo_port: int, packets: int) -> None:
+    with socket.create_connection(("127.0.0.1", proxy_port), timeout=8) as ctrl:
+        ctrl.settimeout(8)
+        ctrl.sendall(b"\x05\x01\x00")
+        if exact(ctrl, 2) != b"\x05\x00":
+            raise RuntimeError("SOCKS5 UDP greeting rejected")
+        ctrl.sendall(b"\x05\x03\x00\x01\x00\x00\x00\x00\x00\x00")
+        rep = exact(ctrl, 10)
+        if rep[1] != 0:
+            raise RuntimeError(f"SOCKS5 UDP ASSOCIATE failed: {rep[1]}")
+        relay_port = struct.unpack("!H", rep[8:10])[0]
+        hdr = b"\x00\x00\x00\x01" + socket.inet_aton("127.0.0.1") + struct.pack("!H", udp_echo_port)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            udp.settimeout(5)
+            for i in range(packets):
+                pkt = hdr + f"udp-pgo-{i:04d}-".encode() + (b"x" * 200)
+                udp.sendto(pkt, ("127.0.0.1", relay_port))
+                if udp.recvfrom(65535)[0] != pkt:
+                    raise RuntimeError("SOCKS5 UDP echo mismatch")
+
+
+def exercise_http_proxy(proxy_port: int, http_port: int, echo_port: int) -> None:
+    def forward_worker(count: int) -> None:
+        req = f"GET http://127.0.0.1:{http_port}/pgo HTTP/1.1\r\nHost: 127.0.0.1:{http_port}\r\nConnection: close\r\n\r\n".encode()
+        for _ in range(count):
+            with socket.create_connection(("127.0.0.1", proxy_port), timeout=8) as s:
+                s.settimeout(8)
+                s.sendall(req)
+                out = bytearray()
+                while part := s.recv(16384):
+                    out.extend(part)
+                if not out.startswith(b"HTTP/1.1 200 OK") or b"nexus-pgo-http-ok" not in out:
+                    raise RuntimeError("HTTP forward response mismatch")
+
+    def connect_worker(count: int, payload_bytes: int) -> None:
+        req = f"CONNECT 127.0.0.1:{echo_port} HTTP/1.1\r\nHost: 127.0.0.1:{echo_port}\r\n\r\n".encode()
+        data = b"H" * payload_bytes
+        for _ in range(count):
+            with socket.create_connection(("127.0.0.1", proxy_port), timeout=8) as s:
+                s.settimeout(10)
+                s.sendall(req)
+                hdr = bytearray()
+                while b"\r\n\r\n" not in hdr:
+                    hdr.extend(exact(s, 1))
+                if not hdr.startswith(b"HTTP/1.1 200"):
+                    raise RuntimeError(f"HTTP CONNECT failed: {hdr!r}")
+                s.sendall(data)
+                if exact(s, len(data)) != data:
+                    raise RuntimeError("HTTP CONNECT echo mismatch")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [pool.submit(forward_worker, 30) for _ in range(4)]
+        futs += [pool.submit(connect_worker, 20, 4096) for _ in range(4)]
+        futs += [pool.submit(connect_worker, 2, 1024 * 1024) for _ in range(2)]
+        for f in futs:
+            f.result()
+
+
+def kdl_str(value: object) -> str:
+    out: list[str] = ['"']
+    for ch in str(value):
+        code = ord(ch)
+        if 0xD800 <= code <= 0xDFFF:
+            raise ValueError(f"lone surrogate U+{code:04X} is not valid in KDL strings")
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == '"':
+            out.append('\\"')
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif (
+            code <= 0x1F
+            or 0x7F <= code <= 0x9F
+            or code in (0x200E, 0x200F, 0x2028, 0x2029, 0xFEFF)
+            or 0x202A <= code <= 0x202E
+            or 0x2066 <= code <= 0x2069
+        ):
+            out.append(f"\\u{{{code:04x}}}")
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def generate_selfsigned_pem(cert_path: Path, key_path: Path) -> None:
+    subprocess.run(
+        [
+            "openssl", "req", "-x509", "-newkey", "ec",
+            "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+            "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+            "-keyout", str(key_path), "-out", str(cert_path),
+        ],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    key_path.chmod(0o600)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path, help="Path to Nexus binary (usually PGO Stage 1)")
+    parser.add_argument("--profraw-dir", type=Path, required=True, help="Directory for LLVM .profraw output")
+    parser.add_argument("--client-only", action="store_true", help="Skip server-inbound SS-2022/Hy2 pairs")
+    parser.add_argument("--allow-empty-profraw", action="store_true", help="Allow zero .profraw files")
+    args = parser.parse_args()
+
+    binary = args.binary.resolve(strict=True)
+    profraw_dir = args.profraw_dir.resolve()
+    profraw_dir.mkdir(parents=True, exist_ok=True)
+    cli_env = os.environ.copy()
+    cli_env["LLVM_PROFILE_FILE"] = str(profraw_dir / "nexus-%p-%m.profraw")
+
+    ver = json.loads(subprocess.check_output([str(binary), "--version", "--json"], text=True, env=cli_env))
+    is_client_only = args.client_only or ("client-only" in ver.get("features", []))
+
+    with tempfile.TemporaryDirectory(prefix="nexus-pgo-train-") as tmp_str, LoopbackEchoServer() as echo:
+        root = Path(tmp_str)
+
+        socks_port = reserve_port(socket.SOCK_STREAM)
+        socks_cfg = root / "socks5.kdl"
+        socks_cfg.write_text(
+            f'schema-version 1\nrole "client"\nworkers 2\n'
+            f'inbounds {{\n  socks5 "local" {{ listen host="127.0.0.1" port={socks_port}; authentication "none"; }}\n}}\n'
+            f'outbounds {{ direct "direct"; block "reject"; }}\nrouting {{ final "direct"; }}\n',
+            encoding="utf-8",
+        )
+        subprocess.run([str(binary), "check", "--config", str(socks_cfg)], check=True, env=cli_env, stdout=subprocess.DEVNULL)
+        subprocess.run([str(binary), "generate", "uuid"], check=True, env=cli_env, stdout=subprocess.DEVNULL)
+        print("  [train] Phase 1/4: SOCKS5 TCP bulk + CPS + UDP...", flush=True)
+        with run_nexus(binary, socks_cfg, profraw_dir):
+            exercise_socks5_tcp(socks_port, echo.tcp_port, streams=4, bytes_per_stream=4 * 1024 * 1024, short_conns=200)
+            exercise_socks5_udp(socks_port, echo.udp_port, packets=128)
+
+        http_proxy_port = reserve_port(socket.SOCK_STREAM)
+        http_cfg = root / "http.kdl"
+        http_cfg.write_text(
+            f'schema-version 1\nrole "client"\nworkers 2\n'
+            f'inbounds {{\n  http "local" {{ listen host="127.0.0.1" port={http_proxy_port}; authentication "none"; }}\n}}\n'
+            f'outbounds {{ direct "direct"; block "reject"; }}\nrouting {{ final "direct"; }}\n',
+            encoding="utf-8",
+        )
+        print("  [train] Phase 2/4: HTTP forward + CONNECT...", flush=True)
+        with run_nexus(binary, http_cfg, profraw_dir):
+            exercise_http_proxy(http_proxy_port, echo.http_port, echo.tcp_port)
+
+        if not is_client_only:
+            for method, key_size, bulk_mb, udp_opt in (
+                ("2022-blake3-aes-128-gcm", 16, 4, 'udp-mode "native";'),
+                ("2022-blake3-chacha20-poly1305", 32, 2, 'udp-over-tcp "v2";'),
+            ):
+                ss_key = subprocess.check_output([str(binary), "generate", "ss2022-key", str(key_size)], text=True, env=cli_env).strip()
+                key_file = root / f"ss-{key_size}.key"
+                key_file.write_text(ss_key + "\n", encoding="utf-8")
+                key_file.chmod(0o600)
+                ss_srv_port, ss_cli_port = reserve_dual_port(), reserve_port(socket.SOCK_STREAM)
+                ss_srv_cfg, ss_cli_cfg = root / f"ss-srv-{key_size}.kdl", root / f"ss-cli-{key_size}.kdl"
+                ss_srv_cfg.write_text(
+                    f'schema-version 1\nrole "server"\nworkers 2\n'
+                    f'inbounds {{\n  shadowsocks "ss" {{ listen host="127.0.0.1" port={ss_srv_port}; method {kdl_str(method)}; key-file {kdl_str(key_file)}; }}\n}}\n'
+                    f'outbounds {{ direct "direct"; block "reject"; }}\nrouting {{ final "direct"; }}\n',
+                    encoding="utf-8",
+                )
+                ss_cli_cfg.write_text(
+                    f'schema-version 1\nrole "client"\nworkers 2\n'
+                    f'inbounds {{\n  socks5 "local" {{ listen host="127.0.0.1" port={ss_cli_port}; authentication "none"; }}\n}}\n'
+                    f'outbounds {{\n  direct "direct"\n  outbound "ss" type="shadowsocks" {{ server host="127.0.0.1" port={ss_srv_port}; method {kdl_str(method)}; key-file {kdl_str(key_file)}; {udp_opt} }}\n}}\n'
+                    f'routing {{ final "ss"; }}\n',
+                    encoding="utf-8",
+                )
+                print(f"  [train] Phase 3/4: SS-2022 ({method}) TCP bulk + CPS + UDP...", flush=True)
+                with run_nexus(binary, ss_srv_cfg, profraw_dir), run_nexus(binary, ss_cli_cfg, profraw_dir):
+                    exercise_socks5_tcp(ss_cli_port, echo.tcp_port, streams=4, bytes_per_stream=bulk_mb * 1024 * 1024, short_conns=120)
+                    exercise_socks5_udp(ss_cli_port, echo.udp_port, packets=96)
+
+            cert_path, key_path, pw_file = root / "hy2.crt", root / "hy2.key", root / "hy2.pw"
+            generate_selfsigned_pem(cert_path, key_path)
+            pw_file.write_text(f"{secrets.token_urlsafe(18)}\n", encoding="utf-8")
+            pw_file.chmod(0o600)
+            hy2_srv_port, hy2_cli_port = reserve_port(socket.SOCK_DGRAM), reserve_port(socket.SOCK_STREAM)
+            hy2_srv_cfg, hy2_cli_cfg = root / "hy2-srv.kdl", root / "hy2-cli.kdl"
+            hy2_srv_cfg.write_text(
+                f'schema-version 1\nrole "server"\nworkers 2\n'
+                f'inbounds {{\n  inbound "edge" type="hysteria2" {{\n'
+                f'    listen host="127.0.0.1" port={hy2_srv_port};\n'
+                f'    authentication {{ user "pgo" password-file={kdl_str(pw_file)}; }}\n'
+                f'    tls {{ certificate-file {kdl_str(cert_path)}; private-key-file {kdl_str(key_path)}; }}\n'
+                f'  }}\n}}\n'
+                f'outbounds {{ outbound "direct" type="direct"; }}\nrouting {{ final "direct"; }}\n',
+                encoding="utf-8",
+            )
+            hy2_cli_cfg.write_text(
+                f'schema-version 1\nrole "client"\nworkers 2\n'
+                f'inbounds {{\n  inbound "local" type="socks5" {{ listen host="127.0.0.1" port={hy2_cli_port}; authentication "none"; }}\n}}\n'
+                f'outbounds {{\n  outbound "direct" type="direct"\n'
+                f'  outbound "edge" type="hysteria2" {{\n'
+                f'    server host="127.0.0.1" port={hy2_srv_port}; udp-fragment #false;\n'
+                f'    authentication {{ password-file {kdl_str(pw_file)}; }}\n'
+                f'    tls {{ server-name "localhost"; ca-file {kdl_str(cert_path)}; verify #true; }}\n'
+                f'  }}\n}}\nrouting {{ final "edge"; }}\n',
+                encoding="utf-8",
+            )
+            print("  [train] Phase 4/4: Hysteria2 QUIC TCP bulk + CPS + UDP...", flush=True)
+            with run_nexus(binary, hy2_srv_cfg, profraw_dir), run_nexus(binary, hy2_cli_cfg, profraw_dir):
+                exercise_socks5_tcp(hy2_cli_port, echo.tcp_port, streams=4, bytes_per_stream=4 * 1024 * 1024, short_conns=120)
+                exercise_socks5_udp(hy2_cli_port, echo.udp_port, packets=128)
+        else:
+            print("  [train] Phases 3-4 skipped (client-only binary has no server inbounds)", flush=True)
+
+    profraws = [p for p in sorted(profraw_dir.glob("*.profraw")) if p.stat().st_size > 0]
+    if not profraws and not args.allow_empty_profraw:
+        print(f"error: no non-empty .profraw files produced in {profraw_dir}", file=sys.stderr)
+        return 1
+    print(f"  [train] Complete ({len(profraws)} .profraw file(s))", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

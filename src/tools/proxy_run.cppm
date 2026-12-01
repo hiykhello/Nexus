@@ -123,6 +123,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         reload_source = *input;
         auto config = config::parse_kdl(*input);
         if (!config) { std::cerr << "configuration: " << config.error() << '\n'; return 1; }
+        if (auto ok = validate_client_only_config(*config); !ok) { std::cerr << "configuration: " << ok.error() << '\n'; return 1; }
         if (auto ok = protect_host_override_path(config->log_protected_paths, run_args.host_override_path); !ok) { std::cerr << "configuration: " << ok.error() << '\n'; return 1; }
         if (auto log_start=logs.start(config->log.value_or(logging::Config{}),run_args.config_path,config->log_protected_paths); !log_start) { std::cerr << "configuration: " << log_start.error() << '\n'; return 1; }
         if (config->state) for (auto const* root:{&config->state->directory,&config->state->cache_directory}) {

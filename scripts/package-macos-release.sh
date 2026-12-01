@@ -29,7 +29,7 @@ PKG_NAME="nexus-${VERSION}-darwin-${ARCH}"
 
 if [ "$DRY_RUN" -eq 1 ]; then
     echo "[dry-run] stage $PKG_NAME in $OUT_DIR/${PKG_NAME}.tar.gz"
-    echo "[dry-run] include: bin/nexus, include/nexus/core_c_api.h, launchd/io.nexus.proxy.plist, completions/*"
+    echo "[dry-run] include: bin/nexus, include/nexus/core_c_api.h, launchd/org.nexus.apple.daemon.plist, completions/*"
     exit 0
 fi
 
@@ -57,7 +57,7 @@ if [ -n "$LIB_PATH" ] && [ -f "$LIB_PATH" ]; then
     install -m 0644 "$LIB_PATH" "$STAGE/$PKG_NAME/lib/"
 fi
 install -m 0644 "$ROOT/include/nexus/core_c_api.h" "$STAGE/$PKG_NAME/include/nexus/core_c_api.h"
-install -m 0644 "$ROOT/packaging/launchd/io.nexus.proxy.plist" "$STAGE/$PKG_NAME/launchd/io.nexus.proxy.plist"
+install -m 0644 "$ROOT/packaging/launchd/org.nexus.apple.daemon.plist" "$STAGE/$PKG_NAME/launchd/org.nexus.apple.daemon.plist"
 install -m 0644 "$ROOT/packaging/completions/nexus.bash" "$STAGE/$PKG_NAME/completions/nexus.bash"
 install -m 0644 "$ROOT/packaging/completions/_nexus" "$STAGE/$PKG_NAME/completions/_nexus"
 install -m 0644 "$ROOT/packaging/completions/nexus.fish" "$STAGE/$PKG_NAME/completions/nexus.fish"

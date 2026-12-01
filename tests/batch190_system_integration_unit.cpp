@@ -97,9 +97,12 @@ namespace {
             user_unit->contains("WantedBy=default.target"), "systemd user unit rendered");
 
         auto plist = platform::render_launchd_plist(sys_spec);
-        require(plist.has_value() && plist->contains("<string>io.nexus.nexus-test</string>") &&
+        require(plist.has_value() && plist->contains("<string>org.nexus.apple.daemon.nexus-test</string>") &&
             plist->contains("<string>/usr/bin/nexus</string>") &&
-            plist->contains("<key>KeepAlive</key>"), "launchd plist rendered");
+            plist->contains("<key>KeepAlive</key>") &&
+            platform::launchd_service_label("nexus") == "org.nexus.apple.daemon" &&
+            platform::launchd_service_label("org.nexus.apple.daemon") == "org.nexus.apple.daemon",
+            "launchd plist rendered with unified label");
 
         auto wincmd = platform::render_windows_service_command(sys_spec);
         require(wincmd.has_value() && *wincmd == "\"/usr/bin/nexus\" run --config \"/etc/nexus/config.kdl\"",
@@ -107,11 +110,51 @@ namespace {
 
         require(!platform::validate_service_spec({.name = "bad/name", .binary_path = "/bin/x", .config_path = "/c.kdl"}).has_value(),
             "reject slash in service name");
+        require(platform::validate_service_spec({.name = "NexusEdge", .binary_path = "/bin/x", .config_path = "/c.kdl"}).has_value() &&
+            platform::validate_service_spec({.name = "Nexus..Edge", .binary_path = "/bin/x", .config_path = "/c.kdl"}).has_value() &&
+            platform::validate_service_spec({.name = "org.nexus.apple.daemon", .binary_path = "/bin/x", .config_path = "/c.kdl"}).has_value(),
+            "accept mixed-case, dotted, and default launchd service names");
 
         auto tmp = std::filesystem::temp_directory_path() / "nexus-batch190-svc-test";
         std::filesystem::remove_all(tmp);
+        std::filesystem::create_directories(tmp);
+        std::ofstream(tmp / "io.nexus.nexus-test.plist") << "<legacy/>";
         auto written = platform::install_service(sys_spec, tmp.string(), false);
-        require(written.has_value() && std::filesystem::exists(*written), "install_service writes overridden unit dir");
+        require(written.has_value() && std::filesystem::exists(*written) &&
+            std::filesystem::exists(tmp / "io.nexus.nexus-test.plist"),
+            "install_service writes overridden unit dir without deleting existing legacy plists");
+        auto def_legacy = platform::legacy_launchd_labels("nexus");
+        require(def_legacy == std::vector<std::string>{"io.nexus.nexus"} &&
+            platform::launchd_service_label("") == "org.nexus.apple.daemon" &&
+            platform::legacy_launchd_labels("") == def_legacy &&
+            platform::legacy_launchd_labels("org.nexus.apple.daemon") == def_legacy &&
+            platform::launchd_service_label("proxy") == "org.nexus.apple.daemon.proxy" &&
+            platform::legacy_launchd_labels("proxy") == std::vector<std::string>{"io.nexus.proxy"} &&
+            platform::launchd_service_label("NexusEdge") == "org.nexus.apple.daemon.NexusEdge" &&
+            platform::legacy_launchd_labels("NexusEdge") == std::vector<std::string>{"io.nexus.NexusEdge"} &&
+            platform::launchd_service_label("com.example.agent") == "org.nexus.apple.daemon.com.example.agent" &&
+            platform::legacy_launchd_labels("com.example.agent") == std::vector<std::string>{"io.nexus.com.example.agent"} &&
+            platform::launchd_service_label("org.nexus.apple.daemon.edge") == "org.nexus.apple.daemon.org.nexus.apple.daemon.edge" &&
+            platform::legacy_launchd_labels("org.nexus.apple.daemon.edge") == std::vector<std::string>{"io.nexus.org.nexus.apple.daemon.edge"} &&
+            platform::legacy_launchd_labels("nexus-test") == std::vector<std::string>{"io.nexus.nexus-test"} &&
+            platform::launchd_service_label("example.edge") == "org.nexus.apple.daemon.example.edge" &&
+            platform::legacy_launchd_labels("example.edge") == std::vector<std::string>{"io.nexus.example.edge"} &&
+            platform::launchd_service_label("io.nexus.edge") == "org.nexus.apple.daemon.io.nexus.edge" &&
+            platform::legacy_launchd_labels("io.nexus.edge") == std::vector<std::string>{"io.nexus.io.nexus.edge"}, "legacy launchd label mapping");
+        {
+            std::ofstream(tmp / "io.nexus.nexus.plist") << "<plist/>";
+            auto u_leg = platform::resolve_launchd_unit("nexus", false, tmp.string());
+            require(u_leg.installed && u_leg.is_legacy && u_leg.label == "io.nexus.nexus", "resolve detects legacy plist");
+            std::ofstream(tmp / "org.nexus.apple.daemon.plist") << "<plist/>";
+            auto u_can = platform::resolve_launchd_unit("nexus", false, tmp.string());
+            require(u_can.installed && !u_can.is_legacy && u_can.label == "org.nexus.apple.daemon", "resolve prefers canonical plist");
+            std::ofstream(tmp / "io.nexus.example.edge.plist") << "<plist/>";
+            auto u_dleg = platform::resolve_launchd_unit("example.edge", false, tmp.string());
+            require(u_dleg.installed && u_dleg.is_legacy && u_dleg.label == "io.nexus.example.edge", "resolve detects dotted legacy plist");
+            std::ofstream(tmp / "org.nexus.apple.daemon.example.edge.plist") << "<plist/>";
+            auto u_dcan = platform::resolve_launchd_unit("example.edge", false, tmp.string());
+            require(u_dcan.installed && !u_dcan.is_legacy && u_dcan.label == "org.nexus.apple.daemon.example.edge", "resolve prefers dotted canonical plist");
+        }
         std::filesystem::remove_all(tmp);
 
         require(call_cli(nexus_service, {"service", "install", "--config", "/tmp/c.kdl", "--render-target", "launchd", "--dry-run"}) == 0,

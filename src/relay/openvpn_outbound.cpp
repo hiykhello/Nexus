@@ -10,6 +10,7 @@ module;
 
 module relay;
 import std;
+import containers.flat_hash_map;
 import proxy.v4;
 import config;
 import crypto;
@@ -277,7 +278,7 @@ namespace relay {
             std::string password;
             std::optional<std::array<std::uint8_t, 256>> static_key;
             std::mutex mutex;
-            std::unordered_map<io::io_context*, std::shared_ptr<OpenVpnHost>> hosts;
+            containers::FlatHashMap<io::io_context*, std::shared_ptr<OpenVpnHost>> hosts;
             std::vector<std::pair<io::io_context*, std::shared_ptr<OpenVpnHost>>> retired;
             bool shutting_down = false;
 

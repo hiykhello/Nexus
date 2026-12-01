@@ -60,16 +60,24 @@ export namespace masque {
         static_assert(Limit<=max_udp_payload);
         CapsuleDecoder decoder_;
         quic::VarintDecoder context_;
-        std::array<std::uint8_t,Limit> data_{};
-        std::size_t size_=0,context_bytes_=0;
+        std::unique_ptr<std::uint8_t[]> data_;
+        std::size_t cap_=0,size_=0,context_bytes_=0;
         std::uint64_t length_=0;
         bool datagram_=false,context_done_=false,skip_=false,finished_=false;
         std::optional<UdpInput> failure_;
+        auto ensure(std::size_t needed) noexcept -> bool {
+            if(needed<=cap_)return true;
+            auto next=std::min<std::size_t>(Limit,std::bit_ceil(std::max<std::size_t>(1024,needed)));
+            auto* raw=new (std::nothrow) std::uint8_t[next];
+            if(!raw)return false;
+            if(size_)std::memcpy(raw,data_.get(),size_);
+            data_.reset(raw);cap_=next;return true;
+        }
         template<class Emit> auto complete(Emit&& emit) -> UdpInput {
             if(!datagram_)return UdpInput::dropped;
             if(!context_done_)return UdpInput::malformed;
             if(skip_)return UdpInput::dropped;
-            std::invoke(std::forward<Emit>(emit),std::span(data_).first(size_));return UdpInput::accepted;
+            std::invoke(std::forward<Emit>(emit),std::span<std::uint8_t const>(size_ ? data_.get() : nullptr,size_));return UdpInput::accepted;
         }
     public:
         template<class Emit> auto feed(std::span<std::uint8_t const> bytes,Emit&& emit) -> UdpInput {
@@ -94,7 +102,10 @@ export namespace masque {
                         else if(length_-context_bytes_>max_udp_payload) {failure_=UdpInput::too_large;return *failure_;}
                         else if(length_-context_bytes_>Limit)skip_=true;
                     }
-                    if(!skip_) {std::ranges::copy(value,data_.begin()+size_);size_+=value.size();}
+                    if(!skip_ && !value.empty()) {
+                        if(!ensure(size_+value.size())) {failure_=UdpInput::too_large;return *failure_;}
+                        std::memcpy(data_.get()+size_,value.data(),value.size());size_+=value.size();
+                    }
                     break;
                 }
                 case CapsuleEvent::end:last=complete(emit);if(last==UdpInput::malformed) {failure_=last;return last;}break;
@@ -109,6 +120,35 @@ export namespace masque {
             if(result==CapsuleEvent::end) {auto status=complete(emit);if(status==UdpInput::malformed)failure_=status;return status;}
             if(result==CapsuleEvent::closed)return UdpInput::accepted;
             failure_=UdpInput::malformed;return *failure_;
+        }
+    };
+
+    struct CapsuleQueue {
+        std::deque<std::vector<std::uint8_t>> items;
+        std::size_t submitted = 0, acked = 0;
+        auto push_datagram(std::span<std::uint8_t const> payload) -> bool {
+            if (items.size() >= 64 || payload.size() > max_udp_payload) return false;
+            std::array<std::uint8_t, 16> prefix{};
+            auto len = write_capsule_prefix(prefix, datagram_capsule_type, payload.size() + 1);
+            if (!len) return false;
+            std::vector<std::uint8_t> cap;
+            cap.reserve(*len + 1 + payload.size());
+            cap.insert(cap.end(), prefix.begin(), prefix.begin() + *len);
+            cap.push_back(0);
+            cap.insert(cap.end(), payload.begin(), payload.end());
+            items.push_back(std::move(cap));
+            return true;
+        }
+        auto rollback_unsent() noexcept -> void { if (items.size() > submitted) items.pop_back(); }
+        auto drop_unsent() noexcept -> void { while (items.size() > submitted) items.pop_back(); }
+        auto clear() noexcept -> void { items.clear(); submitted = acked = 0; }
+        auto ack(std::uint64_t size) noexcept -> bool {
+            while (size && !items.empty() && submitted > 0) {
+                auto rem = items.front().size() - acked;
+                if (size < rem) { acked += static_cast<std::size_t>(size); size = 0; }
+                else { size -= rem; items.pop_front(); acked = 0; --submitted; }
+            }
+            return size == 0;
         }
     };
 }

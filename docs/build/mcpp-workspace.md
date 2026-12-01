@@ -18,7 +18,7 @@ MCPP_JOBS=1 MCPP_VERIFY_MODGRAPH=1 mcpp --offline --locked test -p tls-tests --t
 MCPP_JOBS=1 MCPP_VERIFY_MODGRAPH=1 mcpp --offline --locked test -p tun-tests --target x86_64-linux-gnu --strict
 ```
 
-`mcpp build --workspace --features crypto,vless` 可选择整个工作区。可执行文件位于 mcpp 报告的构建目录；测试夹具依赖的具体程序应显式传入路径。锁文件记录工作区依赖，第三方源码描述符和补丁分别位于 `3rdparty/mcpp-index` 与 `3rdparty/patches`，固定依赖校验由 `tests/mcpp_pinned_deps.py` 守卫。
+`mcpp build --workspace --features crypto,vless` 可选择整个工作区。可执行文件位于 mcpp 报告的构建目录；测试夹具依赖的具体程序应显式传入路径。锁文件记录工作区依赖，第三方源码描述符和补丁分别位于 `3rdparty/mcpp-index` 与 `3rdparty/patches`，固定依赖校验由原生 `mcpp --locked` 与 `3rdparty/mcpp-index/*.lua` 守卫。
 
 BoringSSL 的 X509 修复由 mcpp 依赖边的精确补丁应用到固定上游源码，`crypto` 将其源码嵌入自身并提供项目模块门户。补丁变体的摘要进入锁文件；审计同时对照原两份修复补丁及精确补丁的输出。nghttp2、nghttp3、ngtcp2 和 BLAKE3 也由各自门户所在包嵌入。Capy 和 Corosio 的补丁迁移仍在进行，当前保持已验证的生成头方案。
 

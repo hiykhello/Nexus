@@ -1,4 +1,4 @@
-// Bounded smux v1 & v2 stream table and sliding-window flow-control accounting.
+// Bounded smux v2 stream table and sliding-window flow-control accounting.
 export module mux.smux_streams;
 import std;
 import mux.smux_wire;
@@ -59,7 +59,7 @@ export namespace mux::smux {
     public:
         StreamTable(bool client, std::uint8_t version = version_2, Limits limits = {})
             : limits_(limits), client_(client), version_(version), next_id_(client ? 1u : 2u) {
-            if (!limits.valid() || (version != version_1 && version != version_2))
+            if (!limits.valid() || version != version_2)
                 throw std::invalid_argument("invalid smux stream limits");
             streams_.reserve(std::min<std::size_t>(limits_.max_streams, 64));
         }
@@ -67,11 +67,6 @@ export namespace mux::smux {
         StreamTable(StreamTable const&) = delete;
         auto operator=(StreamTable const&) -> StreamTable& = delete;
 
-        auto set_version(std::uint8_t version) noexcept -> bool {
-            if (version != version_1 && version != version_2) return false;
-            version_ = version;
-            return true;
-        }
         [[nodiscard]] auto version() const noexcept -> std::uint8_t { return version_; }
 
         [[nodiscard]] auto open() -> std::expected<std::uint32_t, StreamError> {
@@ -145,7 +140,7 @@ export namespace mux::smux {
             }
             s->rx_consumed = static_cast<std::uint32_t>(s->rx_consumed + count);
             std::optional<UpdPayload> upd;
-            if (version_ == version_2 && !s->remote_fin && !closed_) {
+            if (!s->remote_fin && !closed_) {
                 std::uint32_t delta = s->rx_consumed - s->rx_last_upd;
                 if (delta >= s->rx_window / 2) {
                     s->rx_last_upd = s->rx_consumed;
@@ -169,7 +164,6 @@ export namespace mux::smux {
         [[nodiscard]] auto tx_window_available(std::uint32_t id) const noexcept -> std::size_t {
             auto* s = find(id);
             if (!s || closed_ || s->local_fin) return 0;
-            if (version_ == version_1) return limits_.max_frame_size;
             std::uint32_t inflight = s->tx_sent - s->tx_peer_consumed;
             if (inflight >= s->tx_peer_window) return 0;
             return std::min<std::size_t>(limits_.max_frame_size, s->tx_peer_window - inflight);

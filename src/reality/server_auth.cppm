@@ -1,5 +1,7 @@
 export module reality.server_auth;
 import std;
+import containers.flat_hash_map;
+import containers.swiss_group;
 import reality.auth;
 import tls.hello;
 import tls.key_share;
@@ -7,9 +9,15 @@ import tls.key_share;
 export namespace reality {
     class ReplayCache {
         struct Entry { std::array<std::uint8_t, 32> id; std::uint64_t expires_at; };
+        struct SessionIdHash {
+            using is_avalanching = void;
+            [[nodiscard]] auto operator()(std::array<std::uint8_t, 32> const& key) const noexcept -> std::size_t {
+                return static_cast<std::size_t>(containers::fast_hash_bytes(std::span<std::uint8_t const>(key)));
+            }
+        };
         std::mutex mutex_;
         std::deque<Entry> queue_;
-        std::set<std::array<std::uint8_t, 32>> index_;
+        containers::FlatHashMap<std::array<std::uint8_t, 32>, std::uint8_t, SessionIdHash> index_;
         std::size_t capacity_;
     public:
         explicit ReplayCache(std::size_t capacity = 65536) noexcept : capacity_(capacity) {}
@@ -29,7 +37,7 @@ export namespace reality {
             }
             auto exp = now > std::numeric_limits<std::uint64_t>::max() - window_seconds
                 ? std::numeric_limits<std::uint64_t>::max() : now + window_seconds;
-            auto [it, inserted] = index_.insert(key);
+            auto [it, inserted] = index_.try_emplace(key, std::uint8_t{});
             try { queue_.push_back({key, exp}); }
             catch (...) { if (inserted) index_.erase(it); throw; }
             return true;

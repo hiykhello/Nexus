@@ -1,4 +1,5 @@
 #include <arpa/inet.h>
+#include <csignal>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -312,12 +313,142 @@ namespace {
         require(zero_cache.size() == 0, "TunUdpOwnerCache zero capacity bypasses upsert safely");
         (void)c_res;
     }
+    auto list_open_pipes() -> std::set<std::string> {
+        std::set<std::string> out;
+        std::error_code ec;
+        for (auto const& ent : std::filesystem::directory_iterator("/proc/self/fd", ec)) {
+            auto target = std::filesystem::read_symlink(ent.path(), ec);
+            if (!ec) {
+                auto s = target.string();
+                if (s.starts_with("pipe:[")) out.insert(std::move(s));
+            }
+        }
+        return out;
+    }
+
+    auto test_splice_pipe_pool() -> void {
+        ::signal(SIGPIPE, SIG_IGN);
+        auto baseline_pipes = list_open_pipes();
+
+        FdGuard origin{::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0)};
+        require(origin.fd >= 0, "splice test origin socket");
+        int one = 1;
+        (void)::setsockopt(origin.fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+        sockaddr_in oaddr{.sin_family = AF_INET, .sin_port = 0, .sin_addr = {htonl(INADDR_LOOPBACK)}};
+        socklen_t olen = sizeof(oaddr);
+        require(::bind(origin.fd, reinterpret_cast<sockaddr*>(&oaddr), olen) == 0 && ::listen(origin.fd, 8) == 0, "splice origin listen");
+        require(::getsockname(origin.fd, reinterpret_cast<sockaddr*>(&oaddr), &olen) == 0, "splice origin getsockname");
+        auto origin_port = ntohs(oaddr.sin_port);
+
+        std::atomic<bool> stop_origin{false};
+        std::thread origin_thr([&] {
+            for (int conn_idx = 0; conn_idx < 4 && !stop_origin.load(); ++conn_idx) {
+                int cfd = ::accept4(origin.fd, nullptr, nullptr, SOCK_CLOEXEC);
+                if (cfd < 0) break;
+                FdGuard cg{cfd};
+                if (conn_idx == 2) {
+                    // Dirty connection: blast 256 KiB of 'X' until client RSTs without draining.
+                    std::vector<char> junk(256 * 1024, 'X');
+                    std::size_t off = 0;
+                    while (off < junk.size()) {
+                        ssize_t w = ::send(cfd, junk.data() + off, junk.size() - off, MSG_NOSIGNAL);
+                        if (w <= 0) break;
+                        off += static_cast<std::size_t>(w);
+                    }
+                    continue;
+                }
+                std::array<char, 8192> buf{};
+                for (;;) {
+                    ssize_t r = ::recv(cfd, buf.data(), buf.size(), 0);
+                    if (r <= 0) break;
+                    std::size_t off = 0;
+                    while (off < static_cast<std::size_t>(r)) {
+                        ssize_t w = ::send(cfd, buf.data() + off, static_cast<std::size_t>(r) - off, MSG_NOSIGNAL);
+                        if (w <= 0) break;
+                        off += static_cast<std::size_t>(w);
+                    }
+                }
+            }
+        });
+
+        auto srv = relay::Server::create();
+        require(srv.has_value(), "splice test server create");
+        require((*srv)->set_tcp_splice_pipes(64), "enable splice pipe pool");
+        require((*srv)->set_fixed_tcp_target("127.0.0.1", origin_port), "set fixed tcp target");
+        auto bound = (*srv)->start(0, relay::Inbound::fixed_tcp, 1);
+        require(bound.has_value(), "start splice fixed_tcp server");
+
+        std::atomic<bool> stop_poll{false};
+        std::thread poll_thr([&] {
+            while (!stop_poll.load()) (*srv)->poll(std::chrono::milliseconds(5));
+        });
+
+        auto connect_proxy = [&]() -> int {
+            int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            require(fd >= 0, "connect proxy socket");
+            sockaddr_in pa{.sin_family = AF_INET, .sin_port = htons(*bound), .sin_addr = {htonl(INADDR_LOOPBACK)}};
+            require(::connect(fd, reinterpret_cast<sockaddr const*>(&pa), sizeof(pa)) == 0, "connect proxy");
+            return fd;
+        };
+        auto run_clean_echo = [&](char fill, std::size_t len) {
+            FdGuard cli{connect_proxy()};
+            std::string sent(len, fill), got;
+            got.reserve(len);
+            std::size_t off = 0;
+            while (off < sent.size()) {
+                ssize_t w = ::send(cli.fd, sent.data() + off, sent.size() - off, MSG_NOSIGNAL);
+                require(w > 0, "clean echo send");
+                off += static_cast<std::size_t>(w);
+            }
+            require(::shutdown(cli.fd, SHUT_WR) == 0, "clean echo shutdown wr");
+            std::array<char, 8192> buf{};
+            for (;;) {
+                ssize_t r = ::recv(cli.fd, buf.data(), buf.size(), 0);
+                if (r == 0) break;
+                require(r > 0, "clean echo recv");
+                got.append(buf.data(), static_cast<std::size_t>(r));
+            }
+            require(got == sent, "clean splice echo exact payload (zero cross-conn bleed)");
+        };
+
+        // 1 & 2: Two clean half-closed relays -> pipe reused cleanly without leak.
+        run_clean_echo('A', 64 * 1024);
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        auto pipes_after_1 = list_open_pipes();
+        require(pipes_after_1.size() > baseline_pipes.size(), "clean splice returned pipe(s) to pool");
+        run_clean_echo('B', 64 * 1024);
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        auto pipes_after_2 = list_open_pipes();
+        require(pipes_after_2.size() <= pipes_after_1.size(), "clean splice reused pooled pipes without growth");
+
+        // 3: Abrupt RST mid-transfer while origin blasts 'X' -> dirty pipe MUST be closed, never reused.
+        {
+            FdGuard dirty{connect_proxy()};
+            linger lg{1, 0};
+            (void)::setsockopt(dirty.fd, SOL_SOCKET, SO_LINGER, &lg, sizeof(lg));
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+
+        // 4: Subsequent clean relay MUST see zero 'X' bytes from aborted pipe.
+        run_clean_echo('C', 32 * 1024);
+
+        stop_poll.store(true);
+        poll_thr.join();
+        (*srv)->stop();
+        stop_origin.store(true);
+        ::shutdown(origin.fd, SHUT_RDWR);
+        origin_thr.join();
+        auto pipes_after_stop = list_open_pipes();
+        require(pipes_after_stop.size() <= baseline_pipes.size(), "server stop closed all pooled splice pipes");
+    }
 }
 
 int main() {
     test_172a();
     test_172b();
     test_172c();
-    std::cout << "BATCH 172 FASTPATH UNIT TESTS PASSED\n";
+    test_splice_pipe_pool();
+    std::cout << "BATCH 172 FASTPATH + SPLICE PIPE POOL UNIT TESTS PASSED\n";
     return 0;
 }

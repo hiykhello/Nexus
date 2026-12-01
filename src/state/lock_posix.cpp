@@ -37,7 +37,7 @@ namespace state {
             if (info.st_uid != ::geteuid() || ((info.st_mode & 07777) != 0700 &&
                 !(readonly_cache && (info.st_mode & 07777) == 0500)))
                 return failure(Stage::directory, EACCES);
-            // Older selector processes lock the directory inode.
+            // Lock both the state directory inode and instance.lock for cross-process exclusion.
             if (!flock_with_backoff(directory.get())) return failure(Stage::lock, errno);
 
             constexpr char name[] = "instance.lock";

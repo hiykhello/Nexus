@@ -9,6 +9,7 @@ import std;
 
 export namespace platform {
     inline constexpr std::size_t kUdpBatchMax = 32;
+    inline constexpr std::size_t kUdpGroBufferSize = 65536;
 
     struct UdpRecvSlot {
         sockaddr_storage peer{};
@@ -19,6 +20,21 @@ export namespace platform {
         bool truncated = false;
     };
 
+    struct UdpGroDatagram {
+        sockaddr_storage peer{};
+        socklen_t peer_len = 0;
+        std::uint8_t* data = nullptr;
+        std::size_t received = 0;
+        std::uint16_t segment_size = 0;
+        bool has_packet = false;
+        bool truncated = false;
+    };
+
+    struct UdpGroSegment {
+        std::uint8_t* data = nullptr;
+        std::size_t size = 0;
+    };
+
     struct UdpSendSlot {
         sockaddr const* peer = nullptr;
         socklen_t peer_len = 0;
@@ -27,6 +43,14 @@ export namespace platform {
     };
 
     auto tune_udp_buffers(int fd, std::size_t target_bytes = 4 * 1024 * 1024) noexcept -> void;
+
+    [[nodiscard]] auto enable_udp_gro(int fd) noexcept -> bool;
+
+    [[nodiscard]] auto recv_udp_gro(int fd, std::span<std::uint8_t> buffer) noexcept
+        -> std::expected<UdpGroDatagram, std::error_code>;
+
+    [[nodiscard]] auto split_udp_gro(std::span<std::uint8_t> payload, std::uint16_t segment_size,
+        std::size_t& offset, std::span<UdpGroSegment> out) noexcept -> std::size_t;
 
     [[nodiscard]] auto recv_udp_batch(int fd, std::span<UdpRecvSlot> slots) noexcept
         -> std::expected<std::size_t, std::error_code>;

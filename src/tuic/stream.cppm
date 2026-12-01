@@ -29,7 +29,8 @@ export namespace tuic {
             while (off < data.size()) {
                 if (canceled_ || output_closed_ || app_.stopping() || app_.stream_failed(handle_) || !driver_.running()) co_return false;
                 auto chunk = std::min<std::size_t>(data.size() - off, 16384);
-                if (app_.writable(handle_, chunk) && app_.send_stream(handle_, data.subspan(off, chunk))) {
+                if (app_.writable(handle_, chunk)) {
+                    if (!app_.send_stream(handle_, data.subspan(off, chunk))) co_return false;
                     driver_.notify();
                     off += chunk;
                     continue;

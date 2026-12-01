@@ -17,7 +17,7 @@ import tls.profiles;
 import capy;
 import corosio;
 import ngtcp2;
-import quic.resumption;
+import quic.client_resumption;
 import dns.quic_query_runtime;
 
 namespace dns::doq_detail {

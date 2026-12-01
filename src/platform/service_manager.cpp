@@ -5,7 +5,10 @@ module;
 #endif
 #include <windows.h>
 #else
+#include <cerrno>
 #include <fcntl.h>
+#include <poll.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -15,8 +18,7 @@ import std;
 
 namespace platform {
     namespace {
-        auto write_text_file(std::filesystem::path const& path, std::string_view text)
-            -> std::expected<void, std::string> {
+        auto write_text_file(std::filesystem::path const& path, std::string_view text) -> std::expected<void, std::string> {
             std::error_code ec;
             if (!path.parent_path().empty()) {
                 std::filesystem::create_directories(path.parent_path(), ec);
@@ -24,10 +26,8 @@ namespace platform {
             }
             std::ofstream out(path, std::ios::out | std::ios::trunc);
             if (!out) return std::unexpected("failed opening service file for write: " + path.string());
-            out.write(text.data(), static_cast<std::streamsize>(text.size()));
-            out.close();
-            if (!out) return std::unexpected("failed writing service file: " + path.string());
-            return {};
+            out.write(text.data(), static_cast<std::streamsize>(text.size())); out.close();
+            return out ? std::expected<void, std::string>{} : std::unexpected("failed writing service file: " + path.string());
         }
     }
 
@@ -59,29 +59,27 @@ namespace platform {
         SC_HANDLE svc = ::CreateServiceW(scm, wname.c_str(), wdesc.c_str(), SERVICE_ALL_ACCESS,
             SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, wcmd.c_str(),
             nullptr, nullptr, nullptr, nullptr, nullptr);
-        if (!svc) {
-            DWORD err = ::GetLastError();
-            ::CloseServiceHandle(scm);
-            return std::unexpected(std::format("CreateServiceW failed (error={})", err));
-        }
-        ::CloseServiceHandle(svc);
-        ::CloseServiceHandle(scm);
+        if (!svc) { DWORD err = ::GetLastError(); ::CloseServiceHandle(scm); return std::unexpected(std::format("CreateServiceW failed (error={})", err)); }
+        ::CloseServiceHandle(svc); ::CloseServiceHandle(scm);
         return spec.name;
     }
 
-    auto uninstall_service(std::string const& name, bool, bool dry_run) -> std::expected<void, std::string> {
+    auto uninstall_service(std::string const& name, bool, bool dry_run, std::string const& output_dir_override) -> std::expected<void, std::string> {
         if (auto ok = validate_service_spec({.name = name}, false); !ok) return ok;
         if (dry_run) return {};
+        if (!output_dir_override.empty()) {
+            std::error_code ec;
+            std::filesystem::remove(std::filesystem::path(output_dir_override) / (name + ".service-cmd.txt"), ec);
+            return {};
+        }
         SC_HANDLE scm = ::OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
         if (!scm) return std::unexpected("OpenSCManagerW failed");
         auto wname = to_wide(name);
         SC_HANDLE svc = ::OpenServiceW(scm, wname.c_str(), DELETE);
         if (!svc) { ::CloseServiceHandle(scm); return std::unexpected("service not found"); }
         BOOL deleted = ::DeleteService(svc);
-        ::CloseServiceHandle(svc);
-        ::CloseServiceHandle(scm);
-        if (!deleted) return std::unexpected("DeleteService failed");
-        return {};
+        ::CloseServiceHandle(svc); ::CloseServiceHandle(scm);
+        return deleted ? std::expected<void, std::string>{} : std::unexpected("DeleteService failed");
     }
 
     auto control_service(std::string const& name, std::string_view action, bool) -> std::expected<void, std::string> {
@@ -92,14 +90,10 @@ namespace platform {
         DWORD access = action == "start" ? SERVICE_START : (SERVICE_STOP | SERVICE_START);
         SC_HANDLE svc = ::OpenServiceW(scm, wname.c_str(), access);
         if (!svc) { ::CloseServiceHandle(scm); return std::unexpected("service not found"); }
-        bool ok = true;
-        SERVICE_STATUS st{};
-        if (action == "stop" || action == "restart")
-            ok = ::ControlService(svc, SERVICE_CONTROL_STOP, &st) != 0;
-        if (action == "start" || action == "restart")
-            ok = ::StartServiceW(svc, 0, nullptr) != 0 && ok;
-        ::CloseServiceHandle(svc);
-        ::CloseServiceHandle(scm);
+        bool ok = true; SERVICE_STATUS st{};
+        if (action == "stop" || action == "restart") ok = ::ControlService(svc, SERVICE_CONTROL_STOP, &st) != 0;
+        if (action == "start" || action == "restart") ok = ::StartServiceW(svc, 0, nullptr) != 0 && ok;
+        ::CloseServiceHandle(svc); ::CloseServiceHandle(scm);
         return ok ? std::expected<void, std::string>{} : std::unexpected("service control operation failed");
     }
 
@@ -108,8 +102,7 @@ namespace platform {
         SC_HANDLE scm = ::OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
         if (!scm) return out;
         auto wname = to_wide(name);
-        SC_HANDLE svc = ::OpenServiceW(scm, wname.c_str(), SERVICE_QUERY_STATUS);
-        if (svc) {
+        if (SC_HANDLE svc = ::OpenServiceW(scm, wname.c_str(), SERVICE_QUERY_STATUS)) {
             out.installed = true;
             SERVICE_STATUS ss{};
             if (::QueryServiceStatus(svc, &ss)) {
@@ -123,152 +116,374 @@ namespace platform {
     }
 #else
     namespace {
-        auto run_cmd(char const* const argv[], std::string* out = nullptr) -> bool {
-            int pipefd[2]{-1, -1};
-            if (out && ::pipe(pipefd) != 0) return false;
-            pid_t pid = ::fork();
-            if (pid < 0) {
-                if (out) { ::close(pipefd[0]); ::close(pipefd[1]); }
-                return false;
+        struct CmdResult { bool spawned = false, stdin_complete = true; int exit_code = -1; std::string output; };
+
+        auto run_cmd_capture(char const* const argv[], bool capture_stdout, bool capture_stderr,
+            std::string_view stdin_bytes = {}, bool trim_eol = true) -> CmdResult {
+            int pipefd[2]{-1, -1}, inpipe[2]{-1, -1};
+            bool const capture = capture_stdout || capture_stderr, has_stdin = !stdin_bytes.empty();
+            auto close_pipes = [&]() noexcept {
+                for (int* p : {pipefd, inpipe}) { if (p[0] >= 0) ::close(p[0]); if (p[1] >= 0) ::close(p[1]); }
+            };
+            auto hoist_fd = [](int& fd) noexcept -> bool {
+                if (fd < 0 || fd > 2) return true;
+                int n = ::fcntl(fd, F_DUPFD_CLOEXEC, 3);
+                if (n < 0) return false;
+                ::close(fd); fd = n; return true;
+            };
+            auto set_nb = [](int fd) noexcept -> bool {
+                int fl = ::fcntl(fd, F_GETFL, 0);
+                return fl >= 0 && ::fcntl(fd, F_SETFL, fl | O_NONBLOCK) == 0;
+            };
+            if (capture && (::pipe(pipefd) != 0 || !hoist_fd(pipefd[0]) || !hoist_fd(pipefd[1]) || !set_nb(pipefd[0]))) { close_pipes(); return {}; }
+            if (has_stdin) {
+                if (::pipe(inpipe) != 0 || !hoist_fd(inpipe[0]) || !hoist_fd(inpipe[1]) || !set_nb(inpipe[1])) { close_pipes(); return {}; }
+#ifdef F_SETNOSIGPIPE
+                if (::fcntl(inpipe[1], F_SETNOSIGPIPE, 1) != 0) { close_pipes(); return {}; }
+#endif
             }
+            pid_t pid = ::fork();
+            if (pid < 0) { close_pipes(); return {}; }
             if (pid == 0) {
-                int devnull = ::open("/dev/null", O_WRONLY);
-                if (devnull >= 0) {
-                    (void)::dup2(devnull, STDERR_FILENO);
-                    if (!out) (void)::dup2(devnull, STDOUT_FILENO);
+                if (int devnull = ::open("/dev/null", O_WRONLY); devnull >= 0) {
+                    if (!hoist_fd(devnull)) ::_exit(127);
+                    if (!capture_stderr && ::dup2(devnull, STDERR_FILENO) < 0) ::_exit(127);
+                    if (!capture_stdout && ::dup2(devnull, STDOUT_FILENO) < 0) ::_exit(127);
                     ::close(devnull);
                 }
-                if (out) {
+                if (has_stdin) { ::close(inpipe[1]); if (::dup2(inpipe[0], STDIN_FILENO) < 0) ::_exit(127); ::close(inpipe[0]); }
+                if (capture) {
                     ::close(pipefd[0]);
-                    (void)::dup2(pipefd[1], STDOUT_FILENO);
+                    if (capture_stdout && ::dup2(pipefd[1], STDOUT_FILENO) < 0) ::_exit(127);
+                    if (capture_stderr && ::dup2(pipefd[1], STDERR_FILENO) < 0) ::_exit(127);
                     ::close(pipefd[1]);
                 }
-                ::execvp(argv[0], const_cast<char* const*>(argv));
-                ::_exit(127);
+                ::execvp(argv[0], const_cast<char* const*>(argv)); ::_exit(127);
             }
-            if (out) {
-                ::close(pipefd[1]);
-                out->clear();
-                char buf[256];
-                for (;;) {
-                    auto n = ::read(pipefd[0], buf, sizeof(buf));
-                    if (n <= 0) break;
-                    out->append(buf, static_cast<std::size_t>(n));
+            int in_fd = -1, out_fd = -1;
+            if (has_stdin) { ::close(inpipe[0]); in_fd = inpipe[1]; }
+            if (capture) { ::close(pipefd[1]); out_fd = pipefd[0]; }
+            CmdResult res{}; std::size_t in_off = 0;
+            while (in_fd >= 0 || out_fd >= 0) {
+                struct pollfd fds[2]{}; nfds_t nfds = 0; int in_i = -1, out_i = -1;
+                if (in_fd >= 0) { in_i = static_cast<int>(nfds); fds[nfds++] = {in_fd, POLLOUT, 0}; }
+                if (out_fd >= 0) { out_i = static_cast<int>(nfds); fds[nfds++] = {out_fd, POLLIN, 0}; }
+                if (::poll(fds, nfds, -1) < 0) { if (errno == EINTR) continue; break; }
+                if (in_i >= 0) {
+                    if (fds[in_i].revents & (POLLERR | POLLHUP | POLLNVAL)) { ::close(in_fd); in_fd = -1; }
+                    else if (fds[in_i].revents & POLLOUT) {
+                        auto n = ::write(in_fd, stdin_bytes.data() + in_off, stdin_bytes.size() - in_off);
+                        if (n > 0) { in_off += static_cast<std::size_t>(n); if (in_off >= stdin_bytes.size()) { ::close(in_fd); in_fd = -1; } }
+                        else if (!(n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))) { ::close(in_fd); in_fd = -1; }
+                    }
                 }
-                ::close(pipefd[0]);
-                while (!out->empty() && (out->back() == '\n' || out->back() == '\r')) out->pop_back();
+                if (out_i >= 0 && (fds[out_i].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL))) {
+                    char buf[256]; auto n = ::read(out_fd, buf, sizeof(buf));
+                    if (n > 0) {
+                        if (res.output.size() < 4096) res.output.append(buf, std::min<std::size_t>(static_cast<std::size_t>(n), 4096 - res.output.size()));
+                    } else if (!(n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))) { ::close(out_fd); out_fd = -1; }
+                }
             }
+            if (in_fd >= 0) ::close(in_fd);
+            if (out_fd >= 0) ::close(out_fd);
+            res.stdin_complete = (!has_stdin || in_off == stdin_bytes.size());
+            if (trim_eol) while (!res.output.empty() && (res.output.back() == '\n' || res.output.back() == '\r')) res.output.pop_back();
             int status = 0;
-            return ::waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+            for (;;) {
+                auto w = ::waitpid(pid, &status, 0);
+                if (w < 0 && errno == EINTR) continue;
+                if (w == pid && WIFEXITED(status)) { res.spawned = true; res.exit_code = WEXITSTATUS(status); }
+                break;
+            }
+            return res;
         }
+
+        auto run_cmd(char const* const argv[], std::string* out = nullptr) -> bool {
+            auto res = run_cmd_capture(argv, out != nullptr, false);
+            if (out) *out = std::move(res.output);
+            return res.spawned && res.exit_code == 0;
+        }
+#ifdef __APPLE__
+        auto read_text_file(std::filesystem::path const& path, bool require_non_empty = true)
+            -> std::expected<std::string, std::string> {
+            int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+            if (fd < 0) return std::unexpected(std::format("failed opening '{}': {}", path.string(), std::error_code(errno, std::generic_category()).message()));
+            struct stat st{};
+            if (::fstat(fd, &st) != 0) { int err = errno; ::close(fd); return std::unexpected(std::format("failed stating '{}': {}", path.string(), std::error_code(err, std::generic_category()).message())); }
+            if (!S_ISREG(st.st_mode)) { ::close(fd); return std::unexpected("service file is not a regular file: " + path.string()); }
+            std::string content; char buf[4096];
+            for (;;) {
+                auto n = ::read(fd, buf, sizeof(buf));
+                if (n < 0) {
+                    if (errno == EINTR) continue;
+                    int err = errno; ::close(fd);
+                    return std::unexpected(std::format("failed reading '{}': {}", path.string(), std::error_code(err, std::generic_category()).message()));
+                }
+                if (n == 0) break;
+                if (content.size() + static_cast<std::size_t>(n) > 1024u * 1024u) { ::close(fd); return std::unexpected("service file exceeds 1 MiB limit: " + path.string()); }
+                content.append(buf, static_cast<std::size_t>(n));
+            }
+            ::close(fd);
+            if (require_non_empty && content.empty()) return std::unexpected("service file is empty: " + path.string());
+            return content;
+        }
+
+        auto verify_launchd_plist_label_bytes(std::string_view plist_bytes, std::string_view expected_label,
+            std::string_view path_desc) -> std::expected<void, std::string> {
+            if (plist_bytes.empty()) return std::unexpected(std::format("empty launchd plist '{}'", path_desc));
+            auto res = run_cmd_capture((char const* const[]){"plutil", "-extract", "Label", "json", "-o", "-", "-", nullptr}, true, false, plist_bytes, false);
+            if (!res.spawned || res.exit_code == 127) return std::unexpected(std::format("failed invoking plutil for '{}'", path_desc));
+            if (res.exit_code != 0 || !res.stdin_complete) return std::unexpected(std::format("invalid launchd plist '{}' (plutil exit {})", path_desc, res.exit_code));
+            auto quoted = std::format("\"{}\"", expected_label);
+            if (res.output != quoted && res.output != quoted + "\n")
+                return std::unexpected(std::format("launchd plist '{}' Label does not match {}", path_desc, quoted));
+            return {};
+        }
+
+        auto read_verified_launchd_plist(std::filesystem::path const& path, std::string_view expected_label)
+            -> std::expected<std::string, std::string> {
+            auto bytes = read_text_file(path, true);
+            if (!bytes) return std::unexpected(bytes.error());
+            if (auto ok = verify_launchd_plist_label_bytes(*bytes, expected_label, path.string()); !ok) return std::unexpected(ok.error());
+            return bytes;
+        }
+
+        auto launchd_job_absent(CmdResult const& res) noexcept -> bool {
+            return res.spawned && res.exit_code != 127 &&
+                (res.exit_code == 3 || res.exit_code == 113 ||
+                 res.output.contains("Could not find service") || res.output.contains("No such process"));
+        }
+
+        auto launchd_target(std::string_view label, bool user_scope) -> std::string {
+            return user_scope ? std::format("gui/{}/{}", ::getuid(), label) : std::format("system/{}", label);
+        }
+
+        auto probe_launchd_job(std::string_view label, bool user_scope) -> std::expected<bool, std::string> {
+            auto target = launchd_target(label, user_scope);
+            auto probe = run_cmd_capture((char const* const[]){"launchctl", "print", target.c_str(), nullptr}, true, true);
+            if (!probe.spawned || probe.exit_code == 127) return std::unexpected(std::format("failed invoking launchctl for job {}", label));
+            if (probe.exit_code == 0) return true;
+            if (launchd_job_absent(probe)) return false;
+            return std::unexpected(std::format("failed probing launchd job {} (exit {}): {}",
+                label, probe.exit_code, probe.output.empty() ? "launchctl print failed" : probe.output));
+        }
+
+        auto bootout_launchd_job(std::string_view label, bool user_scope) -> std::expected<bool, std::string> {
+            auto loaded = probe_launchd_job(label, user_scope);
+            if (!loaded || !*loaded) return loaded;
+            auto target = launchd_target(label, user_scope);
+            auto res = run_cmd_capture((char const* const[]){"launchctl", "bootout", target.c_str(), nullptr}, true, true);
+            if (!res.spawned || res.exit_code == 127) return std::unexpected(std::format("failed invoking launchctl bootout for job {}", label));
+            if (res.exit_code != 0 && !launchd_job_absent(res)) {
+                auto check = run_cmd_capture((char const* const[]){"launchctl", "print", target.c_str(), nullptr}, true, true);
+                if (!launchd_job_absent(check))
+                    return std::unexpected(std::format("failed to bootout launchd job {} (exit {}): {}",
+                        label, res.exit_code, res.output.empty() ? "launchctl bootout failed" : res.output));
+            }
+            return true;
+        }
+
+        auto bootstrap_launchd_job(std::string const& domain, std::filesystem::path const& plist_path)
+            -> std::expected<void, std::string> {
+            auto pstr = plist_path.string();
+            auto res = run_cmd_capture((char const* const[]){"launchctl", "bootstrap", domain.c_str(), pstr.c_str(), nullptr}, true, true);
+            if (!res.spawned || res.exit_code == 127) return std::unexpected(std::format("failed invoking launchctl bootstrap for '{}'", pstr));
+            if (res.exit_code != 0)
+                return std::unexpected(std::format("failed to bootstrap launchd plist '{}' (exit {}): {}",
+                    pstr, res.exit_code, res.output.empty() ? "launchctl bootstrap failed" : res.output));
+            return {};
+        }
+
+        auto retire_legacy_launchd_jobs(std::string_view name, bool user_scope,
+            std::string_view dir_override, bool call_launchctl) -> std::expected<void, std::string> {
+            for (auto const& legacy : legacy_launchd_labels(name)) {
+                if (call_launchctl) {
+                    if (auto stopped = bootout_launchd_job(legacy, user_scope); !stopped) return std::unexpected(stopped.error());
+                }
+                auto lpath = std::filesystem::path(launchd_plist_path(legacy, user_scope, dir_override));
+                std::error_code ec; bool const exists = std::filesystem::exists(lpath, ec);
+                if (ec) return std::unexpected(std::format("failed inspecting legacy launchd plist '{}': {}", lpath.string(), ec.message()));
+                if (!exists) continue;
+                if (auto ok = read_verified_launchd_plist(lpath, legacy); !ok)
+                    return std::unexpected(std::format("refusing to remove legacy plist '{}': {}", lpath.string(), ok.error()));
+                (void)std::filesystem::remove(lpath, ec);
+                if (ec) return std::unexpected(std::format("failed removing legacy launchd plist '{}': {}", lpath.string(), ec.message()));
+            }
+            return {};
+        }
+#else
+        auto run_systemctl(bool user_scope, char const* a1, char const* a2 = nullptr, char const* a3 = nullptr,
+            std::string* out = nullptr) -> bool {
+            char const* argv[6]{}; int i = 0;
+            argv[i++] = "systemctl";
+            if (user_scope) argv[i++] = "--user";
+            argv[i++] = a1;
+            if (a2) argv[i++] = a2;
+            if (a3) argv[i++] = a3;
+            argv[i] = nullptr;
+            return run_cmd(argv, out);
+        }
+#endif
     }
 
     auto install_service(ServiceSpec const& spec, std::string const& output_dir_override, bool dry_run)
         -> std::expected<std::string, std::string> {
 #ifdef __APPLE__
-        auto rendered = render_launchd_plist(spec);
-        auto filename = std::format("io.nexus.{}.plist", spec.name);
+        auto rendered = render_launchd_plist(spec); auto label = launchd_service_label(spec.name);
+        auto filename = std::format("{}.plist", label);
 #else
-        auto rendered = render_systemd_unit(spec);
-        auto filename = std::format("{}.service", spec.name);
+        auto rendered = render_systemd_unit(spec); auto filename = std::format("{}.service", spec.name);
 #endif
         if (!rendered) return std::unexpected(rendered.error());
         if (dry_run) return *rendered;
         std::filesystem::path dest = output_dir_override.empty()
-            ? std::filesystem::path(default_unit_path(spec))
-            : (std::filesystem::path(output_dir_override) / filename);
-        if (auto ok = write_text_file(dest, *rendered); !ok) return std::unexpected(ok.error());
-        if (output_dir_override.empty()) {
+            ? std::filesystem::path(default_unit_path(spec)) : (std::filesystem::path(output_dir_override) / filename);
 #ifdef __APPLE__
-            auto domain = spec.user_scope ? std::format("gui/{}", ::getuid()) : std::string("system");
-            (void)run_cmd((char const* const[]){"launchctl", "bootstrap", domain.c_str(), dest.c_str(), nullptr});
-#else
-            if (spec.user_scope)
-                (void)run_cmd((char const* const[]){"systemctl", "--user", "daemon-reload", nullptr});
-            else
-                (void)run_cmd((char const* const[]){"systemctl", "daemon-reload", nullptr});
-#endif
+        std::error_code exist_ec; bool const had_dest = std::filesystem::exists(dest, exist_ec);
+        if (exist_ec) return std::unexpected(std::format("failed inspecting '{}': {}", dest.string(), exist_ec.message()));
+        std::string prev_dest;
+        if (had_dest) {
+            auto prev = read_text_file(dest, false);
+            if (!prev) return std::unexpected(prev.error());
+            prev_dest = std::move(*prev);
         }
+        auto rollback_dest = [&]() -> std::string {
+            if (had_dest) { auto ok = write_text_file(dest, prev_dest); return ok ? std::string{} : ("rollback restore: " + ok.error()); }
+            std::error_code rm_ec; (void)std::filesystem::remove(dest, rm_ec);
+            return rm_ec ? std::format("rollback remove '{}': {}", dest.string(), rm_ec.message()) : std::string{};
+        };
+        if (!output_dir_override.empty()) {
+            if (auto ok = write_text_file(dest, *rendered); !ok) {
+                auto rb = rollback_dest();
+                return std::unexpected(rb.empty() ? ok.error() : std::format("{}; {}", ok.error(), rb));
+            }
+            return dest.string();
+        }
+        auto canonical_loaded = probe_launchd_job(label, spec.user_scope);
+        if (!canonical_loaded) return std::unexpected(canonical_loaded.error());
+        if (*canonical_loaded) {
+            if (!had_dest || prev_dest.empty())
+                return std::unexpected(std::format("loaded launchd job {} has no valid restore plist at '{}'", label, dest.string()));
+            if (auto ok = verify_launchd_plist_label_bytes(prev_dest, label, dest.string()); !ok)
+                return std::unexpected(std::format("loaded launchd job {} restore plist invalid: {}", label, ok.error()));
+        }
+        struct ActiveLegacy { std::string label; std::filesystem::path plist; };
+        std::vector<ActiveLegacy> active_legacy;
+        for (auto const& legacy : legacy_launchd_labels(spec.name)) {
+            auto loaded = probe_launchd_job(legacy, spec.user_scope);
+            if (!loaded) return std::unexpected(loaded.error());
+            auto lp = std::filesystem::path(launchd_plist_path(legacy, spec.user_scope));
+            std::error_code lec; bool const lexists = std::filesystem::exists(lp, lec);
+            if (lec) return std::unexpected(std::format("failed inspecting legacy launchd plist '{}': {}", lp.string(), lec.message()));
+            if (*loaded && !lexists) return std::unexpected(std::format("loaded legacy launchd job {} has no readable plist at '{}'", legacy, lp.string()));
+            if (lexists) if (auto ok = read_verified_launchd_plist(lp, legacy); !ok)
+                return std::unexpected(std::format("legacy launchd plist '{}': {}", lp.string(), ok.error()));
+            if (*loaded) active_legacy.push_back({legacy, std::move(lp)});
+        }
+        auto domain = spec.user_scope ? std::format("gui/{}", ::getuid()) : std::string("system");
+        std::vector<std::filesystem::path> booted_legacy_plists;
+        auto fail_with = [&](std::string err, bool undo_dest, bool restore_canonical) -> std::expected<std::string, std::string> {
+            bool dest_ok = true;
+            if (undo_dest) if (auto rb = rollback_dest(); !rb.empty()) { err += "; " + rb; dest_ok = false; }
+            if (dest_ok && restore_canonical && had_dest)
+                if (auto ok = bootstrap_launchd_job(domain, dest); !ok) err += "; rollback canonical: " + ok.error();
+            for (auto const& lp : booted_legacy_plists)
+                if (auto ok = bootstrap_launchd_job(domain, lp); !ok) err += "; rollback legacy: " + ok.error();
+            return std::unexpected(std::move(err));
+        };
+        for (auto const& job : active_legacy) {
+            auto stopped = bootout_launchd_job(job.label, spec.user_scope);
+            if (!stopped) return fail_with(stopped.error(), false, false);
+            if (*stopped) booted_legacy_plists.push_back(job.plist);
+        }
+        bool canonical_was_loaded = false;
+        if (*canonical_loaded) {
+            auto stopped = bootout_launchd_job(label, spec.user_scope);
+            if (!stopped) return fail_with(stopped.error(), false, false);
+            canonical_was_loaded = *stopped;
+        }
+        if (auto ok = write_text_file(dest, *rendered); !ok) return fail_with(ok.error(), true, canonical_was_loaded);
+        if (auto booted = bootstrap_launchd_job(domain, dest); !booted) return fail_with(booted.error(), true, canonical_was_loaded);
+        if (auto cleaned = retire_legacy_launchd_jobs(spec.name, spec.user_scope, {}, false); !cleaned) return std::unexpected(cleaned.error());
+#else
+        if (auto ok = write_text_file(dest, *rendered); !ok) return std::unexpected(ok.error());
+        if (output_dir_override.empty()) (void)run_systemctl(spec.user_scope, "daemon-reload");
+#endif
         return dest.string();
     }
 
-    auto uninstall_service(std::string const& name, bool user_scope, bool dry_run) -> std::expected<void, std::string> {
+    auto uninstall_service(std::string const& name, bool user_scope, bool dry_run,
+        std::string const& output_dir_override) -> std::expected<void, std::string> {
         if (auto ok = validate_service_spec({.name = name, .user_scope = user_scope}, false); !ok) return ok;
-        auto path = std::filesystem::path(default_unit_path({.name = name, .user_scope = user_scope}));
         if (dry_run) return {};
 #ifdef __APPLE__
-        auto target = user_scope ? std::format("gui/{}/io.nexus.{}", ::getuid(), name)
-                                 : std::format("system/io.nexus.{}", name);
-        (void)run_cmd((char const* const[]){"launchctl", "bootout", target.c_str(), nullptr});
+        auto label = launchd_service_label(name);
+        auto path = std::filesystem::path(launchd_plist_path(label, user_scope, output_dir_override));
+        if (output_dir_override.empty())
+            if (auto stopped = bootout_launchd_job(label, user_scope); !stopped) return std::unexpected(stopped.error());
+        std::error_code ec; (void)std::filesystem::remove(path, ec);
+        auto retired = retire_legacy_launchd_jobs(name, user_scope, output_dir_override, output_dir_override.empty());
+        if (ec) return std::unexpected(std::format("failed removing launchd plist '{}': {}", path.string(), ec.message()));
+        if (!retired) return retired;
 #else
-        if (user_scope)
-            (void)run_cmd((char const* const[]){"systemctl", "--user", "disable", "--now", name.c_str(), nullptr});
-        else
-            (void)run_cmd((char const* const[]){"systemctl", "disable", "--now", name.c_str(), nullptr});
-#endif
-        std::error_code ec;
-        std::filesystem::remove(path, ec);
-#ifndef __APPLE__
-        if (user_scope)
-            (void)run_cmd((char const* const[]){"systemctl", "--user", "daemon-reload", nullptr});
-        else
-            (void)run_cmd((char const* const[]){"systemctl", "daemon-reload", nullptr});
+        auto path = output_dir_override.empty()
+            ? std::filesystem::path(default_unit_path({.name = name, .user_scope = user_scope}))
+            : (std::filesystem::path(output_dir_override) / std::format("{}.service", name));
+        if (output_dir_override.empty()) (void)run_systemctl(user_scope, "disable", "--now", name.c_str());
+        std::error_code ec; std::filesystem::remove(path, ec);
+        if (output_dir_override.empty()) (void)run_systemctl(user_scope, "daemon-reload");
 #endif
         return {};
     }
 
-    auto control_service(std::string const& name, std::string_view action, bool user_scope)
-        -> std::expected<void, std::string> {
+    auto control_service(std::string const& name, std::string_view action, bool user_scope) -> std::expected<void, std::string> {
         if (auto ok = validate_service_spec({.name = name, .user_scope = user_scope}, false); !ok) return ok;
-        if (action != "start" && action != "stop" && action != "restart")
-            return std::unexpected("unsupported service action");
+        if (action != "start" && action != "stop" && action != "restart") return std::unexpected("unsupported service action");
 #ifdef __APPLE__
-        auto svc = user_scope ? std::format("gui/{}/io.nexus.{}", ::getuid(), name)
-                              : std::format("system/io.nexus.{}", name);
-        if (action == "restart") {
-            if (!run_cmd((char const* const[]){"launchctl", "kickstart", "-k", svc.c_str(), nullptr}))
-                return std::unexpected("launchctl kickstart failed");
-            return {};
-        }
-        auto path = default_unit_path({.name = name, .user_scope = user_scope});
+        auto unit = resolve_launchd_unit(name, user_scope);
         auto dom = user_scope ? std::format("gui/{}", ::getuid()) : std::string("system");
-        bool ok = action == "start"
-            ? run_cmd((char const* const[]){"launchctl", "bootstrap", dom.c_str(), path.c_str(), nullptr})
-            : run_cmd((char const* const[]){"launchctl", "bootout", svc.c_str(), nullptr});
+        auto svc = std::format("{}/{}", dom, unit.label);
+        if (action == "restart")
+            return run_cmd((char const* const[]){"launchctl", "kickstart", "-k", svc.c_str(), nullptr})
+                ? std::expected<void, std::string>{} : std::unexpected("launchctl kickstart failed");
+        if (action == "start")
+            return run_cmd((char const* const[]){"launchctl", "bootstrap", dom.c_str(), unit.plist_path.c_str(), nullptr})
+                ? std::expected<void, std::string>{} : std::unexpected("launchctl operation failed");
+        bool ok = run_cmd((char const* const[]){"launchctl", "bootout", svc.c_str(), nullptr});
+        if (!unit.is_legacy)
+            for (auto const& legacy : legacy_launchd_labels(name))
+                if (auto lt = std::format("{}/{}", dom, legacy); run_cmd((char const* const[]){"launchctl", "bootout", lt.c_str(), nullptr})) ok = true;
         return ok ? std::expected<void, std::string>{} : std::unexpected("launchctl operation failed");
 #else
         std::string act(action);
-        bool ok = user_scope
-            ? run_cmd((char const* const[]){"systemctl", "--user", act.c_str(), name.c_str(), nullptr})
-            : run_cmd((char const* const[]){"systemctl", act.c_str(), name.c_str(), nullptr});
-        return ok ? std::expected<void, std::string>{} : std::unexpected("systemctl " + act + " failed");
+        return run_systemctl(user_scope, act.c_str(), name.c_str())
+            ? std::expected<void, std::string>{} : std::unexpected("systemctl " + act + " failed");
 #endif
     }
 
     auto query_service_status(std::string const& name, bool user_scope) -> ServiceStatus {
-        ServiceStatus st;
-        st.unit_path = default_unit_path({.name = name, .user_scope = user_scope});
+        ServiceStatus st{.unit_path = default_unit_path({.name = name, .user_scope = user_scope})};
 #ifdef __APPLE__
         st.backend = "launchd";
+        if (!validate_service_spec({.name = name, .user_scope = user_scope}, false)) return st;
+        auto unit = resolve_launchd_unit(name, user_scope);
+        st.unit_path = unit.plist_path; st.installed = unit.installed;
+        if (!st.installed) return st;
+        auto target = launchd_target(unit.label, user_scope); std::string out;
+        st.state = run_cmd((char const* const[]){"launchctl", "print", target.c_str(), nullptr}, &out) ? ServiceState::running : ServiceState::stopped;
+        if (unit.is_legacy) st.detail = std::format("legacy launchd job ({}); reinstall to migrate to {}", unit.label, launchd_service_label(name));
+        else for (auto const& legacy : legacy_launchd_labels(name)) {
+            std::error_code ec;
+            if (std::filesystem::exists(launchd_plist_path(legacy, user_scope), ec)) {
+                st.detail = std::format("legacy launchd plist also present ({}); run install or uninstall to clean up", legacy); break;
+            }
+        }
 #else
         st.backend = "systemd";
-#endif
-        if (validate_service_spec({.name = name, .user_scope = user_scope}, false)) {
-            std::error_code ec;
-            st.installed = std::filesystem::exists(st.unit_path, ec);
-        }
+        if (validate_service_spec({.name = name, .user_scope = user_scope}, false)) { std::error_code ec; st.installed = std::filesystem::exists(st.unit_path, ec); }
         if (!st.installed) return st;
-#ifdef __APPLE__
-        auto target = user_scope ? std::format("gui/{}/io.nexus.{}", ::getuid(), name)
-                                 : std::format("system/io.nexus.{}", name);
         std::string out;
-        st.state = run_cmd((char const* const[]){"launchctl", "print", target.c_str(), nullptr}, &out)
-            ? ServiceState::running : ServiceState::stopped;
-#else
-        std::string out;
-        bool active = user_scope
-            ? run_cmd((char const* const[]){"systemctl", "--user", "is-active", name.c_str(), nullptr}, &out)
-            : run_cmd((char const* const[]){"systemctl", "is-active", name.c_str(), nullptr}, &out);
+        bool active = run_systemctl(user_scope, "is-active", name.c_str(), nullptr, &out);
         st.detail = out;
         st.state = active ? ServiceState::running : (out == "inactive" || out == "failed") ? ServiceState::stopped : ServiceState::unknown;
 #endif

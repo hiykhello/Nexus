@@ -28,8 +28,6 @@ export namespace socks5 {
     [[nodiscard]] auto parse_greeting(std::span<std::uint8_t const> input, std::uint8_t method = 0) noexcept -> Greeting;
     // UDP is opt-in until the caller implements the association lifecycle.
     [[nodiscard]] auto parse_request(std::span<std::uint8_t const> input, bool allow_udp = false) noexcept -> Request;
-    // Parse one SOCKS4 or SOCKS4a CONNECT request frame.
-    [[nodiscard]] auto parse_socks4_request(std::span<std::uint8_t const> input) noexcept -> Request;
 
     // DATA borrows the datagram input. FRAG must be zero; reassembly is not supported.
     struct UdpDatagram {

@@ -1,4 +1,4 @@
-// Client handshake helpers for SOCKS5, SOCKS4/4a, and HTTP CONNECT outbounds.
+// Client handshake helpers for SOCKS5 and HTTP CONNECT outbounds.
 module relay:tcp_proxy_handshake;
 import std;
 import capy;
@@ -97,35 +97,6 @@ namespace relay::tcp_proxy_detail {
             if (!peer.port) co_return std::nullopt;
         }
         co_return peer;
-    }
-
-    template<class Stream, class TlsProfile>
-    auto socks4_command(Stream& stream, BasicTcpProxyProfile<TlsProfile> const& profile, corosio::endpoint target,
-        Clock::time_point deadline, std::string_view domain = {}) -> capy::task<bool> {
-        bool is_4a = profile.protocol == config::TcpProxyProtocol::socks4a && !domain.empty();
-        if (!domain.empty() && !is_4a) co_return false;
-        if (domain.empty() && !target.address().is_v4()) co_return false;
-        if (domain.size() > 255 || profile.username.size() > 255) co_return false;
-        std::vector<std::uint8_t> req;
-        req.reserve(9 + profile.username.size() + (is_4a ? domain.size() + 1 : 0));
-        req.push_back(4); req.push_back(1);
-        req.push_back(static_cast<std::uint8_t>(target.port() >> 8));
-        req.push_back(static_cast<std::uint8_t>(target.port()));
-        if (is_4a) { req.insert(req.end(), {0, 0, 0, 1}); }
-        else {
-            auto b = target.address().to_v4().to_bytes();
-            req.insert(req.end(), b.begin(), b.end());
-        }
-        req.insert(req.end(), profile.username.begin(), profile.username.end());
-        req.push_back(0);
-        if (is_4a) {
-            req.insert(req.end(), domain.begin(), domain.end());
-            req.push_back(0);
-        }
-        if (!co_await stream.send(req, deadline)) co_return false;
-        std::array<std::uint8_t, 8> rep{};
-        if (!co_await read_proxy_exact(stream, rep, deadline)) co_return false;
-        co_return rep[0] == 0 && rep[1] == 0x5A;
     }
 
     inline auto append_basic_auth(std::string& wire, std::string_view username, std::string_view password) -> void {

@@ -44,6 +44,7 @@ export namespace masque {
         using Self=UdpServer;
         struct State {
             std::int64_t id=-1;
+            std::uint16_t slot=0;
             quic::Http3Headers<32,8192> headers;
             UdpCapsules<Mtu> capsules;
             std::optional<UdpHandle> handle;
@@ -58,7 +59,8 @@ export namespace masque {
         struct Route {UdpHandle handle;std::string host;std::uint16_t port;};
         struct Packet {std::uint64_t stream;std::span<std::uint8_t const> payload;};
     private:
-        std::array<std::optional<State>,Streams> states_;
+        std::array<std::unique_ptr<State>,Streams> states_;
+        State* last_=nullptr;
         Policy& policy_;
         StreamAccounting accounting_;
         std::string authority_;
@@ -67,16 +69,41 @@ export namespace masque {
         Application application_;
         Transport* transport_=nullptr;
         std::array<std::optional<std::pair<std::int64_t,std::uint64_t>>,Streams> aborts_{};
+        std::size_t pending_aborts_=0;
         bool stopping_=false;
         bool ip_withdrawing_=false;
-        auto find(std::int64_t id) noexcept -> State* {for(auto& s:states_)if(s && s->id==id)return &*s;return nullptr;}
-        auto create(std::int64_t id) noexcept -> State* {for(auto& s:states_)if(!s){s.emplace();s->id=id;return &*s;}return nullptr;}
+        auto clear_user_data(std::int64_t id) noexcept -> void {
+            if(application_.h3().active() && id>=0)
+                (void)nghttp3_abi::nghttp3_conn_set_stream_user_data(application_.h3().native(),id,nullptr);
+        }
+        auto find(std::int64_t id) noexcept -> State* {
+            if(last_ && last_->id==id)return last_;
+            for(auto& s:states_)if(s && s->id==id){last_=s.get();return last_;}
+            return nullptr;
+        }
+        auto resolve(std::int64_t id,void* user) noexcept -> State* {
+            auto* s=static_cast<State*>(user);
+            return s && s->id==id ? s : find(id);
+        }
+        auto create(std::int64_t id) noexcept -> State* {
+            for(std::size_t i=0;i<Streams;++i)if(!states_[i]) {
+                auto* raw=new (std::nothrow) State();
+                if(!raw)return nullptr;
+                raw->id=id;raw->slot=static_cast<std::uint16_t>(i);
+                states_[i].reset(raw);
+                if(application_.h3().active() && nghttp3_abi::nghttp3_conn_set_stream_user_data(application_.h3().native(),id,raw)) {
+                    states_[i].reset();return nullptr;
+                }
+                last_=raw;return raw;
+            }
+            return nullptr;
+        }
         auto revoke(State& state,std::uint64_t code) noexcept -> void {
             if(state.closed)return;state.closed=true;state.ready=false;state.route_pending=false;
             if(state.ip)state.ip->stop();
             if(state.handle)owner_.close(*state.handle);
             accounting_.retired(state.id);
-            for(auto& abort:aborts_)if(!abort){abort=std::pair{state.id,code};changed();return;}
+            for(auto& abort:aborts_)if(!abort){abort=std::pair{state.id,code};++pending_aborts_;changed();return;}
             std::terminate(); // at most one queued abort per bounded state
         }
         auto send_udp(State& state,std::span<std::uint8_t const> payload) -> bool {
@@ -193,7 +220,9 @@ export namespace masque {
         }
         auto stopping() noexcept -> void {
             if (std::exchange(stopping_,true)) return;
+            last_=nullptr;
             for (auto& state : states_) if (state) {
+                clear_user_data(state->id);
                 state->ready=false;
                 state->closed=true;
                 state->route_pending=false;
@@ -207,7 +236,7 @@ export namespace masque {
         auto joined() noexcept -> void {application_.joined();}
         auto drain() noexcept -> void {application_.drain();}
         auto clean() const noexcept -> bool {return owner_.drained() && application_.clean();}
-        auto h3_closed() noexcept -> void {for(auto& s:states_)if(s)s->headers.clear();}
+        auto h3_closed() noexcept -> void {last_=nullptr;for(auto& s:states_)if(s)s->headers.clear();}
         auto transport_closed() noexcept -> void {stopping();}
         auto stream_state(std::uint64_t id) noexcept -> Http3StreamState {
             auto* s=find(id);return s && s->ready && !s->closed ? Http3StreamState{Http3StreamKind::datagram,s->rx_open,s->tx_open} : Http3StreamState{};
@@ -227,16 +256,20 @@ export namespace masque {
             if(!send_udp(*state,parsed->payload))revoke(*state,0x102);
             return 0;
         }
-        auto take_abort() noexcept -> std::optional<std::pair<std::int64_t,std::uint64_t>> {for(auto& a:aborts_)if(a)return std::exchange(a,{});return {};}
+        auto take_abort() noexcept -> std::optional<std::pair<std::int64_t,std::uint64_t>> {
+            if(!pending_aborts_)return {};
+            for(auto& a:aborts_)if(a){--pending_aborts_;return std::exchange(a,{});}
+            pending_aborts_=0;return {};
+        }
         auto begin_headers(std::int64_t id,bool trailers) -> int {
             if(stopping_ || trailers || (id&3) || find(id))return nghttp3::err_callback_failure;
             return create(id) ? 0 : nghttp3::err_callback_failure;
         }
-        auto header(std::int64_t id,nghttp3::nghttp3_rcbuf* name,nghttp3::nghttp3_rcbuf* value,bool trailers) -> int {
-            auto* s=find(id);return !trailers && s && s->headers.append(name,value) ? 0 : nghttp3::err_callback_failure;
+        auto header(std::int64_t id,nghttp3::nghttp3_rcbuf* name,nghttp3::nghttp3_rcbuf* value,bool trailers,void* user=nullptr) -> int {
+            auto* s=resolve(id,user);return !trailers && s && s->headers.append(name,value) ? 0 : nghttp3::err_callback_failure;
         }
-        auto end_headers(std::int64_t id,bool fin,bool trailers) -> int {
-            auto* s=find(id);if(!s || trailers)return nghttp3::err_callback_failure;
+        auto end_headers(std::int64_t id,bool fin,bool trailers,void* user=nullptr) -> int {
+            auto* s=resolve(id,user);if(!s || trailers)return nghttp3::err_callback_failure;
             if(auto ip=parse_connect_ip_request(s->headers.fields())) {
                 auto result=begin_ip(*s,*ip,fin);s->headers.clear();return result;
             }
@@ -248,8 +281,8 @@ export namespace masque {
             }
             s->handle=pending->handle;s->route_pending=true;changed();return 0;
         }
-        auto data(std::int64_t id,std::span<std::uint8_t const> bytes) -> int {
-            auto* s=find(id);if(!s)return nghttp3::err_callback_failure;
+        auto data(std::int64_t id,std::span<std::uint8_t const> bytes,void* user=nullptr) -> int {
+            auto* s=resolve(id,user);if(!s)return nghttp3::err_callback_failure;
             if (s->ip) {
                 auto valid=s->ip->feed(bytes);
                 accounting_.delivered(s->id,true,s->ip->take_uploaded());
@@ -260,8 +293,8 @@ export namespace masque {
             if(result==UdpInput::malformed || result==UdpInput::too_large)revoke(*s,0x10e);
             return 0;
         }
-        auto end_stream(std::int64_t id) -> int {
-            auto* s=find(id);if(!s)return 0;
+        auto end_stream(std::int64_t id,void* user=nullptr) -> int {
+            auto* s=resolve(id,user);if(!s)return 0;
             if(s->ip || s->route_pending || !s->ready) {revoke(*s,0x10c);return 0;}
             auto result=s->capsules.finish([&](auto payload){if(s->ready && s->handle)(void)send_udp(*s,payload);});
             if(result==UdpInput::malformed || result==UdpInput::too_large) {revoke(*s,0x10e);return 0;}
@@ -269,8 +302,8 @@ export namespace masque {
             if(!s->tx_open && s->handle) {owner_.close(*s->handle);s->ready=false;accounting_.retired(s->id);}
             return 0;
         }
-        auto data_acked(std::int64_t id,std::uint64_t size) -> int {
-            auto* s=find(id);if(!s || size>s->output_size-s->acked)return nghttp3::err_callback_failure;
+        auto data_acked(std::int64_t id,std::uint64_t size,void* user=nullptr) -> int {
+            auto* s=resolve(id,user);if(!s || size>s->output_size-s->acked)return nghttp3::err_callback_failure;
             s->acked+=size;
             if (s->acked==s->output_size) {
                 accounting_.delivered(s->id,false,std::exchange(s->output_payload,0));
@@ -280,8 +313,8 @@ export namespace masque {
             }
             return 0;
         }
-        auto read_data(std::int64_t id,std::span<nghttp3::nghttp3_vec> output,std::uint32_t& flags) -> nghttp3::nghttp3_ssize {
-            auto* s=find(id);if(!s || s->closed || !s->tx_open || s->submitted || !s->output_size || output.empty())return nghttp3::err_wouldblock;
+        auto read_data(std::int64_t id,std::span<nghttp3::nghttp3_vec> output,std::uint32_t& flags,void* user=nullptr) -> nghttp3::nghttp3_ssize {
+            auto* s=resolve(id,user);if(!s || s->closed || !s->tx_open || s->submitted || !s->output_size || output.empty())return nghttp3::err_wouldblock;
             output[0]={s->output.data(),s->output_size};s->submitted=true;flags=nghttp3::data_flag_none;return 1;
         }
         // Pull only one bounded packet per stream until its DATA is ACKed.
@@ -354,7 +387,15 @@ export namespace masque {
             return !polled || application_.flush_pending()==0;
         }
         auto closed(std::int64_t id,std::uint64_t,std::uint64_t) noexcept -> void {
-            for(auto& s:states_)if(s && s->id==id){if(s->handle)owner_.close(*s->handle);accounting_.retired(id);s.reset();changed();return;}
+            if(auto* s=find(id)) {
+                auto slot=s->slot;
+                clear_user_data(id);
+                if(last_==s)last_=nullptr;
+                if(s->handle)owner_.close(*s->handle);
+                accounting_.retired(id);
+                states_[slot].reset();
+                changed();
+            }
         }
         auto receive_closed(std::int64_t id,std::uint64_t) noexcept -> void {
             auto* s=find(id);if(!s)return;

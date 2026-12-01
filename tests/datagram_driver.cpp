@@ -1,5 +1,9 @@
+#if !defined(_WIN32)
+#include <sys/socket.h>
+#endif
 import std;
 import net.datagram_driver;
+import platform.udp_batch;
 import capy;
 import corosio;
 
@@ -148,7 +152,7 @@ namespace {
         if (mode==15) protocol.stalled=true;
         if (mode==16) { protocol.no_output=true; protocol.stalled=true; }
         capy::run_async(trial.context.get_executor())(execute(trial)); trial.context.run_for(700ms);
-        if (!trial.done || !trial.controller_ok || !trial.driver.drained() || protocol.broken || socket.corrupt || protocol.requested!=1 || protocol.stops!=1 || protocol.drains!=1 || protocol.alive || socket.read_active || socket.send_active) return 1;
+        if (!trial.done || !trial.controller_ok || !trial.driver.drained() || trial.driver.gro_enabled() || protocol.broken || socket.corrupt || protocol.requested!=1 || protocol.stops!=1 || protocol.drains!=1 || protocol.alive || socket.read_active || socket.send_active) return 1;
         bool success=false;
         switch (mode) {
         case 0: success=!trial.driver.failure() && protocol.transmissions==1 && protocol.expiries>=4 && !trial.task_error; break;
@@ -175,6 +179,81 @@ namespace {
         if (!success) { std::println("driver details mode={} failure={} task={} expiry={} received={} output={} tx={}",mode,trial.driver.failure() ? static_cast<int>(trial.driver.failure()->index()) : -1,trial.task_error,protocol.expiries,protocol.received,protocol.outputs,protocol.transmissions); return 2; }
         return 0;
     }
+    auto live_gro_scenario(bool uring,bool cancel_mode) -> int {
+        io::io_context ctx=io::make_io_context(uring);
+        io::udp_socket rx(ctx),tx(ctx);
+        io::endpoint lo(io::ipv4_address::loopback(),0);
+        if (rx.open(lo.address().family()) || rx.bind(lo) || tx.open(lo.address().family()) || tx.bind(lo)) return 10;
+        auto rx_ep=rx.local_endpoint();
+        auto tx_ep=tx.local_endpoint();
+        bool gro_probe=false;
+        {
+            io::udp_socket probe(ctx);
+            if (!probe.open(lo.address().family())) gro_probe=platform::enable_udp_gro(probe.native_handle());
+        }
+        struct GroProto {
+            enum class Failure { none=1 };
+            std::vector<std::vector<std::uint8_t>> packets;
+            bool bad_peer=false,stopped=false,drained=false;
+            io::endpoint expected_peer;
+            net::DatagramDriver<GroProto,io::udp_socket>* driver=nullptr;
+            auto request_stop() noexcept -> void {}
+            auto stop() noexcept -> void { stopped=true; }
+            auto drain() noexcept -> void { drained=true; }
+            auto next_expiry() const noexcept -> net::DatagramDeadline { return {}; }
+            auto receive(io::endpoint const& ep,std::span<std::uint8_t const> bytes,Clock::time_point) -> std::expected<void,Failure> {
+                if (ep!=expected_peer) bad_peer=true;
+                packets.emplace_back(bytes.begin(),bytes.end());
+                if (packets.size()==7 && driver) driver->finish();
+                return {};
+            }
+            auto output(std::span<std::uint8_t>,Clock::time_point) -> std::expected<std::optional<net::DatagramOutput>,Failure> { return std::optional<net::DatagramOutput>{}; }
+            auto transmitted(std::uint64_t,Clock::time_point) -> std::expected<void,Failure> { return {}; }
+            auto expire(Clock::time_point) -> std::expected<void,Failure> { return {}; }
+        } proto;
+        proto.expected_peer=tx_ep;
+        net::DatagramDriver<GroProto,io::udp_socket> driver(rx,proto,Clock::now()+2s);
+        proto.driver=&driver;
+
+        std::vector<std::uint8_t> burst(1200*5+333);
+        for (std::size_t i=0;i<burst.size();++i) burst[i]=static_cast<std::uint8_t>((i*29u+11u)&0xffu);
+        bool done=false,gro_seen=false,send_ok=true;
+        auto sender=[&]() -> capy::task<capy::results<>> {
+            auto [e1]=co_await io::delay(15ms);
+            if (e1) co_return capy::results<>{e1};
+            gro_seen=driver.gro_enabled();
+            if (cancel_mode) {
+                driver.cancel();
+                co_return capy::results<>{};
+            }
+            sockaddr_storage ss{};
+            auto slen=net::datagram_detail::endpoint_to_sockaddr(rx_ep,ss);
+            platform::UdpGsoSender gso(true);
+            auto s1=gso.send_segments(tx.native_handle(),reinterpret_cast<sockaddr const*>(&ss),slen,burst,1200);
+            if (!s1 || *s1!=burst.size()) send_ok=false;
+            auto [e2,n2]=co_await tx.send_to(capy::const_buffer(burst.data(),0),rx_ep);
+            if (e2 || n2!=0) send_ok=false;
+            co_return capy::results<>{};
+        };
+        auto run_all=[&]() -> capy::task<> {
+            (void)co_await capy::when_all(driver.run(),sender());
+            done=true;
+        };
+        capy::run_async(ctx.get_executor())(run_all());
+        ctx.run_for(2500ms);
+        if (!done || !driver.drained() || !proto.stopped || !proto.drained || !send_ok) return 11;
+        if (gro_seen!=gro_probe) return 12;
+        if (cancel_mode) {
+            if (!driver.failure() || !std::holds_alternative<net::DatagramFailure>(*driver.failure()) ||
+                std::get<net::DatagramFailure>(*driver.failure()).code!=net::DatagramError::canceled) return 13;
+            return 0;
+        }
+        if (driver.failure() || proto.bad_peer || proto.packets.size()!=7 || !proto.packets.back().empty()) return 14;
+        std::vector<std::uint8_t> joined;
+        for (std::size_t i=0;i<6;++i) joined.insert(joined.end(),proto.packets[i].begin(),proto.packets[i].end());
+        if (joined!=burst) return 15;
+        return 0;
+    }
 }
 auto main() -> int {
     if (!net::is_message_size_error(std::error_code(net::kWsaMsgSize,std::system_category())) ||
@@ -182,6 +261,7 @@ auto main() -> int {
     for (bool uring:{false,true}) {
         if (uring && !io::has_uring) continue;
         for (unsigned mode=0;mode<26;++mode) if (auto error=scenario(uring,mode)) { std::println("datagram driver backend={} scenario={} failed {}",uring,mode,error); return 1; }
+        for (bool cancel_mode:{false,true}) if (auto error=live_gro_scenario(uring,cancel_mode)) { std::println("datagram driver GRO backend={} cancel={} failed {}",uring,cancel_mode,error); return 1; }
     }
-    std::println("datagram driver 52 deterministic cases passed: pending send, deadlines, stop, PMTU probe and ordinary packet rejection (incl. WSAEMSGSIZE 10040), I/O faults and drain; direct owner={} bytes",sizeof(Protocol::Driver));
+    std::println("datagram driver 56 deterministic+GRO cases passed: pending send, deadlines, stop, PMTU probe and ordinary packet rejection (incl. WSAEMSGSIZE 10040), UDP_GRO split/cancel, I/O faults and drain; direct owner={} bytes",sizeof(Protocol::Driver));
 }

@@ -54,11 +54,11 @@ private val SS_METHODS = listOf(
 private val UTLS_FINGERPRINTS = listOf("" to "默认", "chrome" to "Chrome", "firefox" to "Firefox", "safari" to "Safari", "ios" to "iOS", "android" to "Android", "randomized" to "随机")
 private val PQ_KEMS = listOf("" to "默认曲线", "x25519-mlkem768" to "X25519-MLKEM768 (抗量子)", "x25519" to "X25519", "secp256r1" to "P-256")
 private val TRANSPORTS = listOf("" to "TCP", "ws" to "WebSocket", "grpc" to "gRPC", "httpupgrade" to "HTTPUpgrade", "xhttp" to "XHTTP")
-private val MUX_PROTOS = listOf("h2mux", "smux-v2", "smux-v1")
+private val MUX_PROTOS = listOf("h2mux", "smux-v2")
 
 /**
  * Complete multi-protocol NodeConfig form covering all 13 Nexus outbound protocols,
- * TLS / REALITY / ECH / Post-Quantum KEM / Fragment, 5 transports, and 3 multiplexers.
+ * TLS / REALITY / ECH / Post-Quantum KEM / Fragment, 5 transports, and 2 multiplexers.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

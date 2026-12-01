@@ -10,6 +10,7 @@ module;
 
 export module ss_udp.relay_waiter;
 import std;
+import containers.flat_hash_map;
 import capy;
 import corosio;
 
@@ -19,7 +20,7 @@ export namespace shadowsocks::detail {
         int ep_ = -1;
         int wake_efd_ = -1;
         std::optional<corosio::posix_stream_descriptor> desc_;
-        std::unordered_map<int, std::uint64_t> fds_;
+        containers::FlatHashMap<int, std::uint64_t> fds_;
         bool stopped_ = false;
     public:
         explicit UdpRelayWaiter(corosio::io_context& ctx) {

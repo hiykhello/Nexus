@@ -8,6 +8,7 @@ import websocket.stream;
 import tls.corosio_application;
 import tls.application_io;
 import tls.byte_stream;
+import net.stream_relay;
 import capy;
 import corosio;
 export namespace vless::detail {
@@ -28,9 +29,13 @@ export namespace vless::detail {
         Stream stream_;
         ServerHandshake handshake_;
         [[no_unique_address]] Writer writer_;
-        std::array<std::uint8_t,4096> buffer_{};
+        static constexpr std::size_t kHeaderBuf=4096;
+        std::unique_ptr<std::uint8_t[]> buffer_;
         std::size_t begin_=0,end_=0;
         bool busy_=false,accepted_=false,failed_=false,upgraded_=false;
+        auto release_header_buffer() noexcept -> void {
+            if constexpr (!Vision) if (accepted_ && begin_==end_) { buffer_.reset(); begin_=end_=0; }
+        }
         struct OperationGuard {
             TlsInbound& owner; bool released=false;
             ~OperationGuard() { owner.busy_=false; if (!released) owner.cancel(); }
@@ -88,7 +93,8 @@ export namespace vless::detail {
                 try {
                     if (owner_->failed_) return owner_->fail(TlsInboundError::io);
                     if (buffered_) {
-                        std::copy_n(owner_->buffer_.begin()+owner_->begin_,buffered_,output_.begin()); owner_->begin_+=buffered_; return buffered_;
+                        std::copy_n(owner_->buffer_.get()+owner_->begin_,buffered_,output_.begin()); owner_->begin_+=buffered_;
+                        owner_->release_header_buffer(); return buffered_;
                     }
                     auto result=operation_->await_resume();
                     if (!result || *result>output_.size() || owner_->failed_) return owner_->fail(TlsInboundError::io);
@@ -133,10 +139,15 @@ export namespace vless::detail {
         auto read_header(tls::detail::ApplicationDeadline deadline={}) -> capy::task<std::expected<InboundRequest,TlsInboundError>> {
             if (busy_ || failed_ || handshake_.status()!=ServerStatus::reading) co_return std::unexpected(TlsInboundError::state);
             busy_=true; OperationGuard guard{*this};
+            if (!buffer_) {
+                buffer_.reset(new (std::nothrow) std::uint8_t[kHeaderBuf]);
+                if (!buffer_) co_return fail(TlsInboundError::io);
+            }
+            auto buf=std::span<std::uint8_t>(buffer_.get(),kHeaderBuf);
             for (;;) {
-                auto received=co_await receive(buffer_,deadline);
+                auto received=co_await receive(buf,deadline);
                 if (!received || !*received || failed_) co_return fail(TlsInboundError::io);
-                auto step=handshake_.feed(std::span(buffer_).first(*received));
+                auto step=handshake_.feed(buf.first(*received));
                 if (step.status==ServerStatus::rejected) co_return fail(TlsInboundError::rejected);
                 if (step.status==ServerStatus::dialing) {
                     begin_=step.consumed; end_=*received;
@@ -164,14 +175,15 @@ export namespace vless::detail {
                 if (!co_await connection_->send_all(*response,deadline)) co_return fail(TlsInboundError::io);
             } else if (!co_await stream_.send(*response,deadline)) co_return fail(TlsInboundError::io);
             if (failed_) co_return fail(TlsInboundError::io);
-            accepted_=true; guard.released=true; co_return std::expected<void,TlsInboundError>{};
+            accepted_=true; release_header_buffer(); guard.released=true; co_return std::expected<void,TlsInboundError>{};
         }
         struct VisionHandoff { tls::detail::ApplicationStreamReader<Socket>* reader; std::span<std::uint8_t const> initial; };
         [[nodiscard]] auto handoff_vision() noexcept -> std::optional<VisionHandoff> {
             if constexpr (!Vision) return {};
             else {
                 if (busy_ || failed_ || !accepted_ || !stream_.idle()) return {};
-                accepted_=false; return VisionHandoff{&stream_,std::span(buffer_).subspan(begin_,end_-begin_)};
+                accepted_=false;
+                return VisionHandoff{&stream_,buffer_ ? std::span<std::uint8_t const>(buffer_.get()+begin_,end_-begin_) : std::span<std::uint8_t const>{}};
             }
         }
         // These factories return the shared TLS task directly. The public
@@ -199,7 +211,7 @@ export namespace vless::detail {
             busy_=true;OperationGuard guard{*this};
             auto buffered=std::min(output.size(),end_-begin_);
             if(buffered) {
-                std::copy_n(buffer_.begin()+begin_,buffered,output.begin());begin_+=buffered;
+                std::copy_n(buffer_.get()+begin_,buffered,output.begin());begin_+=buffered;
                 guard.released=true;co_return buffered;
             }
             std::expected<std::size_t,tls::detail::ByteStreamError> result=std::unexpected(tls::detail::ByteStreamError::io);
@@ -240,14 +252,17 @@ export namespace vless::detail {
         auto cancel() noexcept -> void { if (!canceled_) { canceled_=true; inbound_.cancel(); target_.cancel(); } }
         auto upload() -> capy::task<bool> {
             if (uploading_ || canceled_) co_return false; uploading_=true;
-            std::array<std::uint8_t,16640> small_buf{}; std::unique_ptr<std::uint8_t[]> large_buf;
+            net::stream_relay::PooledRelayBuffer<16384,16> small_buf;
+            net::stream_relay::PooledRelayBuffer<65536,8> large_buf;
+            if (!small_buf.acquire()) { cancel(); co_return false; }
             std::size_t total_bytes=0; bool large_failed=false;
             for (;;) {
                 if (!large_buf && !large_failed && total_bytes>=65536) {
-                    large_buf.reset(new (std::nothrow) std::uint8_t[65536]);
-                    if (!large_buf) large_failed=true;
+                    if (large_buf.acquire()) small_buf.reset();
+                    else large_failed=true;
                 }
-                auto buffer=large_buf ? std::span<std::uint8_t>(large_buf.get(),65536) : std::span<std::uint8_t>(small_buf);
+                auto buffer=large_buf ? std::span<std::uint8_t>(large_buf.get(),large_buf.size)
+                                      : std::span<std::uint8_t>(small_buf.get(),small_buf.size);
                 auto received=co_await inbound_.read(buffer);
                 if (!received || canceled_) { cancel(); co_return false; }
                 if (!*received) { if (target_.shutdown(corosio::shutdown_send)) { cancel(); co_return false; } co_return true; }
@@ -262,14 +277,17 @@ export namespace vless::detail {
         }
         auto download() -> capy::task<bool> {
             if (downloading_ || canceled_) co_return false; downloading_=true;
-            std::array<std::uint8_t,16640> small_buf{}; std::unique_ptr<std::uint8_t[]> large_buf;
+            net::stream_relay::PooledRelayBuffer<16384,16> small_buf;
+            net::stream_relay::PooledRelayBuffer<65536,8> large_buf;
+            if (!small_buf.acquire()) { cancel(); co_return false; }
             std::size_t total_bytes=0; bool large_failed=false;
             for (;;) {
                 if (!large_buf && !large_failed && total_bytes>=65536) {
-                    large_buf.reset(new (std::nothrow) std::uint8_t[65536]);
-                    if (!large_buf) large_failed=true;
+                    if (large_buf.acquire()) small_buf.reset();
+                    else large_failed=true;
                 }
-                auto buffer=large_buf ? std::span<std::uint8_t>(large_buf.get(),65536) : std::span<std::uint8_t>(small_buf);
+                auto buffer=large_buf ? std::span<std::uint8_t>(large_buf.get(),large_buf.size)
+                                      : std::span<std::uint8_t>(small_buf.get(),small_buf.size);
                 auto [error,size]=co_await target_.read_some(capy::mutable_buffer(buffer.data(),buffer.size()));
                 if (capy::is_eof(error) && !canceled_) {
                     auto closed=co_await inbound_.close_output(); if (!closed || canceled_) { cancel(); co_return false; } co_return true;

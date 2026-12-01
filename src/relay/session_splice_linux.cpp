@@ -25,6 +25,105 @@ namespace relay {
             pipe.fd[1] = -1;
         }
 
+        auto create_splice_pipe() noexcept -> SplicePipePool::Pipe {
+            SplicePipePool::Pipe pipe;
+            if (::pipe2(pipe.fd, O_CLOEXEC | O_NONBLOCK) < 0) return {};
+#ifdef F_SETPIPE_SZ
+            int sized = ::fcntl(pipe.fd[1], F_SETPIPE_SZ, static_cast<int>(SplicePipePool::kTargetPipeSize));
+            if (sized <= 0) sized = ::fcntl(pipe.fd[1], F_SETPIPE_SZ, static_cast<int>(SplicePipePool::kFallbackPipeSize));
+            if (sized > 0) {
+                pipe.capacity = static_cast<std::size_t>(sized);
+            } else {
+#ifdef F_GETPIPE_SZ
+                int current = ::fcntl(pipe.fd[1], F_GETPIPE_SZ);
+                if (current > 0) pipe.capacity = static_cast<std::size_t>(current);
+#endif
+            }
+#endif
+            return pipe;
+        }
+
+        // Per-thread fallback pool when a session has no Server-owned SplicePipePool;
+        // RAII destructor closes every cached pipe fd on thread exit (zero FD leaks).
+        class ThreadPipePool {
+            struct Entry {
+                SplicePipePool::Pipe pipe;
+                Clock::time_point idle_since{};
+            };
+            std::vector<Entry> free_;
+        public:
+            static constexpr std::size_t kMaxCached = 16;
+            ~ThreadPipePool() { clear(); }
+
+            auto acquire() noexcept -> SplicePipePool::Pipe {
+                if (!free_.empty()) {
+                    auto pipe = free_.back().pipe;
+                    free_.pop_back();
+                    return pipe;
+                }
+                return create_splice_pipe();
+            }
+
+            auto release(SplicePipePool::Pipe pipe, bool clean, std::size_t max_cached,
+                Clock::time_point now) noexcept -> void {
+                if (!pipe.valid()) return;
+                auto const cap = std::min(max_cached, kMaxCached);
+                if (clean && free_.size() < cap) {
+                    try {
+                        free_.push_back({pipe, now});
+                        return;
+                    } catch (...) {}
+                }
+                close_pipe(pipe);
+            }
+
+            auto reap(Clock::time_point now) noexcept -> void {
+                if (free_.empty()) return;
+                std::erase_if(free_, [now](Entry& entry) {
+                    if (now - entry.idle_since >= SplicePipePool::kIdleTtl) {
+                        close_pipe(entry.pipe);
+                        return true;
+                    }
+                    return false;
+                });
+            }
+
+            auto clear() noexcept -> void {
+                for (auto& entry : free_) close_pipe(entry.pipe);
+                free_.clear();
+            }
+        };
+
+        auto thread_pipe_pool() noexcept -> ThreadPipePool& {
+            thread_local ThreadPipePool pool;
+            return pool;
+        }
+
+        class PipeLease {
+            SplicePipePool* pool_ = nullptr;
+            SplicePipePool::Pipe pipe_{};
+            std::size_t const* in_pipe_ = nullptr;
+            std::size_t max_cached_ = 0;
+            bool dirty_ = false;
+        public:
+            PipeLease(SplicePipePool* pool, SplicePipePool::Pipe pipe,
+                std::size_t const& in_pipe, std::size_t max_cached) noexcept
+                : pool_(pool), pipe_(pipe), in_pipe_(&in_pipe), max_cached_(max_cached) {}
+            PipeLease(PipeLease const&) = delete;
+            auto operator=(PipeLease const&) -> PipeLease& = delete;
+            ~PipeLease() {
+                if (!pipe_.valid()) return;
+                // Strictly return to pool only when zero bytes remain unread AND
+                // neither pipe end encountered any error or unexpected state.
+                bool const clean = (in_pipe_ && *in_pipe_ == 0 && !dirty_);
+                auto pipe = std::exchange(pipe_, SplicePipePool::Pipe{});
+                if (pool_) pool_->release(pipe, clean, max_cached_, Clock::now());
+                else thread_pipe_pool().release(pipe, clean, max_cached_, Clock::now());
+            }
+            [[nodiscard]] auto pipe() const noexcept -> SplicePipePool::Pipe const& { return pipe_; }
+            auto mark_dirty() noexcept -> void { dirty_ = true; }
+        };
+
         auto splice_unavailable(int error) noexcept -> bool {
             return error == EINVAL || error == ENOSYS || error == EOPNOTSUPP ||
                 error == EPERM || error == EACCES;
@@ -132,8 +231,8 @@ namespace relay {
         // Direct async IORING_OP_SEND fallback when the peer coroutine occupies
         // output's single wait_op_ slot; drains up to 128 KiB per async op.
         auto write_backpressure_head(SplicePipePool::Pipe const& pipe, io::tcp_socket& output,
-            Session& session, std::size_t& remaining, std::size_t& burst_delivered)
-            -> capy::task<bool> {
+            Session& session, std::size_t& remaining, std::size_t& burst_delivered,
+            PipeLease& pipe_lease) -> capy::task<bool> {
             DirectBufferPool::Lease pooled = session.direct_buffers ? session.direct_buffers->try_acquire() : DirectBufferPool::Lease{};
             std::array<std::uint8_t, 16384> small;
             auto* ptr = pooled ? pooled.data() : small.data();
@@ -143,7 +242,10 @@ namespace relay {
             do {
                 got = ::read(pipe.fd[0], ptr, want);
             } while (got < 0 && errno == EINTR);
-            if (got <= 0) co_return false;
+            if (got <= 0) {
+                pipe_lease.mark_dirty();
+                co_return false;
+            }
             remaining -= static_cast<std::size_t>(got);
             auto buffer = std::span(ptr, static_cast<std::size_t>(got));
             while (!buffer.empty() && !session.closed) {
@@ -164,14 +266,7 @@ namespace relay {
             free_.pop_back();
             return pipe;
         }
-        Pipe pipe;
-        if (::pipe2(pipe.fd, O_CLOEXEC | O_NONBLOCK) < 0) return {};
-#ifdef F_SETPIPE_SZ
-        int sized = ::fcntl(pipe.fd[1], F_SETPIPE_SZ, static_cast<int>(kTargetPipeSize));
-        if (sized <= 0) sized = ::fcntl(pipe.fd[1], F_SETPIPE_SZ, static_cast<int>(kFallbackPipeSize));
-        if (sized > 0) pipe.capacity = static_cast<std::size_t>(sized);
-#endif
-        return pipe;
+        return create_splice_pipe();
     }
 
     auto SplicePipePool::release(Pipe pipe, bool clean, std::size_t max_cached,
@@ -187,6 +282,7 @@ namespace relay {
     }
 
     auto SplicePipePool::reap(Clock::time_point now) noexcept -> void {
+        thread_pipe_pool().reap(now);
         if (free_.empty()) return;
         std::erase_if(free_, [now](Entry& entry) {
             if (now - entry.idle_since >= kIdleTtl) {
@@ -198,6 +294,7 @@ namespace relay {
     }
 
     auto SplicePipePool::clear() noexcept -> void {
+        thread_pipe_pool().clear();
         for (auto& entry : free_) close_pipe(entry.pipe);
         free_.clear();
     }
@@ -238,7 +335,7 @@ namespace relay {
         auto lease = session.splice_pipes->try_acquire();
         if (!lease) co_return std::nullopt;
         auto const max_cached = std::min(session.splice_pipes->limit(), session.splice_max_idle_pipes);
-        auto pipe = session.splice_pipe_pool ? session.splice_pipe_pool->acquire() : SplicePipePool::Pipe{};
+        auto pipe = session.splice_pipe_pool ? session.splice_pipe_pool->acquire() : thread_pipe_pool().acquire();
         if (!pipe.valid()) co_return std::nullopt;
 
         std::size_t remaining = 0;
@@ -250,16 +347,7 @@ namespace relay {
                 burst_delivered = 0;
             }
         };
-        struct PipeGuard {
-            SplicePipePool* pool;
-            SplicePipePool::Pipe pipe;
-            std::size_t const& remaining;
-            std::size_t max_cached;
-            ~PipeGuard() {
-                if (pool) pool->release(pipe, remaining == 0, max_cached, Clock::now());
-                else close_pipe(pipe);
-            }
-        } guard{session.splice_pipe_pool, pipe, remaining, max_cached};
+        PipeLease pipe_lease{session.splice_pipe_pool, pipe, remaining, max_cached};
 
         constexpr auto flags = SPLICE_F_MOVE | SPLICE_F_NONBLOCK;
         auto const chunk = std::min<std::size_t>(pipe.capacity, SplicePipePool::kTargetPipeSize);
@@ -277,10 +365,12 @@ namespace relay {
                 auto error = errno;
                 if (error == EINTR) continue;
                 if (splice_unavailable(error)) {
+                    pipe_lease.mark_dirty();
                     flush_accounting();
                     co_return std::nullopt;
                 }
                 if (error != EAGAIN) {
+                    pipe_lease.mark_dirty();
                     flush_accounting();
                     co_return false;
                 }
@@ -329,6 +419,7 @@ namespace relay {
                     continue;
                 }
                 if (written == 0) {
+                    pipe_lease.mark_dirty();
                     flush_accounting();
                     co_return false;
                 }
@@ -336,12 +427,14 @@ namespace relay {
                 if (error == EINTR) continue;
                 auto backpressure = error == EAGAIN;
                 if (!backpressure && !splice_unavailable(error)) {
+                    pipe_lease.mark_dirty();
                     flush_accounting();
                     co_return false;
                 }
                 flush_accounting();
                 sent_since_yield = 0;
                 if (!backpressure) {
+                    pipe_lease.mark_dirty();
                     if (!co_await drain_splice_pipe(pipe, output, session, upstream, remaining)) co_return false;
                     co_return std::nullopt;
                 }
@@ -351,7 +444,7 @@ namespace relay {
                     WaitSlotGuard wait_guard{&session.splice_wait_busy[out_idx]};
                     auto [wait_error] = co_await output.wait(io::wait_type::write);
                     if (wait_error || session.closed) co_return false;
-                } else if (!co_await write_backpressure_head(pipe, output, session, remaining, burst_delivered)) {
+                } else if (!co_await write_backpressure_head(pipe, output, session, remaining, burst_delivered, pipe_lease)) {
                     flush_accounting();
                     co_return false;
                 }

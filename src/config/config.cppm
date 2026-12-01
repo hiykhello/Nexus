@@ -180,7 +180,7 @@ export namespace config {
     };
     struct NamedWireGuardOutbound {std::string name;WireGuardOutbound config;};
     struct NamedTailscaleOutbound { std::string name, endpoint_file; };
-    enum class TcpProxyProtocol { socks5, http_connect, socks4, socks4a };
+    enum class TcpProxyProtocol { socks5, http_connect };
     struct TcpProxyTls { std::string server_name,ca_file; std::vector<std::array<std::uint8_t,32>> certificate_sha256; TlsFingerprint fingerprint = TlsFingerprint::native; QuicEchOptions ech{}; OutboundTlsFragment tls_fragment{}; std::vector<std::string> alpn; };
     struct TcpProxyOutbound {
         TcpProxyProtocol protocol=TcpProxyProtocol::socks5;

@@ -1,10 +1,9 @@
-// Wire header and flow-control codecs for smux v1 & v2 (little-endian).
+// Wire header and flow-control codecs for smux v2 (little-endian).
 export module mux.smux_wire;
 import std;
 import encoding.endian;
 
 export namespace mux::smux {
-    inline constexpr std::uint8_t version_1 = 1;
     inline constexpr std::uint8_t version_2 = 2;
     inline constexpr std::size_t header_size = 8;
     inline constexpr std::size_t upd_payload_size = 8;
@@ -62,7 +61,7 @@ export namespace mux::smux {
     [[nodiscard]] inline auto decode_header(std::span<std::uint8_t const, header_size> wire)
         -> std::expected<FrameHeader, std::string> {
         std::uint8_t ver = wire[0];
-        if (ver != version_1 && ver != version_2)
+        if (ver != version_2)
             return std::unexpected("unsupported smux version");
         std::uint8_t cmd_raw = wire[1];
         if (cmd_raw > static_cast<std::uint8_t>(Command::upd))
@@ -71,8 +70,6 @@ export namespace mux::smux {
         auto len = read_le16(std::span<std::uint8_t const, 2>(wire.data() + 2, 2));
         auto sid = read_le32(std::span<std::uint8_t const, 4>(wire.data() + 4, 4));
         if (cmd == Command::upd) {
-            if (ver != version_2)
-                return std::unexpected("smux cmdUPD requires protocol version 2");
             if (len != upd_payload_size)
                 return std::unexpected("invalid smux cmdUPD payload length");
         } else if (cmd == Command::syn || cmd == Command::fin || cmd == Command::nop) {

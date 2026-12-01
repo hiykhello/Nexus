@@ -167,10 +167,52 @@ export namespace cli::run_detail {
         }
     };
 
+    inline auto validate_client_only_inbound(config::InboundConfig const& entry) -> std::expected<void, std::string> {
+#ifdef NEXUS_CLIENT_ONLY
+        if (entry.hysteria2 || entry.type == config::Inbound::hysteria2)
+            return std::unexpected("Hysteria2 inbound is unavailable in client-only build");
+        if (entry.tuic || entry.type == config::Inbound::tuic)
+            return std::unexpected("TUIC inbound is unavailable in client-only build");
+        if (entry.masque || entry.type == config::Inbound::masque)
+            return std::unexpected("MASQUE inbound is unavailable in client-only build");
+        if (entry.shadowtls || entry.type == config::Inbound::shadowtls)
+            return std::unexpected("ShadowTLS inbound is unavailable in client-only build");
+        if (entry.shadowsocks || entry.type == config::Inbound::shadowsocks)
+            return std::unexpected("Shadowsocks inbound is unavailable in client-only build");
+        if (entry.vless || entry.type == config::Inbound::vless)
+            return std::unexpected("VLESS inbound is unavailable in client-only build");
+        if (entry.http && entry.http->has_tls)
+            return std::unexpected("HTTP TLS inbound is unavailable in client-only build");
+        if (entry.naive || entry.type == config::Inbound::naive)
+            return std::unexpected("NaiveProxy inbound is unavailable in client-only build");
+        if (entry.trojan || entry.type == config::Inbound::trojan)
+            return std::unexpected("Trojan inbound is unavailable in client-only build");
+        if (entry.anytls || entry.type == config::Inbound::anytls)
+            return std::unexpected("AnyTLS inbound is unavailable in client-only build");
+        if (entry.snell || entry.type == config::Inbound::snell)
+            return std::unexpected("Snell inbound is unavailable in client-only build");
+#else
+        (void)entry;
+#endif
+        return {};
+    }
+
+    inline auto validate_client_only_config(config::Config const& cfg) -> std::expected<void, std::string> {
+        for (auto const& entry : cfg.inbounds) {
+            if (auto ok = validate_client_only_inbound(entry); !ok) return ok;
+        }
+        return {};
+    }
+
     inline auto prepare_inbound_tls(relay::Server& server, std::string_view cert_file, std::string_view key_file,
         std::string_view provider, std::vector<std::string> const& alpn, std::string_view ech_key_file,
         bool cert_hot_reload, std::shared_ptr<void> const& acme_credential,
         cli::CertReloaderHub* cert_reloaders, logging::Runtime const* logs) -> std::expected<void, std::string> {
+#ifdef NEXUS_CLIENT_ONLY
+        (void)server; (void)cert_file; (void)key_file; (void)provider; (void)alpn; (void)ech_key_file;
+        (void)cert_hot_reload; (void)acme_credential; (void)cert_reloaders; (void)logs;
+        return std::unexpected("TLS server inbound is unavailable in client-only build");
+#else
         relay::InboundTlsRuntime rt{};
         rt.alpn = alpn;
         rt.ech_key_file.assign(ech_key_file);
@@ -186,6 +228,7 @@ export namespace cli::run_detail {
         }
         server.set_inbound_tls_runtime(std::move(rt));
         return {};
+#endif
     }
 
     inline auto configure_listener(relay::Server& server, config::Config const& config, config::InboundConfig const& entry,
@@ -226,6 +269,10 @@ export namespace cli::run_detail {
         if (entry.transparent_udp && !server.enable_transparent_udp()) {
             return std::unexpected("TPROXY UDP is unavailable in this build");
         }
+#ifdef NEXUS_CLIENT_ONLY
+        (void)snell_replay; (void)remember_ss; (void)acme_credential; (void)cert_reloaders; (void)logs;
+        if (auto ok = validate_client_only_inbound(entry); !ok) return ok;
+#else
         if (entry.shadowtls) {
             std::vector<std::string> files, names;
             for (auto const& u : entry.shadowtls->users) { files.push_back(u.password_file); names.push_back(u.username); }
@@ -278,6 +325,7 @@ export namespace cli::run_detail {
             auto result = server.prepare_vless_inbound(entry.vless->certificate_file, entry.vless->private_key_file, users, entry.vless->vision, std::move(reality), names, entry.vless->transport, entry.vless->grpc, entry.vless->xhttp, entry.vless->multiplex);
             if (!result) { return std::unexpected("VLESS inbound: " + result.error()); }
         }
+#endif
         if (auto const& ip = entry.udp_advertise_ip) {
             if (ip->size == 16) server.set_udp_advertise({corosio::ipv6_address(ip->bytes), 1});
             else {
@@ -292,6 +340,9 @@ export namespace cli::run_detail {
             auto result = server.set_socks5_credentials(entry.password_auth->username, *password);
             if (!result) { return std::unexpected("authentication: " + result.error()); }
         }
+#ifdef NEXUS_CLIENT_ONLY
+        // Server-only inbounds already rejected by validate_client_only_inbound(entry) above.
+#else
         if (entry.http && entry.http->has_tls) {
             if (auto tls_ok = prepare_inbound_tls(server, entry.http->certificate_file, entry.http->private_key_file,
                     entry.http->certificate_provider, entry.http->alpn, entry.http->ech_key_file,
@@ -335,6 +386,7 @@ export namespace cli::run_detail {
             auto prepared = server.prepare_snell_inbound(entry.snell->psk_file, user, entry.snell->replay_window_seconds, snell_replay, entry.snell->http_obfs);
             if (!prepared) { return std::unexpected("Snell inbound: " + prepared.error()); }
         }
+#endif
         auto result = server.set_indexed_routes({}, config.default_outbound, entry.name);
         if (!result) { return std::unexpected("invalid routing: " + result.error()); }
         if (config.ordered_tcp) {

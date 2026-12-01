@@ -107,7 +107,7 @@ namespace relay {
             quic::RetryAdmission<> retry;
             std::optional<quic::RetryClaims> permit;
             std::optional<ControlFailure> failure;
-            std::array<std::optional<Bundle>, capacity> sessions;
+            std::array<std::unique_ptr<Bundle>, capacity> sessions;
             auto admit(ngtcp2::ngtcp2_pkt_hd const& initial, Endpoint const& peer, Clock::time_point now, std::size_t bytes)
                 noexcept -> bool {
                 if (listener.draining_) return false;
@@ -159,7 +159,7 @@ namespace relay {
                     } else if (!listener.credential_) {
                         return std::unexpected(q::err_callback_failure);
                     }
-                    entry.emplace(listener, registry, id, peer, std::move(*lease), std::move(dyn_cred));
+                    entry = std::make_unique<Bundle>(listener, registry, id, peer, std::move(*lease), std::move(dyn_cred));
                     auto result = entry->session.start(true, initial.scid, cid, peer, *settings, *params, entry->memory.transport(), now);
                     if (result) { entry.reset(); return std::unexpected(result); }
                     listener.start_tasks(id, *entry);
@@ -191,7 +191,7 @@ namespace relay {
         Factory factory_{*this};
         Port port_{factory_};
         Driver driver_{socket_, port_};
-        bool draining_ = false, stopped_ = false;
+        bool draining_ = false, stopped_ = false, running_ = false;
 
         auto start_tasks(quic::SessionHandle id, Bundle& bundle) -> void {
             auto finished = [this, id]() noexcept {
@@ -235,17 +235,29 @@ namespace relay {
                 return std::unexpected(ec);
             if (auto ec = socket_.bind(endpoint)) return std::unexpected(ec);
             local_ = socket_.local_endpoint();
-            auto finished = [this, report = std::move(failure)] {
-                if (!stopped_) report();
+            running_ = true;
+            try {
+                auto finished = [this, report = std::move(failure)]() mutable {
+                    running_ = false;
+                    if (!stopped_) report();
+                    stop();
+                };
+                capy::run_async(context_.get_executor(), [f = std::move(finished)](auto) mutable { f(); },
+                    [this](std::exception_ptr) noexcept { running_ = false; stop(); })(driver_.run());
+            } catch (...) {
+                running_ = false;
                 stop();
-            };
-            capy::run_async(context_.get_executor(), [finished](auto) { finished(); },
-                [finished](std::exception_ptr) { finished(); })(driver_.run());
+                throw;
+            }
             return local_;
         }
         auto drain() noexcept -> void {
             draining_ = true;
             driver_.notify();
+        }
+        auto drained() const noexcept -> bool {
+            return !running_ && !driver_.running() &&
+                   std::ranges::none_of(factory_.sessions, [](auto const& s) { return static_cast<bool>(s); });
         }
         auto stop() noexcept -> void {
             if (std::exchange(stopped_, true)) return;

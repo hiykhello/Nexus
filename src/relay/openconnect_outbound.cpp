@@ -11,6 +11,7 @@ module;
 
 module relay;
 import std;
+import containers.flat_hash_map;
 import proxy.v4;
 import config;
 import crypto;
@@ -413,7 +414,7 @@ namespace relay {
             };
 
             std::mutex mutex;
-            std::unordered_map<io::io_context*, std::shared_ptr<Host>> hosts;
+            containers::FlatHashMap<io::io_context*, std::shared_ptr<Host>> hosts;
             std::vector<std::pair<io::io_context*, std::shared_ptr<Host>>> retired;
             bool shutting_down = false;
 

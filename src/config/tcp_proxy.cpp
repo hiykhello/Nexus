@@ -86,16 +86,7 @@ namespace config {
                 auto v=integer(child);
                 if (std::exchange(mem_seen,true) || !v || *v<65536 || *v>1024ull*1024*1024) return error("invalid HTTP proxy native-bytes");
                 result.native_bytes=static_cast<std::size_t>(*v);
-            } else if (child.name=="userid") {
-                auto uid=scalar(child);
-                if ((protocol!=TcpProxyProtocol::socks4 && protocol!=TcpProxyProtocol::socks4a) ||
-                    authentication_seen || !uid || uid->size()>255 || uid->contains('\0'))
-                    return error("SOCKS4/4a userid requires a string up to 255 bytes");
-                result.username=*uid;
-                authentication_seen=true;
             } else if (child.name=="authentication") {
-                if (protocol==TcpProxyProtocol::socks4 || protocol==TcpProxyProtocol::socks4a)
-                    return error("SOCKS4/4a does not support password authentication; use userid");
                 auto username=text_property(child,"username");
                 auto password=text_property(child,"password-file");
                 if (authentication_seen || child.tag || !child.arguments.empty() || !child.children.empty() ||

@@ -118,22 +118,6 @@ def socks5_echo(proxy_port: int, dst_port: int, payload: bytes, host: str = "127
         return got
 
 
-def socks4_connect(proxy_port: int, dst_ip: str, dst_port: int, domain: str | None = None, userid: bytes = b"") -> tuple[socket.socket, bytes]:
-    s = socket.create_connection(("127.0.0.1", proxy_port), timeout=5.0)
-    s.settimeout(5.0)
-    pkt = (struct.pack("!BBH4s", 4, 1, dst_port, socket.inet_aton(dst_ip)) + userid + b"\x00"
-           if domain is None
-           else struct.pack("!BBH4s", 4, 1, dst_port, b"\x00\x00\x00\x01") + userid + b"\x00" + domain.encode() + b"\x00")
-    s.sendall(pkt)
-    rep = b""
-    while len(rep) < 8:
-        chunk = s.recv(8 - len(rep))
-        if not chunk:
-            break
-        rep += chunk
-    return s, rep
-
-
 def generate_cert(tmp: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
     cert, key = tmp / "server.crt", tmp / "server.key"
     subprocess.run(
@@ -144,63 +128,6 @@ def generate_cert(tmp: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
     )
     os.chmod(key, 0o600)
     return cert, key
-
-
-def test_149_1_socks4(tmp: pathlib.Path, echo_port: int) -> None:
-    p_open, p_auth, p_c4, p_c4a = free_port(), free_port(), free_port(), free_port()
-    pw = write_secret(tmp / "socks_pw.txt", "secret-pw")
-    cfg_srv, cfg_cli = tmp / "s4_srv.kdl", tmp / "s4_cli.kdl"
-    cfg_srv.write_text(f'''schema-version 1
-role "client"
-inbounds {{
-  inbound "open" type="socks5" {{ listen host="127.0.0.1" port={p_open}; authentication "none"; }}
-  inbound "locked" type="socks5" {{ listen host="127.0.0.1" port={p_auth}; authentication "password" username="u1" password-file="{pw}"; }}
-}}
-outbounds {{ outbound "direct" type="direct"; }}
-routing {{ final "direct"; }}
-''')
-    cfg_cli.write_text(f'''schema-version 1
-role "client"
-inbounds {{
-  inbound "in4" type="socks5" {{ listen host="127.0.0.1" port={p_c4}; authentication "none"; }}
-  inbound "in4a" type="socks5" {{ listen host="127.0.0.1" port={p_c4a}; authentication "none"; }}
-}}
-outbounds {{
-  outbound "direct" type="direct"
-  outbound "up4" type="socks4" {{ server host="127.0.0.1" port={p_open}; userid "alice"; }}
-  outbound "up4a" type="socks4a" {{ server host="127.0.0.1" port={p_open}; userid "bob"; }}
-}}
-routing {{
-  rules sniff-timeout-ms=500 unknown="skip" udp=#false {{
-    - action="route" outbound="up4" {{ inbound "in4"; }}
-    - action="route" outbound="up4a" {{ inbound "in4a"; }}
-  }}
-  final "direct"
-}}
-''')
-    ps, pc = start_nexus(cfg_srv), start_nexus(cfg_cli)
-    try:
-        for p, pr in ((p_open, ps), (p_auth, ps), (p_c4, pc), (p_c4a, pc)):
-            wait_tcp(p, pr)
-        s, rep = socks4_connect(p_open, "127.0.0.1", echo_port, userid=b"u")
-        with s:
-            assert len(rep) == 8 and rep[0] == 0 and rep[1] == 0x5A, f"SOCKS4 failed: {rep!r}"
-            s.sendall(b"hello-socks4")
-            assert s.recv(64) == b"hello-socks4"
-        s, rep = socks4_connect(p_open, "0.0.0.1", echo_port, domain="localhost")
-        with s:
-            assert len(rep) == 8 and rep[0] == 0 and rep[1] == 0x5A, f"SOCKS4a failed: {rep!r}"
-            s.sendall(b"hello-socks4a")
-            assert s.recv(64) == b"hello-socks4a"
-        s, rep = socks4_connect(p_auth, "127.0.0.1", echo_port)
-        with s:
-            assert len(rep) == 8 and rep[1] == 0x5B, f"auth inbound must reject SOCKS4: {rep!r}"
-        assert socks5_echo(p_c4, echo_port, b"via-socks4-out") == b"via-socks4-out"
-        assert socks5_echo(p_c4a, echo_port, b"via-socks4a-out", host="localhost") == b"via-socks4a-out"
-    finally:
-        stop_nexus(pc)
-        stop_nexus(ps)
-    print("  [PASS] 149.1 SOCKS4 / SOCKS4a inbound + outbound + auth rejection")
 
 
 def test_149_2_fixed_udp(tmp: pathlib.Path, udp_port: int) -> None:
@@ -466,7 +393,6 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="nexus-batch149-") as td:
         tmp = pathlib.Path(td); cert, key = generate_cert(tmp)
         try:
-            test_149_1_socks4(tmp, tcp_echo.port)
             test_149_2_fixed_udp(tmp, udp_echo.port)
             test_149_3_trojan_anytls_transports(tmp, cert, key, tcp_echo.port)
             test_149_4_snell_v5(tmp, tcp_echo.port)

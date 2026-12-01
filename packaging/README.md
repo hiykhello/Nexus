@@ -29,7 +29,7 @@ sudo systemctl reload nexus
 
 ## 3. macOS `launchd` 与 Windows SCM 服务管理
 
-- 内置 `nexus service install|uninstall|start|stop|restart|status` CLI：在 Linux 上生成并管理 `systemd` 单元，在 macOS 上生成并引导 `launchd` `.plist`（见 [io.nexus.proxy.plist](launchd/io.nexus.proxy.plist)），在 Windows 上通过 Win32 SCM 注册/启停服务（见 [install-service.ps1](windows/install-service.ps1)）。
+- 内置 `nexus service install|uninstall|start|stop|restart|status` CLI：在 Linux 上生成并管理 `systemd` 单元，在 macOS 上生成并引导 `launchd` `.plist`（默认服务统一映射至 `org.nexus.apple.daemon`，与标准守护模板 [org.nexus.apple.daemon.plist](launchd/org.nexus.apple.daemon.plist) 一致；自定义 `--name` 映射至 `org.nexus.apple.daemon.<name>` 或直接透传完整反向域名），在 Windows 上通过 Win32 SCM 注册/启停服务（见 [install-service.ps1](windows/install-service.ps1)）。
 - 内置 `nexus system-proxy status|on|off [--dry-run] [--shell-env]` CLI：统一管理系统代理（Windows WinINet 注册表、macOS `networksetup`、Linux GNOME `gsettings` / KDE `kwriteconfig` 或 POSIX Shell 环境变量）。
 - 配置转换与 Provider 运维：`nexus convert-config` 与 `nexus provider inspect|sync`。
 

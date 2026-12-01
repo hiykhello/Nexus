@@ -1,4 +1,4 @@
-// Coroutine smux v1 & v2 session multiplexer and RAII virtual Stream handle.
+// Coroutine smux v2 session multiplexer and RAII virtual Stream handle.
 export module mux.smux_session;
 import std;
 import capy;
@@ -28,7 +28,6 @@ export namespace mux::smux {
         std::deque<std::uint32_t> accepted_;
         std::deque<PendingCtrl> pending_ctrl_;
         bool client_;
-        bool seen_version_{false};
         bool closed_{false}, running_{false};
 
         struct RunGuard {
@@ -72,12 +71,7 @@ export namespace mux::smux {
 
         // Returns true if handled synchronously, false on protocol error, nullopt if psh hit backpressure.
         auto try_dispatch_sync(FrameHeader const& hdr, std::span<std::uint8_t const> payload) -> std::optional<bool> {
-            if (!client_ && !seen_version_) {
-                if (!streams_.set_version(hdr.version)) return false;
-                seen_version_ = true;
-            } else if (hdr.version != streams_.version()) {
-                return false;
-            }
+            if (hdr.version != streams_.version()) return false;
             switch (hdr.cmd) {
             case Command::syn: {
                 if (client_) return false;

@@ -331,13 +331,19 @@ namespace relay {
             if (auto ec = socket_.bind(ep)) return std::unexpected(ec);
             local_ = socket_.local_endpoint();
             running_ = true;
-            auto finished = [this, report = std::move(failure)]() mutable {
+            try {
+                auto finished = [this, report = std::move(failure)]() mutable {
+                    running_ = false;
+                    if (!stopped_) report();
+                    stop();
+                };
+                capy::run_async(context_.get_executor(), [f = std::move(finished)](auto) mutable { f(); },
+                                [this](std::exception_ptr) noexcept { running_ = false; stop(); })(driver_.run());
+            } catch (...) {
                 running_ = false;
-                if (!stopped_) report();
                 stop();
-            };
-            capy::run_async(context_.get_executor(), [f = std::move(finished)](auto) mutable { f(); },
-                            [this](std::exception_ptr) noexcept { running_ = false; stop(); })(driver_.run());
+                throw;
+            }
             return local_;
         }
         auto drain() noexcept -> void {
@@ -346,14 +352,13 @@ namespace relay {
             driver_.notify();
         }
         auto drained() const noexcept -> bool {
-            return !running_ && std::ranges::none_of(factory_.sessions, [](auto const& s) { return s.has_value(); });
+            return !running_ && !driver_.running() && std::ranges::none_of(factory_.sessions, [](auto const& s) { return s.has_value(); });
         }
         auto stop() noexcept -> void {
             if (std::exchange(stopped_, true)) return;
             draining_ = true;
             for (auto& s : factory_.sessions) if (s) s->stop();
             driver_.finish();
-            running_ = false;
         }
     };
 

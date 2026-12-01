@@ -96,7 +96,7 @@ export namespace masque {
         struct Factory {
             using Session=NativeSession;using ControlFailure=quic::RetryFailure;
             Listener& listener;quic::RetryAdmission<> retry;std::optional<quic::RetryClaims> permit;std::optional<ControlFailure> error;
-            std::array<std::optional<Bundle>,Sessions> bundles;
+            std::array<std::unique_ptr<Bundle>,Sessions> bundles;
             std::array<bool,Sessions> orphan{};
             explicit Factory(Listener& owner) noexcept:listener(owner) {}
             auto admit(ngtcp2::ngtcp2_pkt_hd const& initial,corosio::endpoint const& peer,Clock::time_point now,std::size_t bytes) noexcept -> bool {
@@ -122,7 +122,7 @@ export namespace masque {
                         if(!cur)return std::unexpected(n::err_callback_failure);
                         dyn_cred.emplace(std::move(*cur));
                     } else if(!listener.credential_)return std::unexpected(n::err_callback_failure);
-                    entry.emplace(listener,registry,owner,peer,std::move(dyn_cred));
+                    entry=std::make_unique<Bundle>(listener,registry,owner,peer,std::move(dyn_cred));
                     hysteria2::TransportOptions options;options.native_bytes=listener.config_.native_bytes;
                     auto params=hysteria2::TransportProfile<Streams,Window>::parameters(options);
                     auto settings=hysteria2::TransportProfile<Streams,Window>::settings(options);

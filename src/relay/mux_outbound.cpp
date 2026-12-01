@@ -61,8 +61,7 @@ namespace relay {
             static auto reader(ReaderGuard guard) -> capy::task<> { (void)co_await guard.owner->proto.run(); }
             MuxCarrier(OutboundContext const& env, config::MultiplexConfig const& cfg, bool direct)
                 : state(env.context), lower(cfg.padding),
-                  proto(lower, true, cfg.protocol == config::MultiplexProtocol::smux_v1
-                        ? mux::smux::version_1 : mux::smux::version_2,
+                  proto(lower, true, mux::smux::version_2,
                         mux::smux::Limits{.max_streams = std::max<std::size_t>(
                             {cfg.max_streams > 0 ? cfg.max_streams : 64u, cfg.min_streams, 64u})}) {
                 state.dns = env.dns; state.local_dns = env.local_dns;

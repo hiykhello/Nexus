@@ -42,21 +42,30 @@ export namespace tuic::detail {
             return true;
         }
         template<class StreamsArray, class DatagramQueue>
-        auto reject_client(StreamsArray& streams, DatagramQueue& pending_datagrams) -> void {
+        auto reject_client(ngtcp2::ngtcp2_conn* native, StreamsArray& streams, DatagramQueue& pending_datagrams) -> bool {
             phase = EarlyPhase::rejected;
             rejected = true;
+            bool ok = true;
             for (auto& slot : streams) {
-                if (!slot || slot->released || !slot->local) continue;
-                slot->tx.rewind_unsent();
+                if (!slot || !slot->local) continue;
+                if (native && slot->id >= 0) (void)ngtcp2::ngtcp2_conn_set_stream_user_data(native, slot->id, nullptr);
+                if (slot->released) { slot.reset(); continue; }
+                slot->id = -1;
+                if (!slot->tx.rewind_for_replay()) {
+                    if (slot->uni) slot.reset();
+                    else { slot->reset_flag = true; slot->needs_reopen = false; }
+                    ok = false;
+                    continue;
+                }
                 slot->fin_queued = false;
                 slot->needs_reopen = true;
-                slot->id = -1;
             }
             while (!client_sent_datagrams.empty()) {
                 if (pending_datagrams.size() < max_replay_datagrams)
                     pending_datagrams.push_front(std::move(client_sent_datagrams.back()));
                 client_sent_datagrams.pop_back();
             }
+            return ok;
         }
         template<class StreamsArray>
         auto reopen_rejected_streams(ngtcp2::ngtcp2_conn* native, StreamsArray& streams) -> int {
@@ -64,8 +73,8 @@ export namespace tuic::detail {
                 if (!slot || slot->released || !slot->needs_reopen) continue;
                 std::int64_t new_id = -1;
                 int err = slot->uni
-                    ? ngtcp2::ngtcp2_conn_open_uni_stream(native, &new_id, nullptr)
-                    : ngtcp2::ngtcp2_conn_open_bidi_stream(native, &new_id, nullptr);
+                    ? ngtcp2::ngtcp2_conn_open_uni_stream(native, &new_id, slot.get())
+                    : ngtcp2::ngtcp2_conn_open_bidi_stream(native, &new_id, slot.get());
                 if (err) return err;
                 slot->id = new_id;
                 slot->needs_reopen = false;

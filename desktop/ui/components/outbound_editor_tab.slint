@@ -138,7 +138,7 @@ component OutboundTransportCard inherits VerticalLayout {
     if root.can-mux : FlexboxLayout {
         spacing: Theme.space-md;
         NexusSwitch { text: "Multiplex"; checked <=> root.mux-enabled; }
-        if root.mux-enabled : NexusSelect { width: 94px; options: ["h2mux", "smux-v2", "smux-v1"]; current-value <=> root.mux-proto; }
+        if root.mux-enabled : NexusSelect { width: 94px; options: ["h2mux", "smux-v2"]; current-value <=> root.mux-proto; }
         if root.mux-enabled : NexusInput { width: 48px; mono: true; text <=> root.mux-max-conns; placeholder-text: "4"; }
         if root.mux-enabled : NexusInput { width: 48px; mono: true; text <=> root.mux-min-streams; placeholder-text: "2"; }
         if root.mux-enabled : NexusSwitch { text: "Padding"; checked <=> root.mux-padding; }

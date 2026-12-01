@@ -141,6 +141,139 @@ int main() {
 
     ::close(rx_fd);
     ::close(tx_fd);
-    std::cout << "BATCH 123 TCP_NODELAY/TCP_USER_TIMEOUT + RECVMMSG/SENDMMSG + UDP GSO FALLBACK UNIT TESTS PASSED\n";
+
+    // 4. Verify platform::split_udp_gro deterministic invariants (0-byte, uncoalesced, short tail, >64 chunked).
+    {
+        std::array<platform::UdpGroSegment, 64> segs{};
+        std::array<std::uint8_t, 1> dummy{};
+        std::size_t off = 0;
+        auto n0 = platform::split_udp_gro(std::span<std::uint8_t>(dummy.data(), 0), 0, off, segs);
+        if (n0 != 1 || segs[0].size != 0) return fail("split_udp_gro 0-byte datagram first call");
+        if (platform::split_udp_gro(std::span<std::uint8_t>(dummy.data(), 0), 0, off, segs) != 0) {
+            return fail("split_udp_gro 0-byte datagram second call");
+        }
+
+        std::vector<std::uint8_t> single(300, 0x5a);
+        off = 0;
+        if (platform::split_udp_gro(single, 0, off, segs) != 1 || segs[0].size != 300 || off != 300 ||
+            platform::split_udp_gro(single, 0, off, segs) != 0) {
+            return fail("split_udp_gro uncoalesced segment_size=0");
+        }
+        off = 0;
+        if (platform::split_udp_gro(single, 1200, off, segs) != 1 || segs[0].size != 300 || off != 300) {
+            return fail("split_udp_gro segment_size>=payload");
+        }
+
+        std::vector<std::uint8_t> tail_buf(1200 * 5 + 333);
+        for (std::size_t i = 0; i < tail_buf.size(); ++i) tail_buf[i] = static_cast<std::uint8_t>(i * 17u + 3u);
+        off = 0;
+        auto nt = platform::split_udp_gro(tail_buf, 1200, off, segs);
+        if (nt != 6 || off != tail_buf.size() || segs[5].size != 333) {
+            return fail("split_udp_gro 5x1200+333 count/tail");
+        }
+        std::vector<std::uint8_t> joined;
+        for (std::size_t i = 0; i < nt; ++i) joined.insert(joined.end(), segs[i].data, segs[i].data + segs[i].size);
+        if (joined != tail_buf) return fail("split_udp_gro 5x1200+333 order/content");
+
+        // >64 segments (e.g. Linux UDP_MAX_SEGMENTS=128) must drain completely across calls with zero drops.
+        std::vector<std::uint8_t> many(128 * 100);
+        for (std::size_t i = 0; i < many.size(); ++i) many[i] = static_cast<std::uint8_t>((i / 100) ^ (i & 0xffu));
+        off = 0;
+        auto c1 = platform::split_udp_gro(many, 100, off, segs);
+        if (c1 != 64 || off != 6400) return fail("split_udp_gro >64 first chunk");
+        joined.clear();
+        for (std::size_t i = 0; i < c1; ++i) joined.insert(joined.end(), segs[i].data, segs[i].data + segs[i].size);
+        auto c2 = platform::split_udp_gro(many, 100, off, segs);
+        if (c2 != 64 || off != many.size()) return fail("split_udp_gro >64 second chunk");
+        for (std::size_t i = 0; i < c2; ++i) joined.insert(joined.end(), segs[i].data, segs[i].data + segs[i].size);
+        if (platform::split_udp_gro(many, 100, off, segs) != 0 || joined != many) {
+            return fail("split_udp_gro >64 third call or reassembly");
+        }
+    }
+
+    // 5. Verify live Linux UDP_GRO loopback (IPv4 + IPv6): empty poll, 0-byte, GSO->GRO split, MSG_TRUNC.
+    {
+        auto test_gro_family = [&](int family) -> int {
+            int rfd = ::socket(family, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+            int tfd = ::socket(family, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+            if (rfd < 0 || tfd < 0) {
+                if (rfd >= 0) ::close(rfd);
+                if (tfd >= 0) ::close(tfd);
+                return family == AF_INET6 ? 0 : fail("create gro sockets");
+            }
+            struct ClosePair { int a, b; ~ClosePair() { ::close(a); ::close(b); } } guard{rfd, tfd};
+            sockaddr_storage bind_addr{};
+            socklen_t addr_len = 0;
+            if (family == AF_INET) {
+                sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                std::memcpy(&bind_addr, &a, sizeof(a)); addr_len = sizeof(a);
+            } else {
+                sockaddr_in6 a{}; a.sin6_family = AF_INET6; a.sin6_addr = in6addr_loopback;
+                std::memcpy(&bind_addr, &a, sizeof(a)); addr_len = sizeof(a);
+            }
+            if (::bind(rfd, reinterpret_cast<sockaddr*>(&bind_addr), addr_len) != 0) {
+                return family == AF_INET6 ? 0 : fail("bind gro rx");
+            }
+            if (::getsockname(rfd, reinterpret_cast<sockaddr*>(&bind_addr), &addr_len) != 0) return fail("getsockname gro rx");
+            if (::bind(tfd, reinterpret_cast<sockaddr const*>(&bind_addr), 0) == 0) {} // unused
+            (void)platform::enable_udp_gro(rfd);
+
+            std::vector<std::uint8_t> slab(platform::kUdpGroBufferSize);
+            auto empty_gro = platform::recv_udp_gro(rfd, slab);
+            if (!empty_gro || empty_gro->has_packet) return fail("empty recv_udp_gro should return has_packet=false");
+
+            if (::sendto(tfd, "", 0, 0, reinterpret_cast<sockaddr const*>(&bind_addr), addr_len) != 0) {
+                return fail("sendto 0-byte gro datagram");
+            }
+            platform::UdpGroDatagram z{};
+            for (int tries = 0; tries < 20 && !z.has_packet; ++tries) {
+                auto r = platform::recv_udp_gro(rfd, slab);
+                if (!r) return fail("recv_udp_gro 0-byte error");
+                z = *r;
+            }
+            if (!z.has_packet || z.received != 0 || z.truncated) return fail("recv_udp_gro 0-byte mismatch");
+
+            platform::UdpGsoSender gso_tx(true);
+            auto tx_res = gso_tx.send_segments(tfd, reinterpret_cast<sockaddr const*>(&bind_addr), addr_len,
+                burst_payload, 1200);
+            if (!tx_res || *tx_res != burst_payload.size()) return fail("GRO GSO send_segments failed");
+
+            std::vector<std::uint8_t> rx_all;
+            std::array<platform::UdpGroSegment, 64> segs{};
+            for (int tries = 0; tries < 40 && rx_all.size() < burst_payload.size(); ++tries) {
+                auto r = platform::recv_udp_gro(rfd, slab);
+                if (!r) return fail("recv_udp_gro burst error");
+                if (!r->has_packet) continue;
+                if (r->truncated || r->peer.ss_family != family) return fail("recv_udp_gro unexpected truncation/family");
+                std::size_t off = 0;
+                auto payload = std::span(r->data, r->received);
+                while (auto n = platform::split_udp_gro(payload, r->segment_size, off, segs)) {
+                    for (std::size_t i = 0; i < n; ++i) {
+                        rx_all.insert(rx_all.end(), segs[i].data, segs[i].data + segs[i].size);
+                    }
+                }
+            }
+            if (rx_all != burst_payload) return fail("GRO loopback reassembled payload mismatch");
+
+            std::array<std::uint8_t, 256> big{};
+            big.fill(0x7e);
+            if (::sendto(tfd, big.data(), big.size(), 0, reinterpret_cast<sockaddr const*>(&bind_addr), addr_len) != 256) {
+                return fail("sendto MSG_TRUNC probe");
+            }
+            std::array<std::uint8_t, 64> tiny{};
+            platform::UdpGroDatagram tr{};
+            for (int tries = 0; tries < 20 && !tr.has_packet; ++tries) {
+                auto r = platform::recv_udp_gro(rfd, tiny);
+                if (!r) return fail("recv_udp_gro MSG_TRUNC error");
+                tr = *r;
+            }
+            if (!tr.has_packet || !tr.truncated || tr.received != 256) return fail("recv_udp_gro MSG_TRUNC not flagged");
+            return 0;
+        };
+        if (int rc = test_gro_family(AF_INET); rc != 0) return rc;
+        if (int rc = test_gro_family(AF_INET6); rc != 0) return rc;
+    }
+
+    std::cout << "BATCH 123 TCP_NODELAY/TCP_USER_TIMEOUT + RECVMMSG/SENDMMSG + UDP GSO/GRO UNIT TESTS PASSED\n";
     return 0;
 }

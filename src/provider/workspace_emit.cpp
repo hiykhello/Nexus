@@ -231,15 +231,20 @@ namespace provider::ws_detail {
             }
         }
 
-        auto emit_multiplex(std::ostringstream& os, WorkspaceMultiplex const& mux) -> void {
-            if (!mux.enabled) return;
+        auto emit_multiplex(std::ostringstream& os, WorkspaceMultiplex const& mux, std::string_view tag)
+            -> std::expected<void, std::string> {
+            if (!mux.enabled) return {};
             auto mp = lower_ascii(mux.protocol);
-            std::string_view proto = (mp == "smux-v1") ? "smux-v1" : (mp == "h2mux") ? "h2mux" : "smux-v2";
+            std::string_view proto;
+            if (mp.empty() || mp == "smux" || mp == "smux-v2") proto = "smux-v2";
+            else if (mp == "h2mux") proto = "h2mux";
+            else return std::unexpected("unsupported multiplex protocol '" + mp + "' on " + std::string(tag));
             os << "    multiplex {\n      enabled #true\n      protocol " << kdl_quote(proto) << '\n';
             if (mux.max_connections >= 1 && mux.max_connections <= 4096)
                 os << "      max-connections " << mux.max_connections << '\n';
             if (mux.padding) os << "      padding #true\n";
             os << "    }\n";
+            return {};
         }
     }
 
@@ -308,7 +313,9 @@ namespace provider::ws_detail {
                     return std::unexpected(ok.error());
             }
             emit_transport(ctx, os, n.transport, tag, !is_vision);
-            if (!is_vision && !is_xhttp) emit_multiplex(os, n.multiplex);
+            if (!is_vision && !is_xhttp) {
+                if (auto ok = emit_multiplex(os, n.multiplex, tag); !ok) return std::unexpected(ok.error());
+            }
         } else if (proto == "trojan" || proto == "anytls") {
             if (n.password.empty()) return std::unexpected("missing password on " + std::string(tag));
             auto pf = ctx.write_hashed_secret("pass", n.password);
@@ -316,7 +323,9 @@ namespace provider::ws_detail {
             os << "    authentication {\n      password-file " << kdl_quote(*pf) << "\n    }\n";
             if (auto ok = emit_tls(ctx, os, n, tag, false, true, true, true, true); !ok) return std::unexpected(ok.error());
             emit_transport(ctx, os, n.transport, tag, false);
-            if (proto == "trojan") emit_multiplex(os, n.multiplex);
+            if (proto == "trojan") {
+                if (auto ok = emit_multiplex(os, n.multiplex, tag); !ok) return std::unexpected(ok.error());
+            }
         } else if (proto == "shadowsocks") {
             if (!is_ss2022(n.method))
                 return std::unexpected("unsupported legacy Shadowsocks cipher '" + n.method + "' on " + std::string(tag));
@@ -328,7 +337,7 @@ namespace provider::ws_detail {
             auto pe = lower_ascii(n.packet_encoding);
             if (pe == "uot" || pe == "v2") os << "    udp-over-tcp \"v2\"\n";
             else if (pe == "native") os << "    udp-mode \"native\"\n";
-            emit_multiplex(os, n.multiplex);
+            if (auto ok = emit_multiplex(os, n.multiplex, tag); !ok) return std::unexpected(ok.error());
         } else if (proto == "hysteria2") {
             if (n.password.empty()) return std::unexpected("Hysteria2 missing password on " + std::string(tag));
             auto pf = ctx.write_hashed_secret("hy2-pass", n.password);
@@ -377,7 +386,7 @@ namespace provider::ws_detail {
                 os << "    obfs \"http\"\n";
                 if (!n.extra.snell_obfs_host.empty()) os << "    obfs-host " << kdl_quote(n.extra.snell_obfs_host) << '\n';
             }
-            emit_multiplex(os, n.multiplex);
+            if (auto ok = emit_multiplex(os, n.multiplex, tag); !ok) return std::unexpected(ok.error());
         } else if (proto == "naive") {
             if (n.username.empty() || n.password.empty())
                 return std::unexpected("NaiveProxy requires username and password on " + std::string(tag));

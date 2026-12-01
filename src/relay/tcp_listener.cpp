@@ -307,7 +307,9 @@ namespace relay {
 #ifdef NEXUS_TPROXY_UDP
                 owner.stop_transparent_udp();
 #endif
-                owner.stop_outbound_contexts(); owner.context.restart(); (void)owner.context.run(); owner.finish_outbound_contexts();
+                owner.stop_outbound_contexts();
+                try { owner.context.restart(); (void)owner.context.run(); } catch (...) {}
+                owner.finish_outbound_contexts();
 #ifdef NEXUS_TPROXY_UDP
                 owner.transparent_udp.reset();
 #endif
@@ -463,7 +465,7 @@ namespace relay {
             retained_listeners.reserve(count);
             for (unsigned i=0;i<count;++i) {
                 auto worker=std::unique_ptr<Server>(new Server(WorkerContext{}));
-                worker->splice_max_idle_pipes=std::max<std::size_t>(2,std::min<std::size_t>(state.splice_max_idle_pipes,(state.splice_max_idle_pipes*2)/count));
+                worker->splice_max_idle_pipes=state.splice_pipes ? std::clamp<std::size_t>(state.splice_pipes->limit()/count,2,std::max<std::size_t>(16,state.splice_max_idle_pipes)) : state.splice_max_idle_pipes;
                 worker->inherit_routing(state,i,count);
                 int shared_fd=(previous && i<previous->retained_listeners.size()) ? previous->retained_listeners[i].fd : -1;
                 auto result=start_worker(*worker,shared_fd,true);

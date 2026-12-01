@@ -202,17 +202,21 @@ namespace relay {
         }
         return true;
     }
-    auto Server::stop_outbound_contexts() noexcept -> void {
+    auto Server::stop_outbound_contexts(std::optional<Clock::time_point> overall_deadline) noexcept -> void {
         if (!outbound_contexts_started) return;
         auto const& factories=borrowed_outbounds ? *borrowed_outbounds : outbounds;
+        bool context_broken=false;
         for(std::size_t i=outbound_context_order.size();i>0;--i) {
             auto const& factory=factories[outbound_context_order[i-1]];
             if(factory.stop_context)factory.stop_context(context);
-            if(factory.quiesced_context) {
-                auto deadline=Clock::now()+std::chrono::milliseconds(250);
-                while(!factory.quiesced_context(context) && Clock::now()<deadline) {
-                    context.restart();(void)context.run_for(std::chrono::milliseconds(5));
-                }
+            if(!context_broken && factory.quiesced_context) {
+                auto const now=Clock::now();
+                auto const step_deadline=overall_deadline ? std::min(now+std::chrono::milliseconds(250),*overall_deadline) : (now+std::chrono::milliseconds(250));
+                try {
+                    while(!factory.quiesced_context(context) && Clock::now()<step_deadline) {
+                        context.restart();(void)context.run_one_until(step_deadline);
+                    }
+                } catch (...) { context_broken=true; }
             }
         }
     }

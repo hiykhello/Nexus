@@ -23,6 +23,55 @@ export namespace platform {
         std::string detail;
     };
 
+    inline constexpr std::string_view default_launchd_label = "org.nexus.apple.daemon";
+
+    [[nodiscard]] inline auto launchd_service_label(std::string_view name) -> std::string {
+        if (name.empty() || name == "nexus" || name == default_launchd_label)
+            return std::string(default_launchd_label);
+        return std::format("{}.{}", default_launchd_label, name);
+    }
+
+    [[nodiscard]] inline auto legacy_launchd_labels(std::string_view name) -> std::vector<std::string> {
+        if (name.empty() || name == "nexus" || name == default_launchd_label)
+            return {"io.nexus.nexus"};
+        return {std::format("io.nexus.{}", name)};
+    }
+
+    [[nodiscard]] inline auto launchd_plist_path(std::string_view label, bool user_scope,
+        std::string_view dir_override = {}) -> std::string {
+        if (!dir_override.empty())
+            return (std::filesystem::path(dir_override) / std::format("{}.plist", label)).string();
+        if (user_scope) {
+            char const* home = std::getenv("HOME");
+            std::string base = (home && home[0]) ? std::string(home) : "~";
+            return std::format("{}/Library/LaunchAgents/{}.plist", base, label);
+        }
+        return std::format("/Library/LaunchDaemons/{}.plist", label);
+    }
+
+    struct LaunchdUnit {
+        std::string label;
+        std::string plist_path;
+        bool installed = false;
+        bool is_legacy = false;
+    };
+
+    [[nodiscard]] inline auto resolve_launchd_unit(std::string_view name, bool user_scope,
+        std::string_view dir_override = {}) -> LaunchdUnit {
+        auto canonical = launchd_service_label(name);
+        auto canonical_path = launchd_plist_path(canonical, user_scope, dir_override);
+        std::error_code ec;
+        if (std::filesystem::exists(canonical_path, ec))
+            return {std::move(canonical), std::move(canonical_path), true, false};
+        for (auto& legacy : legacy_launchd_labels(name)) {
+            auto lpath = launchd_plist_path(legacy, user_scope, dir_override);
+            ec.clear();
+            if (std::filesystem::exists(lpath, ec))
+                return {std::move(legacy), std::move(lpath), true, true};
+        }
+        return {std::move(canonical), std::move(canonical_path), false, false};
+    }
+
     [[nodiscard]] inline auto validate_service_spec(ServiceSpec const& spec, bool require_paths = true)
         -> std::expected<void, std::string> {
         if (spec.name.empty() || spec.name.size() > 64 ||
@@ -57,14 +106,8 @@ export namespace platform {
         ServiceTarget target = ServiceTarget::native) -> std::string {
         auto resolved = effective_service_target(target);
         if (resolved == ServiceTarget::windows) return spec.name;
-        if (resolved == ServiceTarget::launchd) {
-            if (spec.user_scope) {
-                char const* home = std::getenv("HOME");
-                std::string base = (home && home[0]) ? std::string(home) : "~";
-                return std::format("{}/Library/LaunchAgents/io.nexus.{}.plist", base, spec.name);
-            }
-            return std::format("/Library/LaunchDaemons/io.nexus.{}.plist", spec.name);
-        }
+        if (resolved == ServiceTarget::launchd)
+            return launchd_plist_path(launchd_service_label(spec.name), spec.user_scope);
         if (spec.user_scope) {
             char const* home = std::getenv("HOME");
             std::string base = (home && home[0]) ? std::string(home) : "~";
@@ -127,7 +170,7 @@ export namespace platform {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
             "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
             "<plist version=\"1.0\">\n<dict>\n";
-        out += std::format("    <key>Label</key>\n    <string>io.nexus.{}</string>\n", xml_escape(spec.name));
+        out += std::format("    <key>Label</key>\n    <string>{}</string>\n", xml_escape(launchd_service_label(spec.name)));
         out += "    <key>ProgramArguments</key>\n    <array>\n";
         out += std::format("        <string>{}</string>\n", xml_escape(spec.binary_path));
         out += "        <string>run</string>\n        <string>--config</string>\n";
@@ -153,7 +196,7 @@ export namespace platform {
     [[nodiscard]] auto install_service(ServiceSpec const& spec, std::string const& output_dir_override = {},
         bool dry_run = false) -> std::expected<std::string, std::string>;
     [[nodiscard]] auto uninstall_service(std::string const& name, bool user_scope,
-        bool dry_run = false) -> std::expected<void, std::string>;
+        bool dry_run = false, std::string const& output_dir_override = {}) -> std::expected<void, std::string>;
     [[nodiscard]] auto control_service(std::string const& name, std::string_view action,
         bool user_scope) -> std::expected<void, std::string>;
     [[nodiscard]] auto query_service_status(std::string const& name, bool user_scope) -> ServiceStatus;

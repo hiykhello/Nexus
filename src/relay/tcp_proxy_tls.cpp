@@ -1,4 +1,4 @@
-// TLS-capable TCP proxy outbound implementation (SOCKS4/4a/5 and HTTPS CONNECT).
+// TLS-capable TCP proxy outbound implementation (SOCKS5 and HTTPS CONNECT).
 module relay;
 import :tcp_proxy_handshake;
 import :tcp_proxy_impl;

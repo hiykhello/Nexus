@@ -67,12 +67,18 @@ namespace relay {
                 // The driver retains the transport until its tasks have joined.
                 std::optional<LowerPacketStream> lower;
                 Client client;
+                io::endpoint key_peer{};
+                std::vector<std::uint8_t> key_ech;
                 Attempt(Session& session,io::io_context& context,tuic::ClientProfile const& profile,bool layered)
                     :client(context,profile) {
                     if (layered) lower.emplace(session,context);
                 }
                 ~Attempt() {client.finish();}
                 auto stop() noexcept -> void {client.begin_shutdown();if (lower) lower->cancel();}
+                auto matches(io::endpoint const& peer, quic::EchConfig const* ech) const noexcept -> bool {
+                    if (key_peer != peer) return false;
+                    return ech ? std::ranges::equal(key_ech, ech->wire) : key_ech.empty();
+                }
             };
 
             io::io_context& context;
@@ -81,7 +87,8 @@ namespace relay {
             TunnelFactory const* lower;
             std::shared_ptr<Attempt> current;
             capy::async_event changed;
-            bool starting=false,started=false,stopping=false;
+            std::size_t active_tunnels = 0;
+            bool starting=false,started=false,stopping=false,retire_when_idle=false;
 
             TuicWorker(io::io_context& ctx,tuic::ClientProfile const& config,platform::SocketBinding selected,
                 TunnelFactory const* via=nullptr)
@@ -89,7 +96,11 @@ namespace relay {
 
             auto client() noexcept -> Client& {return current->client;}
             auto retired() const noexcept -> bool {
-                return stopping || (!starting && current && current->client.retired());
+                return stopping || retire_when_idle || (!starting && current && current->client.retired());
+            }
+            auto add_ref() noexcept -> void { ++active_tunnels; }
+            auto release_ref() noexcept -> void {
+                if (active_tunnels && --active_tunnels == 0 && retire_when_idle && !starting) stop();
             }
 
             auto authenticate(Session& session,io::endpoint peer,Clock::time_point deadline,quic::EchConfig const* ech,
@@ -131,6 +142,8 @@ namespace relay {
                     } catch (...) {discard();co_return TunnelConnectResult::failed;}
                     auto accepted=co_await client.ready(until);
                     if (accepted && !stopping && !canceled && !session.closed && Clock::now()<until) {
+                        candidate->key_peer=peer;
+                        if (ech) candidate->key_ech.assign(ech->wire.begin(),ech->wire.end());
                         started=true;
                         co_return TunnelConnectResult::connected;
                     }
@@ -185,24 +198,19 @@ namespace relay {
                 }
                 current=*slot;
             }
-            // Existing relays retain their old worker while draining. Close
-            // its UDP socket before the replacement tries the same source port.
-            if (retired) retired->stop();
+            // Existing relays retain their old worker while draining. Close an idle
+            // retired worker immediately; active ones stop when their last tunnel exits.
+            if (retired) {
+                retired->retire_when_idle = true;
+                if (!retired->active_tunnels && !retired->starting) retired->stop();
+            }
             return current;
         }
 
         auto target_from_endpoint(io::endpoint ep) noexcept -> tuic::TargetAddress {
-            tuic::TargetAddress t;
-            t.port = ep.port();
-            if (ep.is_v4()) {
-                t.type = tuic::AddressType::ipv4;
-                auto b = ep.address().to_v4().to_bytes();
-                std::ranges::copy(b, t.address.begin());
-            } else {
-                t.type = tuic::AddressType::ipv6;
-                auto b = ep.address().to_v6().to_bytes();
-                std::ranges::copy(b, t.address.begin());
-            }
+            tuic::TargetAddress t{.type = ep.is_v4() ? tuic::AddressType::ipv4 : tuic::AddressType::ipv6, .port = ep.port()};
+            if (ep.is_v4()) std::ranges::copy(ep.address().to_v4().to_bytes(), t.address.begin());
+            else std::ranges::copy(ep.address().to_v6().to_bytes(), t.address.begin());
             return t;
         }
 
@@ -217,50 +225,71 @@ namespace relay {
             std::optional<std::uint16_t> assoc_;
             std::vector<std::uint8_t> udp_reply_;
             std::size_t udp_reply_off_ = 0;
-            bool ready_ = false;
-            bool canceled_ = false;
+            bool ready_ = false, canceled_ = false, pooled_ = true, counted_ = false;
 
+            auto release_worker() noexcept -> void {
+                if (std::exchange(counted_, false) && worker_) worker_->release_ref();
+            }
             auto ensure_connected(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
-                while (worker_->starting && !canceled_ && !session_.closed && !worker_->stopping) {
-                    worker_->changed.clear();
-                    auto [error]=co_await io::timeout(worker_->changed.wait(),deadline);
-                    if (error) co_return Clock::now()>=deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
-                }
-                if (canceled_ || session_.closed || worker_->stopping) co_return TunnelConnectResult::failed;
-                if (Clock::now()>=deadline) co_return TunnelConnectResult::timeout;
-                if (worker_->started)
-                    co_return worker_->client().active() ? TunnelConnectResult::connected : TunnelConnectResult::retryable;
-                worker_->starting=true;
-                struct Gate {
-                    Worker& worker;
-                    ~Gate() {worker.starting=false;worker.changed.set();}
-                } gate{*worker_};
-                auto endpoints=profile_.bootstrap ?
-                    co_await resolve_bootstrap_owned(session_,worker_->context,dns_,*profile_.bootstrap,profile_.host,profile_.port,deadline) :
-                    co_await resolve_local_owned(session_,worker_->context,dns_,profile_.host,profile_.port,deadline);
+                auto endpoints = profile_.bootstrap ?
+                    co_await resolve_bootstrap_owned(session_, worker_->context, dns_, *profile_.bootstrap, profile_.host, profile_.port, deadline) :
+                    co_await resolve_local_owned(session_, worker_->context, dns_, profile_.host, profile_.port, deadline);
                 if (canceled_ || session_.closed) co_return TunnelConnectResult::failed;
                 if (!endpoints || endpoints->empty())
-                    co_return Clock::now()>=deadline ? TunnelConnectResult::timeout : TunnelConnectResult::retryable;
-                auto ech=co_await profile_.ech.resolve(session_,worker_->context,dns_,profile_.bootstrap,profile_.port,deadline);
+                    co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::retryable;
+                auto ech = co_await profile_.ech.resolve(session_, worker_->context, dns_, profile_.bootstrap, profile_.port, deadline);
                 if (canceled_ || session_.closed || !ech) co_return TunnelConnectResult::failed;
-                co_return co_await worker_->authenticate(session_,endpoints->front(),deadline,*ech ? &**ech : nullptr,canceled_);
+                auto const peer = endpoints->front();
+                auto const* ech_ptr = *ech ? &**ech : nullptr;
+                while (worker_->starting && !canceled_ && !session_.closed && !worker_->stopping) {
+                    worker_->changed.clear();
+                    auto [error] = co_await io::timeout(worker_->changed.wait(), deadline);
+                    if (error) co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
+                }
+                if (canceled_ || session_.closed || worker_->stopping) co_return TunnelConnectResult::failed;
+                if (Clock::now() >= deadline) co_return TunnelConnectResult::timeout;
+                if (worker_->started || worker_->retire_when_idle) {
+                    if (!worker_->retire_when_idle && worker_->current && worker_->client().active() &&
+                        worker_->current->matches(peer, ech_ptr))
+                        co_return TunnelConnectResult::connected;
+                    if (!pooled_) co_return TunnelConnectResult::retryable;
+                    auto& ctx = worker_->context;
+                    auto binding = worker_->binding;
+                    worker_->retire_when_idle = true;
+                    release_worker();
+                    worker_ = std::make_shared<Worker>(ctx, *profile_.client, std::move(binding));
+                    pooled_ = false;
+                }
+                worker_->starting = true;
+                struct Gate {
+                    Worker& worker;
+                    ~Gate() {
+                        worker.starting = false;
+                        if (worker.retire_when_idle && !worker.active_tunnels) worker.stop();
+                        worker.changed.set();
+                    }
+                } gate{*worker_};
+                co_return co_await worker_->authenticate(session_, peer, deadline, ech_ptr, canceled_);
             }
 
         public:
-            TuicTunnel(Session& s, std::shared_ptr<Worker> worker, TuicProfile& p, bool local) noexcept
-                : session_(s), worker_(std::move(worker)), profile_(p), relay_local_(local) {}
+            TuicTunnel(Session& s, std::shared_ptr<Worker> worker, TuicProfile& p, bool local, bool pooled) noexcept
+                : session_(s), worker_(std::move(worker)), profile_(p), relay_local_(local), pooled_(pooled), counted_(pooled) {
+                if (counted_ && worker_) worker_->add_ref();
+            }
             ~TuicTunnel() {
-                if (worker_->lower) cancel();
-                else if (assoc_) (void)worker_->client().dissociate(*assoc_);
+                if (!pooled_) cancel();
+                else if (assoc_ && worker_ && worker_->current) (void)worker_->client().dissociate(*assoc_);
                 channel_.reset();
+                release_worker();
             }
 
             auto cancel() noexcept -> void {
                 if (std::exchange(canceled_, true)) return;
                 dns_.cancel();
                 if (channel_) channel_->cancel();
-                if (assoc_) { (void)worker_->client().dissociate(*assoc_); assoc_.reset(); }
-                if (worker_->lower) worker_->stop();
+                if (assoc_ && worker_ && worker_->current) { (void)worker_->client().dissociate(*assoc_); assoc_.reset(); }
+                if (!pooled_ && worker_) worker_->stop();
             }
 
             auto connect_until(io::endpoint ep, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
@@ -401,27 +430,29 @@ namespace relay {
             exchange == TlsKeyExchange::x25519_mlkem768_only, topts, *fp, pins);
         if (!client) return std::unexpected(client.error());
         auto profile = std::make_unique<TuicProfile>();
-        profile->host = std::string(host);
-        profile->port = port;
-        profile->bootstrap = bootstrap;
-        profile->timeout = timeout_ms;
-        profile->client = std::move(*client);
-        profile->options = options;
-        profile->ech = std::move(*ech_profile);
+        profile->host = std::string(host); profile->port = port; profile->bootstrap = bootstrap;
+        profile->timeout = timeout_ms; profile->client = std::move(*client);
+        profile->options = options; profile->ech = std::move(*ech_profile);
         auto* borrowed = profile.get();
 
         TunnelFactory factory{
-            [profile = std::move(profile)](Session& s, io::io_context& ctx, bool local, TcpSocketOptions const*) -> pro::proxy<TunnelFacade> {
-                auto worker=acquire_worker(*profile,ctx);
+            [profile = std::move(profile)](Session& s, io::io_context& ctx, bool local, TcpSocketOptions const* inherited) -> pro::proxy<TunnelFacade> {
+                auto worker = acquire_worker(*profile, ctx);
                 if (!worker) return {};
-                return pro::make_proxy<TunnelFacade, TuicTunnel>(s, std::move(worker), *profile, local);
+                bool pooled = true;
+                if (inherited && inherited->binding != worker->binding) {
+                    worker = std::make_shared<TuicWorker>(ctx, *profile->client, inherited->binding);
+                    pooled = false;
+                }
+                return pro::make_proxy<TunnelFacade, TuicTunnel>(s, std::move(worker), *profile, local, pooled);
             },
             timeout_ms, {}, std::nullopt, options.configured()};
+        factory.pinned_egress = PinnedEgress::from(options.binding);
         // A TUIC peer can choose its UDP socket family from the first target.
         factory.through = [borrowed](Session& session, io::io_context& context, TunnelFactory const& lower,
                                      bool relay_local) -> pro::proxy<TunnelFacade> {
             auto worker = std::make_shared<TuicWorker>(context, *borrowed->client, platform::SocketBinding{}, &lower);
-            return pro::make_proxy<TunnelFacade, TuicTunnel>(session, std::move(worker), *borrowed, relay_local);
+            return pro::make_proxy<TunnelFacade, TuicTunnel>(session, std::move(worker), *borrowed, relay_local, false);
         };
         factory.start_context = [borrowed](OutboundContext const& env, TunnelFactory const* lower, bool direct) -> bool {
             if (lower) return true;
@@ -439,6 +470,14 @@ namespace relay {
             { std::lock_guard lock(borrowed->mutex); w = worker_slot(*borrowed, ctx); }
             if (w) w->stop();
         };
+        factory.reap_context = [borrowed](io::io_context& ctx) noexcept {
+            std::shared_ptr<TuicWorker> w;
+            { std::lock_guard lock(borrowed->mutex); w = worker_slot(*borrowed, ctx); }
+            if (w && w->current) {
+                w->retire_when_idle = true;
+                if (!w->active_tunnels && !w->starting) w->stop();
+            }
+        };
         factory.quiesced_context = [borrowed](io::io_context& ctx) noexcept {
             std::lock_guard lock(borrowed->mutex);
             for (auto const& slot : borrowed->workers)
@@ -447,12 +486,9 @@ namespace relay {
         };
         factory.finish_context = [borrowed](io::io_context& ctx) noexcept {
             std::shared_ptr<TuicWorker> removed;
-            {
-                std::lock_guard lock(borrowed->mutex);
-                for (auto& slot : borrowed->workers) {
-                    if (slot && &slot->context == &ctx) { removed = std::move(slot); break; }
-                }
-            }
+            std::lock_guard lock(borrowed->mutex);
+            for (auto& slot : borrowed->workers)
+                if (slot && &slot->context == &ctx) { removed = std::move(slot); break; }
         };
         return factory;
     }

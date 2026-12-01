@@ -39,7 +39,7 @@ namespace config {
                 }
                 auto result = node.name == "inbounds" ?
                     typed(node, "inbound", {"socks5", "mixed", "http", "fixed-tcp", "fixed-udp", "vless", "shadowsocks", "trojan", "anytls", "hysteria2", "snell", "masque", "redirect", "tproxy", "tun", "naive", "shadowtls", "tuic"}) :
-                    typed(node, "outbound", {"direct", "block", "vless", "shadowsocks", "trojan", "anytls", "hysteria2", "snell", "socks5", "socks4", "socks4a", "http-connect", "selector", "fallback", "url-test", "load-balance", "naive", "shadowtls", "tuic", "masque", "wireguard", "ssh", "openvpn", "openconnect", "tailscale"});
+                    typed(node, "outbound", {"direct", "block", "vless", "shadowsocks", "trojan", "anytls", "hysteria2", "snell", "socks5", "http-connect", "selector", "fallback", "url-test", "load-balance", "naive", "shadowtls", "tuic", "masque", "wireguard", "ssh", "openvpn", "openconnect", "tailscale"});
                 if (!result) return result;
                 if (auto ok = desugar_detail::desugar_endpoints(node); !ok) return ok;
                 if (node.name == "outbounds") {

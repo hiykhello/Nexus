@@ -4,6 +4,14 @@ module;
 #include <netinet/in.h>
 #include <netinet/udp.h>
 #include <sys/socket.h>
+#if defined(__linux__)
+#ifndef SOL_UDP
+#define SOL_UDP 17
+#endif
+#ifndef UDP_GRO
+#define UDP_GRO 104
+#endif
+#endif
 module platform.udp_batch;
 import std;
 
@@ -56,6 +64,97 @@ namespace platform {
                 if (::setsockopt(fd, SOL_SOCKET, opt, &val, sizeof(val)) == 0) break;
             }
         }
+    }
+
+    auto enable_udp_gro(int fd) noexcept -> bool {
+        if (fd < 0) return false;
+#if defined(__linux__) && defined(SOL_UDP) && defined(UDP_GRO)
+        int one = 1;
+        return ::setsockopt(fd, SOL_UDP, UDP_GRO, &one, sizeof(one)) == 0;
+#else
+        return false;
+#endif
+    }
+
+    auto recv_udp_gro(int fd, std::span<std::uint8_t> buffer) noexcept
+        -> std::expected<UdpGroDatagram, std::error_code> {
+        if (fd < 0) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
+        if (buffer.empty()) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+        UdpGroDatagram out{};
+        out.data = buffer.data();
+        iovec iov{buffer.data(), buffer.size()};
+        alignas(cmsghdr) std::array<char, CMSG_SPACE(sizeof(int)) + 64> ctrl{};
+        msghdr msg{};
+        msg.msg_name = &out.peer;
+        msg.msg_namelen = sizeof(out.peer);
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = ctrl.data();
+        msg.msg_controllen = ctrl.size();
+
+        ssize_t n = 0;
+        do {
+            n = ::recvmsg(fd, &msg, MSG_DONTWAIT | MSG_TRUNC);
+        } while (n < 0 && errno == EINTR);
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) return out;
+            return std::unexpected(last_error());
+        }
+
+        out.has_packet = true;
+        out.peer_len = msg.msg_namelen;
+        out.received = static_cast<std::size_t>(n);
+
+        bool saw_gro_cmsg = false;
+        bool bad_gro_cmsg = false;
+#if defined(SOL_UDP) && defined(UDP_GRO)
+        if (msg.msg_controllen >= sizeof(cmsghdr)) {
+            for (auto* cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
+                if (cmsg->cmsg_level == SOL_UDP && cmsg->cmsg_type == UDP_GRO) {
+                    int gso = -1;
+                    if (cmsg->cmsg_len >= CMSG_LEN(sizeof(int))) {
+                        std::memcpy(&gso, CMSG_DATA(cmsg), sizeof(gso));
+                    } else if (cmsg->cmsg_len >= CMSG_LEN(sizeof(std::uint16_t))) {
+                        std::uint16_t gso16 = 0;
+                        std::memcpy(&gso16, CMSG_DATA(cmsg), sizeof(gso16));
+                        gso = static_cast<int>(gso16);
+                    }
+                    if (gso > 0 && gso <= 65535) {
+                        out.segment_size = static_cast<std::uint16_t>(gso);
+                        saw_gro_cmsg = true;
+                    } else {
+                        bad_gro_cmsg = true;
+                    }
+                }
+            }
+        }
+#endif
+        bool const ctrunc_lost_gro = (msg.msg_flags & MSG_CTRUNC) != 0 && !saw_gro_cmsg;
+        out.truncated = (msg.msg_flags & MSG_TRUNC) != 0 || out.received > buffer.size() ||
+            ctrunc_lost_gro || bad_gro_cmsg;
+        return out;
+    }
+
+    auto split_udp_gro(std::span<std::uint8_t> payload, std::uint16_t segment_size,
+        std::size_t& offset, std::span<UdpGroSegment> out) noexcept -> std::size_t {
+        if (out.empty()) return 0;
+        if (payload.empty()) {
+            if (offset != 0) return 0;
+            out[0] = {payload.data(), 0};
+            offset = 1;
+            return 1;
+        }
+        if (offset >= payload.size()) return 0;
+        std::size_t const step = (segment_size == 0 || segment_size >= payload.size())
+            ? payload.size()
+            : static_cast<std::size_t>(segment_size);
+        std::size_t count = 0;
+        while (count < out.size() && offset < payload.size()) {
+            std::size_t const chunk = std::min(step, payload.size() - offset);
+            out[count++] = {payload.data() + offset, chunk};
+            offset += chunk;
+        }
+        return count;
     }
 
     auto recv_udp_batch(int fd, std::span<UdpRecvSlot> slots) noexcept

@@ -1,6 +1,7 @@
 module;
 #include <proxy/proxy_macros.h>
 #include <boost/capy/ex/async_event.hpp>
+#include <boost/capy/ex/run.hpp>
 #include <boost/capy/ex/run_async.hpp>
 #include <boost/capy/task.hpp>
 #include <boost/corosio/delay.hpp>
@@ -93,11 +94,19 @@ namespace relay {
         auto MasqueOutProfile::get_host(io::io_context& ctx, platform::SocketBinding const& binding, TunnelFactory const* lower)
             -> std::shared_ptr<MasqueIpHost> {
             std::lock_guard lock(mutex);
-            auto& selected = hosts(lower != nullptr);
-            if (auto it = selected.find(&ctx); it != selected.end()) return it->second;
+            auto& list = hosts(lower != nullptr)[&ctx];
+            for (auto const& h : list) if (h && h->binding == binding && h->lower == lower) return h;
             auto h = std::make_shared<MasqueIpHost>(ctx, *this, binding, lower);
-            selected.emplace(&ctx, h);
+            list.push_back(h);
             return h;
+        }
+
+        auto MasqueOutProfile::get_udp_pool(io::io_context& ctx) -> std::shared_ptr<MasqueUdpPool> {
+            std::lock_guard lock(mutex);
+            if (auto it = udp_pools.find(&ctx); it != udp_pools.end()) return it->second;
+            auto p = std::make_shared<MasqueUdpPool>();
+            udp_pools.emplace(&ctx, p);
+            return p;
         }
     }
 
@@ -108,32 +117,99 @@ namespace relay {
 
             Session& session_;
             io::io_context& context_;
-            MasqueOutProfile const& profile_;
+            MasqueOutProfile& profile_;
             DnsSlot dns_;
             std::shared_ptr<Connection> connection_;
+            std::shared_ptr<Connection> dialing_;
+            std::shared_ptr<MasqueUdpPool> pool_;
+            std::shared_ptr<MasqueUdpPool::Entry> pooled_entry_;
+            std::optional<std::int64_t> udp_stream_id_;
+            io::endpoint resolved_peer_{};
+            std::optional<quic::EchConfig> resolved_ech_;
             TunnelFactory const* lower_;
             platform::SocketBinding binding_;
             bool starting_=false;
             bool launched_ = false;
             bool opened_ = false;
             bool canceled_ = false;
+            bool pooled_fresh_ = false;
             capy::async_event opened_event_;
+            std::stop_source cancel_stop_;
             std::vector<std::uint8_t> rx_buf_;
             std::size_t rx_off_ = 0;
             net::ProxyAddress remote_addr_{};
             std::string remote_host_;
 
+            auto idle_limit() const noexcept -> std::chrono::milliseconds {
+                return std::min(profile_.client->transport().idle_timeout, std::chrono::milliseconds(60000));
+            }
+            auto release_pooled() noexcept -> void {
+                if (udp_stream_id_ && connection_) {
+                    connection_->client.close_udp_stream(*udp_stream_id_);
+                    udp_stream_id_.reset();
+                }
+                if (pool_) pool_->release_entry(pooled_entry_, idle_limit());
+                else pooled_entry_.reset();
+                connection_.reset();
+            }
+            auto dial_pooled(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
+                if (!pool_ || pool_->stopped || canceled_ || session_.closed) co_return TunnelConnectResult::failed;
+                struct DialGuard {
+                    std::shared_ptr<Connection>& conn; bool committed = false;
+                    ~DialGuard() { if (!committed && conn) conn->stop(); conn.reset(); }
+                } guard{dialing_};
+                auto const* ech_ptr = resolved_ech_ ? &*resolved_ech_ : nullptr;
+                auto res = co_await start_masque_connection(session_, context_, profile_, binding_, nullptr,
+                    resolved_peer_, ech_ptr, deadline, canceled_, dialing_);
+                if (res != TunnelConnectResult::connected || !dialing_ || canceled_ || session_.closed || pool_->stopped)
+                    co_return res == TunnelConnectResult::timeout ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
+                if (!co_await dialing_->client.wait_udp_ready(deadline) || canceled_ || session_.closed || pool_->stopped)
+                    co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
+                auto entry = std::make_shared<MasqueUdpPool::Entry>();
+                entry->key_peer = resolved_peer_;
+                if (resolved_ech_) entry->key_ech = resolved_ech_->wire;
+                entry->key_binding = binding_;
+                entry->active_streams = 1;
+                entry->last_used = Clock::now();
+                entry->ready = true;
+                pool_->entries.reserve(pool_->entries.size() + 1);
+                entry->conn = dialing_;
+                pool_->entries.push_back(entry);
+                guard.committed = true;
+                pooled_entry_ = std::move(entry);
+                connection_ = std::move(dialing_);
+                pooled_fresh_ = true;
+                co_return TunnelConnectResult::connected;
+            }
+            auto acquire_pooled(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
+                auto const* ech_ptr = resolved_ech_ ? &*resolved_ech_ : nullptr;
+                if (auto entry = pool_->find_reusable(resolved_peer_, ech_ptr, binding_, idle_limit())) {
+                    ++entry->active_streams;
+                    pooled_entry_ = std::move(entry);
+                    connection_ = pooled_entry_->conn;
+                    pooled_fresh_ = false;
+                    co_return TunnelConnectResult::connected;
+                }
+                co_return co_await dial_pooled(deadline);
+            }
+
         public:
-            MasqueTunnel(Session& s, io::io_context& ctx, MasqueOutProfile const& p,
+            MasqueTunnel(Session& s, io::io_context& ctx, MasqueOutProfile& p,
                          platform::SocketBinding binding, TunnelFactory const* lower = nullptr)
                 : session_(s),context_(ctx),profile_(p),lower_(lower),binding_(std::move(binding)) {}
-            ~MasqueTunnel() { cancel(); }
+            ~MasqueTunnel() { cancel(); release_pooled(); }
 
             auto cancel() noexcept -> void {
                 if (std::exchange(canceled_, true)) return;
+                cancel_stop_.request_stop();
                 opened_event_.set();
                 dns_.cancel();
-                if (connection_) connection_->stop();
+                if (dialing_) dialing_->stop();
+                if (pooled_entry_) {
+                    if (udp_stream_id_ && connection_) connection_->client.cancel_udp_stream(*udp_stream_id_);
+                } else if (connection_) {
+                    connection_->stop();
+                }
             }
             auto connect(io::endpoint) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
             auto connect_until(io::endpoint, Clock::time_point) -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
@@ -156,6 +232,14 @@ namespace relay {
                 auto ech = co_await profile_.ech.resolve(session_, context_, dns_, profile_.bootstrap, profile_.port, deadline);
                 if (canceled_ || session_.closed || !ech || Clock::now() >= deadline)
                     co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
+                if (!lower_ && !binding_.network) {
+                    resolved_peer_ = eps->front();
+                    resolved_ech_ = *ech;
+                    pool_ = profile_.get_udp_pool(context_);
+                    auto connected = co_await acquire_pooled(deadline);
+                    launched_ = connected == TunnelConnectResult::connected;
+                    co_return connected;
+                }
                 auto connected=co_await start_masque_connection(session_,context_,profile_,binding_,lower_,eps->front(),
                     *ech ? &**ech : nullptr,deadline,canceled_,connection_);
                 launched_=connected==TunnelConnectResult::connected;
@@ -186,13 +270,46 @@ namespace relay {
                         remote_host_.assign(reinterpret_cast<char const*>(remote_addr_.bytes.data()), remote_addr_.length);
                     }
                     auto open_deadline = Clock::now() + std::chrono::milliseconds(profile_.timeout);
-                    auto connected = co_await connection_->client.connect_udp(remote_host_, remote_addr_.port, open_deadline);
-                    if (!connected || canceled_ || session_.closed) co_return false;
+                    if (pooled_entry_) {
+                        auto parent_stop = co_await capy::this_coro::stop_token;
+                        std::stop_callback link_parent(parent_stop, [this]() noexcept { cancel_stop_.request_stop(); });
+                        std::stop_callback link_session(session_.stop.get_token(), [this]() noexcept { cancel_stop_.request_stop(); });
+                        auto opened = co_await capy::run(cancel_stop_.get_token())(
+                            connection_->client.open_udp_stream(remote_host_, remote_addr_.port, open_deadline));
+                        if (opened) {
+                            udp_stream_id_ = *opened;
+                            if (canceled_ || session_.closed || cancel_stop_.stop_requested()) {
+                                connection_->client.close_udp_stream(*udp_stream_id_);
+                                udp_stream_id_.reset();
+                                co_return false;
+                            }
+                        } else {
+                            if (opened.error() == masque::UdpOpenError::refused || canceled_ || session_.closed ||
+                                cancel_stop_.stop_requested() || Clock::now() >= open_deadline || pooled_fresh_) co_return false;
+                            pooled_entry_->retired = true;
+                            release_pooled();
+                            if (co_await dial_pooled(open_deadline) != TunnelConnectResult::connected) co_return false;
+                            auto retry = co_await capy::run(cancel_stop_.get_token())(
+                                connection_->client.open_udp_stream(remote_host_, remote_addr_.port, open_deadline));
+                            if (!retry) co_return false;
+                            udp_stream_id_ = *retry;
+                            if (canceled_ || session_.closed || cancel_stop_.stop_requested()) {
+                                connection_->client.close_udp_stream(*udp_stream_id_);
+                                udp_stream_id_.reset();
+                                co_return false;
+                            }
+                        }
+                    } else {
+                        auto connected = co_await connection_->client.connect_udp(remote_host_, remote_addr_.port, open_deadline);
+                        if (!connected || canceled_ || session_.closed) co_return false;
+                    }
                     opened_ = true;
                     opened_event_.set();
                 }
                 if (frame.destination != remote_addr_) co_return false;
-                bool ok = connection_->client.send(frame.payload);
+                bool ok = pooled_entry_
+                    ? connection_->client.send_udp_stream(*udp_stream_id_, frame.payload)
+                    : connection_->client.send(frame.payload);
                 if (ok) session_.touched = Clock::now();
                 co_return ok;
             }
@@ -215,7 +332,10 @@ namespace relay {
                         session_.touched = Clock::now();
                         co_return n;
                     }
-                    auto pkt = co_await connection_->client.receive(Clock::now() + std::chrono::seconds(300));
+                    auto deadline = Clock::now() + std::chrono::seconds(300);
+                    auto pkt = pooled_entry_
+                        ? co_await connection_->client.receive_udp_stream(*udp_stream_id_, deadline)
+                        : co_await connection_->client.receive(deadline);
                     if (!pkt) co_return std::unexpected("MASQUE datagram stream closed");
                     auto framed = net::encode_datagram({}, remote_addr_, *pkt);
                     if (framed) { rx_buf_ = std::move(*framed); rx_off_ = 0; }
@@ -326,23 +446,44 @@ namespace relay {
         };
         auto visit_hosts = [](MasqueOutProfile& owner, io::io_context& ctx, auto&& visit) {
             auto apply = [&](auto& hosts) {
-                if (auto it = hosts.find(&ctx); it != hosts.end()) return visit(it->second);
+                if (auto it = hosts.find(&ctx); it != hosts.end()) {
+                    for (auto const& h : it->second) if (h && !visit(h)) return false;
+                }
                 return true;
             };
             return apply(owner.physical_hosts) && apply(owner.packet_hosts);
         };
         factory.stop_context = [profile,visit_hosts](io::io_context& ctx) noexcept {
-            std::lock_guard lock(profile->mutex);
-            (void)visit_hosts(*profile,ctx,[](auto const& host) {host->stop();return true;});
+            std::shared_ptr<MasqueUdpPool> pool;
+            {
+                std::lock_guard lock(profile->mutex);
+                (void)visit_hosts(*profile,ctx,[](auto const& host) {host->stop();return true;});
+                if (auto it = profile->udp_pools.find(&ctx); it != profile->udp_pools.end()) pool = it->second;
+            }
+            if (pool) pool->stop_all();
+        };
+        factory.reap_context = [profile](io::io_context& ctx) noexcept {
+            std::shared_ptr<MasqueUdpPool> pool;
+            { std::lock_guard lock(profile->mutex); if (auto it = profile->udp_pools.find(&ctx); it != profile->udp_pools.end()) pool = it->second; }
+            if (pool) pool->reap();
         };
         factory.quiesced_context = [profile,visit_hosts](io::io_context& ctx) noexcept -> bool {
             std::lock_guard lock(profile->mutex);
-            return visit_hosts(*profile,ctx,[](auto const& host) {return !host->loop_active && !host->connecting;});
+            bool ok = visit_hosts(*profile,ctx,[](auto const& host) {return !host->loop_active && !host->connecting;});
+            if (auto it = profile->udp_pools.find(&ctx); it != profile->udp_pools.end() && it->second) ok = ok && it->second->quiesced();
+            return ok;
         };
         factory.finish_context = [profile](io::io_context& ctx) noexcept {
-            std::lock_guard lock(profile->mutex);
-            profile->physical_hosts.erase(&ctx);
-            profile->packet_hosts.erase(&ctx);
+            std::shared_ptr<MasqueUdpPool> pool;
+            {
+                std::lock_guard lock(profile->mutex);
+                profile->physical_hosts.erase(&ctx);
+                profile->packet_hosts.erase(&ctx);
+                if (auto it = profile->udp_pools.find(&ctx); it != profile->udp_pools.end()) {
+                    pool = std::move(it->second); profile->udp_pools.erase(it);
+                }
+            }
+            if (pool) pool->stop_all();
         };
         return factory;
     }

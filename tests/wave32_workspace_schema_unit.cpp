@@ -62,12 +62,12 @@ namespace {
                     }
                 },
                 {
-                    "id": "n-s1", "remarks": "Smux1Node", "kind": "node",
+                    "id": "n-s2", "remarks": "Smux2Node", "kind": "node",
                     "node": {
-                        "protocol": "vless", "server": "s1.example.test", "port": 443,
+                        "protocol": "vless", "server": "s2.example.test", "port": 443,
                         "password": "11111111-2222-3333-4444-555555555555",
-                        "tls": { "enabled": true, "sni": "s1.example.test" },
-                        "multiplex": { "enabled": true, "protocol": "smux-v1" }
+                        "tls": { "enabled": true, "sni": "s2.example.test" },
+                        "multiplex": { "enabled": true, "protocol": "smux-v2" }
                     }
                 },
                 {
@@ -83,19 +83,19 @@ namespace {
         })";
         auto [res, cfg] = compose_ok(ws, "n-h2");
         require(res.kdl.contains("protocol \"h2mux\""), "workspace emit must preserve h2mux");
-        require(res.kdl.contains("protocol \"smux-v1\""), "workspace emit must preserve smux-v1");
+        require(res.kdl.contains("protocol \"smux-v2\""), "workspace emit must preserve smux-v2");
         require(cfg.vless_outbounds.size() == 2, "expected 2 vless outbounds");
         require(cfg.vless_outbounds[0].config.multiplex.has_value(), "n-h2 multiplex parsed");
         require(cfg.vless_outbounds[0].config.multiplex->protocol == config::MultiplexProtocol::h2mux,
                 "n-h2 parsed protocol must be h2mux");
-        require(cfg.vless_outbounds[1].config.multiplex->protocol == config::MultiplexProtocol::smux_v1,
-                "n-s1 parsed protocol must be smux_v1");
+        require(cfg.vless_outbounds[1].config.multiplex->protocol == config::MultiplexProtocol::smux_v2,
+                "n-s2 parsed protocol must be smux_v2");
         require(cfg.trojan_outbounds.size() == 1 && cfg.trojan_outbounds[0].config.multiplex.has_value(),
                 "trojan multiplex parsed");
         require(cfg.trojan_outbounds[0].config.multiplex->protocol == config::MultiplexProtocol::h2mux,
                 "uppercase H2MUX must normalize to h2mux");
 
-        // Also verify provider::emit_outbound_kdl (kdl_emit.cpp) preserves h2mux (default & explicit).
+        // Also verify provider::emit_outbound_kdl (kdl_emit.cpp) preserves h2mux and smux-v2.
         provider::SecretWriter writer = [](std::string_view hint, std::string_view)
             -> std::expected<std::string, std::string> { return "/tmp/sec-" + std::string(hint); };
         provider::ParsedProxy p{};
@@ -110,9 +110,29 @@ namespace {
         p.mux_protocol = "h2mux";
         auto kdl = provider::emit_outbound_kdl(p, writer, {});
         require(kdl.has_value() && kdl->contains("protocol \"h2mux\""), "kdl_emit must preserve h2mux");
-        p.mux_protocol = "smux-v1";
-        auto kdl1 = provider::emit_outbound_kdl(p, writer, {});
-        require(kdl1.has_value() && kdl1->contains("protocol \"smux-v1\""), "kdl_emit must preserve smux-v1");
+        p.mux_protocol = "smux-v2";
+        auto kdl2 = provider::emit_outbound_kdl(p, writer, {});
+        require(kdl2.has_value() && kdl2->contains("protocol \"smux-v2\""), "kdl_emit must preserve smux-v2");
+        p.mux_protocol = "yamux";
+        auto kdl_bad = provider::emit_outbound_kdl(p, writer, {});
+        require(!kdl_bad.has_value() && kdl_bad.error().contains("unsupported multiplex protocol"),
+                "kdl_emit must reject unsupported multiplex protocol");
+        constexpr std::string_view ws_bad_mux = R"({
+            "schema_version": 1,
+            "profiles": [{
+                "id": "n-bad", "remarks": "BadMux", "kind": "node",
+                "node": {
+                    "protocol": "vless", "server": "bad.example.test", "port": 443,
+                    "password": "11111111-2222-3333-4444-555555555555",
+                    "tls": { "enabled": true, "sni": "bad.example.test" },
+                    "multiplex": { "enabled": true, "protocol": "yamux" }
+                }
+            }]
+        })";
+        provider::WorkspaceComposeOptions bad_opts{};
+        bad_opts.active_profile_id = "n-bad";
+        auto bad_res = provider::compose_workspace(ws_bad_mux, kHostJson, bad_opts);
+        require(!bad_res.ok, "compose_workspace must reject unsupported multiplex protocol");
     }
 
     void test_policy_group_and_routing_profile_fields() {

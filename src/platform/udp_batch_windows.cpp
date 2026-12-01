@@ -53,6 +53,37 @@ namespace platform {
         (void)::setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<char const*>(&val), sizeof(val));
     }
 
+    auto enable_udp_gro(int) noexcept -> bool {
+        return false;
+    }
+
+    auto recv_udp_gro(int, std::span<std::uint8_t>) noexcept
+        -> std::expected<UdpGroDatagram, std::error_code> {
+        return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
+    }
+
+    auto split_udp_gro(std::span<std::uint8_t> payload, std::uint16_t segment_size,
+        std::size_t& offset, std::span<UdpGroSegment> out) noexcept -> std::size_t {
+        if (out.empty()) return 0;
+        if (payload.empty()) {
+            if (offset != 0) return 0;
+            out[0] = {payload.data(), 0};
+            offset = 1;
+            return 1;
+        }
+        if (offset >= payload.size()) return 0;
+        std::size_t const step = (segment_size == 0 || segment_size >= payload.size())
+            ? payload.size()
+            : static_cast<std::size_t>(segment_size);
+        std::size_t count = 0;
+        while (count < out.size() && offset < payload.size()) {
+            std::size_t const chunk = std::min(step, payload.size() - offset);
+            out[count++] = {payload.data() + offset, chunk};
+            offset += chunk;
+        }
+        return count;
+    }
+
     auto recv_udp_batch(int fd, std::span<UdpRecvSlot> slots) noexcept
         -> std::expected<std::size_t, std::error_code> {
         if (fd < 0) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));

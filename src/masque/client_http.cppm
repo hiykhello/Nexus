@@ -13,18 +13,25 @@ export namespace masque::detail {
     struct ClientHttpOps {
         using Clock = std::chrono::steady_clock;
 
+        static auto wait_event(capy::async_event& ev, Clock::time_point deadline) -> capy::task<capy::results<>> {
+            co_return co_await corosio::timeout(ev.wait(), deadline);
+        }
+
         template<class Client>
         static auto wait_http_ready(Client& client, Clock::time_point deadline, std::stop_token external = {})
             -> capy::task<bool> {
-            std::stop_callback cancel(external, [&client] noexcept { client.driver_.changed().set(); });
-            while (!external.stop_requested() && client.factory_.bundle && !client.factory_.bundle->app.stopping() &&
+            auto stop = co_await capy::this_coro::stop_token;
+            std::stop_source linked;
+            std::stop_callback link_stop(stop, [&linked]() noexcept { linked.request_stop(); });
+            std::stop_callback link_external(external, [&linked]() noexcept { linked.request_stop(); });
+            while (!linked.stop_requested() && client.factory_.bundle && !client.factory_.bundle->app.stopping() &&
                    !client.factory_.bundle->app.can_request()) {
                 client.driver_.changed().clear();
-                if (external.stop_requested()) co_return false;
-                auto [error] = co_await corosio::timeout(client.driver_.changed().wait(), deadline);
+                if (linked.stop_requested()) co_return false;
+                auto [error] = co_await capy::run(linked.get_token())(wait_event(client.driver_.changed(), deadline));
                 if (error || !client.driver_.running()) co_return false;
             }
-            co_return !external.stop_requested() && client.factory_.bundle && client.factory_.bundle->app.can_request() &&
+            co_return !linked.stop_requested() && client.factory_.bundle && client.factory_.bundle->app.can_request() &&
                 Clock::now() < deadline;
         }
 
@@ -47,6 +54,7 @@ export namespace masque::detail {
         template<class Client>
         [[nodiscard]] static auto can_submit_http(Client const& client) noexcept -> bool {
             return reusable_http(client) && client.factory_.bundle->hooks.stream < 0 &&
+                client.factory_.bundle->hooks.udp_stream_count() == 0 &&
                 std::ranges::any_of(client.factory_.bundle->hooks.responses, [](auto const& entry) {
                     return !entry;
                 });
@@ -75,14 +83,16 @@ export namespace masque::detail {
             std::stop_token external = {}) -> capy::task<std::expected<HttpResponse, HttpError>> {
             using Bundle = typename Client::Bundle;
             if (!co_await wait_http_ready(client, deadline, external)) co_return std::unexpected(HttpError::transport);
-            std::stop_callback cancel(external, [&client] noexcept { client.driver_.changed().set(); });
             auto& bundle = *client.factory_.bundle;
             auto& hooks = bundle.hooks;
             auto stop = co_await capy::this_coro::stop_token;
+            std::stop_source linked;
+            std::stop_callback link_stop(stop, [&linked]() noexcept { linked.request_stop(); });
+            std::stop_callback link_external(external, [&linked]() noexcept { linked.request_stop(); });
             std::optional<typename ClientHooks::Response>* entry = nullptr;
             for (;;) {
-                if (stop.stop_requested() || external.stop_requested() || Clock::now() >= deadline ||
-                    !reusable_http(client) || hooks.stream >= 0)
+                if (linked.stop_requested() || Clock::now() >= deadline ||
+                    !reusable_http(client) || hooks.stream >= 0 || hooks.udp_stream_count() != 0)
                     co_return std::unexpected(HttpError::transport);
                 auto it = std::ranges::find_if(hooks.responses, [](auto const& candidate) { return !candidate; });
                 if (it == hooks.responses.end()) co_return std::unexpected(HttpError::transport);
@@ -95,8 +105,8 @@ export namespace masque::detail {
                 }
                 if (error != ngtcp2::err_stream_id_blocked) co_return std::unexpected(HttpError::transport);
                 client.driver_.changed().clear();
-                if (external.stop_requested()) co_return std::unexpected(HttpError::transport);
-                auto [wait_error] = co_await corosio::timeout(client.driver_.changed().wait(), deadline);
+                if (linked.stop_requested()) co_return std::unexpected(HttpError::transport);
+                auto [wait_error] = co_await capy::run(linked.get_token())(wait_event(client.driver_.changed(), deadline));
                 if (wait_error || !client.driver_.running()) co_return std::unexpected(HttpError::transport);
             }
             struct Release {
@@ -138,7 +148,7 @@ export namespace masque::detail {
             if (bundle.app.h3().request(response.id, request_fields, post.has_value()))
                 co_return std::unexpected(HttpError::transport);
             client.driver_.notify();
-            while (!stop.stop_requested() && !external.stop_requested() && !response.rejected && !hooks.conn_closed &&
+            while (!linked.stop_requested() && !response.rejected && !hooks.conn_closed &&
                    !bundle.app.stopping() && Clock::now() < deadline) {
                 if (observe && response.headers) {
                     for (auto const& [name, value] : response.result.fields)
@@ -149,7 +159,7 @@ export namespace masque::detail {
                     // The driver may append to the receive buffer while the sink waits.
                     // The bytes occupy QUIC receive credit until the sink accepts them.
                     auto chunk = std::exchange(response.result.body, std::string{});
-                    if (!co_await (*sink)(chunk, deadline) || stop.stop_requested() || Clock::now() >= deadline)
+                    if (!co_await (*sink)(chunk, deadline) || linked.stop_requested() || Clock::now() >= deadline)
                         break;
                     if (response.complete || response.closed || response.rejected)
                         bundle.app.discard_body(chunk.size());
@@ -160,8 +170,8 @@ export namespace masque::detail {
                 }
                 if (response.complete) co_return std::move(response.result);
                 client.driver_.changed().clear();
-                if (external.stop_requested()) break;
-                auto [error] = co_await corosio::timeout(client.driver_.changed().wait(), deadline);
+                if (linked.stop_requested()) break;
+                auto [error] = co_await capy::run(linked.get_token())(wait_event(client.driver_.changed(), deadline));
                 if (error || !client.driver_.running()) break;
             }
             co_return std::unexpected(response.rejected ? HttpError::response : HttpError::transport);
@@ -189,6 +199,141 @@ export namespace masque::detail {
         static auto post(Client& client, std::string_view path, HttpPost body, std::size_t limit, Clock::time_point deadline,
             std::stop_token stop = {}) -> capy::task<std::expected<HttpResponse, HttpError>> {
             return exchange_http(client, path, limit, deadline, body, {}, false, false, {}, {}, stop);
+        }
+
+        template<class Client>
+        static auto open_udp_stream(Client& client, std::string_view target_host, std::uint16_t target_port,
+            Clock::time_point deadline) -> capy::task<std::expected<std::int64_t, UdpOpenError>> {
+            auto path = Client::encode_udp_path(target_host, target_port);
+            if (!co_await client.wait_can_open(deadline) || !client.reusable_udp())
+                co_return std::unexpected(UdpOpenError::transport);
+            auto stop = co_await capy::this_coro::stop_token;
+            std::int64_t id = -1;
+            for (;;) {
+                if (stop.stop_requested() || !client.reusable_udp() ||
+                    !client.factory_.bundle->hooks.has_free_udp_slot() || Clock::now() >= deadline)
+                    co_return std::unexpected(UdpOpenError::transport);
+                auto rc = ngtcp2::ngtcp2_conn_open_bidi_stream(client.factory_.bundle->session.transport().native(), &id, nullptr);
+                if (!rc) break;
+                if (rc != ngtcp2::err_stream_id_blocked) co_return std::unexpected(UdpOpenError::transport);
+                client.driver_.changed().clear();
+                if (stop.stop_requested()) co_return std::unexpected(UdpOpenError::transport);
+                auto [err] = co_await corosio::timeout(client.driver_.changed().wait(), deadline);
+                if (err || !client.driver_.running()) co_return std::unexpected(UdpOpenError::transport);
+            }
+            struct OpenGuard {
+                Client& self; std::int64_t sid; bool in_h3 = false, has_waiter = false, committed = false;
+                ~OpenGuard() {
+                    if (committed || !self.factory_.bundle) return;
+                    if (has_waiter) if (auto* cur = self.factory_.bundle->hooks.find_udp(sid); cur && cur->waiters) --cur->waiters;
+                    if (in_h3) { self.close_udp_stream(sid); return; }
+                    if (auto* cur = self.factory_.bundle->hooks.find_udp(sid)) { cur->canceled = true; cur->released = true; }
+                    auto* native = self.factory_.bundle->session.transport().native();
+                    int rc = native
+                        ? ngtcp2::ngtcp2_conn_shutdown_stream(native, 0, sid, nghttp3::h3_request_cancelled)
+                        : ngtcp2::err_callback_failure;
+                    if (rc) { self.request_stop(); return; }
+                    if (auto* cur = self.factory_.bundle->hooks.find_udp(sid)) {
+                        auto* h3 = self.factory_.bundle->app.h3().active() ? self.factory_.bundle->app.h3().native() : nullptr;
+                        self.factory_.bundle->hooks.reclaim_udp_slot(*cur, h3);
+                    }
+                    self.driver_.notify();
+                }
+            } guard{client, id};
+            auto* u = client.factory_.bundle->hooks.open_udp_slot(id);
+            if (!u) co_return std::unexpected(UdpOpenError::transport);
+            std::array req{Client::field(":method", "CONNECT"), Client::field(":protocol", "connect-udp"),
+                Client::field(":scheme", "https"), Client::field(":authority", client.profile_.authority()),
+                Client::field(":path", path), Client::field("proxy-authorization", client.profile_.authorization()),
+                Client::field("capsule-protocol", "?1")};
+            if (client.factory_.bundle->app.h3().request(id, req, true, u)) co_return std::unexpected(UdpOpenError::transport);
+            guard.in_h3 = true;
+            ++u->waiters;
+            guard.has_waiter = true;
+            client.driver_.notify();
+            bool refused = false;
+            while (!stop.stop_requested() && client.factory_.bundle && !client.factory_.bundle->app.stopping()) {
+                auto& hooks = client.factory_.bundle->hooks;
+                auto* cur = hooks.find_udp(id);
+                if (!cur || cur->canceled || cur->rejected || cur->peer_fin || cur->closed || hooks.conn_closed) {
+                    refused = cur && cur->refused && !cur->canceled && (!hooks.goaway_id || id < *hooks.goaway_id);
+                    break;
+                }
+                if (cur->ready) {
+                    if (cur->waiters) --cur->waiters;
+                    guard.has_waiter = false; guard.committed = true;
+                    co_return id;
+                }
+                cur->event.clear();
+                if (stop.stop_requested()) break;
+                if (cur->ready) {
+                    if (cur->waiters) --cur->waiters;
+                    guard.has_waiter = false; guard.committed = true;
+                    co_return id;
+                }
+                if (cur->canceled || cur->rejected || cur->peer_fin || cur->closed || hooks.conn_closed) {
+                    refused = cur->refused && !cur->canceled && (!hooks.goaway_id || id < *hooks.goaway_id);
+                    break;
+                }
+                auto [err] = co_await corosio::timeout(cur->event.wait(), deadline);
+                if (err || !client.driver_.running()) break;
+            }
+            co_return std::unexpected(refused ? UdpOpenError::refused : UdpOpenError::transport);
+        }
+
+        template<class Client>
+        static auto send_udp_stream(Client& client, std::int64_t id, std::span<std::uint8_t const> payload) -> bool {
+            if (!client.factory_.bundle || client.factory_.bundle->app.stopping()) return false;
+            auto& bundle = *client.factory_.bundle;
+            auto& hooks = bundle.hooks;
+            auto* u = hooks.find_udp(id);
+            if (!u || !u->ready || u->canceled || u->released) return false;
+            if (!bundle.app.datagram_eligible(static_cast<std::uint64_t>(id), payload.size() + 1)) {
+                if (!u->capsule_negotiated || !u->tx_capsules.push_datagram(payload)) return false;
+                if (bundle.app.h3().resume(id)) { u->tx_capsules.rollback_unsent(); return false; }
+                client.driver_.notify();
+                return true;
+            }
+            if (hooks.tx_dgrams.size() >= 64) return false;
+            std::vector<std::uint8_t> framed;
+            framed.reserve(1 + payload.size());
+            framed.push_back(0);
+            framed.insert(framed.end(), payload.begin(), payload.end());
+            hooks.tx_dgrams.push_back({static_cast<std::uint64_t>(id), std::move(framed)});
+            client.driver_.notify();
+            return true;
+        }
+
+        template<class Client>
+        static auto receive_udp_stream(Client& client, std::int64_t id, Clock::time_point deadline)
+            -> capy::task<std::optional<std::vector<std::uint8_t>>> {
+            if (!client.factory_.bundle) co_return std::nullopt;
+            auto* init = client.factory_.bundle->hooks.find_udp(id);
+            if (!init || init->released) co_return std::nullopt;
+            struct WaitGuard {
+                Client& self; std::int64_t sid;
+                ~WaitGuard() {
+                    if (!self.factory_.bundle) return;
+                    if (auto* cur = self.factory_.bundle->hooks.find_udp(sid)) {
+                        if (cur->waiters) --cur->waiters;
+                        auto* h3 = self.factory_.bundle->app.h3().active() ? self.factory_.bundle->app.h3().native() : nullptr;
+                        self.factory_.bundle->hooks.reclaim_udp_slot(*cur, h3);
+                    }
+                }
+            } guard{client, id};
+            ++init->waiters;
+            while (client.factory_.bundle && !client.factory_.bundle->app.stopping()) {
+                auto* cur = client.factory_.bundle->hooks.find_udp(id);
+                if (!cur || cur->canceled || cur->released) co_return std::nullopt;
+                if (!cur->rx_dgrams.empty()) { auto pkt = std::move(cur->rx_dgrams.front()); cur->rx_dgrams.pop_front(); co_return pkt; }
+                if (!cur->ready || cur->closed || client.factory_.bundle->hooks.conn_closed) co_return std::nullopt;
+                cur->event.clear();
+                if (!cur->rx_dgrams.empty()) { auto pkt = std::move(cur->rx_dgrams.front()); cur->rx_dgrams.pop_front(); co_return pkt; }
+                if (cur->canceled || cur->released || !cur->ready || cur->closed || client.factory_.bundle->hooks.conn_closed) co_return std::nullopt;
+                auto [err] = co_await corosio::timeout(cur->event.wait(), deadline);
+                if (err || !client.driver_.running()) co_return std::nullopt;
+            }
+            co_return std::nullopt;
         }
     };
 }

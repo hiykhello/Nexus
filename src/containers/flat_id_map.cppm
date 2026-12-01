@@ -18,23 +18,34 @@ export namespace containers {
             return fast_hash_u64(static_cast<std::uint64_t>(id));
         }
 
-        auto set_ctrl(std::size_t pos, ctrl_t c) noexcept -> void {
-            ctrl_[pos] = c;
-            if (pos < kGroupWidth) ctrl_[capacity_ + pos] = c;
+        static auto set_ctrl_buf(ctrl_t* c, std::size_t cap, std::size_t pos, ctrl_t v) noexcept -> void {
+            c[pos] = v;
+            if (pos < kGroupWidth) c[cap + pos] = v;
         }
 
-        [[nodiscard]] auto find_first_non_full(std::size_t h1_val) const noexcept
+        auto set_ctrl(std::size_t pos, ctrl_t c) noexcept -> void {
+            set_ctrl_buf(ctrl_.data(), capacity_, pos, c);
+        }
+
+        [[nodiscard]] static auto find_first_non_full_in(ctrl_t const* c, std::size_t cap, std::size_t h1_val) noexcept
             -> std::pair<std::size_t, std::size_t> {
-            auto const mask = capacity_ - 1;
+            auto const mask = cap - 1;
             for (SwissProbeSeq seq(h1_val, mask); ; seq.next()) {
-                if (auto m = SwissGroup(ctrl_.data() + seq.offset).match_empty_or_deleted())
+                if (auto m = SwissGroup(c + seq.offset).match_empty_or_deleted())
                     return {seq.pos(m.lowest_bit()), seq.offset};
             }
         }
 
+        [[nodiscard]] auto find_first_non_full(std::size_t h1_val) const noexcept
+            -> std::pair<std::size_t, std::size_t> {
+            return find_first_non_full_in(ctrl_.data(), capacity_, h1_val);
+        }
+
         auto allocate_empty(std::size_t cap) -> void {
-            ctrl_.assign(cap + kGroupWidth, kEmpty);
-            slots_.resize(cap);
+            std::vector<ctrl_t> next_ctrl(cap + kGroupWidth, kEmpty);
+            std::vector<std::uint32_t> next_slots(cap);
+            ctrl_ = std::move(next_ctrl);
+            slots_ = std::move(next_slots);
             capacity_ = cap;
             growth_left_ = SwissSlotIndex::max_load(cap);
         }
@@ -64,16 +75,18 @@ export namespace containers {
         }
 
         auto rehash_to(std::size_t new_cap) -> void {
-            ctrl_.assign(new_cap + kGroupWidth, kEmpty);
-            slots_.resize(new_cap);
-            capacity_ = new_cap;
-            growth_left_ = SwissSlotIndex::max_load(new_cap) - items_.size();
+            std::vector<ctrl_t> next_ctrl(new_cap + kGroupWidth, kEmpty);
+            std::vector<std::uint32_t> next_slots(new_cap);
             for (std::uint32_t i = 0; i < items_.size(); ++i) {
                 auto const h = hash_id(items_[i].first);
-                auto const pos = find_first_non_full(h1(h)).first;
-                set_ctrl(pos, h2(h));
-                slots_[pos] = i;
+                auto const pos = find_first_non_full_in(next_ctrl.data(), new_cap, h1(h)).first;
+                set_ctrl_buf(next_ctrl.data(), new_cap, pos, h2(h));
+                next_slots[pos] = i;
             }
+            ctrl_ = std::move(next_ctrl);
+            slots_ = std::move(next_slots);
+            capacity_ = new_cap;
+            growth_left_ = SwissSlotIndex::max_load(new_cap) - items_.size();
         }
 
         auto ensure_insert_space() -> void {

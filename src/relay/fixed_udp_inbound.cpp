@@ -174,14 +174,14 @@ namespace relay {
         std::size_t active_tasks_ = 0; bool* server_active_flag_ = nullptr;
 
         auto sync_active_flag() noexcept -> void {
-            if (server_active_flag_) *server_active_flag_ = (active_tasks_ > 0 || !flows_.empty() || !tx_down_.empty());
+            if (server_active_flag_) *server_active_flag_ = (active_tasks_ > 0 || down_writer_active_ || !flows_.empty() || !tx_down_.empty());
         }
         auto enqueue_reply(io::endpoint const& client, std::span<std::uint8_t const> bytes) noexcept -> void {
             if (stopping_ || tx_down_.size() >= kMaxDownQueue) return;
             try { tx_down_.push_back({client, buf_pool_.acquire(bytes)}); tx_down_ev_.set(); } catch (...) {}
         }
         auto down_writer_loop() -> capy::task<> {
-            struct Done { FixedUdpInbound& self; ~Done() { self.down_writer_active_ = false; if (self.draining_ && self.flows_.empty()) self.socket_.close(); } } done{*this};
+            struct Done { FixedUdpInbound& self; ~Done() { self.down_writer_active_ = false; if (self.draining_ && self.flows_.empty()) self.socket_.close(); self.sync_active_flag(); } } done{*this};
             while (!stopping_) {
                 if (tx_down_.empty()) {
                     if (draining_ && flows_.empty()) break;
@@ -446,7 +446,7 @@ namespace relay {
             if (listen_opts.udp_timeout_ms) idle_timeout_ = std::chrono::milliseconds(*listen_opts.udp_timeout_ms);
             if (auto ec = open_and_bind_udp_listener(socket_, ep, listen_opts)) { socket_.close(); return std::unexpected(ec); }
             auto bound = socket_.local_endpoint().port();
-            down_writer_active_ = true;
+            struct WriterGuard { FixedUdpInbound& s; bool armed = true; ~WriterGuard() { if (armed) { s.down_writer_active_ = false; s.socket_.close(); s.sync_active_flag(); } } };
             auto finish = [self = this]() noexcept { --self->active_tasks_; self->sync_active_flag(); };
             auto on_err = [finish](std::exception_ptr) noexcept { finish(); };
             auto spawn = [&](capy::task<> t) -> bool {
@@ -454,8 +454,8 @@ namespace relay {
                 try { capy::run_async(server_.executor_context().get_executor(), finish, on_err)(std::move(t)); return true; }
                 catch (...) { finish(); return false; }
             };
-            if (!spawn(down_writer_loop())) { down_writer_active_ = false; socket_.close(); return std::unexpected(std::make_error_code(std::errc::not_enough_memory)); }
-            if (!spawn(recv_loop())) { stop(); return std::unexpected(std::make_error_code(std::errc::not_enough_memory)); }
+            { WriterGuard wg{*this}; down_writer_active_ = true; if (!spawn(down_writer_loop())) return std::unexpected(std::make_error_code(std::errc::not_enough_memory)); wg.armed = false; }
+            try { if (!spawn(recv_loop())) { stop(); return std::unexpected(std::make_error_code(std::errc::not_enough_memory)); } } catch (...) { stop(); throw; }
             return bound;
         }
         auto poll(Clock::time_point now) -> void { for (auto& [k, f] : flows_) if (f->active && now - f->last_active >= f->idle_timeout) f->cancel(); }
@@ -485,11 +485,12 @@ namespace relay {
     auto Server::start_fixed_udp(io::endpoint ep) -> std::expected<std::uint16_t, std::error_code> {
         if (!fixed_udp_inbound) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         if (auto active = activate_context(); !active) { stop(); return std::unexpected(active.error()); }
-        auto bound = fixed_udp_inbound->start(ep, accept_task_active, listen_options);
-        if (!bound) { stop(); return std::unexpected(bound.error()); }
-        bound_listener = io::endpoint(ep.address(), *bound); inbound_type = Inbound::fixed_udp;
-        running = true; accepting = true;
-        return *bound;
+        try {
+            auto bound = fixed_udp_inbound->start(ep, accept_task_active, listen_options);
+            if (!bound) { stop(); return std::unexpected(bound.error()); }
+            bound_listener = io::endpoint(ep.address(), *bound); inbound_type = Inbound::fixed_udp;
+            running = true; accepting = true; return *bound;
+        } catch (...) { stop(); throw; }
     }
 
     auto Server::poll_fixed_udp(Clock::time_point now) -> void { if (fixed_udp_inbound) fixed_udp_inbound->poll(now); }

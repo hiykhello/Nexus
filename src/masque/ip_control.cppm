@@ -121,12 +121,20 @@ export namespace masque {
     template<std::size_t Limit> class IpControlCapsules {
         CapsuleDecoder decoder_;
         quic::VarintDecoder datagram_context_;
-        std::array<std::uint8_t,Limit> body_{};
-        std::size_t size_=0;
+        std::unique_ptr<std::uint8_t[]> body_;
+        std::size_t cap_=0,size_=0;
         std::uint64_t type_=0;
         bool known_=false,closed_=false,failed_=false,datagrams_=false,dropping_=false,context_done_=false;
+        auto ensure(std::size_t needed) noexcept -> bool {
+            if(needed<=cap_)return true;
+            auto next=std::min<std::size_t>(Limit,std::bit_ceil(std::max<std::size_t>(256,needed)));
+            auto* raw=new (std::nothrow) std::uint8_t[next];
+            if(!raw)return false;
+            if(size_)std::memcpy(raw,body_.get(),size_);
+            body_.reset(raw);cap_=next;return true;
+        }
         auto complete(std::size_t consumed) const noexcept -> IpCapsuleResult {
-            return {IpCapsuleEvent::complete,consumed,type_,std::span(body_).first(size_)};
+            return {IpCapsuleEvent::complete,consumed,type_,{size_ ? body_.get() : nullptr,size_}};
         }
     public:
         explicit IpControlCapsules(bool datagrams=false) noexcept:datagrams_(datagrams) {}
@@ -147,7 +155,12 @@ export namespace masque {
                     if(known_ && result.length>Limit) {failed_=true;return {IpCapsuleEvent::limit,consumed};}
                     break;
                 case CapsuleEvent::data:
-                    if(known_) {std::ranges::copy(result.data,body_.begin()+size_);size_+=result.data.size();}
+                    if(known_) {
+                        if(!result.data.empty()) {
+                            if(!ensure(size_+result.data.size())) {failed_=true;return {IpCapsuleEvent::limit,consumed};}
+                            std::memcpy(body_.get()+size_,result.data.data(),result.data.size());size_+=result.data.size();
+                        }
+                    }
                     else if(dropping_ && !context_done_)context_done_=datagram_context_.feed(result.data).status==quic::VarintStatus::accepted;
                     break;
                 case CapsuleEvent::end:

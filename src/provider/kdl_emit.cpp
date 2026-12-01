@@ -103,10 +103,14 @@ namespace provider {
             }
         }
 
-        auto emit_multiplex_block(std::ostringstream& os, ParsedProxy const& p) -> void {
-            if (!p.mux_enabled) return;
+        auto emit_multiplex_block(std::ostringstream& os, ParsedProxy const& p)
+            -> std::expected<void, std::string> {
+            if (!p.mux_enabled) return {};
             auto mp = lower_ascii(p.mux_protocol);
-            std::string_view proto = (mp == "smux-v1") ? "smux-v1" : (mp == "h2mux") ? "h2mux" : "smux-v2";
+            std::string_view proto;
+            if (mp.empty() || mp == "smux" || mp == "smux-v2") proto = "smux-v2";
+            else if (mp == "h2mux") proto = "h2mux";
+            else return std::unexpected("unsupported multiplex protocol '" + mp + "' on " + p.tag);
             os << "    multiplex {\n      enabled #true\n      protocol " << kdl_escape(proto) << '\n';
             if (p.mux_max_connections >= 1 && p.mux_max_connections <= 4096)
                 os << "      max-connections " << p.mux_max_connections << '\n';
@@ -117,6 +121,7 @@ namespace provider {
             if (p.mux_padding) os << "      padding #true\n";
             if (p.mux_only_tcp) os << "      only-tcp #true\n";
             os << "    }\n";
+            return {};
         }
 
         auto parse_listen_ep(std::string_view s) -> std::pair<std::string, std::uint16_t> {
@@ -160,7 +165,9 @@ namespace provider {
                 return std::unexpected("certificate-sha256 requires TLS on " + p.tag);
             }
             emit_transport_block(os, p, !is_vision);
-            if (!is_vision && !is_xhttp) emit_multiplex_block(os, p);
+            if (!is_vision && !is_xhttp) {
+                if (auto ok = emit_multiplex_block(os, p); !ok) return std::unexpected(ok.error());
+            }
         } else if (p.protocol == ProxyProtocol::trojan || p.protocol == ProxyProtocol::anytls) {
             if (p.secret.empty()) return std::unexpected("missing password on " + p.tag);
             auto pf = write_secret(p.tag + "-pass", p.secret);
@@ -168,7 +175,9 @@ namespace provider {
             os << "    authentication {\n      password-file " << kdl_escape(*pf) << "\n    }\n";
             if (auto ok = emit_tls_block(os, p, fallback_ca, false, true); !ok) return std::unexpected(ok.error());
             emit_transport_block(os, p, false);
-            if (p.protocol == ProxyProtocol::trojan) emit_multiplex_block(os, p);
+            if (p.protocol == ProxyProtocol::trojan) {
+                if (auto ok = emit_multiplex_block(os, p); !ok) return std::unexpected(ok.error());
+            }
         } else if (p.protocol == ProxyProtocol::shadowsocks) {
             if (!is_ss2022_method(p.method))
                 return std::unexpected("skipped legacy Shadowsocks cipher '" + p.method + "' on " + p.tag + " (Nexus supports SS-2022 only)");
@@ -177,7 +186,7 @@ namespace provider {
             os << "    method " << kdl_escape(p.method) << '\n';
             os << "    key-file " << kdl_escape(*kf) << '\n';
             if (p.uot) os << "    udp-over-tcp \"v2\"\n";
-            emit_multiplex_block(os, p);
+            if (auto ok = emit_multiplex_block(os, p); !ok) return std::unexpected(ok.error());
         } else if (p.protocol == ProxyProtocol::hysteria2) {
             if (p.secret.empty()) return std::unexpected("Hysteria2 missing password: " + p.tag);
             auto pf = write_secret(p.tag + "-pass", p.secret);
@@ -229,7 +238,7 @@ namespace provider {
                 os << "    obfs \"http\"\n";
                 if (!p.host_header.empty()) os << "    obfs-host " << kdl_escape(p.host_header) << '\n';
             }
-            emit_multiplex_block(os, p);
+            if (auto ok = emit_multiplex_block(os, p); !ok) return std::unexpected(ok.error());
         } else if (p.protocol == ProxyProtocol::naive) {
             if (p.username.empty() || p.secret.empty())
                 return std::unexpected("NaiveProxy requires username and password: " + p.tag);

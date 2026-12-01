@@ -1,6 +1,7 @@
 // nghttp2 callback policy for h2mux (HTTP/2 multiplex over nghttp2).
 export module mux.h2mux_policy;
 import std;
+import containers.flat_id_map;
 import capy;
 import http2.headers;
 import http2.session_core;
@@ -34,7 +35,7 @@ export namespace mux::h2mux {
             using Failure = int;
             bool client = false;
             Limits limits{};
-            std::unordered_map<std::int32_t, std::unique_ptr<StreamState>> streams;
+            containers::FlatIdMap<std::int32_t, std::unique_ptr<StreamState>> streams;
             std::deque<std::int32_t> accepted;
             std::optional<int> failure_code;
             std::uint64_t send_seq = 0;

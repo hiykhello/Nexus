@@ -1,4 +1,5 @@
 import cli.proxy_run;
+import cli.udp;
 import cli.udp_enabled;
 import cli.hy2_enabled;
 import cli.hy2_disabled;
@@ -9,17 +10,22 @@ import cli.tuic_disabled;
 import cli.tun_enabled;
 import cli.tun_disabled;
 namespace cli {
-#ifdef NEXUS_ENABLE_MASQUE
+#ifdef NEXUS_CLIENT_ONLY
+using SelectedUdpRuntime = cli::UdpRuntime;
+#else
+using SelectedUdpRuntime = cli::ShadowsocksUdpRuntime;
+#endif
+#if defined(NEXUS_ENABLE_MASQUE) && !defined(NEXUS_CLIENT_ONLY)
 using SelectedMasqueRuntime = masque_enabled::Runtime;
 #else
 using SelectedMasqueRuntime = masque_disabled::Runtime;
 #endif
-#ifdef NEXUS_ENABLE_HY2
+#if defined(NEXUS_ENABLE_HY2) && !defined(NEXUS_CLIENT_ONLY)
 using SelectedHy2Runtime = hy2_enabled::Runtime;
 #else
 using SelectedHy2Runtime = hy2_disabled::Runtime;
 #endif
-#ifdef NEXUS_ENABLE_TUIC
+#if defined(NEXUS_ENABLE_TUIC) && !defined(NEXUS_CLIENT_ONLY)
 using SelectedTuicRuntime = tuic_enabled::Runtime;
 #else
 using SelectedTuicRuntime = tuic_disabled::Runtime;
@@ -32,8 +38,8 @@ using SelectedTunRuntime = tun_disabled::Runtime;
 }
 
 auto nexus_run(int argc, char** argv) -> int {
-    return nexus_run_proxy<cli::ShadowsocksUdpRuntime, cli::SelectedHy2Runtime, cli::SelectedMasqueRuntime, cli::SelectedTuicRuntime, cli::SelectedTunRuntime>(argc, argv, true);
+    return nexus_run_proxy<cli::SelectedUdpRuntime, cli::SelectedHy2Runtime, cli::SelectedMasqueRuntime, cli::SelectedTuicRuntime, cli::SelectedTunRuntime>(argc, argv, true);
 }
 auto nexus_run_embedded(int argc, char** argv) -> int {
-    return nexus_run_proxy<cli::ShadowsocksUdpRuntime, cli::SelectedHy2Runtime, cli::SelectedMasqueRuntime, cli::SelectedTuicRuntime, cli::SelectedTunRuntime>(argc, argv, false);
+    return nexus_run_proxy<cli::SelectedUdpRuntime, cli::SelectedHy2Runtime, cli::SelectedMasqueRuntime, cli::SelectedTuicRuntime, cli::SelectedTunRuntime>(argc, argv, false);
 }

@@ -5,6 +5,7 @@ module;
 
 module cli.proxy_services;
 import std;
+import containers.flat_hash_map;
 import capy;
 import corosio;
 import config;
@@ -97,7 +98,7 @@ namespace cli {
             std::mutex state_mu;
             std::shared_ptr<ControlChannel> active_ctrl;
             std::vector<std::shared_ptr<ControlChannel>> pending_ctrls;
-            std::unordered_map<std::uint32_t, std::shared_ptr<MuxStream>> streams;
+            containers::FlatHashMap<std::uint32_t, std::shared_ptr<MuxStream>> streams;
             // Declared after all coroutine-referenced state so ~io_context() destroys
             // suspended stream/control frames while state_mu/streams/session remain alive.
             std::mutex shutdown_mu;

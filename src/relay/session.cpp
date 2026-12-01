@@ -328,8 +328,6 @@ namespace relay {
                         (void)co_await write_all(session.client,bytes,session);
                     } else if (response==ConnectReply::socks5) {
                         (void)co_await reply(session.client,code,{},session);
-                    } else if (response==ConnectReply::socks4) {
-                        (void)co_await reply_socks4(session.client,false,{},session);
                     } else if (code==2 && session.client.native_handle()>=0) {
                         ::linger rst{1,0};
                         (void)::setsockopt(session.client.native_handle(),SOL_SOCKET,SO_LINGER,&rst,sizeof(rst));
@@ -342,9 +340,6 @@ namespace relay {
                 if(!co_await write_all(session.client,{reinterpret_cast<std::uint8_t const*>(text.data()),text.size()},session)){fail();co_return;}
             } else if (response==ConnectReply::socks5 &&
                 !co_await reply(session.client,0,session.tunnel ? io::endpoint{} : session.target.local_endpoint(),session)) {
-                fail();co_return;
-            } else if (response==ConnectReply::socks4 &&
-                !co_await reply_socks4(session.client,true,session.tunnel ? io::endpoint{} : session.target.local_endpoint(),session)) {
                 fail();co_return;
             }
             auto replay_head=result.first_sent ? std::span<std::uint8_t const>{} : sniffer.wire();
@@ -440,10 +435,6 @@ namespace relay {
 #endif
                 if (first==5 && mode!=ProxyHandshake::http)
                     co_return co_await socks_admit(session,context,policy,credentials,reader);
-                if (first==4 && mode!=ProxyHandshake::http) {
-                    co_await socks4_handshake(session,context,policy,credentials,reader);
-                    co_return false;
-                }
                 if (first!=5 && first!=4 && mode!=ProxyHandshake::socks5) {
                     co_await http_handshake(session,context,policy,first,credentials,reader.tail());
                     co_return false;

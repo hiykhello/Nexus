@@ -1,11 +1,13 @@
 module;
 #include <proxy/proxy_macros.h>
+#include <boost/capy/ex/async_event.hpp>
 #include <boost/capy/task.hpp>
 #include <boost/corosio/endpoint.hpp>
 #include <boost/corosio/io_context.hpp>
 
 module relay:masque_common;
 import std;
+import containers.flat_hash_map;
 import proxy.v4;
 import masque.client_profile;
 import masque.client_session;
@@ -60,6 +62,8 @@ namespace relay::masque_detail {
     };
 
     struct MasqueIpHost;
+    struct MasqueConnection;
+    struct MasqueUdpPool;
 
     struct MasqueOutProfile {
         std::string host;
@@ -72,8 +76,9 @@ namespace relay::masque_detail {
         masque::ConnectIpScope scope;
         quic_ech::Profile ech;
         std::mutex mutex;
-        std::unordered_map<io::io_context*, std::shared_ptr<MasqueIpHost>> physical_hosts;
-        std::unordered_map<io::io_context*, std::shared_ptr<MasqueIpHost>> packet_hosts;
+        containers::FlatHashMap<io::io_context*, std::vector<std::shared_ptr<MasqueIpHost>>> physical_hosts;
+        containers::FlatHashMap<io::io_context*, std::vector<std::shared_ptr<MasqueIpHost>>> packet_hosts;
+        containers::FlatHashMap<io::io_context*, std::shared_ptr<MasqueUdpPool>> udp_pools;
 
         auto hosts(bool layered) noexcept -> auto& {
             return layered ? packet_hosts : physical_hosts;
@@ -81,6 +86,7 @@ namespace relay::masque_detail {
 
         auto get_host(io::io_context&, platform::SocketBinding const&, TunnelFactory const* = nullptr)
             -> std::shared_ptr<MasqueIpHost>;
+        auto get_udp_pool(io::io_context&) -> std::shared_ptr<MasqueUdpPool>;
     };
 
     struct MasqueConnection {
@@ -97,6 +103,82 @@ namespace relay::masque_detail {
         auto stop() noexcept -> void {
             client.request_stop();
             if (lower) lower->cancel();
+        }
+    };
+
+    struct MasqueUdpPool {
+        static constexpr std::size_t max_streams_per_conn = 4;
+        struct Entry {
+            std::shared_ptr<MasqueConnection> conn;
+            io::endpoint key_peer{};
+            std::vector<std::uint8_t> key_ech;
+            platform::SocketBinding key_binding{};
+            std::size_t active_streams = 0;
+            Clock::time_point last_used{};
+            bool ready = false, failed = false, retired = false;
+
+            auto matches(io::endpoint const& peer, quic::EchConfig const* ech, platform::SocketBinding const& binding) const noexcept -> bool {
+                if (key_peer != peer || key_binding != binding) return false;
+                return ech ? std::ranges::equal(key_ech, ech->wire) : key_ech.empty();
+            }
+            auto alive() const noexcept -> bool {
+                return !retired && !failed && conn && conn->client.reusable_udp();
+            }
+        };
+
+        std::vector<std::shared_ptr<Entry>> entries;
+        bool stopped = false;
+
+        ~MasqueUdpPool() { stop_all(); }
+
+        auto collect(std::chrono::milliseconds idle_limit) noexcept -> void {
+            auto now = Clock::now();
+            for (auto& e : entries) {
+                if (!e || e->active_streams) continue;
+                bool expired = e->ready && now - e->last_used >= idle_limit;
+                if (stopped || e->retired || e->failed || !e->alive() || expired) {
+                    e->retired = true;
+                    if (e->conn) e->conn->stop();
+                }
+            }
+            std::erase_if(entries, [](auto const& e) { return !e || (e->retired && !e->active_streams); });
+        }
+        auto find_reusable(io::endpoint const& peer, quic::EchConfig const* ech, platform::SocketBinding const& binding,
+            std::chrono::milliseconds idle_limit) noexcept -> std::shared_ptr<Entry> {
+            collect(idle_limit);
+            if (stopped) return {};
+            for (auto const& e : entries) {
+                if (!e || !e->ready || e->retired || e->failed || e->active_streams >= max_streams_per_conn) continue;
+                if (!e->matches(peer, ech, binding)) continue;
+                if (e->conn && e->conn->client.can_open_udp_stream()) return e;
+            }
+            return {};
+        }
+        auto release_entry(std::shared_ptr<Entry>& e, std::chrono::milliseconds idle_limit) noexcept -> void {
+            if (!e) return;
+            if (e->active_streams) --e->active_streams;
+            e->last_used = Clock::now();
+            if (e->retired && !e->active_streams && e->conn) e->conn->stop();
+            e.reset();
+            collect(idle_limit);
+        }
+        auto stop_all() noexcept -> void {
+            stopped = true;
+            for (auto& e : entries) if (e) {
+                e->retired = true; e->failed = true;
+                if (e->conn) e->conn->stop();
+            }
+            entries.clear();
+        }
+        auto reap() noexcept -> void {
+            for (auto& e : entries) if (e) {
+                e->retired = true;
+                if (!e->active_streams && e->conn) e->conn->stop();
+            }
+            std::erase_if(entries, [](auto const& e) { return !e || !e->active_streams; });
+        }
+        [[nodiscard]] auto quiesced() const noexcept -> bool {
+            return std::ranges::all_of(entries, [](auto const& e) { return !e || !e->active_streams; });
         }
     };
 

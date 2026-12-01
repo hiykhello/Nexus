@@ -7,8 +7,6 @@ import http2.client_types;
 import masque.http3;
 import masque.session;
 import masque.datagram;
-import masque.connect_udp;
-import masque.target;
 import masque.client_profile;
 import quic.cid_registry;
 import quic.connection;
@@ -17,12 +15,11 @@ import quic.native_memory;
 import quic.datagram_port;
 import quic.datagram_session;
 import quic.tls_client;
-import quic.tls_server;
 import net.datagram_driver;
 import net.udp_connect;
 import hysteria2.transport_options;
 import platform.socket_options;
-import utility;
+import containers.flat_id_map;
 import crypto;
 import ngtcp2;
 import nghttp3;
@@ -85,7 +82,7 @@ export namespace naive {
             bool is_datagram = false;
         };
 
-        utility::FlatMap<std::int64_t, Stream> streams;
+        containers::FlatIdMap<std::int64_t, Stream> streams;
         std::deque<OutboundPacket> tx_dgrams;
         bool dead = false, goaway = false;
 

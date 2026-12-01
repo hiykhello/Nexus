@@ -192,45 +192,91 @@ export namespace masque {
             return detail::ClientHttpOps::post(*this, path, body, limit, deadline, stop);
         }
 
-        auto request_stop() noexcept -> void {
-            if (factory_.bundle) {
-                factory_.bundle->hooks.ready = false;
-                factory_.bundle->hooks.rx_dgrams.clear();
-                factory_.bundle->hooks.tx_dgrams.clear();
-            }
-            driver_.changed().set();
-            driver_.finish();
-        }
-
-        auto connect_udp(std::string_view target_host, std::uint16_t target_port, Clock::time_point deadline) -> capy::task<bool> {
-            while (factory_.bundle && !factory_.bundle->app.stopping()) {
-                if (factory_.bundle->hooks.http_goaway || factory_.bundle->hooks.conn_closed) co_return false;
-                if (factory_.bundle->app.can_open()) break;
-                driver_.changed().clear();
-                auto [err] = co_await corosio::timeout(driver_.changed().wait(), deadline);
-                if (err || !driver_.running()) co_return false;
-            }
-            if (!factory_.bundle || !factory_.bundle->app.can_open() ||
-                factory_.bundle->hooks.http_goaway || factory_.bundle->hooks.conn_closed) co_return false;
-            std::int64_t id = -1;
-            if (ngtcp2::ngtcp2_conn_open_bidi_stream(factory_.bundle->session.transport().native(), &id, nullptr))
-                co_return false;
-            factory_.bundle->hooks.stream = id;
+        static auto encode_udp_path(std::string_view target_host, std::uint16_t target_port) -> std::string {
             std::string encoded_host;
             encoded_host.reserve(target_host.size() * 3);
             for (unsigned char c : target_host) {
                 if (c == ':') encoded_host += "%3A";
                 else encoded_host.push_back(static_cast<char>(c));
             }
-            auto path = std::format("/.well-known/masque/udp/{}/{}/", encoded_host, target_port);
+            return std::format("/.well-known/masque/udp/{}/{}/", encoded_host, target_port);
+        }
+
+        auto wait_can_open(Clock::time_point deadline) -> capy::task<bool> {
+            auto stop = co_await capy::this_coro::stop_token;
+            while (!stop.stop_requested() && factory_.bundle && !factory_.bundle->app.stopping()) {
+                if (factory_.bundle->hooks.http_goaway || factory_.bundle->hooks.conn_closed) co_return false;
+                if (factory_.bundle->app.can_open()) co_return true;
+                driver_.changed().clear();
+                if (stop.stop_requested()) co_return false;
+                auto [err] = co_await corosio::timeout(driver_.changed().wait(), deadline);
+                if (err || !driver_.running()) co_return false;
+            }
+            co_return false;
+        }
+
+        auto request_stop() noexcept -> void {
+            if (factory_.bundle) {
+                factory_.bundle->hooks.ready = false;
+                factory_.bundle->hooks.rx_dgrams.clear();
+                factory_.bundle->hooks.tx_dgrams.clear();
+                for (auto& s : factory_.bundle->hooks.udp_streams)
+                    if (s) { s->ready = false; s->rx_dgrams.clear(); s->event.set(); }
+            }
+            driver_.changed().set();
+            driver_.finish();
+        }
+
+        [[nodiscard]] auto reusable_udp() const noexcept -> bool {
+            return factory_.bundle && !factory_.bundle->app.stopping() && driver_.running() &&
+                !factory_.bundle->hooks.conn_closed && !factory_.bundle->hooks.http_goaway &&
+                factory_.bundle->hooks.stream < 0 && !factory_.bundle->hooks.ip_mode;
+        }
+        [[nodiscard]] auto can_open_udp_stream() const noexcept -> bool {
+            return reusable_udp() && factory_.bundle->app.can_open() && factory_.bundle->hooks.has_free_udp_slot();
+        }
+        [[nodiscard]] auto udp_stream_count() const noexcept -> std::size_t {
+            return factory_.bundle ? factory_.bundle->hooks.udp_stream_count() : 0;
+        }
+        auto wait_udp_ready(Clock::time_point deadline) -> capy::task<bool> { return wait_can_open(deadline); }
+
+        auto open_udp_stream(std::string_view target_host, std::uint16_t target_port, Clock::time_point deadline)
+            -> capy::task<std::expected<std::int64_t, UdpOpenError>> {
+            return detail::ClientHttpOps::open_udp_stream(*this, target_host, target_port, deadline);
+        }
+        auto send_udp_stream(std::int64_t id, std::span<std::uint8_t const> payload) -> bool {
+            return detail::ClientHttpOps::send_udp_stream(*this, id, payload);
+        }
+        auto receive_udp_stream(std::int64_t id, Clock::time_point deadline) -> capy::task<std::optional<std::vector<std::uint8_t>>> {
+            return detail::ClientHttpOps::receive_udp_stream(*this, id, deadline);
+        }
+        auto cancel_udp_stream(std::int64_t id) noexcept -> void {
+            if (!factory_.bundle) return;
+            factory_.bundle->hooks.cancel_udp(id);
+            try { if (!factory_.bundle->app.stopping() && factory_.bundle->app.flush_pending()) request_stop(); }
+            catch (...) { request_stop(); }
+            driver_.notify();
+        }
+        auto close_udp_stream(std::int64_t id) noexcept -> void {
+            if (!factory_.bundle) return;
+            auto* h3 = factory_.bundle->app.h3().active() ? factory_.bundle->app.h3().native() : nullptr;
+            factory_.bundle->hooks.release_udp(id, h3);
+            try { if (!factory_.bundle->app.stopping() && factory_.bundle->app.flush_pending()) request_stop(); }
+            catch (...) { request_stop(); }
+            driver_.notify();
+        }
+
+        auto connect_udp(std::string_view target_host, std::uint16_t target_port, Clock::time_point deadline) -> capy::task<bool> {
+            if (!co_await wait_can_open(deadline)) co_return false;
+            std::int64_t id = -1;
+            if (ngtcp2::ngtcp2_conn_open_bidi_stream(factory_.bundle->session.transport().native(), &id, nullptr))
+                co_return false;
+            factory_.bundle->hooks.stream = id;
+            auto path = encode_udp_path(target_host, target_port);
             std::array req{
-                field(":method", "CONNECT"),
-                field(":protocol", "connect-udp"),
-                field(":scheme", "https"),
-                field(":authority", profile_.authority()),
-                field(":path", path),
-                field("proxy-authorization", profile_.authorization()),
-                field("capsule-protocol", "?1")
+                field(":method", "CONNECT"), field(":protocol", "connect-udp"), field(":scheme", "https"),
+                field(":authority", profile_.authority()), field(":path", path),
+                field("proxy-authorization", profile_.authorization()), field("capsule-protocol", "?1")
             };
             if (factory_.bundle->app.h3().request(id, req, true)) co_return false;
             driver_.notify();
@@ -246,15 +292,7 @@ export namespace masque {
 
         auto connect_ip(std::string_view path, Clock::time_point deadline, std::size_t budget = 1350,
             std::string_view protocol="connect-ip",std::span<std::pair<std::string,std::string> const> headers={}) -> capy::task<bool> {
-            while (factory_.bundle && !factory_.bundle->app.stopping()) {
-                if (factory_.bundle->hooks.http_goaway || factory_.bundle->hooks.conn_closed) co_return false;
-                if (factory_.bundle->app.can_open()) break;
-                driver_.changed().clear();
-                auto [err] = co_await corosio::timeout(driver_.changed().wait(), deadline);
-                if (err || !driver_.running()) co_return false;
-            }
-            if (!factory_.bundle || !factory_.bundle->app.can_open() ||
-                factory_.bundle->hooks.http_goaway || factory_.bundle->hooks.conn_closed) co_return false;
+            if (!co_await wait_can_open(deadline)) co_return false;
             std::int64_t id = -1;
             if (ngtcp2::ngtcp2_conn_open_bidi_stream(factory_.bundle->session.transport().native(), &id, nullptr))
                 co_return false;
@@ -376,13 +414,19 @@ export namespace masque {
         }
 
         auto send(std::span<std::uint8_t const> payload) -> bool {
-            if (!factory_.bundle || !factory_.bundle->hooks.ready)
+            if (!factory_.bundle || !factory_.bundle->hooks.ready || factory_.bundle->app.stopping())
                 return false;
             auto& bundle = *factory_.bundle;
             auto& hooks = bundle.hooks;
-            if (hooks.ip_mode && payload.size() >= hooks.max_budget) return false;
-            if (hooks.ip_mode && !bundle.app.datagram_fits(hooks.stream, payload.size() + 1)) {
-                return queue_ip_capsule(datagram_capsule_type, payload);
+            if (hooks.ip_mode) {
+                if (payload.size() >= hooks.max_budget) return false;
+                if (!bundle.app.datagram_fits(hooks.stream, payload.size() + 1))
+                    return queue_ip_capsule(datagram_capsule_type, payload);
+            } else if (!bundle.app.datagram_eligible(hooks.stream, payload.size() + 1)) {
+                if (!hooks.udp_capsule_negotiated || !hooks.udp_tx_capsules.push_datagram(payload)) return false;
+                if (bundle.app.h3().resume(hooks.stream)) { hooks.udp_tx_capsules.rollback_unsent(); return false; }
+                driver_.notify();
+                return true;
             }
             if (hooks.tx_dgrams.size() >= 64) return false;
             std::vector<std::uint8_t> framed;

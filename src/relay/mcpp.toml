@@ -22,7 +22,8 @@ hy2-inbound = { implies = ["protocols/hysteria2-listener", "protocols/stream-dat
 snell-outbound = { implies = ["protocols/snell"], defines = ["NEXUS_ENABLE_SNELL"], sources = ["snell.cpp", "snell_inbound.cpp"] }
 hy2-outbound = { implies = ["quic-ech", "protocols/hysteria2-client"], defines = ["NEXUS_ENABLE_HY2_CLIENT"], sources = ["hysteria2_outbound_pool.cppm", "hysteria2_outbound.cpp"] }
 shadowtls = { implies = ["protocols/shadowtls-runtime"], defines = ["NEXUS_ENABLE_SHADOWTLS"], sources = ["shadowtls.cpp", "shadowtls_inbound.cpp"] }
-tuic = { implies = ["quic-ech", "protocols/tuic", "protocols/stream-datagrams", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_TUIC"], sources = ["tuic.cpp", "tuic_host.cppm", "tuic_inbound.cpp"] }
+tuic-outbound = { implies = ["quic-ech", "protocols/tuic-client", "protocols/stream-datagrams", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_TUIC"], sources = ["tuic.cpp"] }
+tuic = { implies = ["tuic-outbound", "protocols/tuic"], sources = ["tuic_host.cppm", "tuic_inbound.cpp"] }
 masque-outbound = { implies = ["quic-ech", "l3-mux", "protocols/masque-client", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_MASQUE_OUTBOUND"], sources = ["masque_ip_addresses.cppm", "masque_common.cppm", "masque_ip_tunnel.cppm", "masque_outbound.cpp"] }
 quic-ech = { implies = ["protocols/tls"], sources = ["quic_ech.cppm", "quic_ech.cpp"] }
 transport-helpers = { implies = ["protocols/websocket", "protocols/grpc-tls"], sources = ["transport_helpers.cppm"] }
@@ -33,7 +34,8 @@ wireguard = { implies = ["l3-tunnel", "protocols/wireguard", "protocols/packet-s
 openvpn = { implies = ["l3-tunnel", "protocols/openvpn", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_OPENVPN"], sources = ["openvpn_transport.cppm", "openvpn_outbound.cpp"] }
 openconnect = { implies = ["l3-tunnel", "protocols/openconnect"], defines = ["NEXUS_ENABLE_OPENCONNECT"], sources = ["openconnect_dtls.cppm", "openconnect_outbound.cpp"] }
 ssh = { implies = ["protocols/ssh"], defines = ["NEXUS_ENABLE_SSH"], sources = ["ssh.cpp"] }
-naive = { implies = ["quic-ech", "protocols/naive"], defines = ["NEXUS_ENABLE_NAIVE"], sources = ["naive_inbound_helpers.cppm", "http_modern_h1.cppm", "modern_h3_connect_udp.cppm", "modern_h3_inbound.cppm", "naive_outbound_h3.cppm", "naive_outbound_h2.cppm", "naive.cpp", "naive_inbound.cpp", "http_modern_inbound.cpp"] }
+naive-outbound = { implies = ["quic-ech", "protocols/naive-client"], defines = ["NEXUS_ENABLE_NAIVE"], sources = ["naive_outbound_h3.cppm", "naive_outbound_h2.cppm", "naive.cpp", "naive_inbound_disabled.cpp"] }
+naive = { implies = ["naive-outbound", "protocols/naive"], sources = ["naive_inbound_helpers.cppm", "http_modern_h1.cppm", "modern_h3_connect_udp.cppm", "modern_h3_inbound.cppm", "naive_inbound.cpp", "http_modern_inbound.cpp", "!naive_inbound_disabled.cpp"] }
 mesh-outbound = { implies = ["l3-tunnel", "protocols/wireguard"], sources = ["mesh_outbound.cpp"] }
 dns-response = { implies = ["dns-group-core/dns-response", "policy/dns-response"], defines = ["NEXUS_DNS_RESPONSE"], sources = ["dns_response_transport.cpp", "dns_response_program.cpp"] }
 tproxy-udp = { implies = ["protocols/stream-datagrams"], defines = ["NEXUS_TPROXY_UDP"], sources = ["tproxy_reply_cache.cppm", "tproxy_udp.cpp"] }
@@ -46,15 +48,21 @@ test-fakeip-abandon = { implies = ["test-fakeip"], defines = ["NEXUS_TEST_FAKEIP
 io-uring = { implies = ["protocols/io-uring", "platform/io-uring"], defines = ["NEXUS_ENABLE_IO_URING"] }
 h2mux = { implies = ["protocols/h2mux"], defines = ["NEXUS_ENABLE_H2MUX"], sources = ["mux_h2_outbound.cpp"] }
 mux-inbound = { implies = ["protocols/stream-datagrams", "h2mux"], sources = ["mux_inbound.cppm"] }
-vless = { implies = ["quic-ech", "mux-inbound", "protocols/vless", "protocols/stream-datagrams"], defines = ["NEXUS_ENABLE_VLESS"], sources = ["reality_tcp_server.cppm", "vless.cpp", "vless_inbound.cpp", "vless_mux.cppm"] }
-grpc-vless = { implies = ["vless", "grpc-pool", "protocols/grpc-tls"], defines = ["NEXUS_ENABLE_GRPC_VLESS"], sources = ["grpc_vless.cpp", "grpc_vless_inbound.cpp"] }
-xhttp-vless = { implies = ["vless", "protocols/http2", "protocols/masque-client", "protocols/quic-retry"], defines = ["NEXUS_ENABLE_XHTTP_VLESS"], sources = ["xhttp_http1.cppm", "xhttp_http3_streams.cppm", "xhttp_http3_channel.cppm", "xhttp_http1_dial.cppm", "xhttp_http1_client.cppm", "xhttp_http2_client.cppm", "xhttp_http3_client.cppm", "xhttp_carrier.cppm", "xhttp_http2_pool.cppm", "xhttp_stream_client.cppm", "xhttp_inbound_types.cppm", "xhttp_http1_ingress.cppm", "xhttp_http2_server.cppm", "xhttp_http3_server.cppm", "xhttp_http3_listener.cppm", "xhttp_vless.cpp", "xhttp_vless_inbound.cpp"] }
+vless-outbound = { implies = ["quic-ech", "protocols/vless-client", "protocols/stream-datagrams"], defines = ["NEXUS_ENABLE_VLESS"], sources = ["vless.cpp", "vless_inbound_disabled.cpp"] }
+vless = { implies = ["vless-outbound", "mux-inbound", "protocols/vless"], sources = ["reality_tcp_server.cppm", "vless_inbound.cpp", "vless_mux.cppm", "!vless_inbound_disabled.cpp"] }
+grpc-vless-outbound = { implies = ["vless-outbound", "grpc-pool", "protocols/grpc-tls"], defines = ["NEXUS_ENABLE_GRPC_VLESS"], sources = ["grpc_vless.cpp"] }
+grpc-vless = { implies = ["grpc-vless-outbound", "vless"], sources = ["grpc_vless_inbound.cpp"] }
+xhttp-vless-outbound = { implies = ["vless-outbound", "protocols/http2-client", "protocols/masque-client"], defines = ["NEXUS_ENABLE_XHTTP_VLESS"], sources = ["xhttp_http1.cppm", "xhttp_http3_streams.cppm", "xhttp_http3_channel.cppm", "xhttp_http1_dial.cppm", "xhttp_http1_client.cppm", "xhttp_http2_client.cppm", "xhttp_http3_client.cppm", "xhttp_carrier.cppm", "xhttp_http2_pool.cppm", "xhttp_stream_client.cppm", "xhttp_vless.cpp", "xhttp_vless_inbound_disabled.cpp"] }
+xhttp-vless = { implies = ["xhttp-vless-outbound", "vless", "protocols/http2-server", "protocols/quic-tls-server", "protocols/quic-retry"], sources = ["xhttp_inbound_types.cppm", "xhttp_http1_ingress.cppm", "xhttp_http2_server.cppm", "xhttp_http3_server.cppm", "xhttp_http3_listener.cppm", "xhttp_vless_inbound.cpp", "!xhttp_vless_inbound_disabled.cpp"] }
 test-grpc-runtime = { implies = ["grpc-vless"], sources = ["../../tests/grpc_runtime_impl.cpp"] }
 test-grpc-startup = { implies = ["test-grpc-runtime"], sources = ["../../tests/grpc_startup_impl.cpp"] }
 test-grpc-lifecycle = { implies = ["test-grpc-runtime"], sources = ["../../tests/grpc_lifecycle_impl.cpp"] }
-trojan = { implies = ["quic-ech", "mux-inbound", "transport-helpers", "grpc-pool", "protocols/trojan"], defines = ["NEXUS_ENABLE_TROJAN"], sources = ["trojan_grpc.cppm", "trojan.cpp", "trojan_inbound_common.cppm", "trojan_inbound_common.cpp", "trojan_inbound_grpc.cpp", "trojan_fallback.cppm", "trojan_inbound.cpp"] }
-anytls = { implies = ["quic-ech", "transport-helpers", "grpc-pool", "protocols/anytls"], defines = ["NEXUS_ENABLE_ANYTLS"], sources = ["anytls_grpc.cppm", "anytls.cpp", "anytls_inbound.cpp"] }
-ss2022 = { implies = ["mux-inbound", "protocols/ss2022", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_SS2022"], sources = ["shadowsocks_native.cppm", "shadowsocks.cpp", "shadowsocks_inbound.cpp"] }
+trojan-outbound = { implies = ["quic-ech", "transport-helpers", "grpc-pool", "protocols/trojan"], defines = ["NEXUS_ENABLE_TROJAN"], sources = ["trojan_grpc.cppm", "trojan.cpp", "trojan_inbound_disabled.cpp"] }
+trojan = { implies = ["trojan-outbound", "mux-inbound"], sources = ["trojan_inbound_common.cppm", "trojan_inbound_common.cpp", "trojan_inbound_grpc.cpp", "trojan_fallback.cppm", "trojan_inbound.cpp", "!trojan_inbound_disabled.cpp"] }
+anytls-outbound = { implies = ["quic-ech", "transport-helpers", "grpc-pool", "protocols/anytls"], defines = ["NEXUS_ENABLE_ANYTLS"], sources = ["anytls_grpc.cppm", "anytls.cpp", "anytls_inbound_disabled.cpp"] }
+anytls = { implies = ["anytls-outbound"], sources = ["anytls_inbound.cpp", "!anytls_inbound_disabled.cpp"] }
+ss2022-outbound = { implies = ["protocols/ss2022-client", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_SS2022"], sources = ["shadowsocks_native.cppm", "shadowsocks.cpp", "shadowsocks_inbound_disabled.cpp"] }
+ss2022 = { implies = ["ss2022-outbound", "protocols/ss2022", "mux-inbound"], sources = ["shadowsocks_inbound.cpp", "!shadowsocks_inbound_disabled.cpp"] }
 test-dns-lifetime = { implies = ["dns/test-dns-lifetime"], defines = ["NEXUS_TEST_DNS_LIFETIME"], sources = ["../../tests/proxy_dns_lifetime_impl.cpp"] }
 test-dns-owner = { defines = ["NEXUS_TEST_DNS_OWNER"] }
 # The low-level client adds an implementation unit to relay. It and the
@@ -96,7 +104,7 @@ sources = [
     "host.cppm", "relay.cpp", "listener_options.cppm", "tcp_listener_helpers.cppm", "tcp_listener.cpp", "unix_listener.cpp", "fixed_udp_inbound.cpp", "server_runtime.cpp",
     "routing_context.cpp",
     "session_internal.cppm", "session_udp_types.cppm", "session_udp_alias_tunnel.cppm",
-    "session_traffic.cpp", "session.cpp", "session_direct_relay.cpp", "session_socks4.cpp", "session_http.cpp", "session_redirect.cpp",
+    "session_traffic.cpp", "session.cpp", "session_direct_relay.cpp", "session_http.cpp", "session_redirect.cpp",
     "session_udp_framed.cpp", "session_udp_tunnel.cpp", "session_udp_fakeip.cpp", "session_udp_route.cpp",
     "dns_internal.cppm", "dns.cpp",
     "dial.cpp", "route_resolve.cpp", "redirect_tcp_dns.cpp", "route_resolve_udp.cpp", "tunnel_connect.cpp",

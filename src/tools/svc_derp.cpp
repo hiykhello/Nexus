@@ -5,6 +5,7 @@ module;
 
 module cli.proxy_services;
 import std;
+import containers.flat_hash_map;
 import boringssl;
 import capy;
 import corosio;
@@ -143,10 +144,10 @@ namespace cli {
             std::uint64_t next_cid = 1;
             std::size_t max_pre_upgrade = 64;
             std::size_t active_pre_upgrade = 0;
-            std::unordered_set<corosio::tcp_socket*> pre_upgrade_socks;
+            containers::FlatHashMap<corosio::tcp_socket*, std::uint8_t> pre_upgrade_socks;
             std::atomic_bool stopping{false};
             std::mutex conns_mu;
-            std::unordered_map<std::uint64_t, std::shared_ptr<DerpPeerConn>> conns;
+            containers::FlatHashMap<std::uint64_t, std::shared_ptr<DerpPeerConn>> conns;
             // Declared after relay/conns so ~io_context() tears down frames before state.
             std::mutex shutdown_mu;
             std::condition_variable shutdown_cv;
@@ -160,7 +161,7 @@ namespace cli {
 
             auto close_on_io() noexcept -> void {
                 acceptor.close();
-                for (auto* s : pre_upgrade_socks) if (s) s->cancel();
+                for (auto& [s, _] : pre_upgrade_socks) if (s) s->cancel();
                 std::lock_guard lk(conns_mu);
                 for (auto& [_, c] : conns) c->close();
             }
@@ -302,7 +303,7 @@ namespace cli {
                     corosio::tcp_socket* sock;
                     bool active = true;
                     PreUpgradeGuard(DerpServiceState& s, corosio::tcp_socket* sk) : st(s), sock(sk) {
-                        st.pre_upgrade_socks.insert(sock);
+                        st.pre_upgrade_socks.try_emplace(sock, std::uint8_t{});
                     }
                     auto release() noexcept -> void {
                         if (!active) return;

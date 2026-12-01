@@ -3,7 +3,7 @@ import std;
 import containers.cache_index;
 import shadowsocks.udp_replay;
 import shadowsocks.key;
-import shadowsocks.udp_sessions;
+import shadowsocks.udp_common;
 export import shadowsocks.udp_packet;
 
 export namespace shadowsocks {

@@ -12,6 +12,7 @@ module;
 #include <boost/corosio/timeout.hpp>
 module relay;
 import std;
+import containers.flat_hash_map;
 import proxy.v4;
 import packet;
 import tcp.send;
@@ -117,7 +118,7 @@ namespace relay {
             MeshLink link;
             std::uint16_t mtu;
             std::mutex mutex;
-            std::unordered_map<io::io_context*,std::shared_ptr<MeshHost>> hosts;
+            containers::FlatHashMap<io::io_context*,std::shared_ptr<MeshHost>> hosts;
             MeshProfile(MeshLink value,std::uint16_t limit):link(std::move(value)),mtu(limit) {}
         };
     }

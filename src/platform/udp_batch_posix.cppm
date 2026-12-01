@@ -5,6 +5,7 @@ import std;
 
 export namespace platform {
     inline constexpr std::size_t kUdpBatchMax = 32;
+    inline constexpr std::size_t kUdpGroBufferSize = 65536;
 
     struct UdpRecvSlot {
         sockaddr_storage peer{};
@@ -13,6 +14,21 @@ export namespace platform {
         std::size_t capacity = 0;
         std::size_t received = 0;
         bool truncated = false;
+    };
+
+    struct UdpGroDatagram {
+        sockaddr_storage peer{};
+        socklen_t peer_len = 0;
+        std::uint8_t* data = nullptr;
+        std::size_t received = 0;
+        std::uint16_t segment_size = 0;
+        bool has_packet = false;
+        bool truncated = false;
+    };
+
+    struct UdpGroSegment {
+        std::uint8_t* data = nullptr;
+        std::size_t size = 0;
     };
 
     struct UdpSendSlot {
@@ -24,6 +40,23 @@ export namespace platform {
 
     // Best-effort SO_RCVBUF / SO_SNDBUF sizing for high-throughput UDP sockets.
     auto tune_udp_buffers(int fd, std::size_t target_bytes = 4 * 1024 * 1024) noexcept -> void;
+
+    // Best-effort Linux SOL_UDP / UDP_GRO receive coalescing opt-in.
+    // Once this returns true for `fd`, ALL subsequent reads on `fd` MUST use
+    // recv_udp_gro() so coalesced super-datagrams are parsed via UDP_GRO cmsg.
+    [[nodiscard]] auto enable_udp_gro(int fd) noexcept -> bool;
+
+    // Non-blocking recvmsg(MSG_DONTWAIT | MSG_TRUNC) reading up to buffer.size()
+    // bytes and extracting SOL_UDP / UDP_GRO segment_size (0 if uncoalesced).
+    // On EAGAIN/EWOULDBLOCK returns has_packet == false; a 0-byte datagram
+    // returns has_packet == true with received == 0.
+    [[nodiscard]] auto recv_udp_gro(int fd, std::span<std::uint8_t> buffer) noexcept
+        -> std::expected<UdpGroDatagram, std::error_code>;
+
+    // Splits a received GRO payload in exact wire order, advancing `offset` and
+    // emitting up to `out.size()` contiguous segments (handles 0-byte datagrams).
+    [[nodiscard]] auto split_udp_gro(std::span<std::uint8_t> payload, std::uint16_t segment_size,
+        std::size_t& offset, std::span<UdpGroSegment> out) noexcept -> std::size_t;
 
     // Ready-only batch receive (never waits for full batch): drains up to
     // min(slots.size(), kUdpBatchMax) already-queued datagrams in one syscall.

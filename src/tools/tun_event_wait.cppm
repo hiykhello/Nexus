@@ -14,6 +14,7 @@ module;
 
 export module cli.tun_event_wait;
 import std;
+import containers.flat_hash_map;
 import capy;
 import corosio;
 import udp;
@@ -47,7 +48,7 @@ export namespace cli::tun_enabled {
         mutable std::atomic_bool wake_written_{false};
 #if defined(__linux__)
         int udp_ep_ = -1;
-        std::unordered_map<int, UdpWatchKey> udp_map_;
+        containers::FlatHashMap<int, UdpWatchKey> udp_map_;
 #endif
 
         static auto wait_once(std::shared_ptr<SharedState> st, std::size_t idx) -> capy::task<> {

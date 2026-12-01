@@ -96,7 +96,11 @@ namespace relay::vless_xhttp {
 
     inline auto request_head(xhttp::Request const& request, std::string_view authority,
                              std::optional<std::size_t> length, bool close) -> std::string {
-        std::string wire(request.method);
+        std::size_t total = request.method.size() + request.target.size() + authority.size() + 64;
+        for (auto const& [name, value] : request.fields) total += name.size() + value.size() + 4;
+        std::string wire;
+        wire.reserve(total);
+        wire += request.method;
         wire += ' '; wire += request.target; wire += " HTTP/1.1\r\nHost: "; wire += authority;
         if (close) wire += "\r\nConnection: close";
         for (auto const& [name, value] : request.fields) {
@@ -125,6 +129,7 @@ namespace relay::vless_xhttp {
                     auto size = std::min(output.size(), payload_.size() - delivered_);
                     std::copy_n(payload_.begin() + delivered_, size, output.begin());
                     delivered_ += size;
+                    if (delivered_ == payload_.size()) { payload_.clear(); delivered_ = 0; }
                     co_return size;
                 }
                 if (complete_) co_return 0;

@@ -71,7 +71,7 @@ namespace relay::vless_xhttp {
         corosio::udp_socket socket_;
         corosio::endpoint local_;
         std::optional<corosio::endpoint> peer_;
-        std::optional<Bundle> bundle_;
+        std::unique_ptr<Bundle> bundle_;
         Factory factory_;
         Port port_{factory_};
         Driver driver_{socket_, port_};
@@ -118,7 +118,7 @@ namespace relay::vless_xhttp {
             if (now >= deadline) return false;
             auto timeout = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline - now).count();
             settings->handshake_timeout = std::min(settings->handshake_timeout, static_cast<std::uint64_t>(timeout));
-            bundle_.emplace(std::move(*tls), port_.registry(), *owner, driver_.changed(), local_, profile_.transport().native_bytes);
+            bundle_ = std::make_unique<Bundle>(std::move(*tls), port_.registry(), *owner, driver_.changed(), local_, profile_.transport().native_bytes);
             q::ngtcp2_cid source{}, destination{};
             q::ngtcp2_cid_init(&source, src_bytes.data(), src_bytes.size());
             q::ngtcp2_cid_init(&destination, dst_bytes.data(), dst_bytes.size());
@@ -197,8 +197,12 @@ namespace relay::vless_xhttp {
         }
         auto open(xhttp::Request const& request, Peer const& peer, http2::BodyView body, Clock::time_point until)
             -> capy::task<std::optional<Ticket>> {
-            std::vector<h3::nghttp3_nv> fields{h3_field(":method", request.method), h3_field(":scheme", "https"),
-                h3_field(":path", request.target), h3_field(":authority", peer.endpoint.authority)};
+            std::vector<h3::nghttp3_nv> fields;
+            fields.reserve(5 + request.fields.size());
+            fields.push_back(h3_field(":method", request.method));
+            fields.push_back(h3_field(":scheme", "https"));
+            fields.push_back(h3_field(":path", request.target));
+            fields.push_back(h3_field(":authority", peer.endpoint.authority));
             for (auto const& [name, value] : request.fields) fields.push_back(h3_field(name, value));
             auto length = std::to_string(body.bytes.size());
             if (body.end_stream && request.method == "POST") fields.push_back(h3_field("content-length", length));

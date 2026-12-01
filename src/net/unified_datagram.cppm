@@ -85,6 +85,13 @@ export namespace net {
             udp_.close();
         }
 
+        auto wait(corosio::wait_type w) {
+            auto aw = udp_.wait(w);
+            if (layered_) aw.ec_ = std::make_error_code(std::errc::operation_not_supported);
+            else if (!udp_.is_open()) aw.ec_ = std::make_error_code(std::errc::bad_file_descriptor);
+            return aw;
+        }
+
         auto recv_from(capy::mutable_buffer buf, corosio::endpoint& from) -> capy::task<capy::results<std::size_t>> {
             if (layered_) co_return co_await layered_->recv_from(buf, from);
             co_return co_await udp_.recv_from(buf, from);

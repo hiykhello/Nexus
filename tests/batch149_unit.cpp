@@ -18,67 +18,22 @@ namespace {
         }
     }
 
-    auto test_socks4_parser_and_kdl() -> void {
-        // Valid SOCKS4 IPv4 CONNECT: 127.0.0.1:8080 userid="alice"
-        std::vector<std::uint8_t> s4{4, 1, 0x1f, 0x90, 127, 0, 0, 1, 'a', 'l', 'i', 'c', 'e', 0};
-        auto r1 = socks5::parse_socks4_request(s4);
-        expect(r1.status == socks5::Status::accepted && r1.command == 1 && r1.address_type == 1 &&
-               r1.address_length == 4 && r1.port == 8080 && r1.consumed == s4.size() &&
-               r1.address[0] == 127 && r1.address[3] == 1, "149A: valid SOCKS4 IPv4 CONNECT");
+    auto test_socks5_rejects_legacy_version_and_kdl() -> void {
+        std::array<std::uint8_t, 9> legacy_ver{4, 1, 0x00, 0x50, 127, 0, 0, 1, 0};
+        expect(socks5::parse_greeting(legacy_ver).status == socks5::Status::invalid_version, "149A: greeting rejects ver 4");
+        expect(socks5::parse_request(legacy_ver).status == socks5::Status::invalid_version, "149A: request rejects ver 4");
 
-        // Valid SOCKS4a domain CONNECT: 0.0.0.1 + example.com:443
-        std::vector<std::uint8_t> s4a{4, 1, 0x01, 0xbb, 0, 0, 0, 1, 0};
-        std::string_view dom = "example.com";
-        s4a.insert(s4a.end(), dom.begin(), dom.end());
-        s4a.push_back(0);
-        auto r2 = socks5::parse_socks4_request(s4a);
-        expect(r2.status == socks5::Status::accepted && r2.address_type == 3 &&
-               r2.address_length == dom.size() && r2.port == 443 && r2.consumed == s4a.size(),
-               "149A: valid SOCKS4a domain CONNECT");
-
-        // Negative cases: BIND command, port 0, incomplete, bad version, oversized userid, control char domain
-        std::vector<std::uint8_t> bad_cmd{4, 2, 0x00, 0x50, 127, 0, 0, 1, 0};
-        expect(socks5::parse_socks4_request(bad_cmd).status == socks5::Status::unsupported_command, "149A: reject BIND");
-        std::vector<std::uint8_t> bad_port{4, 1, 0x00, 0x00, 127, 0, 0, 1, 0};
-        expect(socks5::parse_socks4_request(bad_port).status == socks5::Status::invalid_address, "149A: reject port 0");
-        std::vector<std::uint8_t> inc{4, 1, 0x00, 0x50, 127, 0, 0, 1};
-        expect(socks5::parse_socks4_request(inc).status == socks5::Status::incomplete, "149A: incomplete SOCKS4");
-        std::vector<std::uint8_t> big_uid(270, 'a');
-        big_uid[0] = 4; big_uid[1] = 1; big_uid[2] = 0; big_uid[3] = 80; big_uid[4] = 127; big_uid[7] = 1;
-        expect(socks5::parse_socks4_request(big_uid).status == socks5::Status::too_large, "149A: reject oversized userid");
-        std::vector<std::uint8_t> bad_dom{4, 1, 0x01, 0xbb, 0, 0, 0, 1, 0, 'a', ' ', 'b', 0};
-        expect(socks5::parse_socks4_request(bad_dom).status == socks5::Status::invalid_address, "149A: reject space in domain");
-
-        // KDL outbound socks4 / socks4a
-        auto ok_kdl = config::parse_kdl(R"(
+        auto bad_field = config::parse_kdl(R"(
             schema-version 1
             role "client"
             inbounds { inbound "local" type="socks5" { listen host="127.0.0.1" port=1080; authentication "none"; }; }
             outbounds {
                 outbound "direct" type="direct"
-                outbound "s4" type="socks4" { server host="127.0.0.1" port=1081; userid "alice"; }
-                outbound "s4a" type="socks4a" { server host="127.0.0.1" port=1082; userid "bob"; }
-                outbound "sel" type="selector" { member "s4"; member "s4a"; selected "s4"; }
+                outbound "s5" type="socks5" { server host="127.0.0.1" port=1081; userid "alice"; }
             }
-            routing { final "sel"; }
+            routing { final "s5"; }
         )");
-        expect(ok_kdl.has_value() && ok_kdl->tcp_proxy_outbounds.size() == 2 &&
-               ok_kdl->tcp_proxy_outbounds[0].config.protocol == config::TcpProxyProtocol::socks4 &&
-               ok_kdl->tcp_proxy_outbounds[0].config.username == "alice" &&
-               ok_kdl->tcp_proxy_outbounds[1].config.protocol == config::TcpProxyProtocol::socks4a,
-               "149A: parse socks4 & socks4a KDL outbounds");
-
-        auto bad_kdl = config::parse_kdl(R"(
-            schema-version 1
-            role "client"
-            inbounds { inbound "local" type="socks5" { listen host="127.0.0.1" port=1080; authentication "none"; }; }
-            outbounds {
-                outbound "direct" type="direct"
-                outbound "s4" type="socks4" { server host="127.0.0.1" port=1081; authentication { username "a"; password-file "/tmp/p"; }; }
-            }
-            routing { final "s4"; }
-        )");
-        expect(!bad_kdl.has_value(), "149A: reject password authentication on socks4");
+        expect(!bad_field.has_value(), "149A: reject unsupported userid field on socks5");
     }
 
     auto test_fixed_udp_kdl() -> void {
@@ -269,7 +224,7 @@ namespace {
 }
 
 auto main() -> int {
-    test_socks4_parser_and_kdl();
+    test_socks5_rejects_legacy_version_and_kdl();
     test_fixed_udp_kdl();
     test_protocol_gaps_kdl_and_hopping();
     test_adaptive_udp_timeout_and_dashboard_kdl();

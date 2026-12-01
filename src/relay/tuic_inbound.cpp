@@ -213,9 +213,50 @@ namespace relay {
 
         auto pump_worker(Worker& w) noexcept -> void {
             auto& ctx = w.routing.executor_context();
-            capy::run_async(ctx.get_executor(), [](auto) noexcept {}, [&](std::exception_ptr) noexcept {
-                failed_flag.store(true, std::memory_order_release);
-            })(w.listener.run());
+            bool listener_launched = false, listener_done = false;
+            struct Cleanup {
+                Impl& self;
+                Worker& w;
+                corosio::io_context& ctx;
+                bool& launched;
+                bool& done;
+                ~Cleanup() noexcept {
+                    // Stop the QUIC listener and drain its driver before routing.stop()
+                    // runs context.run(), so listener.run() cannot block shutdown.
+                    w.hooks.udp_sockets.clear();
+                    w.listener.stop();
+                    try {
+                        ctx.restart();
+                        while (!w.listener.driver_drained() || (launched && !done)) {
+                            ctx.run_for(std::chrono::milliseconds(10));
+                            w.listener.maintain();
+                        }
+                    } catch (...) {
+                        self.failed_flag.store(true, std::memory_order_release);
+                    }
+                    w.routing.stop();
+                    {
+                        std::lock_guard lock(w.hooks.mutex);
+                        for (auto const& st : w.hooks.pending_streams)
+                            if (w.hooks.active_tasks[st.session.slot] > 0) --w.hooks.active_tasks[st.session.slot];
+                        w.hooks.pending_streams.clear();
+                        w.hooks.pending_udp.clear();
+                    }
+                    try { w.listener.maintain(); }
+                    catch (...) { self.failed_flag.store(true, std::memory_order_release); }
+                }
+            } cleanup{*this, w, ctx, listener_launched, listener_done};
+            try {
+            if (!stop_flag.load(std::memory_order_acquire)) {
+                capy::run_async(ctx.get_executor(),
+                    [&](auto) noexcept { listener_done = true; },
+                    [&](std::exception_ptr) noexcept {
+                        failed_flag.store(true, std::memory_order_release);
+                        listener_done = true;
+                    })(w.listener.run());
+                listener_launched = true;
+            }
+            std::unique_ptr<std::uint8_t[]> udp_rx;
             while (!stop_flag.load(std::memory_order_acquire)) {
                 w.routing.start_pending_probe();
                 ctx.restart();
@@ -229,7 +270,22 @@ namespace relay {
                     streams.swap(w.hooks.pending_streams);
                     udps.swap(w.hooks.pending_udp);
                 }
-                for (auto& st : streams) {
+                std::size_t launched = 0;
+                struct StreamGuard {
+                    Worker& w;
+                    std::deque<TuicHooks::PendingStream>& streams;
+                    std::size_t& launched;
+                    ~StreamGuard() noexcept {
+                        if (launched >= streams.size()) return;
+                        for (std::size_t i = launched; i < streams.size(); ++i)
+                            if (auto* app = w.listener.app(streams[i].session)) app->release_stream(streams[i].stream);
+                        std::lock_guard lock(w.hooks.mutex);
+                        for (std::size_t i = launched; i < streams.size(); ++i)
+                            if (w.hooks.active_tasks[streams[i].session.slot] > 0) --w.hooks.active_tasks[streams[i].session.slot];
+                    }
+                } stream_guard{w, streams, launched};
+                for (; launched < streams.size(); ++launched) {
+                    auto& st = streams[launched];
                     capy::run_async(ctx.get_executor(), [] {}, [&](std::exception_ptr) noexcept {})(
                         handle_stream(w, st.session, st.stream, std::move(st.target)));
                 }
@@ -287,52 +343,39 @@ namespace relay {
                         entry.traffic.count(true,pkt.payload.size());
                     }
                 }
-                for (auto& [key, entry_ptr] : w.hooks.udp_sockets) {
-                    auto& entry = *entry_ptr;
-                    std::array<std::uint8_t, 65535> rx{};
-                    for (int k = 0; k < 8; ++k) {
-                        auto pkt=entry.socket.receive(rx);
-                        if (!pkt || !*pkt) break;
-                        if (!(**pkt).valid || !entry.sources.accepts((**pkt).source)) continue;
-                        auto* app = w.listener.app(entry.session);
-                        if (!app) break;
-                        tuic::TargetAddress src{};
-                        src.type = (**pkt).source.family == 4 ? tuic::AddressType::ipv4 : tuic::AddressType::ipv6;
-                        src.address = (**pkt).source.address;
-                        src.port = (**pkt).source.port;
-                        auto credit=entry.reserve(false,(**pkt).size,Clock::now());
-                        if (!credit) continue;
-                        // The stream mode can queue a prefix of the fragments
-                        // before a later fragment fails admission.
-                        if (entry.over_stream) credit->submit();
-                        if (app->send_udp(static_cast<std::uint16_t>(key & 0xffffu),src,
-                                std::span(rx).first((**pkt).size),entry.over_stream)) {
-                            credit->complete((**pkt).size);
-                            entry.touched=now;
-                            entry.traffic.count(false,(**pkt).size);
-                            w.listener.notify();
+                if (!w.hooks.udp_sockets.empty() && (udp_rx || (udp_rx.reset(new (std::nothrow) std::uint8_t[65535]), udp_rx))) {
+                    auto rx = std::span<std::uint8_t>(udp_rx.get(), 65535);
+                    for (auto& [key, entry_ptr] : w.hooks.udp_sockets) {
+                        auto& entry = *entry_ptr;
+                        for (int k = 0; k < 8; ++k) {
+                            auto pkt=entry.socket.receive(rx);
+                            if (!pkt || !*pkt) break;
+                            if (!(**pkt).valid || !entry.sources.accepts((**pkt).source)) continue;
+                            auto* app = w.listener.app(entry.session);
+                            if (!app) break;
+                            tuic::TargetAddress src{};
+                            src.type = (**pkt).source.family == 4 ? tuic::AddressType::ipv4 : tuic::AddressType::ipv6;
+                            src.address = (**pkt).source.address;
+                            src.port = (**pkt).source.port;
+                            auto credit=entry.reserve(false,(**pkt).size,Clock::now());
+                            if (!credit) continue;
+                            // The stream mode can queue a prefix of the fragments
+                            // before a later fragment fails admission.
+                            if (entry.over_stream) credit->submit();
+                            if (app->send_udp(static_cast<std::uint16_t>(key & 0xffffu),src,
+                                    rx.first((**pkt).size),entry.over_stream)) {
+                                credit->complete((**pkt).size);
+                                entry.touched=now;
+                                entry.traffic.count(false,(**pkt).size);
+                                w.listener.notify();
+                            }
                         }
                     }
                 }
             }
-            // Stop the QUIC listener and drain its driver before routing.stop()
-            // runs context.run(), so listener.run() cannot block shutdown.
-            w.hooks.udp_sockets.clear();
-            w.listener.stop();
-            ctx.restart();
-            while (!w.listener.driver_drained()) {
-                ctx.run_for(std::chrono::milliseconds(10));
-                w.listener.maintain();
+            } catch (...) {
+                failed_flag.store(true, std::memory_order_release);
             }
-            w.routing.stop();
-            {
-                std::lock_guard lock(w.hooks.mutex);
-                for (auto const& st : w.hooks.pending_streams)
-                    if (w.hooks.active_tasks[st.session.slot] > 0) --w.hooks.active_tasks[st.session.slot];
-                w.hooks.pending_streams.clear();
-                w.hooks.pending_udp.clear();
-            }
-            w.listener.maintain();
         }
     };
 

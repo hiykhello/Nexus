@@ -139,6 +139,7 @@ export namespace cli::run_detail {
                 config = config::reselect_outbounds(*config, wanted);
                 if (!config) return std::unexpected(std::move(config.error()));
             }
+            if (auto ok = validate_client_only_config(*config); !ok) return std::unexpected(std::move(ok.error()));
             bool next_active_groups = std::ranges::any_of(config->selectors, [](auto const& g) {
                 return g.mode == config::OutboundGroupMode::fallback || g.mode == config::OutboundGroupMode::url_test ||
                     !g.probe.url.empty();

@@ -46,7 +46,7 @@ Capy 的任务与缓冲区、Corosio 的网络对象及两者的关系可参考[
 
 ## 已验证的 Glaze 最小示例
 
-项目从 `hiykhello/glaze-kdl` 固定提交 `4e3230a6c1a3e665a6d81ca18e804291f894e876`（见 `3rdparty/mcpp-pins.json`）通过项目内 recipe 安装头文件。下列代码摘取其实验的接口；省略了用于触发增量构建的测试常量。`module;` 后的头文件处于 global module fragment，`using` 显式把选定名称导出到 Nexus 命名空间，并非导出整个 `glz` 命名空间。
+项目从 `hiykhello/glaze-kdl` 固定提交 `4e3230a6c1a3e665a6d81ca18e804291f894e876`（见 `3rdparty/mcpp-index` 与 `mcpp.lock`）通过项目内 recipe 安装头文件。下列代码摘取其实验的接口；省略了用于触发增量构建的测试常量。`module;` 后的头文件处于 global module fragment，`using` 显式把选定名称导出到 Nexus 命名空间，并非导出整个 `glz` 命名空间。
 
 ```cpp
 // 3rdparty/modules/glaze.cppm

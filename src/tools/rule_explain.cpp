@@ -1,4 +1,5 @@
 import std;
+import cli.proxy_listener;
 import cli.proxy_providers;
 import cli.route_files;
 import cli.rule_explain_query;
@@ -405,6 +406,7 @@ auto nexus_check(int argc,char** argv) -> int {
     if (!expanded) return fail(expanded.error());
     auto cfg=config::parse_kdl(expanded->expanded_kdl);
     if (!cfg) return fail(cfg.error());
+    if (auto ok=cli::run_detail::validate_client_only_config(*cfg); !ok) return fail(ok.error());
 #ifndef NEXUS_ENABLE_NTP
     if (cfg->ntp) return fail("NTP is not available in this build");
 #endif

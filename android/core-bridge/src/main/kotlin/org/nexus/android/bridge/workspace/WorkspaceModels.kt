@@ -61,7 +61,7 @@ data class NodeMultiplexConfig(
     val padding: Boolean = false,
 ) {
     companion object {
-        val SUPPORTED_PROTOCOLS: List<String> = listOf("h2mux", "smux-v2", "smux-v1")
+        val SUPPORTED_PROTOCOLS: List<String> = listOf("h2mux", "smux-v2")
     }
 }
 

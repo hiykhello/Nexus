@@ -12,6 +12,7 @@ module;
 #include <boost/corosio/timeout.hpp>
 module relay;
 import std;
+import containers.flat_hash_map;
 import proxy.v4;
 import config;
 import crypto;
@@ -353,9 +354,9 @@ namespace relay {
             };
 
             std::mutex mutex;
-            std::unordered_map<io::io_context*, std::shared_ptr<Host>> hosts;
+            containers::FlatHashMap<io::io_context*, std::shared_ptr<Host>> hosts;
             std::vector<std::pair<io::io_context*, std::shared_ptr<Host>>> retired;
-            std::unordered_set<io::io_context*> stopping;
+            containers::FlatHashMap<io::io_context*, std::uint8_t> stopping;
 
             ~WgProfile() { private_key.clear(); }
 
@@ -458,7 +459,7 @@ namespace relay {
             }, std::nullopt, cfg.tcp_options.configured()};
         factory.stop_context = [profile](io::io_context& ctx) noexcept {
             std::lock_guard lock(profile->mutex);
-            try { profile->stopping.insert(&ctx); } catch (...) {}
+            try { profile->stopping.try_emplace(&ctx, std::uint8_t{}); } catch (...) {}
             if (auto it = profile->hosts.find(&ctx); it != profile->hosts.end() && it->second) it->second->stop();
             for (auto const& [c, h] : profile->retired) if (c == &ctx && h) h->stop();
         };

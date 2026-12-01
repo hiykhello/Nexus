@@ -5,7 +5,7 @@
 | 协议或入口 | 方向与承载 | 认证、解析与路由 | 构建特性与适用边界 |
 | --- | --- | --- | --- |
 | Direct / Block | IPv4/IPv6 TCP、UDP 出站 | Direct 支持接口绑定、双栈源地址、mark、`netns`、`protect-path`、TFO、MPTCP 及候选网络回退；Block 终止路由。 | 基础图。完整拨号字段语义见 [配置规范](../configuration/spec.md)。 |
-| SOCKS / Mixed | SOCKS4/4a/5 TCP 与 SOCKS5 UDP ASSOCIATE 入出站；Mixed 同时处理 SOCKS5 与 HTTP。 | 回环可显式无认证或用户名密码；出站支持具名 bootstrap 与 TCP/UDP detour。 | 基础图。 |
+| SOCKS / Mixed | SOCKS5 TCP 与 SOCKS5 UDP ASSOCIATE 入出站；Mixed 同时处理 SOCKS5 与 HTTP。 | 回环可显式无认证或用户名密码；出站支持具名 bootstrap 与 TCP/UDP detour。 | 基础图。 |
 | HTTP / 固定目的 | HTTP/1.1 CONNECT 与正向代理入出站（含上游 TLS 与 H2/H3 代理）；固定目的 TCP/UDP 入站。 | 支持 Basic 认证、16 KiB 头上限（`431`）与有序路由。 | 基础图，`http-connect-tls` 开启上游 TLS；现代 H2/H3 代理与 `naive` 见下。 |
 | NaiveProxy / SSH | NaiveProxy 双向 H2/H3 `CONNECT`（含双向 padding）；SSHv2 `direct-tcpip` 多路复用出站。 | Naive 复用自研 TLS/uTLS 与 `nghttp2`/`nghttp3`；SSH 支持 `curve25519-sha256`、AEAD 与严格 HostKey 校验。 | `naive`、`ssh`。 |
 | Shadowsocks 2022 | TCP 入出站、原生 UDP、流内 UoT。 | 2022 方法、抗重放状态、UDP EIH 与数据报下层。 | `ss2022`。经典 Shadowsocks 与 SSR 在排除范围。 |

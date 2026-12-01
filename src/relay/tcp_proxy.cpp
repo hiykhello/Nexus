@@ -1,4 +1,4 @@
-// Non-TLS TCP proxy outbound implementation (SOCKS4/4a/5 and plain HTTP CONNECT).
+// Non-TLS TCP proxy outbound implementation (SOCKS5 and plain HTTP CONNECT).
 module relay;
 import :tcp_proxy_impl;
 import std;

@@ -131,6 +131,42 @@ namespace relay::vless_xhttp {
         }
     };
 
+    template<class Incoming>
+    [[gnu::noinline]] auto serve_xhttp_ordered_tcp(Session& session, corosio::io_context& context,
+        socks5::Request const& target, Incoming& incoming, Clock::time_point deadline) -> capy::task<bool> {
+        OrderedTcpRequest route;
+        if (!route.prepare(session, target)) co_return false;
+        std::unique_ptr<std::uint8_t[]> sniff_buf(new (std::nothrow) std::uint8_t[2 * 16640]);
+        if (!sniff_buf) co_return false;
+        sniff::TcpSniffer sniffer({sniff_buf.get(), 16640}, {sniff_buf.get() + 16640, 16640});
+        rules::ProgramCursor cursor;
+        auto const& ordered = *session.ordered_tcp;
+        auto sniff_fn = +[](void* ctx, sniff::TcpSniffer& sn, Clock::time_point lim) -> capy::task<sniff::TcpReadResult> {
+            auto& inc = *static_cast<Incoming*>(ctx);
+            std::array<std::uint8_t, 4096> buf{};
+            for (;;) {
+                auto st = sn.limit();
+                if (st.status != sniff::TcpStatus::need_more) co_return {sniff::TcpReadStop::classified, st, {}};
+                if (Clock::now() >= lim) co_return {sniff::TcpReadStop::deadline, st, {}};
+                auto r = co_await inc.read_sniff(std::span(buf).first(std::min(buf.size(), sn.remaining())), lim);
+                if (!r) {
+                    if (r.error() == vless::detail::TlsInboundError::timeout) co_return {sniff::TcpReadStop::deadline, sn.current(), {}};
+                    co_return {sniff::TcpReadStop::io_error, sn.current(), std::make_error_code(std::errc::io_error)};
+                }
+                if (!*r) co_return {sniff::TcpReadStop::eof, sn.finish(), {}};
+                auto fed = sn.feed(std::span(buf).first(*r));
+                if (fed.consumed != *r) co_return {sniff::TcpReadStop::io_error, fed, std::make_error_code(std::errc::protocol_error)};
+            }
+        };
+        auto res = co_await execute_ordered_tcp(session, context, ordered.program, cursor, route.input, sniffer,
+            route.candidates, route.endpoints, ordered.fallback,
+            std::min(deadline, Clock::now() + ordered.sniff_timeout), deadline, ordered.unknown_policy, &incoming, sniff_fn);
+        if (session.closed || res.stop != sniff::RouteTcpStop::terminal || res.code) co_return false;
+        if (!co_await incoming.complete_dial(true, deadline)) co_return false;
+        sniff::TcpReplay replay(res.first_sent ? std::span<std::uint8_t const>{} : sniffer.wire());
+        co_return co_await replay_ordered_tcp(session, replay, deadline);
+    }
+
     template<class Stream>
     auto payload(Session& session, corosio::io_context& context, rules::RouteProgram const& policy,
                  InboundProfile const& profile, Stream& stream, Clock::time_point deadline) -> capy::task<capy::results<>> {
@@ -169,36 +205,7 @@ namespace relay::vless_xhttp {
         std::ranges::copy(request.address, target.address.begin());
         session.begin_traffic(TrafficProtocol::vless, target.port);
         if (session.ordered_tcp) {
-            OrderedTcpRequest route;
-            if (!route.prepare(session, target)) co_return capy::results<>{};
-            std::array<std::uint8_t, 16640> wire{}, scratch{};
-            sniff::TcpSniffer sniffer(wire, scratch); rules::ProgramCursor cursor;
-            auto const& ordered = *session.ordered_tcp;
-            using Inc = decltype(incoming);
-            auto sniff_fn = +[](void* ctx, sniff::TcpSniffer& sn, Clock::time_point lim) -> capy::task<sniff::TcpReadResult> {
-                auto& inc = *static_cast<Inc*>(ctx);
-                std::array<std::uint8_t, 4096> buf{};
-                for (;;) {
-                    auto st = sn.limit();
-                    if (st.status != sniff::TcpStatus::need_more) co_return {sniff::TcpReadStop::classified, st, {}};
-                    if (Clock::now() >= lim) co_return {sniff::TcpReadStop::deadline, st, {}};
-                    auto r = co_await inc.read_sniff(std::span(buf).first(std::min(buf.size(), sn.remaining())), lim);
-                    if (!r) {
-                        if (r.error() == vless::detail::TlsInboundError::timeout) co_return {sniff::TcpReadStop::deadline, sn.current(), {}};
-                        co_return {sniff::TcpReadStop::io_error, sn.current(), std::make_error_code(std::errc::io_error)};
-                    }
-                    if (!*r) co_return {sniff::TcpReadStop::eof, sn.finish(), {}};
-                    auto fed = sn.feed(std::span(buf).first(*r));
-                    if (fed.consumed != *r) co_return {sniff::TcpReadStop::io_error, fed, std::make_error_code(std::errc::protocol_error)};
-                }
-            };
-            auto res = co_await execute_ordered_tcp(session, context, ordered.program, cursor, route.input, sniffer,
-                route.candidates, route.endpoints, ordered.fallback,
-                std::min(deadline, Clock::now() + ordered.sniff_timeout), deadline, ordered.unknown_policy, &incoming, sniff_fn);
-            if (session.closed || res.stop != sniff::RouteTcpStop::terminal || res.code) co_return capy::results<>{};
-            if (!co_await incoming.complete_dial(true, deadline)) co_return capy::results<>{};
-            sniff::TcpReplay replay(res.first_sent ? std::span<std::uint8_t const>{} : sniffer.wire());
-            if (!co_await replay_ordered_tcp(session, replay, deadline)) co_return capy::results<>{};
+            if (!co_await serve_xhttp_ordered_tcp(session, context, target, incoming, deadline)) co_return capy::results<>{};
         } else {
             auto dialed = session.datagram_source ?
                 co_await dial_destination(session, context, policy, target, *session.datagram_source, deadline) :
@@ -234,8 +241,11 @@ namespace relay::vless_xhttp {
     inline auto response_head(InboundProfile const& profile, std::string_view status, bool stream, bool close) -> std::optional<std::string> {
         auto random = entropy();
         if (!random) return {};
-        std::string head = "HTTP/1.1 "; head += status;
-        head += "\r\nX-Padding: "; head += xhttp::padding_bytes(profile.transport.padding, *random);
+        auto padding = xhttp::padding_bytes(profile.transport.padding, *random);
+        std::string head;
+        head.reserve(140 + status.size() + padding.size());
+        head += "HTTP/1.1 "; head += status;
+        head += "\r\nX-Padding: "; head += padding;
         if (stream) head += "\r\nTransfer-Encoding: chunked\r\nX-Accel-Buffering: no\r\nCache-Control: no-store";
         else head += "\r\nContent-Length: 0";
         if (close) head += "\r\nConnection: close";

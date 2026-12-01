@@ -113,17 +113,6 @@ namespace relay::tcp_proxy_detail {
         }
 
         auto connect_domain(std::string_view domain, std::uint16_t port, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
-            if (profile_.protocol == config::TcpProxyProtocol::socks4) {
-                DnsSlot target_dns;
-                auto eps = co_await resolve_local_owned(session_, context_, target_dns, std::string(domain), port, deadline);
-                if (canceled_ || session_.closed) co_return TunnelConnectResult::failed;
-                if (!eps) co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
-                for (auto const& ep : *eps) {
-                    if (ep.address().is_v4() && valid_destination(ep))
-                        co_return co_await connect_until(ep, deadline, {});
-                }
-                co_return TunnelConnectResult::failed;
-            }
             co_return co_await connect_until(corosio::endpoint(corosio::ipv4_address{}, port), deadline, domain);
         }
 
@@ -150,9 +139,6 @@ namespace relay::tcp_proxy_detail {
                 if (profile_.protocol == config::TcpProxyProtocol::socks5) {
                     auto result = co_await socks5_command(*transport_->stream, profile_, target, false, deadline, domain);
                     accepted = result.has_value();
-                } else if (profile_.protocol == config::TcpProxyProtocol::socks4 ||
-                           profile_.protocol == config::TcpProxyProtocol::socks4a) {
-                    accepted = co_await socks4_command(*transport_->stream, profile_, target, deadline, domain);
                 } else if (profile_.tls_profile) {
                     if constexpr (TlsOps::supported) {
                         Socket* raw_socket = nullptr;
@@ -329,13 +315,11 @@ namespace relay::tcp_proxy_detail {
             return std::unexpected("invalid TCP proxy outbound options");
         if (config.bootstrap_index && (!dns_routing || *config.bootstrap_index >= dns_routing->resolver_count()))
             return std::unexpected("invalid TCP proxy bootstrap resolver");
-        auto is_socks4 = config.protocol == config::TcpProxyProtocol::socks4 || config.protocol == config::TcpProxyProtocol::socks4a;
-        if (config.protocol != config::TcpProxyProtocol::socks5 && (config.udp || (config.protocol != config::TcpProxyProtocol::http_connect && !is_socks4)))
+        if (config.protocol != config::TcpProxyProtocol::socks5 && (config.udp || config.protocol != config::TcpProxyProtocol::http_connect))
             return std::unexpected("invalid TCP proxy outbound protocol");
         if (config.tls && config.protocol != config::TcpProxyProtocol::http_connect)
             return std::unexpected("TLS is supported on HTTP CONNECT outbounds");
-        if (config.username.size() > 255 || (!is_socks4 && config.username.empty() != config.password_file.empty()) ||
-            (is_socks4 && !config.password_file.empty()) ||
+        if (config.username.size() > 255 || config.username.empty() != config.password_file.empty() ||
             std::ranges::any_of(config.username, [](unsigned char c) { return c < 32 || c == 127; }) ||
             (config.protocol == config::TcpProxyProtocol::http_connect && config.username.contains(':')))
             return std::unexpected("invalid TCP proxy authentication");

@@ -8,17 +8,17 @@ import cli.tuic_disabled;
 import cli.tun_enabled;
 import cli.tun_disabled;
 namespace cli {
-#ifdef NEXUS_ENABLE_MASQUE
+#if defined(NEXUS_ENABLE_MASQUE) && !defined(NEXUS_CLIENT_ONLY)
 using SelectedMasqueRuntime=masque_enabled::Runtime;
 #else
 using SelectedMasqueRuntime=masque_disabled::Runtime;
 #endif
-#ifdef NEXUS_ENABLE_HY2
+#if defined(NEXUS_ENABLE_HY2) && !defined(NEXUS_CLIENT_ONLY)
 using SelectedHy2Runtime=hy2_enabled::Runtime;
 #else
 using SelectedHy2Runtime=hy2_disabled::Runtime;
 #endif
-#ifdef NEXUS_ENABLE_TUIC
+#if defined(NEXUS_ENABLE_TUIC) && !defined(NEXUS_CLIENT_ONLY)
 using SelectedTuicRuntime=tuic_enabled::Runtime;
 #else
 using SelectedTuicRuntime=tuic_disabled::Runtime;

@@ -1,5 +1,6 @@
 export module relay.vless_mux;
 import std;
+import containers.flat_id_map;
 import xudp;
 import xudp.server_io;
 import xudp.server_direct;
@@ -20,7 +21,7 @@ export namespace relay::vless_mux {
             TrafficRegistration traffic;
         };
         Session& owner_;
-        std::vector<Flow> flows_;
+        containers::FlatIdMap<std::uint16_t, Flow> flows_;
     public:
         explicit FlowAccounting(Session& owner) : owner_(owner) {}
         auto opened(xudp::ServerToken token,xudp::Address const& target) -> bool {
@@ -31,20 +32,19 @@ export namespace relay::vless_mux {
             if (owner_.principal && !principal) return false;
             if (!lease && !principal) return true;
             auto traffic=owner_.track_child_traffic(TrafficProtocol::xudp,ConnectPath::datagrams,target.port,true);
-            flows_.push_back({token,std::move(principal),std::move(lease),std::move(traffic)});
+            flows_.erase(token.id);
+            flows_.try_emplace(token.id,Flow{token,std::move(principal),std::move(lease),std::move(traffic)});
             return true;
         }
         auto close_requested() const noexcept -> std::optional<xudp::ServerToken> {
-            auto flow=std::ranges::find_if(flows_,[](auto const& item) {return item.traffic.close_requested();});
-            if (flow==flows_.end()) return {};
-            return flow->token;
+            for (auto const& [id, flow] : flows_) if (flow.traffic.close_requested()) return flow.token;
+            return {};
         }
         auto retired(xudp::ServerToken token) noexcept -> void {
-            std::erase_if(flows_,[&](Flow const& flow) {return flow.token==token;});
+            if (auto it=flows_.find(token.id); it!=flows_.end() && it->second.token==token) flows_.erase(it);
         }
         auto delivered(xudp::ServerToken token,bool upstream,std::size_t size) noexcept -> void {
-            auto flow=std::ranges::find(flows_,token,&Flow::token);
-            if (flow!=flows_.end()) flow->traffic.count(upstream,size);
+            if (auto it=flows_.find(token.id); it!=flows_.end() && it->second.token==token) it->second.traffic.count(upstream,size);
         }
         auto reserve(bool upstream,std::size_t size) {
             return owner_.reserve_principal_datagram(upstream,size);

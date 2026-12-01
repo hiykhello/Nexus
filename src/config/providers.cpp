@@ -272,10 +272,9 @@ namespace config {
             } else if (*t == "snell" && out.snell_outbounds.size() < max_tunnel_outbounds) {
                 auto p = parse_snell_outbound(ob); if (!p) return std::unexpected(p.error());
                 out.snell_outbounds.push_back({*n, std::move(*p)});
-            } else if ((*t == "socks5" || *t == "http-connect" || *t == "socks4" || *t == "socks4a") &&
+            } else if ((*t == "socks5" || *t == "http-connect") &&
                        out.tcp_proxy_outbounds.size() < max_tunnel_outbounds) {
-                auto proto = *t == "socks5" ? TcpProxyProtocol::socks5 : *t == "socks4" ? TcpProxyProtocol::socks4 :
-                    *t == "socks4a" ? TcpProxyProtocol::socks4a : TcpProxyProtocol::http_connect;
+                auto proto = *t == "socks5" ? TcpProxyProtocol::socks5 : TcpProxyProtocol::http_connect;
                 auto p = parse_tcp_proxy_outbound(ob, proto); if (!p) return std::unexpected(p.error());
                 out.tcp_proxy_outbounds.push_back({*n, std::move(*p)});
             } else if (*t == "shadowtls" && out.shadowtls_outbounds.size() < max_tunnel_outbounds) {

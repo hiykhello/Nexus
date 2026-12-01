@@ -59,11 +59,12 @@ export namespace tuic::detail {
     struct UniInput {
         template<class App, class StreamState>
         static auto handle_complete(App& app, StreamState& s) -> int {
-            if (s.rx.size() < 2 || s.rx[0] != version) return ngtcp2::err_callback_failure;
-            auto cmd = s.rx[1];
+            auto raw = s.rx.span();
+            if (raw.size() < 2 || raw[0] != version) return ngtcp2::err_callback_failure;
+            auto cmd = raw[1];
             if (cmd == static_cast<std::uint8_t>(Command::authenticate)) {
                 if (!app.server_ || app.authenticated_) return 0;
-                auto auth = decode_authenticate(s.rx);
+                auto auth = decode_authenticate(raw);
                 if (!auth) return ngtcp2::err_callback_failure;
                 auto exp = app.tls_.exporter_master();
                 if (!exp) return ngtcp2::err_callback_failure;
@@ -118,13 +119,13 @@ export namespace tuic::detail {
             }
             if (!app.authenticated_) {
                 if (app.server_ && !app.auth_failed_ && cmd == static_cast<std::uint8_t>(Command::packet)) {
-                    (void)app.early_.buffer_server_uni_packet(s.rx);
+                    (void)app.early_.buffer_server_uni_packet(raw);
                     return 0;
                 }
                 return ngtcp2::err_callback_failure;
             }
             if (cmd == static_cast<std::uint8_t>(Command::dissociate)) {
-                auto dissoc = decode_dissociate(s.rx);
+                auto dissoc = decode_dissociate(raw);
                 if (!dissoc) return ngtcp2::err_callback_failure;
                 app.defrag_.clear_association(*dissoc);
                 app.hooks_.udp_dissociate(*dissoc);
@@ -132,7 +133,7 @@ export namespace tuic::detail {
                 return 0;
             }
             if (cmd == static_cast<std::uint8_t>(Command::packet)) {
-                return app.process_packet_wire(s.rx, true);
+                return app.process_packet_wire(raw, true);
             }
             return ngtcp2::err_callback_failure;
         }

@@ -13,8 +13,7 @@ Nexus/
 ├── 3rdparty/
 │   ├── modules/              # 第三方 C++26 无前缀模块封装（capy/corosio/glaze/boringssl/blake3/nghttp2/ngtcp2/nghttp3）
 │   ├── patches/              # 固定上游补丁（如 corosio 精确补丁）
-│   ├── mcpp-index/           # 本地 mcpp xpkg 包索引覆盖（Linux / macOS / Windows 多平台元数据）
-│   └── mcpp-pins.json        # 固定第三方依赖归档与校验清单
+│   └── mcpp-index/           # 本地 mcpp xpkg 包索引覆盖（Linux / macOS / Windows 多平台元数据与固定 SHA-256）
 ├── src/                      # 内核工作区源码与叶子基础包（均无 namespace = "nexus" 前缀）
 │   ├── containers/           # containers（containers.*：inplace_vector/byte_ring/ring_queue/cache_index）
 │   ├── functional/           # functional（functional：function_ref/move_only_function/copyable_function）
@@ -65,4 +64,4 @@ Nexus/
 1. **依赖单向化**：叶子基础包（`containers`、`functional`、`utility`、`encoding`）仅向 `platform`、核心域包与测试单向输出；`crypto` 仅被 `tls` 和协议内部依赖，不向上泄漏底层头文件或宏定义。
 2. **禁止跨包直含内部源码**：各子包通过各自 `mcpp.toml` 声明的命名模块接口交互，禁止通过相对路径直接将其他目录的 `.cppm`/`.hpp` 加入 `sources` 或使用 `#include`。
 3. **平台条件编译隔离**：Windows/Darwin/iOS/Linux 专属实现通过 `[target.'cfg(...)'.build]` 在 `src/platform/mcpp.toml`、`src/dns/mcpp.toml`、`src/crypto/mcpp.toml` 与根 `mcpp.toml` 中分拆，避免平台 API 与链接选项污染其他端。
-4. **构建与依赖锁定守卫**：依赖变更后通过 `tests/mcpp_pinned_deps.py` 与 `tests/mcpp_sidecar_isolation.py` 验证固定归档、模块接口、生成源码列表与 `profile-sidecar`/`profile-embedded` 特性隔离边界。
+4. **构建与依赖锁定守卫**：依赖变更后通过原生 `mcpp --locked` 与 `tests/mcpp_sidecar_isolation.py` 验证固定归档、模块接口、生成源码列表与 `profile-sidecar`/`profile-embedded` 特性隔离边界。

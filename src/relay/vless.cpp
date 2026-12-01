@@ -474,6 +474,7 @@ namespace relay {
         }, std::nullopt, tcp_options.configured() || fast_open};
         factory.packet_dual_family = packetaddr;
         factory.packet_fixed_peer = fixed_udp;
+        factory.pinned_egress = PinnedEgress::from(tcp_options.binding);
         return factory;
     }
 }

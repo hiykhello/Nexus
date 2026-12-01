@@ -199,4 +199,5 @@ namespace relay {
 
     auto Server::drain_xhttp3() noexcept -> void {if (xhttp3_inbound) xhttp3_inbound->drain();}
     auto Server::stop_xhttp3() noexcept -> void {if (xhttp3_inbound) xhttp3_inbound->stop();}
+    auto Server::xhttp3_drained() const noexcept -> bool {return !xhttp3_inbound || xhttp3_inbound->drained();}
 }

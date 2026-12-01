@@ -1,5 +1,6 @@
 export module tailscale.multi_worker;
 import std;
+import containers.flat_hash_map;
 import tailscale.magic_dns;
 
 export namespace tailscale {
@@ -107,7 +108,7 @@ export namespace tailscale {
         std::optional<std::uint64_t> device_generation_;
         std::uint64_t revision_ = 0;
         PacketRing outbound_;
-        std::unordered_map<FlowKey, std::size_t, FlowKeyHash> flow_owner_;
+        containers::FlatHashMap<FlowKey, std::size_t, FlowKeyHash> flow_owner_;
         std::deque<FlowKey> flow_order_;
         std::shared_ptr<magic_dns::Resolver> magic_dns_;
         std::atomic_bool failed_{false};

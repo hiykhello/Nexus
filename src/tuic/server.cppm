@@ -106,7 +106,7 @@ export namespace tuic {
             std::optional<quic::RetryClaims> permit;
             bool direct_admit = false;
             std::optional<ControlFailure> error;
-            std::array<std::optional<Bundle>, Sessions> bundles;
+            std::array<std::unique_ptr<Bundle>, Sessions> bundles;
 
             explicit Factory(Listener& owner) noexcept : listener(owner) {}
 
@@ -165,7 +165,7 @@ export namespace tuic {
                                 listener.options_.zero_rtt_handshake, {}, listener.ech_keys_)
                             : std::unexpected(tls::PskError::invalid_input));
                     if (!server_tls) return std::unexpected(n::err_callback_failure);
-                    entry.emplace(listener, reg, owner, peer, std::move(*server_tls));
+                    entry = std::make_unique<Bundle>(listener, reg, owner, peer, std::move(*server_tls));
 #else
                     std::optional<tls::ServerCredential> dyn_cred;
                     if (listener.atomic_credential_) {
@@ -173,7 +173,7 @@ export namespace tuic {
                         if (!cur) return std::unexpected(n::err_callback_failure);
                         dyn_cred.emplace(std::move(*cur));
                     } else if (!listener.credential_) return std::unexpected(n::err_callback_failure);
-                    entry.emplace(listener, reg, owner, peer, std::move(dyn_cred));
+                    entry = std::make_unique<Bundle>(listener, reg, owner, peer, std::move(dyn_cred));
 #endif
                     n::ngtcp2_settings settings{};
                     n::ngtcp2_transport_params params{};
@@ -235,7 +235,7 @@ export namespace tuic {
         Factory factory_{*this};
         Port port_{factory_};
         Driver driver_{socket_, port_};
-        bool run_started_ = false;
+        bool run_started_ = false, run_finished_ = false, stop_requested_ = false;
 
     public:
         Listener(corosio::io_context& ctx, tls::ServerCredential const* cred,
@@ -282,12 +282,30 @@ export namespace tuic {
         auto changed() noexcept -> capy::async_event& { return driver_.changed(); }
         auto notify() noexcept -> void { driver_.notify(); }
         auto running() const noexcept -> bool { return driver_.running(); }
-        auto driver_drained() const noexcept -> bool { return !run_started_ || driver_.drained(); }
+        auto driver_drained() const noexcept -> bool { return !run_started_ || run_finished_ || driver_.drained(); }
         auto drained() const noexcept -> bool { return port_.drained(); }
         auto maintain() noexcept -> void { port_.maintain(); }
         auto start() -> void { driver_.notify(); }
-        auto run() -> auto { run_started_ = true; return driver_.run(); }
+        auto run() -> capy::task<capy::results<>> {
+            if (run_started_)
+                co_return capy::results<>{std::make_error_code(std::errc::operation_not_permitted)};
+            struct Finish {
+                Listener& self;
+                ~Finish() noexcept {
+                    if (!self.driver_.drained()) {
+                        self.port_.request_stop();
+                        self.port_.stop();
+                        self.socket_.close();
+                    }
+                    self.run_finished_ = true;
+                }
+            } done{*this};
+            if (stop_requested_) co_return capy::results<>{};
+            run_started_ = true;
+            co_return co_await driver_.run();
+        }
         auto stop() noexcept -> void {
+            stop_requested_ = true;
             driver_.finish();
             if (!run_started_) {
                 port_.request_stop();

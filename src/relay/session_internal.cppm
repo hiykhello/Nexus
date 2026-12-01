@@ -9,7 +9,7 @@ import :types;
 import :session_interface;
 
 namespace relay::session_detail {
-    enum class ConnectReply { none, socks5, socks4, http };
+    enum class ConnectReply { none, socks5, http };
 
     struct HandshakeReader {
         Session& session;
@@ -31,7 +31,6 @@ namespace relay::session_detail {
     auto write_all(io::tcp_socket& socket, std::span<std::uint8_t const> buffer,
         Session& session, std::optional<bool> payload_direction = {}) -> capy::task<bool>;
     auto reply(io::tcp_socket& client, std::uint8_t code, io::endpoint endpoint, Session& session) -> capy::task<bool>;
-    auto reply_socks4(io::tcp_socket& client, bool granted, io::endpoint endpoint, Session& session) -> capy::task<bool>;
 
     auto relay_direct(Session& session, bool upstream) -> capy::task<bool>;
 
@@ -55,8 +54,6 @@ namespace relay::session_detail {
         bool dns_hijack_only = false) -> capy::task<>;
     auto udp_associate(Session& session, io::io_context& context, rules::RouteProgram const& policy,
         socks5::Request const& request) -> capy::task<>;
-    auto socks4_handshake(Session& session, io::io_context& context, rules::RouteProgram const& policy,
-        std::optional<Credentials> const& credentials, HandshakeReader& reader) -> capy::task<>;
     auto http_handshake(Session& session, io::io_context& context, rules::RouteProgram const& policy,
         std::uint8_t first, std::optional<Credentials> const& credentials,
         std::span<std::uint8_t const> initial_tail = {}) -> capy::task<>;

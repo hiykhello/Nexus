@@ -12,25 +12,16 @@ concurrency:
 
 jobs:
   audit:
-    name: Repo Audits (Lock, Pins, Lines, Style)
+    name: Repo Audits (Lock, Lines, Style)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - name: Install ripgrep
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep && rg --version
-      - name: Verify default epoll lock and corosio patch SHA-256
-        run: |
-          EXPECTED_LOCK="a00652fa429d8c96ad7d25b86624b2b4ddbfc642d4f7a557584bf7ca7351a174"
-          ACTUAL_LOCK="$(sha256sum mcpp/epoll/mcpp.lock | awk '{print $1}')"
-          test "$ACTUAL_LOCK" = "$EXPECTED_LOCK"
-          EXPECTED_PATCH="4a0fa002754df7c8251305ee9fc43f7423dbd2f54a2829ea50b88cd5beb76277"
-          ACTUAL_PATCH="$(sha256sum 3rdparty/patches/corosio/mcpp-exact.patch | awk '{print $1}')"
-          test "$ACTUAL_PATCH" = "$EXPECTED_PATCH"
       - name: Line limits & hygiene audit
         run: |
           ./scripts/check-source-lines.sh
-          python3 tests/mcpp_pinned_deps.py --manifest-only
           git diff --check
           forbid_rg() {
             local rc=0
@@ -51,6 +42,7 @@ jobs:
           forbid_rg -n 'nexus\.compat|compat_callable' src/ 3rdparty/modules/ tests/ mcpp/ scripts/ mcpp.toml
           forbid_rg -n '/home/yk' docs/ README.md PRODUCT.md DESIGN.md mcpp/ scripts/ packaging/ android/ apple/ desktop/ web/src/ web/README.md
           forbid_rg -n 'file:///' docs/ README.md PRODUCT.md DESIGN.md mcpp/ scripts/ packaging/ android/ apple/ desktop/ web/src/ web/README.md --glob '!desktop/tests/workspace_sync_test.cpp'
+          forbid_rg -n '/(home|work)/' mcpp.lock mcpp/*/mcpp.lock
 
   web-dashboard:
     name: Web Dashboard (Lit + Vite 8)
@@ -199,7 +191,7 @@ jobs:
             /home/builder/.mcpp/registry
             /home/builder/.mcpp/cache
             /home/builder/.mcpp/indices
-          key: arch-mcpp-v2026.11.24.1-${{ hashFiles('mcpp.lock', '3rdparty/mcpp-pins.json') }}
+          key: arch-mcpp-v2026.11.24.1-${{ hashFiles('mcpp.lock', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**') }}
           restore-keys: |
             arch-mcpp-v2026.11.24.1-
       - name: Build io_uring binary & package Arch .pkg.tar.zst as builder
@@ -281,7 +273,7 @@ jobs:
             ~/.mcpp/cache
             ~/.mcpp/indices
             ~/.mcpp/musl-xpkgs
-          key: musl-mcpp-v2026.11.24.1-${{ hashFiles('mcpp.lock', 'mcpp/linux-musl-mimalloc/mcpp.lock', '3rdparty/mcpp-pins.json', 'mcpp/linux-musl-mimalloc/mcpp.toml') }}
+          key: musl-mcpp-v2026.11.24.1-${{ hashFiles('mcpp.lock', 'mcpp/linux-musl-mimalloc/mcpp.lock', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**', 'mcpp/linux-musl-mimalloc/mcpp.toml') }}
           restore-keys: |
             musl-mcpp-v2026.11.24.1-
       - name: Build & verify 100% static musl + mimalloc binary
