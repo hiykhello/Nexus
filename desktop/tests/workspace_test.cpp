@@ -202,22 +202,12 @@ namespace {
         std::filesystem::remove_all(dir, ec);
     }
 
-    auto test_subscription_header_parser() -> void {
-        std::vector<std::pair<std::string, std::string>> headers{
-            {"Subscription-Userinfo", "upload=1048576; download=2097152; total=10737418240; expire=1893456000"},
-            {"Profile-Title", "base64:TmV4dXMg5Li75Yqb"},
-            {"Profile-Web-Page-Url", "HTTPS://portal.example.net/dashboard"},
-            {"Support-Url", "javascript:alert(1)"},
-        };
-        auto u = desktop::parse_subscription_headers(headers);
-        expect(u.upload_bytes == 1048576 && u.download_bytes == 2097152 && u.total_bytes == 10737418240LL && u.expire_unix_sec == 1893456000LL,
-            "Subscription-Userinfo fields parsed");
-        expect(u.profile_title == "Nexus 主力", "base64 Profile-Title decoded");
-        expect(u.web_page_url == "HTTPS://portal.example.net/dashboard", "case-insensitive HTTPS accepted");
-        expect(u.support_url.empty(), "unsafe javascript: support_url rejected");
-        expect(!desktop::is_safe_subscription_link("ftp://evil.example.net/feed") &&
-               !desktop::is_safe_subscription_link("data:text/html,<script>") &&
-               desktop::is_safe_subscription_link("TG://resolve?domain=nexus"),
+    auto test_subscription_link_validation() -> void {
+        expect(desktop::is_safe_subscription_link("HTTPS://portal.example.net/dashboard") &&
+               desktop::is_safe_subscription_link("TG://resolve?domain=nexus") &&
+               !desktop::is_safe_subscription_link("javascript:alert(1)") &&
+               !desktop::is_safe_subscription_link("ftp://evil.example.net/feed") &&
+               !desktop::is_safe_subscription_link("data:text/html,<script>"),
             "zero-alloc is_safe_subscription_link accurate");
     }
 
@@ -318,7 +308,7 @@ namespace {
         expect(cfg.workers == 1 && cfg.workers_spec.empty() && cfg.workers_max == 0,
             "default DesktopHostConfig uses workers == 1 with empty workers_spec and 0 workers_max");
 
-        // Wave 27: workers > 16 preserved without artificial cap, legacy workers=0 accepted, workers_spec/workers_max round-trip.
+        // Workers > 16 preserved without artificial cap, workers=0 accepted, workers_spec/workers_max round-trip.
         expect(desktop::is_valid_workers_spec("") && desktop::is_valid_workers_spec("auto") &&
                desktop::is_valid_workers_spec("max") && desktop::is_valid_workers_spec("max-0") &&
                desktop::is_valid_workers_spec("max-2") && desktop::is_valid_workers_spec("auto-4") &&
@@ -327,8 +317,8 @@ namespace {
                !desktop::is_valid_workers_spec("max-99999999999999999999"),
             "is_valid_workers_spec matches Core workers spec grammar");
 
-        auto legacy_zero = desktop::desktop_host_from_json(R"({"schema_version":1,"workers":0,"desktop":{}})");
-        expect(legacy_zero.has_value() && legacy_zero->workers == 0, "legacy workers=0 remains backwards-compatible");
+        auto zero_w = desktop::desktop_host_from_json(R"({"schema_version":1,"workers":0,"desktop":{}})");
+        expect(zero_w.has_value() && zero_w->workers == 0, "workers=0 accepted");
         auto omitted_w = desktop::desktop_host_from_json(R"({"schema_version":1,"desktop":{}})");
         expect(omitted_w.has_value() && omitted_w->workers == 1 && omitted_w->workers_spec.empty() && omitted_w->workers_max == 0,
             "omitted workers defaults to 1");
@@ -355,9 +345,7 @@ namespace {
         desktop::TelemetryStoreData tel{.schema_version = 1, .active_profile_id = "p1"};
         tel.entries.push_back({.profile_id = "p1", .delay_ms = 42});
         tel.entries.push_back({.profile_id = "p-stale", .delay_ms = 99});
-        expect(desktop::save_telemetry_store(dir / "telemetry.json", tel), "save telemetry.json succeeds");
-        auto loaded_tel = desktop::load_telemetry_store(dir / "telemetry.json");
-        expect(desktop::prune_telemetry_entries(loaded_tel, {"p1"}) == 1 && loaded_tel.entries.size() == 1, "stale telemetry pruned");
+        expect(desktop::prune_telemetry_entries(tel, {"p1"}) == 1 && tel.entries.size() == 1, "stale telemetry pruned");
 
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
@@ -417,13 +405,18 @@ namespace {
                !desktop_ui_helpers::is_ip_or_cidr_rule_token("example.com"),
             "P2 #7: routing token classifier routes bare IPv4/IPv6/CIDR/private to ips");
 
-        // Wave 33D: Default profile auto-seeding + structured Outbound / Route / DNS modal builders
+        for (char const* ok : {"fc00::/18", "fd00::/64", "fc00::/7", "fc00::/96", "100::/64", "100::/96", "0100::/64"})
+            expect(desktop_ui_helpers::is_valid_fakeip_ipv6_cidr(ok), "valid FakeIP IPv6 CIDR accepted");
+        for (char const* bad : {"100::/48", "100:1::/64", "100::1/64", "fc00::1/18", "2001:db8::/32", "fe80::/64", "::1/128", "fc00::/100"})
+            expect(!desktop_ui_helpers::is_valid_fakeip_ipv6_cidr(bad), "invalid FakeIP IPv6 CIDR rejected");
+
+        // Default profile auto-seeding + structured Outbound / Route / DNS modal builders
         auto empty_doc = desktop::make_default_workspace();
         desktop::TelemetryStoreData empty_tel{};
         expect(desktop_ui_helpers::ensure_default_workspace_profile(empty_doc, empty_tel) &&
                empty_doc.profiles.size() == 1 && empty_doc.profiles[0].id == "direct-default" &&
                empty_tel.active_profile_id == "direct-default",
-            "Wave 33D: cold-start auto-seeds Direct profile");
+            "cold-start auto-seeds Direct profile");
 
         desktop_ui_helpers::OutboundFormDraft node_draft{};
         node_draft.proto = "vless"; node_draft.tag = "Tokyo-01"; node_draft.host = "jp.example.net";
@@ -434,7 +427,7 @@ namespace {
         expect(built_node.has_value() && built_node->kind == "node" && built_node->node.protocol == "vless" &&
                built_node->node.password == "11111111-2222-3333-4444-555555555555" &&
                built_node->node.transport.type.empty() && built_node->node.tls.reality_public_key == "pub123",
-            "Wave 33D: structured outbound form builds VLESS node without secret-file paths");
+            "structured outbound form builds VLESS node without secret-file paths");
 
         desktop_ui_helpers::RouteRuleFormDraft rr_draft{};
         rr_draft.conditions = {{"domain", "api.example.com"}, {"port", "443"}, {"process-name", "curl"}};
@@ -444,7 +437,7 @@ namespace {
                built_rr->domains.size() == 1 && built_rr->domains[0] == "full:api.example.com" &&
                built_rr->ports.size() == 1 && built_rr->ports[0] == "443" &&
                built_rr->desktop_process.size() == 1 && built_rr->desktop_process[0] == "curl",
-            "Wave 33D: structured route rule form maps predicates cleanly into Workspace RoutingRule");
+            "structured route rule form maps predicates cleanly into Workspace RoutingRule");
 
         desktop_ui_helpers::DnsRuleFormDraft dr_draft{
             .match_kind = "domain-suffix", .match_value = "internal.corp", .action_kind = "direct", .target_server = "direct",
@@ -452,7 +445,7 @@ namespace {
         auto built_dr = desktop_ui_helpers::build_dns_rule_from_draft(dr_draft, 1);
         expect(built_dr.has_value() && built_dr->scope == "dns_only" && built_dr->target_type == "direct" &&
                built_dr->domains.size() == 1 && built_dr->domains[0] == "internal.corp",
-            "Wave 33D: structured DNS rule form builds dns_only Workspace rule");
+            "structured DNS rule form builds dns_only Workspace rule");
 
         // Full Nexus Protocol Coverage: WireGuard, MASQUE, Base64 Subscription Decode & Hosts CSV
         desktop_ui_helpers::OutboundFormDraft wg_draft{};
@@ -486,7 +479,7 @@ auto main() -> int {
     try {
         test_workspace_5kind_roundtrip_and_0600();
         test_5tier_replacement_uniqueness_and_fail_closed_gc();
-        test_subscription_header_parser();
+        test_subscription_link_validation();
         test_host_bearer_token_strict_route_and_telemetry();
         test_composer_core_tags_live_switch_and_draft_validation();
         std::println("nexus-desktop-workspace-tests: ALL PASSED");

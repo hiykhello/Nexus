@@ -1,7 +1,7 @@
 import Foundation
 
-/// Wave 30–31 Control API endpoints (`/v1/rules`, `/v1/dns/query`, `/v1/cache/fakeip/flush`,
-/// `/v1/outbounds/{tag}/probe`, `/v1/mode`, `/v1/events`) and `AsyncThrowingStream` SSE streaming.
+/// Extended Control API endpoints (`/v1/rules`, `/v1/dns/query`, `/v1/cache/fakeip/flush`,
+/// `/v1/outbounds/{tag}/probe`, `/v1/mode`, `/v1/health`, `/v1/reload`, `/v1/events`) and SSE streaming.
 extension HttpControlClient {
     public func fetchRules() async throws -> [RuleMetric] {
         try Self.decodeRules(try await send(method: "GET", path: "/v1/rules"))
@@ -79,6 +79,23 @@ extension HttpControlClient {
         try Self.decodeStatus(try await send(method: "GET", path: "/v1/status"))
     }
 
+    public func healthSnapshot() async throws -> HealthSnapshot {
+        let (code, data) = try await sendRaw(method: "GET", path: "/v1/health")
+        guard code == 200 || code == 503 else {
+            throw HttpControlError.httpStatus(code, String(decoding: data, as: UTF8.self))
+        }
+        return try Self.decodeHealth(data)
+    }
+
+    @discardableResult
+    public func reloadDetailed() async throws -> ReloadOperationResult {
+        let (code, data) = try await sendRaw(method: "POST", path: "/v1/reload", body: Data("{}".utf8))
+        guard code == 200 || code == 202 || code == 409 else {
+            throw HttpControlError.httpStatus(code, String(decoding: data, as: UTF8.self))
+        }
+        return try Self.decodeReload(data)
+    }
+
     public func fetchEvents(cursor: UInt64 = 0) async throws -> ControlEventsSnapshot {
         try Self.decodeEvents(try await send(method: "GET", path: "/v1/events?cursor=\(cursor)"))
     }
@@ -150,30 +167,6 @@ extension HttpControlClient {
         }
     }
 
-    public nonisolated func streamEvents(pollIntervalMs: Int = 1000, initialCursor: UInt64 = 0) -> AsyncThrowingStream<ControlEventItem, Error> {
-        let sleepMs = max(250, min(10_000, pollIntervalMs))
-        return AsyncThrowingStream { continuation in
-            let task = Task {
-                var cursor = initialCursor
-                while !Task.isCancelled {
-                    do {
-                        let snap = try await self.fetchEvents(cursor: cursor)
-                        cursor = max(cursor, snap.next)
-                        for item in snap.events { continuation.yield(item) }
-                        try await Task.sleep(for: .milliseconds(sleepMs))
-                    } catch is CancellationError {
-                        break
-                    } catch {
-                        continuation.finish(throwing: error)
-                        return
-                    }
-                }
-                continuation.finish()
-            }
-            continuation.onTermination = { _ in task.cancel() }
-        }
-    }
-
     private nonisolated func mapSseStream<T: Sendable>(
         path: String,
         transform: @escaping @Sendable (SseFrame) throws -> T?
@@ -219,6 +212,14 @@ extension HttpControlClient {
 
     public static func decodeStatus(_ data: Data) throws -> StatusSnapshot {
         try JSONDecoder().decode(StatusSnapshot.self, from: data)
+    }
+
+    public static func decodeHealth(_ data: Data) throws -> HealthSnapshot {
+        try JSONDecoder().decode(HealthSnapshot.self, from: data)
+    }
+
+    public static func decodeReload(_ data: Data) throws -> ReloadOperationResult {
+        try JSONDecoder().decode(ReloadOperationResult.self, from: data)
     }
 
     public static func decodeEvents(_ data: Data) throws -> ControlEventsSnapshot {

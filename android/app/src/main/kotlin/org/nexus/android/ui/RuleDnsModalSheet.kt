@@ -262,7 +262,7 @@ internal fun RuleDnsModalSheet(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             ModalToggleItem(
                                 title = "启用 FakeIP",
-                                subtitle = "IPv4 198.18.0.0/16 · IPv6 fc00::/18",
+                                subtitle = "IPv4 ${curDns.simple.fakeIpV4Pool.ifBlank { "198.18.0.0/16" }} · IPv6 ${curDns.simple.fakeIpV6Pool.ifBlank { "fc00::/18" }}",
                                 checked = fakeIpEnabled,
                                 onCheckedChange = { fakeIpEnabled = it },
                             )

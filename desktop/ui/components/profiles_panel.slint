@@ -12,7 +12,6 @@ export component ProfilesPanel inherits VerticalLayout {
     in property <string> diagnostic-message: "";
     in property <bool> diagnostic-ok: true;
 
-    callback refresh-profiles();
     callback open-add-outbound();
     callback open-edit-outbound(string);
 
@@ -69,7 +68,7 @@ export component ProfilesPanel inherits VerticalLayout {
         }
 
         NexusButton {
-            label: I18n.t("订阅 (\{WorkspaceState.subscriptions.length})", "Subs (\{WorkspaceState.subscriptions.length})");
+            label: I18n.t("分组 (\{WorkspaceState.subscriptions.length})", "Groups (\{WorkspaceState.subscriptions.length})");
             active: WorkspaceState.sub-drawer-open;
             clicked => { WorkspaceState.sub-drawer-open = !WorkspaceState.sub-drawer-open; }
         }
@@ -145,7 +144,7 @@ export component ProfilesPanel inherits VerticalLayout {
                 }
             }
             NexusButton {
-                label: I18n.t("订阅分组 (\{WorkspaceState.subscriptions.length})", "Subs (\{WorkspaceState.subscriptions.length})");
+                label: I18n.t("分组管理 (\{WorkspaceState.subscriptions.length})", "Groups (\{WorkspaceState.subscriptions.length})");
                 active: WorkspaceState.sub-drawer-open;
                 clicked => { WorkspaceState.sub-drawer-open = !WorkspaceState.sub-drawer-open; }
             }
@@ -171,7 +170,7 @@ export component ProfilesPanel inherits VerticalLayout {
         }
     }
 
-    // 2. Subscription Group Tab Bar ([全部] [手动配置] [<Sub 1>] [<Sub 2>] ...)
+    // 2. Server / Subscription Group Tab Bar ([全部] [手动配置] [<Group 1>] [<Group 2>] ... [+ 分组])
     FlexboxLayout {
         vertical-stretch: 0;
         spacing: 6px;
@@ -183,7 +182,7 @@ export component ProfilesPanel inherits VerticalLayout {
         }
 
         NexusChip {
-            label: I18n.t("手动配置", "Manual");
+            label: I18n.t("手动配置 (\{WorkspaceState.manual-profile-count})", "Manual (\{WorkspaceState.manual-profile-count})");
             active: WorkspaceState.selected-sub-tab == "manual";
             clicked => { WorkspaceState.set-sub-filter("manual"); }
         }
@@ -192,6 +191,49 @@ export component ProfilesPanel inherits VerticalLayout {
             label: (s.remarks != "" ? s.remarks : s.id) + " (\{s.node-count})";
             active: WorkspaceState.selected-sub-tab == s.id;
             clicked => { WorkspaceState.set-sub-filter(s.id); }
+        }
+
+        NexusChip {
+            label: I18n.t("+ 分组", "+ Group");
+            clicked => { WorkspaceState.sub-drawer-open = !WorkspaceState.sub-drawer-open; }
+        }
+    }
+
+    // 2.5 Inline Move-to-Group Picker Bar (shown when user clicks a node's Group pill)
+    if WorkspaceState.moving-profile-id != "" && WorkspaceState.subscriptions.length > 0 : Rectangle {
+        vertical-stretch: 0;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.selected-border;
+        background: Theme.card-surface;
+
+        HorizontalLayout {
+            padding-left: 12px; padding-right: 10px; padding-top: 7px; padding-bottom: 7px;
+            spacing: 8px;
+            Text {
+                text: I18n.t("移动节点到分组：", "Move node to group:");
+                font-size: 12px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center;
+            }
+            FlexboxLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                NexusChip {
+                    chip-height: 24px;
+                    label: I18n.t("手动配置", "Manual");
+                    clicked => { WorkspaceState.move-profile-to-group(WorkspaceState.moving-profile-id, "manual"); }
+                }
+                for s in WorkspaceState.subscriptions : NexusChip {
+                    chip-height: 24px;
+                    label: s.remarks != "" ? s.remarks : s.id;
+                    clicked => { WorkspaceState.move-profile-to-group(WorkspaceState.moving-profile-id, s.id); }
+                }
+            }
+            IconActionButton {
+                size: 24px;
+                icon: @image-url("../icons/x.svg");
+                label: I18n.t("取消", "Cancel");
+                clicked => { WorkspaceState.moving-profile-id = ""; }
+            }
         }
     }
 
@@ -250,7 +292,7 @@ export component ProfilesPanel inherits VerticalLayout {
                     Rectangle { horizontal-stretch: 1.35; Text { x: 0px; width: parent.width; height: parent.height; text: I18n.t("别名 (Remarks)", "Remarks"); font-size: 11px; font-weight: 700; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; } }
                     Rectangle { horizontal-stretch: 1.15; Text { x: 0px; width: parent.width; height: parent.height; text: I18n.t("服务器地址", "Address:Port"); font-size: 11px; font-weight: 700; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; } }
                     Rectangle { horizontal-stretch: 1.0; Text { x: 0px; width: parent.width; height: parent.height; text: I18n.t("传输 / TLS 特性", "Transport / TLS"); font-size: 11px; font-weight: 700; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; } }
-                    if root.show-group-col : Text { width: 88px; text: I18n.t("订阅分组", "Group"); font-size: 11px; font-weight: 700; color: Theme.text-secondary; vertical-alignment: center; }
+                    if root.show-group-col : Text { width: 96px; text: I18n.t("所属分组", "Group"); font-size: 11px; font-weight: 700; color: Theme.text-secondary; vertical-alignment: center; }
                     Text { width: 64px; text: I18n.t("延迟", "RTT"); font-size: 11px; font-weight: 700; color: Theme.text-secondary; horizontal-alignment: right; vertical-alignment: center; }
                     Text { width: 92px; text: I18n.t("操作", "Actions"); font-size: 11px; font-weight: 700; color: Theme.text-secondary; horizontal-alignment: right; vertical-alignment: center; }
                 }
@@ -350,13 +392,33 @@ export component ProfilesPanel inherits VerticalLayout {
                             }
                         }
 
-                        // Subscription Group
-                        if root.show-group-col : Text {
-                            width: 88px;
-                            text: item.sub-name != "" ? item.sub-name : I18n.t("手动", "Manual");
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            vertical-alignment: center; overflow: elide;
+                        // Server / Subscription Group (click to move node between groups)
+                        if root.show-group-col : Rectangle {
+                            width: 96px;
+                            Rectangle {
+                                x: 0px;
+                                y: (parent.height - self.height) / 2;
+                                width: parent.width;
+                                height: 24px;
+                                border-radius: Theme.radius-xs;
+                                background: WorkspaceState.moving-profile-id == item.id ? Theme.accent-soft
+                                    : (grp-ta.has-hover && WorkspaceState.subscriptions.length > 0) ? Theme.well-bg : transparent;
+                                grp-ta := TouchArea {
+                                    enabled: WorkspaceState.subscriptions.length > 0;
+                                    mouse-cursor: WorkspaceState.subscriptions.length > 0 ? pointer : default;
+                                    clicked => {
+                                        WorkspaceState.moving-profile-id = WorkspaceState.moving-profile-id == item.id ? "" : item.id;
+                                    }
+                                }
+                                Text {
+                                    x: 6px; width: parent.width - 12px; height: parent.height;
+                                    text: item.sub-name != "" ? item.sub-name : I18n.t("手动", "Manual");
+                                    font-size: 12px;
+                                    font-weight: WorkspaceState.moving-profile-id == item.id ? 700 : 500;
+                                    color: WorkspaceState.moving-profile-id == item.id ? Theme.nav-active-fg : Theme.text-secondary;
+                                    vertical-alignment: center; overflow: elide;
+                                }
+                            }
                         }
 
                         // Latency

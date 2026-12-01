@@ -1,4 +1,5 @@
 import { AboutSlint, ScrollView } from "std-widgets.slint";
+import { ControlInspectState } from "../control_inspect_state.slint";
 import { I18n } from "../i18n.slint";
 import { LayoutMetrics } from "../layout_metrics.slint";
 import { Theme } from "../theme.slint";
@@ -126,9 +127,22 @@ component AboutRuntimeCard inherits Rectangle {
             value-color: root.core-running ? Theme.success-fg : Theme.text-secondary;
         }
         SpecRow {
+            label: I18n.t("组件健康", "Components");
+            value: !root.core-running ? I18n.t("待命", "Standby")
+                : !ControlInspectState.runtime-health-available ? I18n.t("连接中", "Connecting")
+                : "In:" + (ControlInspectState.listeners-healthy ? "\{ControlInspectState.listeners-count}" : "ERR")
+                  + " · DNS:" + (ControlInspectState.dns-healthy ? ControlInspectState.dns-state : "ERR")
+                  + " · TUN:" + (ControlInspectState.tun-healthy ? ControlInspectState.tun-state : "ERR");
+            value-color: (!root.core-running || !ControlInspectState.runtime-health-available) ? Theme.text-secondary
+                : (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy) ? Theme.error-fg
+                : ControlInspectState.restart-required ? Theme.warn-fg : Theme.success-fg;
+        }
+        SpecRow {
             label: I18n.t("配置管理", "Configuration");
-            value: I18n.t("托管工作区 · 已就绪", "Managed Workspace · Ready");
-            value-color: Theme.text-secondary;
+            value: (root.core-running && ControlInspectState.restart-required)
+                ? I18n.t("需重启核心生效", "Restart required")
+                : I18n.t("托管工作区 · 已就绪", "Managed Workspace · Ready");
+            value-color: (root.core-running && ControlInspectState.restart-required) ? Theme.warn-fg : Theme.text-secondary;
             show-divider: false;
         }
     }
@@ -203,7 +217,6 @@ export component AboutPanel inherits VerticalLayout {
                 alignment: start;
 
                 if root.active-subtab == 0 : ThemeStudioCard {
-                    window-width: root.window-width;
                     prefs-changed => { root.ui-prefs-changed(); }
                 }
 

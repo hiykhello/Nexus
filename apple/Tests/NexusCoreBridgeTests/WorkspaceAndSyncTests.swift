@@ -155,12 +155,12 @@ final class WorkspaceAndSyncTests: XCTestCase {
         XCTAssertEqual(WorkspaceDnsConfig(mode: "raw_kdl").displayModeTitle, "自定义 DNS")
         XCTAssertFalse(WorkspaceDnsConfig(mode: "raw_kdl").displayModeTitle.lowercased().contains("kdl"))
 
-        // Array-tolerant dns.simple.hosts decode parity with Core/Android.
-        let arrayHostsJSON = """
-        {"schema_version":1,"revision":2,"updated_at_ms":10,"dns":{"mode":"simple","simple":{"hosts":{"multi.lan":["10.0.0.8","10.0.0.9"]}}}}
+        // Canonical dns.simple.hosts string-map decode.
+        let hostsJSON = """
+        {"schema_version":1,"revision":2,"updated_at_ms":10,"dns":{"mode":"simple","simple":{"hosts":{"multi.lan":"10.0.0.8"}}}}
         """
-        let arrayHostsDoc = try WorkspaceDocument.decodeCanonicalJSON(arrayHostsJSON)
-        XCTAssertEqual(arrayHostsDoc.dns.simple.hosts["multi.lan"], "10.0.0.8")
+        let hostsDoc = try WorkspaceDocument.decodeCanonicalJSON(hostsJSON)
+        XCTAssertEqual(hostsDoc.dns.simple.hosts["multi.lan"], "10.0.0.8")
 
         // Unsupported schema_version must throw.
         XCTAssertThrowsError(try WorkspaceDocument.decodeCanonicalJSON("{\"schema_version\":99}"))

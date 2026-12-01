@@ -35,12 +35,9 @@ namespace desktop_ui_helpers {
 
         auto const& theme = ui.global<nexus_ui::Theme>();
         theme.invoke_apply_preference(
-            (p.theme_preference == "paper" || p.theme_preference == "light" || p.theme_preference == "daylight")
-                ? nexus_ui::ThemePreference::Paper
-            : (p.theme_preference == "obsidian" || p.theme_preference == "dark")
-                ? nexus_ui::ThemePreference::Obsidian
-            : (p.theme_preference == "amber" || p.theme_preference == "studio_amber")
-                ? nexus_ui::ThemePreference::Amber
+            p.theme_preference == "paper" ? nexus_ui::ThemePreference::Paper
+            : p.theme_preference == "obsidian" ? nexus_ui::ThemePreference::Obsidian
+            : p.theme_preference == "amber" ? nexus_ui::ThemePreference::Amber
             : nexus_ui::ThemePreference::System);
         theme.set_accent_preset(
             p.accent_preset == "emerald" ? nexus_ui::AccentPreset::Emerald
@@ -186,6 +183,52 @@ namespace desktop_ui_helpers {
         ui.set_active_node_latency_ms(lat);
     }
 
+    inline auto apply_runtime_health_to_ui(nexus_ui::AppWindow& ui, desktop::MetricsSnapshot const& m) -> void {
+        if (!m.has_runtime_health) return;
+        auto const& cs = ui.global<nexus_ui::ControlInspectState>();
+        cs.set_restart_required(m.restart_required);
+        cs.set_restart_reasons_text(slint::SharedString(format_restart_reasons(m.restart_reasons)));
+        if (m.components.has_components) {
+            cs.set_runtime_health_available(true);
+            cs.set_listeners_state(slint::SharedString(normalize_component_state(m.components.listeners)));
+            cs.set_listeners_healthy(m.components.listeners.healthy);
+            cs.set_listeners_count(static_cast<int>(m.components.listeners.count));
+            cs.set_dns_state(slint::SharedString(normalize_component_state(m.components.dns)));
+            cs.set_dns_healthy(m.components.dns.healthy);
+            cs.set_dns_detail(slint::SharedString(m.components.dns.detail));
+            cs.set_tun_state(slint::SharedString(normalize_component_state(m.components.tun)));
+            cs.set_tun_healthy(m.components.tun.healthy);
+            cs.set_tun_detail(slint::SharedString(m.components.tun.detail));
+        }
+    }
+
+    inline auto apply_reload_status_to_ui(nexus_ui::AppWindow& ui, desktop::ReloadResult const& r) -> void {
+        auto const& cs = ui.global<nexus_ui::ControlInspectState>();
+        if (r.restart_required) {
+            cs.set_restart_required(true);
+            cs.set_restart_reasons_text(slint::SharedString(format_restart_reasons(r.restart_reasons)));
+        } else if (r.ok) {
+            cs.set_restart_required(false);
+            cs.set_restart_reasons_text(slint::SharedString(""));
+        }
+    }
+
+    inline auto clear_runtime_health_ui(nexus_ui::AppWindow& ui) -> void {
+        auto const& cs = ui.global<nexus_ui::ControlInspectState>();
+        cs.set_runtime_health_available(false);
+        cs.set_restart_required(false);
+        cs.set_restart_reasons_text(slint::SharedString(""));
+        cs.set_listeners_state(slint::SharedString("stopped"));
+        cs.set_listeners_healthy(true);
+        cs.set_listeners_count(0);
+        cs.set_dns_state(slint::SharedString("disabled"));
+        cs.set_dns_healthy(true);
+        cs.set_dns_detail(slint::SharedString(""));
+        cs.set_tun_state(slint::SharedString("disabled"));
+        cs.set_tun_healthy(true);
+        cs.set_tun_detail(slint::SharedString(""));
+    }
+
     inline auto apply_metrics_to_ui(
         nexus_ui::AppWindow& ui,
         desktop::MetricsSnapshot const& m,
@@ -207,9 +250,11 @@ namespace desktop_ui_helpers {
         wave.set_has_onset(rate.has_onset);
         wave.set_onset_ratio(rate.onset_ratio);
         wave.set_onset_label(slint::SharedString(rate.onset_label));
+        apply_runtime_health_to_ui(ui, m);
     }
 
     inline auto clear_telemetry_ui(nexus_ui::AppWindow& ui) -> void {
+        clear_runtime_health_ui(ui);
         ui.set_core_uptime(slint::SharedString(""));
         ui.set_core_memory_text(slint::SharedString("--"));
         ui.set_active_sessions(0);
@@ -261,14 +306,12 @@ namespace desktop_ui_helpers {
         if (active_tag.empty() && !cached_groups.empty()) active_tag = cached_groups.front().tag;
         auto group_pins = extract_group_pins(active_tag, pinned_members);
         std::vector<nexus_ui::OutboundMemberItem> ui_members;
-        std::string active_mode;
         bool active_auto = false;
         int healthy_cnt = 0;
         int total_cnt = 0;
         GroupLatencySpectrum spec{};
         for (auto const& g : cached_groups) {
             if (g.tag == active_tag) {
-                active_mode = g.mode;
                 active_auto = !g.manual_override;
                 total_cnt = static_cast<int>(g.members.size());
                 spec = compute_group_latency_spectrum(g.members);
@@ -283,7 +326,6 @@ namespace desktop_ui_helpers {
             }
         }
         ui.set_selected_group(slint::SharedString(active_tag));
-        ui.set_active_group_mode(slint::SharedString(active_mode));
         ui.set_active_group_auto(active_auto);
         ui.set_active_group_healthy(healthy_cnt);
         ui.set_active_group_total(total_cnt);
@@ -312,19 +354,6 @@ namespace desktop_ui_helpers {
         ui.set_tray_native_active(tray.native_backend_active());
     }
 
-    inline auto sync_profiles_to_ui(
-        nexus_ui::AppWindow& ui,
-        desktop::WorkspaceDocument const& doc,
-        std::string_view active_profile_id) -> void {
-        std::vector<nexus_ui::ProfileItem> items;
-        items.reserve(doc.profiles.size());
-        for (auto const& p : doc.profiles) {
-            items.push_back({slint::SharedString(p.id), slint::SharedString(p.remarks.empty() ? p.id : p.remarks),
-                             p.id == active_profile_id});
-        }
-        ui.set_profiles(std::make_shared<slint::VectorModel<nexus_ui::ProfileItem>>(std::move(items)));
-    }
-
     inline auto poll_telemetry_async(
         slint::ComponentWeakHandle<nexus_ui::AppWindow> weak_ui,
         desktop::AsyncWorker& worker,
@@ -341,27 +370,36 @@ namespace desktop_ui_helpers {
         bool posted = worker.post([&, weak_ui, refresh_groups_too,
                                    on_tray_sync = std::move(on_tray_sync),
                                    on_traffic_totals = std::move(on_traffic_totals)]() mutable {
-            auto reply = http_ctrl.metrics();
+            std::optional<desktop::MetricsSnapshot> m;
+            if (auto st = http_ctrl.status(); st.ok) m = desktop::parse_status_metrics_json(st.body);
+            if (!m) {
+                if (auto mr = http_ctrl.metrics(); mr.ok) m = desktop::parse_openmetrics_summary(mr.body);
+            }
             std::optional<std::vector<desktop::OutboundGroupSnapshot>> grp_snap;
             if (refresh_groups_too) {
                 if (auto gr = http_ctrl.outbounds(); gr.ok) grp_snap = desktop::parse_outbounds_json(gr.body);
             }
             in_flight.store(false, std::memory_order_release);
-            if (!reply.ok && !grp_snap) return;
-            std::optional<desktop::MetricsSnapshot> m;
-            if (reply.ok) m = desktop::parse_openmetrics_summary(reply.body);
-            on_ui_thread(weak_ui, [&cached_groups, &pinned_members, &member_models, &rate_tracker, m, grp_snap = std::move(grp_snap),
+            if (!m && !grp_snap) return;
+            on_ui_thread(weak_ui, [&cached_groups, &pinned_members, &member_models, &rate_tracker, m = std::move(m), grp_snap = std::move(grp_snap),
                                    on_tray_sync = std::move(on_tray_sync),
                                    on_traffic_totals = std::move(on_traffic_totals)](auto& s) mutable {
+                bool health_changed = false;
                 if (m) {
+                    auto const& cs = s->template global<nexus_ui::ControlInspectState>();
+                    bool prev_deg = cs.get_runtime_health_available() &&
+                        (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy());
                     apply_metrics_to_ui(*s, *m, rate_tracker.record(m->upload_bytes, m->download_bytes));
+                    bool next_deg = cs.get_runtime_health_available() &&
+                        (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy());
+                    health_changed = (prev_deg != next_deg);
                     if (on_traffic_totals) on_traffic_totals(m->upload_bytes, m->download_bytes);
                 }
                 if (grp_snap) {
                     push_group_snapshot_to_ui(*s, cached_groups, std::move(*grp_snap), std::string(s->get_selected_group()),
                                               member_models, std::string_view(s->get_member_filter()), std::string_view(s->get_member_sort()), &pinned_members);
                 }
-                if (on_tray_sync && (grp_snap || (m && s->get_tray_show_speed()))) on_tray_sync();
+                if (on_tray_sync && (grp_snap || health_changed || (m && s->get_tray_show_speed()))) on_tray_sync();
             });
         });
         if (!posted) in_flight.store(false, std::memory_order_release);

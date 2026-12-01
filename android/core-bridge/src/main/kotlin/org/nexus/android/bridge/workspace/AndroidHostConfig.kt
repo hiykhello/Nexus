@@ -35,9 +35,9 @@ enum class AndroidThemePreset(val wire: String) {
     companion object {
         fun fromWire(raw: String?): AndroidThemePreset =
             when (raw?.trim()?.lowercase()) {
-                "obsidian", "dark" -> OBSIDIAN
-                "paper", "daylight", "light" -> PAPER
-                "studio_amber", "amber" -> STUDIO_AMBER
+                "obsidian" -> OBSIDIAN
+                "paper" -> PAPER
+                "studio_amber" -> STUDIO_AMBER
                 else -> SYSTEM
             }
     }

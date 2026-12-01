@@ -56,11 +56,6 @@ class TelemetryStore(
         return save(load().copy(outboundMode = safe))
     }
 
-    fun updateLatency(profileId: String, latencyMs: Long): TelemetryDocument {
-        db.updateNodeLatency(profileId, latencyMs, System.currentTimeMillis())
-        return load()
-    }
-
     fun recordTrafficDelta(bucketHour: Long, profileId: String, uploadBytes: Long, downloadBytes: Long) {
         db.recordTrafficDelta(bucketHour, profileId, uploadBytes, downloadBytes)
     }

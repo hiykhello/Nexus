@@ -54,12 +54,8 @@ namespace {
         expect(std::abs(def.window_opacity - 0.88f) < 0.005f,
             "default window opacity matches Theme.slint");
 
-        auto tmp = std::filesystem::temp_directory_path() / "nexus-desktop-ui-prefs-test.conf";
-        std::error_code ec;
-        std::filesystem::remove(tmp, ec);
-
         desktop::UiPrefs in{
-            .theme_preference = "dark",
+            .theme_preference = "obsidian",
             .accent_preset = "violet",
             .window_opacity = 0.75f,
             .blur_enabled = true,
@@ -68,34 +64,27 @@ namespace {
             .sidebar_width = 212.0f,
             .sidebar_collapsed = true,
         };
-        expect(desktop::save_ui_prefs(tmp, in), "save ui prefs");
-        auto out = desktop::load_ui_prefs(tmp);
+        auto out_exp = desktop::ui_prefs_from_json(desktop::ui_prefs_to_json(in));
+        expect(out_exp.has_value(), "roundtrip ui prefs JSON");
+        auto const& out = *out_exp;
         expect(out.theme_preference == "obsidian" && out.accent_preset == "violet",
-            "legacy dark migrates to obsidian and preserves accent");
+            "obsidian theme and accent roundtrip cleanly");
         expect(std::abs(out.window_opacity - 0.75f) < 0.02f && out.blur_enabled,
             "roundtrip opacity and blur");
         expect(out.language == "en-us" && out.outbound_mode == "global" &&
                std::abs(out.sidebar_width - 212.0f) < 0.2f && out.sidebar_collapsed,
             "roundtrip layout and language");
 
-        // Verify legacy removed keys in existing user configs are safely ignored
-        {
-            std::ofstream leg(tmp, std::ios::binary | std::ios::trunc);
-            leg << "theme=light\nmaterial=crystal\nsurface_opacity=0.55\nambient_glow=false\n"
-                   "reduced_motion=true\ndash_section_order=3,0,2,1\ndash_deck_swapped=true\n";
-        }
-        expect(desktop::load_ui_prefs(tmp).theme_preference == "paper", "legacy light migrates to paper and ignores removed keys");
         in.theme_preference = "amber";
-        expect(desktop::save_ui_prefs(tmp, in) && desktop::load_ui_prefs(tmp).theme_preference == "amber",
-            "studio amber preset roundtrips cleanly");
-        auto j_leg = desktop::ui_prefs_from_json(R"({"theme":"dark","material":"crystal","dash_deck_swapped":true})");
-        auto j_amb = desktop::ui_prefs_from_json(R"({"theme":"studio_amber"})");
+        auto amb_rt = desktop::ui_prefs_from_json(desktop::ui_prefs_to_json(in));
+        expect(amb_rt && amb_rt->theme_preference == "amber", "amber preset roundtrips cleanly");
+        auto j_paper = desktop::ui_prefs_from_json(R"({"theme":"paper","material":"crystal","dash_deck_swapped":true})");
+        auto j_obs = desktop::ui_prefs_from_json(R"({"theme":"obsidian","material":"crystal"})");
         auto j_bad = desktop::ui_prefs_from_json(R"({"theme":"invalid"})");
-        expect(j_leg && j_leg->theme_preference == "obsidian" &&
-               j_amb && j_amb->theme_preference == "amber" &&
+        expect(j_paper && j_paper->theme_preference == "paper" &&
+               j_obs && j_obs->theme_preference == "obsidian" &&
                j_bad && j_bad->theme_preference == "system",
-            "JSON ui_prefs migrates legacy dark/studio_amber, ignores removed keys, and sanitizes invalid themes");
-        std::filesystem::remove(tmp, ec);
+            "JSON ui_prefs loads canonical themes, ignores unknown keys, and sanitizes invalid themes");
     }
 
     auto test_live_coexisting_inbounds_validate() -> void {
@@ -105,10 +94,12 @@ namespace {
         std::string cfg =
             "schema-version 1\n"
             "role \"client\"\n"
-            "inbound \"local-mixed\" type=\"mixed\" { listen host=\"127.0.0.1\" port=17890; authentication \"none\"; }\n"
-            "inbound \"local-socks5\" type=\"socks5\" { listen host=\"127.0.0.1\" port=11080; authentication \"none\"; }\n"
-            "inbound \"local-http\" type=\"http\" { listen host=\"127.0.0.1\" port=18080; authentication \"none\"; }\n"
-            "outbound \"direct\" type=\"direct\"\n"
+            "inbounds {\n"
+            "  inbound \"local-mixed\" type=\"mixed\" { listen host=\"127.0.0.1\" port=17890; authentication \"none\"; }\n"
+            "  inbound \"local-socks5\" type=\"socks5\" { listen host=\"127.0.0.1\" port=11080; authentication \"none\"; }\n"
+            "  inbound \"local-http\" type=\"http\" { listen host=\"127.0.0.1\" port=18080; authentication \"none\"; }\n"
+            "}\n"
+            "outbounds { outbound \"direct\" type=\"direct\"; }\n"
             "routing { final \"direct\"; }\n";
 
         auto tmp = std::filesystem::temp_directory_path() / "nexus-desktop-live-coexist.kdl";
@@ -144,26 +135,22 @@ namespace {
         expect(!desktop::should_enable_native_blur(false, 0.72f), "disabled blur disables native backdrop");
         expect(!desktop::should_enable_native_blur(true, 1.0f), "opaque window disables native backdrop");
 
-        auto low_tmp = std::filesystem::temp_directory_path() / "nexus-desktop-low-opacity-prefs-test.conf";
         desktop::UiPrefs low_in{
             .window_opacity = 0.20f,
             .blur_enabled = false,
         };
-        expect(desktop::save_ui_prefs(low_tmp, low_in), "save low-opacity prefs");
-        auto low_out = desktop::load_ui_prefs(low_tmp);
-        std::error_code ec;
-        std::filesystem::remove(low_tmp, ec);
-        expect(std::abs(low_out.window_opacity - 0.40f) < 0.02f && !low_out.blur_enabled,
+        auto low_out = desktop::ui_prefs_from_json(desktop::ui_prefs_to_json(low_in));
+        expect(low_out && std::abs(low_out->window_opacity - 0.40f) < 0.02f && !low_out->blur_enabled,
             "window_opacity clamps to 0.40 floor and blur_enabled roundtrips");
 
         desktop::WindowBlurController blur;
-        expect(!blur.active() && blur.backend_name().empty(), "blur initially detached");
+        expect(!blur.active(), "blur initially detached");
         expect(!blur.attach_wayland(nullptr, nullptr), "null wayland pointers safely rejected");
         expect(!blur.attach_win32(nullptr), "null hwnd safely rejected");
         blur.sync(true, 960, 640, true);
         blur.detach();
         desktop::WindowBlurController moved = std::move(blur);
-        expect(!blur.active() && blur.backend_name().empty(), "moved-from WindowBlurController safe");
+        expect(!blur.active(), "moved-from WindowBlurController safe");
         blur.sync(true, 960, 640, true);
         blur.detach();
         expect(!moved.active(), "moved-to WindowBlurController initially detached");
@@ -224,7 +211,7 @@ namespace {
         std::filesystem::remove_all(tmp_dir, ec);
     }
 
-    auto test_ui_redesign_actions() -> void {
+    auto test_ui_rule_and_proxy_actions() -> void {
         // 1. Extract rule predicates from active connections (domain, IPv4, IPv6, port-only)
         auto d1 = desktop::extract_rule_match_from_connection("api.github.com:443", 443, "tcp/tls", "proxy/hk-01");
         expect(d1.kind == "domain-suffix" && d1.value == "api.github.com" && d1.outbound == "direct",
@@ -251,23 +238,8 @@ namespace {
         expect(d4.kind == "port" && d4.value == "8443" && d4.outbound == "proxy",
             "empty target falls back to port rule");
 
-        // 2. Sort outbound members with pinned favorites always first
-        std::vector<desktop::OutboundMemberSnapshot> members = {
-            {"us-west", "healthy", 240, false, false},
-            {"de-dead", "timeout", -1, false, false},
-            {"hk-fast", "healthy", 35, true, false},
-            {"jp-mid", "healthy", 110, false, false},
-        };
+        // 2. Quick-nodes selector (active first -> pinned -> fastest healthy, capped & deduped)
         std::unordered_set<std::string> pins = {"jp-mid"};
-        auto by_lat = desktop::sort_outbound_members(members, "latency", pins);
-        expect(by_lat.size() == 4 && by_lat[0].name == "jp-mid" && by_lat[1].name == "hk-fast" &&
-               by_lat[2].name == "us-west" && by_lat[3].name == "de-dead",
-            "latency sort keeps pinned first and timeout last");
-        auto by_name = desktop::sort_outbound_members(members, "name", pins);
-        expect(by_name[0].name == "jp-mid" && by_name[1].name == "de-dead" && by_name[2].name == "hk-fast",
-            "name sort keeps pinned first then alphabetical");
-
-        // 3. Quick-nodes selector (active first -> pinned -> fastest healthy, capped & deduped)
         std::vector<desktop::OutboundMemberSnapshot> more_members = {
             {"us-west", "healthy", 240, false, false},
             {"de-dead", "timeout", -1, false, false},
@@ -327,20 +299,20 @@ namespace {
                r2.value == "2.0" && r2.unit == "MB/s",
             "split_rate_parts formats KB/s and MB/s cleanly");
 
-        // 2. Idle samples remain strictly on baseline y=80.0 and close area cleanly
+        // 2. Idle dual-series samples remain strictly on baseline y=80.0 and close area cleanly
         std::vector<double> idle(24, 0.0);
-        auto w_idle = desktop_ui_helpers::build_speed_wave_paths(idle, 24, 8.0, 240.0, 80.0);
-        expect(w_idle.line_cmd.starts_with("M 0.0 80.0 C ") &&
-               w_idle.area_cmd.ends_with(" L 240.0 84.0 L 0.0 84.0 Z"),
+        auto w_idle = desktop_ui_helpers::build_dual_speed_wave_paths(idle, idle, 24, 8.0, 240.0, 80.0);
+        expect(w_idle.rx_line.starts_with("M 0.0 80.0 C ") &&
+               w_idle.rx_area.ends_with(" L 240.0 84.0 L 0.0 84.0 Z"),
             "idle wave starts on baseline y=80.0 and closes area cleanly");
-        expect(!w_idle.line_cmd.contains(" -"), "idle wave has no negative coordinates");
+        expect(!w_idle.rx_line.contains(" -"), "idle wave has no negative coordinates");
 
         // 3. Spiky samples + NaN/negative inputs: clamped non-negative Bezier control points + top headroom
         std::vector<double> spiky = {0.0, -10.0, std::numeric_limits<double>::quiet_NaN(), 500.0, 0.0, 1400.0, 40.0, 0.0, 900.0};
-        auto w_spike = desktop_ui_helpers::build_speed_wave_paths(spiky, 24, 8.0, 240.0, 80.0);
-        expect(w_spike.line_cmd.starts_with("M 0.0 "), "spiky wave starts with SVG M command");
+        auto w_spike = desktop_ui_helpers::build_dual_speed_wave_paths(spiky, idle, 24, 8.0, 240.0, 80.0);
+        expect(w_spike.rx_line.starts_with("M 0.0 "), "spiky wave starts with SVG M command");
         std::size_t c_count = 0;
-        std::istringstream iss(w_spike.line_cmd);
+        std::istringstream iss(w_spike.rx_line);
         std::string tok;
         double min_y = 999.0, max_y = -999.0;
         while (iss >> tok) {
@@ -362,7 +334,7 @@ namespace {
         expect(min_y < 40.0, "spiky wave actually rises visibly above baseline");
     }
 
-    auto test_wave35_flagship_helpers() -> void {
+    auto test_flagship_diagnostic_helpers() -> void {
         // 1. Dual-track wave paths share Y scale and emit pre-segmented dashed TX
         std::vector<double> rx = {10.0, 40.0, 220.0, 640.0, 380.0, 920.0, 500.0};
         std::vector<double> tx = {5.0, 20.0, 80.0, 140.0, 90.0, 210.0, 110.0};
@@ -417,8 +389,36 @@ namespace {
             "palette_fuzzy_score ranks exact > subsequence and rejects non-matches");
         auto ex = desktop_ui_helpers::parse_explain_summary("matched-rule: geosite-dev\noutbound: HK-Edge-01\n");
         expect(ex.rule == "geosite-dev" && ex.outbound == "HK-Edge-01", "parse_explain_summary extracts rule and outbound");
-        expect(desktop_ui_helpers::is_fakeip_address("198.18.0.42") && !desktop_ui_helpers::is_fakeip_address("1.1.1.1"),
-            "is_fakeip_address identifies RFC2544 FakeIP pool");
+        expect(desktop_ui_helpers::is_fakeip_address("198.18.0.42") &&
+               desktop_ui_helpers::is_fakeip_address("198.19.12.34") &&
+               desktop_ui_helpers::is_fakeip_address("fc00::1") &&
+               desktop_ui_helpers::is_fakeip_address("fd12:3456::9") &&
+               desktop_ui_helpers::is_fakeip_address("100::1") &&
+               desktop_ui_helpers::is_fakeip_address("0100::abcd") &&
+               desktop_ui_helpers::is_fakeip_address("100:0:0:0::42") &&
+               !desktop_ui_helpers::is_fakeip_address("100:1::1") &&
+               !desktop_ui_helpers::is_fakeip_address("1000::1") &&
+               !desktop_ui_helpers::is_fakeip_address("2001:db8::1") &&
+               !desktop_ui_helpers::is_fakeip_address("1.1.1.1"),
+            "is_fakeip_address identifies RFC2544, ULA fc00::/7, and RFC 6666 100::/64 FakeIP pools");
+
+        std::vector<std::string> reasons{"listeners", "", "tun"};
+        expect(desktop_ui_helpers::format_restart_reasons(reasons) == "listeners, tun",
+            "format_restart_reasons joins non-empty reasons cleanly");
+        desktop::RuntimeComponentsSnapshot comps{
+            .listeners = {"running", true, 2, ""},
+            .dns = {"running", true, 1, "resolver"},
+            .tun = {"disabled", true, 0, ""},
+            .has_components = true,
+        };
+        expect(!desktop_ui_helpers::runtime_has_degraded_component(comps), "all-healthy runtime components not degraded");
+        expect(desktop_ui_helpers::normalize_component_state(comps.listeners) == "running" &&
+               desktop_ui_helpers::normalize_component_state(desktop::ComponentHealthSnapshot{"", true, 0, ""}) == "disabled",
+            "normalize_component_state maps healthy/empty states cleanly");
+        comps.dns.healthy = false;
+        expect(desktop_ui_helpers::runtime_has_degraded_component(comps) &&
+               desktop_ui_helpers::normalize_component_state(comps.dns) == "degraded",
+            "unhealthy component triggers degraded state");
 
         // 5. UTF-8-safe CJK truncation (never splits multi-byte codepoints)
         desktop_ui_helpers::OnsetMarkerTracker cjk_onset;
@@ -439,9 +439,9 @@ auto main() -> int {
         test_system_proxy_controller();
         test_window_blur_helpers();
         test_core_supervisor_lifecycle();
-        test_ui_redesign_actions();
+        test_ui_rule_and_proxy_actions();
         test_speed_wave_paths();
-        test_wave35_flagship_helpers();
+        test_flagship_diagnostic_helpers();
         std::println("nexus-desktop-ui-ops-tests: ALL PASSED");
         return 0;
     } catch (std::exception const& e) {

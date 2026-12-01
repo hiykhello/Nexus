@@ -1,5 +1,5 @@
 import { Palette } from "std-widgets.slint";
-import { OutboundGroupItem, OutboundMemberItem, LogLineItem, ActiveConnectionItem, ProfileItem, RouteRuleDraft, DnsRuleDraft, OutboundNodeDraft } from "types.slint";
+import { OutboundGroupItem, OutboundMemberItem, LogLineItem, ActiveConnectionItem, RouteRuleDraft, DnsRuleDraft, OutboundNodeDraft } from "types.slint";
 import { CommandPaletteState, GroupSpectrumStats, PaletteItem, TelemetryWaveState } from "command_palette_state.slint";
 import { ControlInspectState } from "control_inspect_state.slint";
 import { ToastState, TooltipState } from "feedback.slint";
@@ -69,7 +69,6 @@ export component AppWindow inherits Window {
     in-out property <[OutboundGroupItem]> groups: [];
     in-out property <[OutboundMemberItem]> members: [];
     in-out property <string> selected-group: "";
-    in-out property <string> active-group-mode: "";
     in-out property <bool> active-group-auto: false;
     in-out property <int> active-group-healthy: 0;
     in-out property <int> active-group-total: 0;
@@ -78,7 +77,6 @@ export component AppWindow inherits Window {
     in-out property <string> member-sort: "default";
     in-out property <bool> hide-timeout: false;
     in-out property <bool> groups-probing: false;
-    in-out property <string> share-link-input: "";
     in-out property <string> diagnostic-message: "";
     in-out property <bool> diagnostic-ok: true;
     in-out property <string> hero-state-override: "";
@@ -88,7 +86,6 @@ export component AppWindow inherits Window {
     in-out property <string> connection-filter: "";
     in-out property <int> connection-route-filter: 0;
     in-out property <bool> connections-paused: false;
-    in-out property <[ProfileItem]> profiles: [];
     in-out property <string> log-level: "info";
     in-out property <string> log-domain-filter: "all";
     in-out property <string> log-search: "";
@@ -140,8 +137,8 @@ export component AppWindow inherits Window {
     callback refresh-connections(); callback filter-connections(string); callback route-filter-changed(int);
     callback inspect-connection(string); callback close-connection(string);
     callback close-all-connections(); callback create-rule-from-connection(string, int, string, string, string);
-    callback activate-profile(string); callback refresh-profiles();
-    callback import-share-link(string); callback apply-log-level(string);
+    callback refresh-profiles();
+    callback apply-log-level(string);
     callback log-sev-filter-changed(string); callback filter-logs-search(string);
     callback refresh-logs(); callback export-logs(); callback clear-logs();
     callback run-rule-explain(string, string, string, string); callback add-route-rule(RouteRuleDraft);
@@ -297,8 +294,8 @@ export component AppWindow inherits Window {
                                 app-memory-text: root.app-memory-text; core-memory-text: root.core-memory-text;
                                 outbound-mode: root.outbound-mode;
                                 system-proxy-supported: root.system-proxy-supported; system-proxy-enabled: root.system-proxy-enabled;
-                                mixed-proxy-enabled: root.mixed-proxy-enabled; mixed-proxy-host: root.mixed-proxy-host; mixed-proxy-port: root.mixed-proxy-port;
-                                socks-proxy-enabled: root.socks-proxy-enabled; socks-proxy-host: root.socks-proxy-host; socks-proxy-port: root.socks-proxy-port;
+                                mixed-proxy-enabled: root.mixed-proxy-enabled; mixed-proxy-port: root.mixed-proxy-port;
+                                socks-proxy-enabled: root.socks-proxy-enabled; socks-proxy-port: root.socks-proxy-port;
                                 http-proxy-enabled: root.http-proxy-enabled; http-proxy-port: root.http-proxy-port;
                                 lan-share-enabled: root.lan-share-enabled; lan-share-subtitle: root.lan-share-subtitle;
                                 tun-enabled: root.tun-enabled; active-profile: root.active-profile; active-node: root.active-node;
@@ -329,7 +326,6 @@ export component AppWindow inherits Window {
                                 choose-group(t) => { root.choose-group(t); }
                                 import-clipboard => { WorkspaceState.import-clipboard-uris(); }
                                 open-profiles => { root.active-tab = 1; root.refresh-profiles(); }
-                                open-groups => { root.active-tab = 2; root.refresh-groups(); }
                                 open-routing => { root.active-tab = 3; root.refresh-profiles(); }
                                 open-host-settings => { root.active-tab = 4; root.refresh-profiles(); }
                                 open-connections => { root.active-tab = 5; root.refresh-connections(); }
@@ -339,7 +335,6 @@ export component AppWindow inherits Window {
                                 window-width: root.width;
                                 vertical-stretch: 1;
                                 diagnostic-message: root.diagnostic-message; diagnostic-ok: root.diagnostic-ok;
-                                refresh-profiles => { root.refresh-profiles(); }
                                 open-add-outbound => { root.rule-modal-open = false; root.outbound-modal-open = true; }
                                 open-edit-outbound(id) => { root.rule-modal-open = false; root.outbound-modal-open = true; }
                             }
@@ -347,7 +342,7 @@ export component AppWindow inherits Window {
                             if active-tab == 2 : GroupsPanel {
                                 window-width: root.width; vertical-stretch: 1;
                                 groups: root.groups; members: root.members; selected-group: root.selected-group;
-                                active-group-mode: root.active-group-mode; active-group-auto: root.active-group-auto;
+                                active-group-auto: root.active-group-auto;
                                 active-group-node: root.active-node; active-group-latency-ms: root.active-node-latency-ms;
                                 active-group-fastest-ms: root.active-group-fastest-ms;
                                 active-group-healthy: root.active-group-healthy; active-group-total: root.active-group-total;
@@ -378,7 +373,6 @@ export component AppWindow inherits Window {
                                 connections: root.connections; filter-text <=> root.connection-filter;
                                 route-filter <=> root.connection-route-filter;
                                 selected-detail <=> root.selected-connection-detail; paused <=> root.connections-paused;
-                                default-proxy-outbound: root.selected-group != "" ? root.selected-group : "proxy";
                                 download-rate: root.download-rate; upload-rate: root.upload-rate;
                                 download-total: root.download-total; upload-total: root.upload-total;
                                 refresh-connections => { root.refresh-connections(); }

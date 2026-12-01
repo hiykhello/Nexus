@@ -62,11 +62,39 @@ export namespace desktop {
         std::vector<LogEntrySnapshot> entries;
     };
 
+    struct ComponentHealthSnapshot {
+        std::string state;
+        bool healthy = true;
+        std::uint64_t count = 0;
+        std::string detail;
+    };
+
+    struct RuntimeComponentsSnapshot {
+        ComponentHealthSnapshot listeners;
+        ComponentHealthSnapshot dns;
+        ComponentHealthSnapshot tun;
+        bool has_components = false;
+    };
+
     struct MetricsSnapshot {
         std::uint64_t control_generation = 0;
         std::uint64_t active_sessions = 0;
         std::uint64_t upload_bytes = 0;
         std::uint64_t download_bytes = 0;
+        bool has_runtime_health = false;
+        bool restart_required = false;
+        std::vector<std::string> restart_reasons;
+        RuntimeComponentsSnapshot components;
+    };
+
+    struct ReloadResult {
+        bool ok = false;
+        std::string state;
+        std::uint64_t operation_id = 0;
+        bool restart_required = false;
+        std::vector<std::string> restart_reasons;
+        std::string detail;
+        std::string error;
     };
 
     struct OutboundProbeResult {
@@ -150,10 +178,10 @@ export namespace desktop {
                     std::function<bool(SseEvent const&)> const& on_event) -> bool;
     };
 
-    // Parses OpenMetrics /metrics output emitted by Nexus (Batch 95C).
+    // Parses OpenMetrics /metrics output emitted by Nexus.
     [[nodiscard]] auto parse_openmetrics_summary(std::string_view text) -> MetricsSnapshot;
 
-    // Parses JSON emitted by POST /v1/outbounds/{tag}/probe (Wave 25).
+    // Parses JSON emitted by POST /v1/outbounds/{tag}/probe.
     [[nodiscard]] auto parse_outbound_probe_json(std::string_view json) -> OutboundProbeResult;
 
     // Parses JSON emitted by GET /v1/outbounds.
@@ -171,14 +199,17 @@ export namespace desktop {
     // Parses a single log entry JSON object (emitted by SSE GET /v1/logs?stream=1).
     [[nodiscard]] auto parse_log_entry_json(std::string_view json) -> std::optional<LogEntrySnapshot>;
 
-    // Parses JSON emitted by GET /v1/rules (Wave 30-31).
+    // Parses JSON emitted by GET /v1/rules.
     [[nodiscard]] auto parse_rules_json(std::string_view json) -> std::vector<RuleEntrySnapshot>;
 
-    // Parses JSON emitted by GET /v1/dns/query (Wave 30-31).
+    // Parses JSON emitted by GET /v1/dns/query.
     [[nodiscard]] auto parse_dns_query_json(std::string_view json) -> DnsQueryResult;
 
-    // Parses JSON emitted by POST /v1/cache/fakeip/flush (Wave 30-31).
+    // Parses JSON emitted by POST /v1/cache/fakeip/flush.
     [[nodiscard]] auto parse_fakeip_flush_json(std::string_view json) -> FakeIpFlushResult;
+
+    // Parses JSON emitted by POST /v1/reload (200/202/409 including restart_required & restart_reasons).
+    [[nodiscard]] auto parse_reload_json(std::string_view json, int status_code = 200) -> ReloadResult;
 
     [[nodiscard]] inline auto url_encode(std::string_view input) -> std::string {
         std::string out;
@@ -340,17 +371,6 @@ export namespace desktop {
             if (!domain.empty() && domain != "all") path += std::format("&domain={}", url_encode(domain));
             if (!search.empty()) path += std::format("&search={}", url_encode(search));
             return self.stream_sse(path, std::move(on_event), std::move(stop),
-                                   std::chrono::milliseconds{3000}, std::chrono::milliseconds{100},
-                                   std::move(on_connected));
-        }
-        [[nodiscard]] auto stream_connections_sse(this HttpControlClient const& self,
-                                                  std::function<bool(SseEvent const&)> on_event,
-                                                  std::stop_token stop = {},
-                                                  std::uint32_t interval_ms = 1000,
-                                                  std::function<void()> on_connected = {}) -> std::expected<void, std::string> {
-            auto clamped = std::clamp<std::uint32_t>(interval_ms, 250u, 10000u);
-            return self.stream_sse(std::format("/v1/connections?stream=1&interval_ms={}", clamped),
-                                   std::move(on_event), std::move(stop),
                                    std::chrono::milliseconds{3000}, std::chrono::milliseconds{100},
                                    std::move(on_connected));
         }

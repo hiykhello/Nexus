@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -48,12 +47,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.nexus.android.R
 import org.nexus.android.ui.theme.NexusTheme
-
-data class UiProfileChip(
-    val id: String,
-    val name: String,
-    val active: Boolean,
-)
 
 /**
  * 3-Pillar Configuration & Server Console (`配置文件`):

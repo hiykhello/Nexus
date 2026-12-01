@@ -145,39 +145,6 @@ namespace desktop_ui_helpers {
         }
     };
 
-    struct CpuUsageTracker {
-        using Clock = std::chrono::steady_clock;
-        bool has_prev = false;
-        std::uint64_t prev_cpu_ns = 0;
-        Clock::time_point prev_ts{};
-        double cores = static_cast<double>(std::max(1u, std::thread::hardware_concurrency()));
-
-        struct Sample {
-            std::string text;
-            float ratio = 0.0f;
-        };
-
-        auto reset() noexcept -> void {
-            has_prev = false;
-            prev_cpu_ns = 0;
-        }
-
-        auto record(std::uint64_t cpu_ns) -> Sample {
-            auto now = Clock::now();
-            double pct = 0.0;
-            if (has_prev && now > prev_ts && cpu_ns >= prev_cpu_ns) {
-                double dt_ns = std::chrono::duration<double, std::nano>(now - prev_ts).count();
-                if (dt_ns > 50'000'000.0) {
-                    pct = std::clamp((static_cast<double>(cpu_ns - prev_cpu_ns) / (dt_ns * cores)) * 100.0, 0.0, 100.0);
-                }
-            }
-            has_prev = true;
-            prev_cpu_ns = cpu_ns;
-            prev_ts = now;
-            return {std::format("{:.1f}%", pct), static_cast<float>(pct / 100.0)};
-        }
-    };
-
     inline auto format_logs_snapshot(std::vector<desktop::LogEntrySnapshot> const& entries) -> std::string {
         std::string out;
         for (auto const& e : entries)

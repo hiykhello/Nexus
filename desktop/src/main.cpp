@@ -39,7 +39,7 @@ import desktop.workspace_store;
 import desktop.workspace_sync;
 
 #include "main_helpers.hpp"
-#include "ui_redesign_helpers.hpp"
+#include "ui_model_helpers.hpp"
 #include "ui_binding_helpers.hpp"
 #include "workspace_ui_flow.hpp"
 #include "tun_elevation_flow.hpp"
@@ -225,9 +225,6 @@ auto main(int argc, char** argv) -> int {
     desktop_ui_helpers::bind_workspace_callbacks(ws_ctx);
     desktop_ui_helpers::bind_tun_callbacks(ws_ctx, persist_prefs);
 
-    ui->on_activate_profile([&](slint::SharedString id) {
-        ui->global<nexus_ui::WorkspaceState>().invoke_activate_profile(id);
-    });
     ui->on_toggle_core([&] {
         inspect_ctrl.reset_ws_fallback();
         if (!supervisor.running()) last_log_seq.store(0, std::memory_order_release);
@@ -250,12 +247,34 @@ auto main(int argc, char** argv) -> int {
         }
         worker.post([&, weak_ui, en] {
             auto hr = http_ctrl.reload();
-            auto msg = hr.ok ? tr(en, "热重载成功", "Reloaded") : (tr(en, "热重载失败: ", "Reload failed: ") + hr.body);
-            on_ui_thread(weak_ui, [&rate_tracker, en, ok = hr.ok, msg = std::move(msg)](auto& s) {
-                if (ok) rate_tracker.mark_onset(tr(en, "重载", "Reload"));
-                desktop_ui_helpers::push_toast(*s, msg, ok ? "success" : "error");
+            auto res = desktop::parse_reload_json(hr.body, hr.status_code);
+            auto reasons = desktop_ui_helpers::format_restart_reasons(res.restart_reasons);
+            std::string msg = res.restart_required
+                ? (reasons.empty() ? tr(en, "需要重启核心以生效", "Restart Core required to apply changes")
+                                   : (tr(en, "需要重启核心生效: ", "Restart Core required: ") + reasons))
+                : res.ok ? tr(en, "热重载成功", "Reloaded")
+                : (tr(en, "热重载失败: ", "Reload failed: ") + (res.error.empty() ? hr.body : res.error));
+            on_ui_thread(weak_ui, [&rate_tracker, en, res = std::move(res), msg = std::move(msg)](auto& s) {
+                desktop_ui_helpers::apply_reload_status_to_ui(*s, res);
+                if (res.ok) rate_tracker.mark_onset(tr(en, "重载", "Reload"));
+                desktop_ui_helpers::push_toast(*s, msg, res.restart_required ? "warn" : res.ok ? "success" : "error");
             });
         });
+    });
+
+    ui->global<nexus_ui::ControlInspectState>().on_restart_core([&] {
+        bool en = is_en_ui(*ui);
+        if (!supervisor.running()) {
+            desktop_ui_helpers::push_toast(*ui, tr(en, "核心未运行", "Core is not running"), "warn");
+            return;
+        }
+        if (lifecycle_busy.exchange(true, std::memory_order_acq_rel)) return;
+        inspect_ctrl.reset_ws_fallback();
+        last_log_seq.store(0, std::memory_order_release);
+        ui->set_core_toggling(true);
+        desktop_ui_helpers::restart_core_async(
+            weak_ui, worker, supervisor, http_ctrl, sync_tray, cached_groups, pinned_members, member_models, rate_tracker,
+            core_started_at, metrics_in_flight, lifecycle_busy, cfg_dir, config_path, ui->get_tun_elevate_persistent(), en);
     });
 
     ui->global<nexus_ui::ToastState>().set_has_endpoint_formatter(true);
@@ -295,9 +314,6 @@ auto main(int argc, char** argv) -> int {
                 desktop_ui_helpers::push_toast(*s, msg, ok ? "success" : "error");
             });
         });
-    });
-    ui->on_import_share_link([&](slint::SharedString raw_uri) {
-        desktop_ui_helpers::import_share_uri_to_workspace(ws_ctx, std::string_view(raw_uri));
     });
 
     desktop_ui_helpers::DesktopCallbacksContext cb_ctx{

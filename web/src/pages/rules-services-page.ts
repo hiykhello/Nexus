@@ -196,7 +196,9 @@ export class NexusRulesServicesPage extends LitElement {
             ? html`
                 <div class="row">
                   <button
+                    type="button"
                     class="chip ${this.actionFilter === 'all' ? 'active' : ''}"
+                    aria-pressed=${this.actionFilter === 'all' ? 'true' : 'false'}
                     @click=${() => (this.actionFilter = 'all')}
                   >
                     ${t('common.all')}
@@ -204,7 +206,9 @@ export class NexusRulesServicesPage extends LitElement {
                   ${actions.map(
                     (a) => html`
                       <button
+                        type="button"
                         class="chip ${this.actionFilter === a ? 'active' : ''}"
+                        aria-pressed=${this.actionFilter === a ? 'true' : 'false'}
                         @click=${() => (this.actionFilter = a)}
                       >
                         ${a}

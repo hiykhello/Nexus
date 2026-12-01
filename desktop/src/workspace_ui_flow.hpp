@@ -7,35 +7,6 @@
 #include "workspace_profile_callbacks.hpp"
 
 namespace desktop_ui_helpers {
-    inline auto import_share_uri_to_workspace(WorkspaceUiContext& ctx, std::string_view raw_uri) -> void {
-        if (trim_ascii_ws(raw_uri).starts_with("nexus://")) {
-            import_share_bundle_async(ctx, std::string(trim_ascii_ws(raw_uri)));
-            return;
-        }
-        bool const en = is_en_ui(ctx.ui);
-        std::unordered_set<std::string> ids;
-        for (auto const& p : ctx.doc.profiles) ids.insert(p.id);
-        auto built = build_workspace_profile_from_draft("node", "", raw_uri, "", ids, ctx.doc.profiles.size());
-        if (!built) {
-            auto msg = tr(en, "分享链接解析失败: ", "Share URI error: ") + built.error();
-            ctx.ui.set_diagnostic_ok(false);
-            ctx.ui.set_diagnostic_message(slint::SharedString(msg));
-            push_toast(ctx.ui, msg, "error");
-            return;
-        }
-        std::string new_id = built->id;
-        std::string new_remarks = built->remarks;
-        ctx.doc.profiles.push_back(std::move(*built));
-        ++ctx.doc.revision;
-        ctx.telemetry.active_profile_id = new_id;
-        (void)persist_workspace_db(ctx);
-        (void)persist_telemetry_db(ctx);
-        ctx.ui.set_share_link_input(slint::SharedString(""));
-        ctx.ui.set_active_profile(slint::SharedString(new_remarks));
-        sync_workspace_to_ui(ctx);
-        recompose_active_workspace(ctx, new_id);
-    }
-
     inline auto refresh_workspace_from_disk(WorkspaceUiContext& ctx) -> void {
         if (ctx.db) {
             if (auto loaded = ctx.db->load_workspace(); loaded) ctx.doc = std::move(*loaded);
@@ -139,10 +110,6 @@ namespace desktop_ui_helpers {
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
             std::string sub_tab(g.get_selected_sub_tab());
             if (!sub_tab.empty() && sub_tab != "all") built->subscription_id = sub_tab;
-            if (built->kind == "policy_group") {
-                built->policy_group.interrupt_exist_connections = g.get_draft_group_interrupt();
-                g.set_draft_group_interrupt(false);
-            }
             std::string label = built->remarks;
             std::string new_id = built->id;
             ctx.doc.profiles.push_back(std::move(*built));
@@ -179,35 +146,40 @@ namespace desktop_ui_helpers {
             }
         });
 
-        ws.on_add_subscription([&ctx](slint::SharedString rem_s, slint::SharedString url_s, slint::SharedString prev_s, slint::SharedString next_s) {
+        auto save_group_impl = [&ctx](std::string_view edit_id, std::string_view rem_s, std::string_view url_s,
+                                      std::string_view prev_s, std::string_view next_s) {
             bool const en = is_en_ui(ctx.ui);
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
-            std::string rem(trim_ascii_ws(std::string_view(rem_s))), url(trim_ascii_ws(std::string_view(url_s)));
-            if (!url.empty() && !desktop::is_safe_subscription_link(url)) {
+            auto res = upsert_server_group(
+                ctx.doc, edit_id, rem_s, url_s,
+                parse_positive_i64_prefix(std::string_view(g.get_sub_auto_min())),
+                std::string_view(g.get_sub_include_regex()),
+                std::string_view(g.get_sub_exclude_regex()),
+                prev_s, next_s);
+            if (!res) {
                 push_toast(ctx.ui, tr(en, "仅允许 http/https/tg 订阅链接", "Only http/https/tg subscription URLs allowed"), "error");
                 return;
             }
-            if (rem.empty()) rem = "Sub-" + std::to_string(ctx.doc.subscriptions.size() + 1);
-            desktop::SubscriptionItem sub{};
-            auto base_id = desktop::sanitize_workspace_id(rem);
-            if (base_id == "manual") base_id = "sub-manual";
-            std::unordered_set<std::string> sub_ids;
-            for (auto const& s : ctx.doc.subscriptions) sub_ids.insert(s.id);
-            sub.id = base_id;
-            for (int n = 2; sub_ids.contains(sub.id); ++n) sub.id = base_id + "-" + std::to_string(n);
-            sub.remarks = rem; sub.url = url;
-            sub.auto_update_minutes = parse_positive_i64_prefix(std::string_view(g.get_sub_auto_min()));
-            sub.include_regex = std::string(trim_ascii_ws(std::string_view(g.get_sub_include_regex())));
-            sub.exclude_regex = std::string(trim_ascii_ws(std::string_view(g.get_sub_exclude_regex())));
-            sub.prev_profile_id = std::string(trim_ascii_ws(std::string_view(prev_s)));
-            sub.next_profile_id = std::string(trim_ascii_ws(std::string_view(next_s)));
-            std::string new_sub_id = sub.id;
-            ctx.doc.subscriptions.push_back(std::move(sub));
             ++ctx.doc.revision;
             (void)persist_workspace_db(ctx);
             sync_workspace_to_ui(ctx);
-            push_toast(ctx.ui, tr(en, "已保存订阅分组: ", "Saved subscription group: ") + rem, "success");
-            if (!url.empty()) refresh_subscription_async(ctx, new_sub_id);
+            auto msg = res->updated
+                ? (tr(en, "已更新分组: ", "Updated group: ") + res->remarks)
+                : (res->is_remote
+                    ? (tr(en, "已添加订阅分组: ", "Added subscription group: ") + res->remarks)
+                    : (tr(en, "已创建本地分组: ", "Created local group: ") + res->remarks));
+            push_toast(ctx.ui, msg, "success");
+            if (!res->updated && res->is_remote) refresh_subscription_async(ctx, res->id);
+        };
+
+        ws.on_add_subscription([save_group_impl](slint::SharedString rem_s, slint::SharedString url_s, slint::SharedString prev_s, slint::SharedString next_s) {
+            save_group_impl("", std::string_view(rem_s), std::string_view(url_s), std::string_view(prev_s), std::string_view(next_s));
+        });
+
+        ws.on_save_subscription([save_group_impl](slint::SharedString edit_s, slint::SharedString rem_s, slint::SharedString url_s,
+                                                  slint::SharedString prev_s, slint::SharedString next_s) {
+            save_group_impl(std::string_view(edit_s), std::string_view(rem_s), std::string_view(url_s),
+                            std::string_view(prev_s), std::string_view(next_s));
         });
 
         ws.on_update_subscription_chain([&ctx](slint::SharedString sid, slint::SharedString prev_s, slint::SharedString next_s) {
@@ -225,12 +197,21 @@ namespace desktop_ui_helpers {
         });
 
         ws.on_delete_subscription([&ctx](slint::SharedString sid) {
+            bool const en = is_en_ui(ctx.ui);
             std::string const id(sid);
-            if (id == "manual") return;
-            std::erase_if(ctx.doc.subscriptions, [&](auto const& s) { return s.id == id; });
+            if (id == "manual" || id == "all" || id.empty()) return;
+            auto moved = delete_server_group_safe(ctx.doc, id);
+            auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
+            if (std::string_view(g.get_selected_sub_tab()) == id) g.set_selected_sub_tab(slint::SharedString("all"));
+            if (std::string_view(g.get_dash_sub_tab()) == id) g.set_dash_sub_tab(slint::SharedString("all"));
+            if (std::string_view(g.get_groups_sub_filter()) == id) g.invoke_set_groups_sub_filter(slint::SharedString("all"));
+            if (std::string_view(g.get_edit_sub_id()) == id) g.set_edit_sub_id(slint::SharedString(""));
             ++ctx.doc.revision;
             (void)persist_workspace_db(ctx);
             sync_workspace_to_ui(ctx);
+            push_toast(ctx.ui, moved > 0
+                ? std::format("{} ({})", tr(en, "已删除分组，节点已归入手动配置", "Group deleted; nodes moved to Manual"), moved)
+                : tr(en, "已删除分组", "Group deleted"), "info");
         });
 
         ws.on_select_routing_profile([&ctx](slint::SharedString rid) {
@@ -289,7 +270,15 @@ namespace desktop_ui_helpers {
 
         ws.on_apply_dns_config([&ctx](slint::SharedString mode, slint::SharedString dir_s, slint::SharedString rem_s,
                                       bool fakeip, slint::SharedString raw_kdl) {
+            bool const en = is_en_ui(ctx.ui);
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
+            auto v6_pool = trim_ascii_ws(std::string_view(g.get_dns_fakeip_v6()));
+            if (fakeip && !v6_pool.empty() && !is_valid_fakeip_ipv6_cidr(v6_pool)) {
+                push_toast(ctx.ui, tr(en,
+                    "FakeIP IPv6 地址池须为 fc00::/7 (/7../96) 或 RFC 6666 100::/64 (/64../96)",
+                    "FakeIP IPv6 pool must be fc00::/7 (/7../96) or RFC 6666 100::/64 (/64../96)"), "error");
+                return;
+            }
             ctx.doc.dns.mode = std::string(mode);
             ctx.doc.dns.simple.bootstrap_dns = std::string(trim_ascii_ws(std::string_view(g.get_dns_bootstrap())));
             if (auto v = split_csv_trim(std::string_view(dir_s)); !v.empty()) ctx.doc.dns.simple.direct_dns = std::move(v);
@@ -298,7 +287,7 @@ namespace desktop_ui_helpers {
             ctx.doc.dns.simple.parallel_query = g.get_dns_parallel();
             ctx.doc.dns.simple.fake_ip_enabled = fakeip;
             if (auto v4 = trim_ascii_ws(std::string_view(g.get_dns_fakeip_v4())); !v4.empty()) ctx.doc.dns.simple.fake_ip_v4_pool = std::string(v4);
-            if (auto v6 = trim_ascii_ws(std::string_view(g.get_dns_fakeip_v6())); !v6.empty()) ctx.doc.dns.simple.fake_ip_v6_pool = std::string(v6);
+            if (!v6_pool.empty()) ctx.doc.dns.simple.fake_ip_v6_pool = std::string(v6_pool);
             ctx.doc.dns.simple.fake_ip_global = g.get_dns_fakeip_global();
             ctx.doc.dns.simple.block_aaaa = g.get_dns_block_aaaa();
             ctx.doc.dns.simple.block_svcb_https = g.get_dns_block_svcb();

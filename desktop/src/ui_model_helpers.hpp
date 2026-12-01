@@ -32,15 +32,21 @@ namespace desktop_ui_helpers {
         std::shared_ptr<std::string> filter_lc = std::make_shared<std::string>();
         std::shared_ptr<std::string> sort_mode = std::make_shared<std::string>("default");
         std::shared_ptr<bool> hide_timeout = std::make_shared<bool>(false);
+        std::shared_ptr<bool> group_filter_active = std::make_shared<bool>(false);
+        std::shared_ptr<std::unordered_set<std::string>> allowed_names =
+            std::make_shared<std::unordered_set<std::string>>();
         std::shared_ptr<slint::FilterModel<nexus_ui::OutboundMemberItem>> filtered;
         std::shared_ptr<slint::SortModel<nexus_ui::OutboundMemberItem>> sorted;
 
         MemberModelPipeline() {
             auto f_lc = filter_lc;
             auto h_to = hide_timeout;
+            auto g_act = group_filter_active;
+            auto a_names = allowed_names;
             filtered = std::make_shared<slint::FilterModel<nexus_ui::OutboundMemberItem>>(
-                raw, [f_lc, h_to](nexus_ui::OutboundMemberItem const& m) {
+                raw, [f_lc, h_to, g_act, a_names](nexus_ui::OutboundMemberItem const& m) {
                     if (*h_to && is_timeout_member_item(m)) return false;
+                    if (*g_act && !a_names->contains(std::string(m.name))) return false;
                     if (f_lc->empty()) return true;
                     return lower_ascii(std::string_view(m.name)).contains(*f_lc);
                 });
@@ -81,6 +87,12 @@ namespace desktop_ui_helpers {
 
         auto set_hide_timeout(bool hide) -> void {
             *hide_timeout = hide;
+            filtered->reset();
+        }
+
+        auto set_group_filter(bool active, std::unordered_set<std::string> names) -> void {
+            *group_filter_active = active;
+            *allowed_names = std::move(names);
             filtered->reset();
         }
 
@@ -295,7 +307,10 @@ namespace desktop_ui_helpers {
         bool tun = ui.get_tun_enabled();
         int active_lat = ui.get_active_node_latency_ms();
         std::string active_node(ui.get_active_node());
-        bool degraded = running && (!ui.get_diagnostic_ok() || (!active_node.empty() && active_lat == 0));
+        auto const& cs = ui.global<nexus_ui::ControlInspectState>();
+        bool comp_degraded = cs.get_runtime_health_available() &&
+            (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy());
+        bool degraded = running && (!ui.get_diagnostic_ok() || comp_degraded || (!active_node.empty() && active_lat == 0));
 
         snap.state = !running ? desktop::TrayState::offline
             : degraded ? desktop::TrayState::degraded

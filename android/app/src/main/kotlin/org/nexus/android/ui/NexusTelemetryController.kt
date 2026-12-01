@@ -57,6 +57,7 @@ internal class NexusTelemetryState(
     var logsSseActive by mutableStateOf(false)
     var wsActive by mutableStateOf(false)
     var wsLiveConnections by mutableStateOf<List<ActiveConnectionSnapshot>?>(null)
+    var liveStatus by mutableStateOf<LiveStatusSnapshot?>(null)
 
     fun recordOnset(label: String) {
         onsetMarkers = appendOnsetMarker(onsetMarkers, downloadSamples.size, label)
@@ -75,6 +76,7 @@ internal class NexusTelemetryState(
         logsSseActive = false
         wsActive = false
         wsLiveConnections = null
+        liveStatus = null
     }
 
     fun applyPrimaryGroups(loaded: List<OutboundGroupSnapshot>, preferredTag: String = activeExit.groupTag) {
@@ -115,6 +117,7 @@ internal fun rememberNexusTelemetryState(
     logSearch: String,
     lifecycleOwner: LifecycleOwner,
     onRefreshMetrics: suspend () -> MetricsSummary,
+    onFetchStatus: (suspend () -> LiveStatusSnapshot?)? = null,
     onFetchGroups: suspend () -> List<OutboundGroupSnapshot>,
     onFetchLogs: suspend (String, String) -> List<UiLogLine>,
     wsStream: ((channels: List<String>, since: Long, intervalMs: Int) -> Flow<WsEvent>)? = null,
@@ -153,6 +156,7 @@ internal fun rememberNexusTelemetryState(
     }
 
     val latestRefreshMetrics by rememberUpdatedState(onRefreshMetrics)
+    val latestFetchStatus by rememberUpdatedState(onFetchStatus)
     val latestFetchGroups by rememberUpdatedState(onFetchGroups)
     val latestFetchLogs by rememberUpdatedState(onFetchLogs)
     val latestWsStream by rememberUpdatedState(wsStream)
@@ -211,7 +215,13 @@ internal fun rememberNexusTelemetryState(
                 state.wsActive = false
                 state.wsLiveConnections = null
                 while (isActive) {
-                    ingestSample(latestRefreshMetrics())
+                    val snap = latestFetchStatus?.invoke()
+                    if (snap != null) {
+                        state.liveStatus = snap
+                        ingestSample(snap.toMetricsSummary())
+                    } else {
+                        ingestSample(latestRefreshMetrics())
+                    }
                     delay(4_000L)
                 }
                 return@repeatOnLifecycle
@@ -238,7 +248,10 @@ internal fun rememberNexusTelemetryState(
                                 state.wsActive = true
                                 if (onLogsTab) state.logsSseActive = true
                             }
-                            is WsEvent.Metrics -> ingestSample(ev.status.toMetricsSummary())
+                            is WsEvent.Metrics -> {
+                                state.liveStatus = ev.status
+                                ingestSample(ev.status.toMetricsSummary())
+                            }
                             is WsEvent.Log -> state.appendLogEntry(ev.entry)
                             is WsEvent.Connections -> state.wsLiveConnections = ev.connections
                         }
@@ -284,11 +297,18 @@ internal fun rememberNexusTelemetryState(
                 val sseFactory = latestStatusStream
                 if (sseFactory != null) {
                     sseFactory().collect { snap ->
+                        state.liveStatus = snap
                         ingestSample(snap.toMetricsSummary())
                     }
                 } else {
                     while (isActive) {
-                        ingestSample(latestRefreshMetrics())
+                        val snap = latestFetchStatus?.invoke()
+                        if (snap != null) {
+                            state.liveStatus = snap
+                            ingestSample(snap.toMetricsSummary())
+                        } else {
+                            ingestSample(latestRefreshMetrics())
+                        }
                         delay(1_000L)
                     }
                 }

@@ -205,7 +205,7 @@ class WorkspaceComposer(
             var count = 0
             if (host.runMode == AndroidRunMode.VPN) {
                 val mtu = host.tunMtu.coerceIn(1280, 9000)
-                body.append("  inbound \"tun-in\" type=\"tun\" {\n    stack \"system\"\n    mtu ")
+                body.append("  inbound \"tun-in\" type=\"tun\" {\n    mtu ")
                     .append(mtu)
                     .append("\n    endpoint-independent-nat #false\n  }\n")
                 count++

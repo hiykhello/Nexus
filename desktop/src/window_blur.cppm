@@ -41,7 +41,6 @@ export namespace desktop {
         auto detach() -> void;
 
         [[nodiscard]] auto active() const noexcept -> bool;
-        [[nodiscard]] auto backend_name() const noexcept -> std::string_view;
 
     private:
         struct Impl;

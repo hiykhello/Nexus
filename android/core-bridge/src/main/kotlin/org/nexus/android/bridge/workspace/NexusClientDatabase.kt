@@ -269,17 +269,6 @@ class NexusClientDatabase internal constructor(
         executor.inTransaction { executor.setHostKv(key, valueJson) }
     }
 
-    fun setHostKvIfAbsent(key: String, valueJson: String): Boolean {
-        require(!containsForbiddenSyncSecret(valueJson)) {
-            "WebDAV password and E2EE sync passphrase must NEVER be stored in SQLite host_kv"
-        }
-        return executor.inTransaction {
-            if (executor.getHostKv(key) != null) return@inTransaction false
-            executor.setHostKv(key, valueJson)
-            true
-        }
-    }
-
     fun deleteHostKv(key: String) {
         executor.inTransaction { executor.deleteHostKv(key) }
     }

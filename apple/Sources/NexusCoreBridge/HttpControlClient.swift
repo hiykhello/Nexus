@@ -149,6 +149,22 @@ public actor HttpControlClient {
         return request
     }
 
+    internal func sendRaw(
+        method: String,
+        path: String,
+        body: Data? = nil,
+        useLongTimeout: Bool = false,
+        timeoutOverride: TimeInterval? = nil
+    ) async throws -> (statusCode: Int, data: Data) {
+        let request = try makeRequest(method: method, path: path, body: body, timeoutOverride: timeoutOverride)
+        let targetSession = useLongTimeout ? streamSession : session
+        let (data, response) = try await targetSession.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw HttpControlError.invalidResponse
+        }
+        return (http.statusCode, data)
+    }
+
     internal func send(
         method: String,
         path: String,
@@ -156,14 +172,15 @@ public actor HttpControlClient {
         useLongTimeout: Bool = false,
         timeoutOverride: TimeInterval? = nil
     ) async throws -> Data {
-        let request = try makeRequest(method: method, path: path, body: body, timeoutOverride: timeoutOverride)
-        let targetSession = useLongTimeout ? streamSession : session
-        let (data, response) = try await targetSession.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw HttpControlError.invalidResponse
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            throw HttpControlError.httpStatus(http.statusCode, String(decoding: data, as: UTF8.self))
+        let (statusCode, data) = try await sendRaw(
+            method: method,
+            path: path,
+            body: body,
+            useLongTimeout: useLongTimeout,
+            timeoutOverride: timeoutOverride
+        )
+        guard (200..<300).contains(statusCode) else {
+            throw HttpControlError.httpStatus(statusCode, String(decoding: data, as: UTF8.self))
         }
         return data
     }

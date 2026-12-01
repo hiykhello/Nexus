@@ -3,6 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 import { getBearerToken, nexusApi, setBearerToken } from './api.ts';
 import { icons } from './icons.ts';
 import { onLocaleChange, t } from './i18n.ts';
+import { appStore } from './store.ts';
 import { sharedStyles } from './styles.ts';
 
 @customElement('nexus-auth-modal')
@@ -90,9 +91,12 @@ export class NexusAuthModal extends LitElement {
     setBearerToken(this.tokenInput);
     try {
       const h = await nexusApi.health();
+      appStore.ingestHealth(h);
       this.feedback = t('auth.verified', { instance: h.instance });
       this.feedbackKind = 'ok';
-      setTimeout(() => this.close(), 450);
+      setTimeout(() => {
+        if (this.open) this.close();
+      }, 450);
     } catch (err) {
       this.feedback = t('auth.failed', {
         error: err instanceof Error ? err.message : String(err),

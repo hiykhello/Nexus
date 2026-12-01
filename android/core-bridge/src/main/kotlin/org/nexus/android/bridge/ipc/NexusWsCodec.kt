@@ -204,13 +204,8 @@ internal object NexusWsCodec {
                 ControlToolsJsonParser.parseSingleLogEvent(it.toString())?.let { e -> WsEvent.Log(e) }
             }
             "connections" -> {
-                val rawData = root.opt("data") ?: return@runCatching null
-                val body = when (rawData) {
-                    is JSONObject -> rawData.toString()
-                    is JSONArray -> JSONObject().put("connections", rawData).toString()
-                    else -> return@runCatching null
-                }
-                WsEvent.Connections(OutboundJsonParser.parseConnections(body))
+                val obj = root.optJSONObject("data") ?: return@runCatching null
+                WsEvent.Connections(OutboundJsonParser.parseConnections(obj.toString()))
             }
             "metrics" -> root.optJSONObject("data")?.let {
                 ControlToolsJsonParser.parseStatus(it.toString())?.let { s -> WsEvent.Metrics(s) }

@@ -66,10 +66,6 @@ export function normalizeHostQuery(raw: string): string {
   return HOST_RE.test(s) ? s : '';
 }
 
-export function isHostnameQuery(raw: string): boolean {
-  return normalizeHostQuery(raw).length > 0;
-}
-
 function splitMatchers(summary: string): string[] {
   return summary
     .split(/[,\s|]+/)
@@ -124,7 +120,13 @@ export function previewRuleMatch(
   for (const r of rules) {
     const t = r.type.toLowerCase();
     const tokens = splitMatchers(r.summary);
-    if (t.includes('rule_set') || t.includes('ruleset') || t.includes('geosite') || t.includes('geoip')) {
+    if (
+      t.includes('rule-set') ||
+      t.includes('rule_set') ||
+      t.includes('ruleset') ||
+      t.includes('geosite') ||
+      t.includes('geoip')
+    ) {
       opaqueSeen = true;
       continue;
     }

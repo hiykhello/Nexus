@@ -6,7 +6,6 @@ import NexusCoreBridge
 /// WCAG 2.1 AA verified (`>= 4.5:1`) matte instrument color tokens for Apple macOS 14 / iOS 17
 /// (`gui-flagship-spec.md` §1.2). Strictly `Sendable` with zero closures.
 public struct NexusThemeTokens: Sendable, Equatable {
-    public let preset: NexusThemePreset
     public let isDark: Bool
     public let chassisBackground: Color
     public let canvasBackground: Color
@@ -15,7 +14,6 @@ public struct NexusThemeTokens: Sendable, Equatable {
     public let hoverSurface: Color
     public let hairlineBorder: Color
     public let strongBorder: Color
-    public let primaryInk: Color
     public let secondaryInk: Color
     public let accentFill: Color
     public let accentFillInk: Color
@@ -56,7 +54,6 @@ public struct NexusThemeTokens: Sendable, Equatable {
 
     public static func obsidian(increasedContrast: Bool) -> NexusThemeTokens {
         NexusThemeTokens(
-            preset: .obsidian,
             isDark: true,
             chassisBackground: Color(red: 0x13 / 255.0, green: 0x19 / 255.0, blue: 0x23 / 255.0),
             canvasBackground: Color(red: 0x0F / 255.0, green: 0x14 / 255.0, blue: 0x1C / 255.0),
@@ -67,7 +64,6 @@ public struct NexusThemeTokens: Sendable, Equatable {
                 ? Color(red: 0x5B / 255.0, green: 0x6D / 255.0, blue: 0x87 / 255.0)
                 : Color(red: 0x26 / 255.0, green: 0x31 / 255.0, blue: 0x42 / 255.0),
             strongBorder: Color(red: 0x47 / 255.0, green: 0x55 / 255.0, blue: 0x69 / 255.0),
-            primaryInk: Color(red: 0xF1 / 255.0, green: 0xF5 / 255.0, blue: 0xF9 / 255.0),
             secondaryInk: Color(red: 0xA3 / 255.0, green: 0xB3 / 255.0, blue: 0xC9 / 255.0),
             accentFill: Color(red: 0x25 / 255.0, green: 0x63 / 255.0, blue: 0xEB / 255.0),
             accentFillInk: Color.white,
@@ -83,7 +79,6 @@ public struct NexusThemeTokens: Sendable, Equatable {
 
     public static func paper(increasedContrast: Bool) -> NexusThemeTokens {
         NexusThemeTokens(
-            preset: .paper,
             isDark: false,
             chassisBackground: Color.white,
             canvasBackground: Color(red: 0xF4 / 255.0, green: 0xF6 / 255.0, blue: 0xF9 / 255.0),
@@ -94,7 +89,6 @@ public struct NexusThemeTokens: Sendable, Equatable {
                 ? Color(red: 0x94 / 255.0, green: 0xA3 / 255.0, blue: 0xB8 / 255.0)
                 : Color(red: 0xE2 / 255.0, green: 0xE8 / 255.0, blue: 0xF0 / 255.0),
             strongBorder: Color(red: 0x94 / 255.0, green: 0xA3 / 255.0, blue: 0xB8 / 255.0),
-            primaryInk: Color(red: 0x0F / 255.0, green: 0x17 / 255.0, blue: 0x2A / 255.0),
             secondaryInk: Color(red: 0x47 / 255.0, green: 0x55 / 255.0, blue: 0x69 / 255.0),
             accentFill: Color(red: 0x25 / 255.0, green: 0x63 / 255.0, blue: 0xEB / 255.0),
             accentFillInk: Color.white,
@@ -110,7 +104,6 @@ public struct NexusThemeTokens: Sendable, Equatable {
 
     public static func studioAmber(increasedContrast: Bool) -> NexusThemeTokens {
         NexusThemeTokens(
-            preset: .studioAmber,
             isDark: true,
             chassisBackground: Color(red: 0x16 / 255.0, green: 0x14 / 255.0, blue: 0x11 / 255.0),
             canvasBackground: Color(red: 0x12 / 255.0, green: 0x10 / 255.0, blue: 0x0E / 255.0),
@@ -121,7 +114,6 @@ public struct NexusThemeTokens: Sendable, Equatable {
                 ? Color(red: 0x6B / 255.0, green: 0x5F / 255.0, blue: 0x4F / 255.0)
                 : Color(red: 0x2F / 255.0, green: 0x2A / 255.0, blue: 0x23 / 255.0),
             strongBorder: Color(red: 0x57 / 255.0, green: 0x4E / 255.0, blue: 0x42 / 255.0),
-            primaryInk: Color(red: 0xF5 / 255.0, green: 0xF1 / 255.0, blue: 0xE8 / 255.0),
             secondaryInk: Color(red: 0xC2 / 255.0, green: 0xB8 / 255.0, blue: 0xAA / 255.0),
             accentFill: Color(red: 0xF5 / 255.0, green: 0x9E / 255.0, blue: 0x0B / 255.0),
             accentFillInk: Color(red: 0x14 / 255.0, green: 0x12 / 255.0, blue: 0x0F / 255.0),

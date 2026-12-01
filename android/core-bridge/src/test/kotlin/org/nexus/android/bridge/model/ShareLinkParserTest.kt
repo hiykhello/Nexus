@@ -7,7 +7,7 @@ import org.junit.Test
 
 class ShareLinkParserTest {
     @Test
-    fun parsesVlessRealityXhttpAndRendersPrivateSecretFile() {
+    fun parsesVlessRealityXhttp() {
         val uri = "vless://11111111-2222-3333-4444-555555555555@edge.example.com:443" +
             "?security=reality&sni=www.example.com&fp=chrome-133&pbk=0123abcd&sid=cafe&type=xhttp&path=%2Fapi&mode=stream-one#HK%20Edge"
         val parsed = ShareLinkParser.parse(uri).getOrThrow()
@@ -17,13 +17,9 @@ class ShareLinkParserTest {
         assertEquals(443, parsed.port)
         assertEquals("xhttp", parsed.transport)
         assertEquals("/api", parsed.path)
-
-        val kdl = ShareLinkParser.renderKdlOutbound(parsed, "/data/user/0/org.nexus.android/no_backup/hk.uuid")
-        assertTrue(kdl.contains("""outbound "HK-Edge" type="vless""""))
-        assertTrue(kdl.contains("uuid-file \"/data/user/0/org.nexus.android/no_backup/hk.uuid\""))
-        assertFalse(kdl.contains("11111111-2222"))
-        assertTrue(kdl.contains("public-key \"0123abcd\""))
-        assertTrue(kdl.contains("mode \"stream-one\""))
+        assertEquals("0123abcd", parsed.realityPublicKey)
+        assertEquals("cafe", parsed.realityShortId)
+        assertEquals("stream-one", parsed.xhttpMode)
     }
 
     @Test
@@ -43,46 +39,45 @@ class ShareLinkParserTest {
         val trojan = ShareLinkParser.parse(
             "trojan://pass123@tr.example.com:443?sni=tr.example.com&type=ws&path=%2Fws&host=cdn.example.com&certificate-sha256=deadbeef#TR-WS"
         ).getOrThrow()
-        val trojanKdl = ShareLinkParser.renderKdlOutbound(trojan, "/sec/tr.pass")
-        assertTrue(trojanKdl.contains("""outbound "TR-WS" type="trojan""""))
-        assertTrue(trojanKdl.contains("""certificate-sha256 "deadbeef""""))
-        assertTrue(trojanKdl.contains("""transport "websocket""""))
+        assertEquals(OutboundScheme.TROJAN, trojan.scheme)
+        assertEquals("TR-WS", trojan.tag)
+        assertEquals("deadbeef", trojan.certificateSha256)
+        assertEquals("websocket", trojan.transport)
 
         val anytls = ShareLinkParser.parse(
             "anytls://anypass@any.example.com:443?sni=any.example.com&type=grpc&serviceName=tun&authority=any.example.com#AnyNode"
         ).getOrThrow()
-        val anyKdl = ShareLinkParser.renderKdlOutbound(anytls, "/sec/any.pass")
-        assertTrue(anyKdl.contains("""outbound "AnyNode" type="anytls""""))
-        assertTrue(anyKdl.contains("""transport "grpc""""))
-        assertTrue(anyKdl.contains("""service-name "tun""""))
+        assertEquals(OutboundScheme.ANYTLS, anytls.scheme)
+        assertEquals("AnyNode", anytls.tag)
+        assertEquals("grpc", anytls.transport)
+        assertEquals("tun", anytls.path)
 
         val tuic = ShareLinkParser.parse(
             "tuic://11111111-2222-3333-4444-555555555555:tuicpass@t.example.com:8443?sni=t.example.com&congestion_control=bbr#TUIC"
         ).getOrThrow()
-        val tuicKdl = ShareLinkParser.renderKdlOutbound(tuic, "/sec/tuic.pass")
-        assertTrue(tuicKdl.contains("""outbound "TUIC" type="tuic""""))
-        assertTrue(tuicKdl.contains("""uuid "11111111-2222-3333-4444-555555555555""""))
-        assertTrue(tuicKdl.contains("""congestion-control "bbr""""))
+        assertEquals(OutboundScheme.TUIC, tuic.scheme)
+        assertEquals("TUIC", tuic.tag)
+        assertEquals("11111111-2222-3333-4444-555555555555", tuic.username)
+        assertEquals("bbr", tuic.congestionControl)
 
         val snell = ShareLinkParser.parse(
             "snell://pskvalue@sn.example.com:6160?version=5&obfs=http&obfs-host=bing.com#Snell5"
         ).getOrThrow()
-        val snellKdl = ShareLinkParser.renderKdlOutbound(snell, "/sec/sn.psk")
-        assertTrue(snellKdl.contains("""outbound "Snell5" type="snell""""))
-        assertTrue(snellKdl.contains("version 5"))
-        assertTrue(snellKdl.contains("""psk-file "/sec/sn.psk""""))
-        assertTrue(snellKdl.contains("""obfs "http""""))
+        assertEquals(OutboundScheme.SNELL, snell.scheme)
+        assertEquals("Snell5", snell.tag)
+        assertEquals(5, snell.snellVersion)
+        assertEquals("http", snell.obfs)
+        assertEquals("bing.com", snell.obfsHost)
 
         val ssh = ShareLinkParser.parse(
             "ssh://alice:s3cr3t@bastion.example.com:2222?host-key-sha256=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU&cipher=aes256-gcm@openssh.com#Bastion"
         ).getOrThrow()
-        val sshKdl = ShareLinkParser.renderKdlOutbound(ssh, "/sec/ssh.pass")
-        assertTrue(sshKdl.contains("""outbound "Bastion" type="ssh""""))
-        assertTrue(sshKdl.contains("""user "alice""""))
-        assertTrue(sshKdl.contains("""password-file "/sec/ssh.pass""""))
-        assertTrue(sshKdl.contains("""host-key-sha256 "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU""""))
-        assertTrue(sshKdl.contains("""cipher "aes256-gcm@openssh.com""""))
-        assertFalse(sshKdl.contains("s3cr3t"))
+        assertEquals(OutboundScheme.SSH, ssh.scheme)
+        assertEquals("Bastion", ssh.tag)
+        assertEquals("alice", ssh.username)
+        assertEquals("s3cr3t", ssh.secret)
+        assertEquals("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU", ssh.certificateSha256)
+        assertEquals("aes256-gcm@openssh.com", ssh.method)
 
         val nh2 = ShareLinkParser.parse(
             "naive+https://alice:pw@naive.example.com:443?sni=naive.example.com&fp=chrome#NaiveH2"
@@ -90,10 +85,6 @@ class ShareLinkParserTest {
         assertEquals(OutboundScheme.NAIVE, nh2.scheme)
         assertEquals("h2", nh2.protocolName)
         assertTrue(nh2.padding)
-        val nh2Kdl = ShareLinkParser.renderKdlOutbound(nh2, "/sec/n2.pass")
-        assertTrue(nh2Kdl.contains("""outbound "NaiveH2" type="naive""""))
-        assertTrue(nh2Kdl.contains("""protocol "h2""""))
-        assertTrue(nh2Kdl.contains("verify #true"))
 
         val nh3 = ShareLinkParser.parse(
             "naive+quic://bob:pw@nq.example.com:8443?padding=0#NaiveH3"
@@ -107,11 +98,6 @@ class ShareLinkParserTest {
         assertEquals(OutboundScheme.HTTP_CONNECT, h3Proxy.scheme)
         assertEquals("h3", h3Proxy.httpVersion)
         assertTrue(h3Proxy.udp)
-        val h3Kdl = ShareLinkParser.renderKdlOutbound(h3Proxy, "/sec/h3.pass")
-        assertTrue(h3Kdl.contains("""type="http-connect""""))
-        assertTrue(h3Kdl.contains("""http-version "h3""""))
-        assertTrue(h3Kdl.contains("udp #true"))
-        assertTrue(h3Kdl.contains("verify #true"))
     }
 
     @Test
@@ -144,14 +130,5 @@ class ShareLinkParserTest {
             "ssh://alice@bastion.example.com:22?private-key-file=%2Fetc%2Fpasswd#SafeSSH"
         ).getOrThrow()
         assertEquals("", sshInjected.privateKeyFile)
-        val sshKdl = ShareLinkParser.renderKdlOutbound(sshInjected, "")
-        assertFalse(sshKdl.contains("/etc/passwd"))
-
-        // Security: KDL escaping must strip control chars and Unicode line terminators.
-        val ctrlNode = ShareLinkParser.parse(
-            "trojan://pass@edge.example.com:443?sni=a%0Ab%E2%80%A8c#Tag"
-        ).getOrThrow()
-        val ctrlKdl = ShareLinkParser.renderKdlOutbound(ctrlNode, "/sec/t.pass")
-        assertTrue(ctrlKdl.contains("""server-name "abc""""))
     }
 }

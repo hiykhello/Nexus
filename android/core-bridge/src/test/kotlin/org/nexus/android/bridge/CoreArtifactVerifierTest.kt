@@ -58,32 +58,4 @@ class CoreArtifactVerifierTest {
             dir.deleteRecursively()
         }
     }
-
-    @Test
-    fun evaluatesOfflineRulesetsFreshAndStale() {
-        val dir = createTempDirectory("nexus-rs-").toFile()
-        try {
-            val now = 1_000_000_000L
-            val freshFile = File(dir, "geoip.srs").apply {
-                writeBytes(ByteArray(128))
-                setLastModified(now - 1000L)
-            }
-            val staleFile = File(dir, "legacy.kdl").apply {
-                writeText("schema-version 1\n")
-                setLastModified(now - 20_000_000L)
-            }
-            assertTrue(freshFile.exists() && staleFile.exists())
-            val summary = CoreArtifactVerifier.evaluateOfflineRulesets(
-                cacheDir = dir,
-                staleAfterMillis = 60_000L,
-                nowMillis = now,
-            )
-            assertEquals(2, summary.totalFiles)
-            assertEquals(1, summary.freshFiles)
-            assertEquals(1, summary.staleFiles)
-            assertEquals(128L + staleFile.length(), summary.totalBytes)
-        } finally {
-            dir.deleteRecursively()
-        }
-    }
 }

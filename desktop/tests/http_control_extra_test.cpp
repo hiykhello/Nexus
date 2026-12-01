@@ -26,7 +26,7 @@ namespace {
         }
     }
 
-    // Minimal loopback HTTP/1.1 mock server for testing Wave 32 Control API & SSE endpoints.
+    // Minimal loopback HTTP/1.1 mock server for testing Control API & SSE endpoints.
     struct LoopbackHttpMock {
 #ifdef _WIN32
         SOCKET listen_fd = INVALID_SOCKET;
@@ -207,10 +207,10 @@ auto main() -> int {
         auto logs = desktop::parse_logs_json(
             R"({"latest_seq":12,"evicted":0,"entries":[)"
             R"({"seq":11,"level":"info","domain":"dns","event":402,"message":"resolved"},)"
-            R"({"seq":12,"level":"warn","domain":"proxy","event_code":501,"message":"retry"}]})");
+            R"({"seq":12,"level":"warn","domain":"proxy","event":501,"message":"retry"}]})");
         check(logs.latest_seq == 12 && logs.entries.size() == 2, "parse_logs_json count");
-        check(logs.entries[0].event_code == 402, "parse_logs_json Core 'event' fallback");
-        check(logs.entries[1].event_code == 501, "parse_logs_json 'event_code' primary");
+        check(logs.entries[0].event_code == 402, "parse_logs_json Core 'event' field 0");
+        check(logs.entries[1].event_code == 501, "parse_logs_json Core 'event' field 1");
     }
 
     // 5. Incremental SSE frame parser (comments, CRLF, split chunks, multi-line data, 256 KiB cap + recovery)
@@ -240,9 +240,56 @@ auto main() -> int {
               "sse oversized frames dropped cleanly and subsequent frames preserved");
     }
 
-    // 6. Live loopback HTTP mock server for /v1/rules, /v1/dns/query, /v1/cache/fakeip/flush, /v1/log-level?domain, and SSE stream
+    // 5b. Runtime health (/v1/status & /v1/health) & explicit hot-reload (/v1/reload) JSON parsers
+    {
+        auto st = desktop::parse_status_metrics_json(
+            R"({"instance":"nx","state":"running","workers":2,"listeners":2,"control_generation":"9","active_sessions":5,)"
+            R"("upload_bytes_total":"2048","download_bytes_total":"4096","restart_required":true,"restart_reasons":["listeners","tun"],)"
+            R"("components":{"listeners":{"state":"running","healthy":true,"count":2},"dns":{"state":"running","healthy":true,"count":3,"detail":"listener"},"tun":{"state":"degraded","healthy":false,"count":1,"detail":"route-failed"}}})");
+        check(st && st->has_runtime_health && st->restart_required && st->restart_reasons.size() == 2 &&
+              st->restart_reasons[0] == "listeners" && st->restart_reasons[1] == "tun",
+              "parse_status_metrics_json parses restart_required and restart_reasons");
+        check(st && st->components.has_components &&
+              st->components.listeners.state == "running" && st->components.listeners.healthy && st->components.listeners.count == 2 &&
+              st->components.dns.state == "running" && st->components.dns.healthy && st->components.dns.detail == "listener" &&
+              st->components.tun.state == "degraded" && !st->components.tun.healthy && st->components.tun.detail == "route-failed",
+              "parse_status_metrics_json parses components.{listeners,dns,tun}");
+
+        auto hl = desktop::parse_status_metrics_json(
+            R"({"status":"degraded","instance":"nx","restart_required":false,"restart_reasons":[],)"
+            R"("components":{"listeners":{"state":"running","healthy":true,"count":1},"dns":{"state":"disabled","healthy":true},"tun":{"state":"disabled","healthy":true}}})");
+        check(hl && hl->has_runtime_health && !hl->restart_required && hl->components.has_components &&
+              hl->components.listeners.count == 1 && hl->components.dns.state == "disabled" && hl->components.tun.state == "disabled",
+              "parse_status_metrics_json parses /v1/health payload with omitted dns/tun count");
+
+        auto r_ok = desktop::parse_reload_json(R"({"state":"succeeded","operation_id":14,"restart_required":false,"restart_reasons":[],"detail":"ok"})", 200);
+        check(r_ok.ok && !r_ok.restart_required && r_ok.operation_id == 14 && r_ok.state == "succeeded",
+              "parse_reload_json 200 succeeded");
+        auto r_pend = desktop::parse_reload_json(R"({"state":"pending","operation_id":15,"restart_required":false,"restart_reasons":[],"detail":"queued"})", 202);
+        check(r_pend.ok && !r_pend.restart_required && r_pend.operation_id == 15 && r_pend.state == "pending",
+              "parse_reload_json 202 pending");
+        auto r_rst = desktop::parse_reload_json(R"({"state":"restart_required","operation_id":16,"restart_required":true,"restart_reasons":["listeners","dns-listen"],"detail":"restart"})", 409);
+        check(!r_rst.ok && r_rst.restart_required && r_rst.restart_reasons.size() == 2 &&
+              r_rst.restart_reasons[0] == "listeners" && r_rst.restart_reasons[1] == "dns-listen",
+              "parse_reload_json 409 restart_required");
+        auto r_unavail = desktop::parse_reload_json(
+            R"({"error":{"code":"reload-unavailable","message":"reload-unavailable"},"restart_required":true,"restart_reasons":["listeners"]})", 409);
+        check(!r_unavail.ok && r_unavail.restart_required && r_unavail.restart_reasons.size() == 1 &&
+              r_unavail.restart_reasons[0] == "listeners" && r_unavail.error == "reload-unavailable",
+              "parse_reload_json 409 reload-unavailable");
+    }
+
+    // 6. Live loopback HTTP mock server for /v1/status, /v1/reload, /v1/rules, /v1/dns/query, /v1/cache/fakeip/flush, /v1/log-level?domain, and SSE stream
     {
         LoopbackHttpMock mock([](std::string const& req) -> std::string {
+            if (req.starts_with("GET /v1/status ")) {
+                std::string b = R"({"instance":"mock","state":"running","workers":1,"listeners":2,"control_generation":"5","active_sessions":3,"upload_bytes_total":"100","download_bytes_total":"200","restart_required":true,"restart_reasons":["tun"],"components":{"listeners":{"state":"running","healthy":true,"count":2},"dns":{"state":"running","healthy":true,"count":2,"detail":"resolver"},"tun":{"state":"running","healthy":true,"count":1}}})";
+                return std::format("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", b.size(), b);
+            }
+            if (req.starts_with("POST /v1/reload ")) {
+                std::string b = R"({"state":"restart_required","operation_id":9,"restart_required":true,"restart_reasons":["listeners"],"detail":"restart-required=1"})";
+                return std::format("HTTP/1.1 409 Conflict\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", b.size(), b);
+            }
             if (req.starts_with("GET /v1/rules ")) {
                 std::string b = R"({"rules":[{"index":0,"type":"domain","action":"route","target":"proxy","summary":"a.com"}]})";
                 return std::format("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", b.size(), b);
@@ -282,6 +329,19 @@ auto main() -> int {
         });
         check(mock.port > 0, "mock server listening");
         desktop::HttpControlClient cli("127.0.0.1", mock.port, "test-bearer-123");
+
+        auto r_status = cli.status();
+        auto st_parsed = desktop::parse_status_metrics_json(r_status.body);
+        check(r_status.ok && st_parsed && st_parsed->restart_required && st_parsed->restart_reasons.size() == 1 &&
+              st_parsed->restart_reasons[0] == "tun" && st_parsed->components.listeners.count == 2 &&
+              st_parsed->components.dns.detail == "resolver" && st_parsed->components.tun.state == "running",
+              "GET /v1/status live with components and restart_required");
+
+        auto r_reload = cli.reload();
+        auto rel_parsed = desktop::parse_reload_json(r_reload.body, r_reload.status_code);
+        check(!r_reload.ok && r_reload.status_code == 409 && rel_parsed.restart_required &&
+              rel_parsed.restart_reasons.size() == 1 && rel_parsed.restart_reasons[0] == "listeners",
+              "POST /v1/reload 409 restart_required live");
 
         auto r_rules = cli.rules();
         check(r_rules.ok && desktop::parse_rules_json(r_rules.body).size() == 1, "GET /v1/rules live");
@@ -333,12 +393,12 @@ auto main() -> int {
         check(saw_domain_payload, "set_log_level forwarded domain field");
     }
 
-    // 7. Wave 30-31 WorkspaceDocument JSON round-trip (h2mux, min_streams, WS early data, TLS fragment/ECH, interrupt_exist_connections, auto_detect_interface, find_process)
+    // 7. Extended WorkspaceDocument JSON round-trip (h2mux, min_streams, WS early data, TLS fragment/ECH, interrupt_exist_connections, auto_detect_interface, find_process)
     {
         auto doc = desktop::make_default_workspace();
         desktop::WorkspaceProfileItem node{};
-        node.id = "w32-node";
-        node.remarks = "Wave32 Node";
+        node.id = "ext-node";
+        node.remarks = "Extended Node";
         node.kind = "node";
         node.node.protocol = "vless";
         node.node.server = "edge.example.net";
@@ -363,10 +423,10 @@ auto main() -> int {
         doc.profiles.push_back(std::move(node));
 
         desktop::WorkspaceProfileItem grp{};
-        grp.id = "w32-grp";
+        grp.id = "ext-grp";
         grp.kind = "policy_group";
         grp.policy_group.strategy = "url-test";
-        grp.policy_group.member_ids = {"w32-node"};
+        grp.policy_group.member_ids = {"ext-node"};
         grp.policy_group.interrupt_exist_connections = true;
         doc.profiles.push_back(std::move(grp));
 
@@ -378,7 +438,7 @@ auto main() -> int {
 
         auto json = desktop::workspace_to_json(doc);
         auto parsed = desktop::workspace_from_json(json);
-        check(parsed.has_value(), "workspace_from_json W32 round-trip");
+        check(parsed.has_value(), "workspace_from_json extended round-trip");
         if (parsed) {
             auto const& pn = parsed->profiles.front().node;
             check(pn.tls.fragment && pn.tls.record_fragment && pn.tls.ech_query_server_name == "public.example.net", "TLS fragment/ECH round-trip");
@@ -396,6 +456,6 @@ auto main() -> int {
         std::cerr << g_failures << " test failure(s).\n";
         return 1;
     }
-    std::cout << "ALL WAVE 32 HTTP CONTROL & WORKSPACE TESTS PASSED\n";
+    std::cout << "ALL DESKTOP HTTP CONTROL & WORKSPACE TESTS PASSED\n";
     return 0;
 }

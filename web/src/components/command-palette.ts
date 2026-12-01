@@ -300,7 +300,7 @@ export class NexusCommandPalette extends LitElement {
       } else if (id === 'action:flush-dns') {
         await nexusApi.clearCache('dns');
       } else if (id === 'action:reload') {
-        await nexusApi.reload();
+        await appStore.triggerReload();
         appStore.recordOnset(t('chart.reloadLabel'), 'reload');
         void appStore.refreshNow();
       } else if (id.startsWith('theme:')) {

@@ -1,4 +1,4 @@
-// Wave 35 Global Ctrl+K Command Palette & Inline Route/DNS Diagnostic callbacks included by desktop/src/main.cpp.
+// Global Ctrl+K Command Palette & Inline Route/DNS Diagnostic callbacks included by desktop/src/main.cpp.
 #pragma once
 
 namespace desktop_ui_helpers {
@@ -81,6 +81,10 @@ namespace desktop_ui_helpers {
                             "dns", "DNS", "muted", false, "flush clear dns cache 缓存", 26);
             consider_action("reload", "action", cmd_tag, tr(en, "热重载代理配置", "Reload Core Config"),
                             "Ctrl+R", tr(en, "重载", "Reload"), "muted", false, "reload config 重载 配置", 24);
+            consider_action("restart", "action", cmd_tag, tr(en, "重启代理核心", "Restart Core"),
+                            "", tr(en, "重启", "Restart"),
+                            ui.global<nexus_ui::ControlInspectState>().get_restart_required() ? "mid" : "muted",
+                            false, "restart core reboot 重启 核心", 23);
             consider_action("open:rules", "action", cmd_tag, tr(en, "打开路由与 DNS 诊断", "Open Routing & DNS"),
                             "Ctrl+Shift+R", "DNS", "muted", false, "rules dns explain 规则 诊断", 22);
             consider_action("open:outbound", "action", cmd_tag, tr(en, "新增出站节点向导", "New Outbound Node"),
@@ -299,6 +303,7 @@ namespace desktop_ui_helpers {
                 } else if (id == "flush:fakeip") ui.global<nexus_ui::ControlInspectState>().invoke_flush_fakeip();
                 else if (id == "flush:dns") ui.global<nexus_ui::ControlInspectState>().invoke_clear_dns_cache();
                 else if (id == "reload") ui.invoke_reload_config();
+                else if (id == "restart") ui.global<nexus_ui::ControlInspectState>().invoke_restart_core();
                 else if (id == "open:rules") { ui.set_outbound_modal_open(false); ui.set_rule_modal_tab(0); ui.set_rule_modal_open(true); }
                 else if (id == "open:outbound") { ui.set_rule_modal_open(false); ui.set_outbound_modal_open(true); }
             });

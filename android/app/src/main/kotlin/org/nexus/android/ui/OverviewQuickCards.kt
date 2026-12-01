@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -25,7 +27,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +48,7 @@ import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
 import org.nexus.android.bridge.workspace.NodeConfig
 import org.nexus.android.bridge.workspace.ProfileItem
 import org.nexus.android.bridge.workspace.ProfileKind
+import org.nexus.android.bridge.workspace.SubscriptionItem
 import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
@@ -149,6 +156,7 @@ internal fun QuickNodesCarouselCard(
     groupTag: String,
     nodes: List<OutboundMemberSnapshot>,
     workspaceProfiles: List<ProfileItem> = emptyList(),
+    subscriptions: List<SubscriptionItem> = emptyList(),
     activeProfileId: String = "",
     isProbing: Boolean,
     onSelectNode: (OutboundMemberSnapshot) -> Unit,
@@ -166,7 +174,29 @@ internal fun QuickNodesCarouselCard(
     val ext = NexusTheme.colors
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val stats = remember(nodes) { computeGroupLatencyStats(nodes) }
+    val knownSubIds = remember(subscriptions) { subscriptions.map { it.id }.toSet() }
+    var selectedSubTab by rememberSaveable { mutableStateOf("all") }
+    val effSubTab = if (selectedSubTab == "all" || selectedSubTab == "manual" || selectedSubTab in knownSubIds) selectedSubTab else "all"
+    val manualCount = remember(workspaceProfiles, knownSubIds) {
+        workspaceProfiles.count { it.subscriptionId.isBlank() || it.subscriptionId !in knownSubIds }
+    }
+    val filteredProfiles = remember(workspaceProfiles, effSubTab, knownSubIds) {
+        filterAndSortProfiles(workspaceProfiles, effSubTab, knownSubIds, "", "default")
+    }
+    val filteredNodes = remember(nodes, filteredProfiles, effSubTab) {
+        if (effSubTab == "all" || filteredProfiles.isEmpty()) {
+            if (effSubTab == "all") nodes else emptyList()
+        } else {
+            val allowed = buildSet {
+                filteredProfiles.forEach { p ->
+                    add(p.id)
+                    if (p.remarks.isNotBlank()) add(p.remarks)
+                }
+            }
+            nodes.filter { it.name in allowed }
+        }
+    }
+    val stats = remember(filteredNodes) { computeGroupLatencyStats(filteredNodes) }
 
     OpticalCard(cornerRadius = 12.dp, modifier = modifier.fillMaxWidth()) {
         Column(
@@ -245,36 +275,58 @@ internal fun QuickNodesCarouselCard(
                 }
             }
 
+            if (subscriptions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    EditorChoiceChip("全部 (${workspaceProfiles.size})", selected = effSubTab == "all") { selectedSubTab = "all" }
+                    EditorChoiceChip("手动 ($manualCount)", selected = effSubTab == "manual") { selectedSubTab = "manual" }
+                    subscriptions.forEach { sub ->
+                        val cnt = workspaceProfiles.count { it.subscriptionId == sub.id }
+                        EditorChoiceChip("${sub.remarks.ifBlank { sub.id }} ($cnt)", selected = effSubTab == sub.id) { selectedSubTab = sub.id }
+                    }
+                }
+            }
+
             val cols = nodeColumns.coerceIn(1, 3)
             if (running && nodes.isNotEmpty()) {
                 LatencySpectrumBar(stats = stats, height = 4.dp)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    nodes.take(maxVisibleNodes).chunked(cols).forEach { rowItems ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            rowItems.forEach { node ->
-                                BentoQuickNodeTile(
-                                    name = node.name,
-                                    badge = groupTag.ifEmpty { "LIVE" },
-                                    subtitle = if (node.overridden) "手动锁定" else if (node.selected) "当前活动" else "点击切换",
-                                    latencyMs = node.latencyMs,
-                                    state = node.state,
-                                    active = node.selected,
-                                    onClick = {
-                                        if (!node.selected) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSelectNode(node)
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
+                if (filteredNodes.isEmpty()) {
+                    Text(
+                        text = "当前分组暂无运行态出站节点，点击「全部」前往配置管理。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        filteredNodes.take(maxVisibleNodes).chunked(cols).forEach { rowItems ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rowItems.forEach { node ->
+                                    BentoQuickNodeTile(
+                                        name = node.name,
+                                        badge = groupTag.ifEmpty { "LIVE" },
+                                        subtitle = if (node.overridden) "手动锁定" else if (node.selected) "当前活动" else "点击切换",
+                                        latencyMs = node.latencyMs,
+                                        state = node.state,
+                                        active = node.selected,
+                                        onClick = {
+                                            if (!node.selected) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectNode(node)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
                             }
-                            repeat(cols - rowItems.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
-            } else if (workspaceProfiles.isNotEmpty()) {
+            } else if (filteredProfiles.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    workspaceProfiles.take(maxVisibleNodes).chunked(cols).forEach { rowItems ->
+                    filteredProfiles.take(maxVisibleNodes).chunked(cols).forEach { rowItems ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             rowItems.forEach { p ->
                                 val active = p.id == activeProfileId
@@ -298,6 +350,12 @@ internal fun QuickNodesCarouselCard(
                         }
                     }
                 }
+            } else if (workspaceProfiles.isNotEmpty()) {
+                Text(
+                    text = "当前分组暂无出站节点，点击「导入」或「全部」添加。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

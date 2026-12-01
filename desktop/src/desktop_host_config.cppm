@@ -65,7 +65,6 @@ export namespace desktop {
         std::int64_t webdav_last_revision = 0;
     };
 
-    [[nodiscard]] auto current_desktop_platform_id() noexcept -> std::string_view;
     [[nodiscard]] auto is_valid_workers_spec(std::string_view spec) noexcept -> bool;
 
     [[nodiscard]] auto make_default_desktop_host_config(
@@ -92,11 +91,6 @@ export namespace desktop {
 
     [[nodiscard]] auto load_sync_secrets(std::filesystem::path const& secrets_dir) -> SyncSecrets;
     [[nodiscard]] auto save_sync_secrets(std::filesystem::path const& secrets_dir, SyncSecrets const& secrets) -> bool;
-
-    [[nodiscard]] auto load_desktop_host_config(
-        std::filesystem::path const& path,
-        std::filesystem::path const& cfg_dir,
-        std::string_view control_socket) -> DesktopHostConfig;
 
     [[nodiscard]] auto save_desktop_host_config(
         std::filesystem::path const& path,

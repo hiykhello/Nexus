@@ -37,12 +37,6 @@ export namespace desktop {
         std::string_view default_proxy_outbound = "proxy",
         std::string_view rule_action = "") -> RuleMatchDraft;
 
-    // Sorts outbound members with pinned favorites first, then by "latency", "name", or "default".
-    [[nodiscard]] auto sort_outbound_members(
-        std::vector<OutboundMemberSnapshot> members,
-        std::string_view sort_mode,
-        std::unordered_set<std::string> const& pinned_names) -> std::vector<OutboundMemberSnapshot>;
-
     // Selects up to max_count quick-switch nodes: active first, then pinned favorites, then fastest healthy.
     [[nodiscard]] auto pick_quick_nodes(
         std::vector<OutboundMemberSnapshot> const& members,

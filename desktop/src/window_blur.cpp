@@ -368,5 +368,4 @@ namespace desktop {
     }
 
     auto WindowBlurController::active() const noexcept -> bool { return impl_ && impl_->is_active; }
-    auto WindowBlurController::backend_name() const noexcept -> std::string_view { return impl_ ? std::string_view(impl_->backend) : std::string_view{}; }
 }

@@ -118,9 +118,10 @@ export component DashboardServersCard inherits Rectangle {
     callback probe-group(string);
     callback import-clipboard();
     callback open-profiles();
-    callback open-groups();
 
-    property <bool> show-live-members: root.core-running && root.members.length > 0;
+    property <bool> show-multi-policy-groups: root.core-running && root.groups.length > 1 && root.members.length > 0;
+    property <bool> show-live-members: root.core-running && root.members.length > 0 && (root.groups.length > 1 || WorkspaceState.subscriptions.length == 0);
+    property <bool> show-server-group-tabs: !root.show-live-members && WorkspaceState.subscriptions.length > 0;
     property <bool> compact-hdr: root.compact;
     property <length> grid-inner-w: max(220px, root.width - 36px);
     property <int> node-cols: root.grid-inner-w >= 860px ? 4 : root.grid-inner-w >= 580px ? 3 : root.grid-inner-w >= 340px ? 2 : 1;
@@ -162,7 +163,7 @@ export component DashboardServersCard inherits Rectangle {
                 label: I18n.t("剪贴板导入", "Import Clipboard");
                 clicked => { root.import-clipboard(); }
             }
-            if root.show-live-members && root.selected-group != "" : NexusButton {
+            if root.core-running && root.selected-group != "" : NexusButton {
                 btn-height: 28px;
                 has-icon: true;
                 icon: @image-url("../icons/bolt.svg");
@@ -179,14 +180,35 @@ export component DashboardServersCard inherits Rectangle {
             }
         }
 
-        if root.show-live-members && root.groups.length > 1 : HorizontalLayout {
+        if root.show-multi-policy-groups : FlexboxLayout {
             spacing: 6px;
-            alignment: start;
             for g in root.groups : NexusChip {
                 chip-height: 24px;
                 label: g.tag;
                 active: g.tag == root.selected-group;
                 clicked => { root.choose-group(g.tag); }
+            }
+        }
+
+        if root.show-server-group-tabs : FlexboxLayout {
+            spacing: 6px;
+            NexusChip {
+                chip-height: 24px;
+                label: I18n.t("全部 (\{WorkspaceState.profiles.length})", "All (\{WorkspaceState.profiles.length})");
+                active: WorkspaceState.dash-sub-tab == "all" || WorkspaceState.dash-sub-tab == "";
+                clicked => { WorkspaceState.set-dash-sub-filter("all"); }
+            }
+            NexusChip {
+                chip-height: 24px;
+                label: I18n.t("手动 (\{WorkspaceState.manual-profile-count})", "Manual (\{WorkspaceState.manual-profile-count})");
+                active: WorkspaceState.dash-sub-tab == "manual";
+                clicked => { WorkspaceState.set-dash-sub-filter("manual"); }
+            }
+            for s in WorkspaceState.subscriptions : NexusChip {
+                chip-height: 24px;
+                label: (s.remarks != "" ? s.remarks : s.id) + " (\{s.node-count})";
+                active: WorkspaceState.dash-sub-tab == s.id;
+                clicked => { WorkspaceState.set-dash-sub-filter(s.id); }
             }
         }
 
@@ -294,9 +316,25 @@ export component DashboardServersCard inherits Rectangle {
                         }
                     }
 
-                    if !root.show-live-members : FlexboxLayout {
+                    if !root.show-live-members && WorkspaceState.dash-profiles.length == 0 : Rectangle {
+                        height: 92px;
+                        border-radius: Theme.radius-md;
+                        background: Theme.well-bg;
+                        Text {
+                            width: 100%;
+                            height: 100%;
+                            text: I18n.t("当前分组暂无出站节点，点击右上角「导入」或前往「配置」添加", "No outbounds in this group yet. Click Import or open Profiles.");
+                            font-size: 12px;
+                            color: Theme.text-muted;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    if !root.show-live-members && WorkspaceState.dash-profiles.length > 0 : FlexboxLayout {
                         spacing: 8px;
-                        for p in WorkspaceState.profiles : BentoNodeTile {
+                        for p in WorkspaceState.dash-profiles : BentoNodeTile {
                             width: root.node-tile-w;
                             badge: p.proto-badge != "" ? p.proto-badge
                                 : (p.kind == "policy_group" ? "GROUP" : p.kind == "proxy_chain" ? "CHAIN" : p.kind == "node" ? "NODE" : "RAW");

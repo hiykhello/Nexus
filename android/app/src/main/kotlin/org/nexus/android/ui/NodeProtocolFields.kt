@@ -25,10 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.nexus.android.bridge.workspace.NodeConfig
-import org.nexus.android.bridge.workspace.NodeExtraConfig
-import org.nexus.android.bridge.workspace.NodeMultiplexConfig
-import org.nexus.android.bridge.workspace.NodeTlsConfig
-import org.nexus.android.bridge.workspace.NodeTransportConfig
 import org.nexus.android.ui.theme.NexusTheme
 
 internal val ALL_NEXUS_PROTOCOLS = listOf(

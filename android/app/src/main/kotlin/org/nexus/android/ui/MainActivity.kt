@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
             ownerResolver = ConnectionOwnerResolver(applicationContext).apply { start() }
         }
         workspaceCoordinator = WorkspaceCoordinator(filesDir, socketPaths, db, supervisor, controlClient)
-        syncCoordinator = WorkspaceSyncCoordinator(workspaceCoordinator, socketPaths, supervisor, controlClient)
+        syncCoordinator = WorkspaceSyncCoordinator(workspaceCoordinator, socketPaths, supervisor)
 
         setContent {
             val scope = rememberCoroutineScope()
@@ -169,6 +169,7 @@ class MainActivity : ComponentActivity() {
                 fun launchRestartAsync() {
                     scope.launch {
                         composeLaunchError = ""
+                        workspaceCoordinator.clearPendingRestart()
                         val state = workspaceCoordinator.loadInitialState()
                         applyWorkspace(state)
                         val composed = workspaceCoordinator.composeForLaunch(state.activeProfileId)
@@ -190,7 +191,6 @@ class MainActivity : ComponentActivity() {
                             composeLaunchError = ""
                             workspaceCoordinator.selectProfile(id, running) { launchRestartAsync() }.let { (n, m) -> applyWorkspace(n); m }
                         },
-                        onAddProfile = { item -> workspaceCoordinator.addProfile(item, running).let { (n, m) -> applyWorkspace(n); m } },
                         onSaveProfile = { item, isEdit -> workspaceCoordinator.saveProfile(item, isEdit, running).let { (n, m) -> applyWorkspace(n); m } },
                         onDeleteProfile = { id -> workspaceCoordinator.deleteProfile(id, running).let { (n, m) -> applyWorkspace(n); m } },
                         onAddSubscription = { name, url ->
@@ -237,7 +237,6 @@ class MainActivity : ComponentActivity() {
                                 cur.copy(android = cur.android.copy(webdavUrl = u, webdavUsername = user, webdavPassword = pw, syncPassphrase = pass, syncDeviceLabel = dev))
                             }.let { (n, m) -> applyWorkspace(n); m }
                         },
-                        onExportWorkspaceJson = { workspaceCoordinator.exportPortableWorkspaceJson() },
                         onImportWorkspaceJson = { raw -> workspaceCoordinator.importPortableWorkspaceJson(raw, running).let { (n, m) -> applyWorkspace(n); m } },
                         onExportShareUri = { id -> syncCoordinator.exportShareUri(id) },
                         onImportShareUri = { uri -> syncCoordinator.importShareUri(uri, running).let { (n, m) -> applyWorkspace(n); m } },
@@ -305,10 +304,12 @@ class MainActivity : ComponentActivity() {
                     onStartStop = { isRunning ->
                         if (isRunning) {
                             composeLaunchError = ""
+                            workspaceCoordinator.clearPendingRestart()
                             stopVpnService()
                         } else {
                             scope.launch {
                                 composeLaunchError = ""
+                                workspaceCoordinator.clearPendingRestart()
                                 withContext(Dispatchers.IO) { workspaceCoordinator.telemetryStore.clearUnexpectedCrash() }
                                 val latest = workspaceCoordinator.loadInitialState()
                                 applyWorkspace(latest)
@@ -354,6 +355,7 @@ class MainActivity : ComponentActivity() {
                         msg
                     },
                     onRefreshMetrics = { controlClient.fetchMetrics() },
+                    onFetchStatus = { controlClient.fetchStatus() },
                     onClearCache = { controlClient.clearCache("all").ok },
                     onClearCacheTarget = { target -> controlClient.clearCache(target).ok },
                     onFetchGroups = {

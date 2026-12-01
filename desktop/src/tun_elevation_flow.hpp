@@ -273,6 +273,7 @@ namespace desktop_ui_helpers {
                 bool running_after = ws_ctx.supervisor.running();
                 bool op_ok = true;
                 bool restarted = false;
+                std::optional<desktop::ReloadResult> reload_res;
                 std::string ok_msg;
                 if (running_after) {
                     if (ws_ctx.supervisor.elevated_session() || ws_ctx.supervisor.using_persistent_helper()) {
@@ -287,12 +288,17 @@ namespace desktop_ui_helpers {
                             : (tr(en, "已关闭 TUN，但普通模式重启失败: ", "TUN disabled; unprivileged restart failed: ") + ws_ctx.supervisor.last_error());
                     } else {
                         auto hr = ws_ctx.http_ctrl.reload();
-                        op_ok = hr.ok;
-                        ok_msg = op_ok
-                            ? tr(en, "已关闭 TUN 模式", "TUN mode disabled")
-                            : (tr(en, "已保存设置，但关闭 TUN 热重载失败: ", "Saved; reload failed disabling TUN: ") + hr.body);
+                        auto rr = desktop::parse_reload_json(hr.body, hr.status_code);
+                        op_ok = rr.ok || rr.restart_required;
+                        auto reasons = format_restart_reasons(rr.restart_reasons);
+                        ok_msg = rr.restart_required
+                            ? (reasons.empty() ? tr(en, "已关闭 TUN，需重启核心生效", "TUN disabled; restart Core required")
+                                               : (tr(en, "已关闭 TUN，需重启核心生效: ", "TUN disabled; restart Core required: ") + reasons))
+                            : rr.ok ? tr(en, "已关闭 TUN 模式", "TUN mode disabled")
+                            : (tr(en, "已保存设置，但关闭 TUN 热重载失败: ", "Saved; reload failed disabling TUN: ") + (rr.error.empty() ? hr.body : rr.error));
+                        reload_res = std::move(rr);
                     }
-                    if (op_ok) {
+                    if (op_ok && (!reload_res || !reload_res->restart_required)) {
                         auto next_ctl = parse_control_config(composed.kdl, ws_ctx.cfg_dir);
                         ws_ctx.http_ctrl.set_endpoint(next_ctl.http_host, next_ctl.http_port);
                         ws_ctx.http_ctrl.set_bearer_token(next_ctl.bearer_token);
@@ -303,7 +309,7 @@ namespace desktop_ui_helpers {
                 auto probe = desktop::probe_tun_privilege(ws_ctx.supervisor.binary_path());
                 on_ui_thread(ws_ctx.weak_ui, [&ws_ctx, composed = std::move(composed), next_host = std::move(next_host),
                                               notices = std::move(notices), probe, running_after,
-                                              op_ok, restarted, ok_msg = std::move(ok_msg)](auto& s) mutable {
+                                              op_ok, restarted, reload_res = std::move(reload_res), ok_msg = std::move(ok_msg)](auto& s) mutable {
                     ws_ctx.host = std::move(next_host);
                     (void)persist_host_db(ws_ctx);
                     ws_ctx.running_selector_tag = composed.selector_tag;
@@ -315,8 +321,10 @@ namespace desktop_ui_helpers {
                     s->template global<nexus_ui::WorkspaceState>().set_host_strict_route_notice(
                         slint::SharedString(notices.empty() ? "" : notices.front()));
                     s->set_core_running(running_after);
+                    if (reload_res) apply_reload_status_to_ui(*s, *reload_res);
                     if (restarted) {
                         if (running_after) {
+                            clear_runtime_health_ui(*s);
                             ws_ctx.core_started_at = std::chrono::steady_clock::now();
                             ws_ctx.rate_tracker.reset();
                             s->set_core_uptime(slint::SharedString("00:00:00"));
@@ -326,11 +334,12 @@ namespace desktop_ui_helpers {
                             clear_telemetry_ui(*s);
                         }
                     }
+                    bool const need_rst = reload_res && reload_res->restart_required;
                     s->set_diagnostic_ok(op_ok);
                     s->set_diagnostic_message(slint::SharedString(ok_msg));
                     s->set_tun_privilege_busy(false);
                     s->set_core_toggling(false);
-                    push_toast(*s, ok_msg, op_ok ? "info" : "error");
+                    push_toast(*s, ok_msg, need_rst ? "warn" : op_ok ? "info" : "error");
                     if (ws_ctx.sync_tray) ws_ctx.sync_tray();
                     ws_ctx.lifecycle_busy.store(false, std::memory_order_release);
                 });

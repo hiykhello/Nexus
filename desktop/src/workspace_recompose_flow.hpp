@@ -162,6 +162,7 @@ namespace desktop_ui_helpers {
                     ctx.last_secret_files = std::move(composed.secret_files);
                     s->set_tun_enabled(next_tun);
                     s->set_core_running(true);
+                    clear_runtime_health_ui(*s);
                     ctx.core_started_at = std::chrono::steady_clock::now();
                     ctx.rate_tracker.reset();
                     s->set_diagnostic_ok(true);
@@ -174,12 +175,16 @@ namespace desktop_ui_helpers {
 
             bool saved = write_file_atomic(ctx.config_path, composed.kdl);
             bool reload_ok = saved;
+            desktop::ReloadResult reload_res{};
             std::string reload_err;
             if (saved) {
                 if (was_running) {
                     auto hr = ctx.http_ctrl.reload();
-                    reload_ok = hr.ok;
-                    if (!hr.ok) reload_err = hr.body;
+                    reload_res = desktop::parse_reload_json(hr.body, hr.status_code);
+                    reload_ok = reload_res.ok;
+                    if (!reload_res.ok && !reload_res.restart_required) {
+                        reload_err = reload_res.error.empty() ? hr.body : reload_res.error;
+                    }
                 }
                 if (!was_running || reload_ok) {
                     auto next_ctl = parse_control_config(composed.kdl, ctx.cfg_dir);
@@ -187,19 +192,26 @@ namespace desktop_ui_helpers {
                     ctx.http_ctrl.set_bearer_token(next_ctl.bearer_token);
                 }
             }
+            bool const need_restart = saved && was_running && reload_res.restart_required;
+            auto reasons = format_restart_reasons(reload_res.restart_reasons);
             auto msg = !saved ? tr(en, "写入运行配置失败", "Failed to write runtime configuration")
+                : need_restart
+                    ? (reasons.empty() ? tr(en, "配置已保存，需重启核心生效", "Saved; restart Core required")
+                                       : (tr(en, "配置已保存，需重启核心生效: ", "Saved; restart Core required: ") + reasons))
                 : (reload_ok
                     ? (was_running ? tr(en, "配置已保存并热重载", "Saved & reloaded")
                                    : tr(en, "配置已保存，启动核心时生效", "Saved; activates on start"))
                     : (tr(en, "已保存，但热重载失败: ", "Saved; reload failed: ") + reload_err));
-            on_ui_thread(ctx.weak_ui, [&ctx, composed = std::move(composed), ok = saved && reload_ok, msg = std::move(msg), next_tun](auto& s) mutable {
+            on_ui_thread(ctx.weak_ui, [&ctx, composed = std::move(composed), ok = saved && (reload_ok || need_restart),
+                                       need_restart, was_running, reload_res = std::move(reload_res), msg = std::move(msg), next_tun](auto& s) mutable {
                 ctx.running_selector_tag = composed.selector_tag;
                 ctx.running_selector_members = std::move(composed.selector_members);
                 ctx.last_secret_files = std::move(composed.secret_files);
+                if (was_running) apply_reload_status_to_ui(*s, reload_res);
                 s->set_tun_enabled(next_tun);
                 s->set_diagnostic_ok(ok);
                 s->set_diagnostic_message(slint::SharedString(msg));
-                push_toast(*s, msg, ok ? "success" : "error");
+                push_toast(*s, msg, need_restart ? "warn" : ok ? "success" : "error");
                 if (ctx.sync_tray) ctx.sync_tray();
             });
         });

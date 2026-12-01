@@ -353,6 +353,11 @@ public actor WorkspaceComposerBridge {
         }
     }
 
+    /// Validates a FakeIP IPv6 pool CIDR matching Core (`fc00::/7` `/7../96` or RFC 6666 `100::/64` `/64../96`).
+    public static func isValidFakeIpv6Pool(_ cidr: String) -> Bool {
+        WorkspaceSimpleDnsConfig.isValidFakeIpv6Pool(cidr)
+    }
+
     /// Mirrors `src/provider/workspace_detail.cppm::sanitize_tag` for live-switch tag parity.
     public static func sanitizeCoreTag(_ raw: String, fallback: String = "node") -> String {
         var out = ""

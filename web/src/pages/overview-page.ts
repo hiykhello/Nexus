@@ -8,6 +8,12 @@ import {
   type OutboundGroup,
   type RouteMode,
 } from '../api.ts';
+import {
+  hasDegradedComponent,
+  renderComponentHealthStrip,
+  renderRestartBanner,
+  runtimeHealthStyles,
+} from '../components/runtime-health.ts';
 import { renderThroughputChart, throughputChartStyles } from '../components/throughput-chart.ts';
 import { renderTransitStrip, transitStripStyles } from '../components/transit-strip.ts';
 import { icons } from '../icons.ts';
@@ -19,6 +25,7 @@ import { sharedStyles } from '../styles.ts';
 export class NexusOverviewPage extends LitElement {
   static styles = [
     sharedStyles,
+    runtimeHealthStyles,
     transitStripStyles,
     throughputChartStyles,
     css`
@@ -72,7 +79,7 @@ export class NexusOverviewPage extends LitElement {
   @state() private ruleCount = 0;
   @state() private busy = false;
   @state() private toast = '';
-  @state() private toastKind: 'ok' | 'err' = 'ok';
+  @state() private toastKind: 'ok' | 'warn' | 'err' = 'ok';
 
   private unsubs: (() => void)[] = [];
 
@@ -98,7 +105,7 @@ export class NexusOverviewPage extends LitElement {
     this.unsubs = [];
   }
 
-  private showToast(msg: string, kind: 'ok' | 'err' = 'ok'): void {
+  private showToast(msg: string, kind: 'ok' | 'warn' | 'err' = 'ok'): void {
     this.toast = msg;
     this.toastKind = kind;
   }
@@ -149,9 +156,17 @@ export class NexusOverviewPage extends LitElement {
   private async doReload(): Promise<void> {
     this.busy = true;
     try {
-      await nexusApi.reload();
+      const outcome = await appStore.triggerReload();
       appStore.recordOnset(t('chart.reloadLabel'), 'reload');
-      this.showToast(t('overview.reloaded'), 'ok');
+      if (outcome.restart_required) {
+        this.showToast(t('overview.reloadRestartRequired'), 'warn');
+      } else if (outcome.state === 'succeeded') {
+        this.showToast(t('overview.reloadSucceeded'), 'ok');
+      } else if (outcome.state === 'failed') {
+        this.showToast(t('overview.reloadFailed', { reason: outcome.reason || 'reload-failed' }), 'err');
+      } else {
+        this.showToast(t('overview.reloaded'), 'ok');
+      }
       await appStore.refreshNow();
     } catch (err) {
       this.showToast(err instanceof Error ? err.message : String(err), 'err');
@@ -206,6 +221,8 @@ export class NexusOverviewPage extends LitElement {
 
   render() {
     const st = appStore.status;
+    const components = appStore.components ?? st?.components ?? null;
+    const degraded = hasDegradedComponent(components);
     const mode = (appStore.mode?.mode ?? 'rule') as RouteMode;
     const maxVal = Math.max(1024, ...appStore.history.map((h) => Math.max(h.up, h.down)));
 
@@ -214,7 +231,7 @@ export class NexusOverviewPage extends LitElement {
         <div class="page-head">
           <h2>${t('overview.title')}</h2>
           <div class="row">
-            <button class="sm" @click=${() => void this.handleRefresh()} ?disabled=${this.busy}>
+            <button type="button" class="sm" @click=${() => void this.handleRefresh()} ?disabled=${this.busy}>
               ${icons.refresh()} ${t('common.refresh')}
             </button>
           </div>
@@ -225,6 +242,7 @@ export class NexusOverviewPage extends LitElement {
               <div class="toast ${this.toastKind}" role="status" aria-live="polite">
                 <span>${this.toast}</span>
                 <button
+                  type="button"
                   class="ghost sm"
                   aria-label=${t('common.dismiss')}
                   @click=${() => (this.toast = '')}
@@ -235,12 +253,18 @@ export class NexusOverviewPage extends LitElement {
             `
           : ''}
 
+        ${renderRestartBanner(appStore.restartRequired, appStore.restartReasons)}
+
         <div class="card hero">
           <div class="col" style="gap:6px">
             <div class="hero-title">
-              <span class="badge ${st ? 'ok' : 'err'}">
-                <span class="dot" style=${st ? 'background:var(--nx-signal)' : ''}></span>
-                ${st ? t('overview.heroRunning') : t(`stream.${appStore.streamState}`)}
+              <span class="badge ${st ? (degraded ? 'err' : 'ok') : 'err'}">
+                <span class="dot" style=${st && !degraded ? 'background:var(--nx-signal)' : ''}></span>
+                ${st
+                  ? degraded
+                    ? t('overview.heroDegraded')
+                    : t('overview.heroRunning')
+                  : t(`stream.${appStore.streamState}`)}
               </span>
               <span class="mono" style="font-size:15px">${st?.instance ?? 'nexus'}</span>
             </div>
@@ -254,6 +278,7 @@ export class NexusOverviewPage extends LitElement {
                 ? html`<span>·</span><span>global → ${appStore.mode.outbound}</span>`
                 : ''}
             </div>
+            ${renderComponentHealthStrip(components)}
           </div>
 
           <div class="row">
@@ -261,6 +286,7 @@ export class NexusOverviewPage extends LitElement {
               ${(['rule', 'global', 'direct'] as RouteMode[]).map(
                 (m) => html`
                   <button
+                    type="button"
                     class=${mode === m ? 'active' : ''}
                     aria-pressed=${mode === m ? 'true' : 'false'}
                     ?disabled=${this.busy}
@@ -271,13 +297,13 @@ export class NexusOverviewPage extends LitElement {
                 `,
               )}
             </div>
-            <button class="sm" ?disabled=${this.busy} @click=${() => void this.doFlushFakeip()}>
+            <button type="button" class="sm" ?disabled=${this.busy} @click=${() => void this.doFlushFakeip()}>
               ${t('overview.flushFakeip')}
             </button>
-            <button class="sm" ?disabled=${this.busy} @click=${() => void this.doClearDns()}>
+            <button type="button" class="sm" ?disabled=${this.busy} @click=${() => void this.doClearDns()}>
               ${t('overview.clearDns')}
             </button>
-            <button class="primary sm" ?disabled=${this.busy} @click=${() => void this.doReload()}>
+            <button type="button" class="primary sm" ?disabled=${this.busy} @click=${() => void this.doReload()}>
               ${icons.refresh()} ${t('overview.reload')}
             </button>
           </div>
@@ -343,7 +369,7 @@ export class NexusOverviewPage extends LitElement {
                 <div class="group-grid">
                   ${this.groups.map((g) => {
                     const active = g.members.find((m) => m.name === g.selected);
-                    const tier = getLatencyTier(active?.latency_ms, active?.state);
+                    const tier = active?.breaker_open ? 'down' : getLatencyTier(active?.latency_ms, active?.state);
                     const canSwitch = g.mode === 'selector' || g.mode === 'select' || g.mode === 'url-test';
                     return html`
                       <div class="group-tile">

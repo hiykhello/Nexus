@@ -336,35 +336,24 @@ namespace {
                def.tray_show_speed && def.tray_click_action == "toggle",
             "UiPrefs tray defaults match frozen contract");
 
-        auto tmp = std::filesystem::temp_directory_path() / "nexus-desktop-tray-prefs-test.conf";
-        std::error_code ec;
-        std::filesystem::remove(tmp, ec);
-
         desktop::UiPrefs custom{};
         custom.close_to_tray = false;
         custom.start_minimized = true;
         custom.tray_show_nodes = false;
         custom.tray_show_speed = false;
         custom.tray_click_action = "toggle_proxy";
-        expect(desktop::save_ui_prefs(tmp, custom), "save tray UiPrefs");
-
-        auto loaded = desktop::load_ui_prefs(tmp);
-        expect(!loaded.close_to_tray && loaded.start_minimized && !loaded.tray_show_nodes &&
-               !loaded.tray_show_speed && loaded.tray_click_action == "toggle_proxy",
+        auto loaded = desktop::ui_prefs_from_json(desktop::ui_prefs_to_json(custom));
+        expect(loaded && !loaded->close_to_tray && loaded->start_minimized && !loaded->tray_show_nodes &&
+               !loaded->tray_show_speed && loaded->tray_click_action == "toggle_proxy",
             "roundtrip all 5 tray UiPrefs fields");
 
         custom.tray_click_action = "show";
-        expect(desktop::save_ui_prefs(tmp, custom), "save tray_click_action=show");
-        expect(desktop::load_ui_prefs(tmp).tray_click_action == "show", "roundtrip tray_click_action=show");
+        auto loaded_show = desktop::ui_prefs_from_json(desktop::ui_prefs_to_json(custom));
+        expect(loaded_show && loaded_show->tray_click_action == "show", "roundtrip tray_click_action=show");
 
-        {
-            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-            out << "close_to_tray=false\ntray_click_action=invalid_action\n";
-        }
-        auto sanitized = desktop::load_ui_prefs(tmp);
-        expect(!sanitized.close_to_tray && sanitized.tray_click_action == "toggle",
+        auto sanitized = desktop::ui_prefs_from_json(R"({"close_to_tray":false,"tray_click_action":"invalid_action"})");
+        expect(sanitized && !sanitized->close_to_tray && sanitized->tray_click_action == "toggle",
             "invalid tray_click_action falls back to 'toggle'");
-        std::filesystem::remove(tmp, ec);
     }
 
     auto test_tray_lifecycle_and_move() -> void {

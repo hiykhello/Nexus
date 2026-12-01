@@ -14,7 +14,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import org.nexus.android.bridge.workspace.AndroidThemePreset
 
@@ -46,15 +45,8 @@ data class NexusExtendedColors(
     val protocolQuicContainer: Color,
     val protocolTls: Color,
     val protocolTlsContainer: Color,
-    val protocolDirect: Color,
-    val protocolDirectContainer: Color,
     val ruleVermilion: Color,
     val ruleVermilionContainer: Color,
-    val commandSurface: Color,
-    val commandWell: Color,
-    val commandBorder: Color,
-    val onCommandSurface: Color,
-    val onCommandSurfaceVariant: Color,
     val hairline: Color,
     val hairlineStrong: Color,
     val cardSurface: Color,
@@ -83,15 +75,8 @@ private val ObsidianExtendedBase = NexusExtendedColors(
     protocolQuicContainer = Color(0xFF332512),
     protocolTls = Color(0xFF60A5FA),
     protocolTlsContainer = Color(0xFF172B4D),
-    protocolDirect = Color(0xFF10B981),
-    protocolDirectContainer = Color(0xFF0E2E24),
     ruleVermilion = Color(0xFFF59E0B),
     ruleVermilionContainer = Color(0xFF332512),
-    commandSurface = Color(0xFF171E29),
-    commandWell = Color(0xFF1E2736),
-    commandBorder = Color(0xFF263142),
-    onCommandSurface = Color(0xFFF1F5F9),
-    onCommandSurfaceVariant = Color(0xFF94A3B8),
     hairline = Color(0xFF263142),
     hairlineStrong = Color(0xFF37465E),
     cardSurface = Color(0xFF171E29),
@@ -104,11 +89,6 @@ private val StudioAmberExtendedBase = ObsidianExtendedBase.copy(
     mutedContainer = Color(0xFF24201B),
     telemetryDownload = Color(0xFFF59E0B),
     telemetryDownloadContainer = Color(0xFF362813),
-    commandSurface = Color(0xFF1B1815),
-    commandWell = Color(0xFF24201B),
-    commandBorder = Color(0xFF2E2923),
-    onCommandSurface = Color(0xFFF5F1E8),
-    onCommandSurfaceVariant = Color(0xFFB8AEA0),
     hairline = Color(0xFF2E2923),
     hairlineStrong = Color(0xFF453D34),
     cardSurface = Color(0xFF1B1815),
@@ -136,15 +116,8 @@ private val PaperExtendedBase = NexusExtendedColors(
     protocolQuicContainer = Color(0xFFFEF3C7),
     protocolTls = Color(0xFF2563EB),
     protocolTlsContainer = Color(0xFFDBEAFE),
-    protocolDirect = Color(0xFF059669),
-    protocolDirectContainer = Color(0xFFD1FAE5),
     ruleVermilion = Color(0xFFD97706),
     ruleVermilionContainer = Color(0xFFFEF3C7),
-    commandSurface = Color(0xFFFFFFFF),
-    commandWell = Color(0xFFF1F5F9),
-    commandBorder = Color(0xFFE2E8F0),
-    onCommandSurface = Color(0xFF0F172A),
-    onCommandSurfaceVariant = Color(0xFF475569),
     hairline = Color(0xFFE2E8F0),
     hairlineStrong = Color(0xFFCBD5E1),
     cardSurface = Color(0xFFFFFFFF),
@@ -156,7 +129,6 @@ private fun deriveExtendedColors(
     colorScheme: ColorScheme,
     darkTheme: Boolean,
     amberBase: Boolean = false,
-    dynamicActive: Boolean = false,
     surfaceAlpha: Float = 1.0f,
 ): NexusExtendedColors {
     val alpha = surfaceAlpha.coerceIn(0.50f, 1.0f)
@@ -169,14 +141,8 @@ private fun deriveExtendedColors(
     val cardWithAlpha = if (alpha < 0.995f) rawCard.copy(alpha = alpha) else rawCard
     val wellWithAlpha = if (alpha < 0.995f) colorScheme.surfaceContainerHigh.copy(alpha = alpha) else colorScheme.surfaceContainerHigh
     val insetWithAlpha = if (alpha < 0.995f) colorScheme.surfaceContainerHighest.copy(alpha = alpha) else colorScheme.surfaceContainerHighest
-    val cmdLight = rawCard.luminance() > 0.45f
 
     return base.copy(
-        commandSurface = cardWithAlpha,
-        commandWell = wellWithAlpha,
-        commandBorder = colorScheme.outlineVariant,
-        onCommandSurface = if (dynamicActive) (if (cmdLight) Color(0xFF0F172A) else Color(0xFFF1F5F9)) else colorScheme.onSurface,
-        onCommandSurfaceVariant = colorScheme.onSurfaceVariant,
         cardSurface = cardWithAlpha,
         wellSurface = wellWithAlpha,
         insetSurface = insetWithAlpha,
@@ -323,12 +289,11 @@ fun NexusTheme(
             )
         } else rawScheme
     }
-    val extendedColors = remember(colorScheme, effectiveDark, useAmberBase, dynamicActive, clampedAlpha) {
+    val extendedColors = remember(colorScheme, effectiveDark, useAmberBase, clampedAlpha) {
         deriveExtendedColors(
             colorScheme = colorScheme,
             darkTheme = effectiveDark,
             amberBase = useAmberBase,
-            dynamicActive = dynamicActive,
             surfaceAlpha = clampedAlpha,
         )
     }

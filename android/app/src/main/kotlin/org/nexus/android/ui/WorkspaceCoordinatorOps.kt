@@ -75,19 +75,30 @@ suspend fun WorkspaceCoordinator.deleteSubscription(
     subId: String,
     running: Boolean,
 ): Pair<WorkspaceUiState, String> {
-    val activeId = withContext(Dispatchers.IO) {
+    val (activeId, movedCount) = withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         val nextSubs = doc.subscriptions.filterNot { it.id == subId }
-        val nextProfiles = doc.profiles.filterNot { it.subscriptionId == subId }
+        var moved = 0
+        val nextProfiles = doc.profiles.mapNotNull { p ->
+            if (p.subscriptionId != subId) {
+                p
+            } else if (!p.isFromSub) {
+                moved++
+                p.copy(subscriptionId = "", isFromSub = false)
+            } else {
+                null
+            }
+        }
         val finalProfiles = nextProfiles.ifEmpty { listOf(org.nexus.android.bridge.workspace.WorkspaceDefaults.defaultDirectProfile()) }
         workspaceStore.save(doc.copy(subscriptions = nextSubs, profiles = finalProfiles))
         val curActive = telemetryStore.load().activeProfileId
         val resolved = curActive.takeIf { id -> finalProfiles.any { it.id == id } } ?: finalProfiles.first().id
         telemetryStore.setActiveProfileId(resolved)
-        resolved
+        resolved to moved
     }
     if (running) reloadActiveIfRunning(activeId)
-    return loadInitialState() to "已删除订阅分组及其节点"
+    val msg = if (movedCount > 0) "已删除分组，$movedCount 个本地节点已归入手动配置" else "已删除订阅分组及其节点"
+    return loadInitialState() to msg
 }
 
 suspend fun WorkspaceCoordinator.refreshAllSubscriptions(

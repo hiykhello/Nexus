@@ -6,6 +6,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.nexus.android.bridge.core.CoreProcessSupervisor
 import org.nexus.android.bridge.ipc.NexusControlClient
+import org.nexus.android.bridge.ipc.ReloadResult
 import org.nexus.android.bridge.model.EndpointParser
 import org.nexus.android.bridge.model.RuntimeSocketPaths
 import org.nexus.android.bridge.model.ShareLinkParser
@@ -51,6 +52,29 @@ class WorkspaceCoordinator(
     @Volatile
     private var lastCompose: ComposeResult = ComposeResult(ok = false)
 
+    @Volatile
+    private var lastReloadRestartRequired: Boolean = false
+
+    @Volatile
+    private var lastReloadRestartReasons: List<String> = emptyList()
+
+    fun clearPendingRestart() {
+        lastReloadRestartRequired = false
+        lastReloadRestartReasons = emptyList()
+    }
+
+    internal suspend fun performReload(): ReloadResult {
+        val res = controlClient.reloadDetailed()
+        if (res.restartRequired) {
+            lastReloadRestartRequired = true
+            lastReloadRestartReasons = res.restartReasons
+        } else if (res.ok) {
+            lastReloadRestartRequired = false
+            lastReloadRestartReasons = emptyList()
+        }
+        return res
+    }
+
     private fun loadOrSeedWorkspaceLocked(): WorkspaceDocument {
         val loaded = workspaceStore.loadOrInit()
         if (loaded.profiles.isNotEmpty()) return loaded
@@ -62,15 +86,15 @@ class WorkspaceCoordinator(
         return seeded
     }
 
-    internal suspend fun reloadActiveIfRunning(activeId: String) {
-        if (activeId.isEmpty()) return
+    internal suspend fun reloadActiveIfRunning(activeId: String): ReloadResult? {
+        if (activeId.isEmpty()) return null
         val compose = composeForLaunch(activeId)
-        if (compose.ok) controlClient.reload()
+        return if (compose.ok) performReload() else null
     }
 
-    internal suspend fun reloadCurrentRunning() {
+    internal suspend fun reloadCurrentRunning(): ReloadResult? {
         val activeId = withContext(Dispatchers.IO) { telemetryStore.load().activeProfileId }
-        reloadActiveIfRunning(activeId)
+        return reloadActiveIfRunning(activeId)
     }
 
     suspend fun loadInitialState(): WorkspaceUiState = withContext(Dispatchers.IO) {
@@ -79,7 +103,18 @@ class WorkspaceCoordinator(
         val telemetry = telemetryStore.load()
         val activeId = telemetry.activeProfileId.takeIf { id -> doc.profiles.any { it.id == id } }
             ?: doc.profiles.firstOrNull()?.id.orEmpty()
-        WorkspaceUiState(doc, host, activeId, telemetry.outboundMode, lastCompose.selectorTag, lastCompose.selectorMembers, lastCompose.warnings)
+        WorkspaceUiState(
+            document = doc,
+            host = host,
+            activeProfileId = activeId,
+            outboundMode = telemetry.outboundMode,
+            selectorTag = lastCompose.selectorTag,
+            selectorMembers = lastCompose.selectorMembers,
+            runtimeHealth = RuntimeHealthUi(
+                restartRequired = lastReloadRestartRequired,
+                restartReasons = lastReloadRestartReasons,
+            ),
+        )
     }
 
     suspend fun composeForLaunch(activeProfileId: String): ComposeResult = withContext(Dispatchers.IO) {
@@ -125,7 +160,7 @@ class WorkspaceCoordinator(
         val compose = composeForLaunch(target.id)
         if (running) {
             if (compose.ok) {
-                val reload = controlClient.reload()
+                val reload = performReload()
                 if (!reload.ok) onRestartNeeded()
                 return loadInitialState() to "已切换至 ${target.remarks.ifBlank { target.id }}"
             }
@@ -154,7 +189,7 @@ class WorkspaceCoordinator(
             }
             return loadInitialState() to "拒绝导入无效配置: ${compose.errors.firstOrNull() ?: "格式校验未通过"}"
         }
-        if (running) controlClient.reload()
+        if (running) performReload()
         return loadInitialState() to "已导入并启用自定义配置"
     }
 
@@ -179,7 +214,7 @@ class WorkspaceCoordinator(
             Triple(last, added.size, saved.profiles.size)
         }
         val compose = composeForLaunch(lastItem.id)
-        if (running && compose.ok) controlClient.reload()
+        if (running && compose.ok) performReload()
         val msg = if (addedCount > 1) "已批量导入 $addedCount 个节点（共 $totalCount 个）"
         else "已导入节点 ${lastItem.remarks}（共 $totalCount 个）"
         return loadInitialState() to msg
@@ -202,7 +237,7 @@ class WorkspaceCoordinator(
         if (running) {
             val compose = composeForLaunch(activeId)
             if (compose.ok) {
-                controlClient.reload()
+                performReload()
             } else {
                 val err = compose.errors.firstOrNull().orEmpty()
                 return loadInitialState() to "已添加 ${savedItem.remarks.ifBlank { savedItem.id }}，但配置校验失败: $err"
@@ -339,7 +374,8 @@ class WorkspaceCoordinator(
             HostRuntimeAction.NONE -> loadInitialState() to (notice ?: "设置已实时生效")
             HostRuntimeAction.RELOAD_CORE -> {
                 val compose = composeForLaunch(activeId)
-                if (compose.ok && controlClient.reload().ok) {
+                val reload = if (compose.ok) performReload() else null
+                if (reload?.ok == true) {
                     loadInitialState() to (notice ?: "已热重载本地入站配置（零断流生效）")
                 } else {
                     onRestartNeeded?.invoke()
@@ -373,8 +409,6 @@ class WorkspaceCoordinator(
         }
         return loadInitialState() to "已切换至$label"
     }
-
-    fun exportPortableWorkspaceJson(): String = workspaceStore.exportPortableJson()
 
     suspend fun importPortableWorkspaceJson(raw: String, running: Boolean): Pair<WorkspaceUiState, String> {
         val result = withContext(Dispatchers.IO) {

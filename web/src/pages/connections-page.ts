@@ -341,7 +341,9 @@ export class NexusConnectionsPage extends LitElement {
           </div>
           <div class="row">
             <button
+              type="button"
               class="chip ${this.protoFilter === 'all' ? 'active' : ''}"
+              aria-pressed=${this.protoFilter === 'all' ? 'true' : 'false'}
               @click=${() => (this.protoFilter = 'all')}
             >
               ${t('common.all')}
@@ -349,7 +351,9 @@ export class NexusConnectionsPage extends LitElement {
             ${protos.map(
               (p) => html`
                 <button
+                  type="button"
                   class="chip ${this.protoFilter === p ? 'active' : ''}"
+                  aria-pressed=${this.protoFilter === p ? 'true' : 'false'}
                   @click=${() => (this.protoFilter = p)}
                 >
                   ${p.toUpperCase()}

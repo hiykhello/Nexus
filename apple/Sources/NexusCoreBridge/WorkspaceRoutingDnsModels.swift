@@ -133,29 +133,6 @@ public struct WorkspaceRoutingProfile: Codable, Sendable, Equatable, Identifiabl
     }
 }
 
-private enum FlexibleDnsHostValue: Decodable {
-    case single(String)
-    case list([String])
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        if let s = try? c.decode(String.self) {
-            self = .single(s)
-        } else if let arr = try? c.decode([String].self) {
-            self = .list(arr)
-        } else {
-            self = .single("")
-        }
-    }
-
-    var primaryAddress: String {
-        switch self {
-        case .single(let s): return s.trimmingCharacters(in: .whitespacesAndNewlines)
-        case .list(let arr): return arr.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        }
-    }
-}
-
 public struct WorkspaceSimpleDnsConfig: Codable, Sendable, Equatable {
     public var bootstrapDns: String
     public var directDns: [String]
@@ -241,15 +218,91 @@ public struct WorkspaceSimpleDnsConfig: Codable, Sendable, Equatable {
         self.blockSvcbHttps = try c.decodeIfPresent(Bool.self, forKey: .blockSvcbHttps) ?? false
         self.serveStaleSeconds = try c.decodeIfPresent(Int.self, forKey: .serveStaleSeconds) ?? 0
         self.useSystemHosts = try c.decodeIfPresent(Bool.self, forKey: .useSystemHosts) ?? true
-        let rawHosts = try c.decodeIfPresent([String: FlexibleDnsHostValue].self, forKey: .hosts) ?? [:]
+        let rawHosts = try c.decodeIfPresent([String: String].self, forKey: .hosts) ?? [:]
         var resolved: [String: String] = [:]
         for (host, val) in rawHosts {
             let trimmedKey = host.trimmingCharacters(in: .whitespacesAndNewlines)
-            let addr = val.primaryAddress
+            let addr = val.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedKey.isEmpty && !addr.isEmpty { resolved[trimmedKey] = addr }
         }
         self.hosts = resolved
         self.strategy = try c.decodeIfPresent(String.self, forKey: .strategy) ?? "prefer_ipv4"
+    }
+
+    /// Parses an RFC 4291 IPv6 literal into 16 big-endian bytes without DNS resolution.
+    public static func parseIpv6Bytes(_ raw: String) -> [UInt8]? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("[") && text.hasSuffix("]") {
+            text = String(text.dropFirst().dropLast())
+        }
+        guard !text.isEmpty, text.contains(":"), !text.contains("%") else { return nil }
+
+        func parseGroups(_ segment: Substring) -> [UInt16]? {
+            if segment.isEmpty { return [] }
+            let parts = segment.split(separator: ":", omittingEmptySubsequences: false)
+            var out: [UInt16] = []
+            out.reserveCapacity(parts.count + 1)
+            for (idx, part) in parts.enumerated() {
+                guard !part.isEmpty else { return nil }
+                if part.contains(".") {
+                    guard idx == parts.count - 1 else { return nil }
+                    let v4 = part.split(separator: ".", omittingEmptySubsequences: false)
+                    guard v4.count == 4 else { return nil }
+                    var octets: [UInt8] = []
+                    for o in v4 {
+                        guard let val = UInt8(o) else { return nil }
+                        octets.append(val)
+                    }
+                    out.append((UInt16(octets[0]) << 8) | UInt16(octets[1]))
+                    out.append((UInt16(octets[2]) << 8) | UInt16(octets[3]))
+                } else {
+                    guard part.count <= 4, let val = UInt16(part, radix: 16) else { return nil }
+                    out.append(val)
+                }
+            }
+            return out
+        }
+
+        let groups: [UInt16]
+        if let dcRange = text.range(of: "::") {
+            let tail = text[dcRange.upperBound...]
+            if tail.contains("::") { return nil }
+            guard let head = parseGroups(text[..<dcRange.lowerBound]),
+                  let rest = parseGroups(tail) else { return nil }
+            let missing = 8 - head.count - rest.count
+            guard missing >= 1 else { return nil }
+            groups = head + Array(repeating: UInt16(0), count: missing) + rest
+        } else {
+            guard let parsed = parseGroups(text[...]), parsed.count == 8 else { return nil }
+            groups = parsed
+        }
+
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(16)
+        for g in groups {
+            bytes.append(UInt8((g >> 8) & 0xFF))
+            bytes.append(UInt8(g & 0xFF))
+        }
+        return bytes
+    }
+
+    /// Validates a FakeIP IPv6 pool CIDR matching Core (`src/config/dns_fakeip.cpp`):
+    /// unique-local `fc00::/7` (`/7../96`) or RFC 6666 discard `100::/64` (`/64../96`), with zero host bits.
+    public static func isValidFakeIpv6Pool(_ cidr: String) -> Bool {
+        let trimmed = cidr.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              let bytes = parseIpv6Bytes(String(parts[0])),
+              let prefix = Int(parts[1]),
+              prefix <= 96
+        else { return false }
+        let isUla = prefix >= 7 && (bytes[0] & 0xFE) == 0xFC
+        let isRfc6666 = prefix >= 64 && bytes[0] == 0x01 && bytes[1...7].allSatisfy { $0 == 0 }
+        guard isUla || isRfc6666 else { return false }
+        for bit in prefix..<128 {
+            if (bytes[bit / 8] & UInt8(0x80 >> (bit % 8))) != 0 { return false }
+        }
+        return true
     }
 }
 

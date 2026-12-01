@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.nexus.android.bridge.model.EndpointParser
 import org.nexus.android.bridge.workspace.DnsConfig
 import org.nexus.android.bridge.workspace.FullTemplateConfig
 import org.nexus.android.ui.theme.NexusNumericStyles
@@ -109,7 +110,15 @@ internal fun DnsConfigurationCard(
                         if (fakeIp) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(fakeV4, { fakeV4 = it }, label = { Text("IPv4 池") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(1f))
-                                OutlinedTextField(fakeV6, { fakeV6 = it }, label = { Text("IPv6 池") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(
+                                    fakeV6,
+                                    { fakeV6 = it },
+                                    label = { Text("IPv6 池") },
+                                    placeholder = { Text("fc00::/18 或 100::/64") },
+                                    shape = RoundedCornerShape(8.dp),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
                             }
                             EditorSwitchRow("全局 FakeIP (含直连规则域名)", fakeGlobal) { fakeGlobal = it }
                         }
@@ -150,6 +159,11 @@ internal fun DnsConfigurationCard(
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                 onClick = {
+                    val resolvedV6 = fakeV6.trim().ifEmpty { "fc00::/18" }
+                    if (mode == "simple" && fakeIp && !EndpointParser.isValidFakeIpv6Pool(resolvedV6)) {
+                        onFeedback("IPv6 FakeIP 池无效：支持 ULA (fc00::/7, /7../96) 或 RFC 6666 (100::/64, /64../96)")
+                        return@Button
+                    }
                     val next = DnsConfig(
                         mode = mode,
                         simple = cur.simple.copy(
@@ -159,7 +173,7 @@ internal fun DnsConfigurationCard(
                             parallelQuery = parallelQuery,
                             fakeIpEnabled = fakeIp,
                             fakeIpV4Pool = fakeV4.trim().ifEmpty { "198.18.0.0/16" },
-                            fakeIpV6Pool = fakeV6.trim().ifEmpty { "fc00::/18" },
+                            fakeIpV6Pool = resolvedV6,
                             fakeIpGlobal = fakeGlobal,
                             blockAaaa = blockAaaa,
                             blockSvcbHttps = blockSvcb,

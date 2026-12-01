@@ -71,7 +71,9 @@ namespace desktop_ui_helpers {
                 });
             },
             .on_activate_profile = [weak_ui](std::string id) {
-                on_ui_thread(weak_ui, [id = std::move(id)](auto& s) { s->invoke_activate_profile(slint::SharedString(id)); });
+                on_ui_thread(weak_ui, [id = std::move(id)](auto& s) {
+                    s->template global<nexus_ui::WorkspaceState>().invoke_activate_profile(slint::SharedString(id));
+                });
             },
             .on_probe_active_group = [weak_ui] {
                 on_ui_thread(weak_ui, [](auto& s) {
@@ -94,14 +96,40 @@ namespace desktop_ui_helpers {
     }
 
     inline auto bind_secondary_callbacks(DesktopCallbacksContext& ctx) -> void {
-        auto push_group_models = [&ctx](std::vector<desktop::OutboundGroupSnapshot> snapshot, std::string active_tag) {
-            on_ui_thread(ctx.weak_ui, [&ctx, snapshot = std::move(snapshot), active_tag = std::move(active_tag)](auto& s) mutable {
+        auto apply_groups_sub_filter = [&ctx](std::string_view sub_tab) {
+            bool const active = !sub_tab.empty() && sub_tab != "all" && ctx.cached_groups.size() <= 1;
+            if (active) {
+                ctx.member_models.set_group_filter(true, collect_group_member_tags(ctx.ws_ctx.doc, sub_tab));
+            } else {
+                ctx.member_models.set_group_filter(false, {});
+            }
+        };
+
+        auto push_group_models = [&ctx, apply_groups_sub_filter](std::vector<desktop::OutboundGroupSnapshot> snapshot, std::string active_tag) {
+            on_ui_thread(ctx.weak_ui, [&ctx, apply_groups_sub_filter, snapshot = std::move(snapshot), active_tag = std::move(active_tag)](auto& s) mutable {
                 push_group_snapshot_to_ui(
                     *s, ctx.cached_groups, std::move(snapshot), std::move(active_tag), ctx.member_models,
                     std::string_view(s->get_member_filter()), std::string_view(s->get_member_sort()), &ctx.pinned_members);
+                std::unordered_map<std::string, std::int64_t> live_ms;
+                for (auto const& g : ctx.cached_groups) {
+                    for (auto const& m : g.members) {
+                        std::int64_t ms = m.latency_ms > 0 ? m.latency_ms : (m.ewma_ms > 0 ? m.ewma_ms : -1);
+                        if (ms > 0) live_ms[m.name] = ms;
+                    }
+                }
+                if (merge_live_latencies_to_telemetry(ctx.ws_ctx.doc, live_ms, ctx.ws_ctx.telemetry)) {
+                    sync_workspace_to_ui(ctx.ws_ctx);
+                }
+                auto const& ws = s->template global<nexus_ui::WorkspaceState>();
+                apply_groups_sub_filter(std::string_view(ws.get_groups_sub_filter()));
                 if (ctx.sync_tray) ctx.sync_tray();
             });
         };
+
+        ctx.ui.global<nexus_ui::WorkspaceState>().on_set_groups_sub_filter([&ctx, apply_groups_sub_filter](slint::SharedString sub) {
+            ctx.ui.global<nexus_ui::WorkspaceState>().set_groups_sub_filter(sub);
+            apply_groups_sub_filter(std::string_view(sub));
+        });
 
         ctx.ui.on_filter_members([&ctx](slint::SharedString q) {
             ctx.member_models.set_filter(std::string_view(q));

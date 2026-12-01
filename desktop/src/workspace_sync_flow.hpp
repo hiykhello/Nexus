@@ -1,4 +1,4 @@
-// Wave 23 UI callback wiring: nexus:// portable share, E2EE WebDAV sync w/ conflict resolution, and UDP probes.
+// UI callback wiring: nexus:// portable share, E2EE WebDAV sync with conflict resolution, and UDP probes.
 #pragma once
 
 namespace desktop_ui_helpers {
@@ -71,7 +71,6 @@ namespace desktop_ui_helpers {
                 if (!res.imported_ids.empty()) ctx.telemetry.active_profile_id = res.imported_ids.front();
                 (void)persist_workspace_db(ctx);
                 (void)persist_telemetry_db(ctx);
-                s->set_share_link_input(slint::SharedString(""));
                 sync_workspace_to_ui(ctx);
                 if (ctx.sync_tray) ctx.sync_tray();
                 auto msg = tr(en, "已导入便携分享包 (", "Imported share bundle (") + std::to_string(res.imported_ids.size()) + ")";
@@ -118,10 +117,6 @@ namespace desktop_ui_helpers {
                     }
                 });
             });
-        });
-
-        ws.on_import_profile_share([&ctx](slint::SharedString uri_s) {
-            import_share_bundle_async(ctx, std::string(uri_s));
         });
 
         ws.on_save_sync_settings([&ctx] {

@@ -87,7 +87,15 @@ class NexusControlClient(
         )
 
     suspend fun status(): ControlReply = sendUnix("status")
-    suspend fun reload(): ControlReply = sendUnix("reload")
+    suspend fun reload(): ControlReply =
+        if (resolvedBaseUrl() != null) {
+            val httpReply = sendHttp("POST", "/v1/reload", "{}")
+            if (httpReply.statusCode != 0) httpReply else sendUnix("reload")
+        } else {
+            sendUnix("reload")
+        }
+
+    suspend fun reloadDetailed(): ReloadResult = ControlToolsJsonParser.parseReloadReply(reload())
 
     suspend fun selectOutbound(group: String, member: String): ControlReply =
         if (resolvedBaseUrl() != null) {
@@ -113,7 +121,19 @@ class NexusControlClient(
             sendUnix("select", group, "--auto")
         }
 
+    suspend fun fetchHealthJson(): ControlReply = sendHttp("GET", "/v1/health")
+    suspend fun fetchHealth(): HealthSnapshot? {
+        val reply = fetchHealthJson()
+        return if (reply.statusCode in 200..599 && reply.body.trimStart().startsWith("{")) {
+            ControlToolsJsonParser.parseHealth(reply.body)
+        } else null
+    }
+
     suspend fun fetchStatusJson(): ControlReply = sendHttp("GET", "/v1/status")
+    suspend fun fetchStatus(): LiveStatusSnapshot? {
+        val reply = fetchStatusJson()
+        return if (reply.ok) ControlToolsJsonParser.parseStatus(reply.body) else null
+    }
     suspend fun fetchOutboundsJson(): ControlReply = sendHttp("GET", "/v1/outbounds")
     suspend fun fetchRulesJson(): ControlReply = sendHttp("GET", "/v1/rules")
     suspend fun fetchRules(): List<LiveRuleSnapshot> {

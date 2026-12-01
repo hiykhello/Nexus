@@ -18,10 +18,8 @@ export component StatusCard inherits Rectangle {
     in property <bool> system-proxy-supported: true;
     in property <bool> system-proxy-enabled: false;
     in property <bool> mixed-proxy-enabled: true;
-    in property <string> mixed-proxy-host: "127.0.0.1";
     in property <string> mixed-proxy-port: "7890";
     in property <bool> socks-proxy-enabled: false;
-    in property <string> socks-proxy-host: "127.0.0.1";
     in property <string> socks-proxy-port: "10808";
     in property <bool> http-proxy-enabled: false;
     in property <string> http-proxy-port: "10809";
@@ -69,7 +67,6 @@ export component StatusCard inherits Rectangle {
     callback clear-cache();
     callback choose-group(string);
     callback import-clipboard();
-    callback open-groups();
     callback open-connections();
     callback open-routing();
     callback open-host-settings();
@@ -134,7 +131,6 @@ export component StatusCard inherits Rectangle {
 
                     DashboardTunnelCard {
                         horizontal-stretch: 0.95; preferred-width: 0px; min-width: 0px;
-                        compact: !root.is-4col-tiles;
                         core-running: root.core-running; core-toggling: root.core-toggling; core-uptime: root.core-uptime;
                         outbound-mode: root.outbound-mode;
                         active-profile: root.active-profile; active-node: root.active-node; active-node-latency-ms: root.active-node-latency-ms;
@@ -160,7 +156,7 @@ export component StatusCard inherits Rectangle {
                     DashboardInboundCard {
                         horizontal-stretch: 1.0; preferred-width: 0px; min-width: 0px;
                         core-running: root.core-running; tun-enabled: root.tun-enabled;
-                        mixed-proxy-enabled: root.mixed-proxy-enabled; mixed-proxy-host: root.mixed-proxy-host; mixed-proxy-port: root.mixed-proxy-port;
+                        mixed-proxy-enabled: root.mixed-proxy-enabled; mixed-proxy-port: root.mixed-proxy-port;
                         socks-proxy-enabled: root.socks-proxy-enabled; socks-proxy-port: root.socks-proxy-port;
                         http-proxy-enabled: root.http-proxy-enabled; http-proxy-port: root.http-proxy-port;
                         active-routing-name: root.active-routing-name; active-rule-count: root.active-rule-count;
@@ -187,7 +183,6 @@ export component StatusCard inherits Rectangle {
                     probe-group(g) => { root.probe-group(g); }
                     import-clipboard => { root.import-clipboard(); }
                     open-profiles => { root.open-profiles(); }
-                    open-groups => { root.open-groups(); }
                 }
             }
 
@@ -202,7 +197,6 @@ export component StatusCard inherits Rectangle {
 
                     DashboardTunnelCard {
                         horizontal-stretch: 1.0; preferred-width: 0px; min-width: 0px;
-                        compact: !root.is-4col-tiles;
                         core-running: root.core-running; core-toggling: root.core-toggling; core-uptime: root.core-uptime;
                         outbound-mode: root.outbound-mode;
                         active-profile: root.active-profile; active-node: root.active-node; active-node-latency-ms: root.active-node-latency-ms;
@@ -241,14 +235,12 @@ export component StatusCard inherits Rectangle {
                         probe-group(g) => { root.probe-group(g); }
                         import-clipboard => { root.import-clipboard(); }
                         open-profiles => { root.open-profiles(); }
-                        open-groups => { root.open-groups(); }
                     }
 
                     DashboardInboundCard {
                         horizontal-stretch: 1.0; preferred-width: 0px; min-width: 0px;
-                        compact: !root.is-4col-tiles;
                         core-running: root.core-running; tun-enabled: root.tun-enabled;
-                        mixed-proxy-enabled: root.mixed-proxy-enabled; mixed-proxy-host: root.mixed-proxy-host; mixed-proxy-port: root.mixed-proxy-port;
+                        mixed-proxy-enabled: root.mixed-proxy-enabled; mixed-proxy-port: root.mixed-proxy-port;
                         socks-proxy-enabled: root.socks-proxy-enabled; socks-proxy-port: root.socks-proxy-port;
                         http-proxy-enabled: root.http-proxy-enabled; http-proxy-port: root.http-proxy-port;
                         active-routing-name: root.active-routing-name; active-rule-count: root.active-rule-count;
@@ -296,11 +288,10 @@ export component StatusCard inherits Rectangle {
                     probe-group(g) => { root.probe-group(g); }
                     import-clipboard => { root.import-clipboard(); }
                     open-profiles => { root.open-profiles(); }
-                    open-groups => { root.open-groups(); }
                 }
                 DashboardInboundCard {
                     core-running: root.core-running; tun-enabled: root.tun-enabled;
-                    mixed-proxy-enabled: root.mixed-proxy-enabled; mixed-proxy-host: root.mixed-proxy-host; mixed-proxy-port: root.mixed-proxy-port;
+                    mixed-proxy-enabled: root.mixed-proxy-enabled; mixed-proxy-port: root.mixed-proxy-port;
                     socks-proxy-enabled: root.socks-proxy-enabled; socks-proxy-port: root.socks-proxy-port;
                     http-proxy-enabled: root.http-proxy-enabled; http-proxy-port: root.http-proxy-port;
                     active-routing-name: root.active-routing-name; active-rule-count: root.active-rule-count;

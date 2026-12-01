@@ -81,6 +81,8 @@ final class NexusAppModel {
     var statusSummary = "未连接"
     var actionErrorMessage: String?
     var statusSnapshot = StatusSnapshot()
+    var pendingReloadRestartRequired = false
+    var pendingReloadRestartReasons: [String] = []
     var residentMemoryMiB: Double = TunnelMemoryMonitor.currentResidentMemoryMiB()
     var coreMemoryMiB: Double?
     var rxRateBytesPerSec: Double = 0
@@ -430,7 +432,11 @@ final class NexusAppModel {
     func applyStatusSnapshot(_ snap: StatusSnapshot) {
         statusSnapshot = snap
         isRunning = snap.state.lowercased() == "running"
-        let stateTitle = NexusDisplayCopy.coreStateTitle(snap.state)
+        if !isRunning {
+            pendingReloadRestartRequired = false
+            pendingReloadRestartReasons = []
+        }
+        let stateTitle = snap.hasDegradedComponents ? "降级运行" : NexusDisplayCopy.coreStateTitle(snap.state)
         statusSummary = "\(stateTitle) · \(snap.workers) 线程 · \(snap.listeners) 监听"
         metrics = MetricsSnapshot(
             controlGeneration: snap.controlGeneration,

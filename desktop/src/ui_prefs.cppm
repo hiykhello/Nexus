@@ -24,8 +24,4 @@ export namespace desktop {
 
     [[nodiscard]] auto ui_prefs_to_json(UiPrefs const& prefs) -> std::string;
     [[nodiscard]] auto ui_prefs_from_json(std::string_view text) -> std::expected<UiPrefs, std::string>;
-
-    [[nodiscard]] auto load_ui_prefs(std::filesystem::path const& path) -> UiPrefs;
-
-    [[nodiscard]] auto save_ui_prefs(std::filesystem::path const& path, UiPrefs const& prefs) -> bool;
 }

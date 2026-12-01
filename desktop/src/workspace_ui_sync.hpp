@@ -220,21 +220,37 @@ namespace desktop_ui_helpers {
         auto const& ws = ctx.ui.global<nexus_ui::WorkspaceState>();
         std::unordered_map<std::string, std::string> sub_names;
         std::unordered_map<std::string, int> sub_counts;
-        for (auto const& s : ctx.doc.subscriptions) sub_names[s.id] = s.remarks.empty() ? s.id : s.remarks;
+        for (auto const& s : ctx.doc.subscriptions) {
+            if (s.id == "manual") continue;
+            sub_names[s.id] = s.remarks.empty() ? s.id : s.remarks;
+        }
 
         std::unordered_map<std::string, int> delays;
         for (auto const& e : ctx.telemetry.entries) delays[e.profile_id] = static_cast<int>(e.delay_ms);
 
-        std::string const sub_filter(ws.get_selected_sub_tab());
+        std::string sub_filter(ws.get_selected_sub_tab());
+        if (!sub_filter.empty() && sub_filter != "all" && sub_filter != "manual" && !sub_names.contains(sub_filter)) {
+            sub_filter = "all";
+            ws.set_selected_sub_tab(slint::SharedString("all"));
+        }
+        std::string dash_filter(ws.get_dash_sub_tab());
+        if (!dash_filter.empty() && dash_filter != "all" && dash_filter != "manual" && !sub_names.contains(dash_filter)) {
+            dash_filter = "all";
+            ws.set_dash_sub_tab(slint::SharedString("all"));
+        }
         std::string const search_q = lower_ascii(std::string_view(ws.get_profile_search()));
         std::string const sort_mode(ws.get_profile_sort());
 
         std::vector<nexus_ui::WorkspaceProfileRow> p_rows;
         std::vector<nexus_ui::WorkspaceProfileRow> f_rows;
+        std::vector<nexus_ui::WorkspaceProfileRow> d_rows;
+        int manual_count = 0;
         p_rows.reserve(ctx.doc.profiles.size());
         for (auto const& p : ctx.doc.profiles) {
             std::string eff_sub = p.subscription_id.empty() ? "manual" : p.subscription_id;
             ++sub_counts[eff_sub];
+            bool const is_manual = (eff_sub == "manual" || !sub_names.contains(eff_sub));
+            if (is_manual) ++manual_count;
             bool const active = (p.id == ctx.telemetry.active_profile_id);
             std::string badge = upper_proto_badge(p);
             std::string endpoint = p.kind == "node"
@@ -260,10 +276,14 @@ namespace desktop_ui_helpers {
                 active,
             };
             bool sub_ok = (sub_filter.empty() || sub_filter == "all")
-                || (sub_filter == "manual" && (eff_sub == "manual" || !sub_names.contains(eff_sub)))
+                || (sub_filter == "manual" && is_manual)
                 || (eff_sub == sub_filter);
+            bool dash_ok = (dash_filter.empty() || dash_filter == "all")
+                || (dash_filter == "manual" && is_manual)
+                || (eff_sub == dash_filter);
             bool q_ok = search_q.empty() || lower_ascii(p.remarks + " " + p.id + " " + badge + " " + endpoint + " " + trans).contains(search_q);
             if (sub_ok && q_ok) f_rows.push_back(row);
+            if (dash_ok) d_rows.push_back(row);
             p_rows.push_back(std::move(row));
         }
 
@@ -279,13 +299,15 @@ namespace desktop_ui_helpers {
             });
         }
 
-        ws.set_active_profile_id(slint::SharedString(ctx.telemetry.active_profile_id));
+        ws.set_manual_profile_count(manual_count);
         ws.set_profiles(std::make_shared<slint::VectorModel<nexus_ui::WorkspaceProfileRow>>(std::move(p_rows)));
         ws.set_filtered_profiles(std::make_shared<slint::VectorModel<nexus_ui::WorkspaceProfileRow>>(std::move(f_rows)));
+        ws.set_dash_profiles(std::make_shared<slint::VectorModel<nexus_ui::WorkspaceProfileRow>>(std::move(d_rows)));
 
         std::vector<nexus_ui::WorkspaceSubRow> s_rows;
         s_rows.reserve(ctx.doc.subscriptions.size());
         for (auto const& s : ctx.doc.subscriptions) {
+            if (s.id == "manual") continue;
             std::int64_t used = s.usage.upload_bytes + s.usage.download_bytes;
             float ratio = (s.usage.total_bytes > 0)
                 ? static_cast<float>(std::clamp(static_cast<double>(used) / static_cast<double>(s.usage.total_bytes), 0.0, 1.0))
@@ -413,7 +435,6 @@ namespace desktop_ui_helpers {
         ws.set_host_workers_spec(slint::SharedString(ctx.host.workers_spec));
         ws.set_host_workers_max(slint::SharedString(std::to_string(ctx.host.workers_max)));
 
-        sync_profiles_to_ui(ctx.ui, ctx.doc, ctx.telemetry.active_profile_id);
         std::string active_label;
         for (auto const& p : ctx.doc.profiles) {
             if (p.id == ctx.telemetry.active_profile_id) { active_label = p.remarks.empty() ? p.id : p.remarks; break; }

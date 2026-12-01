@@ -21,11 +21,6 @@ export namespace desktop {
     [[nodiscard]] auto load_workspace(std::filesystem::path const& path) -> std::expected<WorkspaceDocument, std::string>;
     [[nodiscard]] auto save_workspace_atomic(std::filesystem::path const& path, WorkspaceDocument const& doc) -> bool;
 
-    // Parses Subscription-Userinfo, Profile-Title (base64:/percent-encoded), Profile-Web-Page-Url, Support-Url.
-    // Rejects unsafe URL schemes (only http://, https://, tg:// allowed).
-    [[nodiscard]] auto parse_subscription_headers(
-        std::span<std::pair<std::string, std::string> const> headers) -> SubscriptionUsage;
-
     [[nodiscard]] auto is_safe_subscription_link(std::string_view url) noexcept -> bool;
 
     // 5-tier identity-preserving subscription replacement + kept manual groups + fail-closed orphan GC.

@@ -197,15 +197,21 @@ public struct StatusSnapshot: Sendable, Equatable, Codable {
     public let activeSessions: UInt64
     public let uploadBytesTotal: UInt64
     public let downloadBytesTotal: UInt64
+    public let restartRequired: Bool
+    public let restartReasons: [String]
+    public let components: RuntimeComponentsSnapshot
+
+    public var hasDegradedComponents: Bool { !components.allHealthy }
+    public var needsRuntimeAttention: Bool { restartRequired || hasDegradedComponents }
 
     enum CodingKeys: String, CodingKey {
-        case instance, state, workers, listeners
+        case instance, state, workers, listeners, components
         case controlGeneration = "control_generation"
         case activeSessions = "active_sessions"
         case uploadBytesTotal = "upload_bytes_total"
         case downloadBytesTotal = "download_bytes_total"
-        case uploadBytes = "upload_bytes"
-        case downloadBytes = "download_bytes"
+        case restartRequired = "restart_required"
+        case restartReasons = "restart_reasons"
     }
 
     public init(
@@ -216,7 +222,10 @@ public struct StatusSnapshot: Sendable, Equatable, Codable {
         controlGeneration: UInt64 = 0,
         activeSessions: UInt64 = 0,
         uploadBytesTotal: UInt64 = 0,
-        downloadBytesTotal: UInt64 = 0
+        downloadBytesTotal: UInt64 = 0,
+        restartRequired: Bool = false,
+        restartReasons: [String] = [],
+        components: RuntimeComponentsSnapshot = RuntimeComponentsSnapshot()
     ) {
         self.instance = instance
         self.state = state
@@ -226,6 +235,9 @@ public struct StatusSnapshot: Sendable, Equatable, Codable {
         self.activeSessions = activeSessions
         self.uploadBytesTotal = uploadBytesTotal
         self.downloadBytesTotal = downloadBytesTotal
+        self.restartRequired = restartRequired
+        self.restartReasons = restartReasons
+        self.components = components
     }
 
     public init(from decoder: Decoder) throws {
@@ -236,12 +248,11 @@ public struct StatusSnapshot: Sendable, Equatable, Codable {
         self.listeners = try c.decodeIfPresent(Int.self, forKey: .listeners) ?? 0
         self.controlGeneration = HttpControlClient.decodeFlexibleUInt64(c, key: .controlGeneration)
         self.activeSessions = HttpControlClient.decodeFlexibleUInt64(c, key: .activeSessions)
-        self.uploadBytesTotal = c.contains(.uploadBytesTotal)
-            ? HttpControlClient.decodeFlexibleUInt64(c, key: .uploadBytesTotal)
-            : HttpControlClient.decodeFlexibleUInt64(c, key: .uploadBytes)
-        self.downloadBytesTotal = c.contains(.downloadBytesTotal)
-            ? HttpControlClient.decodeFlexibleUInt64(c, key: .downloadBytesTotal)
-            : HttpControlClient.decodeFlexibleUInt64(c, key: .downloadBytes)
+        self.uploadBytesTotal = HttpControlClient.decodeFlexibleUInt64(c, key: .uploadBytesTotal)
+        self.downloadBytesTotal = HttpControlClient.decodeFlexibleUInt64(c, key: .downloadBytesTotal)
+        self.restartRequired = try c.decodeIfPresent(Bool.self, forKey: .restartRequired) ?? false
+        self.restartReasons = try c.decodeIfPresent([String].self, forKey: .restartReasons) ?? []
+        self.components = try c.decodeIfPresent(RuntimeComponentsSnapshot.self, forKey: .components) ?? RuntimeComponentsSnapshot()
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -254,6 +265,9 @@ public struct StatusSnapshot: Sendable, Equatable, Codable {
         try c.encode(activeSessions, forKey: .activeSessions)
         try c.encode(uploadBytesTotal, forKey: .uploadBytesTotal)
         try c.encode(downloadBytesTotal, forKey: .downloadBytesTotal)
+        try c.encode(restartRequired, forKey: .restartRequired)
+        try c.encode(restartReasons, forKey: .restartReasons)
+        try c.encode(components, forKey: .components)
     }
 }
 

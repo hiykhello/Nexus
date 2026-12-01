@@ -199,7 +199,10 @@ private struct SidebarStatusFooter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                StatusBadgeView(isOnline: model.isRunning, label: model.isRunning ? "内核在线" : "离线")
+                StatusBadgeView(
+                    isOnline: model.isRunning && model.runtimeComponents.allHealthy,
+                    label: !model.isRunning ? "离线" : (model.runtimeComponents.allHealthy ? "内核在线" : "内核降级")
+                )
                 Spacer()
                 Text(NexusDisplayCopy.outboundModeTitle(model.outboundMode))
                     .font(.caption2.weight(.semibold))
@@ -230,6 +233,9 @@ struct OverviewPane: View {
                     statusSummary: model.statusSummary,
                     workspaceSummary: model.workspaceSummaryText,
                     outboundMode: model.outboundMode,
+                    restartRequired: model.effectiveRestartRequired,
+                    restartReasons: model.effectiveRestartReasons,
+                    components: model.runtimeComponents,
                     cacheActionMessage: model.cacheActionMessage,
                     actionErrorMessage: model.actionErrorMessage,
                     showPrimaryRefreshActions: false,

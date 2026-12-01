@@ -69,7 +69,7 @@ class NexusWsClientTest {
                     capturedPongPayload.set(pongFrame.payload)
 
                     // Emit metrics, log, and fragmented connections message
-                    val metricsMsg = """{"type":"metrics","data":{"instance":"android","state":"running","active_sessions":9,"upload_bytes_total":512,"download_bytes_total":4096}}"""
+                    val metricsMsg = """{"type":"metrics","data":{"instance":"android","state":"running","active_sessions":9,"upload_bytes_total":512,"download_bytes_total":4096,"restart_required":true,"restart_reasons":["listeners"],"components":{"listeners":{"state":"running","healthy":true,"count":2},"dns":{"state":"running","healthy":true,"count":1},"tun":{"state":"degraded","healthy":false,"count":0,"detail":"tun-fd-lost"}}}}"""
                     writeUnmaskedServerFrame(output, fin = true, opcode = NexusWsClient.OP_TEXT, payload = metricsMsg.toByteArray(Charsets.UTF_8))
 
                     val logMsg = """{"type":"log","data":{"seq":15,"level":"warn","domain":"quic","event":3,"message":"jitter"}}"""
@@ -127,6 +127,11 @@ class NexusWsClientTest {
             val m = events.filterIsInstance<WsEvent.Metrics>().single()
             assertEquals(9L, m.status.activeSessions)
             assertEquals(4096L, m.status.downloadBytes)
+            assertTrue(m.status.restartRequired)
+            assertEquals(listOf("listeners"), m.status.restartReasons)
+            assertTrue(m.status.hasDegradedComponents)
+            assertFalse(m.status.components.tun.healthy)
+            assertEquals("tun-fd-lost", m.status.components.tun.detail)
             val l = events.filterIsInstance<WsEvent.Log>().single()
             assertEquals(15L, l.entry.seq)
             assertEquals("warn", l.entry.level)

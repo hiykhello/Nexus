@@ -104,15 +104,6 @@ final class HttpControlWebSocketTests: XCTestCase {
         XCTAssertEqual(connSnap.connections[0].uploadBytes, 512)
         XCTAssertEqual(connSnap.connections[0].downloadBytes, 2048)
 
-        // connections (bare array tolerance)
-        let bareConnsPayload = Data(#"{"type":"connections","data":[{"id":"c-8","protocol":"udp","path":"direct","destination_port":53}]}"#.utf8)
-        let bareConnsEvent = try HttpControlClient.decodeControlWsEvent(bareConnsPayload)
-        guard case .connections(let bareSnap) = bareConnsEvent else {
-            return XCTFail("Expected .connections event for bare array")
-        }
-        XCTAssertEqual(bareSnap.connections.count, 1)
-        XCTAssertEqual(bareSnap.connections[0].id, "c-8")
-
         // metrics (canonical /v1/status format)
         let metricsPayload = Data(#"{"type":"metrics","data":{"instance":"mac-1","state":"running","workers":2,"listeners":3,"control_generation":"12","active_sessions":9,"upload_bytes_total":"4096","download_bytes_total":"16384"}}"#.utf8)
         let metricsEvent = try HttpControlClient.decodeControlWsEvent(metricsPayload)
@@ -130,14 +121,18 @@ final class HttpControlWebSocketTests: XCTestCase {
             ))
         )
 
-        // metrics (compact upload_bytes/download_bytes fallback keys)
-        let compactMetricsPayload = Data(#"{"type":"metrics","data":{"state":"running","active_sessions":2,"upload_bytes":111,"download_bytes":222}}"#.utf8)
-        let compactEvent = try HttpControlClient.decodeControlWsEvent(compactMetricsPayload)
-        guard case .metrics(let compactSnap) = compactEvent else {
-            return XCTFail("Expected .metrics event")
+        // metrics with runtime health & restart_required contract
+        let degradedMetricsPayload = Data(#"{"type":"metrics","data":{"instance":"mac-2","state":"running","workers":2,"listeners":2,"control_generation":"15","active_sessions":4,"upload_bytes_total":"1024","download_bytes_total":"2048","restart_required":true,"restart_reasons":["listeners","tun"],"components":{"listeners":{"state":"running","healthy":true,"count":2},"dns":{"state":"degraded","healthy":false,"count":1,"detail":"upstream-timeout"},"tun":{"state":"running","healthy":true,"count":1}}}}"#.utf8)
+        let degradedEvent = try HttpControlClient.decodeControlWsEvent(degradedMetricsPayload)
+        guard case .metrics(let degradedSnap) = degradedEvent else {
+            return XCTFail("Expected degraded .metrics event")
         }
-        XCTAssertEqual(compactSnap.uploadBytesTotal, 111)
-        XCTAssertEqual(compactSnap.downloadBytesTotal, 222)
+        XCTAssertTrue(degradedSnap.restartRequired)
+        XCTAssertEqual(degradedSnap.restartReasons, ["listeners", "tun"])
+        XCTAssertTrue(degradedSnap.hasDegradedComponents)
+        XCTAssertFalse(degradedSnap.components.dns.healthy)
+        XCTAssertEqual(degradedSnap.components.dns.detail, "upstream-timeout")
+        XCTAssertEqual(degradedSnap.components.degradedSummaries, ["dns:degraded (upstream-timeout)"])
 
         // server error frame
         let errEvent = try HttpControlClient.decodeControlWsEvent(

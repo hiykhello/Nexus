@@ -1,4 +1,4 @@
-// Wave 30-32 extended Control API JSON parsers (outbounds health, probes, rules, live DNS query, FakeIP flush, log entries).
+// Extended Control API JSON parsers (outbounds health, probes, rules, live DNS query, FakeIP flush, reload, log entries).
 module desktop.http_control;
 
 import std;
@@ -102,8 +102,7 @@ namespace desktop {
         e.seq = parse_u64_field(obj, "seq");
         e.level = json_get_string(obj, "level");
         e.domain = json_get_string(obj, "domain");
-        auto ev_code = json_get_i64(obj, "event_code", -1);
-        if (ev_code < 0) ev_code = json_get_i64(obj, "event", 0);
+        auto ev_code = json_get_i64(obj, "event", 0);
         e.event_code = static_cast<std::uint32_t>(std::max<std::int64_t>(0, ev_code));
         e.message = json_get_string(obj, "message");
         if (e.level.empty() && e.message.empty()) return std::nullopt;
@@ -174,6 +173,31 @@ namespace desktop {
         out.flushed = parse_u64_field(obj, "flushed");
         out.fakeip = json_get_bool(obj, "fakeip", false);
         out.ok = out.error.empty() && (out.fakeip || json_find(obj, "flushed") != nullptr);
+        return out;
+    }
+
+    auto parse_reload_json(std::string_view json, int status_code) -> ReloadResult {
+        ReloadResult out{};
+        bool const http_ok = (status_code >= 200 && status_code < 300);
+        auto parsed = json_parse(json);
+        if (!parsed || !parsed->is_object()) {
+            out.ok = http_ok;
+            out.detail = std::string(json);
+            if (!http_ok) out.error = json.empty() ? std::format("HTTP {}", status_code) : std::string(json);
+            return out;
+        }
+        auto const& obj = std::get<JsonObject>(parsed->data);
+        out.state = json_get_string(obj, "state");
+        out.operation_id = parse_u64_field(obj, "operation_id");
+        out.restart_required = json_get_bool(obj, "restart_required", false)
+            || out.state == "restart_required" || out.state == "restart-required";
+        out.restart_reasons = json_get_string_vec(obj, "restart_reasons");
+        out.detail = json_get_string(obj, "detail");
+        out.error = extract_api_error(obj);
+        if (out.error.empty() && !http_ok && !out.restart_required) {
+            out.error = !out.detail.empty() ? out.detail : std::format("HTTP {}", status_code);
+        }
+        out.ok = http_ok && !out.restart_required && out.error.empty() && out.state != "failed";
         return out;
     }
 }

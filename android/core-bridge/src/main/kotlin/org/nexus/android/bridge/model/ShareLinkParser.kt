@@ -47,8 +47,7 @@ data class ParsedOutbound(
 )
 
 /**
- * Parses standard proxy share URIs (vless://, trojan://, anytls://, hy2://, tuic://, snell://, ss://, ssh://)
- * and renders Nexus KDL 2.0 outbound blocks referencing private secret files (never inline credentials).
+ * Parses standard proxy share URIs (vless://, trojan://, anytls://, hy2://, tuic://, snell://, ss://, ssh://).
  */
 object ShareLinkParser {
     fun parse(rawUri: String): Result<ParsedOutbound> = runCatching {
@@ -214,134 +213,6 @@ object ShareLinkParser {
             padding = paddingEnabled,
             udp = enableUdp,
         )
-    }
-
-    fun renderKdlOutbound(node: ParsedOutbound, secretFilePath: String): String = buildString {
-        appendLine("outbound ${q(node.tag)} type=${q(node.scheme.kdlType)} {")
-        if (node.scheme == OutboundScheme.NAIVE) {
-            appendLine("    protocol ${q(if (node.protocolName == "h3") "h3" else "h2")}")
-            appendLine("    server host=${q(node.host)} port=${node.port}")
-            appendLine("    authentication username=${q(node.username)} password-file=${q(secretFilePath)}")
-            appendLine("    tls {")
-            appendLine("        server-name ${q(node.sni)}")
-            if (node.fingerprint.isNotEmpty()) appendLine("        fingerprint ${q(node.fingerprint)}")
-            if (node.certificateSha256.isNotEmpty()) appendLine("        certificate-sha256 ${q(node.certificateSha256)}")
-            appendLine("        verify #true")
-            appendLine("    }")
-            appendLine("    padding ${if (node.padding) "#true" else "#false"}")
-            appendLine("}")
-            return@buildString
-        }
-        if (node.scheme == OutboundScheme.HTTP_CONNECT) {
-            if (node.httpVersion.isNotEmpty()) appendLine("    http-version ${q(node.httpVersion)}")
-            appendLine("    server host=${q(node.host)} port=${node.port}")
-            if (node.username.isNotEmpty() && secretFilePath.isNotEmpty()) {
-                appendLine("    authentication username=${q(node.username)} password-file=${q(secretFilePath)}")
-            }
-            if (node.udp) appendLine("    udp #true")
-            appendLine("    tls {")
-            appendLine("        server-name ${q(node.sni)}")
-            if (node.fingerprint.isNotEmpty()) appendLine("        fingerprint ${q(node.fingerprint)}")
-            if (node.certificateSha256.isNotEmpty()) appendLine("        certificate-sha256 ${q(node.certificateSha256)}")
-            appendLine("        verify #true")
-            appendLine("    }")
-            appendLine("}")
-            return@buildString
-        }
-        appendLine("    server host=${q(node.host)} port=${node.port}")
-        if (node.scheme == OutboundScheme.SSH) {
-            if (node.username.isNotEmpty()) appendLine("    user ${q(node.username)}")
-            if (node.secret.isNotEmpty() && secretFilePath.isNotEmpty()) {
-                appendLine("    password-file ${q(secretFilePath)}")
-            } else if (secretFilePath.isNotEmpty()) {
-                appendLine("    private-key-file ${q(secretFilePath)}")
-            }
-            if (node.certificateSha256.isNotEmpty()) {
-                appendLine("    host-key-sha256 ${q(node.certificateSha256)}")
-            }
-            if (node.method.isNotEmpty()) appendLine("    cipher ${q(node.method)}")
-            appendLine("}")
-            return@buildString
-        }
-        if (node.scheme == OutboundScheme.SHADOWSOCKS) {
-            appendLine("    method ${q(node.method)}")
-            appendLine("    key-file ${q(secretFilePath)}")
-            appendLine("}")
-            return@buildString
-        }
-        if (node.scheme == OutboundScheme.SNELL) {
-            appendLine("    version ${if (node.snellVersion == 4) 4 else 5}")
-            appendLine("    psk-file ${q(secretFilePath)}")
-            if (node.obfs == "http") {
-                appendLine("    obfs \"http\" {")
-                if (node.obfsHost.isNotEmpty()) appendLine("        host ${q(node.obfsHost)}")
-                appendLine("    }")
-            }
-            appendLine("}")
-            return@buildString
-        }
-        when (node.scheme) {
-            OutboundScheme.VLESS -> {
-                appendLine("    authentication {")
-                appendLine("        uuid-file ${q(secretFilePath)}")
-                appendLine("    }")
-                if (node.flow.isNotEmpty()) appendLine("    flow ${q(node.flow)}")
-            }
-            OutboundScheme.TUIC -> {
-                appendLine("    authentication {")
-                if (node.username.isNotEmpty()) appendLine("        uuid ${q(node.username)}")
-                appendLine("        password-file ${q(secretFilePath)}")
-                appendLine("    }")
-                if (node.congestionControl.isNotEmpty()) appendLine("    congestion-control ${q(node.congestionControl)}")
-                if (node.udpRelayMode.isNotEmpty()) appendLine("    udp-relay-mode ${q(node.udpRelayMode)}")
-            }
-            else -> {
-                appendLine("    authentication {")
-                appendLine("        password-file ${q(secretFilePath)}")
-                appendLine("    }")
-            }
-        }
-        appendLine("    tls {")
-        appendLine("        server-name ${q(node.sni)}")
-        if (node.fingerprint.isNotEmpty()) appendLine("        fingerprint ${q(node.fingerprint)}")
-        if (node.certificateSha256.isNotEmpty()) appendLine("        certificate-sha256 ${q(node.certificateSha256)}")
-        if (node.realityPublicKey.isNotEmpty()) {
-            appendLine("        reality {")
-            appendLine("            public-key ${q(node.realityPublicKey)}")
-            if (node.realityShortId.isNotEmpty()) appendLine("            short-id ${q(node.realityShortId)}")
-            appendLine("        }")
-        }
-        appendLine("    }")
-        val supportsTransport = node.scheme == OutboundScheme.VLESS ||
-            node.scheme == OutboundScheme.TROJAN || node.scheme == OutboundScheme.ANYTLS
-        if (supportsTransport && node.transport.isNotEmpty() && node.transport != "tcp" && node.transport != "raw") {
-            appendLine("    transport ${q(node.transport)} {")
-            if (node.transport == "grpc") {
-                if (node.path.isNotEmpty()) appendLine("        service-name ${q(node.path)}")
-                if (node.hostHeader.isNotEmpty()) appendLine("        authority ${q(node.hostHeader)}")
-            } else {
-                if (node.path.isNotEmpty()) appendLine("        path ${q(node.path)}")
-                if (node.hostHeader.isNotEmpty()) appendLine("        host ${q(node.hostHeader)}")
-                if (node.transport == "xhttp" && node.xhttpMode.isNotEmpty()) {
-                    appendLine("        mode ${q(node.xhttpMode)}")
-                }
-            }
-            appendLine("    }")
-        }
-        appendLine("}")
-    }
-
-    private fun q(v: String): String = "\"${escapeKdlString(v)}\""
-
-    private fun escapeKdlString(raw: String): String = buildString(raw.length) {
-        for (ch in raw) {
-            when (ch) {
-                '\\' -> append("\\\\")
-                '"' -> append("\\\"")
-                '\n', '\r', '\t', '\u0008', '\u000C', '\u0085', '\u2028', '\u2029' -> Unit
-                else -> if (ch.code >= 0x20 && ch.code != 0x7F) append(ch)
-            }
-        }
     }
 
     private fun decodePercent(s: String): String = URLDecoder.decode(s.replace("+", "%2B"), Charsets.UTF_8.name())

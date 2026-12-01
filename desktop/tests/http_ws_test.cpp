@@ -169,13 +169,20 @@ auto main() -> int {
     check(desktop::compute_ws_accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
           "RFC 6455 §1.3 Sec-WebSocket-Accept vector");
 
-    // 2. Envelope & status metrics JSON helpers
+    // 2. Envelope & status metrics JSON helpers (including restart_required & components.{listeners,dns,tun})
     {
-        auto ev = desktop::parse_ws_envelope_json(R"({"type":"metrics","data":{"control_generation":"7","active_sessions":4,"upload_bytes_total":"1024","download_bytes_total":"8192"}})");
+        auto ev = desktop::parse_ws_envelope_json(
+            R"({"type":"metrics","data":{"control_generation":"7","active_sessions":4,"upload_bytes_total":"1024","download_bytes_total":"8192",)"
+            R"("restart_required":true,"restart_reasons":["listeners","dns-listen"],"components":{"listeners":{"state":"running","healthy":true,"count":2},"dns":{"state":"degraded","healthy":false,"count":1,"detail":"bind-failed"},"tun":{"state":"disabled","healthy":true,"count":0}}}})");
         check(ev && ev->type == "metrics", "parse_ws_envelope_json metrics");
         auto m = desktop::parse_status_metrics_json(ev->data_json);
         check(m && m->control_generation == 7 && m->active_sessions == 4 && m->upload_bytes == 1024 && m->download_bytes == 8192,
               "parse_status_metrics_json fields");
+        check(m && m->has_runtime_health && m->restart_required && m->restart_reasons.size() == 2 &&
+              m->components.has_components && m->components.listeners.count == 2 &&
+              !m->components.dns.healthy && m->components.dns.detail == "bind-failed" &&
+              m->components.tun.state == "disabled",
+              "parse_status_metrics_json WS runtime health & restart_required fields");
     }
 
     // 3. Loopback-only guard rejects non-loopback host immediately
@@ -356,6 +363,6 @@ auto main() -> int {
         std::cerr << g_failures << " WS test failure(s).\n";
         return 1;
     }
-    std::cout << "ALL WAVE 33 DESKTOP RFC 6455 WS TESTS PASSED\n";
+    std::cout << "ALL DESKTOP RFC 6455 WS TESTS PASSED\n";
     return 0;
 }

@@ -264,8 +264,7 @@ namespace desktop {
             entry.seq = seq_str.empty() ? static_cast<std::uint64_t>(extract_json_i64(obj, "seq", 0)) : parse_u64(seq_str);
             entry.level = extract_json_string(obj, "level");
             entry.domain = extract_json_string(obj, "domain");
-            auto ev_code = extract_json_i64(obj, "event_code", -1);
-            if (ev_code < 0) ev_code = extract_json_i64(obj, "event", 0);
+            auto ev_code = extract_json_i64(obj, "event", 0);
             entry.event_code = static_cast<std::uint32_t>(std::max<std::int64_t>(0, ev_code));
             entry.message = extract_json_string(obj, "message");
             out.entries.push_back(std::move(entry));

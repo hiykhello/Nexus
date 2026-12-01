@@ -80,6 +80,7 @@ internal fun NexusRootScreen(
     onImportShareLink: suspend (String) -> String = { "" },
     onImportSubscription: suspend (String, String) -> String = { _, _ -> "" },
     onRefreshMetrics: suspend () -> MetricsSummary,
+    onFetchStatus: (suspend () -> LiveStatusSnapshot?)? = null,
     onClearCache: suspend () -> Boolean,
     onClearCacheTarget: (suspend (String) -> Boolean)? = null,
     onFetchGroups: suspend () -> List<OutboundGroupSnapshot>,
@@ -152,6 +153,7 @@ internal fun NexusRootScreen(
         logSearch = logSearch,
         lifecycleOwner = lifecycleOwner,
         onRefreshMetrics = onRefreshMetrics,
+        onFetchStatus = onFetchStatus,
         onFetchGroups = onFetchGroups,
         onFetchLogs = onFetchLogs,
         wsStream = wsStream,
@@ -169,6 +171,9 @@ internal fun NexusRootScreen(
 
     BackHandler(enabled = showSplitTunnel) { showSplitTunnel = false }
 
+    val liveRuntimeHealth = remember(running, telemetry.liveStatus, workspaceState.runtimeHealth) {
+        resolveRuntimeHealthUi(running, telemetry.liveStatus, workspaceState.runtimeHealth)
+    }
     val exitTimedOut = running &&
         telemetry.activeExit.memberName.isNotEmpty() &&
         (telemetry.activeExit.state.equals("timeout", ignoreCase = true) ||
@@ -177,7 +182,7 @@ internal fun NexusRootScreen(
     val heroState = when {
         tunnelState == VpnTunnelState.STARTING -> HeroConnectionState.STARTING
         tunnelState == VpnTunnelState.ERROR -> HeroConnectionState.ERROR
-        running && exitTimedOut -> HeroConnectionState.DEGRADED
+        running && (exitTimedOut || liveRuntimeHealth.hasDegradedComponents) -> HeroConnectionState.DEGRADED
         running -> HeroConnectionState.CONNECTED
         else -> HeroConnectionState.STANDBY
     }
@@ -321,6 +326,8 @@ internal fun NexusRootScreen(
                                     bypassLan = workspaceState.host.android.bypassLan,
                                     fakeIpEnabled = dnsCfg.mode == "simple" && dnsCfg.simple.fakeIpEnabled,
                                     onsetMarkers = telemetry.onsetMarkers,
+                                    runtimeHealth = liveRuntimeHealth,
+                                    onRestartCore = onRestartVpn,
                                     onUpdateHostSection = { next ->
                                         scope.launch { diagnostic = workspaceActions.onUpdateHost(workspaceState.host.copy(android = next)) }
                                     },

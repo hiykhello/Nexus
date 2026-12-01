@@ -136,6 +136,8 @@ extension NexusAppModel {
             statusSummary = NexusDisplayCopy.coreStateTitle(text.trimmingCharacters(in: .whitespacesAndNewlines))
         } catch {
             isRunning = false
+            pendingReloadRestartRequired = false
+            pendingReloadRestartReasons = []
             stopLiveStreams()
             statusSummary = "未连接"
             actionErrorMessage = NexusDisplayCopy.friendlyErrorMessage(error)
@@ -165,16 +167,14 @@ extension NexusAppModel {
 
     func reloadConfig() async {
         do {
-            try await httpControl.reload()
+            let result = try await httpControl.reloadDetailed()
             actionErrorMessage = nil
-            recordSparklineOnset("重载")
-            statusSummary = "已触发热重载"
+            applyReloadResult(result)
         } catch {
             do {
-                _ = try await session.reload()
+                let raw = try await session.reload()
                 actionErrorMessage = nil
-                recordSparklineOnset("重载")
-                statusSummary = "热重载成功"
+                applyReloadResult(ReloadOperationResult.parseWire(raw))
             } catch {
                 actionErrorMessage = "热重载失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
             }

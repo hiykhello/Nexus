@@ -181,7 +181,6 @@ public struct LogRingEntry: Sendable, Equatable, Codable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case seq, level, domain, message, event
-        case eventCode = "event_code"
     }
 
     public init(seq: UInt64, level: String, domain: String, eventCode: UInt32 = 0, message: String) {
@@ -197,9 +196,7 @@ public struct LogRingEntry: Sendable, Equatable, Codable, Identifiable {
         self.seq = HttpControlClient.decodeFlexibleUInt64(c, key: .seq)
         self.level = try c.decodeIfPresent(String.self, forKey: .level) ?? "info"
         self.domain = try c.decodeIfPresent(String.self, forKey: .domain) ?? "core"
-        self.eventCode = (try? c.decodeIfPresent(UInt32.self, forKey: .eventCode))
-            ?? (try? c.decodeIfPresent(UInt32.self, forKey: .event))
-            ?? 0
+        self.eventCode = (try? c.decodeIfPresent(UInt32.self, forKey: .event)) ?? 0
         self.message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
     }
 
@@ -208,7 +205,7 @@ public struct LogRingEntry: Sendable, Equatable, Codable, Identifiable {
         try c.encode(seq, forKey: .seq)
         try c.encode(level, forKey: .level)
         try c.encode(domain, forKey: .domain)
-        try c.encode(eventCode, forKey: .eventCode)
+        try c.encode(eventCode, forKey: .event)
         try c.encode(message, forKey: .message)
     }
 }

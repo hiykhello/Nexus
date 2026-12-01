@@ -10,7 +10,6 @@
 import std;
 import desktop.async_worker;
 import desktop.core_supervisor;
-import desktop.firewall_helper;
 import desktop.http_control;
 import desktop.service_installer;
 import desktop.share_link;
@@ -29,12 +28,6 @@ namespace {
         expect(desktop::current_process_id() > 0, "current_process_id reports positive PID");
         auto bytes = desktop::current_process_memory_bytes();
         expect(bytes > 0, "current_process_memory_bytes reports positive private memory");
-        auto cpu1 = desktop::current_process_cpu_time_ns();
-        volatile std::uint64_t spin = 0;
-        for (int i = 0; i < 50000; ++i) spin += static_cast<std::uint64_t>(i);
-        (void)spin;
-        auto cpu2 = desktop::current_process_cpu_time_ns();
-        expect(cpu2 >= cpu1, "current_process_cpu_time_ns is monotonic");
     }
 
 #ifndef _WIN32
@@ -79,39 +72,23 @@ namespace {
             "vless://11111111-2222-3333-4444-555555555555@edge.example.com:443"
             "?security=reality&sni=www.example.com&fp=chrome-133&pbk=0123abcd&sid=cafe&type=xhttp&path=%2Fapi&mode=stream-one#HK%20Edge");
         expect(vless.has_value(), "parse vless reality+xhttp");
-        expect(vless->tag == "HK-Edge" && vless->port == 443 && vless->transport == "xhttp" && vless->path == "/api",
+        expect(vless->tag == "HK-Edge" && vless->port == 443 && vless->transport == "xhttp" && vless->path == "/api" &&
+               vless->reality_public_key == "0123abcd" && vless->reality_short_id == "cafe",
             "vless fields decoded");
-        auto kdl = desktop::render_kdl_outbound(*vless, "/etc/nexus/secrets/hk.uuid");
-        expect(kdl.contains("outbound \"HK-Edge\" type=\"vless\""), "KDL 2.0 outbound node header");
-        expect(kdl.contains("uuid-file \"/etc/nexus/secrets/hk.uuid\""), "secret file reference");
-        expect(!kdl.contains("11111111-2222"), "never embed plaintext UUID in KDL");
-        expect(kdl.contains("public-key \"0123abcd\"") && kdl.contains("transport \"xhttp\""), "reality+xhttp KDL");
 
         auto trojan = desktop::parse_share_link("trojan://secretpass@tr.example.com:443?sni=tr.example.com&type=ws&path=%2Fws&host=cdn.example.com&certificate-sha256=abcdef01#TR");
-        expect(trojan.has_value(), "parse trojan share link");
-        auto tkdl = desktop::render_kdl_outbound(*trojan, "/etc/nexus/secrets/tr.pass");
-        expect(tkdl.contains("outbound \"TR\" type=\"trojan\"") && tkdl.contains("authentication {\n        password-file \"/etc/nexus/secrets/tr.pass\""),
-            "trojan KDL 2.0 authentication block");
-        expect(tkdl.contains("certificate-sha256 \"abcdef01\"") && tkdl.contains("transport \"websocket\""),
-            "trojan pin + websocket KDL");
+        expect(trojan.has_value() && trojan->tag == "TR" && trojan->transport == "websocket" &&
+               trojan->certificate_sha256 == "abcdef01", "parse trojan share link");
 
         auto anytls = desktop::parse_share_link("anytls://anypass@any.example.com:443?sni=any.example.com&type=grpc&serviceName=tun&authority=any.example.com#AnyNode");
-        expect(anytls.has_value(), "parse anytls grpc share link");
-        auto akdl = desktop::render_kdl_outbound(*anytls, "/etc/nexus/secrets/any.pass");
-        expect(akdl.contains("outbound \"AnyNode\" type=\"anytls\"") && akdl.contains("transport \"grpc\"") && akdl.contains("service-name \"tun\""),
-            "anytls grpc KDL");
+        expect(anytls.has_value() && anytls->transport == "grpc" && anytls->path == "tun", "parse anytls grpc share link");
 
         auto tuic = desktop::parse_share_link("tuic://11111111-2222-3333-4444-555555555555:tuicpass@t.example.com:8443?sni=t.example.com&congestion_control=bbr#TUIC");
-        expect(tuic.has_value(), "parse tuic share link");
-        auto tukdl = desktop::render_kdl_outbound(*tuic, "/etc/nexus/secrets/tuic.pass");
-        expect(tukdl.contains("outbound \"TUIC\" type=\"tuic\"") && tukdl.contains("uuid \"11111111-2222-3333-4444-555555555555\"") && tukdl.contains("congestion-control \"bbr\""),
-            "tuic KDL");
+        expect(tuic.has_value() && tuic->username == "11111111-2222-3333-4444-555555555555" && tuic->congestion_control == "bbr",
+            "parse tuic share link");
 
         auto snell = desktop::parse_share_link("snell://pskvalue@sn.example.com:6160?version=5&obfs=http&obfs-host=bing.com#Snell5");
-        expect(snell.has_value(), "parse snell v5 share link");
-        auto skdl = desktop::render_kdl_outbound(*snell, "/etc/nexus/secrets/sn.psk");
-        expect(skdl.contains("outbound \"Snell5\" type=\"snell\"") && skdl.contains("version 5") && skdl.contains("psk-file \"/etc/nexus/secrets/sn.psk\"") && skdl.contains("obfs \"http\""),
-            "snell v5 KDL");
+        expect(snell.has_value() && snell->snell_version == 5 && snell->obfs == "http", "parse snell v5 share link");
 
         auto ss = desktop::parse_share_link("ss://MjAyMi1ibGFrZTMtYWVzLTEyOC1nY206c2VjcmV0a2V5@[2001:db8::1]:8443#JP_SS");
         expect(ss.has_value() && ss->method == "2022-blake3-aes-128-gcm" && ss->secret == "secretkey" && ss->host == "2001:db8::1",
@@ -120,43 +97,20 @@ namespace {
         auto ssh_pw = desktop::parse_share_link("ssh://alice:s3cr3t@bastion.example.com:2222?host-key-sha256=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU&cipher=chacha20-poly1305@openssh.com#Bastion");
         expect(ssh_pw.has_value() && ssh_pw->scheme == desktop::OutboundScheme::ssh && ssh_pw->username == "alice" && ssh_pw->secret == "s3cr3t" && ssh_pw->port == 2222,
             "parse ssh password link");
-        auto ssh_pw_kdl = desktop::render_kdl_outbound(*ssh_pw, "/etc/nexus/secrets/ssh.pass");
-        expect(ssh_pw_kdl.contains("outbound \"Bastion\" type=\"ssh\"") && ssh_pw_kdl.contains("user \"alice\"") &&
-               ssh_pw_kdl.contains("password-file \"/etc/nexus/secrets/ssh.pass\"") &&
-               ssh_pw_kdl.contains("host-key-sha256 \"SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU\"") &&
-               ssh_pw_kdl.contains("cipher \"chacha20-poly1305@openssh.com\"") && !ssh_pw_kdl.contains("s3cr3t"),
-            "ssh password KDL");
 
         // Security: untrusted ssh:// URIs must never inject local filesystem private-key-file paths.
         auto ssh_key = desktop::parse_share_link("ssh://git@ssh.example.com:22?private-key-file=/etc/passwd&host-key-sha256=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU#KeyJump");
         expect(ssh_key.has_value() && ssh_key->username == "git" && ssh_key->secret.empty() && ssh_key->private_key_file.empty(),
             "reject untrusted ssh private-key-file query param");
-        auto ssh_key_kdl = desktop::render_kdl_outbound(*ssh_key, "/etc/nexus/secrets/id_ed25519");
-        expect(!ssh_key_kdl.contains("/etc/passwd") && ssh_key_kdl.contains("private-key-file \"/etc/nexus/secrets/id_ed25519\""),
-            "ssh key KDL uses only caller-supplied secret path");
-
-        // Security: KDL escaping strips control chars and Unicode line terminators (U+2028).
-        auto ctrl = desktop::parse_share_link("trojan://pw@tr.example.com:443?sni=a%0Ab%E2%80%A8c#Tag");
-        expect(ctrl.has_value(), "parse trojan with control chars in query");
-        auto ctrl_kdl = desktop::render_kdl_outbound(*ctrl, "/sec/tr.pass");
-        expect(ctrl_kdl.contains("server-name \"abc\""), "KDL escape strips LF and U+2028");
 
         auto nh2 = desktop::parse_share_link("naive+https://alice:s3cr3t@naive.example.com:443?sni=naive.example.com&fp=chrome#NaiveH2");
         expect(nh2.has_value() && nh2->scheme == desktop::OutboundScheme::naive && nh2->protocol == "h2" && nh2->padding, "parse naive+https");
-        auto nh2_kdl = desktop::render_kdl_outbound(*nh2, "/etc/nexus/secrets/n2.pass");
-        expect(nh2_kdl.contains("outbound \"NaiveH2\" type=\"naive\"") && nh2_kdl.contains("protocol \"h2\"") &&
-               nh2_kdl.contains("verify #true") && !nh2_kdl.contains("s3cr3t"), "naive+https KDL");
 
         auto nh3 = desktop::parse_share_link("naive+quic://bob:pw@nq.example.com:8443?padding=0#NaiveH3");
         expect(nh3.has_value() && nh3->scheme == desktop::OutboundScheme::naive && nh3->protocol == "h3" && !nh3->padding, "parse naive+quic");
-        auto nh3_kdl = desktop::render_kdl_outbound(*nh3, "/etc/nexus/secrets/n3.pass");
-        expect(nh3_kdl.contains("protocol \"h3\"") && nh3_kdl.contains("padding #false"), "naive+quic KDL");
 
         auto h3p = desktop::parse_share_link("https://u:p@h3p.example.com:443?h3=1&udp=1&fp=chrome#H3Proxy");
         expect(h3p.has_value() && h3p->scheme == desktop::OutboundScheme::http_connect && h3p->http_version == "h3" && h3p->udp, "parse https h3+udp");
-        auto h3p_kdl = desktop::render_kdl_outbound(*h3p, "/etc/nexus/secrets/h3p.pass");
-        expect(h3p_kdl.contains("type=\"http-connect\"") && h3p_kdl.contains("http-version \"h3\"") &&
-               h3p_kdl.contains("udp #true") && h3p_kdl.contains("verify #true"), "https h3+udp KDL");
 
         auto h2p = desktop::parse_share_link("https://h2p.example.com:8443?h2=1#H2Proxy");
         expect(h2p.has_value() && h2p->scheme == desktop::OutboundScheme::http_connect && h2p->http_version == "h2" && !h2p->udp, "parse anonymous https h2");
@@ -231,36 +185,22 @@ namespace {
         expect(det.has_value() && det->id == 77 && det->process_path == "/usr/bin/curl" && det->source_uid == 1000 && det->route_mode == "ordered",
                "Connection detail JSON parser");
         auto logs = desktop::parse_logs_json(
-            R"({"latest_seq":"12","evicted":"2","entries":[{"seq":"11","level":"info","domain":"core","event_code":100,"message":"proxy started"},{"seq":"12","level":"trace","domain":"route","event_code":102,"message":"matched"}]})");
+            R"({"latest_seq":"12","evicted":"2","entries":[{"seq":"11","level":"info","domain":"core","event":100,"message":"proxy started"},{"seq":"12","level":"trace","domain":"route","event":102,"message":"matched"}]})");
         expect(logs.latest_seq == 12 && logs.evicted == 2 && logs.entries.size() == 2 &&
-               logs.entries[0].seq == 11 && logs.entries[0].domain == "core" && logs.entries[1].level == "trace",
+               logs.entries[0].seq == 11 && logs.entries[0].domain == "core" && logs.entries[0].event_code == 100 && logs.entries[1].level == "trace",
                "Logs JSON parser");
         auto probe_ok = desktop::parse_outbound_probe_json(
             R"({"outbound":"proxy","resolved_outbound":"hk-01","state":"healthy","latency_ms":42,"status_code":204,"url":"https://www.gstatic.com/generate_204"})");
         expect(probe_ok.ok && probe_ok.outbound == "proxy" && probe_ok.resolved_outbound == "hk-01" &&
                probe_ok.latency_ms == 42 && probe_ok.status_code == 204,
-               "Wave 25 outbound probe healthy JSON parser");
+               "Outbound probe healthy JSON parser");
         auto probe_fail = desktop::parse_outbound_probe_json(
             R"({"outbound":"proxy","resolved_outbound":"hk-01","state":"timeout","latency_ms":null,"url":"https://api.github.com"})");
         expect(!probe_fail.ok && probe_fail.state == "timeout" && probe_fail.latency_ms == -1,
-               "Wave 25 outbound probe timeout JSON parser");
+               "Outbound probe timeout JSON parser");
     }
 
-    auto test_firewall_and_diagnostic_guard() -> void {
-        expect(desktop::normalize_firewall_executable_path(R"(\\?\C:\Program Files\Nexus\nexus.exe)") ==
-               R"(C:\Program Files\Nexus\nexus.exe)", "strip Windows extended-length prefix");
-        expect(desktop::normalize_firewall_executable_path(R"(\\?\UNC\srv\share\nexus.exe)") ==
-               R"(\\srv\share\nexus.exe)", "strip Windows UNC extended prefix");
-        auto fw_diag = desktop::ensure_loopback_firewall_rule("/usr/bin/nexus", "Nexus Test", true);
-        expect(fw_diag.ok && fw_diag.skipped, "firewall helper skips in diagnostic mode");
-#ifndef _WIN32
-        auto fw_nonwin = desktop::ensure_loopback_firewall_rule("/usr/bin/nexus", "Nexus Test", false);
-        expect(fw_nonwin.ok, "firewall helper safe on non-Windows");
-#else
-        auto fw_empty = desktop::ensure_loopback_firewall_rule("", "Nexus Test", false);
-        expect(!fw_empty.ok && !fw_empty.skipped, "firewall helper rejects empty executable path");
-#endif
-
+    auto test_diagnostic_guard() -> void {
         desktop::SystemProxyController proxy;
         proxy.set_diagnostic_mode(true);
         expect(proxy.diagnostic_mode(), "diagnostic mode active");
@@ -268,7 +208,7 @@ namespace {
         expect(!proxy.active(), "system proxy remains inactive under diagnostic mode");
     }
 
-    auto test_service_installer() -> void {
+    auto test_wintun_detection() -> void {
         auto tmp = std::filesystem::temp_directory_path() / "nexus-desktop-svc-test";
         std::error_code ec;
         std::filesystem::remove_all(tmp, ec);
@@ -278,18 +218,6 @@ namespace {
             w << "stub";
         }
         expect(desktop::detect_wintun_dll(tmp).has_value(), "detect wintun.dll when present");
-        desktop::ServiceSpec spec{
-            .service_name = "nexus-user",
-            .description = "Nexus User Proxy",
-            .binary_path = "/usr/local/bin/nexus",
-            .config_path = tmp / "config.kdl",
-            .data_dir = tmp / "data",
-        };
-        auto unit_path = desktop::install_systemd_user_unit(spec, tmp / "systemd");
-        expect(unit_path.has_value() && std::filesystem::is_regular_file(*unit_path), "install systemd user unit");
-        auto args = desktop::build_windows_sc_create_args(spec);
-        expect(args.has_value() && args->size() >= 6 && (*args)[0] == "sc.exe" && (*args)[2] == "nexus-user",
-            "build sc.exe create arguments");
         std::filesystem::remove_all(tmp, ec);
     }
 
@@ -419,8 +347,8 @@ auto main() -> int {
         test_share_links();
         test_tray_controller();
         test_http_control_parsers();
-        test_firewall_and_diagnostic_guard();
-        test_service_installer();
+        test_diagnostic_guard();
+        test_wintun_detection();
 #ifndef _WIN32
         test_live_nexus_control_plane();
 #endif

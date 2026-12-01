@@ -4,6 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.nexus.android.bridge.ipc.ComponentHealthSnapshot
+import org.nexus.android.bridge.ipc.LiveStatusSnapshot
+import org.nexus.android.bridge.ipc.RuntimeComponentsSnapshot
 import org.nexus.android.bridge.workspace.NodeConfig
 import org.nexus.android.bridge.workspace.ProfileItem
 import org.nexus.android.bridge.workspace.ProfileKind
@@ -90,5 +93,38 @@ class WorkspaceCoordinatorTest {
         )
         assertEquals("HK-01", withRemote.activeProfileTitle)
         assertTrue(withRemote.hasAnyRemoteProfile)
+    }
+
+    @Test
+    fun runtimeHealthResolverMergesRestartReasonsAndComponentStatus() {
+        val offline = resolveRuntimeHealthUi(
+            running = false,
+            liveStatus = LiveStatusSnapshot(restartRequired = true, restartReasons = listOf("listeners")),
+            workspaceHealth = RuntimeHealthUi(restartRequired = true, restartReasons = listOf("tun")),
+        )
+        assertFalse(offline.needsAttention)
+        assertFalse(offline.restartRequired)
+
+        val live = LiveStatusSnapshot(
+            state = "running",
+            restartRequired = true,
+            restartReasons = listOf("listeners"),
+            components = RuntimeComponentsSnapshot(
+                listeners = ComponentHealthSnapshot(state = "running", healthy = true, count = 2),
+                dns = ComponentHealthSnapshot(state = "degraded", healthy = false, count = 1, detail = "resolver-down"),
+                tun = ComponentHealthSnapshot(state = "running", healthy = true, count = 1),
+            ),
+        )
+        val merged = resolveRuntimeHealthUi(
+            running = true,
+            liveStatus = live,
+            workspaceHealth = RuntimeHealthUi(restartRequired = true, restartReasons = listOf("tun", "listeners")),
+        )
+        assertTrue(merged.needsAttention)
+        assertTrue(merged.restartRequired)
+        assertTrue(merged.hasDegradedComponents)
+        assertEquals(listOf("listeners", "tun"), merged.restartReasons)
+        assertEquals("监听入站", formatRestartReasonLabel("listeners"))
+        assertEquals("TUN 隧道", formatRestartReasonLabel("tun"))
     }
 }

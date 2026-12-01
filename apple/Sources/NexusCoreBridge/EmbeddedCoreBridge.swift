@@ -15,7 +15,7 @@ public enum EmbeddedCoreState: String, Sendable, Equatable {
     case stopping
 }
 
-/// C-ABI compatible Swift hook signatures matching `include/nexus/core_c_api.h` and Wave 23 workspace/sync contracts.
+/// C-ABI compatible Swift hook signatures matching `include/nexus/core_c_api.h` workspace/sync contracts.
 public typealias ComposeWorkspaceHook = @Sendable (
     _ workspaceJSON: String,
     _ hostJSON: String,
@@ -45,6 +45,70 @@ public typealias OpenSyncHook = @Sendable (
     _ passphrase: String
 ) -> (code: Int32, resultJSON: String, errorMessage: String)
 
+public typealias RuntimeInfoJSONHook = @Sendable () -> String?
+
+/// Decoded payload of C-ABI `nexus_core_runtime_info_json` (`src/tools/core_c_api.cpp`).
+public struct EmbeddedRuntimeInfo: Sendable, Equatable, Codable {
+    public let version: String
+    public let os: String
+    public let arch: String
+    public let running: Bool
+    public let protectFd: Bool
+    public let tunBridge: Bool
+    public let features: String
+    public let restartRequired: Bool
+    public let restartReasons: [String]
+    public let components: RuntimeComponentsSnapshot
+
+    public var hasDegradedComponents: Bool { !components.allHealthy }
+
+    enum CodingKeys: String, CodingKey {
+        case version, os, arch, running, features, components
+        case protectFd = "protect_fd"
+        case tunBridge = "tun_bridge"
+        case restartRequired = "restart_required"
+        case restartReasons = "restart_reasons"
+    }
+
+    public init(
+        version: String = "",
+        os: String = "darwin",
+        arch: String = "",
+        running: Bool = false,
+        protectFd: Bool = false,
+        tunBridge: Bool = false,
+        features: String = "",
+        restartRequired: Bool = false,
+        restartReasons: [String] = [],
+        components: RuntimeComponentsSnapshot = RuntimeComponentsSnapshot()
+    ) {
+        self.version = version
+        self.os = os
+        self.arch = arch
+        self.running = running
+        self.protectFd = protectFd
+        self.tunBridge = tunBridge
+        self.features = features
+        self.restartRequired = restartRequired
+        self.restartReasons = restartReasons
+        self.components = components
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
+        self.os = try c.decodeIfPresent(String.self, forKey: .os) ?? "darwin"
+        self.arch = try c.decodeIfPresent(String.self, forKey: .arch) ?? ""
+        self.running = try c.decodeIfPresent(Bool.self, forKey: .running) ?? false
+        self.protectFd = try c.decodeIfPresent(Bool.self, forKey: .protectFd) ?? false
+        self.tunBridge = try c.decodeIfPresent(Bool.self, forKey: .tunBridge) ?? false
+        self.features = try c.decodeIfPresent(String.self, forKey: .features) ?? ""
+        self.restartRequired = try c.decodeIfPresent(Bool.self, forKey: .restartRequired) ?? false
+        self.restartReasons = try c.decodeIfPresent([String].self, forKey: .restartReasons) ?? []
+        self.components = try c.decodeIfPresent(RuntimeComponentsSnapshot.self, forKey: .components) ?? RuntimeComponentsSnapshot()
+    }
+}
+
 /// Hooks connecting `EmbeddedCoreBridge` to the C-ABI `NexusCoreC` static library
 /// (or deterministic test doubles on Swift Package CI without native C++ linking).
 public struct EmbeddedCoreHooks: Sendable {
@@ -59,6 +123,7 @@ public struct EmbeddedCoreHooks: Sendable {
     public let importShare: ImportShareHook?
     public let sealSync: SealSyncHook?
     public let openSync: OpenSyncHook?
+    public let runtimeInfoJSON: RuntimeInfoJSONHook?
 
     public init(
         version: @escaping @Sendable () -> String,
@@ -71,7 +136,8 @@ public struct EmbeddedCoreHooks: Sendable {
         exportShare: ExportShareHook? = nil,
         importShare: ImportShareHook? = nil,
         sealSync: SealSyncHook? = nil,
-        openSync: OpenSyncHook? = nil
+        openSync: OpenSyncHook? = nil,
+        runtimeInfoJSON: RuntimeInfoJSONHook? = nil
     ) {
         self.version = version
         self.runArgs = runArgs
@@ -84,6 +150,7 @@ public struct EmbeddedCoreHooks: Sendable {
         self.importShare = importShare
         self.sealSync = sealSync
         self.openSync = openSync
+        self.runtimeInfoJSON = runtimeInfoJSON
     }
 }
 
@@ -155,6 +222,11 @@ public actor EmbeddedCoreBridge {
     public func currentState() -> EmbeddedCoreState { state }
 
     public func coreVersion() -> String { hooks.version() }
+
+    public func runtimeInfo() throws -> EmbeddedRuntimeInfo? {
+        guard let raw = hooks.runtimeInfoJSON?(), !raw.isEmpty else { return nil }
+        return try JSONDecoder().decode(EmbeddedRuntimeInfo.self, from: Data(raw.utf8))
+    }
 
     public func validateConfiguration(at path: String) throws {
         guard !path.isEmpty else { throw EmbeddedCoreError.invalidConfigurationPath }

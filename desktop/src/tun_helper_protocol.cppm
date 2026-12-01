@@ -55,7 +55,6 @@ export namespace desktop {
     [[nodiscard]] auto validate_windows_sid(std::string_view sid) noexcept -> bool;
     [[nodiscard]] auto build_win_helper_pipe_sddl(std::string_view owner_sid) -> std::expected<std::string, std::string>;
 
-    [[nodiscard]] auto escape_xml_text(std::string_view text) -> std::string;
     [[nodiscard]] auto render_macos_tun_helper_plist(
         std::string_view helper_binary,
         std::string_view label = kMacTunHelperLabel,

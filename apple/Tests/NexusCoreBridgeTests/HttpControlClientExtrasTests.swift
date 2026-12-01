@@ -74,6 +74,10 @@ final class HttpControlClientExtrasTests: XCTestCase {
         Self.assertSendable(OutboundProbeResult.self)
         Self.assertSendable(ControlModeSnapshot.self)
         Self.assertSendable(StatusSnapshot.self)
+        Self.assertSendable(ComponentHealthSnapshot.self)
+        Self.assertSendable(RuntimeComponentsSnapshot.self)
+        Self.assertSendable(HealthSnapshot.self)
+        Self.assertSendable(ReloadOperationResult.self)
         Self.assertSendable(ControlEventItem.self)
         Self.assertSendable(ControlEventsSnapshot.self)
         Self.assertSendable(SseFrame.self)
@@ -118,17 +122,12 @@ final class HttpControlClientExtrasTests: XCTestCase {
         XCTAssertEqual(status.controlGeneration, 9)
         XCTAssertEqual(status.downloadBytesTotal, 16384)
 
-        // Core live log JSON emits "event", while legacy fixtures use "event_code".
+        // Core live log JSON emits canonical "event".
         let liveLogEntry = try JSONDecoder().decode(
             LogRingEntry.self,
             from: Data(#"{"seq":"21","level":"info","domain":"net","event":107,"message":"connected"}"#.utf8)
         )
         XCTAssertEqual(liveLogEntry.eventCode, 107)
-        let legacyLogEntry = try JSONDecoder().decode(
-            LogRingEntry.self,
-            from: Data(#"{"seq":"22","level":"warn","domain":"tls","event_code":205,"message":"retry"}"#.utf8)
-        )
-        XCTAssertEqual(legacyLogEntry.eventCode, 205)
 
         // Manual selection allowed only on selector/select/url-test (not fallback/load-balance).
         XCTAssertTrue(OutboundGroupSnapshot(tag: "g1", mode: "selector", active: "a").supportsManualSelection)
@@ -156,9 +155,9 @@ final class HttpControlClientExtrasTests: XCTestCase {
         XCTAssertEqual(frames[1], SseFrame(event: "status", data: "line1\nline2", id: "42"))
     }
 
-    func testWave32HttpControlRoutesAndBearerAuthorization() async throws {
-        let (client, host) = makeMockClient(bearerToken: "bearer-wave32-token") { req in
-            guard req.value(forHTTPHeaderField: "Authorization") == "Bearer bearer-wave32-token" else {
+    func testHttpControlRoutesAndBearerAuthorization() async throws {
+        let (client, host) = makeMockClient(bearerToken: "bearer-control-token") { req in
+            guard req.value(forHTTPHeaderField: "Authorization") == "Bearer bearer-control-token" else {
                 return (401, ["Content-Type": "application/json"], Data(#"{"error":"unauthorized"}"#.utf8))
             }
             let path = req.url?.path(percentEncoded: true) ?? ""
@@ -218,7 +217,7 @@ final class HttpControlClientExtrasTests: XCTestCase {
     }
 
     func testSseStreamingLogsAndStatusOverHttpControlClient() async throws {
-        let sseLogsBody = Data("event: log\ndata: {\"seq\":\"10\",\"level\":\"info\",\"domain\":\"dns\",\"event_code\":1,\"message\":\"resolved\"}\n\n: keepalive\n\nevent: log\ndata: {\"seq\":\"11\",\"level\":\"warn\",\"domain\":\"route\",\"event_code\":2,\"message\":\"fallback\"}\n\n".utf8)
+        let sseLogsBody = Data("event: log\ndata: {\"seq\":\"10\",\"level\":\"info\",\"domain\":\"dns\",\"event\":1,\"message\":\"resolved\"}\n\n: keepalive\n\nevent: log\ndata: {\"seq\":\"11\",\"level\":\"warn\",\"domain\":\"route\",\"event\":2,\"message\":\"fallback\"}\n\n".utf8)
         let sseStatusBody = Data("event: status\ndata: {\"instance\":\"mac\",\"state\":\"running\",\"workers\":2,\"listeners\":1,\"control_generation\":\"3\",\"active_sessions\":5,\"upload_bytes_total\":\"100\",\"download_bytes_total\":\"200\"}\n\n".utf8)
 
         let (client, host) = makeMockClient(bearerToken: "sse-token-9999") { req in
@@ -304,13 +303,13 @@ final class HttpControlClientExtrasTests: XCTestCase {
         #endif
     }
 
-    func testWave32WorkspaceCanonicalSnakeCaseParityRoundTrip() throws {
+    func testWorkspaceCanonicalSnakeCaseParityRoundTrip() throws {
         let doc = WorkspaceDocument(
             revision: 3,
             profiles: [
                 WorkspaceProfileItem(
-                    id: "w32-node",
-                    remarks: "Wave32-Node",
+                    id: "adv-node",
+                    remarks: "Edge-Node",
                     kind: .node,
                     node: WorkspaceNodeConfig(
                         protocolName: "vless",
@@ -337,20 +336,20 @@ final class HttpControlClientExtrasTests: XCTestCase {
                     )
                 ),
                 WorkspaceProfileItem(
-                    id: "w32-group",
-                    remarks: "Wave32-Group",
+                    id: "adv-group",
+                    remarks: "Edge-Group",
                     kind: .policyGroup,
                     policyGroup: WorkspacePolicyGroupConfig(
                         strategy: "url-test",
-                        memberIds: ["w32-node"],
+                        memberIds: ["adv-node"],
                         interruptExistConnections: true
                     )
                 ),
             ],
             routingProfiles: [
                 WorkspaceRoutingProfile(
-                    id: "w32-route",
-                    name: "Wave32",
+                    id: "adv-route",
+                    name: "EdgeRoute",
                     isActive: true,
                     autoDetectInterface: true,
                     findProcess: true
@@ -372,5 +371,53 @@ final class HttpControlClientExtrasTests: XCTestCase {
         XCTAssertTrue(json.contains("\"protocol\":\"h2mux\""))
         let decoded = try WorkspaceDocument.decodeCanonicalJSON(json)
         XCTAssertEqual(decoded, doc)
+    }
+
+    func testHealthStatusAndReloadRestartRequiredContract() async throws {
+        let (client, host) = makeMockClient(bearerToken: "health-token") { req in
+            let path = req.url?.path(percentEncoded: true) ?? ""
+            switch (req.httpMethod ?? "GET", path) {
+            case ("GET", "/v1/health"):
+                return (503, [:], Data(#"{"status":"degraded","instance":"mac","restart_required":true,"restart_reasons":["listeners","dns"],"components":{"listeners":{"state":"running","healthy":true,"count":2},"dns":{"state":"error","healthy":false,"count":0,"detail":"bind-failed"},"tun":{"state":"disabled","healthy":true,"count":0}}}"#.utf8))
+            case ("GET", "/v1/status"):
+                return (200, [:], Data(#"{"instance":"mac","state":"running","workers":2,"listeners":2,"control_generation":"7","active_sessions":3,"upload_bytes_total":"512","download_bytes_total":"1024","restart_required":true,"restart_reasons":["tun"],"components":{"listeners":{"state":"running","healthy":true,"count":2},"dns":{"state":"running","healthy":true,"count":1},"tun":{"state":"degraded","healthy":false,"count":0,"detail":"utun-down"}}}"#.utf8))
+            case ("POST", "/v1/reload"):
+                return (409, [:], Data(#"{"state":"restart_required","operation_id":14,"restart_required":true,"restart_reasons":["listeners","tun"],"detail":"restart required"}"#.utf8))
+            default:
+                return (404, [:], Data())
+            }
+        }
+        defer { MockControlURLProtocol.unregister(host: host) }
+
+        let health = try await client.healthSnapshot()
+        XCTAssertFalse(health.isHealthy)
+        XCTAssertTrue(health.restartRequired)
+        XCTAssertEqual(health.restartReasons, ["listeners", "dns"])
+        XCTAssertFalse(health.components.dns.healthy)
+        XCTAssertEqual(health.components.dns.detail, "bind-failed")
+
+        let status = try await client.statusSnapshot()
+        XCTAssertTrue(status.restartRequired)
+        XCTAssertEqual(status.restartReasons, ["tun"])
+        XCTAssertTrue(status.hasDegradedComponents)
+        XCTAssertEqual(status.components.tun.detail, "utun-down")
+
+        let reload = try await client.reloadDetailed()
+        XCTAssertEqual(reload.state, "restart_required")
+        XCTAssertEqual(reload.operationId, 14)
+        XCTAssertTrue(reload.restartRequired)
+        XCTAssertEqual(reload.restartReasons, ["listeners", "tun"])
+
+        let unavailable = try HttpControlClient.decodeReload(
+            Data(#"{"error":{"code":"reload-unavailable","message":"reload-unavailable"},"restart_required":true,"restart_reasons":["listeners"]}"#.utf8)
+        )
+        XCTAssertTrue(unavailable.restartRequired)
+        XCTAssertEqual(unavailable.errorCode, "reload-unavailable")
+        XCTAssertEqual(unavailable.restartReasons, ["listeners"])
+
+        let wire = ReloadOperationResult.parseWire("NEXUS/1 OK\nid=19 state=restart-required restart-required=1 restart-reasons=dns,tun\n")
+        XCTAssertTrue(wire.restartRequired)
+        XCTAssertEqual(wire.operationId, 19)
+        XCTAssertEqual(wire.restartReasons, ["dns", "tun"])
     }
 }

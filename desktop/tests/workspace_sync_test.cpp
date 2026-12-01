@@ -19,9 +19,14 @@
 
 import std;
 import desktop.desktop_host_config;
+import desktop.share_link;
+import desktop.telemetry_store;
+import desktop.workspace_composer;
 import desktop.workspace_models;
 import desktop.workspace_store;
 import desktop.workspace_sync;
+
+#include "../src/workspace_ui_helpers.hpp"
 
 namespace {
     auto expect(bool cond, std::string_view msg) -> void {
@@ -354,10 +359,13 @@ namespace {
         struct stat st{};
         expect(::stat(host_path.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600, "host.json written 0600");
 #endif
-        auto reloaded = desktop::load_desktop_host_config(host_path, dir, "/run/nexus.sock");
-        expect(reloaded.webdav_url == host.webdav_url && reloaded.webdav_password == host.webdav_password &&
-               reloaded.sync_passphrase == host.sync_passphrase && reloaded.webdav_last_etag == "\"etag-42\"" &&
-               reloaded.webdav_last_revision == 12, "host.json round-trips WebDAV & sync passphrase");
+        std::ifstream host_in(host_path, std::ios::binary);
+        std::ostringstream host_ss;
+        host_ss << host_in.rdbuf();
+        auto reloaded = desktop::desktop_host_from_json(host_ss.str());
+        expect(reloaded && reloaded->webdav_url == host.webdav_url && reloaded->webdav_password == host.webdav_password &&
+               reloaded->sync_passphrase == host.sync_passphrase && reloaded->webdav_last_etag == "\"etag-42\"" &&
+               reloaded->webdav_last_revision == 12, "host.json round-trips WebDAV & sync passphrase");
 
         auto ws = desktop::make_default_workspace();
         auto ws_json = desktop::workspace_to_json(ws);
@@ -419,6 +427,45 @@ namespace {
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
     }
+
+    auto test_server_group_crud_move_filter_and_latency_sync() -> void {
+        desktop::WorkspaceDocument doc = desktop::make_default_workspace();
+        auto const base_subs = doc.subscriptions.size();
+        auto loc = desktop_ui_helpers::upsert_server_group(doc, "", "Self-Hosted", "", 0, "", "", "", "");
+        expect(loc.has_value() && !loc->updated && !loc->is_remote && doc.subscriptions.size() == base_subs + 1,
+            "create local server group without URL");
+        auto bad = desktop_ui_helpers::upsert_server_group(doc, "", "Bad", "file:///etc/passwd", 0, "", "", "", "");
+        expect(!bad.has_value(), "reject unsafe subscription scheme");
+        auto rem = desktop_ui_helpers::upsert_server_group(doc, "", "Provider-A", "https://sub.example.net/feed", 60, "HK|JP", "Expire", "", "");
+        expect(rem.has_value() && rem->is_remote && doc.subscriptions.size() == base_subs + 2, "create remote subscription group");
+        auto ren = desktop_ui_helpers::upsert_server_group(doc, loc->id, "Self-Hosted-EU", "", 0, "", "", "", "");
+        bool renamed_ok = false;
+        for (auto const& s : doc.subscriptions) if (s.id == loc->id && s.remarks == "Self-Hosted-EU") renamed_ok = true;
+        expect(ren.has_value() && ren->updated && ren->id == loc->id && renamed_ok,
+            "rename existing group in-place preserving ID");
+
+        desktop::WorkspaceProfileItem n1{.id = "n-hk", .remarks = "HK-01", .subscription_id = rem->id, .is_from_sub = true, .kind = "node"};
+        n1.node = {.protocol = "vless", .server = "hk.example.net", .port = 443, .password = "11111111-1111-1111-1111-111111111111"};
+        desktop::WorkspaceProfileItem n2{.id = "n-eu", .remarks = "DE-01", .subscription_id = "manual", .is_from_sub = false, .kind = "node"};
+        n2.node = {.protocol = "trojan", .server = "de.example.net", .port = 443, .password = "secret"};
+        doc.profiles = {n1, n2};
+
+        expect(desktop_ui_helpers::move_profile_to_group_doc(doc, "n-eu", loc->id), "move manual node into local group");
+        expect(doc.profiles[1].subscription_id == loc->id, "moved node stores target group ID");
+        expect(!desktop_ui_helpers::move_profile_to_group_doc(doc, "n-eu", "nonexistent"), "reject move into unknown group");
+
+        auto loc_tags = desktop_ui_helpers::collect_group_member_tags(doc, loc->id);
+        expect(loc_tags.contains("DE-01") && !loc_tags.contains("HK-01"), "group tag filter isolates target group members");
+
+        desktop::TelemetryStoreData tel{};
+        std::unordered_map<std::string, std::int64_t> live_ms{{"HK-01", 32}, {"DE-01", 118}};
+        expect(desktop_ui_helpers::merge_live_latencies_to_telemetry(doc, live_ms, tel), "merge live latencies into telemetry");
+        expect(tel.entries.size() == 2, "merged telemetry contains both probed nodes");
+
+        auto moved = desktop_ui_helpers::delete_server_group_safe(doc, loc->id);
+        expect(moved == 1 && doc.subscriptions.size() == base_subs + 1 && doc.profiles[1].subscription_id == "manual",
+            "deleting group safely re-homes nodes to manual");
+    }
 }
 
 auto main() -> int {
@@ -427,6 +474,7 @@ auto main() -> int {
         test_webdav_push_conflict_412_and_pull_backup();
         test_passphrase_and_webdav_isolation_from_workspace();
         test_share_sync_and_udp_probe_parsers_and_argvs();
+        test_server_group_crud_move_filter_and_latency_sync();
         std::println("nexus-desktop-workspace-sync-tests: ALL PASSED");
         return 0;
     } catch (std::exception const& e) {

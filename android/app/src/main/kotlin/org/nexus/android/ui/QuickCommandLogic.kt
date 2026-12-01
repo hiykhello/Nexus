@@ -2,6 +2,7 @@ package org.nexus.android.ui
 
 import org.nexus.android.bridge.ipc.OutboundGroupSnapshot
 import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
+import org.nexus.android.bridge.model.EndpointParser
 
 data class RuleExplainSummary(
     val dnsPolicy: String,
@@ -149,17 +150,16 @@ fun parseExplainOneline(
 }
 
 /**
- * Detects whether an IP address belongs to Nexus's FakeIP pools (`198.18.0.0/15` or `fc00::/18`).
+ * Detects whether an IP address belongs to Nexus's FakeIP pools
+ * (`198.18.0.0/15`, `fc00::/18`, or RFC 6666 `100::/64`).
  */
 fun isFakeIpAddress(ip: String): Boolean {
     val clean = ip.trim().lowercase()
     if (clean.startsWith("198.18.") || clean.startsWith("198.19.")) return true
-    if (clean.startsWith("fc")) {
-        val hexPrefix = clean.substringBefore(':')
-        val value = hexPrefix.toIntOrNull(16)
-        if (value != null && value in 0xFC00..0xFC3F) return true
-    }
-    return false
+    val bytes = EndpointParser.parseIpv6Bytes(clean) ?: return false
+    val first16 = ((bytes[0].toInt() and 0xFF) shl 8) or (bytes[1].toInt() and 0xFF)
+    if (first16 in 0xFC00..0xFC3F) return true
+    return (bytes[0].toInt() and 0xFF) == 0x01 && (1..7).all { bytes[it].toInt() == 0 }
 }
 
 /**

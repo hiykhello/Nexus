@@ -51,11 +51,6 @@ export const sharedStyles = css`
     border-radius: 12px;
     padding: 14px;
   }
-  .well {
-    background: var(--nx-well);
-    border-radius: 8px;
-    padding: 12px;
-  }
   .row {
     display: flex;
     flex-wrap: wrap;
@@ -106,10 +101,6 @@ export const sharedStyles = css`
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .secondary {
-    color: var(--nx-text-secondary);
-    font-size: 13px;
-  }
   .muted {
     color: var(--nx-muted);
     font-size: 12.5px;
@@ -126,7 +117,6 @@ export const sharedStyles = css`
     white-space: nowrap;
   }
   button,
-  .btn,
   a,
   .chip,
   .badge {
@@ -134,8 +124,7 @@ export const sharedStyles = css`
     touch-action: manipulation;
     user-select: none;
   }
-  button,
-  .btn {
+  button {
     appearance: none;
     display: inline-flex;
     align-items: center;
@@ -340,6 +329,11 @@ export const sharedStyles = css`
     border-color: var(--nx-ok-border);
     background: var(--nx-ok-bg);
     color: var(--nx-ok-fg);
+  }
+  .toast.warn {
+    border-color: var(--nx-warn-border);
+    background: var(--nx-warn-bg);
+    color: var(--nx-warn-fg);
   }
   .toast.err {
     border-color: var(--nx-err-border);

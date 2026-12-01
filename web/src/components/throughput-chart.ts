@@ -3,8 +3,6 @@ import { formatRate, type OnsetMarker, type RateSample } from '../api.ts';
 import { t } from '../i18n.ts';
 import { mapOnsetMarkersToX } from './telemetry-math.ts';
 
-export { mapOnsetMarkersToX, type MappedOnsetMarker } from './telemetry-math.ts';
-
 export const throughputChartStyles = css`
   .spark-wrap {
     position: relative;

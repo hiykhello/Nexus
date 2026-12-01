@@ -7,10 +7,10 @@ import {
   type OutboundProbeResult,
 } from '../api.ts';
 import {
-  computeGroupSpectrum,
   latencySpectrumStyles,
   renderLatencySpectrum,
 } from '../components/latency-spectrum.ts';
+import { computeGroupSpectrum } from '../components/telemetry-math.ts';
 import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
 import { appStore } from '../store.ts';

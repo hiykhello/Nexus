@@ -85,6 +85,8 @@ fun OverviewScreen(
     bypassLan: Boolean = true,
     fakeIpEnabled: Boolean = false,
     onsetMarkers: List<SparklineOnset> = emptyList(),
+    runtimeHealth: RuntimeHealthUi = RuntimeHealthUi(),
+    onRestartCore: (() -> Unit)? = null,
     onUpdateHostSection: ((AndroidHostSection) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -162,6 +164,7 @@ fun OverviewScreen(
             groupTag = activeExit.groupTag,
             nodes = quickNodes,
             workspaceProfiles = workspaceState.document.profiles,
+            subscriptions = workspaceState.document.subscriptions,
             activeProfileId = workspaceState.activeProfileId,
             isProbing = isProbing,
             onSelectNode = onSelectQuickNode,
@@ -216,6 +219,14 @@ fun OverviewScreen(
                 QuickOnboardingCard(
                     onPasteClipboard = onQuickPasteImport,
                     onOpenConfig = onOpenConfig,
+                )
+            }
+        }
+        if (running && runtimeHealth.needsAttention) {
+            item(key = "runtime_health", contentType = "runtime_health") {
+                RuntimeHealthNoticeCard(
+                    health = runtimeHealth,
+                    onRestartCore = onRestartCore,
                 )
             }
         }

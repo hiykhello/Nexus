@@ -264,20 +264,22 @@ namespace desktop {
         return std::format("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;{})", owner_sid);
     }
 
-    auto escape_xml_text(std::string_view text) -> std::string {
-        std::string out;
-        out.reserve(text.size() + 16);
-        for (char c : text) {
-            switch (c) {
-            case '&': out += "&amp;"; break;
-            case '<': out += "&lt;"; break;
-            case '>': out += "&gt;"; break;
-            case '"': out += "&quot;"; break;
-            case '\'': out += "&apos;"; break;
-            default: out.push_back(c); break;
+    namespace {
+        auto escape_xml_text(std::string_view text) -> std::string {
+            std::string out;
+            out.reserve(text.size() + 16);
+            for (char c : text) {
+                switch (c) {
+                case '&': out += "&amp;"; break;
+                case '<': out += "&lt;"; break;
+                case '>': out += "&gt;"; break;
+                case '"': out += "&quot;"; break;
+                case '\'': out += "&apos;"; break;
+                default: out.push_back(c); break;
+                }
             }
+            return out;
         }
-        return out;
     }
 
     auto render_macos_tun_helper_plist(

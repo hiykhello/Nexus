@@ -28,14 +28,13 @@ public enum NexusThemePreset: String, Codable, Sendable, Equatable, Hashable, Ca
         }
     }
 
-    /// Migrates legacy `dark`/`light`/`daylight`/`amber` preference strings losslessly.
     public static func fromStored(_ raw: String) -> NexusThemePreset {
         switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "obsidian", "dark":
+        case "obsidian":
             return .obsidian
-        case "paper", "light", "daylight":
+        case "paper":
             return .paper
-        case "studio_amber", "studioamber", "amber":
+        case "studio_amber":
             return .studioAmber
         default:
             return .system

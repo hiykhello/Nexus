@@ -1,4 +1,4 @@
-// Pure header-only Wave 35 flagship helpers (GroupLatencySpectrum, palette fuzzy matching, domain detection, onset tracker).
+// Pure header-only UI diagnostic helpers (GroupLatencySpectrum, palette fuzzy matching, domain detection, onset tracker, runtime health).
 // Zero Slint dependencies so headless C++26 unit tests (ui_ops_test.cpp) can directly test every algorithm.
 #pragma once
 
@@ -193,8 +193,86 @@ namespace desktop_ui_helpers {
         return out;
     }
 
+    inline auto parse_ipv6_octets(std::string_view raw) noexcept -> std::optional<std::array<std::uint8_t, 16>> {
+        if (raw.size() < 2 || raw.contains('.')) return std::nullopt;
+        auto dbl = raw.find("::");
+        if (dbl != std::string_view::npos && raw.find("::", dbl + 2) != std::string_view::npos) return std::nullopt;
+        auto parse_groups = [](std::string_view part, std::array<std::uint16_t, 8>& dst, std::size_t& count) noexcept -> bool {
+            count = 0;
+            if (part.empty()) return true;
+            std::size_t pos = 0;
+            while (pos <= part.size()) {
+                auto colon = part.find(':', pos);
+                auto grp = (colon == std::string_view::npos) ? part.substr(pos) : part.substr(pos, colon - pos);
+                if (grp.empty() || grp.size() > 4 || count >= 8) return false;
+                std::uint16_t val = 0;
+                for (char c : grp) {
+                    int d = (c >= '0' && c <= '9') ? (c - '0')
+                        : (c >= 'a' && c <= 'f') ? (10 + c - 'a')
+                        : (c >= 'A' && c <= 'F') ? (10 + c - 'A') : -1;
+                    if (d < 0) return false;
+                    val = static_cast<std::uint16_t>((val << 4) | static_cast<std::uint16_t>(d));
+                }
+                dst[count++] = val;
+                if (colon == std::string_view::npos) break;
+                pos = colon + 1;
+            }
+            return true;
+        };
+        std::array<std::uint16_t, 8> left{}, right{}, full{};
+        std::size_t ln = 0, rn = 0;
+        if (dbl == std::string_view::npos) {
+            if (!parse_groups(raw, left, ln) || ln != 8) return std::nullopt;
+            full = left;
+        } else {
+            if (!parse_groups(raw.substr(0, dbl), left, ln)) return std::nullopt;
+            if (!parse_groups(raw.substr(dbl + 2), right, rn)) return std::nullopt;
+            if (ln + rn >= 8) return std::nullopt;
+            for (std::size_t i = 0; i < ln; ++i) full[i] = left[i];
+            for (std::size_t i = 0; i < rn; ++i) full[8 - rn + i] = right[i];
+        }
+        std::array<std::uint8_t, 16> out{};
+        for (std::size_t i = 0; i < 8; ++i) {
+            out[i * 2] = static_cast<std::uint8_t>((full[i] >> 8) & 0xffu);
+            out[i * 2 + 1] = static_cast<std::uint8_t>(full[i] & 0xffu);
+        }
+        return out;
+    }
+
     inline auto is_fakeip_address(std::string_view addr) noexcept -> bool {
-        return addr.starts_with("198.18.") || addr.starts_with("198.19.") || addr.starts_with("fc00:") || addr.starts_with("fd00:");
+        if (addr.starts_with("198.18.") || addr.starts_with("198.19.")) return true;
+        if (auto v6 = parse_ipv6_octets(addr)) {
+            if (((*v6)[0] & 0xfe) == 0xfc) return true; // fc00::/7 ULA
+            if ((*v6)[0] == 0x01 && (*v6)[1] == 0 && (*v6)[2] == 0 && (*v6)[3] == 0 &&
+                (*v6)[4] == 0 && (*v6)[5] == 0 && (*v6)[6] == 0 && (*v6)[7] == 0) {
+                return true; // RFC 6666 100::/64 discard prefix
+            }
+        }
+        return false;
+    }
+
+    inline auto format_restart_reasons(std::span<std::string const> reasons) -> std::string {
+        std::string out;
+        for (std::size_t i = 0; i < reasons.size(); ++i) {
+            if (reasons[i].empty()) continue;
+            if (!out.empty()) out += ", ";
+            out += reasons[i];
+        }
+        return out;
+    }
+
+    inline auto runtime_has_degraded_component(desktop::RuntimeComponentsSnapshot const& c) noexcept -> bool {
+        if (!c.has_components) return false;
+        auto bad = [](desktop::ComponentHealthSnapshot const& x) noexcept {
+            return !x.healthy || x.state == "degraded" || x.state == "failed" || x.state == "error";
+        };
+        return bad(c.listeners) || bad(c.dns) || bad(c.tun);
+    }
+
+    inline auto normalize_component_state(desktop::ComponentHealthSnapshot const& c) noexcept -> std::string_view {
+        if (!c.healthy) return "degraded";
+        if (!c.state.empty()) return c.state;
+        return "disabled";
     }
 
     // Track single active event onset marker across a 24-slot 1Hz ring window

@@ -2,10 +2,10 @@ import Foundation
 import XCTest
 @testable import NexusCoreBridge
 
-final class Wave35InstrumentTests: XCTestCase {
+final class InstrumentUiTests: XCTestCase {
     private static func assertSendable<T: Sendable>(_: T.Type) {}
 
-    func testWave35TypesAreSendable() {
+    func testInstrumentTypesAreSendable() {
         Self.assertSendable(NexusThemePreset.self)
         Self.assertSendable(GroupLatencySummary.self)
         Self.assertSendable(SparklineOnsetMarker.self)
@@ -13,18 +13,14 @@ final class Wave35InstrumentTests: XCTestCase {
         Self.assertSendable(DomainRouteExplanation.self)
     }
 
-    func testThemePresetLegacyMigrationAndSqlitePersistence() async throws {
-        XCTAssertEqual(NexusThemePreset.fromStored("dark"), .obsidian)
+    func testThemePresetSqlitePersistence() async throws {
         XCTAssertEqual(NexusThemePreset.fromStored("obsidian"), .obsidian)
-        XCTAssertEqual(NexusThemePreset.fromStored("light"), .paper)
-        XCTAssertEqual(NexusThemePreset.fromStored("daylight"), .paper)
         XCTAssertEqual(NexusThemePreset.fromStored("paper"), .paper)
-        XCTAssertEqual(NexusThemePreset.fromStored("amber"), .studioAmber)
         XCTAssertEqual(NexusThemePreset.fromStored("studio_amber"), .studioAmber)
         XCTAssertEqual(NexusThemePreset.fromStored("unknown"), .system)
 
         let tmpDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nexus-w35-theme-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("nexus-theme-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
         let db = NexusClientDatabase(rootDirectory: tmpDir)
 

@@ -93,6 +93,59 @@ final class DisplayAndStateTests: XCTestCase {
             XCTAssertFalse(state.summaryText.contains("LaunchDaemon"))
             XCTAssertFalse(state.summaryText.contains("SMAppService"))
         }
-        XCTAssertFalse(LoginItemStatus.unsupported.summaryText.contains("SMAppService"))
+        let loginStatus = LoginItemStatus.unsupported
+        XCTAssertFalse(loginStatus.summaryText.contains("SMAppService"))
+    }
+
+    func testRuntimeHealthDisplayHelpersEmbeddedRuntimeInfoAndFakeIpv6PoolValidation() async throws {
+        Self.assertSendable(EmbeddedRuntimeInfo.self)
+        Self.assertSendable(ComponentHealthSnapshot.self)
+        Self.assertSendable(RuntimeComponentsSnapshot.self)
+        Self.assertSendable(HealthSnapshot.self)
+        Self.assertSendable(ReloadOperationResult.self)
+
+        XCTAssertEqual(NexusDisplayCopy.restartReasonTitle("listeners"), "监听入站")
+        XCTAssertEqual(NexusDisplayCopy.restartReasonTitle("tun"), "TUN 隧道")
+        XCTAssertTrue(NexusDisplayCopy.restartRequiredSummary(reasons: ["listeners", "dns"]).contains("监听入站"))
+        XCTAssertEqual(
+            NexusDisplayCopy.componentStatusLabel(name: "入站", health: ComponentHealthSnapshot(state: "running", healthy: true, count: 2)),
+            "入站 · 2 活跃"
+        )
+        XCTAssertEqual(
+            NexusDisplayCopy.componentStatusLabel(name: "DNS", health: ComponentHealthSnapshot(state: "degraded", healthy: false)),
+            "DNS · degraded"
+        )
+
+        // Verify EmbeddedCoreBridge decodes nexus_core_runtime_info_json (dns/tun omit count & detail)
+        let hooks = EmbeddedCoreHooks(
+            version: { "0.1.0" },
+            runArgs: { _ in 0 },
+            checkConfig: { _ in 0 },
+            requestStop: {},
+            requestReload: {},
+            isRunning: { true },
+            runtimeInfoJSON: {
+                #"{"version":"0.1.0","os":"darwin","arch":"aarch64","running":true,"protect_fd":false,"tun_bridge":true,"features":"tun-inbound,dns-fakeip","restart_required":true,"restart_reasons":["listeners"],"components":{"listeners":{"state":"running","healthy":true,"count":2},"dns":{"state":"degraded","healthy":false},"tun":{"state":"running","healthy":true}}}"#
+            }
+        )
+        let bridge = EmbeddedCoreBridge(hooks: hooks)
+        let rawInfo = try await bridge.runtimeInfo()
+        let info = try XCTUnwrap(rawInfo)
+        XCTAssertEqual(info.os, "darwin")
+        XCTAssertTrue(info.running)
+        XCTAssertTrue(info.restartRequired)
+        XCTAssertEqual(info.restartReasons, ["listeners"])
+        XCTAssertEqual(info.components.listeners.count, 2)
+        XCTAssertFalse(info.components.dns.healthy)
+        XCTAssertTrue(info.hasDegradedComponents)
+
+        // Verify FakeIP IPv6 pool validation parity with Core (fc00::/7 /7../96 & RFC 6666 100::/64 /64../96)
+        for valid in ["fc00::/18", "fc00::/7", "fd00::/16", "fd12:3456::/96", "100::/64", "0100::/80", "100::/96"] {
+            XCTAssertTrue(WorkspaceSimpleDnsConfig.isValidFakeIpv6Pool(valid), "Expected valid: \(valid)")
+            XCTAssertTrue(WorkspaceComposerBridge.isValidFakeIpv6Pool(valid), "Expected valid via bridge: \(valid)")
+        }
+        for invalid in ["100::/63", "100::/97", "100::1/64", "100:1::/64", "fc00::/6", "fc00::/97", "fc00::1/18", "2001:db8::/32", "::1/128", "fe80::/64", "ff00::/8"] {
+            XCTAssertFalse(WorkspaceSimpleDnsConfig.isValidFakeIpv6Pool(invalid), "Expected invalid: \(invalid)")
+        }
     }
 }

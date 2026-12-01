@@ -192,10 +192,10 @@ export class ControlWsClient {
     } else if (kind === 'metrics' && msg.data && typeof msg.data === 'object') {
       if (!this.authenticated) { this.markLive(gen); this.syncIfChannelsChanged(); }
       this.opts.onMetrics?.(msg.data as StatusResponse);
-    } else if (kind === 'connections' && msg.data) {
+    } else if (kind === 'connections' && msg.data && typeof msg.data === 'object') {
       if (!this.authenticated) { this.markLive(gen); this.syncIfChannelsChanged(); }
-      const payload = msg.data as { connections?: ConnectionItem[] } | ConnectionItem[];
-      this.opts.onConnections?.(Array.isArray(payload) ? payload : (payload.connections ?? []));
+      const payload = msg.data as { connections?: ConnectionItem[] };
+      this.opts.onConnections?.(Array.isArray(payload.connections) ? payload.connections : []);
     } else if (kind === 'log' && msg.data && typeof msg.data === 'object') {
       if (!this.authenticated) { this.markLive(gen); this.syncIfChannelsChanged(); }
       this.opts.onLog?.(msg.data as LogEntry);

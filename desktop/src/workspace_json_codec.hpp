@@ -386,46 +386,4 @@ namespace desktop::ws_codec {
         }
         return d;
     }
-
-    inline auto decode_base64_str(std::string_view input) -> std::optional<std::string> {
-        auto val_of = [](unsigned char c) -> int {
-            if (c >= 'A' && c <= 'Z') return c - 'A';
-            if (c >= 'a' && c <= 'z') return 26 + (c - 'a');
-            if (c >= '0' && c <= '9') return 52 + (c - '0');
-            if (c == '+' || c == '-') return 62;
-            if (c == '/' || c == '_') return 63;
-            return -1;
-        };
-        std::string out;
-        std::uint32_t acc = 0;
-        int bits = 0;
-        for (unsigned char c : input) {
-            if (std::isspace(c) || c == '=') continue;
-            int v = val_of(c);
-            if (v < 0) return std::nullopt;
-            acc = (acc << 6) | static_cast<std::uint32_t>(v);
-            bits += 6;
-            if (bits >= 8) { bits -= 8; out.push_back(static_cast<char>((acc >> bits) & 0xFFu)); }
-        }
-        return out;
-    }
-
-    inline auto percent_decode_str(std::string_view input) -> std::string {
-        auto hex = [](char c) -> int {
-            if (c >= '0' && c <= '9') return c - '0';
-            if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
-            if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
-            return -1;
-        };
-        std::string out;
-        out.reserve(input.size());
-        for (std::size_t i = 0; i < input.size(); ++i) {
-            if (input[i] == '%' && i + 2 < input.size()) {
-                int hi = hex(input[i + 1]), lo = hex(input[i + 2]);
-                if (hi >= 0 && lo >= 0) { out.push_back(static_cast<char>((hi << 4) | lo)); i += 2; continue; }
-            }
-            out.push_back(input[i]);
-        }
-        return out;
-    }
 }

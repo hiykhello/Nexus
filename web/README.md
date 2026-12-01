@@ -6,9 +6,9 @@ Static build artifacts (`web/dist/`) can be embedded directly into the Nexus Cor
 ## Features
 
 - **Multiplexed RFC 6455 WebSocket + SSE fallback**: prefers single-connection `/v1/ws` (`metrics`, `connections`, `logs`) with browser first-frame auth (`{"type":"auth","token":"..."}`, never `?token=` in URL), and transparently falls back to `fetch` `ReadableStream` SSE (`/v1/status?stream=1`, `/v1/connections?stream=1`, `/v1/logs?stream=1`) + polling.
-- **Matte Bento design system** with persisted Dark / Light / Auto themes and bilingual **EN / 中文** switching.
-- **Full control-plane coverage**: route mode switching (`PUT /v1/mode`), single-outbound and group probes (`POST /v1/outbounds/{tag}/probe`, `POST /v1/groups/{tag}/probe`), live searchable routing rules (`GET /v1/rules`), interactive live DNS query (`GET /v1/dns/query`), FakeIP/DNS/ruleset cache flushing (`POST /v1/cache/fakeip/flush`, `POST /v1/state/clear-cache`), live log level control (`POST /v1/log-level`), OpenMetrics telemetry (`/metrics`), and `ssmapi` metering.
-- **Keyboard shortcuts**: `1`–`6` switch pages, `/` focuses page search, `R` refreshes active view.
+- **Matte Bento design system** with persisted Obsidian / Daylight / Amber / Auto themes and bilingual **EN / 中文** switching.
+- **Full control-plane coverage**: route mode switching (`PUT /v1/mode`), single-outbound and group probes (`POST /v1/outbounds/{tag}/probe`, `POST /v1/groups/{tag}/probe`), live searchable routing rules (`GET /v1/rules`), interactive live DNS query (`GET /v1/dns/query`), FakeIP/DNS/ruleset cache flushing (`POST /v1/cache/fakeip/flush`, `POST /v1/state/clear-cache`), hot reload & restart-required tracking (`POST /v1/reload`, `GET /v1/operations/{id}`), per-component runtime health (`GET /v1/health`, `GET /v1/status`), live log level control (`POST /v1/log-level`), OpenMetrics telemetry (`/metrics`), and `ssmapi` metering.
+- **Keyboard shortcuts**: `Ctrl+K` / `Cmd+K` command palette, `1`–`6` switch pages, `/` focuses page search, `R` refreshes active view.
 
 ## Development & Build
 

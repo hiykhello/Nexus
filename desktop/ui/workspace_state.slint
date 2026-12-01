@@ -60,15 +60,17 @@ export struct WorkspaceRuleSetRow {
 }
 
 export global WorkspaceState {
-    in-out property <int> active-subtab: 0;
-    in-out property <string> active-profile-id: "";
-
     // Server Table Filtering, Subscription Group Tabs & Modal State
     in-out property <string> selected-sub-tab: "all"; // "all" | "manual" | <sub.id>
+    in-out property <string> dash-sub-tab: "all"; // "all" | "manual" | <sub.id>
+    in-out property <string> groups-sub-filter: "all"; // "all" | "manual" | <sub.id>
+    in property <int> manual-profile-count: 0;
     in-out property <string> profile-search: "";
     in-out property <string> profile-sort: "default"; // "default" | "latency" | "name"
     in-out property <bool> sub-drawer-open: false;
     in-out property <bool> sub-updating: false;
+    in-out property <string> edit-sub-id: "";
+    in-out property <string> moving-profile-id: "";
 
     // Unified 5-kind Profile Editor Modal state ("node" | "policy_group" | "proxy_chain" | "custom_outbound" | "full_custom_kdl")
     in-out property <string> editor-kind: "node";
@@ -103,6 +105,7 @@ export global WorkspaceState {
 
     in property <[WorkspaceProfileRow]> profiles: [];
     in property <[WorkspaceProfileRow]> filtered-profiles: [];
+    in property <[WorkspaceProfileRow]> dash-profiles: [];
     in property <[WorkspaceSubRow]> subscriptions: [];
     in property <[WorkspaceRoutingRow]> routing-profiles: [];
     in property <[WorkspaceRuleRow]> routing-rules: [];
@@ -174,7 +177,6 @@ export global WorkspaceState {
     in-out property <string> sub-auto-min: "0";
     in-out property <string> sub-include-regex: "";
     in-out property <string> sub-exclude-regex: "";
-    in-out property <string> sub-user-agent: "";
 
     // E2EE WebDAV Sync & UDP Probe state
     in-out property <string> sync-webdav-url: "";
@@ -192,10 +194,7 @@ export global WorkspaceState {
     in property <bool> udp-probe-ok: true;
 
     // Quick URI paste bar
-    in-out property <string> draft-kind: "node";
-    in-out property <string> draft-remarks: "";
     in-out property <string> draft-payload: "";
-    in-out property <bool> draft-group-interrupt: false;
 
     // Routing profile, rule adder & RuleSet Asset inputs
     in-out property <string> routing-domain-strategy: "as-is";
@@ -219,6 +218,9 @@ export global WorkspaceState {
     callback create-profile(string, string, string);
     callback delete-profile(string);
     callback set-sub-filter(string);
+    callback set-dash-sub-filter(string);
+    callback set-groups-sub-filter(string);
+    callback move-profile-to-group(string, string);
     callback set-profile-search(string);
     callback cycle-profile-sort();
     callback import-clipboard-uris();
@@ -228,6 +230,7 @@ export global WorkspaceState {
     callback save-chain-profile(ProxyChainDraft);
     callback save-kdl-profile(CustomKdlDraft);
     callback add-subscription(string, string, string, string);
+    callback save-subscription(string, string, string, string, string); // edit-id, remarks, url, prev, next
     callback refresh-subscription(string); // "" = refresh all
     callback update-subscription-chain(string, string, string);
     callback delete-subscription(string);
@@ -246,7 +249,6 @@ export global WorkspaceState {
     callback export-portable-workspace();
     callback import-portable-workspace();
     callback export-profile-share(string);
-    callback import-profile-share(string);
     callback save-sync-settings();
     callback sync-push(bool);
     callback sync-pull(bool);

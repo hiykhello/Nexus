@@ -11,6 +11,23 @@ namespace desktop_ui_helpers {
             ctx.ui.global<nexus_ui::WorkspaceState>().set_selected_sub_tab(sub);
             sync_workspace_to_ui(ctx);
         });
+        ws.on_set_dash_sub_filter([&ctx](slint::SharedString sub) {
+            ctx.ui.global<nexus_ui::WorkspaceState>().set_dash_sub_tab(sub);
+            sync_workspace_to_ui(ctx);
+        });
+        ws.on_move_profile_to_group([&ctx](slint::SharedString pid, slint::SharedString target_sub) {
+            bool const en = is_en_ui(ctx.ui);
+            if (!move_profile_to_group_doc(ctx.doc, std::string_view(pid), std::string_view(target_sub))) return;
+            ++ctx.doc.revision;
+            (void)persist_workspace_db(ctx);
+            ctx.ui.global<nexus_ui::WorkspaceState>().set_moving_profile_id(slint::SharedString(""));
+            sync_workspace_to_ui(ctx);
+            std::string grp_label = tr(en, "手动配置", "Manual");
+            for (auto const& s : ctx.doc.subscriptions) {
+                if (s.id == std::string_view(target_sub)) { grp_label = s.remarks.empty() ? s.id : s.remarks; break; }
+            }
+            push_toast(ctx.ui, tr(en, "已移动节点到分组: ", "Moved node to group: ") + grp_label, "success");
+        });
         ws.on_set_profile_search([&ctx](slint::SharedString q) {
             ctx.ui.global<nexus_ui::WorkspaceState>().set_profile_search(q);
             sync_workspace_to_ui(ctx);

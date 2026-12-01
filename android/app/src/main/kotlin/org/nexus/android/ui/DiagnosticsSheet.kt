@@ -59,7 +59,7 @@ import org.nexus.android.ui.theme.NexusTheme
 private val DNS_QTYPES = listOf("A", "AAAA", "HTTPS", "TXT", "SRV")
 
 /**
- * Wave 30-31 Diagnostics & Live Control Sheet:
+ * Diagnostics & Live Control Sheet:
  * - Live compiled rules (`GET /v1/rules`) + editable workspace rules (toggle/delete)
  * - Live DNS Query (`GET /v1/dns/query`)
  * - FakeIP Flush (`POST /v1/cache/fakeip/flush`, graceful 409 handling) & Granular Cache Clear (`POST /v1/state/clear-cache`)

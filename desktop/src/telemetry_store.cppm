@@ -20,9 +20,5 @@ export namespace desktop {
         std::vector<ProfileTelemetryEntry> entries;
     };
 
-    [[nodiscard]] auto telemetry_to_json(TelemetryStoreData const& data) -> std::string;
-    [[nodiscard]] auto telemetry_from_json(std::string_view text) -> std::expected<TelemetryStoreData, std::string>;
-    [[nodiscard]] auto load_telemetry_store(std::filesystem::path const& path) -> TelemetryStoreData;
-    [[nodiscard]] auto save_telemetry_store(std::filesystem::path const& path, TelemetryStoreData const& data) -> bool;
     auto prune_telemetry_entries(TelemetryStoreData& data, std::unordered_set<std::string> const& live_profile_ids) -> std::size_t;
 }

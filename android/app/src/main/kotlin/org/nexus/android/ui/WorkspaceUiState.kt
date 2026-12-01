@@ -1,5 +1,7 @@
 package org.nexus.android.ui
 
+import org.nexus.android.bridge.ipc.LiveStatusSnapshot
+import org.nexus.android.bridge.ipc.RuntimeComponentsSnapshot
 import org.nexus.android.bridge.workspace.AndroidHostConfig
 import org.nexus.android.bridge.workspace.DnsConfig
 import org.nexus.android.bridge.workspace.FullTemplateConfig
@@ -11,6 +13,43 @@ import org.nexus.android.bridge.workspace.UdpProbeKind
 import org.nexus.android.bridge.workspace.UdpProbeResult
 import org.nexus.android.bridge.workspace.WorkspaceDefaults
 import org.nexus.android.bridge.workspace.WorkspaceDocument
+
+data class RuntimeHealthUi(
+    val restartRequired: Boolean = false,
+    val restartReasons: List<String> = emptyList(),
+    val components: RuntimeComponentsSnapshot = RuntimeComponentsSnapshot(),
+) {
+    val hasDegradedComponents: Boolean get() = !components.allHealthy
+    val needsAttention: Boolean get() = restartRequired || hasDegradedComponents
+}
+
+internal fun resolveRuntimeHealthUi(
+    running: Boolean,
+    liveStatus: LiveStatusSnapshot?,
+    workspaceHealth: RuntimeHealthUi,
+): RuntimeHealthUi {
+    if (!running) return RuntimeHealthUi()
+    val restartRequired = (liveStatus?.restartRequired == true) || workspaceHealth.restartRequired
+    val reasons = buildList {
+        liveStatus?.restartReasons?.forEach { if (it.isNotBlank() && it !in this) add(it) }
+        workspaceHealth.restartReasons.forEach { if (it.isNotBlank() && it !in this) add(it) }
+    }
+    val components = liveStatus?.components ?: workspaceHealth.components
+    return RuntimeHealthUi(
+        restartRequired = restartRequired,
+        restartReasons = reasons,
+        components = components,
+    )
+}
+
+internal fun formatRestartReasonLabel(reason: String): String = when (reason.trim().lowercase()) {
+    "listeners", "inbounds" -> "监听入站"
+    "dns" -> "DNS 引擎"
+    "tun" -> "TUN 隧道"
+    "workers" -> "工作线程"
+    "control", "control_api" -> "控制接口"
+    else -> reason.trim().ifEmpty { "配置变更" }
+}
 
 data class SyncConflictUi(
     val direction: String, // "push" | "pull"
@@ -31,12 +70,12 @@ data class WorkspaceUiState(
     val outboundMode: String = "rule",
     val selectorTag: String = "proxy",
     val selectorMembers: List<String> = emptyList(),
-    val composeWarnings: List<String> = emptyList(),
     val isRefreshingSub: Boolean = false,
     val isSyncing: Boolean = false,
     val syncConflict: SyncConflictUi? = null,
     val isProbingUdp: Boolean = false,
     val udpProbeResult: UdpProbeResult? = null,
+    val runtimeHealth: RuntimeHealthUi = RuntimeHealthUi(),
 ) {
     val activeProfile: ProfileItem?
         get() = document.profiles.firstOrNull { it.id == activeProfileId }
@@ -53,7 +92,6 @@ data class WorkspaceUiState(
 
 data class WorkspaceUiActions(
     val onSelectProfile: suspend (String) -> String = { "" },
-    val onAddProfile: suspend (ProfileItem) -> String = { "" },
     val onSaveProfile: suspend (profile: ProfileItem, isEdit: Boolean) -> String = { _, _ -> "" },
     val onDeleteProfile: suspend (String) -> String = { "" },
     val onAddSubscription: suspend (name: String, url: String) -> String = { _, _ -> "" },
@@ -86,7 +124,6 @@ data class WorkspaceUiActions(
         passphrase: String,
         deviceLabel: String,
     ) -> String = { _, _, _, _, _ -> "" },
-    val onExportWorkspaceJson: () -> String = { "" },
     val onImportWorkspaceJson: suspend (String) -> String = { "" },
     val onExportShareUri: suspend (profileId: String) -> Pair<String?, String> = { null to "" },
     val onImportShareUri: suspend (uri: String) -> String = { "" },

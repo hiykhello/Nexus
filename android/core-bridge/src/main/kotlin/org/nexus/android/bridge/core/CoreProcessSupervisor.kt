@@ -39,26 +39,6 @@ class CoreProcessSupervisor(private val context: Context) {
         return if (check.valid) null else CoreValidationResult(false, "Core integrity check failed: ${check.reason}")
     }
 
-    suspend fun validateConfig(
-        configFile: File,
-        isConfigDir: Boolean = false,
-        hostOverrideFile: File? = null,
-    ): CoreValidationResult = withContext(Dispatchers.IO) {
-        val bin = binaryFile()
-        verifyCoreBinary(bin)?.let { return@withContext it }
-        val args = buildList {
-            add(bin.absolutePath)
-            add("check")
-            add(if (isConfigDir) "--config-dir" else "--config")
-            add(configFile.absolutePath)
-            if (hostOverrideFile != null) {
-                add("--host-override")
-                add(hostOverrideFile.absolutePath)
-            }
-        }
-        runBoundedCommand(args, timeoutSeconds = 5L, maxBytes = MAX_VALIDATION_OUTPUT_BYTES, emptyOkMsg = "configuration valid")
-    }
-
     suspend fun runCoreCommand(
         args: List<String>,
         timeoutSeconds: Long = 10L,

@@ -42,58 +42,8 @@ public enum NexusByteFormat {
     }
 }
 
-/// Adaptive semantic system palette honoring Light/Dark Mode and Increased Contrast.
+/// Non-color SF Symbol mapping for RTT tiers (paired with `NexusThemeTokens.rttColor` for WCAG AA accessibility).
 public enum NexusPalette {
-    public static var cardSurface: Color {
-        #if os(macOS)
-        Color(nsColor: .controlBackgroundColor)
-        #elseif canImport(UIKit)
-        Color(uiColor: .secondarySystemGroupedBackground)
-        #else
-        Color.secondary.opacity(0.08)
-        #endif
-    }
-
-    public static var subtleSurface: Color {
-        #if os(macOS)
-        Color(nsColor: .quaternaryLabelColor).opacity(0.35)
-        #elseif canImport(UIKit)
-        Color(uiColor: .tertiarySystemFill)
-        #else
-        Color.primary.opacity(0.06)
-        #endif
-    }
-
-    public static var hairlineBorder: Color {
-        hairlineBorder(increasedContrast: false)
-    }
-
-    public static func hairlineBorder(increasedContrast: Bool) -> Color {
-        #if os(macOS)
-        return increasedContrast
-            ? Color(nsColor: .secondaryLabelColor).opacity(0.65)
-            : Color(nsColor: .separatorColor)
-        #elseif canImport(UIKit)
-        return increasedContrast
-            ? Color(uiColor: .secondaryLabel).opacity(0.65)
-            : Color(uiColor: .separator)
-        #else
-        return Color.primary.opacity(increasedContrast ? 0.35 : 0.14)
-        #endif
-    }
-
-    public static func rttColor(latencyMs: Int64?, state: String) -> Color {
-        let lower = state.lowercased()
-        if lower == "down" || lower == "failed" || lower == "error" || lower == "timeout" {
-            return .red
-        }
-        guard let ms = latencyMs, ms >= 0 else { return .secondary }
-        if ms < 80 { return .green }
-        if ms < 180 { return .blue }
-        if ms < 350 { return .orange }
-        return .red
-    }
-
     public static func rttSymbol(latencyMs: Int64?, state: String) -> String {
         let lower = state.lowercased()
         if lower == "down" || lower == "failed" || lower == "error" || lower == "timeout" {
@@ -103,16 +53,6 @@ public enum NexusPalette {
         if ms < 180 { return "checkmark.circle.fill" }
         if ms < 350 { return "exclamationmark.triangle.fill" }
         return "xmark.octagon.fill"
-    }
-
-    public static func logLevelColor(_ level: String) -> Color {
-        switch level.lowercased() {
-        case "error", "fatal": return .red
-        case "warn", "warning": return .orange
-        case "info": return .blue
-        case "debug": return .mint
-        default: return .secondary
-        }
     }
 }
 

@@ -100,21 +100,14 @@ namespace {
         desktop::UiPrefs def{};
         expect(def.tun_elevate_persistent, "tun_elevate_persistent defaults to true");
 
-        auto tmp = std::filesystem::temp_directory_path() / "nexus-desktop-tun-prefs-test.conf";
-        std::error_code ec;
-        std::filesystem::remove(tmp, ec);
-
         desktop::UiPrefs custom{};
         custom.tun_elevate_persistent = false;
-        expect(desktop::save_ui_prefs(tmp, custom), "save tun_elevate_persistent=false");
-        auto loaded_false = desktop::load_ui_prefs(tmp);
-        expect(!loaded_false.tun_elevate_persistent, "roundtrip tun_elevate_persistent=false");
+        auto loaded_false = desktop::ui_prefs_from_json(desktop::ui_prefs_to_json(custom));
+        expect(loaded_false && !loaded_false->tun_elevate_persistent, "roundtrip tun_elevate_persistent=false");
 
         custom.tun_elevate_persistent = true;
-        expect(desktop::save_ui_prefs(tmp, custom), "save tun_elevate_persistent=true");
-        auto loaded_true = desktop::load_ui_prefs(tmp);
-        expect(loaded_true.tun_elevate_persistent, "roundtrip tun_elevate_persistent=true");
-        std::filesystem::remove(tmp, ec);
+        auto loaded_true = desktop::ui_prefs_from_json(desktop::ui_prefs_to_json(custom));
+        expect(loaded_true && loaded_true->tun_elevate_persistent, "roundtrip tun_elevate_persistent=true");
     }
 
     auto test_probe_host_binary(char const* argv0) -> void {

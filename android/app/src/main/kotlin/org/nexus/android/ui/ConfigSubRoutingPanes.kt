@@ -1,6 +1,5 @@
 package org.nexus.android.ui
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -77,6 +75,7 @@ internal fun SubscriptionsPillarPane(
     onFeedback: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    var editingSubId by rememberSaveable { mutableStateOf("") }
     var subName by rememberSaveable { mutableStateOf("") }
     var subUrl by rememberSaveable { mutableStateOf("") }
     var autoMin by rememberSaveable { mutableStateOf("0") }
@@ -90,10 +89,19 @@ internal fun SubscriptionsPillarPane(
 
     OpticalCard(cornerRadius = 12.dp) {
         Column(modifier = Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("订阅分组管理与链式前置/落地", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("节点分组与订阅管理（本地分组 / 远端订阅）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (editingSubId.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = { editingSubId = ""; subName = ""; subUrl = ""; autoMin = "0"; incRegex = ""; excRegex = ""; userAgent = "" },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) { Text("取消编辑") }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(subName, { subName = it }, label = { Text("分组名称") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.4f))
-                OutlinedTextField(subUrl, { subUrl = it }, label = { Text("HTTPS 订阅链接 (留空为本地组)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.6f))
+                OutlinedTextField(subUrl, { subUrl = it }, label = { Text("订阅链接 (留空建本地组)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.6f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(incRegex, { incRegex = it }, label = { Text("包含正则") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.36f))
@@ -107,30 +115,55 @@ internal fun SubscriptionsPillarPane(
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.heightIn(min = 48.dp),
                     onClick = {
+                        val existing = state.document.subscriptions.firstOrNull { it.id == editingSubId }
+                        val isUpdate = existing != null
                         val item = SubscriptionItem(
-                            id = "",
-                            remarks = subName.trim().ifEmpty { "订阅分组" },
+                            id = editingSubId,
+                            remarks = subName.trim().ifEmpty { if (subUrl.isBlank()) "本地分组" else "订阅分组" },
                             url = subUrl.trim(),
-                            enabled = true,
+                            enabled = existing?.enabled ?: true,
                             autoUpdateMinutes = autoMin.toIntOrNull() ?: 0,
                             userAgent = userAgent.trim(),
                             includeRegex = incRegex.trim(),
                             excludeRegex = excRegex.trim(),
+                            prevProfileId = existing?.prevProfileId.orEmpty(),
+                            nextProfileId = existing?.nextProfileId.orEmpty(),
                         )
-                        subName = ""; subUrl = ""; incRegex = ""; excRegex = ""; userAgent = ""
-                        scope.launch { onFeedback(actions.onSaveSubscription(item, item.url.isNotBlank())) }
+                        editingSubId = ""; subName = ""; subUrl = ""; autoMin = "0"; incRegex = ""; excRegex = ""; userAgent = ""
+                        scope.launch { onFeedback(actions.onSaveSubscription(item, !isUpdate && item.url.isNotBlank())) }
                     },
-                ) { Text("保存订阅") }
+                ) {
+                    Text(
+                        when {
+                            editingSubId.isNotEmpty() -> "保存分组"
+                            subUrl.isBlank() -> "新建本地组"
+                            else -> "保存并拉取"
+                        },
+                    )
+                }
             }
 
             state.document.subscriptions.forEach { sub ->
                 key(sub.id) {
                     SubscriptionItemWell(
                         sub = sub,
+                        editing = editingSubId == sub.id,
                         chainCandidates = chainCandidates,
                         busy = state.isRefreshingSub,
+                        onEdit = {
+                            editingSubId = sub.id
+                            subName = sub.remarks
+                            subUrl = sub.url
+                            autoMin = "${sub.autoUpdateMinutes}"
+                            incRegex = sub.includeRegex
+                            excRegex = sub.excludeRegex
+                            userAgent = sub.userAgent
+                        },
                         onRefresh = { scope.launch { onFeedback(actions.onRefreshSubscription(sub.id)) } },
-                        onDelete = { scope.launch { onFeedback(actions.onDeleteSubscription(sub.id)) } },
+                        onDelete = {
+                            if (editingSubId == sub.id) editingSubId = ""
+                            scope.launch { onFeedback(actions.onDeleteSubscription(sub.id)) }
+                        },
                         onUpdateChain = { prev, next -> scope.launch { onFeedback(actions.onUpdateSubscriptionChain(sub.id, prev, next)) } },
                     )
                 }
@@ -142,8 +175,10 @@ internal fun SubscriptionsPillarPane(
 @Composable
 private fun SubscriptionItemWell(
     sub: SubscriptionItem,
+    editing: Boolean,
     chainCandidates: List<ProfileItem>,
     busy: Boolean,
+    onEdit: () -> Unit,
     onRefresh: () -> Unit,
     onDelete: () -> Unit,
     onUpdateChain: (prevId: String, nextId: String) -> Unit,
@@ -157,6 +192,12 @@ private fun SubscriptionItemWell(
     Surface(shape = RoundedCornerShape(8.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatusPill(
+                    text = if (sub.url.isNotBlank()) "订阅" else "本地",
+                    containerColor = if (sub.url.isNotBlank()) MaterialTheme.colorScheme.primaryContainer else ext.insetSurface,
+                    contentColor = if (sub.url.isNotBlank()) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    mono = true,
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(sub.usage.profileTitle.ifBlank { sub.remarks.ifBlank { sub.id } }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val meta = buildList {
@@ -166,13 +207,16 @@ private fun SubscriptionItemWell(
                     }.joinToString(" · ")
                     if (meta.isNotEmpty()) Text(meta, style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                IconButton(onClick = onEdit) {
+                    Icon(painterResource(R.drawable.ic_edit), "编辑分组", tint = if (editing) MaterialTheme.colorScheme.primary else ext.muted, modifier = Modifier.size(18.dp))
+                }
                 if (sub.url.isNotBlank()) {
                     OutlinedButton(enabled = !busy, onClick = onRefresh, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
                         Text("更新")
                     }
                 }
                 IconButton(onClick = onDelete) {
-                    Icon(painterResource(R.drawable.ic_delete), "删除订阅", tint = ext.muted, modifier = Modifier.size(18.dp))
+                    Icon(painterResource(R.drawable.ic_delete), "删除分组", tint = ext.muted, modifier = Modifier.size(18.dp))
                 }
             }
             if (sub.usage.hasQuota) {

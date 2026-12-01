@@ -7,12 +7,10 @@ export const THEME_META_COLORS: Record<ResolvedTheme, string> = {
   amber: '#131210',
 };
 
-export function migrateThemePreference(saved: string | null | undefined): ThemePreference {
+export function parseThemePreference(saved: string | null | undefined): ThemePreference {
   if (saved === 'obsidian' || saved === 'daylight' || saved === 'amber' || saved === 'system') {
     return saved;
   }
-  if (saved === 'dark') return 'obsidian';
-  if (saved === 'light') return 'daylight';
   return 'system';
 }
 
@@ -31,8 +29,6 @@ export const themeVarsCss = css`
   :host([data-theme='amber']) {
     color-scheme: dark;
     --nx-signal: #34d399;
-    --nx-signal-bg: rgba(16, 185, 129, 0.14);
-    --nx-signal-border: rgba(16, 185, 129, 0.36);
     --nx-ok-fg: #34d399;
     --nx-ok-bg: rgba(16, 185, 129, 0.14);
     --nx-ok-border: rgba(16, 185, 129, 0.34);
@@ -104,8 +100,6 @@ export const themeVarsCss = css`
     --nx-accent-border: rgba(37, 99, 235, 0.4);
     --nx-accent-fg: #ffffff;
     --nx-signal: #059669;
-    --nx-signal-bg: #ecfdf5;
-    --nx-signal-border: rgba(5, 150, 105, 0.3);
     --nx-down: #2563eb;
     --nx-up: #059669;
     --nx-ok-fg: #059669;

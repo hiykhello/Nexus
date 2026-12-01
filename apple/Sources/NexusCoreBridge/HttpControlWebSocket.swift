@@ -16,13 +16,8 @@ public struct ConnectionsSnapshot: Sendable, Equatable, Codable {
     }
 
     public init(from decoder: Decoder) throws {
-        if let container = try? decoder.container(keyedBy: CodingKeys.self),
-           let list = try container.decodeIfPresent([ActiveConnectionSnapshot].self, forKey: .connections) {
-            self.connections = list
-            return
-        }
-        let single = try decoder.singleValueContainer()
-        self.connections = (try? single.decode([ActiveConnectionSnapshot].self)) ?? []
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.connections = try container.decodeIfPresent([ActiveConnectionSnapshot].self, forKey: .connections) ?? []
     }
 }
 

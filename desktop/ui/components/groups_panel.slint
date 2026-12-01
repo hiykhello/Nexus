@@ -5,17 +5,17 @@ import { LayoutMetrics } from "../layout_metrics.slint";
 import { Motion } from "../motion.slint";
 import { Theme } from "../theme.slint";
 import { OutboundGroupItem, OutboundMemberItem } from "../types.slint";
+import { WorkspaceState } from "../workspace_state.slint";
 import { EmptyStateCard, NexusInput, NexusVScrollBar } from "nexus_primitives.slint";
 import { GroupRail, GroupSummaryStrip } from "group_rail.slint";
 import { IconActionButton } from "icon_button.slint";
-import { NexusButton } from "nexus_buttons.slint";
+import { NexusButton, NexusChip } from "nexus_buttons.slint";
 
 export component GroupsPanel inherits VerticalLayout {
     in property <length> window-width: 1040px;
     in property <[OutboundGroupItem]> groups: [];
     in property <[OutboundMemberItem]> members: [];
     in property <string> selected-group: "";
-    in property <string> active-group-mode: "";
     in property <bool> active-group-auto: false;
     in property <string> active-group-node: "";
     in property <int> active-group-latency-ms: -1;
@@ -180,6 +180,30 @@ export component GroupsPanel inherits VerticalLayout {
                 }
             }
 
+            if root.groups.length <= 1 && WorkspaceState.subscriptions.length > 0 && root.selected-group != "" : FlexboxLayout {
+                vertical-stretch: 0;
+                padding-right: 14px;
+                spacing: 6px;
+                NexusChip {
+                    chip-height: 26px;
+                    label: I18n.t("全部分组", "All Groups");
+                    active: WorkspaceState.groups-sub-filter == "all" || WorkspaceState.groups-sub-filter == "";
+                    clicked => { root.list-scroll-y = 0px; WorkspaceState.set-groups-sub-filter("all"); }
+                }
+                NexusChip {
+                    chip-height: 26px;
+                    label: I18n.t("手动配置 (\{WorkspaceState.manual-profile-count})", "Manual (\{WorkspaceState.manual-profile-count})");
+                    active: WorkspaceState.groups-sub-filter == "manual";
+                    clicked => { root.list-scroll-y = 0px; WorkspaceState.set-groups-sub-filter("manual"); }
+                }
+                for s in WorkspaceState.subscriptions : NexusChip {
+                    chip-height: 26px;
+                    label: (s.remarks != "" ? s.remarks : s.id) + " (\{s.node-count})";
+                    active: WorkspaceState.groups-sub-filter == s.id;
+                    clicked => { root.list-scroll-y = 0px; WorkspaceState.set-groups-sub-filter(s.id); }
+                }
+            }
+
             if root.is-wide && root.selected-group != "" : HorizontalLayout {
                 vertical-stretch: 0;
                 padding-right: 14px;
@@ -187,7 +211,6 @@ export component GroupsPanel inherits VerticalLayout {
                     horizontal-stretch: 1;
                     min-width: 0px;
                     group-name: root.selected-group;
-                    group-mode: root.active-group-mode;
                     auto-mode: root.active-group-auto;
                     active-node: root.active-group-node;
                     active-latency-ms: root.active-group-latency-ms;
@@ -356,11 +379,13 @@ export component GroupsPanel inherits VerticalLayout {
 
                                             Text {
                                                 width: 88px;
-                                                text: m.latency-ms > 0 ? "\{m.latency-ms} ms" : is-timeout ? I18n.t("超时", "Timeout") : "--";
-                                                font-size: 14px;
+                                                text: ControlInspectState.probing-member-name == m.name ? I18n.t("测速中…", "Probing…")
+                                                    : m.latency-ms > 0 ? "\{m.latency-ms} ms"
+                                                    : is-timeout ? I18n.t("超时", "Timeout") : "--";
+                                                font-size: ControlInspectState.probing-member-name == m.name ? 11.5px : 14px;
                                                 font-weight: 800;
-                                                font-family: Theme.mono-font;
-                                                color: lat-col;
+                                                font-family: ControlInspectState.probing-member-name == m.name ? "" : Theme.mono-font;
+                                                color: ControlInspectState.probing-member-name == m.name ? Theme.accent : lat-col;
                                                 horizontal-alignment: right;
                                                 vertical-alignment: center;
                                             }
@@ -375,6 +400,7 @@ export component GroupsPanel inherits VerticalLayout {
                                                         size: 26px;
                                                         icon: @image-url("../icons/bolt.svg");
                                                         label: I18n.t("单节点测速", "Probe Node");
+                                                        active: ControlInspectState.probing-member-name == m.name;
                                                         clicked => { ControlInspectState.probe-member(root.selected-group, m.name); }
                                                     }
                                                 }

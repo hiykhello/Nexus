@@ -139,14 +139,16 @@ namespace desktop {
 #endif
     }
 
-    auto current_desktop_platform_id() noexcept -> std::string_view {
+    namespace {
+        auto current_desktop_platform_id() noexcept -> std::string_view {
 #ifdef _WIN32
-        return "desktop-windows";
+            return "desktop-windows";
 #elif defined(__APPLE__)
-        return "desktop-macos";
+            return "desktop-macos";
 #else
-        return "desktop-linux";
+            return "desktop-linux";
 #endif
+        }
     }
 
     auto is_valid_workers_spec(std::string_view spec) noexcept -> bool {
@@ -410,24 +412,6 @@ namespace desktop {
             cfg.webdav_last_revision = json_get_i64(obj, "webdav_last_revision", 0);
         }
         return cfg;
-    }
-
-    auto load_desktop_host_config(
-        std::filesystem::path const& path,
-        std::filesystem::path const& cfg_dir,
-        std::string_view control_socket) -> DesktopHostConfig {
-        auto fallback = make_default_desktop_host_config(cfg_dir, control_socket);
-        std::ifstream in(path, std::ios::binary);
-        if (!in) return fallback;
-        std::ostringstream ss;
-        ss << in.rdbuf();
-        auto parsed = desktop_host_from_json(ss.str());
-        if (!parsed) return fallback;
-        if (parsed->state_dir.empty()) parsed->state_dir = fallback.state_dir;
-        if (parsed->cache_dir.empty()) parsed->cache_dir = fallback.cache_dir;
-        if (parsed->control_socket.empty()) parsed->control_socket = fallback.control_socket;
-        if (parsed->control_bearer_file.empty()) parsed->control_bearer_file = fallback.control_bearer_file;
-        return *parsed;
     }
 
     auto save_desktop_host_config(std::filesystem::path const& path, DesktopHostConfig const& cfg) -> bool {

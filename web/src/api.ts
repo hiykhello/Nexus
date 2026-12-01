@@ -14,6 +14,7 @@ import type {
   LogsResponse,
   ModeResponse,
   NetworkChangeResponse,
+  OperationResponse,
   OutboundGroup,
   OutboundProbeRequest,
   OutboundProbeResult,
@@ -167,31 +168,76 @@ async function requestRaw(path: string, init: RequestInit = {}): Promise<Respons
   return resp;
 }
 
+function parseApiError(resp: Response, text: string): ApiError {
+  let detail = text.trim() || `HTTP ${resp.status}`;
+  let code = `http-${resp.status}`;
+  try {
+    const err = JSON.parse(text) as { error?: { code?: string; message?: string } | string };
+    if (typeof err?.error === 'string') {
+      detail = err.error;
+    } else if (err?.error?.message) {
+      code = err.error.code ?? code;
+      detail = err.error.code ? `${err.error.code}: ${err.error.message}` : err.error.message;
+    }
+  } catch {
+    // keep raw text
+  }
+  return new ApiError(detail, resp.status, code);
+}
+
 async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const resp = await requestRaw(path, init);
   const text = await resp.text();
-  if (!resp.ok) {
-    let detail = text.trim() || `HTTP ${resp.status}`;
-    let code = `http-${resp.status}`;
-    try {
-      const err = JSON.parse(text) as { error?: { code?: string; message?: string } | string };
-      if (typeof err?.error === 'string') {
-        detail = err.error;
-      } else if (err?.error?.message) {
-        code = err.error.code ?? code;
-        detail = err.error.code ? `${err.error.code}: ${err.error.message}` : err.error.message;
-      }
-    } catch {
-      // keep raw text
-    }
-    throw new ApiError(detail, resp.status, code);
-  }
+  if (!resp.ok) throw parseApiError(resp, text);
   return text ? (JSON.parse(text) as T) : ({} as T);
 }
 
+async function requestHealth(): Promise<HealthResponse> {
+  const resp = await requestRaw('/v1/health');
+  const text = await resp.text();
+  if (resp.ok) return text ? (JSON.parse(text) as HealthResponse) : ({ status: 'ok', instance: '' });
+  if (resp.status === 503 && text) {
+    try {
+      const parsed = JSON.parse(text) as Partial<HealthResponse>;
+      if (typeof parsed.status === 'string' && typeof parsed.instance === 'string') {
+        return parsed as HealthResponse;
+      }
+    } catch {
+      // fall through to ApiError
+    }
+  }
+  throw parseApiError(resp, text);
+}
+
+async function requestReload(): Promise<ReloadResponse> {
+  const resp = await requestRaw('/v1/reload', { method: 'POST', body: '{}' });
+  const text = await resp.text();
+  if (resp.ok) return text ? (JSON.parse(text) as ReloadResponse) : { state: 'pending' };
+  if (resp.status === 409 && text) {
+    try {
+      const parsed = JSON.parse(text) as Partial<ReloadResponse>;
+      if (parsed.restart_required === true) {
+        return {
+          state: typeof parsed.state === 'string' && parsed.state ? parsed.state : 'restart_required',
+          operation_id: typeof parsed.operation_id === 'number' ? parsed.operation_id : undefined,
+          restart_required: true,
+          restart_reasons: Array.isArray(parsed.restart_reasons) ? parsed.restart_reasons : [],
+          detail: parsed.detail ?? parsed.error?.message ?? '',
+          error: parsed.error,
+        };
+      }
+    } catch {
+      // fall through to ApiError
+    }
+  }
+  throw parseApiError(resp, text);
+}
+
 export const nexusApi = {
-  health: () => requestJson<HealthResponse>('/v1/health'),
+  health: () => requestHealth(),
   status: () => requestJson<StatusResponse>('/v1/status'),
+  operation: (id: number | string) =>
+    requestJson<OperationResponse>(`/v1/operations/${encodeURIComponent(String(id))}`),
   mode: () => requestJson<ModeResponse>('/v1/mode'),
   setMode: (mode: RouteMode, outbound?: string) =>
     requestJson<ModeResponse>('/v1/mode', {
@@ -242,7 +288,7 @@ export const nexusApi = {
     }),
   diagnostics: () => requestJson<DiagnosticsResponse>('/v1/diagnostics'),
   events: (cursor = 0) => requestJson<EventsResponse>(`/v1/events?cursor=${Math.max(0, cursor)}`),
-  reload: () => requestJson<ReloadResponse>('/v1/reload', { method: 'POST', body: '{}' }),
+  reload: () => requestReload(),
   networkChange: () =>
     requestJson<NetworkChangeResponse>('/v1/network-change', { method: 'POST', body: '{}' }),
   metricsText: async (): Promise<string> => {

@@ -147,7 +147,7 @@ class WorkspaceStoreTest {
     }
 
     @Test
-    fun vlessRealityVisionTransportNormalizesTcpToEmptyAndLegacyArrayHostsDecodes() {
+    fun vlessRealityVisionTransportNormalizesTcpToEmptyAndStringHostsDecodes() {
         val uri = "vless://11111111-1111-1111-1111-111111111111@edge.example.com:443?type=tcp&security=reality&sni=www.microsoft.com&fp=chrome&pbk=abc123&sid=0102&flow=xtls-rprx-vision#VLESS-Reality"
         val parsed = ShareLinkParser.parse(uri).getOrThrow()
         val item = WorkspaceDefaults.fromParsedOutbound("n-reality", parsed)
@@ -155,8 +155,7 @@ class WorkspaceStoreTest {
         assertEquals("xtls-rprx-vision", item.node?.flow)
         assertEquals("abc123", item.node?.tls?.realityPublicKey)
 
-        // Legacy workspace JSON with "type": "tcp" and array hosts normalizes cleanly
-        val legacyJson = """
+        val canonicalJson = """
             {
               "schema_version": 1,
               "profiles": [{
@@ -171,11 +170,11 @@ class WorkspaceStoreTest {
               }],
               "dns": {
                 "mode": "simple",
-                "simple": { "hosts": { "nas.lan": ["192.168.1.50"] } }
+                "simple": { "hosts": { "nas.lan": "192.168.1.50" } }
               }
             }
         """.trimIndent()
-        val decoded = WorkspaceJsonCodec.decode(legacyJson)
+        val decoded = WorkspaceJsonCodec.decode(canonicalJson)
         assertEquals("", decoded.profiles.first().node?.transport?.type)
         assertEquals("192.168.1.50", decoded.dns.simple.hosts["nas.lan"])
     }
@@ -216,12 +215,12 @@ class WorkspaceStoreTest {
     }
 
     @Test
-    fun wave32WorkspaceFieldsRoundTripWithCanonicalSnakeCaseKeys() {
+    fun advancedWorkspaceFieldsRoundTripWithCanonicalSnakeCaseKeys() {
         val doc = WorkspaceDocument(
             profiles = listOf(
                 ProfileItem(
-                    id = "n-w32",
-                    remarks = "Wave32-Node",
+                    id = "n-adv",
+                    remarks = "Edge-Node",
                     kind = ProfileKind.NODE,
                     node = NodeConfig(
                         protocol = "vless",
@@ -253,19 +252,19 @@ class WorkspaceStoreTest {
                     ),
                 ),
                 ProfileItem(
-                    id = "g-w32",
+                    id = "g-adv",
                     remarks = "Group-Cut",
                     kind = ProfileKind.POLICY_GROUP,
                     policyGroup = PolicyGroupConfig(
                         strategy = "url-test",
-                        memberIds = listOf("n-w32"),
+                        memberIds = listOf("n-adv"),
                         interruptExistConnections = true,
                     ),
                 ),
             ),
             routingProfiles = listOf(
                 RoutingProfileItem(
-                    id = "rp-w32",
+                    id = "rp-adv",
                     name = "Smart",
                     isActive = true,
                     autoDetectInterface = true,

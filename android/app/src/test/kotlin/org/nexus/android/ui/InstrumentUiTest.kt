@@ -13,16 +13,12 @@ import org.nexus.android.bridge.workspace.AndroidHostSection
 import org.nexus.android.bridge.workspace.AndroidThemePreset
 import org.nexus.android.ui.theme.resolveEffectiveDarkTheme
 
-class Wave35InstrumentTest {
+class InstrumentUiTest {
 
     @Test
-    fun themePresetPersistenceAndLegacyMigration() {
-        assertEquals(AndroidThemePreset.OBSIDIAN, AndroidThemePreset.fromWire("dark"))
+    fun themePresetPersistence() {
         assertEquals(AndroidThemePreset.OBSIDIAN, AndroidThemePreset.fromWire("obsidian"))
-        assertEquals(AndroidThemePreset.PAPER, AndroidThemePreset.fromWire("light"))
-        assertEquals(AndroidThemePreset.PAPER, AndroidThemePreset.fromWire("daylight"))
         assertEquals(AndroidThemePreset.PAPER, AndroidThemePreset.fromWire("paper"))
-        assertEquals(AndroidThemePreset.STUDIO_AMBER, AndroidThemePreset.fromWire("amber"))
         assertEquals(AndroidThemePreset.STUDIO_AMBER, AndroidThemePreset.fromWire("studio_amber"))
         assertEquals(AndroidThemePreset.SYSTEM, AndroidThemePreset.fromWire("unknown"))
 
@@ -132,6 +128,10 @@ class Wave35InstrumentTest {
         assertTrue(isFakeIpAddress("198.18.0.42"))
         assertTrue(isFakeIpAddress("198.19.255.1"))
         assertTrue(isFakeIpAddress("fc00::1a2b"))
+        assertTrue(isFakeIpAddress("100::1"))
+        assertTrue(isFakeIpAddress("0100:0:0:0::abcd"))
+        assertFalse(isFakeIpAddress("100:1::1"))
+        assertFalse(isFakeIpAddress("1000::1"))
         assertFalse(isFakeIpAddress("140.82.114.6"))
         assertFalse(isFakeIpAddress("fd00::1"))
     }

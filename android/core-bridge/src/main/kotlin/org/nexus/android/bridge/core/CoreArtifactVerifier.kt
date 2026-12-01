@@ -12,13 +12,6 @@ data class ArtifactVerificationResult(
     val reason: String,
 )
 
-data class OfflineRulesetSummary(
-    val totalFiles: Int,
-    val freshFiles: Int,
-    val staleFiles: Int,
-    val totalBytes: Long,
-)
-
 object CoreArtifactVerifier {
     private const val EM_AARCH64 = 183
     private const val BUFFER_BYTES = 16384
@@ -86,27 +79,4 @@ object CoreArtifactVerifier {
 
     private fun isValidSha256Hex(hex: String): Boolean =
         hex.length == 64 && hex.all { it in '0'..'9' || it in 'a'..'f' }
-
-    fun evaluateOfflineRulesets(
-        cacheDir: File,
-        staleAfterMillis: Long = 7L * 24 * 3600 * 1000,
-        nowMillis: Long = System.currentTimeMillis(),
-    ): OfflineRulesetSummary {
-        if (!cacheDir.isDirectory) {
-            return OfflineRulesetSummary(0, 0, 0, 0L)
-        }
-        var total = 0
-        var fresh = 0
-        var stale = 0
-        var totalBytes = 0L
-        cacheDir.walkTopDown()
-            .filter { it.isFile && (it.extension == "srs" || it.extension == "kdl" || it.extension == "beve") }
-            .forEach { entry ->
-                total += 1
-                totalBytes += entry.length()
-                val age = nowMillis - entry.lastModified()
-                if (age <= staleAfterMillis) fresh += 1 else stale += 1
-            }
-        return OfflineRulesetSummary(total, fresh, stale, totalBytes)
-    }
 }

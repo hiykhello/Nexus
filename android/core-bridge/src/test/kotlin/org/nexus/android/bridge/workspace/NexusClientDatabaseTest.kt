@@ -176,9 +176,8 @@ class NexusClientDatabaseTest {
             assertEquals(204, rich.statusCode)
             assertEquals("healthy", rich.state)
 
-            // Updating latency via TelemetryStore.updateLatency preserves rich ewmaMs/statusCode/state
-            val telStore = TelemetryStore(db)
-            telStore.updateLatency("n1", 31L)
+            // Updating latency directly via db preserves rich ewmaMs/statusCode/state
+            db.updateNodeLatency("n1", 31L)
             val updatedRich = db.listNodeTelemetry().first { it.profileId == "n1" }
             assertEquals(31L, updatedRich.latencyMs)
             assertEquals(45L, updatedRich.ewmaMs)
@@ -195,11 +194,7 @@ class NexusClientDatabaseTest {
             assertThrows(IllegalArgumentException::class.java) {
                 db.setHostKv("any_other_key", """{"sync_passphrase":"top-level-secret"}""")
             }
-            assertThrows(IllegalArgumentException::class.java) {
-                db.setHostKvIfAbsent("another_key", """{"nested":{"webdav_password":"pw"}}""")
-            }
-            assertTrue(db.setHostKvIfAbsent("custom_key", """{"ok":true}"""))
-            assertFalse(db.setHostKvIfAbsent("custom_key", """{"ok":false}"""))
+            db.setHostKv("custom_key", """{"ok":true}""")
             assertEquals("""{"ok":true}""", db.getHostKv("custom_key"))
             db.deleteHostKv("custom_key")
             assertNull(db.getHostKv("custom_key"))
@@ -255,7 +250,7 @@ class NexusClientDatabaseTest {
             telStore.setActiveProfileId("hk-01")
             telStore.setOutboundMode("global")
             telStore.recordUnexpectedCrash("exit=139")
-            telStore.updateLatency("hk-01", 55L)
+            db.updateNodeLatency("hk-01", 55L)
             val loadedTel = telStore.load()
             assertEquals("hk-01", loadedTel.activeProfileId)
             assertEquals("global", loadedTel.outboundMode)

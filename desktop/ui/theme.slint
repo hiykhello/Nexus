@@ -44,12 +44,10 @@ export global Theme {
     out property <color> live-emerald: dark ? #10b981 : #059669;
     out property <color> live-emerald-soft: dark ? #10b98124 : #ecfdf5;
     out property <color> live-emerald-border: dark ? #10b98160 : #6ee7b7;
-    out property <color> live-emerald-on-fill: #ffffff;
 
     // Secondary / Rule-Interchange Accent
     out property <color> rule-vermilion: dark ? #f87171 : #dc2626;
     out property <color> rule-vermilion-soft: dark ? #f8717122 : #fef2f2;
-    out property <color> rule-vermilion-fg: #ffffff;
 
     // Interactive Brand Accent (Electric Cobalt #2563EB / #60A5FA + optional user presets)
     out property <color> accent:
@@ -122,14 +120,7 @@ export global Theme {
     out property <color> rail-active-fg: nav-active-fg;
     out property <color> rail-border: is-amber ? #2a2620 : dark ? #222c3c : #e2e8f0;
 
-    // Primary Tunnel Hero CTA Surface (hue-tinted secondary ink, NEVER neutral gray; WCAG AA >= 5.0:1)
-    out property <color> cmd-bg-solid: is-amber ? #b45309 : #2563eb;
-    out property <color> cmd-bg: cmd-bg-solid;
-    out property <color> cmd-well-bg: is-amber ? #24201a : dark ? #1e2736 : #f1f5f9;
-    out property <color> cmd-hover-bg: is-amber ? #c2410c : #1d4ed8;
-    out property <color> cmd-fg: #ffffff;
-    out property <color> cmd-fg-secondary: is-amber ? #fef3c7 : #dbeafe;
-    out property <color> cmd-rule: is-amber ? #42382b : dark ? #2b384d : #dbe4f0;
+    // Segmented control active pill colors
     out property <color> cmd-seg-active-bg: card-bg-solid;
     out property <color> cmd-seg-active-fg: nav-active-fg;
 
@@ -157,12 +148,9 @@ export global Theme {
     out property <color> proto-direct-bg: live-emerald-soft;
 
     // Canvas Ground (#F4F6F9 / #0F141C) vs Single-Level Card Surface (#FFFFFF / #171E29)
-    out property <color> sidebar-card-bg-solid: rail-bg-solid;
     out property <color> surface-bg-solid: is-amber ? #12100e : dark ? #0f141c : #f4f6f9;
     out property <color> card-bg-solid: is-amber ? #1b1815 : dark ? #171e29 : #ffffff;
-    out property <color> sidebar-card-bg: rail-bg;
     out property <color> surface-bg: is-translucent ? surface-bg-solid.with-alpha(effective-alpha) : surface-bg-solid;
-    out property <color> sidebar-border: rail-border;
 
     out property <color> card-bg: is-translucent ? card-bg-solid.with-alpha(clamp(effective-alpha + 0.10, 0.52, 1.0)) : card-bg-solid;
     out property <brush> card-surface: card-bg;
@@ -203,7 +191,6 @@ export global Theme {
     out property <brush> text-muted: is-amber ? #b0a698 : dark ? #94a3b8 : #526071;
     out property <brush> success-bg: live-emerald-soft;
     out property <color> success-fg: live-emerald;
-    out property <color> success-on-fill: live-emerald-on-fill;
     out property <color> success-border: live-emerald-border;
     out property <color> warn-bg: dark ? #f59e0b22 : #fffbeb;
     out property <color> warn-fg: dark ? #fbbf24 : #d97706;

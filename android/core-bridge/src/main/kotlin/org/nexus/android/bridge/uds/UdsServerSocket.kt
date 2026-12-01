@@ -4,7 +4,6 @@ import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.system.Os
-import android.system.OsConstants
 import java.io.Closeable
 import java.io.File
 import java.io.IOException

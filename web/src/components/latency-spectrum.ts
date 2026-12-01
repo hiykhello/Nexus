@@ -2,13 +2,6 @@ import { css, html } from 'lit';
 import { t } from '../i18n.ts';
 import { SPECTRUM_TIERS, type SpectrumStats } from './telemetry-math.ts';
 
-export {
-  SPECTRUM_TIERS,
-  computeGroupSpectrum,
-  computeRelativeMeterScale,
-  type SpectrumStats,
-} from './telemetry-math.ts';
-
 export const latencySpectrumStyles = css`
   .spec-wrap {
     display: flex;

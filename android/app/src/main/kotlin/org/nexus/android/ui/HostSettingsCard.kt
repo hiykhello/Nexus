@@ -302,7 +302,7 @@ internal fun HostSettingsCard(
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
                     HostToggleItem(
                         title = "启用 IPv6 隧道",
-                        subtitle = "支持双栈流量与 FakeIPv6 (fc00::/18)",
+                        subtitle = "支持双栈流量与 FakeIPv6 (fc00::/18, 100::/64)",
                         checked = a.enableIpv6,
                         onCheckedChange = { v -> updateAndroid { it.copy(enableIpv6 = v) } },
                     )

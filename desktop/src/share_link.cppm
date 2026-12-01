@@ -37,9 +37,4 @@ export namespace desktop {
 
     [[nodiscard]] auto parse_share_link(std::string_view uri)
         -> std::expected<ParsedOutbound, std::string>;
-
-    // Renders a Nexus KDL 2.0 outbound block referencing a private 0600 secret file
-    // (never embedding plaintext credentials inline in config.kdl).
-    [[nodiscard]] auto render_kdl_outbound(ParsedOutbound const& node, std::string_view secret_file_path)
-        -> std::string;
 }

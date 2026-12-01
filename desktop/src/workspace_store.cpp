@@ -31,23 +31,6 @@ namespace desktop {
             return sv;
         }
 
-        auto lower_ascii_str(std::string_view sv) -> std::string {
-            std::string out(sv.size(), '\0');
-            for (std::size_t i = 0; i < sv.size(); ++i) {
-                out[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(sv[i])));
-            }
-            return out;
-        }
-
-        auto sanitize_title(std::string_view raw) -> std::string {
-            std::string out;
-            out.reserve(raw.size());
-            for (unsigned char c : raw) {
-                if (c >= 0x20u && c != 0x7Fu) out.push_back(static_cast<char>(c));
-            }
-            return std::string(trim_ws(out));
-        }
-
         auto read_file_str(std::filesystem::path const& p) -> std::string {
             std::ifstream in(p, std::ios::binary);
             if (!in) return {};
@@ -260,45 +243,6 @@ namespace desktop {
             return true;
         };
         return starts_ci(sv, "https://") || starts_ci(sv, "http://") || starts_ci(sv, "tg://");
-    }
-
-    auto parse_subscription_headers(std::span<std::pair<std::string, std::string> const> headers) -> SubscriptionUsage {
-        SubscriptionUsage u{};
-        for (auto const& [raw_k, raw_v] : headers) {
-            auto k = lower_ascii_str(trim_ws(raw_k));
-            auto v = trim_ws(raw_v);
-            if (k == "subscription-userinfo") {
-                std::string_view rem = v;
-                while (!rem.empty()) {
-                    auto semi = rem.find(';');
-                    auto tok = trim_ws(semi == std::string_view::npos ? rem : rem.substr(0, semi));
-                    rem = semi == std::string_view::npos ? std::string_view{} : rem.substr(semi + 1);
-                    auto eq = tok.find('=');
-                    if (eq == std::string_view::npos) continue;
-                    auto fk = lower_ascii_str(trim_ws(tok.substr(0, eq)));
-                    auto fv = trim_ws(tok.substr(eq + 1));
-                    std::int64_t num = 0;
-                    auto [ptr, ec] = std::from_chars(fv.data(), fv.data() + fv.size(), num, 10);
-                    if (ec != std::errc{} || ptr != fv.data() + fv.size() || num < 0) continue;
-                    if (fk == "upload") u.upload_bytes = num;
-                    else if (fk == "download") u.download_bytes = num;
-                    else if (fk == "total") u.total_bytes = num;
-                    else if (fk == "expire") u.expire_unix_sec = num;
-                }
-            } else if (k == "profile-title") {
-                auto low_v = lower_ascii_str(v.substr(0, std::min<std::size_t>(v.size(), 7)));
-                if (low_v == "base64:") {
-                    if (auto dec = ws_codec::decode_base64_str(v.substr(7))) u.profile_title = sanitize_title(*dec);
-                } else {
-                    u.profile_title = sanitize_title(ws_codec::percent_decode_str(v));
-                }
-            } else if (k == "profile-web-page-url" && is_safe_subscription_link(v)) {
-                u.web_page_url = std::string(v);
-            } else if (k == "support-url" && is_safe_subscription_link(v)) {
-                u.support_url = std::string(v);
-            }
-        }
-        return u;
     }
 
     auto replace_subscription_profiles(

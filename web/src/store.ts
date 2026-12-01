@@ -1,26 +1,33 @@
 import { createStatusStream, getBearerToken, nexusApi, notifyUnauthorized, onAuthEvent } from './api.ts';
+import { RuntimeHealthTracker, runReloadWithPoll, type ReloadOutcome } from './runtime-state.ts';
 import type { ManagedStream } from './sse.ts';
 import {
   THEME_META_COLORS,
-  migrateThemePreference,
+  parseThemePreference,
   resolveTheme,
   themeColorScheme,
 } from './theme.ts';
 import type {
   ConnectionItem,
+  HealthResponse,
   LogEntry,
   ModeResponse,
   OnsetKind,
   OnsetMarker,
+  OperationResponse,
   OutboundGroup,
   RateSample,
+  ReloadResponse,
   ResolvedTheme,
   RuleItem,
+  RuntimeComponents,
   StatusResponse,
   StreamState,
   ThemePreference,
 } from './types.ts';
 import { ControlWsClient, type WsChannel } from './ws.ts';
+
+export type { ReloadOutcome } from './runtime-state.ts';
 
 const THEME_KEY = 'nexus_web_theme';
 const MAX_HISTORY = 45;
@@ -53,6 +60,7 @@ export class AppStore extends EventTarget {
   pendingDnsDomain = '';
   pendingRuleFilter = '';
 
+  private readonly runtimeHealth = new RuntimeHealthTracker();
   private wsClient: ControlWsClient | null = null;
   private sseFallback: ManagedStream<StatusResponse> | null = null;
   private channelRefs: Record<'connections' | 'logs', number> = { connections: 0, logs: 0 };
@@ -68,6 +76,18 @@ export class AppStore extends EventTarget {
     super();
     this.themePref = this.loadThemePref();
     this.resolvedTheme = this.computeResolvedTheme();
+  }
+
+  get components(): RuntimeComponents | null {
+    return this.runtimeHealth.components;
+  }
+
+  get restartRequired(): boolean {
+    return this.runtimeHealth.restartRequired;
+  }
+
+  get restartReasons(): string[] {
+    return this.runtimeHealth.restartReasons;
   }
 
   get wsLive(): boolean {
@@ -281,12 +301,23 @@ export class AppStore extends EventTarget {
     this.emit('change');
   }
 
-  cycleTheme(): ThemePreference {
-    const order: ThemePreference[] = ['obsidian', 'daylight', 'amber', 'system'];
-    const idx = order.indexOf(this.themePref);
-    const next = order[(idx + 1) % order.length];
-    this.setTheme(next);
-    return next;
+  ingestHealth(h: HealthResponse): void {
+    this.runtimeHealth.ingestHealth(h);
+    this.emit('change');
+  }
+
+  applyReloadResponse(res: ReloadResponse): void {
+    this.runtimeHealth.applyReload(res, this.status);
+    this.emit('change');
+  }
+
+  applyOperation(op: OperationResponse): void {
+    this.runtimeHealth.applyOperation(op);
+    this.emit('change');
+  }
+
+  triggerReload(opts?: { maxPolls?: number; pollDelayMs?: number }): Promise<ReloadOutcome> {
+    return runReloadWithPoll(this.runtimeHealth, this.status, () => this.emit('change'), opts);
   }
 
   setTheme(pref: ThemePreference): void {
@@ -388,6 +419,7 @@ export class AppStore extends EventTarget {
     this.lastDown = down;
     this.lastTs = now;
     this.status = s;
+    this.runtimeHealth.ingestStatus(s);
     this.authRequired = false;
     this.streamError = '';
     this.emit('change');
@@ -396,7 +428,7 @@ export class AppStore extends EventTarget {
   private loadThemePref(): ThemePreference {
     if (typeof window === 'undefined') return 'obsidian';
     try {
-      return migrateThemePreference(window.localStorage.getItem(THEME_KEY));
+      return parseThemePreference(window.localStorage.getItem(THEME_KEY));
     } catch {
       return 'system';
     }

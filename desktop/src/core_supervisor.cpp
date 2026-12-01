@@ -180,7 +180,6 @@ namespace desktop {
 
     auto current_process_id() noexcept -> std::uint64_t { return query_self_pid(); }
     auto current_process_memory_bytes() noexcept -> std::uint64_t { return query_self_memory_bytes(); }
-    auto current_process_cpu_time_ns() noexcept -> std::uint64_t { return query_self_cpu_time_ns(); }
 
     auto CoreSupervisor::process_id(this CoreSupervisor const& self) noexcept -> std::uint64_t {
         if (!self.impl_) return 0;
@@ -202,18 +201,6 @@ namespace desktop {
             return (!self.impl_->stopping && self.impl_->process) ? query_win_private_bytes(self.impl_->process) : 0;
 #else
             return query_posix_pid_memory_bytes(self.process_id());
-#endif
-        } catch (...) { return 0; }
-    }
-
-    auto CoreSupervisor::cpu_time_ns(this CoreSupervisor const& self) noexcept -> std::uint64_t {
-        if (!self.impl_) return 0;
-        try {
-#ifdef _WIN32
-            std::scoped_lock lk(self.impl_->state_mu);
-            return (!self.impl_->stopping && self.impl_->process) ? query_win_cpu_time_ns(self.impl_->process) : 0;
-#else
-            return query_posix_pid_cpu_time_ns(self.process_id());
 #endif
         } catch (...) { return 0; }
     }

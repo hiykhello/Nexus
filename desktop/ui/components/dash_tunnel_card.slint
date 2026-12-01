@@ -1,3 +1,4 @@
+import { ControlInspectState } from "../control_inspect_state.slint";
 import { I18n } from "../i18n.slint";
 import { Motion } from "../motion.slint";
 import { Theme } from "../theme.slint";
@@ -5,8 +6,41 @@ import { WorkspaceState } from "../workspace_state.slint";
 import { ProportionBar, SlidingSegmentBar } from "nexus_primitives.slint";
 import { IconActionButton } from "icon_button.slint";
 
+component RuntimeHealthChip inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> state: "disabled";
+    in property <bool> healthy: true;
+
+    property <bool> is-bad: !root.healthy || root.state == "degraded" || root.state == "failed" || root.state == "error";
+    property <bool> is-live: root.healthy && root.state == "running";
+
+    horizontal-stretch: 1; preferred-width: 0px; min-width: 0px; height: 24px;
+    border-radius: Theme.radius-sm;
+    border-width: (root.is-bad || root.is-live) ? 1px : 0px;
+    border-color: root.is-bad ? Theme.error-border : root.is-live ? Theme.live-emerald-border : transparent;
+    background: root.is-bad ? Theme.error-bg : root.is-live ? Theme.live-emerald-soft : Theme.well-bg;
+
+    HorizontalLayout {
+        padding-left: 8px; padding-right: 8px; spacing: 5px;
+        Rectangle {
+            width: 6px; height: 6px; y: (parent.height - self.height) / 2; border-radius: 3px;
+            background: root.is-bad ? Theme.error-fg : root.is-live ? Theme.live-emerald : Theme.offline-fg;
+        }
+        Text {
+            text: root.label; font-size: 10.5px; font-weight: 700; vertical-alignment: center;
+            color: root.is-bad ? Theme.error-fg : root.is-live ? Theme.text-primary : Theme.text-muted;
+        }
+        Text {
+            horizontal-stretch: 1; min-width: 0px; text: root.value;
+            font-size: 10.5px; font-weight: 700; font-family: Theme.mono-font;
+            color: root.is-bad ? Theme.error-fg : root.is-live ? Theme.live-emerald : Theme.text-muted;
+            horizontal-alignment: right; vertical-alignment: center; overflow: elide;
+        }
+    }
+}
+
 export component DashboardTunnelCard inherits Rectangle {
-    in property <bool> compact: false;
     in property <bool> core-running: false;
     in property <bool> core-toggling: false;
     in property <string> core-uptime: "";
@@ -27,6 +61,9 @@ export component DashboardTunnelCard inherits Rectangle {
     callback open-profiles();
 
     property <bool> is-error: root.hero-state-override == "error" || (!root.diagnostic-ok && root.diagnostic-message != "");
+    property <bool> is-degraded: root.core-running && ControlInspectState.runtime-health-available
+        && (!ControlInspectState.listeners-healthy || !ControlInspectState.dns-healthy || !ControlInspectState.tun-healthy);
+    property <bool> needs-restart: root.core-running && ControlInspectState.restart-required;
     property <string> exit-title:
         root.core-running && root.outbound-mode == "direct" ? I18n.t("全局直连", "Direct")
         : root.active-node != "" ? root.active-node
@@ -61,7 +98,7 @@ export component DashboardTunnelCard inherits Rectangle {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: self.width / 2;
-                    background: (root.core-toggling ? Theme.warn-fg : Theme.live-emerald).with-alpha(0.36 * (1.0 - parent.breath));
+                    background: ((root.core-toggling || root.is-degraded || root.needs-restart) ? Theme.warn-fg : Theme.live-emerald).with-alpha(0.36 * (1.0 - parent.breath));
                 }
 
                 Rectangle {
@@ -70,7 +107,7 @@ export component DashboardTunnelCard inherits Rectangle {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     border-radius: 4.5px;
-                    background: root.is-error ? Theme.error-fg : root.core-toggling ? Theme.warn-fg : root.core-running ? Theme.live-emerald : Theme.offline-fg;
+                    background: root.is-error ? Theme.error-fg : (root.core-toggling || root.is-degraded || root.needs-restart) ? Theme.warn-fg : root.core-running ? Theme.live-emerald : Theme.offline-fg;
                     animate background { duration: Motion.normal; }
                 }
             }
@@ -196,6 +233,64 @@ export component DashboardTunnelCard inherits Rectangle {
             current-index: root.mode-idx;
             selected(idx) => {
                 root.switch-outbound-mode(idx == 1 ? "global" : idx == 2 ? "direct" : "rule");
+            }
+        }
+
+        // Conditional Explicit Hot-Reload Restart-Required Notice (zero height when not required)
+        if root.needs-restart : Rectangle {
+            height: 32px; border-radius: Theme.radius-md;
+            border-width: 1px; border-color: Theme.warn-border; background: Theme.warn-bg;
+            HorizontalLayout {
+                padding-left: 10px; padding-right: 6px; spacing: 8px;
+                Rectangle {
+                    width: 7px; height: 7px; y: (parent.height - self.height) / 2;
+                    border-radius: 3.5px; background: Theme.warn-fg;
+                }
+                Text {
+                    horizontal-stretch: 1; min-width: 0px;
+                    text: I18n.t("需重启核心生效", "Restart required")
+                        + (ControlInspectState.restart-reasons-text != "" ? (" · " + ControlInspectState.restart-reasons-text) : "");
+                    font-size: 11.5px; font-weight: 700; color: Theme.warn-fg;
+                    vertical-alignment: center; overflow: elide;
+                }
+                Rectangle {
+                    height: 22px; y: (parent.height - self.height) / 2; border-radius: Theme.radius-sm;
+                    border-width: 1px; border-color: Theme.warn-border;
+                    background: rst-ta.pressed ? Theme.warn-fg.with-alpha(0.26) : rst-ta.has-hover ? Theme.warn-fg.with-alpha(0.16) : Theme.card-bg-solid;
+                    opacity: root.core-toggling ? 0.5 : 1.0;
+                    rst-ta := TouchArea {
+                        enabled: !root.core-toggling;
+                        mouse-cursor: root.core-toggling ? default : pointer;
+                        clicked => { ControlInspectState.restart-core(); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 8px; padding-right: 8px;
+                        Text { text: I18n.t("立即重启", "Restart"); font-size: 11px; font-weight: 800; color: Theme.warn-fg; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+
+        // Compact Per-Component Runtime Health Strip (listeners / dns / tun)
+        if root.core-running && ControlInspectState.runtime-health-available : HorizontalLayout {
+            spacing: 6px;
+            RuntimeHealthChip {
+                label: I18n.t("入站", "IN");
+                state: ControlInspectState.listeners-state; healthy: ControlInspectState.listeners-healthy;
+                value: !ControlInspectState.listeners-healthy ? I18n.t("异常", "ERR")
+                    : ControlInspectState.listeners-state == "running" ? "\{ControlInspectState.listeners-count}" : "OFF";
+            }
+            RuntimeHealthChip {
+                label: "DNS";
+                state: ControlInspectState.dns-state; healthy: ControlInspectState.dns-healthy;
+                value: !ControlInspectState.dns-healthy ? I18n.t("异常", "ERR")
+                    : ControlInspectState.dns-state == "running" ? (ControlInspectState.dns-detail != "" ? ControlInspectState.dns-detail : "ON") : "OFF";
+            }
+            RuntimeHealthChip {
+                label: "TUN";
+                state: ControlInspectState.tun-state; healthy: ControlInspectState.tun-healthy;
+                value: !ControlInspectState.tun-healthy ? I18n.t("异常", "ERR")
+                    : ControlInspectState.tun-state == "running" ? "ON" : "OFF";
             }
         }
 

@@ -41,10 +41,6 @@ export class SseParser {
     }
     return frames;
   }
-
-  reset(): void {
-    this.buffer = '';
-  }
 }
 
 export interface ManagedStreamOptions<T> {

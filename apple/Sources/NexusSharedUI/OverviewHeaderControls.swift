@@ -12,6 +12,9 @@ public struct OverviewHeaderControls: View {
     public let statusSummary: String
     public let workspaceSummary: String
     public let outboundMode: String
+    public let restartRequired: Bool
+    public let restartReasons: [String]
+    public let components: RuntimeComponentsSnapshot
     public let cacheActionMessage: String?
     public let actionErrorMessage: String?
     public let showPrimaryRefreshActions: Bool
@@ -32,6 +35,9 @@ public struct OverviewHeaderControls: View {
         statusSummary: String,
         workspaceSummary: String,
         outboundMode: String,
+        restartRequired: Bool = false,
+        restartReasons: [String] = [],
+        components: RuntimeComponentsSnapshot = RuntimeComponentsSnapshot(),
         cacheActionMessage: String? = nil,
         actionErrorMessage: String? = nil,
         showPrimaryRefreshActions: Bool = false,
@@ -49,6 +55,9 @@ public struct OverviewHeaderControls: View {
         self.statusSummary = statusSummary
         self.workspaceSummary = workspaceSummary
         self.outboundMode = outboundMode
+        self.restartRequired = restartRequired
+        self.restartReasons = restartReasons
+        self.components = components
         self.cacheActionMessage = cacheActionMessage
         self.actionErrorMessage = actionErrorMessage
         self.showPrimaryRefreshActions = showPrimaryRefreshActions
@@ -74,6 +83,14 @@ public struct OverviewHeaderControls: View {
                     titleBlock
                     modePicker
                 }
+            }
+
+            if isRunning && (restartRequired || !components.allHealthy) {
+                RuntimeHealthNoticeBanner(
+                    restartRequired: restartRequired,
+                    restartReasons: restartReasons,
+                    components: components
+                )
             }
 
             if let err = actionErrorMessage, !err.isEmpty {
@@ -112,7 +129,10 @@ public struct OverviewHeaderControls: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                StatusBadgeView(isOnline: isRunning, label: isRunning ? "在线" : "离线")
+                StatusBadgeView(
+                    isOnline: isRunning && components.allHealthy,
+                    label: !isRunning ? "离线" : (components.allHealthy ? "在线" : "降级")
+                )
             }
             Text("\(statusSummary) · \(workspaceSummary)")
                 .font(.caption.monospacedDigit())
@@ -206,89 +226,84 @@ public struct OverviewHeaderControls: View {
     }
 }
 
-/// Shared primary outbound group quick switcher for macOS & iOS Overview screens.
-public struct QuickGroupSwitcherCard: View {
-    public let group: OutboundGroupSnapshot
-    public let isRunning: Bool
-    public let activeRttMs: Int64?
-    public let onSelectMember: (String) -> Void
-    public let onProbeGroup: () -> Void
+/// Concise runtime-health and restart-required notice leaf embedded inside `OverviewHeaderControls`.
+private struct RuntimeHealthNoticeBanner: View {
+    let restartRequired: Bool
+    let restartReasons: [String]
+    let components: RuntimeComponentsSnapshot
+    @Environment(\.nexusTheme) private var theme
 
-    public init(
-        group: OutboundGroupSnapshot,
-        isRunning: Bool,
-        activeRttMs: Int64?,
-        onSelectMember: @escaping (String) -> Void,
-        onProbeGroup: @escaping () -> Void
-    ) {
-        self.group = group
-        self.isRunning = isRunning
-        self.activeRttMs = activeRttMs
-        self.onSelectMember = onSelectMember
-        self.onProbeGroup = onProbeGroup
+    private var isDegraded: Bool { !components.allHealthy }
+
+    private var accent: Color { isDegraded ? theme.danger : theme.warning }
+
+    private var titleText: String {
+        if isDegraded && restartRequired { return "运行组件降级 · 需重启核心" }
+        if isDegraded { return "部分核心组件降级" }
+        return "配置变更需重启核心生效"
     }
 
-    public var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                groupHeader
-                Spacer(minLength: 8)
-                RttPillView(latencyMs: activeRttMs, state: isRunning ? "up" : "idle")
-                memberPicker
-                    .frame(minWidth: 150, idealWidth: 210, maxWidth: 240)
-                probeButton
+    private var detailText: String {
+        var parts: [String] = []
+        if restartRequired && !restartReasons.isEmpty {
+            let names = restartReasons.map(NexusDisplayCopy.restartReasonTitle)
+            parts.append("涉及：\(names.joined(separator: "、"))")
+        }
+        let degraded = components.degradedSummaries
+        if !degraded.isEmpty {
+            parts.append(degraded.joined(separator: " · "))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: isDegraded ? "exclamationmark.octagon.fill" : "arrow.clockwise.circle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accent)
+                    .accessibilityHidden(true)
+                Text(titleText)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accent)
+                Spacer(minLength: 4)
             }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    groupHeader
-                    Spacer(minLength: 6)
-                    RttPillView(latencyMs: activeRttMs, state: isRunning ? "up" : "idle")
+            if !detailText.isEmpty {
+                Text(detailText)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            if isDegraded {
+                HStack(spacing: 6) {
+                    componentChip(name: "入站", health: components.listeners)
+                    componentChip(name: "DNS", health: components.dns)
+                    componentChip(name: "TUN", health: components.tun)
                 }
-                HStack(spacing: 8) {
-                    memberPicker
-                    probeButton
-                }
             }
         }
-        .bentoCard(padding: 12)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(accent.opacity(0.35), lineWidth: 0.75)
+        )
+        .accessibilityElement(children: .combine)
     }
 
-    private var groupHeader: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("快速切换 · \(group.tag)")
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-            Text("策略 \(group.mode) · 当前 \(group.active)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .nexusTooltip("\(group.tag) · \(group.active)")
-        }
-    }
-
-    private var memberPicker: some View {
-        Picker("出站成员", selection: Binding(
-            get: { group.active },
-            set: { onSelectMember($0) }
-        )) {
-            ForEach(group.members) { member in
-                Text(member.name).tag(member.name)
-            }
-        }
-        .labelsHidden()
-        .disabled(!group.supportsManualSelection)
-        #if os(iOS)
-        .sensoryFeedback(.selection, trigger: group.active)
-        #endif
-    }
-
-    private var probeButton: some View {
-        Button("测速", action: onProbeGroup)
-            .buttonStyle(.bordered)
-            #if os(iOS)
-            .frame(minHeight: 44)
-            #endif
+    private func componentChip(name: String, health: ComponentHealthSnapshot) -> some View {
+        let tint = health.healthy ? theme.secondaryInk : theme.danger
+        return Text(NexusDisplayCopy.componentStatusLabel(name: name, health: health))
+            .font(.caption2.weight(.medium).monospacedDigit())
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                health.healthy ? theme.wellSurface : theme.danger.opacity(0.16),
+                in: Capsule()
+            )
     }
 }
 #endif

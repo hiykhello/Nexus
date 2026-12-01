@@ -41,6 +41,34 @@ public enum NexusDisplayCopy {
         return listener > 0 ? "入站 #\(listener)" : "本地入站"
     }
 
+    public static func restartReasonTitle(_ rawReason: String) -> String {
+        switch rawReason.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "listeners", "inbounds": return "监听入站"
+        case "dns": return "DNS 引擎"
+        case "tun": return "TUN 隧道"
+        case "workers": return "工作线程"
+        case "control", "control_api": return "控制接口"
+        default:
+            let trimmed = rawReason.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "配置变更" : trimmed
+        }
+    }
+
+    public static func restartRequiredSummary(reasons: [String]) -> String {
+        let labels = reasons.map(restartReasonTitle).filter { !$0.isEmpty }
+        if labels.isEmpty { return "配置已保存，需重启核心生效" }
+        return "需重启核心生效（\(labels.joined(separator: "、"))）"
+    }
+
+    public static func componentStatusLabel(name: String, health: ComponentHealthSnapshot) -> String {
+        if health.state.lowercased() == "disabled" { return "\(name) · 关闭" }
+        if health.healthy {
+            return health.count > 0 ? "\(name) · \(health.count) 活跃" : "\(name) · 正常"
+        }
+        let state = health.state.isEmpty ? "异常" : health.state
+        return "\(name) · \(state)"
+    }
+
     public static func friendlyErrorMessage(_ error: Error) -> String {
         if let httpError = error as? HttpControlError {
             switch httpError {

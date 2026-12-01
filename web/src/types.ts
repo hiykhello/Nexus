@@ -2,22 +2,6 @@ export type RouteMode = 'rule' | 'global' | 'direct';
 
 export type CacheClearTarget = 'all' | 'dns' | 'rulesets' | 'fakeip';
 
-export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error';
-
-export type LogDomain =
-  | 'all'
-  | 'global'
-  | 'core'
-  | 'net'
-  | 'tls'
-  | 'quic'
-  | 'dns'
-  | 'route'
-  | 'tun'
-  | 'proxy'
-  | 'control'
-  | 'state';
-
 export type DnsRecordType =
   | 'A'
   | 'AAAA'
@@ -48,9 +32,27 @@ export interface OnsetMarker {
 
 export type LatencyTier = 'fast' | 'good' | 'mid' | 'slow' | 'down' | 'unprobed';
 
+export type ComponentHealthState = 'running' | 'disabled' | 'degraded' | string;
+
+export interface ComponentHealth {
+  state: ComponentHealthState;
+  healthy: boolean;
+  count: number;
+  detail?: string;
+}
+
+export interface RuntimeComponents {
+  listeners: ComponentHealth;
+  dns: ComponentHealth;
+  tun: ComponentHealth;
+}
+
 export interface HealthResponse {
-  status: string;
+  status: 'ok' | 'degraded' | string;
   instance: string;
+  restart_required?: boolean;
+  restart_reasons?: string[];
+  components?: RuntimeComponents;
 }
 
 export interface StatusResponse {
@@ -62,6 +64,9 @@ export interface StatusResponse {
   active_sessions: number;
   upload_bytes_total: string;
   download_bytes_total: string;
+  restart_required?: boolean;
+  restart_reasons?: string[];
+  components?: RuntimeComponents;
 }
 
 export interface ModeResponse {
@@ -210,8 +215,22 @@ export interface CacheClearResponse {
 }
 
 export interface ReloadResponse {
-  state: string;
-  detail: string;
+  state: 'pending' | 'succeeded' | 'failed' | 'restart_required' | string;
+  operation_id?: number;
+  restart_required?: boolean;
+  restart_reasons?: string[];
+  detail?: string;
+  error?: { code?: string; message?: string };
+}
+
+export interface OperationResponse {
+  id: number;
+  action: string;
+  state: 'pending' | 'succeeded' | 'failed' | string;
+  control_generation: string;
+  restart_required: boolean;
+  restart_reasons: string[];
+  reason?: string;
 }
 
 export interface NetworkChangeResponse {

@@ -107,32 +107,6 @@ namespace desktop {
         return out;
     }
 
-    auto sort_outbound_members(
-        std::vector<OutboundMemberSnapshot> members,
-        std::string_view sort_mode,
-        std::unordered_set<std::string> const& pinned_names) -> std::vector<OutboundMemberSnapshot> {
-        auto is_pinned = [&](OutboundMemberSnapshot const& m) { return pinned_names.contains(m.name); };
-        if (sort_mode == "latency") {
-            std::stable_sort(members.begin(), members.end(), [&](auto const& a, auto const& b) {
-                bool pa = is_pinned(a), pb = is_pinned(b);
-                if (pa != pb) return pa > pb;
-                bool ha = a.latency_ms > 0, hb = b.latency_ms > 0;
-                if (ha != hb) return ha > hb;
-                if (ha && a.latency_ms != b.latency_ms) return a.latency_ms < b.latency_ms;
-                return to_lower_ascii(a.name) < to_lower_ascii(b.name);
-            });
-        } else if (sort_mode == "name") {
-            std::stable_sort(members.begin(), members.end(), [&](auto const& a, auto const& b) {
-                bool pa = is_pinned(a), pb = is_pinned(b);
-                if (pa != pb) return pa > pb;
-                return to_lower_ascii(a.name) < to_lower_ascii(b.name);
-            });
-        } else {
-            std::stable_partition(members.begin(), members.end(), is_pinned);
-        }
-        return members;
-    }
-
     auto pick_quick_nodes(
         std::vector<OutboundMemberSnapshot> const& members,
         std::unordered_set<std::string> const& pinned_names,

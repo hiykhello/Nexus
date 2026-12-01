@@ -54,7 +54,6 @@ set(NEXUS_BRIDGE_IMPLS
     src/client_db_stores.cpp
     src/core_supervisor.cpp
     src/desktop_host_config.cpp
-    src/firewall_helper.cpp
     src/http_control.cpp
     src/http_control_extra.cpp
     src/http_sse.cpp
@@ -88,7 +87,6 @@ target_sources(nexus-desktop-bridge
             src/client_db.cppm
             src/core_supervisor.cppm
             src/desktop_host_config.cppm
-            src/firewall_helper.cppm
             src/http_control.cppm
             src/mini_json.cppm
             src/service_installer.cppm
@@ -242,14 +240,14 @@ if(NEXUS_DESKTOP_BUILD_TESTS)
     target_link_libraries(nexus-desktop-client-db-tests PRIVATE nexus-desktop-bridge)
     add_test(NAME nexus-desktop-client-db-tests COMMAND nexus-desktop-client-db-tests)
 
-    add_executable(nexus-desktop-http-w32-tests tests/http_control_w32_test.cpp)
+    add_executable(nexus-desktop-http-extra-tests tests/http_control_extra_test.cpp)
     if(MSVC)
-        target_compile_features(nexus-desktop-http-w32-tests PRIVATE cxx_std_23)
+        target_compile_features(nexus-desktop-http-extra-tests PRIVATE cxx_std_23)
     else()
-        target_compile_features(nexus-desktop-http-w32-tests PRIVATE cxx_std_26)
+        target_compile_features(nexus-desktop-http-extra-tests PRIVATE cxx_std_26)
     endif()
-    target_link_libraries(nexus-desktop-http-w32-tests PRIVATE nexus-desktop-bridge)
-    add_test(NAME nexus-desktop-http-w32-tests COMMAND nexus-desktop-http-w32-tests)
+    target_link_libraries(nexus-desktop-http-extra-tests PRIVATE nexus-desktop-bridge)
+    add_test(NAME nexus-desktop-http-extra-tests COMMAND nexus-desktop-http-extra-tests)
 
     add_executable(nexus-desktop-http-ws-tests tests/http_ws_test.cpp)
     if(MSVC)

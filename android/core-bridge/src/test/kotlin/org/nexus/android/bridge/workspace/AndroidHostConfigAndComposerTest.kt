@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.nexus.android.bridge.ipc.NexusControlClient
+import org.nexus.android.bridge.model.EndpointParser
 import org.nexus.android.bridge.vpn.ScreenStateMonitor
 import java.io.File
 import java.nio.file.Files
@@ -136,6 +137,19 @@ class AndroidHostConfigAndComposerTest {
         assertTrue(AndroidHostConfig.needsFakeIpv6Route(fakeWs, AndroidHostSection(enableIpv6 = true)))
         assertFalse(AndroidHostConfig.needsFakeIpv6Route(fakeWs, AndroidHostSection(enableIpv6 = false)))
 
+        val discardWs = WorkspaceDocument(
+            dns = DnsConfig(mode = "simple", simple = SimpleDnsConfig(fakeIpEnabled = true, fakeIpV6Pool = "100::/64")),
+        )
+        assertTrue(AndroidHostConfig.needsFakeIpv6Route(discardWs, AndroidHostSection(enableIpv6 = true)))
+
+        // FakeIP IPv6 pool CIDR validation parity with Core (fc00::/7 /7../96 & RFC 6666 100::/64 /64../96)
+        listOf("fc00::/18", "fc00::/7", "fd00::/16", "fd12:3456::/96", "100::/64", "0100::/80", "100::/96").forEach { cidr ->
+            assertTrue("Expected valid FakeIP IPv6 pool: $cidr", EndpointParser.isValidFakeIpv6Pool(cidr))
+        }
+        listOf("100::/63", "100::/97", "100::1/64", "100:1::/64", "fc00::/6", "fc00::/97", "fc00::1/18", "2001:db8::/32", "::1/128", "fe80::/64", "ff00::/8").forEach { cidr ->
+            assertFalse("Expected invalid FakeIP IPv6 pool: $cidr", EndpointParser.isValidFakeIpv6Pool(cidr))
+        }
+
         assertFalse(ScreenStateMonitor.shouldPausePolling(interactive = true, deviceIdle = false, screenOffPauseStats = true, dozePauseEnabled = true))
         assertTrue(ScreenStateMonitor.shouldPausePolling(interactive = false, deviceIdle = false, screenOffPauseStats = true, dozePauseEnabled = true))
         assertTrue(ScreenStateMonitor.shouldPausePolling(interactive = true, deviceIdle = true, screenOffPauseStats = true, dozePauseEnabled = true))
@@ -213,7 +227,6 @@ class AndroidHostConfigAndComposerTest {
             schema-version 1
             inbounds {
               inbound "tun-in" type="tun" {
-                stack "system"
                 mtu 1400
                 endpoint-independent-nat #false
               }

@@ -121,7 +121,6 @@ export component ConnectionInspectorCard inherits Rectangle {
     in property <string> protocol: "";
     in property <string> target-host: "";
     in property <int> dest-port: 0;
-    in property <string> inbound: "";
     in property <string> outbound: "";
     in property <string> route-rule: "";
     in property <string> process-path: "";
@@ -132,8 +131,6 @@ export component ConnectionInspectorCard inherits Rectangle {
     in property <float> up-ratio: 0.0;
     in property <bool> has-traffic: false;
     in property <string> raw-detail: "";
-    in property <bool> side-pane: false;
-    in property <string> default-proxy-outbound: "proxy";
 
     callback dismiss();
     callback copy-text(string);
@@ -153,10 +150,6 @@ export component ConnectionInspectorCard inherits Rectangle {
     property <string> display-target:
         root.target-host != "" ? root.target-host
         : root.dest-port > 0 ? "\{root.outbound}:\{root.dest-port}" : root.outbound;
-    property <string> source-chip:
-        root.process-path != "" ? root.process-path
-        : root.source-addr != "" ? root.source-addr
-        : I18n.t("本机", "Local");
 
     border-radius: Theme.radius-card;
     border-width: 1px;

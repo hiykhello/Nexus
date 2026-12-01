@@ -44,12 +44,13 @@ class CoreProtocolTest {
         assertEquals("NEXUS/1 probe\u0000auto", probe!!.toString(Charsets.UTF_8))
 
         val logs = OutboundJsonParser.parseLogs(
-            """{"latest_seq":"5","evicted":"1","entries":[{"seq":"5","level":"trace","domain":"route","event_code":102,"message":"matched"}]}""",
+            """{"latest_seq":"5","evicted":"1","entries":[{"seq":"5","level":"trace","domain":"route","event":102,"message":"matched"}]}""",
         )
         assertEquals(5L, logs.latestSeq)
         assertEquals(1L, logs.evicted)
         assertEquals(1, logs.entries.size)
         assertEquals("trace", logs.entries[0].level)
+        assertEquals(102, logs.entries[0].eventCode)
 
         val detail = OutboundJsonParser.parseConnectionDetail(
             """{"id":"42","listener":0,"inbound":"socks","protocol":"socks5","path":"direct","outbound":"direct","target":"1.1.1.1:443","destination_port":443,"duration_ms":"90","upload_bytes":"100","download_bytes":"200","can_close":true}""",
@@ -99,7 +100,7 @@ class CoreProtocolTest {
     }
 
     @Test
-    fun parsesShareLinksAndNeverEmbedsPlaintextSecrets() {
+    fun parsesShareLinks() {
         val vless = ShareLinkParser.parse(
             "vless://11111111-2222-3333-4444-555555555555@edge.example.com:443" +
                 "?security=reality&sni=www.example.com&fp=chrome&pbk=0123abcd&sid=cafe&type=xhttp&path=%2Fapi&mode=stream-one#HK%20Edge",
@@ -108,12 +109,7 @@ class CoreProtocolTest {
         assertEquals("HK-Edge", vless.tag)
         assertEquals("xhttp", vless.transport)
         assertEquals("/api", vless.path)
-
-        val kdl = ShareLinkParser.renderKdlOutbound(vless, "/data/user/0/org.nexus.android/files/secrets/HK-Edge.secret")
-        assertTrue(kdl.contains("uuid-file"))
-        assertFalse(kdl.contains("11111111-2222"))
-        assertTrue(kdl.contains("""public-key "0123abcd""""))
-        assertTrue(kdl.contains("""transport "xhttp""""))
+        assertEquals("0123abcd", vless.realityPublicKey)
 
         val ss = ShareLinkParser.parse("ss://MjAyMi1ibGFrZTMtYWVzLTEyOC1nY206c2VjcmV0a2V5@[2001:db8::1]:8443#JP_SS").getOrThrow()
         assertEquals(OutboundScheme.SHADOWSOCKS, ss.scheme)

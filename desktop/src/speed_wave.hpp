@@ -178,24 +178,6 @@ namespace desktop_ui_helpers {
         }
     }
 
-    inline auto build_speed_wave_paths(
-        std::span<const double> samples,
-        std::size_t capacity = 24,
-        double min_scale_kib = 8.0,
-        double width = 320.0,
-        double height = 44.0) -> WavePathPair {
-        if (capacity < 2) capacity = 2;
-        if (!(min_scale_kib > 0.0) || !std::isfinite(min_scale_kib)) min_scale_kib = 8.0;
-        if (!(width > 0.0) || !std::isfinite(width)) width = 320.0;
-        if (!(height > 4.0) || !std::isfinite(height)) height = 44.0;
-        auto s = wave_detail::smooth_series(samples, capacity);
-        double const top = std::max(min_scale_kib, s.max_h * 1.08);
-        double const y_scale = (height - 2.0) / top;
-        std::string line = wave_detail::emit_solid_bezier(s, capacity, width, height, y_scale);
-        std::string area = std::format("{} L {:.1f} {:.1f} L 0.0 {:.1f} Z", line, width, height + 4.0, height + 4.0);
-        return {std::move(area), std::move(line)};
-    }
-
     inline auto build_dual_speed_wave_paths(
         std::span<const double> rx_samples,
         std::span<const double> tx_samples,

@@ -211,12 +211,7 @@ internal object WorkspaceJsonDecoder {
                 val keys = h.keys()
                 while (keys.hasNext()) {
                     val k = keys.next()
-                    val resolved = when (val raw = h.opt(k)) {
-                        is String -> raw.trim()
-                        is JSONArray -> readStringList(raw).firstOrNull()?.trim().orEmpty()
-                        null -> ""
-                        else -> ""
-                    }
+                    val resolved = (h.opt(k) as? String)?.trim().orEmpty()
                     if (k.isNotBlank() && resolved.isNotEmpty()) hostsMap[k] = resolved
                 }
             }

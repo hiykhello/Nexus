@@ -105,11 +105,58 @@ class ControlToolsAndSseTest {
         assertEquals(-1L, probeNullLatency.latencyMs)
 
         val status = ControlToolsJsonParser.parseStatus(
-            """{"instance":"android","state":"running","workers":1,"listeners":2,"control_generation":"5","active_sessions":11,"upload_bytes_total":"1024","download_bytes_total":"8192"}""",
+            """{"instance":"android","state":"running","workers":1,"listeners":2,"control_generation":"5","active_sessions":11,"upload_bytes_total":"1024","download_bytes_total":"8192","restart_required":true,"restart_reasons":["listeners","tun"],"components":{"listeners":{"state":"running","healthy":true,"count":2},"dns":{"state":"degraded","healthy":false,"count":1,"detail":"upstream-timeout"},"tun":{"state":"running","healthy":true}}}""",
         )
         assertNotNull(status)
         assertEquals(11L, status!!.activeSessions)
         assertEquals(8192L, status.toMetricsSummary().downloadBytes)
+        assertTrue(status.restartRequired)
+        assertEquals(listOf("listeners", "tun"), status.restartReasons)
+        assertTrue(status.hasDegradedComponents)
+        assertEquals(2, status.components.listeners.count)
+        assertFalse(status.components.dns.healthy)
+        assertEquals("upstream-timeout", status.components.dns.detail)
+        assertTrue(status.components.tun.healthy)
+        assertEquals(listOf("dns:degraded (upstream-timeout)"), status.components.degradedSummaries())
+
+        val health = ControlToolsJsonParser.parseHealth(
+            """{"status":"degraded","instance":"android","restart_required":true,"restart_reasons":["dns"],"components":{"listeners":{"state":"running","healthy":true,"count":1},"dns":{"state":"error","healthy":false,"count":0,"detail":"bind-failed"},"tun":{"state":"disabled","healthy":true,"count":0}}}""",
+        )
+        assertNotNull(health)
+        assertFalse(health!!.isHealthy)
+        assertTrue(health.restartRequired)
+        assertEquals(listOf("dns"), health.restartReasons)
+        assertEquals("bind-failed", health.components.dns.detail)
+
+        val reloadOk = ControlToolsJsonParser.parseReloadReply(
+            ControlReply(ok = true, statusCode = 200, body = """{"state":"succeeded","operation_id":9,"restart_required":false,"restart_reasons":[],"detail":"ok"}"""),
+        )
+        assertTrue(reloadOk.ok)
+        assertFalse(reloadOk.restartRequired)
+        assertEquals(9L, reloadOk.operationId)
+
+        val reloadRestartHttp = ControlToolsJsonParser.parseReloadReply(
+            ControlReply(ok = false, statusCode = 409, body = """{"state":"restart_required","operation_id":10,"restart_required":true,"restart_reasons":["listeners","tun"],"detail":"restart"}"""),
+        )
+        assertFalse(reloadRestartHttp.ok)
+        assertTrue(reloadRestartHttp.restartRequired)
+        assertEquals(listOf("listeners", "tun"), reloadRestartHttp.restartReasons)
+
+        val reloadUnavailable = ControlToolsJsonParser.parseReloadReply(
+            ControlReply(ok = false, statusCode = 409, body = """{"error":{"code":"reload-unavailable","message":"reload-unavailable"},"restart_required":true,"restart_reasons":["listeners"]}"""),
+        )
+        assertFalse(reloadUnavailable.ok)
+        assertTrue(reloadUnavailable.restartRequired)
+        assertEquals(listOf("listeners"), reloadUnavailable.restartReasons)
+        assertEquals("reload-unavailable", reloadUnavailable.errorCode)
+
+        val reloadWire = ControlToolsJsonParser.parseReloadReply(
+            ControlReply(ok = true, statusCode = 200, body = "id=11 state=restart-required restart-required=1 restart-reasons=dns,tun\n"),
+        )
+        assertFalse(reloadWire.ok)
+        assertTrue(reloadWire.restartRequired)
+        assertEquals(11L, reloadWire.operationId)
+        assertEquals(listOf("dns", "tun"), reloadWire.restartReasons)
 
         val logEntry = ControlToolsJsonParser.parseSingleLogEvent(
             """{"seq":77,"timestamp_ns":1000,"level":"warn","domain":"quic","event":3,"session":9,"message":"retransmit"}""",

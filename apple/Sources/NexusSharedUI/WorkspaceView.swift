@@ -329,7 +329,8 @@ public struct WorkspaceView: View {
                     Text("DNS 配置（\(workspace.dns.displayModeTitle)）")
                         .font(.headline)
                     let simple = workspace.dns.simple
-                    Text("FakeIP：\(simple.fakeIpEnabled ? "已开启 (\(simple.fakeIpV4Pool))" : "已关闭") · 策略：\(simple.strategy)")
+                    let poolSummary = simple.fakeIpV6Pool.isEmpty ? simple.fakeIpV4Pool : "\(simple.fakeIpV4Pool), \(simple.fakeIpV6Pool)"
+                    Text("FakeIP：\(simple.fakeIpEnabled ? "已开启 (\(poolSummary))" : "已关闭") · 策略：\(simple.strategy)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Text("直连 DNS：\(simple.directDns.isEmpty ? "默认" : simple.directDns.joined(separator: ", "))")

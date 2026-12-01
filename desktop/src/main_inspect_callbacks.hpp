@@ -1,4 +1,4 @@
-// Wave 30-33 Live Control API inspection callbacks (GET /v1/rules, GET /v1/dns/query, FakeIP/DNS flush,
+// Live Control API inspection callbacks (GET /v1/rules, GET /v1/dns/query, FakeIP/DNS flush,
 // per-node POST /v1/outbounds/{tag}/probe, and multiplexed RFC 6455 /v1/ws with transparent SSE fallback).
 #pragma once
 
@@ -186,10 +186,15 @@ namespace desktop_ui_helpers {
                                 });
                             } else if (ev.type == "metrics") {
                                 if (auto m = desktop::parse_status_metrics_json(ev.data_json)) {
-                                    on_ui_thread(weak_ui, [this, m = *m](auto& s) {
+                                    on_ui_thread(weak_ui, [this, m = std::move(*m)](auto& s) {
+                                        auto const& cs = s->template global<nexus_ui::ControlInspectState>();
+                                        bool prev_deg = cs.get_runtime_health_available() &&
+                                            (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy());
                                         apply_metrics_to_ui(*s, m, rate_tracker.record(m.upload_bytes, m.download_bytes));
+                                        bool next_deg = cs.get_runtime_health_available() &&
+                                            (!cs.get_listeners_healthy() || !cs.get_dns_healthy() || !cs.get_tun_healthy());
                                         if (on_traffic_totals) on_traffic_totals(m.upload_bytes, m.download_bytes);
-                                        if (sync_tray && s->get_tray_show_speed()) sync_tray();
+                                        if (sync_tray && (prev_deg != next_deg || s->get_tray_show_speed())) sync_tray();
                                     });
                                 }
                             }

@@ -196,11 +196,9 @@ component ProbeMatrixTile inherits Rectangle {
 }
 
 export component DashboardInboundCard inherits Rectangle {
-    in property <bool> compact: false;
     in property <bool> core-running: false;
     in property <bool> tun-enabled: false;
     in property <bool> mixed-proxy-enabled: true;
-    in property <string> mixed-proxy-host: "127.0.0.1";
     in property <string> mixed-proxy-port: "7890";
     in property <bool> socks-proxy-enabled: false;
     in property <string> socks-proxy-port: "10808";

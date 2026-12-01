@@ -8,6 +8,11 @@ import {
   type DiagnosticsResponse,
   type HealthResponse,
 } from '../api.ts';
+import {
+  renderComponentHealthStrip,
+  renderRestartBanner,
+  runtimeHealthStyles,
+} from '../components/runtime-health.ts';
 import { icons } from '../icons.ts';
 import { onLocaleChange, t } from '../i18n.ts';
 import { appStore } from '../store.ts';
@@ -17,6 +22,7 @@ import { sharedStyles } from '../styles.ts';
 export class NexusDiagnosticsPage extends LitElement {
   static styles = [
     sharedStyles,
+    runtimeHealthStyles,
     css`
       .metrics-pre {
         margin: 8px 0 0;
@@ -78,6 +84,7 @@ export class NexusDiagnosticsPage extends LitElement {
       ]);
       this.diag = diag;
       this.health = health;
+      appStore.ingestHealth(health);
       this.events = (evs?.events ?? []).slice(-30).reverse();
     } catch (err) {
       this.toast = err instanceof Error ? err.message : String(err);
@@ -100,6 +107,7 @@ export class NexusDiagnosticsPage extends LitElement {
     try {
       const h = await nexusApi.health();
       this.health = h;
+      appStore.ingestHealth(h);
       this.toast = t('auth.verified', { instance: h.instance });
       this.toastKind = 'ok';
       await this.refresh();
@@ -169,6 +177,9 @@ export class NexusDiagnosticsPage extends LitElement {
 
   render() {
     const metricLines = this.metricsEnabled ? this.parsedMetricLines() : [];
+    const components = this.health?.components ?? appStore.components;
+    const restartRequired = this.health?.restart_required ?? appStore.restartRequired;
+    const restartReasons = this.health?.restart_reasons ?? appStore.restartReasons;
 
     return html`
       <div class="page">
@@ -176,21 +187,27 @@ export class NexusDiagnosticsPage extends LitElement {
           <div class="row">
             <h2>${t('diag.title')}</h2>
             ${this.health
-              ? html`<span class="badge ok">${this.health.status.toUpperCase()} · ${this.health.instance}</span>`
+              ? html`<span class="badge ${this.health.status === 'ok' ? 'ok' : 'err'}">
+                  ${this.health.status.toUpperCase()} · ${this.health.instance}
+                </span>`
               : ''}
+            ${restartRequired ? html`<span class="badge warn">${t('restart.badge')}</span>` : ''}
           </div>
           <div class="row">
-            <button class="sm" ?disabled=${this.busy} @click=${() => void this.notifyNetworkChange()}>
+            <button type="button" class="sm" ?disabled=${this.busy} @click=${() => void this.notifyNetworkChange()}>
               ${icons.bolt()} ${t('diag.networkChange')}
             </button>
-            <button class="sm" @click=${() => void this.copyJsonReport()}>
+            <button type="button" class="sm" @click=${() => void this.copyJsonReport()}>
               ${icons.copy()} ${this.copied ? t('common.copied') : t('diag.copySnapshot')}
             </button>
-            <button class="primary sm" ?disabled=${this.busy} @click=${() => void this.refresh()}>
+            <button type="button" class="primary sm" ?disabled=${this.busy} @click=${() => void this.refresh()}>
               ${icons.refresh()} ${t('common.refresh')}
             </button>
           </div>
         </div>
+
+        ${renderRestartBanner(restartRequired, restartReasons)}
+        ${renderComponentHealthStrip(components)}
 
         ${this.toast
           ? html`

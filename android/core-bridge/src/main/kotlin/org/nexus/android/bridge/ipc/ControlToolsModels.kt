@@ -1,5 +1,6 @@
 package org.nexus.android.bridge.ipc
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class LiveRuleSnapshot(
@@ -48,6 +49,52 @@ data class OutboundProbeResult(
     val errorMessage: String = "",
 )
 
+data class ComponentHealthSnapshot(
+    val state: String = "unknown",
+    val healthy: Boolean = true,
+    val count: Int = 0,
+    val detail: String = "",
+)
+
+data class RuntimeComponentsSnapshot(
+    val listeners: ComponentHealthSnapshot = ComponentHealthSnapshot(),
+    val dns: ComponentHealthSnapshot = ComponentHealthSnapshot(),
+    val tun: ComponentHealthSnapshot = ComponentHealthSnapshot(),
+) {
+    val allHealthy: Boolean get() = listeners.healthy && dns.healthy && tun.healthy
+
+    fun degradedSummaries(): List<String> = buildList {
+        if (!listeners.healthy) add(formatComponent("listeners", listeners))
+        if (!dns.healthy) add(formatComponent("dns", dns))
+        if (!tun.healthy) add(formatComponent("tun", tun))
+    }
+
+    private fun formatComponent(name: String, item: ComponentHealthSnapshot): String = buildString {
+        append(name).append(':').append(item.state.ifBlank { "degraded" })
+        if (item.detail.isNotBlank()) append(" (").append(item.detail).append(')')
+    }
+}
+
+data class HealthSnapshot(
+    val status: String = "ok",
+    val instance: String = "",
+    val restartRequired: Boolean = false,
+    val restartReasons: List<String> = emptyList(),
+    val components: RuntimeComponentsSnapshot = RuntimeComponentsSnapshot(),
+) {
+    val isHealthy: Boolean get() = status.equals("ok", ignoreCase = true) && components.allHealthy
+}
+
+data class ReloadResult(
+    val ok: Boolean,
+    val state: String = "",
+    val operationId: Long = 0L,
+    val restartRequired: Boolean = false,
+    val restartReasons: List<String> = emptyList(),
+    val detail: String = "",
+    val errorCode: String = "",
+)
+
 data class LiveStatusSnapshot(
     val instance: String = "",
     val state: String = "",
@@ -57,7 +104,12 @@ data class LiveStatusSnapshot(
     val activeSessions: Long = 0L,
     val uploadBytes: Long = 0L,
     val downloadBytes: Long = 0L,
+    val restartRequired: Boolean = false,
+    val restartReasons: List<String> = emptyList(),
+    val components: RuntimeComponentsSnapshot = RuntimeComponentsSnapshot(),
 ) {
+    val hasDegradedComponents: Boolean get() = !components.allHealthy
+
     fun toMetricsSummary(): MetricsSummary = MetricsSummary(
         controlGeneration = controlGeneration,
         activeSessions = activeSessions,
@@ -170,11 +222,12 @@ object ControlToolsJsonParser {
 
     fun parseStatus(jsonText: String): LiveStatusSnapshot? = runCatching {
         val root = JSONObject(jsonText)
+        val listenersCount = root.optInt("listeners", 0)
         LiveStatusSnapshot(
             instance = root.optString("instance", ""),
             state = root.optString("state", ""),
             workers = root.optInt("workers", 0),
-            listeners = root.optInt("listeners", 0),
+            listeners = listenersCount,
             controlGeneration = root.optString("control_generation").toLongOrNull()
                 ?: root.optLong("control_generation", 0L),
             activeSessions = root.optString("active_sessions").toLongOrNull()
@@ -183,8 +236,89 @@ object ControlToolsJsonParser {
                 ?: root.optLong("upload_bytes_total", 0L),
             downloadBytes = root.optString("download_bytes_total").toLongOrNull()
                 ?: root.optLong("download_bytes_total", 0L),
+            restartRequired = root.optBoolean("restart_required", false),
+            restartReasons = parseStringArray(root.optJSONArray("restart_reasons")),
+            components = parseComponents(root.optJSONObject("components"), listenersCount),
         )
     }.getOrNull()
+
+    fun parseHealth(jsonText: String): HealthSnapshot? = runCatching {
+        val root = JSONObject(jsonText)
+        HealthSnapshot(
+            status = root.optString("status", "ok").ifBlank { "ok" },
+            instance = root.optString("instance", ""),
+            restartRequired = root.optBoolean("restart_required", false),
+            restartReasons = parseStringArray(root.optJSONArray("restart_reasons")),
+            components = parseComponents(root.optJSONObject("components")),
+        )
+    }.getOrNull()
+
+    fun parseReloadReply(reply: ControlReply): ReloadResult {
+        val trimmed = reply.body.trim()
+        if (trimmed.startsWith("{")) {
+            return runCatching {
+                val root = JSONObject(trimmed)
+                val errObj = root.optJSONObject("error")
+                val errCode = errObj?.optString("code", "").orEmpty()
+                val rawState = root.optString("state", "")
+                val normalizedState = if (rawState == "restart-required") "restart_required" else rawState
+                val restartRequired = root.optBoolean("restart_required", false) ||
+                    normalizedState == "restart_required" ||
+                    errCode == "reload-unavailable"
+                val reasons = parseStringArray(root.optJSONArray("restart_reasons")).ifEmpty {
+                    if (errCode == "reload-unavailable") listOf("listeners") else emptyList()
+                }
+                val opId = root.optString("operation_id").toLongOrNull()
+                    ?: root.optLong("operation_id", 0L)
+                val detail = root.optString("detail", "")
+                    .ifBlank { errObj?.optString("message", "").orEmpty() }
+                ReloadResult(
+                    ok = reply.ok && !restartRequired,
+                    state = normalizedState.ifBlank {
+                        when {
+                            restartRequired -> "restart_required"
+                            reply.ok -> "succeeded"
+                            else -> "failed"
+                        }
+                    },
+                    operationId = opId,
+                    restartRequired = restartRequired,
+                    restartReasons = reasons,
+                    detail = detail,
+                    errorCode = errCode,
+                )
+            }.getOrElse {
+                ReloadResult(ok = reply.ok, state = if (reply.ok) "succeeded" else "failed", detail = trimmed)
+            }
+        }
+        val firstLine = trimmed.lineSequence().firstOrNull().orEmpty()
+        val kv = parseWireKv(firstLine)
+        val rawState = kv["state"].orEmpty()
+        val normalizedState = if (rawState == "restart-required") "restart_required" else rawState
+        val unavailable = !reply.ok && trimmed == "reload-unavailable"
+        val restartRequired = kv["restart-required"] == "1" || normalizedState == "restart_required" || unavailable
+        val reasons = kv["restart-reasons"]
+            ?.split(',')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+            .ifEmpty { if (unavailable) listOf("listeners") else emptyList() }
+        return ReloadResult(
+            ok = reply.ok && !restartRequired,
+            state = normalizedState.ifBlank {
+                when {
+                    restartRequired -> "restart_required"
+                    reply.ok -> "succeeded"
+                    else -> "failed"
+                }
+            },
+            operationId = kv["id"]?.toLongOrNull() ?: 0L,
+            restartRequired = restartRequired,
+            restartReasons = reasons,
+            detail = trimmed,
+            errorCode = if (unavailable) "reload-unavailable" else "",
+        )
+    }
 
     fun parseSingleLogEvent(jsonText: String): LogRingEntry? = runCatching {
         val e = JSONObject(jsonText)
@@ -192,10 +326,56 @@ object ControlToolsJsonParser {
             seq = e.optString("seq").toLongOrNull() ?: e.optLong("seq", 0L),
             level = e.optString("level", "info"),
             domain = e.optString("domain", "core"),
-            eventCode = e.optInt("event", e.optInt("event_code", 0)),
+            eventCode = e.optInt("event", 0),
             message = e.optString("message", ""),
         )
     }.getOrNull()
+
+    private fun parseComponents(
+        obj: JSONObject?,
+        listenersFallbackCount: Int = 0,
+    ): RuntimeComponentsSnapshot {
+        if (obj == null) {
+            return RuntimeComponentsSnapshot(
+                listeners = ComponentHealthSnapshot(count = listenersFallbackCount),
+            )
+        }
+        return RuntimeComponentsSnapshot(
+            listeners = parseComponentHealth(obj.optJSONObject("listeners"), listenersFallbackCount),
+            dns = parseComponentHealth(obj.optJSONObject("dns")),
+            tun = parseComponentHealth(obj.optJSONObject("tun")),
+        )
+    }
+
+    private fun parseComponentHealth(obj: JSONObject?, defaultCount: Int = 0): ComponentHealthSnapshot {
+        if (obj == null) return ComponentHealthSnapshot(count = defaultCount)
+        return ComponentHealthSnapshot(
+            state = obj.optString("state", "unknown").ifBlank { "unknown" },
+            healthy = obj.optBoolean("healthy", true),
+            count = if (obj.has("count") && !obj.isNull("count")) obj.optInt("count", defaultCount) else defaultCount,
+            detail = if (obj.isNull("detail")) "" else obj.optString("detail", ""),
+        )
+    }
+
+    private fun parseStringArray(arr: JSONArray?): List<String> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        return buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i, "").trim()
+                if (item.isNotEmpty()) add(item)
+            }
+        }
+    }
+
+    private fun parseWireKv(line: String): Map<String, String> {
+        if (line.isBlank()) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        line.split(' ').forEach { tok ->
+            val eq = tok.indexOf('=')
+            if (eq > 0) out[tok.substring(0, eq)] = tok.substring(eq + 1)
+        }
+        return out
+    }
 
     private fun extractError(body: String, fallback: String): Pair<String, String> = runCatching {
         val root = JSONObject(body)

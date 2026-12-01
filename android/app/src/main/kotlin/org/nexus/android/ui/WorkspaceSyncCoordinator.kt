@@ -3,7 +3,6 @@ package org.nexus.android.ui
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.nexus.android.bridge.core.CoreProcessSupervisor
-import org.nexus.android.bridge.ipc.NexusControlClient
 import org.nexus.android.bridge.model.RuntimeSocketPaths
 import org.nexus.android.bridge.profile.SecretFileIO
 import org.nexus.android.bridge.workspace.SyncOutcome
@@ -17,14 +16,13 @@ import org.nexus.android.bridge.workspace.WorkspaceSyncBridge
 import java.io.File
 
 /**
- * Coordinates Wave 23 `nexus://share/v1/...` portable sharing, E2EE WebDAV sync (scrypt +
+ * Coordinates `nexus://share/v1/...` portable sharing, E2EE WebDAV sync (scrypt +
  * XChaCha20-Poly1305 via Core CLI with transient 0600 passphrase files), and UDP protocol probes.
  */
 class WorkspaceSyncCoordinator(
     private val coordinator: WorkspaceCoordinator,
     private val socketPaths: RuntimeSocketPaths,
     supervisor: CoreProcessSupervisor,
-    private val controlClient: NexusControlClient,
 ) {
     private val syncBridge = WorkspaceSyncBridge(supervisor, socketPaths.rootDir)
     private val webDavClient = WebDavSyncClient()
@@ -74,7 +72,8 @@ class WorkspaceSyncCoordinator(
                 val activeId = withContext(Dispatchers.IO) { coordinator.telemetryStore.load().activeProfileId }
                 val composed = coordinator.composeForLaunch(activeId)
                 if (composed.ok) {
-                    controlClient.reload()
+                    val reload = coordinator.performReload()
+                    if (reload.restartRequired) reloadWarn = "（配置已保存，需重启核心生效）"
                 } else {
                     reloadWarn = "（热重载校验失败: ${composed.errors.firstOrNull() ?: "未知错误"}）"
                 }
@@ -223,7 +222,8 @@ class WorkspaceSyncCoordinator(
                         }
                         val composed = coordinator.composeForLaunch(activeId)
                         if (composed.ok) {
-                            controlClient.reload()
+                            val reload = coordinator.performReload()
+                            if (reload.restartRequired) reloadWarn = "（配置已保存，需重启核心生效）"
                         } else {
                             reloadWarn = "（热重载校验失败: ${composed.errors.firstOrNull() ?: "未知错误"}）"
                         }

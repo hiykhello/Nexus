@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { ApiError, nexusApi } from '../src/api.ts';
+import {
+  formatComponentDetail,
+  formatRestartReason,
+  hasDegradedComponent,
+  normalizeRestartReasons,
+  normalizeRuntimeComponents,
+} from '../src/components/runtime-health.ts';
 import {
   computeGroupSpectrum,
   computeRelativeMeterScale,
@@ -10,32 +18,30 @@ import {
   extractDomainFromRule,
   filterPaletteItems,
   findProbeableGroup,
-  isHostnameQuery,
   normalizeHostQuery,
   previewRuleMatch,
   type PaletteCommand,
 } from '../src/components/palette-logic.ts';
+import { setLocale, t } from '../src/i18n.ts';
 import { EN, type I18nKey } from '../src/i18n-en.ts';
 import { ZH } from '../src/i18n-zh.ts';
 import { countLogSeverities, matchesLogFilters } from '../src/pages/log-helpers.ts';
 import { AppStore } from '../src/store.ts';
 import {
   THEME_META_COLORS,
-  migrateThemePreference,
+  parseThemePreference,
   resolveTheme,
   themeColorScheme,
 } from '../src/theme.ts';
-import type { OutboundGroup, RuleItem } from '../src/types.ts';
+import type { OutboundGroup, RuleItem, RuntimeComponents } from '../src/types.ts';
 
-test('theme migration, resolution, color-scheme polarity, and theme-color mapping', () => {
-  assert.equal(migrateThemePreference('dark'), 'obsidian');
-  assert.equal(migrateThemePreference('light'), 'daylight');
-  assert.equal(migrateThemePreference('amber'), 'amber');
-  assert.equal(migrateThemePreference('obsidian'), 'obsidian');
-  assert.equal(migrateThemePreference('daylight'), 'daylight');
-  assert.equal(migrateThemePreference('system'), 'system');
-  assert.equal(migrateThemePreference('unknown'), 'system');
-  assert.equal(migrateThemePreference(null), 'system');
+test('theme parsing, resolution, color-scheme polarity, and theme-color mapping', () => {
+  assert.equal(parseThemePreference('amber'), 'amber');
+  assert.equal(parseThemePreference('obsidian'), 'obsidian');
+  assert.equal(parseThemePreference('daylight'), 'daylight');
+  assert.equal(parseThemePreference('system'), 'system');
+  assert.equal(parseThemePreference('unknown'), 'system');
+  assert.equal(parseThemePreference(null), 'system');
 
   assert.equal(resolveTheme('system', false), 'obsidian');
   assert.equal(resolveTheme('system', true), 'daylight');
@@ -144,9 +150,8 @@ test('AppStore onset markers record, cap at 12, prune against history, and map t
 test('palette-logic normalizes hostnames, previews ordered rules, and filters commands/nodes', () => {
   assert.equal(normalizeHostQuery('https://Api.Example.COM:443/v1'), 'api.example.com');
   assert.equal(normalizeHostQuery('github.com:443'), 'github.com');
-  assert.equal(isHostnameQuery('example.com'), true);
-  assert.equal(isHostnameQuery('> reload'), false);
-  assert.equal(isHostnameQuery('hk-01'), false);
+  assert.equal(normalizeHostQuery('> reload'), '');
+  assert.equal(normalizeHostQuery('hk-01'), '');
 
   const rules: RuleItem[] = [
     { index: 1, type: 'domain', action: 'reject', target: 'block', summary: 'ads.example.com' },
@@ -163,6 +168,12 @@ test('palette-logic normalizes hostnames, previews ordered rules, and filters co
   const m2 = previewRuleMatch('api.github.com', rules, 'rule');
   assert.equal(m2.target, 'proxy');
   assert.equal(m2.opaqueHint, true); // preceded by rule_set
+
+  const hyphenRules: RuleItem[] = [
+    { index: 1, type: 'rule-set', action: 'route', target: 'direct', summary: 'rule-set=cn' },
+    { index: 2, type: 'final', action: 'route', target: 'proxy', summary: 'default-outbound' },
+  ];
+  assert.equal(previewRuleMatch('example.org', hyphenRules, 'rule').opaqueHint, true);
 
   const m3 = previewRuleMatch('any.example.org', rules, 'direct');
   assert.equal(m3.target, 'direct');
@@ -263,5 +274,216 @@ test('EN and ZH i18n dictionaries maintain 100% key parity and clean user-facing
     assert.ok(ZH[k].length > 0, `empty ZH key ${k}`);
     assert.equal(forbidden.test(EN[k]), false, `forbidden text in EN.${k}: ${EN[k]}`);
     assert.equal(forbidden.test(ZH[k]), false, `forbidden text in ZH.${k}: ${ZH[k]}`);
+  }
+});
+
+test('runtime-health normalizes components, detects degraded state, and formats reasons/details cleanly', () => {
+  const healthyComps: RuntimeComponents = {
+    listeners: { state: 'running', healthy: true, count: 3 },
+    dns: { state: 'running', healthy: true, count: 2, detail: 'resolver' },
+    tun: { state: 'disabled', healthy: true, count: 0 },
+  };
+  assert.equal(hasDegradedComponent(healthyComps), false);
+  const norm = normalizeRuntimeComponents(healthyComps);
+  assert.equal(norm.length, 3);
+  assert.equal(norm[0].degraded, false);
+  assert.equal(norm[1].detail, 'resolver');
+  assert.equal(norm[2].disabled, true);
+
+  const degradedComps: RuntimeComponents = {
+    listeners: { state: 'degraded', healthy: false, count: 2, detail: 'hy2-failed' },
+    dns: { state: 'running', healthy: true, count: 1, detail: 'listener' },
+    tun: { state: 'degraded', healthy: false, count: 1, detail: 'tun-failed' },
+  };
+  assert.equal(hasDegradedComponent(degradedComps), true);
+  assert.deepEqual(normalizeRestartReasons([' listeners ', 'tun', 'listeners', '', 'dns-fakeip']), [
+    'listeners',
+    'tun',
+    'dns-fakeip',
+  ]);
+
+  setLocale('en');
+  assert.equal(formatRestartReason('tun-strict-route-dns-hijack', t), 'TUN Strict-Route DNS');
+  assert.equal(formatRestartReason('future-reason', t), 'future-reason');
+  assert.equal(formatComponentDetail('hy2-failed', t), 'Hysteria2 failed');
+  assert.equal(formatComponentDetail('custom-detail', t), 'custom-detail');
+
+  setLocale('zh');
+  assert.equal(formatRestartReason('listeners', t), '入站监听');
+  assert.equal(formatComponentDetail('tun-failed', t), 'TUN 异常');
+  setLocale('en');
+});
+
+test('nexusApi.health parses 503 degraded payloads and throws on 401 or non-JSON 503', async () => {
+  const origFetch = globalThis.fetch;
+  let mode: 'degraded' | 'unauth' | 'proxy503' = 'degraded';
+  globalThis.fetch = (async () => {
+    if (mode === 'degraded') {
+      return new Response(
+        JSON.stringify({
+          status: 'degraded',
+          instance: 'nx-main',
+          restart_required: true,
+          restart_reasons: ['tun'],
+          components: {
+            listeners: { state: 'running', healthy: true, count: 2 },
+            dns: { state: 'running', healthy: true, count: 1, detail: 'listener' },
+            tun: { state: 'degraded', healthy: false, count: 1, detail: 'tun-failed' },
+          },
+        }),
+        { status: 503, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    if (mode === 'unauth') {
+      return new Response('{"error":{"code":"unauthorized","message":"denied"}}', { status: 401 });
+    }
+    return new Response('gateway unavailable', { status: 503 });
+  }) as typeof fetch;
+
+  try {
+    const h = await nexusApi.health();
+    assert.equal(h.status, 'degraded');
+    assert.equal(h.instance, 'nx-main');
+    assert.equal(h.restart_required, true);
+    assert.deepEqual(h.restart_reasons, ['tun']);
+    assert.equal(h.components?.tun.healthy, false);
+
+    mode = 'unauth';
+    await assert.rejects(() => nexusApi.health(), (err: unknown) => err instanceof ApiError && err.status === 401);
+
+    mode = 'proxy503';
+    await assert.rejects(() => nexusApi.health(), (err: unknown) => err instanceof ApiError && err.status === 503);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('nexusApi.reload and AppStore handle 202->operation polling, 409 restart_required, and reload-unavailable', async () => {
+  const origFetch = globalThis.fetch;
+  let scenario: 'poll-restart' | 'conflict-409' | 'unavailable-409' | 'busy-409' = 'poll-restart';
+  let statusGen = '3';
+  let opCalls = 0;
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === '/v1/reload') {
+      if (scenario === 'poll-restart') {
+        return new Response(
+          JSON.stringify({ state: 'pending', operation_id: 7, restart_required: false, restart_reasons: [] }),
+          { status: 202, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (scenario === 'conflict-409') {
+        return new Response(
+          JSON.stringify({
+            state: 'restart_required',
+            operation_id: 8,
+            restart_required: true,
+            restart_reasons: ['dns-listen', 'tun'],
+            detail: 'restart required',
+          }),
+          { status: 409, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (scenario === 'unavailable-409') {
+        return new Response(
+          JSON.stringify({
+            error: { code: 'reload-unavailable', message: 'reload-unavailable' },
+            restart_required: true,
+            restart_reasons: ['listeners'],
+          }),
+          { status: 409, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('{"error":{"code":"reload-busy","message":"reload-busy"}}', { status: 409 });
+    }
+    if (url === '/v1/operations/7') {
+      opCalls++;
+      return new Response(
+        JSON.stringify({
+          id: 7,
+          action: 'reload',
+          state: opCalls === 1 ? 'pending' : 'failed',
+          control_generation: '2',
+          restart_required: opCalls > 1,
+          restart_reasons: opCalls > 1 ? ['workers', 'dns-fakeip'] : [],
+          reason: opCalls > 1 ? 'reload-failed' : undefined,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    if (url === '/v1/status') {
+      return new Response(
+        JSON.stringify({
+          instance: 'nx-1',
+          state: 'running',
+          workers: 2,
+          listeners: 1,
+          control_generation: statusGen,
+          active_sessions: 0,
+          upload_bytes_total: '0',
+          download_bytes_total: '0',
+          restart_required: false,
+          restart_reasons: [],
+          components: {
+            listeners: { state: 'running', healthy: true, count: 1 },
+            dns: { state: 'disabled', healthy: true, count: 0 },
+            tun: { state: 'disabled', healthy: true, count: 0 },
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    return new Response('{"mode":"rule","outbound":""}', { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const store = new AppStore();
+    const out1 = await store.triggerReload({ maxPolls: 3, pollDelayMs: 1 });
+    assert.equal(out1.state, 'failed');
+    assert.equal(out1.restart_required, true);
+    assert.deepEqual(store.restartReasons, ['workers', 'dns-fakeip']);
+    assert.equal(store.restartRequired, true);
+
+    // Status with restart_required: false clears non-sticky restart state and updates components.
+    await store.refreshNow();
+    assert.equal(store.restartRequired, false);
+    assert.deepEqual(store.restartReasons, []);
+    assert.equal(store.components?.listeners.count, 1);
+
+    scenario = 'conflict-409';
+    const out2 = await store.triggerReload({ maxPolls: 1, pollDelayMs: 1 });
+    assert.equal(out2.state, 'restart_required');
+    assert.deepEqual(store.restartReasons, ['dns-listen', 'tun']);
+
+    // reload-unavailable stays sticky for same instance + generation until generation advances.
+    scenario = 'unavailable-409';
+    const out3 = await store.triggerReload({ maxPolls: 1, pollDelayMs: 1 });
+    assert.equal(out3.restart_required, true);
+    assert.deepEqual(store.restartReasons, ['listeners']);
+    await store.refreshNow(); // same instance nx-1, gen 3 -> sticky preserved
+    assert.equal(store.restartRequired, true);
+    statusGen = '4';
+    await store.refreshNow(); // generation advanced -> sticky cleared
+    assert.equal(store.restartRequired, false);
+
+    store.ingestHealth({
+      status: 'degraded',
+      instance: 'nx-1',
+      restart_required: true,
+      restart_reasons: ['dns-listen'],
+      components: {
+        listeners: { state: 'running', healthy: true, count: 1 },
+        dns: { state: 'degraded', healthy: false, count: 1, detail: 'dns-listener-failed' },
+        tun: { state: 'disabled', healthy: true, count: 0 },
+      },
+    });
+    assert.equal(store.restartRequired, true);
+    assert.equal(hasDegradedComponent(store.components), true);
+
+    scenario = 'busy-409';
+    await assert.rejects(() => nexusApi.reload(), (err: unknown) => err instanceof ApiError && err.code === 'reload-busy');
+  } finally {
+    globalThis.fetch = origFetch;
   }
 });
