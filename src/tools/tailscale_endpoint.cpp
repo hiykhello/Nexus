@@ -377,32 +377,38 @@ namespace cli::tailscale_endpoint {
                 std::stop_callback on_stop(shutdown, [&]() noexcept { std::lock_guard lk(stop_mu); context.stop(); });
                 std::optional<io::local_stream_socket> sig_rd, sig_wr;
                 std::optional<::endpoint::process::WakeRegistration> sig_reg;
-                bool sig_waiting = false, sig_armed = false;
+                std::stop_source sig_stop; bool sig_waiting = false, sig_armed = false;
                 struct SigGuard {
                     io::io_context& ctx; std::optional<::endpoint::process::WakeRegistration>& reg;
-                    std::optional<io::local_stream_socket>& rd, &wr; bool& waiting;
+                    std::optional<io::local_stream_socket>& rd, &wr; std::stop_source& stop; bool& waiting;
                     ~SigGuard() {
                         { ::endpoint::process::SignalMask m; reg.reset(); }
-                        if (rd) rd->cancel();
+                        stop.request_stop(); if (rd) rd->cancel();
                         while (waiting) { ctx.restart(); ctx.run_one(); }
                         rd.reset(); wr.reset();
                     }
-                } sig_guard{context, sig_reg, sig_rd, sig_wr, sig_waiting};
-                if (!userspace) if (::endpoint::process::SignalMask mask; mask.active()) {
-                    sig_rd.emplace(context); sig_wr.emplace(context);
-                    if (!io::connect_pair(*sig_rd, *sig_wr) && (sig_reg.emplace(sig_wr->native_handle()), sig_reg->active())) {
-                        sig_waiting = sig_armed = true;
-                        auto done_sig = [&]() noexcept { sig_waiting = false; context.stop(); };
-                        capy::run_async(context.get_executor(), done_sig, [done_sig](std::exception_ptr) noexcept { done_sig(); })(
-                            [](io::local_stream_socket& rd) -> capy::task<> { std::array<char, 1> b{}; (void)co_await rd.read_some(capy::mutable_buffer(b.data(), 1)); }(*sig_rd));
-                    } else { sig_reg.reset(); sig_rd.reset(); sig_wr.reset(); }
+                } sig_guard{context, sig_reg, sig_rd, sig_wr, sig_stop, sig_waiting};
+                if (!userspace) {
+                    auto done_sig = [&]() noexcept { sig_waiting = false; context.stop(); };
+                    if (::endpoint::process::SignalMask mask; mask.active()) {
+                        sig_rd.emplace(context); sig_wr.emplace(context);
+                        if (!io::connect_pair(*sig_rd, *sig_wr) && (sig_reg.emplace(sig_wr->native_handle()), sig_reg->active())) {
+                            sig_waiting = sig_armed = true;
+                            capy::run_async(context.get_executor(), done_sig, [done_sig](std::exception_ptr) noexcept { done_sig(); })(
+                                [](io::local_stream_socket& rd) -> capy::task<> { std::array<char, 1> b{}; (void)co_await rd.read_some(capy::mutable_buffer(b.data(), 1)); }(*sig_rd));
+                        } else { sig_reg.reset(); sig_rd.reset(); sig_wr.reset(); }
+                    }
+                    if (!sig_armed) {
+                        sig_waiting = true;
+                        capy::run_async(context.get_executor(), sig_stop.get_token(), done_sig, [done_sig](std::exception_ptr) noexcept { done_sig(); })(
+                            [](Runtime const& r) -> capy::task<> { while (!r.stopping()) if (auto [ec] = co_await io::delay(std::chrono::milliseconds(100)); ec) co_return; }(*this));
+                    }
                 }
                 auto drive_until = [&](bool const& flag, auto&& on_cancel) {
                     while (!flag) {
-                        context.restart();
-                        bool stop_now = false; { std::lock_guard lk(stop_mu); stop_now = stopping(); }
+                        context.restart(); bool stop_now = false; { std::lock_guard lk(stop_mu); stop_now = stopping(); }
                         if (stop_now) on_cancel();
-                        if (userspace || sig_armed) context.run(); else context.run_for(std::chrono::milliseconds(100));
+                        context.run();
                     }
                 };
                 auto retry = std::chrono::milliseconds(250);
@@ -419,10 +425,8 @@ namespace cli::tailscale_endpoint {
                     });
                     device.revoke(); if (userspace) userspace->synchronize(device);
                     if (!fatal && !stopping()) {
-                        bool waited = false; std::stop_source wait_stop;
-                        auto done_wait = [&]() noexcept { waited = true; context.stop(); };
-                        capy::run_async(context.get_executor(), wait_stop.get_token(), done_wait,
-                            [done_wait](std::exception_ptr) noexcept { done_wait(); })(
+                        bool waited = false; std::stop_source wait_stop; auto done_wait = [&]() noexcept { waited = true; context.stop(); };
+                        capy::run_async(context.get_executor(), wait_stop.get_token(), done_wait, [done_wait](std::exception_ptr) noexcept { done_wait(); })(
                             [](Clock::duration d) -> capy::task<> { (void)co_await io::delay(d); }(retry));
                         drive_until(waited, [&] { wait_stop.request_stop(); });
                     }

@@ -53,6 +53,24 @@ namespace relay {
                 visitor(*session);
             }
         }
+
+        auto run_bounded(io::io_context& ctx, std::chrono::milliseconds wait, bool single_step = false,
+                         bool (*should_cancel)(Server const*) noexcept = nullptr, Server const* owner = nullptr) -> void {
+            struct Guard {
+                io::io_context& ctx; std::stop_source stop{}; bool armed = false, done = false;
+                ~Guard() {
+                    if (!armed || done) return;
+                    stop.request_stop();
+                    while (!done) { ctx.restart(); try { if (!ctx.run_one()) break; } catch (...) {} }
+                }
+            } guard{ctx};
+            auto finish = [&]() noexcept { guard.done = true; ctx.stop(); };
+            capy::run_async(ctx.get_executor(), guard.stop.get_token(), finish, [finish](std::exception_ptr) noexcept { finish(); })(
+                [](std::chrono::milliseconds d) -> capy::task<> { (void)co_await io::delay(d); }(wait));
+            guard.armed = true; ctx.restart();
+            if (should_cancel && should_cancel(owner)) guard.stop.request_stop();
+            if (single_step) (void)ctx.run_one(); else (void)ctx.run();
+        }
     }
 
     auto Server::record_failure(RuntimeFailure value) -> void { std::lock_guard lock(failure_mutex); if (!failure_state) failure_state=value; }
@@ -62,8 +80,7 @@ namespace relay {
     Server::Server(RoutingOnly) : owned_context(std::in_place, OwnedContextFactory{io::should_use_uring(), io::unsafe_io_options()}), context(*owned_context) {}
     Server::Server(io::io_context& external_context) : owned_context(std::nullopt), context(external_context), shared_context(true), listener(std::in_place, external_context) {}
     Server::~Server() {
-        publish_detour(false);
-        detour_target.reset(); detour_enabled = false;
+        publish_detour(false); detour_target.reset(); detour_enabled = false;
         if(!listener || worker_stopped)return;
 #if defined(NEXUS_TEST_VLESS_ABANDON) || defined(NEXUS_TEST_SS_ABANDON) || defined(NEXUS_TEST_TUNNEL_PROFILE) || defined(NEXUS_TEST_DNS_OWNER) || defined(NEXUS_TEST_FAKEIP_ABANDON)
         // Exercise member destruction with suspended tasks in the test target.
@@ -72,29 +89,22 @@ namespace relay {
         stop();
     }
     auto make_shared_io_context() -> std::expected<std::unique_ptr<io::io_context>, std::error_code> {
-        try {
-            return io::make_unique_io_context(io::should_use_uring(), io::unsafe_io_options());
-        } catch (std::system_error const& error) { return std::unexpected(error.code()); }
+        try { return io::make_unique_io_context(io::should_use_uring(), io::unsafe_io_options()); }
+        catch (std::system_error const& error) { return std::unexpected(error.code()); }
     }
     auto Server::create() -> std::expected<std::unique_ptr<Server>, std::error_code> {
-        try { return std::make_unique<Server>(); }
-        catch (std::system_error const& error) { return std::unexpected(error.code()); }
+        try { return std::make_unique<Server>(); } catch (std::system_error const& error) { return std::unexpected(error.code()); }
     }
     auto Server::create_routing_only() -> std::expected<std::unique_ptr<Server>, std::error_code> {
-        try { return std::make_unique<Server>(RoutingOnly{}); }
-        catch (std::system_error const& error) { return std::unexpected(error.code()); }
+        try { return std::make_unique<Server>(RoutingOnly{}); } catch (std::system_error const& error) { return std::unexpected(error.code()); }
     }
     auto Server::create_shared(io::io_context& external_context) -> std::expected<std::unique_ptr<Server>, std::error_code> {
-        try { return std::make_unique<Server>(external_context); }
-        catch (std::system_error const& error) { return std::unexpected(error.code()); }
+        try { return std::make_unique<Server>(external_context); } catch (std::system_error const& error) { return std::unexpected(error.code()); }
     }
-
     auto describe(FailureKind kind) noexcept -> std::string_view {
         switch (kind) {
-        case FailureKind::accept: return "accept failed";
-        case FailureKind::accept_task: return "accept task failed";
-        case FailureKind::worker: return "worker failed";
-        case FailureKind::transparent_udp: return "TPROXY UDP receive failed";
+        case FailureKind::accept: return "accept failed"; case FailureKind::accept_task: return "accept task failed";
+        case FailureKind::worker: return "worker failed"; case FailureKind::transparent_udp: return "TPROXY UDP receive failed";
         }
         return "unknown proxy failure";
     }
@@ -198,16 +208,10 @@ namespace relay {
     }
 
     auto Server::close_listener() noexcept -> void {
-        if (listener) listener->close();
-        if (listener_readiness) listener_readiness->close();
-        staged_listener.close();
-        unix_listener_cleanup=nullptr;
+        if (listener) listener->close(); if (listener_readiness) listener_readiness->close();
+        staged_listener.close(); unix_listener_cleanup=nullptr;
     }
-
-    auto Server::retire_acceptor() noexcept -> void {
-        accepting = false;
-        close_listener();
-    }
+    auto Server::retire_acceptor() noexcept -> void { accepting = false; close_listener(); }
 
     auto Server::begin_drain() noexcept -> void {
         if (drain_requested.exchange(true,std::memory_order_acq_rel)) return;
@@ -243,33 +247,23 @@ namespace relay {
         if (workers.empty()) return drain_complete.load(std::memory_order_acquire);
         return std::ranges::all_of(workers,[](auto const& worker) {return worker->drained();});
     }
-
     auto Server::set_memory_shed(std::shared_ptr<std::atomic_bool const> flag) noexcept -> void {
-        memory_shed=std::move(flag);
-        for (auto& w : workers) w->set_memory_shed(memory_shed);
+        memory_shed=std::move(flag); for (auto& w : workers) w->set_memory_shed(memory_shed);
     }
-
     auto Server::request_memory_reclaim(std::uint8_t level) noexcept -> void {
         if (!level) return;
         std::uint8_t cur=memory_reclaim_requested.load(std::memory_order_relaxed);
         while (cur<level && !memory_reclaim_requested.compare_exchange_weak(cur,level,std::memory_order_release)) {}
         for (auto& w : workers) w->request_memory_reclaim(level);
     }
-
     auto Server::request_network_change(std::shared_ptr<platform::network::Snapshot const> previous,
         std::shared_ptr<platform::network::Snapshot const> current) noexcept -> void {
         if (!current) return;
-        {
-            std::lock_guard lock(network_change_mutex);
-            if (!pending_net_prev) pending_net_prev = previous;
-            pending_net_curr = current;
-        }
+        { std::lock_guard lock(network_change_mutex); if (!pending_net_prev) pending_net_prev = previous; pending_net_curr = current; }
         for (auto& w : workers) w->request_network_change(previous, current);
     }
-
     auto Server::set_shadowsocks_dynamic_users(std::shared_ptr<ShadowsocksUserDirectory> users) noexcept -> void {
-        ss_dynamic_users=std::move(users);
-        for (auto& w : workers) w->set_shadowsocks_dynamic_users(ss_dynamic_users);
+        ss_dynamic_users=std::move(users); for (auto& w : workers) w->set_shadowsocks_dynamic_users(ss_dynamic_users);
     }
 
     auto Server::apply_memory_reclaim(std::uint8_t level, platform::network::Snapshot const* prev,
@@ -349,11 +343,17 @@ namespace relay {
 
     auto Server::poll(std::chrono::milliseconds maximum_wait) -> void {
         auto& state = *this;
-        if (!state.workers.empty()) { std::this_thread::sleep_for(std::clamp(maximum_wait,0ms,100ms)); return; }
-        auto wait = std::clamp(std::min(maximum_wait, state.prepare_poll()), 0ms, 250ms);
-        state.context.restart();
-        if (wait <= 0ms) (void)state.context.poll();
-        else (void)state.context.run_for(wait);
+        if (!state.workers.empty()) {
+            auto const wait = std::clamp(maximum_wait, 0ms, 100ms);
+            auto stop_wait = [](Server const* s) noexcept { return s->stopping.load(std::memory_order_acquire) || s->failed.load(std::memory_order_acquire); };
+            if (wait > 0ms && !stop_wait(&state)) run_bounded(state.context, wait, false, stop_wait, &state);
+            return;
+        }
+        auto const wait = std::clamp(std::min(maximum_wait, state.prepare_poll()), 0ms, 250ms);
+        bool const idle = state.sessions.empty() && !state.accept_task_active && state.active_probes.load(std::memory_order_acquire) == 0 &&
+                          (!state.running || state.drain_requested.load(std::memory_order_acquire));
+        if (wait <= 0ms || idle) { state.context.restart(); (void)state.context.poll(); }
+        else run_bounded(state.context, wait);
         state.finish_poll(Clock::now(), true);
     }
 
@@ -444,7 +444,7 @@ namespace relay {
                     state.context.restart(); auto const ran = state.context.run_one_until(deadline);
                     if (Clock::now() >= deadline) break;
                     if (self_drained()) { state.context.restart(); if (Clock::now() >= deadline) break; if (!state.context.poll_one() && state.context.stopped()) { context_quiesced = true; break; } }
-                    if (!ran && state.context.stopped()) std::this_thread::sleep_for(1ms);
+                    if (!ran && state.context.stopped()) run_bounded(state.context, 1ms, true);
                 }
             } else {
                 while (!self_drained() && Clock::now() < deadline) {
@@ -480,21 +480,17 @@ namespace relay {
         try {
             while (!stopping.load(std::memory_order_relaxed)) {
                 if (drain_requested.load(std::memory_order_acquire)) ptr->begin_drain();
-                auto const wait = ptr->drain_requested.load(std::memory_order_relaxed) ? 20ms :
-                                  ptr->sessions.empty() ? 200ms : 100ms;
+                auto const wait = ptr->drain_requested.load(std::memory_order_relaxed) ? 20ms : (ptr->sessions.empty() ? 200ms : 100ms);
                 ptr->poll(wait);
                 if (!ptr->running) {
                     record_failure(ptr->get_failure().value_or(RuntimeFailure{FailureKind::worker, {}}));
-                    failed = true;
-                    stopping = true;
+                    failed = true; stopping = true; context.stop();
                 }
             }
             ptr->stop();
         } catch (...) {
             try { record_failure({FailureKind::worker, {}}); } catch (...) {}
-            failed = true;
-            stopping = true;
-            ptr->stop();
+            failed = true; stopping = true; context.stop(); ptr->stop();
         }
     }
 }
