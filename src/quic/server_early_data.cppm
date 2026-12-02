@@ -24,47 +24,58 @@ import tls.transcript;
 import ngtcp2;
 
 export namespace quic {
-    // Bounded server ticket store with per-ticket cipher suite tracking and
-    // single-use 0-RTT anti-replay detection. Single-executor owned.
+    // Thread-safe bounded server ticket store with per-ticket cipher suite tracking
+    // and atomic single-use 0-RTT anti-replay consumption across listener workers.
     template<std::size_t Capacity = 64>
     class EarlyDataTicketStore {
+        mutable std::mutex mu_;
         tls::ServerTicketStore<Capacity> store_;
         std::deque<std::pair<std::array<std::uint8_t, 32>, std::uint16_t>> suites_;
         std::deque<std::array<std::uint8_t, 32>> used_early_;
         static constexpr std::size_t max_suites = Capacity * 2;
         static constexpr std::size_t max_replay = Capacity * 4;
-    public:
-        [[nodiscard]] auto size() const noexcept -> std::size_t { return store_.size(); }
-        auto clear() noexcept -> void { store_.clear(); suites_.clear(); used_early_.clear(); }
-        [[nodiscard]] auto contains(std::span<std::uint8_t const> identity) const noexcept -> bool {
-            return store_.contains(identity);
+        auto consume_locked(std::span<std::uint8_t const> id) -> bool {
+            for (auto const& used : used_early_) if (std::ranges::equal(used, id)) return false;
+            if (used_early_.size() >= max_replay) used_early_.pop_front();
+            std::array<std::uint8_t, 32> copy{}; std::ranges::copy(id, copy.begin());
+            used_early_.push_back(copy); return true;
         }
-        [[nodiscard]] auto find(std::span<std::uint8_t const> identity, tls::ServerTicketBinding const& binding,
-            crypto::Hash hash, std::uint64_t now) -> std::optional<tls::PskOfferView> {
-            return store_.find(identity, binding, hash, now);
-        }
-        [[nodiscard]] auto publish(tls::ServerTicketEntry&& entry, std::uint64_t now) -> bool {
-            return store_.publish(std::move(entry), now);
-        }
-        auto record_suite(std::array<std::uint8_t, 32> const& id, std::uint16_t suite) -> void {
+        auto record_suite_locked(std::array<std::uint8_t, 32> const& id, std::uint16_t suite) -> void {
             if (suites_.size() >= max_suites) suites_.pop_front();
             suites_.emplace_back(id, suite);
         }
+        auto find_suite_locked(std::span<std::uint8_t const> id) const noexcept -> std::optional<std::uint16_t> {
+            for (auto it = suites_.rbegin(); it != suites_.rend(); ++it) if (std::ranges::equal(it->first, id)) return it->second;
+            return {};
+        }
+    public:
+        [[nodiscard]] auto size() const noexcept -> std::size_t { std::lock_guard lk(mu_); return store_.size(); }
+        auto clear() noexcept -> void { std::lock_guard lk(mu_); store_.clear(); suites_.clear(); used_early_.clear(); }
+        [[nodiscard]] auto contains(std::span<std::uint8_t const> identity) const noexcept -> bool { std::lock_guard lk(mu_); return store_.contains(identity); }
+        [[nodiscard]] auto find_copy(std::span<std::uint8_t const> identity, tls::ServerTicketBinding const& binding,
+            crypto::Hash hash, std::uint64_t now) -> std::optional<tls::Secret> {
+            std::lock_guard lk(mu_);
+            auto m = store_.find(identity, binding, hash, now);
+            return m ? std::optional<tls::Secret>(std::in_place, crypto::Bytes(m->secret.begin(), m->secret.end())) : std::nullopt;
+        }
+        [[nodiscard]] auto publish(tls::ServerTicketEntry&& entry, std::uint64_t now) -> bool { std::lock_guard lk(mu_); return store_.publish(std::move(entry), now); }
+        [[nodiscard]] auto publish_with_suite(tls::ServerTicketEntry&& entry, std::uint64_t now, std::uint16_t suite) -> bool {
+            std::lock_guard lk(mu_); auto const id = entry.identity;
+            if (!store_.publish(std::move(entry), now)) return false;
+            record_suite_locked(id, suite); return true;
+        }
+        auto record_suite(std::array<std::uint8_t, 32> const& id, std::uint16_t suite) -> void { std::lock_guard lk(mu_); record_suite_locked(id, suite); }
         [[nodiscard]] auto ticket_suite(std::span<std::uint8_t const> id) const noexcept -> std::optional<std::uint16_t> {
             if (id.size() != 32) return {};
-            for (auto it = suites_.rbegin(); it != suites_.rend(); ++it)
-                if (std::ranges::equal(it->first, id)) return it->second;
-            return {};
+            std::lock_guard lk(mu_); return find_suite_locked(id);
         }
         [[nodiscard]] auto try_consume_early(std::span<std::uint8_t const> id) -> bool {
             if (id.size() != 32) return false;
-            for (auto const& used : used_early_)
-                if (std::ranges::equal(used, id)) return false;
-            if (used_early_.size() >= max_replay) used_early_.pop_front();
-            std::array<std::uint8_t, 32> copy{};
-            std::ranges::copy(id, copy.begin());
-            used_early_.push_back(copy);
-            return true;
+            std::lock_guard lk(mu_); return consume_locked(id);
+        }
+        [[nodiscard]] auto try_consume_early_for_suite(std::span<std::uint8_t const> id, std::uint16_t suite) -> bool {
+            if (id.size() != 32) return false;
+            std::lock_guard lk(mu_); return find_suite_locked(id) == suite && consume_locked(id);
         }
     };
 
@@ -115,7 +126,7 @@ export namespace quic {
                 auto hash = tls::psk_cipher_hash(suite);
                 if (parsed && hash && !parsed->entries.empty()) {
                     auto id = parsed->entries.front().identity;
-                    if (store_.ticket_suite(id) == suite && store_.try_consume_early(id)) {
+                    if (store_.try_consume_early_for_suite(id, suite)) {
                         auto early = tls::early_secret(*hash, **psk);
                         auto ch_hash = crypto::digest(*hash, wire);
                         if (early && ch_hash) {
@@ -377,9 +388,10 @@ export namespace quic {
         EarlyDataTlsServer(EarlyDataTlsServer const&) = delete;
         auto operator=(EarlyDataTlsServer const&) -> EarlyDataTlsServer& = delete;
 
-        [[nodiscard]] static auto create(tls::ServerCredential const& credential, std::string_view alpn,
-            Store& store, bool early_allowed = true, std::span<std::uint8_t const> application_scope = {},
-            std::shared_ptr<tls::EchServerKeys const> ech_keys = {})
+        template<class Cred>
+        [[nodiscard]] static auto create_impl(Cred&& credential, std::string_view alpn,
+            Store& store, bool early_allowed, std::span<std::uint8_t const> application_scope,
+            std::shared_ptr<tls::EchServerKeys const> ech_keys)
             -> std::expected<std::unique_ptr<EarlyDataTlsServer>, tls::PskError> {
             if (alpn.empty() || alpn.size() > 255) return std::unexpected(tls::PskError::invalid_input);
             auto scope = detail::resumption_scope(application_scope);
@@ -387,28 +399,25 @@ export namespace quic {
             auto binding = tls::make_server_ticket_binding(credential,
                 std::span(reinterpret_cast<std::uint8_t const*>(alpn.data()), alpn.size()), *scope);
             if (!binding) return std::unexpected(binding.error());
-            return std::make_unique<EarlyDataTlsServer>(credential, alpn, store, std::move(*binding), early_allowed, std::move(ech_keys));
+            return std::make_unique<EarlyDataTlsServer>(std::forward<Cred>(credential), alpn, store, std::move(*binding), early_allowed, std::move(ech_keys));
         }
-        [[nodiscard]] static auto create(tls::ServerCredential&& credential, std::string_view alpn,
-            Store& store, bool early_allowed = true, std::span<std::uint8_t const> application_scope = {},
-            std::shared_ptr<tls::EchServerKeys const> ech_keys = {})
+        [[nodiscard]] static auto create(tls::ServerCredential const& credential, std::string_view alpn, Store& store,
+            bool early_allowed = true, std::span<std::uint8_t const> application_scope = {}, std::shared_ptr<tls::EchServerKeys const> ech_keys = {})
             -> std::expected<std::unique_ptr<EarlyDataTlsServer>, tls::PskError> {
-            if (alpn.empty() || alpn.size() > 255) return std::unexpected(tls::PskError::invalid_input);
-            auto scope = detail::resumption_scope(application_scope);
-            if (!scope) return std::unexpected(scope.error());
-            auto binding = tls::make_server_ticket_binding(credential,
-                std::span(reinterpret_cast<std::uint8_t const*>(alpn.data()), alpn.size()), *scope);
-            if (!binding) return std::unexpected(binding.error());
-            return std::make_unique<EarlyDataTlsServer>(std::move(credential), alpn, store, std::move(*binding), early_allowed, std::move(ech_keys));
+            return create_impl(credential, alpn, store, early_allowed, application_scope, std::move(ech_keys));
         }
-        [[nodiscard]] static auto create(std::shared_ptr<tls::AtomicServerCredential> const& atomic, std::string_view alpn,
-            Store& store, bool early_allowed = true, std::span<std::uint8_t const> application_scope = {},
-            std::shared_ptr<tls::EchServerKeys const> ech_keys = {})
+        [[nodiscard]] static auto create(tls::ServerCredential&& credential, std::string_view alpn, Store& store,
+            bool early_allowed = true, std::span<std::uint8_t const> application_scope = {}, std::shared_ptr<tls::EchServerKeys const> ech_keys = {})
+            -> std::expected<std::unique_ptr<EarlyDataTlsServer>, tls::PskError> {
+            return create_impl(std::move(credential), alpn, store, early_allowed, application_scope, std::move(ech_keys));
+        }
+        [[nodiscard]] static auto create(std::shared_ptr<tls::AtomicServerCredential> const& atomic, std::string_view alpn, Store& store,
+            bool early_allowed = true, std::span<std::uint8_t const> application_scope = {}, std::shared_ptr<tls::EchServerKeys const> ech_keys = {})
             -> std::expected<std::unique_ptr<EarlyDataTlsServer>, tls::PskError> {
             if (!atomic) return std::unexpected(tls::PskError::invalid_input);
             auto cloned = atomic->clone_current();
-            if (!cloned) return std::unexpected(tls::PskError::invalid_input);
-            return create(std::move(*cloned), alpn, store, early_allowed, application_scope, std::move(ech_keys));
+            return cloned ? create_impl(std::move(*cloned), alpn, store, early_allowed, application_scope, std::move(ech_keys))
+                          : std::unexpected(tls::PskError::invalid_input);
         }
 
         auto complete() const noexcept -> bool { return state_ == State::complete; }
@@ -474,18 +483,13 @@ export namespace quic {
                 if (!ticket) return false;
                 auto raw = ticket->body();
                 if (raw.size() != 53 || raw[17] != 0 || raw[18] != 32 || raw[51] != 0 || raw[52] != 0) return false;
-                std::array<std::uint8_t, 32> id{};
-                std::ranges::copy(raw.subspan(19, 32), id.begin());
                 crypto::Bytes body(raw.begin(), raw.end());
-                if (early_allowed_) {
-                    body[51] = 0; body[52] = 8;
-                    body.insert(body.end(), {0, 42, 0, 4, 255, 255, 255, 255});
-                }
+                if (early_allowed_) { body[51] = 0; body[52] = 8; body.insert(body.end(), {0, 42, 0, 4, 255, 255, 255, 255}); }
                 auto encoded = tls::HandshakeDecoder::encode(4, body);
                 if (!encoded) return false;
                 if (connection.submit_crypto(ngtcp2::NGTCP2_ENCRYPTION_LEVEL_1RTT, *encoded)) return false;
-                if (!ticket->publish(store_, Clock::now())) return false;
-                store_.record_suite(id, cipher_suite_);
+                struct Pub { Store& s; std::uint16_t cs; auto publish(tls::ServerTicketEntry&& e, std::uint64_t now) -> bool { return s.publish_with_suite(std::move(e), now, cs); } } pub{store_, cipher_suite_};
+                if (!ticket->publish(pub, Clock::now())) return false;
             }
             return true;
         }

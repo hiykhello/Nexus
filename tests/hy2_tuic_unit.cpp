@@ -7,11 +7,27 @@
 #include <boost/corosio/tcp_socket.hpp>
 import std;
 import config;
+import crypto;
 import hysteria2.salamander;
 import hysteria2.transport_options;
 import net.datagram_driver;
+import ngtcp2;
 import quic.datagram_port;
+import quic.datagram_session;
+import quic.retry_admission;
+import quic.server_early_data;
+import quic.tls_server;
+import quic.transport_memory;
 import relay.hysteria2_masquerade;
+import tls.fingerprint;
+import tls.psk;
+import tls.psk_server_policy;
+import tls.schedule;
+import tls.server_credential;
+import tuic.application;
+import tuic.client;
+import tuic.transport_options;
+import tuic.wire;
 import capy;
 import corosio;
 
@@ -40,6 +56,9 @@ namespace {
         std::ofstream(out.key) << "dummy\n";
         std::ofstream(out.pass) << "test-secret-pass\n";
         std::ofstream(out.uuid) << "b7c2f3e8-1d44-4a5b-9e6c-0a1b2c3d4e5f\n";
+        auto priv = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
+        std::filesystem::permissions(out.pass, priv, std::filesystem::perm_options::replace);
+        std::filesystem::permissions(out.uuid, priv, std::filesystem::perm_options::replace);
         return out;
     }
 
@@ -186,19 +205,181 @@ routing {{ final "tuic-out" }}
 
     struct CidStubFactory {
         using Session = CidStubSession;
-        auto admit(auto const&, io::endpoint const&, net::DatagramClock::time_point) noexcept -> bool { return false; }
-        auto create(auto, auto&, std::span<std::uint8_t const>, auto const&, io::endpoint const&, net::DatagramClock::time_point) noexcept -> std::expected<Session*, int> { return std::unexpected(-1); }
+        std::vector<std::uint8_t> seen_cid0;
+        auto admit(auto const&, io::endpoint const&, net::DatagramClock::time_point) noexcept -> bool { return true; }
+        auto create(auto, auto&, std::span<std::uint8_t const> source, auto const&, io::endpoint const&, net::DatagramClock::time_point) noexcept -> std::expected<Session*, int> {
+            if (!source.empty()) seen_cid0.push_back(source[0]);
+            return std::unexpected(-1);
+        }
         auto application_drained(auto, Session const&) const noexcept -> bool { return true; }
         auto failed(auto, int) noexcept -> void {}
         auto destroy(auto, Session&) noexcept -> void {}
     };
 
+    auto make_quic_v1_initial(std::uint8_t seed) -> std::array<std::uint8_t, 1200> {
+        std::array<std::uint8_t, 1200> pkt{};
+        pkt[0] = 0xc3; // Long header, Fixed=1, Initial, 4-byte PN
+        pkt[4] = 0x01; // QUIC v1 (0x00000001)
+        pkt[5] = 8;    // DCID length
+        for (std::size_t i = 0; i < 8; ++i) pkt[6 + i] = static_cast<std::uint8_t>(seed + i);
+        pkt[14] = 8;   // SCID length
+        for (std::size_t i = 0; i < 8; ++i) pkt[15 + i] = static_cast<std::uint8_t>(0xa0 + seed + i);
+        pkt[23] = 0;   // Token length = 0
+        std::uint16_t const rem = static_cast<std::uint16_t>(pkt.size() - 26); // 1174
+        pkt[24] = static_cast<std::uint8_t>(0x40 | (rem >> 8));
+        pkt[25] = static_cast<std::uint8_t>(rem & 0xff);
+        return pkt;
+    }
+
     auto test_cid_worker_count_256() -> int {
-        // Verify DatagramPort::set_cid_worker(255, 256) compiles with uint16_t count (R1A-M5).
+        // F3-L1: exact member-function type (no uint16_t->uint8_t narrowing) + observed worker-255 CID prefix.
         CidStubFactory fac;
-        quic::DatagramPort<CidStubFactory, 2, 4, 8, false> port(fac);
+        using Port = quic::DatagramPort<CidStubFactory, 2, 4, 8, false>;
+        static_assert(std::same_as<decltype(&Port::set_cid_worker), void (Port::*)(std::uint8_t, std::uint16_t) noexcept>);
+        static_assert(std::same_as<decltype(&quic::RetryAdmission<8>::set_cid_worker), void (quic::RetryAdmission<8>::*)(std::uint8_t, std::uint16_t) noexcept>);
+        Port port(fac);
         port.set_cid_worker(255, 256);
-        static_assert(std::is_invocable_v<decltype(&decltype(port)::set_cid_worker), decltype(port)&, std::uint8_t, std::uint16_t>);
+        auto const now = net::DatagramClock::now();
+        io::endpoint const peer{io::ipv4_address::loopback(), 40000};
+        for (std::uint8_t i = 0; i < 16; ++i) {
+            auto pkt = make_quic_v1_initial(static_cast<std::uint8_t>(i + 1));
+            if (!port.receive(peer, pkt, now)) return 36;
+        }
+        if (fac.seen_cid0.size() != 16 || port.size() != 0) return 37;
+        for (auto b : fac.seen_cid0) if (b != 255) return 38;
+
+        quic::RetryAdmission<8> retry;
+        if (!retry.initialize()) return 39;
+        retry.set_cid_worker(255, 256);
+        for (std::uint8_t i = 0; i < 4; ++i) {
+            auto pkt = make_quic_v1_initial(static_cast<std::uint8_t>(0x40 + i));
+            ngtcp2::ngtcp2_pkt_hd hd{};
+            if (ngtcp2::ngtcp2_accept(&hd, pkt.data(), pkt.size()) != 0) return 39;
+            if (!retry.inspect(hd, peer, now, pkt.size())) return 39;
+            std::array<std::uint8_t, 256> out{};
+            auto r = retry.output(out, now);
+            if (!r || !*r) return 39;
+            ngtcp2::ngtcp2_version_cid vc{};
+            if (ngtcp2::ngtcp2_pkt_decode_version_cid(&vc, out.data(), (*r)->size, 8) != 0 || vc.scidlen < 1 || vc.scid[0] != 255) return 39;
+            if (!retry.transmitted((*r)->token, now)) return 39;
+        }
+        return 0;
+    }
+
+    struct DeadlineHooks {
+        auto changed() noexcept -> void {}
+        auto authenticated(std::size_t) -> void {}
+        auto connect_stream(tuic::StreamHandle, tuic::TargetAddress const&) -> void {}
+        auto udp_packet(tuic::IncomingUdpPacket) -> void {}
+        auto udp_dissociate(std::uint16_t) -> void {}
+        auto transport_closed() noexcept -> void {}
+        auto add_connection_id(ngtcp2::ngtcp2_cid const&, ngtcp2::ngtcp2_stateless_reset_token const&) noexcept -> int { return 0; }
+        auto remove_connection_id(ngtcp2::ngtcp2_cid const&) noexcept -> int { return 0; }
+    };
+
+    auto test_tuic_auth_deadline_on_receive(TempDir const& tmp) -> int {
+        auto cert_p = (tmp.dir / "m1_cert.pem").string(), key_p = (tmp.dir / "m1_key.pem").string();
+        auto cmd = std::format(
+            "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes "
+            "-keyout '{}' -out '{}' -subj /CN=localhost -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -days 1 >/dev/null 2>&1",
+            key_p, cert_p);
+        if (std::system(cmd.c_str()) != 0) return 70;
+        auto read_all = [](std::string const& p) { std::ifstream f(p, std::ios::binary); return ::crypto::Bytes(std::istreambuf_iterator<char>(f), {}); };
+        auto cert = read_all(cert_p), key = read_all(key_p);
+        auto cred = tls::ServerCredential::create_file_contents(cert, key);
+        ::crypto::cleanse(key);
+        if (!cred) return 71;
+        auto uuid = tuic::parse_uuid("b7c2f3e8-1d44-4a5b-9e6c-0a1b2c3d4e5f");
+        if (!uuid) return 72;
+        std::array<tuic::UserCredential, 1> users{tuic::UserCredential{*uuid, "test-secret-pass", "u1"}};
+        auto prof = tuic::ClientProfile::load("localhost", cert_p, tmp.uuid, tmp.pass, 0x001d, false, {}, tls::Fingerprint::native);
+        if (!prof) return 73;
+
+        auto run_case = [&](std::chrono::milliseconds delay_before_auth, bool expect_ok) -> int {
+            io::endpoint const srv_ep{io::ipv4_address::loopback(), 8443}, cli_ep{io::ipv4_address::loopback(), 44444};
+            auto c_tls = (*prof)->tls_client(srv_ep); if (!c_tls) return 74;
+            quic::TlsServer s_tls(*cred, "h3");
+            DeadlineHooks c_hooks, s_hooks;
+            using CApp = tuic::Application<tuic::ClientProfile::Tls, DeadlineHooks>;
+            using SApp = tuic::Application<quic::TlsServer, DeadlineHooks>;
+            quic::NativeTransportMemory<> c_mem(2 * 1024 * 1024), s_mem(2 * 1024 * 1024);
+            CApp c_app(**c_tls, c_hooks, *uuid, "test-secret-pass");
+            SApp s_app(s_tls, s_hooks, users);
+            quic::DatagramSession<tuic::ClientProfile::Tls, CApp> c_sess(**c_tls, c_app, cli_ep);
+            quic::DatagramSession<quic::TlsServer, SApp> s_sess(s_tls, s_app, srv_ep);
+            struct SessCleanup { decltype(c_sess)& c; decltype(s_sess)& s; ~SessCleanup() { c.request_stop(); c.stop(); c.drain(); s.request_stop(); s.stop(); s.drain(); } } cleanup{c_sess, s_sess};
+            ngtcp2::ngtcp2_settings cst{}, sst{}; ngtcp2::ngtcp2_transport_params cpm{}, spm{};
+            tuic::apply_tuic_quic_config({}, 16, 32768, cst, cpm, false); tuic::apply_tuic_quic_config({}, 16, 32768, sst, spm, true);
+            std::array<std::uint8_t, 8> csc{1,2,3,4,5,6,7,8}, ssc{9,10,11,12,13,14,15,16}, init_dc{21,22,23,24,25,26,27,28};
+            ngtcp2::ngtcp2_cid c_scid{}, c_dcid{}, s_scid{};
+            ngtcp2::ngtcp2_cid_init(&c_scid, csc.data(), csc.size()); ngtcp2::ngtcp2_cid_init(&c_dcid, init_dc.data(), init_dc.size()); ngtcp2::ngtcp2_cid_init(&s_scid, ssc.data(), ssc.size());
+            auto const t0 = net::DatagramClock::now();
+            auto const t0_ns = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count());
+            spm.original_dcid = c_dcid; spm.original_dcid_present = 1;
+            if (c_sess.start(false, c_dcid, c_scid, srv_ep, cst, cpm, c_mem.transport(), t0) || s_sess.start(true, c_scid, s_scid, cli_ep, sst, spm, s_mem.transport(), t0)) return 75;
+            s_app.set_auth_timeout(std::chrono::milliseconds(100), t0_ns, std::chrono::milliseconds(100));
+            std::array<std::uint8_t, 1500> buf{};
+            auto drain_out = [&](auto& sess, auto t) {
+                std::vector<std::vector<std::uint8_t>> pkts;
+                for (int k = 0; k < 16; ++k) {
+                    auto out = sess.output(buf, t); if (!out || !*out) break;
+                    pkts.emplace_back(buf.begin(), buf.begin() + static_cast<std::ptrdiff_t>((*out)->size));
+                    (void)sess.transmitted((*out)->token, t);
+                }
+                return pkts;
+            };
+            std::vector<std::vector<std::uint8_t>> held_auth;
+            for (int round = 0; round < 8 && held_auth.empty(); ++round) {
+                for (auto const& p : drain_out(c_sess, t0)) if (!s_sess.receive(cli_ep, p, t0)) return 77;
+                for (auto const& p : drain_out(s_sess, t0)) if (!c_sess.receive(srv_ep, p, t0)) return 78;
+                if (c_app.authenticated()) {
+                    held_auth = drain_out(c_sess, t0);
+                    auto more = drain_out(c_sess, t0 + std::chrono::milliseconds(5));
+                    held_auth.insert(held_auth.end(), more.begin(), more.end());
+                }
+            }
+            if (held_auth.empty() || s_app.authenticated() || s_app.auth_failed()) return 79;
+            // Deliver valid Authenticate packet directly to receive() at t0 + delay WITHOUT calling expire().
+            auto const t_rx = t0 + delay_before_auth;
+            bool rx_failed = false;
+            for (auto const& p : held_auth) if (!s_sess.receive(cli_ep, p, t_rx)) { rx_failed = true; break; }
+            if (expect_ok) return (!rx_failed && s_app.authenticated() && !s_app.auth_failed()) ? 0 : 80;
+            return (rx_failed && !s_app.authenticated() && s_app.auth_failed()) ? 0 : 81;
+        };
+        if (int r = run_case(std::chrono::milliseconds(20), true); r) return r;
+        if (int r = run_case(std::chrono::milliseconds(250), false); r) return r;
+        return 0;
+    }
+
+    auto test_early_data_ticket_store_concurrency() -> int {
+        // F3-M4: thread-safe shared EarlyDataTicketStore lookup & single-use atomic replay consumption.
+        quic::EarlyDataTicketStore<64> store;
+        tls::ServerTicketBinding binding{::crypto::Bytes{'l'}, ::crypto::Bytes{'h', '3'}, {}};
+        std::vector<std::array<std::uint8_t, 32>> ids;
+        for (std::uint8_t i = 0; i < 32; ++i) {
+            std::array<std::uint8_t, 32> id{}; id[0] = i; id[31] = static_cast<std::uint8_t>(i ^ 0x5a);
+            ::crypto::Bytes sec(32, static_cast<std::uint8_t>(0x10 + i));
+            tls::ServerTicketEntry entry{tls::Secret(std::move(sec)), id, binding, ::crypto::Hash::sha256, 1000, 3600};
+            if (!store.publish_with_suite(std::move(entry), 1000, 0x1301)) return 90;
+            ids.push_back(id);
+        }
+        std::array<std::atomic<int>, 32> wins{};
+        std::atomic<bool> copy_ok{true};
+        std::vector<std::jthread> workers;
+        for (int t = 0; t < 8; ++t) {
+            workers.emplace_back([&] {
+                for (std::size_t i = 0; i < ids.size(); ++i) {
+                    auto copied = store.find_copy(ids[i], binding, ::crypto::Hash::sha256, 2000);
+                    if (!copied || copied->view().size() != 32 || copied->view()[0] != static_cast<std::uint8_t>(0x10 + i))
+                        copy_ok.store(false, std::memory_order_relaxed);
+                    if (store.try_consume_early_for_suite(ids[i], 0x1302)) copy_ok.store(false, std::memory_order_relaxed);
+                    if (store.try_consume_early_for_suite(ids[i], 0x1301)) wins[i].fetch_add(1, std::memory_order_relaxed);
+                }
+            });
+        }
+        workers.clear();
+        if (!copy_ok.load()) return 91;
+        for (std::size_t i = 0; i < ids.size(); ++i) if (wins[i].load() != 1) return 92;
         return 0;
     }
 
@@ -298,6 +479,8 @@ auto main() -> int {
     if (int r = test_kdl_configs(*tmp); r) { std::println("KDL config test failed: {}", r); return r; }
     if (int r = test_hop_jitter(); r) { std::println("Hop jitter test failed: {}", r); return r; }
     if (int r = test_cid_worker_count_256(); r) { std::println("CID worker 256 test failed: {}", r); return r; }
+    if (int r = test_tuic_auth_deadline_on_receive(*tmp); r) { std::println("TUIC auth deadline receive test failed: {}", r); return r; }
+    if (int r = test_early_data_ticket_store_concurrency(); r) { std::println("EarlyDataTicketStore concurrency test failed: {}", r); return r; }
     if (int r = test_masquerade_unit(*tmp); r) { std::println("Masquerade unit test failed: {}", r); return r; }
     std::println("Wave 31 Track 31D unit tests (KDL configs, hop-interval-max-ms jitter, masquerade string/file/proxy) passed");
     return 0;

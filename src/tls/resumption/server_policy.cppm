@@ -116,7 +116,7 @@ export namespace tls {
         enum class State { initial,keys,master,complete,taken,failed } state_=State::initial;
         Store& store_;
         ServerTicketBinding binding_;
-        std::optional<Secret> master_,resumption_;
+        std::optional<Secret> master_,resumption_,selected_psk_;
         crypto::Hash hash_=crypto::Hash::sha256;
         std::optional<std::uint16_t> selected_;
     public:
@@ -127,8 +127,8 @@ export namespace tls {
         auto operator=(PskServerPolicy const&) -> PskServerPolicy& = delete;
         PskServerPolicy(PskServerPolicy&& other) noexcept
             : state_(std::exchange(other.state_,State::failed)),store_(other.store_),binding_(std::move(other.binding_)),master_(std::move(other.master_)),
-              resumption_(std::move(other.resumption_)),hash_(other.hash_),selected_(other.selected_) {}
-        auto cancel() noexcept -> void {master_.reset();resumption_.reset();selected_.reset();state_=State::failed;}
+              resumption_(std::move(other.resumption_)),selected_psk_(std::move(other.selected_psk_)),hash_(other.hash_),selected_(other.selected_) {}
+        auto cancel() noexcept -> void {master_.reset();resumption_.reset();selected_psk_.reset();selected_.reset();state_=State::failed;}
         [[nodiscard]] auto selected() const noexcept -> bool {return selected_.has_value();}
         [[nodiscard]] auto selected_index() const noexcept -> std::optional<std::uint16_t> {return selected_;}
         [[nodiscard]] auto binding() const noexcept -> ServerTicketBinding const& {return binding_;}
@@ -149,16 +149,26 @@ export namespace tls {
             if (wire.size()<extension->data.size()+4 || !std::ranges::equal(wire.last(extension->data.size()),extension->data))return std::unexpected(PskError::invalid_offer);
             auto prefix=wire.first(wire.size()-extension->data.size()+parsed->prefix_size);
             for(std::size_t i=0;i<parsed->entries.size();++i) {
-                auto const& offered=parsed->entries[i];auto material=store_.find(offered.identity,binding_,*hash,Clock::now());if (!material)continue;
-                auto value=psk_binder(*material,prefix,first,retry);if (!value)return std::unexpected(value.error());
-                if (!crypto::constant_time_equal(value->view(),offered.binder))return std::unexpected(PskError::invalid_selection);
-                selected_=static_cast<std::uint16_t>(i);state_=State::keys;return std::optional<std::span<std::uint8_t const>>(material->secret);
+                auto const& offered=parsed->entries[i];
+                if constexpr (requires { store_.find_copy(offered.identity,binding_,*hash,Clock::now()); }) {
+                    auto secret=store_.find_copy(offered.identity,binding_,*hash,Clock::now());if (!secret)continue;
+                    PskOfferView view{offered.identity,secret->view(),*hash,PskKind::resumption,0};
+                    auto value=psk_binder(view,prefix,first,retry);if (!value)return std::unexpected(value.error());
+                    if (!crypto::constant_time_equal(value->view(),offered.binder))return std::unexpected(PskError::invalid_selection);
+                    selected_psk_.emplace(std::move(*secret));
+                    selected_=static_cast<std::uint16_t>(i);state_=State::keys;return std::optional<std::span<std::uint8_t const>>(selected_psk_->view());
+                } else {
+                    auto material=store_.find(offered.identity,binding_,*hash,Clock::now());if (!material)continue;
+                    auto value=psk_binder(*material,prefix,first,retry);if (!value)return std::unexpected(value.error());
+                    if (!crypto::constant_time_equal(value->view(),offered.binder))return std::unexpected(PskError::invalid_selection);
+                    selected_=static_cast<std::uint16_t>(i);state_=State::keys;return std::optional<std::span<std::uint8_t const>>(material->secret);
+                }
             }
             state_=State::keys;return std::optional<std::span<std::uint8_t const>>{};
         }
         auto retain_master(Secret&& master,crypto::Hash hash) -> std::expected<void,PskError> {
             if (state_!=State::keys || hash!=hash_ || master.view().size()!=psk_hash_size(hash))return std::unexpected(PskError::invalid_state);
-            master_.emplace(std::move(master));state_=State::master;return {};
+            selected_psk_.reset();master_.emplace(std::move(master));state_=State::master;return {};
         }
         auto client_finished(std::span<std::uint8_t const> transcript_hash) -> std::expected<void,PskError> {
             if (state_!=State::master || !master_ || transcript_hash.size()!=psk_hash_size(hash_))return std::unexpected(PskError::invalid_state);

@@ -152,42 +152,13 @@ export namespace tuic {
             return 0;
         }
 
+        auto flush_one_stream(StreamState& s, std::span<std::uint8_t> out, std::uint64_t now,
+            ngtcp2::ngtcp2_path* path, std::optional<std::size_t> budget) -> std::expected<std::size_t, int> {
+            return detail::UniInput::flush_one_stream(*this, s, out, now, path, budget);
+        }
         auto flush_stream(std::span<std::uint8_t> out, std::uint64_t now, ngtcp2::ngtcp2_path* path)
             -> std::expected<std::size_t, int> {
-            if (!active_count_) return 0;
-            std::size_t pos = cursor_ % active_count_;
-            for (std::size_t step = 0; step < active_count_; ++step) {
-                auto idx = active_slots_[pos];
-                if (++pos == active_count_) pos = 0;
-                auto& opt = streams_[idx];
-                if (!opt || opt->released || opt->needs_reopen || opt->id < 0) continue;
-                auto& s = *opt;
-                auto pending=s.tx.pending();
-                auto need_fin=s.local_fin && !s.fin_queued && !pending;
-                if (!pending && !need_fin) continue;
-                auto segments=s.tx.view();
-                std::array<ngtcp2::ngtcp2_vec,2> vectors{};
-                std::size_t count=0;
-                for (auto bytes : segments)
-                    if (!bytes.empty()) vectors[count++]={const_cast<std::uint8_t*>(bytes.data()),bytes.size()};
-                auto send_fin=s.local_fin && s.tx.view_reaches_end();
-                auto nwritten=transport_->write_stream(out,path,nullptr,s.id,std::span(vectors).first(count),send_fin,now);
-                if (!nwritten) {
-                    if (nwritten.error() == ngtcp2::err_stream_data_blocked) continue;
-                    return std::unexpected(nwritten.error());
-                }
-                if (nwritten->stream_bytes>0) s.tx.submit(static_cast<std::size_t>(nwritten->stream_bytes));
-                if (send_fin && !s.tx.pending() && nwritten->stream_bytes>=0) {
-                    s.fin_queued = true;
-                    if (!server_ && s.id == auth_stream_id_) auth_flushed_ = true;
-                }
-                if (nwritten->packet_bytes) {
-                    cursor_ = pos;
-                    signal();
-                    return nwritten->packet_bytes;
-                }
-            }
-            return 0;
+            return detail::UniInput::flush_stream(*this, out, now, path);
         }
 
     public:
@@ -212,10 +183,16 @@ export namespace tuic {
             if (!server_ || authenticated_ || !auth_deadline_ns_) return std::nullopt;
             return std::chrono::steady_clock::time_point(std::chrono::nanoseconds(auth_deadline_ns_));
         }
+        [[nodiscard]] auto auth_expired() const noexcept -> bool {
+            return server_ && !authenticated_ && auth_deadline_ns_ != 0 && time_ >= auth_deadline_ns_;
+        }
+        auto fail_auth_if_expired() noexcept -> bool {
+            if (!auth_expired()) return false;
+            auth_failed_ = true; early_datagrams_.clear(); early_.server_early_uni_packets.clear(); return true;
+        }
         auto expire(std::uint64_t now_ns) noexcept -> int {
             time_ = now_ns;
-            if (server_ && !authenticated_ && auth_deadline_ns_ && now_ns >= auth_deadline_ns_) { auth_failed_ = true; return ngtcp2::err_callback_failure; }
-            return 0;
+            return fail_auth_if_expired() ? ngtcp2::err_callback_failure : 0;
         }
         auto stamp_connection_id(std::span<std::uint8_t> cid) noexcept -> void {
             if constexpr (requires { hooks_.stamp_connection_id(cid); }) hooks_.stamp_connection_id(cid);
@@ -254,7 +231,7 @@ export namespace tuic {
             return true;
         }
         auto handshake_complete(Transport& t) -> int {
-            if (stopping_ || &t != transport_ || !tls_.complete()) return ngtcp2::err_callback_failure;
+            if (stopping_ || auth_failed_ || &t != transport_ || !tls_.complete() || fail_auth_if_expired()) return ngtcp2::err_callback_failure;
             update_max_udp_payload(); handshake_ = true;
             if (!server_) {
                 auto exp = tls_.exporter_master(); if (!exp) return ngtcp2::err_callback_failure;
@@ -354,7 +331,7 @@ export namespace tuic {
             return stream_data_impl(t, flags, id, off, bytes, p, false);
         }
         auto stream_data_impl(Transport&, std::uint32_t flags, std::int64_t id, std::uint64_t off, std::span<std::uint8_t const> bytes, void* owner, bool is_early) -> int {
-            if (stopping_ || (!handshake_ && !is_early) || auth_failed_) return ngtcp2::err_callback_failure;
+            if (stopping_ || (!handshake_ && !is_early) || auth_failed_ || fail_auth_if_expired()) return ngtcp2::err_callback_failure;
             auto* s = resolve(id, owner);
             if (!detail::UniInput::charge_pre_auth_offset(*this, s, off, bytes.size())) return ngtcp2::err_callback_failure;
             bool fin = (flags & ngtcp2::stream_data_flag_fin) != 0, uni = (id & 2) != 0;
@@ -414,7 +391,12 @@ export namespace tuic {
             signal(); return 0;
         }
         auto stream_reset(Transport&, std::int64_t id, std::uint64_t final_size, std::uint64_t, void* owner) -> int {
+            if (auth_failed_ || fail_auth_if_expired()) return ngtcp2::err_callback_failure;
             auto* s = resolve(id, owner);
+            if (server_ && !authenticated_ && final_size > (s ? s->pre_auth_max_offset : std::uint64_t{0})) {
+                auth_failed_ = true; early_datagrams_.clear(); early_.server_early_uni_packets.clear();
+                return ngtcp2::err_callback_failure;
+            }
             if (!detail::UniInput::charge_pre_auth_offset(*this, s, final_size, 0)) return ngtcp2::err_callback_failure;
             if (s) {
                 s->reset_flag = true;
@@ -446,7 +428,7 @@ export namespace tuic {
         }
         auto datagram(Transport& t, std::span<std::uint8_t const> bytes) -> int { return datagram_impl(t, bytes, false); }
         auto datagram_impl(Transport&, std::span<std::uint8_t const> bytes, bool is_early) -> int {
-            if (stopping_ || (!handshake_ && !is_early) || auth_failed_ || bytes.size() < 2 || bytes[0] != version) return ngtcp2::err_callback_failure;
+            if (stopping_ || (!handshake_ && !is_early) || auth_failed_ || fail_auth_if_expired() || bytes.size() < 2 || bytes[0] != version) return ngtcp2::err_callback_failure;
             if (!detail::UniInput::charge_pre_auth(*this, bytes.size())) return ngtcp2::err_callback_failure;
             if (bytes[1] == static_cast<std::uint8_t>(Command::heartbeat)) return decode_heartbeat(bytes) ? 0 : ngtcp2::err_callback_failure;
             return bytes[1] == static_cast<std::uint8_t>(Command::packet) ? process_packet_wire(bytes, false) : ngtcp2::err_callback_failure;
@@ -468,7 +450,14 @@ export namespace tuic {
         auto output(std::span<std::uint8_t> out, std::uint64_t now, ngtcp2::ngtcp2_path* path = nullptr) -> std::expected<std::size_t, int> {
             time_ = now; if (stopping_ || !transport_) return std::unexpected(ngtcp2::err_callback_failure);
             bool const client_early = !server_ && !handshake_ && early_.client_can_send();
-            if (!server_ && handshake_ && !auth_flushed_) { if (auto first = flush_stream(out, now, path); !first || *first) return first; }
+            if (!server_ && handshake_ && !auth_flushed_) {
+                if (auto* auth = auth_stream_id_ >= 0 ? find(auth_stream_id_) : nullptr) {
+                    auto first = flush_one_stream(*auth, out, now, path, std::nullopt);
+                    if (!first) return first;
+                    if (*first) { signal(); return first; }
+                }
+                return transport_->write_packet(out, path, nullptr, now);
+            }
             if (authenticated_ || client_early) {
                 auto budget = datagram_budget(out.size());
                 while (!datagrams_.empty()) {

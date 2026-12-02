@@ -62,7 +62,12 @@ export namespace quic {
         }
         auto receive(corosio::endpoint const& peer,std::span<std::uint8_t const> bytes,net::DatagramClock::time_point now) -> std::expected<void,int> {
             if(stopping())return {};
-            EndpointPath path(local_,peer);application_.time(time(now));auto error=transport_.read(path.native(),nullptr,bytes,time(now));
+            auto const ts=time(now);
+            application_.time(ts);
+            if constexpr(requires {application_.expire(ts);}) {
+                if(auto app_err=application_.expire(ts)) return std::unexpected(app_err);
+            }
+            EndpointPath path(local_,peer);auto error=transport_.read(path.native(),nullptr,bytes,ts);
             if(error==ngtcp2::err_draining){request_stop();return {};}
             if(error)return std::unexpected(error);return {};
         }

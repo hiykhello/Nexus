@@ -83,7 +83,7 @@ namespace {
         using Transport = quic::Connection<tuic::ClientProfile::Tls, RawQuicApp>;
         tuic::ClientProfile::Tls& tls; capy::async_event& ev; quic::CidRegistry<1, 8>& reg; quic::SessionHandle owner;
         Transport* transport = nullptr;
-        bool handshake = false, stopping_ = false, flood_bytes = false, flood_sent = false;
+        bool handshake = false, stopping_ = false, flood_bytes = false, flood_sent = false, reset_undelivered = false, reset_sent = false;
         std::uint64_t r_max_data = 0, r_bidi = 0, r_uni = 0, r_bidi_win = 0, r_uni_win = 0, now_ns = 0;
         std::int64_t flood_sid = -1; std::vector<std::uint8_t> flood_buf; std::size_t flood_off = 0;
 
@@ -104,6 +104,8 @@ namespace {
             if (flood_bytes) {
                 (void)ngtcp2::ngtcp2_conn_open_bidi_stream(t.native(), &flood_sid, nullptr);
                 flood_buf = {0x05, 0x01, 0x01, 0x00, 0x50, 127, 0, 0, 1}; flood_buf.resize(17 * 1024, 0x41);
+            } else if (reset_undelivered) {
+                (void)ngtcp2::ngtcp2_conn_open_uni_stream(t.native(), &flood_sid, nullptr);
             }
             ev.set(); return 0;
         }
@@ -118,6 +120,13 @@ namespace {
         auto connection_closed(Transport&, int) noexcept -> void { tls.cancel(); stopping_ = true; ev.set(); }
         auto output(std::span<std::uint8_t> out, std::uint64_t now, ngtcp2::ngtcp2_path* path = nullptr) -> std::expected<std::size_t, int> {
             now_ns = now;
+            if (handshake && reset_undelivered && !reset_sent && flood_sid >= 0) {
+                std::array<std::uint8_t, 1200> drop{}; std::array<std::uint8_t, 900> dummy{};
+                ngtcp2::ngtcp2_vec v{dummy.data(), dummy.size()};
+                (void)transport->write_stream(drop, path, nullptr, flood_sid, std::span(&v, 1), false, now);
+                (void)ngtcp2::ngtcp2_conn_shutdown_stream_write(transport->native(), 0, flood_sid, 0);
+                reset_sent = true;
+            }
             if (handshake && flood_bytes && flood_sid >= 0 && flood_off < flood_buf.size()) {
                 ngtcp2::ngtcp2_vec v{flood_buf.data() + flood_off, flood_buf.size() - flood_off};
                 auto w = transport->write_stream(out, path, nullptr, flood_sid, std::span(&v, 1), false, now);
@@ -146,13 +155,14 @@ namespace {
         std::unique_ptr<RawQuicApp> app; std::unique_ptr<quic::DatagramSession<tuic::ClientProfile::Tls, RawQuicApp>> sess;
         io::endpoint local;
         explicit RawPeer(io::io_context& ctx) : sock(ctx) {}
-        auto start(tuic::ClientProfile const& prof, io::endpoint peer, bool flood) -> void {
+        auto start(tuic::ClientProfile const& prof, io::endpoint peer, bool flood, bool reset_undeliv = false) -> void {
             require(!sock.open(io::family::v4) && !sock.bind({io::ipv4_address::loopback(), 0}), "raw peer bind");
             local = sock.local_endpoint(); auto slot = port.registry().reserve(); require(slot.has_value(), "raw peer slot");
             std::array<std::uint8_t, 8> sc{}; std::array<std::uint8_t, 16> dc{};
             require(crypto::random_bytes(sc) && crypto::random_bytes(dc) && port.registry().insert(*slot, sc).has_value(), "raw peer cid");
             auto t = prof.tls_client(peer); require(t.has_value(), "raw peer tls");
-            tls = std::move(*t); app = std::make_unique<RawQuicApp>(RawQuicApp{*tls, drv.changed(), port.registry(), *slot}); app->flood_bytes = flood;
+            tls = std::move(*t); app = std::make_unique<RawQuicApp>(RawQuicApp{*tls, drv.changed(), port.registry(), *slot});
+            app->flood_bytes = flood; app->reset_undelivered = reset_undeliv;
             sess = std::make_unique<quic::DatagramSession<tuic::ClientProfile::Tls, RawQuicApp>>(*tls, *app, local);
             ngtcp2::ngtcp2_settings st{}; ngtcp2::ngtcp2_transport_params pm{}; tuic::apply_tuic_quic_config({}, 64, 65536, st, pm, false);
             ngtcp2::ngtcp2_cid s_cid{}, d_cid{}; ngtcp2::ngtcp2_cid_init(&s_cid, sc.data(), sc.size()); ngtcp2::ngtcp2_cid_init(&d_cid, dc.data(), dc.size());
@@ -187,9 +197,10 @@ namespace {
         listener.start();
 
         RawPeer flooder(ctx); flooder.start(**prof, *ep, true);
+        RawPeer resetter(ctx); resetter.start(**prof, *ep, false, true);
         std::array<std::unique_ptr<RawPeer>, 6> idlers;
         std::size_t max_unauth_seen = 0;
-        bool verified_params = false, flood_evicted = false, cap_checked = false, deadline_evicted = false;
+        bool verified_params = false, flood_evicted = false, reset_evicted = false, cap_checked = false, deadline_evicted = false;
         auto driver = [&]() -> capy::task<capy::results<>> {
             auto run_one = [](RawPeer* rp) -> capy::task<> { (void)co_await rp->drv.run(); };
             auto const flood_t0 = Clock::now();
@@ -203,6 +214,14 @@ namespace {
                 flooder.app->r_uni_win == tuic::kTuicPreAuthMaxStreamDataUni;
             flood_evicted = flooder.app->flood_sent && listener.sessions() == 0 && (Clock::now() - flood_t0) < opts.auth_timeout;
             flooder.stop();
+            // F3-M2: pre-auth RESET_STREAM with undelivered bytes (final_size > delivered) must fail auth immediately.
+            auto const reset_t0 = Clock::now();
+            capy::run_async(ctx.get_executor())(run_one(&resetter));
+            for (auto dl = reset_t0 + std::chrono::milliseconds(250); Clock::now() < dl && !(resetter.app->reset_sent && listener.sessions() == 0); ) {
+                (void)co_await io::delay(std::chrono::milliseconds(5)); listener.maintain();
+            }
+            reset_evicted = resetter.app->reset_sent && listener.sessions() == 0 && (Clock::now() - reset_t0) < opts.auth_timeout;
+            resetter.stop();
             for (int i = 0; i < 10; ++i) { (void)co_await io::delay(std::chrono::milliseconds(5)); listener.maintain(); }
             for (auto& p : idlers) { p = std::make_unique<RawPeer>(ctx); p->start(**prof, *ep, false); capy::run_async(ctx.get_executor())(run_one(p.get())); }
             for (int i = 0; i < 12; ++i) { (void)co_await io::delay(std::chrono::milliseconds(15)); listener.maintain(); max_unauth_seen = std::max(max_unauth_seen, listener.unauthenticated_sessions()); }
@@ -215,7 +234,7 @@ namespace {
         auto run_srv = [](auto& l, capy::task<capy::results<>> d) -> capy::task<> { (void)co_await capy::when_all(l.run(), std::move(d)); };
         capy::run_async(ctx.get_executor())(run_srv(listener, driver()));
         ctx.run();
-        require(verified_params && flood_evicted && cap_checked && deadline_evicted, "TUIC pre-auth hardening checks failed");
+        require(verified_params && flood_evicted && reset_evicted && cap_checked && deadline_evicted, "TUIC pre-auth hardening checks failed");
 
         // Post-auth full capacity (64 KiB stream > 16 KiB pre-auth cap, then 8 concurrent bidi streams > 4 cap)
         relay::Server parent; relay::TuicHost host(parent, cred, users, opts);
@@ -304,7 +323,38 @@ namespace {
         capy::run_async(ctx.get_executor())(run_tuic_pair(client, ops()));
         ctx.run(); host.stop();
         require(ok && host.healthy() && !host.queue_outbound_probe(std::make_shared<relay::OutboundProbe>()), "4-worker TUIC NAT migration");
-        std::println("  [tuic-cid-bpf] 4-worker loopback BPF spread + 6x NAT source-port migration PASSED");
+        // F3-M4: 4-worker Linux TuicHost shares 0-RTT tickets across workers when loopback BPF hashes fresh DCIDs.
+        {
+            relay::Server parent0;
+            relay::TuicHost host0(parent0, cred, {{*uuid, "audit-secret-pass", "u1"}}, tuic::ClientTransportOptions{.zero_rtt_handshake = true});
+            auto b0 = host0.start({io::ipv4_address::loopback(), 0}, 4); require(b0.has_value() && *b0 != 0, "4-worker 0-RTT TUIC start");
+            auto p0 = tuic::ClientProfile::load("localhost", fx.cert_file, fx.uuid_file, fx.pass_file, 0x001d, false,
+                tuic::ClientTransportOptions{.zero_rtt_handshake = true}, tls::Fingerprint::native);
+            require(p0.has_value(), "4-worker 0-RTT prof");
+            for (int round = 0; round < 9; ++round) {
+                io::io_context rctx; tuic::Client<> cli(rctx, **p0);
+                require(cli.start({io::ipv4_address::loopback(), *b0}).has_value(), "4-worker 0-RTT client start");
+                bool round_ok = false;
+                auto rops = [&]() -> capy::task<capy::results<>> {
+                    struct Fin { tuic::Client<>& c; ~Fin() { c.finish(); } } fin{cli};
+                    auto dl = Clock::now() + std::chrono::seconds(8); require(co_await cli.ready(dl), "4-worker 0-RTT ready");
+                    if (round > 0) require(cli.early_offered(), "4-worker 0-RTT offered");
+                    auto ch = cli.open_channel({tuic::AddressType::ipv4, {}, {127, 0, 0, 1}, tcp_echo.port}); require(ch.has_value(), "4-worker 0-RTT open");
+                    std::string msg = "mw-0rtt-" + std::to_string(round);
+                    require(co_await (*ch)->send(as_u8(msg)) && co_await (*ch)->close_output(), "4-worker 0-RTT send");
+                    std::array<std::uint8_t, 64> b{}; std::string rx;
+                    for (;;) { auto n = co_await (*ch)->read(b); require(n.has_value(), "4-worker 0-RTT read"); if (*n == 0) break; rx.append(reinterpret_cast<char const*>(b.data()), *n); }
+                    (void)co_await io::delay(std::chrono::milliseconds(50));
+                    round_ok = (rx == msg) && cli.authenticated() && (round == 0 || cli.early_accepted());
+                    co_return capy::results<>{};
+                };
+                capy::run_async(rctx.get_executor())(run_tuic_pair(cli, rops()));
+                rctx.run();
+                require(round_ok, "4-worker 0-RTT round accepted across workers");
+            }
+            host0.stop(); require(host0.healthy(), "4-worker 0-RTT host healthy");
+        }
+        std::println("  [tuic-cid-bpf] 4-worker loopback BPF spread + 6x NAT migration + 8x cross-worker 0-RTT PASSED");
     }
 #endif
 

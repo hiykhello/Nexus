@@ -70,7 +70,7 @@ export namespace tuic {
 
     public:
 #ifdef NEXUS_QUIC_RESUMPTION
-        using TicketStore = quic::EarlyDataTicketStore<64>;
+        using TicketStore = quic::EarlyDataTicketStore<256>;
         using ServerTls = quic::EarlyDataTlsServer<TicketStore>;
 #else
         using ServerTls = quic::TlsServer;
@@ -168,10 +168,10 @@ export namespace tuic {
                     if (entry || listener.unauth_sessions_ >= kMaxUnauthenticatedSessions) return std::unexpected(n::err_callback_failure);
 #ifdef NEXUS_QUIC_RESUMPTION
                     auto server_tls = listener.atomic_credential_
-                        ? ServerTls::create(listener.atomic_credential_, "h3", listener.ticket_store_,
+                        ? ServerTls::create(listener.atomic_credential_, "h3", *listener.ticket_store_,
                             listener.options_.zero_rtt_handshake, {}, listener.ech_keys_)
                         : (listener.credential_
-                            ? ServerTls::create(*listener.credential_, "h3", listener.ticket_store_,
+                            ? ServerTls::create(*listener.credential_, "h3", *listener.ticket_store_,
                                 listener.options_.zero_rtt_handshake, {}, listener.ech_keys_)
                             : std::unexpected(tls::PskError::invalid_input));
                     if (!server_tls) return std::unexpected(n::err_callback_failure);
@@ -248,7 +248,7 @@ export namespace tuic {
         detail::UserIndex user_index_;
         ClientTransportOptions options_;
 #ifdef NEXUS_QUIC_RESUMPTION
-        TicketStore ticket_store_;
+        std::shared_ptr<TicketStore> ticket_store_;
 #endif
         Hooks& hooks_;
         Factory factory_{*this};
@@ -270,17 +270,41 @@ export namespace tuic {
         Listener(corosio::io_context& ctx, tls::ServerCredential const* cred,
                  std::shared_ptr<tls::AtomicServerCredential> atomic_cred,
                  std::span<UserCredential const> users, ClientTransportOptions opts, Hooks& hooks,
-                 std::shared_ptr<tls::EchServerKeys const> ech_keys = {})
+                 std::shared_ptr<tls::EchServerKeys const> ech_keys = {}
+#ifdef NEXUS_QUIC_RESUMPTION
+                 , std::shared_ptr<TicketStore> shared_tickets = {}
+#endif
+                 )
             : socket_(ctx), credential_(cred), atomic_credential_(std::move(atomic_cred)),
-              ech_keys_(std::move(ech_keys)), users_(users), user_index_(users), options_(opts), hooks_(hooks) {}
+              ech_keys_(std::move(ech_keys)), users_(users), user_index_(users), options_(opts),
+#ifdef NEXUS_QUIC_RESUMPTION
+              ticket_store_(shared_tickets ? std::move(shared_tickets) : std::make_shared<TicketStore>()),
+#endif
+              hooks_(hooks) {}
         Listener(corosio::io_context& ctx, tls::ServerCredential const& cred,
                  std::span<UserCredential const> users, ClientTransportOptions opts, Hooks& hooks,
-                 std::shared_ptr<tls::EchServerKeys const> ech_keys = {})
-            : Listener(ctx, &cred, {}, users, opts, hooks, std::move(ech_keys)) {}
+                 std::shared_ptr<tls::EchServerKeys const> ech_keys = {}
+#ifdef NEXUS_QUIC_RESUMPTION
+                 , std::shared_ptr<TicketStore> shared_tickets = {}
+#endif
+                 )
+            : Listener(ctx, &cred, {}, users, opts, hooks, std::move(ech_keys)
+#ifdef NEXUS_QUIC_RESUMPTION
+                       , std::move(shared_tickets)
+#endif
+                       ) {}
         Listener(corosio::io_context& ctx, std::shared_ptr<tls::AtomicServerCredential> atomic_cred,
                  std::span<UserCredential const> users, ClientTransportOptions opts, Hooks& hooks,
-                 std::shared_ptr<tls::EchServerKeys const> ech_keys = {})
-            : Listener(ctx, nullptr, std::move(atomic_cred), users, opts, hooks, std::move(ech_keys)) {}
+                 std::shared_ptr<tls::EchServerKeys const> ech_keys = {}
+#ifdef NEXUS_QUIC_RESUMPTION
+                 , std::shared_ptr<TicketStore> shared_tickets = {}
+#endif
+                 )
+            : Listener(ctx, nullptr, std::move(atomic_cred), users, opts, hooks, std::move(ech_keys)
+#ifdef NEXUS_QUIC_RESUMPTION
+                       , std::move(shared_tickets)
+#endif
+                       ) {}
 
         auto prepare(corosio::endpoint local, bool reuse = false, unsigned worker_index = 0, unsigned worker_count = 1)
             -> std::expected<corosio::endpoint, std::error_code> {
@@ -317,8 +341,8 @@ export namespace tuic {
             return b.hooks.owner == h ? &b.app : nullptr;
         }
 #ifdef NEXUS_QUIC_RESUMPTION
-        auto clear_tickets() noexcept -> void { ticket_store_.clear(); }
-        [[nodiscard]] auto ticket_count() const noexcept -> std::size_t { return ticket_store_.size(); }
+        auto clear_tickets() noexcept -> void { ticket_store_->clear(); }
+        [[nodiscard]] auto ticket_count() const noexcept -> std::size_t { return ticket_store_->size(); }
 #endif
 
         auto initial_peer(quic::SessionHandle h) const noexcept -> std::optional<corosio::endpoint> {

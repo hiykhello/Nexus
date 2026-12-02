@@ -411,12 +411,55 @@ namespace {
                     for (int i = 0; i < 40 && !cli.authenticated(); ++i) (void)co_await io::delay(std::chrono::milliseconds(15));
                     if (!cli.authenticated() || !cli.early_accepted()) { u_rc = 308; co_return capy::results<>{}; }
                     if (!cli.send_udp(5, tgt, as_u8("uos-post-auth"))) { u_rc = 309; co_return capy::results<>{}; }
-                    auto pkt = co_await cli.wait_udp(dl, 5);
-                    if (!pkt) { u_rc = 310; co_return capy::results<>{}; }
+                    // F3-L2: explicitly match post-auth payload AND independently verify early UoS echoes (server caps pre-auth uni queue at 4).
+                    bool saw_post = false;
+                    std::set<int> early_seen;
+                    auto const expect_early = std::min<int>(sent_early, 4);
+                    auto u_dl = Clock::now() + std::chrono::seconds(3);
+                    while ((!saw_post || static_cast<int>(early_seen.size()) < expect_early) && Clock::now() < u_dl) {
+                        auto pkt = co_await cli.wait_udp(u_dl, 5);
+                        if (!pkt) break;
+                        std::string_view sv(reinterpret_cast<char const*>(pkt->payload.data()), pkt->payload.size());
+                        if (sv == "uos-post-auth") { saw_post = true; continue; }
+                        if (!sv.starts_with("uos0-")) { u_rc = 311; co_return capy::results<>{}; }
+                        int idx = -1;
+                        auto [ptr, ec] = std::from_chars(sv.data() + 5, sv.data() + sv.size(), idx);
+                        if (ec != std::errc{} || ptr != sv.data() + sv.size() || idx < 0 || idx >= sent_early) { u_rc = 312; co_return capy::results<>{}; }
+                        early_seen.insert(idx);
+                    }
+                    if (!saw_post || static_cast<int>(early_seen.size()) < expect_early) { u_rc = 310; co_return capy::results<>{}; }
                     co_return capy::results<>{};
                 };
                 (void)co_await capy::when_all(cli.run(), u_ops());
                 if (u_rc) { rc = u_rc; co_return; }
+            }
+            // F3-M3: 0-RTT early stream > 16 KiB pre-auth window must reserve Authenticate credit and never stall.
+            {
+                auto dl = Clock::now() + std::chrono::seconds(5);
+                tuic::Client<> cli(ctx, **prof);
+                if (!cli.start(*bound)) { rc = 320; co_return; }
+                int m3_rc = 0;
+                auto m3_ops = [&]() -> capy::task<capy::results<>> {
+                    struct F { tuic::Client<>& c; ~F() { c.finish(); } } f{cli};
+                    if (!co_await cli.ready(dl)) { m3_rc = 321; co_return capy::results<>{}; }
+                    if (!cli.early_offered() || cli.authenticated()) { m3_rc = 322; co_return capy::results<>{}; }
+                    tuic::TargetAddress tgt{tuic::AddressType::domain, "echo.local", {}, 9002};
+                    auto ch = cli.open_channel(tgt);
+                    if (!ch) { m3_rc = 323; co_return capy::results<>{}; }
+                    std::string big(24 * 1024, 'E');
+                    if (!co_await (*ch)->send(as_u8(big)) || !co_await (*ch)->close_output()) { m3_rc = 324; co_return capy::results<>{}; }
+                    std::string rx; std::array<std::uint8_t, 2048> b{};
+                    for (;;) {
+                        auto n = co_await (*ch)->read(b);
+                        if (!n) { m3_rc = 325; co_return capy::results<>{}; }
+                        if (*n == 0) break;
+                        rx.append(reinterpret_cast<char const*>(b.data()), *n);
+                    }
+                    if (rx != big || !cli.authenticated() || !cli.early_accepted()) { m3_rc = 326; co_return capy::results<>{}; }
+                    co_return capy::results<>{};
+                };
+                (void)co_await capy::when_all(cli.run(), m3_ops());
+                if (m3_rc) { rc = m3_rc; co_return; }
             }
             listener.clear_tickets();
             if (int r = co_await run_one("round3-0rtt-rejected-1rtt-tcp", "round3-0rtt-rejected-1rtt-udp", true, false, true); r) { rc = r + 200; co_return; }

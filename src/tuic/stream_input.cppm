@@ -108,12 +108,67 @@ export namespace tuic::detail {
         }
 
         template<class App, class StreamState>
+        static auto flush_one_stream(App& app, StreamState& s, std::span<std::uint8_t> out, std::uint64_t now,
+            ngtcp2::ngtcp2_path* path, std::optional<std::size_t> budget) -> std::expected<std::size_t, int> {
+            bool const pending = s.tx.pending(), need_fin = s.local_fin && !s.fin_queued && !pending;
+            if (!pending && !need_fin) return 0;
+            if (budget && pending && *budget == 0) return 0;
+            auto segments = s.tx.view();
+            std::size_t const view_bytes = segments[0].size() + segments[1].size();
+            std::size_t const limit = budget.value_or(view_bytes);
+            std::array<ngtcp2::ngtcp2_vec, 2> vectors{};
+            std::size_t count = 0, total = 0;
+            for (auto bytes : segments) {
+                if (bytes.empty() || total >= limit) break;
+                auto const take = std::min(bytes.size(), limit - total);
+                vectors[count++] = {const_cast<std::uint8_t*>(bytes.data()), take};
+                total += take;
+            }
+            bool const send_fin = (total == view_bytes) && s.local_fin && s.tx.view_reaches_end();
+            auto nwritten = app.transport_->write_stream(out, path, nullptr, s.id, std::span(vectors).first(count), send_fin, now);
+            if (!nwritten)
+                return nwritten.error() == ngtcp2::err_stream_data_blocked ? std::expected<std::size_t, int>{0} : std::unexpected(nwritten.error());
+            if (nwritten->stream_bytes > 0) s.tx.submit(static_cast<std::size_t>(nwritten->stream_bytes));
+            if (send_fin && !s.tx.pending() && nwritten->stream_bytes >= 0) {
+                s.fin_queued = true;
+                if (!app.server_ && s.id == app.auth_stream_id_) app.auth_flushed_ = true;
+            }
+            return nwritten->packet_bytes;
+        }
+
+        template<class App>
+        static auto flush_stream(App& app, std::span<std::uint8_t> out, std::uint64_t now, ngtcp2::ngtcp2_path* path)
+            -> std::expected<std::size_t, int> {
+            if (!app.active_count_) return 0;
+            std::optional<std::size_t> early_budget;
+            if (!app.server_ && !app.auth_flushed_) {
+                auto const left = ngtcp2_abi::ngtcp2_conn_get_max_data_left2(app.transport_->native());
+                early_budget = left > authenticate_size
+                    ? static_cast<std::size_t>(std::min<std::uint64_t>(left - authenticate_size, std::numeric_limits<std::size_t>::max()))
+                    : std::size_t{0};
+            }
+            std::size_t pos = app.cursor_ % app.active_count_;
+            for (std::size_t step = 0; step < app.active_count_; ++step) {
+                auto idx = app.active_slots_[pos];
+                if (++pos == app.active_count_) pos = 0;
+                auto& opt = app.streams_[idx];
+                if (!opt || opt->released || opt->needs_reopen || opt->id < 0) continue;
+                auto res = flush_one_stream(app, *opt, out, now, path,
+                    (!app.server_ && opt->id == app.auth_stream_id_) ? std::nullopt : early_budget);
+                if (!res) return res;
+                if (*res) { app.cursor_ = pos; app.signal(); return res; }
+            }
+            return 0;
+        }
+
+        template<class App, class StreamState>
         static auto handle_complete(App& app, StreamState& s) -> int {
             auto raw = s.rx.span();
             if (raw.size() < 2 || raw[0] != version) return ngtcp2::err_callback_failure;
             auto cmd = raw[1];
             if (cmd == static_cast<std::uint8_t>(Command::authenticate)) {
                 if (!app.server_ || app.authenticated_) return 0;
+                if (app.auth_failed_ || app.fail_auth_if_expired()) return ngtcp2::err_callback_failure;
                 auto auth = decode_authenticate(raw);
                 if (!auth) return ngtcp2::err_callback_failure;
                 auto exp = app.tls_.exporter_master();

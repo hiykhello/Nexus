@@ -38,9 +38,17 @@ namespace relay {
             Worker(Server& parent, std::size_t idx, std::size_t count, tls::ServerCredential const* cred,
                    std::shared_ptr<tls::AtomicServerCredential> atomic_cred,
                    std::vector<tuic::UserCredential> const& users, tuic::ClientTransportOptions opts,
-                   std::shared_ptr<tls::EchServerKeys const> ech_keys)
+                   std::shared_ptr<tls::EchServerKeys const> ech_keys
+#ifdef NEXUS_QUIC_RESUMPTION
+                   , std::shared_ptr<TuicHooks::Listener::TicketStore> shared_tickets
+#endif
+                   )
                 : hooks{routing, nullptr, nullptr, users},
-                  listener(routing.executor_context(), cred, std::move(atomic_cred), users, opts, hooks, std::move(ech_keys)) {
+                  listener(routing.executor_context(), cred, std::move(atomic_cred), users, opts, hooks, std::move(ech_keys)
+#ifdef NEXUS_QUIC_RESUMPTION
+                           , std::move(shared_tickets)
+#endif
+                           ) {
                 routing.inherit_routing(parent, idx, count, std::nullopt, true);
                 hooks.listener = &listener; hooks.wake_ev = &wake->ev; listener.set_wake(&wake->ev);
             }
@@ -82,6 +90,9 @@ namespace relay {
         std::shared_ptr<tls::EchServerKeys const> ech_keys{};
         std::vector<tuic::UserCredential> users;
         tuic::ClientTransportOptions options;
+#ifdef NEXUS_QUIC_RESUMPTION
+        std::shared_ptr<TuicHooks::Listener::TicketStore> shared_tickets;
+#endif
         std::vector<std::unique_ptr<Worker>> workers;
         std::vector<std::thread> threads;
         std::mutex probe_mu;
@@ -358,8 +369,15 @@ namespace relay {
         impl_->stop_flag.store(false, std::memory_order_release); impl_->failed_flag.store(false, std::memory_order_release);
         std::uint16_t bound = listen_ep.port();
         try {
+#ifdef NEXUS_QUIC_RESUMPTION
+            impl_->shared_tickets = std::make_shared<TuicHooks::Listener::TicketStore>();
+#endif
             for (unsigned i = 0; i < count; ++i) {
-                auto w = std::make_unique<Impl::Worker>(impl_->parent, i, count, impl_->credential, impl_->atomic_credential, impl_->users, impl_->options, impl_->ech_keys);
+                auto w = std::make_unique<Impl::Worker>(impl_->parent, i, count, impl_->credential, impl_->atomic_credential, impl_->users, impl_->options, impl_->ech_keys
+#ifdef NEXUS_QUIC_RESUMPTION
+                    , impl_->shared_tickets
+#endif
+                );
                 auto activated = w->routing.activate_context();
                 if (!activated) { w.reset(); stop(); return std::unexpected(activated.error().message()); }
                 auto res = w->listener.prepare(corosio::endpoint(listen_ep, bound), count > 1, i, count);
@@ -400,6 +418,9 @@ namespace relay {
         {
             std::lock_guard lock(impl_->probe_mu);
             impl_->threads.clear(); impl_->workers.clear();
+#ifdef NEXUS_QUIC_RESUMPTION
+            impl_->shared_tickets.reset();
+#endif
         }
         impl_->parent.stop();
     }

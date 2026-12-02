@@ -12,6 +12,7 @@ export namespace tuic {
     inline constexpr std::size_t kTuicPreAuthMaxStreamDataUni = 4096;
     inline constexpr std::size_t kTuicPreAuthMaxData = 16384;
     inline constexpr std::size_t kTuicPreAuthMaxBytes = 16384;
+    static_assert(kTuicPreAuthMaxData > authenticate_size && kTuicPreAuthMaxStreamDataUni >= authenticate_size);
     inline constexpr std::size_t kTuicPreAuthMaxDatagrams = 8;
     inline constexpr std::size_t kTuicPreAuthMaxDatagramBytes = 1500;
     inline constexpr std::size_t kTuicPostAuthMaxStreamsUni = 1024;
