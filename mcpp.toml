@@ -291,6 +291,7 @@ discover = [
     "tests/workspace_v2_parser_matcher_unit.cpp",
     "tests/workspace_v2_compiler_unit.cpp",
     "tests/containers_swiss_unit.cpp",
+    "tests/multi_worker_handoff_unit.cpp",
 ]
 
 [target.'cfg(not(os = "linux"))'.test]

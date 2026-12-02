@@ -1,4 +1,12 @@
 module;
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#endif
 #include <proxy/proxy_macros.h>
 #include <boost/capy/buffers.hpp>
 #include <boost/capy/cond.hpp>
@@ -7,7 +15,9 @@ module;
 #include <boost/capy/when_all.hpp>
 #include <boost/corosio/io_context.hpp>
 #include <boost/corosio/backend.hpp>
+#if !defined(_WIN32)
 #include <boost/corosio/posix_stream_descriptor.hpp>
+#endif
 #include <boost/corosio/tcp_acceptor.hpp>
 #include <boost/corosio/tcp_socket.hpp>
 #include <boost/corosio/endpoint.hpp>
@@ -95,15 +105,9 @@ namespace relay {
         try { return io::make_unique_io_context(io::should_use_uring(), io::unsafe_io_options()); }
         catch (std::system_error const& error) { return std::unexpected(error.code()); }
     }
-    auto Server::create() -> std::expected<std::unique_ptr<Server>, std::error_code> {
-        try { return std::make_unique<Server>(); } catch (std::system_error const& error) { return std::unexpected(error.code()); }
-    }
-    auto Server::create_routing_only() -> std::expected<std::unique_ptr<Server>, std::error_code> {
-        try { return std::make_unique<Server>(RoutingOnly{}); } catch (std::system_error const& error) { return std::unexpected(error.code()); }
-    }
-    auto Server::create_shared(io::io_context& external_context) -> std::expected<std::unique_ptr<Server>, std::error_code> {
-        try { return std::make_unique<Server>(external_context); } catch (std::system_error const& error) { return std::unexpected(error.code()); }
-    }
+    auto Server::create() -> std::expected<std::unique_ptr<Server>, std::error_code> { try { return std::make_unique<Server>(); } catch (std::system_error const& e) { return std::unexpected(e.code()); } }
+    auto Server::create_routing_only() -> std::expected<std::unique_ptr<Server>, std::error_code> { try { return std::make_unique<Server>(RoutingOnly{}); } catch (std::system_error const& e) { return std::unexpected(e.code()); } }
+    auto Server::create_shared(io::io_context& external_context) -> std::expected<std::unique_ptr<Server>, std::error_code> { try { return std::make_unique<Server>(external_context); } catch (std::system_error const& e) { return std::unexpected(e.code()); } }
     auto describe(FailureKind kind) noexcept -> std::string_view {
         switch (kind) {
         case FailureKind::accept: return "accept failed"; case FailureKind::accept_task: return "accept task failed";
@@ -111,33 +115,23 @@ namespace relay {
         }
         return "unknown proxy failure";
     }
-
     auto Server::healthy() const noexcept -> bool { return this->running && !this->failed.load(std::memory_order_relaxed); }
     auto Server::failure() const -> std::optional<RuntimeFailure> { return this->get_failure(); }
-
     auto Server::queue_outbound_probe(std::shared_ptr<OutboundProbe> probe) -> bool {
         auto& owner=workers.empty() ? *this : *workers.front();
         {
             std::lock_guard lock(owner.probe_mutex);
-            if (owner.pending_probes.size()+owner.active_probes.load(std::memory_order_acquire)>=kMaxConcurrentProbes)
-                return false;
+            if (owner.pending_probes.size()+owner.active_probes.load(std::memory_order_acquire)>=kMaxConcurrentProbes) return false;
             owner.pending_probes.push_back(std::move(probe));
         }
         if (!workers.empty()) owner.context.stop();
         return true;
     }
-
     auto Server::transfer_pending_probes(Server& target) noexcept -> void {
         if (&target == this) return;
         std::deque<std::shared_ptr<OutboundProbe>> moved;
-        {
-            std::lock_guard lock(probe_mutex);
-            moved.swap(pending_probes);
-        }
-        for (auto& probe : moved) {
-            if (!target.queue_outbound_probe(probe))
-                probe->result.store(1, std::memory_order_release);
-        }
+        { std::lock_guard lock(probe_mutex); moved.swap(pending_probes); }
+        for (auto& probe : moved) if (!target.queue_outbound_probe(probe)) probe->result.store(1, std::memory_order_release);
     }
 
     auto Server::run_probe(std::shared_ptr<OutboundProbe> probe) -> capy::task<> {
@@ -211,7 +205,10 @@ namespace relay {
     }
 
     auto Server::close_listener() noexcept -> void {
-        if (listener) listener->close(); if (listener_readiness) listener_readiness->close();
+        if (listener) listener->close();
+#if !defined(_WIN32)
+        if (listener_readiness) listener_readiness->close();
+#endif
         staged_listener.close(); unix_listener_cleanup=nullptr;
     }
     auto Server::retire_acceptor() noexcept -> void { accepting = false; close_listener(); }
@@ -336,12 +333,11 @@ namespace relay {
             idle_reclaim_pending = false; platform::reclaim_allocator_memory(true);
         }
         if (drain_requested.load(std::memory_order_relaxed) && sessions.empty() && active_probes.load(std::memory_order_acquire)==0 &&
-            !(inbound_type == Inbound::fixed_udp && accept_task_active)
+            pending_handoffs.load(std::memory_order_acquire)==0 && !(inbound_type == Inbound::fixed_udp && accept_task_active)
 #ifdef NEXUS_ENABLE_NAIVE
             && modern_h3_drained()
 #endif
-        )
-            drain_complete.store(true, std::memory_order_release);
+        ) drain_complete.store(true, std::memory_order_release);
     }
 
     auto Server::poll(std::chrono::milliseconds maximum_wait) -> void {
@@ -354,6 +350,7 @@ namespace relay {
         }
         auto const wait = std::clamp(std::min(maximum_wait, state.prepare_poll()), 0ms, 250ms);
         bool const idle = state.sessions.empty() && !state.accept_task_active && state.active_probes.load(std::memory_order_acquire) == 0 &&
+                          state.pending_handoffs.load(std::memory_order_acquire) == 0 &&
                           (!state.running || state.drain_requested.load(std::memory_order_acquire));
         if (wait <= 0ms || idle) { state.context.restart(); (void)state.context.poll(); }
         else run_bounded(state.context, wait);
@@ -362,31 +359,27 @@ namespace relay {
 
     auto Server::process_traffic_closes() -> void {
         if (!traffic) return;
-        visit_sessions(sessions,[](Session& session) {
-            if (!session.done && !session.closed && session.traffic.close_requested()) session.close();
-        });
+        visit_sessions(sessions,[](Session& session) { if (!session.done && !session.closed && session.traffic.close_requested()) session.close(); });
     }
 
     auto Server::stop() noexcept -> void {
         auto& state = *this;
-        publish_detour(false);
-        detour_target.reset(); detour_enabled = false;
-        retained_listeners.clear();
+        publish_detour(false); detour_target.reset(); detour_enabled = false; retained_listeners.clear();
         if (!state.workers.empty()) {
-            state.stopping=true;
+            if (state.handoff_active && !state.threads.empty()) {
+                state.workers[0]->worker_stop_requested.store(true, std::memory_order_release);
+                state.workers[0]->context.stop();
+                if (state.threads[0].joinable()) state.threads[0].join();
+            }
+            state.stopping.store(true, std::memory_order_release);
             for (auto& worker : state.workers) worker->context.stop();
             for (auto& thread : state.threads) if (thread.joinable()) thread.join();
-            auto const launched = state.threads.size();
-            state.threads.clear();
-            // Workers without threads arise only on a partial thread-start failure.
+            auto const launched = state.threads.size(); state.threads.clear();
             for (std::size_t i = launched; i < state.workers.size(); ++i) state.workers[i]->stop();
-            state.workers.clear();
-            state.running=false;
-            state.admission.reset();
+            state.workers.clear(); state.handoff_active = false; state.running = false; state.admission.reset();
             return;
         }
-        state.running = false;
-        state.accepting = false;
+        state.running = false; state.accepting = false; state.handoff_closed.store(true, std::memory_order_release);
         if (state.admission) state.admission->detach(&state);
         {
             std::lock_guard lock(state.probe_mutex);
@@ -436,7 +429,7 @@ namespace relay {
             h3_ok = h3_ok && state.xhttp3_drained();
 #endif
             return !state.accept_task_active && state.active_probes.load(std::memory_order_acquire)==0 &&
-                   dns_ok && state.outbound_contexts_quiesced() && h3_ok;
+                   state.pending_handoffs.load(std::memory_order_acquire)==0 && dns_ok && state.outbound_contexts_quiesced() && h3_ok;
         };
         auto const require_empty_sessions = !full_io_shutdown || state.worker_context;
         auto self_drained = [&] { return owners_quiesced() && (!require_empty_sessions || state.sessions.empty()); };
@@ -482,7 +475,7 @@ namespace relay {
 
     auto Server::run_worker_thread(Server* ptr) -> void {
         try {
-            while (!stopping.load(std::memory_order_relaxed)) {
+            while (!stopping.load(std::memory_order_relaxed) && !ptr->worker_stop_requested.load(std::memory_order_acquire)) {
                 if (drain_requested.load(std::memory_order_acquire)) ptr->begin_drain();
                 auto const wait = ptr->drain_requested.load(std::memory_order_relaxed) ? 20ms : (ptr->sessions.empty() ? 200ms : 100ms);
                 ptr->poll(wait);

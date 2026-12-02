@@ -1783,3 +1783,8 @@ required_features = ["test-bins"]
 kind = "bin"
 main = "../f3_reload_udp_audit_unit.cpp"
 required_features = ["ss2022", "tun-inbound", "dns-fakeip", "test-bins"]
+
+[targets.multi-worker-handoff-unit]
+kind = "bin"
+main = "../multi_worker_handoff_unit.cpp"
+required_features = ["hy2-cli", "tuic", "quic-resumption", "test-bins"]

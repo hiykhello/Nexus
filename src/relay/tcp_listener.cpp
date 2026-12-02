@@ -1,4 +1,13 @@
 module;
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#endif
 #include <proxy/proxy_macros.h>
 #include <boost/capy/buffers.hpp>
 #include <boost/capy/cond.hpp>
@@ -15,9 +24,10 @@ module;
 #include <boost/corosio/delay.hpp>
 #include <boost/corosio/ipv4_address.hpp>
 #include <boost/corosio/ipv6_address.hpp>
-#include <boost/corosio/posix_stream_descriptor.hpp>
 #include <boost/corosio/wait_type.hpp>
 #include <cerrno>
+#if !defined(_WIN32)
+#include <boost/corosio/posix_stream_descriptor.hpp>
 #include <fcntl.h>
 #include <netinet/in.h>
 #if defined(__linux__)
@@ -25,6 +35,7 @@ module;
 #endif
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 module relay;
 import std;
@@ -47,50 +58,7 @@ namespace relay {
     using namespace tcp_listener_detail;
     using namespace std::chrono_literals;
 
-    auto TcpAdmission::attach(std::uint64_t gen, Server* srv, bool threaded) -> void {
-        std::lock_guard lock(mutex);
-        std::erase_if(entries, [srv](Entry const& e) { return e.server == srv; });
-        entries.push_back({gen, srv, threaded});
-    }
-    auto TcpAdmission::detach(Server* srv) noexcept -> void {
-        std::lock_guard lock(mutex);
-        std::erase_if(entries, [srv](Entry const& e) { return e.server == srv; });
-    }
-    auto TcpAdmission::publish(std::uint64_t next, functional::function_ref<void() noexcept> prepare) -> bool {
-        std::vector<Entry> retire_local, retire_threaded;
-        {
-            std::lock_guard lock(mutex);
-            if (next <= generation.load(std::memory_order_relaxed)) return false;
-            auto it = std::remove_if(entries.begin(), entries.end(), [&](Entry const& e) {
-                if (e.generation >= next) return false;
-                (e.threaded ? retire_threaded : retire_local).push_back(e);
-                return true;
-            });
-            entries.erase(it, entries.end());
-        }
-        for (auto const& e : retire_local) e.server->retire_acceptor();
-        if (!retire_threaded.empty()) {
-            struct Quiesce {
-                std::mutex m; std::condition_variable cv; std::size_t pending = 0;
-                auto done() noexcept -> void { std::lock_guard lk(m); if (pending && --pending == 0) cv.notify_one(); }
-                static auto retire_task(Server* srv, std::shared_ptr<Quiesce> st) -> capy::task<> { srv->retire_acceptor(); st->done(); co_return; }
-            };
-            auto state = std::make_shared<Quiesce>();
-            state->pending = retire_threaded.size();
-            for (auto const& e : retire_threaded) {
-                capy::run_async(e.server->context.get_executor(), [] {}, [state](std::exception_ptr) noexcept { state->done(); })(Quiesce::retire_task(e.server, state));
-            }
-            std::unique_lock lk(state->m);
-            state->cv.wait_for(lk, 500ms, [&] { return state->pending == 0; });
-        }
-        std::lock_guard lock(mutex);
-        if (next <= generation.load(std::memory_order_relaxed)) return false;
-        prepare();
-        generation.store(next, std::memory_order_release);
-        return true;
-    }
-
-    auto Server::RetainedListener::close() noexcept -> void { if (fd>=0) ::close(std::exchange(fd,-1)); }
+    auto Server::RetainedListener::close() noexcept -> void { close_native_socket(std::exchange(fd, kInvalidSocket)); }
 
     auto Server::set_listen_options(config::ListenOptions options) -> std::expected<void, std::string> {
         if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
@@ -144,10 +112,9 @@ namespace relay {
         }
         auto lease = quota.try_acquire();
         if (!lease) return;
+        dispatched_sessions.fetch_add(1, std::memory_order_relaxed);
         auto session = std::make_unique<Session>(context); session->client = std::move(accepted);
-#if !defined(__linux__)
-        platform::tune_tcp_low_latency(session->client.native_handle());
-#endif
+        tune_accepted_tcp_low_latency(session->client.native_handle());
         session->udp_advertise = udp_advertise; attach_session(*session, std::move(*lease));
 #ifdef NEXUS_TEST_ROOT_LAUNCH
         nexus_test_root_launch(0);
@@ -200,9 +167,9 @@ namespace relay {
                 if (delay_error) { if (accepting) { record_failure({FailureKind::accept, delay_error}); running = false; publish_detour(false); } cleanup(); accepting = false; co_return; }
             }
             if (!accepting) { cleanup(); co_return; }
-            if (int fd = std::exchange(staged_listener.fd, -1); fd >= 0) {
+            if (auto fd = staged_listener.release(); is_valid_native_socket(fd)) {
                 if (auto error = listener->assign(fd)) {
-                    ::close(fd);
+                    close_native_socket(fd);
                     if (accepting) { record_failure({FailureKind::accept, error}); running = false; publish_detour(false); }
                     cleanup(); accepting = false; co_return;
                 }
@@ -212,7 +179,7 @@ namespace relay {
             if (admission && admission->generation.load(std::memory_order_acquire) != listener_generation) break;
             auto [error, accepted] = co_await listener->accept();
             if (!error && accepting) {
-                if (!admission || admission->generation.load(std::memory_order_acquire) == listener_generation) dispatch_accepted(std::move(accepted));
+                if (!admission || admission->generation.load(std::memory_order_acquire) == listener_generation) route_accepted(std::move(accepted));
                 continue;
             }
             if (!accepting) break;
@@ -239,7 +206,7 @@ namespace relay {
 #endif
     }
 
-    auto Server::start_one(io::endpoint endpoint,Inbound inbound,bool reuse,int shared_fd,bool threaded)
+    auto Server::start_one(io::endpoint endpoint,Inbound inbound,bool reuse,NativeSocketHandle shared_fd,bool threaded)
         -> std::expected<std::uint16_t,std::error_code> {
         if(!listener)return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
 #ifdef NEXUS_ENABLE_SNELL
@@ -317,7 +284,7 @@ namespace relay {
             }
         } startup{*this};
         if(auto active=activate_context();!active)return std::unexpected(active.error());
-        if (shared_fd<0) {
+        if (!is_valid_native_socket(shared_fd)) {
             if (auto error=open_and_bind_tcp_listener(*listener,endpoint,listen_options,inbound==Inbound::tproxy,
                     reuse,bool(admission),tun_redirect_dual_stack,redirect_socket_mark)) { listener->close(); return std::unexpected(error); }
             endpoint=listener->local_endpoint();
@@ -325,14 +292,15 @@ namespace relay {
         if (admission) {
             // Keep fd staged until generation is published so io_uring multishot accept does not steal connections.
             RetainedListener socket;
-            if (shared_fd>=0) {
-                socket.fd=::fcntl(shared_fd,F_DUPFD_CLOEXEC,0);
-                if (socket.fd<0) return std::unexpected(std::error_code(errno,std::generic_category()));
+            if (is_valid_native_socket(shared_fd)) {
+                auto dup=duplicate_native_socket(shared_fd);
+                if (!dup) return std::unexpected(dup.error());
+                socket.fd=*dup;
             } else {
                 auto [error,fd]=listener->release();
                 if (error) return std::unexpected(error);
                 socket.fd=fd;
-                if (::listen(fd,SOMAXCONN)<0) return std::unexpected(std::error_code(errno,std::generic_category()));
+                if (auto err=listen_native_socket(fd)) return std::unexpected(err);
             }
             staged_listener=std::move(socket); admission->attach(listener_generation,this,threaded);
         } else if (auto error=listener->listen(SOMAXCONN)) { listener->close(); return std::unexpected(error); }
@@ -389,10 +357,11 @@ namespace relay {
         if (transparent_datagrams) return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
 #endif
         auto endpoint=listener_endpoint(port,ipv6,address);
+        auto const expected_listeners=use_single_acceptor_handoff(count) ? 1u : count;
         if (previous && (previous==this || previous->admission!=gate || !previous->healthy() ||
             previous->bound_listener!=endpoint || previous->listen_options!=listen_options ||
-            previous->retained_listeners.size()!=count ||
-            std::ranges::any_of(previous->retained_listeners,[](auto const& r) { return r.fd<0; }) ||
+            previous->retained_listeners.size()!=expected_listeners ||
+            std::ranges::any_of(previous->retained_listeners,[](auto const& r) { return !r.valid(); }) ||
             ((previous->inbound_type==Inbound::tproxy)!=(inbound==Inbound::tproxy))))
             return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         admission=std::move(gate);
@@ -440,19 +409,20 @@ namespace relay {
 #ifdef NEXUS_ENABLE_NAIVE
         if (want_h3_only) { auto h3_port=start_modern_h3(endpoint); if (h3_port) inbound_type=inbound; return h3_port; }
 #endif
-        auto start_worker=[&](Server& worker, int shared_fd, bool threaded) -> std::expected<std::uint16_t,std::error_code> {
+        auto const single_acceptor=use_single_acceptor_handoff(count);
+        auto start_worker=[&](Server& worker, bool reuse, NativeSocketHandle shared_fd, bool threaded) -> std::expected<std::uint16_t,std::error_code> {
             worker.admission=admission; worker.listener_generation=listener_generation;
-            auto result=worker.start_one(endpoint,inbound,count>1,shared_fd,threaded);
+            auto result=worker.start_one(endpoint,inbound,reuse,shared_fd,threaded);
             if (result && admission) {
-                auto fd=::fcntl(worker.staged_listener.fd,F_DUPFD_CLOEXEC,0);
-                if (fd<0) return std::unexpected(std::error_code(errno,std::generic_category()));
-                retained_listeners.emplace_back(fd);
+                auto dup=duplicate_native_socket(worker.staged_listener.fd);
+                if (!dup) return std::unexpected(dup.error());
+                retained_listeners.emplace_back(*dup);
             }
             return result;
         };
         if (count==1) {
-            int shared_fd=(previous && !previous->retained_listeners.empty()) ? previous->retained_listeners[0].fd : -1;
-            auto tcp_port=start_worker(*this,shared_fd,false);
+            auto shared_fd=(previous && !previous->retained_listeners.empty()) ? previous->retained_listeners[0].fd : kInvalidSocket;
+            auto tcp_port=start_worker(*this,false,shared_fd,false);
 #ifdef NEXUS_ENABLE_NAIVE
             if (tcp_port && want_dual_h3) {
                 if (auto h3_port=start_modern_h3(io::endpoint(endpoint.address(),*tcp_port)); !h3_port) { stop(); return std::unexpected(h3_port.error()); }
@@ -460,19 +430,31 @@ namespace relay {
 #endif
             return tcp_port;
         }
-        state.stopping=false; state.failed=false;
+        state.stopping=false; state.failed=false; state.handoff_active=false;
         auto bound=endpoint.port();
         try {
-            retained_listeners.reserve(count);
+            retained_listeners.reserve(single_acceptor ? 1u : count);
             for (unsigned i=0;i<count;++i) {
                 auto worker=std::unique_ptr<Server>(new Server(WorkerContext{}));
                 worker->splice_max_idle_pipes=state.splice_pipes ? std::clamp<std::size_t>(state.splice_pipes->limit()/count,2,std::max<std::size_t>(16,state.splice_max_idle_pipes)) : state.splice_max_idle_pipes;
                 worker->inherit_routing(state,i,count);
-                int shared_fd=(previous && i<previous->retained_listeners.size()) ? previous->retained_listeners[i].fd : -1;
-                auto result=start_worker(*worker,shared_fd,true);
+                if (single_acceptor && i>0) {
+                    if (auto result=worker->start_handoff_worker(endpoint,inbound,admission,listener_generation); !result) {
+                        state.workers.clear(); retained_listeners.clear(); return std::unexpected(result.error());
+                    }
+                    state.workers.push_back(std::move(worker));
+                    continue;
+                }
+                auto shared_fd=(previous && i<previous->retained_listeners.size()) ? previous->retained_listeners[i].fd : kInvalidSocket;
+                auto result=start_worker(*worker,!single_acceptor,shared_fd,true);
                 if (!result) { state.workers.clear(); retained_listeners.clear(); return std::unexpected(result.error()); }
                 bound=*result; endpoint=io::endpoint(endpoint.address(),bound);
                 state.workers.push_back(std::move(worker));
+            }
+            if (single_acceptor) {
+                state.workers[0]->handoff_targets.reserve(state.workers.size());
+                for (auto const& w : state.workers) state.workers[0]->handoff_targets.push_back(w.get());
+                state.handoff_active=true;
             }
             state.bound_listener=endpoint; state.inbound_type=inbound; state.running=true; state.publish_detour(true);
             for (std::size_t i = 0; i < state.workers.size(); ++i) {

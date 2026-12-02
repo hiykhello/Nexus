@@ -107,39 +107,27 @@ export namespace relay {
             return !running && !(listener && listener->is_open()) && sessions.empty() && workers.empty() && !shared_outbounds && !borrowed_outbounds;
         }
 #ifdef NEXUS_ENABLE_SS2022
-        InboundFactory shadowsocks_inbound;
-        InboundFactory const* borrowed_shadowsocks_inbound = nullptr;
+        InboundFactory shadowsocks_inbound; InboundFactory const* borrowed_shadowsocks_inbound = nullptr;
 #endif
 #ifdef NEXUS_ENABLE_VLESS
-        InboundFactory vless_inbound;
-        bool vless_xhttp_inbound = false;
-        InboundFactory const* borrowed_vless_inbound = nullptr;
+        InboundFactory vless_inbound; bool vless_xhttp_inbound = false; InboundFactory const* borrowed_vless_inbound = nullptr;
 #endif
 #ifdef NEXUS_ENABLE_TROJAN
-        InboundFactory trojan_inbound;
-        InboundFactory const* borrowed_trojan_inbound = nullptr;
+        InboundFactory trojan_inbound; InboundFactory const* borrowed_trojan_inbound = nullptr;
 #endif
 #ifdef NEXUS_ENABLE_SNELL
-        InboundFactory snell_inbound;
-        InboundFactory const* borrowed_snell_inbound = nullptr;
+        InboundFactory snell_inbound; InboundFactory const* borrowed_snell_inbound = nullptr;
 #endif
 #ifdef NEXUS_ENABLE_ANYTLS
-        InboundFactory anytls_inbound;
-        InboundFactory const* borrowed_anytls_inbound = nullptr;
+        InboundFactory anytls_inbound; InboundFactory const* borrowed_anytls_inbound = nullptr;
 #endif
 #ifdef NEXUS_ENABLE_SHADOWTLS
-        InboundFactory shadowtls_inbound;
-        InboundFactory const* borrowed_shadowtls_inbound = nullptr;
+        InboundFactory shadowtls_inbound; InboundFactory const* borrowed_shadowtls_inbound = nullptr;
 #endif
 #ifdef NEXUS_ENABLE_NAIVE
-        InboundFactory naive_inbound;
-        InboundFactory const* borrowed_naive_inbound = nullptr;
-        InboundFactory http_modern_inbound;
-        InboundFactory const* borrowed_http_modern_inbound = nullptr;
-        bool naive_tcp_enabled = false;
-        bool naive_h3_enabled = false;
-        bool http_modern_tcp_enabled = false;
-        bool http_modern_h3_enabled = false;
+        InboundFactory naive_inbound; InboundFactory const* borrowed_naive_inbound = nullptr;
+        InboundFactory http_modern_inbound; InboundFactory const* borrowed_http_modern_inbound = nullptr;
+        bool naive_tcp_enabled = false, naive_h3_enabled = false, http_modern_tcp_enabled = false, http_modern_h3_enabled = false;
         auto prepare_modern_h3_naive(config::NaiveInbound const&) -> std::expected<void, std::string>;
         auto prepare_modern_h3_http(config::HttpInbound const&, std::optional<Credentials> const&) -> std::expected<void, std::string>;
         auto start_modern_h3(io::endpoint) -> std::expected<std::uint16_t, std::error_code>;
@@ -160,16 +148,22 @@ export namespace relay {
         bool context_registered = false;
         bool worker_context = false, worker_stopped = false;
         std::optional<io::tcp_acceptor> listener;
+#if !defined(_WIN32)
         std::optional<io::posix_stream_descriptor> listener_readiness;
+#endif
+        using NativeSocketHandle = decltype(std::declval<io::tcp_socket const&>().native_handle());
+        static constexpr NativeSocketHandle kInvalidSocket =
+            std::is_unsigned_v<NativeSocketHandle> ? ~NativeSocketHandle(0) : static_cast<NativeSocketHandle>(-1);
         struct RetainedListener {
-            int fd = -1;
+            NativeSocketHandle fd = kInvalidSocket;
             RetainedListener() noexcept = default;
-            explicit RetainedListener(int v) noexcept : fd(v) {}
-            RetainedListener(RetainedListener const&) = delete;
-            auto operator=(RetainedListener const&) -> RetainedListener& = delete;
-            RetainedListener(RetainedListener&& o) noexcept : fd(std::exchange(o.fd, -1)) {}
-            auto operator=(RetainedListener&& o) noexcept -> RetainedListener& { if (this != &o) { close(); fd = std::exchange(o.fd, -1); } return *this; }
+            explicit RetainedListener(NativeSocketHandle v) noexcept : fd(v) {}
+            RetainedListener(RetainedListener const&) = delete; auto operator=(RetainedListener const&) -> RetainedListener& = delete;
+            RetainedListener(RetainedListener&& o) noexcept : fd(std::exchange(o.fd, kInvalidSocket)) {}
+            auto operator=(RetainedListener&& o) noexcept -> RetainedListener& { if (this != &o) { close(); fd = std::exchange(o.fd, kInvalidSocket); } return *this; }
             ~RetainedListener() { close(); }
+            [[nodiscard]] auto valid() const noexcept -> bool { if constexpr (std::is_unsigned_v<NativeSocketHandle>) return fd != kInvalidSocket; else return fd >= 0; }
+            [[nodiscard]] auto release() noexcept -> NativeSocketHandle { return std::exchange(fd, kInvalidSocket); }
             auto close() noexcept -> void;
         };
         RetainedListener staged_listener;
@@ -215,9 +209,12 @@ export namespace relay {
         std::shared_ptr<GroupRuntimeHooks> group_hooks;
         bool find_process_enabled = false;
         Inbound inbound_type = Inbound::socks5;
-        std::vector<std::unique_ptr<Server>> workers;
-        std::vector<std::thread> threads;
+        std::vector<std::unique_ptr<Server>> workers; std::vector<std::thread> threads;
         std::atomic_bool stopping{false}, failed{false};
+        bool force_single_acceptor_handoff = false, handoff_active = false;
+        std::vector<Server*> handoff_targets; std::size_t handoff_rr = 0;
+        std::atomic_bool worker_stop_requested{false}, handoff_closed{false};
+        std::atomic<std::size_t> pending_handoffs{0}; std::atomic<std::uint64_t> dispatched_sessions{0};
         bool outbound_contexts_started = false;
         bool owns_shared_outbound_stop = false;
         std::shared_ptr<SharedOutboundContextLease> active_shared_lease;
@@ -247,12 +244,14 @@ export namespace relay {
         auto run_probe(std::shared_ptr<OutboundProbe>) -> capy::task<>;
         auto accept_loop() -> capy::task<>; auto accept_unix() -> capy::task<>;
         auto ensure_detour_handle() -> std::shared_ptr<DetourHandle>; auto publish_detour(bool active) noexcept -> void;
-        auto dispatch_accepted(io::tcp_socket&& accepted) -> void;
+        auto dispatch_accepted(io::tcp_socket&& accepted) -> void; auto route_accepted(io::tcp_socket&& accepted) -> void;
+        auto accept_handed_off(NativeSocketHandle& fd) -> void;
         auto serve_session(std::unique_ptr<Session> session) -> capy::task<>;
-        auto start_one(io::endpoint endpoint, Inbound inbound, bool reuse, int shared_fd = -1, bool threaded = false) -> std::expected<std::uint16_t, std::error_code>;
+        auto start_one(io::endpoint endpoint, Inbound inbound, bool reuse, NativeSocketHandle shared_fd = kInvalidSocket, bool threaded = false) -> std::expected<std::uint16_t, std::error_code>;
+        auto start_handoff_worker(io::endpoint bound_ep, Inbound inbound, std::shared_ptr<TcpAdmission> gate, std::uint64_t generation) -> std::expected<void, std::error_code>;
+        [[nodiscard]] auto use_single_acceptor_handoff(unsigned count) const noexcept -> bool;
         auto run_worker_thread(Server* ptr) -> void;
-        auto start_listeners(io::endpoint endpoint, Inbound inbound, unsigned count, Server const* previous)
-            -> std::expected<std::uint16_t, std::error_code>;
+        auto start_listeners(io::endpoint endpoint, Inbound inbound, unsigned count, Server const* previous) -> std::expected<std::uint16_t, std::error_code>;
 #ifdef NEXUS_ENABLE_XHTTP_VLESS
         std::shared_ptr<class Xhttp3Inbound> xhttp3_inbound;
         auto prepare_xhttp3(std::string_view, std::string_view, std::span<std::string const>,
@@ -472,11 +471,11 @@ export namespace relay {
             std::uint16_t port, Inbound inbound, unsigned workers, bool ipv6,
             std::optional<std::array<std::uint8_t, 16>> address, Server const* previous = nullptr)
             -> std::expected<std::uint16_t, std::error_code>;
+        auto enable_single_acceptor_handoff_for_test(bool enabled = true) noexcept -> void { force_single_acceptor_handoff = enabled; }
+        [[nodiscard]] auto worker_session_counts_for_test() const -> std::vector<std::uint64_t>;
         [[nodiscard]] auto healthy() const noexcept -> bool;
-        // First unexpected runtime failure, retained through stop and cleared on the next start.
         [[nodiscard]] auto failure() const -> std::optional<RuntimeFailure>;
-        auto poll(std::chrono::milliseconds maximum_wait) -> void;
-        auto stop() noexcept -> void;
+        auto poll(std::chrono::milliseconds maximum_wait) -> void; auto stop() noexcept -> void;
     };
 
     [[nodiscard]] auto make_shared_io_context() -> std::expected<std::unique_ptr<io::io_context>, std::error_code>;
