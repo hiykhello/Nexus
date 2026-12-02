@@ -25,6 +25,18 @@ import capy;
 import corosio;
 
 export namespace tuic {
+    namespace detail {
+        inline auto next_initial_dcid_byte() noexcept -> std::uint8_t {
+            static std::uint8_t const seed = []() noexcept {
+                std::uint8_t b = 0;
+                (void)crypto::random_bytes(std::span<std::uint8_t>(&b, 1));
+                return b;
+            }();
+            static std::atomic<std::uint8_t> lane{0};
+            return static_cast<std::uint8_t>(seed + lane.fetch_add(1, std::memory_order_relaxed));
+        }
+    }
+
     class ClientProfile {
         tls::ClientProfile tls_;
         std::array<std::uint8_t, 16> uuid_{};
@@ -93,7 +105,11 @@ export namespace tuic {
             capy::async_event& changed_event;
             void (*notify_fn)(void*) noexcept = nullptr;
             void* notify_ctx = nullptr;
+            static constexpr std::size_t kMaxUdpRxPackets = 1024;
+            static constexpr std::size_t kMaxUdpRxBytes = 1024 * 1024;
+            static constexpr std::size_t kMaxUdpRxPerAssoc = 512;
             std::deque<IncomingUdpPacket> udp_rx;
+            std::size_t udp_rx_bytes = 0;
             containers::inplace_vector<std::uint16_t,256> udp_associations;
             std::uint32_t next_association=1;
             Hooks(Registry& r, quic::SessionHandle h, capy::async_event& ev,
@@ -109,9 +125,13 @@ export namespace tuic {
                 return std::ranges::contains(udp_associations,id);
             }
             auto udp_packet(IncomingUdpPacket pkt) -> void {
-                if (udp_rx.size()>=256 || !has_udp(pkt.assoc_id)) return;
-                if (std::ranges::count(udp_rx,pkt.assoc_id,&IncomingUdpPacket::assoc_id)<64)
-                    udp_rx.push_back(std::move(pkt));
+                auto const sz = pkt.payload.size();
+                if (udp_rx.size()>=kMaxUdpRxPackets || udp_rx_bytes+sz>kMaxUdpRxBytes || !has_udp(pkt.assoc_id)) return;
+                if (udp_associations.size()>1 &&
+                    std::ranges::count(udp_rx,pkt.assoc_id,&IncomingUdpPacket::assoc_id)>=static_cast<std::ptrdiff_t>(kMaxUdpRxPerAssoc))
+                    return;
+                udp_rx_bytes += sz;
+                udp_rx.push_back(std::move(pkt));
             }
             auto udp_dissociate(std::uint16_t) noexcept -> void {}
             auto transport_closed() noexcept -> void {}
@@ -216,6 +236,7 @@ export namespace tuic {
                 socket_.close();
                 return std::unexpected("cannot create TUIC QUIC CIDs");
             }
+            dst_bytes[0] = detail::next_initial_dcid_byte();
             auto tls = profile_.tls_client(peer,ech);
             if (!tls) {
                 (void)port_.registry().release(*reserved);
@@ -301,12 +322,30 @@ export namespace tuic {
             return true;
         }
 
+        auto peek_udp(std::optional<std::uint16_t> assoc_id={}) const noexcept -> IncomingUdpPacket const* {
+            if (!factory_.bundle) return nullptr;
+            auto const& queue=factory_.bundle->hooks.udp_rx;
+            if (queue.empty()) return nullptr;
+            if (!assoc_id || queue.front().assoc_id==*assoc_id) return &queue.front();
+            auto selected=std::ranges::find(queue,*assoc_id,&IncomingUdpPacket::assoc_id);
+            return selected==queue.end() ? nullptr : &*selected;
+        }
+
         auto take_udp(std::optional<std::uint16_t> assoc_id={}) noexcept -> std::optional<IncomingUdpPacket> {
             if (!factory_.bundle) return {};
-            auto& queue=factory_.bundle->hooks.udp_rx;
-            auto selected=assoc_id ? std::ranges::find(queue,*assoc_id,&IncomingUdpPacket::assoc_id) : queue.begin();
+            auto& hooks=factory_.bundle->hooks;
+            auto& queue=hooks.udp_rx;
+            if (queue.empty()) return {};
+            if (!assoc_id || queue.front().assoc_id==*assoc_id) {
+                auto packet=std::move(queue.front());
+                hooks.udp_rx_bytes-=packet.payload.size();
+                queue.pop_front();
+                return packet;
+            }
+            auto selected=std::ranges::find(queue,*assoc_id,&IncomingUdpPacket::assoc_id);
             if (selected==queue.end()) return {};
             auto packet=std::move(*selected);
+            hooks.udp_rx_bytes-=packet.payload.size();
             queue.erase(selected);
             return packet;
         }
@@ -327,7 +366,11 @@ export namespace tuic {
             if (!factory_.bundle) return false;
             auto& bundle=*factory_.bundle;
             containers::erase(bundle.hooks.udp_associations,assoc_id);
-            std::erase_if(bundle.hooks.udp_rx,[assoc_id](auto const& packet){return packet.assoc_id==assoc_id;});
+            std::erase_if(bundle.hooks.udp_rx,[&](auto const& packet){
+                if (packet.assoc_id!=assoc_id) return false;
+                bundle.hooks.udp_rx_bytes-=packet.payload.size();
+                return true;
+            });
             bundle.hooks.changed();
             auto queued=bundle.app.send_dissociate(assoc_id);
             if (queued) driver_.notify();
@@ -356,6 +399,7 @@ export namespace tuic {
             if (!factory_.bundle) return;
             factory_.bundle->hooks.udp_associations.clear();
             factory_.bundle->hooks.udp_rx.clear();
+            factory_.bundle->hooks.udp_rx_bytes=0;
             factory_.bundle->hooks.changed();
         }
         auto begin_shutdown() noexcept -> void {

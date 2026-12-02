@@ -135,7 +135,7 @@ auto Hysteria2Host::start(std::uint16_t port,bool ipv6,unsigned count) -> std::e
     return start(local,count);
 }
 auto Hysteria2Host::start(corosio::endpoint local,unsigned count) -> std::expected<std::uint16_t,Hysteria2HostFailure> {
-    if(!workers_.empty() || !count || passwords_.empty() || passwords_.size()!=names_.size())
+    if(!workers_.empty() || !count || count>256 || passwords_.empty() || passwords_.size()!=names_.size())
         return std::unexpected(Hysteria2HostFailure{std::make_error_code(std::errc::invalid_argument)});
     auto prepared=parent_.prepare_routing(count,true);if(!prepared)return std::unexpected(Hysteria2HostFailure{prepared.error()});
     stop_=false;failed_=false;{std::lock_guard lock(failure_mutex_);failure_.reset();}std::uint16_t bound=local.port();
@@ -144,7 +144,7 @@ auto Hysteria2Host::start(corosio::endpoint local,unsigned count) -> std::expect
             auto worker=std::make_unique<Worker>(parent_,i,count,passwords_,names_,credential_,atomic_credential_,options_,masquerade_,ech_keys_);
             auto activated=worker->routing.activate_context();if(!activated)throw std::system_error(activated.error());
             auto endpoint=corosio::endpoint(local,bound);
-            auto result=worker->listener.prepare(endpoint,count>1);
+            auto result=worker->listener.prepare(endpoint,count>1,i,count);
             if(!result) {
                 auto error=std::visit([](auto const& value)->Hysteria2HostFailure{return value;},result.error());
                 worker.reset();stop();return std::unexpected(error);

@@ -105,13 +105,15 @@ export namespace relay {
             else {source.family=6;auto bytes=address.to_v6().to_bytes();std::ranges::copy(bytes,source.address.begin());}
             session.datagram_source=source;
             session.begin_traffic(TrafficProtocol::hysteria2,target.port);
-            std::stop_callback cancel_channel(session.stop.get_token(),[&]() noexcept {request.channel.cancel();});
             std::stop_callback canceled(request.stop_token(),[&]() noexcept {session.close();});
             auto code=co_await dial_destination(session,context,policy,target,source,session.handshake_deadline);
             if(code || session.closed) {(void)request.respond(hysteria2::TcpStatus::error,"dial");session.close();co_return;}
             if(!request.respond(hysteria2::TcpStatus::success)) {session.close();co_return;}
             session.relaying=true;session.touched=std::chrono::steady_clock::now();
             try {
+                // Scope channel cancellation to active relay so normal EOF teardown
+                // does not emit RESET_STREAM(0x100) while the final FIN is in flight.
+                std::stop_callback cancel_channel(session.stop.get_token(),[&]() noexcept {request.channel.cancel();});
                 (void)co_await capy::when_all(stream_relay::direction(session,stream_relay::upload(session,request.channel)),
                     stream_relay::direction(session,stream_relay::download(session,request.channel)));
             } catch (...) {session.close();throw;}

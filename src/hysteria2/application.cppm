@@ -359,6 +359,9 @@ export namespace hysteria2 {
             if (!authenticated_ || stopping_ || !(server_ ? local_auth_.udp : peer_auth_->udp)) return ngtcp2::err_callback_failure;
             return hooks_.datagram(bytes);
         }
+        auto stamp_connection_id(std::span<std::uint8_t> cid) noexcept -> void {
+            if constexpr(requires{hooks_.stamp_connection_id(cid);})hooks_.stamp_connection_id(cid);
+        }
         auto add_connection_id(Transport&,ngtcp2::ngtcp2_cid const& id,ngtcp2::ngtcp2_stateless_reset_token const& token) -> int {
             if constexpr(requires{hooks_.add_connection_id(id,token);})return hooks_.add_connection_id(id,token);
             else return 0;

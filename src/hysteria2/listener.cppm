@@ -17,6 +17,7 @@ import quic.retry_admission;
 import quic.retry_token;
 import quic.tls_server;
 import net.datagram_driver;
+import platform.socket_options;
 import platform.udp_batch;
 import tls.ech_server;
 import tls.server_credential;
@@ -43,7 +44,12 @@ export namespace hysteria2 {
         struct Policy {
             Hooks& hooks;Registry& registry;quic::SessionHandle owner;capy::async_event& work;
             std::optional<std::size_t> user;
+            std::uint8_t worker_index=0;
+            std::uint16_t worker_count=1;
             auto changed() noexcept -> void {work.set();}
+            auto stamp_connection_id(std::span<std::uint8_t> cid) noexcept -> void {
+                if(worker_count>1 && !cid.empty())cid[0]=worker_index;
+            }
             auto has_masquerade() const noexcept -> bool requires requires { hooks.has_masquerade(); } {
                 return hooks.has_masquerade();
             }
@@ -79,7 +85,7 @@ export namespace hysteria2 {
             corosio::endpoint peer;quic::SessionHandle owner;std::stop_source stop;
             std::size_t business=0;std::uint16_t active_pos=static_cast<std::uint16_t>(Sessions);std::optional<int> failure;bool canceled=false,reported=false;
             Bundle(Listener& listener,Registry& registry,quic::SessionHandle owner,corosio::endpoint const& peer,ConnectionState&& connection,std::optional<tls::ServerCredential>&& dynamic_credential)
-                :connection(std::move(connection)),tls(std::move(dynamic_credential),listener.credential_,"h3",listener.ech_keys_),memory(listener.options_.native_bytes),policy{listener.hooks_,registry,owner,listener.work_},
+                :connection(std::move(connection)),tls(std::move(dynamic_credential),listener.credential_,"h3",listener.ech_keys_),memory(listener.options_.native_bytes),policy{listener.hooks_,registry,owner,listener.work_,{},listener.worker_index_,listener.worker_count_},
                 app(tls,policy,true,memory.http3(),{},ServerAuth{listener.options_.udp,true,0},
                     listener.options_.congestion,TransportProfile<Streams,Window>::auto_stream_window(listener.options_)),session(tls,app,listener.local_),peer(peer),owner(owner){}
         };
@@ -223,7 +229,8 @@ export namespace hysteria2 {
         corosio::udp_socket socket_;corosio::endpoint local_;capy::async_event work_;capy::async_event* wake_=nullptr;
         Factory factory_;Port port_;SalamanderPort<Port> wire_;Driver driver_;std::stop_source stop_;
         std::optional<InitializationFailure> initialization_failure_;std::optional<RuntimeFailure> runtime_failure_;
-        std::size_t business_=0;bool prepared_=false,started_=false,driver_root_=false,stopped_=false,monitor_=false,clean_=true;
+        std::size_t business_=0;std::uint8_t worker_index_=0;std::uint16_t worker_count_=1;
+        bool prepared_=false,started_=false,driver_root_=false,stopped_=false,monitor_=false,clean_=true;
         auto signal_wake() noexcept -> void {if(wake_)wake_->set();}
         // This guard lives in the existing completion handler's closure.
         // Its destructor also runs when a scheduled root is canceled before
@@ -325,8 +332,10 @@ export namespace hysteria2 {
             :Listener(context,hooks,nullptr,std::move(atomic_credential),options,std::move(ech_keys)){}
         Listener(Listener const&)=delete;auto operator=(Listener const&) -> Listener& = delete;
         ~Listener(){stop();port_.drain();if(!drained())std::terminate();}
-        auto prepare(corosio::endpoint local,bool reuse=false) -> std::expected<corosio::endpoint,PrepareFailure> {
+        auto prepare(corosio::endpoint local,bool reuse=false,unsigned worker_index=0,unsigned worker_count=1) -> std::expected<corosio::endpoint,PrepareFailure> {
             if(prepared_ || started_ || stopped_)return std::unexpected(PrepareFailure{std::make_error_code(std::errc::operation_not_permitted)});
+            if(!worker_count || worker_count>256 || worker_index>=worker_count || (worker_count>1 && !reuse))
+                return std::unexpected(PrepareFailure{std::make_error_code(std::errc::invalid_argument)});
             bool const rate_limited=options_.retry_burst.has_value() ||
                 (options_.retry_rate_per_second && *options_.retry_rate_per_second>0);
             quic::RetryRateLimit retry_limit=rate_limited
@@ -338,6 +347,17 @@ export namespace hysteria2 {
             if(local.address().is_v6())if(auto error=socket_.set_option(corosio::socket_option::v6_only(true))){stop();return std::unexpected(PrepareFailure{error});}
             if(reuse)if(auto error=socket_.set_option(corosio::socket_option::reuse_port(true))){stop();return std::unexpected(PrepareFailure{error});}
             if(auto error=socket_.bind(local)){stop();return std::unexpected(PrepareFailure{error});}
+            if(worker_count>1 && !options_.salamander_password) {
+                auto err=platform::attach_quic_reuseport_cid_bpf(static_cast<int>(socket_.native_handle()),worker_count);
+                if(!err) {
+                    worker_index_=static_cast<std::uint8_t>(worker_index);
+                    worker_count_=static_cast<std::uint16_t>(worker_count);
+                    factory_.retry.set_cid_worker(worker_index_,worker_count_);
+                    port_.set_cid_worker(worker_index_,worker_count_);
+                } else if(err!=std::errc::operation_not_supported) {
+                    stop();return std::unexpected(PrepareFailure{err});
+                }
+            }
             platform::tune_udp_buffers(static_cast<int>(socket_.native_handle()));
             local_=socket_.local_endpoint();prepared_=true;return local_;
         }

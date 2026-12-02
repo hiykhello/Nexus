@@ -25,6 +25,18 @@ import capy;
 import corosio;
 
 export namespace hysteria2 {
+    namespace detail {
+        inline auto next_initial_dcid_byte() noexcept -> std::uint8_t {
+            static std::uint8_t const seed = []() noexcept {
+                std::uint8_t b = 0;
+                (void)crypto::random_bytes(std::span<std::uint8_t>(&b, 1));
+                return b;
+            }();
+            static std::atomic<std::uint8_t> lane{0};
+            return static_cast<std::uint8_t>(seed + lane.fetch_add(1, std::memory_order_relaxed));
+        }
+    }
+
     // One executor owns this connection, its driver and all borrowed channels.
     // The caller runs the driver and joins channel work before joined().
     template<class Socket>
@@ -36,7 +48,7 @@ export namespace hysteria2 {
             quic::SessionHandle owner;
             capy::async_event& changed_event;
             UdpTransmitter transmitter;
-            UdpReceiver<Hooks,64,16,8> receiver;
+            UdpReceiver<Hooks,64,16,64> receiver;
             std::optional<UdpSessionHandle> sending;
             Hooks(Registry& r,quic::SessionHandle h,capy::async_event& event)
                 :registry(r),owner(h),changed_event(event),receiver(*this,false) {}
@@ -168,6 +180,7 @@ export namespace hysteria2 {
             std::array<std::uint8_t,8> source_bytes{};std::array<std::uint8_t,16> destination_bytes{};
             if (!crypto::random_bytes(source_bytes) || !crypto::random_bytes(destination_bytes) || !port_.registry().insert(*reserved,source_bytes))
                 return std::unexpected("cannot create QUIC connection identifiers");
+            destination_bytes[0]=detail::next_initial_dcid_byte();
             auto tls=profile_.tls_client(peer,ech,tickets);if (!tls) return std::unexpected(tls.error());
             auto settings=TransportProfile<max_streams,default_window>::settings(profile_.transport());
             auto parameters=TransportProfile<max_streams,default_window>::parameters(profile_.transport());
