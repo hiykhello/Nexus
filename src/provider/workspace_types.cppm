@@ -5,7 +5,6 @@ import provider.types;
 
 export namespace provider {
     inline constexpr std::string_view kWorkspaceSyncBlobV2 = "nexus-workspace-v2.enc";
-    inline constexpr std::string_view kWorkspaceSyncBlobV1 = "nexus-workspace-v1.enc";
     inline constexpr std::string_view kCanonicalProxyGroupId = "grp_proxy";
     inline constexpr std::string_view kCanonicalProxyGroupTag = "proxy";
 
@@ -286,47 +285,13 @@ export namespace provider {
     };
 
     struct DesktopHostConfig {
-        bool enable_mixed = true;
-        std::string mixed_listen = "127.0.0.1:7890";
-        bool enable_socks = false;
-        std::string socks_listen = "127.0.0.1:10808";
-        bool enable_http = false;
-        std::string http_listen = "127.0.0.1:10809";
-        bool allow_lan = false;
-        std::string second_local_listen;
-        std::string lan_listen;
-        std::string lan_username;
-        std::string lan_password;
-        bool enable_tun = false;
-        std::string tun_interface_name = "nexus-tun";
-        std::uint16_t tun_mtu = 1500;
-        std::string tun_inet4 = "198.18.0.1/30";
-        std::string tun_inet6;
-        bool tun_auto_route = true;
-        bool tun_strict_route = false;
-        std::vector<std::string> tun_route_exclude;
-        bool tun_route_exclude_private = true;
         std::string bind_interface;
         std::string inet4_bind_address;
         std::string inet6_bind_address;
     };
 
     struct AndroidHostConfig {
-        std::string run_mode = "vpn";
-        bool enable_local_proxy = false;
-        std::string local_listen = "127.0.0.1:7890";
-        bool enable_http = false;
-        std::string http_listen = "127.0.0.1:10809";
-        bool enable_socks = false;
-        std::string socks_listen = "127.0.0.1:10806";
-        bool allow_lan = false;
-        std::string lan_username;
-        std::string lan_password;
-        bool dynamic_local_port = false;
-        std::uint16_t tun_mtu = 1500;
-        bool tun_fd_from_env = true;
         std::string protect_socket_path;
-        std::string dns_bridge_socket_path;
         std::string dns_listen;
     };
 
@@ -382,16 +347,6 @@ export namespace provider {
         std::vector<std::string> errors;
         std::vector<std::string> secret_files;
         std::string kdl;
-    };
-
-    struct WorkspaceUpgradeResult {
-        bool ok = false;
-        int source_schema_version = 0;
-        std::optional<bool> host_auto_detect_interface;
-        std::optional<bool> host_find_process;
-        std::vector<std::string> warnings;
-        std::vector<std::string> errors;
-        std::string workspace_json;
     };
 
     struct WorkspaceRefreshOptions {

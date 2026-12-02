@@ -1,4 +1,4 @@
-// CLI subcommands: `nexus workspace {compose|upgrade|refresh-subscription|export-share|import-share|seal-sync|open-sync}`.
+// CLI subcommands: `nexus workspace {compose|refresh-subscription|export-share|import-share|seal-sync|open-sync}`.
 #if !defined(_WIN32)
 #include <cerrno>
 #include <cstdio>
@@ -18,12 +18,11 @@ namespace {
         "usage:\n"
         "  nexus workspace compose --workspace <ws.json> --host <host.json> --secrets-dir <dir> [--active <id>] [--emit-kdl <out.kdl>] [--gc-secrets] [--previous-secret <path>...] [--untrusted] [--override-dns] [--json-result]\n"
         "  nexus workspace compose --host-override --raw-kdl <raw.kdl> --host <host.json> [--secrets-dir <dir>] [--workspace <dns-ws.json>] [--untrusted] [--override-dns] [--emit-kdl <out.kdl>] [--json-result]\n"
-        "  nexus workspace upgrade --workspace <ws.json> [--active <id>] [--out-workspace <out.json>] [--json-result]\n"
         "  nexus workspace refresh-subscription --workspace <ws.json> --subscription-id <id> --payload <file|-> [--format auto|uri|base64|clash|sing-box|sip008] [--now-ms <ms>] [--out-workspace <out.json>] [--json-result]\n"
         "  nexus workspace export-share --workspace <ws.json> --id <target-id> [--id <id2>...] [--json-result]\n"
         "  nexus workspace import-share --workspace <ws.json> (--uri <nexus://...> | --uri-file <file>) [--subscription-id <sub-id>] [--out-workspace <out.json>] [--json-result]\n"
         "  nexus workspace seal-sync --workspace <ws.json> (--passphrase-file <file> | --passphrase-env <VAR>) [--device-label <lbl>] [--out <env.enc>] [--json-result]\n"
-        "  nexus workspace open-sync --envelope <v2.enc> [--fallback-envelope <v1.enc>] (--passphrase-file <file> | --passphrase-env <VAR>) [--out-workspace <ws.json>] [--json-result]\n";
+        "  nexus workspace open-sync --envelope <v2.enc> (--passphrase-file <file> | --passphrase-env <VAR>) [--out-workspace <ws.json>] [--json-result]\n";
 
     struct StringCleaner {
         std::string& s;
@@ -193,37 +192,6 @@ namespace {
         return 0;
     }
 
-    auto cmd_upgrade(int argc, char** argv) -> int {
-        std::string ws_p, active_id, out_ws;
-        bool json_result = false;
-        for (int i = 2; i < argc; ++i) {
-            std::string_view a(argv[i]);
-            if (a == "--json-result") json_result = true;
-            else if (a == "--workspace") { if (auto r = set_once_arg(argc, argv, i, a, ws_p); !r) return r.error(); }
-            else if (a == "--active") { if (auto r = set_once_arg(argc, argv, i, a, active_id); !r) return r.error(); }
-            else if (a == "--out-workspace") { if (auto r = set_once_arg(argc, argv, i, a, out_ws); !r) return r.error(); }
-            else { std::cerr << "unknown option: " << a << '\n' << workspace_usage; return 2; }
-        }
-        if (ws_p.empty()) { std::cerr << workspace_usage; return 2; }
-        auto emit_err = [&](std::string msg) -> int {
-            if (json_result) {
-                provider::WorkspaceUpgradeResult r{}; r.errors.push_back(std::move(msg));
-                std::cout << provider::serialize_upgrade_result_json(r);
-            } else std::cerr << "workspace upgrade: " << msg << '\n';
-            return 1;
-        };
-        auto ws_t = ::rulefile::read_regular_file(resolve_path(ws_p).string());
-        if (!ws_t) return emit_err("workspace file: " + ws_t.error());
-        auto res = provider::upgrade_workspace_json(*ws_t, active_id);
-        if (res.ok && !out_ws.empty()) {
-            if (auto ok = write_file_atomic(resolve_path(out_ws), res.workspace_json); !ok) { res.ok = false; res.errors.push_back(ok.error()); }
-        }
-        if (json_result) { std::cout << provider::serialize_upgrade_result_json(res); return res.ok ? 0 : 1; }
-        if (!res.ok) { for (auto const& e : res.errors) std::cerr << "workspace upgrade: " << e << '\n'; return 1; }
-        if (out_ws.empty()) std::cout << res.workspace_json << '\n';
-        return 0;
-    }
-
     auto cmd_refresh_subscription(int argc, char** argv) -> int {
         std::string ws_p, sub_id, payload_p, fmt_s, now_s, out_ws;
         bool json_result = false;
@@ -378,14 +346,13 @@ namespace {
     }
 
     auto cmd_open_sync(int argc, char** argv) -> int {
-        std::string env_p, fallback_p, pass_file, pass_env, out_ws;
+        std::string env_p, pass_file, pass_env, out_ws;
         bool json_result = false;
         for (int i = 2; i < argc; ++i) {
             std::string_view a(argv[i]);
             if (a == "--passphrase" || a.starts_with("--passphrase=")) { std::cerr << "--passphrase on command line is forbidden; use --passphrase-file or --passphrase-env\n"; return 2; }
             if (a == "--json-result") json_result = true;
             else if (a == "--envelope") { if (auto r = set_once_arg(argc, argv, i, a, env_p); !r) return r.error(); }
-            else if (a == "--fallback-envelope") { if (auto r = set_once_arg(argc, argv, i, a, fallback_p); !r) return r.error(); }
             else if (a == "--passphrase-file") { if (auto r = set_once_arg(argc, argv, i, a, pass_file); !r) return r.error(); }
             else if (a == "--passphrase-env") { if (auto r = set_once_arg(argc, argv, i, a, pass_env); !r) return r.error(); }
             else if (a == "--out-workspace") { if (auto r = set_once_arg(argc, argv, i, a, out_ws); !r) return r.error(); }
@@ -399,22 +366,12 @@ namespace {
             } else std::cerr << "workspace open-sync: " << msg << '\n';
             return 1;
         };
-        auto primary = resolve_path(env_p);
-        std::error_code ec;
-        std::filesystem::path chosen = primary;
-        bool used_fallback = false;
-        if (!std::filesystem::exists(primary, ec) && !fallback_p.empty()) {
-            chosen = resolve_path(fallback_p);
-            used_fallback = true;
-        }
-        auto env_t = ::rulefile::read_regular_file(chosen.string());
+        auto env_t = ::rulefile::read_regular_file(resolve_path(env_p).string());
         if (!env_t) return emit_err("envelope file: " + env_t.error());
         auto pass = read_passphrase(pass_file, pass_env);
         if (!pass) return emit_err(pass.error());
         StringCleaner clean_pass{*pass};
         auto res = provider::open_workspace_sync(*env_t, *pass);
-        if (used_fallback && res.ok)
-            res.warnings.push_back("loaded legacy fallback sync envelope; original v1 blob left untouched");
         if (res.ok && !out_ws.empty()) {
             if (auto ok = write_file_atomic(resolve_path(out_ws), res.workspace_json); !ok) { res.ok = false; res.errors.push_back(ok.error()); }
         }
@@ -433,7 +390,6 @@ auto nexus_workspace(int argc, char** argv) -> int {
     std::string_view sub(argv[1]);
     if (argc == 3 && std::string_view(argv[2]) == "--help") { std::cout << workspace_usage; return 0; }
     if (sub == "compose") return cmd_compose(argc, argv);
-    if (sub == "upgrade") return cmd_upgrade(argc, argv);
     if (sub == "refresh-subscription") return cmd_refresh_subscription(argc, argv);
     if (sub == "export-share") return cmd_export_share(argc, argv);
     if (sub == "import-share") return cmd_import_share(argc, argv);

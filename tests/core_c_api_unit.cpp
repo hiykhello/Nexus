@@ -223,53 +223,61 @@ int main() {
     {
         auto ws_sec = tmp_dir / "ws-secrets";
         const char* ws_json = R"json({
-            "schema_version": 1,
-            "profiles": [
-                {"id": "n1", "remarks": "HK-1", "kind": "node", "node": {
+            "schema_version": 2,
+            "outbounds": [
+                {"id": "ob_n1", "tag": "ob_n1", "name": "HK-1", "kind": "protocol", "node": {
                     "protocol": "vless", "server": "edge.example.test", "port": 443,
                     "password": "11111111-2222-3333-4444-555555555555",
                     "tls": {"enabled": true, "sni": "edge.example.test"}
                 }}
             ],
-            "routing_profiles": [{"id": "r1", "is_active": true, "default_outbound": "proxy"}]
+            "groups": [
+                {"id": "grp_proxy", "tag": "proxy", "name": "Proxy", "mode": "selector",
+                 "filters": [{"subscription_id": "*"}]}
+            ],
+            "routing_schemes": [{"id": "rs1", "name": "Default", "default_target": "grp_proxy"}],
+            "active_routing_scheme_id": "rs1"
         })json";
         const char* host_json = R"json({
-            "schema_version": 1, "platform": "desktop-linux",
-            "desktop": {"enable_mixed": true, "mixed_listen": "127.0.0.1:7890"}
+            "schema_version": 2, "platform": "desktop-linux",
+            "inbounds": [{"tag": "mixed-in", "type": "mixed", "listen": "127.0.0.1:7890"}]
         })json";
-        assert(nexus_core_compose_workspace(nullptr, host_json, ws_sec.c_str(), "n1", nullptr, 0, nullptr, err_buf, sizeof(err_buf)) == -1);
+        assert(nexus_core_compose_workspace(nullptr, host_json, ws_sec.c_str(), "ob_n1", nullptr, 0, nullptr, err_buf, sizeof(err_buf)) == -1);
         size_t comp_len = 0;
-        assert(nexus_core_compose_workspace(ws_json, host_json, ws_sec.c_str(), "n1", nullptr, 0, &comp_len, err_buf, sizeof(err_buf)) == -4);
+        assert(nexus_core_compose_workspace(ws_json, host_json, ws_sec.c_str(), "ob_n1", nullptr, 0, &comp_len, err_buf, sizeof(err_buf)) == -4);
         assert(comp_len > 64);
         std::string comp_buf(comp_len + 1, '\0');
-        assert(nexus_core_compose_workspace(ws_json, host_json, ws_sec.c_str(), "n1", comp_buf.data(), comp_buf.size(), &comp_len, err_buf, sizeof(err_buf)) == 0);
+        assert(nexus_core_compose_workspace(ws_json, host_json, ws_sec.c_str(), "ob_n1", comp_buf.data(), comp_buf.size(), &comp_len, err_buf, sizeof(err_buf)) == 0);
         assert(comp_buf.find("\"ok\":true") != std::string::npos);
         assert(comp_buf.find("\"selector_tag\":\"proxy\"") != std::string::npos);
-        // Fail-closed missing chain hop returns -2 with structured errors[] and cleans up secrets
+        // Fail-closed broken detour_target returns -2 with structured errors[] and cleans up secrets
         auto fail_sec = tmp_dir / "ws-fail-secrets";
         const char* bad_ws = R"json({
-            "schema_version": 1,
-            "profiles": [
-                {"id": "n1", "remarks": "Hop1", "kind": "node", "node": {
+            "schema_version": 2,
+            "outbounds": [
+                {"id": "ob_n1", "tag": "ob_n1", "name": "Hop1", "kind": "protocol", "node": {
                     "protocol": "trojan", "server": "198.51.100.1", "port": 443, "password": "pw",
                     "tls": {"enabled": true, "sni": "h1.test"}
                 }},
-                {"id": "c1", "remarks": "BrokenChain", "kind": "proxy_chain", "proxy_chain": {"hop_ids": ["n1", "missing"]}}
+                {"id": "ob_c1", "tag": "ob_c1", "name": "BrokenDetour", "kind": "protocol", "detour_target": "ob_missing", "node": {
+                    "protocol": "trojan", "server": "198.51.100.2", "port": 443, "password": "pw",
+                    "tls": {"enabled": true, "sni": "h2.test"}
+                }}
             ]
         })json";
         size_t bad_len = 0;
-        assert(nexus_core_compose_workspace(bad_ws, host_json, fail_sec.c_str(), "c1", nullptr, 0, &bad_len, err_buf, sizeof(err_buf)) == -4);
+        assert(nexus_core_compose_workspace(bad_ws, host_json, fail_sec.c_str(), "ob_c1", nullptr, 0, &bad_len, err_buf, sizeof(err_buf)) == -4);
         std::string bad_buf(bad_len + 1, '\0');
-        assert(nexus_core_compose_workspace(bad_ws, host_json, fail_sec.c_str(), "c1", bad_buf.data(), bad_buf.size(), &bad_len, err_buf, sizeof(err_buf)) == -2);
-        assert(bad_buf.find("\"ok\":false") != std::string::npos && bad_buf.find("missing") != std::string::npos);
+        assert(nexus_core_compose_workspace(bad_ws, host_json, fail_sec.c_str(), "ob_c1", bad_buf.data(), bad_buf.size(), &bad_len, err_buf, sizeof(err_buf)) == -2);
+        assert(bad_buf.find("\"ok\":false") != std::string::npos && bad_buf.find("detour_target") != std::string::npos);
         assert(!std::filesystem::exists(fail_sec) || std::filesystem::is_empty(fail_sec));
 
-        // Wave 23 C APIs: export-share / import-share / seal-sync / open-sync
-        assert(nexus_core_workspace_export_share(nullptr, "n1", nullptr, 0, nullptr, err_buf, sizeof(err_buf)) == -1);
+        // Workspace share & sync C APIs: export-share / import-share / seal-sync / open-sync
+        assert(nexus_core_workspace_export_share(nullptr, "ob_n1", nullptr, 0, nullptr, err_buf, sizeof(err_buf)) == -1);
         size_t exp_len = 0;
-        assert(nexus_core_workspace_export_share(ws_json, "n1", nullptr, 0, &exp_len, err_buf, sizeof(err_buf)) == -4);
+        assert(nexus_core_workspace_export_share(ws_json, "ob_n1", nullptr, 0, &exp_len, err_buf, sizeof(err_buf)) == -4);
         std::string exp_buf(exp_len + 1, '\0');
-        assert(nexus_core_workspace_export_share(ws_json, "n1", exp_buf.data(), exp_buf.size(), &exp_len, err_buf, sizeof(err_buf)) == 0);
+        assert(nexus_core_workspace_export_share(ws_json, "ob_n1", exp_buf.data(), exp_buf.size(), &exp_len, err_buf, sizeof(err_buf)) == 0);
         auto uri_pos = exp_buf.find("nexus://share/v1/");
         assert(uri_pos != std::string::npos);
         auto uri_end = exp_buf.find('"', uri_pos);
@@ -350,16 +358,12 @@ int main() {
         assert(v2_comp.contains("\"ok\":true") && v2_comp.contains("\"selector_tag\":\"proxy\""));
         assert(v2_comp.contains("\"diagnostics\":[") && v2_comp.contains("\"code\":\"empty_group\"") && v2_comp.contains("grp_empty"));
 
-        assert(nexus_core_workspace_upgrade(nullptr, nullptr, nullptr, 0, nullptr, err_buf, sizeof(err_buf)) == -1);
-        std::string up_buf, bad_up_buf;
+        // Non-v2 workspace JSON is rejected cleanly
+        std::string v1_rej;
         assert(call_json([&](char* b, size_t c, size_t* l) {
-            return nexus_core_workspace_upgrade(ws_json, "n1", b, c, l, err_buf, sizeof(err_buf));
-        }, up_buf) == 0);
-        assert(up_buf.contains("\"ok\":true") && up_buf.contains("\"source_schema_version\":1") && up_buf.contains("grp_proxy"));
-        assert(call_json([&](char* b, size_t c, size_t* l) {
-            return nexus_core_workspace_upgrade("{bad", nullptr, b, c, l, err_buf, sizeof(err_buf));
-        }, bad_up_buf) == -2);
-        assert(bad_up_buf.contains("\"ok\":false"));
+            return nexus_core_compose_workspace(R"({"schema_version":1,"profiles":[]})", host_json, v2_sec.c_str(), nullptr, b, c, l, err_buf, sizeof(err_buf));
+        }, v1_rej) == -2);
+        assert(v1_rej.contains("\"ok\":false") && v1_rej.contains("schema_version"));
 
         const char* refresh_uris =
             "vless://11111111-2222-3333-4444-555555555555@edge.example.test:443?security=tls&sni=edge.example.test#HK-1-Renamed\n"

@@ -54,12 +54,13 @@ namespace provider {
 
         auto parse_host_config(std::string_view host_json) -> std::expected<HostConfig, std::string> {
             if (host_json.size() > kMaxWorkspaceJsonBytes) return std::unexpected("host.json exceeds 8 MiB limit");
-            HostConfig host{};
+            HostConfig host{.schema_version = 0};
             if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(host, host_json))
                 return std::unexpected("invalid host.json: " + format_json_error(
                     static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, host_json));
-            if (host.schema_version != 1 && host.schema_version != 2)
-                return std::unexpected("unsupported host schema_version");
+            if (host.schema_version != 2)
+                return std::unexpected(std::format(
+                    "unsupported host schema_version {} (only schema_version 2 is supported)", host.schema_version));
             if (!host.workers_spec.empty() && !config::validate_workers_spec(host.workers_spec))
                 return std::unexpected("invalid host workers_spec: " + host.workers_spec);
             return host;
@@ -71,14 +72,14 @@ namespace provider {
         WorkspaceComposeResult res{};
         auto host_r = parse_host_config(host_json);
         if (!host_r) { res.errors.push_back(host_r.error()); return res; }
-        auto loaded_r = load_and_upgrade_workspace(workspace_json, opts.active_profile_id);
-        if (!loaded_r) { res.errors.push_back(loaded_r.error()); return res; }
+        auto ws_r = load_workspace_v2(workspace_json);
+        if (!ws_r) { res.errors.push_back(ws_r.error()); return res; }
 
         auto& host = *host_r;
-        auto& ws = loaded_r->ws;
+        auto& ws = *ws_r;
 
-        // If caller explicitly passed opts.active_profile_id on a v2 workspace, seed grp_proxy.selected_target or raw_config mode
-        if (loaded_r->source_schema_version == 2 && !opts.active_profile_id.empty()) {
+        // If caller explicitly passed opts.active_profile_id, seed grp_proxy.selected_target or raw_config mode
+        if (!opts.active_profile_id.empty()) {
             if (std::ranges::any_of(ws.raw_configs, [&](auto const& rc) { return rc.id == opts.active_profile_id; })) {
                 ws.active_config_mode = "raw_config:" + opts.active_profile_id;
             } else {
@@ -93,10 +94,9 @@ namespace provider {
         }
 
         ComposeContext ctx{ws, host, opts};
-        ctx.warnings = std::move(loaded_r->warnings);
         ctx.resolved_ca_file = !host.ca_file.empty() ? host.ca_file : system_ca_path();
-        ctx.eff_auto_detect_interface = host.auto_detect_interface || loaded_r->host_auto_detect_interface.value_or(false);
-        ctx.eff_find_process = host.find_process || loaded_r->host_find_process.value_or(false);
+        ctx.eff_auto_detect_interface = host.auto_detect_interface;
+        ctx.eff_find_process = host.find_process;
         ctx.outbound_by_id.reserve(ws.outbounds.size());
         ctx.group_by_id.reserve(ws.groups.size());
         for (auto const& o : ws.outbounds) if (!o.id.empty()) ctx.outbound_by_id.emplace(o.id, &o);
@@ -140,11 +140,8 @@ namespace provider {
             return res;
         }
 
-        // Fail-closed if an explicit active_profile_id points to a broken v1 proxy_chain or missing entity
+        // Fail-closed if an explicit active_profile_id points to a missing entity
         if (!opts.active_profile_id.empty()) {
-            if (auto bit = loaded_r->v1_broken_chain_errors.find(opts.active_profile_id);
-                bit != loaded_r->v1_broken_chain_errors.end())
-                return fail(bit->second);
             if (!ctx.outbound_by_id.contains(opts.active_profile_id) && !ctx.group_by_id.contains(opts.active_profile_id))
                 return fail("active target not found: " + opts.active_profile_id);
         }
@@ -426,12 +423,6 @@ namespace provider {
         full << "}\n";
         full << dns_os.str() << http_clients_os.str() << routing_os.str();
         std::string final_kdl = full.str();
-
-        if (loaded_r->v1_template.enabled && !trim(loaded_r->v1_template.template_kdl).empty()) {
-            auto overlaid = apply_legacy_full_template(loaded_r->v1_template, final_kdl);
-            if (!overlaid) return fail(overlaid.error());
-            final_kdl = std::move(*overlaid);
-        }
 
         if (final_kdl.size() > config::max_config_bytes)
             return fail("composed KDL exceeds 8 MiB max_config_bytes limit");

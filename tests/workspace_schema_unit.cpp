@@ -1,10 +1,9 @@
-// Wave 32 Core Workspace Schema Sync unit tests:
+// Core Workspace v2 Schema unit tests:
 // - h2mux preservation in workspace_emit.cpp and kdl_emit.cpp
-// - policy_group.interrupt_exist_connections
-// - routing_profile.auto_detect_interface & find_process
+// - group interrupt_exist_connections & host auto_detect_interface / find_process
 // - tls.fragment, tls.record_fragment, tls.ech_query_server_name (and QUIC non-TCP suppression)
 // - transport WS max_early_data / early_data_header_name & gRPC keepalive fields
-// - backwards compatibility with minimal legacy workspace JSON + share bundle round-trip
+// - minimal v2 workspace defaults + share bundle round-trip
 import std;
 import config;
 import provider;
@@ -19,17 +18,19 @@ namespace {
     }
 
     constexpr std::string_view kHostJson = R"({
-        "schema_version": 1,
+        "schema_version": 2,
         "platform": "desktop-linux",
         "log_level": "info",
-        "desktop": { "enable_mixed": true, "mixed_listen": "127.0.0.1:7890" }
+        "inbounds": [
+            { "tag": "mixed-in", "type": "mixed", "listen": "127.0.0.1:7890" }
+        ]
     })";
 
-    auto compose_ok(std::string_view ws_json, std::string_view active_id = {})
+    auto compose_ok(std::string_view ws_json, std::string_view active_id = {}, std::string_view host_json = kHostJson)
         -> std::pair<provider::WorkspaceComposeResult, config::Config> {
         provider::WorkspaceComposeOptions opts{};
         opts.active_profile_id = std::string(active_id);
-        auto res = provider::compose_workspace(ws_json, kHostJson, opts);
+        auto res = provider::compose_workspace(ws_json, host_json, opts);
         if (!res.ok) {
             std::cerr << "compose_workspace failed:";
             for (auto const& e : res.errors) std::cerr << " " << e;
@@ -50,10 +51,10 @@ namespace {
 
     void test_h2mux_preservation() {
         constexpr std::string_view ws = R"({
-            "schema_version": 1,
-            "profiles": [
+            "schema_version": 2,
+            "outbounds": [
                 {
-                    "id": "n-h2", "remarks": "H2MuxNode", "kind": "node",
+                    "id": "n-h2", "tag": "n-h2", "name": "H2MuxNode", "kind": "protocol",
                     "node": {
                         "protocol": "vless", "server": "h2.example.test", "port": 443,
                         "password": "11111111-2222-3333-4444-555555555555",
@@ -62,7 +63,7 @@ namespace {
                     }
                 },
                 {
-                    "id": "n-s2", "remarks": "Smux2Node", "kind": "node",
+                    "id": "n-s2", "tag": "n-s2", "name": "Smux2Node", "kind": "protocol",
                     "node": {
                         "protocol": "vless", "server": "s2.example.test", "port": 443,
                         "password": "11111111-2222-3333-4444-555555555555",
@@ -71,7 +72,7 @@ namespace {
                     }
                 },
                 {
-                    "id": "n-upper", "remarks": "UpperH2", "kind": "node",
+                    "id": "n-upper", "tag": "n-upper", "name": "UpperH2", "kind": "protocol",
                     "node": {
                         "protocol": "trojan", "server": "up.example.test", "port": 443,
                         "password": "secret-password",
@@ -118,9 +119,9 @@ namespace {
         require(!kdl_bad.has_value() && kdl_bad.error().contains("unsupported multiplex protocol"),
                 "kdl_emit must reject unsupported multiplex protocol");
         constexpr std::string_view ws_bad_mux = R"({
-            "schema_version": 1,
-            "profiles": [{
-                "id": "n-bad", "remarks": "BadMux", "kind": "node",
+            "schema_version": 2,
+            "outbounds": [{
+                "id": "n-bad", "tag": "n-bad", "name": "BadMux", "kind": "protocol",
                 "node": {
                     "protocol": "vless", "server": "bad.example.test", "port": 443,
                     "password": "11111111-2222-3333-4444-555555555555",
@@ -135,52 +136,58 @@ namespace {
         require(!bad_res.ok, "compose_workspace must reject unsupported multiplex protocol");
     }
 
-    void test_policy_group_and_routing_profile_fields() {
+    void test_group_and_host_flags() {
         constexpr std::string_view ws = R"({
-            "schema_version": 1,
-            "profiles": [
+            "schema_version": 2,
+            "outbounds": [
                 {
-                    "id": "n1", "remarks": "Node1", "kind": "node",
+                    "id": "n1", "tag": "n1", "name": "Node1", "kind": "protocol",
                     "node": {
                         "protocol": "vless", "server": "n1.example.test", "port": 443,
                         "password": "11111111-2222-3333-4444-555555555555",
                         "tls": { "enabled": true, "sni": "n1.example.test" }
                     }
-                },
-                {
-                    "id": "pg-int", "remarks": "InterruptGroup", "kind": "policy_group",
-                    "policy_group": {
-                        "strategy": "url-test",
-                        "member_ids": ["n1"],
-                        "interrupt_exist_connections": true
-                    }
                 }
             ],
-            "routing_profiles": [
+            "groups": [
                 {
-                    "id": "rp1", "name": "Default", "is_active": true,
-                    "auto_detect_interface": true,
-                    "find_process": true,
-                    "rules": []
+                    "id": "grp_proxy", "tag": "proxy", "name": "Proxy", "mode": "selector",
+                    "filters": [{ "subscription_id": "*" }]
+                },
+                {
+                    "id": "pg-int", "tag": "pg-int", "name": "InterruptGroup", "mode": "url-test",
+                    "static_members": ["n1"],
+                    "interrupt_exist_connections": true
                 }
-            ]
+            ],
+            "routing_schemes": [
+                { "id": "rp1", "name": "Default", "default_target": "pg-int", "rules": [] }
+            ],
+            "active_routing_scheme_id": "rp1"
         })";
-        auto [res, cfg] = compose_ok(ws, "pg-int");
+        constexpr std::string_view host_flags = R"({
+            "schema_version": 2,
+            "platform": "desktop-linux",
+            "auto_detect_interface": true,
+            "find_process": true,
+            "inbounds": [{ "tag": "mixed-in", "type": "mixed", "listen": "127.0.0.1:7890" }]
+        })";
+        auto [res, cfg] = compose_ok(ws, "pg-int", host_flags);
         require(res.kdl.contains("interrupt-exist-connections #true"), "missing interrupt-exist-connections");
         require(res.kdl.contains("auto-detect-interface #true"), "missing auto-detect-interface");
         require(res.kdl.contains("find-process #true"), "missing find-process");
         require(cfg.defaults.auto_detect_interface, "parsed defaults.auto_detect_interface must be true");
         require(cfg.defaults.find_process, "parsed defaults.find_process must be true");
         bool found_int = std::ranges::any_of(cfg.selectors, [](auto const& s) { return s.interrupt_exist_connections; });
-        require(found_int, "parsed policy group interrupt_exist_connections must be true");
+        require(found_int, "parsed group interrupt_exist_connections must be true");
     }
 
     void test_tls_fragment_and_ech_query_sni() {
         constexpr std::string_view ws = R"({
-            "schema_version": 1,
-            "profiles": [
+            "schema_version": 2,
+            "outbounds": [
                 {
-                    "id": "n-frag", "remarks": "FragOnly", "kind": "node",
+                    "id": "n-frag", "tag": "n-frag", "name": "FragOnly", "kind": "protocol",
                     "node": {
                         "protocol": "vless", "server": "f1.example.test", "port": 443,
                         "password": "11111111-2222-3333-4444-555555555555",
@@ -188,7 +195,7 @@ namespace {
                     }
                 },
                 {
-                    "id": "n-both", "remarks": "FragAndRec", "kind": "node",
+                    "id": "n-both", "tag": "n-both", "name": "FragAndRec", "kind": "protocol",
                     "node": {
                         "protocol": "trojan", "server": "f2.example.test", "port": 443,
                         "password": "secret-password",
@@ -196,7 +203,7 @@ namespace {
                     }
                 },
                 {
-                    "id": "n-rec", "remarks": "RecOnly", "kind": "node",
+                    "id": "n-rec", "tag": "n-rec", "name": "RecOnly", "kind": "protocol",
                     "node": {
                         "protocol": "anytls", "server": "f3.example.test", "port": 443,
                         "password": "secret-password",
@@ -204,7 +211,7 @@ namespace {
                     }
                 },
                 {
-                    "id": "n-quic", "remarks": "Hy2NoFrag", "kind": "node",
+                    "id": "n-quic", "tag": "n-quic", "name": "Hy2NoFrag", "kind": "protocol",
                     "node": {
                         "protocol": "hysteria2", "server": "hy2.example.test", "port": 443,
                         "password": "secret-password",
@@ -225,10 +232,10 @@ namespace {
 
 #ifdef NEXUS_DNS_RESPONSE
         constexpr std::string_view ws_ech = R"({
-            "schema_version": 1,
-            "profiles": [
+            "schema_version": 2,
+            "outbounds": [
                 {
-                    "id": "n-ech", "remarks": "EchQsn", "kind": "node",
+                    "id": "n-ech", "tag": "n-ech", "name": "EchQsn", "kind": "protocol",
                     "node": {
                         "protocol": "vless", "server": "ech.example.test", "port": 443,
                         "password": "11111111-2222-3333-4444-555555555555",
@@ -239,7 +246,7 @@ namespace {
                     }
                 },
                 {
-                    "id": "n-ech-bad", "remarks": "EchBadIp", "kind": "node",
+                    "id": "n-ech-bad", "tag": "n-ech-bad", "name": "EchBadIp", "kind": "protocol",
                     "node": {
                         "protocol": "trojan", "server": "ech2.example.test", "port": 443,
                         "password": "secret-password",
@@ -264,10 +271,10 @@ namespace {
 
     void test_transport_ws_early_data_and_grpc_keepalive() {
         constexpr std::string_view ws = R"({
-            "schema_version": 1,
-            "profiles": [
+            "schema_version": 2,
+            "outbounds": [
                 {
-                    "id": "n-ws", "remarks": "WsEarly", "kind": "node",
+                    "id": "n-ws", "tag": "n-ws", "name": "WsEarly", "kind": "protocol",
                     "node": {
                         "protocol": "vless", "server": "ws.example.test", "port": 443,
                         "password": "11111111-2222-3333-4444-555555555555",
@@ -280,7 +287,7 @@ namespace {
                     }
                 },
                 {
-                    "id": "n-ws-clamp", "remarks": "WsClamp", "kind": "node",
+                    "id": "n-ws-clamp", "tag": "n-ws-clamp", "name": "WsClamp", "kind": "protocol",
                     "node": {
                         "protocol": "vless", "server": "ws2.example.test", "port": 443,
                         "password": "11111111-2222-3333-4444-555555555555",
@@ -293,7 +300,7 @@ namespace {
                     }
                 },
                 {
-                    "id": "n-hu", "remarks": "HttpUpgradeNoEd", "kind": "node",
+                    "id": "n-hu", "tag": "n-hu", "name": "HttpUpgradeNoEd", "kind": "protocol",
                     "node": {
                         "protocol": "vless", "server": "hu.example.test", "port": 443,
                         "password": "11111111-2222-3333-4444-555555555555",
@@ -306,7 +313,7 @@ namespace {
                     }
                 },
                 {
-                    "id": "n-grpc", "remarks": "GrpcKeepalive", "kind": "node",
+                    "id": "n-grpc", "tag": "n-grpc", "name": "GrpcKeepalive", "kind": "protocol",
                     "node": {
                         "protocol": "vless", "server": "gr.example.test", "port": 443,
                         "password": "11111111-2222-3333-4444-555555555555",
@@ -338,33 +345,33 @@ namespace {
                 gr_t->permit_without_stream, "gRPC keepalive fields parsed");
     }
 
-    void test_legacy_backwards_compat_and_share_roundtrip() {
-        constexpr std::string_view legacy_ws = R"({
-            "schema_version": 1,
-            "profiles": [
+    void test_minimal_v2_defaults_and_share_roundtrip() {
+        constexpr std::string_view min_ws = R"({
+            "schema_version": 2,
+            "outbounds": [
                 {
-                    "id": "old1", "remarks": "Legacy", "kind": "node",
+                    "id": "min1", "tag": "min1", "name": "Minimal", "kind": "protocol",
                     "node": {
-                        "protocol": "vless", "server": "old.example.test", "port": 443,
+                        "protocol": "vless", "server": "min.example.test", "port": 443,
                         "password": "11111111-2222-3333-4444-555555555555",
-                        "tls": { "enabled": true, "sni": "old.example.test" }
+                        "tls": { "enabled": true, "sni": "min.example.test" }
                     }
                 }
             ]
         })";
-        auto [res, cfg] = compose_ok(legacy_ws, "old1");
-        require(!res.kdl.contains("tls-fragment"), "legacy must not emit tls-fragment");
-        require(!res.kdl.contains("interrupt-exist-connections"), "legacy must not emit interrupt-exist-connections");
-        require(!res.kdl.contains("auto-detect-interface"), "legacy must not emit auto-detect-interface");
-        require(!res.kdl.contains("find-process"), "legacy must not emit find-process");
-        require(!cfg.defaults.auto_detect_interface && !cfg.defaults.find_process, "legacy defaults false");
+        auto [res, cfg] = compose_ok(min_ws, "min1");
+        require(!res.kdl.contains("tls-fragment"), "minimal must not emit tls-fragment");
+        require(!res.kdl.contains("interrupt-exist-connections"), "minimal must not emit interrupt-exist-connections");
+        require(!res.kdl.contains("auto-detect-interface"), "minimal must not emit auto-detect-interface");
+        require(!res.kdl.contains("find-process"), "minimal must not emit find-process");
+        require(!cfg.defaults.auto_detect_interface && !cfg.defaults.find_process, "minimal defaults false");
 
-        // Share export/import round-trip preserves new fields automatically via Glaze reflection.
+        // Share export/import round-trip preserves fields automatically via Glaze reflection.
         constexpr std::string_view full_ws = R"({
-            "schema_version": 1,
-            "profiles": [
+            "schema_version": 2,
+            "outbounds": [
                 {
-                    "id": "s1", "remarks": "ShareNode", "kind": "node",
+                    "id": "s1", "tag": "s1", "name": "ShareNode", "kind": "protocol",
                     "node": {
                         "protocol": "vless", "server": "sh.example.test", "port": 443,
                         "password": "11111111-2222-3333-4444-555555555555",
@@ -377,7 +384,7 @@ namespace {
         })";
         auto exp = provider::export_workspace_share(full_ws, {"s1"});
         require(exp.ok && exp.exported_count == 1, "share export ok");
-        auto imp = provider::import_workspace_share(R"({"schema_version":1,"profiles":[]})", exp.uri);
+        auto imp = provider::import_workspace_share(R"({"schema_version":2,"outbounds":[]})", exp.uri);
         require(imp.ok && imp.imported_ids.size() == 1, "share import ok");
         auto [imp_res, _] = compose_ok(imp.workspace_json, imp.imported_ids[0]);
         require(imp_res.kdl.contains("record-fragment #true"), "share roundtrip preserves record_fragment");
@@ -389,10 +396,10 @@ namespace {
 
 auto main() -> int {
     test_h2mux_preservation();
-    test_policy_group_and_routing_profile_fields();
+    test_group_and_host_flags();
     test_tls_fragment_and_ech_query_sni();
     test_transport_ws_early_data_and_grpc_keepalive();
-    test_legacy_backwards_compat_and_share_roundtrip();
+    test_minimal_v2_defaults_and_share_roundtrip();
     std::cout << "workspace_schema_unit OK\n";
     return 0;
 }

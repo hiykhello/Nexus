@@ -1,4 +1,4 @@
-// Wave 2 Phase 1 unit tests: Workspace v2 Up-Converter, O(N) Compiler, Safety Fuse, Memoized Secrets, Sandboxed raw_kdl, Share/Sync v2.
+// Workspace v2 unit tests: Strict v2 Validation, O(N) Compiler, Safety Fuse, Memoized Secrets, Sandboxed raw_kdl, Share/Sync v2.
 #if !defined(_WIN32)
 #include <sys/stat.h>
 #include <unistd.h>
@@ -69,51 +69,30 @@ namespace {
         return o;
     }
 
-    auto test_v1_to_v2_upconverter() -> void {
-        constexpr std::string_view v1_json = R"json({
-          "schema_version": 1, "revision": 77, "updated_at_ms": 1700000009,
-          "profiles": [
-            {"id": "h1", "remarks": "SameName", "subscription_id": "s1", "kind": "node",
-             "node": {"protocol": "trojan", "server": "h1.test", "port": 443, "password": "p1", "tls": {"enabled": true, "sni": "h1.test"}}},
-            {"id": "h2", "remarks": "SameName", "subscription_id": "s1", "kind": "node",
-             "node": {"protocol": "trojan", "server": "h2.test", "port": 443, "password": "p2", "tls": {"enabled": true, "sni": "h2.test"}}},
-            {"id": "h3", "remarks": "Exit", "kind": "node",
-             "node": {"protocol": "trojan", "server": "h3.test", "port": 443, "password": "p3", "tls": {"enabled": true, "sni": "h3.test"}}},
-            {"id": "ch_shared", "remarks": "MyChain", "kind": "proxy_chain", "proxy_chain": {"hop_ids": ["h1", "h2", "h3"]}}
-          ],
-          "routing_profiles": [
-            {"id": "global", "name": "Global", "default_outbound": "proxy", "rules": []},
-            {"id": "direct", "name": "Direct", "default_outbound": "direct", "rules": []},
-            {"id": "custom", "name": "Custom", "is_active": true, "auto_detect_interface": true, "find_process": true,
-             "default_outbound": "proxy", "rules": [{"id": "r1", "enabled": true, "target_type": "direct", "domains": ["domain:cn.test"]}]}
-          ],
-          "dns": {"mode": "simple", "simple": {"parallel_query": true, "direct_expected_rule_sets": ["cn"], "fake_ip_global": true}}
+    auto test_strict_v2_version_and_host_inbounds_enforcement() -> void {
+        constexpr std::string_view v1_ws = R"json({
+          "schema_version": 1, "revision": 77,
+          "profiles": [{"id": "h1", "remarks": "N1", "kind": "node",
+            "node": {"protocol": "trojan", "server": "h1.test", "port": 443, "password": "p1", "tls": {"enabled": true, "sni": "h1.test"}}}]
         })json";
+        constexpr std::string_view v2_ws = R"json({
+          "schema_version": 2,
+          "outbounds": [{"id": "ob_1", "tag": "ob_1", "name": "N1", "kind": "protocol",
+            "node": {"protocol": "trojan", "server": "h1.test", "port": 443, "password": "p1", "tls": {"enabled": true, "sni": "h1.test"}}}]
+        })json";
+        constexpr std::string_view v2_host = R"json({"schema_version":2,"platform":"desktop-linux","inbounds":[{"tag":"m","type":"mixed","listen":"127.0.0.1:7890"}]})json";
+        constexpr std::string_view v1_host = R"json({"schema_version":1,"platform":"desktop-linux","desktop":{"enable_mixed":true,"mixed_listen":"127.0.0.1:7890"}})json";
+        constexpr std::string_view no_inbounds_host = R"json({"schema_version":2,"platform":"desktop-linux"})json";
 
-        auto up = provider::upgrade_workspace_json(v1_json, "ch_shared");
-        check(up.ok && up.source_schema_version == 1, "v1 -> v2 upgrade ok");
-        check(up.host_auto_detect_interface == true && up.host_find_process == true,
-              "v1 routing_profile host flags hoisted out of routing_scheme");
-        provider::Workspace ws{};
-        check(!glaze::read<glaze::opts{.error_on_unknown_keys = false}>(ws, up.workspace_json), "upgraded JSON parses as v2");
-        check(ws.schema_version == 2 && ws.revision == 77, "upgrade writes schema_version=2 and never bumps revision");
-        // Collision-free tags even when remarks are identical ("SameName")!
-        std::set<std::string> tags;
-        for (auto const& o : ws.outbounds) tags.insert(o.tag);
-        check(tags.size() == ws.outbounds.size() && ws.outbounds.size() == 5,
-              "shared chain hop cloned cleanly with collision-free unique tags (3 base + 1 mid clone + 1 exit)");
-        // Unmodified global/direct presets dropped, custom kept
-        check(ws.routing_schemes.size() == 1 && ws.routing_schemes[0].id == "custom" &&
-              ws.active_routing_scheme_id == "custom",
-              "unmodified v1 global/direct presets dropped, custom scheme active");
-        // grp_proxy seeded and selected_target = ch_shared
-        check(!ws.groups.empty() && ws.groups[0].id == "grp_proxy" && ws.groups[0].tag == "proxy" &&
-              ws.groups[0].selected_target == "ch_shared",
-              "grp_proxy seeded with selected_target=ch_shared");
-        // Dead SimpleDNS toggles warned
-        auto wjoin = std::ranges::fold_left(up.warnings, std::string{}, [](auto a, auto b) { return a + "\n" + b; });
-        check(wjoin.contains("parallel_query") && wjoin.contains("direct_expected_rule_sets") && wjoin.contains("fake_ip_global"),
-              "v1 dead SimpleDNS toggles emit deprecation warnings");
+        auto r_v1_ws = provider::compose_workspace(v1_ws, v2_host);
+        check(!r_v1_ws.ok && !r_v1_ws.errors.empty() && r_v1_ws.errors[0].contains("schema_version"),
+              "compose_workspace rejects schema_version 1 workspace cleanly");
+        auto r_v1_host = provider::compose_workspace(v2_ws, v1_host);
+        check(!r_v1_host.ok && !r_v1_host.errors.empty() && r_v1_host.errors[0].contains("schema_version"),
+              "compose_workspace rejects schema_version 1 HostConfig cleanly");
+        auto r_no_in = provider::compose_workspace(v2_ws, no_inbounds_host);
+        check(!r_no_in.ok && !r_no_in.errors.empty() && r_no_in.errors[0].contains("inbounds"),
+              "compose_workspace requires canonical v2 HostConfig.inbounds[]");
     }
 
     auto test_on_compiler_stability_safety_fuse_dns_inbounds(TempDir const& tmp) -> void {
@@ -284,7 +263,7 @@ namespace {
               "prev-gen-safe GC kept active + previous_generation secrets and removed only older orphan");
     }
 
-    auto test_sandboxed_raw_kdl_and_sync_v1_fallback(TempDir const& tmp) -> void {
+    auto test_sandboxed_raw_kdl_and_sync_v2_strict(TempDir const& tmp) -> void {
         constexpr std::string_view host = R"json({
           "schema_version": 2, "platform": "desktop-linux",
           "state_dir": "/tmp/nx-sb-state", "control_socket": "/tmp/nx-sb-ctl.sock",
@@ -324,7 +303,7 @@ namespace {
             check(config::parse_kdl(ok_r.kdl).has_value(), "sandboxed raw_kdl host-override passes config::parse_kdl");
         }
 
-        // Sync v2 opens legacy v1 plaintext encrypted inside nexus-sync-v1 envelope (simulating nexus-workspace-v1.enc fallback!)
+        // Sync v2 strictly rejects legacy v1 plaintext inside nexus-sync-v1 envelope (requires v2 payload!)
         std::string v1_pt = R"({"schema_version":1,"revision":9,"updated_at_ms":1700000010,"profiles":[{"id":"p1","remarks":"LegacySync","kind":"node","node":{"protocol":"trojan","server":"198.51.100.9","port":443,"password":"pw","tls":{"enabled":true,"sni":"ls.test"}}}]})";
         std::array<std::uint8_t, 16> salt{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
         std::array<std::uint8_t, 24> nonce{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24};
@@ -339,22 +318,30 @@ namespace {
         auto v1_env = std::format(
             R"({{"format":"nexus-sync-v1","kdf":"scrypt","kdf_n":16384,"kdf_r":8,"kdf_p":1,"aead":"xchacha20-poly1305","salt_b64":"{}","nonce_b64":"{}","revision":9,"updated_at_ms":1700000010,"device_label":"old-v1","plaintext_sha256":"{}","ciphertext_b64":"{}"}})",
             salt_b64, nonce_b64, encoding::hex_encode(*pt_sha), encoding::encode_base64(*ct, false, true));
-        auto opened = provider::open_workspace_sync(v1_env, "sync-pass");
-        check(opened.ok && opened.source_schema_version == 1 && opened.revision == 9,
-              "open_workspace_sync transparently opens and up-converts legacy v1 sync blob (source_schema_version=1)");
-        provider::Workspace ws_up{};
-        check(opened.ok && !glaze::read<glaze::opts{.error_on_unknown_keys = false}>(ws_up, opened.workspace_json) &&
-              ws_up.schema_version == 2 && ws_up.outbounds.size() == 1 && ws_up.outbounds[0].name == "LegacySync",
-              "legacy v1 sync blob upgraded cleanly to Workspace v2 preserving node and revision");
+        auto opened_v1 = provider::open_workspace_sync(v1_env, "sync-pass");
+        check(!opened_v1.ok && !opened_v1.errors.empty() && opened_v1.errors[0].contains("schema_version"),
+              "open_workspace_sync rejects legacy v1 sync payload cleanly");
+
+        // Sync v2 seals and opens canonical v2 payload cleanly
+        std::string v2_pt = R"({"schema_version":2,"revision":10,"updated_at_ms":1700000020,"outbounds":[{"id":"ob_1","tag":"ob_1","name":"SyncV2","kind":"protocol","node":{"protocol":"trojan","server":"198.51.100.9","port":443,"password":"pw","tls":{"enabled":true,"sni":"ls.test"}}}]})";
+        auto sealed = provider::seal_workspace_sync(v2_pt, "sync-pass", "box-v2");
+        check(sealed.ok && sealed.blob_name == "nexus-workspace-v2.enc", "seal_workspace_sync produces v2 blob");
+        auto opened = provider::open_workspace_sync(sealed.envelope_json, "sync-pass");
+        check(opened.ok && opened.source_schema_version == 2 && opened.revision == 10 && opened.device_label == "box-v2",
+              "open_workspace_sync round-trips Workspace v2 cleanly");
+        provider::Workspace ws_rt{};
+        check(opened.ok && !glaze::read<glaze::opts{.error_on_unknown_keys = false}>(ws_rt, opened.workspace_json) &&
+              ws_rt.schema_version == 2 && ws_rt.outbounds.size() == 1 && ws_rt.outbounds[0].name == "SyncV2",
+              "decrypted Workspace v2 preserves outbound and revision");
     }
 }
 
 int main() {
     TempDir tmp("nexus-v2-comp");
-    test_v1_to_v2_upconverter();
+    test_strict_v2_version_and_host_inbounds_enforcement();
     test_on_compiler_stability_safety_fuse_dns_inbounds(tmp);
     test_memoized_secrets_and_prev_gen_gc(tmp);
-    test_sandboxed_raw_kdl_and_sync_v1_fallback(tmp);
+    test_sandboxed_raw_kdl_and_sync_v2_strict(tmp);
     if (g_failures == 0) std::cout << "WORKSPACE V2 COMPILER UNIT TESTS PASSED\n";
     return g_failures == 0 ? 0 : 1;
 }

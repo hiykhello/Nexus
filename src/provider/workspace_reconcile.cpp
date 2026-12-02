@@ -1,9 +1,90 @@
-// ParsedProxy -> WorkspaceNode converter & single-TX dangling-reference reconciliation policy.
+// Workspace v2 loader, ParsedProxy -> WorkspaceNode converter & single-TX dangling-reference reconciliation.
 module provider.workspace_compose;
 import std;
+import glaze;
 import provider.types;
 import rules.regex;
 import :detail;
+
+namespace provider::ws_detail {
+    namespace {
+        struct SchemaProbe { int schema_version = 0; };
+
+        auto ensure_v2_tags(Workspace& ws) -> void {
+            std::unordered_set<std::string> used{"direct", "block"};
+            for (auto const& g : ws.groups) {
+                if (g.id == kCanonicalProxyGroupId && !g.tag.empty()) used.insert(g.tag);
+            }
+            for (auto& ob : ws.outbounds) {
+                if (ob.tag.empty() || !is_clean_tag(ob.tag) || ob.tag == "direct" || ob.tag == "block" ||
+                    ob.tag == "proxy" || !used.insert(ob.tag).second) {
+                    std::string base_id = ob.id.empty() ? ob.name : ob.id;
+                    std::string cand = make_collision_free_tag("ob_", base_id);
+                    for (unsigned n = 2; !used.insert(cand).second; ++n)
+                        cand = make_collision_free_tag("ob_", base_id + "#" + std::to_string(n));
+                    ob.tag = std::move(cand);
+                }
+            }
+            for (auto& g : ws.groups) {
+                if (g.id == kCanonicalProxyGroupId) {
+                    g.tag = std::string(kCanonicalProxyGroupTag);
+                    if (g.name.empty()) g.name = "Proxy";
+                    used.insert(g.tag);
+                    continue;
+                }
+                if (g.tag.empty() || !is_clean_tag(g.tag) || g.tag == "direct" || g.tag == "block" ||
+                    g.tag == "proxy" || !used.insert(g.tag).second) {
+                    std::string base_id = g.id.empty() ? g.name : g.id;
+                    std::string cand = make_collision_free_tag("grp_", base_id);
+                    for (unsigned n = 2; !used.insert(cand).second; ++n)
+                        cand = make_collision_free_tag("grp_", base_id + "#" + std::to_string(n));
+                    g.tag = std::move(cand);
+                }
+            }
+        }
+    }
+
+    auto ensure_canonical_proxy_group(Workspace& ws) -> void {
+        auto it = std::ranges::find(ws.groups, kCanonicalProxyGroupId, &WorkspaceGroup::id);
+        if (it == ws.groups.end()) {
+            WorkspaceGroup gp{};
+            gp.id = std::string(kCanonicalProxyGroupId);
+            gp.tag = std::string(kCanonicalProxyGroupTag);
+            gp.name = "Proxy";
+            gp.mode = "selector";
+            gp.filters.push_back({.subscription_id = "*"});
+            ws.groups.insert(ws.groups.begin(), std::move(gp));
+        } else {
+            it->tag = std::string(kCanonicalProxyGroupTag);
+            if (it->name.empty()) it->name = "Proxy";
+        }
+    }
+
+    auto load_workspace_v2(std::string_view workspace_json) -> std::expected<Workspace, std::string> {
+        if (workspace_json.size() > kMaxWorkspaceJsonBytes)
+            return std::unexpected("workspace.json exceeds 8 MiB limit");
+        SchemaProbe probe{};
+        if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(probe, workspace_json))
+            return std::unexpected("invalid workspace.json: " + format_json_error(
+                static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, workspace_json));
+        if (probe.schema_version != 2)
+            return std::unexpected(std::format(
+                "unsupported workspace schema_version {} (only schema_version 2 is supported)", probe.schema_version));
+        Workspace ws{};
+        if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(ws, workspace_json))
+            return std::unexpected("invalid workspace.json: " + format_json_error(
+                static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, workspace_json));
+        ws.schema_version = 2;
+        ensure_v2_tags(ws);
+        if (ws.groups.empty() && !ws.outbounds.empty()) ensure_canonical_proxy_group(ws);
+        if (ws.routing_schemes.empty()) {
+            ws.routing_schemes.push_back({.id = "rs_default", .name = "Default", .default_target = std::string(kCanonicalProxyGroupId)});
+        }
+        if (ws.active_routing_scheme_id.empty() && !ws.routing_schemes.empty())
+            ws.active_routing_scheme_id = ws.routing_schemes.front().id;
+        return ws;
+    }
+}
 
 namespace provider {
     using namespace ws_detail;

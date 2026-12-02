@@ -8,12 +8,7 @@ export namespace provider {
     /// Converts a ParsedProxy from provider::parse_subscription into a canonical WorkspaceNode.
     [[nodiscard]] auto parsed_proxy_to_workspace_node(ParsedProxy const& proxy) -> WorkspaceNode;
 
-    /// Parses Workspace JSON (schema_version 1 or 2), transparently up-converting v1 -> v2, and serializes schema_version 2.
-    [[nodiscard]] auto upgrade_workspace_json(
-        std::string_view workspace_json,
-        std::string_view active_profile_id = {}) -> WorkspaceUpgradeResult;
-
-    /// Compiles canonical Workspace JSON (v1 or v2) + HostConfig JSON into validated KDL 2.0 via a single O(N) pass.
+    /// Compiles canonical Workspace v2 JSON + HostConfig v2 JSON into validated KDL 2.0 via a single O(N) pass.
     [[nodiscard]] auto compose_workspace(
         std::string_view workspace_json,
         std::string_view host_json,
@@ -48,25 +43,24 @@ export namespace provider {
         std::string_view workspace_json,
         std::vector<std::string> const& target_ids) -> WorkspaceShareExportResult;
 
-    /// Imports a nexus://share/v1/... bundle (v1 or v2 DAG, forbidding raw_configs) into workspace_json (outputs v2).
+    /// Imports a nexus://share/v1/... v2 DAG bundle (forbidding raw_configs) into workspace_json (outputs v2).
     [[nodiscard]] auto import_workspace_share(
         std::string_view workspace_json,
         std::string_view share_uri,
         std::string_view target_subscription_id = {}) -> WorkspaceShareImportResult;
 
-    /// Encrypts canonical Workspace JSON (v1 up-converted to v2, or v2) into a nexus-sync-v1 E2EE envelope for nexus-workspace-v2.enc.
+    /// Encrypts canonical Workspace v2 JSON into a nexus-sync-v1 E2EE envelope for nexus-workspace-v2.enc.
     [[nodiscard]] auto seal_workspace_sync(
         std::string_view workspace_json,
         std::string_view passphrase,
         std::string_view device_label = {}) -> WorkspaceSyncSealResult;
 
-    /// Decrypts and verifies a nexus-sync-v1 E2EE envelope back into canonical Workspace v2 JSON (accepting v1 fallback blobs).
+    /// Decrypts and verifies a nexus-sync-v1 E2EE envelope back into canonical Workspace v2 JSON.
     [[nodiscard]] auto open_workspace_sync(
         std::string_view envelope_json,
         std::string_view passphrase) -> WorkspaceSyncOpenResult;
 
     [[nodiscard]] auto serialize_compose_result_json(WorkspaceComposeResult const& result) -> std::string;
-    [[nodiscard]] auto serialize_upgrade_result_json(WorkspaceUpgradeResult const& result) -> std::string;
     [[nodiscard]] auto serialize_refresh_result_json(WorkspaceRefreshResult const& result) -> std::string;
     [[nodiscard]] auto serialize_share_export_result_json(WorkspaceShareExportResult const& result) -> std::string;
     [[nodiscard]] auto serialize_share_import_result_json(WorkspaceShareImportResult const& result) -> std::string;

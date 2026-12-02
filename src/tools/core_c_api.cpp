@@ -375,19 +375,6 @@ extern "C" {
         } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
     }
 
-    int nexus_core_workspace_upgrade(const char* workspace_json, const char* active_profile_id,
-        char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) {
-        try {
-            if (out_len) *out_len = 0;
-            write_c_buf({}, err_buf, err_cap);
-            if (!workspace_json) { write_c_buf("workspace_json must not be null", err_buf, err_cap); return -1; }
-            auto res = provider::upgrade_workspace_json(
-                workspace_json, active_profile_id ? std::string_view(active_profile_id) : std::string_view{});
-            return write_json_result(res.ok, res.errors, provider::serialize_upgrade_result_json(res),
-                out_buf, out_cap, out_len, err_buf, err_cap);
-        } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
-    }
-
     int nexus_core_workspace_refresh_subscription(const char* workspace_json, const char* subscription_id,
         const char* payload_text, const char* format, long long now_ms,
         char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) {

@@ -78,8 +78,8 @@ NEXUS_CORE_EXPORT int nexus_core_set_system_proxy(int enabled, const char* host,
 /// Writes compact native Nexus runtime metadata JSON into `out_buf`; returns -4 if buffer too small.
 NEXUS_CORE_EXPORT int nexus_core_runtime_info_json(char* out_buf, size_t out_cap, size_t* out_len);
 
-/// Compiles canonical Layer 1 workspace JSON (v1 or v2) + Layer 3 host JSON into validated KDL 2.0 + JSON result.
-/// `active_profile_id` may be NULL or empty (especially for v2 workspaces). Result JSON includes `diagnostics[]`.
+/// Compiles canonical Layer 1 Workspace v2 JSON + Layer 3 HostConfig v2 JSON into validated KDL 2.0 + JSON result.
+/// `active_profile_id` may be NULL or empty. Result JSON includes `diagnostics[]`.
 /// Sets `*out_len` to exact result JSON byte length; returns -4 if `out_buf` is null or `out_cap <= *out_len`.
 /// Returns 0 on valid composition (`ok: true`), -2 on validation/compose errors (structured JSON still written), -1 on bad args.
 NEXUS_CORE_EXPORT int nexus_core_compose_workspace(
@@ -90,15 +90,7 @@ NEXUS_CORE_EXPORT int nexus_core_compose_workspace(
     char* out_buf, size_t out_cap, size_t* out_len,
     char* err_buf, size_t err_cap);
 
-/// Upgrades a Layer 1 workspace JSON (v1 -> v2, or normalizes v2) into canonical `schema_version = 2` JSON.
-/// `active_profile_id` may be NULL or empty. Uses `-4` buffer-sizing convention (0 ok, -2 errors, -1 bad args).
-NEXUS_CORE_EXPORT int nexus_core_workspace_upgrade(
-    const char* workspace_json,
-    const char* active_profile_id,
-    char* out_buf, size_t out_cap, size_t* out_len,
-    char* err_buf, size_t err_cap);
-
-/// Refreshes a subscription in Layer 1 workspace JSON via Core's canonical 5-tier identity-preserving matcher.
+/// Refreshes a subscription in Layer 1 Workspace v2 JSON via Core's canonical 5-tier identity-preserving matcher.
 /// `format` may be NULL/empty/`auto`, `uri`, `base64`, `clash`, `sing-box`/`singbox`, `sip008`; `now_ms <= 0` keeps timestamps.
 /// Uses `-4` buffer-sizing convention (0 ok, -2 errors, -1 bad args).
 NEXUS_CORE_EXPORT int nexus_core_workspace_refresh_subscription(

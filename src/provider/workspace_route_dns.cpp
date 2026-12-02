@@ -15,13 +15,9 @@ namespace provider::ws_detail {
         }
 
         auto all_inbounds_udp_capable(HostConfig const& h) -> bool {
-            if (!h.inbounds.empty()) {
-                return std::ranges::none_of(h.inbounds, [](auto const& in) {
-                    return in.enabled && lower_ascii(in.type) == "http";
-                });
-            }
-            if (h.platform == "android") return !h.android.enable_http;
-            return !h.desktop.enable_http;
+            return std::ranges::none_of(h.inbounds, [](auto const& in) {
+                return in.enabled && lower_ascii(in.type) == "http";
+            });
         }
 
         auto append_ip_preds(std::vector<std::string> const& ips, std::string_view cidr_kw,

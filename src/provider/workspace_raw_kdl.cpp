@@ -1,4 +1,4 @@
-// Sandboxed raw_kdl --host-override AST validator/merger & legacy v1 full_template overlay.
+// Sandboxed raw_kdl --host-override AST validator/merger.
 module provider.workspace_compose;
 import std;
 import config;
@@ -109,29 +109,6 @@ namespace provider::ws_detail {
             }
             return {};
         }
-
-        auto outbound_tag_and_type(glaze::KdlNode const& n) -> std::pair<std::string, std::string> {
-            if (n.name == "auto-detect-interface" || n.name == "interface" || n.name == "mark" ||
-                n.name == "network-type" || n.name == "network-strategy") return {};
-            std::string tag, type;
-            if (!n.arguments.empty()) if (auto* s = std::get_if<std::string>(&n.arguments[0].data)) tag = *s;
-            if (n.name == "outbound") {
-                for (auto const& [k, v] : n.properties)
-                    if (k == "type") if (auto* s = std::get_if<std::string>(&v.data)) type = *s;
-            } else {
-                type = n.name;
-                if (tag.empty() && (n.name == "direct" || n.name == "block")) tag = n.name;
-            }
-            return {tag, type};
-        }
-
-        auto is_vless_xhttp_node(glaze::KdlNode const& ob, std::string_view type) -> bool {
-            if (type != "vless") return false;
-            for (auto const& c : ob.children)
-                if (c.name == "transport" && !c.arguments.empty())
-                    if (auto* s = std::get_if<std::string>(&c.arguments[0].data); s && *s == "xhttp") return true;
-            return false;
-        }
     }
 
     auto validate_untrusted_raw_kdl(std::string_view raw_kdl) -> std::expected<void, std::string> {
@@ -229,75 +206,6 @@ namespace provider::ws_detail {
         if (!written) return std::unexpected("failed to serialize host-overridden raw_kdl");
         return std::move(*written);
     }
-
-    auto apply_legacy_full_template(LegacyV1Template const& tmpl, std::string_view compiled_kdl)
-        -> std::expected<std::string, std::string> {
-        auto tdoc = glaze::read_kdl<glaze::KdlDocument>(tmpl.template_kdl);
-        if (!tdoc) return std::unexpected("full_template.template_kdl has invalid KDL syntax");
-        auto cdoc = glaze::read_kdl<glaze::KdlDocument>(compiled_kdl);
-        if (!cdoc) return std::unexpected("internal error reading compiled KDL for template overlay");
-        auto c_obs = std::ranges::find(*cdoc, std::string_view("outbounds"), &glaze::KdlNode::name);
-        auto t_obs = std::ranges::find(*tdoc, std::string_view("outbounds"), &glaze::KdlNode::name);
-
-        if (tmpl.append_proxies_only) {
-            if (c_obs != cdoc->end()) {
-                std::set<std::string> existing;
-                if (t_obs != tdoc->end()) {
-                    for (auto const& ch : t_obs->children)
-                        if (auto [nm, _] = outbound_tag_and_type(ch); !nm.empty()) existing.insert(nm);
-                    for (auto const& ch : c_obs->children)
-                        if (auto [nm, _] = outbound_tag_and_type(ch); !nm.empty() && existing.insert(nm).second)
-                            t_obs->children.push_back(ch);
-                } else {
-                    tdoc->push_back(*c_obs);
-                }
-            }
-            auto out = glaze::write_kdl(*tdoc);
-            return out ? std::expected<std::string, std::string>(std::move(*out))
-                       : std::unexpected("failed to serialize template overlay");
-        }
-
-        std::set<std::string> template_tags;
-        if (c_obs != cdoc->end()) {
-            std::set<std::string> existing;
-            for (auto const& ch : c_obs->children)
-                if (auto [nm, _] = outbound_tag_and_type(ch); !nm.empty()) existing.insert(nm);
-            auto import_ob = [&](glaze::KdlNode const& n) {
-                auto [nm, _] = outbound_tag_and_type(n);
-                if (!nm.empty() && existing.insert(nm).second) {
-                    c_obs->children.push_back(n);
-                    template_tags.insert(nm);
-                }
-            };
-            if (t_obs != tdoc->end()) for (auto const& ch : t_obs->children) import_ob(ch);
-
-            if (!tmpl.proxy_detour.empty()) {
-                for (auto& ob : c_obs->children) {
-                    auto [tag, type] = outbound_tag_and_type(ob);
-                    if (tag.empty() || tag == tmpl.proxy_detour || template_tags.contains(tag)) continue;
-                    if (type == "direct" || type == "block" || type == "selector" || type == "url-test" ||
-                        type == "fallback" || type == "load-balance" || is_vless_xhttp_node(ob, type)) continue;
-                    if (!std::ranges::any_of(ob.children, [](auto const& c) { return c.name == "detour"; })) {
-                        std::erase_if(ob.children, [](auto const& c) {
-                            return c.name == "bind-interface" || c.name == "inet4-bind-address" ||
-                                   c.name == "inet6-bind-address" || c.name == "protect-path";
-                        });
-                        ob.children.push_back(glaze::KdlNode{.name = "detour", .arguments = {glaze::KdlValue{tmpl.proxy_detour, {}}}});
-                    }
-                }
-            }
-        }
-        for (auto& n : *tdoc) {
-            if (n.name == "routing" || n.name == "dns" || n.name == "http-clients") {
-                auto it = std::ranges::find(*cdoc, n.name, &glaze::KdlNode::name);
-                if (it != cdoc->end()) *it = std::move(n);
-                else cdoc->push_back(std::move(n));
-            }
-        }
-        auto out = glaze::write_kdl(*cdoc);
-        return out ? std::expected<std::string, std::string>(std::move(*out))
-                   : std::unexpected("failed to serialize template overlay");
-    }
 }
 
 namespace provider {
@@ -308,22 +216,26 @@ namespace provider {
         -> WorkspaceComposeResult {
         WorkspaceComposeResult res{};
         if (host_json.size() > kMaxWorkspaceJsonBytes) { res.errors.push_back("host.json exceeds 8 MiB limit"); return res; }
-        HostConfig host{};
+        HostConfig host{.schema_version = 0};
         if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(host, host_json)) {
             res.errors.push_back("invalid host.json: " + format_json_error(
                 static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, host_json));
             return res;
         }
-        if (host.schema_version != 1 && host.schema_version != 2) { res.errors.push_back("unsupported host schema_version"); return res; }
+        if (host.schema_version != 2) {
+            res.errors.push_back(std::format(
+                "unsupported host schema_version {} (only schema_version 2 is supported)", host.schema_version));
+            return res;
+        }
         if (!host.workers_spec.empty() && !config::validate_workers_spec(host.workers_spec)) {
             res.errors.push_back("invalid host workers_spec: " + host.workers_spec);
             return res;
         }
         Workspace ws{};
         if (!dns_workspace_json.empty()) {
-            auto loaded = load_and_upgrade_workspace(dns_workspace_json);
+            auto loaded = load_workspace_v2(dns_workspace_json);
             if (!loaded) { res.errors.push_back(loaded.error()); return res; }
-            ws = std::move(loaded->ws);
+            ws = std::move(*loaded);
         }
         ComposeContext ctx{ws, host, opts};
         ctx.resolved_ca_file = !host.ca_file.empty() ? host.ca_file : system_ca_path();

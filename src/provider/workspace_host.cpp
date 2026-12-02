@@ -284,136 +284,58 @@ namespace provider::ws_detail {
             return {};
         };
 
-        // Canonical multi-inbound HostConfig.inbounds[] path (replaces Desktop brace-scanning overlay!)
-        if (!h.inbounds.empty()) {
-            bool is_linux = (h.platform == "desktop-linux");
-            bool linux_strict = is_linux && std::ranges::any_of(h.inbounds, [](auto const& in) {
-                return in.enabled && lower_ascii(in.type) == "tun" && in.strict_route;
-            });
-            std::unordered_set<std::string> seen_tags;
-            for (std::size_t i = 0; i < h.inbounds.size(); ++i) {
-                auto const& in = h.inbounds[i];
-                if (!in.enabled) continue;
-                auto tp = lower_ascii(in.type);
-                if (tp == "socks") tp = "socks5";
-                std::string tag = in.tag.empty() ? (tp + "-in-" + std::to_string(i)) : in.tag;
-                if (!seen_tags.insert(tag).second) return std::unexpected("duplicate host inbound tag: " + tag);
-                if (tp == "mixed" || tp == "http" || tp == "socks5") {
-                    if (linux_strict) {
-                        if (auto hp = platform::split_host_port(in.listen, true)) {
-                            if (auto ip = platform::parse_ip_address(hp->host)) {
-                                if (in.allow_lan || !is_loopback_ip(*ip)) {
-                                    ctx.warnings.push_back("desktop-linux TUN strict-route permits only loopback coexisting listeners; non-loopback " + tag + " omitted");
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-                    if (auto ok = emit_proxy_in(tag, tp, in.listen, in.allow_lan, in.username, in.password, !in.username.empty() && !in.password.empty()); !ok)
-                        return ok;
-                } else if (tp == "tun") {
-                    auto mtu = std::clamp<std::uint16_t>(in.mtu ? in.mtu : 1500, 68, 65535);
-                    ins << "  inbound " << kdl_quote(tag) << " type=\"tun\" {\n";
-                    if (!in.device_mode.empty()) ins << "    device-mode " << kdl_quote(in.device_mode) << '\n';
-                    if (!in.interface_name.empty()) ins << "    interface-name " << kdl_quote(in.interface_name) << '\n';
-                    ins << "    mtu " << mtu << '\n';
-                    if (!in.inet4_address.empty()) ins << "    inet4-address " << kdl_quote(in.inet4_address) << '\n';
-                    if (!in.inet6_address.empty()) ins << "    inet6-address " << kdl_quote(in.inet6_address) << '\n';
-                    bool auto_r = in.auto_route || (is_linux && in.strict_route);
-                    if (auto_r) ins << "    auto-route #true\n";
-                    if (is_linux && in.strict_route) ins << "    strict-route #true\n";
-                    bool eim = in.endpoint_independent_nat.value_or(true);
-                    if (ctx.fake_ip_active || !eim) ins << "    endpoint-independent-nat #false\n";
-                    if (is_linux ? in.strict_route : auto_r) {
-                        if (in.route_exclude_private) ins << "    route-exclude-private #true\n";
-                        for (auto const& ex : in.route_exclude)
-                            if ((ex.contains(':') && !in.inet6_address.empty()) || (!ex.contains(':') && !in.inet4_address.empty()))
-                                ins << "    route-exclude " << kdl_quote(ex) << '\n';
-                    }
-                    ins << "  }\n";
-                    ++count;
-                } else {
-                    return std::unexpected("unsupported host inbound type '" + in.type + "' on " + tag);
-                }
-            }
-            if (count == 0) return std::unexpected("host configuration enables no inbounds");
-            out << "inbounds {\n" << ins.str() << "}\n";
-            return {};
-        }
+        // Canonical multi-inbound HostConfig.inbounds[] path (v2 required)
+        if (h.inbounds.empty())
+            return std::unexpected("host configuration requires canonical v2 inbounds[]");
 
-        // Legacy platform-specific HostConfig fallback
-        if (h.platform == "android") {
-            auto const& a = h.android;
-            auto mode = lower_ascii(a.run_mode);
-            if (mode.empty()) mode = "vpn";
-            if (mode == "vpn") {
-                auto mtu = std::clamp<std::uint16_t>(a.tun_mtu ? a.tun_mtu : 1500, 68, 65535);
-                ins << "  inbound \"tun-in\" type=\"tun\" {\n    mtu " << mtu
-                    << "\n    endpoint-independent-nat #false\n  }\n";
-                ++count;
-            }
-            bool const any_local = a.enable_local_proxy || a.enable_http || a.enable_socks;
-            if (a.enable_local_proxy || (mode == "proxy_only" && !any_local)) {
-                auto listen = a.local_listen.empty() ? std::string_view("127.0.0.1:7890") : std::string_view(a.local_listen);
-                if (auto ok = emit_proxy_in("local-mixed", "mixed", listen, a.allow_lan, a.lan_username, a.lan_password); !ok) return ok;
-            }
-            if (a.enable_http && !a.http_listen.empty())
-                if (auto ok = emit_proxy_in("local-http", "http", a.http_listen, a.allow_lan, a.lan_username, a.lan_password); !ok) return ok;
-            if (a.enable_socks && !a.socks_listen.empty())
-                if (auto ok = emit_proxy_in("local-socks", "socks5", a.socks_listen, a.allow_lan, a.lan_username, a.lan_password); !ok) return ok;
-        } else if (h.platform == "ios") {
-            ins << "  inbound \"tun-in\" type=\"tun\" {\n    device-mode \"bridge\"\n"
-                << "    mtu 1500\n    endpoint-independent-nat #false\n  }\n";
-            ++count;
-        } else {
-            auto const& d = h.desktop;
-            bool is_linux = (h.platform == "desktop-linux");
-            bool linux_strict = is_linux && d.enable_tun && d.tun_strict_route;
-            auto emit_desktop_in = [&](std::string_view name, std::string_view proto_type, std::string_view label,
-                                       std::string_view spec, bool allow_lan_bind, std::string_view user, std::string_view pass)
-                -> std::expected<void, std::string> {
+        bool is_linux = (h.platform == "desktop-linux");
+        bool linux_strict = is_linux && std::ranges::any_of(h.inbounds, [](auto const& in) {
+            return in.enabled && lower_ascii(in.type) == "tun" && in.strict_route;
+        });
+        std::unordered_set<std::string> seen_tags;
+        for (std::size_t i = 0; i < h.inbounds.size(); ++i) {
+            auto const& in = h.inbounds[i];
+            if (!in.enabled) continue;
+            auto tp = lower_ascii(in.type);
+            if (tp == "socks") tp = "socks5";
+            std::string tag = in.tag.empty() ? (tp + "-in-" + std::to_string(i)) : in.tag;
+            if (!seen_tags.insert(tag).second) return std::unexpected("duplicate host inbound tag: " + tag);
+            if (tp == "mixed" || tp == "http" || tp == "socks5") {
                 if (linux_strict) {
-                    if (auto hp = platform::split_host_port(spec, true)) {
+                    if (auto hp = platform::split_host_port(in.listen, true)) {
                         if (auto ip = platform::parse_ip_address(hp->host)) {
-                            if (allow_lan_bind || !is_loopback_ip(*ip)) {
-                                ctx.warnings.push_back("desktop-linux TUN strict-route permits only loopback coexisting listeners; non-loopback " +
-                                                       std::string(label) + " omitted");
-                                return {};
+                            if (in.allow_lan || !is_loopback_ip(*ip)) {
+                                ctx.warnings.push_back("desktop-linux TUN strict-route permits only loopback coexisting listeners; non-loopback " + tag + " omitted");
+                                continue;
                             }
                         }
                     }
                 }
-                return emit_proxy_in(name, proto_type, spec, allow_lan_bind, user, pass);
-            };
-            if (d.enable_mixed && !d.mixed_listen.empty())
-                if (auto ok = emit_desktop_in("mixed-in", "mixed", "mixed_listen", d.mixed_listen, d.allow_lan, d.lan_username, d.lan_password); !ok) return ok;
-            if (d.enable_http && !d.http_listen.empty())
-                if (auto ok = emit_desktop_in("http-in", "http", "http_listen", d.http_listen, d.allow_lan, d.lan_username, d.lan_password); !ok) return ok;
-            if (d.enable_socks && !d.socks_listen.empty())
-                if (auto ok = emit_desktop_in("socks-in", "socks5", "socks_listen", d.socks_listen, d.allow_lan, d.lan_username, d.lan_password); !ok) return ok;
-            if (!d.enable_socks && !d.second_local_listen.empty())
-                if (auto ok = emit_desktop_in("local-in-2", "mixed", "second_local_listen", d.second_local_listen, false, {}, {}); !ok) return ok;
-            if (!d.lan_listen.empty())
-                if (auto ok = emit_desktop_in("lan-in", "mixed", "lan_listen", d.lan_listen, false, d.lan_username, d.lan_password); !ok) return ok;
-            if (d.enable_tun) {
-                auto mtu = std::clamp<std::uint16_t>(d.tun_mtu ? d.tun_mtu : 1500, 68, 65535);
-                ins << "  inbound \"tun-in\" type=\"tun\" {\n";
-                if (!d.tun_interface_name.empty()) ins << "    interface-name " << kdl_quote(d.tun_interface_name) << '\n';
+                if (auto ok = emit_proxy_in(tag, tp, in.listen, in.allow_lan, in.username, in.password, !in.username.empty() && !in.password.empty()); !ok)
+                    return ok;
+            } else if (tp == "tun") {
+                auto mtu = std::clamp<std::uint16_t>(in.mtu ? in.mtu : 1500, 68, 65535);
+                ins << "  inbound " << kdl_quote(tag) << " type=\"tun\" {\n";
+                if (!in.device_mode.empty()) ins << "    device-mode " << kdl_quote(in.device_mode) << '\n';
+                if (!in.interface_name.empty()) ins << "    interface-name " << kdl_quote(in.interface_name) << '\n';
                 ins << "    mtu " << mtu << '\n';
-                if (!d.tun_inet4.empty()) ins << "    inet4-address " << kdl_quote(d.tun_inet4) << '\n';
-                if (!d.tun_inet6.empty()) ins << "    inet6-address " << kdl_quote(d.tun_inet6) << '\n';
-                bool auto_r = d.tun_auto_route || linux_strict;
+                if (!in.inet4_address.empty()) ins << "    inet4-address " << kdl_quote(in.inet4_address) << '\n';
+                if (!in.inet6_address.empty()) ins << "    inet6-address " << kdl_quote(in.inet6_address) << '\n';
+                bool auto_r = in.auto_route || (is_linux && in.strict_route);
                 if (auto_r) ins << "    auto-route #true\n";
-                if (linux_strict) ins << "    strict-route #true\n";
-                if (ctx.fake_ip_active) ins << "    endpoint-independent-nat #false\n";
-                if (is_linux ? linux_strict : auto_r) {
-                    if (d.tun_route_exclude_private) ins << "    route-exclude-private #true\n";
-                    for (auto const& ex : d.tun_route_exclude)
-                        if ((ex.contains(':') && !d.tun_inet6.empty()) || (!ex.contains(':') && !d.tun_inet4.empty()))
+                if (is_linux && in.strict_route) ins << "    strict-route #true\n";
+                bool eim = in.endpoint_independent_nat.value_or(true);
+                if (ctx.fake_ip_active || !eim) ins << "    endpoint-independent-nat #false\n";
+                if (is_linux ? in.strict_route : auto_r) {
+                    if (in.route_exclude_private) ins << "    route-exclude-private #true\n";
+                    for (auto const& ex : in.route_exclude)
+                        if ((ex.contains(':') && !in.inet6_address.empty()) || (!ex.contains(':') && !in.inet4_address.empty()))
                             ins << "    route-exclude " << kdl_quote(ex) << '\n';
                 }
                 ins << "  }\n";
                 ++count;
+            } else {
+                return std::unexpected("unsupported host inbound type '" + in.type + "' on " + tag);
             }
         }
         if (count == 0) return std::unexpected("host configuration enables no inbounds");

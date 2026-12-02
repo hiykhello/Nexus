@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Verify Wave 23 Core deliverables:
+"""Verify Core Workspace v2 share, E2EE sync & UDP probe CLI deliverables:
 1. `nexus workspace export-share` & `import-share` (nexus://share/v1/<base64url>):
-   - Transitive proxy_chain & policy_group export, dynamic_sub_id -> "self" -> --subscription-id
-   - Rejects full_custom_kdl on export and import, rejects proxy_chain cycles, bad base64url, >256 KiB
+   - Transitive detour & group export, filter subscription_id -> "self" -> --subscription-id
+   - Rejects raw_configs on export and import, rejects v1 bundles, cycles, bad base64url, >256 KiB
    - Atomic 0600 --out-workspace write
 2. `nexus workspace seal-sync` & `open-sync` (nexus-sync-v1: scrypt + XChaCha20-Poly1305):
    - Exact envelope schema & AAD tamper detection (revision/ciphertext/plaintext_sha256)
    - Passphrase via --passphrase-file and --passphrase-env; forbids raw --passphrase argv (exit 2)
-   - Strips stray host/telemetry/cred keys on seal & open
+   - Strips stray host/telemetry/cred keys on seal & open; strictly requires v2 envelope
    - Atomic 0600 --out / --out-workspace writes
 3. `nexus tools udp-probe` (NTP / DNS / STUN):
    - Direct UDP against live local mock NTP, DNS, STUN servers
@@ -27,10 +27,10 @@ import time
 from pathlib import Path
 
 
-def make_node(pid: str, remarks: str, server: str = "198.51.100.1", sub: str = "") -> dict:
+def make_ob(oid: str, name: str, server: str = "198.51.100.1", sub: str = "", detour: str = "") -> dict:
     return {
-        "id": pid, "remarks": remarks, "subscription_id": sub, "is_from_sub": bool(sub),
-        "kind": "node",
+        "id": oid, "tag": oid, "name": name, "subscription_id": sub,
+        "kind": "protocol", "detour_target": detour,
         "node": {
             "protocol": "vless", "server": server, "port": 443,
             "password": "11111111-2222-3333-4444-555555555555",
@@ -41,22 +41,25 @@ def make_node(pid: str, remarks: str, server: str = "198.51.100.1", sub: str = "
 
 def test_share_bundle(nexus: str, root: Path) -> None:
     ws = {
-        "schema_version": 1, "revision": 7, "updated_at_ms": 1700000000000,
-        "profiles": [
-            make_node("n1", "Entry", "198.51.100.10", sub="sub-a"),
-            make_node("n2", "Exit", "198.51.100.11", sub="sub-a"),
-            {"id": "ch1", "remarks": "Chain", "kind": "proxy_chain", "proxy_chain": {"hop_ids": ["n1", "n2"]}},
-            {"id": "pg1", "remarks": "Auto", "kind": "policy_group",
-             "policy_group": {"strategy": "url-test", "member_ids": ["n1"], "dynamic_sub_id": "sub-a"}},
-            {"id": "fc1", "remarks": "Full", "kind": "full_custom_kdl", "full_custom_kdl": 'schema-version 1\nrole "client"\n'},
+        "schema_version": 2, "revision": 7, "updated_at_ms": 1700000000000,
+        "outbounds": [
+            make_ob("ob_n1", "Entry", "198.51.100.10", sub="sub-a"),
+            make_ob("ob_ch1", "Chain", "198.51.100.11", sub="sub-a", detour="ob_n1"),
+        ],
+        "groups": [
+            {"id": "grp_pg1", "tag": "grp_pg1", "name": "Auto", "mode": "url-test",
+             "static_members": ["ob_n1"], "filters": [{"subscription_id": "sub-a"}]},
+        ],
+        "raw_configs": [
+            {"id": "raw_fc1", "name": "Full", "kdl": 'schema-version 1\nrole "client"\n'},
         ],
     }
     ws_p = root / "share-ws.json"
     ws_p.write_text(json.dumps(ws), encoding="utf-8")
 
-    # Export proxy_chain + policy_group transitively (v2 DAG bundle)
+    # Export detour outbound + group transitively (v2 DAG bundle)
     p = subprocess.run([nexus, "workspace", "export-share", "--workspace", str(ws_p),
-                        "--id", "ch1", "--id", "pg1", "--json-result"],
+                        "--id", "ob_ch1", "--id", "grp_pg1", "--json-result"],
                        capture_output=True, text=True, timeout=15)
     assert p.returncode == 0, (p.returncode, p.stdout, p.stderr)
     exp = json.loads(p.stdout)
@@ -71,14 +74,14 @@ def test_share_bundle(nexus: str, root: Path) -> None:
         assert ob["id"].startswith("o") and ob["subscription_id"] == "", ob
     assert bundle["groups"][0]["filters"][0]["subscription_id"] == "self", bundle
 
-    # Reject full_custom_kdl / raw_configs on export
+    # Reject raw_configs on export
     pf = subprocess.run([nexus, "workspace", "export-share", "--workspace", str(ws_p),
-                         "--id", "fc1", "--json-result"], capture_output=True, text=True, timeout=15)
+                         "--id", "raw_fc1", "--json-result"], capture_output=True, text=True, timeout=15)
     assert pf.returncode == 1 and not json.loads(pf.stdout)["ok"], pf.stdout
 
-    # Import into fresh workspace with --subscription-id and 0600 --out-workspace
+    # Import into fresh v2 workspace with --subscription-id and 0600 --out-workspace
     dst_ws = root / "dst-ws.json"
-    dst_ws.write_text(json.dumps({"schema_version": 1, "profiles": [make_node("p1", "Existing")]}), encoding="utf-8")
+    dst_ws.write_text(json.dumps({"schema_version": 2, "outbounds": [make_ob("ob_p1", "Existing")]}), encoding="utf-8")
     out_ws = root / "merged-ws.json"
     pi = subprocess.run([nexus, "workspace", "import-share", "--workspace", str(dst_ws),
                          "--uri", exp["uri"], "--subscription-id", "sub-target",
@@ -94,25 +97,14 @@ def test_share_bundle(nexus: str, root: Path) -> None:
     assert len(pgs) == 1 and pgs[0]["filters"][0]["subscription_id"] == "sub-target", pgs
     chains = [x for x in merged["outbounds"] if x["name"] == "Chain"]
     merged_ids = {x["id"] for x in merged["outbounds"]}
-    assert len(chains) == 1 and chains[0]["detour_target"] in merged_ids and chains[0]["detour_target"] != "p1", chains
+    assert len(chains) == 1 and chains[0]["detour_target"] in merged_ids and chains[0]["detour_target"] != "ob_p1", chains
 
-    # Legacy v1 bundle still imports cleanly into v2 workspace
-    v1_bundle = {"schema_version": 1, "kind": "bundle", "profiles": [make_node("p1", "LegacyNode", "198.51.100.33")], "root_ids": ["p1"]}
-    v1_enc = base64.urlsafe_b64encode(json.dumps(v1_bundle).encode()).decode().rstrip("=")
-    pv1 = subprocess.run([nexus, "workspace", "import-share", "--workspace", str(dst_ws),
-                          "--uri", "nexus://share/v1/" + v1_enc, "--json-result"],
-                         capture_output=True, text=True, timeout=15)
-    assert pv1.returncode == 0 and json.loads(pv1.stdout)["ok"], pv1.stdout
-
-    # Reject hostile bundles on import (v1 full_custom_kdl, v2 raw_configs, cycles, duplicate hop_ids, >256 KiB, invalid UTF-8)
+    # Reject legacy v1 bundles and hostile v2 bundles on import (raw_configs, cycles, broken detour, >256 KiB, invalid UTF-8)
     for label, bad_obj in [
-        ("full-custom", {"schema_version": 1, "kind": "bundle", "profiles": [{"id": "p1", "kind": "full_custom_kdl", "full_custom_kdl": "x"}]}),
+        ("v1-bundle", {"schema_version": 1, "kind": "bundle", "profiles": [{"id": "p1", "kind": "node"}]}),
         ("v2-raw-cfg", {"schema_version": 2, "kind": "bundle", "outbounds": [], "groups": [], "raw_configs": [{"id": "r1", "kdl": "x"}]}),
-        ("cycle", {"schema_version": 1, "kind": "bundle", "profiles": [{"id": "p1", "kind": "proxy_chain", "proxy_chain": {"hop_ids": ["p1"]}}]}),
-        ("dup-hop", {"schema_version": 1, "kind": "bundle", "profiles": [
-            make_node("p1", "H1"),
-            {"id": "p2", "kind": "proxy_chain", "proxy_chain": {"hop_ids": ["p1", "p1"]}},
-        ]}),
+        ("cycle", {"schema_version": 2, "kind": "bundle", "outbounds": [make_ob("o1", "C1", detour="o1")], "groups": []}),
+        ("missing-detour", {"schema_version": 2, "kind": "bundle", "outbounds": [make_ob("o1", "D1", detour="o_missing")], "groups": []}),
     ]:
         enc = base64.urlsafe_b64encode(json.dumps(bad_obj).encode()).decode().rstrip("=")
         r = subprocess.run([nexus, "workspace", "import-share", "--workspace", str(dst_ws),
@@ -120,15 +112,15 @@ def test_share_bundle(nexus: str, root: Path) -> None:
                            capture_output=True, text=True, timeout=15)
         assert r.returncode == 1 and not json.loads(r.stdout)["ok"], (label, r.stdout)
 
-    # Also reject duplicate hop_ids on export-share
-    ws_dup = {"schema_version": 1, "profiles": [
-        make_node("n1", "H1"), {"id": "ch-dup", "kind": "proxy_chain", "proxy_chain": {"hop_ids": ["n1", "n1"]}}
+    # Also reject cyclic detour on export-share
+    ws_cyc = {"schema_version": 2, "outbounds": [
+        make_ob("ob_a", "A", detour="ob_b"), make_ob("ob_b", "B", detour="ob_a"),
     ]}
-    ws_dup_p = root / "dup-hop-ws.json"
-    ws_dup_p.write_text(json.dumps(ws_dup), encoding="utf-8")
-    r_dup = subprocess.run([nexus, "workspace", "export-share", "--workspace", str(ws_dup_p),
-                            "--id", "ch-dup", "--json-result"], capture_output=True, text=True, timeout=15)
-    assert r_dup.returncode == 1 and not json.loads(r_dup.stdout)["ok"], r_dup.stdout
+    ws_cyc_p = root / "cyc-ws.json"
+    ws_cyc_p.write_text(json.dumps(ws_cyc), encoding="utf-8")
+    r_cyc = subprocess.run([nexus, "workspace", "export-share", "--workspace", str(ws_cyc_p),
+                            "--id", "ob_a", "--json-result"], capture_output=True, text=True, timeout=15)
+    assert r_cyc.returncode == 1 and not json.loads(r_cyc.stdout)["ok"], r_cyc.stdout
 
     big_uri_file = root / "big-share.uri"
     big_uri_file.write_text("nexus://share/v1/" + ("A" * 360000), encoding="utf-8")
@@ -143,8 +135,8 @@ def test_share_bundle(nexus: str, root: Path) -> None:
 
 def test_e2ee_sync(nexus: str, root: Path) -> None:
     ws_dirty = {
-        "schema_version": 1, "revision": 42, "updated_at_ms": 1730000001234,
-        "profiles": [make_node("n1", "Tokyo", "198.51.100.20")],
+        "schema_version": 2, "revision": 42, "updated_at_ms": 1730000001234,
+        "outbounds": [make_ob("ob_n1", "Tokyo", "198.51.100.20")],
         "webdav_password": "MUST-BE-STRIPPED-SECRET",
         "sync_passphrase": "MUST-NOT-LEAK",
         "mixed_listen": "127.0.0.1:7890",
@@ -152,7 +144,7 @@ def test_e2ee_sync(nexus: str, root: Path) -> None:
     ws_p = root / "sync-ws.json"
     ws_p.write_text(json.dumps(ws_dirty), encoding="utf-8")
     pass_p = root / "sync.pass"
-    pass_p.write_text("S3cur3-Wave23-Passphrase!\n", encoding="utf-8")
+    pass_p.write_text("S3cur3-Sync-Passphrase!\n", encoding="utf-8")
     os.chmod(pass_p, 0o600)
 
     # Raw --passphrase (both separate & =value forms) MUST be rejected with exit 2 and never echo the secret
@@ -173,7 +165,7 @@ def test_e2ee_sync(nexus: str, root: Path) -> None:
     cjk_env = json.loads(cjk_env_p.read_text(encoding="utf-8"))
     assert len(cjk_env["device_label"].encode("utf-8")) <= 128 and cjk_env["device_label"].startswith("测试设备"), cjk_env
 
-    # Seal via --passphrase-file + write 0600 envelope (default v2 blob name)
+    # Seal via --passphrase-file + write 0600 envelope (strictly v2 blob name, no v1 fallback)
     env_p = root / "nexus-workspace-v2.enc"
     ps = subprocess.run([nexus, "workspace", "seal-sync", "--workspace", str(ws_p),
                          "--passphrase-file", str(pass_p), "--device-label", "linux-workstation",
@@ -182,18 +174,17 @@ def test_e2ee_sync(nexus: str, root: Path) -> None:
     assert ps.returncode == 0, (ps.returncode, ps.stdout, ps.stderr)
     sealed = json.loads(ps.stdout)
     assert sealed["ok"] and sealed["revision"] == 42 and sealed["updated_at_ms"] == 1730000001234, sealed
-    assert sealed["blob_name"] == "nexus-workspace-v2.enc" and sealed["fallback_blob_name"] == "nexus-workspace-v1.enc", sealed
+    assert sealed["blob_name"] == "nexus-workspace-v2.enc" and "fallback_blob_name" not in sealed, sealed
     assert len(sealed["envelope_sha256"]) == 64 and stat.S_IMODE(env_p.stat().st_mode) == 0o600
     env = json.loads(env_p.read_text(encoding="utf-8"))
     assert env["format"] == "nexus-sync-v1" and env["kdf"] == "scrypt" and env["kdf_n"] == 32768
     assert env["kdf_r"] == 8 and env["kdf_p"] == 1 and env["aead"] == "xchacha20-poly1305"
     assert env["device_label"] == "linux-workstation" and len(env["plaintext_sha256"]) == 64
 
-    # Open via --passphrase-env + verify host/cred keys were stripped + fallback read when v2 absent
+    # Open via --passphrase-env + verify host/cred keys were stripped
     out_ws = root / "opened-ws.json"
-    child_env = dict(os.environ, NEXUS_SYNC_PASS="S3cur3-Wave23-Passphrase!")
-    po = subprocess.run([nexus, "workspace", "open-sync", "--envelope", str(root / "missing-v2.enc"),
-                         "--fallback-envelope", str(env_p),
+    child_env = dict(os.environ, NEXUS_SYNC_PASS="S3cur3-Sync-Passphrase!")
+    po = subprocess.run([nexus, "workspace", "open-sync", "--envelope", str(env_p),
                          "--passphrase-env", "NEXUS_SYNC_PASS", "--out-workspace", str(out_ws),
                          "--json-result"], env=child_env, capture_output=True, text=True, timeout=20)
     assert po.returncode == 0, (po.returncode, po.stdout, po.stderr)

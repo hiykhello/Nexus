@@ -1,4 +1,4 @@
-// Internal helpers & shared state for Workspace v2 compiler, upgrader, matcher, share & sync.
+// Internal helpers & shared state for Workspace v2 compiler, matcher, share & sync.
 module provider.workspace_compose:detail;
 import std;
 import crypto;
@@ -210,23 +210,6 @@ namespace provider::ws_detail {
         return std::string(t);
     }
 
-    struct LegacyV1Template {
-        bool enabled = false;
-        std::string template_kdl;
-        bool append_proxies_only = false;
-        std::string proxy_detour;
-    };
-
-    struct LoadedWorkspace {
-        Workspace ws{};
-        int source_schema_version = 2;
-        std::optional<bool> host_auto_detect_interface;
-        std::optional<bool> host_find_process;
-        std::map<std::string, std::string> v1_broken_chain_errors;
-        LegacyV1Template v1_template{};
-        std::vector<std::string> warnings;
-    };
-
     struct ComposeContext {
         Workspace const& ws;
         HostConfig const& host;
@@ -315,9 +298,9 @@ namespace provider::ws_detail {
         }
     };
 
-    // Implemented in workspace_upgrade.cpp
-    auto load_and_upgrade_workspace(std::string_view workspace_json, std::string_view active_profile_id = {})
-        -> std::expected<LoadedWorkspace, std::string>;
+    // Implemented in workspace_reconcile.cpp
+    auto load_workspace_v2(std::string_view workspace_json)
+        -> std::expected<Workspace, std::string>;
     auto ensure_canonical_proxy_group(Workspace& ws) -> void;
 
     // Implemented in workspace_emit.cpp
@@ -342,8 +325,6 @@ namespace provider::ws_detail {
     auto validate_untrusted_raw_kdl(std::string_view raw_kdl) -> std::expected<void, std::string>;
     auto compose_raw_kdl_with_host_override(ComposeContext& ctx, std::string_view raw_kdl,
                                             bool untrusted, bool override_dns)
-        -> std::expected<std::string, std::string>;
-    auto apply_legacy_full_template(LegacyV1Template const& tmpl, std::string_view compiled_kdl)
         -> std::expected<std::string, std::string>;
 
     struct DomainAtom { std::string kind, value; };

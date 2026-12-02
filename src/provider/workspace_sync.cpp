@@ -1,4 +1,4 @@
-// E2EE cross-device Workspace v2 sync envelope (nexus-sync-v1: scrypt + XChaCha20-Poly1305; v2.enc + v1 fallback).
+// E2EE cross-device Workspace v2 sync envelope (nexus-sync-v1: scrypt + XChaCha20-Poly1305; v2.enc only).
 module provider.workspace_compose;
 import std;
 import crypto;
@@ -110,13 +110,12 @@ namespace provider {
             res.errors.push_back("sync passphrase must be 1..4096 bytes");
             return res;
         }
-        auto loaded = load_and_upgrade_workspace(workspace_json);
+        auto loaded = load_workspace_v2(workspace_json);
         if (!loaded) {
             res.errors.push_back(loaded.error());
             return res;
         }
-        res.warnings = std::move(loaded->warnings);
-        auto& ws = loaded->ws;
+        auto& ws = *loaded;
         ws.schema_version = 2;
 
         // Re-serialize strictly through canonical Layer 1 v2 schema so zero host/telemetry/cred keys leak.
@@ -237,17 +236,16 @@ namespace provider {
             return res;
         }
 
-        // Accepts both v2 envelopes (nexus-workspace-v2.enc) and legacy v1 fallback blobs (nexus-workspace-v1.enc).
-        auto loaded = load_and_upgrade_workspace(pt_view);
+        // Strictly requires canonical Workspace v2 payload (nexus-workspace-v2.enc).
+        auto loaded = load_workspace_v2(pt_view);
         if (!loaded) {
-            res.errors.push_back("decrypted payload is not valid workspace.json: " + loaded.error());
+            res.errors.push_back("decrypted payload is not valid Workspace v2 JSON: " + loaded.error());
             return res;
         }
-        res.source_schema_version = loaded->source_schema_version;
-        res.warnings = std::move(loaded->warnings);
-        loaded->ws.schema_version = 2;
+        res.source_schema_version = 2;
+        loaded->schema_version = 2;
 
-        auto sanitized = glaze::write_json(loaded->ws);
+        auto sanitized = glaze::write_json(*loaded);
         if (!sanitized) { res.errors.push_back("failed to sanitize decrypted workspace.json"); return res; }
 
         res.ok = true;
@@ -264,7 +262,6 @@ namespace provider {
         out += ",\"revision\":"; out += std::to_string(r.revision);
         out += ",\"updated_at_ms\":"; out += std::to_string(r.updated_at_ms);
         out += ",\"blob_name\":"; out += json_quote(r.blob_name.empty() ? kWorkspaceSyncBlobV2 : std::string_view(r.blob_name));
-        out += ",\"fallback_blob_name\":"; out += json_quote(kWorkspaceSyncBlobV1);
         out += ",\"envelope_sha256\":"; out += json_quote(r.envelope_sha256);
         out += ",\"warnings\":"; append_json_string_array(out, r.warnings);
         out += ",\"errors\":"; append_json_string_array(out, r.errors);

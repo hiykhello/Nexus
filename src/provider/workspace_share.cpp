@@ -1,4 +1,4 @@
-// Portable nexus://share/v1/<base64url> Workspace v2 DAG bundle export & import (v1 + v2 import).
+// Portable nexus://share/v1/<base64url> Workspace v2 DAG bundle export & import.
 module provider.workspace_compose;
 import std;
 import crypto;
@@ -14,7 +14,7 @@ namespace provider {
         constexpr std::string_view kSharePrefix = "nexus://share/v1/";
         constexpr std::size_t kMaxBundleBytes = 256u * 1024u;
 
-        struct ShareBundleProbe { int schema_version = 1; std::string kind; };
+        struct ShareBundleProbe { int schema_version = 0; std::string kind; };
         struct ShareBundleV2 {
             int schema_version = 2;
             std::string kind = "bundle";
@@ -30,23 +30,6 @@ namespace provider {
             std::vector<WorkspaceRawConfig> raw_configs;
             std::vector<std::string> root_ids;
         };
-        struct V1SharePolicyGroup {
-            std::string strategy = "selector", dynamic_sub_id, include_regex, exclude_regex;
-            std::vector<std::string> member_ids;
-            std::string probe_url = "https://www.gstatic.com/generate_204";
-            std::uint32_t probe_interval_ms = 300000, tolerance_ms = 50;
-            bool interrupt_exist_connections = false;
-        };
-        struct V1ShareProxyChain { std::vector<std::string> hop_ids; };
-        struct V1ShareProfile {
-            std::string id, remarks, subscription_id, kind = "node", custom_outbound_kdl, full_custom_kdl;
-            bool is_from_sub = false;
-            WorkspaceNode node{};
-            V1SharePolicyGroup policy_group{};
-            V1ShareProxyChain proxy_chain{};
-        };
-        struct ShareBundleV1 { int schema_version = 1; std::string kind = "bundle"; std::vector<V1ShareProfile> profiles; std::vector<std::string> root_ids; };
-        struct V1TempWorkspace { int schema_version = 1; std::vector<V1ShareProfile> profiles; };
 
         auto url_b64_digit(char c) noexcept -> int {
             if (c >= 'A' && c <= 'Z') return c - 'A';
@@ -85,51 +68,15 @@ namespace provider {
             return out;
         }
 
-        auto is_v1_shareable_kind(std::string_view k) noexcept -> bool {
-            return k == "node" || k == "custom_outbound" || k == "policy_group" || k == "proxy_chain";
-        }
-
-        auto check_v1_bundle_dag(
-            std::map<std::string, V1ShareProfile const*, std::less<>> const& by_id,
-            std::string const& id,
-            std::set<std::string>& visiting,
-            std::set<std::string>& visited) -> std::expected<void, std::string> {
-            auto it = by_id.find(id);
-            if (it == by_id.end()) return std::unexpected("referenced profile not found: " + id);
-            auto const& p = *it->second;
-            if (p.kind == "full_custom_kdl" || !trim(p.full_custom_kdl).empty())
-                return std::unexpected("full_custom_kdl profiles are forbidden in nexus:// share bundles: " + id);
-            if (!is_v1_shareable_kind(p.kind))
-                return std::unexpected("unsupported profile kind '" + p.kind + "' on " + id);
-            if (visited.contains(id)) return {};
-            if (!visiting.insert(id).second) return std::unexpected("profile dependency cycle detected at: " + id);
-            if (p.kind == "proxy_chain") {
-                if (p.proxy_chain.hop_ids.empty()) return std::unexpected("proxy_chain has no hops: " + id);
-                std::set<std::string> seen_hops;
-                for (auto const& hid : p.proxy_chain.hop_ids) {
-                    if (!seen_hops.insert(hid).second) return std::unexpected("proxy_chain contains duplicate hop: " + hid);
-                    if (auto ok = check_v1_bundle_dag(by_id, hid, visiting, visited); !ok) return ok;
-                }
-            } else if (p.kind == "policy_group") {
-                for (auto const& mid : p.policy_group.member_ids)
-                    if (auto ok = check_v1_bundle_dag(by_id, mid, visiting, visited); !ok) return ok;
-            }
-            visiting.erase(id);
-            visited.insert(id);
-            return {};
-        }
-
         auto check_v2_dag(
             std::unordered_map<std::string, WorkspaceOutbound const*> const& ob_by_id,
             std::unordered_map<std::string, WorkspaceGroup const*> const& grp_by_id,
             std::unordered_set<std::string> const& raw_ids,
-            std::map<std::string, std::string> const& broken_v1,
             std::string const& id,
             std::unordered_set<std::string>& visiting,
             std::unordered_set<std::string>& visited,
             std::vector<std::string>* ob_order,
             std::vector<std::string>* grp_order) -> std::expected<void, std::string> {
-            if (auto bit = broken_v1.find(id); bit != broken_v1.end()) return std::unexpected(bit->second);
             if (raw_ids.contains(id))
                 return std::unexpected("raw_configs are forbidden in nexus:// share bundles: " + id);
             if (visited.contains(id)) return {};
@@ -147,7 +94,7 @@ namespace provider {
                     auto norm = normalize_target_ref(dt);
                     if (!ob_by_id.contains(norm))
                         return std::unexpected("outbound '" + id + "' detour_target must reference a leaf outbound in bundle: " + norm);
-                    if (auto ok = check_v2_dag(ob_by_id, grp_by_id, raw_ids, broken_v1, norm, visiting, visited, ob_order, grp_order); !ok)
+                    if (auto ok = check_v2_dag(ob_by_id, grp_by_id, raw_ids, norm, visiting, visited, ob_order, grp_order); !ok)
                         return ok;
                 }
                 visiting.erase(id);
@@ -160,7 +107,7 @@ namespace provider {
                 for (auto const& m : g.static_members) {
                     auto norm = normalize_target_ref(m);
                     if (norm == "direct" || norm == "block") continue;
-                    if (auto ok = check_v2_dag(ob_by_id, grp_by_id, raw_ids, broken_v1, norm, visiting, visited, ob_order, grp_order); !ok)
+                    if (auto ok = check_v2_dag(ob_by_id, grp_by_id, raw_ids, norm, visiting, visited, ob_order, grp_order); !ok)
                         return ok;
                 }
                 visiting.erase(id);
@@ -269,9 +216,9 @@ namespace provider {
         std::vector<std::string> const& target_ids) -> WorkspaceShareExportResult {
         WorkspaceShareExportResult res{};
         if (target_ids.empty()) { res.errors.push_back("at least one --id is required for export-share"); return res; }
-        auto loaded = load_and_upgrade_workspace(workspace_json);
+        auto loaded = load_workspace_v2(workspace_json);
         if (!loaded) { res.errors.push_back(loaded.error()); return res; }
-        auto const& ws = loaded->ws;
+        auto const& ws = *loaded;
 
         std::unordered_map<std::string, WorkspaceOutbound const*> ob_by_id;
         std::unordered_map<std::string, WorkspaceGroup const*> grp_by_id;
@@ -283,7 +230,7 @@ namespace provider {
         std::unordered_set<std::string> visiting, visited;
         std::vector<std::string> ob_order, grp_order;
         for (auto const& id : target_ids) {
-            if (auto ok = check_v2_dag(ob_by_id, grp_by_id, raw_ids, loaded->v1_broken_chain_errors,
+            if (auto ok = check_v2_dag(ob_by_id, grp_by_id, raw_ids,
                                        id, visiting, visited, &ob_order, &grp_order); !ok) {
                 res.errors.push_back(ok.error());
                 return res;
@@ -352,9 +299,9 @@ namespace provider {
         std::string_view share_uri,
         std::string_view target_subscription_id) -> WorkspaceShareImportResult {
         WorkspaceShareImportResult res{};
-        auto loaded = load_and_upgrade_workspace(workspace_json);
+        auto loaded = load_workspace_v2(workspace_json);
         if (!loaded) { res.errors.push_back(loaded.error()); return res; }
-        auto& ws = loaded->ws;
+        auto& ws = *loaded;
 
         auto uri = trim(share_uri);
         if (!uri.starts_with(kSharePrefix)) { res.errors.push_back("share URI must start with nexus://share/v1/"); return res; }
@@ -374,86 +321,49 @@ namespace provider {
                 static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, *decoded));
             return res;
         }
-        if (probe.kind != "bundle" || (probe.schema_version != 1 && probe.schema_version != 2)) {
-            res.errors.push_back("invalid share bundle schema_version or kind"); return res;
+        if (probe.kind != "bundle" || probe.schema_version != 2) {
+            res.errors.push_back("invalid share bundle schema_version or kind (only schema_version 2 is supported)");
+            return res;
         }
 
-        if (probe.schema_version == 2) {
-            ShareBundleV2Read b2{};
-            if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(b2, *decoded)) {
-                res.errors.push_back("invalid v2 share bundle JSON: " + format_json_error(
-                    static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, *decoded));
-                return res;
-            }
-            if (!b2.raw_configs.empty()) {
-                res.errors.push_back("raw_configs are forbidden in nexus:// share bundles"); return res;
-            }
-            if (b2.outbounds.empty() && b2.groups.empty()) {
-                res.errors.push_back("v2 share bundle contains no outbounds or groups"); return res;
-            }
-            std::unordered_map<std::string, WorkspaceOutbound const*> ob_by_id;
-            std::unordered_map<std::string, WorkspaceGroup const*> grp_by_id;
-            std::unordered_set<std::string> all_ids;
-            for (auto const& o : b2.outbounds) {
-                if (o.id.empty() || o.id == "direct" || o.id == "block" || !all_ids.insert(o.id).second) {
-                    res.errors.push_back("v2 share bundle has missing or duplicate outbound id"); return res;
-                }
-                ob_by_id.emplace(o.id, &o);
-            }
-            for (auto const& g : b2.groups) {
-                if (g.id.empty() || g.id == "direct" || g.id == "block" || !all_ids.insert(g.id).second) {
-                    res.errors.push_back("v2 share bundle has missing or duplicate group id"); return res;
-                }
-                grp_by_id.emplace(g.id, &g);
-            }
-            std::unordered_set<std::string> visiting, visited, empty_raw;
-            std::map<std::string, std::string> empty_broken;
-            for (auto const& o : b2.outbounds)
-                if (auto ok = check_v2_dag(ob_by_id, grp_by_id, empty_raw, empty_broken, o.id, visiting, visited, nullptr, nullptr); !ok) {
-                    res.errors.push_back(ok.error()); return res;
-                }
-            for (auto const& g : b2.groups)
-                if (auto ok = check_v2_dag(ob_by_id, grp_by_id, empty_raw, empty_broken, g.id, visiting, visited, nullptr, nullptr); !ok) {
-                    res.errors.push_back(ok.error()); return res;
-                }
-            if (!merge_v2_entities_into_workspace(ws, b2.outbounds, b2.groups, b2.root_ids, target_subscription_id, res))
-                return res;
-        } else {
-            ShareBundleV1 b1{};
-            if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(b1, *decoded)) {
-                res.errors.push_back("invalid v1 share bundle JSON: " + format_json_error(
-                    static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, *decoded));
-                return res;
-            }
-            if (b1.profiles.empty()) { res.errors.push_back("v1 share bundle has empty profiles"); return res; }
-            std::map<std::string, V1ShareProfile const*, std::less<>> by_id;
-            for (auto const& p : b1.profiles) {
-                if (p.id.empty() || !by_id.emplace(p.id, &p).second) {
-                    res.errors.push_back("share bundle contains missing or duplicate profile id"); return res;
-                }
-                if (p.kind == "full_custom_kdl" || !trim(p.full_custom_kdl).empty()) {
-                    res.errors.push_back("full_custom_kdl profiles are forbidden in nexus:// share bundles: " + p.id); return res;
-                }
-                if (!is_v1_shareable_kind(p.kind)) {
-                    res.errors.push_back("unsupported profile kind '" + p.kind + "' in share bundle"); return res;
-                }
-            }
-            std::set<std::string> visiting, visited;
-            for (auto const& p : b1.profiles)
-                if (auto ok = check_v1_bundle_dag(by_id, p.id, visiting, visited); !ok) { res.errors.push_back(ok.error()); return res; }
-            V1TempWorkspace tmp_ws{.schema_version = 1, .profiles = b1.profiles};
-            auto tmp_json = glaze::write_json(tmp_ws);
-            if (!tmp_json) { res.errors.push_back("failed to upgrade v1 share bundle"); return res; }
-            auto up = load_and_upgrade_workspace(*tmp_json);
-            if (!up) { res.errors.push_back(up.error()); return res; }
-            if (!up->v1_broken_chain_errors.empty()) {
-                res.errors.push_back(up->v1_broken_chain_errors.begin()->second); return res;
-            }
-            std::vector<WorkspaceGroup> imported_grps;
-            for (auto const& g : up->ws.groups) if (g.id != kCanonicalProxyGroupId) imported_grps.push_back(g);
-            if (!merge_v2_entities_into_workspace(ws, up->ws.outbounds, imported_grps, b1.root_ids, target_subscription_id, res))
-                return res;
+        ShareBundleV2Read b2{};
+        if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(b2, *decoded)) {
+            res.errors.push_back("invalid v2 share bundle JSON: " + format_json_error(
+                static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, *decoded));
+            return res;
         }
+        if (!b2.raw_configs.empty()) {
+            res.errors.push_back("raw_configs are forbidden in nexus:// share bundles"); return res;
+        }
+        if (b2.outbounds.empty() && b2.groups.empty()) {
+            res.errors.push_back("v2 share bundle contains no outbounds or groups"); return res;
+        }
+        std::unordered_map<std::string, WorkspaceOutbound const*> ob_by_id;
+        std::unordered_map<std::string, WorkspaceGroup const*> grp_by_id;
+        std::unordered_set<std::string> all_ids;
+        for (auto const& o : b2.outbounds) {
+            if (o.id.empty() || o.id == "direct" || o.id == "block" || !all_ids.insert(o.id).second) {
+                res.errors.push_back("v2 share bundle has missing or duplicate outbound id"); return res;
+            }
+            ob_by_id.emplace(o.id, &o);
+        }
+        for (auto const& g : b2.groups) {
+            if (g.id.empty() || g.id == "direct" || g.id == "block" || !all_ids.insert(g.id).second) {
+                res.errors.push_back("v2 share bundle has missing or duplicate group id"); return res;
+            }
+            grp_by_id.emplace(g.id, &g);
+        }
+        std::unordered_set<std::string> visiting, visited, empty_raw;
+        for (auto const& o : b2.outbounds)
+            if (auto ok = check_v2_dag(ob_by_id, grp_by_id, empty_raw, o.id, visiting, visited, nullptr, nullptr); !ok) {
+                res.errors.push_back(ok.error()); return res;
+            }
+        for (auto const& g : b2.groups)
+            if (auto ok = check_v2_dag(ob_by_id, grp_by_id, empty_raw, g.id, visiting, visited, nullptr, nullptr); !ok) {
+                res.errors.push_back(ok.error()); return res;
+            }
+        if (!merge_v2_entities_into_workspace(ws, b2.outbounds, b2.groups, b2.root_ids, target_subscription_id, res))
+            return res;
 
         ws.schema_version = 2;
         if (ws.groups.empty() && !ws.outbounds.empty()) ensure_canonical_proxy_group(ws);

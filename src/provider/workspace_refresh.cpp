@@ -213,10 +213,9 @@ namespace provider {
         WorkspaceRefreshOptions const& opts) -> WorkspaceRefreshResult {
         WorkspaceRefreshResult res{};
         if (opts.subscription_id.empty()) { res.errors.push_back("subscription_id is required"); return res; }
-        auto loaded = load_and_upgrade_workspace(workspace_json);
+        auto loaded = load_workspace_v2(workspace_json);
         if (!loaded) { res.errors.push_back(loaded.error()); return res; }
-        auto ws = std::move(loaded->ws);
-        res.warnings = std::move(loaded->warnings);
+        auto ws = std::move(*loaded);
 
         auto sub_it = std::ranges::find(ws.subscriptions, opts.subscription_id, &WorkspaceSubscription::id);
         if (sub_it == ws.subscriptions.end()) {
