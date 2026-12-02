@@ -1792,6 +1792,11 @@ kind = "bin"
 main = "tests/quic_cert_ech_unit.cpp"
 required_features = ["hy2-cli", "tuic", "masque-cli", "quic-resumption", "test-bins"]
 
+[targets.quic-host-eventloop-unit]
+kind = "bin"
+main = "tests/quic_host_eventloop_unit.cpp"
+required_features = ["hy2-cli", "tuic", "masque-cli", "quic-resumption", "test-bins"]
+
 [targets.embedded-dashboard-unit]
 kind = "bin"
 main = "tests/embedded_dashboard_unit.cpp"
