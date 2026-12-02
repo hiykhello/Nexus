@@ -2,6 +2,7 @@
 #pragma once
 
 #include "workspace_ui_helpers.hpp"
+#include "workspace_persist_guard.hpp"
 
 namespace desktop_ui_helpers {
     struct WorkspaceUiContext {
@@ -31,31 +32,15 @@ namespace desktop_ui_helpers {
         std::unordered_set<std::string>* pinned_members = nullptr;
         std::unordered_set<std::string> picker_selected_ids;
         std::uint64_t last_control_generation = 0;
+        std::string db_open_error;
     };
 
-    inline auto has_any_enabled_inbound(desktop::DesktopHostConfig const& h) noexcept -> bool {
-        bool const linux_strict = (h.platform == "desktop-linux") && h.enable_tun && h.tun_strict_route;
-        if (h.enable_tun) return true;
-        if (linux_strict) return false;
-        return (h.enable_mixed && !h.mixed_listen.empty())
-            || (h.enable_http && !h.http_listen.empty())
-            || (h.enable_socks && !h.socks_listen.empty())
-            || !h.second_local_listen.empty()
-            || !h.lan_listen.empty();
+    inline auto has_any_enabled_inbound(desktop::DesktopHostConfig const& h) -> bool {
+        return desktop::has_enabled_canonical_inbound(h);
     }
 
     inline auto select_active_inbound_tag(desktop::DesktopHostConfig const& h, std::string_view preferred = {}) -> std::string {
-        if (!preferred.empty() && preferred != "local-mixed") {
-            if (preferred == "mixed-in" && h.enable_mixed) return "mixed-in";
-            if (preferred == "http-in" && h.enable_http) return "http-in";
-            if (preferred == "socks-in" && (h.enable_socks || !h.second_local_listen.empty())) return "socks-in";
-            if (preferred == "tun-in" && h.enable_tun) return "tun-in";
-            if (preferred != "mixed-in" && preferred != "http-in" && preferred != "socks-in" && preferred != "tun-in") return std::string(preferred);
-        }
-        if (h.enable_mixed) return "mixed-in";
-        if (h.enable_http) return "http-in";
-        if (h.enable_socks || !h.second_local_listen.empty()) return "socks-in";
-        return !h.lan_listen.empty() ? "lan-in" : (h.enable_tun ? "tun-in" : "mixed-in");
+        return desktop::select_canonical_inbound_tag(h, preferred);
     }
 
     inline auto path_to_utf8_str(std::filesystem::path const& p) -> std::string {
@@ -72,7 +57,7 @@ namespace desktop_ui_helpers {
     }
 
     inline auto persist_telemetry_db(WorkspaceUiContext& ctx) -> bool {
-        return !ctx.db || ctx.db->save_telemetry(ctx.telemetry).has_value();
+        return ctx.db && ctx.db->save_telemetry(ctx.telemetry).has_value();
     }
 
     struct ScopedTempFile {
@@ -484,4 +469,5 @@ namespace desktop_ui_helpers {
     }
 }
 
+#include "workspace_ui_commit.hpp"
 #include "workspace_recompose_flow.hpp"

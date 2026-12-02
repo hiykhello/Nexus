@@ -37,16 +37,35 @@ namespace desktop {
             std::string primary_url;
         };
 
+        auto is_legacy_v1_target_url(std::string_view url) -> bool {
+            auto end = url.find_first_of("?#");
+            auto base = (end == std::string_view::npos) ? url : url.substr(0, end);
+            auto scheme = base.find("://");
+            auto path_start = (scheme == std::string_view::npos) ? base.find('/') : base.find('/', scheme + 3);
+            if (path_start == std::string_view::npos) return false;
+            auto path = base.substr(path_start);
+            auto slash = path.rfind('/');
+            auto leaf = (slash == std::string_view::npos) ? path : path.substr(slash + 1);
+            return webdav_detail::lower_ascii(leaf) == "nexus-workspace-v1.enc";
+        }
+
         auto resolve_remote_envelope_urls(std::string_view validated_url) -> RemoteEnvelopeUrls {
-            auto q = validated_url.find_first_of("?#");
-            std::string base(q == std::string_view::npos ? validated_url : validated_url.substr(0, q));
-            if (base.ends_with(".enc")) {
+            auto hash = validated_url.find('#');
+            auto no_frag = (hash == std::string_view::npos) ? validated_url : validated_url.substr(0, hash);
+            auto q = no_frag.find('?');
+            std::string base(q == std::string_view::npos ? no_frag : no_frag.substr(0, q));
+            std::string query(q == std::string_view::npos ? std::string_view{} : no_frag.substr(q));
+            auto scheme = base.find("://");
+            if (scheme != std::string::npos && base.find('/', scheme + 3) == std::string::npos) {
+                base.push_back('/');
+            }
+            if (webdav_detail::lower_ascii(base).ends_with(".enc")) {
                 auto slash = base.rfind('/');
-                std::string dir = (slash != std::string::npos) ? base.substr(0, slash + 1) : std::string{};
-                return {std::move(dir), std::move(base)};
+                std::string dir = (slash != std::string::npos) ? (base.substr(0, slash + 1) + query) : std::string{};
+                return {std::move(dir), base + query};
             }
             if (!base.ends_with('/')) base.push_back('/');
-            return {base, base + "nexus-workspace-v2.enc"};
+            return {base + query, base + "nexus-workspace-v2.enc" + query};
         }
 
         auto prune_old_backups(std::filesystem::path const& backups_dir, std::size_t max_keep) -> void {
@@ -133,7 +152,11 @@ namespace desktop {
     auto validate_webdav_url(std::string_view url) -> std::expected<std::string, std::string> {
         auto parsed = webdav_detail::parse_dav_url(url);
         if (!parsed) return std::unexpected(parsed.error());
-        return std::string(webdav_detail::trim(url));
+        auto trimmed = webdav_detail::trim(url);
+        if (is_legacy_v1_target_url(trimmed)) {
+            return std::unexpected("Legacy nexus-workspace-v1.enc WebDAV target is unsupported; use directory URL or nexus-workspace-v2.enc");
+        }
+        return std::string(trimmed);
     }
 
     auto webdav_request(

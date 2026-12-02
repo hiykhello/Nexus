@@ -20,6 +20,8 @@ module desktop.desktop_host_config;
 import std;
 import desktop.mini_json;
 
+#include "desktop_host_inbounds.hpp"
+
 namespace desktop {
     namespace {
         auto path_to_utf8_host(std::filesystem::path const& p) -> std::string {
@@ -28,7 +30,7 @@ namespace desktop {
         }
 
         auto is_loopback_listen(std::string_view spec) noexcept -> bool {
-            return spec.starts_with("127.0.0.1:") || spec.starts_with("[::1]:") || spec.starts_with("localhost:");
+            return host_detail::is_loopback_listen_endpoint(spec);
         }
 
         auto current_desktop_platform_id() noexcept -> std::string_view {
@@ -112,58 +114,6 @@ namespace desktop {
             return out;
         }
 
-        // Builds canonical Workspace v2 HostConfig.inbounds[] for Core composer (replaces KDL overlay hack).
-        auto build_canonical_inbounds_json(DesktopHostConfig const& cfg) -> JsonArray {
-            JsonArray inbounds;
-            auto push_proxy = [&](std::string tag, std::string type, std::string listen, bool allow_lan) {
-                if (listen.empty()) return;
-                JsonObject obj{
-                    {"tag", std::move(tag)},
-                    {"type", std::move(type)},
-                    {"enabled", true},
-                    {"listen", std::move(listen)},
-                    {"allow_lan", allow_lan},
-                };
-                if (!cfg.lan_username.empty() && !cfg.lan_password.empty()) {
-                    obj.emplace_back("username", cfg.lan_username);
-                    obj.emplace_back("password", cfg.lan_password);
-                }
-                inbounds.emplace_back(std::move(obj));
-            };
-            if (cfg.enable_mixed && !cfg.mixed_listen.empty()) {
-                push_proxy("mixed-in", "mixed", cfg.mixed_listen, cfg.allow_lan);
-            }
-            if (cfg.enable_http && !cfg.http_listen.empty()) {
-                push_proxy("http-in", "http", cfg.http_listen, cfg.allow_lan);
-            }
-            if (cfg.enable_socks && !cfg.socks_listen.empty()) {
-                push_proxy("socks-in", "socks5", cfg.socks_listen, cfg.allow_lan);
-            }
-            if (!cfg.enable_socks && !cfg.second_local_listen.empty()) {
-                push_proxy("local-in-2", "mixed", cfg.second_local_listen, false);
-            }
-            if (!cfg.lan_listen.empty()) {
-                push_proxy("lan-in", "mixed", cfg.lan_listen, false);
-            }
-            if (cfg.enable_tun) {
-                JsonObject tun{
-                    {"tag", std::string("tun-in")},
-                    {"type", std::string("tun")},
-                    {"enabled", true},
-                    {"interface_name", cfg.tun_interface_name},
-                    {"mtu", cfg.tun_mtu},
-                    {"inet4_address", cfg.tun_inet4},
-                    {"inet6_address", cfg.tun_inet6},
-                    {"auto_route", cfg.tun_auto_route},
-                    {"strict_route", cfg.tun_strict_route},
-                    {"route_exclude_private", cfg.tun_route_exclude_private},
-                    {"route_exclude", json_from_string_vec(cfg.tun_route_exclude)},
-                };
-                inbounds.emplace_back(std::move(tun));
-            }
-            return inbounds;
-        }
-
         auto serialize_host_json(DesktopHostConfig const& cfg, bool include_canonical_inbounds) -> std::string {
             JsonObject desktop_obj{
                 {"enable_mixed", cfg.enable_mixed},
@@ -225,7 +175,9 @@ namespace desktop {
                 {"desktop", JsonValue(std::move(desktop_obj))},
             };
             if (include_canonical_inbounds) {
-                root.emplace_back("inbounds", JsonValue(build_canonical_inbounds_json(cfg)));
+                root.emplace_back("inbounds", JsonValue(host_detail::inbounds_vec_to_json(host_detail::build_canonical_inbounds_vec(cfg))));
+            } else if (!cfg.inbounds.empty()) {
+                root.emplace_back("inbounds", JsonValue(host_detail::inbounds_vec_to_json(cfg.inbounds)));
             }
             if (!cfg.workers_spec.empty()) root.emplace_back("workers_spec", cfg.workers_spec);
             if (cfg.workers_max > 0) root.emplace_back("workers_max", cfg.workers_max);
@@ -328,8 +280,7 @@ namespace desktop {
                 notices.push_back(is_en ? "Strict route disabled LAN" : "严格路由已禁用局域网");
             }
         }
-        if (!cfg.enable_mixed && !cfg.enable_http && !cfg.enable_socks &&
-            !cfg.enable_tun && cfg.second_local_listen.empty() && cfg.lan_listen.empty()) {
+        if (!has_enabled_canonical_inbound(cfg)) {
             notices.push_back(is_en ? "No inbound enabled" : "未启用任何入站");
         }
         if (!cfg.control_bearer_file.empty()) {
@@ -342,6 +293,26 @@ namespace desktop {
         return notices;
     }
 
+    auto build_canonical_inbounds(DesktopHostConfig const& cfg) -> std::vector<HostInboundConfig> {
+        return host_detail::build_canonical_inbounds_vec(cfg);
+    }
+
+    auto has_enabled_canonical_inbound(DesktopHostConfig const& cfg) -> bool {
+        return !host_detail::canonical_active_inbound_tags(cfg).empty();
+    }
+
+    auto select_canonical_inbound_tag(DesktopHostConfig const& cfg, std::string_view preferred) -> std::string {
+        auto tags = host_detail::canonical_active_inbound_tags(cfg);
+        if (!preferred.empty() && preferred != "local-mixed") {
+            if (std::ranges::contains(tags, std::string(preferred))) return std::string(preferred);
+            if (preferred != "mixed-in" && preferred != "http-in" && preferred != "socks-in" &&
+                preferred != "local-in-2" && preferred != "lan-in" && preferred != "tun-in") {
+                return std::string(preferred);
+            }
+        }
+        return tags.empty() ? std::string("mixed-in") : tags.front();
+    }
+
     auto desktop_host_to_json(DesktopHostConfig const& cfg) -> std::string {
         return serialize_host_json(cfg, false);
     }
@@ -351,6 +322,7 @@ namespace desktop {
         copy.webdav_password.clear();
         copy.sync_passphrase.clear();
         copy.lan_password.clear();
+        for (auto& in : copy.inbounds) in.password.clear();
         return serialize_host_json(copy, false);
     }
 
@@ -375,6 +347,7 @@ namespace desktop {
         out.webdav_password = json_get_string(obj, "webdav_password", "");
         out.sync_passphrase = json_get_string(obj, "sync_passphrase", "");
         out.lan_password = json_get_string(obj, "lan_password", "");
+        out.inbound_passwords = json_get_string_map(obj, "inbound_passwords");
         return out;
     }
 
@@ -386,7 +359,8 @@ namespace desktop {
         (void)::chmod(secrets_dir.c_str(), 0700);
 #endif
         auto const path = secrets_dir / "sync-creds.json";
-        if (secrets.webdav_password.empty() && secrets.sync_passphrase.empty() && secrets.lan_password.empty()) {
+        if (secrets.webdav_password.empty() && secrets.sync_passphrase.empty() &&
+            secrets.lan_password.empty() && secrets.inbound_passwords.empty()) {
             std::filesystem::remove(path, ec);
             return true;
         }
@@ -396,6 +370,9 @@ namespace desktop {
             {"sync_passphrase", secrets.sync_passphrase},
             {"lan_password", secrets.lan_password},
         };
+        if (!secrets.inbound_passwords.empty()) {
+            obj.emplace_back("inbound_passwords", json_from_string_map(secrets.inbound_passwords));
+        }
         return write_file_atomic_host(path, json_stringify(JsonValue(std::move(obj)), false));
     }
 
@@ -404,11 +381,12 @@ namespace desktop {
         if (!parsed) return std::unexpected(parsed.error());
         if (!parsed->is_object()) return std::unexpected("host.json root must be a JSON object");
         auto const& root = std::get<JsonObject>(parsed->data);
-        DesktopHostConfig cfg{};
-        cfg.schema_version = json_get_i64(root, "schema_version", 2);
-        if (cfg.schema_version != 2) {
+        auto const* sv = json_find(root, "schema_version");
+        if (!sv || !sv->is_i64() || std::get<std::int64_t>(sv->data) != 2) {
             return std::unexpected("unsupported host.json schema_version");
         }
+        DesktopHostConfig cfg{};
+        cfg.schema_version = 2;
         cfg.platform = json_get_string(root, "platform", current_desktop_platform_id());
         cfg.log_level = json_get_string(root, "log_level", "info");
         cfg.log_file = json_get_string(root, "log_file", "");
@@ -428,6 +406,14 @@ namespace desktop {
         cfg.include_sibling_nodes_in_selector = json_get_bool(root, "include_sibling_nodes_in_selector", true);
         cfg.max_selector_members = json_get_i64(root, "max_selector_members", 128);
 
+        if (auto const* inbs = json_find(root, "inbounds")) {
+            if (!inbs->is_array()) return std::unexpected("host.json inbounds must be an array");
+            for (auto const& elem : std::get<JsonArray>(inbs->data)) {
+                auto parsed_in = host_detail::inbound_from_json(elem);
+                if (!parsed_in) return std::unexpected(parsed_in.error());
+                cfg.inbounds.push_back(std::move(*parsed_in));
+            }
+        }
         if (auto const* d = json_find(root, "desktop"); d && d->is_object()) {
             auto const& obj = std::get<JsonObject>(d->data);
             cfg.enable_mixed = json_get_bool(obj, "enable_mixed", true);

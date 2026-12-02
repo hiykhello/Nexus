@@ -16,7 +16,7 @@ namespace desktop_ui_helpers {
                 *ctx.db, ctx.paths.data_dir, ctx.secrets_dir, {}, ctx.paths.cache_dir, ctx.paths.core_log_file());
             if (auto tel = ctx.db->load_telemetry(); tel) ctx.telemetry = std::move(*tel);
         }
-        if (ensure_workspace_ready(ctx.doc, ctx.telemetry)) {
+        if (ensure_workspace_ready(ctx.doc, ctx.telemetry) && ctx.db) {
             (void)persist_workspace_db(ctx);
             (void)persist_telemetry_db(ctx);
         }
@@ -47,7 +47,7 @@ namespace desktop_ui_helpers {
         }
         ctx.host.control_socket.clear();
 
-        if (ensure_workspace_ready(ctx.doc, ctx.telemetry)) {
+        if (ensure_workspace_ready(ctx.doc, ctx.telemetry) && ctx.db) {
             (void)persist_workspace_db(ctx);
             (void)persist_telemetry_db(ctx);
         }

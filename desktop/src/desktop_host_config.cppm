@@ -3,6 +3,26 @@ export module desktop.desktop_host_config;
 import std;
 
 export namespace desktop {
+    struct HostInboundConfig {
+        std::string tag;
+        std::string type; // "mixed" | "http" | "socks5" | "tun"
+        bool enabled = true;
+        std::string listen;
+        bool allow_lan = false;
+        std::string username;
+        std::string password;
+        std::string interface_name;
+        std::string device_mode;
+        std::int64_t mtu = 1500;
+        std::string inet4_address;
+        std::string inet6_address;
+        bool auto_route = false;
+        bool strict_route = false;
+        bool route_exclude_private = true;
+        std::vector<std::string> route_exclude;
+        std::optional<bool> endpoint_independent_nat;
+    };
+
     struct DesktopHostConfig {
         std::int64_t schema_version = 2;
         std::string platform; // "desktop-linux" | "desktop-windows" | "desktop-macos"
@@ -48,6 +68,10 @@ export namespace desktop {
         std::string inet4_bind_address;
         std::string inet6_bind_address;
 
+        // Optional explicit canonical v2 HostConfig.inbounds[] preserved verbatim on round-trip.
+        // When empty, canonical inbounds[] are synthesized from the desktop convenience fields above.
+        std::vector<HostInboundConfig> inbounds;
+
         // Desktop OS/UI keys (ignored by Core compiler; kept strictly in local host config)
         std::string tun_elevation_mode = "persistent"; // "persistent" | "session_only"
         std::string system_proxy_mode = "off"; // "off" | "manual" | "pac"
@@ -84,7 +108,12 @@ export namespace desktop {
         std::string webdav_password;
         std::string sync_passphrase;
         std::string lan_password;
+        std::vector<std::pair<std::string, std::string>> inbound_passwords;
     };
+
+    [[nodiscard]] auto build_canonical_inbounds(DesktopHostConfig const& cfg) -> std::vector<HostInboundConfig>;
+    [[nodiscard]] auto has_enabled_canonical_inbound(DesktopHostConfig const& cfg) -> bool;
+    [[nodiscard]] auto select_canonical_inbound_tag(DesktopHostConfig const& cfg, std::string_view preferred = {}) -> std::string;
 
     [[nodiscard]] auto desktop_host_to_json(DesktopHostConfig const& cfg) -> std::string;
     // Serializes DesktopHostConfig with all secrets stripped (safe for SQLite host_kv).

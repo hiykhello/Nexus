@@ -32,15 +32,20 @@ namespace desktop_ui_helpers {
             });
         });
 
-        auto apply_host_inbound_update = [&ws_ctx](desktop::DesktopHostConfig prev_host, bool en) {
-            if (!has_any_enabled_inbound(ws_ctx.host)) {
-                ws_ctx.host = std::move(prev_host);
+        auto apply_host_inbound_update = [&ws_ctx](desktop::DesktopHostConfig next_host, bool en) {
+            next_host.inbounds.clear();
+            if (!has_any_enabled_inbound(next_host)) {
                 sync_workspace_to_ui(ws_ctx);
                 push_toast(ws_ctx.ui, tr(en, "需至少保留一个入站", "Keep one inbound"), "warn");
                 if (ws_ctx.sync_tray) ws_ctx.sync_tray();
                 return;
             }
-            auto notices = persist_workspace_and_host(ws_ctx, en);
+            auto notices = desktop::normalize_desktop_host_config(next_host, en);
+            if (!commit_host_mutation(ws_ctx, std::move(next_host))) {
+                sync_workspace_to_ui(ws_ctx);
+                if (ws_ctx.sync_tray) ws_ctx.sync_tray();
+                return;
+            }
             sync_workspace_to_ui(ws_ctx);
             ws_ctx.ui.global<nexus_ui::WorkspaceState>().set_host_notice(
                 slint::SharedString(notices.empty() ? "" : notices.front()));
@@ -51,29 +56,29 @@ namespace desktop_ui_helpers {
         };
 
         ui.on_toggle_mixed_port([&ws_ctx, apply_host_inbound_update](bool on) {
-            auto prev = ws_ctx.host;
-            ws_ctx.host.enable_mixed = on;
-            if (on && ws_ctx.host.mixed_listen.empty()) ws_ctx.host.mixed_listen = "127.0.0.1:7890";
-            apply_host_inbound_update(std::move(prev), is_en_ui(ws_ctx.ui));
+            auto next = ws_ctx.host;
+            next.enable_mixed = on;
+            if (on && next.mixed_listen.empty()) next.mixed_listen = "127.0.0.1:7890";
+            apply_host_inbound_update(std::move(next), is_en_ui(ws_ctx.ui));
         });
         ui.on_toggle_http_port([&ws_ctx, apply_host_inbound_update](bool on) {
-            auto prev = ws_ctx.host;
-            ws_ctx.host.enable_http = on;
-            if (on && ws_ctx.host.http_listen.empty()) ws_ctx.host.http_listen = "127.0.0.1:10809";
-            apply_host_inbound_update(std::move(prev), is_en_ui(ws_ctx.ui));
+            auto next = ws_ctx.host;
+            next.enable_http = on;
+            if (on && next.http_listen.empty()) next.http_listen = "127.0.0.1:10809";
+            apply_host_inbound_update(std::move(next), is_en_ui(ws_ctx.ui));
         });
         ui.on_toggle_socks_port([&ws_ctx, apply_host_inbound_update](bool on) {
-            auto prev = ws_ctx.host;
-            ws_ctx.host.enable_socks = on;
-            ws_ctx.host.second_local_listen.clear();
-            if (on && ws_ctx.host.socks_listen.empty()) ws_ctx.host.socks_listen = "127.0.0.1:10808";
-            apply_host_inbound_update(std::move(prev), is_en_ui(ws_ctx.ui));
+            auto next = ws_ctx.host;
+            next.enable_socks = on;
+            next.second_local_listen.clear();
+            if (on && next.socks_listen.empty()) next.socks_listen = "127.0.0.1:10808";
+            apply_host_inbound_update(std::move(next), is_en_ui(ws_ctx.ui));
         });
         ui.on_toggle_lan_share([&ws_ctx, apply_host_inbound_update](bool on) {
-            auto prev = ws_ctx.host;
-            ws_ctx.host.allow_lan = on;
-            if (!on) ws_ctx.host.lan_listen.clear();
-            apply_host_inbound_update(std::move(prev), is_en_ui(ws_ctx.ui));
+            auto next = ws_ctx.host;
+            next.allow_lan = on;
+            if (!on) next.lan_listen.clear();
+            apply_host_inbound_update(std::move(next), is_en_ui(ws_ctx.ui));
         });
 
         ui.on_switch_outbound_mode([&ws_ctx, persist_prefs](slint::SharedString mode) {

@@ -230,6 +230,32 @@ PRAGMA user_version = 2;
             if (active && db) (void)exec_sql(db, "ROLLBACK;");
         }
     };
+    inline auto count_user_schema_objects(sqlite3* db) -> std::expected<std::int64_t, std::string> {
+        auto st = prepare_stmt(db, "SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%';");
+        if (!st) return std::unexpected(st.error());
+        if (::sqlite3_step(st->get()) != SQLITE_ROW) return std::unexpected(sqlite_err_msg(db, "sqlite_master count"));
+        return ::sqlite3_column_int64(st->get(), 0);
+    }
+
+    inline auto verify_v2_schema_tables(sqlite3* db) -> std::expected<void, std::string> {
+        static constexpr std::array<std::string_view, 10> kRequiredTables{
+            "subscriptions", "outbounds", "outbound_payloads", "groups", "routing_schemes",
+            "raw_configs", "workspace_meta", "node_telemetry", "traffic_ledger", "host_kv",
+        };
+        auto st = prepare_stmt(db, "SELECT name FROM sqlite_master WHERE type = 'table';");
+        if (!st) return std::unexpected(st.error());
+        std::unordered_set<std::string> existing;
+        int rc = SQLITE_OK;
+        while ((rc = ::sqlite3_step(st->get())) == SQLITE_ROW) existing.insert(col_text(st->get(), 0));
+        if (rc != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "verify_v2_schema_tables"));
+        for (auto const req : kRequiredTables) {
+            if (!existing.contains(std::string(req))) {
+                return std::unexpected(std::format("corrupt client db v2 schema: missing table '{}'", req));
+            }
+        }
+        return {};
+    }
+
     }
 
     auto write_workspace_v2_rows(sqlite3* db, WorkspaceDocument const& doc, bool preserve_existing_pins)

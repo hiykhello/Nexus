@@ -37,9 +37,11 @@ namespace desktop_ui_helpers {
                 .mux_enabled = d.mux_enabled, .mux_proto = std::string(d.mux_proto),
                 .mux_max_conns = std::string(d.mux_max_conns), .mux_padding = d.mux_padding,
             };
+            if (!require_writable_db(ctx)) return;
+            auto next_doc = ctx.doc;
             std::unordered_set<std::string> ids;
-            for (auto const& ob : ctx.doc.outbounds) ids.insert(ob.id);
-            auto built = build_outbound_from_form(form, ids, ctx.doc.outbounds.size());
+            for (auto const& ob : next_doc.outbounds) ids.insert(ob.id);
+            auto built = build_outbound_from_form(form, ids, next_doc.outbounds.size());
             if (!built) {
                 ctx.ui.set_diagnostic_ok(false);
                 ctx.ui.set_diagnostic_message(slint::SharedString(built.error()));
@@ -50,7 +52,7 @@ namespace desktop_ui_helpers {
             std::string label = built->name;
             bool updated = false;
             if (!form.edit_id.empty()) {
-                for (auto& ob : ctx.doc.outbounds) {
+                for (auto& ob : next_doc.outbounds) {
                     if (ob.id == form.edit_id) {
                         built->tag = ob.tag.empty() ? desktop::make_outbound_tag(ob.id) : ob.tag;
                         built->pinned = ob.pinned;
@@ -62,11 +64,11 @@ namespace desktop_ui_helpers {
                 }
             }
             if (!updated) {
-                ctx.doc.outbounds.push_back(std::move(*built));
-                if (active_proxy_selected_id(ctx.doc).empty()) set_canonical_proxy_selected(ctx.doc, target_id);
+                next_doc.outbounds.push_back(std::move(*built));
+                if (active_proxy_selected_id(next_doc).empty()) set_canonical_proxy_selected(next_doc, target_id);
             }
-            ++ctx.doc.revision;
-            (void)persist_workspace_db(ctx);
+            ++next_doc.revision;
+            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
             sync_workspace_to_ui(ctx);
             if (ctx.sync_tray) ctx.sync_tray();
             ctx.ui.set_outbound_modal_open(false);
@@ -76,6 +78,7 @@ namespace desktop_ui_helpers {
 
         ctx.ui.on_add_route_rule([&ctx](nexus_ui::RouteRuleDraft d) {
             bool const en = is_en_ui(ctx.ui);
+            if (!require_writable_db(ctx)) return;
             RouteRuleFormDraft form{
                 .use_rule_set = d.use_rule_set, .rule_set_name = std::string(d.rule_set_name),
                 .conditions = {}, .action_kind = std::string(d.action_kind),
@@ -87,21 +90,22 @@ namespace desktop_ui_helpers {
             if (count >= 3) form.conditions.push_back({std::string(d.c3_kind), std::string(d.c3_value)});
             if (count >= 4) form.conditions.push_back({std::string(d.c4_kind), std::string(d.c4_value)});
 
-            desktop::ensure_workspace_v2_invariants(ctx.doc);
+            auto next_doc = ctx.doc;
+            desktop::ensure_workspace_v2_invariants(next_doc);
             desktop::RoutingScheme* act = nullptr;
-            for (auto& rs : ctx.doc.routing_schemes) if (rs.id == ctx.doc.active_routing_scheme_id) { act = &rs; break; }
-            if (!act && !ctx.doc.routing_schemes.empty()) act = &ctx.doc.routing_schemes.front();
+            for (auto& rs : next_doc.routing_schemes) if (rs.id == next_doc.active_routing_scheme_id) { act = &rs; break; }
+            if (!act && !next_doc.routing_schemes.empty()) act = &next_doc.routing_schemes.front();
             if (!act) return;
 
-            auto built = build_routing_rule_from_draft(form, ctx.doc, act->rules.size());
+            auto built = build_routing_rule_from_draft(form, next_doc, act->rules.size());
             if (!built) {
                 ctx.ui.set_diagnostic_ok(false); ctx.ui.set_diagnostic_message(slint::SharedString(built.error()));
                 push_toast(ctx.ui, built.error(), "error");
                 return;
             }
             act->rules.push_back(std::move(*built));
-            ++ctx.doc.revision;
-            (void)persist_workspace_db(ctx);
+            ++next_doc.revision;
+            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
             sync_workspace_to_ui(ctx);
             ctx.ui.set_diagnostic_ok(true);
             ctx.ui.set_diagnostic_message(slint::SharedString(tr(en, "已添加规则", "Rule added")));
@@ -110,14 +114,16 @@ namespace desktop_ui_helpers {
 
         ctx.ui.on_add_dns_rule([&ctx](nexus_ui::DnsRuleDraft d) {
             bool const en = is_en_ui(ctx.ui);
+            if (!require_writable_db(ctx)) return;
             DnsRuleFormDraft form{
                 .match_kind = std::string(d.match_kind), .match_value = std::string(d.match_value),
                 .action_kind = std::string(d.action_kind), .target_server = std::string(d.target_server),
             };
-            desktop::ensure_workspace_v2_invariants(ctx.doc);
+            auto next_doc = ctx.doc;
+            desktop::ensure_workspace_v2_invariants(next_doc);
             desktop::RoutingScheme* act = nullptr;
-            for (auto& rs : ctx.doc.routing_schemes) if (rs.id == ctx.doc.active_routing_scheme_id) { act = &rs; break; }
-            if (!act && !ctx.doc.routing_schemes.empty()) act = &ctx.doc.routing_schemes.front();
+            for (auto& rs : next_doc.routing_schemes) if (rs.id == next_doc.active_routing_scheme_id) { act = &rs; break; }
+            if (!act && !next_doc.routing_schemes.empty()) act = &next_doc.routing_schemes.front();
             if (!act) return;
 
             auto built = build_dns_rule_from_draft(form, act->rules.size());
@@ -127,8 +133,8 @@ namespace desktop_ui_helpers {
                 return;
             }
             act->rules.push_back(std::move(*built));
-            ++ctx.doc.revision;
-            (void)persist_workspace_db(ctx);
+            ++next_doc.revision;
+            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
             sync_workspace_to_ui(ctx);
             ctx.ui.set_diagnostic_ok(true);
             ctx.ui.set_diagnostic_message(slint::SharedString(tr(en, "已添加 DNS 规则", "DNS rule added")));

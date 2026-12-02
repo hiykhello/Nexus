@@ -232,6 +232,11 @@ namespace desktop {
             return std::unexpected(st.error());
         }
         if (cur_ver == 0) {
+            auto obj_count = count_user_schema_objects(impl->db);
+            if (!obj_count) return std::unexpected(obj_count.error());
+            if (*obj_count != 0) {
+                return std::unexpected("corrupt or unversioned client db: user_version=0 with existing schema objects");
+            }
             TxGuard tx(impl->db);
             if (auto b = tx.begin(); !b) return std::unexpected(b.error());
             if (auto s = exec_sql(impl->db, kSchemaV2Sql); !s) return std::unexpected(s.error());
@@ -239,6 +244,7 @@ namespace desktop {
         } else if (cur_ver != kClientDbSchemaVersion) {
             return std::unexpected(std::format("unsupported client db user_version {}", cur_ver));
         }
+        if (auto v = verify_v2_schema_tables(impl->db); !v) return std::unexpected(v.error());
         ensure_private_db_perms(db_path);
         return ClientDatabase(std::move(impl));
     }

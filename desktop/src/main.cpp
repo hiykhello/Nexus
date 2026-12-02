@@ -142,7 +142,7 @@ auto main(int argc, char** argv) -> int {
         *ui, weak_ui, worker, supervisor, http_ctrl, rate_tracker, core_started_at, lifecycle_busy,
         paths, config_path, sync_tray, client_db.get(),
         paths.secrets_dir(), {}, {}, {}, "proxy", {}, {}, &sys_proxy,
-        &cached_groups, &member_models, &pinned_members, {}, 0,
+        &cached_groups, &member_models, &pinned_members, {}, 0, db_open_error,
     };
 
     desktop::TrayController tray(desktop_ui_helpers::make_tray_callbacks(

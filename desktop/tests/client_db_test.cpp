@@ -10,6 +10,8 @@ import desktop.ui_prefs;
 import desktop.workspace_models;
 import desktop.workspace_store;
 
+#include "../src/workspace_persist_guard.hpp"
+
 namespace {
     auto expect(bool cond, std::string_view msg) -> void {
         if (!cond) throw std::runtime_error(std::string(msg));
@@ -286,8 +288,8 @@ namespace {
                !db->set_host_kv("bad_deep", R"({"a":[{"b":{"lan_password":"deep-leak"}}]})").has_value(),
             "set_host_kv refuses direct secret keys and arbitrarily nested secrets");
 
-        // Unsupported schema guard: PRAGMA user_version != 2 (both v1 and > 2) fails closed on open().
-        for (std::uint8_t bad_ver : {std::uint8_t{1}, std::uint8_t{99}}) {
+        // Unsupported schema guard: PRAGMA user_version != 2 (v0 with tables, v1, and > 2) fails closed on open().
+        for (std::uint8_t bad_ver : {std::uint8_t{0}, std::uint8_t{1}, std::uint8_t{99}}) {
             auto fdir = make_temp_dir(std::format("bad-schema-{}", bad_ver));
             auto fdb_path = fdir / "nexus-client.db";
             {
@@ -303,9 +305,91 @@ namespace {
                 io.flush();
             }
             auto reopened = desktop::ClientDatabase::open(fdb_path);
-            expect(!reopened.has_value(), "open() fails closed on unsupported SQLite schema user_version");
+            expect(!reopened.has_value(), "open() fails closed on user_version=0 with existing tables or unsupported version");
             std::error_code fec;
             std::filesystem::remove_all(fdir, fec);
+        }
+
+        // P3A-M2: user_version=2 with missing required v2 tables fails closed on open().
+        {
+            auto mdir = make_temp_dir("missing-v2-tables");
+            auto mdb_path = mdir / "nexus-client.db";
+            {
+                std::array<unsigned char, 4096> page{};
+                constexpr char kMagic[] = "SQLite format 3";
+                std::memcpy(page.data(), kMagic, 16);
+                page[16] = 0x10; page[17] = 0x00; // page size 4096
+                page[18] = 1; page[19] = 1;       // file format read/write v1
+                page[21] = 64; page[22] = 32; page[23] = 32; // embedded payload fractions
+                page[27] = 1;                     // file change counter = 1
+                page[31] = 1;                     // db size = 1 page
+                page[47] = 4;                     // schema format 4
+                page[59] = 1;                     // UTF-8 encoding
+                page[63] = 2;                     // PRAGMA user_version = 2
+                page[100] = 0x0d;                 // empty leaf table b-tree page (sqlite_master)
+                page[105] = 0x10; page[106] = 0x00;
+                std::ofstream out(mdb_path, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<char const*>(page.data()), static_cast<std::streamsize>(page.size()));
+            }
+            auto reopened = desktop::ClientDatabase::open(mdb_path);
+            expect(!reopened.has_value() && reopened.error().contains("missing table"),
+                "open() fails closed when user_version=2 DB is missing required v2 tables");
+            std::error_code mec;
+            std::filesystem::remove_all(mdir, mec);
+        }
+
+        // HIGH #5: Transactional persistence guards refuse mutations/pulls when DB is null or write fails.
+        {
+            auto pdir = make_temp_dir("persist-guard");
+            auto psec = pdir / "secrets";
+            auto orig_doc = desktop::make_default_workspace();
+            orig_doc.revision = 4;
+            auto orig_host = desktop::make_default_desktop_host_config(pdir, "/run/nexus.sock");
+            orig_host.webdav_last_etag = "\"etag-old\"";
+            orig_host.webdav_last_revision = 4;
+            desktop::TelemetryStoreData orig_tel{.schema_version = 1, .active_profile_id = "orig"};
+
+            auto next_doc = orig_doc;
+            next_doc.revision = 9;
+            next_doc.outbounds.push_back({.id = "ob-new", .tag = "ob_new", .name = "New Node", .kind = "protocol"});
+            auto next_host = orig_host;
+            next_host.webdav_last_etag = "\"etag-new\"";
+            next_host.webdav_last_revision = 9;
+            auto next_tel = orig_tel;
+            next_tel.active_profile_id = "ob-new";
+
+            std::string err;
+            expect(!desktop_ui_helpers::try_commit_workspace_change(nullptr, orig_doc, next_doc, &err) &&
+                   orig_doc.revision == 4 && orig_doc.outbounds.empty() && !err.empty(),
+                "try_commit_workspace_change with null DB fails and preserves prior doc");
+            expect(!desktop_ui_helpers::try_commit_host_change(nullptr, psec, orig_host, next_host, &err) &&
+                   orig_host.webdav_last_etag == "\"etag-old\"" && orig_host.webdav_last_revision == 4,
+                "try_commit_host_change with null DB fails and preserves prior host");
+            expect(!desktop_ui_helpers::try_commit_pull_state(
+                       nullptr, psec, orig_doc, orig_host, orig_tel, next_doc, next_host, next_tel, &err) &&
+                   orig_doc.revision == 4 && orig_host.webdav_last_etag == "\"etag-old\"" &&
+                   orig_host.webdav_last_revision == 4 && orig_tel.active_profile_id == "orig",
+                "try_commit_pull_state with null DB fails and preserves prior doc, sync checkpoint, and telemetry");
+
+            // Also verify rollback when host persistence fails (empty secrets_dir fails save_sync_secrets)
+            auto pdb = desktop::ClientDatabase::open(pdir / "nexus-client.db");
+            expect(pdb.has_value() && pdb->save_workspace(orig_doc).has_value(), "seed valid DB for rollback test");
+            expect(!desktop_ui_helpers::try_commit_pull_state(
+                       &*pdb, {}, orig_doc, orig_host, orig_tel, next_doc, next_host, next_tel, &err) &&
+                   orig_doc.revision == 4 && orig_host.webdav_last_etag == "\"etag-old\"",
+                "try_commit_pull_state fails and preserves state when host checkpoint save fails");
+            auto db_after_fail = pdb->load_workspace();
+            expect(db_after_fail.has_value() && db_after_fail->revision == 4,
+                "DB workspace rolled back to prior revision on checkpoint failure");
+
+            expect(desktop_ui_helpers::try_commit_pull_state(
+                       &*pdb, psec, orig_doc, orig_host, orig_tel, next_doc, next_host, next_tel, &err) &&
+                   orig_doc.revision == 9 && orig_doc.outbounds.size() == 1 &&
+                   orig_host.webdav_last_etag == "\"etag-new\"" && orig_host.webdav_last_revision == 9,
+                "try_commit_pull_state advances doc and checkpoint when DB persistence succeeds");
+
+            std::error_code pec;
+            std::filesystem::remove_all(pdir, pec);
         }
 
         std::error_code ec;

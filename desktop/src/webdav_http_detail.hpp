@@ -60,9 +60,11 @@ namespace desktop::webdav_detail {
         } else {
             return std::unexpected("WebDAV URL must use https:// (http:// only allowed on loopback)");
         }
-        auto slash = rest.find('/');
-        auto authority = (slash == std::string_view::npos) ? rest : rest.substr(0, slash);
-        out.path = (slash == std::string_view::npos) ? std::string("/") : std::string(rest.substr(slash));
+        auto delim = rest.find_first_of("/?#");
+        auto authority = (delim == std::string_view::npos) ? rest : rest.substr(0, delim);
+        auto tail = (delim == std::string_view::npos) ? std::string_view{} : rest.substr(delim);
+        if (auto h = tail.find('#'); h != std::string_view::npos) tail = tail.substr(0, h);
+        out.path = tail.empty() ? std::string("/") : (tail.front() == '/' ? std::string(tail) : ("/" + std::string(tail)));
         if (authority.empty() || authority.contains('@')) {
             return std::unexpected("WebDAV URL must not embed credentials in authority");
         }

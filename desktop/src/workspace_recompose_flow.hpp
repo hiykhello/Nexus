@@ -9,8 +9,10 @@ namespace desktop_ui_helpers {
 
     inline auto persist_workspace_and_host(WorkspaceUiContext& ctx, bool en) -> std::vector<std::string> {
         auto notices = desktop::normalize_desktop_host_config(ctx.host, en);
-        (void)persist_workspace_db(ctx);
-        (void)persist_host_db(ctx);
+        if (ctx.db) {
+            (void)persist_workspace_db(ctx);
+            (void)persist_host_db(ctx);
+        }
         return notices;
     }
 

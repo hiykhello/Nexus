@@ -12,14 +12,14 @@ namespace desktop_ui_helpers {
             ctx.host.sync_device_label.empty() ? ctx.host.platform : ctx.host.sync_device_label));
     }
 
-    inline auto capture_webdav_fields_from_ui(WorkspaceUiContext& ctx) -> void {
+    inline auto capture_webdav_fields_into(WorkspaceUiContext const& ctx, desktop::DesktopHostConfig& target) -> void {
         auto const& ws = ctx.ui.global<nexus_ui::WorkspaceState>();
-        ctx.host.webdav_url = std::string(trim_ascii_ws(std::string_view(ws.get_sync_webdav_url())));
-        ctx.host.webdav_username = std::string(trim_ascii_ws(std::string_view(ws.get_sync_webdav_user())));
-        ctx.host.webdav_password = std::string(ws.get_sync_webdav_pass());
-        ctx.host.sync_passphrase = std::string(ws.get_sync_passphrase());
-        ctx.host.sync_device_label = std::string(trim_ascii_ws(std::string_view(ws.get_sync_device_label())));
-        if (ctx.host.sync_device_label.empty()) ctx.host.sync_device_label = ctx.host.platform;
+        target.webdav_url = std::string(trim_ascii_ws(std::string_view(ws.get_sync_webdav_url())));
+        target.webdav_username = std::string(trim_ascii_ws(std::string_view(ws.get_sync_webdav_user())));
+        target.webdav_password = std::string(ws.get_sync_webdav_pass());
+        target.sync_passphrase = std::string(ws.get_sync_passphrase());
+        target.sync_device_label = std::string(trim_ascii_ws(std::string_view(ws.get_sync_device_label())));
+        if (target.sync_device_label.empty()) target.sync_device_label = target.platform;
     }
 
     inline auto normalize_socks5_probe_endpoint(std::string_view listen) -> std::string {
@@ -31,6 +31,7 @@ namespace desktop_ui_helpers {
 
     inline auto import_share_bundle_async(WorkspaceUiContext& ctx, std::string uri) -> void {
         bool const en = is_en_ui(ctx.ui);
+        if (!require_writable_db(ctx)) return;
         uri = std::string(trim_ascii_ws(uri));
         if (!uri.starts_with("nexus://")) {
             push_toast(ctx.ui, tr(en, "分享链接无效", "Invalid share URI"), "error");
@@ -59,13 +60,13 @@ namespace desktop_ui_helpers {
                 }
                 auto parsed = desktop::workspace_from_json(res.workspace_json);
                 if (!parsed) { push_toast(*s, parsed.error(), "error"); return; }
-                ctx.doc = std::move(*parsed);
-                desktop::ensure_workspace_v2_invariants(ctx.doc);
-                ++ctx.doc.revision;
-                if (!res.imported_ids.empty() && active_proxy_selected_id(ctx.doc).empty()) {
-                    set_canonical_proxy_selected(ctx.doc, res.imported_ids.front());
+                auto next_doc = std::move(*parsed);
+                desktop::ensure_workspace_v2_invariants(next_doc);
+                ++next_doc.revision;
+                if (!res.imported_ids.empty() && active_proxy_selected_id(next_doc).empty()) {
+                    set_canonical_proxy_selected(next_doc, res.imported_ids.front());
                 }
-                (void)persist_workspace_db(ctx);
+                if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
                 sync_workspace_to_ui(ctx);
                 if (ctx.sync_tray) ctx.sync_tray();
                 push_toast(*s, std::format("{} ({})", tr(en, "已导入分享包", "Imported bundle"), res.imported_ids.size()), "success");
@@ -109,20 +110,21 @@ namespace desktop_ui_helpers {
 
         ws.on_save_sync_settings([&ctx] {
             bool const en = is_en_ui(ctx.ui);
-            capture_webdav_fields_from_ui(ctx);
-            if (!ctx.host.webdav_url.empty()) {
-                if (auto v = desktop::validate_webdav_url(ctx.host.webdav_url); !v) {
-                    auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
+            auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
+            auto next_host = ctx.host;
+            capture_webdav_fields_into(ctx, next_host);
+            if (!next_host.webdav_url.empty()) {
+                if (auto v = desktop::validate_webdav_url(next_host.webdav_url); !v) {
                     g.set_sync_status_ok(false); g.set_sync_status(slint::SharedString(v.error()));
                     push_toast(ctx.ui, v.error(), "error");
                     return;
                 }
             }
-            bool ok = persist_host_db(ctx);
-            auto msg = ok ? tr(en, "已保存同步设置", "Sync saved") : tr(en, "保存失败", "Save failed");
-            auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
+            std::string err;
+            bool ok = commit_host_mutation(ctx, std::move(next_host), &err);
+            auto msg = ok ? tr(en, "已保存同步设置", "Sync saved") : err;
             g.set_sync_status_ok(ok); g.set_sync_status(slint::SharedString(msg));
-            push_toast(ctx.ui, msg, ok ? "success" : "error");
+            if (ok) push_toast(ctx.ui, msg, "success");
         });
 
         ws.on_dismiss_sync_conflict([&ctx] {
@@ -135,20 +137,36 @@ namespace desktop_ui_helpers {
             bool const en = is_en_ui(ctx.ui);
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
             if (g.get_sync_busy()) return;
-            capture_webdav_fields_from_ui(ctx);
-            if (ctx.host.webdav_url.empty() || ctx.host.sync_passphrase.empty()) {
+            if (!ctx.db) {
+                auto msg = storage_error_text(ctx);
+                g.set_sync_status_ok(false); g.set_sync_status(slint::SharedString(msg));
+                (void)require_writable_db(ctx);
+                return;
+            }
+            auto next_host = ctx.host;
+            capture_webdav_fields_into(ctx, next_host);
+            if (next_host.webdav_url.empty() || next_host.sync_passphrase.empty()) {
                 auto msg = tr(en, "需填写地址与口令", "URL & passphrase required");
                 g.set_sync_status_ok(false); g.set_sync_status(slint::SharedString(msg));
                 push_toast(ctx.ui, msg, "error");
                 return;
             }
-            if (auto v = desktop::validate_webdav_url(ctx.host.webdav_url); !v) {
+            if (auto v = desktop::validate_webdav_url(next_host.webdav_url); !v) {
                 g.set_sync_status_ok(false); g.set_sync_status(slint::SharedString(v.error()));
                 push_toast(ctx.ui, v.error(), "error");
                 return;
             }
-            (void)persist_workspace_db(ctx);
-            (void)persist_host_db(ctx);
+            std::string err;
+            if (!commit_host_mutation(ctx, std::move(next_host), &err)) {
+                g.set_sync_status_ok(false); g.set_sync_status(slint::SharedString(err));
+                return;
+            }
+            if (!persist_workspace_db(ctx)) {
+                auto msg = storage_error_text(ctx);
+                g.set_sync_status_ok(false); g.set_sync_status(slint::SharedString(msg));
+                push_toast(ctx.ui, msg, "error");
+                return;
+            }
             auto doc_snap = ctx.doc;
             auto const data_dir = ctx.paths.data_dir;
             g.set_sync_busy(true);
@@ -179,9 +197,14 @@ namespace desktop_ui_helpers {
                     auto const& st = s->template global<nexus_ui::WorkspaceState>();
                     st.set_sync_busy(false);
                     if (pushed.status == desktop::WebDavSyncStatus::ok) {
-                        ctx.host.webdav_last_etag = pushed.remote_etag;
-                        ctx.host.webdav_last_revision = pushed.remote_revision;
-                        (void)persist_host_db(ctx);
+                        auto updated_host = ctx.host;
+                        updated_host.webdav_last_etag = pushed.remote_etag;
+                        updated_host.webdav_last_revision = pushed.remote_revision;
+                        std::string cerr;
+                        if (!commit_host_mutation(ctx, std::move(updated_host), &cerr)) {
+                            st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(cerr));
+                            return;
+                        }
                         auto msg = std::format("{} (v{})", tr(en, "已推送", "Pushed"), pushed.remote_revision);
                         st.set_sync_status_ok(true); st.set_sync_status(slint::SharedString(msg));
                         st.set_sync_conflict_active(false);
@@ -204,19 +227,30 @@ namespace desktop_ui_helpers {
             bool const en = is_en_ui(ctx.ui);
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
             if (g.get_sync_busy()) return;
-            capture_webdav_fields_from_ui(ctx);
-            if (ctx.host.webdav_url.empty() || ctx.host.sync_passphrase.empty()) {
+            if (!ctx.db) {
+                auto msg = storage_error_text(ctx);
+                g.set_sync_status_ok(false); g.set_sync_status(slint::SharedString(msg));
+                (void)require_writable_db(ctx);
+                return;
+            }
+            auto next_host = ctx.host;
+            capture_webdav_fields_into(ctx, next_host);
+            if (next_host.webdav_url.empty() || next_host.sync_passphrase.empty()) {
                 auto msg = tr(en, "需填写地址与口令", "URL & passphrase required");
                 g.set_sync_status_ok(false); g.set_sync_status(slint::SharedString(msg));
                 push_toast(ctx.ui, msg, "error");
                 return;
             }
-            if (auto v = desktop::validate_webdav_url(ctx.host.webdav_url); !v) {
+            if (auto v = desktop::validate_webdav_url(next_host.webdav_url); !v) {
                 g.set_sync_status_ok(false); g.set_sync_status(slint::SharedString(v.error()));
                 push_toast(ctx.ui, v.error(), "error");
                 return;
             }
-            (void)persist_host_db(ctx);
+            std::string host_err;
+            if (!commit_host_mutation(ctx, std::move(next_host), &host_err)) {
+                g.set_sync_status_ok(false); g.set_sync_status(slint::SharedString(host_err));
+                return;
+            }
             g.set_sync_busy(true);
             g.set_sync_conflict_active(false);
             desktop::WebDavConfig dav{ctx.host.webdav_url, ctx.host.webdav_username, ctx.host.webdav_password,
@@ -276,16 +310,24 @@ namespace desktop_ui_helpers {
                             return;
                         }
                     }
-                    ctx.doc = std::move(*parsed);
-                    desktop::ensure_workspace_v2_invariants(ctx.doc);
+                    auto next_doc = std::move(*parsed);
+                    desktop::ensure_workspace_v2_invariants(next_doc);
+                    auto next_tel = ctx.telemetry;
                     std::unordered_set<std::string> live;
-                    for (auto const& o : ctx.doc.outbounds) live.insert(o.id);
-                    (void)desktop::prune_telemetry_entries(ctx.telemetry, live);
-                    ctx.host.webdav_last_etag = pulled.remote_etag;
-                    ctx.host.webdav_last_revision = ctx.doc.revision;
-                    (void)persist_workspace_db(ctx);
-                    (void)persist_host_db(ctx);
-                    (void)persist_telemetry_db(ctx);
+                    for (auto const& o : next_doc.outbounds) live.insert(o.id);
+                    (void)desktop::prune_telemetry_entries(next_tel, live);
+                    auto next_host_after = ctx.host;
+                    next_host_after.webdav_last_etag = pulled.remote_etag;
+                    next_host_after.webdav_last_revision = next_doc.revision;
+                    std::string perr;
+                    if (!try_commit_pull_state(ctx.db, ctx.secrets_dir, ctx.doc, ctx.host, ctx.telemetry,
+                                               std::move(next_doc), std::move(next_host_after), std::move(next_tel), &perr)) {
+                        auto msg = storage_error_text(ctx, ctx.db ? perr : ctx.db_open_error);
+                        st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(msg));
+                        s->set_diagnostic_ok(false); s->set_diagnostic_message(slint::SharedString(msg));
+                        push_toast(*s, msg, "error");
+                        return;
+                    }
                     sync_workspace_to_ui(ctx);
                     if (ctx.sync_tray) ctx.sync_tray();
                     auto msg = std::format("{} (v{})", tr(en, "已拉取", "Pulled"), ctx.doc.revision);

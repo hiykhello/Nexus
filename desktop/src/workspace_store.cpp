@@ -189,8 +189,10 @@ namespace desktop {
         if (!parsed) return std::unexpected(parsed.error());
         if (!parsed->is_object()) return std::unexpected("workspace.json root must be an object");
         auto const& root = std::get<JsonObject>(parsed->data);
-        auto const ver = json_get_i64(root, "schema_version", 2);
-        if (ver != 2) return std::unexpected("unsupported workspace schema_version");
+        auto const* sv = json_find(root, "schema_version");
+        if (!sv || !sv->is_i64() || std::get<std::int64_t>(sv->data) != 2) {
+            return std::unexpected("workspace.json requires explicit integer schema_version == 2");
+        }
 
         WorkspaceDocument doc = ws_codec::workspace_v2_from_json_object(root);
         ensure_workspace_v2_invariants(doc);

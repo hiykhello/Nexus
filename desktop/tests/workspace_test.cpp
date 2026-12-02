@@ -128,12 +128,27 @@ namespace {
         expect(!raw_ws.contains("parallel_query") && !raw_ws.contains("direct_expected_rule_sets") && !raw_ws.contains("fake_ip_global"),
             "3 dead SimpleDNS toggles completely removed from Workspace v2 JSON");
 
-        // Unsupported v1 JSON rejected cleanly
+        // Unsupported v1 JSON and absent/non-integer schema_version rejected strictly (P3A-M5)
         std::string v1_json = R"({"schema_version":1,"revision":19,"profiles":[{"id":"p1","remarks":"HK Node","subscription_id":"manual","kind":"node","node":{"protocol":"vless","server":"hk.example.net","port":443,"password":"u1"}}]})";
         expect(!desktop::workspace_from_json(v1_json).has_value(),
             "workspace_from_json rejects schema_version=1 cleanly");
+        for (char const* bad_ws : {
+                 R"({"revision":1,"outbounds":[]})",
+                 R"({"schema_version":null,"outbounds":[]})",
+                 R"({"schema_version":"2","outbounds":[]})",
+                 R"({"schema_version":2.0,"outbounds":[]})",
+                 R"({"schema_version":2e0,"outbounds":[]})",
+                 R"({"schema_version":3,"outbounds":[]})",
+             }) {
+            expect(!desktop::workspace_from_json(bad_ws).has_value(),
+                "workspace_from_json strictly requires explicit integer schema_version == 2");
+        }
+        expect(desktop::workspace_from_json(R"({"schema_version":2})").has_value(),
+            "workspace_from_json accepts explicit integer schema_version == 2");
         expect(!desktop::desktop_host_from_json(R"({"schema_version":1,"platform":"desktop-linux"})").has_value(),
             "desktop_host_from_json rejects schema_version=1 cleanly");
+        expect(!desktop::desktop_host_from_json(R"({"platform":"desktop-linux"})").has_value(),
+            "desktop_host_from_json rejects absent schema_version cleanly");
 
         auto parsed_big = desktop::json_parse(R"({"big": 1e300, "ok": 42.0})");
         expect(parsed_big.has_value() && parsed_big->is_object(), "json_parse big double");
@@ -218,6 +233,69 @@ namespace {
                core_json.contains("\"cache_dir\"") &&
                core_json.contains("\"log_file\""),
             "canonical HostConfig v2 JSON carries Allow LAN, auth, TUN, cache_dir, and log_file");
+
+        // P3A-M1: Loopback listeners MUST NOT carry lan_username/lan_password when allow_lan=false.
+        desktop::DesktopHostConfig loop_cfg = combo_cfg;
+        loop_cfg.allow_lan = false;
+        loop_cfg.enable_socks = false;
+        loop_cfg.second_local_listen = "[::1]:10810";
+        loop_cfg.lan_listen.clear();
+        auto loop_inbs = desktop::build_canonical_inbounds(loop_cfg);
+        expect(loop_inbs.size() == 4, "loopback config emits mixed-in, http-in, local-in-2, tun-in");
+        for (auto const& in : loop_inbs) {
+            expect(in.username.empty() && in.password.empty(),
+                "loopback inbound must not receive LAN credentials when allow_lan=false");
+        }
+        auto loop_core_json = desktop::desktop_host_to_core_json(loop_cfg);
+        expect(!loop_core_json.contains("\"username\": \"alice\"") && !loop_core_json.contains("\"password\": \"secret-pw\""),
+            "desktop_host_to_core_json omits LAN creds on loopback inbounds when allow_lan=false");
+
+        // Non-loopback or lan-in listener STILL receives LAN creds even when allow_lan=false.
+        loop_cfg.lan_listen = "0.0.0.0:7891";
+        auto with_lan_in = desktop::build_canonical_inbounds(loop_cfg);
+        bool saw_lan_auth = false, saw_loop_clean = false;
+        for (auto const& in : with_lan_in) {
+            if (in.tag == "lan-in") saw_lan_auth = (in.username == "alice" && in.password == "secret-pw");
+            if (in.tag == "mixed-in") saw_loop_clean = (in.username.empty() && in.password.empty());
+        }
+        expect(saw_lan_auth && saw_loop_clean, "lan-in receives LAN creds while loopback mixed-in stays unauthenticated");
+
+        // P3A-M8: Rule explainer inbound tag derives from canonical inbounds ("local-in-2" for second_local_listen).
+        desktop::DesktopHostConfig second_only = none_cfg;
+        second_only.second_local_listen = "127.0.0.1:10808";
+        expect(desktop::select_canonical_inbound_tag(second_only) == "local-in-2" &&
+               desktop::select_canonical_inbound_tag(second_only, "socks-in") == "local-in-2",
+            "select_canonical_inbound_tag selects local-in-2 instead of stale socks-in");
+
+        // P3A-M4: Explicit Core-valid inbounds[] round-trip faithfully through decode -> encode -> core JSON.
+        std::string explicit_host_json = R"({
+            "schema_version": 2,
+            "platform": "desktop-linux",
+            "inbounds": [
+                {"tag": "corp-mixed", "type": "mixed", "listen": "127.0.0.1:8888"},
+                {"tag": "lan-socks", "type": "socks5", "listen": "0.0.0.0:1080", "username": "bob", "password": "pw"},
+                {"tag": "tun-custom", "type": "tun", "interface_name": "utun9", "device_mode": "gvisor", "mtu": 1420, "inet4_address": "172.19.0.1/30", "endpoint_independent_nat": false}
+            ]
+        })";
+        auto exp_host = desktop::desktop_host_from_json(explicit_host_json);
+        expect(exp_host.has_value() && exp_host->inbounds.size() == 3 &&
+               exp_host->inbounds[0].tag == "corp-mixed" && exp_host->inbounds[0].enabled &&
+               exp_host->inbounds[1].username == "bob" && exp_host->inbounds[1].password == "pw" &&
+               exp_host->inbounds[2].device_mode == "gvisor" && exp_host->inbounds[2].mtu == 1420 &&
+               exp_host->inbounds[2].endpoint_independent_nat == std::optional<bool>{false},
+            "desktop_host_from_json decodes explicit Core-valid inbounds[] with omitted optional defaults");
+        expect(desktop::select_canonical_inbound_tag(*exp_host) == "corp-mixed",
+            "select_canonical_inbound_tag respects explicit inbound tags");
+        auto exp_rt = desktop::desktop_host_from_json(desktop::desktop_host_to_json(*exp_host));
+        expect(exp_rt.has_value() && exp_rt->inbounds.size() == 3 && exp_rt->inbounds[0].tag == "corp-mixed" &&
+               exp_rt->inbounds[2].device_mode == "gvisor" && exp_rt->inbounds[2].endpoint_independent_nat == std::optional<bool>{false},
+            "desktop_host_to_json preserves explicit inbounds[] across round-trip");
+        auto exp_core = desktop::desktop_host_to_core_json(*exp_host);
+        expect(exp_core.contains("\"corp-mixed\"") && exp_core.contains("\"lan-socks\"") && exp_core.contains("\"gvisor\""),
+            "desktop_host_to_core_json preserves explicit inbounds[] verbatim");
+        expect(!desktop::desktop_host_from_json(
+                   R"({"schema_version":2,"platform":"desktop-linux","inbounds":[{"tag":"t","type":"tun","mtu":-1}]})").has_value(),
+            "desktop_host_from_json rejects negative inbound mtu");
 
         // Workers validation & round-trip
         expect(desktop::is_valid_workers_spec("") && desktop::is_valid_workers_spec("auto") &&

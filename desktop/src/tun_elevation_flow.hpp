@@ -130,6 +130,10 @@ namespace desktop_ui_helpers {
         });
 
         ws_ctx.ui.on_toggle_tun([&ws_ctx](bool on) {
+            if (!require_writable_db(ws_ctx)) {
+                ws_ctx.ui.set_tun_enabled(!on);
+                return;
+            }
             if (ws_ctx.lifecycle_busy.exchange(true, std::memory_order_acq_rel)) {
                 ws_ctx.ui.set_tun_enabled(!on);
                 return;
@@ -138,6 +142,7 @@ namespace desktop_ui_helpers {
             bool const prefer_persistent = ws_ctx.ui.get_tun_elevate_persistent();
             if (ensure_workspace_ready(ws_ctx.doc, ws_ctx.telemetry)) (void)persist_workspace_db(ws_ctx);
             auto next_host = ws_ctx.host;
+            next_host.inbounds.clear();
             next_host.enable_tun = on;
             if (!on && !has_any_enabled_inbound(next_host)) {
                 next_host.enable_mixed = true;
@@ -224,8 +229,7 @@ namespace desktop_ui_helpers {
                     auto ok_msg = was_running ? tr(en, "TUN 已启用", "TUN enabled") : tr(en, "TUN 已保存", "TUN saved");
                     on_ui_thread(ws_ctx.weak_ui, [&ws_ctx, composed = std::move(composed), next_host = std::move(next_host),
                                                   notices = std::move(notices), probe, was_running, ok_msg = std::move(ok_msg)](auto& s) mutable {
-                        ws_ctx.host = std::move(next_host);
-                        (void)persist_host_db(ws_ctx);
+                        bool const saved_host = commit_host_mutation(ws_ctx, std::move(next_host));
                         ws_ctx.running_selector_tag = composed.selector_tag;
                         ws_ctx.running_selector_members = std::move(composed.selector_members);
                         ws_ctx.last_secret_files = std::move(composed.secret_files);
@@ -240,9 +244,11 @@ namespace desktop_ui_helpers {
                             ws_ctx.rate_tracker.reset();
                             s->set_core_uptime(slint::SharedString("00:00:00"));
                         }
-                        s->set_diagnostic_ok(true); s->set_diagnostic_message(slint::SharedString(ok_msg));
+                        if (saved_host) {
+                            s->set_diagnostic_ok(true); s->set_diagnostic_message(slint::SharedString(ok_msg));
+                            push_toast(*s, ok_msg, "success");
+                        }
                         s->set_tun_privilege_busy(false); s->set_core_toggling(false);
-                        push_toast(*s, ok_msg, "success");
                         if (ws_ctx.sync_tray) ws_ctx.sync_tray();
                         ws_ctx.lifecycle_busy.store(false, std::memory_order_release);
                     });
@@ -288,8 +294,7 @@ namespace desktop_ui_helpers {
                 on_ui_thread(ws_ctx.weak_ui, [&ws_ctx, composed = std::move(composed), next_host = std::move(next_host),
                                               notices = std::move(notices), probe, running_after,
                                               op_ok, restarted, reload_res = std::move(reload_res), ok_msg = std::move(ok_msg)](auto& s) mutable {
-                    ws_ctx.host = std::move(next_host);
-                    (void)persist_host_db(ws_ctx);
+                    bool const saved_host = commit_host_mutation(ws_ctx, std::move(next_host));
                     ws_ctx.running_selector_tag = composed.selector_tag;
                     ws_ctx.running_selector_members = std::move(composed.selector_members);
                     ws_ctx.last_secret_files = std::move(composed.secret_files);
@@ -313,9 +318,11 @@ namespace desktop_ui_helpers {
                         }
                     }
                     bool const need_rst = reload_res && reload_res->restart_required;
-                    s->set_diagnostic_ok(op_ok); s->set_diagnostic_message(slint::SharedString(ok_msg));
+                    if (saved_host) {
+                        s->set_diagnostic_ok(op_ok); s->set_diagnostic_message(slint::SharedString(ok_msg));
+                        push_toast(*s, ok_msg, need_rst ? "warn" : op_ok ? "info" : "error");
+                    }
                     s->set_tun_privilege_busy(false); s->set_core_toggling(false);
-                    push_toast(*s, ok_msg, need_rst ? "warn" : op_ok ? "info" : "error");
                     if (ws_ctx.sync_tray) ws_ctx.sync_tray();
                     ws_ctx.lifecycle_busy.store(false, std::memory_order_release);
                 });

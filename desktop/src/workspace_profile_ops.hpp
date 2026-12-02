@@ -137,6 +137,7 @@ namespace desktop_ui_helpers {
         bool const en = is_en_ui(ctx.ui);
         auto const& ws = ctx.ui.global<nexus_ui::WorkspaceState>();
         if (ws.get_sub_updating()) return;
+        if (!require_writable_db(ctx)) return;
 
         std::vector<desktop::SubscriptionItem> targets;
         for (auto const& s : ctx.doc.subscriptions) {
@@ -207,10 +208,9 @@ namespace desktop_ui_helpers {
             on_ui_thread(ctx.weak_ui, [&ctx, working = std::move(working), ok_subs, total_nodes, last_err = std::move(last_err), en](auto& s) mutable {
                 s->template global<nexus_ui::WorkspaceState>().set_sub_updating(false);
                 if (ok_subs > 0) {
-                    ctx.doc = std::move(working);
-                    desktop::ensure_workspace_v2_invariants(ctx.doc);
-                    ++ctx.doc.revision;
-                    (void)persist_workspace_db(ctx);
+                    desktop::ensure_workspace_v2_invariants(working);
+                    ++working.revision;
+                    if (!commit_workspace_mutation(ctx, std::move(working))) return;
                     sync_workspace_to_ui(ctx);
                     if (ctx.sync_tray) ctx.sync_tray();
                     auto msg = std::format("{} ({}/{})", tr(en, "订阅已更新", "Updated"), ok_subs, total_nodes);

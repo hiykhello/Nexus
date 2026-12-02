@@ -30,6 +30,16 @@ namespace desktop {
         cfg.webdav_password = std::move(secrets.webdav_password);
         cfg.sync_passphrase = std::move(secrets.sync_passphrase);
         if (!secrets.lan_password.empty()) cfg.lan_password = std::move(secrets.lan_password);
+        if (!secrets.inbound_passwords.empty() && !cfg.inbounds.empty()) {
+            std::unordered_map<std::string, std::string> by_key(
+                secrets.inbound_passwords.begin(), secrets.inbound_passwords.end());
+            for (std::size_t i = 0; i < cfg.inbounds.size(); ++i) {
+                auto key = cfg.inbounds[i].tag.empty() ? std::format("#{}", i) : cfg.inbounds[i].tag;
+                if (auto it = by_key.find(key); it != by_key.end() && !it->second.empty()) {
+                    cfg.inbounds[i].password = it->second;
+                }
+            }
+        }
         return cfg;
     }
 
@@ -37,7 +47,14 @@ namespace desktop {
         ClientDatabase& db,
         std::filesystem::path const& secrets_dir,
         DesktopHostConfig const& cfg) -> bool {
-        if (!save_sync_secrets(secrets_dir, {cfg.webdav_password, cfg.sync_passphrase, cfg.lan_password})) {
+        SyncSecrets secrets{cfg.webdav_password, cfg.sync_passphrase, cfg.lan_password, {}};
+        for (std::size_t i = 0; i < cfg.inbounds.size(); ++i) {
+            if (!cfg.inbounds[i].password.empty()) {
+                auto key = cfg.inbounds[i].tag.empty() ? std::format("#{}", i) : cfg.inbounds[i].tag;
+                secrets.inbound_passwords.emplace_back(std::move(key), cfg.inbounds[i].password);
+            }
+        }
+        if (!save_sync_secrets(secrets_dir, secrets)) {
             return false;
         }
         auto const nonsecret_json = desktop_host_to_nonsecret_json(cfg);

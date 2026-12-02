@@ -1,0 +1,44 @@
+// UI-level fail-closed SQLite persistence helpers for WorkspaceUiContext.
+#pragma once
+
+namespace desktop_ui_helpers {
+    inline auto storage_error_text(WorkspaceUiContext const& ctx, std::string_view detail = {}) -> std::string {
+        bool const en = is_en_ui(ctx.ui);
+        auto const& d = !detail.empty() ? std::string(detail) : ctx.db_open_error;
+        if (d.empty()) return tr(en, "存储不可用，未保存", "Storage unavailable");
+        return tr(en, "保存失败: ", "Save failed: ") + d;
+    }
+
+    inline auto require_writable_db(WorkspaceUiContext& ctx) -> bool {
+        if (ctx.db) return true;
+        auto msg = storage_error_text(ctx);
+        ctx.ui.set_diagnostic_ok(false);
+        ctx.ui.set_diagnostic_message(slint::SharedString(msg));
+        push_toast(ctx.ui, msg, "error");
+        return false;
+    }
+
+    inline auto commit_workspace_mutation(
+        WorkspaceUiContext& ctx, desktop::WorkspaceDocument candidate, std::string* err_out = nullptr) -> bool {
+        std::string err;
+        if (try_commit_workspace_change(ctx.db, ctx.doc, std::move(candidate), &err)) return true;
+        auto msg = storage_error_text(ctx, ctx.db ? err : ctx.db_open_error);
+        if (err_out) *err_out = msg;
+        ctx.ui.set_diagnostic_ok(false);
+        ctx.ui.set_diagnostic_message(slint::SharedString(msg));
+        push_toast(ctx.ui, msg, "error");
+        return false;
+    }
+
+    inline auto commit_host_mutation(
+        WorkspaceUiContext& ctx, desktop::DesktopHostConfig candidate, std::string* err_out = nullptr) -> bool {
+        std::string err;
+        if (try_commit_host_change(ctx.db, ctx.secrets_dir, ctx.host, std::move(candidate), &err)) return true;
+        auto msg = storage_error_text(ctx, ctx.db ? err : ctx.db_open_error);
+        if (err_out) *err_out = msg;
+        ctx.ui.set_diagnostic_ok(false);
+        ctx.ui.set_diagnostic_message(slint::SharedString(msg));
+        push_toast(ctx.ui, msg, "error");
+        return false;
+    }
+}

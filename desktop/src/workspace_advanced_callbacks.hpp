@@ -7,68 +7,74 @@ namespace desktop_ui_helpers {
 
         ws.on_apply_dns_config([&ctx] {
             bool const en = is_en_ui(ctx.ui);
+            if (!require_writable_db(ctx)) return;
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
             auto v6_pool = trim_ascii_ws(std::string_view(g.get_dns_fakeip_v6()));
             if (g.get_dns_fakeip() && !v6_pool.empty() && !is_valid_fakeip_ipv6_cidr(v6_pool)) {
                 push_toast(ctx.ui, tr(en, "FakeIP IPv6 池无效", "Invalid FakeIP v6 pool"), "error");
                 return;
             }
-            ctx.doc.dns.mode = "simple";
-            ctx.doc.dns.simple.bootstrap_dns = std::string(trim_ascii_ws(std::string_view(g.get_dns_bootstrap())));
-            if (auto v = split_csv_trim(std::string_view(g.get_dns_direct())); !v.empty()) ctx.doc.dns.simple.direct_dns = std::move(v);
-            if (auto v = split_csv_trim(std::string_view(g.get_dns_remote())); !v.empty()) ctx.doc.dns.simple.remote_dns = std::move(v);
-            ctx.doc.dns.simple.remote_detour_target = std::string(g.get_dns_remote_detour());
-            if (ctx.doc.dns.simple.remote_detour_target.empty()) ctx.doc.dns.simple.remote_detour_target = "grp_proxy";
-            ctx.doc.dns.simple.strategy = std::string(g.get_dns_strategy());
-            ctx.doc.dns.simple.fake_ip_enabled = g.get_dns_fakeip();
-            if (auto v4 = trim_ascii_ws(std::string_view(g.get_dns_fakeip_v4())); !v4.empty()) ctx.doc.dns.simple.fake_ip_v4_pool = std::string(v4);
-            if (!v6_pool.empty()) ctx.doc.dns.simple.fake_ip_v6_pool = std::string(v6_pool);
-            ctx.doc.dns.simple.block_aaaa = g.get_dns_block_aaaa();
-            ctx.doc.dns.simple.block_svcb_https = g.get_dns_block_svcb();
-            ctx.doc.dns.simple.use_system_hosts = g.get_dns_use_system_hosts();
-            ctx.doc.dns.simple.hosts = parse_hosts_csv(std::string_view(g.get_dns_hosts_text()));
-            ++ctx.doc.revision;
-            (void)persist_workspace_db(ctx);
+            auto next_doc = ctx.doc;
+            next_doc.dns.mode = "simple";
+            next_doc.dns.simple.bootstrap_dns = std::string(trim_ascii_ws(std::string_view(g.get_dns_bootstrap())));
+            if (auto v = split_csv_trim(std::string_view(g.get_dns_direct())); !v.empty()) next_doc.dns.simple.direct_dns = std::move(v);
+            if (auto v = split_csv_trim(std::string_view(g.get_dns_remote())); !v.empty()) next_doc.dns.simple.remote_dns = std::move(v);
+            next_doc.dns.simple.remote_detour_target = std::string(g.get_dns_remote_detour());
+            if (next_doc.dns.simple.remote_detour_target.empty()) next_doc.dns.simple.remote_detour_target = "grp_proxy";
+            next_doc.dns.simple.strategy = std::string(g.get_dns_strategy());
+            next_doc.dns.simple.fake_ip_enabled = g.get_dns_fakeip();
+            if (auto v4 = trim_ascii_ws(std::string_view(g.get_dns_fakeip_v4())); !v4.empty()) next_doc.dns.simple.fake_ip_v4_pool = std::string(v4);
+            if (!v6_pool.empty()) next_doc.dns.simple.fake_ip_v6_pool = std::string(v6_pool);
+            next_doc.dns.simple.block_aaaa = g.get_dns_block_aaaa();
+            next_doc.dns.simple.block_svcb_https = g.get_dns_block_svcb();
+            next_doc.dns.simple.use_system_hosts = g.get_dns_use_system_hosts();
+            next_doc.dns.simple.hosts = parse_hosts_csv(std::string_view(g.get_dns_hosts_text()));
+            ++next_doc.revision;
+            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
             sync_workspace_to_ui(ctx);
             recompose_active_workspace(ctx);
         });
 
         ws.on_apply_host_config([&ctx] {
             bool const en = is_en_ui(ctx.ui);
+            if (!require_writable_db(ctx)) return;
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
-            ctx.host.enable_mixed = g.get_host_enable_mixed();
-            ctx.host.mixed_listen = std::string(trim_ascii_ws(std::string_view(g.get_host_mixed_listen())));
-            if (ctx.host.mixed_listen.empty()) ctx.host.mixed_listen = "127.0.0.1:7890";
-            ctx.host.enable_socks = g.get_host_enable_socks();
-            ctx.host.socks_listen = std::string(trim_ascii_ws(std::string_view(g.get_host_socks_listen())));
-            if (ctx.host.socks_listen.empty()) ctx.host.socks_listen = "127.0.0.1:10808";
-            ctx.host.second_local_listen.clear();
-            ctx.host.enable_http = g.get_host_enable_http();
-            ctx.host.http_listen = std::string(trim_ascii_ws(std::string_view(g.get_host_http_listen())));
-            if (ctx.host.http_listen.empty()) ctx.host.http_listen = "127.0.0.1:10809";
-            ctx.host.allow_lan = g.get_host_allow_lan();
-            ctx.host.lan_username = std::string(trim_ascii_ws(std::string_view(g.get_host_lan_user())));
-            ctx.host.lan_password = std::string(g.get_host_lan_pass());
-            ctx.host.enable_tun = g.get_host_enable_tun();
-            if (auto tn = trim_ascii_ws(std::string_view(g.get_host_tun_name())); !tn.empty()) ctx.host.tun_interface_name = std::string(tn);
-            ctx.host.tun_inet4 = std::string(trim_ascii_ws(std::string_view(g.get_host_tun_inet4())));
-            ctx.host.tun_inet6 = std::string(trim_ascii_ws(std::string_view(g.get_host_tun_inet6())));
-            ctx.host.tun_auto_route = g.get_host_tun_auto_route();
-            ctx.host.tun_strict_route = g.get_host_tun_strict_route();
-            ctx.host.tun_route_exclude_private = g.get_host_tun_exclude_private();
-            ctx.host.tun_route_exclude = split_csv_trim(std::string_view(g.get_host_tun_exclude_cidr()));
-            ctx.host.auto_detect_interface = g.get_host_auto_detect_interface();
-            ctx.host.find_process = g.get_host_find_process();
-            ctx.host.bind_interface = std::string(trim_ascii_ws(std::string_view(g.get_host_bind_iface())));
-            if (auto mtu = parse_positive_i64_prefix(std::string_view(g.get_host_tun_mtu())); mtu > 0) ctx.host.tun_mtu = mtu;
-            if (auto w = parse_positive_i64_prefix(std::string_view(g.get_host_workers())); w > 0) ctx.host.workers = w;
-            ctx.host.workers_spec = std::string(trim_ascii_ws(std::string_view(g.get_host_workers_spec())));
-            ctx.host.workers_max = parse_positive_i64_prefix(std::string_view(g.get_host_workers_max()));
-            if (!has_any_enabled_inbound(ctx.host)) {
-                ctx.host.enable_mixed = true;
+            auto next_host = ctx.host;
+            next_host.inbounds.clear();
+            next_host.enable_mixed = g.get_host_enable_mixed();
+            next_host.mixed_listen = std::string(trim_ascii_ws(std::string_view(g.get_host_mixed_listen())));
+            if (next_host.mixed_listen.empty()) next_host.mixed_listen = "127.0.0.1:7890";
+            next_host.enable_socks = g.get_host_enable_socks();
+            next_host.socks_listen = std::string(trim_ascii_ws(std::string_view(g.get_host_socks_listen())));
+            if (next_host.socks_listen.empty()) next_host.socks_listen = "127.0.0.1:10808";
+            next_host.second_local_listen.clear();
+            next_host.enable_http = g.get_host_enable_http();
+            next_host.http_listen = std::string(trim_ascii_ws(std::string_view(g.get_host_http_listen())));
+            if (next_host.http_listen.empty()) next_host.http_listen = "127.0.0.1:10809";
+            next_host.allow_lan = g.get_host_allow_lan();
+            next_host.lan_username = std::string(trim_ascii_ws(std::string_view(g.get_host_lan_user())));
+            next_host.lan_password = std::string(g.get_host_lan_pass());
+            next_host.enable_tun = g.get_host_enable_tun();
+            if (auto tn = trim_ascii_ws(std::string_view(g.get_host_tun_name())); !tn.empty()) next_host.tun_interface_name = std::string(tn);
+            next_host.tun_inet4 = std::string(trim_ascii_ws(std::string_view(g.get_host_tun_inet4())));
+            next_host.tun_inet6 = std::string(trim_ascii_ws(std::string_view(g.get_host_tun_inet6())));
+            next_host.tun_auto_route = g.get_host_tun_auto_route();
+            next_host.tun_strict_route = g.get_host_tun_strict_route();
+            next_host.tun_route_exclude_private = g.get_host_tun_exclude_private();
+            next_host.tun_route_exclude = split_csv_trim(std::string_view(g.get_host_tun_exclude_cidr()));
+            next_host.auto_detect_interface = g.get_host_auto_detect_interface();
+            next_host.find_process = g.get_host_find_process();
+            next_host.bind_interface = std::string(trim_ascii_ws(std::string_view(g.get_host_bind_iface())));
+            if (auto mtu = parse_positive_i64_prefix(std::string_view(g.get_host_tun_mtu())); mtu > 0) next_host.tun_mtu = mtu;
+            if (auto w = parse_positive_i64_prefix(std::string_view(g.get_host_workers())); w > 0) next_host.workers = w;
+            next_host.workers_spec = std::string(trim_ascii_ws(std::string_view(g.get_host_workers_spec())));
+            next_host.workers_max = parse_positive_i64_prefix(std::string_view(g.get_host_workers_max()));
+            if (!has_any_enabled_inbound(next_host)) {
+                next_host.enable_mixed = true;
                 push_toast(ctx.ui, tr(en, "已保留 Mixed 入站", "Kept Mixed inbound"), "warn");
             }
-            auto notices = persist_workspace_and_host(ctx, en);
+            auto notices = desktop::normalize_desktop_host_config(next_host, en);
+            if (!commit_host_mutation(ctx, std::move(next_host))) return;
             sync_workspace_to_ui(ctx);
             g.set_host_notice(slint::SharedString(notices.empty() ? "" : notices.front()));
             if (!notices.empty()) push_toast(ctx.ui, notices.front(), "warn");
@@ -89,18 +95,28 @@ namespace desktop_ui_helpers {
 
         ws.on_import_portable_workspace([&ctx] {
             bool const en = is_en_ui(ctx.ui);
+            auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
+            if (!ctx.db) {
+                auto msg = storage_error_text(ctx);
+                g.set_portable_status_ok(false); g.set_portable_status(slint::SharedString(msg));
+                (void)require_writable_db(ctx);
+                return;
+            }
             auto in_path = ctx.paths.data_dir / "workspace-export.json";
             auto loaded = desktop::load_workspace(in_path);
-            auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
             if (!loaded) {
                 auto msg = tr(en, "未找到备份", "Backup not found");
                 g.set_portable_status_ok(false); g.set_portable_status(slint::SharedString(msg));
                 push_toast(ctx.ui, msg, "error");
                 return;
             }
-            ctx.doc = std::move(*loaded);
-            desktop::ensure_workspace_v2_invariants(ctx.doc);
-            (void)persist_workspace_db(ctx);
+            auto next_doc = std::move(*loaded);
+            desktop::ensure_workspace_v2_invariants(next_doc);
+            std::string perr;
+            if (!commit_workspace_mutation(ctx, std::move(next_doc), &perr)) {
+                g.set_portable_status_ok(false); g.set_portable_status(slint::SharedString(perr));
+                return;
+            }
             sync_workspace_to_ui(ctx);
             if (ctx.sync_tray) ctx.sync_tray();
             auto msg = tr(en, "已导入备份", "Backup imported");
@@ -180,14 +196,16 @@ namespace desktop_ui_helpers {
 
         ws.on_save_raw_config([&ctx] {
             bool const en = is_en_ui(ctx.ui);
+            if (!require_writable_db(ctx)) return;
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
             std::string body(trim_ascii_ws(std::string_view(g.get_raw_edit_kdl())));
             if (body.empty()) { push_toast(ctx.ui, tr(en, "内容为空", "Empty config"), "error"); return; }
             std::string id(trim_ascii_ws(std::string_view(g.get_raw_edit_id())));
             std::string name(trim_ascii_ws(std::string_view(g.get_raw_edit_name())));
-            if (name.empty()) name = "Raw-" + std::to_string(ctx.doc.raw_configs.size() + 1);
+            auto next_doc = ctx.doc;
+            if (name.empty()) name = "Raw-" + std::to_string(next_doc.raw_configs.size() + 1);
             bool updated = false;
-            for (auto& rc : ctx.doc.raw_configs) {
+            for (auto& rc : next_doc.raw_configs) {
                 if (!id.empty() && rc.id == id) {
                     rc.name = name; rc.override_dns = g.get_raw_edit_override_dns(); rc.kdl = body;
                     updated = true; break;
@@ -195,53 +213,61 @@ namespace desktop_ui_helpers {
             }
             if (!updated) {
                 desktop::RawConfigItem rc{};
-                rc.id = "raw-" + desktop::sanitize_workspace_id(name) + "-" + std::to_string(ctx.doc.raw_configs.size() + 1);
+                rc.id = "raw-" + desktop::sanitize_workspace_id(name) + "-" + std::to_string(next_doc.raw_configs.size() + 1);
                 rc.name = name;
                 rc.override_dns = g.get_raw_edit_override_dns();
                 rc.kdl = body;
-                ctx.doc.raw_configs.push_back(std::move(rc));
+                next_doc.raw_configs.push_back(std::move(rc));
             }
-            ++ctx.doc.revision;
-            (void)persist_workspace_db(ctx);
+            ++next_doc.revision;
+            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
             sync_workspace_to_ui(ctx);
             push_toast(ctx.ui, tr(en, "已保存原始配置", "Raw config saved"), "success");
             if (desktop::is_raw_config_mode(ctx.doc)) recompose_active_workspace(ctx);
         });
 
         ws.on_activate_raw_config([&ctx](slint::SharedString id_s) {
-            ctx.doc.active_config_mode = "raw_config:" + std::string(id_s);
-            ++ctx.doc.revision;
-            (void)persist_workspace_db(ctx);
+            if (!require_writable_db(ctx)) return;
+            auto next_doc = ctx.doc;
+            next_doc.active_config_mode = "raw_config:" + std::string(id_s);
+            ++next_doc.revision;
+            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
             sync_workspace_to_ui(ctx);
             recompose_active_workspace(ctx);
         });
 
         ws.on_deactivate_raw_config([&ctx] {
-            ctx.doc.active_config_mode = "workspace";
-            ++ctx.doc.revision;
-            (void)persist_workspace_db(ctx);
+            if (!require_writable_db(ctx)) return;
+            auto next_doc = ctx.doc;
+            next_doc.active_config_mode = "workspace";
+            ++next_doc.revision;
+            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
             sync_workspace_to_ui(ctx);
             recompose_active_workspace(ctx);
         });
 
         ws.on_delete_raw_config([&ctx](slint::SharedString id_s) {
+            if (!require_writable_db(ctx)) return;
             std::string const id(id_s);
-            std::erase_if(ctx.doc.raw_configs, [&](auto const& rc) { return rc.id == id; });
-            if (desktop::active_raw_config_id(ctx.doc) == id) ctx.doc.active_config_mode = "workspace";
-            ++ctx.doc.revision;
-            (void)persist_workspace_db(ctx);
+            auto next_doc = ctx.doc;
+            std::erase_if(next_doc.raw_configs, [&](auto const& rc) { return rc.id == id; });
+            if (desktop::active_raw_config_id(next_doc) == id) next_doc.active_config_mode = "workspace";
+            ++next_doc.revision;
+            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
             sync_workspace_to_ui(ctx);
             recompose_active_workspace(ctx);
         });
 
         ws.on_save_dns_raw_override([&ctx] {
             bool const en = is_en_ui(ctx.ui);
+            if (!require_writable_db(ctx)) return;
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
             std::string raw(trim_ascii_ws(std::string_view(g.get_dns_raw_kdl())));
-            ctx.doc.dns.raw_kdl = raw;
-            ctx.doc.dns.mode = raw.empty() ? "simple" : "raw_kdl";
-            ++ctx.doc.revision;
-            (void)persist_workspace_db(ctx);
+            auto next_doc = ctx.doc;
+            next_doc.dns.raw_kdl = raw;
+            next_doc.dns.mode = raw.empty() ? "simple" : "raw_kdl";
+            ++next_doc.revision;
+            if (!commit_workspace_mutation(ctx, std::move(next_doc))) return;
             sync_workspace_to_ui(ctx);
             push_toast(ctx.ui, tr(en, "DNS 覆盖已保存", "DNS override saved"), "success");
             recompose_active_workspace(ctx);
