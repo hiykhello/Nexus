@@ -8,7 +8,7 @@
 
 ### 1.1 核心原则
 
-- **能力对齐、配置原生**：以 Nexus 自有 KDL 2.0 架构为唯一真相源，补齐现代代理、7 类 L3 端点、TLS mTLS、VPN DNS 与路由/缓存能力（不做臃肿的全量 `sing-box` 配置文件转译器；订阅导入器仅保留现代节点/端点/策略组与现代路由规则导入）。
+- **能力对齐、转换层隔离兼容**：以 Nexus 自有 KDL 2.0 架构为唯一真相源，补齐现代代理、7 类 L3 端点、TLS mTLS、VPN DNS 与路由/缓存能力。**一切外部生态适配与格式兼容严格收敛在配置转换层（`src/provider/` 与 `nexus convert-config`）**，内核配置解析与运行时始终保持前沿与零历史包袱（同步沉淀为长期架构原则，见 [核心架构设计原则](../design-principles/core-architecture.md) 与 [配置边界规范](../architecture/config-boundary.md)）。
 - **严格零历史包袱（Clean Breaking Cutover）**：尚处预发布阶段，凡新架构（主配置顶层 `endpoints`）与已废弃/计划废弃字段一律**直接断代切换并彻底删除**，不保留任何旧语法、旧命令入口或双轨兼容层；仓库示例、测试、文档与四端生成器同步迁移。
 - **TLS 清晰边界**：服务端入站坚持**纯 TLS 1.3**（零降级攻击面）；客户端保留现代前向安全 ECDHE + AEAD TLS 1.2（含 TLS 1.2 mTLS）以满足企业 OpenVPN/OpenConnect 网关、真实浏览器 uTLS 指纹与公网源站兼容，默认始终优先 TLS 1.3。
 

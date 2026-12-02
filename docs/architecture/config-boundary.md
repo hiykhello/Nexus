@@ -16,6 +16,7 @@ Key architectural invariants:
 - Refreshing a subscription updates only nodes belonging to that `subscription_id`; routing presets, DNS presets, and host settings are never altered.
 - Custom profiles under `custom/<id>.kdl` are never mutated on disk to inject `device-fd`, control sockets, or runtime outbound modes.
 - Live `rule` / `global` / `direct` outbound-mode switching uses the Control API (`mode` command) rather than rewriting KDL files.
+- **Conversion-layer isolation (zero legacy Core config)**: All external format compatibility (share URIs, `.ovpn`, third-party subscription feeds) is strictly confined to the conversion/import boundary (`src/provider/` and `nexus convert-config`), which emits only clean, current Nexus KDL 2.0. Core's KDL schema and runtime (`src/config/`, `src/relay/`, `src/tools/`) remain cutting-edge with zero legacy compatibility shims or deprecated field aliases.
 
 ## 2. Core CLI Primitives
 
