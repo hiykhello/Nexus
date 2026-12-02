@@ -62,7 +62,7 @@ namespace desktop {
                 std::size_t pos = 0;
                 if (block_len_ > 0) {
                     std::size_t take = std::min(64 - block_len_, len);
-                    std::memcpy(block_.data() + block_len_, data, take);
+                    for (std::size_t i = 0; i < take; ++i) block_[block_len_ + i] = data[i];
                     block_len_ += take;
                     pos += take;
                     if (block_len_ == 64) { compress(block_.data()); block_len_ = 0; }
@@ -70,7 +70,7 @@ namespace desktop {
                 while (len - pos >= 64) { compress(data + pos); pos += 64; }
                 if (pos < len) {
                     std::size_t rem = len - pos;
-                    std::memcpy(block_.data(), data + pos, rem);
+                    for (std::size_t i = 0; i < rem; ++i) block_[i] = data[pos + i];
                     block_len_ = rem;
                 }
             }
