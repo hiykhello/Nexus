@@ -16,6 +16,10 @@ import :session_interface;
 
 namespace relay::hy2_pool {
     namespace h = hysteria2;
+    inline auto next_profile_id() noexcept -> std::uint64_t {
+        static std::atomic<std::uint64_t> counter{1};
+        return counter.fetch_add(1, std::memory_order_relaxed);
+    }
     struct Worker;
     struct Profile {
         std::string host;
@@ -29,9 +33,11 @@ namespace relay::hy2_pool {
         TcpSocketOptions options;
         quic_ech::Profile ech;
         std::mutex mutex;
+        std::uint64_t id = next_profile_id();
+        std::atomic<std::uint64_t> workers_epoch{1};
         // Per-worker stream/UDP routing contexts.
-        std::vector<std::unique_ptr<Worker>> physical;
-        std::vector<std::unique_ptr<Worker>> layered;
+        std::vector<std::shared_ptr<Worker>> physical;
+        std::vector<std::shared_ptr<Worker>> layered;
         ~Profile();
     };
     struct LowerStream {
@@ -193,22 +199,69 @@ namespace relay::hy2_pool {
     inline auto slots(Profile& profile, bool is_layered) noexcept -> auto& {
         return is_layered ? profile.layered : profile.physical;
     }
+    inline auto find_shared(Profile& profile, bool is_layered, corosio::io_context& context) noexcept -> std::shared_ptr<Worker> {
+        for (auto const& worker : slots(profile, is_layered)) if (worker && &worker->env.context == &context) return worker;
+        return {};
+    }
     inline auto find(Profile& profile, bool is_layered, corosio::io_context& context) noexcept -> Worker* {
         for (auto const& worker : slots(profile, is_layered)) if (worker && &worker->env.context == &context) return worker.get();
         return nullptr;
     }
+    inline auto find_cached(Profile& profile, bool is_layered, corosio::io_context& context) noexcept -> std::shared_ptr<Worker> {
+        struct CacheSlot {
+            std::uint64_t profile_id = 0;
+            corosio::io_context const* ctx = nullptr;
+            std::uint64_t epoch = 0;
+            bool layered = false;
+            std::weak_ptr<Worker> worker;
+        };
+        thread_local std::array<CacheSlot, 4> cache{};
+        thread_local std::size_t next_slot = 0;
+        auto const epoch = profile.workers_epoch.load(std::memory_order_acquire);
+        for (auto const& e : cache) {
+            if (e.profile_id == profile.id && e.layered == is_layered && e.ctx == &context && e.epoch == epoch) {
+                if (auto w = e.worker.lock()) return w;
+                break;
+            }
+        }
+        std::shared_ptr<Worker> worker;
+        std::uint64_t cached_epoch = 0;
+        {
+            std::lock_guard lock(profile.mutex);
+            worker = find_shared(profile, is_layered, context);
+            cached_epoch = profile.workers_epoch.load(std::memory_order_relaxed);
+        }
+        if (worker) {
+            auto* dst = &cache[next_slot++ & 3];
+            for (auto& e : cache) if (e.profile_id == profile.id && e.layered == is_layered && e.ctx == &context) { dst = &e; break; }
+            *dst = CacheSlot{profile.id, &context, cached_epoch, is_layered, worker};
+        }
+        return worker;
+    }
     inline auto initialize(Profile& profile, bool is_layered, OutboundContext const& env, TunnelFactory const* detour, bool direct) -> bool {
         std::lock_guard lock(profile.mutex); if (find(profile, is_layered, env.context) || (direct && !env.direct_options)) return false;
         auto& entries = slots(profile, is_layered); auto slot = std::ranges::find_if(entries, [](auto const& worker) { return !worker; });
-        auto worker = std::make_unique<Worker>(env, profile, direct ? *env.direct_options : profile.options, detour);
+        auto worker = std::make_shared<Worker>(env, profile, direct ? *env.direct_options : profile.options, detour);
         if (slot != entries.end()) *slot = std::move(worker); else entries.push_back(std::move(worker));
+        profile.workers_epoch.fetch_add(1, std::memory_order_release);
         return true;
     }
     inline auto stop(Profile& profile, bool is_layered, corosio::io_context& context) noexcept -> void {
-        Worker* worker = nullptr; { std::lock_guard lock(profile.mutex); worker = find(profile, is_layered, context); } if (worker) worker->stop();
+        std::shared_ptr<Worker> worker;
+        {
+            std::lock_guard lock(profile.mutex);
+            worker = find_shared(profile, is_layered, context);
+            if (worker) profile.workers_epoch.fetch_add(1, std::memory_order_release);
+        }
+        if (worker) worker->stop();
     }
     inline auto finish(Profile& profile, bool is_layered, corosio::io_context& context) noexcept -> void {
         std::lock_guard lock(profile.mutex);
-        for (auto& worker : slots(profile, is_layered)) if (worker && &worker->env.context == &context) { worker->finish(); worker.reset(); return; }
+        for (auto& worker : slots(profile, is_layered)) if (worker && &worker->env.context == &context) {
+            worker->finish();
+            worker.reset();
+            profile.workers_epoch.fetch_add(1, std::memory_order_release);
+            return;
+        }
     }
 }

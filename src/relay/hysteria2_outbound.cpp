@@ -25,8 +25,56 @@ namespace relay {
     namespace {
         namespace h=hysteria2;
         using namespace hy2_pool;
+        auto append_u8_dec(char* p,std::uint8_t v) noexcept -> char* {
+            if (v>=100) { *p++=static_cast<char>('0'+v/100); v%=100; *p++=static_cast<char>('0'+v/10); *p++=static_cast<char>('0'+v%10); return p; }
+            if (v>=10) { *p++=static_cast<char>('0'+v/10); *p++=static_cast<char>('0'+v%10); return p; }
+            *p++=static_cast<char>('0'+v); return p;
+        }
+        auto format_v4_or_domain_authority(net::ProxyAddress const& address,std::array<char,272>& buf) noexcept -> std::string_view {
+            char* p=buf.data();
+            if (address.family==net::ProxyAddressFamily::ipv4) {
+                p=append_u8_dec(p,address.bytes[0]); *p++='.';
+                p=append_u8_dec(p,address.bytes[1]); *p++='.';
+                p=append_u8_dec(p,address.bytes[2]); *p++='.';
+                p=append_u8_dec(p,address.bytes[3]);
+            } else {
+                std::memcpy(p,address.bytes.data(),address.length);
+                p+=address.length;
+            }
+            *p++=':';
+            auto [end,ec]=std::to_chars(p,buf.data()+buf.size(),address.port);
+            return {buf.data(),static_cast<std::size_t>(end-buf.data())};
+        }
+        auto parse_hy2_udp_address(std::string_view authority,net::ProxyAddress& address) noexcept -> bool {
+            auto parsed=http::parse_destination_authority(authority);
+            if (parsed.status!=http::ConnectStatus::accepted || !parsed.port) return false;
+            address.port=parsed.port;
+            if (parsed.kind==http::HostKind::domain) {
+                if (parsed.host.empty() || parsed.host.size()>address.bytes.size()) return false;
+                address.family=net::ProxyAddressFamily::domain;
+                address.length=static_cast<std::uint8_t>(parsed.host.size());
+                std::memcpy(address.bytes.data(),parsed.host.data(),address.length);
+                return true;
+            }
+            address.family=parsed.kind==http::HostKind::ipv4 ? net::ProxyAddressFamily::ipv4 : net::ProxyAddressFamily::ipv6;
+            address.length=address.family==net::ProxyAddressFamily::ipv4 ? 4 : 16;
+            std::memcpy(address.bytes.data(),parsed.address.data(),address.length);
+            return true;
+        }
+        auto hy2_uot_frame_size(net::ProxyAddress const& addr,std::size_t payload_size) noexcept -> std::optional<std::size_t> {
+            if (!net::valid_proxy_address(addr) || payload_size>65535) return {};
+            return ((addr.family==net::ProxyAddressFamily::domain ? std::size_t{4} : std::size_t{3})+addr.length)+2+payload_size;
+        }
+        auto write_hy2_uot_frame(std::uint8_t* out,net::ProxyAddress const& addr,std::span<std::uint8_t const> payload) noexcept -> std::size_t {
+            auto pos=net::write_proxy_address(out,addr,net::AddressWire::uot);
+            out[pos++]=static_cast<std::uint8_t>(payload.size()>>8);
+            out[pos++]=static_cast<std::uint8_t>(payload.size());
+            if (!payload.empty()) std::memcpy(out+pos,payload.data(),payload.size());
+            return pos+payload.size();
+        }
         class Tunnel {
             Session& session_;
+            std::shared_ptr<Worker> worker_owner_;
             Worker& worker_;
             Profile const& profile_;
             DnsSlot dns_;
@@ -36,6 +84,9 @@ namespace relay {
             std::uint16_t packet_id_=0;
             std::vector<std::uint8_t> reply_;
             std::size_t reply_offset_=0;
+            net::ProxyAddress last_v6_addr_{};
+            std::string last_v6_host_;
+            bool has_last_v6_=false;
             bool relay_local_,ready_=false,canceled_=false,pooled_node_=false;
             auto release() noexcept -> void {
                 channel_.reset();
@@ -147,8 +198,8 @@ namespace relay {
                     endpoint.address().to_v4().to_string()+":"+std::to_string(endpoint.port());
             }
         public:
-            Tunnel(Session& session,Worker& worker,Profile const& profile,bool local)
-                :session_(session),worker_(worker),profile_(profile),relay_local_(local) {}
+            Tunnel(Session& session,std::shared_ptr<Worker> worker,Profile const& profile,bool local)
+                :session_(session),worker_owner_(std::move(worker)),worker_(*worker_owner_),profile_(profile),relay_local_(local) {}
             ~Tunnel(){release();}
             auto cancel() noexcept -> void {
                 if (std::exchange(canceled_,true)) return;
@@ -248,18 +299,28 @@ namespace relay {
                 if (udp_) {
                     auto frame=net::parse_datagram({}, {},bytes);
                     if (frame.status!=net::DatagramStatus::accepted || frame.consumed!=bytes.size()) co_return false;
-                    auto const& address=frame.destination;std::string host;
-                    if (address.family==net::ProxyAddressFamily::ipv4) {
-                        corosio::ipv4_address::bytes_type raw{};std::copy_n(address.bytes.begin(),4,raw.begin());
-                        host=corosio::ipv4_address(raw).to_string()+":"+std::to_string(address.port);
-                    } else if (address.family==net::ProxyAddressFamily::ipv6) {
-                        corosio::ipv6_address::bytes_type raw{};std::copy_n(address.bytes.begin(),16,raw.begin());
-                        host="["+corosio::ipv6_address(raw).to_string()+"]:"+std::to_string(address.port);
-                    } else host=std::string(address.bytes.begin(),address.bytes.begin()+address.length)+":"+std::to_string(address.port);
+                    auto const& address=frame.destination;
+                    std::array<char,272> host_buf{};
+                    std::string_view host_view;
+                    if (address.family==net::ProxyAddressFamily::ipv6) {
+                        if (!has_last_v6_ || last_v6_addr_!=address) {
+                            corosio::ipv6_address::bytes_type raw{};std::memcpy(raw.data(),address.bytes.data(),16);
+                            last_v6_host_.clear();
+                            last_v6_host_.push_back('[');
+                            last_v6_host_.append(corosio::ipv6_address(raw).to_string());
+                            last_v6_host_.append("]:");
+                            char pbuf[8]; auto [end,ec]=std::to_chars(pbuf,pbuf+sizeof(pbuf),address.port);
+                            last_v6_host_.append(pbuf,static_cast<std::size_t>(end-pbuf));
+                            last_v6_addr_=address; has_last_v6_=true;
+                        }
+                        host_view=last_v6_host_;
+                    } else {
+                        host_view=format_v4_or_domain_authority(address,host_buf);
+                    }
                     auto reopened=node_->client.open_udp(1);
                     if (!reopened) co_return false;
                     udp_=*reopened;
-                    auto ticket=node_->client.submit_udp(*udp_,++packet_id_,host,frame.payload);
+                    auto ticket=node_->client.submit_udp(*udp_,++packet_id_,host_view,frame.payload);
                     if (!ticket) co_return false;
                     struct Pending {Node::Client& client;bool done=false;~Pending(){if (!done) client.cancel_udp_send();}} pending{node_->client};
                     auto deadline=Clock::now()+std::chrono::seconds(10);
@@ -281,27 +342,41 @@ namespace relay {
                         auto& changed=node_->client.driver().changed();changed.clear();
                         if (reply_offset_<reply_.size()) {
                             auto count=std::min(bytes.size(),reply_.size()-reply_offset_);
-                            std::copy_n(reply_.begin()+reply_offset_,count,bytes.begin());reply_offset_+=count;
+                            std::memcpy(bytes.data(),reply_.data()+reply_offset_,count);reply_offset_+=count;
                             if (reply_offset_==reply_.size()) {reply_.clear();reply_offset_=0;}
                             co_return count;
                         }
                         auto packet=node_->client.udp_packet();
                         if (packet) {
-                            auto parsed=http::parse_destination_authority(packet->address);net::ProxyAddress address;
-                            if (packet->owner==*udp_ && parsed.status==http::ConnectStatus::accepted && parsed.port) {
-                                address.port=parsed.port;
-                                if (parsed.kind==http::HostKind::domain && parsed.host.size()<=address.bytes.size()) {
-                                    address.family=net::ProxyAddressFamily::domain;address.length=static_cast<std::uint8_t>(parsed.host.size());
-                                    std::ranges::copy(parsed.host,address.bytes.begin());
-                                } else if (parsed.kind!=http::HostKind::domain) {
-                                    address.family=parsed.kind==http::HostKind::ipv4 ? net::ProxyAddressFamily::ipv4 : net::ProxyAddressFamily::ipv6;
-                                    address.length=address.family==net::ProxyAddressFamily::ipv4 ? 4 : 16;std::copy_n(parsed.address.begin(),address.length,address.bytes.begin());
+                            net::ProxyAddress address{};
+                            if (packet->owner==*udp_ && parse_hy2_udp_address(packet->address,address)) {
+                                if (auto total=hy2_uot_frame_size(address,packet->payload.size())) {
+                                    if (*total<=bytes.size()) {
+                                        std::size_t written=write_hy2_uot_frame(bytes.data(),address,packet->payload);
+                                        (void)node_->client.consume_udp();
+                                        while (auto next=node_->client.udp_packet()) {
+                                            net::ProxyAddress next_addr{};
+                                            if (next->owner!=*udp_ || !parse_hy2_udp_address(next->address,next_addr)) {
+                                                (void)node_->client.consume_udp(); continue;
+                                            }
+                                            auto next_total=hy2_uot_frame_size(next_addr,next->payload.size());
+                                            if (!next_total) { (void)node_->client.consume_udp(); continue; }
+                                            if (*next_total>bytes.size()-written) break;
+                                            written+=write_hy2_uot_frame(bytes.data()+written,next_addr,next->payload);
+                                            (void)node_->client.consume_udp();
+                                        }
+                                        session_.touched=Clock::now();
+                                        co_return written;
+                                    }
+                                    reply_.resize(*total);
+                                    (void)write_hy2_uot_frame(reply_.data(),address,packet->payload);
+                                    reply_offset_=0;
+                                    (void)node_->client.consume_udp();
+                                    session_.touched=Clock::now();
+                                    continue;
                                 }
-                                auto frame=net::encode_datagram({},address,packet->payload);
-                                if (frame) reply_=std::move(*frame);
                             }
                             (void)node_->client.consume_udp();
-                            if (!reply_.empty()) session_.touched=Clock::now();
                             // A discarded packet may have more packets queued behind it.
                             continue;
                         }
@@ -352,11 +427,11 @@ namespace relay {
         if (!client) return std::unexpected(client.error());
         auto profile=std::make_unique<Profile>(std::string(host),port,bootstrap,timeout,std::move(*client),udp,lazy_tcp_response,tuning.connection_reuse,tuning.max_streams_per_connection,std::chrono::milliseconds(tuning.pool_idle_timeout_ms),options,std::move(*ech_profile));auto* borrowed=profile.get();
         TunnelFactory factory{[profile=std::move(profile)](Session& session,corosio::io_context& context,bool local,TcpSocketOptions const*) -> pro::proxy<TunnelFacade> {
-            Worker* worker=nullptr;{std::lock_guard lock(profile->mutex);worker=find(*profile,false,context);}
-            return worker ? pro::make_proxy<TunnelFacade,Tunnel>(session,*worker,*profile,local) : pro::proxy<TunnelFacade>{};
+            auto worker=find_cached(*profile,false,context);
+            return worker ? pro::make_proxy<TunnelFacade,Tunnel>(session,std::move(worker),*profile,local) : pro::proxy<TunnelFacade>{};
         },timeout,[borrowed](Session& session,corosio::io_context& context,TunnelFactory const&,bool local) -> pro::proxy<TunnelFacade> {
-            Worker* worker=nullptr;{std::lock_guard lock(borrowed->mutex);worker=find(*borrowed,true,context);}
-            return worker ? pro::make_proxy<TunnelFacade,Tunnel>(session,*worker,*borrowed,local) : pro::proxy<TunnelFacade>{};
+            auto worker=find_cached(*borrowed,true,context);
+            return worker ? pro::make_proxy<TunnelFacade,Tunnel>(session,std::move(worker),*borrowed,local) : pro::proxy<TunnelFacade>{};
         },std::nullopt,options.configured()};
         factory.pinned_egress = PinnedEgress::from(options.binding);
         factory.start_context=[borrowed](OutboundContext const& env,TunnelFactory const* detour,bool direct) {

@@ -1654,6 +1654,11 @@ kind = "bin"
 main = "../quic_audit_regression_unit.cpp"
 required_features = ["hy2-cli", "tuic", "masque-cli", "quic-resumption", "test-bins"]
 
+[targets.quic-mw-scale-unit]
+kind = "bin"
+main = "../quic_mw_scale_unit.cpp"
+required_features = ["hy2-cli", "tuic", "quic-resumption", "test-bins"]
+
 [targets.embedded-dashboard-unit]
 kind = "bin"
 main = "../embedded_dashboard_unit.cpp"

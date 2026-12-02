@@ -1,6 +1,7 @@
 // TUIC inbound session hooks and per-association UDP state.
 module;
 #if !defined(_WIN32)
+#include <cerrno>
 #include <cstring>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -56,7 +57,6 @@ export namespace relay::tuic_detail {
 
 #if !defined(_WIN32)
     inline auto udp_to_sockaddr(net::UdpEndpoint const& ep, sockaddr_storage& out) noexcept -> socklen_t {
-        out = {};
         if (ep.family == 6) {
             sockaddr_in6 a{}; a.sin6_family = AF_INET6; a.sin6_port = platform::host_to_net16(ep.port);
             std::memcpy(&a.sin6_addr, ep.address.data(), 16); std::memcpy(&out, &a, sizeof(a)); return static_cast<socklen_t>(sizeof(a));
@@ -195,8 +195,15 @@ export namespace relay::tuic_detail {
                                      pkt.destination.address, pkt.destination.port};
                 std::uint64_t const key = (std::uint64_t{h.slot} << 16) | pkt.assoc_id;
                 auto it = udp_sockets.find(key);
-                auto snapshot = it == udp_sockets.end() ? routing.current_route_snapshot() : it->second->route;
-                auto const& policy = snapshot ? snapshot->matcher : routing.routing_policy();
+                std::shared_ptr<RouteSnapshot const> owned_snapshot;
+                RouteSnapshot const* snap_ptr = nullptr;
+                if (it == udp_sockets.end()) {
+                    owned_snapshot = routing.current_route_snapshot();
+                    snap_ptr = owned_snapshot.get();
+                } else {
+                    snap_ptr = it->second->route.get();
+                }
+                auto const& policy = snap_ptr ? snap_ptr->matcher : routing.routing_policy();
                 bool const v4 = dst.family == 4;
                 auto selected = net::udp_select(policy,
                     {v4 ? net::UdpTargetKind::ipv4 : net::UdpTargetKind::ipv6, std::span(dst.address).first(v4 ? 4 : 16), dst.port},
@@ -204,7 +211,9 @@ export namespace relay::tuic_detail {
                 if (!selected || selected->outbound != 0) return;
                 dst = selected->target;
                 auto const now = Clock::now();
-                std::shared_ptr<UdpEntry> entry_ptr; bool created = false;
+                std::shared_ptr<UdpEntry> created_entry;
+                UdpEntry* entry_raw = nullptr;
+                bool created = false;
                 if (it == udp_sockets.end()) {
                     auto lease = routing.acquire_session(); if (!lease) return;
                     auto const* limits = routing.principal_policy();
@@ -212,30 +221,41 @@ export namespace relay::tuic_detail {
                     auto principal = budget ? budget->acquire(PrincipalResource::stream) : std::nullopt;
                     if (budget && !principal) return;
                     auto traffic = routing.track_traffic(TrafficProtocol::tuic_udp, ConnectPath::datagrams, source, dst.port, true);
-                    entry_ptr = std::make_shared<UdpEntry>(h, pkt.assoc_id, std::move(*lease),
-                        std::move(traffic), std::move(snapshot), std::move(principal), budget);
+                    created_entry = std::make_shared<UdpEntry>(h, pkt.assoc_id, std::move(*lease),
+                        std::move(traffic), std::move(owned_snapshot), std::move(principal), budget);
+                    entry_raw = created_entry.get();
                     created = true;
-                } else entry_ptr = it->second;
-                auto& entry = *entry_ptr;
+                } else {
+                    entry_raw = it->second.get();
+                }
+                auto& entry = *entry_raw;
                 std::size_t const fam = dst.family == 4 ? 0u : 1u;
                 auto* sock = entry.ensure_socket(routing.executor_context(), fam); if (!sock) return;
 #if !defined(_WIN32)
                 auto credit = entry.reserve(true, pkt.payload.size(), now); if (!credit) return;
                 auto authorization = entry.sources.begin(dst); if (!authorization) return;
-                sockaddr_storage ss{}; auto const slen = udp_to_sockaddr(dst, ss);
+                sockaddr_storage ss; auto const slen = udp_to_sockaddr(dst, ss);
                 static constexpr std::uint8_t kEmpty = 0;
-                platform::UdpSendSlot slot{reinterpret_cast<sockaddr const*>(&ss), slen,
-                    pkt.payload.empty() ? &kEmpty : pkt.payload.data(), pkt.payload.size()};
-                auto sent = platform::send_udp_batch(static_cast<int>(sock->native_handle()), std::span(&slot, 1));
-                bool const ok = sent && *sent == 1;
+#if defined(MSG_NOSIGNAL)
+                constexpr int kSendFlags = MSG_DONTWAIT | MSG_NOSIGNAL;
+#else
+                constexpr int kSendFlags = MSG_DONTWAIT;
+#endif
+                int const fd = static_cast<int>(sock->native_handle());
+                ssize_t sent = -1;
+                do {
+                    sent = ::sendto(fd, pkt.payload.empty() ? &kEmpty : pkt.payload.data(), pkt.payload.size(),
+                        kSendFlags, reinterpret_cast<sockaddr const*>(&ss), slen);
+                } while (sent < 0 && errno == EINTR);
+                bool const ok = sent == static_cast<ssize_t>(pkt.payload.size());
                 (void)entry.sources.finish(*authorization, ok);
-                if (created) { if (!ok) { entry.close(); return; } udp_sockets.emplace(key, entry_ptr); }
+                if (created) { if (!ok) { entry.close(); return; } udp_sockets.emplace(key, created_entry); }
                 if (ok) {
                     credit->complete(pkt.payload.size()); entry.touched = now;
                     entry.over_stream = pkt.over_stream; entry.traffic.count(true, pkt.payload.size());
                     if (!entry.reader_started[fam]) {
                         try {
-                            pending_udp_readers.push_back({entry_ptr, fam});
+                            pending_udp_readers.push_back({created ? created_entry : it->second, fam});
                             entry.reader_started[fam] = true; ++active_tasks[h.slot]; ++total_active_tasks;
                             if (wake_ev) wake_ev->set();
                         } catch (...) {
@@ -246,6 +266,7 @@ export namespace relay::tuic_detail {
                 }
 #else
                 if (entry.tx_queue.size() >= UdpEntry::kMaxPendingUplinks) { if (created) entry.close(); return; }
+                auto entry_ptr = created ? created_entry : it->second;
                 bool inserted = false;
                 try {
                     entry.tx_queue.push_back({fam, dst, std::move(pkt.payload), pkt.over_stream});

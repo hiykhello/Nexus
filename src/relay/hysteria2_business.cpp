@@ -11,6 +11,8 @@ import hysteria2.fragments;
 import http.connect;
 import net.stream_datagrams;
 import net.datagram_frame;
+import net.udp_direct;
+import net.udp_route;
 import net.udp_socket;
 import quic.cid_registry;
 import rules;
@@ -19,6 +21,22 @@ import capy;
 import corosio;
 namespace relay {
     namespace h=hysteria2;namespace capy = ::capy;namespace io = ::corosio;using Clock=std::chrono::steady_clock;
+    namespace {
+        auto append_u8_dec(char* p,std::uint8_t v) noexcept -> char* {
+            if (v>=100) { *p++=static_cast<char>('0'+v/100); v%=100; *p++=static_cast<char>('0'+v/10); *p++=static_cast<char>('0'+v%10); return p; }
+            if (v>=10) { *p++=static_cast<char>('0'+v/10); *p++=static_cast<char>('0'+v%10); return p; }
+            *p++=static_cast<char>('0'+v); return p;
+        }
+        auto format_v4_authority(net::ProxyAddress const& address,std::array<char,32>& buf) noexcept -> std::string_view {
+            char* p=buf.data();
+            p=append_u8_dec(p,address.bytes[0]); *p++='.';
+            p=append_u8_dec(p,address.bytes[1]); *p++='.';
+            p=append_u8_dec(p,address.bytes[2]); *p++='.';
+            p=append_u8_dec(p,address.bytes[3]); *p++=':';
+            auto [end,ec]=std::to_chars(p,buf.data()+buf.size(),address.port);
+            return {buf.data(),static_cast<std::size_t>(end-buf.data())};
+        }
+    }
     struct Hysteria2Business::UdpOwner {
         struct Slot {
             UdpOwner& owner;h::UdpSessionHandle handle;std::uint32_t id;Session session;bool active=true;
@@ -26,14 +44,29 @@ namespace relay {
                 Slot& slot;
                 static constexpr bool accounts_download=true;
                 auto send_packet(net::ProxyAddress const& address,std::span<std::uint8_t const> payload)->capy::task<bool> {
-                    auto& owner=slot.owner;std::string host;
-                    if(address.family==net::ProxyAddressFamily::ipv4){io::ipv4_address::bytes_type bytes{};std::ranges::copy(std::span(address.bytes).first(4),bytes.begin());host=io::ipv4_address(bytes).to_string()+":"+std::to_string(address.port);}
-                    else if(address.family==net::ProxyAddressFamily::ipv6){io::ipv6_address::bytes_type bytes{};std::ranges::copy(std::span(address.bytes).first(16),bytes.begin());host="["+io::ipv6_address(bytes).to_string()+"]:"+std::to_string(address.port);}
-                    else co_return false;
+                    if(address.family!=net::ProxyAddressFamily::ipv4 && address.family!=net::ProxyAddressFamily::ipv6) co_return false;
+                    auto& owner=slot.owner;
                     auto deadline=Clock::now()+std::chrono::seconds(10);
                     auto operation=owner.writer.scoped_lock();auto [lock_error,lock]=co_await io::timeout(std::move(operation),deadline);
                     if (lock_error) co_return lock_error==capy::cond::timeout && !session_closed();
                     if (session_closed()) co_return false;
+                    std::array<char,32> v4_buf{};
+                    std::string_view host;
+                    if(address.family==net::ProxyAddressFamily::ipv4) {
+                        host=format_v4_authority(address,v4_buf);
+                    } else {
+                        if(!owner.has_last_v6 || owner.last_v6_addr!=address) {
+                            io::ipv6_address::bytes_type bytes{};std::memcpy(bytes.data(),address.bytes.data(),16);
+                            owner.last_v6_host.clear();
+                            owner.last_v6_host.push_back('[');
+                            owner.last_v6_host.append(io::ipv6_address(bytes).to_string());
+                            owner.last_v6_host.append("]:");
+                            char pbuf[8]; auto [end,ec]=std::to_chars(pbuf,pbuf+sizeof(pbuf),address.port);
+                            owner.last_v6_host.append(pbuf,static_cast<std::size_t>(end-pbuf));
+                            owner.last_v6_addr=address; owner.has_last_v6=true;
+                        }
+                        host=owner.last_v6_host;
+                    }
                     auto credit=slot.session.reserve_principal_datagram(false,payload.size());
                     if (!credit) co_return true;
                     auto budget=owner.parent.listener->datagram_budget(owner.physical);
@@ -86,6 +119,7 @@ namespace relay {
         Hysteria2Business& parent;quic::SessionHandle physical;ConnectionState& connection;net::UdpEndpoint source;
         std::size_t user=0;std::array<std::unique_ptr<Slot>,16> slots;h::UdpReceiver<Observer,16,16> receiver{observer,true,idle,256*1024};
         h::UdpTransmitter outgoing;capy::async_mutex writer;capy::async_event outgoing_changed;std::uint16_t packet_id=0;bool stopping=false;
+        net::ProxyAddress last_v6_addr{};std::string last_v6_host;bool has_last_v6=false;
         static constexpr auto idle=std::chrono::minutes(5);
         std::exception_ptr failure;std::error_code error;
         UdpOwner(Hysteria2Business& parent,quic::SessionHandle physical,ConnectionState& connection,net::UdpEndpoint peer,std::size_t user)
@@ -130,6 +164,35 @@ namespace relay {
                     if(parsed.kind==http::HostKind::domain){if(parsed.host.size()>target.bytes.size()){(void)receiver.consume();return 0;}target.family=net::ProxyAddressFamily::domain;target.length=parsed.host.size();std::ranges::copy(parsed.host,target.bytes.begin());}
                     else{target.family=parsed.kind==http::HostKind::ipv4?net::ProxyAddressFamily::ipv4:net::ProxyAddressFamily::ipv6;target.length=target.family==net::ProxyAddressFamily::ipv4?4:16;std::copy_n(parsed.address.begin(),target.length,target.bytes.begin());}
                     auto& state=*slot->state;
+                    if(state.pending.empty() && !state.resolving && !state.forwarding && !state.ordered && target.family!=net::ProxyAddressFamily::domain){
+                        auto const kind=target.family==net::ProxyAddressFamily::ipv4 ? net::UdpTargetKind::ipv4 : net::UdpTargetKind::ipv6;
+                        net::UdpTarget udp_target{kind,std::span(target.bytes).first(target.length),target.port};
+                        net::UdpEndpoint peer{target.family==net::ProxyAddressFamily::ipv4 ? std::uint8_t{4} : std::uint8_t{6},{},target.port};
+                        std::memcpy(peer.address.data(),target.bytes.data(),target.length);
+                        auto const* src=state.source ? &*state.source : nullptr;
+                        auto selected=net::udp_select(state.policy,udp_target,peer,src,state.session.auth_user,state.session.source_interface,{});
+                        if(!selected){(void)receiver.consume();return 0;}
+                        if(selected->outbound==0){
+                            auto credit=slot->session.reserve_principal_datagram(true,packet->payload.size());
+                            if(!credit){(void)receiver.consume();return 0;}
+                            auto const before_fds=state.direct.native_handles();
+                            auto sent=state.direct.send_selected(udp_target,selected->target,packet->payload,now+std::chrono::seconds(10));
+                            auto const after_fds=state.direct.native_handles();
+                            if(after_fds!=before_fds){state.direct_wake.watch(after_fds);state.direct_wake.notify();}
+#if !defined(__linux__)
+                            else state.direct_wake.notify();
+#endif
+                            if(sent){
+                                credit->complete(packet->payload.size());
+                                slot->session.record_datagram_route(false,*selected);
+                                slot->session.count_traffic(true,packet->payload.size());
+                                slot->session.touched=now;
+                                (void)receiver.consume();return 0;
+                            }
+                            auto const* err=std::get_if<std::error_code>(&sent.error());
+                            if(!err || (*err!=std::errc::resource_unavailable_try_again && *err!=std::errc::interrupted)){(void)receiver.consume();return 0;}
+                        }
+                    }
                     if(state.pending.size()<64 && state.pending_bytes+packet->payload.size()<=256*1024){state.pending.push_back({target,{packet->payload.begin(),packet->payload.end()},now});state.pending_bytes+=packet->payload.size();state.notify_pending();}
                 }
             }catch(std::bad_alloc const&){(void)receiver.consume();return ngtcp2::err_nomem;}catch(...){(void)receiver.consume();return ngtcp2::err_callback_failure;}

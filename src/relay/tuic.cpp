@@ -1,14 +1,3 @@
-module;
-#include <proxy/proxy_macros.h>
-#include <boost/capy/ex/run_async.hpp>
-#include <boost/capy/task.hpp>
-#include <boost/corosio/delay.hpp>
-#include <boost/corosio/endpoint.hpp>
-#include <boost/corosio/io_context.hpp>
-#include <boost/corosio/ipv4_address.hpp>
-#include <boost/corosio/ipv6_address.hpp>
-#include <boost/corosio/timeout.hpp>
-#include <boost/corosio/udp_socket.hpp>
 module relay;
 import std;
 import proxy.v4;
@@ -69,18 +58,14 @@ namespace relay {
                 Client client;
                 io::endpoint key_peer{};
                 std::vector<std::uint8_t> key_ech;
-                Attempt(Session& session,io::io_context& context,tuic::ClientProfile const& profile,bool layered)
-                    :client(context,profile) {
-                    if (layered) lower.emplace(session,context);
-                }
-                ~Attempt() {client.finish();}
-                auto stop() noexcept -> void {client.begin_shutdown();if (lower) lower->cancel();}
+                Attempt(Session& session, io::io_context& context, tuic::ClientProfile const& profile, bool layered)
+                    : client(context, profile) { if (layered) lower.emplace(session, context); }
+                ~Attempt() { client.finish(); }
+                auto stop() noexcept -> void { client.begin_shutdown(); if (lower) lower->cancel(); }
                 auto matches(io::endpoint const& peer, quic::EchConfig const* ech) const noexcept -> bool {
-                    if (key_peer != peer) return false;
-                    return ech ? std::ranges::equal(key_ech, ech->wire) : key_ech.empty();
+                    return key_peer == peer && (ech ? std::ranges::equal(key_ech, ech->wire) : key_ech.empty());
                 }
             };
-
             io::io_context& context;
             tuic::ClientProfile const& profile;
             platform::SocketBinding binding;
@@ -89,19 +74,12 @@ namespace relay {
             capy::async_event changed;
             std::size_t active_tunnels = 0;
             bool starting=false,started=false,stopping=false,retire_when_idle=false;
-
-            TuicWorker(io::io_context& ctx,tuic::ClientProfile const& config,platform::SocketBinding selected,
-                TunnelFactory const* via=nullptr)
-                :context(ctx),profile(config),binding(std::move(selected)),lower(via) {}
-
-            auto client() noexcept -> Client& {return current->client;}
-            auto retired() const noexcept -> bool {
-                return stopping || retire_when_idle || (!starting && current && current->client.retired());
-            }
+            TuicWorker(io::io_context& ctx, tuic::ClientProfile const& config, platform::SocketBinding selected, TunnelFactory const* via = nullptr)
+                : context(ctx), profile(config), binding(std::move(selected)), lower(via) {}
+            auto client() noexcept -> Client& { return current->client; }
+            auto retired() const noexcept -> bool { return stopping || retire_when_idle || (!starting && current && current->client.retired()); }
             auto add_ref() noexcept -> void { ++active_tunnels; }
-            auto release_ref() noexcept -> void {
-                if (active_tunnels && --active_tunnels == 0 && retire_when_idle && !starting) stop();
-            }
+            auto release_ref() noexcept -> void { if (active_tunnels && --active_tunnels == 0 && retire_when_idle && !starting) stop(); }
 
             auto authenticate(Session& session,io::endpoint peer,Clock::time_point deadline,quic::EchConfig const* ech,
                 bool const& canceled) -> capy::task<TunnelConnectResult> {
@@ -154,17 +132,13 @@ namespace relay {
                 co_return Clock::now()>=deadline ? TunnelConnectResult::timeout : TunnelConnectResult::retryable;
             }
 
-            auto stop() noexcept -> void {
-                if (std::exchange(stopping,true)) return;
-                if (current) current->stop();
-                changed.set();
-            }
-            auto drained() const noexcept -> bool {
-                return !starting && (!current || current->client.retired());
-            }
+            auto stop() noexcept -> void { if (std::exchange(stopping, true)) return; if (current) current->stop(); changed.set(); }
+            auto drained() const noexcept -> bool { return !starting && (!current || current->client.retired()); }
         };
 
         struct TuicProfile {
+            static auto next_id() noexcept -> std::uint64_t { static std::atomic<std::uint64_t> c{1}; return c.fetch_add(1, std::memory_order_relaxed); }
+            std::uint64_t id = next_id();
             std::string host;
             std::uint16_t port = 0;
             std::optional<std::size_t> bootstrap;
@@ -173,6 +147,7 @@ namespace relay {
             TcpSocketOptions options;
             quic_ech::Profile ech;
             std::mutex mutex;
+            std::atomic<std::uint64_t> workers_epoch{1};
             std::vector<std::shared_ptr<TuicWorker>> workers;
             ~TuicProfile() { for (auto& w : workers) w.reset(); }
         };
@@ -182,27 +157,38 @@ namespace relay {
             return {};
         }
 
-        auto acquire_worker(TuicProfile& profile,io::io_context& context) -> std::shared_ptr<TuicWorker> {
-            std::shared_ptr<TuicWorker> retired;
-            std::shared_ptr<TuicWorker> current;
+        auto acquire_worker(TuicProfile& profile, io::io_context& context) -> std::shared_ptr<TuicWorker> {
+            struct CacheSlot { std::uint64_t id = 0; io::io_context const* ctx = nullptr; std::uint64_t epoch = 0; std::weak_ptr<TuicWorker> worker; };
+            thread_local std::array<CacheSlot, 4> cache{};
+            thread_local std::size_t next_slot = 0;
+            auto const epoch = profile.workers_epoch.load(std::memory_order_acquire);
+            for (auto const& e : cache) {
+                if (e.id == profile.id && e.ctx == &context && e.epoch == epoch) {
+                    if (auto w = e.worker.lock(); w && !w->retired()) return w;
+                    break;
+                }
+            }
+            std::shared_ptr<TuicWorker> retired, current;
+            std::uint64_t cached_epoch = 0;
             {
                 std::lock_guard lock(profile.mutex);
-                auto slot=std::ranges::find_if(profile.workers,[&](auto const& worker) {
-                    return worker && &worker->context==&context;
-                });
-                if (slot==profile.workers.end()) return {};
-                auto& worker=**slot;
+                auto slot = std::ranges::find_if(profile.workers, [&](auto const& worker) { return worker && &worker->context == &context; });
+                if (slot == profile.workers.end()) return {};
+                auto& worker = **slot;
                 if (worker.retired()) {
-                    auto next=std::make_shared<TuicWorker>(context,*profile.client,worker.binding);
-                    retired=std::exchange(*slot,std::move(next));
-                }
-                current=*slot;
+                    retired = std::exchange(*slot, std::make_shared<TuicWorker>(context, *profile.client, worker.binding));
+                    cached_epoch = profile.workers_epoch.fetch_add(1, std::memory_order_release) + 1;
+                } else cached_epoch = profile.workers_epoch.load(std::memory_order_relaxed);
+                current = *slot;
             }
-            // Existing relays retain their old worker while draining. Close an idle
-            // retired worker immediately; active ones stop when their last tunnel exits.
             if (retired) {
                 retired->retire_when_idle = true;
                 if (!retired->active_tunnels && !retired->starting) retired->stop();
+            }
+            if (current) {
+                auto* dst = &cache[next_slot++ & 3];
+                for (auto& e : cache) if (e.id == profile.id && e.ctx == &context) { dst = &e; break; }
+                *dst = CacheSlot{profile.id, &context, cached_epoch, current};
             }
             return current;
         }
@@ -214,6 +200,30 @@ namespace relay {
             return t;
         }
 
+        auto to_proxy_address(tuic::TargetAddress const& dst, net::ProxyAddress& addr) noexcept -> bool {
+            addr.port = dst.port;
+            if (dst.type == tuic::AddressType::ipv4) { addr.family = net::ProxyAddressFamily::ipv4; addr.length = 4; std::memcpy(addr.bytes.data(), dst.address.data(), 4); return true; }
+            if (dst.type == tuic::AddressType::ipv6) { addr.family = net::ProxyAddressFamily::ipv6; addr.length = 16; std::memcpy(addr.bytes.data(), dst.address.data(), 16); return true; }
+            if (dst.type == tuic::AddressType::domain && !dst.domain.empty() && dst.domain.size() <= addr.bytes.size()) {
+                addr.family = net::ProxyAddressFamily::domain; addr.length = static_cast<std::uint8_t>(dst.domain.size());
+                std::memcpy(addr.bytes.data(), dst.domain.data(), addr.length); return true;
+            }
+            return false;
+        }
+
+        auto uot_frame_size(net::ProxyAddress const& addr, std::size_t payload_size) noexcept -> std::optional<std::size_t> {
+            if (!net::valid_proxy_address(addr) || payload_size > 65535) return {};
+            return ((addr.family == net::ProxyAddressFamily::domain ? std::size_t{4} : std::size_t{3}) + addr.length) + 2 + payload_size;
+        }
+
+        auto write_uot_frame(std::uint8_t* out, net::ProxyAddress const& addr, std::span<std::uint8_t const> payload) noexcept -> std::size_t {
+            auto pos = net::write_proxy_address(out, addr, net::AddressWire::uot);
+            out[pos++] = static_cast<std::uint8_t>(payload.size() >> 8);
+            out[pos++] = static_cast<std::uint8_t>(payload.size());
+            if (!payload.empty()) std::memcpy(out + pos, payload.data(), payload.size());
+            return pos + payload.size();
+        }
+
         class TuicTunnel {
             using Worker = TuicWorker;
             Session& session_;
@@ -223,6 +233,7 @@ namespace relay {
             DnsSlot dns_;
             std::unique_ptr<Worker::Client::Channel> channel_;
             std::optional<std::uint16_t> assoc_;
+            tuic::TargetAddress udp_tx_target_{};
             std::vector<std::uint8_t> udp_reply_;
             std::size_t udp_reply_off_ = 0;
             bool ready_ = false, canceled_ = false, pooled_ = true, counted_ = false;
@@ -294,37 +305,28 @@ namespace relay {
 
             auto connect_until(io::endpoint ep, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 if (!valid_destination(ep)) co_return TunnelConnectResult::failed;
-                co_return co_await connect_tcp(target_from_endpoint(ep),deadline);
+                co_return co_await connect_tcp(target_from_endpoint(ep), deadline);
             }
-            auto connect_domain(std::string_view domain,std::uint16_t port,Clock::time_point deadline) {
-                return connect_tcp({.type=tuic::AddressType::domain,.domain=std::string(domain),.port=port},deadline);
+            auto connect_domain(std::string_view domain, std::uint16_t port, Clock::time_point deadline) {
+                return connect_tcp({.type = tuic::AddressType::domain, .domain = std::string(domain), .port = port}, deadline);
             }
-            auto connect_tcp(tuic::TargetAddress target,Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
+            auto connect_tcp(tuic::TargetAddress target, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 if (canceled_ || session_.closed || Clock::now() >= deadline)
                     co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
-                if (auto st = co_await ensure_connected(deadline); st != TunnelConnectResult::connected)
-                    co_return st;
+                if (auto st = co_await ensure_connected(deadline); st != TunnelConnectResult::connected) co_return st;
                 auto ch = worker_->client().open_channel(target);
                 if (!ch) co_return TunnelConnectResult::failed;
-                channel_ = std::move(*ch);
-                ready_ = true;
-                co_return TunnelConnectResult::connected;
+                channel_ = std::move(*ch); ready_ = true; co_return TunnelConnectResult::connected;
             }
-            auto connect(io::endpoint ep) -> capy::task<TunnelConnectResult> {
-                return connect_until(ep, session_.started + std::chrono::milliseconds(profile_.timeout));
-            }
-            auto packet_transport() const noexcept -> net::PacketTransport {
-                return {net::PacketTransportKind::framed, {}, false};
-            }
+            auto connect(io::endpoint ep) -> capy::task<TunnelConnectResult> { return connect_until(ep, session_.started + std::chrono::milliseconds(profile_.timeout)); }
+            auto packet_transport() const noexcept -> net::PacketTransport { return {net::PacketTransportKind::framed, {}, false}; }
             auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
                 if (canceled_ || session_.closed || Clock::now() >= deadline)
                     co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
-                if (auto st = co_await ensure_connected(deadline); st != TunnelConnectResult::connected)
-                    co_return st;
-                assoc_=worker_->client().open_udp();
+                if (auto st = co_await ensure_connected(deadline); st != TunnelConnectResult::connected) co_return st;
+                assoc_ = worker_->client().open_udp();
                 if (!assoc_) co_return TunnelConnectResult::failed;
-                ready_ = true;
-                co_return TunnelConnectResult::connected;
+                ready_ = true; co_return TunnelConnectResult::connected;
             }
             auto has_uot() const noexcept -> bool { return false; }
             auto connect_uot() -> capy::task<TunnelConnectResult> { co_return TunnelConnectResult::failed; }
@@ -338,19 +340,16 @@ namespace relay {
                 if (assoc_) {
                     auto frame = net::parse_datagram({}, {}, bytes);
                     if (frame.status != net::DatagramStatus::accepted || frame.consumed != bytes.size()) co_return false;
-                    tuic::TargetAddress target;
-                    target.port = frame.destination.port;
+                    udp_tx_target_.port = frame.destination.port;
                     if (frame.destination.family == net::ProxyAddressFamily::ipv4) {
-                        target.type = tuic::AddressType::ipv4;
-                        std::copy_n(frame.destination.bytes.begin(), 4, target.address.begin());
+                        udp_tx_target_.type = tuic::AddressType::ipv4; std::memcpy(udp_tx_target_.address.data(), frame.destination.bytes.data(), 4);
                     } else if (frame.destination.family == net::ProxyAddressFamily::ipv6) {
-                        target.type = tuic::AddressType::ipv6;
-                        std::copy_n(frame.destination.bytes.begin(), 16, target.address.begin());
+                        udp_tx_target_.type = tuic::AddressType::ipv6; std::memcpy(udp_tx_target_.address.data(), frame.destination.bytes.data(), 16);
                     } else {
-                        target.type = tuic::AddressType::domain;
-                        target.domain.assign(reinterpret_cast<char const*>(frame.destination.bytes.data()), frame.destination.length);
+                        udp_tx_target_.type = tuic::AddressType::domain;
+                        udp_tx_target_.domain.assign(reinterpret_cast<char const*>(frame.destination.bytes.data()), frame.destination.length);
                     }
-                    bool ok = worker_->client().send_udp(*assoc_, target, frame.payload);
+                    bool ok = worker_->client().send_udp(*assoc_, udp_tx_target_, frame.payload);
                     if (ok) session_.touched = Clock::now();
                     co_return ok;
                 }
@@ -365,28 +364,34 @@ namespace relay {
                     for (;;) {
                         if (udp_reply_off_ < udp_reply_.size()) {
                             auto n = std::min(bytes.size(), udp_reply_.size() - udp_reply_off_);
-                            std::copy_n(udp_reply_.begin() + static_cast<std::ptrdiff_t>(udp_reply_off_), n, bytes.begin());
+                            std::memcpy(bytes.data(), udp_reply_.data() + udp_reply_off_, n);
                             udp_reply_off_ += n;
                             if (udp_reply_off_ == udp_reply_.size()) { udp_reply_.clear(); udp_reply_off_ = 0; }
-                            session_.touched = Clock::now();
-                            co_return n;
+                            session_.touched = Clock::now(); co_return n;
                         }
-                        auto pkt=co_await worker_->client().wait_udp(Clock::now()+std::chrono::seconds(300),assoc_);
+                        auto pkt = co_await worker_->client().wait_udp(Clock::now() + std::chrono::seconds(300), assoc_);
                         if (!pkt || canceled_ || !assoc_) co_return std::unexpected("TUIC UDP session closed");
                         net::ProxyAddress addr{};
-                        addr.port = pkt->destination.port;
-                        if (pkt->destination.type == tuic::AddressType::ipv4) {
-                            addr.family = net::ProxyAddressFamily::ipv4; addr.length = 4;
-                            std::copy_n(pkt->destination.address.begin(), 4, addr.bytes.begin());
-                        } else if (pkt->destination.type == tuic::AddressType::ipv6) {
-                            addr.family = net::ProxyAddressFamily::ipv6; addr.length = 16;
-                            std::copy_n(pkt->destination.address.begin(), 16, addr.bytes.begin());
-                        } else if (pkt->destination.type == tuic::AddressType::domain && pkt->destination.domain.size() <= addr.bytes.size()) {
-                            addr.family = net::ProxyAddressFamily::domain; addr.length = static_cast<std::uint8_t>(pkt->destination.domain.size());
-                            std::ranges::copy(pkt->destination.domain, addr.bytes.begin());
-                        } else continue;
-                        auto framed = net::encode_datagram({}, addr, pkt->payload);
-                        if (framed) { udp_reply_ = std::move(*framed); udp_reply_off_ = 0; }
+                        if (!to_proxy_address(pkt->destination, addr)) continue;
+                        auto total = uot_frame_size(addr, pkt->payload.size());
+                        if (!total) continue;
+                        if (*total <= bytes.size()) {
+                            std::size_t written = write_uot_frame(bytes.data(), addr, pkt->payload);
+                            while (auto const* peek = worker_->client().peek_udp(assoc_)) {
+                                net::ProxyAddress next_addr{};
+                                if (!to_proxy_address(peek->destination, next_addr)) { (void)worker_->client().take_udp(assoc_); continue; }
+                                auto next_total = uot_frame_size(next_addr, peek->payload.size());
+                                if (!next_total) { (void)worker_->client().take_udp(assoc_); continue; }
+                                if (*next_total > bytes.size() - written) break;
+                                auto next_pkt = worker_->client().take_udp(assoc_);
+                                if (!next_pkt) break;
+                                written += write_uot_frame(bytes.data() + written, next_addr, next_pkt->payload);
+                            }
+                            session_.touched = Clock::now(); co_return written;
+                        }
+                        udp_reply_.resize(*total);
+                        (void)write_uot_frame(udp_reply_.data(), addr, pkt->payload);
+                        udp_reply_off_ = 0;
                     }
                 }
                 auto n = co_await channel_->read(bytes);
@@ -396,13 +401,11 @@ namespace relay {
             auto close_output() -> capy::task<bool> { co_return ready_ && channel_ && co_await channel_->close_output(); }
             auto upload() -> capy::task<bool> {
                 if (!ready_ || canceled_ || !channel_) co_return false;
-                co_return co_await net::stream_relay::upload(net::ByteRelayAdapter{
-                    session_.client, *channel_, [this] { session_.touched = Clock::now(); }, relay_local_, session_.traffic_delivery()});
+                co_return co_await net::stream_relay::upload(net::ByteRelayAdapter{session_.client, *channel_, [this] { session_.touched = Clock::now(); }, relay_local_, session_.traffic_delivery()});
             }
             auto download() -> capy::task<bool> {
                 if (!ready_ || canceled_ || !channel_) co_return false;
-                co_return co_await net::stream_relay::download(net::ByteRelayAdapter{
-                    session_.client, *channel_, [this] { session_.touched = Clock::now(); }, relay_local_, session_.traffic_delivery()});
+                co_return co_await net::stream_relay::download(net::ByteRelayAdapter{session_.client, *channel_, [this] { session_.touched = Clock::now(); }, relay_local_, session_.traffic_delivery()});
             }
         };
     }
@@ -461,34 +464,30 @@ namespace relay {
             for (auto const& slot : borrowed->workers) if (slot && &slot->context == &env.context) return false;
             auto slot = std::ranges::find_if(borrowed->workers, [](auto const& w) { return !w; });
             auto w = std::make_shared<TuicWorker>(env.context, *borrowed->client, binding);
-            if (slot != borrowed->workers.end()) *slot = std::move(w);
-            else borrowed->workers.push_back(std::move(w));
+            if (slot != borrowed->workers.end()) *slot = std::move(w); else borrowed->workers.push_back(std::move(w));
+            borrowed->workers_epoch.fetch_add(1, std::memory_order_release);
             return true;
         };
         factory.stop_context = [borrowed](io::io_context& ctx) noexcept {
             std::shared_ptr<TuicWorker> w;
-            { std::lock_guard lock(borrowed->mutex); w = worker_slot(*borrowed, ctx); }
+            { std::lock_guard lock(borrowed->mutex); w = worker_slot(*borrowed, ctx); if (w) borrowed->workers_epoch.fetch_add(1, std::memory_order_release); }
             if (w) w->stop();
         };
         factory.reap_context = [borrowed](io::io_context& ctx) noexcept {
             std::shared_ptr<TuicWorker> w;
-            { std::lock_guard lock(borrowed->mutex); w = worker_slot(*borrowed, ctx); }
-            if (w && w->current) {
-                w->retire_when_idle = true;
-                if (!w->active_tunnels && !w->starting) w->stop();
-            }
+            { std::lock_guard lock(borrowed->mutex); w = worker_slot(*borrowed, ctx); if (w) borrowed->workers_epoch.fetch_add(1, std::memory_order_release); }
+            if (w && w->current) { w->retire_when_idle = true; if (!w->active_tunnels && !w->starting) w->stop(); }
         };
         factory.quiesced_context = [borrowed](io::io_context& ctx) noexcept {
             std::lock_guard lock(borrowed->mutex);
-            for (auto const& slot : borrowed->workers)
-                if (slot && &slot->context == &ctx && !slot->drained()) return false;
+            for (auto const& slot : borrowed->workers) if (slot && &slot->context == &ctx && !slot->drained()) return false;
             return true;
         };
         factory.finish_context = [borrowed](io::io_context& ctx) noexcept {
             std::shared_ptr<TuicWorker> removed;
             std::lock_guard lock(borrowed->mutex);
             for (auto& slot : borrowed->workers)
-                if (slot && &slot->context == &ctx) { removed = std::move(slot); break; }
+                if (slot && &slot->context == &ctx) { removed = std::move(slot); borrowed->workers_epoch.fetch_add(1, std::memory_order_release); break; }
         };
         return factory;
     }
