@@ -381,19 +381,39 @@ class NexusClientDatabase internal constructor(
         fun inMemory(
             dbFile: File? = null,
             userVersion: Int = NexusClientSchema.SCHEMA_VERSION,
-        ): NexusClientDatabase = NexusClientDatabase(InMemorySqlExecutor(dbFile, userVersion))
+            preexistingObjectsOnV0: Collection<String> = emptyList(),
+            existingTablesOnV2: Set<String> = NexusClientSchema.REQUIRED_V2_TABLES,
+            deferValidation: Boolean = false,
+        ): NexusClientDatabase = NexusClientDatabase(
+            InMemorySqlExecutor(
+                dbFile = dbFile,
+                userVersion = userVersion,
+                preexistingObjectsOnV0 = preexistingObjectsOnV0,
+                existingTablesOnV2 = existingTablesOnV2,
+                deferValidation = deferValidation,
+            ),
+        )
 
         internal fun containsForbiddenSyncSecret(rawJson: String): Boolean {
             val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return false
-            fun scan(obj: JSONObject, depth: Int): Boolean {
-                if (depth > 4) return false
-                if (obj.optString("webdav_password", "").isNotEmpty() ||
-                    obj.optString("sync_passphrase", "").isNotEmpty()
-                ) return true
-                val keys = obj.keys()
-                while (keys.hasNext()) {
-                    val child = obj.optJSONObject(keys.next())
-                    if (child != null && scan(child, depth + 1)) return true
+            fun scan(node: Any?, depth: Int): Boolean {
+                if (depth > 6 || node == null) return false
+                when (node) {
+                    is JSONObject -> {
+                        if (node.optString("webdav_password", "").isNotEmpty() ||
+                            node.optString("sync_passphrase", "").isNotEmpty() ||
+                            node.optString("lan_password", "").isNotEmpty()
+                        ) return true
+                        val keys = node.keys()
+                        while (keys.hasNext()) {
+                            if (scan(node.opt(keys.next()), depth + 1)) return true
+                        }
+                    }
+                    is JSONArray -> {
+                        for (i in 0 until node.length()) {
+                            if (scan(node.opt(i), depth + 1)) return true
+                        }
+                    }
                 }
                 return false
             }

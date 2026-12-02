@@ -14,6 +14,7 @@ import org.nexus.android.bridge.model.ShareLinkParser
 import org.nexus.android.bridge.profile.SecretFileIO
 import org.nexus.android.bridge.workspace.AndroidHostConfig
 import org.nexus.android.bridge.workspace.AndroidHostConfigStore
+import org.nexus.android.bridge.workspace.ClientDatabaseSchemaException
 import org.nexus.android.bridge.workspace.ComposeResult
 import org.nexus.android.bridge.workspace.HostRuntimeAction
 import org.nexus.android.bridge.workspace.NexusClientDatabase
@@ -67,6 +68,11 @@ class WorkspaceCoordinator(
     @Volatile
     private var lastReloadRestartReasons: List<String> = emptyList()
 
+    @Volatile
+    internal var storageBlockReason: String = ""
+
+    val isStorageBlocked: Boolean get() = storageBlockReason.isNotBlank()
+
     fun clearPendingRestart() {
         lastReloadRestartRequired = false
         lastReloadRestartReasons = emptyList()
@@ -90,40 +96,51 @@ class WorkspaceCoordinator(
     }
 
     suspend fun loadInitialState(): WorkspaceUiState = withContext(Dispatchers.IO) {
-        val doc = workspaceStore.loadOrInit()
-        val host = hostMutex.withLock { hostStore.load(socketPaths) }
-        val telemetry = telemetryStore.load()
-        val storageInfo = if (storagePaths != null) {
-            StorageInfoUi(
-                dataPath = storagePaths.dataDir.absolutePath,
-                cachePath = storagePaths.cacheDir.absolutePath,
-                logsPath = storagePaths.logsDir.absolutePath,
-                usage = storagePaths.computeUsage(),
+        try {
+            val doc = workspaceStore.loadOrInit()
+            val host = hostMutex.withLock { hostStore.load(socketPaths) }
+            val telemetry = telemetryStore.load()
+            storageBlockReason = ""
+            val storageInfo = if (storagePaths != null) {
+                StorageInfoUi(
+                    dataPath = storagePaths.dataDir.absolutePath,
+                    cachePath = storagePaths.cacheDir.absolutePath,
+                    logsPath = storagePaths.logsDir.absolutePath,
+                    usage = storagePaths.computeUsage(),
+                )
+            } else {
+                StorageInfoUi(
+                    dataPath = dataDir.absolutePath,
+                    cachePath = socketPaths.cacheDir.absolutePath,
+                    logsPath = socketPaths.logsDir.absolutePath,
+                )
+            }
+            WorkspaceUiState(
+                document = doc,
+                host = host,
+                outboundMode = telemetry.outboundMode,
+                selectorTag = lastCompose.selectorTag,
+                selectorMembers = lastCompose.selectorMembers,
+                storageInfo = storageInfo,
+                runtimeHealth = RuntimeHealthUi(
+                    restartRequired = lastReloadRestartRequired,
+                    restartReasons = lastReloadRestartReasons,
+                ),
             )
-        } else {
-            StorageInfoUi(
-                dataPath = dataDir.absolutePath,
-                cachePath = socketPaths.cacheDir.absolutePath,
-                logsPath = socketPaths.logsDir.absolutePath,
-            )
+        } catch (err: ClientDatabaseSchemaException) {
+            recordStorageError(err)
+            blockedState()
         }
-        WorkspaceUiState(
-            document = doc,
-            host = host,
-            outboundMode = telemetry.outboundMode,
-            selectorTag = lastCompose.selectorTag,
-            selectorMembers = lastCompose.selectorMembers,
-            storageInfo = storageInfo,
-            runtimeHealth = RuntimeHealthUi(
-                restartRequired = lastReloadRestartRequired,
-                restartReasons = lastReloadRestartReasons,
-            ),
-        )
     }
 
     suspend fun composeForLaunch(): ComposeResult = withContext(Dispatchers.IO) {
+        if (isStorageBlocked) return@withContext ComposeResult(ok = false, errors = listOf(storageBlockReason))
         composeMutex.withLock {
-            val doc = workspaceStore.loadOrInit()
+            val doc = try {
+                workspaceStore.loadOrInit()
+            } catch (err: ClientDatabaseSchemaException) {
+                return@withLock ComposeResult(ok = false, errors = listOf(recordStorageError(err)))
+            }
             val composeWsFile = socketPaths.composeWorkspaceFile
             val composeHostFile = socketPaths.composeHostFile
             try {
@@ -151,6 +168,8 @@ class WorkspaceCoordinator(
                         emitKdlFile = socketPaths.composedConfigFile,
                     ).also { if (it.ok) lastCompose = it }
                 }
+            } catch (err: ClientDatabaseSchemaException) {
+                ComposeResult(ok = false, errors = listOf(recordStorageError(err)))
             } finally {
                 WorkspaceSyncBridge.wipeAndDelete(composeWsFile)
                 WorkspaceSyncBridge.wipeAndDelete(composeHostFile)
@@ -158,16 +177,12 @@ class WorkspaceCoordinator(
         }
     }
 
-    /**
-     * 1ms hot-select via `PUT /v1/groups/{tag}` on BOTH VPN/TUN and Proxy-Only modes,
-     * persisting `selected_target` to SQLite `groups` immediately.
-     */
     suspend fun selectGroupTarget(
         groupId: String,
         targetId: String,
         running: Boolean,
         onRestartNeeded: () -> Unit = {},
-    ): Pair<WorkspaceUiState, String> {
+    ): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
         val doc = withContext(Dispatchers.IO) { workspaceStore.loadOrInit() }
         val group = doc.groups.firstOrNull { it.id == groupId || it.tag == groupId }
             ?: doc.canonicalProxyGroup()
@@ -182,38 +197,35 @@ class WorkspaceCoordinator(
         if (running && targetTag.isNotBlank()) {
             val reply = controlClient.selectOutbound(group.tag, targetTag)
             if (reply.ok) {
-                return loadInitialState() to "已切换 · $targetLabel"
+                return@guardWorkspaceMutation loadInitialState() to "已切换 · $targetLabel"
             }
             val compose = composeForLaunch()
             if (compose.ok) {
                 val reload = performReload()
                 if (!reload.ok) onRestartNeeded()
-                return loadInitialState() to "已切换 · $targetLabel"
+                return@guardWorkspaceMutation loadInitialState() to "已切换 · $targetLabel"
             }
-            return loadInitialState() to "切换失败: ${compose.errors.firstOrNull() ?: "校验未通过"}"
+            return@guardWorkspaceMutation loadInitialState() to "切换失败: ${compose.errors.firstOrNull() ?: "校验未通过"}"
         }
-        return loadInitialState() to "已选中 · $targetLabel"
+        loadInitialState() to "已选中 · $targetLabel"
     }
 
-    /**
-     * Persists a live selection triggered from `/v1/groups` cards (where group & member are Core tags).
-     */
-    suspend fun persistLiveGroupSelection(groupTag: String, memberTag: String): WorkspaceUiState {
+    suspend fun persistLiveGroupSelection(groupTag: String, memberTag: String): WorkspaceUiState = guardWorkspaceState {
         withContext(Dispatchers.IO) {
             val doc = workspaceStore.loadOrInit()
             val group = doc.groups.firstOrNull { it.tag == groupTag || it.id == groupTag } ?: return@withContext
             val targetId = if (memberTag == "--auto") "" else WorkspaceComposer.resolveIdFromTag(memberTag, doc)
             workspaceStore.updateGroupSelectedTarget(group.id, targetId)
         }
-        return loadInitialState()
+        loadInitialState()
     }
 
-    suspend fun importShareUri(uri: String, running: Boolean): Pair<WorkspaceUiState, String> {
+    suspend fun importShareUri(uri: String, running: Boolean): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
         val lines = SecretFileIO.decodeSubscriptionLines(uri).ifEmpty { listOf(uri.trim()) }
         val parsedList = lines.mapNotNull { ShareLinkParser.parse(it).getOrNull() }
         if (parsedList.isEmpty()) {
             val singleErr = ShareLinkParser.parse(uri).exceptionOrNull()?.message ?: "链接无效"
-            return loadInitialState() to "解析失败: $singleErr"
+            return@guardWorkspaceMutation loadInitialState() to "解析失败: $singleErr"
         }
         val (lastItem, addedCount) = withContext(Dispatchers.IO) {
             val doc = workspaceStore.loadOrInit()
@@ -235,14 +247,14 @@ class WorkspaceCoordinator(
         }
         if (running) reloadCurrentRunning()
         val msg = if (addedCount > 1) "已导入 $addedCount 个节点" else "已导入 · ${lastItem.displayName}"
-        return loadInitialState() to msg
+        loadInitialState() to msg
     }
 
     suspend fun saveOutbound(
         outbound: WorkspaceOutbound,
         isEdit: Boolean,
         running: Boolean,
-    ): Pair<WorkspaceUiState, String> {
+    ): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
         val savedItem = withContext(Dispatchers.IO) {
             val doc = workspaceStore.loadOrInit()
             if (outbound.detourTarget.isNotBlank() && doc.hasDetourCycle(outbound.id, outbound.detourTarget)) {
@@ -275,12 +287,12 @@ class WorkspaceCoordinator(
             }
             workspaceStore.save(doc.copy(outbounds = nextList, groups = nextGroups))
             resolved
-        } ?: return loadInitialState() to "前置代理存在环路"
+        } ?: return@guardWorkspaceMutation loadInitialState() to "前置代理存在环路"
         if (running) reloadCurrentRunning()
-        return loadInitialState() to "已保存 · ${savedItem.displayName}"
+        loadInitialState() to "已保存 · ${savedItem.displayName}"
     }
 
-    suspend fun deleteOutbound(outboundId: String, running: Boolean): Pair<WorkspaceUiState, String> {
+    suspend fun deleteOutbound(outboundId: String, running: Boolean): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
         withContext(Dispatchers.IO) {
             val doc = workspaceStore.loadOrInit()
             val nextOutbounds = doc.outbounds.filterNot { it.id == outboundId }.map { ob ->
@@ -296,10 +308,10 @@ class WorkspaceCoordinator(
             workspaceStore.save(doc.copy(outbounds = nextOutbounds, groups = nextGroups))
         }
         if (running) reloadCurrentRunning()
-        return loadInitialState() to "已删除节点"
+        loadInitialState() to "已删除节点"
     }
 
-    suspend fun toggleOutboundPin(outboundId: String): Pair<WorkspaceUiState, String> {
+    suspend fun toggleOutboundPin(outboundId: String): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
         val nextPin = withContext(Dispatchers.IO) {
             val doc = workspaceStore.loadOrInit()
             val target = doc.outbounds.firstOrNull { it.id == outboundId } ?: return@withContext false
@@ -307,7 +319,7 @@ class WorkspaceCoordinator(
             db.setOutboundPinned(outboundId, pinned)
             pinned
         }
-        return loadInitialState() to if (nextPin) "已置顶" else "已取消置顶"
+        loadInitialState() to if (nextPin) "已置顶" else "已取消置顶"
     }
 
     suspend fun addAndRefreshSubscription(
@@ -315,7 +327,7 @@ class WorkspaceCoordinator(
         url: String,
         kind: SubscriptionKind = SubscriptionKind.NODE_LIST,
         running: Boolean,
-    ): Pair<WorkspaceUiState, String> {
+    ): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
         val sub = withContext(Dispatchers.IO) {
             val doc = workspaceStore.loadOrInit()
             val id = WorkspaceStore.makeUniqueId(name.ifBlank { "sub" }, doc.subscriptions.map { it.id }.toSet())
@@ -329,10 +341,10 @@ class WorkspaceCoordinator(
             workspaceStore.save(doc.copy(subscriptions = doc.subscriptions + created))
             created
         }
-        return refreshSubscription(sub.id, running)
+        refreshSubscription(sub.id, running)
     }
 
-    suspend fun refreshSubscription(subId: String, running: Boolean): Pair<WorkspaceUiState, String> {
+    suspend fun refreshSubscription(subId: String, running: Boolean): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
         val (changed, msg) = withContext(Dispatchers.IO) {
             val doc = workspaceStore.loadOrInit()
             val sub = doc.subscriptions.firstOrNull { it.id == subId }
@@ -408,14 +420,14 @@ class WorkspaceCoordinator(
             }.getOrElse { err -> false to "订阅拉取失败: ${err.message}" }
         }
         if (running && changed) reloadCurrentRunning()
-        return loadInitialState() to msg
+        loadInitialState() to msg
     }
 
     suspend fun mutateHost(
         running: Boolean = false,
         onRestartNeeded: (() -> Unit)? = null,
         transform: (AndroidHostConfig) -> AndroidHostConfig,
-    ): Pair<WorkspaceUiState, String> {
+    ): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
         val (action, notice) = withContext(Dispatchers.IO) {
             hostMutex.withLock {
                 val prev = hostStore.load(socketPaths)
@@ -425,8 +437,8 @@ class WorkspaceCoordinator(
                 AndroidHostConfig.classifyRuntimeAction(prev, bound) to warn
             }
         }
-        if (!running) return loadInitialState() to (notice ?: "设置已保存")
-        return when (action) {
+        if (!running) return@guardWorkspaceMutation loadInitialState() to (notice ?: "设置已保存")
+        when (action) {
             HostRuntimeAction.NONE -> loadInitialState() to (notice ?: "已生效")
             HostRuntimeAction.RELOAD_CORE -> {
                 val compose = composeForLaunch()

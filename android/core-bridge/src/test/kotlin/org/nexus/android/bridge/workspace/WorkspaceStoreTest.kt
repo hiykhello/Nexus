@@ -165,19 +165,23 @@ class WorkspaceStoreTest {
         assertEquals("xtls-rprx-vision", item.node.flow)
         assertEquals("abc123", item.node.tls.realityPublicKey)
 
-        // Fail-closed on unsupported schema_version (1, 0, 3, or missing)
-        assertThrows(IllegalArgumentException::class.java) {
-            WorkspaceJsonCodec.decode("""{"schema_version": 1, "profiles": []}""")
+        // Fail-closed on unsupported, absent, null, string, float, or non-integer schema_version (P3A-M5)
+        listOf(
+            """{"schema_version": 1, "profiles": []}""",
+            """{"schema_version": 3}""",
+            """{"schema_version": 0}""",
+            """{"outbounds": []}""",
+            """{"schema_version": null, "outbounds": []}""",
+            """{"schema_version": "2", "outbounds": []}""",
+            """{"schema_version": 2.0, "outbounds": []}""",
+            """{"schema_version": 2.5, "outbounds": []}""",
+            """{"schema_version": true, "outbounds": []}""",
+        ).forEach { badJson ->
+            assertThrows("Expected rejection for $badJson", IllegalArgumentException::class.java) {
+                WorkspaceJsonCodec.decode(badJson)
+            }
         }
-        assertThrows(IllegalArgumentException::class.java) {
-            WorkspaceJsonCodec.decode("""{"schema_version": 3}""")
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            WorkspaceJsonCodec.decode("""{"schema_version": 0}""")
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            WorkspaceJsonCodec.decode("""{"outbounds": []}""")
-        }
+        assertEquals(2, WorkspaceJsonCodec.decode("""{"schema_version": 2}""").schemaVersion)
     }
 
     @Test

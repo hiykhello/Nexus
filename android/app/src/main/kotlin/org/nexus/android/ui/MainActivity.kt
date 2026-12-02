@@ -97,6 +97,10 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             if (uri == null) return@registerForActivityResult
             ioScope.launch {
+                if (workspaceCoordinator.isStorageBlocked) {
+                    backupFeedback.tryEmit(null to "存储已锁定 · ${workspaceCoordinator.storageBlockReason}")
+                    return@launch
+                }
                 val msg = runCatching {
                     val json = workspaceCoordinator.workspaceStore.exportPortableJson()
                     contentResolver.openOutputStream(uri)?.use { out ->
@@ -112,6 +116,10 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@registerForActivityResult
             ioScope.launch {
+                if (workspaceCoordinator.isStorageBlocked) {
+                    backupFeedback.tryEmit(null to "存储已锁定 · ${workspaceCoordinator.storageBlockReason}")
+                    return@launch
+                }
                 val res = runCatching {
                     val raw = contentResolver.openInputStream(uri)?.use { input ->
                         String(SecretFileIO.readBoundedBytes(input, 8 * 1024 * 1024), Charsets.UTF_8)
@@ -175,7 +183,9 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 val initial = workspaceCoordinator.loadInitialState()
                 applyWorkspace(initial)
-                if (!socketPaths.composedConfigFile.isFile && initial.hasAnyOutbound) {
+                if (initial.isStorageBlocked) {
+                    externalToast = initial.storageError
+                } else if (!socketPaths.composedConfigFile.isFile && initial.hasAnyOutbound) {
                     workspaceCoordinator.composeForLaunch()
                 }
             }
@@ -223,6 +233,10 @@ class MainActivity : ComponentActivity() {
                         workspaceCoordinator.clearPendingRestart()
                         val state = workspaceCoordinator.loadInitialState()
                         applyWorkspace(state)
+                        if (state.isStorageBlocked) {
+                            composeLaunchError = state.storageError
+                            return@launch
+                        }
                         val composed = workspaceCoordinator.composeForLaunch()
                         if (!composed.ok || !socketPaths.composedConfigFile.isFile) {
                             composeLaunchError = composed.errors.firstOrNull() ?: "配置生成失败"
@@ -305,9 +319,13 @@ class MainActivity : ComponentActivity() {
                             scope.launch {
                                 composeLaunchError = ""
                                 workspaceCoordinator.clearPendingRestart()
-                                withContext(Dispatchers.IO) { workspaceCoordinator.telemetryStore.clearUnexpectedCrash() }
                                 val latest = workspaceCoordinator.loadInitialState()
                                 applyWorkspace(latest)
+                                if (latest.isStorageBlocked) {
+                                    composeLaunchError = latest.storageError
+                                    return@launch
+                                }
+                                withContext(Dispatchers.IO) { runCatching { workspaceCoordinator.telemetryStore.clearUnexpectedCrash() } }
                                 val composed = workspaceCoordinator.composeForLaunch()
                                 if (!composed.ok || !socketPaths.composedConfigFile.isFile) {
                                     composeLaunchError = composed.errors.firstOrNull() ?: "配置生成失败"

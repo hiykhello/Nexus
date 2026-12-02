@@ -106,6 +106,29 @@ internal fun NexusAdaptiveShell(
 }
 
 /**
+ * Compact top-level error bar rendered when SQLite client DB schema validation fails.
+ */
+@Composable
+internal fun StorageErrorTopBar(message: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(10.dp),
+    ) {
+        Text(
+            text = "存储锁定 · $message",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/**
  * Compact top-level Raw Config bar rendered ONLY when `active_config_mode == "raw_config:<id>"`.
  * Zero trace in normal Workspace mode.
  */

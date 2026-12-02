@@ -13,6 +13,7 @@ import org.nexus.android.bridge.vpn.NexusVpnService
 import org.nexus.android.bridge.workspace.AndroidHostConfig
 import org.nexus.android.bridge.workspace.AndroidHostConfigStore
 import org.nexus.android.bridge.workspace.AndroidRunMode
+import org.nexus.android.bridge.workspace.ClientDatabaseSchemaException
 import org.nexus.android.bridge.workspace.NexusClientDatabase
 import org.nexus.android.bridge.workspace.TelemetryStore
 import org.nexus.android.bridge.workspace.WorkspaceComposer
@@ -124,6 +125,8 @@ class BootReceiver : BroadcastReceiver() {
                             .putExtra(NexusVpnService.EXTRA_FAKE_IPV6_POOL, fakeIpv6),
                     )
                 }
+            } catch (_: ClientDatabaseSchemaException) {
+                return@execute
             } finally {
                 pendingResult.finish()
             }

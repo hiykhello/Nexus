@@ -7,6 +7,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.nexus.android.bridge.ipc.NexusControlClient
+import org.nexus.android.bridge.model.AndroidStoragePaths
 import org.nexus.android.bridge.model.EndpointParser
 import org.nexus.android.bridge.vpn.ScreenStateMonitor
 import java.io.File
@@ -315,5 +316,121 @@ class AndroidHostConfigAndComposerTest {
                 base.copy(android = base.android.copy(appendHttpProxy = true, enableHttp = false)),
             ),
         )
+    }
+
+    @Test
+    fun lanPasswordSurvivesSaveToCoreHostFileAndLoopbackStaysUnauthenticatedWhenAllowLanFalse() {
+        val dir = Files.createTempDirectory("nexus-lan-auth-test").toFile()
+        try {
+            val storage = AndroidStoragePaths(
+                filesDir = File(dir, "files"),
+                cacheRootDir = File(dir, "cache"),
+                noBackupDir = File(dir, "nobackup"),
+            )
+            storage.ensureDirectories()
+            val socketPaths = storage.runtimeSockets()
+            val db = NexusClientDatabase.inMemory(storage.dbFile)
+            val store = AndroidHostConfigStore(storage.hostConfigFile, db, storage.syncSecretsFile)
+
+            // HIGH #3: save() -> writeCoreHostFile() MUST preserve lanPassword via 0600 secret store
+            val lanCfg = AndroidHostConfig(
+                android = AndroidHostSection(
+                    runMode = AndroidRunMode.PROXY_ONLY,
+                    enableLocalProxy = true,
+                    localListen = "127.0.0.1:10808",
+                    enableHttp = true,
+                    httpListen = "127.0.0.1:10809",
+                    allowLan = true,
+                    lanUsername = "lanuser",
+                    lanPassword = "lan-secret-password",
+                ),
+            )
+            store.save(lanCfg)
+            val storedKv = db.getHostKv(NexusClientDatabase.KV_ANDROID_HOST_CONFIG).orEmpty()
+            assertFalse("lan_password must NEVER enter SQLite host_kv", storedKv.contains("lan-secret-password"))
+            assertTrue("0600 secret store must hold lan_password", store.secretFile.isFile)
+            assertEquals("lan-secret-password", store.load(socketPaths).android.lanPassword)
+
+            val coreFile = File(dir, "core-host.json")
+            store.writeCoreHostFile(coreFile, socketPaths)
+            val coreRoot = JSONObject(coreFile.readText(Charsets.UTF_8))
+            val lanInbs = coreRoot.getJSONArray("inbounds")
+            assertEquals(2, lanInbs.length())
+            for (i in 0 until lanInbs.length()) {
+                val inb = lanInbs.getJSONObject(i)
+                assertTrue(inb.getBoolean("allow_lan"))
+                assertEquals("lanuser", inb.getString("username"))
+                assertEquals("lan-secret-password", inb.getString("password"))
+            }
+
+            // P3A-M1: Loopback listeners MUST NOT carry username/password when allowLan == false
+            val loopbackCfg = lanCfg.copy(
+                android = lanCfg.android.copy(
+                    allowLan = false,
+                    enableSocks = true,
+                    socksListen = "[::1]:10806",
+                ),
+            )
+            store.save(loopbackCfg)
+            store.writeCoreHostFile(coreFile, socketPaths)
+            val loopInbs = JSONObject(coreFile.readText(Charsets.UTF_8)).getJSONArray("inbounds")
+            assertEquals(3, loopInbs.length())
+            for (i in 0 until loopInbs.length()) {
+                val inb = loopInbs.getJSONObject(i)
+                assertFalse(inb.getBoolean("allow_lan"))
+                assertFalse("Loopback inbound must not have username when allowLan=false", inb.has("username"))
+                assertFalse("Loopback inbound must not have password when allowLan=false", inb.has("password"))
+            }
+
+            // Non-loopback bind STILL receives LAN credentials even when allowLan == false
+            val wildcardCfg = loopbackCfg.copy(
+                android = loopbackCfg.android.copy(localListen = "0.0.0.0:10808"),
+            )
+            val wildInbs = JSONObject(wildcardCfg.toCoreJson()).getJSONArray("inbounds")
+            assertEquals("lanuser", wildInbs.getJSONObject(0).getString("username"))
+            assertEquals("lan-secret-password", wildInbs.getJSONObject(0).getString("password"))
+            assertFalse(wildInbs.getJSONObject(1).has("username"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun explicitCoreValidInboundsRoundTripFaithfullyAndRejectInvalidMtu() {
+        val raw = """
+            {
+              "schema_version": 2,
+              "platform": "android",
+              "inbounds": [
+                {"tag": "corp-mixed", "type": "mixed", "listen": "127.0.0.1:8888"},
+                {"tag": "lan-in", "type": "socks5", "listen": "0.0.0.0:1080", "username": "u1", "password": "p1"},
+                {"tag": "tun-custom", "type": "tun", "interface_name": "tun9", "device_mode": "gvisor", "mtu": 1420, "endpoint_independent_nat": false}
+              ]
+            }
+        """.trimIndent()
+        val parsed = AndroidHostConfig.fromJson(raw)
+        assertEquals(3, parsed.inbounds.size)
+        assertEquals("corp-mixed", parsed.inbounds[0].tag)
+        assertTrue(parsed.inbounds[0].enabled)
+        assertEquals("p1", parsed.inbounds[1].password)
+        assertEquals("gvisor", parsed.inbounds[2].deviceMode)
+        assertEquals(false, parsed.inbounds[2].endpointIndependentNat)
+
+        val roundTrip = AndroidHostConfig.fromJson(parsed.toJson(includeSecrets = true))
+        assertEquals(parsed.inbounds, roundTrip.inbounds)
+
+        val coreRoot = JSONObject(parsed.toCoreJson())
+        val coreInbs = coreRoot.getJSONArray("inbounds")
+        assertEquals(3, coreInbs.length())
+        assertEquals("corp-mixed", coreInbs.getJSONObject(0).getString("tag"))
+        assertEquals("p1", coreInbs.getJSONObject(1).getString("password"))
+        assertEquals("gvisor", coreInbs.getJSONObject(2).getString("device_mode"))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidHostConfig.fromJson("""{"schema_version":2,"inbounds":[{"tag":"t","type":"tun","mtu":-1}]}""")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidHostConfig.fromJson("""{"schema_version":2,"inbounds":[{"tag":"t","type":"tun","mtu":70000}]}""")
+        }
     }
 }

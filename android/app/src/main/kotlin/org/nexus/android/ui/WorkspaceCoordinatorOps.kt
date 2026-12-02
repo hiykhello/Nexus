@@ -24,7 +24,7 @@ suspend fun WorkspaceCoordinator.saveGroup(
     group: WorkspaceGroup,
     isEdit: Boolean,
     running: Boolean,
-): Pair<WorkspaceUiState, String> {
+): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     val savedGroup = withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         val exists = isEdit && doc.groups.any { it.id == group.id }
@@ -52,15 +52,15 @@ suspend fun WorkspaceCoordinator.saveGroup(
         resolved
     }
     if (running) reloadCurrentRunning()
-    return loadInitialState() to "已保存 · ${savedGroup.displayName}"
+    loadInitialState() to "已保存 · ${savedGroup.displayName}"
 }
 
 suspend fun WorkspaceCoordinator.deleteGroup(
     groupId: String,
     running: Boolean,
-): Pair<WorkspaceUiState, String> {
+): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     if (groupId == WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID) {
-        return loadInitialState() to "默认组不可删除"
+        return@guardWorkspaceMutation loadInitialState() to "默认组不可删除"
     }
     withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
@@ -79,14 +79,14 @@ suspend fun WorkspaceCoordinator.deleteGroup(
         workspaceStore.save(doc.copy(groups = nextGroups, routingSchemes = nextSchemes))
     }
     if (running) reloadCurrentRunning()
-    return loadInitialState() to "已删除策略组"
+    loadInitialState() to "已删除策略组"
 }
 
 suspend fun WorkspaceCoordinator.saveSubscription(
     sub: SubscriptionItem,
     fetchNow: Boolean,
     running: Boolean,
-): Pair<WorkspaceUiState, String> {
+): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     val savedSub = withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         val existing = doc.subscriptions.firstOrNull { it.id == sub.id }
@@ -105,16 +105,16 @@ suspend fun WorkspaceCoordinator.saveSubscription(
         resolved
     }
     if (fetchNow && savedSub.url.isNotBlank()) {
-        return refreshSubscription(savedSub.id, running)
+        return@guardWorkspaceMutation refreshSubscription(savedSub.id, running)
     }
     if (running) reloadCurrentRunning()
-    return loadInitialState() to "已保存 · ${savedSub.displayName}"
+    loadInitialState() to "已保存 · ${savedSub.displayName}"
 }
 
 suspend fun WorkspaceCoordinator.deleteSubscription(
     subId: String,
     running: Boolean,
-): Pair<WorkspaceUiState, String> {
+): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         val nextSubs = doc.subscriptions.filterNot { it.id == subId }
@@ -149,14 +149,14 @@ suspend fun WorkspaceCoordinator.deleteSubscription(
         )
     }
     if (running) reloadCurrentRunning()
-    return loadInitialState() to "已删除订阅"
+    loadInitialState() to "已删除订阅"
 }
 
-suspend fun WorkspaceCoordinator.refreshAllSubscriptions(running: Boolean): Pair<WorkspaceUiState, String> {
+suspend fun WorkspaceCoordinator.refreshAllSubscriptions(running: Boolean): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     val subs = withContext(Dispatchers.IO) {
         workspaceStore.loadOrInit().subscriptions.filter { it.enabled && it.url.isNotBlank() }
     }
-    if (subs.isEmpty()) return loadInitialState() to "无可用订阅"
+    if (subs.isEmpty()) return@guardWorkspaceMutation loadInitialState() to "无可用订阅"
     var okCount = 0
     var lastMsg = ""
     for (sub in subs) {
@@ -166,17 +166,13 @@ suspend fun WorkspaceCoordinator.refreshAllSubscriptions(running: Boolean): Pair
     }
     if (running && okCount > 0) reloadCurrentRunning()
     val summary = if (okCount > 0) "已更新 $okCount/${subs.size} 订阅" else lastMsg.ifBlank { "更新失败" }
-    return loadInitialState() to summary
+    loadInitialState() to summary
 }
 
-/**
- * Selects a Routing Scheme, automatically resetting Core outbound mode -> `rule`
- * (keeping Routing Scheme orthogonal to `Rule | Global | Direct`) and hot-reloading.
- */
 suspend fun WorkspaceCoordinator.selectRoutingScheme(
     schemeId: String,
     running: Boolean,
-): Pair<WorkspaceUiState, String> {
+): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     val schemeName = withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         val found = doc.routingSchemes.firstOrNull { it.id == schemeId } ?: return@withContext ""
@@ -184,12 +180,12 @@ suspend fun WorkspaceCoordinator.selectRoutingScheme(
         telemetryStore.setOutboundMode("rule")
         found.name
     }
-    if (schemeName.isEmpty()) return loadInitialState() to "未找到方案"
+    if (schemeName.isEmpty()) return@guardWorkspaceMutation loadInitialState() to "未找到方案"
     if (running) {
         reloadCurrentRunning()
         controlClient.setOutboundMode("rule", WorkspaceDefaults.CANONICAL_PROXY_GROUP_TAG)
     }
-    return loadInitialState() to "方案 · $schemeName"
+    loadInitialState() to "方案 · $schemeName"
 }
 
 suspend fun WorkspaceCoordinator.createRoutingScheme(
@@ -197,7 +193,7 @@ suspend fun WorkspaceCoordinator.createRoutingScheme(
     domainStrategy: String,
     defaultTarget: String,
     running: Boolean,
-): Pair<WorkspaceUiState, String> {
+): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     val cleanName = name.trim().ifBlank { "新方案" }
     withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
@@ -220,13 +216,13 @@ suspend fun WorkspaceCoordinator.createRoutingScheme(
         reloadCurrentRunning()
         controlClient.setOutboundMode("rule", WorkspaceDefaults.CANONICAL_PROXY_GROUP_TAG)
     }
-    return loadInitialState() to "已新建 · $cleanName"
+    loadInitialState() to "已新建 · $cleanName"
 }
 
 suspend fun WorkspaceCoordinator.duplicateRoutingScheme(
     schemeId: String,
     running: Boolean,
-): Pair<WorkspaceUiState, String> {
+): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     val copyName = withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         val src = doc.routingSchemes.firstOrNull { it.id == schemeId } ?: return@withContext ""
@@ -236,15 +232,15 @@ suspend fun WorkspaceCoordinator.duplicateRoutingScheme(
         telemetryStore.setOutboundMode("rule")
         dup.name
     }
-    if (copyName.isEmpty()) return loadInitialState() to "复制失败"
+    if (copyName.isEmpty()) return@guardWorkspaceMutation loadInitialState() to "复制失败"
     if (running) reloadCurrentRunning()
-    return loadInitialState() to "已复制 · $copyName"
+    loadInitialState() to "已复制 · $copyName"
 }
 
 suspend fun WorkspaceCoordinator.deleteRoutingScheme(
     schemeId: String,
     running: Boolean,
-): Pair<WorkspaceUiState, String> {
+): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     val deleted = withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         if (doc.routingSchemes.size <= 1) return@withContext false
@@ -253,9 +249,9 @@ suspend fun WorkspaceCoordinator.deleteRoutingScheme(
         workspaceStore.save(doc.copy(routingSchemes = next, activeRoutingSchemeId = nextActive))
         true
     }
-    if (!deleted) return loadInitialState() to "至少保留一个方案"
+    if (!deleted) return@guardWorkspaceMutation loadInitialState() to "至少保留一个方案"
     if (running) reloadCurrentRunning()
-    return loadInitialState() to "已删除方案"
+    loadInitialState() to "已删除方案"
 }
 
 suspend fun WorkspaceCoordinator.updateRoutingScheme(
@@ -263,7 +259,7 @@ suspend fun WorkspaceCoordinator.updateRoutingScheme(
     domainStrategy: String,
     defaultTarget: String,
     running: Boolean,
-): Pair<WorkspaceUiState, String> {
+): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         val next = doc.routingSchemes.map { sc ->
@@ -277,10 +273,10 @@ suspend fun WorkspaceCoordinator.updateRoutingScheme(
         workspaceStore.save(doc.copy(routingSchemes = next))
     }
     if (running) reloadCurrentRunning()
-    return loadInitialState() to "方案已保存"
+    loadInitialState() to "方案已保存"
 }
 
-suspend fun WorkspaceCoordinator.addRoutingRule(rule: RoutingRuleItem, running: Boolean): Pair<WorkspaceUiState, String> {
+suspend fun WorkspaceCoordinator.addRoutingRule(rule: RoutingRuleItem, running: Boolean): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         val active = doc.activeRoutingScheme()
@@ -290,10 +286,10 @@ suspend fun WorkspaceCoordinator.addRoutingRule(rule: RoutingRuleItem, running: 
         workspaceStore.save(doc.copy(routingSchemes = next))
     }
     if (running) reloadCurrentRunning()
-    return loadInitialState() to "已添加规则"
+    loadInitialState() to "已添加规则"
 }
 
-suspend fun WorkspaceCoordinator.toggleRoutingRule(ruleId: String, enabled: Boolean, running: Boolean): Pair<WorkspaceUiState, String> {
+suspend fun WorkspaceCoordinator.toggleRoutingRule(ruleId: String, enabled: Boolean, running: Boolean): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         val active = doc.activeRoutingScheme()
@@ -305,10 +301,10 @@ suspend fun WorkspaceCoordinator.toggleRoutingRule(ruleId: String, enabled: Bool
         workspaceStore.save(doc.copy(routingSchemes = next))
     }
     if (running) reloadCurrentRunning()
-    return loadInitialState() to if (enabled) "已启用规则" else "已停用规则"
+    loadInitialState() to if (enabled) "已启用规则" else "已停用规则"
 }
 
-suspend fun WorkspaceCoordinator.deleteRoutingRule(ruleId: String, running: Boolean): Pair<WorkspaceUiState, String> {
+suspend fun WorkspaceCoordinator.deleteRoutingRule(ruleId: String, running: Boolean): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         val active = doc.activeRoutingScheme()
@@ -318,45 +314,45 @@ suspend fun WorkspaceCoordinator.deleteRoutingRule(ruleId: String, running: Bool
         workspaceStore.save(doc.copy(routingSchemes = next))
     }
     if (running) reloadCurrentRunning()
-    return loadInitialState() to "已删除规则"
+    loadInitialState() to "已删除规则"
 }
 
-suspend fun WorkspaceCoordinator.saveRuleSetAsset(asset: RuleSetAsset, running: Boolean): Pair<WorkspaceUiState, String> {
+suspend fun WorkspaceCoordinator.saveRuleSetAsset(asset: RuleSetAsset, running: Boolean): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     val tag = asset.tag.trim()
-    if (tag.isEmpty()) return loadInitialState() to "标签不能为空"
+    if (tag.isEmpty()) return@guardWorkspaceMutation loadInitialState() to "标签不能为空"
     withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         val filtered = doc.ruleSets.filterNot { it.tag == tag }
         workspaceStore.save(doc.copy(ruleSets = filtered + asset.copy(tag = tag)))
     }
     if (running) reloadCurrentRunning()
-    return loadInitialState() to "已保存 · @$tag"
+    loadInitialState() to "已保存 · @$tag"
 }
 
-suspend fun WorkspaceCoordinator.deleteRuleSetAsset(tag: String, running: Boolean): Pair<WorkspaceUiState, String> {
+suspend fun WorkspaceCoordinator.deleteRuleSetAsset(tag: String, running: Boolean): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         workspaceStore.save(doc.copy(ruleSets = doc.ruleSets.filterNot { it.tag == tag }))
     }
     if (running) reloadCurrentRunning()
-    return loadInitialState() to "已删除 · @$tag"
+    loadInitialState() to "已删除 · @$tag"
 }
 
-suspend fun WorkspaceCoordinator.updateDns(dns: DnsConfig, running: Boolean): Pair<WorkspaceUiState, String> {
+suspend fun WorkspaceCoordinator.updateDns(dns: DnsConfig, running: Boolean): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         workspaceStore.save(doc.copy(dns = dns))
     }
     if (running) reloadCurrentRunning()
-    return loadInitialState() to "DNS 已保存"
+    loadInitialState() to "DNS 已保存"
 }
 
 suspend fun WorkspaceCoordinator.saveRawConfig(
     rawConfig: RawConfigItem,
     isEdit: Boolean,
     running: Boolean,
-): Pair<WorkspaceUiState, String> {
-    if (rawConfig.kdl.isBlank()) return loadInitialState() to "配置内容为空"
+): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
+    if (rawConfig.kdl.isBlank()) return@guardWorkspaceMutation loadInitialState() to "配置内容为空"
     val saved = withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         val exists = isEdit && doc.rawConfigs.any { it.id == rawConfig.id }
@@ -374,10 +370,10 @@ suspend fun WorkspaceCoordinator.saveRawConfig(
         resolved
     }
     if (running && workspaceStore.loadOrInit().activeRawConfigId == saved.id) reloadCurrentRunning()
-    return loadInitialState() to "已保存 · ${saved.displayName}"
+    loadInitialState() to "已保存 · ${saved.displayName}"
 }
 
-suspend fun WorkspaceCoordinator.deleteRawConfig(rawId: String, running: Boolean): Pair<WorkspaceUiState, String> {
+suspend fun WorkspaceCoordinator.deleteRawConfig(rawId: String, running: Boolean): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     val wasActive = withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         val active = doc.activeRawConfigId == rawId
@@ -386,42 +382,42 @@ suspend fun WorkspaceCoordinator.deleteRawConfig(rawId: String, running: Boolean
         active
     }
     if (running && wasActive) reloadCurrentRunning()
-    return loadInitialState() to "已删除配置"
+    loadInitialState() to "已删除配置"
 }
 
-suspend fun WorkspaceCoordinator.activateRawConfig(rawId: String, running: Boolean): Pair<WorkspaceUiState, String> {
+suspend fun WorkspaceCoordinator.activateRawConfig(rawId: String, running: Boolean): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     val prevMode = withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         if (doc.rawConfigs.none { it.id == rawId }) return@withContext null
         val prev = doc.activeConfigMode
         workspaceStore.save(doc.copy(activeConfigMode = WorkspaceDocument.rawConfigMode(rawId)))
         prev
-    } ?: return loadInitialState() to "未找到配置"
+    } ?: return@guardWorkspaceMutation loadInitialState() to "未找到配置"
     val compose = composeForLaunch()
     if (!compose.ok) {
         withContext(Dispatchers.IO) {
             val doc = workspaceStore.loadOrInit()
             workspaceStore.save(doc.copy(activeConfigMode = prevMode), bumpRevision = false)
         }
-        return loadInitialState() to "校验失败: ${compose.errors.firstOrNull() ?: "格式无效"}"
+        return@guardWorkspaceMutation loadInitialState() to "校验失败: ${compose.errors.firstOrNull() ?: "格式无效"}"
     }
     if (running) performReload()
-    return loadInitialState() to "已启用原始配置"
+    loadInitialState() to "已启用原始配置"
 }
 
-suspend fun WorkspaceCoordinator.exitRawConfig(running: Boolean): Pair<WorkspaceUiState, String> {
+suspend fun WorkspaceCoordinator.exitRawConfig(running: Boolean): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     withContext(Dispatchers.IO) {
         val doc = workspaceStore.loadOrInit()
         workspaceStore.save(doc.copy(activeConfigMode = WorkspaceDocument.CONFIG_MODE_WORKSPACE))
     }
     if (running) reloadCurrentRunning()
-    return loadInitialState() to "已退出原始配置"
+    loadInitialState() to "已退出原始配置"
 }
 
 internal suspend fun WorkspaceCoordinator.switchOutboundMode(
     mode: String,
     running: Boolean,
-): Pair<WorkspaceUiState, String> {
+): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     withContext(Dispatchers.IO) { telemetryStore.setOutboundMode(mode) }
     val label = when (mode) {
         "global" -> "全局"
@@ -431,7 +427,7 @@ internal suspend fun WorkspaceCoordinator.switchOutboundMode(
     if (running) {
         controlClient.setOutboundMode(mode, WorkspaceDefaults.CANONICAL_PROXY_GROUP_TAG)
     }
-    return loadInitialState() to "模式 · $label"
+    loadInitialState() to "模式 · $label"
 }
 
 internal suspend fun WorkspaceCoordinator.clearCache(
@@ -447,7 +443,7 @@ internal suspend fun WorkspaceCoordinator.clearCache(
 internal suspend fun WorkspaceCoordinator.importPortableWorkspaceJson(
     raw: String,
     running: Boolean,
-): Pair<WorkspaceUiState, String> {
+): Pair<WorkspaceUiState, String> = guardWorkspaceMutation {
     val (ok, msg) = withContext(Dispatchers.IO) {
         runCatching {
             val imported = workspaceStore.importPortableJson(raw)
@@ -455,5 +451,5 @@ internal suspend fun WorkspaceCoordinator.importPortableWorkspaceJson(
         }.getOrElse { err -> false to "导入失败: ${err.message}" }
     }
     if (running && ok) reloadCurrentRunning()
-    return loadInitialState() to msg
+    loadInitialState() to msg
 }

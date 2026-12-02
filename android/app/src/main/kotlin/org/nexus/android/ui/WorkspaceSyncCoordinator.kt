@@ -30,6 +30,7 @@ class WorkspaceSyncCoordinator(
     private val backupDir = File(socketPaths.dataDir, "backups")
 
     suspend fun exportShareUri(targetId: String): Pair<String?, String> {
+        if (coordinator.isStorageBlocked) return null to "存储已锁定 · ${coordinator.storageBlockReason}"
         val tmpWs = File(socketPaths.runtimeDir, ".export-ws-${System.nanoTime()}.json")
         return try {
             withContext(Dispatchers.IO) { coordinator.workspaceStore.writeCoreInputFile(tmpWs) }
@@ -44,38 +45,40 @@ class WorkspaceSyncCoordinator(
         }
     }
 
-    suspend fun importShareUri(uri: String, running: Boolean): Pair<WorkspaceUiState, String> {
-        val tmpWs = File(socketPaths.runtimeDir, ".import-in-${System.nanoTime()}.json")
-        val tmpOut = File(socketPaths.runtimeDir, ".import-share-${System.nanoTime()}.json")
-        return try {
-            withContext(Dispatchers.IO) { coordinator.workspaceStore.writeCoreInputFile(tmpWs) }
-            val res = syncBridge.importShare(tmpWs, uri, outWorkspaceFile = tmpOut)
-            if (!res.ok) {
-                return coordinator.loadInitialState() to "导入失败: ${res.errors.firstOrNull() ?: "格式无效"}"
-            }
-            val importedJson = withContext(Dispatchers.IO) {
-                if (tmpOut.isFile) tmpOut.readText(Charsets.UTF_8) else res.workspaceJson
-            }
-            if (importedJson.isBlank()) {
-                return coordinator.loadInitialState() to "导入内容为空"
-            }
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    coordinator.workspaceStore.importPortableJson(importedJson)
+    suspend fun importShareUri(uri: String, running: Boolean): Pair<WorkspaceUiState, String> =
+        coordinator.guardWorkspaceMutation {
+            val tmpWs = File(socketPaths.runtimeDir, ".import-in-${System.nanoTime()}.json")
+            val tmpOut = File(socketPaths.runtimeDir, ".import-share-${System.nanoTime()}.json")
+            try {
+                withContext(Dispatchers.IO) { coordinator.workspaceStore.writeCoreInputFile(tmpWs) }
+                val res = syncBridge.importShare(tmpWs, uri, outWorkspaceFile = tmpOut)
+                if (!res.ok) {
+                    return@guardWorkspaceMutation coordinator.loadInitialState() to "导入失败: ${res.errors.firstOrNull() ?: "格式无效"}"
                 }
-            }.getOrElse { err ->
-                return coordinator.loadInitialState() to "解析失败: ${err.message ?: err.javaClass.simpleName}"
+                val importedJson = withContext(Dispatchers.IO) {
+                    if (tmpOut.isFile) tmpOut.readText(Charsets.UTF_8) else res.workspaceJson
+                }
+                if (importedJson.isBlank()) {
+                    return@guardWorkspaceMutation coordinator.loadInitialState() to "导入内容为空"
+                }
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        coordinator.workspaceStore.importPortableJson(importedJson)
+                    }
+                }.getOrElse { err ->
+                    return@guardWorkspaceMutation coordinator.loadInitialState() to "解析失败: ${err.message ?: err.javaClass.simpleName}"
+                }
+                if (running) coordinator.reloadCurrentRunning()
+                coordinator.loadInitialState() to "已导入 ${res.importedIds.size} 项"
+            } finally {
+                WorkspaceSyncBridge.wipeAndDelete(tmpWs)
+                WorkspaceSyncBridge.wipeAndDelete(tmpOut)
             }
-            if (running) coordinator.reloadCurrentRunning()
-            coordinator.loadInitialState() to "已导入 ${res.importedIds.size} 项"
-        } finally {
-            WorkspaceSyncBridge.wipeAndDelete(tmpWs)
-            WorkspaceSyncBridge.wipeAndDelete(tmpOut)
         }
-    }
 
     suspend fun pushWebDav(forceOverwrite: Boolean): Triple<WorkspaceUiState, SyncConflictUi?, String> {
         val state = coordinator.loadInitialState()
+        if (state.isStorageBlocked) return Triple(state, null, "存储已锁定 · ${state.storageError}")
         val a = state.host.android
         if (a.webdavUrl.isBlank()) return Triple(state, null, "未填 WebDAV 地址")
         if (a.syncPassphrase.isBlank()) return Triple(state, null, "未设同步口令")
@@ -139,6 +142,7 @@ class WorkspaceSyncCoordinator(
         running: Boolean,
     ): Triple<WorkspaceUiState, SyncConflictUi?, String> {
         val state = coordinator.loadInitialState()
+        if (state.isStorageBlocked) return Triple(state, null, "存储已锁定 · ${state.storageError}")
         val a = state.host.android
         if (a.webdavUrl.isBlank()) return Triple(state, null, "未填 WebDAV 地址")
         if (a.syncPassphrase.isBlank()) return Triple(state, null, "未设同步口令")

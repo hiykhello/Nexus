@@ -3,12 +3,61 @@ package org.nexus.android.bridge.workspace
 import java.io.File
 
 /**
+ * Typed SQLite client database schema errors (subclasses of [IllegalStateException] for compatibility)
+ * caught cleanly at app startup to surface a diagnostic banner and block workspace mutations.
+ */
+open class ClientDatabaseSchemaException(message: String) : IllegalStateException(message)
+
+class UnsupportedDatabaseVersionException(
+    val actualVersion: Int,
+    val expectedVersion: Int = NexusClientSchema.SCHEMA_VERSION,
+    message: String = "Unsupported Nexus client database schema version $actualVersion (expected $expectedVersion)",
+) : ClientDatabaseSchemaException(message)
+
+class CorruptDatabaseSchemaException(
+    message: String,
+) : ClientDatabaseSchemaException(message)
+
+/**
  * Shared cross-platform SQLite 3 (WAL) Schema v2 constants (`PRAGMA user_version = 2`),
  * matching Core / Desktop / Apple Workspace v2 relational tables identically.
  */
 object NexusClientSchema {
     const val SCHEMA_VERSION = 2
     const val DEFAULT_DB_NAME = "nexus-client.db"
+
+    val REQUIRED_V2_TABLES: Set<String> = setOf(
+        "subscriptions",
+        "outbounds",
+        "outbound_payloads",
+        "groups",
+        "routing_schemes",
+        "raw_configs",
+        "workspace_meta",
+        "node_telemetry",
+        "traffic_ledger",
+        "host_kv",
+    )
+
+    fun verifyFreshUserVersionZero(existingObjects: Collection<String>) {
+        val unexpected = existingObjects.filterNot { name ->
+            name.startsWith("sqlite_", ignoreCase = true) || name.equals("android_metadata", ignoreCase = true)
+        }
+        if (unexpected.isNotEmpty()) {
+            throw CorruptDatabaseSchemaException(
+                "Corrupt or unversioned client database: user_version=0 with existing schema objects (${unexpected.joinToString(",")})",
+            )
+        }
+    }
+
+    fun verifyRequiredTables(existingTables: Set<String>) {
+        val missing = REQUIRED_V2_TABLES.filterNot { it in existingTables }
+        if (missing.isNotEmpty()) {
+            throw CorruptDatabaseSchemaException(
+                "Corrupt client database v2 schema: missing table(s) ${missing.sorted().joinToString(",")}",
+            )
+        }
+    }
 
     val PRAGMA_STATEMENTS: List<String> = listOf(
         "PRAGMA journal_mode=WAL",

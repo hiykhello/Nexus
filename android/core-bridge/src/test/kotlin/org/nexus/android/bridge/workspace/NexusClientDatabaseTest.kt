@@ -192,13 +192,34 @@ class NexusClientDatabaseTest {
             assertThrows(IllegalArgumentException::class.java) {
                 db.setHostKv("any_other_key", """{"sync_passphrase":"top-level-secret"}""")
             }
+            assertThrows(IllegalArgumentException::class.java) {
+                db.setHostKv("any_other_key", """{"android":{"lan_password":"lan-secret"}}""")
+            }
 
-            // Unsupported schema versions (both legacy v1 and future > 2) fail closed
-            assertThrows(IllegalStateException::class.java) {
+            // Unsupported schema versions (both legacy v1 and future > 2) fail closed with typed exception
+            val v1Err = assertThrows(UnsupportedDatabaseVersionException::class.java) {
                 NexusClientDatabase.inMemory(userVersion = 1)
             }
-            assertThrows(IllegalStateException::class.java) {
+            assertEquals(1, v1Err.actualVersion)
+            assertEquals(2, v1Err.expectedVersion)
+            val v3Err = assertThrows(UnsupportedDatabaseVersionException::class.java) {
                 NexusClientDatabase.inMemory(userVersion = 3)
+            }
+            assertEquals(3, v3Err.actualVersion)
+
+            // P3A-M2: user_version == 0 with existing non-internal objects fails closed (ignores sqlite_* & android_metadata)
+            assertThrows(CorruptDatabaseSchemaException::class.java) {
+                NexusClientDatabase.inMemory(userVersion = 0, preexistingObjectsOnV0 = listOf("legacy_profiles"))
+            }
+            // Fresh user_version == 0 with only android_metadata/sqlite_sequence initializes cleanly
+            NexusClientDatabase.inMemory(userVersion = 0, preexistingObjectsOnV0 = listOf("android_metadata", "sqlite_sequence")).close()
+
+            // P3A-M2: user_version == 2 with missing required v2 tables fails closed
+            assertThrows(CorruptDatabaseSchemaException::class.java) {
+                NexusClientDatabase.inMemory(
+                    userVersion = 2,
+                    existingTablesOnV2 = NexusClientSchema.REQUIRED_V2_TABLES - "outbound_payloads",
+                )
             }
 
             db.shrinkMemory()

@@ -10,9 +10,15 @@ import org.json.JSONObject
 internal object WorkspaceJsonDecoder {
     fun decode(rawJson: String): WorkspaceDocument {
         val root = JSONObject(rawJson)
-        val version = root.optInt("schema_version", -1)
-        require(version == WorkspaceDocument.SCHEMA_VERSION) {
-            "Unsupported workspace schema_version: $version (expected ${WorkspaceDocument.SCHEMA_VERSION})"
+        val rawVersion = if (root.has("schema_version") && !root.isNull("schema_version")) {
+            root.opt("schema_version")
+        } else {
+            null
+        }
+        val isStrictInt2 = (rawVersion is Int && rawVersion == WorkspaceDocument.SCHEMA_VERSION) ||
+            (rawVersion is Long && rawVersion == WorkspaceDocument.SCHEMA_VERSION.toLong())
+        require(isStrictInt2) {
+            "Unsupported workspace schema_version: $rawVersion (expected integer ${WorkspaceDocument.SCHEMA_VERSION})"
         }
         val outbounds = decodeArray(root.optJSONArray("outbounds")) { decodeOutbound(it) }
         val groups = decodeArray(root.optJSONArray("groups")) { decodeGroup(it) }

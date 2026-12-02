@@ -34,23 +34,32 @@ internal class AndroidSqliteExecutor(
             }
 
             override fun onCreate(db: SQLiteDatabase) {
+                val existingObjects = mutableListOf<String>()
+                db.rawQuery(
+                    "SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name != 'android_metadata'",
+                    null,
+                ).use { c ->
+                    while (c.moveToNext()) existingObjects.add(c.getString(0))
+                }
+                NexusClientSchema.verifyFreshUserVersionZero(existingObjects)
                 NexusClientSchema.DDL_STATEMENTS.forEach { db.execSQL(it) }
             }
 
             override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-                throw IllegalStateException(
-                    "Unsupported Nexus client database schema version $oldVersion (expected $newVersion)",
-                )
+                throw UnsupportedDatabaseVersionException(oldVersion, newVersion)
             }
 
             override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-                throw IllegalStateException(
-                    "Unsupported Nexus client database schema version $oldVersion (expected $newVersion)",
-                )
+                throw UnsupportedDatabaseVersionException(oldVersion, newVersion)
             }
 
             override fun onOpen(db: SQLiteDatabase) {
                 super.onOpen(db)
+                val existingTables = hashSetOf<String>()
+                db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table'", null).use { c ->
+                    while (c.moveToNext()) existingTables.add(c.getString(0))
+                }
+                NexusClientSchema.verifyRequiredTables(existingTables)
                 enforceDbPermissions0600()
             }
         }

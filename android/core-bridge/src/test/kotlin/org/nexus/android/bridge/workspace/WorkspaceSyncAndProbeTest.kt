@@ -115,6 +115,15 @@ class WorkspaceSyncAndProbeTest {
 
         val res = client.pushEnvelope(WebDavConfig("http://dav.example.com/nexus/"), sampleEnvelope(1L, "A"), 1L)
         assertTrue(res is SyncOutcome.Error)
+
+        // P3A-M6: Reject explicit legacy nexus-workspace-v1.enc WebDAV paths fail-closed
+        assertNull(WebDavSyncClient.validateWebDavUrl("https://dav.example.com/nexus/nexus-workspace-v1.enc"))
+        assertNull(WebDavSyncClient.validateWebDavUrl("https://dav.example.com/nexus/NEXUS-WORKSPACE-V1.ENC?token=abc"))
+        assertNull(WebDavSyncClient.resolveEnvelopeUrl("https://dav.example.com/nexus/nexus-workspace-v1.enc"))
+        val v1Push = client.pushEnvelope(WebDavConfig("https://dav.example.com/nexus/nexus-workspace-v1.enc"), sampleEnvelope(2L, "A"), 2L)
+        val v1Pull = client.pullEnvelope(WebDavConfig("https://dav.example.com/nexus/nexus-workspace-v1.enc"), localRevision = 1L)
+        assertTrue(v1Push is SyncOutcome.Error)
+        assertTrue(v1Pull is SyncOutcome.Error)
     }
 
     @Test

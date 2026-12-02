@@ -128,6 +128,7 @@ data class AndroidHostSection(
 data class AndroidHostConfig(
     val common: HostCommonConfig = HostCommonConfig(),
     val android: AndroidHostSection = AndroidHostSection(),
+    val inbounds: List<HostInboundConfig> = emptyList(),
 ) {
     fun boundToPaths(paths: RuntimeSocketPaths): AndroidHostConfig = copy(
         common = common.copy(
@@ -147,15 +148,26 @@ data class AndroidHostConfig(
     )
 
     fun toJson(indentSpaces: Int = 2, includeSecrets: Boolean = false): String =
-        encodeJson(indentSpaces = indentSpaces, includeSyncSecrets = includeSecrets, includeInboundAuth = includeSecrets)
+        encodeJson(
+            indentSpaces = indentSpaces,
+            includeSyncSecrets = includeSecrets,
+            includeInboundAuth = includeSecrets,
+            includeCanonicalInbounds = false,
+        )
 
     fun toCoreJson(indentSpaces: Int = 2): String =
-        encodeJson(indentSpaces = indentSpaces, includeSyncSecrets = false, includeInboundAuth = true)
+        encodeJson(
+            indentSpaces = indentSpaces,
+            includeSyncSecrets = false,
+            includeInboundAuth = true,
+            includeCanonicalInbounds = true,
+        )
 
     private fun encodeJson(
         indentSpaces: Int,
         includeSyncSecrets: Boolean,
         includeInboundAuth: Boolean,
+        includeCanonicalInbounds: Boolean,
     ): String {
         val root = JSONObject().apply {
             put("schema_version", HostCommonConfig.SCHEMA_VERSION)
@@ -176,7 +188,16 @@ data class AndroidHostConfig(
             put("auto_detect_interface", common.autoDetectInterface)
             put("find_process", common.findProcess)
             put("max_emitted_outbounds", common.maxEmittedOutbounds.coerceIn(1, 8192))
-            put("inbounds", AndroidHostInbounds.toJsonArray(android, includeAuthPassword = includeInboundAuth))
+            if (includeCanonicalInbounds || inbounds.isNotEmpty()) {
+                put(
+                    "inbounds",
+                    AndroidHostInbounds.toJsonArray(
+                        android = android,
+                        explicitInbounds = inbounds,
+                        includeAuthPassword = includeInboundAuth,
+                    ),
+                )
+            }
             put("android", JSONObject().apply {
                 put("run_mode", android.runMode.wire)
                 put("enable_local_proxy", android.enableLocalProxy)
@@ -231,10 +252,19 @@ data class AndroidHostConfig(
         fun fromJson(rawJson: String): AndroidHostConfig {
             val root = JSONObject(rawJson)
             if (root.has("schema_version")) {
-                val version = root.optInt("schema_version", -1)
-                require(version == HostCommonConfig.SCHEMA_VERSION) {
-                    "Unsupported AndroidHostConfig schema_version: $version (expected ${HostCommonConfig.SCHEMA_VERSION})"
+                val rawVer = if (root.isNull("schema_version")) null else root.opt("schema_version")
+                val strictInt2 = (rawVer is Int && rawVer == HostCommonConfig.SCHEMA_VERSION) ||
+                    (rawVer is Long && rawVer == HostCommonConfig.SCHEMA_VERSION.toLong())
+                require(strictInt2) {
+                    "Unsupported AndroidHostConfig schema_version: $rawVer (expected ${HostCommonConfig.SCHEMA_VERSION})"
                 }
+            }
+            val parsedInbounds = if (root.has("inbounds") && !root.isNull("inbounds")) {
+                val arr = root.optJSONArray("inbounds")
+                    ?: throw IllegalArgumentException("AndroidHostConfig inbounds must be a JSON array")
+                AndroidHostInbounds.decodeInbounds(arr)
+            } else {
+                emptyList()
             }
             val a = root.optJSONObject("android") ?: JSONObject()
             return AndroidHostConfig(
@@ -296,6 +326,7 @@ data class AndroidHostConfig(
                     lastSyncedEtag = a.optString("last_synced_etag", ""),
                     lastSyncedRevision = a.optLong("last_synced_revision", 0L).coerceAtLeast(0L),
                 ),
+                inbounds = parsedInbounds,
             )
         }
 
@@ -437,6 +468,7 @@ data class AndroidHostConfig(
                 pa.allowLan != na.allowLan ||
                 pa.lanUsername != na.lanUsername ||
                 pa.lanPassword != na.lanPassword ||
+                prev.inbounds != next.inbounds ||
                 pc.logLevel != nc.logLevel ||
                 pc.autoDetectInterface != nc.autoDetectInterface ||
                 pc.findProcess != nc.findProcess ||

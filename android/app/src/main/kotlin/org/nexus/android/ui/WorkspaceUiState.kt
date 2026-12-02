@@ -86,7 +86,11 @@ data class WorkspaceUiState(
     val isProbingUdp: Boolean = false,
     val udpProbeResult: UdpProbeResult? = null,
     val runtimeHealth: RuntimeHealthUi = RuntimeHealthUi(),
+    val storageError: String = "",
 ) {
+    val isStorageBlocked: Boolean
+        get() = storageError.isNotBlank()
+
     val activeSelectedTargetId: String
         get() = document.canonicalProxyGroup().selectedTarget
             .ifBlank { document.outbounds.firstOrNull()?.id.orEmpty() }

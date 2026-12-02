@@ -12,8 +12,15 @@ import java.util.concurrent.atomic.AtomicInteger
 internal class InMemorySqlExecutor(
     override val dbFile: File? = null,
     userVersion: Int = NexusClientSchema.SCHEMA_VERSION,
+    preexistingObjectsOnV0: Collection<String> = emptyList(),
+    existingTablesOnV2: Set<String> = NexusClientSchema.REQUIRED_V2_TABLES,
+    deferValidation: Boolean = false,
 ) : SqlExecutor {
     private val lock = Any()
+    private val configuredVersion = userVersion
+    private val configuredPreexistingObjects = preexistingObjectsOnV0.toList()
+    private val configuredTables = existingTablesOnV2.toSet()
+    private var schemaValidated = false
     private val outbounds = linkedMapOf<String, OutboundIndexRow>()
     private val outboundPayloads = linkedMapOf<String, String>()
     private val groups = linkedMapOf<String, GroupRow>()
@@ -30,11 +37,20 @@ internal class InMemorySqlExecutor(
     internal val shrinkCalls = AtomicInteger(0)
 
     init {
-        if (userVersion != NexusClientSchema.SCHEMA_VERSION) {
-            throw IllegalStateException(
-                "Unsupported Nexus client database schema version $userVersion (expected ${NexusClientSchema.SCHEMA_VERSION})",
-            )
+        if (!deferValidation) ensureSchemaValid()
+    }
+
+    private fun ensureSchemaValid() {
+        if (schemaValidated) return
+        when (configuredVersion) {
+            0 -> {
+                NexusClientSchema.verifyFreshUserVersionZero(configuredPreexistingObjects)
+                NexusClientSchema.verifyRequiredTables(configuredTables)
+            }
+            NexusClientSchema.SCHEMA_VERSION -> NexusClientSchema.verifyRequiredTables(configuredTables)
+            else -> throw UnsupportedDatabaseVersionException(configuredVersion, NexusClientSchema.SCHEMA_VERSION)
         }
+        schemaValidated = true
         touchDbFile0600()
     }
 
@@ -45,6 +61,7 @@ internal class InMemorySqlExecutor(
     }
 
     override fun <T> inTransaction(block: () -> T): T = synchronized(lock) {
+        ensureSchemaValid()
         val snapOb = LinkedHashMap(outbounds)
         val snapPayloads = LinkedHashMap(outboundPayloads)
         val snapGroups = LinkedHashMap(groups)
@@ -75,11 +92,13 @@ internal class InMemorySqlExecutor(
     }
 
     override fun <T> inReadTransaction(block: () -> T): T = synchronized(lock) {
+        ensureSchemaValid()
         readTransactions.incrementAndGet()
         block()
     }
 
     override fun hasWorkspaceData(): Boolean = synchronized(lock) {
+        ensureSchemaValid()
         workspaceMeta.isNotEmpty() || outbounds.isNotEmpty() || groups.isNotEmpty() ||
             subscriptions.isNotEmpty() || routingSchemes.isNotEmpty() || rawConfigs.isNotEmpty()
     }
@@ -226,9 +245,13 @@ internal class InMemorySqlExecutor(
             .sortedWith(compareBy<TrafficLedgerEntry> { it.bucketHour }.thenBy { it.outboundId })
     }
 
-    override fun getHostKv(key: String): String? = synchronized(lock) { hostKv[key] }
+    override fun getHostKv(key: String): String? = synchronized(lock) {
+        ensureSchemaValid()
+        hostKv[key]
+    }
 
     override fun setHostKv(key: String, valueJson: String) = synchronized(lock) {
+        ensureSchemaValid()
         hostKv[key] = valueJson
     }
 

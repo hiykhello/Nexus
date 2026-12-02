@@ -1,5 +1,6 @@
 package org.nexus.android.ui
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -7,8 +8,10 @@ import org.junit.Test
 import org.nexus.android.bridge.ipc.ComponentHealthSnapshot
 import org.nexus.android.bridge.ipc.LiveStatusSnapshot
 import org.nexus.android.bridge.ipc.RuntimeComponentsSnapshot
+import org.nexus.android.bridge.workspace.CorruptDatabaseSchemaException
 import org.nexus.android.bridge.workspace.NodeConfig
 import org.nexus.android.bridge.workspace.RawConfigItem
+import org.nexus.android.bridge.workspace.UnsupportedDatabaseVersionException
 import org.nexus.android.bridge.workspace.WorkspaceDefaults
 import org.nexus.android.bridge.workspace.WorkspaceDocument
 import org.nexus.android.bridge.workspace.WorkspaceOutbound
@@ -133,5 +136,68 @@ class WorkspaceCoordinatorTest {
         assertEquals(listOf("listeners", "tun"), merged.restartReasons)
         assertEquals("监听入站", formatRestartReasonLabel("listeners"))
         assertEquals("TUN 隧道", formatRestartReasonLabel("tun"))
+    }
+
+    @Test
+    fun unsupportedDatabaseVersionIsCaughtCleanlyAndBlocksMutationsWithoutCrash() = runBlocking {
+        // Verify formatting for both v1/v3+ and corrupt schema exceptions
+        val v1Msg = formatClientDbSchemaError(UnsupportedDatabaseVersionException(1, 2))
+        val v3Msg = formatClientDbSchemaError(UnsupportedDatabaseVersionException(3, 2))
+        val corruptMsg = formatClientDbSchemaError(CorruptDatabaseSchemaException("missing table"))
+        assertTrue(v1Msg.contains("v1") && v1Msg.contains("v2"))
+        assertTrue(v3Msg.contains("v3") && v3Msg.contains("v2"))
+        assertTrue(corruptMsg.isNotBlank())
+
+        // Verify startup load & subsequent mutations do NOT crash when DB version is unsupported
+        val dir = java.nio.file.Files.createTempDirectory("nexus-coord-badver").toFile()
+        try {
+            val storage = org.nexus.android.bridge.model.AndroidStoragePaths(
+                filesDir = java.io.File(dir, "files"),
+                cacheRootDir = java.io.File(dir, "cache"),
+                noBackupDir = java.io.File(dir, "nobackup"),
+            )
+            storage.ensureDirectories()
+            val sockets = storage.runtimeSockets()
+            val badDb = org.nexus.android.bridge.workspace.NexusClientDatabase.inMemory(
+                dbFile = storage.dbFile,
+                userVersion = 1,
+                deferValidation = true,
+            )
+            // Construct minimal stub Context via Proxy / reflection-free CoreProcessSupervisor?
+            // Note: CoreProcessSupervisor only dereferences context when starting core binary;
+            // we pass a minimal android.content.ContextWrapper(null) which works cleanly in JVM unit tests!
+            val stubCtx = android.content.ContextWrapper(null)
+            val coordinator = WorkspaceCoordinator(
+                dataDir = storage.dataDir,
+                socketPaths = sockets,
+                db = badDb,
+                supervisor = org.nexus.android.bridge.core.CoreProcessSupervisor(stubCtx),
+                controlClient = org.nexus.android.bridge.ipc.NexusControlClient(sockets.controlSocket.absolutePath),
+                storagePaths = storage,
+            )
+
+            val initial = coordinator.loadInitialState()
+            assertTrue("Startup load must block cleanly instead of crashing", initial.isStorageBlocked)
+            assertTrue(initial.storageError.contains("v1"))
+            assertTrue(coordinator.isStorageBlocked)
+
+            val (afterSave, saveMsg) = coordinator.saveOutbound(
+                WorkspaceOutbound(id = "n1", name = "ShouldBlock"),
+                isEdit = false,
+                running = false,
+            )
+            assertTrue(afterSave.isStorageBlocked)
+            assertTrue(saveMsg.contains("存储已锁定"))
+
+            val (afterHost, hostMsg) = coordinator.mutateHost { it }
+            assertTrue(afterHost.isStorageBlocked)
+            assertTrue(hostMsg.contains("存储已锁定"))
+
+            val composed = coordinator.composeForLaunch()
+            assertFalse(composed.ok)
+            assertTrue(composed.errors.isNotEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

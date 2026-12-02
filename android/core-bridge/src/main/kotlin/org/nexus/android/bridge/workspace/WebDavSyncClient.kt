@@ -70,6 +70,9 @@ class WebDavSyncClient {
         expectedEtag: String = "",
         forceOverwrite: Boolean = false,
     ): SyncOutcome = withContext(Dispatchers.IO) {
+        if (isLegacyV1Url(config.baseUrl)) {
+            return@withContext SyncOutcome.Error("不支持旧版 v1 同步目标，请改用目录或 nexus-workspace-v2.enc")
+        }
         val target = resolveEnvelopeUrl(config.baseUrl)
             ?: return@withContext SyncOutcome.Error("需使用 HTTPS 地址")
         val auth = buildBasicAuth(config.username, config.password)
@@ -165,6 +168,9 @@ class WebDavSyncClient {
         backupDir: File? = null,
         forceOverwrite: Boolean = false,
     ): SyncOutcome = withContext(Dispatchers.IO) {
+        if (isLegacyV1Url(config.baseUrl)) {
+            return@withContext SyncOutcome.Error("不支持旧版 v1 同步目标，请改用目录或 nexus-workspace-v2.enc")
+        }
         val targetV2 = resolveEnvelopeUrl(config.baseUrl)
             ?: return@withContext SyncOutcome.Error("需使用 HTTPS 地址")
         val auth = buildBasicAuth(config.username, config.password)
@@ -304,11 +310,20 @@ class WebDavSyncClient {
         private const val MAX_ENVELOPE_BYTES = 16 * 1024 * 1024
         private val backupSeq = AtomicLong(0L)
 
+        fun isLegacyV1Path(path: String): Boolean =
+            path.substringAfterLast('/').equals("nexus-workspace-v1.enc", ignoreCase = true)
+
+        fun isLegacyV1Url(raw: String): Boolean {
+            val parsed = runCatching { URL(raw.trim()) }.getOrNull() ?: return false
+            return isLegacyV1Path(parsed.path.orEmpty())
+        }
+
         fun validateWebDavUrl(raw: String): URL? {
             val trimmed = raw.trim()
             if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return null
             val parsed = runCatching { URL(trimmed) }.getOrNull() ?: return null
             if (parsed.host.isNullOrBlank()) return null
+            if (isLegacyV1Path(parsed.path.orEmpty())) return null
             val proto = parsed.protocol.lowercase()
             val loopback = parsed.host.lowercase() in setOf("127.0.0.1", "localhost", "::1", "[::1]")
             return if (proto == "https" || (proto == "http" && loopback)) parsed else null

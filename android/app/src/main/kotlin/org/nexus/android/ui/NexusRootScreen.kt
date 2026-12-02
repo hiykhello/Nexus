@@ -212,6 +212,9 @@ internal fun NexusRootScreen(
                             showQuickCommand = true
                         },
                     )
+                    if (workspaceState.isStorageBlocked && !showSplitTunnel) {
+                        StorageErrorTopBar(message = workspaceState.storageError)
+                    }
                     if (activeRaw != null && !showSplitTunnel) {
                         ActiveRawConfigTopBar(
                             name = activeRaw.displayName,
