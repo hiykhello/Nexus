@@ -403,7 +403,7 @@ control socket="/run/nexus/control.sock" \
 | `http-listen` | HTTP/1.1 + SSE + WebSocket 控制面监听地址（如 `"127.0.0.1:9090"` 或 `"[::1]:9090"`）。非回环地址强制要求 `bearer-token-file`。详见 [HTTP 控制面参考](../reference/control-api.md)。 |
 | `bearer-token-file` | 私有令牌文件路径（内容 `16..512` 字节，自动忽略末尾单个 `\n`）。 |
 | `metrics` | 布尔值；启用 `/metrics` OpenMetrics 端点（需 `metrics-openmetrics` 特性）。 |
-| `dashboard-root` | 留空或 `"embedded"` 托管内置预压缩 Web 控制台；设为绝对目录路径时托管自定义静态目录。 |
+| `dashboard-root` | 可选，默认关闭 Web UI（仅提供 `/v1/*`、`/metrics`、`/ssmapi/*`，非 API 路径返回 `404` JSON）；显式设为 `"embedded"` 时托管内置预压缩 Web 控制台（需启用 `control-http` 特性，否则启动 fail-closed）；设为绝对目录路径时托管自定义静态目录。 |
 | `cors-allow-origin` | 允许跨源访问的精确 Origin 白名单（支持属性或重复子节点声明多条）。 |
 
 ---

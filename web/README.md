@@ -1,7 +1,7 @@
 # Nexus Web Console
 
 Lightweight control-plane dashboard built with **pnpm + TypeScript 7 + Vite 8 + Lit + `@elelcode/lit-router`**.
-Static build artifacts (`web/dist/`) can be embedded directly into the Nexus Core binary (default when `control http-listen` is enabled) or served from a custom directory via `control dashboard-root="..."` with zero runtime Node dependency.
+Static build artifacts (`web/dist/`) can be embedded directly into the Nexus Core binary (enabled explicitly via `dashboard-root="embedded"`) or served from a custom directory via `control dashboard-root="/abs/path"` with zero runtime Node dependency.
 
 ## Features
 
@@ -31,11 +31,16 @@ python3 scripts/embed-web-dashboard.py
 
 ## Serving from Nexus Control Plane
 
-When `http-listen` is enabled without `dashboard-root` (or with `dashboard-root="embedded"`), Nexus automatically serves the built-in embedded Web Console. Pre-compressed embedded assets (such as the JavaScript bundle) are served with `Content-Encoding: gzip` and `Vary: Accept-Encoding` (compatible with all modern browsers and `curl --compressed`, with zero runtime `zlib` dependency in Core); requests whose `Accept-Encoding` header explicitly excludes `gzip` (e.g. `identity` or `gzip;q=0`) receive `406 Not Acceptable`. Specifying a custom directory path in `dashboard-root` overrides the embedded assets:
+Web UI hosting is **explicitly opted in** via `dashboard-root`:
+
+- Omitting `dashboard-root` exposes `/v1/*` (and `/metrics`/`/ssmapi` when enabled) only — requests to `/` return normal `404 Not Found` JSON (or `401 Unauthorized` when bearer auth is required).
+- Setting `dashboard-root="embedded"` serves the built-in `#embed` Web Console (requires the `control-http` build feature; builds without it, such as `control-http-json`, fail closed at startup). Pre-compressed embedded assets (such as the JavaScript bundle) are served with `Content-Encoding: gzip` and `Vary: Accept-Encoding` (compatible with all modern browsers and `curl --compressed`, with zero runtime `zlib` dependency in Core); requests whose `Accept-Encoding` header explicitly excludes `gzip` (e.g. `identity` or `gzip;q=0`) receive `406 Not Acceptable`.
+- Setting `dashboard-root="/path/to/web/dist"` serves an external static directory instead.
 
 ```kdl
-control http-listen="127.0.0.1:9090" bearer-token-file="/path/to/token" metrics=#true
-# Optional override with external static build directory:
+# Serve built-in embedded Web Console explicitly:
+control http-listen="127.0.0.1:9090" bearer-token-file="/path/to/token" dashboard-root="embedded" metrics=#true
+# Or serve an external static build directory:
 # control http-listen="127.0.0.1:9090" bearer-token-file="/path/to/token" dashboard-root="/path/to/web/dist" metrics=#true
 ```
 

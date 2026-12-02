@@ -8,6 +8,8 @@ export namespace control_api::http_detail {
     inline auto init_dashboard_root(std::string const& configured)
         -> std::expected<std::filesystem::path, std::string> {
         if (configured.empty()) return std::filesystem::path{};
+        if (configured == "embedded")
+            return std::unexpected("control dashboard-root=\"embedded\" is unavailable in this build");
         return std::unexpected("control web dashboard is unavailable in this build");
     }
 

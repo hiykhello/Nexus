@@ -28,7 +28,7 @@ HTTP 控制面默认关闭，需在主配置顶层 `control` 节点显式启用�
 | 功能 | 所需编译特性 | 配置字段 |
 | --- | --- | --- |
 | `/v1/*` JSON / SSE / `/v1/ws` | `control-http-json`（被 `control-http` 隐含） | `control http-listen="127.0.0.1:9090"` |
-| 内置嵌入式 Web 控制台 | `control-http` | `dashboard-root="embedded"`（默认）或自定义目录 |
+| 内置 / 自定义 Web 控制台 | `control-http` | 显式设置 `dashboard-root="embedded"` 或绝对目录路径（省略时不托管 Web UI） |
 | `/metrics` OpenMetrics 1.0.0 | `metrics-openmetrics` | `metrics=#true` |
 | `/ssmapi/*` SS-2022 用户管理 | `ssmapi` | `services { ssmapi enabled=#true prefix="/ssmapi" }` |
 
@@ -575,9 +575,10 @@ curl -sS http://127.0.0.1:9090/metrics \
 
 ## 12. 内置与自定义 Web 控制台 (`dashboard-root`)
 
-任何不属于 `/v1/*`、`/metrics` 或已启用 `ssmapi` 前缀的请求，将交由只读静态控制台处理器分发：
+Web 控制台为**显式启用**机制。仅当配置了 `dashboard-root` 时，不属于 `/v1/*`、`/metrics` 或已启用 `ssmapi` 前缀的请求才会交由只读静态控制台处理器分发：
 
-- **内置默认模式**：启用 `control-http` 特性且 `dashboard-root` 省略（`""`）或设为 `"embedded"` 时，直接托管通过 C++26 `#embed` 编译进核心二进制的预压缩 gzip 静态资源（零运行时外部依赖）。
-- **自定义目录模式**：将 `dashboard-root` 设为绝对目录路径时，优先从该目录托管；启动时校验可读性并禁止路径穿越、符号链接逃逸与点文件访问。
+- **默认关闭（省略 `dashboard-root`）**：仅配置 `http-listen` 而省略 `dashboard-root` 时，HTTP 控制面仅暴露 `/v1/*`（以及已启用的 `/metrics`、`/ssmapi/*`），**不会**隐式托管内置 Web 控制台；对 `/` 等非 API 路径返回常规 `404 Not Found` JSON（若启用了 `bearer-token-file` 且未携带有效令牌，先返回 `401 Unauthorized`）。
+- **内置嵌入式模式（`dashboard-root="embedded"`）**：显式设置 `dashboard-root="embedded"` 时，直接托管通过 C++26 `#embed` 编译进核心二进制的预压缩 gzip 静态资源（零运行时外部依赖）。若当前二进制未启用 `control-http` 特性（例如仅含 `control-http-json` 的精简客户端构建），启动阶段将 fail-closed 报错拒绝。
+- **自定义目录模式（`dashboard-root="/abs/path"`）**：将 `dashboard-root` 设为绝对目录路径时，从该目录托管静态资源；启动时校验可读性并禁止路径穿越、符号链接逃逸与点文件访问（未启用 `control-http` 特性时同样 fail-closed 拒绝）。
 - **只读与安全头**：仅允许 `GET` / `HEAD`（其余方法返回 `405 Method Not Allowed` + `Allow: GET, HEAD`）；无扩展名 SPA 路由回退至 `/index.html`。统一附带严格 `Content-Security-Policy`（`default-src 'self'; connect-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 `Referrer-Policy: no-referrer`。
 - **压缩协商**：内置资源以 `Content-Encoding: gzip` 与 `Vary: Accept-Encoding` 返回；若客户端显式拒绝 gzip（例如 `Accept-Encoding: identity` 或 `gzip;q=0`），服务端返回 `406 Not Acceptable`。

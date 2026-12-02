@@ -30,6 +30,7 @@ namespace control_api {
         Fd listen_fd;
         bool metrics_enabled = false;
         bool ssmapi_enabled = false;
+        bool dashboard_embedded = false;
         std::string ssmapi_prefix{"/ssmapi"};
         SsmApiBridge ssmapi;
         std::filesystem::path dashboard_root;
@@ -81,7 +82,7 @@ namespace control_api {
             if (!is_api) {
                 if (!dashboard_root.empty())
                     return serve_dashboard_request(dashboard_root, method, path);
-                if (has_embedded_dashboard())
+                if (dashboard_embedded)
                     return serve_embedded_dashboard_request(method, path, headers);
             }
             auto req_origin = extract_header_value(headers, "origin");
@@ -299,9 +300,15 @@ namespace control_api {
         impl->metrics_enabled = cfg.metrics;
         impl->cors_allow_origins = cfg.cors_allow_origins;
         if (!cfg.dashboard_root.empty()) {
-            auto root = init_dashboard_root(cfg.dashboard_root);
-            if (!root) return std::unexpected(std::move(root.error()));
-            impl->dashboard_root = std::move(*root);
+            if (cfg.dashboard_root == "embedded") {
+                if (!has_embedded_dashboard())
+                    return std::unexpected("control dashboard-root=\"embedded\" is unavailable in this build");
+                impl->dashboard_embedded = true;
+            } else {
+                auto root = init_dashboard_root(cfg.dashboard_root);
+                if (!root) return std::unexpected(std::move(root.error()));
+                impl->dashboard_root = std::move(*root);
+            }
         }
         if (!cfg.bearer_token_file.empty()) {
             auto secret = rulefile::read_private_file(cfg.bearer_token_file);

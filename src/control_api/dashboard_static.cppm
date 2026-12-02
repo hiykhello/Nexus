@@ -17,9 +17,18 @@ export namespace control_api::http_detail {
         bool immutable = false;
     };
 
+    inline auto has_embedded_dashboard() noexcept -> bool {
+        return control_api::embedded_dashboard_raw::kEntryCount > 0;
+    }
+
     inline auto init_dashboard_root(std::string const& configured)
         -> std::expected<std::filesystem::path, std::string> {
-        if (configured.empty() || configured == "embedded") return std::filesystem::path{};
+        if (configured.empty()) return std::filesystem::path{};
+        if (configured == "embedded") {
+            if (!has_embedded_dashboard())
+                return std::unexpected("control dashboard-root=\"embedded\" is unavailable in this build");
+            return std::filesystem::path{};
+        }
         std::error_code ec;
         auto canonical = std::filesystem::canonical(configured, ec);
         if (ec || !std::filesystem::is_directory(canonical, ec) || ec)
@@ -108,10 +117,6 @@ export namespace control_api::http_detail {
             "HTTP/1.1 405 Method Not Allowed\r\nAllow: GET, HEAD\r\nContent-Type: application/json\r\n"
             "Content-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n{}",
             body.size(), body);
-    }
-
-    inline auto has_embedded_dashboard() noexcept -> bool {
-        return control_api::embedded_dashboard_raw::kEntryCount > 0;
     }
 
     inline auto embedded_dashboard_asset_count() noexcept -> std::size_t {
