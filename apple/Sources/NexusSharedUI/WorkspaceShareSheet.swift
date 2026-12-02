@@ -2,8 +2,7 @@
 import Foundation
 import SwiftUI
 
-/// Idiomatic macOS/iOS share-link import modal wrapped in `NavigationStack` with
-/// `.cancellationAction`/`.confirmationAction`, `@FocusState`, and keyboard shortcuts.
+/// Idiomatic macOS/iOS share-link import modal wrapped in `NavigationStack`.
 internal struct ShareLinkImportSheet: View {
     @Binding var shareLinkInput: String
     let onCancel: () -> Void
@@ -17,27 +16,24 @@ internal struct ShareLinkImportSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
-                Text("支持 vless://、trojan://、anytls://、hy2://、tuic://、snell://、ss://、ssh://、naive+https://。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                TextField("粘贴分享链接…", text: $shareLinkInput)
+                TextField("粘贴节点链接…", text: $shareLinkInput)
                     .textFieldStyle(.roundedBorder)
                     .focused($isLinkFieldFocused)
                     .onSubmit {
                         if !trimmedInput.isEmpty { onImport(shareLinkInput) }
                     }
-                    .accessibilityLabel("节点分享链接")
+                    .accessibilityLabel("节点链接")
                 Spacer(minLength: 0)
             }
             .padding()
-            .navigationTitle("导入节点分享链接")
+            .navigationTitle("导入节点")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消", action: onCancel)
                         .keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("解析并保存") {
+                    Button("导入") {
                         onImport(shareLinkInput)
                     }
                     .keyboardShortcut(.defaultAction)
@@ -49,7 +45,7 @@ internal struct ShareLinkImportSheet: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 440, minHeight: 190)
+        .frame(minWidth: 420, minHeight: 150)
         #endif
     }
 }

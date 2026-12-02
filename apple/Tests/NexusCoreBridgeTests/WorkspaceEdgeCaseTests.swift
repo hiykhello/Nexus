@@ -63,7 +63,7 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
     func testWebDavFailClosedMetadataIfNoneMatchCreateAndETaglessDivergence() async throws {
         let env7 = makeEnvelope(revision: 7, device: "iPad")
         let hooks = EmbeddedCoreHooks(
-            version: { "0.1.0" },
+            version: { "0.2.0" },
             runArgs: { _ in 0 },
             checkConfig: { _ in 0 },
             requestStop: {},
@@ -74,17 +74,16 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
                 return (0, #"{"ok":true,"revision":7,"updated_at_ms":1700000000000,"envelope_sha256":"aa","warnings":[],"errors":[],"envelope_json":"\#(esc)"}"#, "")
             },
             openSync: { _, _ in
-                (0, #"{"ok":true,"revision":7,"updated_at_ms":1700000000000,"device_label":"iPad","warnings":[],"errors":[],"workspace_json":"{\"schema_version\":1,\"revision\":7}"}"#, "")
+                (0, #"{"ok":true,"source_schema_version":2,"revision":7,"updated_at_ms":1700000000000,"device_label":"iPad","warnings":[],"errors":[],"workspace_json":"{\"schema_version\":2,\"revision\":7}"}"#, "")
             }
         )
         let bridge = WorkspaceComposerBridge(hooks: hooks)
         let server = EdgeMockWebDav()
         let dav = WebDavSyncClient { req in await server.handle(req) }
 
-        // P2 #6: "." remote filename must be rejected.
         XCTAssertThrowsError(try WebDavSyncClient.resolveRemoteFileURL(config: WebDavSyncConfig(endpointURL: "https://dav.example.com/nexus/", remoteFileName: ".")))
 
-        // P1 #2a: ETag-less server where remote GET fails/corrupts MUST fail closed with .conflict (never overwrite!).
+        // ETag-less server where remote GET fails MUST fail closed with .conflict.
         await server.configure(exists: true, body: "corrupt-not-json", etag: "", getStatusOverride: 500)
         let staleCfg = WebDavSyncConfig(endpointURL: "http://127.0.0.1:8080/nexus/", username: "u", lastSyncedETag: "", lastSyncedRevision: 5)
         let failClosed = try await dav.pushEncryptedWorkspace(
@@ -96,7 +95,7 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
         )
         XCTAssertEqual(failClosed, .conflict(remoteRevision: 0, remoteDevice: "", remoteETag: ""))
 
-        // P1 #2b: Remote deleted -> !probe.exists with stale lastSyncedETag sends If-None-Match: * (NOT If-Match!).
+        // Remote deleted -> !probe.exists sends If-None-Match: * (NOT If-Match!).
         await server.configure(exists: false)
         let recreatedCfg = WebDavSyncConfig(endpointURL: "http://127.0.0.1:8080/nexus/", username: "u", lastSyncedETag: "\"deleted-old\"", lastSyncedRevision: 5)
         let created = try await dav.pushEncryptedWorkspace(
@@ -112,7 +111,7 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
         XCTAssertEqual(sentIfNoneMatch, "*")
         XCTAssertNil(sentIfMatch)
 
-        // P1 #2c: ETag-less pull 3-way divergence (base=r5, local=r6, remote=r7) MUST report .conflict!
+        // ETag-less pull 3-way divergence (base=r5, local=r6, remote=r7) MUST report .conflict.
         await server.configure(exists: true, body: env7, etag: "")
         let etaglessPull = try await dav.pullEncryptedWorkspace(
             localWorkspace: WorkspaceDocument(revision: 6),
@@ -127,28 +126,49 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
     func testComposerBridgeFailClosedOnNonZeroExitCodes() async throws {
         let env = makeEnvelope(revision: 2)
         let hooks = EmbeddedCoreHooks(
-            version: { "0.1.0" },
+            version: { "0.2.0" },
             runArgs: { _ in 0 },
             checkConfig: { _ in 0 },
             requestStop: {},
             requestReload: {},
             isRunning: { false },
+            upgradeWorkspace: { _, _ in (-2, #"{"ok":true,"workspace_json":"{}"}"#, "upgrade rc=-2") },
+            refreshSubscription: { _, _, _, _, _ in (-2, #"{"ok":true,"workspace_json":"{}"}"#, "refresh rc=-2") },
+            composeRawKdlOverride: { _, _, _, _, _ in (-2, #"{"ok":true,"kdl":""}"#, "raw rc=-2") },
             exportShare: { _, _ in (-2, #"{"ok":true,"uri":"nexus://share/v1/abc","exported_count":1,"warnings":[],"errors":[]}"#, "forced failure") },
             importShare: { _, _, _ in (-2, #"{"ok":false,"imported_ids":[],"warnings":[],"errors":[],"workspace_json":""}"#, "empty errors") },
             sealSync: { _, _, _ in (-1, #"{"ok":true,"revision":1,"updated_at_ms":0,"envelope_sha256":"","warnings":[],"errors":[],"envelope_json":"{}"}"#, "seal rc=-1") },
             openSync: { _, _ in (-1, #"{"ok":true,"revision":1,"updated_at_ms":0,"device_label":"","warnings":[],"errors":[],"workspace_json":"{}"}"#, "open rc=-1") }
         )
         let bridge = WorkspaceComposerBridge(hooks: hooks)
-        let ws = WorkspaceDocument(profiles: [WorkspaceProfileItem(id: "p1", remarks: "N1", kind: .node, node: WorkspaceNodeConfig(server: "1.1.1.1"))])
+        let ws = WorkspaceDocument(outbounds: [WorkspaceOutbound(id: "ob_1", name: "N1", node: WorkspaceNodeConfig(server: "1.1.1.1"))])
 
         do {
-            _ = try await bridge.exportShare(workspace: ws, profileIDs: ["p1"])
+            _ = try await bridge.exportShare(workspace: ws, entityIDs: ["ob_1"])
             XCTFail("Expected coreRejected")
         } catch WorkspaceBridgeError.coreRejected(let code, _) {
             XCTAssertEqual(code, -2)
         }
         do {
             _ = try await bridge.importShare(workspace: ws, uri: "nexus://share/v1/abc")
+            XCTFail("Expected coreRejected")
+        } catch WorkspaceBridgeError.coreRejected(let code, _) {
+            XCTAssertEqual(code, -2)
+        }
+        do {
+            _ = try await bridge.upgradeWorkspace(workspaceJSON: "{}")
+            XCTFail("Expected coreRejected")
+        } catch WorkspaceBridgeError.coreRejected(let code, _) {
+            XCTAssertEqual(code, -2)
+        }
+        do {
+            _ = try await bridge.refreshSubscription(workspace: ws, subscriptionID: "s1", payload: "")
+            XCTFail("Expected coreRejected")
+        } catch WorkspaceBridgeError.coreRejected(let code, _) {
+            XCTAssertEqual(code, -2)
+        }
+        do {
+            _ = try await bridge.composeRawKdlOverride(rawKdl: "", host: AppleHostConfig())
             XCTFail("Expected coreRejected")
         } catch WorkspaceBridgeError.coreRejected(let code, _) {
             XCTAssertEqual(code, -2)
@@ -167,82 +187,38 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
         }
     }
 
-    func testHostAndTelemetryTolerantDecodeAndSchemaVersionValidation() throws {
-        // Minimal iOS host.json without "desktop" block must decode cleanly.
-        let minimalIOS = Data(#"{"schema_version":1,"platform":"ios"}"#.utf8)
+    func testHostAndTelemetryTolerantDecodeAndUrlSanitization() throws {
+        // Minimal iOS v1 & v2 host.json without "desktop" block must decode cleanly and clamp max_emitted_outbounds.
+        let minimalIOS = Data(#"{"schema_version":1,"platform":"ios","max_emitted_outbounds":4000}"#.utf8)
         let iosHost = try JSONDecoder().decode(AppleHostConfig.self, from: minimalIOS)
         XCTAssertEqual(iosHost.platform, .iOS)
         XCTAssertEqual(iosHost.schemaVersion, 1)
         XCTAssertEqual(iosHost.workers, 1)
+        XCTAssertEqual(iosHost.maxEmittedOutbounds, 1024)
 
-        // Unsupported host schema_version must throw.
-        let badHost = Data(#"{"schema_version":2,"platform":"desktop-macos"}"#.utf8)
+        let v2Mac = Data(#"{"schema_version":2,"platform":"desktop-macos","auto_detect_interface":true,"find_process":true}"#.utf8)
+        let macHost = try JSONDecoder().decode(AppleHostConfig.self, from: v2Mac)
+        XCTAssertEqual(macHost.schemaVersion, 2)
+        XCTAssertTrue(macHost.autoDetectInterface)
+        XCTAssertTrue(macHost.findProcess)
+        XCTAssertEqual(macHost.maxEmittedOutbounds, 2048)
+
+        // Unsupported host schema_version (> 2) must throw.
+        let badHost = Data(#"{"schema_version":3,"platform":"desktop-macos"}"#.utf8)
         XCTAssertThrowsError(try JSONDecoder().decode(AppleHostConfig.self, from: badHost))
 
-        // Partial telemetry.json must decode without wiping surviving fields.
-        let partialTel = Data(#"{"active_profile_id":"p-42","profiles":{"p-42":{"latency_ms":28}}}"#.utf8)
+        // Partial legacy telemetry.json using "profiles" decodes tolerantly into v2 outbounds map.
+        let partialTel = Data(#"{"active_profile_id":"ob_42","profiles":{"ob_42":{"latency_ms":28}}}"#.utf8)
         let tel = try JSONDecoder().decode(TelemetryDocument.self, from: partialTel)
-        XCTAssertEqual(tel.activeProfileId, "p-42")
+        XCTAssertEqual(tel.activeProfileId, "ob_42")
         XCTAssertEqual(tel.outboundMode, "rule")
-        XCTAssertEqual(tel.profiles["p-42"]?.latencyMs, 28)
-        XCTAssertEqual(tel.profiles["p-42"]?.uploadBytes, 0)
-    }
+        XCTAssertEqual(tel.outbounds["ob_42"]?.latencyMs, 28)
+        XCTAssertEqual(tel.outbounds["ob_42"]?.uploadBytes, 0)
 
-    func testTier4And5IncomingUniquenessAndUrlTransportSanitization() throws {
-        // P2 #5: Two duplicate incoming Tier-4 nodes must NOT steal the single old ID ambiguously.
-        let oldNode = WorkspaceProfileItem(
-            id: "old-t4",
-            remarks: "OldName",
-            subscriptionId: "sub-1",
-            isFromSub: true,
-            kind: .node,
-            node: WorkspaceNodeConfig(protocolName: "vless", server: "same.example.com", port: 443, password: "old-pw", transport: WorkspaceTransportConfig(type: "websocket", path: "/a"))
-        )
-        let dupA = WorkspaceProfileItem(
-            id: "",
-            remarks: "DupA",
-            kind: .node,
-            node: WorkspaceNodeConfig(protocolName: "vless", server: "same.example.com", port: 443, password: "pw-a", transport: WorkspaceTransportConfig(type: "grpc", path: "/x"))
-        )
-        let dupB = WorkspaceProfileItem(
-            id: "",
-            remarks: "DupB",
-            kind: .node,
-            node: WorkspaceNodeConfig(protocolName: "vless", server: "same.example.com", port: 443, password: "pw-b", transport: WorkspaceTransportConfig(type: "grpc", path: "/y"))
-        )
-        let t4Res = WorkspaceProfileReplacement.replaceSubscriptionNodes(
-            workspace: WorkspaceDocument(profiles: [oldNode]),
-            subscriptionId: "sub-1",
-            incomingNodes: [dupA, dupB]
-        )
-        XCTAssertEqual(t4Res.matchedCount, 0)
-        XCTAssertEqual(t4Res.addedCount, 2)
-        XCTAssertEqual(t4Res.removedIds, ["old-t4"])
-
-        // P2 #5: Two duplicate incoming Tier-5 nodes with same remarks+protocol must NOT steal old ID.
-        let oldT5 = WorkspaceProfileItem(
-            id: "old-t5",
-            remarks: "SameLabel",
-            subscriptionId: "sub-1",
-            isFromSub: true,
-            kind: .node,
-            node: WorkspaceNodeConfig(protocolName: "trojan", server: "old.example.com", port: 443, password: "p0")
-        )
-        let t5A = WorkspaceProfileItem(id: "", remarks: "SameLabel", kind: .node, node: WorkspaceNodeConfig(protocolName: "trojan", server: "a.example.com", port: 8443, password: "p1"))
-        let t5B = WorkspaceProfileItem(id: "", remarks: "SameLabel", kind: .node, node: WorkspaceNodeConfig(protocolName: "trojan", server: "b.example.com", port: 8443, password: "p2"))
-        let t5Res = WorkspaceProfileReplacement.replaceSubscriptionNodes(
-            workspace: WorkspaceDocument(profiles: [oldT5]),
-            subscriptionId: "sub-1",
-            incomingNodes: [t5A, t5B]
-        )
-        XCTAssertEqual(t5Res.matchedCount, 0)
-        XCTAssertEqual(t5Res.addedCount, 2)
-        XCTAssertEqual(t5Res.removedIds, ["old-t5"])
-
-        // P2 #6: "none" transport normalization + unsafe subscription URL filtering on decode.
+        // "none" transport normalization + unsafe subscription URL filtering on v2 decode.
         XCTAssertEqual(WorkspaceTransportConfig(type: "NONE").type, "")
         let subJSON = """
-        {"schema_version":1,"subscriptions":[{"id":"s1","url":"javascript:alert(1)","more_urls":["https://ok.example.com/sub","data:text/plain,evil"],"usage":{"web_page_url":"javascript:x","support_url":"tg://resolve?domain=ok"}}]}
+        {"schema_version":2,"subscriptions":[{"id":"s1","url":"javascript:alert(1)","more_urls":["https://ok.example.com/sub","data:text/plain,evil"],"usage":{"web_page_url":"javascript:x","support_url":"tg://resolve?domain=ok"}}]}
         """
         let subDoc = try WorkspaceDocument.decodeCanonicalJSON(subJSON)
         XCTAssertEqual(subDoc.subscriptions.first?.url, "")

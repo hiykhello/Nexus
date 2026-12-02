@@ -12,6 +12,8 @@ public struct OverviewHeaderControls: View {
     public let statusSummary: String
     public let workspaceSummary: String
     public let outboundMode: String
+    public let routingSchemes: [WorkspaceRoutingScheme]
+    public let activeRoutingSchemeId: String
     public let restartRequired: Bool
     public let restartReasons: [String]
     public let components: RuntimeComponentsSnapshot
@@ -19,6 +21,7 @@ public struct OverviewHeaderControls: View {
     public let actionErrorMessage: String?
     public let showPrimaryRefreshActions: Bool
     public let onSelectMode: (String) -> Void
+    public let onSelectRoutingScheme: (String) -> Void
     public let onRefresh: (() -> Void)?
     public let onReload: (() -> Void)?
     public let onFlushFakeIp: () -> Void
@@ -35,6 +38,8 @@ public struct OverviewHeaderControls: View {
         statusSummary: String,
         workspaceSummary: String,
         outboundMode: String,
+        routingSchemes: [WorkspaceRoutingScheme] = [],
+        activeRoutingSchemeId: String = "",
         restartRequired: Bool = false,
         restartReasons: [String] = [],
         components: RuntimeComponentsSnapshot = RuntimeComponentsSnapshot(),
@@ -42,6 +47,7 @@ public struct OverviewHeaderControls: View {
         actionErrorMessage: String? = nil,
         showPrimaryRefreshActions: Bool = false,
         onSelectMode: @escaping (String) -> Void,
+        onSelectRoutingScheme: @escaping (String) -> Void = { _ in },
         onRefresh: (() -> Void)? = nil,
         onReload: (() -> Void)? = nil,
         onFlushFakeIp: @escaping () -> Void,
@@ -55,6 +61,8 @@ public struct OverviewHeaderControls: View {
         self.statusSummary = statusSummary
         self.workspaceSummary = workspaceSummary
         self.outboundMode = outboundMode
+        self.routingSchemes = routingSchemes
+        self.activeRoutingSchemeId = activeRoutingSchemeId
         self.restartRequired = restartRequired
         self.restartReasons = restartReasons
         self.components = components
@@ -62,6 +70,7 @@ public struct OverviewHeaderControls: View {
         self.actionErrorMessage = actionErrorMessage
         self.showPrimaryRefreshActions = showPrimaryRefreshActions
         self.onSelectMode = onSelectMode
+        self.onSelectRoutingScheme = onSelectRoutingScheme
         self.onRefresh = onRefresh
         self.onReload = onReload
         self.onFlushFakeIp = onFlushFakeIp
@@ -76,12 +85,18 @@ public struct OverviewHeaderControls: View {
                 HStack(alignment: .top, spacing: 12) {
                     titleBlock
                     Spacer(minLength: 8)
-                    modePicker
-                        .frame(minWidth: 180, idealWidth: 210, maxWidth: 240)
+                    HStack(spacing: 8) {
+                        schemePicker
+                        modePicker
+                            .frame(minWidth: 168, idealWidth: 196, maxWidth: 224)
+                    }
                 }
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     titleBlock
-                    modePicker
+                    HStack(spacing: 8) {
+                        schemePicker
+                        modePicker
+                    }
                 }
             }
 
@@ -106,14 +121,39 @@ public struct OverviewHeaderControls: View {
         }
         .bentoCard(padding: 14)
         .confirmationDialog(
-            "确认清空全部缓存？",
+            "清空全部缓存？",
             isPresented: $showClearAllConfirm,
             titleVisibility: .visible
         ) {
-            Button("清空全部缓存", role: .destructive, action: onClearAllCache)
+            Button("清空缓存", role: .destructive, action: onClearAllCache)
             Button("取消", role: .cancel) {}
-        } message: {
-            Text("将清理 DNS 解析与路由状态缓存，不会删除本地配置与节点。")
+        }
+    }
+
+    @ViewBuilder
+    private var schemePicker: some View {
+        if !routingSchemes.isEmpty {
+            let activeName = routingSchemes.first(where: { $0.id == activeRoutingSchemeId })?.name
+                ?? routingSchemes.first?.name ?? "默认分流"
+            Menu {
+                ForEach(routingSchemes) { scheme in
+                    Button {
+                        onSelectRoutingScheme(scheme.id)
+                    } label: {
+                        if scheme.id == activeRoutingSchemeId {
+                            Label(scheme.name, systemImage: "checkmark")
+                        } else {
+                            Text(scheme.name)
+                        }
+                    }
+                }
+            } label: {
+                Label(activeName, systemImage: "point.3.connected.trianglepath.dotted")
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel("路由方案")
         }
     }
 
@@ -238,9 +278,9 @@ private struct RuntimeHealthNoticeBanner: View {
     private var accent: Color { isDegraded ? theme.danger : theme.warning }
 
     private var titleText: String {
-        if isDegraded && restartRequired { return "运行组件降级 · 需重启核心" }
-        if isDegraded { return "部分核心组件降级" }
-        return "配置变更需重启核心生效"
+        if isDegraded && restartRequired { return "组件降级 · 需重启" }
+        if isDegraded { return "组件降级" }
+        return "需重启生效"
     }
 
     private var detailText: String {

@@ -1,0 +1,181 @@
+#if os(macOS) || os(iOS)
+import Foundation
+import SwiftUI
+import NexusCoreBridge
+import NexusSharedUI
+#if os(macOS)
+import AppKit
+#endif
+
+/// Platform-appropriate Storage & Paths section (`docs/platform/cross-platform-os-boundaries.md` §3.4, §3.5, §4):
+/// - macOS: inspect isolated `NexusDesktop` paths, Reveal in Finder, non-sandboxed overrides + Reset to Default.
+/// - iOS: App Group storage breakdown, Clear Cache, Backup Export/Import — ZERO Core binary path setting.
+struct SettingsStorageSection: View {
+    @Bindable var model: NexusAppModel
+    @State private var draftDataDir: String = ""
+    @State private var draftCacheDir: String = ""
+    @State private var draftLogsDir: String = ""
+    @State private var draftCoreBinary: String = ""
+    @State private var showImportBackupSheet: Bool = false
+    @State private var backupJSONInput: String = ""
+    @State private var showBackupCopied: Bool = false
+
+    var body: some View {
+        Section("存储与数据") {
+            storageUsageRows
+            #if os(macOS)
+            macOSResolvedPathsRows
+            if model.resolvedPaths.supportsPathOverrides {
+                macOSPathOverrideControls
+            }
+            #endif
+            storageActionButtons
+            HStack {
+                LabeledContent("应用内存", value: String(format: "%.1f MiB", model.residentMemoryMiB))
+                    .font(.caption.monospacedDigit())
+                Spacer()
+                Text("Nexus \(NexusAppModel.appVersionLabel)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { syncOverrideDrafts() }
+        .onChange(of: model.pathOverrides) { _, _ in syncOverrideDrafts() }
+        .sheet(isPresented: $showImportBackupSheet) {
+            NavigationStack {
+                VStack(alignment: .leading, spacing: 10) {
+                    TextEditor(text: $backupJSONInput)
+                        .font(.caption.monospaced())
+                        .frame(minHeight: 200)
+                }
+                .padding()
+                .navigationTitle("导入备份")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { showImportBackupSheet = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("导入") {
+                            let payload = backupJSONInput
+                            Task {
+                                await model.importWorkspaceBackupJSON(payload)
+                                showImportBackupSheet = false
+                            }
+                        }
+                        .disabled(backupJSONInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+            #if os(macOS)
+            .frame(minWidth: 460, minHeight: 300)
+            #endif
+        }
+    }
+
+    @ViewBuilder
+    private var storageUsageRows: some View {
+        LabeledContent("数据占用", value: NexusByteFormat.bytes(model.storageBreakdown.dataBytes))
+            .font(.caption.monospacedDigit())
+        LabeledContent("缓存占用", value: NexusByteFormat.bytes(model.storageBreakdown.cacheBytes))
+            .font(.caption.monospacedDigit())
+        LabeledContent("日志占用", value: NexusByteFormat.bytes(model.storageBreakdown.logsBytes))
+            .font(.caption.monospacedDigit())
+        LabeledContent("总计", value: NexusByteFormat.bytes(model.storageBreakdown.totalBytes))
+            .font(.caption.weight(.semibold).monospacedDigit())
+    }
+
+    #if os(macOS)
+    @ViewBuilder
+    private var macOSResolvedPathsRows: some View {
+        pathRow(title: "数据目录", url: model.resolvedPaths.dataDir)
+        pathRow(title: "缓存目录", url: model.resolvedPaths.cacheDir)
+        pathRow(title: "日志目录", url: model.resolvedPaths.logDir)
+        if let corePath = model.resolvedPaths.coreBinaryPath {
+            pathRow(title: "核心路径", url: URL(fileURLWithPath: corePath))
+        }
+    }
+
+    private func pathRow(title: String, url: URL) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(url.path)
+                    .font(.caption2.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
+            Spacer(minLength: 4)
+            Button("在访达中显示") {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+
+    @ViewBuilder
+    private var macOSPathOverrideControls: some View {
+        TextField("自定义数据目录（可选）", text: $draftDataDir)
+            .font(.caption.monospaced())
+        TextField("自定义缓存目录（可选）", text: $draftCacheDir)
+            .font(.caption.monospaced())
+        TextField("自定义日志目录（可选）", text: $draftLogsDir)
+            .font(.caption.monospaced())
+        TextField("自定义核心路径（可选）", text: $draftCoreBinary)
+            .font(.caption.monospaced())
+        HStack(spacing: 8) {
+            Button("应用路径") {
+                let overrides = ApplePathOverrides(
+                    coreBinaryPath: draftCoreBinary.trimmingCharacters(in: .whitespacesAndNewlines),
+                    dataDir: draftDataDir.trimmingCharacters(in: .whitespacesAndNewlines),
+                    cacheDir: draftCacheDir.trimmingCharacters(in: .whitespacesAndNewlines),
+                    logDir: draftLogsDir.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+                Task { await model.applyPathOverrides(overrides) }
+            }
+            .buttonStyle(.bordered)
+            Button("恢复默认") {
+                Task { await model.resetPathOverridesToDefault() }
+            }
+            .buttonStyle(.bordered)
+            .disabled(model.pathOverrides.isDefault)
+        }
+    }
+    #endif
+
+    private var storageActionButtons: some View {
+        HStack(spacing: 8) {
+            Button("清理缓存") {
+                Task { await model.clearLocalCache() }
+            }
+            .buttonStyle(.bordered)
+            Button("回收内存") {
+                Task { await model.compactDatabase() }
+            }
+            .buttonStyle(.bordered)
+            Button(showBackupCopied ? "已复制备份" : "导出备份") {
+                if let json = model.exportWorkspaceBackupJSON() {
+                    NexusByteFormat.copyToClipboard(json)
+                    showBackupCopied = true
+                }
+            }
+            .buttonStyle(.bordered)
+            Button("导入备份") {
+                backupJSONInput = ""
+                showImportBackupSheet = true
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+
+    private func syncOverrideDrafts() {
+        draftDataDir = model.pathOverrides.dataDir
+        draftCacheDir = model.pathOverrides.cacheDir
+        draftLogsDir = model.pathOverrides.logDir
+        draftCoreBinary = model.pathOverrides.coreBinaryPath
+    }
+}
+#endif

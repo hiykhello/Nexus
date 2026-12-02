@@ -15,7 +15,7 @@ public enum EmbeddedCoreState: String, Sendable, Equatable {
     case stopping
 }
 
-/// C-ABI compatible Swift hook signatures matching `include/nexus/core_c_api.h` workspace/sync contracts.
+/// C-ABI compatible Swift hook signatures matching `include/nexus/core_c_api.h` Workspace v2 contracts.
 public typealias ComposeWorkspaceHook = @Sendable (
     _ workspaceJSON: String,
     _ hostJSON: String,
@@ -23,9 +23,33 @@ public typealias ComposeWorkspaceHook = @Sendable (
     _ activeProfileID: String
 ) -> (code: Int32, resultJSON: String, errorMessage: String)
 
+/// Maps to `nexus_core_workspace_upgrade`.
+public typealias UpgradeWorkspaceHook = @Sendable (
+    _ workspaceJSON: String,
+    _ activeProfileID: String
+) -> (code: Int32, resultJSON: String, errorMessage: String)
+
+/// Maps to `nexus_core_workspace_refresh_subscription`.
+public typealias RefreshSubscriptionHook = @Sendable (
+    _ workspaceJSON: String,
+    _ subscriptionID: String,
+    _ payloadText: String,
+    _ format: String,
+    _ nowMs: Int64
+) -> (code: Int32, resultJSON: String, errorMessage: String)
+
+/// Maps to `nexus_core_compose_raw_kdl_override`.
+public typealias ComposeRawKdlOverrideHook = @Sendable (
+    _ rawKdl: String,
+    _ hostJSON: String,
+    _ workspaceJSON: String,
+    _ untrusted: Bool,
+    _ overrideDns: Bool
+) -> (code: Int32, resultJSON: String, errorMessage: String)
+
 public typealias ExportShareHook = @Sendable (
     _ workspaceJSON: String,
-    _ profileIDs: [String]
+    _ entityIDs: [String]
 ) -> (code: Int32, resultJSON: String, errorMessage: String)
 
 public typealias ImportShareHook = @Sendable (
@@ -109,8 +133,8 @@ public struct EmbeddedRuntimeInfo: Sendable, Equatable, Codable {
     }
 }
 
-/// Hooks connecting `EmbeddedCoreBridge` to the C-ABI `NexusCoreC` static library
-/// (or deterministic test doubles on Swift Package CI without native C++ linking).
+/// Hooks connecting `EmbeddedCoreBridge` and `WorkspaceComposerBridge` to C-ABI `NexusCoreC`
+/// (or deterministic SwiftPM test doubles when native C++ core isn't linked).
 public struct EmbeddedCoreHooks: Sendable {
     public let version: @Sendable () -> String
     public let runArgs: @Sendable ([String]) -> Int32
@@ -119,6 +143,9 @@ public struct EmbeddedCoreHooks: Sendable {
     public let requestReload: @Sendable () -> Void
     public let isRunning: @Sendable () -> Bool
     public let composeWorkspace: ComposeWorkspaceHook?
+    public let upgradeWorkspace: UpgradeWorkspaceHook?
+    public let refreshSubscription: RefreshSubscriptionHook?
+    public let composeRawKdlOverride: ComposeRawKdlOverrideHook?
     public let exportShare: ExportShareHook?
     public let importShare: ImportShareHook?
     public let sealSync: SealSyncHook?
@@ -133,6 +160,9 @@ public struct EmbeddedCoreHooks: Sendable {
         requestReload: @escaping @Sendable () -> Void,
         isRunning: @escaping @Sendable () -> Bool,
         composeWorkspace: ComposeWorkspaceHook? = nil,
+        upgradeWorkspace: UpgradeWorkspaceHook? = nil,
+        refreshSubscription: RefreshSubscriptionHook? = nil,
+        composeRawKdlOverride: ComposeRawKdlOverrideHook? = nil,
         exportShare: ExportShareHook? = nil,
         importShare: ImportShareHook? = nil,
         sealSync: SealSyncHook? = nil,
@@ -146,6 +176,9 @@ public struct EmbeddedCoreHooks: Sendable {
         self.requestReload = requestReload
         self.isRunning = isRunning
         self.composeWorkspace = composeWorkspace
+        self.upgradeWorkspace = upgradeWorkspace
+        self.refreshSubscription = refreshSubscription
+        self.composeRawKdlOverride = composeRawKdlOverride
         self.exportShare = exportShare
         self.importShare = importShare
         self.sealSync = sealSync
@@ -156,11 +189,6 @@ public struct EmbeddedCoreHooks: Sendable {
 
 /// Lock-protected one-shot completion box bridging the blocking worker `Foundation.Thread`
 /// to Swift Concurrency without occupying a cooperative pool thread.
-///
-/// Concurrency invariant (`@unchecked Sendable`):
-/// All mutable properties (`exitCode`, `waiters`) are exclusively accessed while holding `lock`.
-/// Continuations are always resumed outside `lock` to avoid reentrancy or lock-order inversion.
-/// Replace `NSLock` with `Synchronization.Mutex` when deployment raises to macOS 15+ / iOS 18+.
 private final class RunCompletionBox: @unchecked Sendable {
     private let lock = NSLock()
     private var exitCode: Int32?
@@ -168,9 +196,7 @@ private final class RunCompletionBox: @unchecked Sendable {
 
     func finish(code: Int32) {
         let pending: [CheckedContinuation<Int32, Never>] = lock.withLock {
-            if exitCode != nil {
-                return []
-            }
+            if exitCode != nil { return [] }
             exitCode = code
             let current = waiters
             waiters.removeAll(keepingCapacity: false)
@@ -186,9 +212,7 @@ private final class RunCompletionBox: @unchecked Sendable {
     }
 
     func wait() async -> Int32 {
-        if let code = currentExitCode() {
-            return code
-        }
+        if let code = currentExitCode() { return code }
         return await withCheckedContinuation { continuation in
             enqueueOrResume(continuation)
         }
@@ -196,9 +220,7 @@ private final class RunCompletionBox: @unchecked Sendable {
 
     private func enqueueOrResume(_ continuation: CheckedContinuation<Int32, Never>) {
         let immediate: Int32? = lock.withLock {
-            if let code = exitCode {
-                return code
-            }
+            if let code = exitCode { return code }
             waiters.append(continuation)
             return nil
         }
@@ -220,7 +242,6 @@ public actor EmbeddedCoreBridge {
     }
 
     public func currentState() -> EmbeddedCoreState { state }
-
     public func coreVersion() -> String { hooks.version() }
 
     public func runtimeInfo() throws -> EmbeddedRuntimeInfo? {
@@ -235,9 +256,7 @@ public actor EmbeddedCoreBridge {
     }
 
     public func start(launchConfig: PacketTunnelLaunchConfig) async throws {
-        guard state == .idle else {
-            throw EmbeddedCoreError.alreadyRunning
-        }
+        guard state == .idle else { throw EmbeddedCoreError.alreadyRunning }
         guard let argv = launchConfig.coreLaunchArguments() else {
             throw EmbeddedCoreError.invalidConfigurationPath
         }
@@ -256,11 +275,7 @@ public actor EmbeddedCoreBridge {
         Self.launchWorkerThread(argv: argv, runArgs: runArgs, box: box)
         state = .running
 
-        // Non-blocking early-failure probe: give the dedicated worker thread a brief window
-        // to report immediate startup failure or begin running without blocking Swift's
-        // cooperative thread pool.
-        let maxProbeSteps = 10
-        for step in 0..<maxProbeSteps {
+        for step in 0..<10 {
             if completionBox !== box || state != .running { break }
             if box.currentExitCode() != nil { break }
             if step > 0 && hooks.isRunning() { break }
@@ -274,9 +289,7 @@ public actor EmbeddedCoreBridge {
         if completionBox === box, state == .running, let code = box.currentExitCode() {
             completionBox = nil
             state = .idle
-            if code != 0 {
-                throw EmbeddedCoreError.startFailed(code: code)
-            }
+            if code != 0 { throw EmbeddedCoreError.startFailed(code: code) }
         }
     }
 

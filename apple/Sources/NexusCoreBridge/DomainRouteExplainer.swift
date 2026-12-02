@@ -117,10 +117,10 @@ public enum DomainRouteExplainer {
                 matchedRuleType: "mode",
                 matchedRuleSummary: "直连模式",
                 targetTag: "direct",
-                resolvedOutbound: "direct",
+                resolvedOutbound: "直连",
                 activeLatencyMs: nil,
                 isEstimate: false,
-                estimateNote: "直连模式直达"
+                estimateNote: "直连模式"
             )
         }
 
@@ -136,7 +136,7 @@ public enum DomainRouteExplainer {
                 resolvedOutbound: resolved,
                 activeLatencyMs: rtt,
                 isEstimate: false,
-                estimateNote: "全局模式直达"
+                estimateNote: "全局模式"
             )
         }
 
@@ -150,14 +150,15 @@ public enum DomainRouteExplainer {
             if matches(host: host, ruleType: kind, summary: rule.summary) {
                 let target = rule.target.isEmpty ? rule.action : rule.target
                 let (resolved, rtt) = resolveOutbound(tag: target, groups: groups)
-                let note = sawOpaqueRule ? "规则预估（前置规则集/IP 规则由内核实判）" : "规则预估"
+                let resolvedDisplay = resolved == target ? rule.targetDisplayTitle : resolved
+                let note = sawOpaqueRule ? "规则预估 · 含规则集" : "规则预估"
                 return DomainRouteExplanation(
                     domain: host,
                     matchedRuleIndex: rule.index,
                     matchedRuleType: rule.type,
                     matchedRuleSummary: rule.summary.isEmpty ? rule.type : rule.summary,
                     targetTag: target,
-                    resolvedOutbound: resolved,
+                    resolvedOutbound: resolvedDisplay,
                     activeLatencyMs: rtt,
                     isEstimate: true,
                     estimateNote: note
@@ -168,8 +169,8 @@ public enum DomainRouteExplainer {
         let fallbackTarget = groups.first?.tag ?? "proxy"
         let (resolved, rtt) = resolveOutbound(tag: fallbackTarget, groups: groups)
         let fallbackNote = rules.isEmpty
-            ? "规则预估（尚未加载规则表）"
-            : (sawOpaqueRule ? "规则预估（含规则集/IP 规则，以内核实判为准）" : "规则预估（默认出站）")
+            ? "规则预估 · 未加载"
+            : (sawOpaqueRule ? "规则预估 · 含规则集" : "规则预估 · 默认")
         return DomainRouteExplanation(
             domain: host,
             matchedRuleType: "default",
@@ -250,14 +251,14 @@ public enum DomainRouteExplainer {
             if let member = group.members.first(where: { $0.name == group.active }) {
                 let lat = GroupLatencySummary.effectiveLatency(member)
                 if !groups.contains(where: { $0.tag == member.name }) {
-                    return (member.name, lat)
+                    return (member.displayTitle, lat)
                 }
             }
             current = group.active
         }
         for group in groups {
             if let member = group.members.first(where: { $0.name.caseInsensitiveCompare(current) == .orderedSame }) {
-                return (member.name, GroupLatencySummary.effectiveLatency(member))
+                return (member.displayTitle, GroupLatencySummary.effectiveLatency(member))
             }
         }
         return (current, nil)

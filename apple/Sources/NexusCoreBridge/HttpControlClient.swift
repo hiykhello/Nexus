@@ -52,6 +52,17 @@ public actor HttpControlClient {
         String(decoding: try await send(method: "GET", path: "/v1/status"), as: UTF8.self)
     }
 
+    public func groups() async throws -> [OutboundGroupSnapshot] {
+        let (code, data) = try await sendRaw(method: "GET", path: "/v1/groups")
+        if code == 404 {
+            return try await outbounds()
+        }
+        guard (200..<300).contains(code) else {
+            throw HttpControlError.httpStatus(code, String(decoding: data, as: UTF8.self))
+        }
+        return try Self.decodeOutbounds(data)
+    }
+
     public func outbounds() async throws -> [OutboundGroupSnapshot] {
         try Self.decodeOutbounds(try await send(method: "GET", path: "/v1/outbounds"))
     }

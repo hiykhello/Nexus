@@ -85,12 +85,30 @@ final class HttpControlClientExtrasTests: XCTestCase {
         Self.assertSendable(AppleTunnelHttpProxyConfig.self)
         Self.assertSendable(HttpControlClient.self)
 
-        let rulesJSON = Data(#"{"rules":[{"index":1,"type":"domain-suffix","action":"outbound","target":"proxy","summary":"example.com"},{"index":2,"type":"ip-cidr","action":"outbound","target":"direct","summary":"10.0.0.0/8"}]}"#.utf8)
+        let rulesJSON = Data(#"{"rules":[{"index":1,"type":"domain-suffix","action":"outbound","target":"grp_proxy","target_display_name":"代理","summary":"example.com"},{"index":2,"type":"ip-cidr","action":"outbound","target":"direct","summary":"10.0.0.0/8"}]}"#.utf8)
         let rules = try HttpControlClient.decodeRules(rulesJSON)
         XCTAssertEqual(rules.count, 2)
         XCTAssertEqual(rules[0].index, 1)
-        XCTAssertEqual(rules[0].target, "proxy")
+        XCTAssertEqual(rules[0].target, "grp_proxy")
+        XCTAssertEqual(rules[0].targetDisplayName, "代理")
+        XCTAssertEqual(rules[0].targetDisplayTitle, "代理")
+        XCTAssertEqual(rules[1].targetDisplayTitle, "direct")
         XCTAssertEqual(rules[1].summary, "10.0.0.0/8")
+
+        // Display name decoding with tag fallback across groups, members, connections, and mode.
+        let groupsDisplayJSON = Data(#"{"groups":[{"name":"grp_hk","display_name":"香港策略","mode":"selector","selected":"ob_hk_1","selected_display_name":"香港 01","override":true,"members":[{"name":"ob_hk_1","display_name":"香港 01","state":"up","latency_ms":25},{"name":"ob_hk_2","state":"up","latency_ms":40}]}]}"#.utf8)
+        let displayGroups = try HttpControlClient.decodeOutbounds(groupsDisplayJSON)
+        XCTAssertEqual(displayGroups[0].displayTitle, "香港策略")
+        XCTAssertEqual(displayGroups[0].activeDisplayTitle, "香港 01")
+        XCTAssertEqual(displayGroups[0].members[0].displayTitle, "香港 01")
+        XCTAssertEqual(displayGroups[0].members[1].displayTitle, "ob_hk_2")
+
+        let modeDisplay = try HttpControlClient.decodeMode(Data(#"{"mode":"global","outbound":"ob_hk_1","outbound_display_name":"香港 01"}"#.utf8))
+        XCTAssertEqual(modeDisplay.outboundDisplayTitle, "香港 01")
+        XCTAssertEqual(ControlModeSnapshot(mode: "global", outbound: "proxy").outboundDisplayTitle, "proxy")
+
+        let connDisplay = try HttpControlClient.decodeConnectionDetail(Data(#"{"id":"9","protocol":"tcp","path":"proxy","outbound":"ob_hk_1","outbound_display_name":"香港 01","destination_port":443}"#.utf8))
+        XCTAssertEqual(connDisplay.outboundDisplayTitle, "香港 01")
 
         let dnsJSON = Data(#"{"name":"example.com","type":"A","rcode":0,"rcode_name":"NOERROR","ttl":300,"elapsed_ms":14,"answers":[{"name":"example.com","type":"A","ttl":300,"data":"93.184.216.34"}]}"#.utf8)
         let dns = try HttpControlClient.decodeDnsQuery(dnsJSON)
@@ -163,6 +181,10 @@ final class HttpControlClientExtrasTests: XCTestCase {
             let path = req.url?.path(percentEncoded: true) ?? ""
             let query = req.url?.query(percentEncoded: true) ?? ""
             switch (req.httpMethod ?? "GET", path) {
+            case ("GET", "/v1/groups"):
+                return (404, [:], Data())
+            case ("GET", "/v1/outbounds"):
+                return (200, [:], Data(#"{"groups":[{"name":"proxy","display_name":"代理","mode":"selector","selected":"ob_1","selected_display_name":"香港 01","members":[{"name":"ob_1","display_name":"香港 01","state":"up","latency_ms":22}]}]}"#.utf8))
             case ("GET", "/v1/rules"):
                 return (200, [:], Data(#"{"rules":[{"index":1,"type":"domain","action":"outbound","target":"proxy","summary":"github.com"}]}"#.utf8))
             case ("GET", "/v1/dns/query"):
@@ -188,6 +210,11 @@ final class HttpControlClientExtrasTests: XCTestCase {
             }
         }
         defer { MockControlURLProtocol.unregister(host: host) }
+
+        let fetchedGroups = try await client.groups()
+        XCTAssertEqual(fetchedGroups.count, 1)
+        XCTAssertEqual(fetchedGroups[0].displayTitle, "代理")
+        XCTAssertEqual(fetchedGroups[0].activeDisplayTitle, "香港 01")
 
         let rules = try await client.fetchRules()
         XCTAssertEqual(rules.count, 1)
@@ -304,62 +331,62 @@ final class HttpControlClientExtrasTests: XCTestCase {
     }
 
     func testWorkspaceCanonicalSnakeCaseParityRoundTrip() throws {
+        let ob = WorkspaceOutbound(
+            id: "ob_edge",
+            name: "Edge-Node",
+            kind: .protocol,
+            node: WorkspaceNodeConfig(
+                protocolName: "vless",
+                server: "edge.example.com",
+                port: 443,
+                tls: WorkspaceTlsConfig(
+                    enabled: true,
+                    sni: "edge.example.com",
+                    echMode: "dns",
+                    echQueryServerName: "dns.example.com",
+                    fragment: true,
+                    recordFragment: true
+                ),
+                transport: WorkspaceTransportConfig(
+                    type: "websocket",
+                    path: "/ws",
+                    maxEarlyData: 2048,
+                    earlyDataHeaderName: "Sec-WebSocket-Protocol",
+                    grpcIdleTimeoutMs: 15_000,
+                    grpcPingTimeoutMs: 5_000,
+                    grpcPermitWithoutStream: true
+                ),
+                multiplex: WorkspaceMultiplexConfig(enabled: true, protocolName: "h2mux", maxConnections: 4)
+            )
+        )
+        let grp = WorkspaceGroup(
+            id: "grp_edge",
+            name: "Edge-Group",
+            mode: "url-test",
+            staticMembers: ["ob_edge"],
+            interruptExistConnections: true
+        )
         let doc = WorkspaceDocument(
             revision: 3,
-            profiles: [
-                WorkspaceProfileItem(
-                    id: "adv-node",
-                    remarks: "Edge-Node",
-                    kind: .node,
-                    node: WorkspaceNodeConfig(
-                        protocolName: "vless",
-                        server: "edge.example.com",
-                        port: 443,
-                        tls: WorkspaceTlsConfig(
-                            enabled: true,
-                            sni: "edge.example.com",
-                            echMode: "dns",
-                            echQueryServerName: "dns.example.com",
-                            fragment: true,
-                            recordFragment: true
-                        ),
-                        transport: WorkspaceTransportConfig(
-                            type: "websocket",
-                            path: "/ws",
-                            maxEarlyData: 2048,
-                            earlyDataHeaderName: "Sec-WebSocket-Protocol",
-                            grpcIdleTimeoutMs: 15_000,
-                            grpcPingTimeoutMs: 5_000,
-                            grpcPermitWithoutStream: true
-                        ),
-                        multiplex: WorkspaceMultiplexConfig(enabled: true, protocolName: "h2mux", maxConnections: 4)
-                    )
-                ),
-                WorkspaceProfileItem(
-                    id: "adv-group",
-                    remarks: "Edge-Group",
-                    kind: .policyGroup,
-                    policyGroup: WorkspacePolicyGroupConfig(
-                        strategy: "url-test",
-                        memberIds: ["adv-node"],
-                        interruptExistConnections: true
-                    )
+            outbounds: [ob],
+            groups: [WorkspaceGroup.canonicalProxy(), grp],
+            routingSchemes: [
+                WorkspaceRoutingScheme(
+                    id: "rs_edge",
+                    name: "EdgeRoute",
+                    domainStrategy: "ip-if-non-match",
+                    defaultTarget: "grp_edge"
                 ),
             ],
-            routingProfiles: [
-                WorkspaceRoutingProfile(
-                    id: "adv-route",
-                    name: "EdgeRoute",
-                    isActive: true,
-                    autoDetectInterface: true,
-                    findProcess: true
-                ),
-            ]
+            dns: WorkspaceDnsConfig(
+                mode: "simple",
+                simple: WorkspaceSimpleDnsConfig(remoteDetourTarget: "grp_edge")
+            )
         )
         let json = try doc.encodeCanonicalJSON(pretty: false)
+        XCTAssertTrue(json.contains("\"schema_version\":2"))
         XCTAssertTrue(json.contains("\"interrupt_exist_connections\":true"))
-        XCTAssertTrue(json.contains("\"auto_detect_interface\":true"))
-        XCTAssertTrue(json.contains("\"find_process\":true"))
+        XCTAssertTrue(json.contains("\"remote_detour_target\":\"grp_edge\""))
         XCTAssertTrue(json.contains("\"ech_query_server_name\":\"dns.example.com\""))
         XCTAssertTrue(json.contains("\"fragment\":true"))
         XCTAssertTrue(json.contains("\"record_fragment\":true"))
@@ -371,6 +398,11 @@ final class HttpControlClientExtrasTests: XCTestCase {
         XCTAssertTrue(json.contains("\"protocol\":\"h2mux\""))
         let decoded = try WorkspaceDocument.decodeCanonicalJSON(json)
         XCTAssertEqual(decoded, doc)
+
+        let hostJSON = try AppleHostConfig(platform: .desktopMacOS, autoDetectInterface: true, findProcess: true).encodeCanonicalJSON(pretty: false)
+        XCTAssertTrue(hostJSON.contains("\"auto_detect_interface\":true"))
+        XCTAssertTrue(hostJSON.contains("\"find_process\":true"))
+        XCTAssertTrue(hostJSON.contains("\"max_emitted_outbounds\":2048"))
     }
 
     func testHealthStatusAndReloadRestartRequiredContract() async throws {

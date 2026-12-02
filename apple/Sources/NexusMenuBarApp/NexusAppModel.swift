@@ -2,14 +2,13 @@
 import Foundation
 import Observation
 import NexusCoreBridge
+import NexusSharedUI
 
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
     case overview = "概览"
-    case proxies = "代理与策略组"
-    case workspace = "工作区"
-    case rulesDns = "规则与 DNS"
-    case connections = "活跃连接"
-    case logs = "实时日志"
+    case proxies = "代理"
+    case routing = "路由"
+    case traffic = "流量"
     case settings = "设置"
 
     var id: String { rawValue }
@@ -18,17 +17,15 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .overview: "gauge.with.dots.needle.50percent"
         case .proxies: "arrow.triangle.branch"
-        case .workspace: "tray.full"
-        case .rulesDns: "list.bullet.rectangle"
-        case .connections: "network"
-        case .logs: "text.alignleft"
+        case .routing: "list.bullet.rectangle"
+        case .traffic: "network"
         case .settings: "gearshape"
         }
     }
 
     var supportsSearchFocus: Bool {
         switch self {
-        case .proxies, .workspace, .rulesDns, .connections, .logs:
+        case .proxies, .routing, .traffic:
             return true
         case .overview, .settings:
             return false
@@ -39,16 +36,19 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
 @MainActor
 @Observable
 final class NexusAppModel {
-    static let compactMobileTabs: [AppSection] = [.overview, .proxies, .rulesDns, .connections, .settings]
+    static let compactMobileTabs: [AppSection] = AppSection.allCases
 
     static var appVersionLabel: String {
         if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, !version.isEmpty {
             return "v\(version)"
         }
-        return "v1.0"
+        return "v2.0"
     }
 
     var selectedSection: AppSection = .overview
+    var proxiesSubtab: ProxiesSubtab = .groups
+    var routingSubtab: RoutingSubtab = .schemes
+    var trafficSubtab: TrafficSubtab = .connections
     var pendingSearchFocusSection: AppSection?
     var searchFocusTrigger: Int = 0
     var themePreset: NexusThemePreset = .system
@@ -123,21 +123,25 @@ final class NexusAppModel {
 
     var workspace = WorkspaceDocument()
     var hostConfig = AppleHostConfig()
-    var activeProfileID = ""
     var syncConfig = WebDavSyncConfig()
     var syncStatusSummary = "未配置同步"
     var syncConflictSummary: String?
     var controlEndpoint = "http://127.0.0.1:9090"
     var hasStoredBearerToken = false
 
+    let bootstrapConfigDir: URL
+    var pathOverrides: ApplePathOverrides
+    var resolvedPaths: AppleResolvedPaths
+    var storageBreakdown = AppleStorageUsageBreakdown()
+
     let watcher = NetworkPathWatcher()
-    let session: ControlSocketSession
+    var session: ControlSocketSession
     var httpControl: HttpControlClient
     var activeControlURL: URL
     var activeControlToken: String?
     let keychainStore = KeychainTokenStore()
     let daemonController = PrivilegedDaemonController()
-    let clientDatabase: NexusClientDatabase
+    var clientDatabase: NexusClientDatabase
     var networkGeneration: UInt64 = 0
     var lastSampleUp: UInt64 = 0
     var lastSampleDown: UInt64 = 0
@@ -158,10 +162,21 @@ final class NexusAppModel {
     var groupSelectionGeneration: UInt64 = 0
 
     init() {
-        let sockPath = "/var/run/org.nexus.apple/c.sock"
+        let bootstrapDir = AppleStoragePaths.bootstrapConfigDirectory()
+        let loadedOverrides = AppleStoragePaths.loadOverrides(from: bootstrapDir)
+        let paths = AppleStoragePaths.resolve(overrides: loadedOverrides)
+        #if os(macOS)
+        _ = try? AppleStoragePaths.migrateLegacyMacOSDatabaseIfNeeded(targetDataDir: paths.dataDir)
+        #endif
         let defaultURL = URL(string: "http://127.0.0.1:9090")!
-        self.clientDatabase = NexusClientDatabase(rootDirectory: Self.defaultWorkspaceDirectory())
-        self.session = ControlSocketSession(socketPath: sockPath)
+        self.bootstrapConfigDir = bootstrapDir
+        self.pathOverrides = loadedOverrides
+        self.resolvedPaths = paths
+        self.clientDatabase = NexusClientDatabase(dbURL: paths.databaseURL)
+        self.session = ControlSocketSession(socketPath: paths.controlSocketPath)
+        var initialHost = AppleHostConfig(platform: paths.platform)
+        initialHost.applyResolvedPaths(paths)
+        self.hostConfig = initialHost
         let savedToken = KeychainTokenStore().loadToken()
         self.hasStoredBearerToken = (savedToken?.isEmpty == false)
         self.activeControlURL = defaultURL
@@ -169,11 +184,12 @@ final class NexusAppModel {
         self.httpControl = HttpControlClient(baseURL: defaultURL, bearerToken: savedToken)
         self.daemonState = daemonController.status()
         self.loginItemStatus = LoginItemManager.currentStatus()
+        self.storageBreakdown = AppleStoragePaths.computeStorageBreakdown(paths: paths)
         startNetworkMonitor()
     }
 
     func triggerSearchFocus() {
-        let target: AppSection = selectedSection.supportsSearchFocus ? selectedSection : .rulesDns
+        let target: AppSection = selectedSection.supportsSearchFocus ? selectedSection : .routing
         selectedSection = target
         pendingSearchFocusSection = target
         searchFocusTrigger &+= 1
@@ -227,60 +243,48 @@ final class NexusAppModel {
 
     var transitInboundDetail: String {
         guard isRunning else { return "待机" }
-        return hostConfig.desktop.tunHttpProxyEnabled
-            ? "隧道 + 系统代理"
-            : "\(statusSnapshot.listeners) 监听"
+        return hostConfig.desktop.tunHttpProxyEnabled ? "隧道 + 代理" : "\(statusSnapshot.listeners) 监听"
     }
 
     var miniTransitInboundLabel: String {
         hostConfig.desktop.enableMixed ? mixedPortSuffix : "TUN"
     }
 
-    var activeExitDisplayName: String {
-        if let active = primaryGroup?.active, !active.isEmpty { return active }
-        return activeProfileDisplayName
-    }
-
-    var showDaemonManagementControls: Bool {
-        daemonController.shouldShowDaemonControls(for: tunElevationMode, state: daemonState)
-    }
-
-    var activeWorkspaceProfile: WorkspaceProfileItem? {
-        if !activeProfileID.isEmpty, let match = workspace.profiles.first(where: { $0.id == activeProfileID }) {
-            return match
-        }
-        return workspace.profiles.first
-    }
-
-    var activeProfileKindBadge: String {
-        activeWorkspaceProfile?.kind.badgeTitle ?? "未选择"
-    }
-
-    var activeProfileDisplayName: String {
-        guard let profile = activeWorkspaceProfile else { return "默认配置" }
-        return profile.remarks.isEmpty ? profile.id : profile.remarks
-    }
-
     var primaryGroup: OutboundGroupSnapshot? {
-        groups.first
+        groups.first(where: { $0.tag == WorkspaceDocument.canonicalProxyGroupTag }) ?? groups.first
+    }
+
+    var activeExitDisplayName: String {
+        if let active = primaryGroup?.activeDisplayTitle, !active.isEmpty { return active }
+        if let raw = workspace.activeRawConfig { return raw.name }
+        if let selected = workspace.canonicalProxyGroup?.selectedTarget, !selected.isEmpty {
+            return workspace.targetDisplayName(for: selected)
+        }
+        return workspace.targetDisplayName(for: workspace.activeRoutingScheme().defaultTarget)
+    }
+
+    var activeHeroBadge: String {
+        if workspace.activeRawConfig != nil { return "原始配置" }
+        return workspace.activeRoutingScheme().name
+    }
+
+    var activeRoutingSchemeName: String {
+        workspace.activeRoutingScheme().name
     }
 
     var activeGroupRttMs: Int64? {
         guard let group = primaryGroup,
               let member = group.members.first(where: { $0.name == group.active })
         else { return nil }
-        if let ewma = member.ewmaMs, ewma >= 0 { return ewma }
-        return member.latencyMs >= 0 ? member.latencyMs : nil
+        return GroupLatencySummary.effectiveLatency(member)
+    }
+
+    var showDaemonManagementControls: Bool {
+        daemonController.shouldShowDaemonControls(for: tunElevationMode, state: daemonState)
     }
 
     var workspaceSummaryText: String {
-        "\(workspace.profiles.count) 配置 · \(workspace.subscriptions.count) 订阅"
-    }
-
-    static func defaultWorkspaceDirectory() -> URL {
-        let fm = FileManager.default
-        let root = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
-        return root.appendingPathComponent("Nexus", isDirectory: true)
+        "\(workspace.outbounds.count) 节点 · \(workspace.subscriptions.count) 订阅"
     }
 
     private func startNetworkMonitor() {
@@ -345,6 +349,8 @@ final class NexusAppModel {
             connections = snap.connections
         case .metrics(let snap):
             applyStatusSnapshot(snap)
+        case .selectorChanged(let groupTag, let memberTag):
+            mirrorExternalSelectorChange(groupTag: groupTag, memberTag: memberTag)
         case .serverError(_, let message):
             if !message.isEmpty { actionErrorMessage = "控制流异常：\(message)" }
         }

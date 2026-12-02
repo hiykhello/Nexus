@@ -1,33 +1,5 @@
 import Foundation
 
-public struct WorkspaceReplacementResult: Sendable, Equatable {
-    public let workspace: WorkspaceDocument
-    public let activeProfileId: String
-    public let matchedCount: Int
-    public let addedCount: Int
-    public let removedIds: [String]
-    public let orphanedChainRefs: [String]
-    public let abortedEmpty: Bool
-
-    public init(
-        workspace: WorkspaceDocument,
-        activeProfileId: String,
-        matchedCount: Int,
-        addedCount: Int,
-        removedIds: [String],
-        orphanedChainRefs: [String],
-        abortedEmpty: Bool = false
-    ) {
-        self.workspace = workspace
-        self.activeProfileId = activeProfileId
-        self.matchedCount = matchedCount
-        self.addedCount = addedCount
-        self.removedIds = removedIds
-        self.orphanedChainRefs = orphanedChainRefs
-        self.abortedEmpty = abortedEmpty
-    }
-}
-
 public struct ParsedSubscriptionHeaders: Sendable, Equatable {
     public let usage: WorkspaceSubscriptionUsage
     public let updateIntervalMinutes: Int
@@ -159,122 +131,23 @@ public enum SubscriptionInfoParser {
     }
 }
 
-/// 5-tier identity-preserving subscription replacement + fail-closed orphan secret GC.
-public enum WorkspaceProfileReplacement {
-    public static func replaceSubscriptionNodes(
-        workspace: WorkspaceDocument,
-        subscriptionId: String,
-        incomingNodes: [WorkspaceProfileItem],
-        activeProfileId: String = ""
-    ) -> WorkspaceReplacementResult {
-        if incomingNodes.isEmpty {
-            return WorkspaceReplacementResult(
-                workspace: workspace,
-                activeProfileId: activeProfileId,
-                matchedCount: 0,
-                addedCount: 0,
-                removedIds: [],
-                orphanedChainRefs: findOrphanedChainRefs(in: workspace),
-                abortedEmpty: true
-            )
-        }
-
-        let isSubNode: (WorkspaceProfileItem) -> Bool = {
-            $0.isFromSub && $0.subscriptionId == subscriptionId && $0.kind == .node
-        }
-        var remainingExisting = workspace.profiles.filter(isSubNode)
-        let preservedOthers = workspace.profiles.filter { !isSubNode($0) }
-        var usedIds = Set(preservedOthers.map(\.id))
-
-        let candidates: [WorkspaceProfileItem] = incomingNodes.map { item in
-            var copy = item
-            copy.subscriptionId = subscriptionId
-            copy.isFromSub = true
-            copy.kind = .node
-            return copy
-        }
-
-        var matchedIds = [String?](repeating: nil, count: candidates.count)
-        var matchedCount = 0
-
-        // Multi-pass Tier 1 -> Tier 5 so an earlier weak match never steals an ID from a later exact match.
-        for tier in 1...5 {
-            let tierUnmatched = candidates.indices.compactMap { matchedIds[$0] == nil ? candidates[$0] : nil }
-            for idx in candidates.indices {
-                if matchedIds[idx] != nil { continue }
-                if let matchIndex = findMatchIndex(
-                    tier: tier,
-                    incoming: candidates[idx],
-                    pool: remainingExisting,
-                    unmatchedCandidates: tierUnmatched
-                ) {
-                    let matched = remainingExisting.remove(at: matchIndex)
-                    usedIds.insert(matched.id)
-                    matchedIds[idx] = matched.id
-                    matchedCount += 1
-                }
-            }
-        }
-
-        var replaced: [WorkspaceProfileItem] = []
-        replaced.reserveCapacity(candidates.count)
-        var addedCount = 0
-        for idx in candidates.indices {
-            var item = candidates[idx]
-            if let existingId = matchedIds[idx] {
-                item.id = existingId
-            } else {
-                let rawBase = item.id.trimmingCharacters(in: .whitespacesAndNewlines)
-                let baseId = rawBase.isEmpty
-                    ? WorkspaceStore.newProfileID(prefix: "sub-\(String(subscriptionId.prefix(12)))")
-                    : rawBase
-                let uniqueId = WorkspaceStore.makeUniqueID(baseId, existing: usedIds)
-                usedIds.insert(uniqueId)
-                item.id = uniqueId
-                addedCount += 1
-            }
-            replaced.append(item)
-        }
-
-        let removedIds = remainingExisting.map(\.id)
-        let removedSet = Set(removedIds)
-        var nextWorkspace = workspace
-        nextWorkspace.profiles = preservedOthers + replaced
-        let survivingIds = Set(nextWorkspace.profiles.map(\.id))
-
-        let nextActive: String
-        if !activeProfileId.isEmpty && survivingIds.contains(activeProfileId) {
-            nextActive = activeProfileId
-        } else if removedSet.contains(activeProfileId) {
-            nextActive = replaced.first?.id ?? ""
-        } else {
-            nextActive = activeProfileId
-        }
-
-        return WorkspaceReplacementResult(
-            workspace: nextWorkspace,
-            activeProfileId: nextActive,
-            matchedCount: matchedCount,
-            addedCount: addedCount,
-            removedIds: removedIds,
-            orphanedChainRefs: findOrphanedChainRefs(in: nextWorkspace),
-            abortedEmpty: false
-        )
-    }
-
-    public static func filterNodesByRegex(
-        _ nodes: [WorkspaceProfileItem],
+/// Workspace v2 subscription & secret-file maintenance helpers.
+/// Production subscription refreshes run through Core's canonical 5-tier matcher
+/// (`WorkspaceComposerBridge.refreshSubscription` -> `nexus_core_workspace_refresh_subscription`).
+public enum WorkspaceSubscriptionHelpers {
+    public static func filterOutboundsByRegex(
+        _ outbounds: [WorkspaceOutbound],
         includeRegex: String,
         excludeRegex: String
-    ) -> [WorkspaceProfileItem] {
+    ) -> [WorkspaceOutbound] {
         let incPattern = includeRegex.trimmingCharacters(in: .whitespacesAndNewlines)
         let excPattern = excludeRegex.trimmingCharacters(in: .whitespacesAndNewlines)
         let inc = incPattern.isEmpty ? nil : (try? NSRegularExpression(pattern: incPattern))
         let exc = excPattern.isEmpty ? nil : (try? NSRegularExpression(pattern: excPattern))
-        guard inc != nil || exc != nil else { return nodes }
+        guard inc != nil || exc != nil else { return outbounds }
 
-        return nodes.filter { item in
-            let label = item.remarks.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? item.id : item.remarks
+        return outbounds.filter { item in
+            let label = item.displayName
             let range = NSRange(label.startIndex..<label.endIndex, in: label)
             let includeOK = inc.map { $0.firstMatch(in: label, range: range) != nil } ?? true
             let excludeHit = exc.map { $0.firstMatch(in: label, range: range) != nil } ?? false
@@ -282,31 +155,49 @@ public enum WorkspaceProfileReplacement {
         }
     }
 
-    public static func findOrphanedChainRefs(in workspace: WorkspaceDocument) -> [String] {
-        let validIds = Set(workspace.profiles.map(\.id))
+    /// Detects broken leaf detours, subscription default detours, group static members, and scheme targets.
+    public static func findBrokenReferences(in workspace: WorkspaceDocument) -> [String] {
+        let outboundIds = Set(workspace.outbounds.map(\.id))
+        let groupIds = Set(workspace.groups.map(\.id))
+        let groupTags = Set(workspace.groups.map(\.tag))
+        let outboundTags = Set(workspace.outbounds.map(\.tag))
+        let validTargets = outboundIds.union(groupIds).union(groupTags).union(outboundTags).union(["direct", "block"])
+
         var broken: [String] = []
-        for profile in workspace.profiles where profile.kind == .proxyChain {
-            for hopId in profile.proxyChain?.hopIds ?? [] where !hopId.isEmpty && !validIds.contains(hopId) {
-                broken.append("\(profile.id)->\(hopId)")
+        for ob in workspace.outbounds where !ob.detourTarget.isEmpty {
+            if !outboundIds.contains(ob.detourTarget) || ob.detourTarget == ob.id {
+                broken.append("outbound:\(ob.id):detour->\(ob.detourTarget)")
             }
         }
-        for sub in workspace.subscriptions {
-            if !sub.prevProfileId.isEmpty && !validIds.contains(sub.prevProfileId) {
-                broken.append("sub:\(sub.id):prev->\(sub.prevProfileId)")
+        for sub in workspace.subscriptions where !sub.defaultDetourTarget.isEmpty {
+            if !outboundIds.contains(sub.defaultDetourTarget) {
+                broken.append("sub:\(sub.id):detour->\(sub.defaultDetourTarget)")
             }
-            if !sub.nextProfileId.isEmpty && !validIds.contains(sub.nextProfileId) {
-                broken.append("sub:\(sub.id):next->\(sub.nextProfileId)")
+        }
+        for grp in workspace.groups {
+            for member in grp.staticMembers where !member.isEmpty && !validTargets.contains(member) {
+                broken.append("group:\(grp.id):member->\(member)")
+            }
+        }
+        for scheme in workspace.routingSchemes {
+            if !scheme.defaultTarget.isEmpty && !validTargets.contains(scheme.defaultTarget) {
+                broken.append("scheme:\(scheme.id):default->\(scheme.defaultTarget)")
+            }
+            for rule in scheme.rules where !rule.target.isEmpty && !validTargets.contains(rule.target) {
+                broken.append("scheme:\(scheme.id):rule:\(rule.id)->\(rule.target)")
             }
         }
         return broken
     }
 
     /// Fail-closed orphan secret file GC covering `.secret`, `.pem`, and `.ech`.
-    /// Never deletes anything when `composeOk == false`.
+    /// Preserves both `activeSecretFiles` and `previousGenerationSecretFiles` for safe Core hot-reloads,
+    /// and never deletes anything when `composeOk == false`.
     @discardableResult
     public static func gcOrphanSecretFiles(
         in secretsDir: URL,
         activeSecretFiles: [String],
+        previousGenerationSecretFiles: [String] = [],
         composeOk: Bool,
         fileManager: FileManager = .default
     ) -> [URL] {
@@ -316,7 +207,7 @@ public enum WorkspaceProfileReplacement {
             return []
         }
 
-        let activeCanonical = Set(activeSecretFiles.map {
+        let protected = Set((activeSecretFiles + previousGenerationSecretFiles).map {
             URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL.path
         })
         let managedExts: Set<String> = ["secret", "pem", "ech"]
@@ -337,82 +228,12 @@ public enum WorkspaceProfileReplacement {
                   vals.isSymbolicLink != true
             else { continue }
             let canonical = url.resolvingSymlinksInPath().standardizedFileURL.path
-            if !activeCanonical.contains(canonical) {
+            if !protected.contains(canonical) {
                 if (try? fileManager.removeItem(at: url)) != nil {
                     deleted.append(url)
                 }
             }
         }
         return deleted
-    }
-
-    private static func findMatchIndex(
-        tier: Int,
-        incoming: WorkspaceProfileItem,
-        pool: [WorkspaceProfileItem],
-        unmatchedCandidates: [WorkspaceProfileItem]
-    ) -> Int? {
-        guard let inc = incoming.node else { return nil }
-        switch tier {
-        case 1:
-            return pool.firstIndex { exItem in
-                guard let ex = exItem.node else { return false }
-                return fullTransportCredentialMatch(inc, ex) && exItem.remarks == incoming.remarks
-            }
-        case 2:
-            return pool.firstIndex { exItem in
-                guard let ex = exItem.node else { return false }
-                return fullTransportCredentialMatch(inc, ex)
-            }
-        case 3:
-            return pool.firstIndex { exItem in
-                guard let ex = exItem.node else { return false }
-                return endpointMatch(inc, ex)
-                    && inc.transport.type.caseInsensitiveCompare(ex.transport.type) == .orderedSame
-                    && exItem.remarks == incoming.remarks
-            }
-        case 4:
-            let poolIndices = pool.indices.filter { idx in
-                guard let ex = pool[idx].node else { return false }
-                return endpointMatch(inc, ex)
-            }
-            guard poolIndices.count == 1 else { return nil }
-            let incomingCount = unmatchedCandidates.filter { cand in
-                guard let cn = cand.node else { return false }
-                return endpointMatch(inc, cn)
-            }.count
-            return incomingCount == 1 ? poolIndices[0] : nil
-        case 5:
-            guard !incoming.remarks.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            let poolIndices = pool.indices.filter { idx in
-                guard let ex = pool[idx].node else { return false }
-                return pool[idx].remarks == incoming.remarks
-                    && inc.protocolName.caseInsensitiveCompare(ex.protocolName) == .orderedSame
-            }
-            guard poolIndices.count == 1 else { return nil }
-            let incomingCount = unmatchedCandidates.filter { cand in
-                guard let cn = cand.node else { return false }
-                return cand.remarks == incoming.remarks
-                    && inc.protocolName.caseInsensitiveCompare(cn.protocolName) == .orderedSame
-            }.count
-            return incomingCount == 1 ? poolIndices[0] : nil
-        default:
-            return nil
-        }
-    }
-
-    private static func endpointMatch(_ a: WorkspaceNodeConfig, _ b: WorkspaceNodeConfig) -> Bool {
-        a.protocolName.caseInsensitiveCompare(b.protocolName) == .orderedSame
-            && a.server.caseInsensitiveCompare(b.server) == .orderedSame
-            && a.port == b.port
-    }
-
-    private static func fullTransportCredentialMatch(_ a: WorkspaceNodeConfig, _ b: WorkspaceNodeConfig) -> Bool {
-        endpointMatch(a, b)
-            && a.username == b.username
-            && a.password == b.password
-            && a.tls.sni.caseInsensitiveCompare(b.tls.sni) == .orderedSame
-            && a.transport.type.caseInsensitiveCompare(b.transport.type) == .orderedSame
-            && a.transport.path == b.transport.path
     }
 }

@@ -10,6 +10,7 @@ public struct RouteTransitStripView: View {
     public let inboundLabel: String
     public let inboundDetail: String
     public let outboundMode: String
+    public let activeSchemeName: String
     public let rulesCount: Int
     public let fakeIpEnabled: Bool
     public let primaryGroup: OutboundGroupSnapshot?
@@ -36,6 +37,7 @@ public struct RouteTransitStripView: View {
         inboundLabel: String,
         inboundDetail: String,
         outboundMode: String,
+        activeSchemeName: String = "",
         rulesCount: Int,
         fakeIpEnabled: Bool,
         primaryGroup: OutboundGroupSnapshot?,
@@ -54,6 +56,7 @@ public struct RouteTransitStripView: View {
         self.inboundLabel = inboundLabel
         self.inboundDetail = inboundDetail
         self.outboundMode = outboundMode
+        self.activeSchemeName = activeSchemeName
         self.rulesCount = rulesCount
         self.fakeIpEnabled = fakeIpEnabled
         self.primaryGroup = primaryGroup
@@ -122,29 +125,28 @@ public struct RouteTransitStripView: View {
             )
         }
         .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 8))
-        .accessibilityHint("打开代理与虚拟网卡设置")
     }
 
     private var routingStage: some View {
         let modeText = NexusDisplayCopy.outboundModeTitle(outboundMode)
+        let primaryText = (outboundMode == "rule" && !activeSchemeName.isEmpty) ? "\(modeText) · \(activeSchemeName)" : "\(modeText)模式"
         let detail = fakeIpEnabled ? "\(rulesCount) 规则 · FakeIP" : "\(rulesCount) 规则"
         return Button(action: onTapRouting) {
             stageCell(
                 icon: "arrow.triangle.branch",
                 iconTint: theme.accentText,
-                title: "路由引擎",
-                primary: "\(modeText)模式",
+                title: "路由",
+                primary: primaryText,
                 secondary: detail
             )
         }
         .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 8))
-        .accessibilityHint("打开规则与 DNS 诊断")
     }
 
     @ViewBuilder
     private var exitStage: some View {
         if let group = primaryGroup {
-            let activeName = group.active.isEmpty ? "未选择" : group.active
+            let activeName = group.activeDisplayTitle.isEmpty ? "未选择" : group.activeDisplayTitle
             let rttText = activeRttMs.map { "\($0) ms" } ?? (isRunning ? "未测速" : "离线")
             Menu {
                 if group.supportsManualSelection {
@@ -153,21 +155,21 @@ public struct RouteTransitStripView: View {
                             onSelectMember(group.tag, member.name)
                         } label: {
                             if member.name == group.active {
-                                Label(member.name, systemImage: "checkmark")
+                                Label(member.displayTitle, systemImage: "checkmark")
                             } else {
-                                Text(member.latencyMs >= 0 ? "\(member.name) (\(member.latencyMs) ms)" : member.name)
+                                Text(member.latencyMs >= 0 ? "\(member.displayTitle) (\(member.latencyMs) ms)" : member.displayTitle)
                             }
                         }
                     }
                     Divider()
                 }
-                Button("测速策略组") { onProbeGroup(group.tag) }
-                Button("打开代理与策略组", action: onTapProxies)
+                Button("整组测速") { onProbeGroup(group.tag) }
+                Button("打开策略组", action: onTapProxies)
             } label: {
                 stageCell(
                     icon: "circle.fill",
                     iconTint: isRunning ? theme.signalEmerald : .secondary,
-                    title: "当前出口 · \(group.tag)",
+                    title: "出口 · \(group.displayTitle)",
                     primary: activeName,
                     secondary: rttText,
                     highlighted: isExitMenuHighlighted
@@ -181,15 +183,15 @@ public struct RouteTransitStripView: View {
             #elseif os(iOS)
             .sensoryFeedback(.selection, trigger: group.active)
             #endif
-            .nexusTooltip("\(group.tag) → \(activeName) (\(rttText))")
+            .nexusTooltip("\(group.displayTitle) → \(activeName) (\(rttText))")
         } else {
             Button(action: onTapProxies) {
                 stageCell(
                     icon: "circle.fill",
                     iconTint: .secondary,
-                    title: "当前出口",
+                    title: "出口",
                     primary: isRunning ? "默认出站" : "未连接",
-                    secondary: "点击查看策略组"
+                    secondary: "策略组"
                 )
             }
             .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: 8))

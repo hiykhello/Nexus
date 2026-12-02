@@ -134,21 +134,17 @@ public struct LogsPane: View {
         if logs.isEmpty {
             ContentUnavailableView {
                 Label("暂无日志", systemImage: "text.alignleft")
-            } description: {
-                Text("连接内核后将实时流式输出运行日志。")
             } actions: {
-                Button("刷新日志", action: onRefresh)
+                Button("刷新", action: onRefresh)
                     .buttonStyle(NexusProminentButtonStyle())
             }
         } else if visibleLogs.isEmpty {
             let trimmed = logSearch.trimmingCharacters(in: .whitespacesAndNewlines)
             ContentUnavailableView {
                 Label(
-                    trimmed.isEmpty ? "当前筛选无日志" : "未找到“\(trimmed)”",
+                    trimmed.isEmpty ? "无匹配日志" : "未找到“\(trimmed)”",
                     systemImage: trimmed.isEmpty ? "line.3.horizontal.decrease.circle" : "magnifyingglass"
                 )
-            } description: {
-                Text(trimmed.isEmpty ? "调整日志级别或模块过滤条件以查看更多记录。" : "请尝试其他关键词或重置筛选条件。")
             } actions: {
                 if hasActiveFilters {
                     Button("重置筛选") {

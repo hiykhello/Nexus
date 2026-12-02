@@ -80,6 +80,7 @@ public struct ConnectionsView: View {
             return conn.protocolName.lowercased().contains(q)
                 || conn.path.lowercased().contains(q)
                 || conn.outbound.lowercased().contains(q)
+                || conn.outboundDisplayTitle.lowercased().contains(q)
                 || conn.inbound.lowercased().contains(q)
                 || conn.target.lowercased().contains(q)
                 || conn.processPath.lowercased().contains(q)
@@ -237,10 +238,10 @@ public struct ConnectionsView: View {
     }
 
     private var searchField: some View {
-        TextField("过滤协议 / 出站 / 目标 / 进程 / 端口…", text: $filterText)
+        TextField("搜索连接…", text: $filterText)
             .textFieldStyle(.roundedBorder)
             .focused($isFilterFocused)
-            .accessibilityLabel("搜索活跃连接")
+            .accessibilityLabel("搜索连接")
     }
 
     private var pathPicker: some View {
@@ -258,7 +259,6 @@ public struct ConnectionsView: View {
             showCloseAllConfirm = true
         }
         .disabled(connections.isEmpty)
-        .accessibilityHint("关闭当前全部活跃连接（会弹出确认）")
         #if os(iOS)
         .frame(minHeight: 44)
         #endif
@@ -289,8 +289,6 @@ public struct ConnectionsView: View {
         if connections.isEmpty {
             ContentUnavailableView {
                 Label("暂无活跃连接", systemImage: "network")
-            } description: {
-                Text("Nexus 代理转发期间，活跃连接将实时显示在此处。")
             } actions: {
                 Button("刷新", action: onRefresh)
                     .buttonStyle(NexusProminentButtonStyle())
@@ -299,11 +297,9 @@ public struct ConnectionsView: View {
             let trimmed = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
             ContentUnavailableView {
                 Label(
-                    trimmed.isEmpty ? "当前转发方式暂无连接" : "未找到“\(trimmed)”",
+                    trimmed.isEmpty ? "无匹配连接" : "未找到“\(trimmed)”",
                     systemImage: trimmed.isEmpty ? "line.3.horizontal.decrease.circle" : "magnifyingglass"
                 )
-            } description: {
-                Text(trimmed.isEmpty ? "切换筛选条件以查看其他活跃连接。" : "请尝试其他关键词或重置筛选条件。")
             } actions: {
                 Button("重置筛选") {
                     filterText = ""
@@ -333,8 +329,8 @@ public struct ConnectionsView: View {
             }
             .width(min: 150, ideal: 240)
 
-            TableColumn("出站", value: \.outbound) { conn in
-                let out = conn.outbound.isEmpty ? conn.path : conn.outbound
+            TableColumn("出站", value: \.outboundDisplayTitle) { conn in
+                let out = conn.outboundDisplayTitle.isEmpty ? conn.path : conn.outboundDisplayTitle
                 Text(out)
                     .font(.caption)
                     .lineLimit(1)
@@ -433,7 +429,7 @@ private struct ConnectionRowView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("\(conn.outbound.isEmpty ? conn.path : conn.outbound) → \(targetText)")
+                    Text("\(conn.outboundDisplayTitle.isEmpty ? conn.path : conn.outboundDisplayTitle) → \(targetText)")
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)

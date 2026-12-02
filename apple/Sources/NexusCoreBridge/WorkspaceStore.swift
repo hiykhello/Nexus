@@ -13,8 +13,8 @@ public enum WorkspaceStoreError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
-/// Swift 6 actor managing Layer 1 canonical Workspace persistence backed by `NexusClientDatabase`
-/// (`nexus-client.db`, SQLite 3 WAL).
+/// Swift 6 actor managing Layer 1 canonical Workspace v2 persistence backed by `NexusClientDatabase`
+/// (`nexus-client.db`, SQLite 3 WAL, `user_version = 2`).
 public actor WorkspaceStore {
     public nonisolated let rootDirectory: URL
     public nonisolated let database: NexusClientDatabase
@@ -41,7 +41,8 @@ public actor WorkspaceStore {
                 schemaVersion: WorkspaceDocument.currentSchemaVersion,
                 revision: 1,
                 updatedAtMs: Self.nowEpochMs(),
-                routingProfiles: WorkspaceDocument.defaultRoutingProfiles()
+                groups: [WorkspaceGroup.canonicalProxy()],
+                routingSchemes: WorkspaceDocument.defaultRoutingSchemes()
             )
             return try await db.saveWorkspaceIfEmpty(initial)
         }
@@ -61,15 +62,39 @@ public actor WorkspaceStore {
         return persisted
     }
 
-    public func listProfileSummaries(
+    public func listOutboundSummaries(
         subscriptionId: String? = nil,
-        kind: WorkspaceProfileKind? = nil
-    ) async throws -> [ProfileSummaryRecord] {
-        try await database.listProfileSummaries(subscriptionId: subscriptionId, kind: kind)
+        kind: WorkspaceOutboundKind? = nil
+    ) async throws -> [OutboundSummaryRecord] {
+        try await database.listOutboundSummaries(subscriptionId: subscriptionId, kind: kind)
+    }
+
+    public func updateGroupSelectedTarget(groupIdOrTag: String, selectedTarget: String) async throws {
+        try await database.updateGroupSelectedTarget(groupIdOrTag: groupIdOrTag, selectedTarget: selectedTarget)
     }
 
     public func shrinkMemory() async throws {
         try await database.shrinkMemory()
+    }
+
+    public static func newOutboundID(existing: Set<String> = []) -> String {
+        WorkspaceTagGenerator.makeFreshV2ID(prefix: "ob_", existing: existing)
+    }
+
+    public static func newGroupID(existing: Set<String> = []) -> String {
+        WorkspaceTagGenerator.makeFreshV2ID(prefix: "grp_", existing: existing)
+    }
+
+    public static func newRoutingSchemeID(existing: Set<String> = []) -> String {
+        WorkspaceTagGenerator.makeFreshV2ID(prefix: "rs_", existing: existing)
+    }
+
+    public static func newRawConfigID(existing: Set<String> = []) -> String {
+        WorkspaceTagGenerator.makeFreshV2ID(prefix: "raw_", existing: existing)
+    }
+
+    public static func newSubscriptionID(existing: Set<String> = []) -> String {
+        WorkspaceTagGenerator.makeFreshV2ID(prefix: "sub_", existing: existing)
     }
 
     public static func sanitizeID(_ raw: String) -> String {
@@ -82,11 +107,7 @@ public actor WorkspaceStore {
             }
         }
         let trimmed = String(out.drop(while: { $0 == "-" }).prefix(48))
-        return trimmed.isEmpty ? "prof" : trimmed
-    }
-
-    public static func newProfileID(prefix: String = "prof") -> String {
-        "\(sanitizeID(prefix))-\(UUID().uuidString.prefix(8).lowercased())"
+        return trimmed.isEmpty ? "item" : trimmed
     }
 
     public static func makeUniqueID(_ base: String, existing: Set<String>) -> String {
@@ -101,7 +122,6 @@ public actor WorkspaceStore {
     }
 
     /// Atomic POSIX `0600` write with `O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC` and `F_FULLFSYNC` on Darwin.
-    /// Retained for transient secret files and pre-pull local encrypted-sync backups.
     public static func atomicWrite0600(data: Data, to destination: URL) throws {
         let parent = destination.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)

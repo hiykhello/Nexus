@@ -1,0 +1,100 @@
+#if canImport(SwiftUI)
+import Foundation
+import SwiftUI
+import NexusCoreBridge
+
+internal struct DnsResponseSummarySection: View {
+    let response: DnsQueryResponse
+    @Environment(\.nexusTheme) private var theme
+    @ScaledMetric(relativeTo: .caption2) private var recordTypeColWidth: CGFloat = 48
+
+    private var rcodeTint: Color {
+        response.rcode == 0 ? theme.signalEmerald : (response.rcode == 3 ? theme.warning : theme.danger)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(response.rcodeName.isEmpty ? "RCODE \(response.rcode)" : response.rcodeName)
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(rcodeTint)
+                Text("\(response.name) · \(response.type)")
+                    .font(.caption.weight(.semibold).monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                Text("TTL \(response.ttl)s · \(response.elapsedMs) ms")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            if response.answers.isEmpty {
+                Text(response.state == "pending" ? "查询中…" : "无应答")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(response.answers) { ans in
+                    HStack(spacing: 8) {
+                        Text(ans.type)
+                            .font(.caption2.weight(.semibold).monospaced())
+                            .foregroundStyle(theme.rxLine)
+                            .frame(minWidth: recordTypeColWidth, alignment: .leading)
+                        Text(ans.data)
+                            .font(.caption.monospaced())
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                        Spacer(minLength: 4)
+                        Text("\(ans.ttl)s")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal struct RuleRowView: View {
+    let rule: RuleMetric
+    let isMatched: Bool
+    @Environment(\.nexusTheme) private var theme
+    @ScaledMetric(relativeTo: .caption) private var indexColWidth: CGFloat = 40
+    @ScaledMetric(relativeTo: .caption) private var typeColWidth: CGFloat = 104
+
+    private var targetTint: Color {
+        switch rule.target.lowercased() {
+        case "direct": return theme.signalEmerald
+        case "block", "reject": return theme.danger
+        default: return theme.accentText
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 1)
+                .fill(isMatched ? theme.accentFill : Color.clear)
+                .frame(width: 2, height: 16)
+                .accessibilityHidden(true)
+            Text("#\(rule.index)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(minWidth: indexColWidth, alignment: .trailing)
+            Text(rule.type)
+                .font(.caption.weight(.medium).monospaced())
+                .frame(minWidth: typeColWidth, alignment: .leading)
+                .lineLimit(1)
+            Text(rule.summary)
+                .font(.caption.monospaced())
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+            Spacer(minLength: 6)
+            Text(rule.targetDisplayTitle)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(targetTint)
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+#endif

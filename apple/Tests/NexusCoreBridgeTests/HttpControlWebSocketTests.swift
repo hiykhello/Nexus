@@ -134,6 +134,16 @@ final class HttpControlWebSocketTests: XCTestCase {
         XCTAssertEqual(degradedSnap.components.dns.detail, "upstream-timeout")
         XCTAssertEqual(degradedSnap.components.degradedSummaries, ["dns:degraded (upstream-timeout)"])
 
+        // selector-changed event (nested and flat forms)
+        let nestedSel = try HttpControlClient.decodeControlWsEvent(
+            Data(#"{"type":"selector-changed","data":{"group":"proxy","member":"ob_hk_1"}}"#.utf8)
+        )
+        XCTAssertEqual(nestedSel, .selectorChanged(group: "proxy", member: "ob_hk_1"))
+        let flatSel = try HttpControlClient.decodeControlWsEvent(
+            Data(#"{"type":"selector_changed","group":"proxy","member":"ob_jp_1"}"#.utf8)
+        )
+        XCTAssertEqual(flatSel, .selectorChanged(group: "proxy", member: "ob_jp_1"))
+
         // server error frame
         let errEvent = try HttpControlClient.decodeControlWsEvent(
             Data(#"{"type":"error","code":"unauthorized","message":"invalid token"}"#.utf8)

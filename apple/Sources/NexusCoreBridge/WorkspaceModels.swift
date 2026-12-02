@@ -12,312 +12,257 @@ public enum WorkspaceSchemaError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
-/// Polymorphic 5-kind profile discriminator matching canonical Layer 1 `workspace.json` v1.
-public enum WorkspaceProfileKind: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
-    case node = "node"
-    case customOutbound = "custom_outbound"
-    case policyGroup = "policy_group"
-    case proxyChain = "proxy_chain"
-    case fullCustomKdl = "full_custom_kdl"
+/// Leaf physical dialer kind matching `src/provider/workspace_types.cppm::WorkspaceOutbound`.
+public enum WorkspaceOutboundKind: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
+    case `protocol` = "protocol"
+    case customKdl = "custom_kdl"
 
-    public static func fromWire(_ raw: String) -> WorkspaceProfileKind {
-        WorkspaceProfileKind(rawValue: raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) ?? .node
+    public static func fromWire(_ raw: String) -> WorkspaceOutboundKind {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return normalized == "custom_kdl" || normalized == "custom_outbound" ? .customKdl : .protocol
     }
 
     public var badgeTitle: String {
         switch self {
-        case .node: return "节点"
-        case .customOutbound: return "自定义出站"
-        case .policyGroup: return "策略组"
-        case .proxyChain: return "代理链"
-        case .fullCustomKdl: return "高级自定义配置"
+        case .protocol: return "节点"
+        case .customKdl: return "自定义"
         }
     }
 }
 
-public struct WorkspaceProfileItem: Codable, Sendable, Equatable, Identifiable {
+/// 1. Leaf physical dialer (`outbounds[]`) with immutable Core `tag` and native leaf-only `detour_target`.
+public struct WorkspaceOutbound: Codable, Sendable, Equatable, Identifiable {
     public var id: String
-    public var remarks: String
+    public var tag: String
+    public var name: String
     public var subscriptionId: String
-    public var isFromSub: Bool
-    public var kind: WorkspaceProfileKind
-    public var node: WorkspaceNodeConfig?
-    public var customOutboundKdl: String
-    public var policyGroup: WorkspacePolicyGroupConfig?
-    public var proxyChain: WorkspaceProxyChainConfig?
-    public var fullCustomKdl: String
+    public var kind: WorkspaceOutboundKind
+    public var node: WorkspaceNodeConfig
+    public var customKdl: String
+    public var detourTarget: String
+    public var detourBroken: Bool
+    public var pinned: Bool
+    public var sortOrder: Int
 
     enum CodingKeys: String, CodingKey {
-        case id, remarks, kind, node
+        case id, tag, name, kind, node, pinned
         case subscriptionId = "subscription_id"
-        case isFromSub = "is_from_sub"
-        case customOutboundKdl = "custom_outbound_kdl"
-        case policyGroup = "policy_group"
-        case proxyChain = "proxy_chain"
-        case fullCustomKdl = "full_custom_kdl"
+        case customKdl = "custom_kdl"
+        case detourTarget = "detour_target"
+        case detourBroken = "detour_broken"
+        case sortOrder = "sort_order"
+    }
+
+    public var displayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? id : trimmed
     }
 
     public init(
         id: String,
-        remarks: String = "",
+        tag: String = "",
+        name: String = "",
         subscriptionId: String = "",
-        isFromSub: Bool = false,
-        kind: WorkspaceProfileKind = .node,
-        node: WorkspaceNodeConfig? = nil,
-        customOutboundKdl: String = "",
-        policyGroup: WorkspacePolicyGroupConfig? = nil,
-        proxyChain: WorkspaceProxyChainConfig? = nil,
-        fullCustomKdl: String = ""
+        kind: WorkspaceOutboundKind = .protocol,
+        node: WorkspaceNodeConfig = WorkspaceNodeConfig(),
+        customKdl: String = "",
+        detourTarget: String = "",
+        detourBroken: Bool = false,
+        pinned: Bool = false,
+        sortOrder: Int = 0
     ) {
         self.id = id
-        self.remarks = remarks
+        self.tag = tag.isEmpty ? WorkspaceTagGenerator.makeCollisionFreeTag(prefix: "ob_", id: id) : tag
+        self.name = name
         self.subscriptionId = subscriptionId
-        self.isFromSub = isFromSub
         self.kind = kind
         self.node = node
-        self.customOutboundKdl = customOutboundKdl
-        self.policyGroup = policyGroup
-        self.proxyChain = proxyChain
-        self.fullCustomKdl = fullCustomKdl
+        self.customKdl = customKdl
+        self.detourTarget = detourTarget
+        self.detourBroken = detourBroken
+        self.pinned = pinned
+        self.sortOrder = sortOrder
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = (try c.decodeIfPresent(String.self, forKey: .id) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        self.remarks = try c.decodeIfPresent(String.self, forKey: .remarks) ?? ""
+        let decodedId = (try c.decodeIfPresent(String.self, forKey: .id) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.id = decodedId
+        let rawTag = (try c.decodeIfPresent(String.self, forKey: .tag) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.tag = rawTag.isEmpty ? WorkspaceTagGenerator.makeCollisionFreeTag(prefix: "ob_", id: decodedId) : rawTag
+        self.name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         self.subscriptionId = try c.decodeIfPresent(String.self, forKey: .subscriptionId) ?? ""
-        self.isFromSub = try c.decodeIfPresent(Bool.self, forKey: .isFromSub) ?? false
-        let rawKind = try c.decodeIfPresent(String.self, forKey: .kind) ?? WorkspaceProfileKind.node.rawValue
-        self.kind = WorkspaceProfileKind.fromWire(rawKind)
-        self.node = try c.decodeIfPresent(WorkspaceNodeConfig.self, forKey: .node)
-        self.customOutboundKdl = try c.decodeIfPresent(String.self, forKey: .customOutboundKdl) ?? ""
-        self.policyGroup = try c.decodeIfPresent(WorkspacePolicyGroupConfig.self, forKey: .policyGroup)
-        self.proxyChain = try c.decodeIfPresent(WorkspaceProxyChainConfig.self, forKey: .proxyChain)
-        self.fullCustomKdl = try c.decodeIfPresent(String.self, forKey: .fullCustomKdl) ?? ""
+        let rawKind = try c.decodeIfPresent(String.self, forKey: .kind) ?? WorkspaceOutboundKind.protocol.rawValue
+        self.kind = WorkspaceOutboundKind.fromWire(rawKind)
+        self.node = try c.decodeIfPresent(WorkspaceNodeConfig.self, forKey: .node) ?? WorkspaceNodeConfig()
+        self.customKdl = try c.decodeIfPresent(String.self, forKey: .customKdl) ?? ""
+        self.detourTarget = try c.decodeIfPresent(String.self, forKey: .detourTarget) ?? ""
+        self.detourBroken = try c.decodeIfPresent(Bool.self, forKey: .detourBroken) ?? false
+        self.pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        self.sortOrder = try c.decodeIfPresent(Int.self, forKey: .sortOrder) ?? 0
     }
 }
 
-public struct WorkspaceSubscriptionUsage: Codable, Sendable, Equatable {
-    public var uploadBytes: Int64
-    public var downloadBytes: Int64
-    public var totalBytes: Int64
-    public var expireUnixSec: Int64
-    public var profileTitle: String
-    public var webPageUrl: String
-    public var supportUrl: String
-
-    enum CodingKeys: String, CodingKey {
-        case uploadBytes = "upload_bytes"
-        case downloadBytes = "download_bytes"
-        case totalBytes = "total_bytes"
-        case expireUnixSec = "expire_unix_sec"
-        case profileTitle = "profile_title"
-        case webPageUrl = "web_page_url"
-        case supportUrl = "support_url"
-    }
-
-    public init(
-        uploadBytes: Int64 = -1,
-        downloadBytes: Int64 = -1,
-        totalBytes: Int64 = -1,
-        expireUnixSec: Int64 = -1,
-        profileTitle: String = "",
-        webPageUrl: String = "",
-        supportUrl: String = ""
-    ) {
-        self.uploadBytes = uploadBytes
-        self.downloadBytes = downloadBytes
-        self.totalBytes = totalBytes
-        self.expireUnixSec = expireUnixSec
-        self.profileTitle = profileTitle
-        self.webPageUrl = webPageUrl
-        self.supportUrl = supportUrl
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.uploadBytes = try c.decodeIfPresent(Int64.self, forKey: .uploadBytes) ?? -1
-        self.downloadBytes = try c.decodeIfPresent(Int64.self, forKey: .downloadBytes) ?? -1
-        self.totalBytes = try c.decodeIfPresent(Int64.self, forKey: .totalBytes) ?? -1
-        self.expireUnixSec = try c.decodeIfPresent(Int64.self, forKey: .expireUnixSec) ?? -1
-        self.profileTitle = try c.decodeIfPresent(String.self, forKey: .profileTitle) ?? ""
-        self.webPageUrl = SubscriptionInfoParser.sanitizeSafeURL(try c.decodeIfPresent(String.self, forKey: .webPageUrl) ?? "")
-        self.supportUrl = SubscriptionInfoParser.sanitizeSafeURL(try c.decodeIfPresent(String.self, forKey: .supportUrl) ?? "")
-    }
-
-    public var hasQuota: Bool { totalBytes > 0 }
-    public var usedBytes: Int64 { max(0, uploadBytes) + max(0, downloadBytes) }
-}
-
-public struct WorkspaceSubscriptionItem: Codable, Sendable, Equatable, Identifiable {
-    public var id: String
-    public var remarks: String
-    public var url: String
-    public var moreUrls: [String]
-    public var enabled: Bool
-    public var autoUpdateMinutes: Int
-    public var userAgent: String
-    public var requestHeaders: [String: String]
-    public var includeRegex: String
-    public var excludeRegex: String
-    public var prevProfileId: String
-    public var nextProfileId: String
-    public var updatedAtMs: Int64
-    public var usage: WorkspaceSubscriptionUsage
-
-    enum CodingKeys: String, CodingKey {
-        case id, remarks, url, enabled, usage
-        case moreUrls = "more_urls"
-        case autoUpdateMinutes = "auto_update_minutes"
-        case userAgent = "user_agent"
-        case requestHeaders = "request_headers"
-        case includeRegex = "include_regex"
-        case excludeRegex = "exclude_regex"
-        case prevProfileId = "prev_profile_id"
-        case nextProfileId = "next_profile_id"
-        case updatedAtMs = "updated_at_ms"
-    }
-
-    public init(
-        id: String,
-        remarks: String = "",
-        url: String = "",
-        moreUrls: [String] = [],
-        enabled: Bool = true,
-        autoUpdateMinutes: Int = 0,
-        userAgent: String = "",
-        requestHeaders: [String: String] = [:],
-        includeRegex: String = "",
-        excludeRegex: String = "",
-        prevProfileId: String = "",
-        nextProfileId: String = "",
-        updatedAtMs: Int64 = 0,
-        usage: WorkspaceSubscriptionUsage = WorkspaceSubscriptionUsage()
-    ) {
-        self.id = id
-        self.remarks = remarks
-        self.url = url
-        self.moreUrls = moreUrls
-        self.enabled = enabled
-        self.autoUpdateMinutes = autoUpdateMinutes
-        self.userAgent = userAgent
-        self.requestHeaders = requestHeaders
-        self.includeRegex = includeRegex
-        self.excludeRegex = excludeRegex
-        self.prevProfileId = prevProfileId
-        self.nextProfileId = nextProfileId
-        self.updatedAtMs = updatedAtMs
-        self.usage = usage
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
-        self.remarks = try c.decodeIfPresent(String.self, forKey: .remarks) ?? ""
-        self.url = SubscriptionInfoParser.sanitizeSafeURL(try c.decodeIfPresent(String.self, forKey: .url) ?? "")
-        let rawMore = try c.decodeIfPresent([String].self, forKey: .moreUrls) ?? []
-        self.moreUrls = rawMore.map(SubscriptionInfoParser.sanitizeSafeURL).filter { !$0.isEmpty }
-        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
-        self.autoUpdateMinutes = try c.decodeIfPresent(Int.self, forKey: .autoUpdateMinutes) ?? 0
-        self.userAgent = try c.decodeIfPresent(String.self, forKey: .userAgent) ?? ""
-        self.requestHeaders = try c.decodeIfPresent([String: String].self, forKey: .requestHeaders) ?? [:]
-        self.includeRegex = try c.decodeIfPresent(String.self, forKey: .includeRegex) ?? ""
-        self.excludeRegex = try c.decodeIfPresent(String.self, forKey: .excludeRegex) ?? ""
-        self.prevProfileId = try c.decodeIfPresent(String.self, forKey: .prevProfileId) ?? ""
-        self.nextProfileId = try c.decodeIfPresent(String.self, forKey: .nextProfileId) ?? ""
-        self.updatedAtMs = try c.decodeIfPresent(Int64.self, forKey: .updatedAtMs) ?? 0
-        self.usage = try c.decodeIfPresent(WorkspaceSubscriptionUsage.self, forKey: .usage) ?? WorkspaceSubscriptionUsage()
-    }
-}
-
-/// Canonical Layer 1 portable `workspace.json` (v1). Contains ZERO host, telemetry, or WebDAV credential fields.
+/// Canonical Layer 1 portable `workspace.json` (`schema_version = 2`).
+/// Zero host, path override, telemetry, or WebDAV credential fields.
 public struct WorkspaceDocument: Codable, Sendable, Equatable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
+    public static let canonicalProxyGroupId = "grp_proxy"
+    public static let canonicalProxyGroupTag = "proxy"
+    public static let syncBlobNameV2 = "nexus-workspace-v2.enc"
+    public static let syncBlobNameV1 = "nexus-workspace-v1.enc"
 
     public var schemaVersion: Int
     public var revision: Int64
     public var updatedAtMs: Int64
-    public var profiles: [WorkspaceProfileItem]
+    public var activeConfigMode: String
+    public var activeRoutingSchemeId: String
+    public var outbounds: [WorkspaceOutbound]
+    public var groups: [WorkspaceGroup]
     public var subscriptions: [WorkspaceSubscriptionItem]
-    public var routingProfiles: [WorkspaceRoutingProfile]
+    public var routingSchemes: [WorkspaceRoutingScheme]
     public var dns: WorkspaceDnsConfig
-    public var ruleSetAssets: [WorkspaceRuleSetAsset]
-    public var fullTemplate: WorkspaceFullTemplateConfig
+    public var ruleSets: [WorkspaceRuleSetAsset]
+    public var rawConfigs: [WorkspaceRawConfig]
 
     enum CodingKeys: String, CodingKey {
-        case revision, profiles, subscriptions, dns
+        case revision, outbounds, groups, subscriptions, dns
         case schemaVersion = "schema_version"
         case updatedAtMs = "updated_at_ms"
-        case routingProfiles = "routing_profiles"
-        case ruleSetAssets = "rule_set_assets"
-        case fullTemplate = "full_template"
+        case activeConfigMode = "active_config_mode"
+        case activeRoutingSchemeId = "active_routing_scheme_id"
+        case routingSchemes = "routing_schemes"
+        case ruleSets = "rule_sets"
+        case rawConfigs = "raw_configs"
     }
 
     public init(
         schemaVersion: Int = WorkspaceDocument.currentSchemaVersion,
         revision: Int64 = 1,
         updatedAtMs: Int64 = 0,
-        profiles: [WorkspaceProfileItem] = [],
+        activeConfigMode: String = "workspace",
+        activeRoutingSchemeId: String = "",
+        outbounds: [WorkspaceOutbound] = [],
+        groups: [WorkspaceGroup] = [WorkspaceGroup.canonicalProxy()],
         subscriptions: [WorkspaceSubscriptionItem] = [],
-        routingProfiles: [WorkspaceRoutingProfile] = WorkspaceDocument.defaultRoutingProfiles(),
+        routingSchemes: [WorkspaceRoutingScheme] = WorkspaceDocument.defaultRoutingSchemes(),
         dns: WorkspaceDnsConfig = WorkspaceDnsConfig(),
-        ruleSetAssets: [WorkspaceRuleSetAsset] = [],
-        fullTemplate: WorkspaceFullTemplateConfig = WorkspaceFullTemplateConfig()
+        ruleSets: [WorkspaceRuleSetAsset] = [],
+        rawConfigs: [WorkspaceRawConfig] = []
     ) {
         self.schemaVersion = schemaVersion
         self.revision = max(1, revision)
         self.updatedAtMs = max(0, updatedAtMs)
-        self.profiles = profiles
+        self.activeConfigMode = activeConfigMode.isEmpty ? "workspace" : activeConfigMode
+        let effectiveSchemes = routingSchemes.isEmpty ? Self.defaultRoutingSchemes() : routingSchemes
+        self.routingSchemes = effectiveSchemes
+        if !activeRoutingSchemeId.isEmpty && effectiveSchemes.contains(where: { $0.id == activeRoutingSchemeId }) {
+            self.activeRoutingSchemeId = activeRoutingSchemeId
+        } else {
+            self.activeRoutingSchemeId = effectiveSchemes.first?.id ?? "rs_default"
+        }
+        self.outbounds = outbounds
+        self.groups = groups.isEmpty ? [WorkspaceGroup.canonicalProxy()] : groups
         self.subscriptions = subscriptions
-        self.routingProfiles = routingProfiles.isEmpty ? Self.defaultRoutingProfiles() : routingProfiles
         self.dns = dns
-        self.ruleSetAssets = ruleSetAssets
-        self.fullTemplate = fullTemplate
+        self.ruleSets = ruleSets
+        self.rawConfigs = rawConfigs
     }
 
     public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        let ver = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
+        let probe = try decoder.container(keyedBy: CodingKeys.self)
+        let ver = try probe.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
+        if ver == 1 {
+            let v1 = try LegacyV1WorkspaceDocument(from: decoder)
+            self = WorkspaceV1Upgrader.upgrade(v1: v1, activeProfileId: "").workspace
+            return
+        }
         guard ver == Self.currentSchemaVersion else {
             throw WorkspaceSchemaError.unsupportedSchemaVersion(ver)
         }
-        self.schemaVersion = ver
-        self.revision = max(1, try c.decodeIfPresent(Int64.self, forKey: .revision) ?? 1)
-        self.updatedAtMs = max(0, try c.decodeIfPresent(Int64.self, forKey: .updatedAtMs) ?? 0)
-        self.profiles = try c.decodeIfPresent([WorkspaceProfileItem].self, forKey: .profiles) ?? []
-        self.subscriptions = try c.decodeIfPresent([WorkspaceSubscriptionItem].self, forKey: .subscriptions) ?? []
-        let parsedRoutings = try c.decodeIfPresent([WorkspaceRoutingProfile].self, forKey: .routingProfiles) ?? []
-        self.routingProfiles = parsedRoutings.isEmpty ? Self.defaultRoutingProfiles() : parsedRoutings
-        self.dns = try c.decodeIfPresent(WorkspaceDnsConfig.self, forKey: .dns) ?? WorkspaceDnsConfig()
-        self.ruleSetAssets = try c.decodeIfPresent([WorkspaceRuleSetAsset].self, forKey: .ruleSetAssets) ?? []
-        self.fullTemplate = try c.decodeIfPresent(WorkspaceFullTemplateConfig.self, forKey: .fullTemplate) ?? WorkspaceFullTemplateConfig()
+        self.schemaVersion = Self.currentSchemaVersion
+        self.revision = max(1, try probe.decodeIfPresent(Int64.self, forKey: .revision) ?? 1)
+        self.updatedAtMs = max(0, try probe.decodeIfPresent(Int64.self, forKey: .updatedAtMs) ?? 0)
+        let mode = try probe.decodeIfPresent(String.self, forKey: .activeConfigMode) ?? "workspace"
+        self.activeConfigMode = mode.isEmpty ? "workspace" : mode
+        self.outbounds = try probe.decodeIfPresent([WorkspaceOutbound].self, forKey: .outbounds) ?? []
+        let decodedGroups = try probe.decodeIfPresent([WorkspaceGroup].self, forKey: .groups) ?? []
+        self.groups = decodedGroups.isEmpty ? [WorkspaceGroup.canonicalProxy()] : decodedGroups
+        self.subscriptions = try probe.decodeIfPresent([WorkspaceSubscriptionItem].self, forKey: .subscriptions) ?? []
+        let decodedSchemes = try probe.decodeIfPresent([WorkspaceRoutingScheme].self, forKey: .routingSchemes) ?? []
+        let effectiveSchemes = decodedSchemes.isEmpty ? Self.defaultRoutingSchemes() : decodedSchemes
+        self.routingSchemes = effectiveSchemes
+        let rawActiveScheme = try probe.decodeIfPresent(String.self, forKey: .activeRoutingSchemeId) ?? ""
+        if !rawActiveScheme.isEmpty && effectiveSchemes.contains(where: { $0.id == rawActiveScheme }) {
+            self.activeRoutingSchemeId = rawActiveScheme
+        } else {
+            self.activeRoutingSchemeId = effectiveSchemes.first?.id ?? "rs_default"
+        }
+        self.dns = try probe.decodeIfPresent(WorkspaceDnsConfig.self, forKey: .dns) ?? WorkspaceDnsConfig()
+        self.ruleSets = try probe.decodeIfPresent([WorkspaceRuleSetAsset].self, forKey: .ruleSets) ?? []
+        self.rawConfigs = try probe.decodeIfPresent([WorkspaceRawConfig].self, forKey: .rawConfigs) ?? []
     }
 
-    public func activeRoutingProfile() -> WorkspaceRoutingProfile {
-        routingProfiles.first(where: { $0.isActive }) ?? routingProfiles.first ?? Self.defaultRoutingProfiles()[0]
+    public var canonicalProxyGroup: WorkspaceGroup? {
+        groups.first(where: { $0.id == Self.canonicalProxyGroupId }) ?? groups.first
     }
 
-    public static func defaultRoutingProfiles() -> [WorkspaceRoutingProfile] {
+    public var activeRawConfig: WorkspaceRawConfig? {
+        guard activeConfigMode.hasPrefix("raw_config:") else { return nil }
+        let targetId = String(activeConfigMode.dropFirst("raw_config:".count))
+        return rawConfigs.first(where: { $0.id == targetId })
+    }
+
+    public func activeRoutingScheme() -> WorkspaceRoutingScheme {
+        routingSchemes.first(where: { $0.id == activeRoutingSchemeId })
+            ?? routingSchemes.first
+            ?? Self.defaultRoutingSchemes()[0]
+    }
+
+    public func targetDisplayName(for targetRef: String) -> String {
+        let norm = WorkspaceTagGenerator.normalizeTargetRef(targetRef)
+        if norm == "direct" { return "直连" }
+        if norm == "block" { return "拦截" }
+        if let grp = groups.first(where: { $0.id == norm || $0.tag == norm }) { return grp.displayName }
+        if let ob = outbounds.first(where: { $0.id == norm || $0.tag == norm }) { return ob.displayName }
+        return norm.isEmpty ? "代理" : norm
+    }
+
+    /// Returns `true` if setting `outboundId.detourTarget = targetId` violates leaf-only DAG acyclicity.
+    public func wouldCreateDetourCycle(outboundId: String, targetId: String) -> Bool {
+        if targetId.isEmpty { return false }
+        if targetId == outboundId { return true }
+        guard outbounds.contains(where: { $0.id == targetId }) else { return true }
+        let byId = Dictionary(uniqueKeysWithValues: outbounds.map { ($0.id, $0) })
+        var visited: Set<String> = [outboundId]
+        var current = targetId
+        while !current.isEmpty {
+            if visited.contains(current) { return true }
+            visited.insert(current)
+            guard let next = byId[current]?.detourTarget, !next.isEmpty else { break }
+            current = next
+        }
+        return false
+    }
+
+    public static func defaultRoutingSchemes() -> [WorkspaceRoutingScheme] {
         [
-            WorkspaceRoutingProfile(
-                id: "bypass-lan-cn",
-                name: "绕过局域网与直连",
-                isActive: true,
+            WorkspaceRoutingScheme(
+                id: "rs_default",
+                name: "默认分流",
                 domainStrategy: "as-is",
-                defaultOutbound: "proxy",
+                defaultTarget: canonicalProxyGroupId,
                 rules: [
                     WorkspaceRoutingRule(
                         id: "private-lan",
                         enabled: true,
                         locked: true,
                         scope: "both",
-                        targetType: "direct",
+                        target: "direct",
                         ips: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7"]
                     ),
                 ]
             ),
-            WorkspaceRoutingProfile(id: "global", name: "全局代理", isActive: false, domainStrategy: "as-is", defaultOutbound: "proxy"),
-            WorkspaceRoutingProfile(id: "direct", name: "全局直连", isActive: false, domainStrategy: "as-is", defaultOutbound: "direct"),
         ]
     }
 

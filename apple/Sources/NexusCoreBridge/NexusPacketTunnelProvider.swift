@@ -39,43 +39,87 @@ public enum TunnelMemoryMonitor {
     }
 }
 
-/// Configuration payload passed via NETunnelProviderProtocol.providerConfiguration
-/// from the host app into the macOS/iOS NEPacketTunnelProvider extension.
+/// Configuration payload passed via `NETunnelProviderProtocol.providerConfiguration`
+/// from the host app into the macOS/iOS `NEPacketTunnelProvider` extension.
+/// Enforces the iOS NE 50 MiB scale fuse (`maxEmittedOutbounds = 512`, configurable up to `1024`).
 public struct PacketTunnelLaunchConfig: Sendable, Codable, Equatable {
     public let appGroupIdentifier: String
     public let configRelativePath: String
     public let controlSocketRelativePath: String
     public let dataDirectoryRelativePath: String
+    public let cacheDirectoryRelativePath: String
+    public let logsDirectoryRelativePath: String
     public let httpControlPort: UInt16
     public let memoryBudgetMiB: Int
+    public let maxEmittedOutbounds: Int
     public let httpProxy: AppleTunnelHttpProxyConfig?
 
     public init(
-        appGroupIdentifier: String = "group.org.nexus.apple",
-        configRelativePath: String = "config.kdl",
-        controlSocketRelativePath: String = "control.sock",
+        appGroupIdentifier: String = AppleStoragePaths.appGroupIdentifier,
+        configRelativePath: String = "data/runtime/config.kdl",
+        controlSocketRelativePath: String = "c.sock",
         dataDirectoryRelativePath: String = "data",
+        cacheDirectoryRelativePath: String = "cache",
+        logsDirectoryRelativePath: String = "logs",
         httpControlPort: UInt16 = 9090,
         memoryBudgetMiB: Int = 36,
+        maxEmittedOutbounds: Int? = nil,
         httpProxy: AppleTunnelHttpProxyConfig? = nil
     ) {
         self.appGroupIdentifier = appGroupIdentifier
         self.configRelativePath = configRelativePath
         self.controlSocketRelativePath = controlSocketRelativePath
         self.dataDirectoryRelativePath = dataDirectoryRelativePath
+        self.cacheDirectoryRelativePath = cacheDirectoryRelativePath
+        self.logsDirectoryRelativePath = logsDirectoryRelativePath
         self.httpControlPort = httpControlPort
         self.memoryBudgetMiB = memoryBudgetMiB
+        let defaultPlat = AppleStoragePaths.defaultPlatform()
+        self.maxEmittedOutbounds = AppleHostConfig.clampMaxEmittedOutbounds(
+            maxEmittedOutbounds,
+            platform: defaultPlat
+        )
         self.httpProxy = httpProxy
     }
 
-    public func resolveContainerPaths(fileManager: FileManager = .default) -> (config: URL, controlSocket: URL, dataDirectory: URL)? {
+    public func resolveContainerPaths(
+        fileManager: FileManager = .default
+    ) -> (config: URL, controlSocket: URL, dataDirectory: URL, cacheDirectory: URL, logsDirectory: URL)? {
         let root = fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)
             ?? fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fileManager.temporaryDirectory
         return (
             root.appendingPathComponent(configRelativePath),
             root.appendingPathComponent(controlSocketRelativePath),
-            root.appendingPathComponent(dataDirectoryRelativePath)
+            root.appendingPathComponent(dataDirectoryRelativePath, isDirectory: true),
+            root.appendingPathComponent(cacheDirectoryRelativePath, isDirectory: true),
+            root.appendingPathComponent(logsDirectoryRelativePath, isDirectory: true)
+        )
+    }
+
+    /// Builds a canonical `AppleHostConfig` for `NEPacketTunnelProvider` composition with
+    /// App Group `state`/`cache`/`logs`/`c.sock` paths and the iOS scale fuse (`512`, max `1024`).
+    public func makeHostConfig(
+        platform: AppleHostPlatform = AppleStoragePaths.defaultPlatform(),
+        fileManager: FileManager = .default
+    ) -> AppleHostConfig {
+        let paths = resolveContainerPaths(fileManager: fileManager)
+        let stateDir = paths?.dataDirectory.appendingPathComponent("state", isDirectory: true).path ?? ""
+        let cacheDir = paths?.cacheDirectory.path ?? ""
+        let logFile = paths?.logsDirectory.appendingPathComponent("core.log").path ?? ""
+        let sock = paths?.controlSocket.path ?? ""
+        let safeSock = (!sock.isEmpty && sock.utf8.count < ControlSocketClient.maxUnixPathBytes)
+            ? sock
+            : AppleStoragePaths.macOSControlSocketPath
+        return AppleHostConfig(
+            platform: platform,
+            logFile: logFile,
+            workers: 1,
+            stateDir: stateDir,
+            cacheDir: cacheDir,
+            controlSocket: safeSock,
+            controlHttpListen: "127.0.0.1:\(httpControlPort)",
+            maxEmittedOutbounds: AppleHostConfig.clampMaxEmittedOutbounds(maxEmittedOutbounds, platform: platform)
         )
     }
 
@@ -94,9 +138,7 @@ private actor GenerationCounter {
     }
 }
 
-/// Production-ready NEPacketTunnelProvider base class for macOS System Extension & iOS Network Extension.
-/// Enforces < 50 MiB iOS extension memory discipline, zero-loop physical interface watching via
-/// NetworkPathWatcher, and clean NEXUS/1 / HTTP control plane handoff.
+/// Production-ready `NEPacketTunnelProvider` base class for macOS System Extension & iOS Network Extension.
 open class NexusPacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     private let pathWatcher = NetworkPathWatcher()
     private var watchTask: Task<Void, Never>?

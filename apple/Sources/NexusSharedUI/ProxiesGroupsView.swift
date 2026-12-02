@@ -3,10 +3,21 @@ import Foundation
 import SwiftUI
 import NexusCoreBridge
 
-/// Cross-platform Proxies & Outbound Groups screen with tactile group rail, latency sorting,
-/// batch group probing, deferred probe spinners, and actionable empty/search states.
+/// Subtab selector for the canonical `Proxies` (`代理`) tab (`Groups | Nodes | Subs`).
+public enum ProxiesSubtab: String, CaseIterable, Identifiable, Sendable {
+    case groups = "策略组"
+    case nodes = "节点"
+    case subscriptions = "订阅"
+    public var id: String { rawValue }
+}
+
+/// Cross-platform `Proxies` (`代理`) screen hosting `Groups | Nodes | Subs`.
+/// Renders `display_name` everywhere with `tag` fallback, supports standby SQLite projection when offline,
+/// and sends immutable `tag` over `PUT /v1/groups/{tag}` for 1ms hot-switching.
 public struct ProxiesGroupsView: View {
+    @Binding public var subtab: ProxiesSubtab
     public let groups: [OutboundGroupSnapshot]
+    public let workspace: WorkspaceDocument
     public let probingOutbounds: Set<String>
     public let lastProbeBanner: String?
     public let focusSearchTrigger: Int
@@ -17,10 +28,19 @@ public struct ProxiesGroupsView: View {
     public let onProbeOutbound: (String) -> Void
     public let onResetGroupAuto: (String) -> Void
     public let onRefresh: () -> Void
+    public let onCreateGroup: (WorkspaceGroup) -> Void
+    public let onImportShareLink: (String) -> Void
+    public let onDeleteOutbound: (String) -> Void
+    public let onTogglePinOutbound: (String) -> Void
+    public let onSetOutboundDetour: (String, String) -> Void
+    public let onAddSubscription: (String, String, WorkspaceSubscriptionKind) -> Void
+    public let onRefreshSubscription: (String) -> Void
+    public let onDeleteSubscription: (String) -> Void
 
     @State private var selectedGroupTag: String = ""
     @State private var searchText: String = ""
     @State private var sortByLatency: Bool = false
+    @State private var showNewGroupSheet: Bool = false
     @FocusState private var isSearchFocused: Bool
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
@@ -29,7 +49,9 @@ public struct ProxiesGroupsView: View {
     #endif
 
     public init(
+        subtab: Binding<ProxiesSubtab> = .constant(.groups),
         groups: [OutboundGroupSnapshot],
+        workspace: WorkspaceDocument = WorkspaceDocument(),
         probingOutbounds: Set<String> = [],
         lastProbeBanner: String? = nil,
         focusSearchTrigger: Int = 0,
@@ -39,9 +61,19 @@ public struct ProxiesGroupsView: View {
         onProbeGroup: @escaping (String) -> Void,
         onProbeOutbound: @escaping (String) -> Void,
         onResetGroupAuto: @escaping (String) -> Void,
-        onRefresh: @escaping () -> Void
+        onRefresh: @escaping () -> Void,
+        onCreateGroup: @escaping (WorkspaceGroup) -> Void = { _ in },
+        onImportShareLink: @escaping (String) -> Void = { _ in },
+        onDeleteOutbound: @escaping (String) -> Void = { _ in },
+        onTogglePinOutbound: @escaping (String) -> Void = { _ in },
+        onSetOutboundDetour: @escaping (String, String) -> Void = { _, _ in },
+        onAddSubscription: @escaping (String, String, WorkspaceSubscriptionKind) -> Void = { _, _, _ in },
+        onRefreshSubscription: @escaping (String) -> Void = { _ in },
+        onDeleteSubscription: @escaping (String) -> Void = { _ in }
     ) {
+        self._subtab = subtab
         self.groups = groups
+        self.workspace = workspace
         self.probingOutbounds = probingOutbounds
         self.lastProbeBanner = lastProbeBanner
         self.focusSearchTrigger = focusSearchTrigger
@@ -52,34 +84,44 @@ public struct ProxiesGroupsView: View {
         self.onProbeOutbound = onProbeOutbound
         self.onResetGroupAuto = onResetGroupAuto
         self.onRefresh = onRefresh
+        self.onCreateGroup = onCreateGroup
+        self.onImportShareLink = onImportShareLink
+        self.onDeleteOutbound = onDeleteOutbound
+        self.onTogglePinOutbound = onTogglePinOutbound
+        self.onSetOutboundDetour = onSetOutboundDetour
+        self.onAddSubscription = onAddSubscription
+        self.onRefreshSubscription = onRefreshSubscription
+        self.onDeleteSubscription = onDeleteSubscription
+    }
+
+    private var effectiveGroups: [OutboundGroupSnapshot] {
+        if !groups.isEmpty { return groups }
+        return StandbyGroupsProjection.build(from: workspace)
     }
 
     private var activeGroup: OutboundGroupSnapshot? {
-        if let match = groups.first(where: { $0.tag == selectedGroupTag }) {
+        if let match = effectiveGroups.first(where: { $0.tag == selectedGroupTag }) {
             return match
         }
-        return groups.first
+        return effectiveGroups.first
     }
 
     private func preparedMembers(for group: OutboundGroupSnapshot) -> [OutboundMemberSnapshot] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var list = q.isEmpty ? group.members : group.members.filter {
-            $0.name.lowercased().contains(q) || $0.state.lowercased().contains(q)
+            $0.displayTitle.lowercased().contains(q)
+                || $0.name.lowercased().contains(q)
+                || $0.state.lowercased().contains(q)
         }
         if sortByLatency {
             list.sort { lhs, rhs in
-                let lVal = effectiveLatency(lhs) ?? Int64.max
-                let rVal = effectiveLatency(rhs) ?? Int64.max
+                let lVal = GroupLatencySummary.effectiveLatency(lhs) ?? Int64.max
+                let rVal = GroupLatencySummary.effectiveLatency(rhs) ?? Int64.max
                 if lVal != rVal { return lVal < rVal }
-                return lhs.name < rhs.name
+                return lhs.displayTitle < rhs.displayTitle
             }
         }
         return list
-    }
-
-    private func effectiveLatency(_ member: OutboundMemberSnapshot) -> Int64? {
-        if let ewma = member.ewmaMs, ewma >= 0 { return ewma }
-        return member.latencyMs >= 0 ? member.latencyMs : nil
     }
 
     private let nodeColumns = [
@@ -88,91 +130,125 @@ public struct ProxiesGroupsView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            headerControls
-            if let banner = lastProbeBanner, !banner.isEmpty {
-                Text(banner)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Picker("代理视图", selection: $subtab) {
+                ForEach(ProxiesSubtab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
             }
-            if groups.isEmpty {
-                ContentUnavailableView {
-                    Label("暂无策略组", systemImage: "arrow.triangle.branch")
-                } description: {
-                    Text("连接内核后将展示所有出站策略组与节点延迟。")
-                } actions: {
-                    Button("刷新", action: onRefresh)
-                        .buttonStyle(NexusProminentButtonStyle())
-                }
-            } else {
-                groupRail
-                if let group = activeGroup {
-                    let groupSummary = GroupLatencySummary.compute(members: group.members)
-                    activeGroupToolbar(group, summary: groupSummary)
-                    let members = preparedMembers(for: group)
-                    if members.isEmpty {
-                        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            ContentUnavailableView {
-                                Label("未找到“\(searchText)”", systemImage: "magnifyingglass")
-                            } description: {
-                                Text("请尝试其他关键词或重置筛选条件。")
-                            } actions: {
-                                Button("重置筛选") { searchText = "" }
-                                    .buttonStyle(.bordered)
-                            }
-                        } else {
-                            ContentUnavailableView {
-                                Label("策略组暂无成员", systemImage: "tray")
-                            } description: {
-                                Text("请刷新或检查当前配置中的出站节点。")
-                            } actions: {
-                                Button("刷新", action: onRefresh)
-                                    .buttonStyle(.bordered)
-                            }
-                        }
-                    } else {
-                        ScrollView {
-                            LazyVGrid(columns: nodeColumns, spacing: 10) {
-                                ForEach(members) { member in
-                                    let ratio = groupSummary.relativeRatio(for: GroupLatencySummary.effectiveLatency(member))
-                                    ProxyNodeCard(
-                                        member: member,
-                                        isActive: member.name == group.active,
-                                        canSelect: group.supportsManualSelection,
-                                        isProbing: probingOutbounds.contains(member.name),
-                                        relativeLatencyRatio: ratio,
-                                        onSelect: { onSelectMember(group.tag, member.name) },
-                                        onProbe: { onProbeOutbound(member.name) }
-                                    )
-                                }
-                            }
-                            .padding(.bottom, 8)
-                        }
-                    }
-                }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            switch subtab {
+            case .groups:
+                groupsPane
+            case .nodes:
+                ProxiesNodesPane(
+                    workspace: workspace,
+                    focusSearchTrigger: focusSearchTrigger,
+                    shouldAutoFocusSearch: shouldAutoFocusSearch,
+                    onConsumeSearchFocus: onConsumeSearchFocus,
+                    onImportShareLink: onImportShareLink,
+                    onDeleteOutbound: onDeleteOutbound,
+                    onTogglePinOutbound: onTogglePinOutbound,
+                    onSetOutboundDetour: onSetOutboundDetour
+                )
+            case .subscriptions:
+                ProxiesSubscriptionsPane(
+                    workspace: workspace,
+                    onAddSubscription: onAddSubscription,
+                    onRefreshSubscription: onRefreshSubscription,
+                    onDeleteSubscription: onDeleteSubscription
+                )
             }
         }
         .padding()
-        .onAppear {
-            consumePendingSearchFocusIfNeeded()
+        .sheet(isPresented: $showNewGroupSheet) {
+            GroupEditorSheet(
+                workspace: workspace,
+                onSave: { grp in
+                    onCreateGroup(grp)
+                    showNewGroupSheet = false
+                },
+                onCancel: { showNewGroupSheet = false }
+            )
         }
-        .onChange(of: groups.map(\.tag)) { _, tags in
+        .onAppear { consumePendingSearchFocusIfNeeded() }
+        .onChange(of: effectiveGroups.map(\.tag)) { _, tags in
             if !tags.contains(selectedGroupTag), let first = tags.first {
                 selectedGroupTag = first
             }
         }
-        .onChange(of: focusSearchTrigger) { _, _ in
-            consumePendingSearchFocusIfNeeded()
-        }
+        .onChange(of: focusSearchTrigger) { _, _ in consumePendingSearchFocusIfNeeded() }
         #if os(iOS)
         .sensoryFeedback(.selection, trigger: activeGroup?.active ?? "")
         #endif
     }
 
+    @ViewBuilder
+    private var groupsPane: some View {
+        headerControls
+        if let banner = lastProbeBanner, !banner.isEmpty {
+            Text(banner)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        if effectiveGroups.isEmpty {
+            ContentUnavailableView {
+                Label("暂无策略组", systemImage: "arrow.triangle.branch")
+            } actions: {
+                Button("新建策略组") { showNewGroupSheet = true }
+                    .buttonStyle(NexusProminentButtonStyle())
+            }
+        } else {
+            groupRail
+            if let group = activeGroup {
+                let groupSummary = GroupLatencySummary.compute(members: group.members)
+                activeGroupToolbar(group, summary: groupSummary)
+                let members = preparedMembers(for: group)
+                if members.isEmpty {
+                    if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        ContentUnavailableView {
+                            Label("未找到“\(searchText)”", systemImage: "magnifyingglass")
+                        } actions: {
+                            Button("重置筛选") { searchText = "" }
+                                .buttonStyle(.bordered)
+                        }
+                    } else {
+                        ContentUnavailableView {
+                            Label("暂无成员", systemImage: "tray")
+                        } actions: {
+                            Button("刷新", action: onRefresh)
+                                .buttonStyle(.bordered)
+                        }
+                    }
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: nodeColumns, spacing: 10) {
+                            ForEach(members) { member in
+                                let ratio = groupSummary.relativeRatio(for: GroupLatencySummary.effectiveLatency(member))
+                                ProxyNodeCard(
+                                    member: member,
+                                    isActive: member.name == group.active,
+                                    canSelect: group.supportsManualSelection,
+                                    isProbing: probingOutbounds.contains(member.name),
+                                    relativeLatencyRatio: ratio,
+                                    onSelect: { onSelectMember(group.tag, member.name) },
+                                    onProbe: { onProbeOutbound(member.name) }
+                                )
+                            }
+                        }
+                        .padding(.bottom, 8)
+                    }
+                }
+            }
+        }
+    }
+
     private func consumePendingSearchFocusIfNeeded() {
-        if shouldAutoFocusSearch {
+        if shouldAutoFocusSearch && subtab == .groups {
             isSearchFocused = true
             onConsumeSearchFocus()
         }
@@ -193,6 +269,7 @@ public struct ProxiesGroupsView: View {
                 searchField
                 HStack(spacing: 8) {
                     sortToggle
+                    newGroupButton
                     Spacer()
                     refreshButton
                 }
@@ -201,13 +278,14 @@ public struct ProxiesGroupsView: View {
             HStack(spacing: 8) {
                 searchField
                 sortToggle
+                newGroupButton
                 refreshButton
             }
         }
     }
 
     private var searchField: some View {
-        TextField("搜索节点名称或状态…", text: $searchText)
+        TextField("搜索节点…", text: $searchText)
             .textFieldStyle(.roundedBorder)
             .focused($isSearchFocused)
             .accessibilityLabel("搜索节点")
@@ -218,7 +296,18 @@ public struct ProxiesGroupsView: View {
             Label("按延迟", systemImage: "arrow.up.arrow.down")
         }
         .toggleStyle(.button)
-        .accessibilityHint("切换按实测延迟升序排序")
+        #if os(iOS)
+        .frame(minHeight: 44)
+        #endif
+    }
+
+    private var newGroupButton: some View {
+        Button {
+            showNewGroupSheet = true
+        } label: {
+            Label("新建", systemImage: "plus")
+        }
+        .buttonStyle(.bordered)
         #if os(iOS)
         .frame(minHeight: 44)
         #endif
@@ -237,7 +326,7 @@ public struct ProxiesGroupsView: View {
         let increased = contrast == .increased
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(groups) { group in
+                ForEach(effectiveGroups) { group in
                     let isSelected = activeGroup?.tag == group.tag
                     let miniSummary = GroupLatencySummary.compute(members: group.members)
                     Button {
@@ -245,7 +334,7 @@ public struct ProxiesGroupsView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
-                                Text(group.tag)
+                                Text(group.displayTitle)
                                     .font(.subheadline.weight(.semibold))
                                 Text(group.mode)
                                     .font(.caption2)
@@ -262,9 +351,7 @@ public struct ProxiesGroupsView: View {
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(
-                                isSelected
-                                    ? theme.accentFill
-                                    : (increased ? theme.strongBorder : theme.hairlineBorder),
+                                isSelected ? theme.accentFill : (increased ? theme.strongBorder : theme.hairlineBorder),
                                 lineWidth: (isSelected || increased) ? 1.25 : 1
                             )
                         )
@@ -286,9 +373,7 @@ public struct ProxiesGroupsView: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     groupTitleBlock(group, summary: summary)
-                    HStack(spacing: 8) {
-                        groupActionButtons(group)
-                    }
+                    HStack(spacing: 8) { groupActionButtons(group) }
                 }
             }
             LatencySpectrumBar(summary: summary, barHeight: 3)
@@ -298,16 +383,17 @@ public struct ProxiesGroupsView: View {
 
     private func groupTitleBlock(_ group: OutboundGroupSnapshot, summary: GroupLatencySummary) -> some View {
         let p50Part = summary.p50Ms.map { "P50 \($0) ms · " } ?? ""
+        let activeLabel = group.activeDisplayTitle.isEmpty ? "未选择" : group.activeDisplayTitle
         return VStack(alignment: .leading, spacing: 2) {
-            Text("\(group.tag) · \(group.mode)")
+            Text("\(group.displayTitle) · \(group.mode)")
                 .font(.headline)
                 .lineLimit(1)
-            Text("当前：\(group.active.isEmpty ? "未选择" : group.active) · \(p50Part)\(summary.healthyCount)/\(summary.totalCount) 可用")
+            Text("当前：\(activeLabel) · \(p50Part)\(summary.healthyCount)/\(summary.totalCount) 可用")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .nexusTooltip(group.active)
+                .nexusTooltip(activeLabel)
         }
     }
 
@@ -316,7 +402,6 @@ public struct ProxiesGroupsView: View {
         if group.manualOverride {
             Button("恢复自动") { onResetGroupAuto(group.tag) }
                 .buttonStyle(.bordered)
-                .accessibilityHint("取消手动锁定并恢复策略组自动选优")
                 #if os(iOS)
                 .frame(minHeight: 44)
                 #endif
@@ -327,110 +412,9 @@ public struct ProxiesGroupsView: View {
             Label("整组测速", systemImage: "bolt.horizontal")
         }
         .buttonStyle(NexusProminentButtonStyle())
-        .accessibilityHint("对当前策略组内全部成员执行并发测速")
         #if os(iOS)
         .frame(minHeight: 44)
         #endif
-    }
-}
-
-private struct ProxyNodeCard: View {
-    let member: OutboundMemberSnapshot
-    let isActive: Bool
-    let canSelect: Bool
-    let isProbing: Bool
-    let relativeLatencyRatio: Double?
-    let onSelect: () -> Void
-    let onProbe: () -> Void
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.nexusTheme) private var theme
-
-    private var displayLatency: Int64? {
-        if let ewma = member.ewmaMs, ewma >= 0 { return ewma }
-        return member.latencyMs >= 0 ? member.latencyMs : nil
-    }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let increased = contrast == .increased
-        let rttTint = theme.rttColor(latencyMs: displayLatency, state: member.state)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 6) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(member.name)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .nexusTooltip(member.name)
-                    HStack(spacing: 6) {
-                        Text(NexusDisplayCopy.coreStateTitle(member.state))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        if member.breakerOpen {
-                            Label("熔断", systemImage: "exclamationmark.octagon.fill")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(theme.danger)
-                        }
-                    }
-                }
-                Spacer(minLength: 4)
-                RttPillView(latencyMs: displayLatency, state: member.state)
-            }
-
-            HStack(spacing: 8) {
-                Button(action: onSelect) {
-                    Label(
-                        isActive ? "已选中" : (canSelect ? "切换" : "自动"),
-                        systemImage: isActive ? "checkmark.circle.fill" : (canSelect ? "circle" : "lock.circle")
-                    )
-                    .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .disabled(isActive || !canSelect)
-                .accessibilityLabel(isActive ? "\(member.name) 已为当前出站" : (canSelect ? "切换至 \(member.name)" : "\(member.name) 由策略组自动调度"))
-                #if os(iOS)
-                .frame(minHeight: 44)
-                #endif
-
-                Spacer()
-
-                Button(action: onProbe) {
-                    HStack(spacing: 4) {
-                        if isProbing {
-                            DeferredSpinnerView(isActive: isProbing)
-                            Text("测速中")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Label("测速", systemImage: "speedometer")
-                                .font(.caption)
-                        }
-                    }
-                }
-                .buttonStyle(.borderless)
-                .disabled(isProbing)
-                .accessibilityLabel("测速 \(member.name)")
-                .accessibilityHint("向内核发送单节点探测请求")
-                #if os(iOS)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-                #endif
-            }
-        }
-        .padding(12)
-        .background(
-            ZStack {
-                shape.fill(isActive ? theme.accentFill.opacity(0.08) : theme.cardSurface)
-                RelativeLatencyMeterBackground(ratio: relativeLatencyRatio, tint: rttTint)
-                    .clipShape(shape)
-            }
-        )
-        .overlay(
-            shape.strokeBorder(
-                isActive ? theme.accentFill : (increased ? theme.strongBorder : theme.hairlineBorder),
-                lineWidth: (isActive || increased) ? 1.5 : 1
-            )
-        )
     }
 }
 #endif

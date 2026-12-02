@@ -61,6 +61,7 @@ public enum ControlWsEvent: Sendable, Equatable {
     case log(LogRingEntry)
     case connections(ConnectionsSnapshot)
     case metrics(StatusMetricsSnapshot)
+    case selectorChanged(group: String, member: String)
     case serverError(code: String, message: String)
 }
 
@@ -69,6 +70,19 @@ private struct RawControlWsEnvelope: Decodable {
     let channels: [String]?
     let code: String?
     let message: String?
+    let group: String?
+    let member: String?
+}
+
+private struct ControlWsSelectorPayload: Decodable {
+    let group: String?
+    let name: String?
+    let member: String?
+    let selected: String?
+}
+
+private struct ControlWsSelectorFrame: Decodable {
+    let data: ControlWsSelectorPayload
 }
 
 private struct ControlWsLogFrame: Decodable {
@@ -159,6 +173,16 @@ extension HttpControlClient {
             return .connections(try decoder.decode(ControlWsConnectionsFrame.self, from: data).data)
         case "metrics":
             return .metrics(try decoder.decode(ControlWsMetricsFrame.self, from: data).data)
+        case "selector-changed", "selector_changed":
+            if let nested = try? decoder.decode(ControlWsSelectorFrame.self, from: data).data {
+                let grp = nested.group ?? nested.name ?? ""
+                let mem = nested.member ?? nested.selected ?? ""
+                if !grp.isEmpty { return .selectorChanged(group: grp, member: mem) }
+            }
+            if let grp = envelope.group, !grp.isEmpty {
+                return .selectorChanged(group: grp, member: envelope.member ?? "")
+            }
+            return nil
         case "error":
             return .serverError(code: envelope.code ?? "", message: envelope.message ?? "")
         default:

@@ -6,6 +6,7 @@ public enum NexusDatabaseError: Error, LocalizedError, Equatable, Sendable {
     case unsupportedSchemaVersion(Int32)
     case invalidUTF8
     case encodingFailed(String)
+    case backupFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -17,52 +18,63 @@ public enum NexusDatabaseError: Error, LocalizedError, Equatable, Sendable {
             return "Failed to convert database payload to UTF-8"
         case .encodingFailed(let detail):
             return "Database payload encoding failed: \(detail)"
+        case .backupFailed(let detail):
+            return "Database backup failed: \(detail)"
         }
     }
 }
 
-/// Fast index-only profile summary read from `profiles` without touching `profile_payloads`.
-public struct ProfileSummaryRecord: Codable, Sendable, Equatable, Identifiable {
+/// Fast index-only outbound summary read from `outbounds` without touching `outbound_payloads`.
+public struct OutboundSummaryRecord: Codable, Sendable, Equatable, Identifiable {
     public let id: String
-    public let kind: WorkspaceProfileKind
-    public let subscriptionId: String
+    public let tag: String
     public let name: String
+    public let subscriptionId: String
+    public let kind: WorkspaceOutboundKind
     public let protocolName: String
     public let server: String
     public let port: Int
+    public let detourTarget: String
+    public let detourBroken: Bool
     public let sortOrder: Int
     public let pinned: Bool
     public let updatedAt: Int64
 
     public init(
         id: String,
-        kind: WorkspaceProfileKind,
-        subscriptionId: String = "",
+        tag: String = "",
         name: String,
+        subscriptionId: String = "",
+        kind: WorkspaceOutboundKind = .protocol,
         protocolName: String = "",
         server: String = "",
         port: Int = 0,
+        detourTarget: String = "",
+        detourBroken: Bool = false,
         sortOrder: Int = 0,
         pinned: Bool = false,
         updatedAt: Int64 = 0
     ) {
         self.id = id
-        self.kind = kind
-        self.subscriptionId = subscriptionId
+        self.tag = tag
         self.name = name
+        self.subscriptionId = subscriptionId
+        self.kind = kind
         self.protocolName = protocolName
         self.server = server
         self.port = port
+        self.detourTarget = detourTarget
+        self.detourBroken = detourBroken
         self.sortOrder = sortOrder
         self.pinned = pinned
         self.updatedAt = updatedAt
     }
 }
 
-/// Per-node probe telemetry persisted in `node_telemetry`.
+/// Per-outbound probe telemetry persisted in `node_telemetry` (`outbound_id`).
 public struct NodeTelemetryRecord: Codable, Sendable, Equatable, Identifiable {
-    public var id: String { profileId }
-    public let profileId: String
+    public var id: String { outboundId }
+    public let outboundId: String
     public let latencyMs: Int64
     public let ewmaMs: Int64
     public let statusCode: Int
@@ -70,14 +82,14 @@ public struct NodeTelemetryRecord: Codable, Sendable, Equatable, Identifiable {
     public let testedAt: Int64
 
     public init(
-        profileId: String,
+        outboundId: String,
         latencyMs: Int64 = -1,
         ewmaMs: Int64 = -1,
         statusCode: Int = 0,
         state: String = "",
         testedAt: Int64 = 0
     ) {
-        self.profileId = profileId
+        self.outboundId = outboundId
         self.latencyMs = latencyMs
         self.ewmaMs = ewmaMs
         self.statusCode = statusCode
@@ -86,16 +98,16 @@ public struct NodeTelemetryRecord: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// Hourly traffic aggregate persisted in `traffic_ledger`.
+/// Hourly traffic aggregate persisted in `traffic_ledger` (`outbound_id`).
 public struct TrafficLedgerRecord: Codable, Sendable, Equatable {
     public let bucketHour: Int64
-    public let profileId: String
+    public let outboundId: String
     public let uploadBytes: Int64
     public let downloadBytes: Int64
 
-    public init(bucketHour: Int64, profileId: String, uploadBytes: Int64, downloadBytes: Int64) {
+    public init(bucketHour: Int64, outboundId: String, uploadBytes: Int64, downloadBytes: Int64) {
         self.bucketHour = bucketHour
-        self.profileId = profileId
+        self.outboundId = outboundId
         self.uploadBytes = uploadBytes
         self.downloadBytes = downloadBytes
     }
@@ -162,7 +174,8 @@ internal final class SQLiteHandleBox: @unchecked Sendable {
     }
 }
 
-internal enum SQLiteSchemaV1 {
+/// Canonical cross-platform SQLite Schema v2 DDL (`user_version = 2`).
+internal enum SQLiteSchemaV2 {
     static let pragmasSQL = """
     PRAGMA busy_timeout = 5000;
     PRAGMA journal_mode = WAL;
@@ -173,39 +186,66 @@ internal enum SQLiteSchemaV1 {
     PRAGMA cache_size = -2000;
     """
 
-    static let ddlSQL = """
+    static let tablesDDL = """
     CREATE TABLE IF NOT EXISTS subscriptions (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'node_list',
         url TEXT NOT NULL,
         enabled INTEGER NOT NULL DEFAULT 1,
+        default_detour_target TEXT NOT NULL DEFAULT '',
         sort_order INTEGER NOT NULL DEFAULT 0,
         payload_json TEXT NOT NULL,
         updated_at INTEGER NOT NULL DEFAULT 0
     );
-    CREATE TABLE IF NOT EXISTS profiles (
+    CREATE TABLE IF NOT EXISTS outbounds (
         id TEXT PRIMARY KEY,
-        kind TEXT NOT NULL,
-        subscription_id TEXT NOT NULL DEFAULT '',
+        tag TEXT NOT NULL UNIQUE,
         name TEXT NOT NULL,
+        subscription_id TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL DEFAULT 'protocol',
         protocol TEXT NOT NULL DEFAULT '',
         server TEXT NOT NULL DEFAULT '',
         port INTEGER NOT NULL DEFAULT 0,
-        sort_order INTEGER NOT NULL DEFAULT 0,
+        detour_target TEXT NOT NULL DEFAULT '',
+        detour_broken INTEGER NOT NULL DEFAULT 0,
         pinned INTEGER NOT NULL DEFAULT 0,
+        sort_order INTEGER NOT NULL DEFAULT 0,
         updated_at INTEGER NOT NULL DEFAULT 0
     );
-    CREATE INDEX IF NOT EXISTS idx_profiles_sub_sort ON profiles(subscription_id, sort_order);
-    CREATE INDEX IF NOT EXISTS idx_profiles_kind ON profiles(kind);
-    CREATE INDEX IF NOT EXISTS idx_profiles_protocol ON profiles(protocol);
-    CREATE INDEX IF NOT EXISTS idx_profiles_pinned ON profiles(pinned);
-    CREATE TABLE IF NOT EXISTS profile_payloads (
-        profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    CREATE INDEX IF NOT EXISTS idx_outbounds_sub_sort ON outbounds(subscription_id, sort_order);
+    CREATE INDEX IF NOT EXISTS idx_outbounds_kind ON outbounds(kind);
+    CREATE INDEX IF NOT EXISTS idx_outbounds_protocol ON outbounds(protocol);
+    CREATE INDEX IF NOT EXISTS idx_outbounds_pinned ON outbounds(pinned);
+    CREATE TABLE IF NOT EXISTS outbound_payloads (
+        outbound_id TEXT PRIMARY KEY REFERENCES outbounds(id) ON DELETE CASCADE,
         payload_json TEXT NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS routing_profiles (
+    CREATE TABLE IF NOT EXISTS groups (
+        id TEXT PRIMARY KEY,
+        tag TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'selector',
+        subscription_id TEXT NOT NULL DEFAULT '',
+        selected_target TEXT NOT NULL DEFAULT '',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        payload_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS routing_schemes (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
+        source_subscription_id TEXT NOT NULL DEFAULT '',
+        default_target TEXT NOT NULL DEFAULT 'grp_proxy',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        payload_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS raw_configs (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        subscription_id TEXT NOT NULL DEFAULT '',
+        untrusted INTEGER NOT NULL DEFAULT 0,
         sort_order INTEGER NOT NULL DEFAULT 0,
         payload_json TEXT NOT NULL,
         updated_at INTEGER NOT NULL DEFAULT 0
@@ -215,7 +255,7 @@ internal enum SQLiteSchemaV1 {
         value_json TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS node_telemetry (
-        profile_id TEXT PRIMARY KEY,
+        outbound_id TEXT PRIMARY KEY,
         latency_ms INTEGER NOT NULL DEFAULT -1,
         ewma_ms INTEGER NOT NULL DEFAULT -1,
         status_code INTEGER NOT NULL DEFAULT 0,
@@ -224,15 +264,16 @@ internal enum SQLiteSchemaV1 {
     );
     CREATE TABLE IF NOT EXISTS traffic_ledger (
         bucket_hour INTEGER NOT NULL,
-        profile_id TEXT NOT NULL,
+        outbound_id TEXT NOT NULL,
         upload_bytes INTEGER NOT NULL DEFAULT 0,
         download_bytes INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (bucket_hour, profile_id)
+        PRIMARY KEY (bucket_hour, outbound_id)
     );
     CREATE TABLE IF NOT EXISTS host_kv (
         key TEXT PRIMARY KEY,
         value_json TEXT NOT NULL
     );
-    PRAGMA user_version = 1;
     """
+
+    static let freshInstallSQL = tablesDDL + "\nPRAGMA user_version = 2;\n"
 }

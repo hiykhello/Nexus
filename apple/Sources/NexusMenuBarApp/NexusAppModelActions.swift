@@ -3,11 +3,10 @@ import Foundation
 import Observation
 import NexusCoreBridge
 
-/// Workspace, Keychain, Daemon, and Control API action methods for `NexusAppModel`
-/// with optimistic state rollback and user-facing error reporting.
+/// Control API, Keychain, Daemon, and runtime state actions for `NexusAppModel`.
 extension NexusAppModel {
     func loadWorkspaceState(rootDirectory: URL? = nil) async {
-        let baseDir = rootDirectory ?? Self.defaultWorkspaceDirectory()
+        let baseDir = rootDirectory ?? resolvedPaths.dataDir
         let db = rootDirectory.map { NexusClientDatabase(rootDirectory: $0) } ?? clientDatabase
         let wsStore = WorkspaceStore(rootDirectory: baseDir, database: db)
         let hostStore = HostConfigStore(rootDirectory: baseDir, database: db)
@@ -27,12 +26,12 @@ extension NexusAppModel {
             themePreset = savedTheme
         }
         if let loaded = try? await wsStore.loadOrInit() { workspace = loaded }
-        if let loadedHost = try? await hostStore.loadOrInit() {
+        if var loadedHost = try? await hostStore.loadOrInit(defaultPlatform: resolvedPaths.platform) {
+            loadedHost.applyResolvedPaths(resolvedPaths)
             hostConfig = loadedHost
             rebuildControlClient(fromListen: loadedHost.controlHttpListen)
         }
         let tel = await telStore.load()
-        if !tel.activeProfileId.isEmpty { activeProfileID = tel.activeProfileId }
         if !tel.outboundMode.isEmpty, outboundModeTransition.pendingFrom == nil {
             outboundModeTransition.syncConfirmed(tel.outboundMode)
             outboundMode = outboundModeTransition.current
@@ -40,6 +39,7 @@ extension NexusAppModel {
         if tel.unreadUnexpectedCrash && !tel.lastCrashReason.isEmpty {
             actionErrorMessage = "上次异常退出：\(tel.lastCrashReason)"
         }
+        refreshStorageBreakdown()
     }
 
     func setThemePreset(_ preset: NexusThemePreset) {
@@ -56,23 +56,24 @@ extension NexusAppModel {
 
     func queryDnsForPalette(domain: String) async -> Result<DnsQueryResponse, Error> {
         do {
-            let response = try await httpControl.queryDns(name: domain, type: "A", server: nil)
-            return .success(response)
+            return .success(try await httpControl.queryDns(name: domain, type: "A", server: nil))
         } catch {
             return .failure(error)
         }
     }
 
     func saveHostConfig() async {
-        let store = HostConfigStore(rootDirectory: Self.defaultWorkspaceDirectory(), database: clientDatabase)
+        var next = hostConfig
+        next.applyResolvedPaths(resolvedPaths)
+        let store = HostConfigStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
         do {
-            let saved = try await store.save(hostConfig)
+            let saved = try await store.save(next)
             hostConfig = saved
             rebuildControlClient(fromListen: saved.controlHttpListen)
             actionErrorMessage = nil
             statusSummary = "设置已保存"
         } catch {
-            actionErrorMessage = "保存设置失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            actionErrorMessage = "保存失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
     }
 
@@ -83,9 +84,9 @@ extension NexusAppModel {
             hasStoredBearerToken = true
             rebuildControlClient(fromListen: hostConfig.controlHttpListen)
             actionErrorMessage = nil
-            statusSummary = "访问密钥已安全保存至系统钥匙串"
+            statusSummary = "密钥已保存"
         } else {
-            actionErrorMessage = "保存访问密钥失败，请检查系统钥匙串访问权限"
+            actionErrorMessage = "保存密钥失败"
         }
     }
 
@@ -94,7 +95,7 @@ extension NexusAppModel {
         hasStoredBearerToken = false
         rebuildControlClient(fromListen: hostConfig.controlHttpListen)
         actionErrorMessage = nil
-        statusSummary = "已清除系统钥匙串中的访问密钥"
+        statusSummary = "密钥已清除"
     }
 
     func rebuildControlClient(fromListen listen: String) {
@@ -147,7 +148,7 @@ extension NexusAppModel {
     func setOutboundMode(_ mode: String) async {
         let (_, gen) = outboundModeTransition.begin(to: mode)
         outboundMode = outboundModeTransition.current
-        let telStore = TelemetryStore(rootDirectory: Self.defaultWorkspaceDirectory(), database: clientDatabase)
+        let telStore = TelemetryStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
         do {
             let updated = try await httpControl.setMode(mode)
             guard outboundModeTransition.commit(updated.mode, for: gen) else { return }
@@ -156,12 +157,12 @@ extension NexusAppModel {
             actionErrorMessage = nil
             let title = NexusDisplayCopy.outboundModeTitle(updated.mode)
             recordSparklineOnset(title)
-            statusSummary = "已切换为\(title)模式"
+            statusSummary = "\(title)模式"
         } catch {
             guard let reverted = outboundModeTransition.rollback(for: gen) else { return }
             outboundMode = reverted
             _ = try? await telStore.setOutboundMode(reverted)
-            actionErrorMessage = "切换出站模式失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            actionErrorMessage = "切换失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
     }
 
@@ -176,7 +177,7 @@ extension NexusAppModel {
                 actionErrorMessage = nil
                 applyReloadResult(ReloadOperationResult.parseWire(raw))
             } catch {
-                actionErrorMessage = "热重载失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+                actionErrorMessage = "重载失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
             }
         }
     }
@@ -198,7 +199,7 @@ extension NexusAppModel {
             } catch {
                 guard gen == logLevelGeneration else { return }
                 logLevel = previous
-                actionErrorMessage = "设置日志级别失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+                actionErrorMessage = "日志级别失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
             }
         }
         guard gen == logLevelGeneration else { return }
@@ -222,7 +223,7 @@ extension NexusAppModel {
     }
 
     func refreshGroupsAndMetrics() async {
-        if let fetched = try? await httpControl.outbounds() { groups = fetched }
+        if let fetched = try? await httpControl.groups() { groups = fetched }
         if let conns = try? await httpControl.connections() { connections = conns }
         if let snap = try? await httpControl.metrics() {
             metrics = snap
@@ -236,35 +237,67 @@ extension NexusAppModel {
         let previousGroups = groups
         groupSelectionGeneration &+= 1
         let gen = groupSelectionGeneration
+        var onsetTitle = workspace.targetDisplayName(for: member)
         if let idx = groups.firstIndex(where: { $0.tag == group }) {
             let current = groups[idx]
+            let memberDisplay = current.members.first(where: { $0.name == member })?.displayTitle
+            if let memberDisplay, !memberDisplay.isEmpty { onsetTitle = memberDisplay }
             groups[idx] = OutboundGroupSnapshot(
                 tag: current.tag,
+                displayName: current.displayName,
                 mode: current.mode,
                 active: member,
+                selectedDisplayName: memberDisplay,
                 manualOverride: true,
                 members: current.members
             )
         }
+
+        // Persist standby selection immediately in SQLite so offline switches & Core restarts stay consistent.
+        await persistGroupSelectedTarget(groupTag: group, memberTag: member)
+
+        guard isRunning else {
+            actionErrorMessage = nil
+            recordSparklineOnset(onsetTitle)
+            return
+        }
+
         do {
             try await httpControl.selectGroup(tag: group, member: member)
             guard gen == groupSelectionGeneration else { return }
             actionErrorMessage = nil
-            recordSparklineOnset(member)
+            recordSparklineOnset(onsetTitle)
         } catch {
             do {
                 _ = try await session.selectOutbound(group: group, member: member)
                 guard gen == groupSelectionGeneration else { return }
                 actionErrorMessage = nil
-                recordSparklineOnset(member)
+                recordSparklineOnset(onsetTitle)
             } catch {
                 guard gen == groupSelectionGeneration else { return }
                 groups = previousGroups
-                actionErrorMessage = "切换节点失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+                actionErrorMessage = "切换失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
             }
         }
         guard gen == groupSelectionGeneration else { return }
         await refreshGroupsAndMetrics()
+    }
+
+    func mirrorExternalSelectorChange(groupTag: String, memberTag: String) {
+        if let idx = groups.firstIndex(where: { $0.tag == groupTag }) {
+            let current = groups[idx]
+            let memberDisplay = current.members.first(where: { $0.name == memberTag })?.displayTitle
+            groups[idx] = OutboundGroupSnapshot(
+                tag: current.tag,
+                displayName: current.displayName,
+                mode: current.mode,
+                active: memberTag,
+                selectedDisplayName: memberDisplay,
+                manualOverride: true,
+                members: current.members
+            )
+        }
+        Task { await persistGroupSelectedTarget(groupTag: groupTag, memberTag: memberTag) }
     }
 
     func resetGroupAuto(group: String) async {
@@ -278,35 +311,34 @@ extension NexusAppModel {
                 actionErrorMessage = nil
                 recordSparklineOnset("自动")
             } catch {
-                actionErrorMessage = "恢复自动选优失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+                actionErrorMessage = "恢复自动失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
             }
         }
         await refreshGroupsAndMetrics()
     }
 
     func probeGroup(group: String) async {
+        let title = groups.first(where: { $0.tag == group })?.displayTitle ?? workspace.targetDisplayName(for: group)
         do {
             try await httpControl.probeGroup(tag: group)
             actionErrorMessage = nil
-            lastProbeBanner = "已触发策略组 \(group) 整组测速"
+            lastProbeBanner = "已测速 · \(title)"
         } catch {
-            lastProbeBanner = "策略组 \(group) 测速失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            lastProbeBanner = "测速失败 · \(title)"
         }
         await refreshGroupsAndMetrics()
     }
 
     func probeOutbound(tag: String) async {
+        let title = workspace.targetDisplayName(for: tag)
         probingOutbounds.insert(tag)
         defer { probingOutbounds.remove(tag) }
         do {
             let res = try await httpControl.probeOutbound(tag: tag)
-            if let ms = res.latencyMs {
-                lastProbeBanner = "\(res.outbound)：\(NexusDisplayCopy.coreStateTitle(res.state)) · \(ms) ms"
-            } else {
-                lastProbeBanner = "\(res.outbound)：\(NexusDisplayCopy.coreStateTitle(res.state))"
-            }
+            let stateText = NexusDisplayCopy.coreStateTitle(res.state)
+            lastProbeBanner = res.latencyMs.map { "\(title) · \(stateText) · \($0) ms" } ?? "\(title) · \(stateText)"
         } catch {
-            lastProbeBanner = "\(tag) 测速失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            lastProbeBanner = "\(title) · 测速失败"
         }
         await refreshGroupsAndMetrics()
     }
@@ -329,23 +361,23 @@ extension NexusAppModel {
     func flushFakeIpCache() async {
         do {
             let res = try await httpControl.flushFakeIpCache()
-            cacheActionMessage = "FakeIP 已刷新（\(res.flushed) 条）"
+            cacheActionMessage = "FakeIP 已刷新 (\(res.flushed))"
             actionErrorMessage = nil
         } catch {
-            let msg = "FakeIP 刷新失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            let msg = "FakeIP 刷新失败"
             cacheActionMessage = msg
             actionErrorMessage = msg
         }
     }
 
     func clearCache(scope: String = "all") async {
-        let label = scope == "dns" ? "DNS 缓存" : "全部缓存"
+        let label = scope == "dns" ? "DNS 缓存" : "缓存"
         do {
             try await httpControl.clearCache(scope: scope)
             cacheActionMessage = "\(label)已清空"
             actionErrorMessage = nil
         } catch {
-            let msg = "清空\(label)失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            let msg = "清空\(label)失败"
             cacheActionMessage = msg
             actionErrorMessage = msg
         }
@@ -357,7 +389,7 @@ extension NexusAppModel {
             if selectedConnectionDetail?.id == id { selectedConnectionDetail = nil }
             actionErrorMessage = nil
         } catch {
-            actionErrorMessage = "断开连接失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            actionErrorMessage = "断开失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
         await refreshGroupsAndMetrics()
     }
@@ -368,84 +400,9 @@ extension NexusAppModel {
             selectedConnectionDetail = nil
             actionErrorMessage = nil
         } catch {
-            actionErrorMessage = "断开全部连接失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            actionErrorMessage = "断开全部失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
         await refreshGroupsAndMetrics()
-    }
-
-    func selectWorkspaceProfile(_ id: String) async {
-        activeProfileID = id
-        let telStore = TelemetryStore(rootDirectory: Self.defaultWorkspaceDirectory(), database: clientDatabase)
-        _ = try? await telStore.setActiveProfileId(id)
-    }
-
-    func importShareLink(_ rawURI: String) async {
-        do {
-            let parsed = try ShareLinkParser.parse(rawURI)
-            let existing = Set(workspace.profiles.map(\.id))
-            let newID = WorkspaceStore.makeUniqueID(parsed.tag.isEmpty ? parsed.host : parsed.tag, existing: existing)
-            let item = WorkspaceProfileItem(
-                id: newID,
-                remarks: parsed.tag.isEmpty ? "\(parsed.host):\(parsed.port)" : parsed.tag,
-                kind: .node,
-                node: WorkspaceNodeConfig(
-                    protocolName: parsed.scheme.rawValue,
-                    server: parsed.host,
-                    port: Int(parsed.port),
-                    username: parsed.username,
-                    password: parsed.secret,
-                    method: parsed.method,
-                    flow: parsed.flow,
-                    tls: WorkspaceTlsConfig(
-                        enabled: !parsed.sni.isEmpty || !parsed.realityPublicKey.isEmpty,
-                        sni: parsed.sni,
-                        fingerprint: parsed.fingerprint,
-                        realityPublicKey: parsed.realityPublicKey,
-                        realityShortId: parsed.realityShortId
-                    ),
-                    transport: WorkspaceTransportConfig(
-                        type: parsed.transport,
-                        host: parsed.transport == "grpc" ? "" : parsed.hostHeader,
-                        path: parsed.transport == "grpc" ? "" : parsed.path,
-                        serviceName: parsed.transport == "grpc" ? parsed.path : "",
-                        authority: parsed.transport == "grpc" ? parsed.hostHeader : ""
-                    )
-                )
-            )
-            var next = workspace
-            next.profiles.append(item)
-            let store = WorkspaceStore(rootDirectory: Self.defaultWorkspaceDirectory(), database: clientDatabase)
-            workspace = try await store.save(next)
-            actionErrorMessage = nil
-            statusSummary = "已导入节点 \(item.remarks)"
-        } catch {
-            actionErrorMessage = "分享链接解析失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
-        }
-    }
-
-    func deleteWorkspaceProfile(_ id: String) async {
-        var next = workspace
-        next.profiles.removeAll { $0.id == id }
-        let store = WorkspaceStore(rootDirectory: Self.defaultWorkspaceDirectory(), database: clientDatabase)
-        do {
-            let saved = try await store.save(next)
-            workspace = saved
-            if activeProfileID == id { activeProfileID = saved.profiles.first?.id ?? "" }
-            actionErrorMessage = nil
-        } catch {
-            actionErrorMessage = "删除配置失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
-        }
-    }
-
-    func compactDatabase() async {
-        do {
-            try await clientDatabase.shrinkMemory()
-            residentMemoryMiB = TunnelMemoryMonitor.currentResidentMemoryMiB()
-            actionErrorMessage = nil
-            statusSummary = "本地存储内存已回收"
-        } catch {
-            actionErrorMessage = "本地存储内存回收失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
-        }
     }
 
     func registerDaemon() {
@@ -454,7 +411,7 @@ extension NexusAppModel {
             daemonState = daemonController.status()
             actionErrorMessage = nil
         } catch {
-            actionErrorMessage = "启用后台权限服务失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            actionErrorMessage = "启用后台服务失败"
         }
     }
 
@@ -464,7 +421,7 @@ extension NexusAppModel {
             daemonState = daemonController.status()
             actionErrorMessage = nil
         } catch {
-            actionErrorMessage = "停用后台权限服务失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            actionErrorMessage = "停用后台服务失败"
         }
     }
 
@@ -474,7 +431,7 @@ extension NexusAppModel {
             loginItemStatus = LoginItemManager.currentStatus()
             actionErrorMessage = nil
         } catch {
-            actionErrorMessage = "注册开机自启失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            actionErrorMessage = "启用自启失败"
         }
     }
 
@@ -484,7 +441,7 @@ extension NexusAppModel {
             loginItemStatus = LoginItemManager.currentStatus()
             actionErrorMessage = nil
         } catch {
-            actionErrorMessage = "取消开机自启失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            actionErrorMessage = "取消自启失败"
         }
     }
 }

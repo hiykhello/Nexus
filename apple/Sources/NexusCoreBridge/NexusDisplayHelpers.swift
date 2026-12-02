@@ -56,8 +56,8 @@ public enum NexusDisplayCopy {
 
     public static func restartRequiredSummary(reasons: [String]) -> String {
         let labels = reasons.map(restartReasonTitle).filter { !$0.isEmpty }
-        if labels.isEmpty { return "配置已保存，需重启核心生效" }
-        return "需重启核心生效（\(labels.joined(separator: "、"))）"
+        if labels.isEmpty { return "需重启生效" }
+        return "需重启 · \(labels.joined(separator: " / "))"
     }
 
     public static func componentStatusLabel(name: String, health: ComponentHealthSnapshot) -> String {
@@ -73,36 +73,36 @@ public enum NexusDisplayCopy {
         if let httpError = error as? HttpControlError {
             switch httpError {
             case .invalidURL:
-                return "控制面地址格式无效，请检查设置"
+                return "控制地址无效"
             case .invalidResponse:
-                return "控制面返回了无效响应"
+                return "控制响应无效"
             case .httpStatus(let code, _):
                 switch code {
                 case 401, 403:
-                    return "访问凭据无效或已过期，请检查系统钥匙串中的访问密钥"
+                    return "凭据无效 · 检查钥匙串"
                 case 404:
-                    return "当前内核版本不支持该操作"
+                    return "操作不支持"
                 case 500...599:
-                    return "内核处理请求失败，请稍后重试"
+                    return "核心请求失败"
                 default:
-                    return "请求未成功（状态码 \(code)）"
+                    return "请求失败（\(code)）"
                 }
             }
         }
         if let urlError = error as? URLError {
             switch urlError.code {
             case .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet:
-                return "无法连接到内核服务，请确认内核已运行"
+                return "无法连接核心"
             case .timedOut:
-                return "连接内核超时，请稍后重试"
+                return "连接超时"
             case .cancelled:
-                return "操作已取消"
+                return "已取消"
             default:
-                return "网络通信异常，请稍后重试"
+                return "网络异常"
             }
         }
         let desc = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        return desc.isEmpty ? "操作未能完成，请稍后重试" : desc
+        return desc.isEmpty ? "操作失败" : desc
     }
 }
 

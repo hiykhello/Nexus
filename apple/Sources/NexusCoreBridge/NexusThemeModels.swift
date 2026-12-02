@@ -21,10 +21,10 @@ public enum NexusThemePreset: String, Codable, Sendable, Equatable, Hashable, Ca
 
     public var subtitle: String {
         switch self {
-        case .system: return "自动匹配系统深浅外观"
-        case .obsidian: return "深炭机箱 · 靛蓝与翡翠信号"
-        case .paper: return "暖纸底板 · 高对比浅色仪表"
-        case .studioAmber: return "暖石墨 · 校准琥珀低照度"
+        case .system: return "跟随外观"
+        case .obsidian: return "深炭 · 钴蓝"
+        case .paper: return "暖纸 · 浅色"
+        case .studioAmber: return "暖墨 · 琥珀"
         }
     }
 

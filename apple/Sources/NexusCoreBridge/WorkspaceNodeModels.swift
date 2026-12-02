@@ -77,7 +77,7 @@ public struct WorkspaceTlsConfig: Codable, Sendable, Equatable {
     }
 }
 
-/// Canonical Layer 1 transport settings; normalizes `"tcp"` and `"raw"` to `""`.
+/// Canonical Layer 1 transport settings; normalizes `"tcp"`, `"raw"`, and `"none"` to `""`.
 public struct WorkspaceTransportConfig: Codable, Sendable, Equatable {
     public var type: String
     public var host: String
@@ -190,7 +190,7 @@ public struct WorkspaceMultiplexConfig: Codable, Sendable, Equatable {
 
     public init(
         enabled: Bool = false,
-        protocolName: String = "",
+        protocolName: String = "smux-v2",
         maxConnections: Int = 0,
         padding: Bool = false
     ) {
@@ -203,7 +203,7 @@ public struct WorkspaceMultiplexConfig: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
-        self.protocolName = try c.decodeIfPresent(String.self, forKey: .protocolName) ?? ""
+        self.protocolName = try c.decodeIfPresent(String.self, forKey: .protocolName) ?? "smux-v2"
         self.maxConnections = try c.decodeIfPresent(Int.self, forKey: .maxConnections) ?? 0
         self.padding = try c.decodeIfPresent(Bool.self, forKey: .padding) ?? false
     }
@@ -266,12 +266,12 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
         wgPresharedKey: String = "",
         wgLocalAddresses: [String] = [],
         wgReserved: String = "",
-        wgMtu: Int = 0,
+        wgMtu: Int = 1420,
         masqueMode: String = "",
         masquePath: String = "",
         masqueLocalAddresses: [String] = [],
         naiveProtocol: String = "",
-        snellVersion: Int = 0,
+        snellVersion: Int = 5,
         snellObfs: String = "",
         snellObfsHost: String = "",
         sshHostKeySha256: [String] = []
@@ -311,12 +311,12 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
         self.wgPresharedKey = try c.decodeIfPresent(String.self, forKey: .wgPresharedKey) ?? ""
         self.wgLocalAddresses = try c.decodeIfPresent([String].self, forKey: .wgLocalAddresses) ?? []
         self.wgReserved = try c.decodeIfPresent(String.self, forKey: .wgReserved) ?? ""
-        self.wgMtu = try c.decodeIfPresent(Int.self, forKey: .wgMtu) ?? 0
+        self.wgMtu = try c.decodeIfPresent(Int.self, forKey: .wgMtu) ?? 1420
         self.masqueMode = try c.decodeIfPresent(String.self, forKey: .masqueMode) ?? ""
         self.masquePath = try c.decodeIfPresent(String.self, forKey: .masquePath) ?? ""
         self.masqueLocalAddresses = try c.decodeIfPresent([String].self, forKey: .masqueLocalAddresses) ?? []
         self.naiveProtocol = try c.decodeIfPresent(String.self, forKey: .naiveProtocol) ?? ""
-        self.snellVersion = try c.decodeIfPresent(Int.self, forKey: .snellVersion) ?? 0
+        self.snellVersion = try c.decodeIfPresent(Int.self, forKey: .snellVersion) ?? 5
         self.snellObfs = try c.decodeIfPresent(String.self, forKey: .snellObfs) ?? ""
         self.snellObfsHost = try c.decodeIfPresent(String.self, forKey: .snellObfsHost) ?? ""
         self.sshHostKeySha256 = try c.decodeIfPresent([String].self, forKey: .sshHostKeySha256) ?? []
@@ -339,17 +339,8 @@ public struct WorkspaceNodeConfig: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case protocolName = "protocol"
-        case server
-        case port
-        case username
-        case password
-        case method
-        case flow
+        case server, port, username, password, method, flow, tls, transport, multiplex, extra
         case packetEncoding = "packet_encoding"
-        case tls
-        case transport
-        case multiplex
-        case extra
     }
 
     public init(
@@ -394,81 +385,5 @@ public struct WorkspaceNodeConfig: Codable, Sendable, Equatable {
         self.transport = try c.decodeIfPresent(WorkspaceTransportConfig.self, forKey: .transport) ?? WorkspaceTransportConfig()
         self.multiplex = try c.decodeIfPresent(WorkspaceMultiplexConfig.self, forKey: .multiplex) ?? WorkspaceMultiplexConfig()
         self.extra = try c.decodeIfPresent(WorkspaceNodeExtraConfig.self, forKey: .extra) ?? WorkspaceNodeExtraConfig()
-    }
-}
-
-public struct WorkspacePolicyGroupConfig: Codable, Sendable, Equatable {
-    public var strategy: String
-    public var memberIds: [String]
-    public var dynamicSubId: String
-    public var includeRegex: String
-    public var excludeRegex: String
-    public var probeUrl: String
-    public var probeIntervalMs: Int64
-    public var toleranceMs: Int
-    public var interruptExistConnections: Bool
-
-    enum CodingKeys: String, CodingKey {
-        case strategy
-        case memberIds = "member_ids"
-        case dynamicSubId = "dynamic_sub_id"
-        case includeRegex = "include_regex"
-        case excludeRegex = "exclude_regex"
-        case probeUrl = "probe_url"
-        case probeIntervalMs = "probe_interval_ms"
-        case toleranceMs = "tolerance_ms"
-        case interruptExistConnections = "interrupt_exist_connections"
-    }
-
-    public init(
-        strategy: String = "selector",
-        memberIds: [String] = [],
-        dynamicSubId: String = "",
-        includeRegex: String = "",
-        excludeRegex: String = "",
-        probeUrl: String = "https://www.gstatic.com/generate_204",
-        probeIntervalMs: Int64 = 300_000,
-        toleranceMs: Int = 50,
-        interruptExistConnections: Bool = false
-    ) {
-        self.strategy = strategy
-        self.memberIds = memberIds
-        self.dynamicSubId = dynamicSubId
-        self.includeRegex = includeRegex
-        self.excludeRegex = excludeRegex
-        self.probeUrl = probeUrl
-        self.probeIntervalMs = probeIntervalMs
-        self.toleranceMs = toleranceMs
-        self.interruptExistConnections = interruptExistConnections
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.strategy = try c.decodeIfPresent(String.self, forKey: .strategy) ?? "selector"
-        self.memberIds = try c.decodeIfPresent([String].self, forKey: .memberIds) ?? []
-        self.dynamicSubId = try c.decodeIfPresent(String.self, forKey: .dynamicSubId) ?? ""
-        self.includeRegex = try c.decodeIfPresent(String.self, forKey: .includeRegex) ?? ""
-        self.excludeRegex = try c.decodeIfPresent(String.self, forKey: .excludeRegex) ?? ""
-        self.probeUrl = try c.decodeIfPresent(String.self, forKey: .probeUrl) ?? "https://www.gstatic.com/generate_204"
-        self.probeIntervalMs = try c.decodeIfPresent(Int64.self, forKey: .probeIntervalMs) ?? 300_000
-        self.toleranceMs = try c.decodeIfPresent(Int.self, forKey: .toleranceMs) ?? 50
-        self.interruptExistConnections = try c.decodeIfPresent(Bool.self, forKey: .interruptExistConnections) ?? false
-    }
-}
-
-public struct WorkspaceProxyChainConfig: Codable, Sendable, Equatable {
-    public var hopIds: [String]
-
-    enum CodingKeys: String, CodingKey {
-        case hopIds = "hop_ids"
-    }
-
-    public init(hopIds: [String] = []) {
-        self.hopIds = hopIds
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.hopIds = try c.decodeIfPresent([String].self, forKey: .hopIds) ?? []
     }
 }

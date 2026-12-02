@@ -6,17 +6,33 @@ public struct RuleMetric: Sendable, Equatable, Codable, Identifiable {
     public let type: String
     public let action: String
     public let target: String
+    public let targetDisplayName: String?
     public let summary: String
+
+    public var targetDisplayTitle: String {
+        let trimmed = targetDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty { return trimmed }
+        return target.isEmpty ? action : target
+    }
 
     enum CodingKeys: String, CodingKey {
         case index, type, action, target, summary
+        case targetDisplayName = "target_display_name"
     }
 
-    public init(index: Int, type: String, action: String, target: String, summary: String) {
+    public init(
+        index: Int,
+        type: String,
+        action: String,
+        target: String,
+        targetDisplayName: String? = nil,
+        summary: String
+    ) {
         self.index = index
         self.type = type
         self.action = action
         self.target = target
+        self.targetDisplayName = targetDisplayName
         self.summary = summary
     }
 
@@ -26,6 +42,7 @@ public struct RuleMetric: Sendable, Equatable, Codable, Identifiable {
         self.type = try c.decodeIfPresent(String.self, forKey: .type) ?? ""
         self.action = try c.decodeIfPresent(String.self, forKey: .action) ?? ""
         self.target = try c.decodeIfPresent(String.self, forKey: .target) ?? ""
+        self.targetDisplayName = try c.decodeIfPresent(String.self, forKey: .targetDisplayName)
         self.summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
     }
 }
@@ -171,20 +188,29 @@ public struct OutboundProbeResult: Sendable, Equatable, Codable {
 public struct ControlModeSnapshot: Sendable, Equatable, Codable {
     public let mode: String
     public let outbound: String
+    public let outboundDisplayName: String?
+
+    public var outboundDisplayTitle: String {
+        let trimmed = outboundDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? outbound : trimmed
+    }
 
     enum CodingKeys: String, CodingKey {
         case mode, outbound
+        case outboundDisplayName = "outbound_display_name"
     }
 
-    public init(mode: String = "rule", outbound: String = "") {
+    public init(mode: String = "rule", outbound: String = "", outboundDisplayName: String? = nil) {
         self.mode = mode
         self.outbound = outbound
+        self.outboundDisplayName = outboundDisplayName
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? "rule"
         self.outbound = try c.decodeIfPresent(String.self, forKey: .outbound) ?? ""
+        self.outboundDisplayName = try c.decodeIfPresent(String.self, forKey: .outboundDisplayName)
     }
 }
 

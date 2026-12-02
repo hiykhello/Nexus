@@ -47,12 +47,12 @@ public struct CommandPaletteView: View {
     @Environment(\.nexusTheme) private var theme
 
     private enum PaletteEntry: Identifiable, Equatable {
-        case node(group: String, member: OutboundMemberSnapshot, isActive: Bool, canSelect: Bool)
+        case node(groupTag: String, groupTitle: String, member: OutboundMemberSnapshot, isActive: Bool, canSelect: Bool)
         case action(CommandPaletteAction)
 
         var id: String {
             switch self {
-            case .node(let group, let member, _, _): return "node:\(group):\(member.name)"
+            case .node(let groupTag, _, let member, _, _): return "node:\(groupTag):\(member.name)"
             case .action(let action): return "action:\(action.id)"
             }
         }
@@ -119,10 +119,13 @@ public struct CommandPaletteView: View {
             for group in groups {
                 for member in group.members {
                     if q.isEmpty
+                        || member.displayTitle.lowercased().contains(q)
                         || member.name.lowercased().contains(q)
+                        || group.displayTitle.lowercased().contains(q)
                         || group.tag.lowercased().contains(q) {
                         entries.append(.node(
-                            group: group.tag,
+                            groupTag: group.tag,
+                            groupTitle: group.displayTitle,
                             member: member,
                             isActive: member.name == group.active,
                             canSelect: group.supportsManualSelection
@@ -221,11 +224,11 @@ public struct CommandPaletteView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField("搜索节点、输入域名诊断，或输入 > 执行快捷命令…", text: $query)
+            TextField("搜索节点、域名或 > 命令…", text: $query)
                 .textFieldStyle(.plain)
                 .focused($isQueryFocused)
                 .onSubmit { executePrimaryAction() }
-                .accessibilityLabel("命令与域名诊断输入框")
+                .accessibilityLabel("命令搜索")
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -296,7 +299,7 @@ public struct CommandPaletteView: View {
             }
 
             if !isRunning {
-                Text("内核未运行 · 仅显示本地规则预估")
+                Text("未运行 · 本地预估")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             } else if let err = liveDnsError, !err.isEmpty {
@@ -341,9 +344,7 @@ public struct CommandPaletteView: View {
         let entries = filteredEntries
         if entries.isEmpty && domainExplanation == nil {
             ContentUnavailableView {
-                Label("未找到“\(trimmedQuery)”", systemImage: "magnifyingglass")
-            } description: {
-                Text("尝试搜索其他节点、输入域名诊断，或输入 > 查看快捷命令。")
+                Label("无匹配结果", systemImage: "magnifyingglass")
             } actions: {
                 Button("重置筛选") { query = "" }
                     .buttonStyle(.bordered)
@@ -380,17 +381,17 @@ public struct CommandPaletteView: View {
     @ViewBuilder
     private func entryRow(_ entry: PaletteEntry, isHighlighted: Bool) -> some View {
         switch entry {
-        case .node(let group, let member, let isActive, let canSelect):
+        case .node(_, let groupTitle, let member, let isActive, let canSelect):
             HStack(spacing: 8) {
                 Image(systemName: isActive ? "checkmark.circle.fill" : "arrow.triangle.branch")
                     .foregroundStyle(isActive ? theme.signalEmerald : .secondary)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(member.name)
+                    Text(member.displayTitle)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text(canSelect ? "策略组 \(group) · 点击切换" : "策略组 \(group) · 自动调度")
+                    Text(canSelect ? "\(groupTitle) · 切换" : "\(groupTitle) · 自动")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -447,8 +448,8 @@ public struct CommandPaletteView: View {
 
     private func triggerEntry(_ entry: PaletteEntry) {
         switch entry {
-        case .node(let group, let member, _, let canSelect):
-            if canSelect { onSelectNode(group, member.name) }
+        case .node(let groupTag, _, let member, _, let canSelect):
+            if canSelect { onSelectNode(groupTag, member.name) }
             onDismiss()
         case .action(let action):
             onRunAction(action.id)

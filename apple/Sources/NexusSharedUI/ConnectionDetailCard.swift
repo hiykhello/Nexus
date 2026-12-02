@@ -23,10 +23,15 @@ public struct ConnectionDetailCard: View {
         self.onDismiss = onDismiss
     }
 
+    private var outboundLabel: String {
+        let title = detail.outboundDisplayTitle
+        return title.isEmpty ? detail.path : title
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("连接 #\(detail.id) 链路详情")
+                Text("连接 #\(detail.id)")
                     .font(.subheadline.weight(.semibold).monospacedDigit())
                 Spacer()
                 Text("\(detail.durationMs) ms")
@@ -38,8 +43,7 @@ public struct ConnectionDetailCard: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("关闭连接详情")
-                    .nexusTooltip("关闭详情面板")
+                    .accessibilityLabel("关闭详情")
                 }
             }
             TrafficShareMicroBar(
@@ -49,7 +53,7 @@ public struct ConnectionDetailCard: View {
             )
             Divider()
             VStack(alignment: .leading, spacing: 4) {
-                Text("入站：\(NexusDisplayCopy.connectionInboundLabel(inbound: detail.inbound, listener: detail.listener))  ·  出站：\(detail.outbound.isEmpty ? detail.path : detail.outbound)")
+                Text("入站：\(NexusDisplayCopy.connectionInboundLabel(inbound: detail.inbound, listener: detail.listener))  ·  出站：\(outboundLabel)")
                 Text("来源：\(detail.source.isEmpty ? "—" : detail.source)  →  目标：\(detail.target.isEmpty ? ":\(detail.destinationPort)" : detail.target)")
                 Text("路由：\(detail.routeMode.isEmpty ? "—" : NexusDisplayCopy.outboundModeTitle(detail.routeMode)) \(detail.routeRule)  ·  流量：↑ \(NexusByteFormat.bytes(detail.uploadBytes)) / ↓ \(NexusByteFormat.bytes(detail.downloadBytes))")
                 Text("进程：\(detail.processPath.isEmpty ? "—" : detail.processPath)  ·  UID：\(detail.sourceUid.map(String.init) ?? "—")")
@@ -61,7 +65,7 @@ public struct ConnectionDetailCard: View {
                 Button {
                     onDiagnoseDomain(detail.target)
                 } label: {
-                    Label("诊断此域名", systemImage: "magnifyingglass")
+                    Label("诊断域名", systemImage: "magnifyingglass")
                         .font(.caption)
                 }
                 .buttonStyle(.bordered)

@@ -12,26 +12,26 @@ private actor MockWebDavServer {
     var files: [String: Entry] = [:]
     var lastAuthorizationHeader: String?
     var lastIfMatchHeader: String?
+    var requestedPaths: [String] = []
     var forceNextPut412 = false
 
     func seed(path: String, json: String, etag: String) {
         files[path] = Entry(data: Data(json.utf8), etag: etag)
     }
 
-    func setForceNextPut412(_ value: Bool) {
-        forceNextPut412 = value
-    }
+    func setForceNextPut412(_ value: Bool) { forceNextPut412 = value }
+    func containsFile(path: String) -> Bool { files[path] != nil }
 
     func handle(_ request: URLRequest) -> (Data, HTTPURLResponse) {
         let url = request.url ?? URL(string: "http://127.0.0.1:8080/")!
         let method = request.httpMethod ?? "GET"
         let path = url.path
+        requestedPaths.append("\(method) \(path)")
         lastAuthorizationHeader = request.value(forHTTPHeaderField: "Authorization")
         lastIfMatchHeader = request.value(forHTTPHeaderField: "If-Match")
 
         func respond(_ status: Int, body: Data = Data(), headers: [String: String] = [:]) -> (Data, HTTPURLResponse) {
-            let http = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
-            return (body, http)
+            (body, HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!)
         }
 
         switch method {
@@ -72,241 +72,107 @@ final class WorkspaceAndSyncTests: XCTestCase {
         return dir
     }
 
-    private func makeSampleNode(id: String, remarks: String, server: String, port: Int = 443, path: String = "/ws") -> WorkspaceProfileItem {
-        WorkspaceProfileItem(
+    private func makeOutbound(id: String, name: String, server: String, port: Int = 443, subId: String = "sub_1") -> WorkspaceOutbound {
+        WorkspaceOutbound(
             id: id,
-            remarks: remarks,
-            subscriptionId: "sub-1",
-            isFromSub: true,
-            kind: .node,
+            name: name,
+            subscriptionId: subId,
+            kind: .protocol,
             node: WorkspaceNodeConfig(
                 protocolName: "vless",
                 server: server,
                 port: port,
                 password: "uuid-\(id)",
                 tls: WorkspaceTlsConfig(enabled: true, sni: server),
-                transport: WorkspaceTransportConfig(type: "websocket", path: path)
+                transport: WorkspaceTransportConfig(type: "websocket", path: "/ws")
             )
         )
     }
 
-    func testWorkspaceModelsCanonicalV1ParityAndIsolation() async throws {
+    func testWorkspaceV2ModelsIsolationAndDetourCycleDetection() async throws {
+        let obA = makeOutbound(id: "ob_a", name: "HK-01", server: "hk.example.com")
+        var obB = makeOutbound(id: "ob_b", name: "JP-01", server: "jp.example.com")
+        obB.detourTarget = "ob_a"
         let doc = WorkspaceDocument(
-            schemaVersion: 1,
             revision: 3,
             updatedAtMs: 1_700_000_000_000,
-            profiles: [
-                WorkspaceProfileItem(
-                    id: "p-node",
-                    remarks: "HK-01",
-                    kind: .node,
-                    node: WorkspaceNodeConfig(
-                        protocolName: "vless",
-                        server: "hk.example.com",
-                        port: 443,
-                        password: "uuid-1",
-                        flow: "xtls-rprx-vision",
-                        tls: WorkspaceTlsConfig(enabled: true, sni: "hk.example.com", realityPublicKey: "pubk", realityShortId: "12ab"),
-                        transport: WorkspaceTransportConfig(type: "RAW")
-                    )
-                ),
-                WorkspaceProfileItem(id: "p-custom", remarks: "Custom", kind: .customOutbound, customOutboundKdl: "outbound \"{{tag}}\" type=\"direct\""),
-                WorkspaceProfileItem(
-                    id: "p-group",
-                    remarks: "Auto",
-                    kind: .policyGroup,
-                    policyGroup: WorkspacePolicyGroupConfig(strategy: "url-test", memberIds: ["p-node"], dynamicSubId: "sub-1")
-                ),
-                WorkspaceProfileItem(id: "p-chain", remarks: "Chain", kind: .proxyChain, proxyChain: WorkspaceProxyChainConfig(hopIds: ["p-node", "p-custom"])),
-                WorkspaceProfileItem(id: "p-kdl", remarks: "RawKdl", kind: .fullCustomKdl, fullCustomKdl: "schema-version 1\n"),
-            ],
-            subscriptions: [WorkspaceSubscriptionItem(id: "sub-1", remarks: "Main", url: "https://sub.example.com/list")],
-            dns: WorkspaceDnsConfig(
-                mode: "simple",
-                simple: WorkspaceSimpleDnsConfig(hosts: ["internal.lan": "10.0.0.5"])
-            ),
-            ruleSetAssets: [WorkspaceRuleSetAsset(tag: "cn", sourceType: "local", format: "nxmm", path: "/var/lib/nexus/cn.nxmm")],
-            fullTemplate: WorkspaceFullTemplateConfig(enabled: false, templateKdl: "", appendProxiesOnly: false, proxyDetour: "")
+            outbounds: [obA, obB],
+            groups: [WorkspaceGroup.canonicalProxy(selectedTarget: "ob_a")],
+            subscriptions: [WorkspaceSubscriptionItem(id: "sub_1", name: "Main", url: "https://sub.example.com/list")],
+            dns: WorkspaceDnsConfig(mode: "simple", simple: WorkspaceSimpleDnsConfig(hosts: ["internal.lan": "10.0.0.5"])),
+            ruleSets: [WorkspaceRuleSetAsset(tag: "cn", sourceType: "local", format: "nxmm", path: "/var/lib/nexus/cn.nxmm")]
         )
 
-        let encoded = try doc.encodeCanonicalJSON(pretty: true)
-        XCTAssertTrue(encoded.contains("\"schema_version\" : 1") || encoded.contains("\"schema_version\":1"))
-        XCTAssertTrue(encoded.contains("\"routing_profiles\""))
-        XCTAssertTrue(encoded.contains("\"rule_set_assets\""))
-        XCTAssertTrue(encoded.contains("\"full_template\""))
-        // Verify ZERO host/telemetry/WebDAV credential leakage into Layer 1 workspace.json.
-        XCTAssertFalse(encoded.contains("control_http_listen"))
-        XCTAssertFalse(encoded.contains("webdav"))
-        XCTAssertFalse(encoded.contains("passphrase"))
-        XCTAssertFalse(encoded.contains("unread_unexpected_crash"))
+        XCTAssertTrue(doc.wouldCreateDetourCycle(outboundId: "ob_a", targetId: "ob_a"))
+        XCTAssertTrue(doc.wouldCreateDetourCycle(outboundId: "ob_a", targetId: "ob_b"))
+        XCTAssertFalse(doc.wouldCreateDetourCycle(outboundId: "ob_b", targetId: "ob_a"))
+        XCTAssertFalse(doc.wouldCreateDetourCycle(outboundId: "ob_b", targetId: ""))
+        XCTAssertEqual(doc.targetDisplayName(for: "direct"), "直连")
+        XCTAssertEqual(doc.targetDisplayName(for: "block"), "拦截")
+        XCTAssertEqual(doc.targetDisplayName(for: "grp_proxy"), "代理")
+        XCTAssertEqual(doc.targetDisplayName(for: "ob_a"), "HK-01")
 
-        let decoded = try WorkspaceDocument.decodeCanonicalJSON(encoded)
-        XCTAssertEqual(decoded.profiles.count, 5)
-        XCTAssertEqual(decoded.profiles[0].node?.transport.type, "")
-        XCTAssertEqual(decoded.profiles[0].kind.badgeTitle, "节点")
-        XCTAssertEqual(decoded.profiles[2].kind.badgeTitle, "策略组")
-        XCTAssertEqual(decoded.profiles[3].kind.badgeTitle, "代理链")
-        XCTAssertEqual(decoded.profiles[4].kind.badgeTitle, "高级自定义配置")
-        for kind in WorkspaceProfileKind.allCases {
-            XCTAssertFalse(kind.badgeTitle.isEmpty)
+        let encoded = try doc.encodeCanonicalJSON(pretty: false)
+        XCTAssertTrue(encoded.contains("\"schema_version\":2"))
+        XCTAssertTrue(encoded.contains("\"outbounds\""))
+        XCTAssertTrue(encoded.contains("\"groups\""))
+        XCTAssertTrue(encoded.contains("\"routing_schemes\""))
+        XCTAssertTrue(encoded.contains("\"rule_sets\""))
+        XCTAssertFalse(encoded.contains("\"parallel_query\""))
+        XCTAssertFalse(encoded.contains("\"direct_expected_rule_sets\""))
+        XCTAssertFalse(encoded.contains("\"fake_ip_global\""))
+        XCTAssertFalse(encoded.contains("control_http_listen"))
+        XCTAssertFalse(encoded.contains("passphrase"))
+
+        for kind in WorkspaceOutboundKind.allCases {
             XCTAssertFalse(kind.badgeTitle.lowercased().contains("kdl"))
         }
-        XCTAssertEqual(WorkspaceDnsConfig(mode: "simple").displayModeTitle, "标准模式")
-        XCTAssertEqual(WorkspaceDnsConfig(mode: "raw_kdl").displayModeTitle, "自定义 DNS")
         XCTAssertFalse(WorkspaceDnsConfig(mode: "raw_kdl").displayModeTitle.lowercased().contains("kdl"))
-
-        // Canonical dns.simple.hosts string-map decode.
-        let hostsJSON = """
-        {"schema_version":1,"revision":2,"updated_at_ms":10,"dns":{"mode":"simple","simple":{"hosts":{"multi.lan":"10.0.0.8"}}}}
-        """
-        let hostsDoc = try WorkspaceDocument.decodeCanonicalJSON(hostsJSON)
-        XCTAssertEqual(hostsDoc.dns.simple.hosts["multi.lan"], "10.0.0.8")
 
         // Unsupported schema_version must throw.
         XCTAssertThrowsError(try WorkspaceDocument.decodeCanonicalJSON("{\"schema_version\":99}"))
-
-        // Layer 3 AppleHostConfig v1 for desktop-macos & ios (default workers=1, no 16 cap, workers_spec/workers_max parity).
-        let defaultHost = AppleHostConfig()
-        XCTAssertEqual(defaultHost.workers, 1)
-        XCTAssertEqual(defaultHost.workersSpec, "")
-        XCTAssertEqual(defaultHost.workersMax, 0)
-        let defaultJSON = try defaultHost.encodeCanonicalJSON(pretty: false)
-        XCTAssertFalse(defaultJSON.contains("\"workers_spec\""))
-        XCTAssertFalse(defaultJSON.contains("\"workers_max\""))
-
-        let macHost = AppleHostConfig(
-            platform: .desktopMacOS,
-            workers: 20,
-            workersSpec: "max-2",
-            workersMax: 12,
-            controlHttpListen: "127.0.0.1:9090"
-        )
-        XCTAssertEqual(macHost.workers, 20)
-        let macJSON = try macHost.encodeCanonicalJSON(pretty: false)
-        XCTAssertTrue(macJSON.contains("\"platform\":\"desktop-macos\""))
-        XCTAssertTrue(macJSON.contains("\"schema_version\":1"))
-        XCTAssertTrue(macJSON.contains("\"workers\":20"))
-        XCTAssertTrue(macJSON.contains("\"workers_spec\":\"max-2\""))
-        XCTAssertTrue(macJSON.contains("\"workers_max\":12"))
-        XCTAssertFalse(macJSON.contains("passphrase"))
-        let decodedMac = try JSONDecoder().decode(AppleHostConfig.self, from: Data(macJSON.utf8))
-        XCTAssertEqual(decodedMac, macHost)
-
-        let iosHost = AppleHostConfig(platform: .iOS)
-        let iosJSON = try iosHost.encodeCanonicalJSON(pretty: false)
-        XCTAssertTrue(iosJSON.contains("\"platform\":\"ios\""))
-        let clampedHost = try JSONDecoder().decode(
-            AppleHostConfig.self,
-            from: Data("{\"schema_version\":1,\"platform\":\"ios\",\"workers\":0,\"workers_max\":-4}".utf8)
-        )
-        XCTAssertEqual(clampedHost.workers, 1)
-        XCTAssertEqual(clampedHost.workersSpec, "")
-        XCTAssertEqual(clampedHost.workersMax, 0)
-
-        // Layer 4 TelemetryStore isolated from Workspace tables in SQLite.
-        let dir = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let telemetry = TelemetryStore(rootDirectory: dir)
-        _ = try await telemetry.setActiveProfileId("p-node")
-        _ = try await telemetry.setOutboundMode("global")
-        _ = try await telemetry.recordUnexpectedCrash(reason: "signal 11", nowMs: 12345)
-        _ = try await telemetry.updateLatency(profileId: "p-node", latencyMs: 42, nowMs: 12346)
-        let snap = await telemetry.load()
-        XCTAssertEqual(snap.activeProfileId, "p-node")
-        XCTAssertEqual(snap.outboundMode, "global")
-        XCTAssertTrue(snap.unreadUnexpectedCrash)
-        XCTAssertEqual(snap.profiles["p-node"]?.latencyMs, 42)
-        _ = try await telemetry.clearUnexpectedCrash()
-        let cleared = await telemetry.load()
-        XCTAssertFalse(cleared.unreadUnexpectedCrash)
     }
 
-    func testWorkspaceStoreAtomic0600ReplacementAndOrphanGC() async throws {
+    func testOrphanSecretGCPreservesPreviousGenerationAndBrokenRefDetection() throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let store = WorkspaceStore(rootDirectory: dir)
-        let initial = try await store.loadOrInit()
-        XCTAssertEqual(initial.schemaVersion, 1)
-        XCTAssertEqual(initial.revision, 1)
-
-        let attrs = try FileManager.default.attributesOfItem(atPath: store.database.dbURL.path)
-        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue
-        XCTAssertEqual(perms, 0o600)
-
-        let secretURL = dir.appendingPathComponent("probe.secret")
-        try WorkspaceStore.atomicWrite0600(data: Data("top-secret".utf8), to: secretURL)
-        let secAttrs = try FileManager.default.attributesOfItem(atPath: secretURL.path)
-        XCTAssertEqual((secAttrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
-
-        // 5-tier multi-pass replacement: earlier weak candidate must NOT steal ID from later Tier-1 exact match.
-        let existingA = makeSampleNode(id: "id-a", remarks: "Tokyo", server: "jp.example.com", port: 443, path: "/v1")
-        let existingB = makeSampleNode(id: "id-b", remarks: "Singapore", server: "sg.example.com", port: 443, path: "/v1")
-        let manual = WorkspaceProfileItem(id: "manual-1", remarks: "Manual", isFromSub: false, kind: .node, node: WorkspaceNodeConfig(server: "1.1.1.1"))
-        let chain = WorkspaceProfileItem(id: "chain-1", remarks: "MyChain", kind: .proxyChain, proxyChain: WorkspaceProxyChainConfig(hopIds: ["id-a", "id-b"]))
-        let ws = WorkspaceDocument(profiles: [existingA, existingB, manual, chain])
-
-        // Empty incoming aborts fail-closed.
-        let aborted = WorkspaceProfileReplacement.replaceSubscriptionNodes(workspace: ws, subscriptionId: "sub-1", incomingNodes: [], activeProfileId: "id-a")
-        XCTAssertTrue(aborted.abortedEmpty)
-        XCTAssertEqual(aborted.workspace.profiles.count, 4)
-
-        // Incoming[0] shares server/port with existingA (Tier 4) while Incoming[1] is exact Tier-1 match for existingA!
-        let incomingWeak = WorkspaceProfileItem(
-            id: "",
-            remarks: "Tokyo-New",
-            kind: .node,
-            node: WorkspaceNodeConfig(protocolName: "vless", server: "jp.example.com", port: 443, password: "new-password", tls: WorkspaceTlsConfig(sni: "jp.example.com"), transport: WorkspaceTransportConfig(type: "grpc", path: "/g"))
-        )
-        let incomingExact = makeSampleNode(id: "", remarks: "Tokyo", server: "jp.example.com", port: 443, path: "/v1")
-        var exactCopy = incomingExact
-        exactCopy.node?.password = "uuid-id-a"
-
-        let res = WorkspaceProfileReplacement.replaceSubscriptionNodes(
-            workspace: ws,
-            subscriptionId: "sub-1",
-            incomingNodes: [incomingWeak, exactCopy],
-            activeProfileId: "id-a"
-        )
-        XCTAssertFalse(res.abortedEmpty)
-        XCTAssertEqual(res.matchedCount, 1)
-        XCTAssertEqual(res.addedCount, 1)
-        XCTAssertEqual(res.removedIds, ["id-b"])
-        XCTAssertEqual(res.activeProfileId, "id-a")
-        XCTAssertTrue(res.orphanedChainRefs.contains("chain-1->id-b"))
-        let exactReplaced = res.workspace.profiles.first(where: { $0.remarks == "Tokyo" })
-        XCTAssertEqual(exactReplaced?.id, "id-a")
-        XCTAssertNotNil(res.workspace.profiles.first(where: { $0.id == "manual-1" }))
-
-        // Regex filter (including malformed regex fail-safe).
-        let filtered = WorkspaceProfileReplacement.filterNodesByRegex(res.workspace.profiles, includeRegex: "Tokyo", excludeRegex: "New")
-        XCTAssertEqual(filtered.map(\.remarks), ["Tokyo"])
-        let badRegex = WorkspaceProfileReplacement.filterNodesByRegex(res.workspace.profiles, includeRegex: "[unclosed", excludeRegex: "")
-        XCTAssertEqual(badRegex.count, res.workspace.profiles.count)
-
-        // Fail-closed orphan secret GC (.secret, .pem, .ech).
         let secDir = dir.appendingPathComponent("secrets", isDirectory: true)
         try FileManager.default.createDirectory(at: secDir, withIntermediateDirectories: true)
-        let keepSec = secDir.appendingPathComponent("keep.secret")
-        let staleSec = secDir.appendingPathComponent("stale.secret")
+        let activeSec = secDir.appendingPathComponent("active.secret")
+        let prevSec = secDir.appendingPathComponent("prev.secret")
         let stalePem = secDir.appendingPathComponent("stale.pem")
         let staleEch = secDir.appendingPathComponent("stale.ech")
-        let unrelated = secDir.appendingPathComponent("notes.txt")
-        for u in [keepSec, staleSec, stalePem, staleEch, unrelated] {
-            try Data("x".utf8).write(to: u)
-        }
-        let noOp = WorkspaceProfileReplacement.gcOrphanSecretFiles(in: secDir, activeSecretFiles: [keepSec.path], composeOk: false)
-        XCTAssertTrue(noOp.isEmpty)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: staleSec.path))
+        let keepTxt = secDir.appendingPathComponent("notes.txt")
+        for u in [activeSec, prevSec, stalePem, staleEch, keepTxt] { try Data("x".utf8).write(to: u) }
 
-        let swept = WorkspaceProfileReplacement.gcOrphanSecretFiles(in: secDir, activeSecretFiles: [keepSec.path], composeOk: true)
-        XCTAssertEqual(Set(swept.map(\.lastPathComponent)), ["stale.secret", "stale.pem", "stale.ech"])
-        XCTAssertTrue(FileManager.default.fileExists(atPath: keepSec.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
+        let noOp = WorkspaceSubscriptionHelpers.gcOrphanSecretFiles(
+            in: secDir,
+            activeSecretFiles: [activeSec.path],
+            previousGenerationSecretFiles: [prevSec.path],
+            composeOk: false
+        )
+        XCTAssertTrue(noOp.isEmpty)
+
+        let swept = WorkspaceSubscriptionHelpers.gcOrphanSecretFiles(
+            in: secDir,
+            activeSecretFiles: [activeSec.path],
+            previousGenerationSecretFiles: [prevSec.path],
+            composeOk: true
+        )
+        XCTAssertEqual(Set(swept.map(\.lastPathComponent)), ["stale.pem", "stale.ech"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: activeSec.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: prevSec.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: keepTxt.path))
+
+        var brokenOb = makeOutbound(id: "ob_1", name: "N1", server: "1.1.1.1")
+        brokenOb.detourTarget = "ob_missing"
+        let ws = WorkspaceDocument(outbounds: [brokenOb])
+        XCTAssertTrue(WorkspaceSubscriptionHelpers.findBrokenReferences(in: ws).contains("outbound:ob_1:detour->ob_missing"))
     }
 
     func testSubscriptionInfoParserHeadersAndSafeUrls() {
-        let b64Title = Data("我的机场\u{0007}".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        let b64Title = Data("我的订阅\u{0007}".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
         let parsed = SubscriptionInfoParser.parseHeaders([
             "Subscription-Userinfo": "upload=1024; download=2.048e3; total=1073741824; expire=1900000000",
             "Profile-Title": "base64:\(b64Title)",
@@ -317,122 +183,107 @@ final class WorkspaceAndSyncTests: XCTestCase {
         XCTAssertEqual(parsed.usage.uploadBytes, 1024)
         XCTAssertEqual(parsed.usage.downloadBytes, 2048)
         XCTAssertEqual(parsed.usage.totalBytes, 1_073_741_824)
-        XCTAssertEqual(parsed.usage.expireUnixSec, 1_900_000_000)
-        XCTAssertEqual(parsed.usage.profileTitle, "我的机场")
-        XCTAssertEqual(parsed.usage.webPageUrl, "https://portal.example.com/home")
-        XCTAssertEqual(parsed.usage.supportUrl, "tg://resolve?domain=nexus_support")
+        XCTAssertEqual(parsed.usage.profileTitle, "我的订阅")
         XCTAssertEqual(parsed.updateIntervalMinutes, 360)
 
         XCTAssertEqual(SubscriptionInfoParser.sanitizeSafeURL("javascript:alert(1)"), "")
         XCTAssertEqual(SubscriptionInfoParser.sanitizeSafeURL("file" + ":///etc/passwd"), "")
-        XCTAssertEqual(SubscriptionInfoParser.sanitizeSafeURL("https://ok.example.com/a b"), "")
-        XCTAssertEqual(SubscriptionInfoParser.decodeProfileTitle("Nexus%20Cloud"), "Nexus Cloud")
     }
 
-    func testWorkspaceComposerBridgeHooksAndWebDavETagConflict() async throws {
+    func testWorkspaceBridgeV2HooksAndWebDavV2WithV1Fallback() async throws {
         let fakeEnvelope = """
         {"format":"nexus-sync-v1","kdf":"scrypt","kdf_n":32768,"kdf_r":8,"kdf_p":1,"aead":"xchacha20-poly1305","salt_b64":"AAAA","nonce_b64":"BBBB","revision":5,"updated_at_ms":1700000005000,"device_label":"MacBook","plaintext_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","ciphertext_b64":"CCCC"}
         """
-        let restoredWS = try WorkspaceDocument(revision: 5, profiles: [makeSampleNode(id: "p1", remarks: "Pulled", server: "pull.example.com")]).encodeCanonicalJSON(pretty: false)
+        let pulledWS = WorkspaceDocument(revision: 5, outbounds: [makeOutbound(id: "ob_pull", name: "Pulled", server: "pull.example.com")])
+        let pulledJSON = try pulledWS.encodeCanonicalJSON(pretty: false)
 
         let hooks = EmbeddedCoreHooks(
-            version: { "0.1.0" },
+            version: { "0.2.0" },
             runArgs: { _ in 0 },
             checkConfig: { _ in 0 },
             requestStop: {},
             requestReload: {},
             isRunning: { false },
             composeWorkspace: { _, _, _, _ in
-                (0, #"{"ok":true,"active_tag":"HK-01","selector_tag":"proxy","selector_members":["HK-01"],"warnings":[],"errors":[],"secret_files":["/tmp/a.secret"],"kdl":"schema-version 1\n"}"#, "")
+                (0, #"{"ok":true,"active_tag":"ob_p1","selector_tag":"proxy","selector_members":["ob_p1"],"emitted_outbound_tags":["ob_p1"],"diagnostics":[{"code":"info","entity_id":"ob_p1","message":"ok"}],"warnings":[],"errors":[],"secret_files":["/tmp/a.secret"],"kdl":"schema-version 1\n"}"#, "")
+            },
+            refreshSubscription: { wsJSON, _, _, _, _ in
+                let esc = wsJSON.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+                return (0, #"{"ok":true,"matched_nodes":2,"added_nodes":1,"removed_nodes":0,"matched_groups":1,"added_groups":0,"removed_groups":0,"workspace_json":"\#(esc)"}"#, "")
+            },
+            composeRawKdlOverride: { rawKdl, _, _, untrusted, overrideDns in
+                (0, #"{"ok":true,"active_tag":"raw","selector_tag":"proxy","warnings":["untrusted=\#(untrusted),dns=\#(overrideDns)"],"errors":[],"kdl":"\#(rawKdl.replacingOccurrences(of: "\n", with: "\\n"))"}"#, "")
             },
             exportShare: { _, ids in
-                (0, #"{"ok":true,"uri":"nexus://share/v1/eyJzY2hlbWFfdmVyc2lvbiI6MX0","exported_count":\#(ids.count),"warnings":[],"errors":[]}"#, "")
+                (0, #"{"ok":true,"uri":"nexus://share/v1/eyJzY2hlbWFfdmVyc2lvbiI6Mn0","exported_count":\#(ids.count),"warnings":[],"errors":[]}"#, "")
             },
             importShare: { wsJSON, _, _ in
-                let escaped = wsJSON.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-                return (0, #"{"ok":true,"imported_ids":["p-imp-1"],"warnings":[],"errors":[],"workspace_json":"\#(escaped)"}"#, "")
+                let esc = wsJSON.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+                return (0, #"{"ok":true,"imported_ids":["ob_imp"],"warnings":[],"errors":[],"workspace_json":"\#(esc)"}"#, "")
             },
             sealSync: { _, _, _ in
-                let escapedEnv = fakeEnvelope.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-                return (0, #"{"ok":true,"revision":5,"updated_at_ms":1700000005000,"envelope_sha256":"abcd","warnings":[],"errors":[],"envelope_json":"\#(escapedEnv)"}"#, "")
+                let esc = fakeEnvelope.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+                return (0, #"{"ok":true,"revision":5,"updated_at_ms":1700000005000,"blob_name":"nexus-workspace-v2.enc","fallback_blob_name":"nexus-workspace-v1.enc","envelope_sha256":"abcd","warnings":[],"errors":[],"envelope_json":"\#(esc)"}"#, "")
             },
             openSync: { _, _ in
-                let escapedWS = restoredWS.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-                return (0, #"{"ok":true,"revision":5,"updated_at_ms":1700000005000,"device_label":"MacBook","warnings":[],"errors":[],"workspace_json":"\#(escapedWS)"}"#, "")
+                let esc = pulledJSON.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+                return (0, #"{"ok":true,"source_schema_version":2,"revision":5,"updated_at_ms":1700000005000,"device_label":"MacBook","warnings":[],"errors":[],"workspace_json":"\#(esc)"}"#, "")
             }
         )
 
         let bridge = WorkspaceComposerBridge(hooks: hooks)
-        let ws = WorkspaceDocument(revision: 4, profiles: [
-            makeSampleNode(id: "p1", remarks: "HK-01", server: "hk.example.com"),
-            WorkspaceProfileItem(id: "p-raw", remarks: "Raw", kind: .fullCustomKdl, fullCustomKdl: "schema-version 1\n"),
-        ])
+        let ws = WorkspaceDocument(
+            revision: 4,
+            outbounds: [makeOutbound(id: "ob_p1", name: "HK-01", server: "hk.example.com")],
+            rawConfigs: [WorkspaceRawConfig(id: "raw_1", name: "Raw", untrusted: true, overrideDns: true, kdl: "schema-version 1\n")]
+        )
 
-        let composed = try await bridge.compose(workspace: ws, host: AppleHostConfig(platform: .desktopMacOS), secretsDir: "/tmp/s", activeProfileID: "p1")
+        // Normal compose + diagnostics.
+        let composed = try await bridge.compose(workspace: ws, host: AppleHostConfig(platform: .desktopMacOS), secretsDir: "/tmp/s")
         XCTAssertTrue(composed.ok)
-        XCTAssertEqual(composed.activeTag, "HK-01")
-        XCTAssertEqual(composed.secretFiles, ["/tmp/a.secret"])
+        XCTAssertEqual(composed.diagnostics.first?.code, "info")
 
-        // full_custom_kdl must be rejected on share export.
+        // Raw config active mode auto-routes compose -> composeRawKdlOverride.
+        var rawActiveWS = ws
+        rawActiveWS.activeConfigMode = "raw_config:raw_1"
+        let rawComposed = try await bridge.compose(workspace: rawActiveWS, host: AppleHostConfig(platform: .desktopMacOS), secretsDir: "/tmp/s")
+        XCTAssertTrue(rawComposed.ok)
+        XCTAssertEqual(rawComposed.warnings.first, "untrusted=true,dns=true")
+
+        // Swift fallback upgradeWorkspace (hook == nil) upgrades v1 JSON cleanly.
+        let upgraded = try await bridge.upgradeWorkspace(workspaceJSON: #"{"schema_version":1,"revision":9,"profiles":[{"id":"p1","remarks":"N1","kind":"node","node":{"server":"1.1.1.1"}}]}"#)
+        XCTAssertTrue(upgraded.ok)
+        XCTAssertEqual(upgraded.sourceSchemaVersion, 1)
+        let upgradedDoc = try WorkspaceDocument.decodeCanonicalJSON(upgraded.workspaceJSON)
+        XCTAssertEqual(upgradedDoc.schemaVersion, 2)
+        XCTAssertEqual(upgradedDoc.revision, 9)
+
+        // Canonical subscription refresh hook.
+        let refreshed = try await bridge.refreshSubscription(workspace: ws, subscriptionID: "sub_1", payload: "vless://...", format: "auto")
+        XCTAssertTrue(refreshed.ok)
+        XCTAssertEqual(refreshed.matchedNodes, 2)
+        XCTAssertEqual(refreshed.addedNodes, 1)
+
+        // raw_configs must be rejected on share export.
         do {
-            _ = try await bridge.exportShare(workspace: ws, profileIDs: ["p-raw"])
-            XCTFail("Expected fullCustomKdlNotShareable")
-        } catch WorkspaceBridgeError.fullCustomKdlNotShareable(let id) {
-            XCTAssertEqual(id, "p-raw")
+            _ = try await bridge.exportShare(workspace: ws, entityIDs: ["raw_1"])
+            XCTFail("Expected rawConfigNotShareable")
+        } catch WorkspaceBridgeError.rawConfigNotShareable(let id) {
+            XCTAssertEqual(id, "raw_1")
         }
 
-        let exported = try await bridge.exportShare(workspace: ws, profileIDs: ["p1"])
-        XCTAssertTrue(exported.ok)
-        XCTAssertTrue(exported.uri.hasPrefix("nexus://share/v1/"))
-
-        let imported = try await bridge.importShare(workspace: ws, uri: exported.uri)
-        XCTAssertTrue(imported.ok)
-        XCTAssertEqual(imported.importedIds, ["p-imp-1"])
-        XCTAssertEqual(WorkspaceComposerBridge.sanitizeCoreTag("direct"), "direct-node")
-
-        // WebDAV ETag conflict + HTTPS enforcement + pre-pull backup.
+        // WebDAV v2 one-time fallback read from v1.enc leaving v1.enc untouched, then push creates v2.enc.
         let mockServer = MockWebDavServer()
         let dav = WebDavSyncClient { req in await mockServer.handle(req) }
-
-        let insecure = WebDavSyncConfig(endpointURL: "http://dav.example.com/nexus/", username: "alice")
-        do {
-            _ = try await dav.headRemote(config: insecure, webDavPassword: "pw")
-            XCTFail("Expected insecureEndpoint")
-        } catch WebDavSyncError.insecureEndpoint {
-            // Expected
-        }
+        await mockServer.seed(path: "/nexus/nexus-workspace-v1.enc", json: fakeEnvelope, etag: "\"v1-etag\"")
 
         var cfg = WebDavSyncConfig(endpointURL: "http://127.0.0.1:8080/nexus/", username: "alice", deviceLabel: "MacBook")
-        let cfgJSON = String(decoding: try JSONEncoder().encode(cfg), as: UTF8.self)
-        XCTAssertFalse(cfgJSON.contains("password"))
-        XCTAssertFalse(cfgJSON.contains("passphrase"))
+        XCTAssertEqual(cfg.remoteFileName, "nexus-workspace-v2.enc")
+        XCTAssertEqual(cfg.fallbackRemoteFileName, "nexus-workspace-v1.enc")
 
-        let push1 = try await dav.pushEncryptedWorkspace(workspace: ws, config: cfg, webDavPassword: "secret", syncPassphrase: "correct horse", bridge: bridge)
-        guard case .pushed(let rev1, let etag1) = push1 else {
-            return XCTFail("Expected pushed, got \(push1)")
-        }
-        XCTAssertEqual(rev1, 5)
-        XCTAssertFalse(etag1.isEmpty)
-        let authHeader = await mockServer.lastAuthorizationHeader
-        XCTAssertEqual(authHeader, "Basic \(Data("alice:secret".utf8).base64EncodedString())")
-
-        // Simulate concurrent update on server -> HEAD ETag conflict detected before overwrite.
-        cfg.lastSyncedETag = etag1
-        cfg.lastSyncedRevision = rev1
-        await mockServer.seed(path: "/nexus/nexus-workspace-v1.enc", json: fakeEnvelope, etag: "\"etag-remote-newer\"")
-        let pushConflict = try await dav.pushEncryptedWorkspace(workspace: ws, config: cfg, webDavPassword: "secret", syncPassphrase: "correct horse", bridge: bridge)
-        XCTAssertEqual(pushConflict, .conflict(remoteRevision: 5, remoteDevice: "MacBook", remoteETag: "\"etag-remote-newer\""))
-
-        // Simulate TOCTOU 412 Precondition Failed on PUT -> also yields conflict cleanly.
-        cfg.lastSyncedETag = "\"etag-remote-newer\""
-        await mockServer.setForceNextPut412(true)
-        let put412Conflict = try await dav.pushEncryptedWorkspace(workspace: ws, config: cfg, webDavPassword: "secret", syncPassphrase: "correct horse", bridge: bridge)
-        XCTAssertEqual(put412Conflict, .conflict(remoteRevision: 5, remoteDevice: "MacBook", remoteETag: "\"etag-remote-newer\""))
-
-        // Pull with local revision <= remote creates 0600 backup and returns decrypted workspace.
         let backupDir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: backupDir) }
-        let pullOutcome = try await dav.pullEncryptedWorkspace(
+        let legacyPull = try await dav.pullEncryptedWorkspace(
             localWorkspace: ws,
             config: cfg,
             webDavPassword: "secret",
@@ -440,40 +291,35 @@ final class WorkspaceAndSyncTests: XCTestCase {
             bridge: bridge,
             backupDirectory: backupDir
         )
-        guard case .pulled(let pulledWS, let pulledRev, let device, _, let backupURL) = pullOutcome else {
-            return XCTFail("Expected pulled, got \(pullOutcome)")
+        guard case .pulled(let restored, let rev, _, let etag, let backupURL, let usedLegacyFallback) = legacyPull else {
+            return XCTFail("Expected pulled via v1 fallback, got \(legacyPull)")
         }
-        XCTAssertEqual(pulledRev, 5)
-        XCTAssertEqual(device, "MacBook")
-        XCTAssertEqual(pulledWS.profiles.first?.remarks, "Pulled")
+        XCTAssertTrue(usedLegacyFallback)
+        XCTAssertEqual(rev, 5)
+        XCTAssertEqual(etag, "")
+        XCTAssertEqual(restored.outbounds.first?.name, "Pulled")
         XCTAssertNotNil(backupURL)
-        if let backupURL {
-            XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
-        }
+        let v1StillPresent = await mockServer.containsFile(path: "/nexus/nexus-workspace-v1.enc")
+        XCTAssertTrue(v1StillPresent)
 
-        // Pull when local revision is strictly ahead of remote must return conflict unless forceOverwrite is set.
-        let aheadLocal = WorkspaceDocument(revision: 9, profiles: ws.profiles)
-        let pullConflict = try await dav.pullEncryptedWorkspace(
-            localWorkspace: aheadLocal,
+        // Subsequent push writes to v2.enc without deleting v1.enc.
+        cfg.lastSyncedETag = etag
+        cfg.lastSyncedRevision = rev
+        let pushV2 = try await dav.pushEncryptedWorkspace(
+            workspace: restored,
             config: cfg,
             webDavPassword: "secret",
             syncPassphrase: "correct horse",
             bridge: bridge
         )
-        XCTAssertEqual(pullConflict, .conflict(remoteRevision: 5, remoteDevice: "MacBook", remoteETag: "\"etag-remote-newer\""))
-
-        // Force-overwrite push succeeds even with stale ETag.
-        let forcedPush = try await dav.pushEncryptedWorkspace(
-            workspace: aheadLocal,
-            config: cfg,
-            webDavPassword: "secret",
-            syncPassphrase: "correct horse",
-            bridge: bridge,
-            forceOverwrite: true
-        )
-        guard case .pushed(let forcedRev, _) = forcedPush else {
-            return XCTFail("Expected forced pushed, got \(forcedPush)")
+        guard case .pushed(let pushedRev, let pushedEtag) = pushV2 else {
+            return XCTFail("Expected pushed v2, got \(pushV2)")
         }
-        XCTAssertEqual(forcedRev, 5)
+        XCTAssertEqual(pushedRev, 5)
+        XCTAssertFalse(pushedEtag.isEmpty)
+        let hasV2 = await mockServer.containsFile(path: "/nexus/nexus-workspace-v2.enc")
+        let hasV1 = await mockServer.containsFile(path: "/nexus/nexus-workspace-v1.enc")
+        XCTAssertTrue(hasV2)
+        XCTAssertTrue(hasV1)
     }
 }

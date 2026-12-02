@@ -102,9 +102,9 @@ public struct OverviewMetricsSection: View {
 
     private var coreMemorySubtitle: String {
         if let coreMem = coreMemoryMiB {
-            return String(format: "内核内存 %.1f MiB", coreMem)
+            return String(format: "核心 %.1f MiB", coreMem)
         }
-        return isRunning ? "内核内存：未上报" : "等待启动"
+        return isRunning ? "核心未上报" : "未运行"
     }
 
     private func appMemoryTile(_ mem: Double) -> some View {
@@ -113,7 +113,7 @@ public struct OverviewMetricsSection: View {
         return BentoKpiTile(
             title: "应用内存",
             value: String(format: "%.1f MiB", mem),
-            subtitle: ok ? "扩展预算 < \(memoryBudgetMiB) MiB" : "接近扩展上限 (\(memoryBudgetMiB) MiB)",
+            subtitle: ok ? "预算 < \(memoryBudgetMiB) MiB" : "接近上限 \(memoryBudgetMiB) MiB",
             systemImage: "memorychip",
             tint: ok ? theme.signalEmerald : theme.danger
         )
@@ -121,7 +121,7 @@ public struct OverviewMetricsSection: View {
         return BentoKpiTile(
             title: "应用内存",
             value: String(format: "%.1f MiB", mem),
-            subtitle: "界面进程私有占用",
+            subtitle: "界面占用",
             systemImage: "memorychip",
             tint: theme.signalEmerald
         )
@@ -241,7 +241,7 @@ private struct NetworkDiagnosticsStrip: View {
                     .background(theme.warning.opacity(0.14), in: Capsule())
             }
             Spacer(minLength: 4)
-            Text(network.hasConnectivity ? "物理链路正常" : "等待网络恢复")
+            Text(network.hasConnectivity ? "链路正常" : "等待网络")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }

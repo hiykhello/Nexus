@@ -11,8 +11,8 @@ public enum AppleTunnelBackend: String, Sendable, CaseIterable {
 
     public var displayName: String {
         switch self {
-        case .launchDaemonUtun: return "后台权限服务（系统隧道）"
-        case .networkExtension: return "系统网络扩展"
+        case .launchDaemonUtun: return "系统隧道"
+        case .networkExtension: return "网络扩展"
         }
     }
 }
@@ -29,10 +29,10 @@ public enum DaemonRegistrationState: String, Sendable, Equatable {
 
     public var summaryText: String {
         switch self {
-        case .enabled: return "已启用（后台权限服务就绪）"
-        case .requiresApproval: return "请在系统设置 → 登录项中批准"
+        case .enabled: return "已启用"
+        case .requiresApproval: return "待系统批准"
         case .notRegistered: return "未注册"
-        case .unsupported: return "当前系统不支持后台权限服务"
+        case .unsupported: return "不支持"
         }
     }
 }
@@ -43,7 +43,7 @@ public enum DaemonElevationError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidPath(let field):
-            return "Invalid or unsafe path for \(field)"
+            return "路径无效：\(field)"
         }
     }
 }
@@ -59,17 +59,17 @@ public enum TunElevationMode: String, Codable, Sendable, Equatable, Hashable, Ca
 
     public var displayName: String {
         switch self {
-        case .persistentDaemon: return "持久授权（后台权限服务）"
-        case .sessionOnly: return "仅本次会话（按次授权）"
+        case .persistentDaemon: return "持久授权"
+        case .sessionOnly: return "按次授权"
         }
     }
 
     public var detailText: String {
         switch self {
         case .persistentDaemon:
-            return "一次性注册后台权限服务，后续开启虚拟网卡无需重复输入密码或触控 ID。"
+            return "后台服务"
         case .sessionOnly:
-            return "不安装常驻后台服务，仅在本次开启虚拟网卡时按次请求管理员授权。"
+            return "本次会话"
         }
     }
 }
@@ -120,17 +120,17 @@ public struct LaunchDaemonPlistSpec: Sendable, Equatable {
 
     public init(
         label: String = PrivilegedDaemonController.defaultLabel,
-        binaryPath: String = "/Library/Application Support/Nexus/bin/nexus",
-        configPath: String = "/Library/Application Support/Nexus/config.kdl",
-        dataDirectory: String = "/var/lib/nexus",
-        workingDirectory: String = "/var/lib/nexus",
+        binaryPath: String = AppleStoragePaths.macOSPrivilegedBinaryPath,
+        configPath: String = "/Library/Application Support/NexusDesktop/runtime/config.kdl",
+        dataDirectory: String = "/Library/Application Support/NexusDesktop",
+        workingDirectory: String = "/Library/Application Support/NexusDesktop",
         runAtLoad: Bool = true,
         keepAliveOnCrash: Bool = true,
         throttleIntervalSeconds: Int = 5,
         umask: Int = 18,
         maxOpenFiles: Int = 65_536,
-        standardOutPath: String = "/var/log/org.nexus.apple.daemon.log",
-        standardErrorPath: String = "/var/log/org.nexus.apple.daemon.log"
+        standardOutPath: String = "/Library/Logs/NexusDesktop/daemon.log",
+        standardErrorPath: String = "/Library/Logs/NexusDesktop/daemon.log"
     ) {
         self.label = label
         self.binaryPath = binaryPath

@@ -6,7 +6,7 @@ import NexusCoreBridge
 import NexusSharedUI
 
 /// Native macOS `.window`-style MenuBarExtra popover with flattened hairline dividers,
-/// single primary CTA, fixed-width live rates, and honest offline feedback.
+/// Routing Scheme quick switcher, `display_name` rendering, and conditional `RawConfigActiveBanner`.
 struct MenuBarPopoverView: View {
     @Bindable var model: NexusAppModel
     @Environment(\.openWindow) private var openWindow
@@ -15,6 +15,12 @@ struct MenuBarPopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             headerSection
+            if let rawConfig = model.workspace.activeRawConfig {
+                RawConfigActiveBanner(
+                    configName: rawConfig.name.isEmpty ? rawConfig.id : rawConfig.name,
+                    onExit: { Task { await model.exitRawConfigMode() } }
+                )
+            }
             MiniTransitStrip(
                 isRunning: model.isRunning,
                 inboundLabel: model.miniTransitInboundLabel,
@@ -36,7 +42,7 @@ struct MenuBarPopoverView: View {
                 )
             }
             Divider()
-            modePickerSection
+            modeAndSchemeSection
             PopoverThroughputStrip(model: model)
             Divider()
             if let group = model.primaryGroup {
@@ -57,7 +63,7 @@ struct MenuBarPopoverView: View {
     }
 
     private var headerSection: some View {
-        let subtitle = "\(model.activeProfileDisplayName) · \(model.activeProfileKindBadge)"
+        let subtitle = "\(model.activeExitDisplayName) · \(model.activeHeroBadge)"
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -87,16 +93,39 @@ struct MenuBarPopoverView: View {
                     .font(.subheadline.weight(.semibold))
             }
             .buttonStyle(.bordered)
-            .help(model.isRunning ? "热重载当前配置" : "刷新内核连接状态")
-            .accessibilityLabel(model.isRunning ? "热重载当前配置" : "刷新内核连接状态")
+            .help(model.isRunning ? "热重载" : "刷新状态")
+            .accessibilityLabel(model.isRunning ? "热重载" : "刷新状态")
         }
     }
 
-    private var modePickerSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("出站模式")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+    private var modeAndSchemeSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("出站模式")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if !model.workspace.routingSchemes.isEmpty {
+                    Menu {
+                        ForEach(model.workspace.routingSchemes) { scheme in
+                            Button {
+                                Task { await model.selectRoutingScheme(scheme.id) }
+                            } label: {
+                                if scheme.id == model.workspace.activeRoutingSchemeId {
+                                    Label(scheme.name, systemImage: "checkmark")
+                                } else {
+                                    Text(scheme.name)
+                                }
+                            }
+                        }
+                    } label: {
+                        Label(model.activeRoutingSchemeName, systemImage: "point.3.connected.trianglepath.dotted")
+                            .font(.caption2.weight(.medium))
+                            .lineLimit(1)
+                    }
+                    .menuStyle(.borderlessButton)
+                }
+            }
             Picker("出站模式", selection: Binding(
                 get: { model.outboundMode },
                 set: { mode in Task { await model.setOutboundMode(mode) } }
@@ -113,12 +142,12 @@ struct MenuBarPopoverView: View {
     private func quickGroupSection(_ group: OutboundGroupSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("当前策略组：\(group.tag)")
+                Text(group.displayTitle)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(group.tag)
+                    .help(group.displayTitle)
                 Spacer(minLength: 4)
                 RttPillView(latencyMs: model.activeGroupRttMs, state: model.isRunning ? "up" : "idle")
             }
@@ -127,7 +156,7 @@ struct MenuBarPopoverView: View {
                 set: { member in Task { await model.selectMember(group: group.tag, member: member) } }
             )) {
                 ForEach(group.members) { member in
-                    Text(member.latencyMs >= 0 ? "\(member.name) (\(member.latencyMs) ms)" : member.name)
+                    Text(member.latencyMs >= 0 ? "\(member.displayTitle) (\(member.latencyMs) ms)" : member.displayTitle)
                         .tag(member.name)
                 }
             }
@@ -141,7 +170,7 @@ struct MenuBarPopoverView: View {
             Image(systemName: model.isRunning ? "arrow.triangle.branch" : "bolt.slash")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            Text(model.isRunning ? "暂无可切换策略组" : "内核未连接，请启动或打开控制台查看")
+            Text(model.isRunning ? "暂无策略组" : "未连接")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -164,7 +193,7 @@ struct MenuBarPopoverView: View {
                     openWindow(id: "dashboard")
                     NSApp.activate()
                 } label: {
-                    Label("打开控制台", systemImage: "macwindow")
+                    Label("控制台", systemImage: "macwindow")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(NexusProminentButtonStyle())
@@ -184,7 +213,7 @@ struct MenuBarPopoverView: View {
                 }
                 .buttonStyle(.borderless)
                 Spacer()
-                Button("退出 Nexus", role: .destructive) {
+                Button("退出", role: .destructive) {
                     NSApp.terminate(nil)
                 }
                 .buttonStyle(.borderless)
@@ -194,7 +223,6 @@ struct MenuBarPopoverView: View {
     }
 }
 
-/// Isolated 1Hz leaf inside the menu bar popover preventing header/picker redraws on each tick.
 private struct PopoverThroughputStrip: View {
     var model: NexusAppModel
     @Environment(\.nexusTheme) private var theme

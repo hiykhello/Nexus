@@ -3,20 +3,35 @@ import Foundation
 public struct OutboundMemberSnapshot: Sendable, Equatable, Codable, Identifiable {
     public var id: String { name }
     public let name: String
+    public let displayName: String?
     public let state: String
     public let latencyMs: Int64
     public let ewmaMs: Int64?
     public let breakerOpen: Bool
 
+    public var displayTitle: String {
+        let trimmed = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? name : trimmed
+    }
+
     enum CodingKeys: String, CodingKey {
         case name, state
+        case displayName = "display_name"
         case latencyMs = "latency_ms"
         case ewmaMs = "ewma_ms"
         case breakerOpen = "breaker_open"
     }
 
-    public init(name: String, state: String, latencyMs: Int64 = -1, ewmaMs: Int64? = nil, breakerOpen: Bool = false) {
+    public init(
+        name: String,
+        displayName: String? = nil,
+        state: String,
+        latencyMs: Int64 = -1,
+        ewmaMs: Int64? = nil,
+        breakerOpen: Bool = false
+    ) {
         self.name = name
+        self.displayName = displayName
         self.state = state
         self.latencyMs = latencyMs
         self.ewmaMs = ewmaMs
@@ -26,6 +41,7 @@ public struct OutboundMemberSnapshot: Sendable, Equatable, Codable, Identifiable
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.name = try c.decode(String.self, forKey: .name)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
         self.state = try c.decodeIfPresent(String.self, forKey: .state) ?? "unknown"
         self.latencyMs = try c.decodeIfPresent(Int64.self, forKey: .latencyMs) ?? -1
         self.ewmaMs = try c.decodeIfPresent(Int64.self, forKey: .ewmaMs)
@@ -36,15 +52,33 @@ public struct OutboundMemberSnapshot: Sendable, Equatable, Codable, Identifiable
 public struct OutboundGroupSnapshot: Sendable, Equatable, Codable, Identifiable {
     public var id: String { tag }
     public let tag: String
+    public let displayName: String?
     public let mode: String
     public let active: String
+    public let selectedDisplayName: String?
     public let manualOverride: Bool
     public let members: [OutboundMemberSnapshot]
 
+    public var displayTitle: String {
+        let trimmed = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? tag : trimmed
+    }
+
+    public var activeDisplayTitle: String {
+        let trimmed = selectedDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmed.isEmpty { return trimmed }
+        if let member = members.first(where: { $0.name == active }) {
+            return member.displayTitle
+        }
+        return active
+    }
+
     enum CodingKeys: String, CodingKey {
         case tag = "name"
+        case displayName = "display_name"
         case mode
         case active = "selected"
+        case selectedDisplayName = "selected_display_name"
         case manualOverride = "override"
         case members
     }
@@ -56,14 +90,18 @@ public struct OutboundGroupSnapshot: Sendable, Equatable, Codable, Identifiable 
 
     public init(
         tag: String,
+        displayName: String? = nil,
         mode: String,
         active: String,
+        selectedDisplayName: String? = nil,
         manualOverride: Bool = false,
         members: [OutboundMemberSnapshot] = []
     ) {
         self.tag = tag
+        self.displayName = displayName
         self.mode = mode
         self.active = active
+        self.selectedDisplayName = selectedDisplayName
         self.manualOverride = manualOverride
         self.members = members
     }
@@ -71,8 +109,10 @@ public struct OutboundGroupSnapshot: Sendable, Equatable, Codable, Identifiable 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.tag = try c.decode(String.self, forKey: .tag)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
         self.mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? ""
         self.active = try c.decodeIfPresent(String.self, forKey: .active) ?? ""
+        self.selectedDisplayName = try c.decodeIfPresent(String.self, forKey: .selectedDisplayName)
         self.manualOverride = try c.decodeIfPresent(Bool.self, forKey: .manualOverride) ?? false
         self.members = try c.decodeIfPresent([OutboundMemberSnapshot].self, forKey: .members) ?? []
     }
@@ -87,6 +127,7 @@ public struct ActiveConnectionSnapshot: Sendable, Equatable, Codable, Identifiab
     public let source: String
     public let target: String
     public let outbound: String
+    public let outboundDisplayName: String?
     public let routeMode: String
     public let routeRule: String
     public let processPath: String
@@ -97,8 +138,14 @@ public struct ActiveConnectionSnapshot: Sendable, Equatable, Codable, Identifiab
     public let downloadBytes: UInt64
     public let canClose: Bool
 
+    public var outboundDisplayTitle: String {
+        let trimmed = outboundDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? outbound : trimmed
+    }
+
     enum CodingKeys: String, CodingKey {
         case id, listener, inbound, path, source, target, outbound
+        case outboundDisplayName = "outbound_display_name"
         case protocolName = "protocol"
         case routeMode = "route_mode"
         case routeRule = "route_rule"
@@ -120,6 +167,7 @@ public struct ActiveConnectionSnapshot: Sendable, Equatable, Codable, Identifiab
         source: String = "",
         target: String = "",
         outbound: String = "",
+        outboundDisplayName: String? = nil,
         routeMode: String = "",
         routeRule: String = "",
         processPath: String = "",
@@ -138,6 +186,7 @@ public struct ActiveConnectionSnapshot: Sendable, Equatable, Codable, Identifiab
         self.source = source
         self.target = target
         self.outbound = outbound
+        self.outboundDisplayName = outboundDisplayName
         self.routeMode = routeMode
         self.routeRule = routeRule
         self.processPath = processPath
@@ -159,6 +208,7 @@ public struct ActiveConnectionSnapshot: Sendable, Equatable, Codable, Identifiab
         self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
         self.target = try c.decodeIfPresent(String.self, forKey: .target) ?? ""
         self.outbound = try c.decodeIfPresent(String.self, forKey: .outbound) ?? ""
+        self.outboundDisplayName = try c.decodeIfPresent(String.self, forKey: .outboundDisplayName)
         self.routeMode = try c.decodeIfPresent(String.self, forKey: .routeMode) ?? ""
         self.routeRule = try c.decodeIfPresent(String.self, forKey: .routeRule) ?? ""
         self.processPath = try c.decodeIfPresent(String.self, forKey: .processPath) ?? ""

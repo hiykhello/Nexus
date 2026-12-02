@@ -4,8 +4,8 @@ import SwiftUI
 import NexusCoreBridge
 import NexusSharedUI
 
-/// Primary macOS Dashboard built with `NavigationSplitView` sidebar, Live Route Transit Strip,
-/// global `⌘K` Command Palette sheet, and narrow-input detail panes.
+/// Primary macOS Dashboard built with `NavigationSplitView` sidebar (canonical 5 tabs),
+/// conditional top-level `RawConfigActiveBanner`, Live Route Transit Strip, and global `⌘K` Palette.
 struct DashboardView: View {
     @Bindable var model: NexusAppModel
     @Environment(\.nexusTheme) private var theme
@@ -23,12 +23,19 @@ struct DashboardView: View {
                 Label(section.rawValue, systemImage: section.systemImage)
                     .tag(section)
             }
-            .navigationSplitViewColumnWidth(min: 175, ideal: 195, max: 230)
+            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 220)
             .safeAreaInset(edge: .bottom) {
                 SidebarStatusFooter(model: model)
             }
         } detail: {
             VStack(spacing: 0) {
+                if let rawConfig = model.workspace.activeRawConfig {
+                    RawConfigActiveBanner(
+                        configName: rawConfig.name.isEmpty ? rawConfig.id : rawConfig.name,
+                        onExit: { Task { await model.exitRawConfigMode() } }
+                    )
+                    .padding([.horizontal, .top])
+                }
                 if model.selectedSection != .overview,
                    model.selectedSection != .settings,
                    let err = model.actionErrorMessage,
@@ -58,7 +65,7 @@ struct DashboardView: View {
                 } label: {
                     Label("命令", systemImage: "magnifyingglass")
                 }
-                .help("打开命令与域名诊断面板 (⌘K)")
+                .help("命令 (⌘K)")
 
                 Button {
                     Task {
@@ -68,7 +75,7 @@ struct DashboardView: View {
                 } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
                 }
-                .help("刷新内核运行状态、策略组与遥测指标")
+                .help("刷新状态")
 
                 Button {
                     Task { await model.reloadConfig() }
@@ -76,7 +83,7 @@ struct DashboardView: View {
                     Label("热重载", systemImage: "arrow.triangle.2.circlepath")
                 }
                 .disabled(!model.isRunning)
-                .help("热重载当前生效配置 (⌘R)")
+                .help("热重载 (⌘R)")
             }
         }
         .sheet(isPresented: $model.showCommandPalette) {
@@ -109,7 +116,9 @@ struct DashboardView: View {
             OverviewPane(model: model)
         case .proxies:
             ProxiesGroupsView(
+                subtab: $model.proxiesSubtab,
                 groups: model.groups,
+                workspace: model.workspace,
                 probingOutbounds: model.probingOutbounds,
                 lastProbeBanner: model.lastProbeBanner,
                 focusSearchTrigger: model.searchFocusTrigger,
@@ -119,26 +128,20 @@ struct DashboardView: View {
                 onProbeGroup: { g in Task { await model.probeGroup(group: g) } },
                 onProbeOutbound: { tag in Task { await model.probeOutbound(tag: tag) } },
                 onResetGroupAuto: { g in Task { await model.resetGroupAuto(group: g) } },
-                onRefresh: { Task { await model.refreshGroupsAndMetrics() } }
-            )
-        case .workspace:
-            WorkspaceView(
-                workspace: model.workspace,
-                activeProfileID: model.activeProfileID,
-                syncConfig: model.syncConfig,
-                syncStatusSummary: model.syncStatusSummary,
-                syncConflictSummary: model.syncConflictSummary,
-                focusSearchTrigger: model.searchFocusTrigger,
-                shouldAutoFocusSearch: model.pendingSearchFocusSection == .workspace,
-                onConsumeSearchFocus: { model.consumeSearchFocus(for: .workspace) },
-                onSelectProfile: { id in Task { await model.selectWorkspaceProfile(id) } },
-                onDeleteProfile: { id in Task { await model.deleteWorkspaceProfile(id) } },
+                onRefresh: { Task { await model.refreshGroupsAndMetrics() } },
+                onCreateGroup: { grp in Task { await model.createGroup(grp) } },
                 onImportShareLink: { uri in Task { await model.importShareLink(uri) } },
-                onRefreshWorkspace: { Task { await model.loadWorkspaceState() } },
-                onCompactDatabase: { Task { await model.compactDatabase() } }
+                onDeleteOutbound: { id in Task { await model.deleteOutbound(id) } },
+                onTogglePinOutbound: { id in Task { await model.togglePinOutbound(id) } },
+                onSetOutboundDetour: { obId, targetId in Task { await model.setOutboundDetour(outboundId: obId, targetId: targetId) } },
+                onAddSubscription: { name, url, kind in Task { await model.addSubscription(name: name, url: url, kind: kind) } },
+                onRefreshSubscription: { id in Task { await model.refreshSubscription(id) } },
+                onDeleteSubscription: { id in Task { await model.deleteSubscription(id) } }
             )
-        case .rulesDns:
+        case .routing:
             RulesDnsView(
+                subtab: $model.routingSubtab,
+                workspace: model.workspace,
                 rules: model.rules,
                 outboundMode: model.outboundMode,
                 groups: model.groups,
@@ -147,43 +150,44 @@ struct DashboardView: View {
                 isQueryingDns: model.isQueryingDns,
                 cacheActionMessage: model.cacheActionMessage,
                 focusSearchTrigger: model.searchFocusTrigger,
-                shouldAutoFocusSearch: model.pendingSearchFocusSection == .rulesDns,
-                onConsumeSearchFocus: { model.consumeSearchFocus(for: .rulesDns) },
+                shouldAutoFocusSearch: model.pendingSearchFocusSection == .routing,
+                onConsumeSearchFocus: { model.consumeSearchFocus(for: .routing) },
+                onSelectScheme: { id in Task { await model.selectRoutingScheme(id) } },
+                onCreateScheme: { name in Task { await model.createRoutingScheme(name: name) } },
+                onDuplicateScheme: { id in Task { await model.duplicateRoutingScheme(id) } },
+                onDeleteScheme: { id in Task { await model.deleteRoutingScheme(id) } },
+                onUpdateScheme: { scheme in Task { await model.updateRoutingScheme(scheme) } },
+                onUpdateSimpleDns: { simple in Task { await model.updateSimpleDns(simple) } },
                 onRefreshRules: { Task { await model.refreshRules() } },
                 onQueryDns: { name, type, srv in Task { await model.runDnsQuery(name: name, type: type, server: srv) } },
                 onFlushFakeIp: { Task { await model.flushFakeIpCache() } },
                 onClearDnsCache: { Task { await model.clearCache(scope: "dns") } },
                 onClearAllCache: { Task { await model.clearCache(scope: "all") } }
             )
-        case .connections:
-            ConnectionsView(
+        case .traffic:
+            TrafficContainerView(
+                subtab: $model.trafficSubtab,
                 connections: model.connections,
                 selectedDetail: model.selectedConnectionDetail,
-                focusSearchTrigger: model.searchFocusTrigger,
-                shouldAutoFocusSearch: model.pendingSearchFocusSection == .connections,
-                onConsumeSearchFocus: { model.consumeSearchFocus(for: .connections) },
-                onRefresh: { Task { await model.refreshGroupsAndMetrics() } },
-                onInspect: { id in Task { await model.inspectConnection(id: id) } },
-                onDismissDetail: { model.selectedConnectionDetail = nil },
-                onDiagnoseDomain: { host in model.openCommandPalette(initialQuery: host) },
-                onClose: { id in Task { await model.closeConnection(id: id) } },
-                onCloseAll: { Task { await model.closeAllConnections() } }
-            )
-        case .logs:
-            LogsPane(
                 logs: model.logs,
                 logLevel: $model.logLevel,
                 logDomainFilter: $model.logDomainFilter,
                 logSearch: $model.logSearch,
-                isStreaming: model.isLogStreaming,
-                isPaused: model.isLogPaused,
+                isStreamingLogs: model.isLogStreaming,
+                isLogsPaused: model.isLogPaused,
                 focusSearchTrigger: model.searchFocusTrigger,
-                shouldAutoFocusSearch: model.pendingSearchFocusSection == .logs,
-                onConsumeSearchFocus: { model.consumeSearchFocus(for: .logs) },
-                onApplyLevel: { lvl in Task { await model.applyLogLevel(lvl) } },
-                onRefresh: { Task { await model.refreshLogs() } },
-                onClear: { model.clearLogs() },
-                onTogglePause: { model.toggleLogPause() }
+                shouldAutoFocusSearch: model.pendingSearchFocusSection == .traffic,
+                onConsumeSearchFocus: { model.consumeSearchFocus(for: .traffic) },
+                onRefreshConnections: { Task { await model.refreshGroupsAndMetrics() } },
+                onInspectConnection: { id in Task { await model.inspectConnection(id: id) } },
+                onDismissConnectionDetail: { model.selectedConnectionDetail = nil },
+                onDiagnoseDomain: { host in model.openCommandPalette(initialQuery: host) },
+                onCloseConnection: { id in Task { await model.closeConnection(id: id) } },
+                onCloseAllConnections: { Task { await model.closeAllConnections() } },
+                onApplyLogLevel: { lvl in Task { await model.applyLogLevel(lvl) } },
+                onRefreshLogs: { Task { await model.refreshLogs() } },
+                onClearLogs: { model.clearLogs() },
+                onToggleLogPause: { model.toggleLogPause() }
             )
         case .settings:
             SettingsView(model: model)
@@ -191,7 +195,6 @@ struct DashboardView: View {
     }
 }
 
-/// Isolated sidebar footer leaf so 1Hz memory updates do not invalidate sidebar navigation rows.
 private struct SidebarStatusFooter: View {
     var model: NexusAppModel
     @Environment(\.nexusTheme) private var theme
@@ -201,7 +204,7 @@ private struct SidebarStatusFooter: View {
             HStack {
                 StatusBadgeView(
                     isOnline: model.isRunning && model.runtimeComponents.allHealthy,
-                    label: !model.isRunning ? "离线" : (model.runtimeComponents.allHealthy ? "内核在线" : "内核降级")
+                    label: !model.isRunning ? "离线" : (model.runtimeComponents.allHealthy ? "在线" : "降级")
                 )
                 Spacer()
                 Text(NexusDisplayCopy.outboundModeTitle(model.outboundMode))
@@ -214,9 +217,7 @@ private struct SidebarStatusFooter: View {
         }
         .padding(10)
         .background(theme.chassisBackground)
-        .overlay(alignment: .top) {
-            Divider()
-        }
+        .overlay(alignment: .top) { Divider() }
     }
 }
 
@@ -227,12 +228,14 @@ struct OverviewPane: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 OverviewHeaderControls(
-                    activeProfileName: model.activeProfileDisplayName,
-                    activeProfileKind: model.activeProfileKindBadge,
+                    activeProfileName: model.activeExitDisplayName,
+                    activeProfileKind: model.activeHeroBadge,
                     isRunning: model.isRunning,
                     statusSummary: model.statusSummary,
                     workspaceSummary: model.workspaceSummaryText,
                     outboundMode: model.outboundMode,
+                    routingSchemes: model.workspace.routingSchemes,
+                    activeRoutingSchemeId: model.workspace.activeRoutingSchemeId,
                     restartRequired: model.effectiveRestartRequired,
                     restartReasons: model.effectiveRestartReasons,
                     components: model.runtimeComponents,
@@ -240,6 +243,7 @@ struct OverviewPane: View {
                     actionErrorMessage: model.actionErrorMessage,
                     showPrimaryRefreshActions: false,
                     onSelectMode: { mode in Task { await model.setOutboundMode(mode) } },
+                    onSelectRoutingScheme: { id in Task { await model.selectRoutingScheme(id) } },
                     onFlushFakeIp: { Task { await model.flushFakeIpCache() } },
                     onClearAllCache: { Task { await model.clearCache(scope: "all") } },
                     onDismissError: { model.clearActionError() },
@@ -258,7 +262,6 @@ struct OverviewPane: View {
     }
 }
 
-/// Isolated 1Hz transit strip leaf so live rate ticks stay localized to the strip.
 private struct OverviewTransitLeaf: View {
     var model: NexusAppModel
 
@@ -268,6 +271,7 @@ private struct OverviewTransitLeaf: View {
             inboundLabel: model.transitInboundLabel,
             inboundDetail: model.transitInboundDetail,
             outboundMode: model.outboundMode,
+            activeSchemeName: model.activeRoutingSchemeName,
             rulesCount: model.rules.count,
             fakeIpEnabled: model.workspace.dns.simple.fakeIpEnabled,
             primaryGroup: model.primaryGroup,
@@ -276,16 +280,15 @@ private struct OverviewTransitLeaf: View {
             txRateBytesPerSec: model.txRateBytesPerSec,
             activeSessions: model.metrics.activeSessions,
             onTapInbound: { model.selectedSection = .settings },
-            onTapRouting: { model.selectedSection = .rulesDns },
+            onTapRouting: { model.selectedSection = .routing },
             onTapProxies: { model.selectedSection = .proxies },
             onSelectMember: { g, m in Task { await model.selectMember(group: g, member: m) } },
             onProbeGroup: { g in Task { await model.probeGroup(group: g) } },
-            onTapTraffic: { model.selectedSection = .connections }
+            onTapTraffic: { model.selectedSection = .traffic }
         )
     }
 }
 
-/// Isolated 1Hz observation leaf so frequent metrics/throughput ticks only re-diff this subtree.
 private struct OverviewLiveMetricsLeaf: View {
     var model: NexusAppModel
 

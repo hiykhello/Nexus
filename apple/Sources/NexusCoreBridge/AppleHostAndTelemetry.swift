@@ -6,10 +6,89 @@ public enum AppleHostPlatform: String, Codable, Sendable, Equatable, CaseIterabl
     case iOS = "ios"
 }
 
+/// Canonical multi-inbound host definition matching `src/provider/workspace_types.cppm::HostInboundConfig`.
+public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { tag }
+    public var tag: String
+    public var type: String
+    public var enabled: Bool
+    public var listen: String
+    public var allowLan: Bool
+    public var username: String
+    public var password: String
+    public var interfaceName: String
+    public var deviceMode: String
+    public var mtu: Int
+    public var inet4Address: String
+    public var inet6Address: String
+    public var autoRoute: Bool
+    public var strictRoute: Bool
+    public var routeExcludePrivate: Bool
+    public var routeExclude: [String]
+    public var endpointIndependentNat: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case tag, type, enabled, listen, username, password, mtu
+        case allowLan = "allow_lan"
+        case interfaceName = "interface_name"
+        case deviceMode = "device_mode"
+        case inet4Address = "inet4_address"
+        case inet6Address = "inet6_address"
+        case autoRoute = "auto_route"
+        case strictRoute = "strict_route"
+        case routeExcludePrivate = "route_exclude_private"
+        case routeExclude = "route_exclude"
+        case endpointIndependentNat = "endpoint_independent_nat"
+    }
+
+    public init(
+        tag: String,
+        type: String,
+        enabled: Bool = true,
+        listen: String = "",
+        allowLan: Bool = false,
+        username: String = "",
+        password: String = "",
+        interfaceName: String = "",
+        deviceMode: String = "",
+        mtu: Int = 1500,
+        inet4Address: String = "",
+        inet6Address: String = "",
+        autoRoute: Bool = false,
+        strictRoute: Bool = false,
+        routeExcludePrivate: Bool = true,
+        routeExclude: [String] = [],
+        endpointIndependentNat: Bool? = nil
+    ) {
+        self.tag = tag
+        self.type = type
+        self.enabled = enabled
+        self.listen = listen
+        self.allowLan = allowLan
+        self.username = username
+        self.password = password
+        self.interfaceName = interfaceName
+        self.deviceMode = deviceMode
+        self.mtu = mtu
+        self.inet4Address = inet4Address
+        self.inet6Address = inet6Address
+        self.autoRoute = autoRoute
+        self.strictRoute = strictRoute
+        self.routeExcludePrivate = routeExcludePrivate
+        self.routeExclude = routeExclude
+        self.endpointIndependentNat = endpointIndependentNat
+    }
+}
+
 /// Layer 3 macOS desktop host inbound/TUN adapter block matching `DesktopHostConfig` in Core.
 public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
     public var enableMixed: Bool
     public var mixedListen: String
+    public var enableSocks: Bool
+    public var socksListen: String
+    public var enableHttp: Bool
+    public var httpListen: String
+    public var allowLan: Bool
     public var secondLocalListen: String
     public var lanListen: String
     public var lanUsername: String
@@ -32,6 +111,11 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case enableMixed = "enable_mixed"
         case mixedListen = "mixed_listen"
+        case enableSocks = "enable_socks"
+        case socksListen = "socks_listen"
+        case enableHttp = "enable_http"
+        case httpListen = "http_listen"
+        case allowLan = "allow_lan"
         case secondLocalListen = "second_local_listen"
         case lanListen = "lan_listen"
         case lanUsername = "lan_username"
@@ -55,6 +139,11 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
     public init(
         enableMixed: Bool = true,
         mixedListen: String = "127.0.0.1:7890",
+        enableSocks: Bool = false,
+        socksListen: String = "127.0.0.1:10808",
+        enableHttp: Bool = false,
+        httpListen: String = "127.0.0.1:10809",
+        allowLan: Bool = false,
         secondLocalListen: String = "",
         lanListen: String = "",
         lanUsername: String = "",
@@ -76,6 +165,11 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
     ) {
         self.enableMixed = enableMixed
         self.mixedListen = mixedListen
+        self.enableSocks = enableSocks
+        self.socksListen = socksListen
+        self.enableHttp = enableHttp
+        self.httpListen = httpListen
+        self.allowLan = allowLan
         self.secondLocalListen = secondLocalListen
         self.lanListen = lanListen
         self.lanUsername = lanUsername
@@ -100,6 +194,11 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.enableMixed = try c.decodeIfPresent(Bool.self, forKey: .enableMixed) ?? true
         self.mixedListen = try c.decodeIfPresent(String.self, forKey: .mixedListen) ?? "127.0.0.1:7890"
+        self.enableSocks = try c.decodeIfPresent(Bool.self, forKey: .enableSocks) ?? false
+        self.socksListen = try c.decodeIfPresent(String.self, forKey: .socksListen) ?? "127.0.0.1:10808"
+        self.enableHttp = try c.decodeIfPresent(Bool.self, forKey: .enableHttp) ?? false
+        self.httpListen = try c.decodeIfPresent(String.self, forKey: .httpListen) ?? "127.0.0.1:10809"
+        self.allowLan = try c.decodeIfPresent(Bool.self, forKey: .allowLan) ?? false
         self.secondLocalListen = try c.decodeIfPresent(String.self, forKey: .secondLocalListen) ?? ""
         self.lanListen = try c.decodeIfPresent(String.self, forKey: .lanListen) ?? ""
         self.lanUsername = try c.decodeIfPresent(String.self, forKey: .lanUsername) ?? ""
@@ -121,10 +220,13 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
     }
 }
 
-/// Layer 3 Apple local host adapter configuration (v1, NEVER synced; persisted in SQLite `host_kv`).
-/// WebDAV passwords and E2EE sync passphrases are stored exclusively in `KeychainTokenStore`.
+/// Layer 3 Apple local host adapter configuration (v2, accepts v1 on decode; NEVER synced).
+/// Enforces iOS NE 50 MiB scale fuse (`max_emitted_outbounds = 512`, max `1024`) vs macOS (`2048`).
 public struct AppleHostConfig: Codable, Sendable, Equatable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
+    public static let defaultMacOSMaxEmittedOutbounds = 2048
+    public static let defaultIOSMaxEmittedOutbounds = 512
+    public static let maxIOSMaxEmittedOutbounds = 1024
 
     public var schemaVersion: Int
     public var platform: AppleHostPlatform
@@ -139,12 +241,15 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
     public var controlHttpListen: String
     public var controlBearerFile: String
     public var caFile: String
-    public var includeSiblingNodesInSelector: Bool
-    public var maxSelectorMembers: Int
+    public var dnsListen: String
+    public var autoDetectInterface: Bool
+    public var findProcess: Bool
+    public var maxEmittedOutbounds: Int
+    public var inbounds: [AppleHostInboundConfig]
     public var desktop: AppleDesktopHostSection
 
     enum CodingKeys: String, CodingKey {
-        case platform, workers, desktop
+        case platform, workers, inbounds, desktop
         case schemaVersion = "schema_version"
         case logLevel = "log_level"
         case logFile = "log_file"
@@ -156,8 +261,23 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
         case controlHttpListen = "control_http_listen"
         case controlBearerFile = "control_bearer_file"
         case caFile = "ca_file"
-        case includeSiblingNodesInSelector = "include_sibling_nodes_in_selector"
-        case maxSelectorMembers = "max_selector_members"
+        case dnsListen = "dns_listen"
+        case autoDetectInterface = "auto_detect_interface"
+        case findProcess = "find_process"
+        case maxEmittedOutbounds = "max_emitted_outbounds"
+    }
+
+    public static func clampMaxEmittedOutbounds(_ raw: Int?, platform: AppleHostPlatform) -> Int {
+        switch platform {
+        case .iOS:
+            let val = raw ?? defaultIOSMaxEmittedOutbounds
+            guard val > 0 else { return defaultIOSMaxEmittedOutbounds }
+            return min(max(64, val), maxIOSMaxEmittedOutbounds)
+        case .desktopMacOS:
+            let val = raw ?? defaultMacOSMaxEmittedOutbounds
+            guard val > 0 else { return defaultMacOSMaxEmittedOutbounds }
+            return min(max(64, val), 8192)
+        }
     }
 
     public init(
@@ -170,12 +290,15 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
         workersMax: Int = 0,
         stateDir: String = "",
         cacheDir: String = "",
-        controlSocket: String = "/var/run/org.nexus.apple/c.sock",
+        controlSocket: String = AppleStoragePaths.macOSControlSocketPath,
         controlHttpListen: String = "127.0.0.1:9090",
         controlBearerFile: String = "",
         caFile: String = "",
-        includeSiblingNodesInSelector: Bool = true,
-        maxSelectorMembers: Int = 128,
+        dnsListen: String = "",
+        autoDetectInterface: Bool = false,
+        findProcess: Bool = false,
+        maxEmittedOutbounds: Int? = nil,
+        inbounds: [AppleHostInboundConfig] = [],
         desktop: AppleDesktopHostSection = AppleDesktopHostSection()
     ) {
         self.schemaVersion = schemaVersion
@@ -191,19 +314,23 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
         self.controlHttpListen = controlHttpListen
         self.controlBearerFile = controlBearerFile
         self.caFile = caFile
-        self.includeSiblingNodesInSelector = includeSiblingNodesInSelector
-        self.maxSelectorMembers = maxSelectorMembers
+        self.dnsListen = dnsListen
+        self.autoDetectInterface = autoDetectInterface
+        self.findProcess = findProcess
+        self.maxEmittedOutbounds = Self.clampMaxEmittedOutbounds(maxEmittedOutbounds, platform: platform)
+        self.inbounds = inbounds
         self.desktop = desktop
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let ver = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
-        guard ver == Self.currentSchemaVersion else {
+        guard ver == 1 || ver == Self.currentSchemaVersion else {
             throw WorkspaceSchemaError.unsupportedSchemaVersion(ver)
         }
+        let decodedPlatform = try c.decodeIfPresent(AppleHostPlatform.self, forKey: .platform) ?? .desktopMacOS
         self.schemaVersion = ver
-        self.platform = try c.decodeIfPresent(AppleHostPlatform.self, forKey: .platform) ?? .desktopMacOS
+        self.platform = decodedPlatform
         self.logLevel = try c.decodeIfPresent(String.self, forKey: .logLevel) ?? "info"
         self.logFile = try c.decodeIfPresent(String.self, forKey: .logFile) ?? ""
         self.workers = max(1, try c.decodeIfPresent(Int.self, forKey: .workers) ?? 1)
@@ -212,18 +339,31 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
         self.workersMax = max(0, try c.decodeIfPresent(Int.self, forKey: .workersMax) ?? 0)
         self.stateDir = try c.decodeIfPresent(String.self, forKey: .stateDir) ?? ""
         self.cacheDir = try c.decodeIfPresent(String.self, forKey: .cacheDir) ?? ""
-        self.controlSocket = try c.decodeIfPresent(String.self, forKey: .controlSocket) ?? "/var/run/org.nexus.apple/c.sock"
+        self.controlSocket = try c.decodeIfPresent(String.self, forKey: .controlSocket) ?? AppleStoragePaths.macOSControlSocketPath
         self.controlHttpListen = try c.decodeIfPresent(String.self, forKey: .controlHttpListen) ?? "127.0.0.1:9090"
         self.controlBearerFile = try c.decodeIfPresent(String.self, forKey: .controlBearerFile) ?? ""
         self.caFile = try c.decodeIfPresent(String.self, forKey: .caFile) ?? ""
-        self.includeSiblingNodesInSelector = try c.decodeIfPresent(Bool.self, forKey: .includeSiblingNodesInSelector) ?? true
-        self.maxSelectorMembers = try c.decodeIfPresent(Int.self, forKey: .maxSelectorMembers) ?? 128
+        self.dnsListen = try c.decodeIfPresent(String.self, forKey: .dnsListen) ?? ""
+        self.autoDetectInterface = try c.decodeIfPresent(Bool.self, forKey: .autoDetectInterface) ?? false
+        self.findProcess = try c.decodeIfPresent(Bool.self, forKey: .findProcess) ?? false
+        let rawMax = try c.decodeIfPresent(Int.self, forKey: .maxEmittedOutbounds)
+        self.maxEmittedOutbounds = Self.clampMaxEmittedOutbounds(rawMax, platform: decodedPlatform)
+        self.inbounds = try c.decodeIfPresent([AppleHostInboundConfig].self, forKey: .inbounds) ?? []
         self.desktop = try c.decodeIfPresent(AppleDesktopHostSection.self, forKey: .desktop) ?? AppleDesktopHostSection()
+    }
+
+    public mutating func applyResolvedPaths(_ paths: AppleResolvedPaths) {
+        self.platform = paths.platform
+        self.stateDir = paths.stateDir.path
+        self.cacheDir = paths.cacheDir.path
+        self.logFile = paths.coreLogFile.path
+        self.controlSocket = paths.controlSocketPath
+        self.maxEmittedOutbounds = Self.clampMaxEmittedOutbounds(maxEmittedOutbounds, platform: paths.platform)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(schemaVersion, forKey: .schemaVersion)
+        try c.encode(Self.currentSchemaVersion, forKey: .schemaVersion)
         try c.encode(platform, forKey: .platform)
         try c.encode(logLevel, forKey: .logLevel)
         try c.encode(logFile, forKey: .logFile)
@@ -237,8 +377,11 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
         try c.encode(controlHttpListen, forKey: .controlHttpListen)
         try c.encode(controlBearerFile, forKey: .controlBearerFile)
         try c.encode(caFile, forKey: .caFile)
-        try c.encode(includeSiblingNodesInSelector, forKey: .includeSiblingNodesInSelector)
-        try c.encode(maxSelectorMembers, forKey: .maxSelectorMembers)
+        if !dnsListen.isEmpty { try c.encode(dnsListen, forKey: .dnsListen) }
+        try c.encode(autoDetectInterface, forKey: .autoDetectInterface)
+        try c.encode(findProcess, forKey: .findProcess)
+        try c.encode(Self.clampMaxEmittedOutbounds(maxEmittedOutbounds, platform: platform), forKey: .maxEmittedOutbounds)
+        if !inbounds.isEmpty { try c.encode(inbounds, forKey: .inbounds) }
         try c.encode(desktop, forKey: .desktop)
     }
 
@@ -251,105 +394,21 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
     }
 }
 
-/// Layer 4 ephemeral local telemetry & crash-sentinel models (NEVER synced; persisted in SQLite).
-public struct ProfileTelemetryEntry: Codable, Sendable, Equatable {
-    public var latencyMs: Int64
-    public var lastTestedMs: Int64
-    public var uploadBytes: Int64
-    public var downloadBytes: Int64
-
-    enum CodingKeys: String, CodingKey {
-        case latencyMs = "latency_ms"
-        case lastTestedMs = "last_tested_ms"
-        case uploadBytes = "upload_bytes"
-        case downloadBytes = "download_bytes"
-    }
-
-    public init(latencyMs: Int64 = -1, lastTestedMs: Int64 = 0, uploadBytes: Int64 = 0, downloadBytes: Int64 = 0) {
-        self.latencyMs = latencyMs
-        self.lastTestedMs = lastTestedMs
-        self.uploadBytes = uploadBytes
-        self.downloadBytes = downloadBytes
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.latencyMs = try c.decodeIfPresent(Int64.self, forKey: .latencyMs) ?? -1
-        self.lastTestedMs = try c.decodeIfPresent(Int64.self, forKey: .lastTestedMs) ?? 0
-        self.uploadBytes = try c.decodeIfPresent(Int64.self, forKey: .uploadBytes) ?? 0
-        self.downloadBytes = try c.decodeIfPresent(Int64.self, forKey: .downloadBytes) ?? 0
-    }
-}
-
-public struct TelemetryDocument: Codable, Sendable, Equatable {
-    public var activeProfileId: String
-    public var outboundMode: String
-    public var unreadUnexpectedCrash: Bool
-    public var lastCrashTimestampMs: Int64
-    public var lastCrashReason: String
-    public var profiles: [String: ProfileTelemetryEntry]
-
-    enum CodingKeys: String, CodingKey {
-        case profiles
-        case activeProfileId = "active_profile_id"
-        case outboundMode = "outbound_mode"
-        case unreadUnexpectedCrash = "unread_unexpected_crash"
-        case lastCrashTimestampMs = "last_crash_timestamp_ms"
-        case lastCrashReason = "last_crash_reason"
-    }
-
-    public init(
-        activeProfileId: String = "",
-        outboundMode: String = "rule",
-        unreadUnexpectedCrash: Bool = false,
-        lastCrashTimestampMs: Int64 = 0,
-        lastCrashReason: String = "",
-        profiles: [String: ProfileTelemetryEntry] = [:]
-    ) {
-        self.activeProfileId = activeProfileId
-        self.outboundMode = outboundMode
-        self.unreadUnexpectedCrash = unreadUnexpectedCrash
-        self.lastCrashTimestampMs = lastCrashTimestampMs
-        self.lastCrashReason = lastCrashReason
-        self.profiles = profiles
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.activeProfileId = try c.decodeIfPresent(String.self, forKey: .activeProfileId) ?? ""
-        let rawMode = try c.decodeIfPresent(String.self, forKey: .outboundMode) ?? "rule"
-        self.outboundMode = ["rule", "global", "direct"].contains(rawMode) ? rawMode : "rule"
-        self.unreadUnexpectedCrash = try c.decodeIfPresent(Bool.self, forKey: .unreadUnexpectedCrash) ?? false
-        self.lastCrashTimestampMs = try c.decodeIfPresent(Int64.self, forKey: .lastCrashTimestampMs) ?? 0
-        self.lastCrashReason = try c.decodeIfPresent(String.self, forKey: .lastCrashReason) ?? ""
-        self.profiles = try c.decodeIfPresent([String: ProfileTelemetryEntry].self, forKey: .profiles) ?? [:]
-    }
-}
-
-/// Swift 6 actor managing Layer 3 host adapter persistence backed by `NexusClientDatabase.host_kv`.
-/// Keychain remains the sole store for credentials and passphrases.
 public actor HostConfigStore {
     public static let hostKVKey = "host_config"
-
     public nonisolated let database: NexusClientDatabase
     private var loadTask: Task<AppleHostConfig, Error>?
 
-    public init(
-        rootDirectory: URL,
-        database: NexusClientDatabase? = nil
-    ) {
+    public init(rootDirectory: URL, database: NexusClientDatabase? = nil) {
         self.database = database ?? NexusClientDatabase(rootDirectory: rootDirectory)
     }
 
-    public func loadOrInit(defaultPlatform: AppleHostPlatform = .desktopMacOS) async throws -> AppleHostConfig {
-        if let inflight = loadTask {
-            return try await inflight.value
-        }
+    public func loadOrInit(defaultPlatform: AppleHostPlatform = AppleStoragePaths.defaultPlatform()) async throws -> AppleHostConfig {
+        if let inflight = loadTask { return try await inflight.value }
         let db = database
         let task = Task<AppleHostConfig, Error> {
             if let raw = try await db.getHostKV(Self.hostKVKey),
-               let data = raw.data(using: .utf8)
-            {
+               let data = raw.data(using: .utf8) {
                 return try JSONDecoder().decode(AppleHostConfig.self, from: data)
             }
             let initial = AppleHostConfig(platform: defaultPlatform)
@@ -366,93 +425,10 @@ public actor HostConfigStore {
     @discardableResult
     public func save(_ config: AppleHostConfig) async throws -> AppleHostConfig {
         loadTask = nil
-        let json = try config.encodeCanonicalJSON(pretty: false)
+        var persisted = config
+        persisted.schemaVersion = AppleHostConfig.currentSchemaVersion
+        let json = try persisted.encodeCanonicalJSON(pretty: false)
         try await database.setHostKV(Self.hostKVKey, value: json)
-        return config
-    }
-}
-
-/// Swift 6 actor managing Layer 4 ephemeral local telemetry backed by `NexusClientDatabase`
-/// (`node_telemetry`, `traffic_ledger`, `host_kv["telemetry_state"]`).
-public actor TelemetryStore {
-    public nonisolated let database: NexusClientDatabase
-
-    public init(
-        rootDirectory: URL,
-        database: NexusClientDatabase? = nil
-    ) {
-        self.database = database ?? NexusClientDatabase(rootDirectory: rootDirectory)
-    }
-
-    public init(database: NexusClientDatabase) {
-        self.database = database
-    }
-
-    public func load() async -> TelemetryDocument {
-        (try? await database.loadTelemetry()) ?? TelemetryDocument()
-    }
-
-    @discardableResult
-    public func save(_ doc: TelemetryDocument) async throws -> TelemetryDocument {
-        try await database.saveTelemetry(doc)
-        return doc
-    }
-
-    @discardableResult
-    public func setActiveProfileId(_ profileId: String) async throws -> TelemetryDocument {
-        var doc = await load()
-        doc.activeProfileId = profileId
-        return try await save(doc)
-    }
-
-    @discardableResult
-    public func setOutboundMode(_ mode: String) async throws -> TelemetryDocument {
-        var doc = await load()
-        let allowed: Set<String> = ["rule", "global", "direct"]
-        doc.outboundMode = allowed.contains(mode) ? mode : "rule"
-        return try await save(doc)
-    }
-
-    @discardableResult
-    public func recordUnexpectedCrash(
-        reason: String,
-        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
-    ) async throws -> TelemetryDocument {
-        var doc = await load()
-        doc.unreadUnexpectedCrash = true
-        doc.lastCrashTimestampMs = nowMs
-        doc.lastCrashReason = String(reason.prefix(256))
-        return try await save(doc)
-    }
-
-    @discardableResult
-    public func clearUnexpectedCrash() async throws -> TelemetryDocument {
-        var doc = await load()
-        guard doc.unreadUnexpectedCrash else { return doc }
-        doc.unreadUnexpectedCrash = false
-        return try await save(doc)
-    }
-
-    @discardableResult
-    public func updateLatency(
-        profileId: String,
-        latencyMs: Int64,
-        nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
-    ) async throws -> TelemetryDocument {
-        try await database.updateNodeLatency(profileId: profileId, latencyMs: latencyMs, testedAt: nowMs)
-        return await load()
-    }
-
-    public func recordTrafficDelta(bucketHour: Int64, profileId: String, uploadBytes: Int64, downloadBytes: Int64) async throws {
-        try await database.recordTrafficDelta(
-            bucketHour: bucketHour,
-            profileId: profileId,
-            uploadBytes: uploadBytes,
-            downloadBytes: downloadBytes
-        )
-    }
-
-    public func queryTrafficLedger(sinceHour: Int64 = 0, profileId: String? = nil) async throws -> [TrafficLedgerRecord] {
-        try await database.queryTrafficLedger(sinceHour: sinceHour, profileId: profileId)
+        return persisted
     }
 }

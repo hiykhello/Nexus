@@ -325,7 +325,7 @@ final class NexusCoreBridgeTests: XCTestCase {
             XCTAssertFalse(mode.detailText.isEmpty)
         }
         XCTAssertTrue(TunElevationMode.persistentDaemon.displayName.contains("持久授权"))
-        XCTAssertTrue(TunElevationMode.sessionOnly.displayName.contains("仅本次会话"))
+        XCTAssertTrue(TunElevationMode.sessionOnly.displayName.contains("按次授权"))
 
         let dbDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("nexus-daemon-db-\(UUID().uuidString)", isDirectory: true)
@@ -393,7 +393,8 @@ final class NexusCoreBridgeTests: XCTestCase {
         XCTAssertEqual(dIdx, 1)
         XCTAssertLessThan(dIdx + 1, runIdx)
         XCTAssertEqual(runIdx + 1, cfgIdx)
-        XCTAssertEqual(args[dIdx + 1], "/var/lib/nexus")
+        XCTAssertEqual(args[0], AppleStoragePaths.macOSPrivilegedBinaryPath)
+        XCTAssertEqual(args[dIdx + 1], "/Library/Application Support/NexusDesktop")
 
         let injectedSpec = LaunchDaemonPlistSpec(
             label: "org.nexus.<evil>&\"'daemon",
