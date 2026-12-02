@@ -5,15 +5,15 @@ Nexus 使用 `mcpp`（`>= 2026.11.21.1`）多包工作区统一组织全部 C++2
 ## 1. 工具链、统一优化档位与两阶段 LLVM PGO
 
 - **统一工具链与方言基线**：Clang（`llvm@23.1.6`）+ 静态链接 `libc++` + C++26 Modules（`import std;`），零 `-freflection`，工作区统一启用 `[workspace.build] dialect_cxxflags = ["-fstack-protector-strong"]` 以确保共享 `std` BMI 与全部成员 ABI 一致。
-- **统一发布优化档位（零核心子包 `-O3` 覆写）**：根 `mcpp.toml` 与全部 6 个 `mcpp/*/mcpp.toml` 一致采用以下档位，所有核心成员（`src/*` 与 `3rdparty/mcpp-corosio`）均不设置单包 `-O3` 覆写：
+- **统一发布优化档位（零核心子包 `-O3` 覆写）**：所有核心成员（`src/*` 与 `3rdparty/mcpp-corosio`）均不设置单包 `-O3` 覆写。根工作区清单 `mcpp.toml` 定义以下完整档位集合，而 6 个独立跨平台入口清单 `mcpp/*/mcpp.toml` 仅声明发布档位 `release` / `size` / `speed`（其中支持 PGO 的 `linux-musl-mimalloc`、`darwin-arm64`、`windows-x64` 额外声明 `pgo-gen`，不重复声明 `dev`/`ci`/`asan`）：
   - `[workspace.profile.release]` / `[workspace.profile.size]`（默认发布档）：`opt = "z"`（`-Oz`）、`lto = true`、`strip = true`，在保持极致二进制体积的同时由两阶段 LLVM PGO 引导热路径精准内联与代码布局。
   - `[workspace.profile.pgo-gen]`（Stage 1 采样专用档，同步声明于 `mcpp.toml` 及 `mcpp/{linux-musl-mimalloc,darwin-arm64,windows-x64}/mcpp.toml`）：`opt = "z"`、`lto = false`、`strip = false`。
-  - `[workspace.profile.dev]`：`opt = 0`、`debug = true`、`bmi_cutoff = "ignore-locations"`。开启 `ignore-locations` 后，模块接口中的注释、空行与源码位置变动不改变 BMI 内容指纹，避免下游模块发生无关级联重编。
-  - `[workspace.profile.speed]`（可选纯吞吐档：`opt = 3`、`lto = true`、`strip = true`）、`[workspace.profile.ci]`（`opt = 0`、`debug = "lines"`）与 `[workspace.profile.asan]`（`opt = 1`、`debug = true`、`address,undefined`）。
+  - `[workspace.profile.dev]`（根工作区清单）：`opt = 0`、`debug = true`、`bmi_cutoff = "ignore-locations"`。开启 `ignore-locations` 后，模块接口中的注释、空行与源码位置变动不改变 BMI 内容指纹，避免下游模块发生无关级联重编。
+  - `[workspace.profile.speed]`（可选纯吞吐档：`opt = 3`、`lto = true`、`strip = true`），以及根工作区清单独有的 `[workspace.profile.ci]`（`opt = 0`、`debug = "lines"`）与 `[workspace.profile.asan]`（`opt = 1`、`debug = true`、`address,undefined`）。
 - **两阶段 LLVM PGO 流水线**：
   - 由 `scripts/build-core-pgo.sh`（Linux 静态 musl / macOS arm64）、`scripts/build-core-pgo.ps1`（Windows x64）、`scripts/build-linux-musl-mimalloc.sh` 与 `scripts/pgo-train-loopback.py` 编排：
-    1. **Stage 1（采样构建）**：自动切换至 `pgo-gen` 档位（跳过高耗时 Full LTO）并注入 `NEXUS_PGO_GENERATE`，运行真实回环多协议训练载荷生成 `.profraw` 后经 `llvm-profdata` 合并为 `.profdata`。
-    2. **Stage 2（最终优化构建）**：切回 `release` 档位（`-Oz + Full LTO + strip`）并注入 `NEXUS_PGO_USE`，保留完整 LTO 与热路径剖面优化。
+    1. **Stage 1（采样构建）**：当请求档位为 `release` 或 `size` 时，驱动脚本自动切换至 `pgo-gen` 档位（跳过高耗时 Full LTO）并注入 `NEXUS_PGO_GENERATE`；当请求 `--profile speed --pgo` 时 Stage 1 保持 `speed` 档位进行插桩采样；随后运行真实回环多协议训练载荷生成 `.profraw` 并经 `llvm-profdata` 合并为 `.profdata`。
+    2. **Stage 2（最终优化构建）**：切回请求的发布档位（`release` / `size` / `speed`）并注入 `NEXUS_PGO_USE`，保留完整 LTO 与热路径剖面优化。
 
 ## 2. 原生 `build.mcpp` 插件、工具链阶段与 `mcpp pack`
 

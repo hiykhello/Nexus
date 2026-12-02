@@ -34,15 +34,15 @@ TLS 失败、异常和 `Connection::stop()` 均清理已启用的恢复材料；
 - **接收路径认证期限强制执行**：
   - `quic::DatagramSession::receive()`（`src/quic/datagram_session.cppm`）在将每个入站数据报送入 `transport_.read()` 之前，先刷新应用层时间戳并调用 `application_.expire(ts)`，确保超时未认证会话在收到后续报文时立即终止。
   - `tuic::Application` 与 `UniInput`（`src/tuic/application.cppm`、`src/tuic/stream_input.cppm`）在 `receive`、`handshake_complete`、`stream_data`、`datagram`、`stream_reset` 与 `Authenticate` 校验入口统一检查 `auth_expired()` / `fail_auth_if_expired()`，杜绝持续发包拖延认证超时。
-- **认证前 `RESET_STREAM` 字节上界守恒**：
-  - 认证完成前服务端将初始流控窗口严格限制在 `kTuicPreAuthMaxData = 16384`、`kTuicPreAuthMaxBytes = 16384`、`kTuicPreAuthMaxStreamsBidi = 4`、`kTuicPreAuthMaxStreamsUni = 8`、`kTuicPreAuthMaxStreamDataUni = 4096` 与 `kTuicPreAuthMaxDatagrams = 8`（`src/tuic/transport_options.cppm`）。
+- **认证前 `RESET_STREAM` 字节上界守恒与早期数据报队列上限**：
+  - 认证完成前，QUIC 传输参数将初始流控窗口严格限制在 `kTuicPreAuthMaxData = 16384`、`kTuicPreAuthMaxBytes = 16384`、`kTuicPreAuthMaxStreamsBidi = 4`、`kTuicPreAuthMaxStreamsUni = 8` 与 `kTuicPreAuthMaxStreamDataUni = 4096`（`src/tuic/transport_options.cppm`）；应用层另单独将未认证期间暂存的早期 UDP 数据报队列限制在最多 `kTuicPreAuthMaxDatagrams = 8` 条且单条不超过 `kTuicPreAuthMaxDatagramBytes`（`src/tuic/application.cppm`）。
   - `tuic::Application::stream_reset()` 拒绝认证前携带未投递字节（`final_size > pre_auth_max_offset`）的 `RESET_STREAM` 帧，在 `ngtcp2_conn_close_stream` 补充 `conn->rx.unsent_max_offset` 前直接返回 `err_callback_failure` 终止连接，防止利用流复位提前刷出连接级窗口额度、绕过认证前字节上限；仅在 `Authenticate` 验签通过后由 `UniInput::expand_post_auth()` 一次性扩展完整连接与流窗口。
 - **0-RTT 早期流下为 `Authenticate` 预留 50 字节连接窗口**：
   - TUIC `Authenticate` 帧固定长度为 `authenticate_size = 50` 字节（`src/tuic/wire.cppm`），由 `static_assert(kTuicPreAuthMaxData > authenticate_size && kTuicPreAuthMaxStreamDataUni >= authenticate_size)` 编译期校验。
   - 客户端 `UniInput::flush_stream()` / `flush_one_stream()` 在发送 0-RTT 早期应用流前，从 `ngtcp2_conn_get_max_data_left2` 中严格保留 `authenticate_size` 字节额度；同时 `tuic::Application::output()` 在握手完成而认证帧尚未刷出前优先刷出 `auth_stream_id_`（严格早于数据报与排队应用流），避免突发 0-RTT 载荷耗尽初始连接窗口导致认证死锁。
-- **0-RTT 下保持 Retry 准入与未认证会话上界**：
+- **0-RTT 下的 Retry 准入、未认证会话上界与 ECH 拒绝回退**：
   - `tuic::Listener::Factory`（`src/tuic/server.cppm`）维护未认证会话硬上限 `kMaxUnauthenticatedSessions`（`clamp(Sessions / 4, min(Sessions, 4), 32)`）与自动 Retry 触发阈值 `kAutoRetryThreshold`（`min(kMaxUnauthenticatedSessions, 4)`）。
-  - 开启 0-RTT 时不绕过 Retry 准入保护：超出阈值或存在挂起 Retry 时须经 `quic::RetryAdmission` 验证地址令牌后方可建连；当发生 Retry 或 ECH 被拒绝时，服务端自动调用 `disallow_early()` 拒绝 0-RTT early data 并安全回退至 1-RTT 完整/恢复握手。
+  - 开启 0-RTT 时不绕过 Retry 准入保护：超出阈值或存在挂起 Retry 时须经 `quic::RetryAdmission` 验证地址令牌后方可建连，令牌校验通过后的 TUIC 路径继续将 `zero_rtt_handshake` 配置传入服务端 TLS；独立于 Retry 路径，当客户端提供了 ECH 但服务端拒绝该 ECH 协商（`ech_.rejected_offered()`）时，`EarlyDataTlsServer`（`src/quic/server_early_data.cppm`）自动调用 `recovery_.disallow_early()` 拒绝 0-RTT early data 并安全回退至 1-RTT 握手。
 
 ## 验证与隔离边界
 

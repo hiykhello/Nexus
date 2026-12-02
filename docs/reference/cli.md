@@ -223,7 +223,7 @@ nexus workspace <compose | refresh-subscription | export-share | import-share | 
 | 子命令 | 作用与核心用法 |
 | --- | --- |
 | `compose` | 将规范 Workspace v2 工作区（`outbounds` / `groups` / `routing_schemes` / `dns` / `rule_sets` 等）与 `HostConfig` 组合编译为内核可直接运行的完整 KDL 2.0 配置文件；支持 `--raw-kdl` 沙盒模式对原生 KDL 叠加宿主覆写。 |
-| `refresh-subscription` | 抓取或读取订阅源（自动识别 URI 列表、Base64 订阅、SIP008、`clash` YAML 或 `sing-box` JSON 导入格式），规范化为工作区节点集合并保留本地自定义元数据与 `display-name`。 |
+| `refresh-subscription` | 抓取或读取订阅源（自动识别 URI 列表、Base64 订阅、SIP008 及主流第三方 YAML / JSON 代理导出格式），规范化为工作区节点集合并保留本地自定义元数据与 `display-name`。 |
 | `export-share` | 将工作区中选定的节点或策略组导出为 `nexus://share/v1/...` 结构化分享包（JSON 结果内含分享 URI）。 |
 | `import-share` | 解析并校验 `nexus://share/v1/...` 结构化分享包，将其中的节点与策略组导入工作区（支持绑定 `--subscription-id` 并自动重映射冲突 ID）。 |
 | `seal-sync` | 使用强口令派生密钥对 Workspace v2 快照执行认证加密（AEAD）封装，生成 `nexus-workspace-v2.enc` 密文同步包。 |
@@ -243,7 +243,7 @@ nexus convert-config [options...] <input-file | ->
 
 | 选项 | 说明 |
 | --- | --- |
-| `--from <fmt>` | 输入格式：`auto`（默认自动探测）、`uri`、`base64`、`clash`、`sing-box`、`sip008`。 |
+| `--from <fmt>` | 输入格式：`auto`（默认自动探测）、`uri`、`base64`、`sip008` 及主流第三方 YAML / JSON 导入格式（完整格式标识可通过 `nexus convert-config --help` 查询）。 |
 | `-o <file>`, `--output <file>` | 输出路径（省略或 `-` 输出至 `stdout`）。 |
 | `--emit-nodes-json` | 输出规范化节点 JSON 数组（含协议、标签、`display_name` 等字段），供上层客户端或 `workspace` 消费，而非生成完整 KDL 配置。 |
 | `--secrets-dir <dir>` | 将提取出的密码、UUID、私钥等敏感凭据按独立受限文件写入指定目录，并在 KDL 中生成对应的 `*-file` 引用。 |
@@ -430,8 +430,8 @@ nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port>] [--socks5 <ho
 | 环境变量 | 适用范围 | 默认值与行为说明 |
 | --- | --- | --- |
 | `NEXUS_IO_BACKEND` | Linux（编译启用 `io-uring` 特性时） | 可选值：`auto`（默认）、`io_uring`（或 `uring`）、`epoll`。设为 `auto` 或未设置时，内核在启动阶段执行一次轻量内核探测（`io_uring_setup`）：内核支持且未被 seccomp 拦截时自动启用 `io_uring`；遇到 `ENOSYS`/`EPERM`/`EACCES`/`EINVAL`（如 Docker 默认 seccomp 配置或旧内核）时**无缝静默回退至 `epoll`**，无需切换二进制或重新编译。可通过 `nexus version --json` 中的 `backend` 字段确认实际生效值。 |
-| `NEXUS_NO_WORKER_AFFINITY` | Linux（多 worker 模式） | 默认未设置（混合架构 CPU 自动启用 P-Core 优先亲和性调度）。设为 `1` 或 `true` 时禁用 Linux 混合架构（Intel P-Core / ARM big.LITTLE）自动 worker 亲和性约束，保留操作系统默认调度策略。详见[并发与多线程架构](../architecture/concurrency.md#3-linux-混合架构-cpu-p-core-优先亲和性调度)。 |
-| `NEXUS_WORKER_PIN_STRICT` | Linux（多 worker 模式） | 默认未设置（默认将 worker 线程掩码限定至全部可用 P-Core 与继承亲和性的交集，避免多实例单核冲突）。设为 `1` 时启用严格 1 对 1 单核绑定：按物理核首线程优先顺序（先全部物理核首线程、再 SMT 兄弟线程）结合进程 PID 加盐轮转分配核心；当 `NEXUS_NO_WORKER_AFFINITY` 生效、非异构拓扑或 `workers` 超出可用 P-Core 数时自动跳过。 |
+| `NEXUS_NO_WORKER_AFFINITY` | Linux（TCP 多 worker 模式，以及单/多 worker QUIC 宿主） | 默认未设置（混合架构 CPU 自动启用 P-Core 优先亲和性调度；注意 `TuicHost` / `Hysteria2Host` 即使在 `workers 1` 下也会启动独立 worker 线程并调用亲和性绑定）。设为 `1` 或 `true` 时禁用 Linux 混合架构（Intel P-Core / ARM big.LITTLE）自动 worker 亲和性约束，保留操作系统默认调度策略。详见[并发与多线程架构](../architecture/concurrency.md#3-linux-混合架构-cpu-p-core-优先亲和性调度)。 |
+| `NEXUS_WORKER_PIN_STRICT` | Linux（TCP 多 worker 模式，以及单/多 worker QUIC 宿主） | 默认未设置（默认将 worker 线程掩码限定至全部可用 P-Core 与继承亲和性的交集，避免多实例单核冲突；`TuicHost` / `Hysteria2Host` 在 `workers 1` 下同样生效）。设为 `1` 时启用严格 1 对 1 单核绑定：按物理核首线程优先顺序（先全部物理核首线程、再 SMT 兄弟线程）结合进程 PID 加盐轮转分配核心；当 `NEXUS_NO_WORKER_AFFINITY` 生效、非异构拓扑或 `workers` 超出可用 P-Core 数时自动跳过。 |
 | `SSL_CERT_FILE` | 全局 TLS 客户端 | 指定自定义系统根证书 PEM 文件的**绝对路径**，供内置证书信任缓存加载。 |
 | `HOME` | POSIX `nexus service --user` | 用于解析用户态服务单元安装路径（如 `~/.config/systemd/user` 或 `~/Library/LaunchAgents`）。 |
 | `NEXUS_TUN_FD_SOCK` | 平台集成（内部） | 供上层宿主（如移动端/沙箱桥接）向内核传递预创建 TUN 文件描述符的内部控制 socket 路径。 |

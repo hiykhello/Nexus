@@ -124,24 +124,64 @@ build() {
     fi
 }
 
-_verify_elf_machine() {
-    local bin="$1"
+_verify_elf_file() {
+    local bin="$1" kind="${2:-exec}"
     local target_arch="${CARCH:-$(uname -m)}"
-    local elf_hdr expected_pat actual_machine
+    local elf_hdr expected_mach_hex expected_mach_pat expected_type_pat actual_machine
+    local -a hdr=()
 
+    [[ -f "$bin" && -r "$bin" ]] || { echo "ERROR: ELF input not readable: $bin" >&2; return 1; }
     case "$target_arch" in
-        x86_64) expected_pat='Machine:[[:space:]]+Advanced Micro Devices X86-64([[:space:]]|$)' ;;
-        aarch64) expected_pat='Machine:[[:space:]]+AArch64([[:space:]]|$)' ;;
+        x86_64)
+            expected_mach_hex="3e00"
+            expected_mach_pat='^[[:space:]]*Machine:[[:space:]]+Advanced Micro Devices X86-64([[:space:]]|$)'
+            ;;
+        aarch64)
+            expected_mach_hex="b700"
+            expected_mach_pat='^[[:space:]]*Machine:[[:space:]]+AArch64([[:space:]]|$)'
+            ;;
         *)
-            echo "ERROR: unsupported target architecture '$target_arch' for ELF machine check on $bin" >&2
+            echo "ERROR: unsupported target architecture '$target_arch' for ELF check on $bin" >&2
             return 1
             ;;
     esac
+    case "$kind" in
+        dso) expected_type_pat='^[[:space:]]*Type:[[:space:]]+DYN([[:space:]]|$)' ;;
+        *) expected_type_pat='^[[:space:]]*Type:[[:space:]]+(EXEC|DYN)([[:space:]]|$)' ;;
+    esac
+
+    read -r -a hdr <<< "$(od -An -tx1 -N 20 "$bin" | tr '\n' ' ')"
+    if (( ${#hdr[@]} < 20 )) || [[ "${hdr[0]}${hdr[1]}${hdr[2]}${hdr[3]}" != "7f454c46" ]]; then
+        echo "ERROR: $bin is not a standalone ELF binary (rejecting static archives and non-ELF files)" >&2
+        return 1
+    fi
+    if [[ "${hdr[4]}" != "02" || "${hdr[5]}" != "01" ]]; then
+        echo "ERROR: $bin is not little-endian ELF64 (class=${hdr[4]}, data=${hdr[5]})" >&2
+        return 1
+    fi
+    local etype_hex="${hdr[16]}${hdr[17]}"
+    if [[ "$kind" == "dso" ]]; then
+        if [[ "$etype_hex" != "0300" ]]; then
+            echo "ERROR: $bin must be an ELF shared object (ET_DYN), got e_type=0x${hdr[17]}${hdr[16]}" >&2
+            return 1
+        fi
+    elif [[ "$etype_hex" != "0200" && "$etype_hex" != "0300" ]]; then
+        echo "ERROR: $bin must be an ELF executable (ET_EXEC/ET_DYN), got e_type=0x${hdr[17]}${hdr[16]}" >&2
+        return 1
+    fi
+    if [[ "${hdr[18]}${hdr[19]}" != "$expected_mach_hex" ]]; then
+        echo "ERROR: ELF e_machine mismatch in $bin for CARCH=$target_arch (got 0x${hdr[19]}${hdr[18]})" >&2
+        return 1
+    fi
 
     elf_hdr="$(LC_ALL=C readelf -h "$bin")" || { echo "ERROR: readelf -h failed on $bin" >&2; return 1; }
-    if ! grep -Eq "$expected_pat" <<< "$elf_hdr"; then
+    if grep -Eq '^File:' <<< "$elf_hdr" ||
+        ! grep -Eq '^[[:space:]]*Class:[[:space:]]+ELF64([[:space:]]|$)' <<< "$elf_hdr" ||
+        ! grep -Eq "^[[:space:]]*Data:[[:space:]]+2's complement, little endian([[:space:]]|\$)" <<< "$elf_hdr" ||
+        ! grep -Eq "$expected_type_pat" <<< "$elf_hdr" ||
+        ! grep -Eq "$expected_mach_pat" <<< "$elf_hdr"; then
         actual_machine="$(awk -F: '/^[[:space:]]*Machine:/ { gsub(/^[[:space:]]+/, "", $2); print $2; exit }' <<< "$elf_hdr")"
-        echo "ERROR: ELF machine mismatch in $bin for CARCH=$target_arch (got '${actual_machine:-unknown}')" >&2
+        echo "ERROR: ELF header validation failed in $bin for CARCH=$target_arch (machine='${actual_machine:-unknown}')" >&2
         return 1
     fi
 }
@@ -151,7 +191,7 @@ _verify_core_elf() {
     local help_out elf_hdr elf_phdr elf_dyn elf_syms stack_line stack_memsiz stack_flg
     local host_arch target_arch
 
-    _verify_elf_machine "$bin"
+    _verify_elf_file "$bin" exec
 
     host_arch="$(uname -m)"
     target_arch="${CARCH:-$host_arch}"
@@ -190,6 +230,14 @@ _verify_core_elf() {
     fi
 }
 
+_verify_desktop_elfs() {
+    _verify_elf_file "$srcdir/nexus-client" exec
+    _verify_elf_file "$srcdir/nexus-desktop" exec
+    if [[ -f "$srcdir/libslint_cpp.so" ]]; then
+        _verify_elf_file "$srcdir/libslint_cpp.so" dso
+    fi
+}
+
 check() {
     local only="${NEXUS_PKG_ONLY:-both}"
     if [[ "$only" == "both" || "$only" == "core" ]]; then
@@ -197,10 +245,7 @@ check() {
     fi
     if [[ "$only" == "both" || "$only" == "desktop" ]]; then
         _verify_core_elf "$srcdir/nexus-client"
-        _verify_elf_machine "$srcdir/nexus-desktop"
-        if [[ -f "$srcdir/libslint_cpp.so" ]]; then
-            _verify_elf_machine "$srcdir/libslint_cpp.so"
-        fi
+        _verify_desktop_elfs
 
         local d_phdr
         d_phdr="$(LC_ALL=C readelf -lW "$srcdir/nexus-desktop")"
@@ -221,6 +266,7 @@ package_nexus() {
 
     local src_dir
     src_dir="$(_nexus_src_dir)"
+    _verify_elf_file "$srcdir/nexus" exec
 
     install -Dm755 "$srcdir/nexus" "$pkgdir/usr/bin/nexus"
     install -Dm644 "$src_dir/include/nexus/core_c_api.h" "$pkgdir/usr/include/nexus/core_c_api.h"
@@ -241,6 +287,7 @@ package_nexus-desktop() {
 
     local src_dir
     src_dir="$(_nexus_src_dir)"
+    _verify_desktop_elfs
 
     install -Dm755 "$srcdir/nexus-desktop" "$pkgdir/usr/bin/nexus-desktop"
     install -Dm755 "$srcdir/nexus-client" "$pkgdir/usr/lib/nexus-desktop/nexus"

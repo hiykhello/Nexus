@@ -52,16 +52,16 @@ Linux 裸 TCP 直连路径在握手与已读前缀写完后进入零拷贝 `rela
 
 - **Linux `SO_ATTACH_REUSEPORT_CBPF` 连接 ID 精准路由**（`src/platform/socket_namespace_linux.cpp`、`src/tuic/server.cppm`、`src/hysteria2/listener.cppm`、`src/quic/datagram_port.cppm`、`src/quic/retry_admission.cppm`）：
   - 支持最多 `256` 个多 worker（`uint16_t` 计数与 1 字节 `worker_index` 标识）。服务端在 `RetryAdmission`、`DatagramPort` 与 `NEW_CONNECTION_ID` 签发路径（`stamp_connection_id`）统一将下发给客户端的 SCID 首字节置为本 worker 编号。
-  - cBPF 过滤器在剥离 8 字节 UDP 头后检查 QUIC 首字节：对短头 1-RTT 报文（bit 7 == 0）按偏移 1 的 `DCID[0] % worker_count` 精准投递，保证客户端 NAT 源端口迁移后仍命中原 worker；对长头 Initial 报文（bit 7 == 1）优先使用 `SKF_AD_RXHASH % worker_count`，在回环接口或未计算内核哈希（`SKF_AD_RXHASH == 0`）且报文长度 `>= 7` 时自动回退到 RFC 9000 长头偏移 6 的 `DCID[0] % worker_count`。
+  - cBPF 过滤器在剥离 8 字节 UDP 头后检查 QUIC 首字节：对短头 1-RTT 报文（bit 7 == 0）按偏移 1 的 `DCID[0] % worker_count` 精准投递，保证客户端 NAT 源端口迁移后仍命中原 worker；对长头报文（bit 7 == 1），在携带非空可用 DCID 且数据充足时按 RFC 9000 长头偏移 6 的 `DCID[0] % worker_count` 路由，无可用 DCID 时回退 `SKF_AD_RXHASH % worker_count`。
   - 当 Hysteria2 启用 Salamander 混淆（UDP 负载首字节非原始 QUIC 头）时自动跳过 cBPF 附加；非 Linux 平台不支持 cBPF 时安全回退或返回 `operation_not_supported`。
-- **客户端无碰撞加盐轮询 Initial `DCID[0]`**（`src/tuic/client.cppm`、`src/hysteria2/client.cppm`）：
-  - `next_initial_dcid_byte()` 在进程初始化时通过 CSPRNG 生成随机 1 字节 `seed`，每次新建 QUIC 连接以原子递增 `seed + lane.fetch_add(1, relaxed)` 生成 Initial `DCID[0]`，其余字节保持密码学随机。既满足 RFC 9000 对 Initial DCID 不可预测性的要求，又消除多连接并发建连在回环或 `DCID[0]` 路由场景下的 worker 分配偏斜。
-- **零分配 UDP 转发路径**：
-  - **出站直写序列化与批量排空**（`src/relay/tuic.cpp`、`src/relay/hysteria2_outbound.cpp`）：TUIC 与 Hysteria2 出站 UDP 读路径直接将收到的数据报编码写入调用方缓冲区（`write_uot_frame` / `write_hy2_uot_frame`），并通过 `peek_udp()` / `udp_packet()` 循环批量合包排空，仅在调用方缓冲不足单帧时回退复用已保留容量的 scratch 缓冲；发路径复用 `udp_tx_target_` 与栈上 IPv4/域名 authority 格式化（IPv6 命中最近目标缓存），消除每包 `std::vector` 堆分配。
+- **客户端加盐轮询 Initial `DCID[0]`**（`src/tuic/client.cppm`、`src/hysteria2/client.cppm`）：
+  - `next_initial_dcid_byte()` 在进程初始化时通过 CSPRNG 生成随机 1 字节 `seed`，每协议、每进程以原子递增 `seed + lane.fetch_add(1, relaxed)` 按 256 次建连循环生成 Initial `DCID[0]`，其余字节保持密码学随机。该设计兼顾 RFC 9000 对 Initial DCID 不可预测性的要求与有界通道轮询：当 `worker_count` 整除 256 时一个完整 256 周期在各 worker 间精确均分；对非 2 的幂次 worker 数，完整周期无法严格等分，但各 worker 落点差值被严格限制在至多 1 次，显著降低回环或 `DCID[0]` 路由场景下的分配偏斜。
+- **中继分帧层低分配 UDP 转发路径**：
+  - **出站直写序列化与批量排空**（`src/relay/tuic.cpp`、`src/relay/hysteria2_outbound.cpp`）：在 relay 分帧层，TUIC 与 Hysteria2 出站 UDP 读路径直接将收到的数据报编码写入调用方缓冲区（`write_uot_frame` / `write_hy2_uot_frame`），并通过 `peek_udp()` / `udp_packet()` 循环批量合包排空，仅在调用方缓冲不足单帧时回退复用已保留容量的 scratch 缓冲；发路径在 relay 层复用 `udp_tx_target_` 与栈上 IPv4/域名 authority 格式化（IPv6 命中最近目标缓存），消除 relay 层每包目标字符串堆分配（注意 TUIC 下层 `src/tuic/wire.cpp` 的 UDP 分片发送路径在拆分超长报文时仍会按需分配分片向量）。
   - **入站单包直发与同步上行快路径**：TUIC 入站 `TuicHooks::udp_packet`（`src/relay/tuic_inbound_hooks.cppm`）在稳态关联上避免每包 `shared_ptr` 拷贝，POSIX 平台单包上行直接使用非阻塞 `::sendto`（避免单槽 `sendmmsg` 封装开销与冗余 128 字节 `sockaddr_storage` 零初始化）；Hysteria2 入站 `Hysteria2Business::UdpOwner::input`（`src/relay/hysteria2_business.cpp`）对无积压、非有序路由的直连 IP 目标提供同步上行快路径，绕过载荷堆拷贝、`pending` 队列与额外协程唤醒。
 - **内核批量 UDP 与高容量接收队列**（`src/net/datagram_driver.cppm`、`src/platform/udp_batch_posix.cppm`、`src/platform/udp_batch_linux.cpp`）：
   - `DatagramDriver` 在 Linux 上自动尝试启用 `UDP_GRO`（`64 KiB` 合并接收缓冲 + `split_udp_gro` 顺序切分），不可用时使用 `recvmmsg`（单次最多 `kUdpBatchMax = 32` 包）；发包侧结合 `UDP_GSO`（`UDP_SEGMENT`，内核/网卡返回 `EIO`/`EINVAL`/`EOPNOTSUPP` 时由 `UdpGsoSender` 无损回退 `sendmmsg`）与 `4 MiB` `SO_RCVBUF`/`SO_SNDBUF` 缓冲调优。
-  - TUIC 客户端 `udp_rx` 队列上界为 `1024` 包 / `1 MiB` / 单关联 `512` 包（提供 `O(1)` 单关联与队头匹配），Hysteria2 客户端 `UdpReceiver` 就绪队列容量为 `64`，用于吸收突发 UDP 流量并降低队列背压丢包。
+  - TUIC 客户端 `udp_rx` 队列总上界为 `1024` 包 / `1 MiB`，仅在同时打开多于 1 个活跃 UDP 关联（`udp_associations.size() > 1`）时额外施加单关联 `512` 包上限（`kMaxUdpRxPerAssoc`）以防单一关联独占队列；Hysteria2 客户端 `UdpReceiver` 就绪队列容量为 `64`，用于吸收突发 UDP 流量并降低队列背压丢包。
 
 ## 3. SOCKS5 UDP 内联直连 IPv4/IPv6 快路径
 

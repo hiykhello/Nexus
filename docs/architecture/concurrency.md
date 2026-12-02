@@ -31,7 +31,7 @@ flowchart LR
     B -->|"代次校验后投递结果"| W2
 ```
 
-- **单 worker 与多 worker 配置**：主配置顶层 `workers` 默认 `1`，支持显式正整数（按宿主可用并行度校验上限）及 `"auto"`、`"max"`、`"max-N"`、`"auto-N"` 与 `max=M` 属性（Linux 下综合 `sched_getaffinity`、cgroup CPU 配额与 `hardware_concurrency()` 计算上限）。`workers 1` 由调用线程直接驱动事件循环而不额外创建网络 worker 线程；多 worker 时每个工作线程拥有独立的 `corosio::io_context`、会话表、缓冲池与动态出站上下文。
+- **单 worker 与多 worker 配置**：主配置顶层 `workers` 默认 `1`，支持显式正整数（按宿主可用并行度校验上限）及 `"auto"`、`"max"`、`"max-N"`、`"auto-N"` 与 `max=M` 属性（Linux 下综合 `sched_getaffinity`、cgroup CPU 配额与 `hardware_concurrency()` 计算上限）。TCP 主服务路径在 `workers 1` 下由调用线程直接驱动事件循环而不额外创建网络 worker 线程；QUIC 宿主（`TuicHost`、`Hysteria2Host`）即使在 `workers 1` 下也会启动 1 个独立工作线程并调用 `platform::apply_worker_affinity()`。多 worker 时每个工作线程拥有独立的 `corosio::io_context`、会话表、缓冲池与动态出站上下文。
 - **跨线程消息与阻塞隔离**：跨线程仅传递拥有所有权的消息或不可变配置/规则快照，严禁传递借用视图、裸句柄引用或未受保护的可变状态；后台完成回调携带代次标记防止迟到结果访问已销毁对象。磁盘 I/O（状态快照、WAL、日志批量 `writev`）与系统文件快照轮询均由专用后台线程承接；本地 `local` DNS 由后台线程维护 `/etc/hosts` 与 `/etc/resolv.conf` 不可变快照，查询走可取消异步 UDP/TCP，热路径不调用阻塞式 `getaddrinfo`。
 
 ## 2. 跨平台多 Worker 接入分发模型
@@ -39,7 +39,7 @@ flowchart LR
 - **Linux / macOS（`SO_REUSEPORT` 多监听模型）**：
   - TCP 多 worker 下，每个 worker 均设置 `SO_REUSEPORT` 绑定同一监听端口，由内核直接将新连接分发至各 worker 的监听套接字；`port=0` 时由首个 worker 绑定获取实际端口，其余 worker 加入同一端口。
   - 启动中途任意 worker 绑定失败立即按逆序回滚并释放已建监听；热重载阶段通过 `TcpAdmission` 代次屏障与 `staged_listener`（`src/relay/tcp_listener.cpp`）避免新旧代争抢连接，旧代在发布前静默退役。
-  - Linux 多 worker QUIC 宿主（`TuicHost`、`Hysteria2Host`）同样基于 `SO_REUSEPORT`，并附加 `SO_ATTACH_REUSEPORT_CBPF` 连接 ID 路由过滤器保证同一 QUIC 连接及 NAT 源端口迁移后始终命中原 worker（详见[性能与资源设计](performance.md#2-事件驱动多-worker-quic-与零分配-udp-路径)）。
+  - Linux 多 worker QUIC 宿主（`TuicHost`、`Hysteria2Host`）同样基于 `SO_REUSEPORT`，在未启用 Salamander 混淆时附加 `SO_ATTACH_REUSEPORT_CBPF` 连接 ID 路由过滤器：cBPF 生效时，短头 1-RTT 报文按偏移 1 的 `DCID[0] % worker_count` 路由（长头报文在携带非空可用 DCID 时按偏移 6 的 `DCID[0] % worker_count` 路由，缺失可用 DCID 时回退内核接收哈希），使同一连接在 NAT 源端口迁移后仍命中原 worker；Hysteria2 启用 Salamander 混淆时跳过 cBPF 附加（详见[性能与资源设计](performance.md#2-事件驱动多-worker-quic-与零分配-udp-路径)）。
 - **Windows（单 Acceptor + Per-Core IOCP 移交模型）**：
   - Windows 不支持 `SO_REUSEPORT`，且禁用存在端口劫持风险的 `SO_REUSEADDR`，监听套接字统一启用 `SO_EXCLUSIVEADDRUSE`（`src/relay/listener_options.cppm`）。
   - 多 worker 模式下由 worker 0 独占 `SO_EXCLUSIVEADDRUSE` 监听套接字负责 `accept()`，接受连接后按轮询（round-robin）向各 worker 分发：先调用 `corosio::tcp_socket::release()`，在底层通过 `NtSetInformationFile(FileReplaceCompletionInformation)` 解除已接受 `SOCKET` 与 worker 0 IOCP 端口的关联，再以只移动 RAII 包装 `AdoptedNativeSocket` 投递至目标 worker 的事件循环；目标 worker 调用 `assign()` 将原生 `SOCKET` 重新绑定至自身独立的 IOCP `io_context` 并进入 `dispatch_accepted()`。
@@ -47,7 +47,7 @@ flowchart LR
 
 ## 3. Linux 混合架构 CPU P-Core 优先亲和性调度
 
-多 worker 线程启动时调用 `platform::apply_worker_affinity(worker_index, worker_count)`（模块 `platform.worker_affinity`，实现于 `src/platform/worker_affinity.cppm` 与 `src/platform/worker_affinity_linux.cpp`），在异构 CPU 平台上避免网络事件循环落入低频能效核：
+独立启动的 worker 线程（TCP 多 worker 线程，以及单/多 worker QUIC 宿主线程）启动时调用 `platform::apply_worker_affinity(worker_index, worker_count)`（模块 `platform.worker_affinity`，实现于 `src/platform/worker_affinity.cppm` 与 `src/platform/worker_affinity_linux.cpp`），在异构 CPU 平台上避免网络事件循环落入低频能效核：
 
 1. **异构拓扑发现（进程级一次性缓存）**：
    - 优先读取 Intel 混合架构 PMU sysfs 接口 `/sys/devices/cpu_core/cpus` 解析性能核（P-Core）列表；
@@ -66,15 +66,15 @@ flowchart LR
 | 原语 / 组件 | 实现位置 | 核心并发设计 |
 | --- | --- | --- |
 | `WorkerRoutePin` 路由快照缓存 | `src/relay/routing_context.cpp` | `Server::current_route_snapshot()` 先以 acquire 语义比对 `route_snapshots->version()`；版本未变时直接复用本地快照，变更时将全局 `RouteGeneration` 包装在 worker 局部 `WorkerRoutePin` 中并构造 aliasing `std::shared_ptr<RouteSnapshot const>`，令同一 worker 的所有并发会话仅增减本地控制块引用计数，消除跨核引用计数缓存行抖动 |
-| 16 分片 `SessionQuota` | `src/relay/session_quota.cppm` | 16 个 `alignas(64)` 分片与全局 `counts` 独立占行；上限 `>= 64`（`kShardThreshold`）时线程优先从本地分片弹出/归还令牌（上限 `kMaxLocalFree = 64`），耗尽时批量借取最多 `kBatchSize = 32` 个；全局预留触顶时自动跨分片窃取缓存令牌以保证精确上限语义。全局 `counts` 将 32 位预留计数、`kClosingBit`（bit 32）与高位 `kOwnerUnit` 打包在单原子字中，末代 owner 析构时置位 `kClosingBit` 并通过 `exchange(kClosedBit)` 排空全部分片，消除 `Lease` 跨线程释放竞态；`with_limit()` 变更上限时经 `disable_sharding()` 无竞态回退精确计数 |
-| Per-Worker `TrafficRegistry` | `src/relay/session_traffic.cpp`、`src/relay/traffic_interface.cppm` | 多 worker 下每个 worker 独立持有 `TrafficRegistry` 并通过 `attach_child` / `detach_child` 挂载至父注册表；冷路径的 `snapshot()`、`request_close()` 与 `close_group_sessions()` 严格遵循“持父锁拷贝子指针列表 -> 释放父锁 -> 逐一访问子表”的无嵌套锁序；子表卸载时将其已结束连接流量 `finished_` 折叠回父表保证累计单调性。全局会话 ID 经 `next_traffic_id()` 的 `thread_local` 256-ID 批量块（`kBlockSize = 256`）从全局原子计数器一次性预领，消除每连接原子自增争用 |
-| SS-2022 `ReplayTable` 快路径 | `src/shadowsocks/replay.cppm`、`src/shadowsocks/replay.cpp` | 在 16 个 `alignas(64)` 分片前置基于序列锁（seqlock）的 `FastClock`（偶数非零 `seq` 表示有效稳态时钟窗，奇数表示写者在途），稳态窗内无需争抢全局 `clock_mutex_` 即可验证时钟单调性与漂移边界，时钟回拨或越窗时立即失效快路径并回退 `clock_mutex_` 严格校验（安全边界见[SS-2022 防重放状态](protocols/ss2022-replay-state.md)）。容量 `>= 256`（`kBatchThreshold`）时各分片经 `local_reserved` 维护本地容量配额（批量预留 `kBatchSize = 16`，过期本地缓存上限 `kMaxLocalReserved = 32`），触顶时跨分片 `sweep_expired(..., true)` 精确回收 |
-| TLS 票据与动态凭据缓存 | `src/tls/tcp_handshake_setup.cpp`、`src/tls/server_credential.{cppm,cpp}` | 客户端 TCP TLS 1.3 会话恢复使用 `thread_local ResumptionCache<32>`，热路径零锁存取 PSK 票据；服务端热更新凭据 `AtomicServerCredential` 为实例分配单调 `instance_id_` 与每次 `update()` 递增的 `generation_`，`clone_current()` 通过 `thread_local {instance_id, generation, weak_ptr}` 缓存无锁命中并克隆当前快照，仅在证书轮换代次变化时回退 `mutex_` |
-| QUIC 出站无锁 Worker 查找 | `src/relay/tuic.cpp`、`src/relay/hysteria2_outbound_pool.cppm` | `TuicProfile` 与 `hy2_pool::Profile` 均维护单调 `id` 与 release/acquire 语义的 `workers_epoch`，热路径 `acquire_worker()` / `find_cached()` 通过 4 槽 `thread_local {id, ctx, epoch, weak_ptr<Worker>}` 缓存直接命中当前执行器对应的出站 worker，仅在初始化、停机或退休重建推进 `workers_epoch` 时回退加锁查找 |
+| 16 分片 `SessionQuota` | `src/relay/session_quota.cppm` | 16 个 `alignas(64)` 分片与全局 `counts` 独立占行；仅当上限 `>= 64`（`kShardThreshold`）且未停用分片时启用本地分片，否则直接走全局精确计数。分片启用时线程优先从本地分片弹出/归还令牌（入槽前校验当前缓存 `<= kMaxLocalFree = 64`，批量借取 `kBatchSize = 32` 后单个分片在瞬态可略高于 `64`）；全局预留触顶时自动跨分片窃取缓存令牌以维护上限约束。全局 `counts` 将 32 位预留计数、`kClosingBit`（bit 32）与高位 `kOwnerUnit` 打包在单原子字中，末代 owner 析构时置位 `kClosingBit` 并通过 `exchange(kClosedBit)` 排空全部分片；`with_limit()` 变更上限时经 `disable_sharding()` 排空分片并回退无分片精确计数 |
+| Per-Worker `TrafficRegistry` | `src/relay/session_traffic.cpp`、`src/relay/traffic_interface.cppm` | 仅当启用流量跟踪、`count > 1`、未要求共享父表（`!share_parent_traffic`）且 `0 < traffic_slot_limit <= 4096` 时（`src/relay/routing_context.cpp`），每个 worker 独立创建子 `TrafficRegistry` 并通过 `attach_child` / `detach_child` 挂载至父注册表，否则直接共享父注册表；冷路径的 `snapshot()`、`request_close()` 与 `close_group_sessions()` 严格遵循无嵌套锁序访问子表，子表卸载时将其已结束连接流量 `finished_` 折叠回父表保证累计单调性。全局会话 ID 经 `next_traffic_id()` 的 `thread_local` 256-ID 批量块（`kBlockSize = 256`）从全局原子计数器预领，降低每连接原子自增争用 |
+| SS-2022 `ReplayTable` 快路径 | `src/shadowsocks/replay.cppm`、`src/shadowsocks/replay.cpp` | 在 16 个 `alignas(64)` 分片前置基于序列锁（seqlock）的 `FastClock`（偶数非零 `seq` 表示有效稳态时钟窗，奇数表示写者在途），用于快速判定稳态窗与漂移边界，但不跨线程维护全局单调高水位（越窗、回拨或需要更新单调高水位时均回退 `clock_mutex_` 严格校验；安全边界见[SS-2022 防重放状态](protocols/ss2022-replay-state.md)）。容量 `>= 256`（`kBatchThreshold`）时各分片经 `local_reserved` 维护本地容量配额，触顶时跨分片 `sweep_expired(..., true)` 回收过期项 |
+| TLS 票据与动态凭据缓存 | `src/tls/tcp_handshake_setup.cpp`、`src/tls/server_credential.{cppm,cpp}` | 客户端 TCP TLS 1.3 会话恢复使用 `thread_local ResumptionCache<32>`，热路径零锁存取 PSK 票据；服务端热更新凭据 `AtomicServerCredential` 为实例分配单调 `instance_id_` 与每次 `update()` 递增的 `generation_`，`clone_current()` 通过 `thread_local {instance_id, generation, weak_ptr}` 缓存实现稳态无锁命中，在首次访问、切换不同凭据实例、弱引用过期或证书轮换导致 `generation_` 变化时回退 `mutex_` 刷新缓存 |
+| QUIC 出站无锁 Worker 查找 | `src/relay/tuic.cpp`、`src/relay/hysteria2_outbound_pool.cppm` | `TuicProfile` 与 `hy2_pool::Profile` 均维护单调 `id` 与 release/acquire 语义的 `workers_epoch`，热路径 `acquire_worker()` / `find_cached()` 通过 4 槽 `thread_local` 缓存（TUIC 键为 `{id, ctx, epoch, weak_ptr<Worker>}`，Hysteria2 键为 `{id, layered, ctx, epoch, weak_ptr<Worker>}`）在稳态下直接命中当前执行器对应的出站 worker；在首次查找、不同缓存键未命中、弱引用过期、TUIC worker 退休失效或 `workers_epoch` 推进时回退加锁查找 |
 
 ## 5. 事件驱动不变量、有状态流与有序停机
 
-- **严格事件驱动不变量**：`Server`、`TuicHost`、`Hysteria2Host`、`masque::ServerHost` 及 Tailscale 端点的运行主循环与优雅停机流程均完全基于内核 I/O 就绪/完成通知、`corosio::timeout` / `corosio::delay` 与 `capy::async_event` 驱动，禁止任何 `sleep_for` 忙等轮询；跨线程控制事件（健康探测入队、会话强制关闭、配置重载与停机唤醒）统一通过向目标 `io_context` 投递任务或触发 `async_event::set()` 即时唤醒，空闲期无后台轮询开销。
+- **严格事件驱动不变量**：`Server`、`TuicHost`、`Hysteria2Host`、`masque::ServerHost` 及 Tailscale 端点的运行主循环与优雅停机流程均基于内核 I/O 就绪/完成通知、`corosio::timeout` / `corosio::delay` 与 `capy::async_event` 驱动，禁止任何 `sleep_for` 忙等轮询。跨线程控制操作中，健康探测入队、配置重载与停机信号通过向目标 `io_context` 投递任务或触发 `async_event::set()` 即时唤醒；按连接 ID 关闭会话（`request_close`）仅置位目标会话关闭标志，在 TUIC 与 Hysteria2 宿主中由定时维护周期统一扫描执行（存在活跃会话或 UDP 关联时 `50 ms` 间隔，空闲期自动退避至 `2 s`），而非立即跨线程唤醒。
 - **有状态流与全局唯一所有权**：
   - TUN、UDP 映射、QUIC 端点与 FakeIP 地址池要求同一有状态流的双向报文归属一致；FakeIP 分配池与持久状态由带串行同步保护的共享注册表统一管理，防止跨 worker 地址冲突。
   - 规则配置与密钥证书先完整校验并编译为不可变快照再发布；存量会话持有创建代次快照直至排空退出，新会话无缝切换至最新代次；DNS 共享缓存由协调器维护代次屏障，防止重载或清空后的旧代在途查询污染新代缓存。
