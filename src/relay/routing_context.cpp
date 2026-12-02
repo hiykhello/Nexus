@@ -387,7 +387,7 @@ namespace relay {
         stopping=false;failed=false;return {};
     }
     auto Server::inherit_routing(Server const& parent,std::size_t index,std::size_t count,
-                                 std::optional<std::uint32_t> direct_mark)->void {
+                                 std::optional<std::uint32_t> direct_mark,bool share_parent_traffic)->void {
         if(running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())throw std::logic_error("stop before inheriting routing");
                 this->network_monitor=parent.network_monitor;
                 this->find_process_enabled=parent.find_process_enabled;
@@ -461,7 +461,7 @@ namespace relay {
                 this->quota=parent.quota;
                 this->splice_pipes=parent.splice_pipes;
                 this->traffic_slot_limit=parent.traffic_slot_limit;
-                this->traffic=(parent.traffic && count>1 && parent.traffic_slot_limit>0 && parent.traffic_slot_limit<=4096)
+                this->traffic=(!share_parent_traffic && parent.traffic && count>1 && parent.traffic_slot_limit>0 && parent.traffic_slot_limit<=4096)
                     ? std::make_shared<TrafficRegistry>(parent.traffic_slot_limit) : parent.traffic;
                 this->cached_route_version=0;
                 this->cached_route_snapshot.reset();

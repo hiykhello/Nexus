@@ -1,5 +1,6 @@
 #if !defined(_WIN32)
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -98,11 +99,35 @@ namespace {
     };
 
 #if !defined(_WIN32)
+    constexpr int kSendFlags =
+#ifdef MSG_NOSIGNAL
+        MSG_NOSIGNAL;
+#else
+        0;
+#endif
+    auto open_posix_socket(int domain, int type, bool nonblock) -> int {
+        int fd = ::socket(domain, type, 0);
+        if (fd < 0) return -1;
+        (void)::fcntl(fd, F_SETFD, FD_CLOEXEC);
+        if (nonblock) {
+            int fl = ::fcntl(fd, F_GETFL, 0);
+            if (fl >= 0) (void)::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+        }
+#ifdef SO_NOSIGPIPE
+        int one = 1; (void)::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+        return fd;
+    }
+
+    auto run_client_pair(tuic::Client<>& client, capy::task<capy::results<>> ops) -> capy::task<> {
+        (void)co_await capy::when_all(client.run(), std::move(ops));
+    }
+
     class UdpEchoServer {
         int fd_ = -1; std::uint16_t port_ = 0; std::atomic_bool stop_{false}; std::thread th_;
     public:
         explicit UdpEchoServer(bool ipv6 = false) {
-            fd_ = ::socket(ipv6 ? AF_INET6 : AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+            fd_ = open_posix_socket(ipv6 ? AF_INET6 : AF_INET, SOCK_DGRAM, true);
             if (fd_ < 0) return;
             if (ipv6) {
                 int one = 1; ::setsockopt(fd_, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one));
@@ -123,7 +148,7 @@ namespace {
                         sockaddr_storage peer{}; socklen_t plen = sizeof(peer);
                         auto n = ::recvfrom(fd_, buf.data(), buf.size(), MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&peer), &plen);
                         if (n < 0) break;
-                        (void)::sendto(fd_, buf.data(), static_cast<std::size_t>(n), MSG_DONTWAIT | MSG_NOSIGNAL,
+                        (void)::sendto(fd_, buf.data(), static_cast<std::size_t>(n), MSG_DONTWAIT | kSendFlags,
                             reinterpret_cast<sockaddr const*>(&peer), plen);
                     }
                 }
@@ -135,11 +160,12 @@ namespace {
     };
 
     class TcpTestServer {
-        int fd_ = -1; std::uint16_t port_ = 0; std::atomic_bool stop_{false}; std::thread th_;
+        int fd_ = -1; std::uint16_t port_ = 0; std::atomic_bool stop_{false};
+        std::atomic<std::size_t> accepted_{0}; std::thread th_;
     public:
         enum class Mode { echo, http_204, stall };
         explicit TcpTestServer(Mode mode) {
-            fd_ = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0); require(fd_ >= 0, "tcp socket");
+            fd_ = open_posix_socket(AF_INET, SOCK_STREAM, true); require(fd_ >= 0, "tcp socket");
             int one = 1; ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
             sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             require(::bind(fd_, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0 && ::listen(fd_, 64) == 0, "tcp listen");
@@ -149,21 +175,26 @@ namespace {
                 while (!stop_.load(std::memory_order_acquire)) {
                     pollfd pfd{fd_, POLLIN, 0};
                     if (::poll(&pfd, 1, 5) <= 0) continue;
-                    int c = ::accept4(fd_, nullptr, nullptr, SOCK_CLOEXEC);
+                    int c = ::accept(fd_, nullptr, nullptr);
                     if (c < 0) continue;
+                    (void)::fcntl(c, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+                    int one_c = 1; (void)::setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one_c, sizeof(one_c));
+#endif
+                    accepted_.fetch_add(1, std::memory_order_release);
                     if (mode == Mode::stall) { stalled.push_back(c); continue; }
                     std::thread([c, mode] {
                         std::array<char, 4096> buf{};
                         if (mode == Mode::http_204) {
                             (void)::recv(c, buf.data(), buf.size(), 0);
                             constexpr std::string_view r = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                            (void)::send(c, r.data(), r.size(), MSG_NOSIGNAL);
+                            (void)::send(c, r.data(), r.size(), kSendFlags);
                         } else {
                             for (;;) {
                                 auto n = ::recv(c, buf.data(), buf.size(), 0);
                                 if (n <= 0) break;
                                 for (std::size_t off = 0; off < static_cast<std::size_t>(n); ) {
-                                    auto w = ::send(c, buf.data() + off, static_cast<std::size_t>(n) - off, MSG_NOSIGNAL);
+                                    auto w = ::send(c, buf.data() + off, static_cast<std::size_t>(n) - off, kSendFlags);
                                     if (w <= 0) { off = static_cast<std::size_t>(n); break; }
                                     off += static_cast<std::size_t>(w);
                                 }
@@ -177,6 +208,14 @@ namespace {
         }
         ~TcpTestServer() { stop_.store(true, std::memory_order_release); if (th_.joinable()) th_.join(); if (fd_ >= 0) ::close(fd_); }
         auto port() const noexcept -> std::uint16_t { return port_; }
+        auto accepted_count() const noexcept -> std::size_t { return accepted_.load(std::memory_order_acquire); }
+        auto wait_accepted(std::size_t target, std::chrono::milliseconds limit) const -> bool {
+            for (auto const dl = Clock::now() + limit; Clock::now() < dl; ) {
+                if (accepted_count() >= target) return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return accepted_count() >= target;
+        }
     };
 
     auto make_probe(std::uint16_t port, std::chrono::milliseconds timeout) -> std::shared_ptr<relay::OutboundProbe> {
@@ -223,9 +262,11 @@ namespace {
         // Verify stop() cancels an in-flight stalled outbound probe (10s deadline) immediately.
         require(start_fn(), std::string(label) + ": restart for stalled probe");
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        auto const accepted_before = stall_srv.accepted_count();
         auto p2 = make_probe(stall_srv.port(), std::chrono::milliseconds(10000));
         require(queue_fn(p2), std::string(label) + ": queue stalled probe");
-        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        require(stall_srv.wait_accepted(accepted_before + 1, std::chrono::milliseconds(1000)),
+            std::string(label) + ": stalled probe was not accepted before stop");
         auto const t_cancel = Clock::now();
         stop_fn();
         auto const cancel_ms = ms_since(t_cancel);
@@ -298,9 +339,10 @@ namespace {
                 for (;;) { auto n = co_await (*ch)->read(buf); require(n.has_value(), "tuic tcp read"); if (*n == 0) break; rx.append(reinterpret_cast<char const*>(buf.data()), *n); }
                 require(rx == big, "tuic tcp echo exact");
                 require(client.dissociate(1), "tuic dissociate");
+                (void)co_await io::delay(std::chrono::milliseconds(25));
                 ok = true; co_return capy::results<>{};
             };
-            capy::run_async(ctx.get_executor())([&]() -> capy::task<> { (void)co_await capy::when_all(client.run(), ops()); }());
+            capy::run_async(ctx.get_executor())(run_client_pair(client, ops()));
             ctx.run(); require(ok, "tuic native test completed");
         }
         {
@@ -327,7 +369,7 @@ namespace {
                 require(uos_ms < 350, "100 sequential TUIC UoS ping-pongs too slow (" + std::to_string(uos_ms) + "ms)");
                 ok = true; co_return capy::results<>{};
             };
-            capy::run_async(ctx.get_executor())([&]() -> capy::task<> { (void)co_await capy::when_all(client.run(), ops()); }());
+            capy::run_async(ctx.get_executor())(run_client_pair(client, ops()));
             ctx.run(); require(ok, "tuic uos test completed");
         }
         auto const t_stop = Clock::now();
@@ -370,7 +412,7 @@ namespace {
                 require(rx == msg, "mw tcp echo");
                 ok = true; co_return capy::results<>{};
             };
-            capy::run_async(ctx.get_executor())([&]() -> capy::task<> { (void)co_await capy::when_all(client.run(), ops()); }());
+            capy::run_async(ctx.get_executor())(run_client_pair(client, ops()));
             ctx.run(); require(ok, "mw client ok");
         };
 
@@ -382,7 +424,7 @@ namespace {
         host.stop();
         require(host.healthy() && ms_since(t_stop) < 250, "tuic 4-worker stop");
 
-        int fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0); require(fd >= 0, "rebind socket");
+        int fd = open_posix_socket(AF_INET, SOCK_DGRAM, false); require(fd >= 0, "rebind socket");
         sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a.sin_port = htons(*bound);
         int rc = ::bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof(a)); ::close(fd);
         require(rc == 0, "tuic 4-worker port released after stop");

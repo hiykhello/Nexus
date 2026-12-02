@@ -43,6 +43,7 @@ export namespace platform {
     };
 
     auto tune_udp_buffers(int fd, std::size_t target_bytes = 4 * 1024 * 1024) noexcept -> void;
+    auto tune_udp_buffers_native(std::uintptr_t handle, std::size_t target_bytes = 4 * 1024 * 1024) noexcept -> void;
 
     [[nodiscard]] auto enable_udp_gro(int fd) noexcept -> bool;
 

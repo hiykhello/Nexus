@@ -40,6 +40,9 @@ export namespace platform {
 
     // Best-effort SO_RCVBUF / SO_SNDBUF sizing for high-throughput UDP sockets.
     auto tune_udp_buffers(int fd, std::size_t target_bytes = 4 * 1024 * 1024) noexcept -> void;
+    inline auto tune_udp_buffers_native(std::uintptr_t handle, std::size_t target_bytes = 4 * 1024 * 1024) noexcept -> void {
+        if (target_bytes > 0) tune_udp_buffers(static_cast<int>(handle), target_bytes);
+    }
 
     // Best-effort Linux SOL_UDP / UDP_GRO receive coalescing opt-in.
     // Once this returns true for `fd`, ALL subsequent reads on `fd` MUST use

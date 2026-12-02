@@ -7,7 +7,7 @@ import tls.server_credential;
 import ngtcp2;
 namespace relay {
 auto Hysteria2Host::Worker::inherit(Server& routing,Server& parent,std::size_t index,std::size_t count,std::span<hysteria2::Password const> passwords,std::span<std::string const> names,config::Hysteria2Masquerade const& masquerade) -> Hysteria2Business {
-    routing.inherit_routing(parent,index,count);return Hysteria2Business{routing,passwords,names,masquerade};
+    routing.inherit_routing(parent,index,count,std::nullopt,true);return Hysteria2Business{routing,passwords,names,masquerade};
 }
 Hysteria2Host::Worker::Worker(Server& parent,std::size_t index,std::size_t count,std::span<hysteria2::Password const> passwords,std::span<std::string const> names,tls::ServerCredential const* credential,std::shared_ptr<tls::AtomicServerCredential> atomic_credential,hysteria2::TransportOptions options,config::Hysteria2Masquerade const& masquerade,std::shared_ptr<tls::EchServerKeys const> ech_keys)
     :hooks(inherit(routing,parent,index,count,passwords,names,masquerade)),listener(routing.executor_context(),hooks,credential,std::move(atomic_credential),options,std::move(ech_keys)) {
@@ -52,12 +52,14 @@ auto Hysteria2Host::loop(Worker& worker) noexcept -> void {
             if(stop_.load(std::memory_order_acquire)) break;
             if(worker.probe_pending.exchange(false,std::memory_order_acq_rel)) worker.routing.start_pending_probe();
             auto const now=Clock::now();
+            bool const active=worker.listener.size()>0 || worker.listener.business()>0;
+            if(active && next_housekeeping>now+std::chrono::milliseconds(50))
+                next_housekeeping=now+std::chrono::milliseconds(50);
             if(now>=next_housekeeping) {
                 worker.routing.start_pending_probe();
                 worker.routing.maintain_dns_transports();
                 worker.routing.process_traffic_closes();
                 worker.hooks.maintain_udp();
-                bool const active=worker.listener.size()>0 || worker.listener.business()>0;
                 next_housekeeping=now+(active ? std::chrono::milliseconds(50) : std::chrono::milliseconds(2000));
             }
             worker.listener.maintain();

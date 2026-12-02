@@ -55,6 +55,9 @@ export namespace quic {
                 auto native=net::DatagramClock::time_point(std::chrono::nanoseconds(*next));
                 if(!result || native<*result)result=native;
             }
+            if constexpr(requires {application_.next_expiry();}) {
+                if(auto app_next=application_.next_expiry();app_next && (!result || *app_next<*result)) result=app_next;
+            }
             return result;
         }
         auto receive(corosio::endpoint const& peer,std::span<std::uint8_t const> bytes,net::DatagramClock::time_point now) -> std::expected<void,int> {
@@ -65,6 +68,9 @@ export namespace quic {
         }
         auto expire(net::DatagramClock::time_point now) -> std::expected<void,int> {
             if(stopping())return {};
+            if constexpr(requires {application_.expire(time(now));}) {
+                if(auto app_err=application_.expire(time(now))) return std::unexpected(app_err);
+            }
             auto error=transport_.expire(time(now));if(error)return std::unexpected(error);
             if(reprobe_ && now>=*reprobe_) {
                 if(ngtcp2::ngtcp2_conn_get_path_max_tx_udp_payload_size2(transport_.native())>=recovery_goal_) {

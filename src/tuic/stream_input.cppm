@@ -3,6 +3,7 @@ export module tuic.stream_input;
 import std;
 import crypto;
 import tuic.wire;
+import tuic.transport_options;
 import ngtcp2;
 
 export namespace tuic::detail {
@@ -58,6 +59,42 @@ export namespace tuic::detail {
 
     struct UniInput {
         template<class App, class StreamState>
+        static auto expand_peer_stream_window(App& app, StreamState& s) noexcept -> void {
+            if (!app.server_ || !app.authenticated_ || s.local || s.window_expanded || s.id < 0 ||
+                !app.transport_ || !app.transport_->active()) return;
+            s.window_expanded = true;
+            std::size_t const pre_win = s.uni ? kTuicPreAuthMaxStreamDataUni : std::min<std::size_t>(App::stream_window, kTuicPreAuthMaxStreamDataBidi);
+            std::size_t const full_win = s.uni ? kTuicPostAuthMaxStreamDataUni : App::stream_window;
+            std::uint64_t const add = (full_win > pre_win ? full_win - pre_win : 0) + std::exchange(s.deferred_rx_credit, 0);
+            if (add) (void)ngtcp2::ngtcp2_conn_extend_max_stream_offset(app.transport_->native(), s.id, add);
+        }
+
+        template<class App>
+        static auto expand_post_auth(App& app) noexcept -> void {
+            app.auth_deadline_ns_ = 0;
+            if (!app.transport_ || !app.transport_->active()) return;
+            auto* conn = app.transport_->native();
+            std::uint64_t const full_data = static_cast<std::uint64_t>(App::max_streams) * App::stream_window +
+                kTuicPostAuthMaxStreamsUni * 16384ull;
+            std::uint64_t const add_data = (full_data > kTuicPreAuthMaxData ? full_data - kTuicPreAuthMaxData : 0) +
+                std::exchange(app.deferred_conn_credit_, 0);
+            if (add_data) ngtcp2::ngtcp2_conn_extend_max_offset(conn, add_data);
+            std::uint64_t const pre_bidi = std::min<std::size_t>(App::max_streams, kTuicPreAuthMaxStreamsBidi);
+            std::uint64_t const add_bidi = (App::max_streams - pre_bidi) + std::exchange(app.pre_auth_freed_bidi_, 0);
+            if (add_bidi) ngtcp2::ngtcp2_conn_extend_max_streams_bidi(conn, add_bidi);
+            std::uint64_t const add_uni = (kTuicPostAuthMaxStreamsUni - kTuicPreAuthMaxStreamsUni) +
+                std::exchange(app.pre_auth_freed_uni_, 0);
+            if (add_uni) ngtcp2::ngtcp2_conn_extend_max_streams_uni(conn, add_uni);
+            for (auto& st : app.streams_) if (st) expand_peer_stream_window(app, *st);
+            if constexpr (requires { app.tls_.issue_early_ticket(*app.transport_, 86400u, 2u); }) {
+                if (app.issue_tickets_ && app.handshake_ && !app.tickets_issued_) {
+                    app.tickets_issued_ = true;
+                    (void)app.tls_.issue_early_ticket(*app.transport_, 86400u, 2u);
+                }
+            }
+        }
+
+        template<class App, class StreamState>
         static auto handle_complete(App& app, StreamState& s) -> int {
             auto raw = s.rx.span();
             if (raw.size() < 2 || raw[0] != version) return ngtcp2::err_callback_failure;
@@ -80,17 +117,22 @@ export namespace tuic::detail {
                     auto expected = derive_auth_token(exp->hash, exp->secret, auth->uuid, app.server_users_[i].password);
                     if (!expected || !crypto::constant_time_equal(*expected, auth->token)) {
                         app.auth_failed_ = true;
+                        app.early_datagrams_.clear();
+                        app.early_.server_early_uni_packets.clear();
                         return ngtcp2::err_callback_failure;
                     }
                     if constexpr (requires { app.hooks_.admit_authenticated(i); }) {
                         if (!app.hooks_.admit_authenticated(i)) {
                             app.auth_failed_ = true;
+                            app.early_datagrams_.clear();
+                            app.early_.server_early_uni_packets.clear();
                             return ngtcp2::err_callback_failure;
                         }
                     }
                     app.auth_user_ = i;
                     app.authenticated_ = true;
                     app.hooks_.authenticated(i);
+                    expand_post_auth(app);
                     for (std::size_t idx = 0; idx < app.streams_.size(); ++idx) {
                         if (auto& st = app.streams_[idx]; st && st->pending_connect) {
                             st->pending_connect = false;

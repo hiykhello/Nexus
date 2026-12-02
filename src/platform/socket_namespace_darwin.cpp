@@ -127,4 +127,8 @@ namespace platform {
         (void)socket_detail::set(fd, IPPROTO_TCP, TCP_NODELAY, 1);
         (void)socket_detail::set(fd, SOL_SOCKET, SO_NOSIGPIPE, 1);
     }
+
+    auto attach_quic_reuseport_cid_bpf(int, unsigned) noexcept -> std::error_code {
+        return std::make_error_code(std::errc::operation_not_supported);
+    }
 }

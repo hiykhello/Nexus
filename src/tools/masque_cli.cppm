@@ -31,7 +31,7 @@ export namespace cli::masque_enabled {
             std::atomic_bool probe_pending{false};
             static auto inherit_context(relay::Server& routing,relay::Server& parent,std::size_t index,std::size_t count)
                 -> corosio::io_context& {
-                routing.inherit_routing(parent,index,count);
+                routing.inherit_routing(parent,index,count,std::nullopt,true);
                 return routing.executor_context();
             }
             Worker(relay::Server& parent,std::size_t index,std::size_t count,masque::HostConfig const& config,

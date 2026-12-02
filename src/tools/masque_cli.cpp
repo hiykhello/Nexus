@@ -76,19 +76,21 @@ namespace cli::masque_enabled {
     }
     auto Runtime::loop(Profile& profile,Worker& worker) noexcept -> void {
         auto& context=worker.routing.executor_context();
-        bool maint_done=false;
+        bool maint_launched=false,maint_done=false;
         auto maintain=[&]() -> capy::task<> {
             using Clock=std::chrono::steady_clock;
             auto next_housekeeping=Clock::now();
-            while(!profile.stopped.load(std::memory_order_acquire)) {
+            while(!profile.stopped.load(std::memory_order_acquire) && !profile.failed.load(std::memory_order_acquire)) {
                 worker.wake->ev.clear();
-                if(profile.stopped.load(std::memory_order_acquire)) break;
+                if(profile.stopped.load(std::memory_order_acquire) || profile.failed.load(std::memory_order_acquire)) break;
                 if(worker.probe_pending.exchange(false,std::memory_order_acq_rel)) {
                     worker.accounting.transfer_pending_probes(worker.routing);
                     worker.routing.start_pending_probe();
                 }
                 auto const now=Clock::now();
                 bool const has_sessions=worker.listener.sessions()>0;
+                if(has_sessions && next_housekeeping>now+std::chrono::milliseconds(50))
+                    next_housekeeping=now+std::chrono::milliseconds(50);
                 if(profile.ip && has_sessions) worker.listener.poll_ip();
                 if(now>=next_housekeeping) {
                     worker.accounting.transfer_pending_probes(worker.routing);
@@ -137,16 +139,23 @@ namespace cli::masque_enabled {
                     profile.failed.store(true,std::memory_order_release);
                     worker.listener.stop();maint_done=true;context.stop();
                 })(maintain());
+            maint_launched=true;
             if(!maint_done) (void)context.run();
         } catch(...) {
             profile.failed.store(true,std::memory_order_release);
+            worker.wake->ev.set();
         }
         worker.close_wake();
         worker.listener.set_wake(nullptr);
-        if(!worker.listener.drained()) {
+        if(!worker.listener.drained() || (maint_launched && !maint_done)) {
             worker.listener.stop();
+            worker.wake->ev.set();
             try {
-                while(!worker.listener.drained()) {context.restart();(void)context.run_for(std::chrono::milliseconds(10));worker.listener.maintain();}
+                while(!worker.listener.drained() || (maint_launched && !maint_done)) {
+                    context.restart();
+                    (void)context.run_for(std::chrono::milliseconds(10));
+                    worker.listener.maintain();
+                }
             } catch(...) {std::terminate();}
         }
         if(!worker.listener.clean() || worker.listener.failed()) profile.failed.store(true,std::memory_order_release);

@@ -8,7 +8,7 @@ export namespace tuic::detail {
 
     struct EarlyDataState {
         static constexpr std::size_t max_replay_datagrams = 64;
-        static constexpr std::size_t max_early_uni_packets = 16;
+        static constexpr std::size_t max_early_uni_packets = 4;
         EarlyPhase phase = EarlyPhase::inactive;
         bool offered = false;
         bool accepted = false;
@@ -37,7 +37,7 @@ export namespace tuic::detail {
                 client_sent_datagrams.push_back(std::move(dgram));
         }
         auto buffer_server_uni_packet(std::span<std::uint8_t const> wire) -> bool {
-            if (server_early_uni_packets.size() >= max_early_uni_packets || wire.size() > 4096) return false;
+            if (server_early_uni_packets.size() >= max_early_uni_packets || wire.size() > 1500) return false;
             server_early_uni_packets.emplace_back(wire.begin(), wire.end());
             return true;
         }

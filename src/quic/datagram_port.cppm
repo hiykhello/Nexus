@@ -41,6 +41,7 @@ export namespace quic {
         [[no_unique_address]] GracefulFailureState<typename Session::Failure,Graceful> shutdown_failure_;
         std::uint64_t token_=0;
         std::size_t cursor_=0;
+        std::uint8_t cid_worker_index_=0,cid_worker_count_=1;
         bool busy_=false,stopped_=false,joined_=false,quiescing_=false,shutdown_unsent_=false;
         struct Call {
             DatagramPort& owner;
@@ -78,6 +79,7 @@ export namespace quic {
         auto operator=(DatagramPort const&) -> DatagramPort& = delete;
         ~DatagramPort(){request_stop();if(registry_.size() || pending_)std::terminate();}
         auto registry() noexcept -> Registry& {return registry_;}
+        auto set_cid_worker(std::uint8_t index,std::uint8_t count) noexcept -> void {cid_worker_index_=index;cid_worker_count_=count;}
         auto size() const noexcept -> std::size_t {return registry_.size();}
         auto live(SessionHandle owner) const noexcept -> bool {return registry_.live(owner);}
         auto pinned(SessionHandle owner) const noexcept -> bool {return pending_ && pending_->owner==owner;}
@@ -162,6 +164,7 @@ export namespace quic {
                 auto owner=registry_.reserve();if(!owner)return {};
                 std::array<std::uint8_t,ShortCidBytes> source{};
                 if(!crypto::random_bytes(source)){registry_.release(*owner);return std::unexpected(Failure{DatagramPortError::random});}
+                if(cid_worker_count_>1)source[0]=cid_worker_index_;
                 if(initial.dcid.datalen>20){registry_.release(*owner);return {};}
                 auto initial_id=std::span(initial.dcid.data).first(initial.dcid.datalen);
                 if(!registry_.insert(*owner,initial_id) || !registry_.insert(*owner,source)){registry_.release(*owner);return {};}

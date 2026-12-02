@@ -158,6 +158,8 @@ export namespace quic {
                 return guarded([&] {
                     std::array<std::uint8_t,max_cidlen> bytes{};
                     if (size>bytes.size() || !size || !crypto::random_bytes(std::span(bytes).first(size)) || !crypto::random_bytes(token->data)) return err_callback_failure;
+                    if constexpr (requires { self.application_.stamp_connection_id(std::span(bytes).first(size)); })
+                        self.application_.stamp_connection_id(std::span(bytes).first(size));
                     ngtcp2_cid_init(id,bytes.data(),size);
                     return self.application_.add_connection_id(self,*id,*token);
                 });

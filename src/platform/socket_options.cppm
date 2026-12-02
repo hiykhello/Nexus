@@ -218,6 +218,9 @@ export namespace platform {
         SocketDeadline deadline = SocketDeadline::max()) noexcept -> std::error_code;
     // Best-effort low-latency & dead-peer eviction tuning for interactive TCP sockets.
     auto tune_tcp_low_latency(int fd, std::uint32_t user_timeout_ms = 20000) noexcept -> void;
+    // Attaches Linux SO_ATTACH_REUSEPORT_CBPF QUIC short-header DCID[0] worker steering.
+    // Returns operation_not_supported on non-Linux platforms.
+    [[nodiscard]] auto attach_quic_reuseport_cid_bpf(int fd, unsigned worker_count) noexcept -> std::error_code;
     // Best-effort heap page reclamation after startup, reload, or idle settling.
     auto register_thread_reclaim_hook(void (*fn)(void*) noexcept, void* ctx) noexcept -> void;
     auto unregister_thread_reclaim_hook(void (*fn)(void*) noexcept, void* ctx) noexcept -> void;

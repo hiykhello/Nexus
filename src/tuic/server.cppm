@@ -42,7 +42,13 @@ export namespace tuic {
                 requires requires {app_hooks.admit_authenticated(owner,user);} {
                 return app_hooks.admit_authenticated(owner,user);
             }
-            auto authenticated(std::size_t user) -> void { app_hooks.authenticated(owner, user); }
+            auto authenticated(std::size_t user) -> void {
+                listener.note_session_authenticated(owner);
+                app_hooks.authenticated(owner, user);
+            }
+            auto stamp_connection_id(std::span<std::uint8_t> cid) noexcept -> void {
+                if (listener.worker_count_ > 1 && !cid.empty()) cid[0] = listener.worker_index_;
+            }
             auto connect_stream(StreamHandle stream, TargetAddress const& target) -> void {
                 app_hooks.connect_stream(owner, stream, target);
             }
@@ -84,6 +90,7 @@ export namespace tuic {
             App app;
             NativeSession session;
             corosio::endpoint initial_peer;
+            bool unauth_counted = false;
 #ifdef NEXUS_QUIC_RESUMPTION
             Bundle(Listener& parent,Registry& reg,quic::SessionHandle id,corosio::endpoint peer,std::unique_ptr<ServerTls> server_tls)
                 : tls(std::move(server_tls)), hooks{parent, reg, id, parent.hooks_, id.slot},
@@ -102,7 +109,9 @@ export namespace tuic {
         struct Factory {
             using Session = NativeSession;
             using ControlFailure = quic::RetryFailure;
-            static constexpr std::size_t kAutoRetryThreshold = 16;
+            static constexpr std::size_t kMaxUnauthenticatedSessions =
+                std::clamp<std::size_t>(Sessions / 4, std::min<std::size_t>(Sessions, std::size_t{4}), std::size_t{32});
+            static constexpr std::size_t kAutoRetryThreshold = std::min<std::size_t>(kMaxUnauthenticatedSessions, std::size_t{4});
             Listener& listener;
             quic::RetryAdmission<64> retry;
             std::optional<quic::RetryClaims> permit;
@@ -119,13 +128,14 @@ export namespace tuic {
                 if (bytes < 1200 || initial.version != 1 || initial.type != ngtcp2::NGTCP2_PKT_INITIAL ||
                     initial.dcid.datalen < 8 || initial.dcid.datalen > 20 || initial.scid.datalen > 20 || !peer.port())
                     return false;
+                if (listener.unauth_sessions_ >= kMaxUnauthenticatedSessions) return false;
 #ifdef NEXUS_QUIC_RESUMPTION
                 if (listener.options_.zero_rtt_handshake) {
                     direct_admit = true;
                     return true;
                 }
 #endif
-                if (initial.tokenlen == 0 && listener.port_.size() < kAutoRetryThreshold && !retry.pending()) {
+                if (initial.tokenlen == 0 && listener.unauth_sessions_ < kAutoRetryThreshold && !retry.pending()) {
                     direct_admit = true;
                     return true;
                 }
@@ -161,7 +171,7 @@ export namespace tuic {
                         permit.reset();
                     }
                     auto& entry = bundles[owner.slot];
-                    if (entry) return std::unexpected(n::err_callback_failure);
+                    if (entry || listener.unauth_sessions_ >= kMaxUnauthenticatedSessions) return std::unexpected(n::err_callback_failure);
 #ifdef NEXUS_QUIC_RESUMPTION
                     auto server_tls = listener.atomic_credential_
                         ? ServerTls::create(listener.atomic_credential_, "h3", listener.ticket_store_,
@@ -183,7 +193,10 @@ export namespace tuic {
 #endif
                     n::ngtcp2_settings settings{};
                     n::ngtcp2_transport_params params{};
-                    apply_tuic_quic_config(listener.options_, Streams, Window, settings, params);
+                    apply_tuic_quic_config(listener.options_, Streams, Window, settings, params, true);
+                    auto const now_ns = static_cast<std::uint64_t>(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+                    entry->app.set_auth_timeout(listener.options_.auth_timeout, now_ns, listener.options_.handshake_timeout);
                     if (verified) {
                         n::ngtcp2_cid_init(&params.original_dcid, verified->original.data.data(), verified->original.size);
                         params.original_dcid_present = 1;
@@ -205,6 +218,8 @@ export namespace tuic {
                         entry.reset();
                         return std::unexpected(code);
                     }
+                    entry->unauth_counted = true;
+                    ++listener.unauth_sessions_;
                     listener.signal_wake();
                     return &entry->session;
                 } catch (...) {
@@ -217,6 +232,8 @@ export namespace tuic {
             }
             auto failed(quic::SessionHandle, int) noexcept -> void { listener.signal_wake(); }
             auto destroy(quic::SessionHandle owner, Session&) noexcept -> void {
+                if (auto& b = bundles[owner.slot]; b && std::exchange(b->unauth_counted, false) && listener.unauth_sessions_ > 0)
+                    --listener.unauth_sessions_;
                 listener.hooks_.session_destroyed(owner);
                 bundles[owner.slot].reset();
                 listener.signal_wake();
@@ -244,8 +261,15 @@ export namespace tuic {
         Port port_{factory_};
         Driver driver_{socket_, port_};
         capy::async_event* wake_ = nullptr;
+        std::uint8_t worker_index_ = 0, worker_count_ = 1;
+        std::size_t unauth_sessions_ = 0;
         bool run_started_ = false, run_finished_ = false, stop_requested_ = false;
         auto signal_wake() noexcept -> void { if (wake_) wake_->set(); }
+        auto note_session_authenticated(quic::SessionHandle h) noexcept -> void {
+            if (h.slot < Sessions)
+                if (auto& b = factory_.bundles[h.slot]; b && b->hooks.owner == h && std::exchange(b->unauth_counted, false) && unauth_sessions_ > 0)
+                    --unauth_sessions_;
+        }
 
     public:
         Listener(corosio::io_context& ctx, tls::ServerCredential const* cred,
@@ -263,18 +287,30 @@ export namespace tuic {
                  std::shared_ptr<tls::EchServerKeys const> ech_keys = {})
             : Listener(ctx, nullptr, std::move(atomic_cred), users, opts, hooks, std::move(ech_keys)) {}
 
-        auto prepare(corosio::endpoint local, bool reuse = false) -> std::expected<corosio::endpoint, std::error_code> {
+        auto prepare(corosio::endpoint local, bool reuse = false, unsigned worker_index = 0, unsigned worker_count = 1)
+            -> std::expected<corosio::endpoint, std::error_code> {
+            if (!worker_count || worker_count > 256 || worker_index >= worker_count || (worker_count > 1 && !reuse))
+                return std::unexpected(std::make_error_code(std::errc::invalid_argument));
             if (!factory_.retry.configure_rate_limit(quic::RetryRateLimit{0, 0, true}))
                 return std::unexpected(std::make_error_code(std::errc::invalid_argument));
             if (!factory_.retry.initialize()) return std::unexpected(std::make_error_code(std::errc::io_error));
+            worker_index_ = static_cast<std::uint8_t>(worker_index);
+            worker_count_ = static_cast<std::uint8_t>(worker_count);
+            port_.set_cid_worker(worker_index_, worker_count_);
             if (auto err = socket_.open(local.address().family())) return std::unexpected(err);
-            platform::disable_udp_connreset(static_cast<int>(socket_.native_handle()));
+            platform::tune_udp_buffers_native(static_cast<std::uintptr_t>(socket_.native_handle()), 0);
             if (local.address().is_v6())
                 if (auto err = socket_.set_option(corosio::socket_option::v6_only(true))) { socket_.close(); return std::unexpected(err); }
             if (reuse)
                 if (auto err = socket_.set_option(corosio::socket_option::reuse_port(true))) { socket_.close(); return std::unexpected(err); }
             if (auto err = socket_.bind(local)) { socket_.close(); return std::unexpected(err); }
-            platform::tune_udp_buffers(static_cast<int>(socket_.native_handle()));
+            if (worker_count > 1) {
+                if (auto err = platform::attach_quic_reuseport_cid_bpf(static_cast<int>(socket_.native_handle()), worker_count)) {
+                    socket_.close();
+                    return std::unexpected(err);
+                }
+            }
+            platform::tune_udp_buffers_native(static_cast<std::uintptr_t>(socket_.native_handle()));
             local_ = socket_.local_endpoint();
             return local_;
         }
@@ -298,6 +334,8 @@ export namespace tuic {
 
         auto set_wake(capy::async_event* ev) noexcept -> void { wake_ = ev; }
         auto sessions() const noexcept -> std::size_t { return port_.size(); }
+        auto unauthenticated_sessions() const noexcept -> std::size_t { return unauth_sessions_; }
+        auto failed() const noexcept -> bool { return driver_.failure().has_value() || factory_.control_failure().has_value(); }
         auto changed() noexcept -> capy::async_event& { return driver_.changed(); }
         auto notify() noexcept -> void { driver_.notify(); }
         auto running() const noexcept -> bool { return driver_.running(); }

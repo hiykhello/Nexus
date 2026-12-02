@@ -281,7 +281,7 @@ export namespace relay {
         auto prepare_routing(unsigned workers, bool child_workers = false) -> std::expected<void, std::error_code>;
         auto activate_context() -> std::expected<void, std::error_code>;
         auto inherit_routing(Server const& parent, std::size_t index, std::size_t count,
-            std::optional<std::uint32_t> direct_mark = {}) -> void;
+            std::optional<std::uint32_t> direct_mark = {}, bool share_parent_traffic = false) -> void;
         [[nodiscard]] auto current_route_snapshot() const noexcept -> std::shared_ptr<RouteSnapshot const>;
         auto attach_session(Session&, SessionQuota::Lease&&, std::shared_ptr<RouteSnapshot const> snapshot = {}) -> void;
         // Enable before start. Worker servers share this listener's snapshot.

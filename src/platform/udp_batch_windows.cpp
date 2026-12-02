@@ -40,9 +40,9 @@ namespace platform {
         }
     }
 
-    auto tune_udp_buffers(int fd, std::size_t target_bytes) noexcept -> void {
-        if (fd < 0) return;
-        SOCKET s = static_cast<SOCKET>(fd);
+    auto tune_udp_buffers_native(std::uintptr_t handle, std::size_t target_bytes) noexcept -> void {
+        SOCKET s = static_cast<SOCKET>(handle);
+        if (s == INVALID_SOCKET) return;
         BOOL connreset = FALSE;
         DWORD returned = 0;
         (void)::WSAIoctl(s, SIO_UDP_CONNRESET, &connreset, sizeof(connreset),
@@ -51,6 +51,11 @@ namespace platform {
         int val = static_cast<int>(std::min<std::size_t>(target_bytes, 4 * 1024 * 1024));
         (void)::setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<char const*>(&val), sizeof(val));
         (void)::setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<char const*>(&val), sizeof(val));
+    }
+
+    auto tune_udp_buffers(int fd, std::size_t target_bytes) noexcept -> void {
+        if (fd < 0) return;
+        tune_udp_buffers_native(static_cast<std::uintptr_t>(static_cast<SOCKET>(fd)), target_bytes);
     }
 
     auto enable_udp_gro(int) noexcept -> bool {

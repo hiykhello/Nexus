@@ -1,6 +1,7 @@
 module;
 #include <cerrno>
 #include <fcntl.h>
+#include <linux/filter.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -243,4 +244,27 @@ namespace platform {
     }
 
     auto disable_udp_connreset(int) noexcept -> void {}
+
+    auto attach_quic_reuseport_cid_bpf(int fd, unsigned worker_count) noexcept -> std::error_code {
+        if (fd < 0 || worker_count < 2 || worker_count > 256)
+            return std::make_error_code(std::errc::invalid_argument);
+        // SO_ATTACH_REUSEPORT_CBPF on UDP pulls the 8-byte udphdr before running:
+        // offset 0 = QUIC first byte (bit 7 == 0 => short header 1-RTT), offset 1 = DCID[0].
+        std::uint32_t const n = worker_count;
+        sock_filter const prog[] = {
+            {BPF_LD | BPF_W | BPF_LEN, 0, 0, 0},
+            {BPF_JMP | BPF_JGE | BPF_K, 0, 4, 2},
+            {BPF_LD | BPF_B | BPF_ABS, 0, 0, 0},
+            {BPF_JMP | BPF_JSET | BPF_K, 2, 0, 0x80},
+            {BPF_LD | BPF_B | BPF_ABS, 0, 0, 1},
+            {BPF_JMP | BPF_JA, 0, 0, 1},
+            {BPF_LD | BPF_W | BPF_ABS, 0, 0, static_cast<std::uint32_t>(SKF_AD_OFF + SKF_AD_RXHASH)},
+            {BPF_ALU | BPF_MOD | BPF_K, 0, 0, n},
+            {BPF_RET | BPF_A, 0, 0, 0},
+        };
+        sock_fprog fprog{static_cast<std::uint16_t>(std::size(prog)), const_cast<sock_filter*>(prog)};
+        if (::setsockopt(fd, SOL_SOCKET, SO_ATTACH_REUSEPORT_CBPF, &fprog, sizeof(fprog)) != 0)
+            return socket_error();
+        return {};
+    }
 }

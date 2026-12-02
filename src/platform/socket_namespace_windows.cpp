@@ -164,4 +164,8 @@ namespace platform {
         (void)::setsockopt(static_cast<SOCKET>(fd), IPPROTO_TCP, TCP_NODELAY,
             reinterpret_cast<char const*>(&one), sizeof(one));
     }
+
+    auto attach_quic_reuseport_cid_bpf(int, unsigned) noexcept -> std::error_code {
+        return std::make_error_code(std::errc::operation_not_supported);
+    }
 }

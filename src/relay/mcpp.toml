@@ -23,7 +23,7 @@ snell-outbound = { implies = ["protocols/snell"], defines = ["NEXUS_ENABLE_SNELL
 hy2-outbound = { implies = ["quic-ech", "protocols/hysteria2-client"], defines = ["NEXUS_ENABLE_HY2_CLIENT"], sources = ["hysteria2_outbound_pool.cppm", "hysteria2_outbound.cpp"] }
 shadowtls = { implies = ["protocols/shadowtls-runtime"], defines = ["NEXUS_ENABLE_SHADOWTLS"], sources = ["shadowtls.cpp", "shadowtls_inbound.cpp"] }
 tuic-outbound = { implies = ["quic-ech", "protocols/tuic-client", "protocols/stream-datagrams", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_TUIC"], sources = ["tuic.cpp"] }
-tuic = { implies = ["tuic-outbound", "protocols/tuic"], sources = ["tuic_host.cppm", "tuic_inbound.cpp"] }
+tuic = { implies = ["tuic-outbound", "protocols/tuic"], sources = ["tuic_inbound_hooks.cppm", "tuic_host.cppm", "tuic_inbound.cpp"] }
 masque-outbound = { implies = ["quic-ech", "l3-mux", "protocols/masque-client", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_MASQUE_OUTBOUND"], sources = ["masque_ip_addresses.cppm", "masque_common.cppm", "masque_ip_tunnel.cppm", "masque_outbound.cpp"] }
 quic-ech = { implies = ["protocols/tls"], sources = ["quic_ech.cppm", "quic_ech.cpp"] }
 transport-helpers = { implies = ["protocols/websocket", "protocols/grpc-tls"], sources = ["transport_helpers.cppm"] }
