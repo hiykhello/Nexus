@@ -8,30 +8,43 @@ extension NexusAppModel {
     func loadWorkspaceState(rootDirectory: URL? = nil) async {
         let baseDir = rootDirectory ?? resolvedPaths.dataDir
         let db = rootDirectory.map { NexusClientDatabase(rootDirectory: $0) } ?? clientDatabase
-        let wsStore = WorkspaceStore(rootDirectory: baseDir, database: db)
-        let hostStore = HostConfigStore(rootDirectory: baseDir, database: db)
-        let telStore = TelemetryStore(rootDirectory: baseDir, database: db)
 
         let elevGen = elevationSaveGeneration
         if rootDirectory == nil, let pending = elevationSaveTask { await pending.value }
+        let themeGen = themeSaveGeneration
+        if rootDirectory == nil, let pendingTheme = themeSaveTask { await pendingTheme.value }
+
+        let outcome = await ClientStorageGuard.loadOrBlock(
+            rootDirectory: baseDir,
+            database: db,
+            defaultPlatform: resolvedPaths.platform
+        )
+        guard case .ready(let snapshot) = outcome else {
+            if case .blocked(let message) = outcome {
+                storageErrorMessage = message
+                actionErrorMessage = message
+            }
+            refreshStorageBreakdown()
+            return
+        }
+
+        storageErrorMessage = nil
+        workspace = snapshot.workspace
+        var loadedHost = snapshot.hostConfig
+        loadedHost.applyResolvedPaths(resolvedPaths)
+        hostConfig = loadedHost
+        rebuildControlClient(fromListen: loadedHost.controlHttpListen)
+
         let savedMode = await PrivilegedDaemonController.loadSavedElevationMode(from: db)
         if (rootDirectory != nil || elevationSaveGeneration == elevGen), savedMode != _storedTunElevationMode {
             withMutation(keyPath: \.tunElevationMode) { _storedTunElevationMode = savedMode }
         }
-
-        let themeGen = themeSaveGeneration
-        if rootDirectory == nil, let pendingTheme = themeSaveTask { await pendingTheme.value }
         let savedTheme = await ThemePreferenceStore.load(from: db)
         if (rootDirectory != nil || themeSaveGeneration == themeGen), savedTheme != themePreset {
             themePreset = savedTheme
         }
-        if let loaded = try? await wsStore.loadOrInit() { workspace = loaded }
-        if var loadedHost = try? await hostStore.loadOrInit(defaultPlatform: resolvedPaths.platform) {
-            loadedHost.applyResolvedPaths(resolvedPaths)
-            hostConfig = loadedHost
-            rebuildControlClient(fromListen: loadedHost.controlHttpListen)
-        }
-        let tel = await telStore.load()
+
+        let tel = snapshot.telemetry
         if !tel.outboundMode.isEmpty, outboundModeTransition.pendingFrom == nil {
             outboundModeTransition.syncConfirmed(tel.outboundMode)
             outboundMode = outboundModeTransition.current
@@ -43,6 +56,10 @@ extension NexusAppModel {
     }
 
     func setThemePreset(_ preset: NexusThemePreset) {
+        guard !isStorageBlocked else {
+            actionErrorMessage = ClientStorageGuard.formatBlockedWriteMessage(storageErrorMessage ?? "")
+            return
+        }
         guard preset != themePreset else { return }
         themeSaveGeneration &+= 1
         themePreset = preset
@@ -63,6 +80,10 @@ extension NexusAppModel {
     }
 
     func saveHostConfig() async {
+        guard !isStorageBlocked else {
+            actionErrorMessage = ClientStorageGuard.formatBlockedWriteMessage(storageErrorMessage ?? "")
+            return
+        }
         var next = hostConfig
         next.applyResolvedPaths(resolvedPaths)
         let store = HostConfigStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
@@ -121,7 +142,7 @@ extension NexusAppModel {
         await loadWorkspaceState()
         if let snap = try? await httpControl.statusSnapshot() {
             applyStatusSnapshot(snap)
-            actionErrorMessage = nil
+            if !isStorageBlocked { actionErrorMessage = nil }
             let modeGen = outboundModeTransition.generation
             if let modeSnap = try? await httpControl.fetchMode(), modeGen == outboundModeTransition.generation {
                 outboundModeTransition.syncConfirmed(modeSnap.mode)
@@ -133,7 +154,7 @@ extension NexusAppModel {
         do {
             let text = try await session.status()
             isRunning = true
-            actionErrorMessage = nil
+            if !isStorageBlocked { actionErrorMessage = nil }
             statusSummary = NexusDisplayCopy.coreStateTitle(text.trimmingCharacters(in: .whitespacesAndNewlines))
         } catch {
             isRunning = false
@@ -141,7 +162,7 @@ extension NexusAppModel {
             pendingReloadRestartReasons = []
             stopLiveStreams()
             statusSummary = "未连接"
-            actionErrorMessage = NexusDisplayCopy.friendlyErrorMessage(error)
+            if !isStorageBlocked { actionErrorMessage = NexusDisplayCopy.friendlyErrorMessage(error) }
         }
     }
 
@@ -153,15 +174,15 @@ extension NexusAppModel {
             let updated = try await httpControl.setMode(mode)
             guard outboundModeTransition.commit(updated.mode, for: gen) else { return }
             outboundMode = outboundModeTransition.current
-            _ = try? await telStore.setOutboundMode(updated.mode)
-            actionErrorMessage = nil
+            if !isStorageBlocked { _ = try? await telStore.setOutboundMode(updated.mode) }
+            if !isStorageBlocked { actionErrorMessage = nil }
             let title = NexusDisplayCopy.outboundModeTitle(updated.mode)
             recordSparklineOnset(title)
             statusSummary = "\(title)模式"
         } catch {
             guard let reverted = outboundModeTransition.rollback(for: gen) else { return }
             outboundMode = reverted
-            _ = try? await telStore.setOutboundMode(reverted)
+            if !isStorageBlocked { _ = try? await telStore.setOutboundMode(reverted) }
             actionErrorMessage = "切换失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
     }

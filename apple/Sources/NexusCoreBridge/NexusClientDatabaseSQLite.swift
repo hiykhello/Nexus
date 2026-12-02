@@ -153,7 +153,15 @@ internal enum SQLiteCore {
         guard try hasWorkspaceDataLocked(db) else { return nil }
         let meta = try readMetaMap(db)
 
-        let schemaVer = meta["schema_version"].flatMap(Int.init) ?? WorkspaceDocument.currentSchemaVersion
+        let schemaVer: Int
+        if let rawVer = meta["schema_version"] {
+            guard let parsedVer = Int(rawVer.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                throw WorkspaceSchemaError.invalidSchemaVersionType
+            }
+            schemaVer = parsedVer
+        } else {
+            schemaVer = WorkspaceDocument.currentSchemaVersion
+        }
         guard schemaVer == WorkspaceDocument.currentSchemaVersion else {
             throw WorkspaceSchemaError.unsupportedSchemaVersion(schemaVer)
         }

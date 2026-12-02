@@ -211,8 +211,8 @@ final class WorkspaceAndSyncTests: XCTestCase {
                 let esc = wsJSON.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
                 return (0, #"{"ok":true,"matched_nodes":2,"added_nodes":1,"removed_nodes":0,"matched_groups":1,"added_groups":0,"removed_groups":0,"workspace_json":"\#(esc)"}"#, "")
             },
-            composeRawKdlOverride: { rawKdl, _, _, untrusted, overrideDns in
-                (0, #"{"ok":true,"active_tag":"raw","selector_tag":"proxy","warnings":["untrusted=\#(untrusted),dns=\#(overrideDns)"],"errors":[],"kdl":"\#(rawKdl.replacingOccurrences(of: "\n", with: "\\n"))"}"#, "")
+            composeRawKdlOverride: { rawKdl, _, secretsDir, _, untrusted, overrideDns in
+                (0, #"{"ok":true,"active_tag":"raw","selector_tag":"proxy","warnings":["secrets=\#(secretsDir),untrusted=\#(untrusted),dns=\#(overrideDns)"],"errors":[],"kdl":"\#(rawKdl.replacingOccurrences(of: "\n", with: "\\n"))"}"#, "")
             },
             exportShare: { _, ids in
                 (0, #"{"ok":true,"uri":"nexus://share/v1/eyJzY2hlbWFfdmVyc2lvbiI6Mn0","exported_count":\#(ids.count),"warnings":[],"errors":[]}"#, "")
@@ -243,12 +243,22 @@ final class WorkspaceAndSyncTests: XCTestCase {
         XCTAssertTrue(composed.ok)
         XCTAssertEqual(composed.diagnostics.first?.code, "info")
 
-        // Raw config active mode auto-routes compose -> composeRawKdlOverride.
+        // Raw config active mode auto-routes compose -> composeRawKdlOverride with secretsDir threaded.
         var rawActiveWS = ws
         rawActiveWS.activeConfigMode = "raw_config:raw_1"
         let rawComposed = try await bridge.compose(workspace: rawActiveWS, host: AppleHostConfig(platform: .desktopMacOS), secretsDir: "/tmp/s")
         XCTAssertTrue(rawComposed.ok)
-        XCTAssertEqual(rawComposed.warnings.first, "untrusted=true,dns=true")
+        XCTAssertEqual(rawComposed.warnings.first, "secrets=/tmp/s,untrusted=true,dns=true")
+
+        let directRaw = try await bridge.composeRawKdlOverride(
+            rawKdl: "schema-version 1\n",
+            host: AppleHostConfig(platform: .desktopMacOS),
+            secretsDir: "/var/secrets/nexus",
+            untrusted: false,
+            overrideDns: false
+        )
+        XCTAssertTrue(directRaw.ok)
+        XCTAssertEqual(directRaw.warnings.first, "secrets=/var/secrets/nexus,untrusted=false,dns=false")
 
         // Legacy schema_version=1 JSON must be rejected fail-closed.
         XCTAssertThrowsError(try WorkspaceDocument.decodeCanonicalJSON(#"{"schema_version":1,"revision":9,"profiles":[]}"#))

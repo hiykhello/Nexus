@@ -36,6 +36,7 @@ public typealias RefreshSubscriptionHook = @Sendable (
 public typealias ComposeRawKdlOverrideHook = @Sendable (
     _ rawKdl: String,
     _ hostJSON: String,
+    _ secretsDir: String,
     _ workspaceJSON: String,
     _ untrusted: Bool,
     _ overrideDns: Bool

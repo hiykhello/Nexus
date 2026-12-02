@@ -236,14 +236,14 @@ public struct ActionErrorBanner: View {
     public let message: String
     public let flush: Bool
     public let onRetry: (() -> Void)?
-    public let onDismiss: () -> Void
+    public let onDismiss: (() -> Void)?
     @Environment(\.nexusTheme) private var theme
 
     public init(
         message: String,
         flush: Bool = false,
         onRetry: (() -> Void)? = nil,
-        onDismiss: @escaping () -> Void
+        onDismiss: (() -> Void)? = nil
     ) {
         self.message = message
         self.flush = flush
@@ -266,12 +266,14 @@ public struct ActionErrorBanner: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
             }
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.caption2.weight(.semibold))
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("关闭错误提示")
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("关闭错误提示")
         }
         if flush {
             VStack(alignment: .leading, spacing: 8) {

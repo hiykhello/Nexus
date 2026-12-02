@@ -64,6 +64,10 @@ final class NexusAppModel {
             return _storedTunElevationMode
         }
         set {
+            guard !isStorageBlocked else {
+                actionErrorMessage = ClientStorageGuard.formatBlockedWriteMessage(storageErrorMessage ?? "")
+                return
+            }
             guard newValue != _storedTunElevationMode else { return }
             elevationSaveGeneration &+= 1
             withMutation(keyPath: \.tunElevationMode) { _storedTunElevationMode = newValue }
@@ -79,6 +83,8 @@ final class NexusAppModel {
     var daemonState: DaemonRegistrationState = .notRegistered
     var loginItemStatus: LoginItemStatus = .unsupported
     var statusSummary = "未连接"
+    var storageErrorMessage: String?
+    var isStorageBlocked: Bool { storageErrorMessage != nil }
     var actionErrorMessage: String?
     var statusSnapshot = StatusSnapshot()
     var pendingReloadRestartRequired = false

@@ -5,19 +5,32 @@ import NexusCoreBridge
 /// Workspace v2 entity CRUD, Routing Schemes, Raw Config (Settings -> Advanced only),
 /// and standardized macOS/iOS Storage & Path management actions for `NexusAppModel`.
 extension NexusAppModel {
-    private func saveWorkspaceDocument(_ next: WorkspaceDocument, successStatus: String? = nil) async {
+    private func ensureStorageWritable() -> Bool {
+        if let err = storageErrorMessage {
+            actionErrorMessage = ClientStorageGuard.formatBlockedWriteMessage(err)
+            return false
+        }
+        return true
+    }
+
+    @discardableResult
+    private func saveWorkspaceDocument(_ next: WorkspaceDocument, successStatus: String? = nil) async -> Bool {
+        guard ensureStorageWritable() else { return false }
         let store = WorkspaceStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
         do {
             workspace = try await store.save(next)
             actionErrorMessage = nil
             if let successStatus { statusSummary = successStatus }
             refreshStorageBreakdown()
+            return true
         } catch {
             actionErrorMessage = "保存失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            return false
         }
     }
 
     func persistGroupSelectedTarget(groupTag: String, memberTag: String) async {
+        guard ensureStorageWritable() else { return }
         let resolvedTargetId: String
         if let ob = workspace.outbounds.first(where: { $0.tag == memberTag || $0.id == memberTag }) {
             resolvedTargetId = ob.id
@@ -27,14 +40,22 @@ extension NexusAppModel {
             resolvedTargetId = memberTag
         }
         guard let idx = workspace.groups.firstIndex(where: { $0.tag == groupTag || $0.id == groupTag }) else { return }
-        workspace.groups[idx].selectedTarget = resolvedTargetId
+        let groupID = workspace.groups[idx].id
         let store = WorkspaceStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
-        try? await store.updateGroupSelectedTarget(groupIdOrTag: workspace.groups[idx].id, selectedTarget: resolvedTargetId)
+        do {
+            try await store.updateGroupSelectedTarget(groupIdOrTag: groupID, selectedTarget: resolvedTargetId)
+            if let currentIdx = workspace.groups.firstIndex(where: { $0.id == groupID }) {
+                workspace.groups[currentIdx].selectedTarget = resolvedTargetId
+            }
+        } catch {
+            actionErrorMessage = "保存失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+        }
     }
 
     // MARK: - Outbounds, Groups & Subscriptions
 
     func importShareLink(_ rawURI: String) async {
+        guard ensureStorageWritable() else { return }
         do {
             let parsed = try ShareLinkParser.parse(rawURI)
             let newID = WorkspaceStore.newOutboundID()
@@ -155,10 +176,11 @@ extension NexusAppModel {
     // MARK: - Routing Schemes & Simple DNS
 
     func selectRoutingScheme(_ id: String) async {
+        guard ensureStorageWritable() else { return }
         guard workspace.routingSchemes.contains(where: { $0.id == id }) else { return }
         var next = workspace
         next.activeRoutingSchemeId = id
-        await saveWorkspaceDocument(next)
+        guard await saveWorkspaceDocument(next) else { return }
         if outboundMode != "rule" {
             await setOutboundMode("rule")
         }
@@ -233,17 +255,19 @@ extension NexusAppModel {
     }
 
     func activateRawConfig(_ id: String) async {
+        guard ensureStorageWritable() else { return }
         guard workspace.rawConfigs.contains(where: { $0.id == id }) else { return }
         var next = workspace
         next.activeConfigMode = "raw_config:\(id)"
-        await saveWorkspaceDocument(next, successStatus: "已启用原始配置")
+        guard await saveWorkspaceDocument(next, successStatus: "已启用原始配置") else { return }
         if isRunning { await reloadConfig() }
     }
 
     func exitRawConfigMode() async {
+        guard ensureStorageWritable() else { return }
         var next = workspace
         next.activeConfigMode = "workspace"
-        await saveWorkspaceDocument(next, successStatus: "已恢复标准模式")
+        guard await saveWorkspaceDocument(next, successStatus: "已恢复标准模式") else { return }
         if isRunning { await reloadConfig() }
     }
 
@@ -263,6 +287,7 @@ extension NexusAppModel {
     }
 
     func compactDatabase() async {
+        guard ensureStorageWritable() else { return }
         do {
             try await clientDatabase.shrinkMemory()
             residentMemoryMiB = TunnelMemoryMonitor.currentResidentMemoryMiB()
@@ -319,8 +344,10 @@ extension NexusAppModel {
             nextHost.applyResolvedPaths(nextPaths)
             hostConfig = nextHost
             await loadWorkspaceState()
-            actionErrorMessage = nil
-            statusSummary = "路径已更新"
+            if !isStorageBlocked {
+                actionErrorMessage = nil
+                statusSummary = "路径已更新"
+            }
         } catch {
             actionErrorMessage = NexusDisplayCopy.friendlyErrorMessage(error)
         }
@@ -331,10 +358,12 @@ extension NexusAppModel {
     }
 
     func exportWorkspaceBackupJSON() -> String? {
-        try? workspace.encodeCanonicalJSON(pretty: true)
+        guard !isStorageBlocked else { return nil }
+        return try? workspace.encodeCanonicalJSON(pretty: true)
     }
 
     func importWorkspaceBackupJSON(_ rawJSON: String) async {
+        guard ensureStorageWritable() else { return }
         do {
             let decoded = try WorkspaceDocument.decodeCanonicalJSON(rawJSON)
             await saveWorkspaceDocument(decoded, successStatus: "备份已导入")

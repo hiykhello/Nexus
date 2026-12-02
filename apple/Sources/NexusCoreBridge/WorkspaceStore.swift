@@ -180,3 +180,69 @@ public actor WorkspaceStore {
         Int64(Date().timeIntervalSince1970 * 1000)
     }
 }
+
+public struct ClientStorageSnapshot: Sendable, Equatable {
+    public let workspace: WorkspaceDocument
+    public let hostConfig: AppleHostConfig
+    public let telemetry: TelemetryDocument
+
+    public init(workspace: WorkspaceDocument, hostConfig: AppleHostConfig, telemetry: TelemetryDocument) {
+        self.workspace = workspace
+        self.hostConfig = hostConfig
+        self.telemetry = telemetry
+    }
+}
+
+public enum ClientStorageLoadOutcome: Sendable, Equatable {
+    case ready(ClientStorageSnapshot)
+    case blocked(message: String)
+
+    public var isBlocked: Bool {
+        if case .blocked = self { return true }
+        return false
+    }
+
+    public var storageErrorMessage: String? {
+        if case .blocked(let message) = self { return message }
+        return nil
+    }
+}
+
+/// Fail-closed startup loader that surfaces DB schema/version errors instead of swallowing them.
+public enum ClientStorageGuard {
+    public static func loadOrBlock(
+        rootDirectory: URL,
+        database: NexusClientDatabase,
+        defaultPlatform: AppleHostPlatform
+    ) async -> ClientStorageLoadOutcome {
+        let wsStore = WorkspaceStore(rootDirectory: rootDirectory, database: database)
+        let hostStore = HostConfigStore(rootDirectory: rootDirectory, database: database)
+        do {
+            let workspace = try await wsStore.loadOrInit()
+            let hostConfig = try await hostStore.loadOrInit(defaultPlatform: defaultPlatform)
+            let telemetry = try await database.loadTelemetry()
+            return .ready(ClientStorageSnapshot(workspace: workspace, hostConfig: hostConfig, telemetry: telemetry))
+        } catch {
+            return .blocked(message: formatBlockedMessage(error))
+        }
+    }
+
+    public static func formatBlockedMessage(_ error: Error) -> String {
+        if let dbError = error as? NexusDatabaseError {
+            switch dbError {
+            case .unsupportedSchemaVersion(let ver):
+                return "数据版本不兼容（v\(ver)，需 v\(NexusClientDatabase.schemaVersion)），已禁止写入"
+            case .corruptSchema:
+                return "本地数据损坏或不完整，已禁止写入"
+            case .sqlite, .invalidUTF8, .encodingFailed:
+                return "本地存储异常，已禁止写入"
+            }
+        }
+        return "本地存储加载失败：\(NexusDisplayCopy.friendlyErrorMessage(error))，已禁止写入"
+    }
+
+    public static func formatBlockedWriteMessage(_ storageError: String) -> String {
+        let trimmed = storageError.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "存储已锁定，禁止写入" : "存储已锁定：\(trimmed)"
+    }
+}

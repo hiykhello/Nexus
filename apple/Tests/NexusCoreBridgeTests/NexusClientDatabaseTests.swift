@@ -284,11 +284,86 @@ final class NexusClientDatabaseTests: XCTestCase {
         }
     }
 
+    func testUserVersionZeroWithPreexistingTablesIncompleteV2AndStorageGuard() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // P3A-M2: user_version == 0 with existing tables must fail closed without stamping v2.
+        let partialV0URL = dir.appendingPathComponent("partial-v0.db")
+        try Self.executeRawSQLite(at: partialV0URL, sql: "CREATE TABLE legacy_profiles(id TEXT PRIMARY KEY); PRAGMA user_version = 0;")
+        do {
+            _ = try await NexusClientDatabase(dbURL: partialV0URL).loadWorkspace()
+            XCTFail("Expected corruptSchema for non-empty user_version=0 DB")
+        } catch let err as NexusDatabaseError {
+            guard case .corruptSchema = err else {
+                return XCTFail("Expected corruptSchema, got \(err)")
+            }
+        }
+        XCTAssertEqual(try Self.readRawUserVersion(at: partialV0URL), 0)
+
+        // P3A-M2: user_version == 2 missing required tables must fail closed.
+        let incompleteV2URL = dir.appendingPathComponent("incomplete-v2.db")
+        try Self.executeRawSQLite(at: incompleteV2URL, sql: "CREATE TABLE workspace_meta(key TEXT PRIMARY KEY, value_json TEXT NOT NULL); PRAGMA user_version = 2;")
+        do {
+            _ = try await NexusClientDatabase(dbURL: incompleteV2URL).loadWorkspace()
+            XCTFail("Expected corruptSchema for incomplete v2 DB")
+        } catch let err as NexusDatabaseError {
+            guard case .corruptSchema = err else {
+                return XCTFail("Expected corruptSchema, got \(err)")
+            }
+        }
+
+        // P3A-M9: ClientStorageGuard must surface DB errors explicitly instead of swallowing via try?.
+        let v1URL = dir.appendingPathComponent("v1-blocked.db")
+        try Self.createDatabaseWithUserVersion(at: v1URL, version: 1)
+        let blockedV1 = await ClientStorageGuard.loadOrBlock(
+            rootDirectory: dir,
+            database: NexusClientDatabase(dbURL: v1URL),
+            defaultPlatform: .desktopMacOS
+        )
+        XCTAssertTrue(blockedV1.isBlocked)
+        XCTAssertTrue(blockedV1.storageErrorMessage?.contains("v1") == true)
+
+        let blockedPartial = await ClientStorageGuard.loadOrBlock(
+            rootDirectory: dir,
+            database: NexusClientDatabase(dbURL: partialV0URL),
+            defaultPlatform: .desktopMacOS
+        )
+        XCTAssertTrue(blockedPartial.isBlocked)
+        XCTAssertNotNil(blockedPartial.storageErrorMessage)
+
+        let freshDir = dir.appendingPathComponent("fresh-ok", isDirectory: true)
+        try FileManager.default.createDirectory(at: freshDir, withIntermediateDirectories: true)
+        let ready = await ClientStorageGuard.loadOrBlock(
+            rootDirectory: freshDir,
+            database: NexusClientDatabase(rootDirectory: freshDir),
+            defaultPlatform: .desktopMacOS
+        )
+        XCTAssertFalse(ready.isBlocked)
+        XCTAssertNil(ready.storageErrorMessage)
+    }
+
     private static func createDatabaseWithUserVersion(at url: URL, version: Int32) throws {
+        try executeRawSQLite(at: url, sql: "PRAGMA user_version = \(version);")
+    }
+
+    private static func executeRawSQLite(at url: URL, sql: String) throws {
         var rawDB: OpaquePointer?
         XCTAssertEqual(sqlite3_open_v2(url.path, &rawDB, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil), SQLITE_OK)
         let opened = try XCTUnwrap(rawDB)
         defer { sqlite3_close_v2(opened) }
-        XCTAssertEqual(sqlite3_exec(opened, "PRAGMA user_version = \(version);", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(opened, sql, nil, nil, nil), SQLITE_OK)
+    }
+
+    private static func readRawUserVersion(at url: URL) throws -> Int32 {
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(url.path, &rawDB, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        let opened = try XCTUnwrap(rawDB)
+        defer { sqlite3_close_v2(opened) }
+        var stmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(opened, "PRAGMA user_version;", -1, &stmt, nil), SQLITE_OK)
+        defer { sqlite3_finalize(stmt) }
+        XCTAssertEqual(sqlite3_step(stmt), SQLITE_ROW)
+        return sqlite3_column_int(stmt, 0)
     }
 }

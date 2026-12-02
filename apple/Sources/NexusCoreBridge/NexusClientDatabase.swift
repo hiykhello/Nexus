@@ -361,14 +361,33 @@ public actor NexusClientDatabase {
             if currentVersion == 0 {
                 try SQLiteCore.executeRaw(ptr, sql: "BEGIN IMMEDIATE;")
                 do {
-                    try SQLiteCore.executeRaw(ptr, sql: SQLiteSchemaV2.freshInstallSQL)
-                    try SQLiteCore.executeRaw(ptr, sql: "COMMIT;")
+                    let recheckedVersion = try SQLiteCore.readInt32Pragma(ptr, sql: "PRAGMA user_version;")
+                    if recheckedVersion == 0 {
+                        let existingObjects = try SQLiteCore.readInt64Scalar(
+                            ptr,
+                            sql: "SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%';"
+                        )
+                        guard existingObjects == 0 else {
+                            throw NexusDatabaseError.corruptSchema(
+                                "user_version=0 database already contains \(existingObjects) schema object(s)"
+                            )
+                        }
+                        try SQLiteCore.executeRaw(ptr, sql: SQLiteSchemaV2.freshInstallSQL)
+                        try SQLiteCore.executeRaw(ptr, sql: "COMMIT;")
+                    } else if recheckedVersion != Self.schemaVersion {
+                        throw NexusDatabaseError.unsupportedSchemaVersion(recheckedVersion)
+                    } else {
+                        try SQLiteCore.executeRaw(ptr, sql: "COMMIT;")
+                    }
                 } catch {
                     _ = sqlite3_exec(ptr, "ROLLBACK;", nil, nil, nil)
                     throw error
                 }
+                try Self.verifyV2SchemaTables(ptr)
             } else if currentVersion != Self.schemaVersion {
                 throw NexusDatabaseError.unsupportedSchemaVersion(currentVersion)
+            } else {
+                try Self.verifyV2SchemaTables(ptr)
             }
             SQLiteCore.enforceFilePermissions0600(at: dbURL)
         } catch {
@@ -376,6 +395,26 @@ public actor NexusClientDatabase {
             throw error
         }
         return ptr
+    }
+
+    private static func verifyV2SchemaTables(_ db: OpaquePointer) throws {
+        let stmt = try SQLiteCore.prepare(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table';")
+        defer { sqlite3_finalize(stmt) }
+        var existing: Set<String> = []
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                existing.insert(SQLiteCore.columnText(stmt, index: 0))
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                throw NexusDatabaseError.sqlite(code: rc, message: SQLiteCore.lastErrorMessage(db))
+            }
+        }
+        let missing = SQLiteSchemaV2.requiredTables.filter { !existing.contains($0) }
+        if !missing.isEmpty {
+            throw NexusDatabaseError.corruptSchema("missing v2 tables: \(missing.joined(separator: ", "))")
+        }
     }
 
     private func withReadTransaction<T>(_ body: (OpaquePointer) throws -> T) throws -> T {

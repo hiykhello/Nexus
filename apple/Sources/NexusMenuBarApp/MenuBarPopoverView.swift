@@ -15,6 +15,14 @@ struct MenuBarPopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             headerSection
+            if let storageErr = model.storageErrorMessage, !storageErr.isEmpty {
+                ActionErrorBanner(
+                    message: storageErr,
+                    flush: false,
+                    onRetry: { Task { await model.loadWorkspaceState() } },
+                    onDismiss: nil
+                )
+            }
             if let rawConfig = model.workspace.activeRawConfig {
                 RawConfigActiveBanner(
                     configName: rawConfig.name.isEmpty ? rawConfig.id : rawConfig.name,
@@ -28,7 +36,7 @@ struct MenuBarPopoverView: View {
                 activeExit: model.activeExitDisplayName,
                 activeRttMs: model.activeGroupRttMs
             )
-            if let err = model.actionErrorMessage, !err.isEmpty {
+            if let err = model.actionErrorMessage, !err.isEmpty, err != model.storageErrorMessage {
                 ActionErrorBanner(
                     message: err,
                     flush: false,

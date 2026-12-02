@@ -6,80 +6,6 @@ public enum AppleHostPlatform: String, Codable, Sendable, Equatable, CaseIterabl
     case iOS = "ios"
 }
 
-/// Canonical multi-inbound host definition matching `src/provider/workspace_types.cppm::HostInboundConfig`.
-public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable {
-    public var id: String { tag }
-    public var tag: String
-    public var type: String
-    public var enabled: Bool
-    public var listen: String
-    public var allowLan: Bool
-    public var username: String
-    public var password: String
-    public var interfaceName: String
-    public var deviceMode: String
-    public var mtu: Int
-    public var inet4Address: String
-    public var inet6Address: String
-    public var autoRoute: Bool
-    public var strictRoute: Bool
-    public var routeExcludePrivate: Bool
-    public var routeExclude: [String]
-    public var endpointIndependentNat: Bool?
-
-    enum CodingKeys: String, CodingKey {
-        case tag, type, enabled, listen, username, password, mtu
-        case allowLan = "allow_lan"
-        case interfaceName = "interface_name"
-        case deviceMode = "device_mode"
-        case inet4Address = "inet4_address"
-        case inet6Address = "inet6_address"
-        case autoRoute = "auto_route"
-        case strictRoute = "strict_route"
-        case routeExcludePrivate = "route_exclude_private"
-        case routeExclude = "route_exclude"
-        case endpointIndependentNat = "endpoint_independent_nat"
-    }
-
-    public init(
-        tag: String,
-        type: String,
-        enabled: Bool = true,
-        listen: String = "",
-        allowLan: Bool = false,
-        username: String = "",
-        password: String = "",
-        interfaceName: String = "",
-        deviceMode: String = "",
-        mtu: Int = 1500,
-        inet4Address: String = "",
-        inet6Address: String = "",
-        autoRoute: Bool = false,
-        strictRoute: Bool = false,
-        routeExcludePrivate: Bool = true,
-        routeExclude: [String] = [],
-        endpointIndependentNat: Bool? = nil
-    ) {
-        self.tag = tag
-        self.type = type
-        self.enabled = enabled
-        self.listen = listen
-        self.allowLan = allowLan
-        self.username = username
-        self.password = password
-        self.interfaceName = interfaceName
-        self.deviceMode = deviceMode
-        self.mtu = mtu
-        self.inet4Address = inet4Address
-        self.inet6Address = inet6Address
-        self.autoRoute = autoRoute
-        self.strictRoute = strictRoute
-        self.routeExcludePrivate = routeExcludePrivate
-        self.routeExclude = routeExclude
-        self.endpointIndependentNat = endpointIndependentNat
-    }
-}
-
 /// Layer 3 macOS desktop host inbound/TUN adapter block matching `DesktopHostConfig` in Core.
 public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
     public var enableMixed: Bool
@@ -394,33 +320,39 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
                 mtu: AppleTunnelProfile.maxSafeMtu, endpointIndependentNat: false
             )]
         }
+        func makeProxyInbound(tag: String, type: String, listen: String, allowLan: Bool) -> AppleHostInboundConfig {
+            let attachAuth = AppleHostInboundValidation.shouldAttachLanAuth(
+                tag: tag,
+                listen: listen,
+                allowLan: allowLan,
+                username: desktop.lanUsername,
+                password: desktop.lanPassword
+            )
+            return AppleHostInboundConfig(
+                tag: tag,
+                type: type,
+                enabled: true,
+                listen: listen,
+                allowLan: allowLan,
+                username: attachAuth ? desktop.lanUsername : "",
+                password: attachAuth ? desktop.lanPassword : ""
+            )
+        }
         var out: [AppleHostInboundConfig] = []
         if desktop.enableMixed && !desktop.mixedListen.isEmpty {
-            out.append(AppleHostInboundConfig(
-                tag: "mixed-in", type: "mixed", enabled: true, listen: desktop.mixedListen,
-                allowLan: desktop.allowLan, username: desktop.lanUsername, password: desktop.lanPassword
-            ))
+            out.append(makeProxyInbound(tag: "mixed-in", type: "mixed", listen: desktop.mixedListen, allowLan: desktop.allowLan))
         }
         if desktop.enableHttp && !desktop.httpListen.isEmpty {
-            out.append(AppleHostInboundConfig(
-                tag: "http-in", type: "http", enabled: true, listen: desktop.httpListen,
-                allowLan: desktop.allowLan, username: desktop.lanUsername, password: desktop.lanPassword
-            ))
+            out.append(makeProxyInbound(tag: "http-in", type: "http", listen: desktop.httpListen, allowLan: desktop.allowLan))
         }
         if desktop.enableSocks && !desktop.socksListen.isEmpty {
-            out.append(AppleHostInboundConfig(
-                tag: "socks-in", type: "socks5", enabled: true, listen: desktop.socksListen,
-                allowLan: desktop.allowLan, username: desktop.lanUsername, password: desktop.lanPassword
-            ))
+            out.append(makeProxyInbound(tag: "socks-in", type: "socks5", listen: desktop.socksListen, allowLan: desktop.allowLan))
         }
         if !desktop.enableSocks && !desktop.secondLocalListen.isEmpty {
-            out.append(AppleHostInboundConfig(tag: "local-in-2", type: "mixed", enabled: true, listen: desktop.secondLocalListen))
+            out.append(makeProxyInbound(tag: "local-in-2", type: "mixed", listen: desktop.secondLocalListen, allowLan: false))
         }
         if !desktop.lanListen.isEmpty {
-            out.append(AppleHostInboundConfig(
-                tag: "lan-in", type: "mixed", enabled: true, listen: desktop.lanListen,
-                username: desktop.lanUsername, password: desktop.lanPassword
-            ))
+            out.append(makeProxyInbound(tag: "lan-in", type: "mixed", listen: desktop.lanListen, allowLan: false))
         }
         if desktop.enableTun {
             out.append(AppleHostInboundConfig(

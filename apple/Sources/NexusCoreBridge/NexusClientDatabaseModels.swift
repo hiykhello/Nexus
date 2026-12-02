@@ -4,6 +4,7 @@ import SQLite3
 public enum NexusDatabaseError: Error, LocalizedError, Equatable, Sendable {
     case sqlite(code: Int32, message: String)
     case unsupportedSchemaVersion(Int32)
+    case corruptSchema(String)
     case invalidUTF8
     case encodingFailed(String)
 
@@ -13,6 +14,8 @@ public enum NexusDatabaseError: Error, LocalizedError, Equatable, Sendable {
             return "SQLite error (\(code)): \(message)"
         case .unsupportedSchemaVersion(let version):
             return "Unsupported database schema version: \(version)"
+        case .corruptSchema(let detail):
+            return "Corrupt or incomplete database schema: \(detail)"
         case .invalidUTF8:
             return "Failed to convert database payload to UTF-8"
         case .encodingFailed(let detail):
@@ -271,6 +274,19 @@ internal enum SQLiteSchemaV2 {
         value_json TEXT NOT NULL
     );
     """
+
+    static let requiredTables: [String] = [
+        "subscriptions",
+        "outbounds",
+        "outbound_payloads",
+        "groups",
+        "routing_schemes",
+        "raw_configs",
+        "workspace_meta",
+        "node_telemetry",
+        "traffic_ledger",
+        "host_kv",
+    ]
 
     static let freshInstallSQL = tablesDDL + "\nPRAGMA user_version = 2;\n"
 }

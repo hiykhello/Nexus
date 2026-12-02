@@ -22,6 +22,7 @@ public actor WorkspaceComposerBridge {
             return try composeRawKdlOverride(
                 rawKdl: rawConfig.kdl,
                 host: host,
+                secretsDir: secretsDir,
                 workspace: rawConfig.overrideDns ? workspace : nil,
                 untrusted: rawConfig.untrusted,
                 overrideDns: rawConfig.overrideDns
@@ -66,6 +67,7 @@ public actor WorkspaceComposerBridge {
     public func composeRawKdlOverride(
         rawKdl: String,
         host: AppleHostConfig,
+        secretsDir: String,
         workspace: WorkspaceDocument? = nil,
         untrusted: Bool = false,
         overrideDns: Bool = false
@@ -75,7 +77,7 @@ public actor WorkspaceComposerBridge {
         }
         let hostJSON = try host.encodeCoreCanonicalJSON(pretty: false)
         let wsJSON = try workspace?.encodeCanonicalJSON(pretty: false) ?? ""
-        let raw = hook(rawKdl, hostJSON, wsJSON, untrusted, overrideDns)
+        let raw = hook(rawKdl, hostJSON, secretsDir, wsJSON, untrusted, overrideDns)
         guard !raw.resultJSON.isEmpty else {
             throw WorkspaceBridgeError.coreRejected(code: raw.code, message: raw.errorMessage)
         }

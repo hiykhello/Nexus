@@ -70,6 +70,16 @@ public enum NexusDisplayCopy {
     }
 
     public static func friendlyErrorMessage(_ error: Error) -> String {
+        if let dbError = error as? NexusDatabaseError {
+            switch dbError {
+            case .unsupportedSchemaVersion(let ver):
+                return "数据版本不兼容（v\(ver)，需 v\(NexusClientDatabase.schemaVersion)）"
+            case .corruptSchema:
+                return "本地数据损坏或不完整"
+            case .sqlite, .invalidUTF8, .encodingFailed:
+                return "本地存储读写失败"
+            }
+        }
         if let httpError = error as? HttpControlError {
             switch httpError {
             case .invalidURL:

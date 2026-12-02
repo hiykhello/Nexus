@@ -4,6 +4,7 @@ public enum WebDavSyncError: Error, LocalizedError, Equatable, Sendable {
     case invalidEndpointURL(String)
     case insecureEndpoint(String)
     case invalidRemoteFileName(String)
+    case unsupportedLegacyTarget(String)
     case unsafeCredentialCharacters
     case missingCredentials(String)
     case invalidResponse
@@ -16,6 +17,7 @@ public enum WebDavSyncError: Error, LocalizedError, Equatable, Sendable {
         case .invalidEndpointURL(let url): return "WebDAV 地址无效：\(url)"
         case .insecureEndpoint(let url): return "仅允许 HTTPS：\(url)"
         case .invalidRemoteFileName(let name): return "远端文件名无效：\(name)"
+        case .unsupportedLegacyTarget(let target): return "不支持旧版同步目标：\(target)"
         case .unsafeCredentialCharacters: return "凭据含非法控制字符"
         case .missingCredentials(let field): return "缺少同步凭据：\(field)"
         case .invalidResponse: return "WebDAV 响应无效"
@@ -169,10 +171,26 @@ public actor WebDavSyncClient {
         ownedSession?.finishTasksAndInvalidate()
     }
 
+    private static func isLegacyV1BlobName(_ raw: String) -> Bool {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "nexus-workspace-v1.enc"
+    }
+
     public static func validateEndpointURL(_ raw: String) throws -> URL {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), !host.isEmpty else {
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = comps.scheme?.lowercased(),
+              let host = comps.host?.lowercased(),
+              !host.isEmpty
+        else {
             throw WebDavSyncError.invalidEndpointURL(raw)
+        }
+        var cleanPath = comps.path
+        while cleanPath.hasSuffix("/") { cleanPath.removeLast() }
+        let lastSeg = cleanPath.split(separator: "/").last.map(String.init) ?? ""
+        if isLegacyV1BlobName(lastSeg) {
+            throw WebDavSyncError.unsupportedLegacyTarget(lastSeg)
         }
         if scheme == "https" {
             return url
@@ -190,21 +208,49 @@ public actor WebDavSyncClient {
     public static func resolveRemoteFileURL(endpointURL: String, fileName: String) throws -> (collection: URL, file: URL) {
         let base = try validateEndpointURL(endpointURL)
         let name = fileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isLegacyV1BlobName(name) {
+            throw WebDavSyncError.unsupportedLegacyTarget(name)
+        }
         guard !name.isEmpty,
               name != ".",
               !name.contains("/"),
               !name.contains("\\"),
               !name.contains(".."),
+              !name.contains("?"),
+              !name.contains("#"),
               !name.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F })
         else {
             throw WebDavSyncError.invalidRemoteFileName(fileName)
         }
-        let baseStr = base.absoluteString
-        let collectionStr = baseStr.hasSuffix("/") ? baseStr : baseStr + "/"
-        guard let collection = URL(string: collectionStr) else {
+        guard var fileComps = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
             throw WebDavSyncError.invalidEndpointURL(endpointURL)
         }
-        return (collection, collection.appendingPathComponent(name, isDirectory: false))
+        fileComps.fragment = nil
+        var collectionComps = fileComps
+
+        let rawPath = fileComps.path
+        let lastSeg = rawPath.split(separator: "/").last.map(String.init) ?? ""
+        if !rawPath.hasSuffix("/") && lastSeg.lowercased().hasSuffix(".enc") {
+            let parentEnd = rawPath.lastIndex(of: "/")
+            let parentPath = parentEnd.map { String(rawPath[...$0]) } ?? "/"
+            collectionComps.path = parentPath.isEmpty ? "/" : parentPath
+        } else {
+            let dirPath: String
+            if rawPath.isEmpty {
+                dirPath = "/"
+            } else if rawPath.hasSuffix("/") {
+                dirPath = rawPath
+            } else {
+                dirPath = rawPath + "/"
+            }
+            collectionComps.path = dirPath
+            fileComps.path = dirPath + name
+        }
+
+        guard let collection = collectionComps.url, let file = fileComps.url else {
+            throw WebDavSyncError.invalidEndpointURL(endpointURL)
+        }
+        return (collection, file)
     }
 
     public func headRemote(config: WebDavSyncConfig, webDavPassword: String) async throws -> WebDavRemoteProbe {

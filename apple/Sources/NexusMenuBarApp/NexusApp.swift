@@ -147,6 +147,15 @@ private struct AdaptiveMobileRootView: View {
     @ViewBuilder
     private func mobileSectionContainer(_ tab: AppSection) -> some View {
         VStack(spacing: 0) {
+            if let storageErr = model.storageErrorMessage, !storageErr.isEmpty {
+                ActionErrorBanner(
+                    message: storageErr,
+                    flush: false,
+                    onRetry: { Task { await model.loadWorkspaceState() } },
+                    onDismiss: nil
+                )
+                .padding([.horizontal, .top])
+            }
             if let rawConfig = model.workspace.activeRawConfig {
                 RawConfigActiveBanner(
                     configName: rawConfig.name.isEmpty ? rawConfig.id : rawConfig.name,
@@ -156,7 +165,8 @@ private struct AdaptiveMobileRootView: View {
             }
             if tab != .overview && tab != .settings,
                let err = model.actionErrorMessage,
-               !err.isEmpty {
+               !err.isEmpty,
+               err != model.storageErrorMessage {
                 ActionErrorBanner(
                     message: err,
                     flush: false,
@@ -195,7 +205,7 @@ private struct AdaptiveMobileRootView: View {
                         restartReasons: model.effectiveRestartReasons,
                         components: model.runtimeComponents,
                         cacheActionMessage: model.cacheActionMessage,
-                        actionErrorMessage: model.actionErrorMessage,
+                        actionErrorMessage: model.actionErrorMessage == model.storageErrorMessage ? nil : model.actionErrorMessage,
                         showPrimaryRefreshActions: false,
                         onSelectMode: { mode in Task { await model.setOutboundMode(mode) } },
                         onSelectRoutingScheme: { id in Task { await model.selectRoutingScheme(id) } },

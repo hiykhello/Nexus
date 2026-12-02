@@ -62,7 +62,7 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 10) {
-                if let err = model.actionErrorMessage, !err.isEmpty {
+                if let err = model.storageErrorMessage ?? model.actionErrorMessage, !err.isEmpty {
                     Label(err, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(theme.warning)
@@ -85,6 +85,7 @@ struct SettingsView: View {
                     Task { await model.saveHostConfig() }
                 }
                 .buttonStyle(NexusProminentButtonStyle())
+                .disabled(model.isStorageBlocked)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)

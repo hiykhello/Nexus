@@ -156,6 +156,7 @@ struct SettingsStorageSection: View {
                 Task { await model.compactDatabase() }
             }
             .buttonStyle(.bordered)
+            .disabled(model.isStorageBlocked)
             Button(showBackupCopied ? "已复制备份" : "导出备份") {
                 if let json = model.exportWorkspaceBackupJSON() {
                     NexusByteFormat.copyToClipboard(json)
@@ -163,11 +164,13 @@ struct SettingsStorageSection: View {
                 }
             }
             .buttonStyle(.bordered)
+            .disabled(model.isStorageBlocked)
             Button("导入备份") {
                 backupJSONInput = ""
                 showImportBackupSheet = true
             }
             .buttonStyle(.bordered)
+            .disabled(model.isStorageBlocked)
         }
     }
 

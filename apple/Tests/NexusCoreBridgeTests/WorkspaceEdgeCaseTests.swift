@@ -133,7 +133,7 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
             requestReload: {},
             isRunning: { false },
             refreshSubscription: { _, _, _, _, _ in (-2, #"{"ok":true,"workspace_json":"{}"}"#, "refresh rc=-2") },
-            composeRawKdlOverride: { _, _, _, _, _ in (-2, #"{"ok":true,"kdl":""}"#, "raw rc=-2") },
+            composeRawKdlOverride: { _, _, _, _, _, _ in (-2, #"{"ok":true,"kdl":""}"#, "raw rc=-2") },
             exportShare: { _, _ in (-2, #"{"ok":true,"uri":"nexus://share/v1/abc","exported_count":1,"warnings":[],"errors":[]}"#, "forced failure") },
             importShare: { _, _, _ in (-2, #"{"ok":false,"imported_ids":[],"warnings":[],"errors":[],"workspace_json":""}"#, "empty errors") },
             sealSync: { _, _, _ in (-1, #"{"ok":true,"revision":1,"updated_at_ms":0,"envelope_sha256":"","warnings":[],"errors":[],"envelope_json":"{}"}"#, "seal rc=-1") },
@@ -161,7 +161,7 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
             XCTAssertEqual(code, -2)
         }
         do {
-            _ = try await bridge.composeRawKdlOverride(rawKdl: "", host: AppleHostConfig())
+            _ = try await bridge.composeRawKdlOverride(rawKdl: "", host: AppleHostConfig(), secretsDir: "/tmp/s")
             XCTFail("Expected coreRejected")
         } catch WorkspaceBridgeError.coreRejected(let code, _) {
             XCTAssertEqual(code, -2)
@@ -220,5 +220,160 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
         XCTAssertEqual(subDoc.subscriptions.first?.moreUrls, ["https://ok.example.com/sub"])
         XCTAssertEqual(subDoc.subscriptions.first?.usage.webPageUrl, "")
         XCTAssertEqual(subDoc.subscriptions.first?.usage.supportUrl, "tg://resolve?domain=ok")
+    }
+
+    func testHostInboundsLoopbackAuthGuardAndExplicitRoundTrip() throws {
+        // P3A-M1: loopback listeners MUST NOT receive LAN credentials when allow_lan == false.
+        let loopbackHost = AppleHostConfig(
+            platform: .desktopMacOS,
+            desktop: AppleDesktopHostSection(
+                enableMixed: true,
+                mixedListen: "127.0.0.1:7890",
+                enableSocks: true,
+                socksListen: "localhost:10808",
+                enableHttp: true,
+                httpListen: "[::1]:10809",
+                allowLan: false,
+                lanUsername: "lanuser",
+                lanPassword: "lan-secret-password"
+            )
+        )
+        let loopbackInbounds = loopbackHost.canonicalInbounds()
+        XCTAssertEqual(loopbackInbounds.count, 3)
+        for inbound in loopbackInbounds {
+            XCTAssertEqual(inbound.username, "", "Loopback inbound \(inbound.tag) must not attach username")
+            XCTAssertEqual(inbound.password, "", "Loopback inbound \(inbound.tag) must not attach password")
+        }
+        let loopbackJSON = try loopbackHost.encodeCoreCanonicalJSON(pretty: false)
+        XCTAssertFalse(loopbackJSON.contains("\"username\":\"lanuser\""))
+        XCTAssertFalse(loopbackJSON.contains("\"password\":\"lan-secret-password\""))
+
+        // allow_lan == true widens loopback in Core -> credentials MUST be attached.
+        var lanAllowed = loopbackHost
+        lanAllowed.desktop.allowLan = true
+        for inbound in lanAllowed.canonicalInbounds() {
+            XCTAssertEqual(inbound.username, "lanuser")
+            XCTAssertEqual(inbound.password, "lan-secret-password")
+        }
+
+        // Non-loopback listen or dedicated lan-in tag MUST attach credentials even when allow_lan == false.
+        let nonLoopbackHost = AppleHostConfig(
+            platform: .desktopMacOS,
+            desktop: AppleDesktopHostSection(
+                enableMixed: true,
+                mixedListen: "0.0.0.0:7890",
+                enableSocks: false,
+                secondLocalListen: "127.0.0.1:10808",
+                allowLan: false,
+                lanListen: "0.0.0.0:7891",
+                lanUsername: "lanuser",
+                lanPassword: "lan-secret-password"
+            )
+        )
+        let byTag = Dictionary(uniqueKeysWithValues: nonLoopbackHost.canonicalInbounds().map { ($0.tag, $0) })
+        XCTAssertEqual(byTag["mixed-in"]?.username, "lanuser")
+        XCTAssertEqual(byTag["mixed-in"]?.password, "lan-secret-password")
+        XCTAssertEqual(byTag["lan-in"]?.username, "lanuser")
+        XCTAssertEqual(byTag["lan-in"]?.password, "lan-secret-password")
+        XCTAssertEqual(byTag["local-in-2"]?.username, "")
+        XCTAssertEqual(byTag["local-in-2"]?.password, "")
+
+        // P3A-M4: Core-valid minimal inbounds[] with omitted optional fields decode with defaults and round-trip.
+        let minimalInboundsJSON = Data("""
+        {
+          "schema_version": 2,
+          "platform": "desktop-macos",
+          "inbounds": [
+            {"tag": "custom-mix", "type": "mixed", "listen": "127.0.0.1:7895"},
+            {"tag": "tun-in", "type": "tun", "device_mode": "bridge", "endpoint_independent_nat": false}
+          ]
+        }
+        """.utf8)
+        let decodedHost = try JSONDecoder().decode(AppleHostConfig.self, from: minimalInboundsJSON)
+        XCTAssertEqual(decodedHost.inbounds.count, 2)
+        XCTAssertEqual(decodedHost.inbounds[0].tag, "custom-mix")
+        XCTAssertTrue(decodedHost.inbounds[0].enabled)
+        XCTAssertFalse(decodedHost.inbounds[0].allowLan)
+        XCTAssertEqual(decodedHost.inbounds[0].mtu, 1500)
+        XCTAssertTrue(decodedHost.inbounds[0].routeExcludePrivate)
+        XCTAssertEqual(decodedHost.inbounds[1].deviceMode, "bridge")
+        XCTAssertEqual(decodedHost.inbounds[1].endpointIndependentNat, false)
+
+        let roundTrippedJSON = try decodedHost.encodeCanonicalJSON(pretty: false)
+        let roundTrippedHost = try JSONDecoder().decode(AppleHostConfig.self, from: Data(roundTrippedJSON.utf8))
+        XCTAssertEqual(roundTrippedHost.inbounds, decodedHost.inbounds)
+
+        // Reject negative/out-of-range mtu, invalid listen ports, and missing type.
+        let invalidPayloads = [
+            #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","mtu":-1}]}"#,
+            #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","mtu":70000}]}"#,
+            #"{"schema_version":2,"inbounds":[{"tag":"a","type":"mixed","listen":"127.0.0.1:0"}]}"#,
+            #"{"schema_version":2,"inbounds":[{"tag":"a","type":"mixed","listen":"127.0.0.1:65536"}]}"#,
+            #"{"schema_version":2,"inbounds":[{"tag":"a","type":"mixed","listen":"127.0.0.1:abc"}]}"#,
+            #"{"schema_version":2,"inbounds":[{"tag":"a","type":"mixed","listen":":7890"}]}"#,
+            #"{"schema_version":2,"inbounds":[{"tag":"a","listen":"127.0.0.1:7890"}]}"#,
+        ]
+        for payload in invalidPayloads {
+            XCTAssertThrowsError(
+                try JSONDecoder().decode(AppleHostConfig.self, from: Data(payload.utf8)),
+                "Expected decode failure for: \(payload)"
+            )
+        }
+    }
+
+    func testStrictWorkspaceSchemaVersionAndWebDavLegacyRejection() throws {
+        // P3A-M5: strictly require explicit integer schema_version == 2.
+        let invalidWorkspaces = [
+            #"{}"#,
+            #"{"revision":1}"#,
+            #"{"nested":{"schema_version":2}}"#,
+            #"{"schema_version":null}"#,
+            #"{"schema_version":"2"}"#,
+            #"{"schema_version":true}"#,
+            #"{"schema_version":2.0}"#,
+            #"{"schema_version":2.5}"#,
+            #"{"schema_version":2e0}"#,
+            #"{"schema_version":1}"#,
+            #"{"schema_version":3}"#,
+        ]
+        for raw in invalidWorkspaces {
+            XCTAssertThrowsError(
+                try WorkspaceDocument.decodeCanonicalJSON(raw),
+                "Expected strict schema_version rejection for: \(raw)"
+            )
+        }
+        let validDoc = try WorkspaceDocument.decodeCanonicalJSON(#"{"schema_version":2,"revision":4}"#)
+        XCTAssertEqual(validDoc.schemaVersion, 2)
+        XCTAssertEqual(validDoc.revision, 4)
+
+        // P3A-M6: reject explicit nexus-workspace-v1.enc paths & filenames fail-closed.
+        let legacyConfigs = [
+            WebDavSyncConfig(endpointURL: "https://dav.example.com/nexus/", remoteFileName: "nexus-workspace-v1.enc"),
+            WebDavSyncConfig(endpointURL: "https://dav.example.com/nexus/", remoteFileName: "NEXUS-WORKSPACE-V1.ENC"),
+            WebDavSyncConfig(endpointURL: "https://dav.example.com/nexus/nexus-workspace-v1.enc"),
+            WebDavSyncConfig(endpointURL: "https://dav.example.com/nexus/NEXUS-WORKSPACE-V1.ENC?token=abc"),
+        ]
+        for cfg in legacyConfigs {
+            XCTAssertThrowsError(try WebDavSyncClient.resolveRemoteFileURL(config: cfg)) { err in
+                guard case WebDavSyncError.unsupportedLegacyTarget = err else {
+                    return XCTFail("Expected unsupportedLegacyTarget, got \(err)")
+                }
+            }
+        }
+
+        // Preserve ?query on directory and explicit v2 file URLs.
+        let (dirCol, dirFile) = try WebDavSyncClient.resolveRemoteFileURL(
+            endpointURL: "https://dav.example.com/nexus?token=xyz",
+            fileName: WorkspaceDocument.syncBlobNameV2
+        )
+        XCTAssertEqual(dirCol.absoluteString, "https://dav.example.com/nexus/?token=xyz")
+        XCTAssertEqual(dirFile.absoluteString, "https://dav.example.com/nexus/nexus-workspace-v2.enc?token=xyz")
+
+        let (explicitCol, explicitFile) = try WebDavSyncClient.resolveRemoteFileURL(
+            endpointURL: "https://dav.example.com/nexus/nexus-workspace-v2.enc?token=xyz#frag",
+            fileName: WorkspaceDocument.syncBlobNameV2
+        )
+        XCTAssertEqual(explicitCol.absoluteString, "https://dav.example.com/nexus/?token=xyz")
+        XCTAssertEqual(explicitFile.absoluteString, "https://dav.example.com/nexus/nexus-workspace-v2.enc?token=xyz")
     }
 }
