@@ -121,50 +121,6 @@ sources = ["session_splice_stub.cpp", "socket_uid_platform.cpp", "process_owner_
 [targets.relay-runtime]
 kind = "lib"
 
-[[build.flags]]
-glob = "session.cpp"
-cxxflags = ["-O3"]
-
-[[build.flags]]
-glob = "session_direct_relay.cpp"
-cxxflags = ["-O3"]
-
-[[build.flags]]
-glob = "session_splice_linux.cpp"
-cxxflags = ["-O3"]
-
-[[build.flags]]
-glob = "session_http.cpp"
-cxxflags = ["-O3"]
-
-[[build.flags]]
-glob = "tcp_listener.cpp"
-cxxflags = ["-O3"]
-
-[[build.flags]]
-glob = "shadowsocks.cpp"
-cxxflags = ["-O3"]
-
-[[build.flags]]
-glob = "shadowsocks_inbound.cpp"
-cxxflags = ["-O3"]
-
-[[build.flags]]
-glob = "trojan.cpp"
-cxxflags = ["-O3"]
-
-[[build.flags]]
-glob = "trojan_inbound.cpp"
-cxxflags = ["-O3"]
-
-[[build.flags]]
-glob = "vless.cpp"
-cxxflags = ["-O3"]
-
-[[build.flags]]
-glob = "vless_inbound.cpp"
-cxxflags = ["-O3"]
-
 [targets.dns-lifetime-fault]
 kind = "bin"
 main = "../../tests/proxy_dns_lifetime.cpp"

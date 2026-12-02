@@ -21,7 +21,3 @@ ldflags = ["-Wl,-z,noexecstack"]
 
 [lib]
 path = "crypto.cppm"
-
-[[build.flags]]
-glob = "**/*"
-cxxflags = ["-O3"]

@@ -28,13 +28,7 @@ state = { implies = ["blake3"], sources = ["state/*.cpp", "state/*.cppm"] }
 memory-budget = { sources = ["memory/budget.cppm", "memory/watchdog.cppm", "memory/watchdog.cpp"] }
 ntp = { sources = ["service/ntp/sntp.cppm", "service/ntp/sntp.cpp"] }
 acme = { implies = ["tls"], sources = ["service/acme/types.cppm", "service/acme/jws.cppm", "service/acme/jws.cpp", "service/acme/store.cppm", "service/acme/store.cpp", "service/acme/client.cppm", "service/acme/client.cpp", "service/acme/dns01_providers.cppm", "service/acme/dns01_providers.cpp"] }
-tls = { implies = ["memory-budget", "unified-stream"], flags = [
-    { glob = "tls/record.cpp", cxxflags = ["-O3"] },
-    { glob = "tls/tls12_record.cpp", cxxflags = ["-O3"] },
-    { glob = "tls/application_io.cpp", cxxflags = ["-O3"] },
-    { glob = "tls/record_stream.cpp", cxxflags = ["-O3"] },
-    { glob = "tls/client_flight.cpp", cxxflags = ["-O3"] },
-], sources = [
+tls = { implies = ["memory-budget", "unified-stream"], sources = [
     "tls/*.cpp", "tls/*.cppm", "tls/ktls/ktls_disabled.cppm", "tls/resumption/psk.cpp", "tls/resumption/psk.cppm", "tls/resumption/client_policy.cppm",
     "quic/ech_config.cppm", "quic/ech_config.cpp", "quic/ech_client.cppm", "quic/ech_client.cpp",
 ] }
@@ -42,7 +36,7 @@ http1-tls-client = { implies = ["tls"], sources = ["http/corosio_https.cppm"] }
 tls-resumption-client = { implies = ["tls"], sources = ["tls/resumption/client.cppm"] }
 tls-resumption = { implies = ["tls-resumption-client"], sources = ["tls/resumption/server.cppm", "tls/resumption/server_policy.cppm"] }
 tls-certificate-compression = { implies = ["tls"], defines = ["NEXUS_ENABLE_TLS_CERT_COMPRESSION"] }
-ktls = { implies = ["tls"], defines = ["NEXUS_ENABLE_KTLS"], flags = [{ glob = "tls/ktls/ktls.cpp", cxxflags = ["-O3"] }], sources = ["tls/ktls/ktls.cppm", "tls/ktls/ktls.cpp", "!tls/ktls/ktls_disabled.cppm"] }
+ktls = { implies = ["tls"], defines = ["NEXUS_ENABLE_KTLS"], sources = ["tls/ktls/ktls.cppm", "tls/ktls/ktls.cpp", "!tls/ktls/ktls_disabled.cppm"] }
 websocket = { implies = ["tls"], sources = ["transport/websocket/handshake.cppm", "transport/websocket/stream.cppm"] }
 xhttp-client = { implies = ["memory-budget"], sources = ["transport/xhttp/client.cppm", "transport/xhttp/xmux.cppm"] }
 xhttp = { implies = ["xhttp-client"], sources = ["transport/xhttp/server.cppm"] }
@@ -114,7 +108,7 @@ grpc-tls = { implies = ["grpc", "tls"], sources = ["transport/grpc/connection.cp
 h2mux = { implies = ["http2-client"], sources = ["transport/mux/h2mux_policy.cppm", "transport/mux/h2mux_session.cppm"] }
 udp-direct = { sources = ["net/udp_direct.cpp", "net/udp_direct.cppm"] }
 stream-datagrams = { implies = ["udp-direct"], sources = ["net/stream_datagram_quic.cppm", "net/stream_datagram_reply.cppm", "net/stream_datagrams.cppm"] }
-ss2022-client = { implies = ["blake3", "stream-datagrams"], flags = [{ glob = "shadowsocks/chunk.cpp", cxxflags = ["-O3"] }, { glob = "shadowsocks/frame.cpp", cxxflags = ["-O3"] }], sources = [
+ss2022-client = { implies = ["blake3", "stream-datagrams"], sources = [
     "shadowsocks/chunk.cppm", "shadowsocks/chunk.cpp", "shadowsocks/header.cppm", "shadowsocks/header.cpp",
     "shadowsocks/key.cppm", "shadowsocks/key.cpp", "shadowsocks/identity.cppm",
     "shadowsocks/replay.cppm", "shadowsocks/replay.cpp", "shadowsocks/request.cppm", "shadowsocks/request.cpp",
