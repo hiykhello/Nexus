@@ -1,6 +1,6 @@
-# 现代协议完善、`endpoint` 统一重构与 `sing-box` v1.15 完整兼容规划
+# 现代协议完善、`endpoints` 统一重构与能力对齐规划
 
-更新：2026-12-03。本文基于 [ADR 0008](../decisions/0008-protocol-priorities-and-vmess-deprecation.md)、[代理内核支持矩阵](proxy-kernel-support-matrix.md) 与当前最新 `sing-box`（`v1.14.7` / `v1.15.0-alpha.16` 源码与文档）逐项核对，沉淀下一阶段（Wave 4）的协议完善、`endpoints` 断代重构、废弃字段彻底清理及跨端贯通方案。
+更新：2026-12-03。本文基于 [ADR 0008](../decisions/0008-protocol-priorities-and-vmess-deprecation.md)、[代理内核支持矩阵](proxy-kernel-support-matrix.md)，并对照最新 `sing-box`（`v1.14.7` / `v1.15.0-alpha.16`）在**协议与内核能力层面**逐项查漏补缺，沉淀下一阶段（Wave 4）的协议完善、`endpoints` 断代重构、废弃字段彻底清理及四端贯通方案。
 
 ---
 
@@ -8,9 +8,9 @@
 
 ### 1.1 核心原则
 
-- **纯现代协议栈闭环**：保留矩阵内的所有现代代理、L3 隧道端点与服务全部补齐至生产闭环（消除配置有字段但工厂未接通、需手填静态 pin/IP、内核已支持但转换器/GUI 未暴露三类断层）。
+- **能力对齐、配置原生**：以 Nexus 自有 KDL 2.0 架构为唯一真相源，补齐现代代理、7 类 L3 端点、TLS mTLS、VPN DNS 与路由/缓存能力（不做臃肿的全量 `sing-box` 配置文件转译器；订阅导入器仅保留现代节点/端点/策略组与现代路由规则导入）。
 - **严格零历史包袱（Clean Breaking Cutover）**：尚处预发布阶段，凡新架构（主配置顶层 `endpoints`）与已废弃/计划废弃字段一律**直接断代切换并彻底删除**，不保留任何旧语法、旧命令入口或双轨兼容层；仓库示例、测试、文档与四端生成器同步迁移。
-- **严格对齐 `sing-box` v1.15 现行模型**：直接对齐 `sing-box` 1.14/1.15 的现代顶层结构（`log`、`dns`、`ntp`、`certificate`、`certificate_providers`、`http_clients`、`network_namespaces`、`endpoints`、`inbounds`、`outbounds`、`route`、`services`、`experimental`），彻底拒绝历史版本与待移除字段。
+- **TLS 清晰边界**：服务端入站坚持**纯 TLS 1.3**（零降级攻击面）；客户端保留现代前向安全 ECDHE + AEAD TLS 1.2（含 TLS 1.2 mTLS）以满足企业 OpenVPN/OpenConnect 网关、真实浏览器 uTLS 指纹与公网源站兼容，默认始终优先 TLS 1.3。
 
 ### 1.2 明确排除协议（长期不引入）
 
@@ -117,24 +117,26 @@
 
 ---
 
-## 5. `sing-box` v1.15 全量配置转换与四端 GUI 贯通
+## 5. 订阅导入清理与四端 GUI 贯通
 
-### 5.1 `sing-box` JSON 转换引擎（`src/provider/singbox_*.cpp`、`nexus convert-config`）
+### 5.1 订阅导入器现代化（`src/provider/singbox_*.cpp` 与 `.ovpn`）
 
-1. **直接清理现有遗留分支**：删除 `singbox_json.cpp` 中的 `outbounds[type="wireguard"|"block"|"dns"]` 与 `singbox_route.cpp` 中的 `geoip`/`geosite` 分支；凡命中 §1.3 所列 1.6–1.15 废弃/待移除字段，全部显式报错拒绝并给出目标替代字段名。
-2. **全顶层块完整转换**：覆盖 `log`、`ntp`、`certificate`、`certificate_providers`、`http_clients`、`network_namespaces`、`endpoints`（全部 7 类）、`inbounds`（`mixed`/`socks`/`http`/`tun`/`redirect`/`tproxy` 及受支持现代代理入站）、`outbounds`（全部现代代理含 `shadowtls`/`snell` v4+v6/`tor`/`direct`/`selector`/`urltest`）、`route`（完整 `action`：`route`/`route-options`/`bypass`/`reject`/`hijack-dns`/`sniff`/`resolve`，`rule_set` 含 `http_client`、`default_http_client`、`default_domain_resolver`、`dns_server_address`/`dns_search_domain`）、`dns`（全部 typed servers 含 `local`/`udp`/`tcp`/`tls`/`https`/`quic`/`h3`/`dhcp`/`mdns`/`hosts`/`fakeip`/`tailscale`/`openvpn`/`openconnect`、`match_response`、`evaluate`/`respond`/`race`/`speculative`/`optimistic`）、`services`（`derp`/`resolved`/`ssm-api`）、`experimental.cache_file`（仅 `store_dns`/`store_fakeip`）。
+不追求臃肿的全量 `sing-box` 整机配置转译，只聚焦**现代节点/端点/策略组与现代路由规则订阅导入**并彻底清理废弃分支：
+
+1. **直接清理现有遗留分支**：删除 `singbox_json.cpp` 中的 `outbounds[type="wireguard"|"block"|"dns"]` 与 `singbox_route.cpp` 中的 `geoip`/`geosite` 分支；命中 §1.3 所列废弃/待移除字段直接显式拒绝或提示迁移，不保留回退兼容。
+2. **补齐现代节点/端点与规则导入**：支持 `endpoints`（`wireguard` / `tailscale` / `openvpn-client` / `openconnect` / `masque-client`）、`outbounds`（补齐 `shadowtls`、`snell` v4/v6、`tor` 及完整 `tls`/`transport`/`detour`/`domain_resolver` 字段）、现代 `route.rules[].action`（`route`/`reject`/`hijack-dns`/`sniff`/`resolve`/`route-options`/`bypass`）与 `rule_set`（使用 `http_client`，无 `download_detour`），以及 `.ovpn` 文件直接导入。
 
 ### 5.2 构建档位与四端 GUI 闭环
 
-- **`mcpp.toml` 与 `provider::ProxyNode` / `workspace_emit.cpp`**：扩展节点/端点模型以无损承载 `endpoints`（WireGuard / Tailscale / OpenVPN / OpenConnect / MASQUE）与 `shadowtls` / `snell`（v4/v6），统一接入 `.ovpn` 与 `sing-box` v1.15 导入。
-- **四端 GUI**：Desktop / Android / Web 暴露新增协议、端点及 `.ovpn`/`sing-box` 导入；**Apple（macOS / iOS）**补齐手动节点与端点编辑器，实现四端能力对齐。
+- **`mcpp.toml` 与 `provider::ProxyNode` / `workspace_emit.cpp`**：扩展节点/端点模型以无损承载 `endpoints`（WireGuard / Tailscale / OpenVPN / OpenConnect / MASQUE）与 `shadowtls` / `snell`（v4/v6），统一接入 `.ovpn` 与现代订阅导入。
+- **四端 GUI**：Desktop / Android / Web 暴露新增协议、端点及 `.ovpn` / 现代订阅导入；**Apple（macOS / iOS）**补齐手动节点与端点编辑器，实现四端能力对齐。
 
 ---
 
 ## 6. 分波次实施顺序与验收门禁
 
-1. **前置收口（Wave 3 终态）**：合入 `w3-p4-core-quic-2` → Codex Pass-5 `VERDICT: CLEAN (0C/0H/0M)` → 推送 `origin/main` 并验证 8/8 GitHub Actions CI 全绿。
-2. **Wave 4A · 底座与断代重构**：TLS 1.3/1.2 客户端 mTLS；主配置顶层 `endpoints` 统一重构并彻底删除旧 `outbound` VPN/WG 语法、`nexus endpoint` 双轨入口，以及 Nexus KDL 内的 `endpoint-independent-nat` / `gso` / `independent-cache`；补齐 Windows Core POSIX 守卫。
-3. **Wave 4B · 协议与端点完善**：OpenVPN（Client + Server + `SOFT_RESET` + `AES-128-GCM` + `tls-crypt-v2` + `auth-token` + `.ovpn` 导入 + `dns` `openvpn`）、OpenConnect（mTLS + DTLS + `dns` `openconnect`）、Tailscale（自动控制面引导 + 动态 `DERPMap` + `dns`/`cert-provider`）、MASQUE（`masque-client`/`masque-server` 端点）、Snell v6 双向实现 + TLS obfs。
-4. **Wave 4C · `sing-box` v1.15 全量转换与四端 GUI 贯通**：按 §1.3 严格拒绝全部已废弃/计划废弃字段，落地 `sing-box` v1.15 全块转换引擎、回归测试集及四端（含 Apple 手动编辑器）贯通。
-5. **验收门禁**：全量 Core + 协议互通 + `sing-box` v1.15 转换 + ASan/UBSan + 四端测试通过；`./scripts/check-source-lines.sh` 0 违规；Codex 终审 `VERDICT: CLEAN (0C/0H/0M)`；全平台 CI 全绿。
+1. **前置收口（Wave 3 本地基线，已完成）**：Wave 3 全部 Pass-4 修复已合入本地 `main`（`63595b6`），按统一交付节奏暂不单独推送 CI。
+2. **Wave 4A · 协议与密码学底座（进行中）**：TLS 1.3/1.2 客户端 mTLS + TLS 1.3 服务端 mTLS；Snell v6 双向协议 + TLS obfs + 多用户；OpenVPN（`AES-128-GCM` / `tls-crypt-v2` / `SOFT_RESET` 双槽轮换 / `auth-token` / 服务端协议 / `.ovpn` 解析器）；Tailscale（零静态 pin 自动引导 / 动态 `DERPMap` / DNS 引擎 / 证书助手）。
+3. **Wave 4B · 顶层 `endpoints` 断代重构与全能力接通**：确立主配置顶层 7 类 `endpoints` 唯一模型并彻底删除旧 `outbound` VPN/WG 语法、`nexus endpoint` 双轨入口，以及 Nexus KDL 内的 `endpoint-independent-nat` / `gso` / `independent-cache`；接通 OpenVPN（Client+Server+DNS）、OpenConnect（mTLS+DTLS+DNS）、Tailscale（自动引导+DNS+CertProvider）、MASQUE（Client+Server 端点）、Snell v6、路由 `action="bypass"`、`dns-server-address`/`dns-search-domain` 及 Windows Core POSIX 守卫。
+4. **Wave 4C · 订阅导入清理与四端 GUI 贯通**：清理 `singbox_*.cpp` 废弃分支并补齐现代节点/端点/`.ovpn` 导入，更新四端 GUI（含 Apple 手动编辑器）与全仓库文档/示例。
+5. **统一总合入、总构建与验收门禁**：全量 Core + 协议/端点互通 + ASan/UBSan + 四端单测通过；`./scripts/check-source-lines.sh` 0 违规；Codex 终审 `VERDICT: CLEAN (0C/0H/0M)`；一次性推送 `origin/main` 并验证 8/8 CI 全绿。
