@@ -106,4 +106,5 @@
 | 文档 | 内容 |
 | --- | --- |
 | [协议与内核演进蓝图](planning/protocol-and-kernel-roadmap.md) | 协议矩阵演进、十二项内核增强能力与跨端融合路线 |
+| [现代协议完善、`endpoint` 与 `sing-box` 兼容规划](planning/protocol-parity-and-singbox-plan.md) | TLS mTLS、主配置 `endpoints`、OpenVPN/OpenConnect/Tailscale/Snell 补齐与 `sing-box` 完整转换方案 |
 | [验证体系与实机基线](planning/validation.md) | 网络/TLS、DNS/状态、Linux 集成验收准则与双后端实机性能基准 |
