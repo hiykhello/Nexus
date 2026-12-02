@@ -94,9 +94,9 @@ Parses share URIs, base64 lists, or external subscription documents through `pro
 
 Each node's `kdl` is dedented to a standalone top-level `outbound` block ready to save directly into `nodes/<id>.kdl`. Multi-secret protocols (`tuic`, `wireguard`, `hysteria2` with salamander) populate all written `0600` credential paths in `secret_files` (with `secret_file` retaining the first path), and any node that fails validation removes partially written secrets before returning.
 
-## 3. Unified Client SQLite 3 (WAL) Storage Schema (`v1`, `nexus-client.db`)
+## 3. Unified Client SQLite 3 (WAL) Storage Schema (`v2`, `nexus-client.db`)
 
-Desktop, Android, and Apple clients use one unified cross-platform SQLite 3 (WAL) database (`nexus-client.db`, `PRAGMA user_version = 1`) as primary persistence for portable workspace documents, ephemeral telemetry, traffic ledgers, and non-secret host preferences, while continuing to materialize canonical Layer 1 `workspace.json` (`0600`) and Layer 3 `host.json` (`0600`) when invoking the shared Core compiler (`nexus workspace compose` / `nexus_core_compose_workspace`) or E2EE sync (`seal-sync` / `open-sync`).
+Desktop, Android, and Apple clients use one unified cross-platform SQLite 3 (WAL) database (`nexus-client.db`, `PRAGMA user_version = 2`) as primary persistence for portable Workspace v2 documents, ephemeral telemetry, traffic ledgers, and non-secret host preferences, while continuing to materialize canonical Layer 1 `workspace.json` (`0600`) and Layer 3 `host.json` (`0600`) when invoking the shared Core compiler (`nexus workspace compose` / `nexus_core_compose_workspace`) or E2EE sync (`seal-sync` / `open-sync`).
 
 ### 3.1 Connection PRAGMAs
 Every client opens `nexus-client.db` (mode `0600` on POSIX) with:
@@ -111,36 +111,36 @@ PRAGMA cache_size = -2000;
 ```
 When hiding to tray or backgrounding, clients execute `PRAGMA shrink_memory; PRAGMA wal_checkpoint(PASSIVE);` alongside OS heap reclamation (`malloc_trim(0)` on Linux glibc, `_heapmin()` + `SetProcessWorkingSetSize` on Windows, `malloc_zone_pressure_relief` on macOS).
 
-### 3.2 Schema v1 Tables (8 Tables + Vertical Split)
-1. **`subscriptions`** — `(id TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0, payload_json TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0)`
-2. **`profiles`** — `(id TEXT PRIMARY KEY, kind TEXT NOT NULL, subscription_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, protocol TEXT NOT NULL DEFAULT '', server TEXT NOT NULL DEFAULT '', port INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)` with indexes on `(subscription_id, sort_order)`, `(kind)`, `(protocol)`, and `(pinned)` for fast index-only list rendering without loading large KDL/TLS payloads.
-3. **`profile_payloads`** — `(profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE, payload_json TEXT NOT NULL)` — vertical split holding full polymorphic profile JSON (node config, custom outbound KDL, policy group, proxy chain, or full custom KDL), automatically pruned via `ON DELETE CASCADE`.
-4. **`routing_profiles`** — `(id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, payload_json TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0)`
-5. **`workspace_meta`** — `(key TEXT PRIMARY KEY, value_json TEXT NOT NULL)` storing `schema_version`, `dns`, `rule_set_assets`, `full_template`, `active_routing_id`, `sync_revision`, and `updated_at_ms`.
-6. **`node_telemetry`** — `(profile_id TEXT PRIMARY KEY, latency_ms INTEGER NOT NULL DEFAULT -1, ewma_ms INTEGER NOT NULL DEFAULT -1, status_code INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT '', tested_at INTEGER NOT NULL DEFAULT 0)` (host-local, never synced).
-7. **`traffic_ledger`** — `(bucket_hour INTEGER NOT NULL, profile_id TEXT NOT NULL, upload_bytes INTEGER NOT NULL DEFAULT 0, download_bytes INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (bucket_hour, profile_id))` (host-local hourly counters, never synced).
-8. **`host_kv`** — `(key TEXT PRIMARY KEY, value_json TEXT NOT NULL)` (host-local settings such as `desktop_host`, `ui_prefs`, `sidebar_collapsed`, `active_profile_id`; NEVER synced).
+### 3.2 Workspace v2 Tables (Normalized Entity Tables + Vertical Split)
+1. **`subscriptions`** — `(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, url TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, sort_order INTEGER NOT NULL DEFAULT 0, payload_json TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0)`
+2. **`outbounds`** & **`outbound_payloads`** — leaf physical dialers (`protocol` or `custom_kdl`) with indexed metadata (`subscription_id`, `protocol`, `pinned`, `sort_order`) and vertical-split `payload_json` automatically pruned via `ON DELETE CASCADE`.
+3. **`groups`** — outbound policy groups (`selector`, `url-test`, `fallback`, `load-balance`) with static members, subscription regex filters, probe parameters, and `selected_target`.
+4. **`routing_schemes`** — named ordered rule tables (`as-is` / `ip-if-non-match` / `ip-on-demand`), orthogonal to Core's runtime `Rule | Global | Direct` mode.
+5. **`rule_sets`** — reusable local/remote rule-set assets referenced by routing schemes and DNS rules.
+6. **`raw_configs`** — complete hand-authored or subscription-provided raw KDL documents isolated under `Settings → Advanced`.
+7. **`workspace_meta`** — `(key TEXT PRIMARY KEY, value_json TEXT NOT NULL)` storing `schema_version = 2`, `active_config_mode`, `active_routing_scheme_id`, `dns`, `revision`, and `updated_at_ms`.
+8. **`node_telemetry`**, **`traffic_ledger`**, and **`host_kv`** — strictly host-local tables for latency measurements, hourly byte counters, and non-secret host settings; **NEVER** serialized into portable `workspace.json` or synced across devices.
 
 ### 3.3 Credential Isolation Invariant
 - WebDAV passwords, E2EE sync passphrases, and local proxy passwords **MUST NEVER** be stored in SQLite (`host_kv` or any table) or in portable `workspace.json`.
 - Desktop isolates sync/LAN credentials strictly in `<config-dir>/secrets/sync-creds.json` (`0600` atomic write); Android stores them in Keystore-backed `EncryptedSharedPreferences`; Apple stores them in Keychain.
-- One-shot idempotent import migrates existing legacy `workspace.json` / `host.json` / `telemetry.json` / `ui-prefs.conf` into `nexus-client.db` on first startup when the database is empty.
 
-## 4. Unified Single-Source Core Workspace Compiler (`v1`)
+## 4. Unified Single-Source Core Workspace Compiler (`v2`)
 
-Desktop and Mobile clients persist canonical **Layer 1** `workspace.json` (`0600`) and **Layer 3** `host.json` independently (keeping **Layer 4** telemetry out of both) and invoke one shared C++26 compiler inside Nexus Core so every platform gets identical DAG/chain resolution, `0600` content-hashed secrets, routing-to-DNS coupling, and full `config::parse_kdl` validation.
+Desktop and Mobile clients persist canonical **Layer 1** `workspace.json` (`schema_version: 2`, `0600`) and **Layer 3** `host.json` (`schema_version: 2`, `0600`) independently (keeping **Layer 4** telemetry out of both) and invoke one shared C++26 compiler inside Nexus Core so every platform gets identical DAG/detour resolution, `0600` content-hashed secrets, routing-to-DNS coupling, and full `config::parse_kdl` validation. Non-v2 workspace or host payloads are rejected fail-closed with explicit diagnostics.
 
 ### 4.1 CLI & C API Entrypoints
 - **CLI**:
   ```sh
   nexus workspace compose \
     --workspace <workspace.json> --host <host.json> --secrets-dir <dir> \
-    [--active <profile-id>] [--emit-kdl <out.kdl>] [--json-result]
+    [--emit-kdl <out.kdl>] [--json-result]
   ```
   Writes strict RFC 8259 UTF-8 JSON to `stdout` when `--json-result` is set:
   ```json
-  {"ok":true,"active_tag":"HK-Edge","selector_tag":"proxy","selector_members":["HK-Edge","JP-Edge"],"warnings":[],"errors":[],"secret_files":["/path/to/secrets/vless-uuid-....secret"],"kdl":"..."}
+  {"ok":true,"active_tag":"proxy","selector_tag":"proxy","selector_members":["HK-Edge","JP-Edge"],"warnings":[],"errors":[],"secret_files":["/path/to/secrets/vless-uuid-....secret"],"kdl":"..."}
   ```
+  Raw KDL configs under `Settings → Advanced` compose via `nexus workspace compose --raw-kdl <file.kdl> --host <host.json> --secrets-dir <dir> [--untrusted] [--dns-workspace <workspace.json>]`.
 - **C API** (`include/nexus/core_c_api.h`):
   ```c
   int nexus_core_compose_workspace(
@@ -149,25 +149,27 @@ Desktop and Mobile clients persist canonical **Layer 1** `workspace.json` (`0600
       char* out_buf, size_t out_cap, size_t* out_len,
       char* err_buf, size_t err_cap);
   ```
-  Follows the `-4` buffer-size query convention (`*out_len` receives exact JSON byte length), returning `0` on `ok: true`, `-2` on validation/compilation errors (structured JSON still populated), and `-1` on invalid null pointers.
+  Alongside `nexus_core_compose_raw_kdl_override` and `nexus_core_workspace_refresh_subscription`, every entrypoint follows the `-4` buffer-size query convention (`*out_len` receives exact JSON byte length), returning `0` on `ok: true`, `-2` on validation/compilation errors (structured JSON still populated), and `-1` on invalid null pointers.
 
-### 4.2 Layer 1 (`workspace.json`, `schema_version: 1`) & Layer 3 (`host.json`, `schema_version: 1`)
+### 4.2 Layer 1 (`workspace.json`, `schema_version: 2`) & Layer 3 (`host.json`, `schema_version: 2`)
 - **`workspace.json`** (100% portable; zero host ports, OS proxy settings, per-app split-tunnel host flags, or telemetry):
-  - `profiles[]`: polymorphic 5-kind entries (`node`, `custom_outbound`, `policy_group`, `proxy_chain`, `full_custom_kdl`).
-  - `subscriptions[]`: subscription metadata, regex filters, optional `prev_profile_id` / `next_profile_id` sub-chaining, and `usage` quota fields.
-  - `routing_profiles[]`: ordered rules with `scope` (`both`/`routing_only`/`dns_only`), `target_type` (`proxy`/`direct`/`block`/`profile_id`), domain/IP/rule-set/port/network/protocol predicates, platform-scoped `desktop_process[]` and `android_packages[]`, and `tls_fragment`.
-  - `dns`: `simple` (auto-derived bootstrap/direct/remote servers, FakeIP IPv4 `/16..30`, `block_aaaa`, `block_svcb_https`, underscore `strategy`, `ProtectDomainList` loop prevention, routing-to-DNS split coupling) or `raw_kdl`.
-  - `rule_set_assets[]`: local or remote rule-set registry (emitted only when referenced).
-  - `full_template`: optional KDL overlay (`append_proxies_only`, `proxy_detour`).
-- **`host.json`** (host-only, never synced; unknown UI-only keys ignored by Core):
-  - Common: `platform` (`desktop-linux`, `desktop-windows`, `desktop-macos`, `android`, `ios`), `log_level`, `log_file`, `workers` (default `1`, integer `>= 1`, no hardcoded `16` cap; clamped to host parallelism `H` at parse time with startup warning), `workers_spec` (optional string `"auto"`, `"max"`, `"max-<K>"`, `"auto-<K>"`; overrides `workers` when non-empty and validated before KDL emission), `workers_max` (optional integer `>= 1`, emitted as `max=<M>` alongside `workers_spec`), `state_dir`, `cache_dir`, `control_socket`, `control_http_listen`, `control_bearer_file`, `ca_file`, `include_sibling_nodes_in_selector`, `max_selector_members`.
-  - `desktop`: mixed/second-local/LAN listeners (with `0600` password auth), TUN (MTU, CIDRs, `auto-route`, `strict-route` with Linux single-inbound mixed suppression), and physical bind options.
-  - `android`: `run_mode` (`vpn` vs `proxy_only`), optional local mixed listener, TUN (MTU, `endpoint-independent-nat #false`, omitting `auto-route`/`inet4-address` for external `tun-fd`), `protect_socket_path` (propagated to `direct`, non-detoured physical outbounds, and explicit `detour="direct"` on direct encrypted DNS), and `dns_listen`.
+  - `outbounds[]`: physical leaf dialers (`protocol` or `custom_kdl`) with optional leaf-to-leaf `detour_target` chaining (cycle-checked).
+  - `groups[]`: policy groups (`selector`, `url-test`, `fallback`, `load-balance`) mapping 1:1 to Core `OutboundSelector`, combining `static_members[]` and subscription `filters[]`.
+  - `subscriptions[]`: `node_list` or `full_config` (`imported_graph` | `raw_kdl`) feeds with regex filters, optional `default_detour_target`, and `usage` quota fields.
+  - `routing_schemes[]`: named ordered rule tables with `scope` (`both`/`routing_only`/`dns_only`), `target` (`direct`/`block`/<outbound_id>/<group_id>), domain/IP/rule-set/port/network/protocol predicates, platform-scoped `desktop_process[]` and `android_packages[]`, and `tls_fragment`.
+  - `dns`: `simple` (auto-derived bootstrap/direct/remote servers, FakeIP IPv4/IPv6 pools, `block_aaaa`, `block_svcb_https`, underscore `strategy`, `ProtectDomainList` loop prevention, routing-to-DNS split coupling) or `raw_kdl`.
+  - `rule_sets[]`: local or remote rule-set registry (emitted only when referenced).
+  - `raw_configs[]`: full manual or subscription KDL documents (`Settings → Advanced`), sandboxed when `untrusted: true` and excluded from portable share bundles.
+- **`host.json`** (`schema_version: 2`, host-only, never synced; unknown UI-only keys ignored by Core):
+  - Common: `platform` (`desktop-linux`, `desktop-windows`, `desktop-macos`, `android`, `ios`), `log_level`, `log_file`, `workers` (default `1`, integer `>= 1`, clamped to host parallelism `H` at parse time with startup warning), `workers_spec` (optional `"auto"`, `"max"`, `"max-<K>"`, `"auto-<K>"`), `workers_max` (optional integer `>= 1`), `state_dir`, `cache_dir`, `control_socket`, `control_http_listen`, `control_bearer_file`, `ca_file`, `dns_listen`, `auto_detect_interface`, `find_process`, `max_emitted_outbounds`.
+  - `inbounds[]` (required, non-empty canonical array of `mixed` / `socks5` / `http` / `tun` entries with explicit listen address, optional `0600` password auth, MTU, CIDRs, `auto_route`, `strict_route`, `route_exclude`, and `endpoint_independent_nat`).
+  - `desktop`: physical bind options (`bind_interface`, `inet4_bind_address`, `inet6_bind_address`).
+  - `android`: `protect_socket_path` (propagated to `direct`, non-detoured physical outbounds, and explicit `detour="direct"` on direct encrypted DNS) and `dns_listen`.
 
-### 4.3 7-Stage Compiler Guarantees
-1. **Fail-Closed `proxy_chain`**: missing/deleted/cyclic hops, `full_custom_kdl` hops, `vless+xhttp` hops, and non-`selector` policy groups (`url-test`/`fallback`/`load-balance`) fail compilation cleanly with zero newly created secret files left behind.
-2. **Zero-Compromise TLS**: never emits `verify #false`; supports system CA store, `host.ca_file`, per-node `0600` `ca_pem`, `cert_sha256` pins, Reality base64url/hex public keys, and QUIC ECH; skips/rejects unsupported legacy ciphers and protocols with explicit diagnostics.
-3. **Sibling Selector & Live Switch**: populates top-level `selector "proxy"` with up to `min(max_selector_members, 240)` sibling nodes so Desktop and Android can switch nodes live via `PUT /v1/groups/proxy` without restarting TUN.
+### 4.3 Compiler Guarantees
+1. **Fail-Closed Detour & DAG Validation**: missing/deleted/cyclic `detour_target` hops, group-targeted detours, and malformed `raw_configs` fail compilation cleanly with zero newly created secret files left behind.
+2. **Zero-Compromise TLS**: never emits `verify #false`; supports system CA store, `host.ca_file`, per-node `0600` `ca_pem`, `cert_sha256` pins, Reality base64url/hex public keys, and QUIC ECH; skips/rejects unsupported obsolete ciphers and protocols with explicit diagnostics.
+3. **Canonical `proxy` Group & Live Switch**: emits the canonical `proxy` selector and user-defined groups so Desktop and Mobile clients can switch nodes live via `PUT /v1/groups/{tag}` without restarting TUN.
 4. **Platform Isolation**: `desktop_process` predicates are emitted only on `desktop-*` hosts; `android_packages` predicates are emitted only on `android` hosts.
 5. **In-Memory Verification**: every compiled KDL document passes full `config::parse_kdl` before returning `ok: true`; any failure triggers rollback of newly created secrets.
 
@@ -176,17 +178,17 @@ Desktop and Mobile clients persist canonical **Layer 1** `workspace.json` (`0600
 - **Desktop**: stores host preferences (`inbound_mixed/socks/http` enablement & ports, `allow_lan`, `tun_enabled`, `tun_mtu`, `tun_elevate_persistent`, `outbound_mode`) outside the portable library and composes `<config-dir>/runtime/`.
 - **Android**: stores host preferences (`runMode` VPN vs Proxy-Only, `splitTunnelMode` Exclude vs Include, `splitTunnelPackages`, `allowBypass`, `excludeSelfFromVpn`, `mtu`, `memoryBudgetMiB`, `localSocksPort`) outside the portable library and composes `<noBackupFilesDir>/runtime/`.
 
-## 6. Cross-Device E2EE Sync, Portable Share & UDP Probes (Wave 23)
+## 6. Cross-Device E2EE Sync, Portable Share & UDP Probes
 
 ### 6.1 Portable `nexus://share/v1/` Bundle
-- **Format**: `nexus://share/v1/<base64url-unpadded-json>` carrying `{"schema_version":1,"kind":"bundle","profiles":[...],"root_ids":["p1"]}`.
-- **Export (`nexus workspace export-share`)**: transitively collects selected `node` / `custom_outbound` / `policy_group` / `proxy_chain` profiles, remaps IDs to portable `"p1"`, `"p2"`, ..., rewrites non-empty `dynamic_sub_id` to `"self"`, strips `subscription_id`/`is_from_sub`, and rejects `full_custom_kdl` (both direct and transitive).
-- **Import (`nexus workspace import-share`)**: enforces `schema_version == 1`, decoded size `<= 256 KiB`, valid UTF-8, zero `full_custom_kdl`, zero DAG/chain cycles, allocates fresh collision-free IDs, binds `"self"` to optional `--subscription-id` (clearing other `dynamic_sub_id`), and writes `--out-workspace` atomically with mode `0600`.
+- **Format**: `nexus://share/v1/<base64url-unpadded-json>` carrying a strict `schema_version: 2` bundle: `{"schema_version":2,"kind":"bundle","outbounds":[...],"groups":[...],"root_ids":["ob_1"]}`.
+- **Export (`nexus workspace export-share`)**: transitively collects selected `outbounds[]` and `groups[]`, remaps IDs to portable identifiers, rewrites non-empty subscription filters to `"self"`, strips `subscription_id`, and rejects `raw_configs` (both direct and transitive).
+- **Import (`nexus workspace import-share`)**: enforces `schema_version == 2`, decoded size `<= 256 KiB`, valid UTF-8, zero `raw_configs`, zero DAG/detour cycles, allocates fresh collision-free IDs, binds `"self"` to optional `--subscription-id`, and writes `--out-workspace` atomically with mode `0600`.
 
-### 6.2 E2EE Sync Envelope (`nexus-sync-v1`)
-- **Cryptography**: BoringSSL RFC 7914 `EVP_PBE_scrypt` (`N=32768, r=8, p=1`, maxmem `64 MiB`, 32-byte key) + `XChaCha20-Poly1305` (24-byte random nonce).
+### 6.2 E2EE Sync Envelope (`nexus-sync-v1` / `nexus-workspace-v2.enc`)
+- **Cryptography**: BoringSSL RFC 7914 `EVP_PBE_scrypt` (`N=32768, r=8, p=1`, maxmem `64 MiB`, 32-byte key) + `XChaCha20-Poly1305` (24-byte random nonce), persisted solely under canonical remote blob `nexus-workspace-v2.enc`.
 - **AAD**: `"nexus-sync-v1|" + kdf + "|" + N + "|" + r + "|" + p + "|" + aead + "|" + salt_b64 + "|" + nonce_b64 + "|" + revision + "|" + updated_at_ms`.
-- **Sanitization & Hygiene**: `seal-sync` and `open-sync` round-trip strictly through canonical Layer 1 `workspace.json` (dropping stray host/telemetry/credential keys), verify `plaintext_sha256` after AEAD open, wipe passphrase and derived key buffers with `crypto::cleanse()`, and reject raw `--passphrase` CLI argv (requiring `--passphrase-file` or `--passphrase-env`). WebDAV credentials and sync passphrases stay strictly in host-local `0600` storage / Keychain and never enter `workspace.json` or the envelope.
+- **Sanitization & Hygiene**: `seal-sync` and `open-sync` round-trip strictly through canonical Layer 1 Workspace v2 `workspace.json` (rejecting non-v2 payloads and dropping stray host/telemetry/credential keys), verify `plaintext_sha256` after AEAD open, wipe passphrase and derived key buffers with `crypto::cleanse()`, and reject raw `--passphrase` CLI argv (requiring `--passphrase-file` or `--passphrase-env`). WebDAV credentials and sync passphrases stay strictly in host-local `0600` storage / Keychain and never enter `workspace.json` or the envelope.
 
 ### 6.3 UDP Protocol Probe Suite (`nexus tools udp-probe`)
 ```sh
@@ -194,5 +196,5 @@ nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port>] [--socks5 <ho
 ```
 Supports direct UDP and RFC 1928 SOCKS5 `UDP ASSOCIATE` (`0x03`, IPv4/IPv6/domain framing) with strict protocol verifiers for NTP (48B mode-3 -> mode-4), DNS (random TXID A query -> matching TXID, `QR=1`, `RCODE=0`, `ANCOUNT>0`), and STUN (RFC 5389 Binding Request -> `0x0101` + matching magic/TXID + mapped `ip:port`).
 
-### 6.4 Wave 23 C API (`include/nexus/core_c_api.h`)
-- `nexus_core_workspace_export_share`, `nexus_core_workspace_import_share`, `nexus_core_workspace_seal_sync`, and `nexus_core_workspace_open_sync` all follow the `-4` buffer-sizing convention (`0` success, `-2` structured error JSON, `-1` null args).
+### 6.4 Workspace C API (`include/nexus/core_c_api.h`)
+- `nexus_core_compose_workspace`, `nexus_core_compose_raw_kdl_override`, `nexus_core_workspace_refresh_subscription`, `nexus_core_workspace_export_share`, `nexus_core_workspace_import_share`, `nexus_core_workspace_seal_sync`, and `nexus_core_workspace_open_sync` all follow the `-4` buffer-sizing convention (`0` success, `-2` structured error JSON, `-1` null args).

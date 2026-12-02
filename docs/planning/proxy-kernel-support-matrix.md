@@ -21,4 +21,4 @@
 
 - **DNS 体系**：支持 `local`、UDP/TCP、DoT（`dns-tls`）、DoH 1.1/2（`dns-https`）、DoQ（`dns-quic`）、DoH/3（`dns-https3`）、FakeIP（`dns-fakeip`）、`predefined`、`resolved`、`dhcp`（`dns-dhcp`）、`mdns`（`dns-mdns`）、消息响应条件（`dns-response`）及持久化乐观缓存。
 - **具名 HTTP 客户端**：按 `http-client`、`http-client-h2`、`http-client-h3` 分级裁剪，支撑托管规则集与 ACME。
-- **四层发布 Profile**：`profile-embedded`（精简客户端）→ `profile-sidecar`（跨端非 root 客户端）→ `profile-linux-epoll` → `profile-linux-uring`（旗舰配置），详见 [mcpp 工作区](../build/mcpp-workspace.md) 与 [发行打包](../../packaging/README.md)。
+- **三层发布 Profile**：`profile-embedded`（精简客户端）→ `profile-sidecar`（跨端非 root 客户端）→ `profile-linux-uring`（Linux 旗舰配置，运行期支持 `io_uring -> epoll` 自动回退），另提供桌面侧车精简档 `profile-client-only`，详见 [mcpp 工作区](../build/mcpp-workspace.md) 与 [发行打包](../../packaging/README.md)。

@@ -14,7 +14,7 @@ Nexus 同时服务高阶运维场景与日常图形代理场景，二者在抽�
 
 GUI 客户端必须遵守以下硬性产品边界：
 
-- **应用私有目录静默自管理与双端零冲突隔离**：客户端自动在严格独立于裸核 `nexus` 的平台命名空间内管理内核、本地工作区数据库（`nexus-client.db`）、运行时编译产物与受保护凭据文件（POSIX `0600` / Windows 私有 DACL / Android Keystore / Apple Keychain）——Linux 为 `$XDG_*_HOME/nexus-desktop`，Windows 为 `%APPDATA%\NexusDesktop` / `%LOCALAPPDATA%\NexusDesktop`，macOS 为 `~/Library/*/NexusDesktop` 或 App Group `group.org.nexus.apple`，iOS 为 `group.org.nexus.apple`，Android 为 `filesDir/nexus-app/{data,logs}` 与 `cacheDir/nexus-app`（完整查找顺序、迁移规则与各平台设置项边界详见[跨平台核心二进制与标准路径矩阵](../platform/cross-platform-os-boundaries.md#3-standardized-cross-platform-core-binary--path-matrix)）。**日常功能视图严禁展示数据库文件名、Socket 路径或内部文件路径，也严禁要求用户手动填写目录**；桌面非沙盒端仅在「设置 → 存储」提供解析路径查看、打开目录、核心/数据/日志路径覆盖与「恢复默认」，移动沙盒端（iOS / Android）仅提供存储统计、清理缓存与备份导入/导出，**严禁暴露外部核心二进制路径输入框**。
+- **应用私有目录静默自管理与双端零冲突隔离**：客户端自动在严格独立于裸核 `nexus` 的平台命名空间内管理内核、本地工作区数据库（`nexus-client.db`）、运行时编译产物与受保护凭据文件（POSIX `0600` / Windows 私有 DACL / Android Keystore / Apple Keychain）——Linux 为 `$XDG_*_HOME/nexus-desktop`，Windows 为 `%APPDATA%\NexusDesktop` / `%LOCALAPPDATA%\NexusDesktop`，macOS 为 `~/Library/*/NexusDesktop` 或 App Group `group.org.nexus.apple`，iOS 为 `group.org.nexus.apple`，Android 为 `filesDir/nexus-app/{data,logs}` 与 `cacheDir/nexus-app`（完整查找顺序、目录覆盖规则与各平台设置项边界详见[跨平台核心二进制与标准路径矩阵](../platform/cross-platform-os-boundaries.md#3-standardized-cross-platform-core-binary--path-matrix)）。**日常功能视图严禁展示数据库文件名、Socket 路径或内部文件路径，也严禁要求用户手动填写目录**；桌面非沙盒端仅在「设置 → 存储」提供解析路径查看、打开目录、核心/数据/日志路径覆盖与「恢复默认」，移动沙盒端（iOS / Android）仅提供存储统计、清理缓存与备份导入/导出，**严禁暴露外部核心二进制路径输入框**。
 - **单一真源与单一控制通道**：
   - **配置单一真源**：所有客户端配置编辑（节点、策略组、订阅、路由方案、DNS、宿主入站开关）统一写入 `Workspace v2` 本地工作区，并经由共享 Core 编译器（参见[四支柱配置边界](../architecture/config-boundary.md)）生成全量校验后的运行配置；**严禁旁路文本拼接或正则注释块修补配置文件**。
   - **运行态单一控制面**：状态轮询、实时速率与连接流、出站模式切换（规则 / 全局 / 直连）、策略组切点（`PUT /v1/groups/{tag}`）、批量探活、缓存清理与日志流统一走本机回环 HTTP + SSE 控制面，并支持平滑演进至多路复用 RFC 6455 WebSocket（`GET /v1/ws`：原生客户端走 `Authorization: Bearer` 请求头鉴权，浏览器客户端走首帧鉴权，完整协议与内置 Web 控制台托管契约参见[原生控制面与 IPC](../architecture/control-api.md)）；**严禁将 Bearer 令牌经 URL query 传参或落入日志**；流式连接断线重连后必须经快照接口重建一致视图。
@@ -41,20 +41,20 @@ GUI 客户端必须遵守以下硬性产品边界：
 
 ### 1.3 Workspace v2 标准术语表（Canonical Terminology）
 
-四端 UI 文案与设计文档严格统一至以下 `Workspace v2` 实体命名，并彻底淘汰旧版 v1 概念：
+四端 UI 文案与设计文档严格统一至以下 `Workspace v2` 规范实体命名：
 
 | 实体概念 | 规范英文（EN） | 规范中文（ZH） | 边界与禁用词约束 |
 | --- | --- | --- | --- |
-| **物理叶节点** | `Outbounds`（移动端紧凑 Tab 可用 `Nodes`） | `节点` | 对应 `outbounds[]` 物理拨号器；替代旧 `profiles[]` 节点项；严禁暴露 `ob_xxx` |
-| **出站策略组** | `Groups` | `策略组` | 对应 `groups[]`（`selector` / `url-test` / `fallback` / `load-balance`）；替代旧 `policy_group`；严禁暴露 `grp_xxx` |
+| **物理叶节点** | `Outbounds`（移动端紧凑 Tab 可用 `Nodes`） | `节点` | 对应 `outbounds[]` 物理拨号器；严禁暴露 `ob_xxx` |
+| **出站策略组** | `Groups` | `策略组` | 对应 `groups[]`（`selector` / `url-test` / `fallback` / `load-balance`）；严禁暴露 `grp_xxx` |
 | **远程订阅源** | `Subscriptions`（紧凑 Tab 可用 `Subs`） | `订阅` | **严禁称作 `Groups` / `分组`**；以 `Nodes`（`节点`）/ `Full`（`完整`）徽标区分类型 |
-| **命名路由方案** | `Routing Schemes` | `路由方案` | 对应 `routing_schemes[]` 命名规则表，与 `规则 \| 全局 \| 直连` 模式**严格正交**；替代旧 `routing_profiles`（不再内置重复的 `global`/`direct` 预设） |
+| **命名路由方案** | `Routing Schemes` | `路由方案` | 对应 `routing_schemes[]` 命名规则表，与 `规则 \| 全局 \| 直连` 模式**严格正交**（不内置重复的 `global`/`direct` 预设） |
 | **运行态出站模式** | `Mode`（`Rule \| Global \| Direct`） | `模式`（`规则 \| 全局 \| 直连`） | 对应 `PUT /v1/mode` 1ms 瞬时覆盖，与「路由方案」正交解耦 |
 | **规则集资产** | `Rule-Sets` | `规则集` | 路由方案与 DNS 共用的域名/IP 规则集资产 |
-| **前置代理链** | `Detour` | `前置代理` | 原生叶节点 `detour_target` 链式出站；替代旧 `proxy_chain` 独立类型 |
-| **原始完整配置** | `Raw Config` | `原始配置` | **仅「设置 → 高级」可见**（对应 `raw_configs[]`）；替代旧 `full_custom_kdl` / `full_template`；仅激活时显示顶栏指示条 |
+| **前置代理链** | `Detour` | `前置代理` | 原生叶节点 `detour_target` 链式出站 |
+| **原始完整配置** | `Raw Config` | `原始配置` | **仅「设置 → 高级」可见**（对应 `raw_configs[]`）；仅激活时显示顶栏指示条 |
 
-> **已淘汰的 v1 遗留概念**：`profiles[]`、`active_profile_id`、`full_custom_kdl`、`full_template` 与重复的 `global`/`direct` `routing_profiles` 均已退役，严禁出现在新版 UI 文案、导航与设计文档中。
+> **规范命名纪律**：UI 文案、导航与设计文档仅允许使用上述 `Workspace v2` 规范实体名，严禁引入非规范旧标识（`profiles[]`、`active_profile_id`、`full_custom_kdl`、`full_template`、`routing_profiles`）。
 
 ## 2. 桌面端卡片控制台信息架构
 

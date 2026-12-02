@@ -381,16 +381,16 @@ Every Nexus GUI surface across Desktop (Slint), Android (Compose), Apple (SwiftU
 
 | Concept | Canonical EN | Canonical ZH | Scope & Rules |
 | --- | --- | --- | --- |
-| **Physical Leaf Dialer** | `Outbounds` (or `Nodes` in compact tabs) | `节点` | Leaf protocol outbounds (`outbounds[]`); replaces legacy `profiles[]` node entries. Never display `ob_xxx`. |
-| **Outbound Selector / Policy** | `Groups` | `策略组` | `selector` / `url-test` / `fallback` / `load-balance` (`groups[]`); replaces legacy `policy_group`. Never display `grp_xxx`. |
+| **Physical Leaf Dialer** | `Outbounds` (or `Nodes` in compact tabs) | `节点` | Leaf protocol outbounds (`outbounds[]`). Never display `ob_xxx`. |
+| **Outbound Selector / Policy** | `Groups` | `策略组` | `selector` / `url-test` / `fallback` / `load-balance` (`groups[]`). Never display `grp_xxx`. |
 | **Remote Feed** | `Subscriptions` (`Subs` in compact tabs) | `订阅` | **NEVER** labeled `Groups` / `分组`. Carries terse `Nodes` (`节点`) or `Full` (`完整`) kind badge. |
-| **Named Rule Table** | `Routing Schemes` | `路由方案` | Switchable rule-tables (`routing_schemes[]`), strictly orthogonal to `Mode`; replaces legacy `routing_profiles` (no duplicate `global`/`direct` presets). |
+| **Named Rule Table** | `Routing Schemes` | `路由方案` | Switchable rule-tables (`routing_schemes[]`), strictly orthogonal to `Mode` (no duplicate `global`/`direct` presets). |
 | **Runtime Override Mode** | `Mode` (`Rule \| Global \| Direct`) | `模式`（`规则 \| 全局 \| 直连`） | 1ms runtime override (`PUT /v1/mode`), orthogonal to `Routing Schemes`. |
 | **Rule Collection** | `Rule-Sets` | `规则集` | Reusable domain/IP rule assets referenced by Routing Schemes and DNS. |
-| **Outbound Chaining** | `Detour` | `前置代理` | Native leaf-outbound `detour_target`; replaces legacy `proxy_chain` UI concept. |
-| **Full Manual Config** | `Raw Config` | `原始配置` | **`Settings → Advanced` ONLY** (`raw_configs[]`); replaces legacy `full_custom_kdl` / `full_template`. Top-level banner only when active. |
+| **Outbound Chaining** | `Detour` | `前置代理` | Native leaf-outbound `detour_target` chaining. |
+| **Full Manual Config** | `Raw Config` | `原始配置` | **`Settings → Advanced` ONLY** (`raw_configs[]`). Top-level banner only when active. |
 
-> **Retired Legacy Identifiers**: `profiles[]`, `active_profile_id`, `full_custom_kdl`, `full_template`, and duplicate `global`/`direct` `routing_profiles` belong strictly to deprecated v1 schemas and MUST NOT appear in UI labels, navigation, or new design specs.
+> **Canonical Naming Rule**: UI labels, navigation, and design specs MUST use only the canonical `Workspace v2` terms above and MUST NOT introduce non-canonical identifiers (`profiles[]`, `active_profile_id`, `full_custom_kdl`, `full_template`, `routing_profiles`).
 
 ### Standardized Paths & Storage Boundary
 Daily operational views stay zero-path and self-managed. Explicit resolved-path inspection, folder opening (`Open Folder` / `Reveal in Finder`), non-sandboxed desktop overrides (`core_binary_path`, `data_dir`, `config_dir`, `cache_dir`, `log_dir`) + `Reset to Default`, and sandboxed mobile storage controls (`Clear Cache`, `Export / Import`) live **exclusively under `Settings → Storage`**, strictly following the zero-collision GUI vs standalone Core namespace separation (`nexus-desktop` / `NexusDesktop` / `group.org.nexus.apple` / `nexus-app`) defined in [Cross-Platform OS Boundary & Portability Matrix](docs/platform/cross-platform-os-boundaries.md#3-standardized-cross-platform-core-binary--path-matrix).

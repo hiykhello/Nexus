@@ -214,21 +214,20 @@ nexus provider sync    (--config <file> | -c <file> | --config-dir <dir> | -C <d
 
 ## 5. 工作区与配置同步 (`workspace`)
 
-面向多端客户端与无数据库独立工作区（Workspace v2）的确定性组合、升级、订阅刷新、分享编解码与端到端加密同步工具。详细配置边界与设计见 [配置边界与数据流](../architecture/config-boundary.md)。
+面向多端客户端与无数据库独立工作区（Workspace v2）的确定性组合、订阅刷新、分享编解码与端到端加密同步工具。详细配置边界与设计见 [配置边界与数据流](../architecture/config-boundary.md)。
 
 ```sh
-nexus workspace <compose | upgrade | refresh-subscription | export-share | import-share | seal-sync | open-sync> [args...]
+nexus workspace <compose | refresh-subscription | export-share | import-share | seal-sync | open-sync> [args...]
 ```
 
 | 子命令 | 作用与核心用法 |
 | --- | --- |
-| `compose` | 将规范工作区（nodes / groups / rules / settings 等）组合编译为内核可直接运行的完整 KDL 2.0 配置文件；支持 `--host-override <file>` 与 `--raw-kdl` 模式对原生 KDL 叠加宿主覆写。 |
-| `upgrade` | 将旧版工作区结构/清单确定性迁移至最新 Workspace v2 格式，并校验完整性。 |
+| `compose` | 将规范 Workspace v2 工作区（`outbounds` / `groups` / `routing_schemes` / `dns` / `rule_sets` 等）与 `HostConfig` 组合编译为内核可直接运行的完整 KDL 2.0 配置文件；支持 `--raw-kdl` 沙盒模式对原生 KDL 叠加宿主覆写。 |
 | `refresh-subscription` | 抓取或读取订阅源（自动识别 URI 列表、Base64 订阅、SIP008、`clash` YAML 或 `sing-box` JSON 导入格式），规范化为工作区节点集合并保留本地自定义元数据与 `display-name`。 |
-| `export-share` | 将工作区中的节点或配置导出为标准协议分享链接（URI）或结构化分享载体。 |
-| `import-share` | 解析协议分享链接或文本清单并导入工作区节点池（支持自动识别与去重）。 |
-| `seal-sync` | 使用强口令派生密钥对工作区快照执行认证加密（AEAD）封装，生成可安全跨设备传输的密文同步包。 |
-| `open-sync` | 校验并解密 `seal-sync` 生成的同步密文包，还原为本地工作区快照。 |
+| `export-share` | 将工作区中的节点或策略组导出为标准协议分享链接（URI）或 `schema_version = 2` 结构化分享载体。 |
+| `import-share` | 解析协议分享链接或 `schema_version = 2` 分享载体并导入工作区节点池（支持自动识别与去重）。 |
+| `seal-sync` | 使用强口令派生密钥对 Workspace v2 快照执行认证加密（AEAD）封装，生成 `nexus-workspace-v2.enc` 密文同步包。 |
+| `open-sync` | 校验并解密 `seal-sync` 生成的 Workspace v2 同步密文包，还原为本地工作区快照。 |
 
 > **安全护栏（口令传递规则）**：`seal-sync` 与 `open-sync` **严格禁止**在命令行参数中直接传递明文 `--passphrase`（传入将立即报错并以退出码 `2` 终止，防止口令泄漏至 `ps`/`/proc/<pid>/cmdline`）。请始终使用 `--passphrase-file <path>`（权限受限文件）或 `--passphrase-env <ENV_VAR>` 提供口令。
 

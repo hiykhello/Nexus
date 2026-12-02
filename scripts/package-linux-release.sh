@@ -9,8 +9,6 @@ set -euo pipefail
 #   ./scripts/package-linux-release.sh [--core-bin <nexus>] [--client-bin <client-nexus>] \
 #     [--desktop-bin <nexus-desktop>] [--slint-lib <libslint_cpp.so>] \
 #     [--version <ver>] [--arch <arch>] [--out-dir <dir>]
-#   Legacy positional form (still supported):
-#   ./scripts/package-linux-release.sh [--desktop <desktop-bin>] <core-bin> [version] [arch] [output-dir]
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE_BIN=""
@@ -20,7 +18,6 @@ SLINT_LIB="${NEXUS_SLINT_LIB:-}"
 VERSION=""
 ARCH=""
 OUT_DIR=""
-POS=()
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -39,17 +36,19 @@ while [ "$#" -gt 0 ]; do
         --out-dir) OUT_DIR="${2:?--out-dir requires a path}"; shift 2 ;;
         --out-dir=*) OUT_DIR="${1#*=}"; shift ;;
         -h|--help)
-            sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '4,11p' "$0" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
-        *) POS+=("$1"); shift ;;
+        *)
+            echo "error: unknown argument: $1 (use explicit --core-bin/--desktop-bin/... flags)" >&2
+            exit 2
+            ;;
     esac
 done
 
-[ -z "$CORE_BIN" ] && [ "${#POS[@]}" -ge 1 ] && CORE_BIN="${POS[0]}"
-[ -z "$VERSION" ] && VERSION="${POS[1]:-0.1.0}"
-[ -z "$ARCH" ] && ARCH="${POS[2]:-$(uname -m)}"
-[ -z "$OUT_DIR" ] && OUT_DIR="${POS[3]:-$ROOT/target/release-packages}"
+VERSION="${VERSION:-0.1.0}"
+ARCH="${ARCH:-$(uname -m)}"
+OUT_DIR="${OUT_DIR:-$ROOT/target/release-packages}"
 VERSION="${VERSION#v}"
 
 if [ -z "$CORE_BIN" ] && [ -z "$DESKTOP_BIN" ]; then
