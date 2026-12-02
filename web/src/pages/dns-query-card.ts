@@ -145,7 +145,7 @@ export class NexusDnsQueryCard extends LitElement {
     this.cacheBusy = true;
     try {
       const res = await nexusApi.clearCache(target);
-      this.toast = `${res.target}: ${res.detail || 'cleared'}`;
+      this.toast = `${res.target}: ${res.detail || t('dns.cleared')}`;
       this.toastKind = 'ok';
     } catch (err) {
       this.toast = err instanceof Error ? err.message : String(err);

@@ -2,6 +2,7 @@ import { css, html } from 'lit';
 import {
   getLatencyTier,
   latencyBars,
+  memberLabel,
   type OutboundMember,
   type OutboundProbeResult,
 } from '../api.ts';
@@ -101,6 +102,7 @@ export function renderOutboundNodeCard(p: {
   onProbe: (ev: Event) => void;
 }) {
   const m = p.member;
+  const label = memberLabel(m);
   const ms =
     p.liveProbe && p.liveProbe.latency_ms !== undefined && p.liveProbe.latency_ms !== null
       ? p.liveProbe.latency_ms
@@ -131,7 +133,7 @@ export function renderOutboundNodeCard(p: {
         <button
           type="button"
           class="node-select-btn truncate"
-          title=${m.name}
+          title=${label}
           aria-pressed=${p.selected ? 'true' : 'false'}
           ?disabled=${!p.canSwitch || p.busy}
           @click=${(ev: Event) => {
@@ -139,7 +141,7 @@ export function renderOutboundNodeCard(p: {
             if (p.canSwitch && !p.busy) p.onSelect();
           }}
         >
-          ${m.name}
+          ${label}
         </button>
         <span class="badge lat-${tier}">
           <span class="bars" aria-hidden="true">

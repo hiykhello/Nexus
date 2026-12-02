@@ -1,0 +1,106 @@
+import type { ConnectionItem, ModeResponse, OutboundGroup, OutboundMember, RuleItem } from './types.ts';
+
+export function displayNameOrTag(
+  displayName: string | undefined | null,
+  tag: string | undefined | null,
+): string {
+  const dn = typeof displayName === 'string' ? displayName.trim() : '';
+  if (dn) return dn;
+  return typeof tag === 'string' ? tag.trim() : '';
+}
+
+export function hasDistinctTag(
+  displayName: string | undefined | null,
+  tag: string | undefined | null,
+): boolean {
+  const dn = typeof displayName === 'string' ? displayName.trim() : '';
+  const t = typeof tag === 'string' ? tag.trim() : '';
+  return dn.length > 0 && t.length > 0 && dn !== t;
+}
+
+export function groupLabel(group: Pick<OutboundGroup, 'name' | 'display_name'>): string {
+  return displayNameOrTag(group.display_name, group.name);
+}
+
+export function memberLabel(member: Pick<OutboundMember, 'name' | 'display_name'>): string {
+  return displayNameOrTag(member.display_name, member.name);
+}
+
+export function groupSelectedLabel(
+  group: Pick<OutboundGroup, 'selected' | 'selected_display_name' | 'members'>,
+): string {
+  const explicit = typeof group.selected_display_name === 'string' ? group.selected_display_name.trim() : '';
+  if (explicit) return explicit;
+  if (group.selected) {
+    const member = group.members.find((m) => m.name === group.selected);
+    if (member) return memberLabel(member);
+  }
+  return group.selected;
+}
+
+export function modeOutboundLabel(
+  mode: Pick<ModeResponse, 'outbound' | 'outbound_display_name'> | null | undefined,
+  groups: readonly OutboundGroup[] = [],
+): string {
+  if (!mode) return '';
+  const explicit = typeof mode.outbound_display_name === 'string' ? mode.outbound_display_name.trim() : '';
+  if (explicit) return explicit;
+  const tag = typeof mode.outbound === 'string' ? mode.outbound.trim() : '';
+  if (!tag) return '';
+  const asGroup = groups.find((g) => g.name === tag);
+  if (asGroup) return groupLabel(asGroup);
+  for (const g of groups) {
+    const member = g.members.find((m) => m.name === tag);
+    if (member) return memberLabel(member);
+  }
+  return tag;
+}
+
+export function connectionOutboundLabel(
+  conn: Pick<ConnectionItem, 'outbound' | 'outbound_display_name' | 'path'>,
+): string {
+  return displayNameOrTag(conn.outbound_display_name, conn.outbound || conn.path);
+}
+
+export function ruleTargetLabel(rule: Pick<RuleItem, 'target' | 'target_display_name'>): string {
+  return displayNameOrTag(rule.target_display_name, rule.target);
+}
+
+export function matchesMemberFilter(member: OutboundMember, effectiveState: string, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return (
+    memberLabel(member).toLowerCase().includes(q) ||
+    member.name.toLowerCase().includes(q) ||
+    effectiveState.toLowerCase().includes(q)
+  );
+}
+
+export function matchesConnectionFilter(conn: ConnectionItem, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const hay = [
+    conn.id,
+    conn.inbound ?? '',
+    conn.protocol,
+    conn.path,
+    conn.source ?? '',
+    conn.target ?? '',
+    conn.outbound_display_name ?? '',
+    conn.outbound ?? '',
+    conn.route_rule ?? '',
+    conn.process_path ?? '',
+    String(conn.destination_port),
+  ]
+    .join(' ')
+    .toLowerCase();
+  return hay.includes(q);
+}
+
+export function matchesRuleFilter(rule: RuleItem, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return `${rule.index} ${rule.type} ${rule.action} ${rule.target_display_name ?? ''} ${rule.target} ${rule.summary}`
+    .toLowerCase()
+    .includes(q);
+}

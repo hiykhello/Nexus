@@ -56,11 +56,11 @@ test('formatters and 5-tier latency classification match design thresholds', () 
 test('i18n toggles locales and interpolates parameters cleanly', () => {
   setLocale('en');
   assert.equal(getLocale(), 'en');
-  assert.equal(t('overview.flushedFakeip', { count: 7 }), 'Flushed 7 unpinned FakeIP entries.');
+  assert.equal(t('overview.flushedFakeip', { count: 7 }), 'FakeIP flushed (7)');
 
   toggleLocale();
   assert.equal(getLocale(), 'zh');
-  assert.equal(t('overview.flushedFakeip', { count: 7 }), '已清理 7 条 FakeIP 映射。');
+  assert.equal(t('overview.flushedFakeip', { count: 7 }), '已清空 FakeIP (7)');
   setLocale('en');
 });
 

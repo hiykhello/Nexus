@@ -258,7 +258,6 @@ export class NexusDiagnosticsPage extends LitElement {
             <h3>${t('auth.title')}</h3>
             <span class="muted mono" style="font-size:11.5px">${t('diag.sessionStorageOnly')}</span>
           </div>
-          <p class="muted" style="margin:0">${t('auth.desc')}</p>
           <div class="row">
             <input
               data-search-input

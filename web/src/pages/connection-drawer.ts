@@ -1,5 +1,11 @@
 import { css, html } from 'lit';
-import { formatBytes, formatDuration, type ConnectionItem } from '../api.ts';
+import {
+  connectionOutboundLabel,
+  formatBytes,
+  formatDuration,
+  hasDistinctTag,
+  type ConnectionItem,
+} from '../api.ts';
 import { normalizeHostQuery } from '../components/palette-logic.ts';
 import { icons } from '../icons.ts';
 import { t } from '../i18n.ts';
@@ -31,6 +37,8 @@ export function renderConnectionDrawer(
 ) {
   if (!d) return html``;
   const host = normalizeHostQuery(d.target ?? '');
+  const outboundLabel = connectionOutboundLabel(d);
+  const showTagDetail = hasDistinctTag(d.outbound_display_name, d.outbound);
 
   return html`
     <div class="card">
@@ -67,7 +75,11 @@ export function renderConnectionDrawer(
         </div>
         <div class="kv">
           <span class="kv-label">${t('connections.col.outbound')}</span>
-          <span>${d.outbound || d.path}</span>
+          <span>
+            ${outboundLabel}${showTagDetail
+              ? html` <span class="muted" style="font-size:11px">(${d.outbound})</span>`
+              : ''}
+          </span>
         </div>
         <div class="kv">
           <span class="kv-label">${t('connections.detail.source')}</span>

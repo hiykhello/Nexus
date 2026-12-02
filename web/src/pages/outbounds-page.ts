@@ -1,6 +1,10 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
+  groupLabel,
+  groupSelectedLabel,
+  matchesMemberFilter,
+  memberLabel,
   nexusApi,
   type OutboundGroup,
   type OutboundMember,
@@ -113,7 +117,7 @@ export class NexusOutboundsPage extends LitElement {
 
   private async refresh(): Promise<void> {
     try {
-      const resp = await nexusApi.outbounds();
+      const resp = await nexusApi.groups();
       this.groups = resp.groups ?? [];
       appStore.setGroupsCache(this.groups);
       if (this.groups.length > 0 && !this.groups.some((g) => g.name === this.activeGroup)) {
@@ -127,15 +131,22 @@ export class NexusOutboundsPage extends LitElement {
 
   private async selectMember(group: string, member: string): Promise<void> {
     const prev = this.groups;
+    const targetMember = prev.find((g) => g.name === group)?.members.find((m) => m.name === member);
     this.groups = prev.map((g) => {
       if (g.name !== group) return g;
       if (member === '--auto') return { ...g, override: false };
-      return { ...g, selected: member, override: g.mode === 'url-test' ? true : g.override };
+      return {
+        ...g,
+        selected: member,
+        selected_display_name: targetMember?.display_name,
+        override: g.mode === 'url-test' ? true : g.override,
+      };
     });
     this.busy = true;
     try {
       await nexusApi.selectGroup(group, member);
-      appStore.recordOnset(member === '--auto' ? 'Auto' : member, 'node');
+      const onsetLabel = member === '--auto' ? t('theme.system') : targetMember ? memberLabel(targetMember) : member;
+      appStore.recordOnset(onsetLabel, 'node');
       await this.refresh();
     } catch (err) {
       this.groups = prev;
@@ -146,11 +157,11 @@ export class NexusOutboundsPage extends LitElement {
     }
   }
 
-  private async probeGroup(group: string): Promise<void> {
+  private async probeGroup(group: OutboundGroup): Promise<void> {
     this.busy = true;
     try {
-      await nexusApi.probeGroup(group);
-      this.toast = t('outbounds.groupProbed', { group });
+      await nexusApi.probeGroup(group.name);
+      this.toast = t('outbounds.groupProbed', { group: groupLabel(group) });
       this.toastKind = 'ok';
       if (this.probeRefreshTimer !== null) clearTimeout(this.probeRefreshTimer);
       this.probeRefreshTimer = setTimeout(() => {
@@ -165,7 +176,9 @@ export class NexusOutboundsPage extends LitElement {
     }
   }
 
-  private async probeNode(tag: string): Promise<void> {
+  private async probeNode(member: OutboundMember): Promise<void> {
+    const tag = member.name;
+    const label = memberLabel(member);
     const nextSet = new Set(this.probingNodes);
     nextSet.add(tag);
     this.probingNodes = nextSet;
@@ -175,11 +188,11 @@ export class NexusOutboundsPage extends LitElement {
       nextMap.set(tag, res);
       this.liveProbes = nextMap;
       const rtt = res.latency_ms !== undefined && res.latency_ms !== null ? ` (${res.latency_ms} ms)` : '';
-      this.toast = t('outbounds.nodeProbed', { node: tag, state: res.state, rtt });
+      this.toast = t('outbounds.nodeProbed', { node: label, state: res.state, rtt });
       this.toastKind = res.state === 'up' ? 'ok' : 'err';
       void this.refresh();
     } catch (err) {
-      this.toast = `${tag}: ${err instanceof Error ? err.message : String(err)}`;
+      this.toast = `${label}: ${err instanceof Error ? err.message : String(err)}`;
       this.toastKind = 'err';
     } finally {
       const doneSet = new Set(this.probingNodes);
@@ -199,15 +212,13 @@ export class NexusOutboundsPage extends LitElement {
   }
 
   private sortedMembers(members: OutboundMember[]): OutboundMember[] {
-    const q = this.search.trim().toLowerCase();
-    const filtered = q
-      ? members.filter(
-          (m) =>
-            m.name.toLowerCase().includes(q) || this.effectiveState(m).toLowerCase().includes(q),
-        )
+    const filtered = this.search.trim()
+      ? members.filter((m) => matchesMemberFilter(m, this.effectiveState(m), this.search))
       : [...members];
     if (this.sortOrder === 'name') {
-      return filtered.sort((a, b) => a.name.localeCompare(b.name));
+      return filtered.sort(
+        (a, b) => memberLabel(a).localeCompare(memberLabel(b)) || a.name.localeCompare(b.name),
+      );
     }
     if (this.sortOrder === 'latency') {
       return filtered.sort((a, b) => {
@@ -272,6 +283,7 @@ export class NexusOutboundsPage extends LitElement {
                     <span class="muted tabular">${this.groups.length}</span>
                   </div>
                   ${this.groups.map((g) => {
+                    const gLabel = groupLabel(g);
                     const upCount = g.members.filter((m) => m.state === 'up').length;
                     const gSpec = computeGroupSpectrum(g.members);
                     return html`
@@ -280,11 +292,11 @@ export class NexusOutboundsPage extends LitElement {
                         @click=${() => (this.activeGroup = g.name)}
                       >
                         <div class="row between" style="width:100%">
-                          <strong class="truncate">${g.name}</strong>
+                          <strong class="truncate" title=${gLabel}>${gLabel}</strong>
                           <span class="muted mono" style="font-size:11px">${g.mode}</span>
                         </div>
                         <div class="row between muted" style="width:100%; font-size:11.5px">
-                          <span class="truncate">${g.selected}</span>
+                          <span class="truncate">${groupSelectedLabel(g)}</span>
                           <span class="tabular">${upCount}/${g.members.length}</span>
                         </div>
                         ${renderLatencySpectrum(gSpec, { compact: true })}
@@ -298,9 +310,11 @@ export class NexusOutboundsPage extends LitElement {
                       <div class="card">
                         <div class="row between" style="gap:10px">
                           <div class="row">
-                            <strong style="font-size:16px">${group.name}</strong>
+                            <strong style="font-size:16px">${groupLabel(group)}</strong>
                             <span class="muted mono">${group.mode}</span>
-                            <span class="badge ok">${t('outbounds.selected')}: ${group.selected}</span>
+                            ${groupSelectedLabel(group)
+                              ? html`<span class="badge ok">${t('outbounds.selected')}: ${groupSelectedLabel(group)}</span>`
+                              : ''}
                             ${group.override
                               ? html`<span class="badge warn">${t('outbounds.override')}</span>`
                               : ''}
@@ -322,7 +336,7 @@ export class NexusOutboundsPage extends LitElement {
                                   <button
                                     class="primary sm"
                                     ?disabled=${this.busy}
-                                    @click=${() => void this.probeGroup(group.name)}
+                                    @click=${() => void this.probeGroup(group)}
                                   >
                                     ${icons.bolt()} ${t('outbounds.probeGroup')}
                                   </button>
@@ -383,7 +397,7 @@ export class NexusOutboundsPage extends LitElement {
                                     onSelect: () => void this.selectMember(group.name, m.name),
                                     onProbe: (ev: Event) => {
                                       ev.stopPropagation();
-                                      void this.probeNode(m.name);
+                                      void this.probeNode(m);
                                     },
                                   }),
                                 )}

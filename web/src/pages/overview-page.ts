@@ -4,6 +4,9 @@ import {
   formatBytes,
   formatRate,
   getLatencyTier,
+  groupLabel,
+  memberLabel,
+  modeOutboundLabel,
   nexusApi,
   type OutboundGroup,
   type RouteMode,
@@ -113,7 +116,7 @@ export class NexusOverviewPage extends LitElement {
   private async refreshMeta(): Promise<void> {
     try {
       const [gRes, rRes] = await Promise.all([
-        nexusApi.outbounds(),
+        nexusApi.groups(),
         nexusApi.rules().catch(() => null),
       ]);
       this.groups = gRes.groups ?? [];
@@ -138,7 +141,11 @@ export class NexusOverviewPage extends LitElement {
 
   private async setMode(mode: RouteMode): Promise<void> {
     const prev = appStore.mode;
-    appStore.setModeLocal({ mode, outbound: prev?.outbound ?? '' });
+    appStore.setModeLocal({
+      mode,
+      outbound: prev?.outbound ?? '',
+      outbound_display_name: prev?.outbound_display_name,
+    });
     this.busy = true;
     try {
       const res = await nexusApi.setMode(mode);
@@ -201,15 +208,21 @@ export class NexusOverviewPage extends LitElement {
 
   private async quickSelect(group: string, member: string): Promise<void> {
     const prev = this.groups;
+    const targetMember = prev.find((g) => g.name === group)?.members.find((m) => m.name === member);
     this.groups = prev.map((g) =>
       g.name === group
-        ? { ...g, selected: member, override: g.mode === 'url-test' ? true : g.override }
+        ? {
+            ...g,
+            selected: member,
+            selected_display_name: targetMember?.display_name,
+            override: g.mode === 'url-test' ? true : g.override,
+          }
         : g,
     );
     this.busy = true;
     try {
       await nexusApi.selectGroup(group, member);
-      appStore.recordOnset(member, 'node');
+      appStore.recordOnset(targetMember ? memberLabel(targetMember) : member, 'node');
       await this.refreshMeta();
     } catch (err) {
       this.groups = prev;
@@ -224,6 +237,7 @@ export class NexusOverviewPage extends LitElement {
     const components = appStore.components ?? st?.components ?? null;
     const degraded = hasDegradedComponent(components);
     const mode = (appStore.mode?.mode ?? 'rule') as RouteMode;
+    const globalTarget = modeOutboundLabel(appStore.mode, this.groups);
     const maxVal = Math.max(1024, ...appStore.history.map((h) => Math.max(h.up, h.down)));
 
     return html`
@@ -274,8 +288,8 @@ export class NexusOverviewPage extends LitElement {
               <span>${t('overview.listeners')}: ${st?.listeners ?? 0}</span>
               <span>·</span>
               <span>${t('overview.workers')}: ${st?.workers ?? 0}</span>
-              ${appStore.mode?.outbound
-                ? html`<span>·</span><span>global → ${appStore.mode.outbound}</span>`
+              ${globalTarget
+                ? html`<span>·</span><span>${t('overview.mode.global')} → ${globalTarget}</span>`
                 : ''}
             </div>
             ${renderComponentHealthStrip(components)}
@@ -338,8 +352,8 @@ export class NexusOverviewPage extends LitElement {
           <div class="card kpi-card">
             <h3>${t('overview.peakCard')}</h3>
             <div class="metric">${formatRate(maxVal)}</div>
-            <div class="muted mono truncate">
-              ${appStore.mode?.outbound ? `→ ${appStore.mode.outbound}` : st?.instance ?? 'nexus'}
+            <div class="muted truncate">
+              ${globalTarget ? `→ ${globalTarget}` : st?.instance ?? 'nexus'}
             </div>
           </div>
         </div>
@@ -368,13 +382,14 @@ export class NexusOverviewPage extends LitElement {
             : html`
                 <div class="group-grid">
                   ${this.groups.map((g) => {
+                    const gLabel = groupLabel(g);
                     const active = g.members.find((m) => m.name === g.selected);
                     const tier = active?.breaker_open ? 'down' : getLatencyTier(active?.latency_ms, active?.state);
                     const canSwitch = g.mode === 'selector' || g.mode === 'select' || g.mode === 'url-test';
                     return html`
                       <div class="group-tile">
                         <div class="row between">
-                          <strong class="truncate">${g.name}</strong>
+                          <strong class="truncate" title=${gLabel}>${gLabel}</strong>
                           <span class="badge lat-${tier}">
                             ${active?.latency_ms !== undefined ? `${active.latency_ms} ms` : t('outbounds.unprobed')}
                           </span>
@@ -384,7 +399,7 @@ export class NexusOverviewPage extends LitElement {
                           ${g.override ? html`<span class="badge warn">${t('outbounds.override')}</span>` : ''}
                         </div>
                         <select
-                          aria-label=${g.name}
+                          aria-label=${gLabel}
                           .value=${g.selected}
                           ?disabled=${this.busy || !canSwitch}
                           @change=${(e: Event) =>
@@ -393,7 +408,7 @@ export class NexusOverviewPage extends LitElement {
                           ${g.members.map(
                             (m) => html`
                               <option value=${m.name} ?selected=${m.name === g.selected}>
-                                ${m.name}${m.latency_ms !== undefined ? ` (${m.latency_ms}ms)` : ''}
+                                ${memberLabel(m)}${m.latency_ms !== undefined ? ` (${m.latency_ms}ms)` : ''}
                               </option>
                             `,
                           )}

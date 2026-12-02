@@ -1,9 +1,11 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
+  connectionOutboundLabel,
   createConnectionsStream,
   formatBytes,
   formatDuration,
+  matchesConnectionFilter,
   nexusApi,
   type ConnectionItem,
   type StreamState,
@@ -190,25 +192,9 @@ export class NexusConnectionsPage extends LitElement {
   }
 
   private filteredList(): ConnectionItem[] {
-    const q = this.search.trim().toLowerCase();
     const list = this.connections.filter((c) => {
       if (this.protoFilter !== 'all' && c.protocol.toLowerCase() !== this.protoFilter) return false;
-      if (!q) return true;
-      const hay = [
-        c.id,
-        c.inbound ?? '',
-        c.protocol,
-        c.path,
-        c.source ?? '',
-        c.target ?? '',
-        c.outbound ?? '',
-        c.route_rule ?? '',
-        c.process_path ?? '',
-        String(c.destination_port),
-      ]
-        .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
+      return matchesConnectionFilter(c, this.search);
     });
 
     const num = (v: string) => Number(v || 0);
@@ -419,7 +405,7 @@ export class NexusConnectionsPage extends LitElement {
                         </td>
                         <td>
                           <span class="badge ${this.outboundBadgeClass(c.outbound || c.path)}">
-                            ${c.outbound || c.path}
+                            ${connectionOutboundLabel(c)}
                           </span>
                         </td>
                         <td class="mono muted">${c.route_rule || '-'}</td>

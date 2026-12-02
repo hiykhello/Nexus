@@ -72,10 +72,12 @@ export interface StatusResponse {
 export interface ModeResponse {
   mode: RouteMode | string;
   outbound: string;
+  outbound_display_name?: string;
 }
 
 export interface OutboundMember {
   name: string;
+  display_name?: string;
   state: string;
   latency_ms?: number;
   ewma_ms?: number;
@@ -85,8 +87,10 @@ export interface OutboundMember {
 
 export interface OutboundGroup {
   name: string;
+  display_name?: string;
   mode: string;
   selected: string;
+  selected_display_name?: string;
   override: boolean;
   members: OutboundMember[];
 }
@@ -121,6 +125,7 @@ export interface ConnectionItem {
   source?: string;
   target?: string;
   outbound?: string;
+  outbound_display_name?: string;
   route_mode?: string;
   route_rule?: string;
   process_path?: string;
@@ -136,6 +141,7 @@ export interface RuleItem {
   type: string;
   action: string;
   target: string;
+  target_display_name?: string;
   summary: string;
 }
 

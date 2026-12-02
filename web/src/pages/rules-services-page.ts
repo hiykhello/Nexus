@@ -2,7 +2,9 @@ import { LitElement, html, css, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import {
   formatBytes,
+  matchesRuleFilter,
   nexusApi,
+  ruleTargetLabel,
   type RuleItem,
   type SsmapiStatsResponse,
   type SsmapiUserItem,
@@ -113,11 +115,9 @@ export class NexusRulesServicesPage extends LitElement {
   }
 
   private filteredRules(): RuleItem[] {
-    const q = this.search.trim().toLowerCase();
     return this.rules.filter((r) => {
       if (this.actionFilter !== 'all' && r.action.toLowerCase() !== this.actionFilter) return false;
-      if (!q) return true;
-      return `${r.index} ${r.type} ${r.action} ${r.target} ${r.summary}`.toLowerCase().includes(q);
+      return matchesRuleFilter(r, this.search);
     });
   }
 
@@ -189,7 +189,6 @@ export class NexusRulesServicesPage extends LitElement {
               .value=${this.search}
               @input=${(e: Event) => (this.search = (e.target as HTMLInputElement).value)}
             />
-            <span class="muted" style="font-size:11.5px">${t('rules.clickHint')}</span>
           </div>
 
           ${actions.length > 0
@@ -263,8 +262,8 @@ export class NexusRulesServicesPage extends LitElement {
                           <td><span class="badge">${r.type || '-'}</span></td>
                           <td><span class="badge ${this.actionBadge(r.action)}">${r.action}</span></td>
                           <td>
-                            ${r.target
-                              ? html`<span class="badge accent">${r.target}</span>`
+                            ${ruleTargetLabel(r)
+                              ? html`<span class="badge accent">${ruleTargetLabel(r)}</span>`
                               : html`<span class="muted">-</span>`}
                           </td>
                           <td class="mono summary-cell">${r.summary || '-'}</td>

@@ -28,6 +28,7 @@ import type {
 } from './types.ts';
 
 export type * from './types.ts';
+export * from './display-name.ts';
 
 const TOKEN_STORAGE_KEY = 'nexus_control_bearer_token';
 const authBus = new EventTarget();
@@ -233,6 +234,17 @@ async function requestReload(): Promise<ReloadResponse> {
   throw parseApiError(resp, text);
 }
 
+async function requestGroups(): Promise<{ groups: OutboundGroup[] }> {
+  try {
+    return await requestJson<{ groups: OutboundGroup[] }>('/v1/groups');
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) {
+      return requestJson<{ groups: OutboundGroup[] }>('/v1/outbounds');
+    }
+    throw err;
+  }
+}
+
 export const nexusApi = {
   health: () => requestHealth(),
   status: () => requestJson<StatusResponse>('/v1/status'),
@@ -244,7 +256,8 @@ export const nexusApi = {
       method: 'PUT',
       body: JSON.stringify(outbound ? { mode, outbound } : { mode }),
     }),
-  outbounds: () => requestJson<{ groups: OutboundGroup[] }>('/v1/outbounds'),
+  groups: () => requestGroups(),
+  outbounds: () => requestGroups(),
   selectGroup: (tag: string, member: string) =>
     requestJson<{ group: string; selected: string; result: string }>(
       `/v1/groups/${encodeURIComponent(tag)}`,

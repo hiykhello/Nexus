@@ -1,0 +1,426 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  connectionOutboundLabel,
+  createConnectionsStream,
+  displayNameOrTag,
+  groupLabel,
+  groupSelectedLabel,
+  hasDistinctTag,
+  matchesConnectionFilter,
+  matchesMemberFilter,
+  matchesRuleFilter,
+  memberLabel,
+  modeOutboundLabel,
+  nexusApi,
+  ruleTargetLabel,
+} from '../src/api.ts';
+import {
+  filterPaletteItems,
+  previewRuleMatch,
+  type PaletteCommand,
+} from '../src/components/palette-logic.ts';
+import { resolveTransitExit } from '../src/components/telemetry-math.ts';
+import { EN, type I18nKey } from '../src/i18n-en.ts';
+import { ZH } from '../src/i18n-zh.ts';
+import type { ConnectionItem, ModeResponse, OutboundGroup, RuleItem } from '../src/types.ts';
+import { ControlWsClient, type WsLike } from '../src/ws.ts';
+
+test('display-name helpers prefer display_name and fall back seamlessly to tag', () => {
+  assert.equal(displayNameOrTag('Tokyo Prime', 'ob_1a2b3c4d5e6f'), 'Tokyo Prime');
+  assert.equal(displayNameOrTag('   ', 'ob_1a2b3c4d5e6f'), 'ob_1a2b3c4d5e6f');
+  assert.equal(displayNameOrTag(undefined, 'direct'), 'direct');
+
+  assert.equal(hasDistinctTag('Tokyo Prime', 'ob_1a2b3c4d5e6f'), true);
+  assert.equal(hasDistinctTag('direct', 'direct'), false);
+  assert.equal(hasDistinctTag(undefined, 'direct'), false);
+
+  const grpWithNames: OutboundGroup = {
+    name: 'grp_001122334455',
+    display_name: 'Primary Proxy',
+    mode: 'selector',
+    selected: 'ob_aabbccddeeff',
+    selected_display_name: 'HK Edge 01',
+    override: false,
+    members: [
+      { name: 'ob_aabbccddeeff', display_name: 'HK Edge 01', state: 'up', latency_ms: 32 },
+      { name: 'ob_112233445566', display_name: 'JP Tokyo 02', state: 'up', latency_ms: 68 },
+    ],
+  };
+  assert.equal(groupLabel(grpWithNames), 'Primary Proxy');
+  assert.equal(groupSelectedLabel(grpWithNames), 'HK Edge 01');
+  assert.equal(memberLabel(grpWithNames.members[1]), 'JP Tokyo 02');
+
+  // Optimistic local switch (selected updated, selected_display_name omitted) resolves via member display_name.
+  const optimistic: OutboundGroup = {
+    ...grpWithNames,
+    selected: 'ob_112233445566',
+    selected_display_name: undefined,
+  };
+  assert.equal(groupSelectedLabel(optimistic), 'JP Tokyo 02');
+
+  // Fallback to tag when display_name is absent.
+  const grpLegacy: OutboundGroup = {
+    name: 'proxy',
+    mode: 'selector',
+    selected: 'hk-01',
+    override: false,
+    members: [{ name: 'hk-01', state: 'up' }],
+  };
+  assert.equal(groupLabel(grpLegacy), 'proxy');
+  assert.equal(groupSelectedLabel(grpLegacy), 'hk-01');
+  assert.equal(memberLabel(grpLegacy.members[0]), 'hk-01');
+
+  const modeExplicit: ModeResponse = {
+    mode: 'global',
+    outbound: 'ob_998877665544',
+    outbound_display_name: 'SG Direct Relay',
+  };
+  assert.equal(modeOutboundLabel(modeExplicit, [grpWithNames]), 'SG Direct Relay');
+  assert.equal(
+    modeOutboundLabel({ mode: 'global', outbound: 'grp_001122334455' }, [grpWithNames]),
+    'Primary Proxy',
+  );
+  assert.equal(
+    modeOutboundLabel({ mode: 'global', outbound: 'ob_112233445566' }, [grpWithNames]),
+    'JP Tokyo 02',
+  );
+  assert.equal(modeOutboundLabel({ mode: 'global', outbound: 'raw-tag' }, []), 'raw-tag');
+
+  const connNamed: ConnectionItem = {
+    id: '10',
+    listener: 1,
+    protocol: 'tcp',
+    path: 'proxy',
+    destination_port: 443,
+    upload_bytes: '100',
+    download_bytes: '200',
+    duration_ms: 500,
+    can_close: true,
+    outbound: 'ob_aabbccddeeff',
+    outbound_display_name: 'HK Edge 01',
+  };
+  assert.equal(connectionOutboundLabel(connNamed), 'HK Edge 01');
+  assert.equal(connectionOutboundLabel({ ...connNamed, outbound_display_name: undefined }), 'ob_aabbccddeeff');
+  assert.equal(
+    connectionOutboundLabel({ ...connNamed, outbound_display_name: undefined, outbound: undefined }),
+    'proxy',
+  );
+
+  const ruleNamed: RuleItem = {
+    index: 1,
+    type: 'domain_suffix',
+    action: 'route',
+    target: 'grp_001122334455',
+    target_display_name: 'Primary Proxy',
+    summary: 'example.com',
+  };
+  assert.equal(ruleTargetLabel(ruleNamed), 'Primary Proxy');
+  assert.equal(ruleTargetLabel({ ...ruleNamed, target_display_name: undefined }), 'grp_001122334455');
+});
+
+test('search and palette filters match BOTH display_name and immutable tag while keeping immutable tags for API calls', () => {
+  const groups: OutboundGroup[] = [
+    {
+      name: 'grp_001122334455',
+      display_name: '香港策略组',
+      mode: 'selector',
+      selected: 'ob_aabbccddeeff',
+      selected_display_name: '香港 01',
+      override: false,
+      members: [
+        { name: 'ob_aabbccddeeff', display_name: '香港 01', state: 'up', latency_ms: 28 },
+        { name: 'ob_112233445566', display_name: 'Tokyo Edge', state: 'up', latency_ms: 61 },
+      ],
+    },
+  ];
+  const cmds: PaletteCommand[] = [{ id: 'mode:rule', label: 'Mode: Rule', keywords: 'rule', pinned: true }];
+
+  // Member filter matches display_name, immutable tag, and state
+  assert.equal(matchesMemberFilter(groups[0].members[0], 'up', '香港'), true);
+  assert.equal(matchesMemberFilter(groups[0].members[0], 'up', 'ob_aabb'), true);
+  assert.equal(matchesMemberFilter(groups[0].members[0], 'up', 'tokyo'), false);
+
+  // Palette filter matches display_name AND tag, keeping immutable tags on item.group / item.member.name
+  const byDisplay = filterPaletteItems('tokyo', groups, cmds);
+  assert.equal(byDisplay.length, 1);
+  assert.equal(byDisplay[0].kind, 'node');
+  if (byDisplay[0].kind === 'node') {
+    assert.equal(byDisplay[0].group, 'grp_001122334455');
+    assert.equal(byDisplay[0].groupLabel, '香港策略组');
+    assert.equal(byDisplay[0].member.name, 'ob_112233445566');
+    assert.equal(memberLabel(byDisplay[0].member), 'Tokyo Edge');
+  }
+
+  const byTag = filterPaletteItems('ob_aabbcc', groups, cmds);
+  assert.equal(byTag.length, 1);
+  assert.equal(byTag[0].kind, 'node');
+  if (byTag[0].kind === 'node') {
+    assert.equal(byTag[0].member.name, 'ob_aabbccddeeff');
+  }
+
+  // Connection filter matches outbound_display_name and outbound tag
+  const conn: ConnectionItem = {
+    id: '42',
+    listener: 1,
+    protocol: 'tcp',
+    path: 'proxy',
+    destination_port: 443,
+    upload_bytes: '0',
+    download_bytes: '0',
+    duration_ms: 10,
+    can_close: true,
+    target: 'example.com:443',
+    outbound: 'ob_112233445566',
+    outbound_display_name: 'Tokyo Edge',
+  };
+  assert.equal(matchesConnectionFilter(conn, 'tokyo edge'), true);
+  assert.equal(matchesConnectionFilter(conn, 'ob_112233445566'), true);
+  assert.equal(matchesConnectionFilter(conn, 'singapore'), false);
+
+  // Rule filter matches target_display_name and target tag
+  const rule: RuleItem = {
+    index: 3,
+    type: 'domain_suffix',
+    action: 'route',
+    target: 'grp_001122334455',
+    target_display_name: '香港策略组',
+    summary: 'github.com',
+  };
+  assert.equal(matchesRuleFilter(rule, '香港策略'), true);
+  assert.equal(matchesRuleFilter(rule, 'grp_001122334455'), true);
+  assert.equal(matchesRuleFilter(rule, 'direct'), false);
+});
+
+test('resolveTransitExit and previewRuleMatch render display_name cleanly without raw internal IDs', () => {
+  const groups: OutboundGroup[] = [
+    {
+      name: 'grp_001122334455',
+      display_name: 'Main Proxy',
+      mode: 'selector',
+      selected: 'ob_aabbccddeeff',
+      selected_display_name: 'HK Edge 01',
+      override: false,
+      members: [
+        { name: 'ob_aabbccddeeff', display_name: 'HK Edge 01', state: 'up', latency_ms: 35 },
+        { name: 'ob_112233445566', display_name: 'JP Tokyo', state: 'up', latency_ms: 72 },
+      ],
+    },
+  ];
+  const labels = { direct: 'Direct', global: 'Global', noGroup: 'Direct', fallbackSub: 'Groups' };
+
+  const ruleExit = resolveTransitExit({ mode: 'rule', outbound: '' }, groups, labels);
+  assert.equal(ruleExit.label, 'HK Edge 01');
+  assert.equal(ruleExit.subtitle, 'Main Proxy');
+
+  const globalGrp = resolveTransitExit(
+    { mode: 'global', outbound: 'grp_001122334455', outbound_display_name: 'Main Proxy' },
+    groups,
+    labels,
+  );
+  assert.equal(globalGrp.label, 'HK Edge 01');
+  assert.equal(globalGrp.subtitle, 'Main Proxy');
+
+  const globalLeaf = resolveTransitExit(
+    { mode: 'global', outbound: 'ob_998877665544', outbound_display_name: 'US West' },
+    groups,
+    labels,
+  );
+  assert.equal(globalLeaf.label, 'US West');
+  assert.equal(globalLeaf.subtitle, 'Global');
+
+  const rules: RuleItem[] = [
+    {
+      index: 1,
+      type: 'domain_suffix',
+      action: 'route',
+      target: 'grp_001122334455',
+      target_display_name: 'Main Proxy',
+      summary: 'github.com',
+    },
+  ];
+  assert.equal(previewRuleMatch('api.github.com', rules, 'rule').target, 'Main Proxy');
+  assert.equal(
+    previewRuleMatch('api.github.com', rules, 'global', 'ob_998877665544', 'US West').target,
+    'US West',
+  );
+});
+
+test('nexusApi uses /v1/groups (with 404 fallback), sends immutable tags on PUT, and streams outbound_display_name', async () => {
+  const origFetch = globalThis.fetch;
+  const calls: Array<{ url: string; method: string; body: string }> = [];
+  let groups404 = false;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    const body = typeof init?.body === 'string' ? init.body : '';
+    calls.push({ url, method, body });
+
+    if (url === '/v1/groups' && groups404) {
+      return new Response('{"error":{"code":"not-found","message":"not found"}}', { status: 404 });
+    }
+    if (url === '/v1/groups' || url === '/v1/outbounds') {
+      return new Response(
+        JSON.stringify({
+          groups: [
+            {
+              name: 'grp_001122334455',
+              display_name: 'Main Proxy',
+              mode: 'selector',
+              selected: 'ob_aabbccddeeff',
+              selected_display_name: 'HK Edge 01',
+              override: false,
+              members: [{ name: 'ob_aabbccddeeff', display_name: 'HK Edge 01', state: 'up' }],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    if (url.startsWith('/v1/groups/') && method === 'PUT') {
+      return new Response(JSON.stringify({ group: 'grp_001122334455', selected: 'ob_aabbccddeeff', result: 'ok' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (url === '/v1/mode' && method === 'PUT') {
+      return new Response(
+        JSON.stringify({
+          mode: 'global',
+          outbound: 'grp_001122334455',
+          outbound_display_name: 'Main Proxy',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    if (url.startsWith('/v1/connections?stream=1')) {
+      const encoder = new TextEncoder();
+      const streamBody = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'event: connections\ndata: {"connections":[{"id":"1","listener":1,"protocol":"tcp","path":"proxy","destination_port":443,"upload_bytes":"1","download_bytes":"2","duration_ms":5,"can_close":true,"outbound":"ob_aabbccddeeff","outbound_display_name":"HK Edge 01"}]}\n\n',
+            ),
+          );
+          controller.close();
+        },
+      });
+      return new Response(streamBody, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      });
+    }
+    return new Response('{"connections":[]}', { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+
+  try {
+    const g1 = await nexusApi.groups();
+    assert.equal(calls[0].url, '/v1/groups');
+    assert.equal(g1.groups[0].display_name, 'Main Proxy');
+    assert.equal(g1.groups[0].selected_display_name, 'HK Edge 01');
+
+    groups404 = true;
+    const g2 = await nexusApi.groups();
+    assert.equal(calls[1].url, '/v1/groups');
+    assert.equal(calls[2].url, '/v1/outbounds');
+    assert.equal(g2.groups[0].display_name, 'Main Proxy');
+
+    await nexusApi.selectGroup('grp_001122334455', 'ob_aabbccddeeff');
+    assert.equal(calls[3].url, '/v1/groups/grp_001122334455');
+    assert.equal(calls[3].method, 'PUT');
+    assert.deepEqual(JSON.parse(calls[3].body), { member: 'ob_aabbccddeeff' });
+
+    const modeRes = await nexusApi.setMode('global', 'grp_001122334455');
+    assert.equal(calls[4].url, '/v1/mode');
+    assert.deepEqual(JSON.parse(calls[4].body), { mode: 'global', outbound: 'grp_001122334455' });
+    assert.equal(modeRes.outbound_display_name, 'Main Proxy');
+
+    // SSE stream preserves outbound_display_name
+    const sseReceived: ConnectionItem[][] = [];
+    const sse = createConnectionsStream((items) => sseReceived.push(items), () => {});
+    sse.start();
+    await new Promise((r) => setTimeout(r, 30));
+    sse.stop();
+    assert.equal(sseReceived[0]?.[0]?.outbound_display_name, 'HK Edge 01');
+
+    // WS stream preserves outbound_display_name
+    let sock: WsLike | null = null;
+    const wsReceived: ConnectionItem[][] = [];
+    const ws = new ControlWsClient({
+      buildUrl: () => 'ws://127.0.0.1:9090/v1/ws',
+      getToken: () => '',
+      getSubscribe: () => ({ channels: ['connections'], since: 0, interval_ms: 1000 }),
+      onConnections: (items) => wsReceived.push(items),
+      onState: () => {},
+      createSocket: () => {
+        sock = {
+          readyState: 1,
+          send: () => {},
+          close: () => {},
+          onopen: null,
+          onmessage: null,
+          onerror: null,
+          onclose: null,
+        };
+        return sock;
+      },
+      pingIntervalMs: 0,
+    });
+    ws.start();
+    sock!.onopen?.({});
+    sock!.onmessage?.({
+      data: JSON.stringify({
+        type: 'connections',
+        data: {
+          connections: [
+            {
+              id: '2',
+              listener: 1,
+              protocol: 'tcp',
+              path: 'proxy',
+              destination_port: 443,
+              upload_bytes: '0',
+              download_bytes: '0',
+              duration_ms: 1,
+              can_close: true,
+              outbound: 'ob_112233445566',
+              outbound_display_name: 'Tokyo Edge',
+            },
+          ],
+        },
+      }),
+    });
+    ws.stop();
+    assert.equal(wsReceived[0]?.[0]?.outbound_display_name, 'Tokyo Edge');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('EN and ZH dictionaries strictly enforce 2-4 word tool-style copy and KDL-unaware UX', () => {
+  const enKeys = Object.keys(EN) as I18nKey[];
+  const zhKeys = Object.keys(ZH) as I18nKey[];
+  assert.deepEqual([...enKeys].sort(), [...zhKeys].sort());
+
+  const forbidden =
+    /\.\.\.|\/v1\/|\b(?:kdl|sqlite|wal|beve|custom_kdl|full_template|routing_profiles?|policy_group)\b|\b(?:ob|grp)_[0-9a-f]{6,}\b|\b(?:select a|enable this|if you want|click .* to|please )\b|这里是用来|请点击|请配置|请先|请选择|[.。;；]/i;
+
+  for (const k of enKeys) {
+    const en = EN[k];
+    const zh = ZH[k];
+    assert.ok(en.length > 0, `empty EN.${k}`);
+    assert.ok(zh.length > 0, `empty ZH.${k}`);
+    assert.equal(forbidden.test(en), false, `forbidden copy in EN.${k}: ${en}`);
+    assert.equal(forbidden.test(zh), false, `forbidden copy in ZH.${k}: ${zh}`);
+
+    // Count real English words (ignore {placeholder} tokens and punctuation separators)
+    const words = en
+      .replace(/\{[^}]+\}/g, '')
+      .replace(/[·/,:()?!—–…#>]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter((w) => /[A-Za-z0-9]/.test(w));
+    assert.ok(words.length <= 4, `EN.${k} exceeds 4 words (${words.length}): "${en}"`);
+  }
+});

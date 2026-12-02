@@ -1,5 +1,9 @@
 import {
+  displayNameOrTag,
   getLatencyTier,
+  groupLabel,
+  groupSelectedLabel,
+  modeOutboundLabel,
   type LatencyTier,
   type ModeResponse,
   type OnsetKind,
@@ -34,8 +38,8 @@ export function resolveTransitExit(
       if (asGroup) {
         const active = asGroup.members.find((m) => m.name === asGroup.selected);
         return {
-          label: asGroup.selected || asGroup.name,
-          subtitle: asGroup.name,
+          label: groupSelectedLabel(asGroup) || groupLabel(asGroup),
+          subtitle: groupLabel(asGroup),
           rttMs: active?.latency_ms,
           tier: active ? (active.breaker_open ? 'down' : getLatencyTier(active.latency_ms, active.state)) : undefined,
         };
@@ -44,22 +48,22 @@ export function resolveTransitExit(
         const mem = g.members.find((m) => m.name === target);
         if (mem) {
           return {
-            label: mem.name,
-            subtitle: g.name,
+            label: displayNameOrTag(mem.display_name, displayNameOrTag(mode?.outbound_display_name, mem.name)),
+            subtitle: groupLabel(g),
             rttMs: mem.latency_ms,
             tier: mem.breaker_open ? 'down' : getLatencyTier(mem.latency_ms, mem.state),
           };
         }
       }
-      return { label: target, subtitle: labels.global };
+      return { label: modeOutboundLabel(mode, groups) || target, subtitle: labels.global };
     }
   }
 
   if (!primary) return { label: labels.noGroup, subtitle: labels.fallbackSub };
   const active = primary.members.find((m) => m.name === primary.selected);
   return {
-    label: primary.selected || labels.noGroup,
-    subtitle: primary.name,
+    label: groupSelectedLabel(primary) || labels.noGroup,
+    subtitle: groupLabel(primary),
     rttMs: active?.latency_ms,
     tier: active ? (active.breaker_open ? 'down' : getLatencyTier(active.latency_ms, active.state)) : undefined,
   };

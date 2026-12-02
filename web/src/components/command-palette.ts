@@ -2,6 +2,8 @@ import { LitElement, html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import {
   getLatencyTier,
+  memberLabel,
+  modeOutboundLabel,
   nexusApi,
   type DnsQueryResponse,
   type OutboundGroup,
@@ -204,7 +206,7 @@ export class NexusCommandPalette extends LitElement {
   private async ensureData(): Promise<void> {
     try {
       const [gRes, rRes] = await Promise.all([
-        this.groups.length > 0 ? Promise.resolve(null) : nexusApi.outbounds().catch(() => null),
+        this.groups.length > 0 ? Promise.resolve(null) : nexusApi.groups().catch(() => null),
         this.rules.length > 0 ? Promise.resolve(null) : nexusApi.rules().catch(() => null),
       ]);
       if (gRes?.groups) {
@@ -270,9 +272,11 @@ export class NexusCommandPalette extends LitElement {
     if (item.kind === 'node') {
       try {
         await nexusApi.selectGroup(item.group, item.member.name);
-        appStore.recordOnset(item.member.name, 'node');
+        appStore.recordOnset(memberLabel(item.member), 'node');
         this.groups = this.groups.map((g) =>
-          g.name === item.group ? { ...g, selected: item.member.name } : g,
+          g.name === item.group
+            ? { ...g, selected: item.member.name, selected_display_name: item.member.display_name }
+            : g,
         );
         appStore.setGroupsCache(this.groups);
         void appStore.refreshNow();
@@ -361,8 +365,9 @@ export class NexusCommandPalette extends LitElement {
     if (this.activeIndex >= items.length) this.activeIndex = Math.max(0, items.length - 1);
     const activeId = items[this.activeIndex]?.id ?? '';
     const host = normalizeHostQuery(this.query);
+    const globalLabel = modeOutboundLabel(appStore.mode, this.groups);
     const preview = host
-      ? previewRuleMatch(host, this.rules, appStore.mode?.mode ?? 'rule', appStore.mode?.outbound ?? '')
+      ? previewRuleMatch(host, this.rules, appStore.mode?.mode ?? 'rule', appStore.mode?.outbound ?? '', globalLabel)
       : null;
     const firstAns = this.dnsResult?.answers?.[0];
 
@@ -468,8 +473,8 @@ export class NexusCommandPalette extends LitElement {
                       @click=${() => void this.executeItem(item)}
                     >
                       <span class="item-main">
-                        <span class="muted mono" style="font-size:11px">${item.group}</span>
-                        <span class="truncate">${item.member.name}</span>
+                        <span class="muted" style="font-size:11px">${item.groupLabel}</span>
+                        <span class="truncate">${memberLabel(item.member)}</span>
                         ${item.active ? html`<span class="badge ok">${t('outbounds.selected')}</span>` : ''}
                       </span>
                       <span class="badge lat-${tier}">

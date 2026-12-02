@@ -255,10 +255,6 @@ export class NexusApp extends LitElement {
                 ${icons.lock()} ${t('auth.configure')}
               </button>
             </div>
-
-            <div class="muted hint-line" style="font-size:11px; text-align:center">
-              ${t('shortcuts.hint')}
-            </div>
           </div>
         </aside>
 

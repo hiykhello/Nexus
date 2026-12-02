@@ -1,4 +1,12 @@
-import type { OutboundGroup, OutboundMember, RuleItem } from '../api.ts';
+import {
+  displayNameOrTag,
+  groupLabel,
+  memberLabel,
+  ruleTargetLabel,
+  type OutboundGroup,
+  type OutboundMember,
+  type RuleItem,
+} from '../api.ts';
 import type { I18nKey } from '../i18n.ts';
 
 export function findProbeableGroup(groups: OutboundGroup[]): OutboundGroup | null {
@@ -21,7 +29,7 @@ export function buildPaletteCommands(
     { id: 'theme:amber', label: tr('palette.cmd.theme', { name: tr('theme.amber') }), keywords: 'theme amber studio' },
     { id: 'theme:system', label: tr('palette.cmd.theme', { name: tr('theme.system') }), keywords: 'theme auto system' },
     { id: 'nav:/', label: tr('palette.cmd.nav', { page: tr('nav.overview') }), keywords: 'nav overview 1' },
-    { id: 'nav:/outbounds', label: tr('palette.cmd.nav', { page: tr('nav.outbounds') }), keywords: 'nav outbounds proxies 2' },
+    { id: 'nav:/outbounds', label: tr('palette.cmd.nav', { page: tr('nav.outbounds') }), keywords: 'nav groups outbounds proxies 2' },
     { id: 'nav:/connections', label: tr('palette.cmd.nav', { page: tr('nav.connections') }), keywords: 'nav connections 3' },
     { id: 'nav:/services', label: tr('palette.cmd.nav', { page: tr('nav.rules') }), keywords: 'nav rules dns 4' },
     { id: 'nav:/logs', label: tr('palette.cmd.nav', { page: tr('nav.logs') }), keywords: 'nav logs 5' },
@@ -41,7 +49,7 @@ export interface PaletteCommand {
 
 export type PaletteItem =
   | { kind: 'command'; id: string; command: PaletteCommand }
-  | { kind: 'node'; id: string; group: string; member: OutboundMember; active: boolean };
+  | { kind: 'node'; id: string; group: string; groupLabel: string; member: OutboundMember; active: boolean };
 
 export interface RulePreviewResult {
   ruleIndex: number | null;
@@ -93,6 +101,7 @@ export function previewRuleMatch(
   rules: RuleItem[],
   activeMode: string,
   globalOutbound = '',
+  globalOutboundDisplayName = '',
 ): RulePreviewResult {
   const h = host.trim().toLowerCase();
   if (activeMode === 'direct') {
@@ -110,7 +119,7 @@ export function previewRuleMatch(
       ruleIndex: null,
       ruleType: 'mode',
       action: 'route',
-      target: globalOutbound || 'global',
+      target: displayNameOrTag(globalOutboundDisplayName, globalOutbound) || 'global',
       summary: 'global',
       opaqueHint: false,
     };
@@ -120,6 +129,7 @@ export function previewRuleMatch(
   for (const r of rules) {
     const t = r.type.toLowerCase();
     const tokens = splitMatchers(r.summary);
+    const target = ruleTargetLabel(r) || r.action;
     if (
       t.includes('rule-set') ||
       t.includes('rule_set') ||
@@ -136,7 +146,7 @@ export function previewRuleMatch(
           ruleIndex: r.index,
           ruleType: r.type,
           action: r.action,
-          target: r.target || r.action,
+          target,
           summary: r.summary,
           opaqueHint: opaqueSeen,
         };
@@ -152,7 +162,7 @@ export function previewRuleMatch(
           ruleIndex: r.index,
           ruleType: r.type,
           action: r.action,
-          target: r.target || r.action,
+          target,
           summary: r.summary,
           opaqueHint: opaqueSeen,
         };
@@ -163,7 +173,7 @@ export function previewRuleMatch(
           ruleIndex: r.index,
           ruleType: r.type,
           action: r.action,
-          target: r.target || r.action,
+          target,
           summary: r.summary,
           opaqueHint: opaqueSeen,
         };
@@ -173,7 +183,7 @@ export function previewRuleMatch(
         ruleIndex: r.index,
         ruleType: r.type || 'final',
         action: r.action,
-        target: r.target || r.action,
+        target,
         summary: r.summary || 'default',
         opaqueHint: opaqueSeen,
       };
@@ -209,11 +219,13 @@ export function filterPaletteItems(
     }
     const primary = groups[0];
     if (primary) {
+      const gLabel = groupLabel(primary);
       for (const m of primary.members.slice(0, 6)) {
         items.push({
           kind: 'node',
           id: `node:${primary.name}:${m.name}`,
           group: primary.name,
+          groupLabel: gLabel,
           member: m,
           active: m.name === primary.selected,
         });
@@ -233,13 +245,15 @@ export function filterPaletteItems(
     for (const g of groups) {
       const switchable = g.mode === 'selector' || g.mode === 'select' || g.mode === 'url-test';
       if (!switchable) continue;
+      const gLabel = groupLabel(g);
       for (const m of g.members) {
-        const hay = `${g.name} ${m.name} ${m.state}`.toLowerCase();
+        const hay = `${gLabel} ${g.name} ${memberLabel(m)} ${m.name} ${m.state}`.toLowerCase();
         if (matchesAll(hay)) {
           items.push({
             kind: 'node',
             id: `node:${g.name}:${m.name}`,
             group: g.name,
+            groupLabel: gLabel,
             member: m,
             active: m.name === g.selected,
           });

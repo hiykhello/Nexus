@@ -222,8 +222,7 @@ export const shellStyles = css`
       padding: 7px 10px;
       white-space: nowrap;
     }
-    .mini-rates,
-    .hint-line {
+    .mini-rates {
       display: none;
     }
     .sidebar-foot {
