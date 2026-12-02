@@ -231,26 +231,82 @@ PRAGMA user_version = 2;
         }
     };
     inline auto count_user_schema_objects(sqlite3* db) -> std::expected<std::int64_t, std::string> {
-        auto st = prepare_stmt(db, "SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%';");
+        auto st = prepare_stmt(db, "SELECT COUNT(*) FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_';");
         if (!st) return std::unexpected(st.error());
         if (::sqlite3_step(st->get()) != SQLITE_ROW) return std::unexpected(sqlite_err_msg(db, "sqlite_master count"));
         return ::sqlite3_column_int64(st->get(), 0);
     }
 
     inline auto verify_v2_schema_tables(sqlite3* db) -> std::expected<void, std::string> {
-        static constexpr std::array<std::string_view, 10> kRequiredTables{
-            "subscriptions", "outbounds", "outbound_payloads", "groups", "routing_schemes",
-            "raw_configs", "workspace_meta", "node_telemetry", "traffic_ledger", "host_kv",
+        struct TableSpec {
+            std::string_view name;
+            std::span<std::string_view const> columns;
         };
+        static constexpr std::array<std::string_view, 10> kSubCols{
+            "id", "name", "kind", "full_config_mode", "default_detour_target",
+            "url", "enabled", "sort_order", "payload_json", "updated_at",
+        };
+        static constexpr std::array<std::string_view, 13> kObCols{
+            "id", "tag", "name", "kind", "subscription_id", "protocol", "server",
+            "port", "detour_target", "detour_broken", "pinned", "sort_order", "updated_at",
+        };
+        static constexpr std::array<std::string_view, 2> kObPayloadCols{"outbound_id", "payload_json"};
+        static constexpr std::array<std::string_view, 9> kGroupCols{
+            "id", "tag", "name", "mode", "subscription_id", "selected_target",
+            "sort_order", "payload_json", "updated_at",
+        };
+        static constexpr std::array<std::string_view, 7> kRouteCols{
+            "id", "name", "source_subscription_id", "default_target", "sort_order", "payload_json", "updated_at",
+        };
+        static constexpr std::array<std::string_view, 8> kRawCols{
+            "id", "name", "subscription_id", "untrusted", "override_dns", "sort_order", "payload_json", "updated_at",
+        };
+        static constexpr std::array<std::string_view, 2> kKvCols{"key", "value_json"};
+        static constexpr std::array<std::string_view, 6> kTelCols{
+            "outbound_id", "latency_ms", "ewma_ms", "status_code", "state", "tested_at",
+        };
+        static constexpr std::array<std::string_view, 4> kTrafficCols{
+            "bucket_hour", "outbound_id", "upload_bytes", "download_bytes",
+        };
+        static constexpr std::array<TableSpec, 10> kRequiredSpecs{{
+            {"subscriptions", kSubCols},
+            {"outbounds", kObCols},
+            {"outbound_payloads", kObPayloadCols},
+            {"groups", kGroupCols},
+            {"routing_schemes", kRouteCols},
+            {"raw_configs", kRawCols},
+            {"workspace_meta", kKvCols},
+            {"node_telemetry", kTelCols},
+            {"traffic_ledger", kTrafficCols},
+            {"host_kv", kKvCols},
+        }};
         auto st = prepare_stmt(db, "SELECT name FROM sqlite_master WHERE type = 'table';");
         if (!st) return std::unexpected(st.error());
         std::unordered_set<std::string> existing;
         int rc = SQLITE_OK;
         while ((rc = ::sqlite3_step(st->get())) == SQLITE_ROW) existing.insert(col_text(st->get(), 0));
         if (rc != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "verify_v2_schema_tables"));
-        for (auto const req : kRequiredTables) {
-            if (!existing.contains(std::string(req))) {
-                return std::unexpected(std::format("corrupt client db v2 schema: missing table '{}'", req));
+        for (auto const& spec : kRequiredSpecs) {
+            if (!existing.contains(std::string(spec.name))) {
+                return std::unexpected(std::format("corrupt client db v2 schema: missing table '{}'", spec.name));
+            }
+            auto sql = std::format("PRAGMA table_info({});", spec.name);
+            auto cst = prepare_stmt(db, sql.c_str());
+            if (!cst) return std::unexpected(cst.error());
+            std::unordered_set<std::string> cols;
+            while ((rc = ::sqlite3_step(cst->get())) == SQLITE_ROW) {
+                auto c = col_text(cst->get(), 1);
+                for (char& ch : c) {
+                    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+                }
+                cols.insert(std::move(c));
+            }
+            if (rc != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "verify_v2_schema_columns"));
+            for (auto const req_col : spec.columns) {
+                if (!cols.contains(std::string(req_col))) {
+                    return std::unexpected(
+                        std::format("corrupt client db v2 schema: table '{}' missing column '{}'", spec.name, req_col));
+                }
             }
         }
         return {};

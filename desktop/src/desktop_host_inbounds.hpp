@@ -1,6 +1,8 @@
 // Canonical HostInboundConfig JSON codec, loopback auth guard, and inbound tag selection for desktop_host_config.cpp.
 #pragma once
 
+#include "loopback_ipv6.hpp"
+
 namespace desktop::host_detail {
     inline auto trim_ws(std::string_view sv) noexcept -> std::string_view {
         while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
@@ -35,6 +37,10 @@ namespace desktop::host_detail {
         return octets[0] == 127;
     }
 
+    inline auto is_ipv6_loopback(std::string_view host) noexcept -> bool {
+        return net_detail::is_ipv6_loopback_addr(host);
+    }
+
     inline auto is_loopback_listen_endpoint(std::string_view spec) noexcept -> bool {
         auto sv = trim_ws(spec);
         if (sv.empty()) return false;
@@ -44,10 +50,7 @@ namespace desktop::host_detail {
             if (close == std::string_view::npos || close <= 1) return false;
             if (close + 1 < sv.size() && sv[close + 1] != ':') return false;
             host = sv.substr(1, close - 1);
-            if (host == "::1" || host == "0:0:0:0:0:0:0:1" || host == "0000:0000:0000:0000:0000:0000:0000:0001") {
-                return true;
-            }
-            return false;
+            return is_ipv6_loopback(host);
         }
         auto colon = sv.rfind(':');
         if (colon == std::string_view::npos || colon == 0) return false;
@@ -72,7 +75,7 @@ namespace desktop::host_detail {
         bool allow_lan,
         std::string_view username,
         std::string_view password) noexcept -> bool {
-        if (username.empty() || password.empty()) return false;
+        if (username.empty() && password.empty()) return false;
         if (allow_lan) return true;
         if (tag == "lan-in") return true;
         return !is_loopback_listen_endpoint(listen);

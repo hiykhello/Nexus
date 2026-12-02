@@ -118,6 +118,14 @@ export namespace desktop {
         [[nodiscard]] auto delete_host_kv(this ClientDatabase& self, std::string_view key)
             -> std::expected<void, std::string>;
 
+        // Atomically commits pulled workspace, host_kv checkpoint, and telemetry in a single SQLite transaction.
+        [[nodiscard]] auto commit_pull_state_atomic(
+            this ClientDatabase& self,
+            WorkspaceDocument const& doc,
+            std::string_view host_kv_key,
+            std::string_view host_kv_json,
+            TelemetryStoreData const& telemetry) -> std::expected<void, std::string>;
+
         // Reclaims SQLite page cache and performs a passive WAL checkpoint.
         [[nodiscard]] auto shrink_memory(this ClientDatabase& self) -> std::expected<void, std::string>;
     };

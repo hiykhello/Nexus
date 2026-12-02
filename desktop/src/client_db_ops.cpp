@@ -69,6 +69,68 @@ namespace desktop {
             }
             return false;
         }
+
+        auto write_telemetry_rows(sqlite3* db, TelemetryStoreData const& data) -> std::expected<void, std::string> {
+            struct RichMeta { std::int64_t ewma_ms = -1; std::int64_t status_code = 0; std::string state; };
+            std::unordered_map<std::string, RichMeta> prev_meta;
+            if (auto rd = prepare_stmt(db, "SELECT outbound_id, ewma_ms, status_code, state FROM node_telemetry;"); rd) {
+                int rc = SQLITE_OK;
+                while ((rc = ::sqlite3_step(rd->get())) == SQLITE_ROW) {
+                    prev_meta.emplace(col_text(rd->get(), 0), RichMeta{
+                        ::sqlite3_column_int64(rd->get(), 1), ::sqlite3_column_int64(rd->get(), 2), col_text(rd->get(), 3)});
+                }
+                if (rc != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "read prev node_telemetry"));
+            } else {
+                return std::unexpected(rd.error());
+            }
+
+            if (auto clr = exec_sql(db, "DELETE FROM node_telemetry;"); !clr) return std::unexpected(clr.error());
+
+            auto st = prepare_stmt(
+                db,
+                "INSERT INTO node_telemetry(outbound_id, latency_ms, ewma_ms, status_code, state, tested_at) "
+                "VALUES(?1, ?2, ?3, ?4, ?5, ?6);");
+            if (!st) return std::unexpected(st.error());
+            for (auto const& e : data.entries) {
+                if (e.profile_id.empty()) continue;
+                auto it = prev_meta.find(e.profile_id);
+                std::int64_t const ewma = (it != prev_meta.end() && it->second.ewma_ms >= 0) ? it->second.ewma_ms : e.delay_ms;
+                std::int64_t const code = (it != prev_meta.end()) ? it->second.status_code : 0;
+                std::string const state = (it != prev_meta.end() && !it->second.state.empty())
+                    ? it->second.state : std::string(e.delay_ms > 0 ? "healthy" : (e.delay_ms == 0 ? "timeout" : ""));
+                ::sqlite3_reset(st->get());
+                bind_text(st->get(), 1, e.profile_id);
+                ::sqlite3_bind_int64(st->get(), 2, e.delay_ms);
+                ::sqlite3_bind_int64(st->get(), 3, ewma);
+                ::sqlite3_bind_int64(st->get(), 4, code);
+                bind_text(st->get(), 5, state);
+                ::sqlite3_bind_int64(st->get(), 6, e.last_tested_ms);
+                if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "save_telemetry"));
+            }
+
+            auto kv = prepare_stmt(
+                db,
+                "INSERT INTO host_kv(key, value_json) VALUES('active_profile_id', ?1) "
+                "ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json;");
+            if (!kv) return std::unexpected(kv.error());
+            auto active_json = json_stringify(JsonValue(data.active_profile_id), false);
+            bind_text(kv->get(), 1, active_json);
+            if (::sqlite3_step(kv->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "save_active_profile"));
+            return {};
+        }
+
+        auto write_host_kv_row(sqlite3* db, std::string_view key, std::string_view value_json)
+            -> std::expected<void, std::string> {
+            auto st = prepare_stmt(
+                db,
+                "INSERT INTO host_kv(key, value_json) VALUES(?1, ?2) "
+                "ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json;");
+            if (!st) return std::unexpected(st.error());
+            bind_text(st->get(), 1, key);
+            bind_text(st->get(), 2, value_json);
+            if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(db, "set_host_kv"));
+            return {};
+        }
     }
 
     auto ClientDatabase::has_telemetry_data(this ClientDatabase& self) -> std::expected<bool, std::string> {
@@ -165,52 +227,7 @@ namespace desktop {
         std::scoped_lock lk(self.impl_->mu);
         TxGuard tx(self.impl_->db);
         if (auto b = tx.begin(); !b) return std::unexpected(b.error());
-
-        struct RichMeta { std::int64_t ewma_ms = -1; std::int64_t status_code = 0; std::string state; };
-        std::unordered_map<std::string, RichMeta> prev_meta;
-        if (auto rd = prepare_stmt(self.impl_->db, "SELECT outbound_id, ewma_ms, status_code, state FROM node_telemetry;"); rd) {
-            int rc = SQLITE_OK;
-            while ((rc = ::sqlite3_step(rd->get())) == SQLITE_ROW) {
-                prev_meta.emplace(col_text(rd->get(), 0), RichMeta{
-                    ::sqlite3_column_int64(rd->get(), 1), ::sqlite3_column_int64(rd->get(), 2), col_text(rd->get(), 3)});
-            }
-            if (rc != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "read prev node_telemetry"));
-        } else {
-            return std::unexpected(rd.error());
-        }
-
-        if (auto clr = exec_sql(self.impl_->db, "DELETE FROM node_telemetry;"); !clr) return std::unexpected(clr.error());
-
-        auto st = prepare_stmt(
-            self.impl_->db,
-            "INSERT INTO node_telemetry(outbound_id, latency_ms, ewma_ms, status_code, state, tested_at) "
-            "VALUES(?1, ?2, ?3, ?4, ?5, ?6);");
-        if (!st) return std::unexpected(st.error());
-        for (auto const& e : data.entries) {
-            if (e.profile_id.empty()) continue;
-            auto it = prev_meta.find(e.profile_id);
-            std::int64_t const ewma = (it != prev_meta.end() && it->second.ewma_ms >= 0) ? it->second.ewma_ms : e.delay_ms;
-            std::int64_t const code = (it != prev_meta.end()) ? it->second.status_code : 0;
-            std::string const state = (it != prev_meta.end() && !it->second.state.empty())
-                ? it->second.state : std::string(e.delay_ms > 0 ? "healthy" : (e.delay_ms == 0 ? "timeout" : ""));
-            ::sqlite3_reset(st->get());
-            bind_text(st->get(), 1, e.profile_id);
-            ::sqlite3_bind_int64(st->get(), 2, e.delay_ms);
-            ::sqlite3_bind_int64(st->get(), 3, ewma);
-            ::sqlite3_bind_int64(st->get(), 4, code);
-            bind_text(st->get(), 5, state);
-            ::sqlite3_bind_int64(st->get(), 6, e.last_tested_ms);
-            if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "save_telemetry"));
-        }
-
-        auto kv = prepare_stmt(
-            self.impl_->db,
-            "INSERT INTO host_kv(key, value_json) VALUES('active_profile_id', ?1) "
-            "ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json;");
-        if (!kv) return std::unexpected(kv.error());
-        auto active_json = json_stringify(JsonValue(data.active_profile_id), false);
-        bind_text(kv->get(), 1, active_json);
-        if (::sqlite3_step(kv->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "save_active_profile"));
+        if (auto w = write_telemetry_rows(self.impl_->db, data); !w) return std::unexpected(w.error());
         return tx.commit();
     }
 
@@ -289,15 +306,31 @@ namespace desktop {
             return std::unexpected("refusing to store secret credentials in SQLite host_kv");
         }
         std::scoped_lock lk(self.impl_->mu);
-        auto st = prepare_stmt(
-            self.impl_->db,
-            "INSERT INTO host_kv(key, value_json) VALUES(?1, ?2) "
-            "ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json;");
-        if (!st) return std::unexpected(st.error());
-        bind_text(st->get(), 1, key);
-        bind_text(st->get(), 2, value_json);
-        if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "set_host_kv"));
-        return {};
+        return write_host_kv_row(self.impl_->db, key, value_json);
+    }
+
+    auto ClientDatabase::commit_pull_state_atomic(
+        this ClientDatabase& self,
+        WorkspaceDocument const& doc,
+        std::string_view host_kv_key,
+        std::string_view host_kv_json,
+        TelemetryStoreData const& telemetry) -> std::expected<void, std::string> {
+        if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
+        if (is_forbidden_secret_key(host_kv_key)) {
+            return std::unexpected("refusing to store secret credential key in SQLite host_kv");
+        }
+        if (auto parsed = json_parse(host_kv_json); parsed && json_value_has_secret(*parsed)) {
+            return std::unexpected("refusing to store secret credentials in SQLite host_kv");
+        }
+        std::scoped_lock lk(self.impl_->mu);
+        TxGuard tx(self.impl_->db);
+        if (auto b = tx.begin(); !b) return std::unexpected(b.error());
+        if (auto w = write_workspace_v2_rows(self.impl_->db, doc, true); !w) return std::unexpected(w.error());
+        if (auto h = write_host_kv_row(self.impl_->db, host_kv_key, host_kv_json); !h) return std::unexpected(h.error());
+        if (auto t = write_telemetry_rows(self.impl_->db, telemetry); !t) return std::unexpected(t.error());
+        auto cr = tx.commit();
+        if (cr) ensure_private_db_perms(self.impl_->db_path);
+        return cr;
     }
 
     auto ClientDatabase::delete_host_kv(this ClientDatabase& self, std::string_view key)

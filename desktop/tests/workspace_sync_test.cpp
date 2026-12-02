@@ -53,15 +53,26 @@ namespace {
         expect(desktop::validate_webdav_url("http://127.0.0.1:8080/dav/").has_value(), "loopback IPv4 HTTP accepted for tests");
         expect(desktop::validate_webdav_url("http://localhost:8080/dav/").has_value(), "localhost HTTP accepted for tests");
         expect(desktop::validate_webdav_url("http://[::1]:8080/dav/").has_value(), "loopback IPv6 HTTP accepted for tests");
+        expect(desktop::validate_webdav_url("http://[0::1]:8080/dav/").has_value(), "non-canonical IPv6 loopback [0::1] accepted");
+        expect(desktop::validate_webdav_url("http://[0000::0001]:8080/dav/").has_value(), "expanded IPv6 loopback [0000::0001] accepted");
+        expect(!desktop::validate_webdav_url("http://[::]:8080/dav/").has_value(), "wildcard IPv6 [::] rejected for plaintext HTTP");
         expect(!desktop::validate_webdav_url("http://dav.example.net/nexus/").has_value(), "non-loopback plaintext HTTP rejected");
         expect(!desktop::validate_webdav_url("https://user:pass@dav.example.net/").has_value(), "embedded URL credentials rejected");
         expect(!desktop::validate_webdav_url("ftp://dav.example.net/").has_value(), "non-HTTP scheme rejected");
         expect(!desktop::validate_webdav_url("https://dav.example.net/\r\nX-Inject: 1").has_value(), "CRLF injection rejected");
-        // P3A-M6: Explicit legacy nexus-workspace-v1.enc targets rejected fail-closed.
+        // P3A-M6 + R2-LOW: Explicit & percent-encoded legacy nexus-workspace-v1.enc targets rejected fail-closed.
         expect(!desktop::validate_webdav_url("https://dav.example.net/nexus/nexus-workspace-v1.enc").has_value(),
             "explicit nexus-workspace-v1.enc URL rejected");
         expect(!desktop::validate_webdav_url("https://dav.example.net/nexus/NEXUS-WORKSPACE-V1.ENC?token=abc").has_value(),
             "explicit uppercase nexus-workspace-v1.enc with query rejected");
+        expect(!desktop::validate_webdav_url("https://dav.example.net/nexus/nexus-workspace-%761.enc").has_value(),
+            "percent-encoded v1.enc rejected");
+        expect(!desktop::validate_webdav_url("https://dav.example.net/nexus/nexus-workspace-v1%2eenc?tok=1").has_value(),
+            "percent-encoded dot v1.enc rejected");
+        expect(!desktop::validate_webdav_url("https://dav.example.net/nexus%2Fnexus-workspace-v1.enc").has_value(),
+            "percent-encoded slash v1.enc rejected");
+        expect(!desktop::validate_webdav_url("https://dav.example.net/nexus/nexus-workspace-v1.enc/").has_value(),
+            "trailing-slash v1.enc rejected");
         expect(desktop::validate_webdav_url("https://dav.example.net/nexus/nexus-workspace-v2.enc?token=abc").has_value(),
             "explicit nexus-workspace-v2.enc with query accepted");
     }

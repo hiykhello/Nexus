@@ -105,6 +105,27 @@ namespace {
             expect(p_adj.core_binary_path == "/opt/nexus/bin/nexus" &&
                    p_adj.core_source == desktop::CoreBinarySource::bundled_adjacent,
                 "Exe-adjacent ./nexus beats PATH");
+
+            // R3-M5: Portable tarball layout <exe_dir>/../lib/nexus-desktop/nexus resolves as bundled_adjacent
+            env.is_executable = [](std::filesystem::path const& p5) {
+                return p5 == "/opt/nexus/lib/nexus-desktop/nexus" ||
+                       p5 == "/usr/lib/nexus-desktop/nexus" ||
+                       p5 == "/opt/nexus/bin/nexus";
+            };
+            auto p_rel_lib = desktop::resolve_desktop_paths(env);
+            expect(p_rel_lib.core_binary_path == "/opt/nexus/lib/nexus-desktop/nexus" &&
+                   p_rel_lib.core_source == desktop::CoreBinarySource::bundled_adjacent,
+                "Portable tarball ../lib/nexus-desktop/nexus resolves ahead of system lib and exe-adjacent");
+
+            // System package install (/usr/bin/nexus-desktop + /usr/lib/nexus-desktop/nexus) stays system_lib
+            env.exe_dir = "/usr/bin";
+            env.is_executable = [](std::filesystem::path const& p6) {
+                return p6 == "/usr/lib/nexus-desktop/nexus";
+            };
+            auto p_sys_pkg = desktop::resolve_desktop_paths(env);
+            expect(p_sys_pkg.core_binary_path == "/usr/lib/nexus-desktop/nexus" &&
+                   p_sys_pkg.core_source == desktop::CoreBinarySource::system_lib,
+                "System package /usr/bin + /usr/lib/nexus-desktop/nexus classifies as system_lib");
         }
 
         // Windows standard + portable mode + Core lookup priority

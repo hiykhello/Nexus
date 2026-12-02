@@ -234,10 +234,12 @@ namespace {
                core_json.contains("\"log_file\""),
             "canonical HostConfig v2 JSON carries Allow LAN, auth, TUN, cache_dir, and log_file");
 
-        // P3A-M1: Loopback listeners MUST NOT carry lan_username/lan_password when allow_lan=false.
+        // P3A-M1 + R2-LOW: Loopback listeners (including [0::1] / [0:0::0001]) MUST NOT carry LAN creds when allow_lan=false.
         desktop::DesktopHostConfig loop_cfg = combo_cfg;
         loop_cfg.allow_lan = false;
         loop_cfg.enable_socks = false;
+        loop_cfg.mixed_listen = "[0::1]:7890";
+        loop_cfg.http_listen = "[0:0::0001]:10809";
         loop_cfg.second_local_listen = "[::1]:10810";
         loop_cfg.lan_listen.clear();
         auto loop_inbs = desktop::build_canonical_inbounds(loop_cfg);
@@ -249,6 +251,15 @@ namespace {
         auto loop_core_json = desktop::desktop_host_to_core_json(loop_cfg);
         expect(!loop_core_json.contains("\"username\": \"alice\"") && !loop_core_json.contains("\"password\": \"secret-pw\""),
             "desktop_host_to_core_json omits LAN creds on loopback inbounds when allow_lan=false");
+
+        // Half-credentials on LAN-exposed inbound preserve username so Core rejects fail-closed!
+        desktop::DesktopHostConfig half_lan = combo_cfg;
+        half_lan.allow_lan = true;
+        half_lan.lan_username = "alice";
+        half_lan.lan_password.clear();
+        auto half_json = desktop::desktop_host_to_core_json(half_lan);
+        expect(half_json.contains("\"username\": \"alice\"") && !half_json.contains("\"password\""),
+            "LAN-exposed inbound preserves username without password so Core rejects incomplete credentials fail-closed");
 
         // Non-loopback or lan-in listener STILL receives LAN creds even when allow_lan=false.
         loop_cfg.lan_listen = "0.0.0.0:7891";

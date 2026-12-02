@@ -1,22 +1,5 @@
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#include <aclapi.h>
-#include <sddl.h>
-#include <shellapi.h>
-#include <winsvc.h>
-
-#ifndef PIPE_REJECT_REMOTE_CLIENTS
-#define PIPE_REJECT_REMOTE_CLIENTS 0x00000008
-#endif
-
-import std;
-import desktop.tun_helper_protocol;
+// Windows Service persistent TUN helper implementation included by tun_helper_main.cpp under #ifdef _WIN32.
+#pragma once
 
 namespace {
     using desktop::TunHelperCommand;
@@ -455,4 +438,3 @@ auto main() -> int {
     }
     return 1;
 }
-#endif

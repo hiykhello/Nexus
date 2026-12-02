@@ -1,5 +1,6 @@
 // Private WebDAV URL validation and cross-platform HTTP/HTTPS transport included by desktop/src/webdav_client.cpp.
 #pragma once
+#include "loopback_ipv6.hpp"
 
 namespace desktop::webdav_detail {
     constexpr std::size_t kMaxDavResponseBytes = 16u * 1024u * 1024u;
@@ -30,7 +31,7 @@ namespace desktop::webdav_detail {
     }
 
     inline auto is_loopback_host(std::string_view host) noexcept -> bool {
-        if (host == "127.0.0.1" || host == "::1") return true;
+        if (host == "127.0.0.1" || net_detail::is_ipv6_loopback_addr(host)) return true;
         if (host.size() == 9) {
             constexpr std::string_view lh = "localhost";
             for (std::size_t i = 0; i < 9; ++i) {

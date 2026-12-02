@@ -11,7 +11,7 @@ struct Options {
     std::string edition = "1.19";
     std::string cpp_namespace = "nexus_ui";
     std::string style = "fluent";
-    std::string embed_resources = "as-absolute-path";
+    std::string embed_resources = "embed-files";
     int compilation_units = 16;
     std::vector<std::string> include_paths{};
     std::vector<std::pair<std::string, std::string>> library_paths{};
@@ -24,7 +24,7 @@ struct Options {
     std::string xpkg_namespace = "nexus";
     std::string xpkg_name = "slint-cpp-sdk";
     std::string sdk_version = "1.19.1";
-    std::vector<std::string> watch_globs{"ui/**/*.slint"};
+    std::vector<std::string> watch_globs{"ui/**/*.slint", "ui/icons/*.svg"};
     std::vector<std::string> extra_linux_rpaths{"$ORIGIN/../lib/nexus-desktop"};
 };
 

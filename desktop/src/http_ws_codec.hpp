@@ -2,6 +2,8 @@
 // Included inside module desktop.http_control after OS headers, `import std;`, and `import desktop.mini_json;`.
 #pragma once
 
+#include "loopback_ipv6.hpp"
+
 namespace desktop::ws_detail {
     inline constexpr std::string_view kWsMagicGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     inline constexpr std::size_t kMaxWsFrameBytes = 256u * 1024u;
@@ -86,7 +88,7 @@ namespace desktop::ws_detail {
     }
 
     inline auto is_loopback_ws_host(std::string_view host) noexcept -> bool {
-        return host == "127.0.0.1" || host == "::1" || host == "[::1]" || ws_iequals(host, "localhost");
+        return host == "127.0.0.1" || ws_iequals(host, "localhost") || net_detail::is_ipv6_loopback_addr(host);
     }
 
     inline auto has_ws_forbidden_ctrl(std::string_view sv) noexcept -> bool {

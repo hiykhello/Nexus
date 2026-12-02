@@ -32,8 +32,6 @@ export namespace desktop {
             using Fn = std::decay_t<F>;
             if constexpr (std::is_pointer_v<Fn>) {
                 if (!f) return;
-            } else if constexpr (requires (Fn const& g) { static_cast<bool>(g); }) {
-                if (!f) return;
             }
             impl_ = std::make_unique<Model<Fn>>(Fn(std::forward<F>(f)));
         }

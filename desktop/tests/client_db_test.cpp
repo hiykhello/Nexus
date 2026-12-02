@@ -1,6 +1,7 @@
 #ifndef _WIN32
 #include <sys/stat.h>
 #endif
+#include "sqlite3.h"
 
 import std;
 import desktop.client_db;
@@ -338,6 +339,41 @@ namespace {
             std::filesystem::remove_all(mdir, mec);
         }
 
+        // R2-M6: user_version=0 with table matching unescaped LIKE 'sqlite_%' (e.g. sqliteXlegacy) fails closed!
+        {
+            auto udir = make_temp_dir("sqlite-underscore");
+            auto udb_path = udir / "nexus-client.db";
+            sqlite3* raw = nullptr;
+            expect(::sqlite3_open_v2(udb_path.string().c_str(), &raw, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) == SQLITE_OK, "raw sqlite open");
+            expect(::sqlite3_exec(raw, "CREATE TABLE sqliteXlegacy(id TEXT PRIMARY KEY); PRAGMA user_version = 0;", nullptr, nullptr, nullptr) == SQLITE_OK, "create sqliteXlegacy");
+            ::sqlite3_close_v2(raw);
+            auto reopened = desktop::ClientDatabase::open(udb_path);
+            expect(!reopened.has_value() && reopened.error().contains("user_version=0"),
+                "open() does not treat sqliteXlegacy as internal sqlite_ table");
+            std::error_code uec;
+            std::filesystem::remove_all(udir, uec);
+        }
+
+        // R2-M1: user_version=2 with all 10 tables present but missing a required column fails closed!
+        {
+            auto cdir = make_temp_dir("missing-v2-col");
+            auto cdb_path = cdir / "nexus-client.db";
+            {
+                auto valid_db = desktop::ClientDatabase::open(cdb_path);
+                expect(valid_db.has_value(), "seed valid v2 db");
+            }
+            sqlite3* raw = nullptr;
+            expect(::sqlite3_open_v2(cdb_path.string().c_str(), &raw, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK, "open raw v2 db");
+            expect(::sqlite3_exec(raw, "PRAGMA foreign_keys = OFF; DROP TABLE outbounds; CREATE TABLE outbounds(id TEXT PRIMARY KEY, tag TEXT NOT NULL);", nullptr, nullptr, nullptr) == SQLITE_OK,
+                "replace outbounds with missing-column table");
+            ::sqlite3_close_v2(raw);
+            auto reopened = desktop::ClientDatabase::open(cdb_path);
+            expect(!reopened.has_value() && reopened.error().contains("missing column"),
+                "open() fails closed when a v2 table is missing required columns");
+            std::error_code cec;
+            std::filesystem::remove_all(cdir, cec);
+        }
+
         // HIGH #5: Transactional persistence guards refuse mutations/pulls when DB is null or write fails.
         {
             auto pdir = make_temp_dir("persist-guard");
@@ -381,6 +417,35 @@ namespace {
             auto db_after_fail = pdb->load_workspace();
             expect(db_after_fail.has_value() && db_after_fail->revision == 4,
                 "DB workspace rolled back to prior revision on checkpoint failure");
+
+            // R2-M2: Mid-transaction SQLite abort on telemetry rolls back workspace + host_kv + telemetry atomically!
+            expect(desktop::save_host_config_to_db(*pdb, psec, orig_host), "seed orig host");
+            expect(pdb->save_telemetry(orig_tel).has_value(), "seed orig tel");
+            next_tel.entries.push_back({.profile_id = "ob-new", .delay_ms = 25, .last_tested_ms = 1234});
+            {
+                sqlite3* raw = nullptr;
+                expect(::sqlite3_open_v2((pdir / "nexus-client.db").string().c_str(), &raw, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK, "open raw for trigger");
+                expect(::sqlite3_exec(raw, "CREATE TRIGGER fail_tel BEFORE INSERT ON node_telemetry BEGIN SELECT RAISE(ABORT, 'injected_tel_fail'); END;", nullptr, nullptr, nullptr) == SQLITE_OK, "install fail trigger");
+                ::sqlite3_close_v2(raw);
+            }
+            expect(!desktop_ui_helpers::try_commit_pull_state(
+                       &*pdb, psec, orig_doc, orig_host, orig_tel, next_doc, next_host, next_tel, &err) &&
+                   err.contains("injected_tel_fail") &&
+                   orig_doc.revision == 4 && orig_host.webdav_last_etag == "\"etag-old\"" && orig_tel.active_profile_id == "orig",
+                "try_commit_pull_state aborts cleanly when telemetry write fails mid-transaction");
+            auto ws_rb = pdb->load_workspace();
+            auto host_rb = desktop::load_host_config_from_db(*pdb, pdir, psec, "/run/nexus.sock");
+            auto tel_rb = pdb->load_telemetry();
+            expect(ws_rb.has_value() && ws_rb->revision == 4 && ws_rb->outbounds.empty() &&
+                   host_rb.webdav_last_etag == "\"etag-old\"" && host_rb.webdav_last_revision == 4 &&
+                   tel_rb.has_value() && tel_rb->active_profile_id == "orig",
+                "single SQLite transaction rolled back workspace, host_kv, and telemetry atomically");
+            {
+                sqlite3* raw = nullptr;
+                expect(::sqlite3_open_v2((pdir / "nexus-client.db").string().c_str(), &raw, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK, "open raw to drop trigger");
+                expect(::sqlite3_exec(raw, "DROP TRIGGER fail_tel;", nullptr, nullptr, nullptr) == SQLITE_OK, "drop fail trigger");
+                ::sqlite3_close_v2(raw);
+            }
 
             expect(desktop_ui_helpers::try_commit_pull_state(
                        &*pdb, psec, orig_doc, orig_host, orig_tel, next_doc, next_host, next_tel, &err) &&

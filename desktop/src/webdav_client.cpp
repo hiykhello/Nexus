@@ -37,15 +37,41 @@ namespace desktop {
             std::string primary_url;
         };
 
+        auto percent_decode_ascii(std::string_view s) -> std::string {
+            auto hex_val = [](char c) noexcept -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                return -1;
+            };
+            std::string out;
+            out.reserve(s.size());
+            for (std::size_t i = 0; i < s.size(); ++i) {
+                if (s[i] == '%' && i + 2 < s.size()) {
+                    int hi = hex_val(s[i + 1]);
+                    int lo = hex_val(s[i + 2]);
+                    if (hi >= 0 && lo >= 0) {
+                        out.push_back(static_cast<char>((hi << 4) | lo));
+                        i += 2;
+                        continue;
+                    }
+                }
+                out.push_back(s[i]);
+            }
+            return out;
+        }
+
         auto is_legacy_v1_target_url(std::string_view url) -> bool {
             auto end = url.find_first_of("?#");
             auto base = (end == std::string_view::npos) ? url : url.substr(0, end);
             auto scheme = base.find("://");
             auto path_start = (scheme == std::string_view::npos) ? base.find('/') : base.find('/', scheme + 3);
             if (path_start == std::string_view::npos) return false;
-            auto path = base.substr(path_start);
-            auto slash = path.rfind('/');
-            auto leaf = (slash == std::string_view::npos) ? path : path.substr(slash + 1);
+            auto decoded_path = percent_decode_ascii(base.substr(path_start));
+            std::string_view pv = decoded_path;
+            while (!pv.empty() && pv.back() == '/') pv.remove_suffix(1);
+            auto slash = pv.rfind('/');
+            auto leaf = (slash == std::string_view::npos) ? pv : pv.substr(slash + 1);
             return webdav_detail::lower_ascii(leaf) == "nexus-workspace-v1.enc";
         }
 

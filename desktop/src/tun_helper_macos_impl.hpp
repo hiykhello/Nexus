@@ -1,19 +1,5 @@
-#ifdef __APPLE__
-#include <cerrno>
-#include <csignal>
-#include <cstring>
-#include <fcntl.h>
-#include <mach-o/dyld.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/time.h>
-#include <sys/un.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-import std;
-import desktop.tun_helper_protocol;
+// macOS LaunchDaemon persistent TUN helper implementation included by tun_helper_main.cpp under #ifdef __APPLE__.
+#pragma once
 
 namespace {
     using desktop::TunHelperCommand;
@@ -396,4 +382,3 @@ auto main(int argc, char** argv) -> int {
     if (mode == "--daemon") return cmd_daemon();
     return 1;
 }
-#endif

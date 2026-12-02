@@ -348,8 +348,15 @@ namespace desktop {
             p.core_binary_path = utf8_to_path(ev);
             p.core_source = CoreBinarySource::user_override;
         } else if (env.platform == DesktopPlatform::linux_os) {
-            if (auto sys_lib = std::filesystem::path("/usr/lib/nexus-desktop/nexus"); is_exec(sys_lib)) {
-                p.core_binary_path = std::move(sys_lib);
+            auto rel_lib = !env.exe_dir.empty()
+                ? (env.exe_dir / ".." / "lib" / "nexus-desktop" / exe_name).lexically_normal()
+                : std::filesystem::path{};
+            auto const sys_lib_path = std::filesystem::path("/usr/lib/nexus-desktop/nexus");
+            if (!rel_lib.empty() && rel_lib != sys_lib_path && is_exec(rel_lib)) {
+                p.core_binary_path = std::move(rel_lib);
+                p.core_source = CoreBinarySource::bundled_adjacent;
+            } else if (is_exec(sys_lib_path)) {
+                p.core_binary_path = sys_lib_path;
                 p.core_source = CoreBinarySource::system_lib;
             } else if (auto sys_exec = std::filesystem::path("/usr/libexec/nexus-desktop/nexus"); is_exec(sys_exec)) {
                 p.core_binary_path = std::move(sys_exec);

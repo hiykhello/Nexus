@@ -29,7 +29,7 @@ auto main() -> int {
     opts.edition = "1.19";
     opts.cpp_namespace = "nexus_ui";
     opts.style = "fluent";
-    opts.embed_resources = "as-absolute-path";
+    opts.embed_resources = "embed-files";
     opts.compilation_units = 16;
     opts.include_paths = {"ui"};
     opts.windows_gui_subsystem = true;

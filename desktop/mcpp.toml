@@ -34,8 +34,9 @@ default = []
 # `gui` additionally auto-fetches & SHA-256-verifies nexus.slint-cpp-sdk =1.19.1 on Linux & macOS.
 gui-local = []
 gui = ["gui-local"]
-tun-helper-win = []
-tun-helper-macos = []
+tun-helper = []
+tun-helper-win = ["tun-helper"]
+tun-helper-macos = ["tun-helper"]
 
 [target.'cfg(not(os = "windows"))'.feature-deps.gui]
 nexus.slint-cpp-sdk = "=1.19.1"
@@ -133,10 +134,5 @@ required_features = ["gui-local"]
 
 [targets.nexus-tun-helper]
 kind = "bin"
-main = "src/tun_helper_win.cpp"
-required_features = ["tun-helper-win"]
-
-[targets.nexus-tun-helper-macos]
-kind = "bin"
-main = "src/tun_helper_macos.cpp"
-required_features = ["tun-helper-macos"]
+main = "src/tun_helper_main.cpp"
+required_features = ["tun-helper"]

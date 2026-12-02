@@ -57,15 +57,25 @@ namespace {
 
     auto test_async_worker_fifo_and_drain() -> void {
         std::vector<int> order;
+        struct FalseBoolCallable {
+            std::vector<int>* out = nullptr;
+            explicit operator bool() const noexcept { return false; }
+            auto operator()() const -> void { out->push_back(99); }
+        };
+        void (*null_fn)() = nullptr;
+        expect(!static_cast<bool>(desktop::AsyncTask(nullptr)), "nullptr AsyncTask is empty");
+        expect(!static_cast<bool>(desktop::AsyncTask(null_fn)), "null function pointer AsyncTask is empty");
         {
             desktop::AsyncWorker worker;
             for (int i = 1; i <= 5; ++i) {
                 expect(worker.post([&order, i] { order.push_back(i); }), "post task");
             }
+            expect(worker.post(FalseBoolCallable{&order}), "post callable whose operator bool() returns false");
+            expect(!worker.post(null_fn), "reject null function pointer task");
             worker.stop();
             expect(!worker.post([] {}), "reject task after stop");
         }
-        expect(order == std::vector<int>({1, 2, 3, 4, 5}), "async worker drains in FIFO order");
+        expect(order == std::vector<int>({1, 2, 3, 4, 5, 99}), "async worker drains in FIFO order including false-bool callable");
     }
 
     auto test_share_links() -> void {

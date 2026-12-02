@@ -141,6 +141,7 @@ namespace desktop_ui_helpers {
             bool const en = is_en_ui(ws_ctx.ui);
             bool const prefer_persistent = ws_ctx.ui.get_tun_elevate_persistent();
             if (ensure_workspace_ready(ws_ctx.doc, ws_ctx.telemetry)) (void)persist_workspace_db(ws_ctx);
+            auto prev_host = ws_ctx.host;
             auto next_host = ws_ctx.host;
             next_host.inbounds.clear();
             next_host.enable_tun = on;
@@ -158,7 +159,8 @@ namespace desktop_ui_helpers {
             ws_ctx.ui.set_core_toggling(true);
 
             bool posted = ws_ctx.worker.post([&ws_ctx, on, en, prefer_persistent, data_dir, log_dir,
-                                              doc_snap = std::move(doc_snap), next_host = std::move(next_host),
+                                              doc_snap = std::move(doc_snap), prev_host = std::move(prev_host),
+                                              next_host = std::move(next_host),
                                               prev_secrets = std::move(prev_secrets), notices = std::move(notices),
                                               active_id = std::move(active_id)]() mutable {
                 auto finish_err = [&](std::string msg, std::string tone, std::optional<desktop::TunPrivilegeProbe> probe = std::nullopt,
@@ -205,7 +207,13 @@ namespace desktop_ui_helpers {
                     start_opts.data_dir = data_dir;
                     start_opts.log_dir = log_dir;
                     if (!elev.ok) { finish_err(elev.message, elev.cancelled ? "warn" : "error", probe); return; }
+                    // Persist host config to SQLite BEFORE writing runtime KDL & restarting Core (R2-M3).
+                    if (!ws_ctx.db || !desktop::save_host_config_to_db(*ws_ctx.db, ws_ctx.secrets_dir, next_host)) {
+                        finish_err(tr(en, "保存宿主配置失败", "Failed to persist host config"), "error", probe);
+                        return;
+                    }
                     if (!write_file_atomic(ws_ctx.config_path, composed.kdl)) {
+                        (void)desktop::save_host_config_to_db(*ws_ctx.db, ws_ctx.secrets_dir, prev_host);
                         finish_err(tr(en, "保存配置失败", "Save failed"), "error", probe);
                         return;
                     }
@@ -216,6 +224,7 @@ namespace desktop_ui_helpers {
                             bool const cancelled = ws_ctx.supervisor.last_start_cancelled();
                             auto reason = cancelled ? tr(en, "已取消提权", "Auth cancelled")
                                 : (tr(en, "TUN 启动失败: ", "TUN start failed: ") + ws_ctx.supervisor.last_error());
+                            (void)desktop::save_host_config_to_db(*ws_ctx.db, ws_ctx.secrets_dir, prev_host);
                             if (!prev_cfg.empty()) (void)write_file_atomic(ws_ctx.config_path, prev_cfg);
                             desktop::CoreStartOptions rec{.data_dir = data_dir, .log_dir = log_dir};
                             bool recovered = ws_ctx.supervisor.start(ws_ctx.config_path, rec);
@@ -229,7 +238,7 @@ namespace desktop_ui_helpers {
                     auto ok_msg = was_running ? tr(en, "TUN 已启用", "TUN enabled") : tr(en, "TUN 已保存", "TUN saved");
                     on_ui_thread(ws_ctx.weak_ui, [&ws_ctx, composed = std::move(composed), next_host = std::move(next_host),
                                                   notices = std::move(notices), probe, was_running, ok_msg = std::move(ok_msg)](auto& s) mutable {
-                        bool const saved_host = commit_host_mutation(ws_ctx, std::move(next_host));
+                        ws_ctx.host = std::move(next_host);
                         ws_ctx.running_selector_tag = composed.selector_tag;
                         ws_ctx.running_selector_members = std::move(composed.selector_members);
                         ws_ctx.last_secret_files = std::move(composed.secret_files);
@@ -244,10 +253,8 @@ namespace desktop_ui_helpers {
                             ws_ctx.rate_tracker.reset();
                             s->set_core_uptime(slint::SharedString("00:00:00"));
                         }
-                        if (saved_host) {
-                            s->set_diagnostic_ok(true); s->set_diagnostic_message(slint::SharedString(ok_msg));
-                            push_toast(*s, ok_msg, "success");
-                        }
+                        s->set_diagnostic_ok(true); s->set_diagnostic_message(slint::SharedString(ok_msg));
+                        push_toast(*s, ok_msg, "success");
                         s->set_tun_privilege_busy(false); s->set_core_toggling(false);
                         if (ws_ctx.sync_tray) ws_ctx.sync_tray();
                         ws_ctx.lifecycle_busy.store(false, std::memory_order_release);
@@ -255,8 +262,13 @@ namespace desktop_ui_helpers {
                     return;
                 }
 
-                // Disabling TUN
+                // Disabling TUN: persist host config to SQLite BEFORE writing runtime KDL & restarting/reloading Core (R2-M3).
+                if (!ws_ctx.db || !desktop::save_host_config_to_db(*ws_ctx.db, ws_ctx.secrets_dir, next_host)) {
+                    finish_err(tr(en, "保存宿主配置失败", "Failed to persist host config"), "error");
+                    return;
+                }
                 if (!write_file_atomic(ws_ctx.config_path, composed.kdl)) {
+                    (void)desktop::save_host_config_to_db(*ws_ctx.db, ws_ctx.secrets_dir, prev_host);
                     finish_err(tr(en, "保存配置失败", "Save failed"), "error");
                     return;
                 }
@@ -294,7 +306,7 @@ namespace desktop_ui_helpers {
                 on_ui_thread(ws_ctx.weak_ui, [&ws_ctx, composed = std::move(composed), next_host = std::move(next_host),
                                               notices = std::move(notices), probe, running_after,
                                               op_ok, restarted, reload_res = std::move(reload_res), ok_msg = std::move(ok_msg)](auto& s) mutable {
-                    bool const saved_host = commit_host_mutation(ws_ctx, std::move(next_host));
+                    ws_ctx.host = std::move(next_host);
                     ws_ctx.running_selector_tag = composed.selector_tag;
                     ws_ctx.running_selector_members = std::move(composed.selector_members);
                     ws_ctx.last_secret_files = std::move(composed.secret_files);
@@ -318,10 +330,8 @@ namespace desktop_ui_helpers {
                         }
                     }
                     bool const need_rst = reload_res && reload_res->restart_required;
-                    if (saved_host) {
-                        s->set_diagnostic_ok(op_ok); s->set_diagnostic_message(slint::SharedString(ok_msg));
-                        push_toast(*s, ok_msg, need_rst ? "warn" : op_ok ? "info" : "error");
-                    }
+                    s->set_diagnostic_ok(op_ok); s->set_diagnostic_message(slint::SharedString(ok_msg));
+                    push_toast(*s, ok_msg, need_rst ? "warn" : op_ok ? "info" : "error");
                     s->set_tun_privilege_busy(false); s->set_core_toggling(false);
                     if (ws_ctx.sync_tray) ws_ctx.sync_tray();
                     ws_ctx.lifecycle_busy.store(false, std::memory_order_release);
