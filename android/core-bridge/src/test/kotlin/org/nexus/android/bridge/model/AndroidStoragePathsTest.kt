@@ -1,7 +1,6 @@
 package org.nexus.android.bridge.model
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,7 +11,7 @@ import java.nio.file.attribute.PosixFilePermissions
 
 class AndroidStoragePathsTest {
     @Test
-    fun standardizesDataLogsCacheAndMigratesLegacyFilesOnce() {
+    fun standardizesIsolatedDataLogsCacheAndRuntimeSockets() {
         val root = Files.createTempDirectory("nexus-paths-test").toFile()
         try {
             val filesDir = File(root, "files").apply { mkdirs() }
@@ -26,28 +25,12 @@ class AndroidStoragePathsTest {
             assertEquals(File(filesDir, "nexus-app/data/nexus-client.db"), paths.dbFile)
             assertEquals(File(filesDir, "nexus-app/logs/core.log"), paths.coreLogFile)
 
-            // Seed legacy v1 files directly in filesDir/
-            paths.legacyDbFile.writeText("legacy-sqlite-data", Charsets.UTF_8)
-            paths.legacySyncSecretsFile.writeText("""{"sync_passphrase":"p"}""", Charsets.UTF_8)
-
-            var checkpointCalled = false
-            val first = paths.migrateLegacyIfNeeded { f ->
-                assertEquals(paths.legacyDbFile, f)
-                checkpointCalled = true
-            }
-            assertTrue(checkpointCalled)
-            assertTrue(first.migratedDb)
-            assertTrue(first.migratedSyncSecrets)
-            assertTrue(paths.dbFile.isFile)
-            assertTrue(paths.syncSecretsFile.isFile)
-            assertEquals("legacy-sqlite-data", paths.dbFile.readText(Charsets.UTF_8))
-            assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(paths.dbFile.toPath()))
-            assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(paths.syncSecretsFile.toPath()))
-
-            // Second call is idempotent no-op
-            val second = paths.migrateLegacyIfNeeded()
-            assertFalse(second.migratedDb)
-            assertFalse(second.migratedSyncSecrets)
+            paths.ensureDirectories()
+            assertTrue(paths.dataDir.isDirectory)
+            assertTrue(paths.logsDir.isDirectory)
+            assertTrue(paths.cacheDir.isDirectory)
+            assertEquals(PosixFilePermissions.fromString("rwx------"), Files.getPosixFilePermissions(paths.dataDir.toPath()))
+            assertEquals(PosixFilePermissions.fromString("rwx------"), Files.getPosixFilePermissions(paths.logsDir.toPath()))
 
             // Runtime sockets keep short UDS paths in noBackupDir while config/logs point to standardized dirs
             val sockets = paths.runtimeSockets()

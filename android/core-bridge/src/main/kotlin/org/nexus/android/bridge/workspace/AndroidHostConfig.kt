@@ -2,8 +2,6 @@ package org.nexus.android.bridge.workspace
 
 import org.json.JSONObject
 import org.nexus.android.bridge.model.RuntimeSocketPaths
-import org.nexus.android.bridge.profile.SecretFileIO
-import java.io.File
 
 enum class AndroidRunMode(val wire: String) {
     VPN("vpn"),
@@ -148,7 +146,17 @@ data class AndroidHostConfig(
         ),
     )
 
-    fun toJson(indentSpaces: Int = 2, includeSecrets: Boolean = false): String {
+    fun toJson(indentSpaces: Int = 2, includeSecrets: Boolean = false): String =
+        encodeJson(indentSpaces = indentSpaces, includeSyncSecrets = includeSecrets, includeInboundAuth = includeSecrets)
+
+    fun toCoreJson(indentSpaces: Int = 2): String =
+        encodeJson(indentSpaces = indentSpaces, includeSyncSecrets = false, includeInboundAuth = true)
+
+    private fun encodeJson(
+        indentSpaces: Int,
+        includeSyncSecrets: Boolean,
+        includeInboundAuth: Boolean,
+    ): String {
         val root = JSONObject().apply {
             put("schema_version", HostCommonConfig.SCHEMA_VERSION)
             put("platform", common.platform.ifBlank { "android" })
@@ -168,6 +176,7 @@ data class AndroidHostConfig(
             put("auto_detect_interface", common.autoDetectInterface)
             put("find_process", common.findProcess)
             put("max_emitted_outbounds", common.maxEmittedOutbounds.coerceIn(1, 8192))
+            put("inbounds", AndroidHostInbounds.toJsonArray(android, includeAuthPassword = includeInboundAuth))
             put("android", JSONObject().apply {
                 put("run_mode", android.runMode.wire)
                 put("enable_local_proxy", android.enableLocalProxy)
@@ -178,7 +187,7 @@ data class AndroidHostConfig(
                 put("socks_listen", android.socksListen)
                 put("allow_lan", android.allowLan)
                 if (android.lanUsername.isNotEmpty()) put("lan_username", android.lanUsername)
-                if (includeSecrets && android.lanPassword.isNotEmpty()) put("lan_password", android.lanPassword)
+                if (includeInboundAuth && android.lanPassword.isNotEmpty()) put("lan_password", android.lanPassword)
                 put("dynamic_local_port", android.dynamicLocalPort)
                 put("tun_mtu", android.tunMtu.coerceIn(1280, 9000))
                 put("tun_fd_from_env", android.tunFdFromEnv)
@@ -201,7 +210,7 @@ data class AndroidHostConfig(
                 put("surface_alpha", android.surfaceAlpha.coerceIn(0.50f, 1.0f).toDouble())
                 put("webdav_url", android.webdavUrl)
                 put("webdav_username", android.webdavUsername)
-                if (includeSecrets) {
+                if (includeSyncSecrets) {
                     put("webdav_password", android.webdavPassword)
                     put("sync_passphrase", android.syncPassphrase)
                 }
@@ -221,6 +230,12 @@ data class AndroidHostConfig(
 
         fun fromJson(rawJson: String): AndroidHostConfig {
             val root = JSONObject(rawJson)
+            if (root.has("schema_version")) {
+                val version = root.optInt("schema_version", -1)
+                require(version == HostCommonConfig.SCHEMA_VERSION) {
+                    "Unsupported AndroidHostConfig schema_version: $version (expected ${HostCommonConfig.SCHEMA_VERSION})"
+                }
+            }
             val a = root.optJSONObject("android") ?: JSONObject()
             return AndroidHostConfig(
                 common = HostCommonConfig(
@@ -438,54 +453,3 @@ data class VpnPerAppPlan(
     val allowedPackages: List<String>,
     val disallowedPackages: List<String>,
 )
-
-class AndroidHostConfigStore(
-    val file: File,
-    val db: NexusClientDatabase = NexusClientDatabase.inMemory(),
-    val secretFile: File = File(file.parentFile ?: File("."), ".sync-secrets.json"),
-) {
-    fun load(paths: RuntimeSocketPaths? = null): AndroidHostConfig {
-        val rawKv = db.getHostKv(NexusClientDatabase.KV_ANDROID_HOST_CONFIG)
-        val base = rawKv?.let { runCatching { AndroidHostConfig.fromJson(it) }.getOrNull() } ?: AndroidHostConfig()
-        val (davPw, syncPass) = readSyncSecrets()
-        val merged = base.copy(
-            android = base.android.copy(
-                webdavPassword = davPw,
-                syncPassphrase = syncPass,
-            ),
-        )
-        return if (paths != null) merged.boundToPaths(paths) else merged
-    }
-
-    fun save(config: AndroidHostConfig): AndroidHostConfig {
-        db.setHostKv(NexusClientDatabase.KV_ANDROID_HOST_CONFIG, config.toJson(indentSpaces = 0, includeSecrets = false))
-        writeSyncSecrets(config.android.webdavPassword, config.android.syncPassphrase)
-        return config
-    }
-
-    fun writeCoreHostFile(targetFile: File, paths: RuntimeSocketPaths): File {
-        val cfg = load(paths)
-        SecretFileIO.atomicWriteSecret0600(targetFile, cfg.toJson(indentSpaces = 2, includeSecrets = false))
-        return targetFile
-    }
-
-    private fun readSyncSecrets(): Pair<String, String> {
-        if (!secretFile.isFile) return "" to ""
-        return runCatching {
-            val obj = JSONObject(secretFile.readText(Charsets.UTF_8))
-            obj.optString("webdav_password", "") to obj.optString("sync_passphrase", "")
-        }.getOrDefault("" to "")
-    }
-
-    private fun writeSyncSecrets(webdavPassword: String, syncPassphrase: String) {
-        if (webdavPassword.isEmpty() && syncPassphrase.isEmpty()) {
-            WorkspaceSyncBridge.wipeAndDelete(secretFile)
-            return
-        }
-        val payload = JSONObject().apply {
-            put("webdav_password", webdavPassword)
-            put("sync_passphrase", syncPassphrase)
-        }.toString(2) + "\n"
-        SecretFileIO.atomicWriteSecret0600(secretFile, payload)
-    }
-}

@@ -14,11 +14,6 @@ data class StorageUsageBreakdown(
     val totalBytes: Long get() = dataBytes + cacheBytes + logsBytes
 }
 
-data class LegacyPathMigrationResult(
-    val migratedDb: Boolean,
-    val migratedSyncSecrets: Boolean,
-)
-
 /**
  * Standardized Android sandbox paths matching `docs/platform/cross-platform-os-boundaries.md` §3.6:
  * - Data: `filesDir/nexus-app/data` (SQLite WAL DB, 0600 secrets, Core state, runtime KDL)
@@ -44,9 +39,6 @@ data class AndroidStoragePaths(
     val syncSecretsFile: File = File(dataDir, SYNC_SECRETS_NAME)
     val coreLogFile: File = File(logsDir, "core.log")
 
-    val legacyDbFile: File = File(filesDir, DEFAULT_DB_NAME)
-    val legacySyncSecretsFile: File = File(filesDir, SYNC_SECRETS_NAME)
-
     fun runtimeSockets(): RuntimeSocketPaths = RuntimeSocketPaths(
         rootDir = noBackupDir,
         dataDir = dataDir,
@@ -67,43 +59,6 @@ data class AndroidStoragePaths(
         SecretFileIO.restrictDir0700(stateDir)
         SecretFileIO.restrictDir0700(runtimeDir)
         SecretFileIO.restrictDir0700(logsDir)
-    }
-
-    /**
-     * One-time safe migration from legacy `filesDir/nexus-client.db` (and `.sync-secrets.json`)
-     * into `filesDir/nexus-app/data/`. Never overwrites an existing target DB and leaves legacy
-     * files intact for crash safety.
-     */
-    fun migrateLegacyIfNeeded(
-        checkpointLegacyDb: ((File) -> Unit)? = null,
-    ): LegacyPathMigrationResult {
-        ensureDirectories()
-        var migratedDb = false
-        var migratedSecrets = false
-
-        if (!dbFile.exists() && legacyDbFile.isFile && !isSymlink(legacyDbFile)) {
-            runCatching { checkpointLegacyDb?.invoke(legacyDbFile) }
-            atomicCopyFile0600(legacyDbFile, dbFile)
-            val legacyWal = File("${legacyDbFile.path}-wal")
-            val legacyShm = File("${legacyDbFile.path}-shm")
-            if (legacyWal.isFile && legacyWal.length() > 0L && !isSymlink(legacyWal)) {
-                atomicCopyFile0600(legacyWal, File("${dbFile.path}-wal"))
-                if (legacyShm.isFile && !isSymlink(legacyShm)) {
-                    atomicCopyFile0600(legacyShm, File("${dbFile.path}-shm"))
-                }
-            }
-            migratedDb = true
-        }
-
-        if (!syncSecretsFile.exists() && legacySyncSecretsFile.isFile && !isSymlink(legacySyncSecretsFile)) {
-            atomicCopyFile0600(legacySyncSecretsFile, syncSecretsFile)
-            migratedSecrets = true
-        }
-
-        return LegacyPathMigrationResult(
-            migratedDb = migratedDb,
-            migratedSyncSecrets = migratedSecrets,
-        )
     }
 
     fun computeUsage(): StorageUsageBreakdown = StorageUsageBreakdown(
@@ -153,27 +108,6 @@ data class AndroidStoragePaths(
         private fun refuseSymlink(file: File) {
             if (isSymlink(file)) {
                 throw SecurityException("Refusing symlink at ${file.absolutePath}")
-            }
-        }
-
-        private fun atomicCopyFile0600(source: File, target: File) {
-            refuseSymlink(source)
-            refuseSymlink(target)
-            val parent = target.parentFile ?: throw IOException("Missing parent for ${target.path}")
-            if (!parent.exists()) parent.mkdirs()
-            val tmp = File(parent, ".${target.name}.${System.nanoTime()}.tmp")
-            try {
-                source.inputStream().use { input ->
-                    tmp.outputStream().use { output -> input.copyTo(output) }
-                }
-                SecretFileIO.restrictFile0600(tmp)
-                if (!tmp.renameTo(target)) {
-                    throw IOException("Atomic rename failed for ${target.name}")
-                }
-                SecretFileIO.restrictFile0600(target)
-            } catch (t: Throwable) {
-                runCatching { tmp.delete() }
-                throw t
             }
         }
 

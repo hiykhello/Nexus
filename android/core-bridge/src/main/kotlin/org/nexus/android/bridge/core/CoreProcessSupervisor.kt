@@ -112,25 +112,6 @@ class CoreProcessSupervisor(private val context: Context) {
         timeoutSeconds = 12L,
     )
 
-    suspend fun upgradeWorkspace(
-        workspaceFile: File,
-        activeProfileId: String = "",
-        outWorkspaceFile: File? = null,
-    ): CoreValidationResult = runCoreCommand(
-        args = buildList {
-            add("workspace"); add("upgrade")
-            add("--workspace"); add(workspaceFile.absolutePath)
-            if (activeProfileId.isNotBlank()) {
-                add("--active"); add(activeProfileId)
-            }
-            if (outWorkspaceFile != null) {
-                add("--out-workspace"); add(outWorkspaceFile.absolutePath)
-            }
-            add("--json-result")
-        },
-        timeoutSeconds = 12L,
-    )
-
     suspend fun refreshSubscription(
         workspaceFile: File,
         subscriptionId: String,

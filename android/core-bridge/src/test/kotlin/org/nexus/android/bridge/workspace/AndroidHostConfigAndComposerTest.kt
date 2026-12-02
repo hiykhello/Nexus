@@ -1,7 +1,9 @@
 package org.nexus.android.bridge.workspace
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.nexus.android.bridge.ipc.NexusControlClient
@@ -78,6 +80,53 @@ class AndroidHostConfigAndComposerTest {
             }
             assertEquals("", AndroidHostConfig.fromJson("""{"workers_spec":"max-bad","workers_max":-5}""").common.workersSpec)
             assertEquals(0, AndroidHostConfig.fromJson("""{"workers_spec":"max-bad","workers_max":-5}""").common.workersMax)
+
+            assertThrows(IllegalArgumentException::class.java) {
+                AndroidHostConfig.fromJson("""{"schema_version": 1}""")
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                AndroidHostConfig.fromJson("""{"schema_version": 3}""")
+            }
+
+            // Core host JSON emits canonical inbounds[] for both VPN and Proxy-Only without leaking sync secrets
+            val vpnCfg = AndroidHostConfig(
+                android = AndroidHostSection(
+                    runMode = AndroidRunMode.VPN,
+                    tunMtu = 1480,
+                    enableLocalProxy = true,
+                    localListen = "127.0.0.1:10808",
+                    enableHttp = true,
+                    httpListen = "127.0.0.1:10809",
+                    enableSocks = true,
+                    socksListen = "127.0.0.1:10806",
+                    allowLan = true,
+                    lanUsername = "lanuser",
+                    lanPassword = "lan-secret",
+                    webdavPassword = "dav-secret",
+                    syncPassphrase = "sync-secret",
+                    protectSocketPath = "/tmp/p.sock",
+                ),
+            )
+            val coreJson = vpnCfg.toCoreJson()
+            assertFalse(coreJson.contains("dav-secret"))
+            assertFalse(coreJson.contains("sync-secret"))
+            val coreRoot = JSONObject(coreJson)
+            assertEquals(2, coreRoot.getInt("schema_version"))
+            val inbounds = coreRoot.getJSONArray("inbounds")
+            assertEquals(4, inbounds.length())
+            assertEquals("tun-in", inbounds.getJSONObject(0).getString("tag"))
+            assertEquals("tun", inbounds.getJSONObject(0).getString("type"))
+            assertEquals(1480, inbounds.getJSONObject(0).getInt("mtu"))
+            assertFalse(inbounds.getJSONObject(0).getBoolean("endpoint_independent_nat"))
+            assertEquals("local-mixed", inbounds.getJSONObject(1).getString("tag"))
+            assertEquals("mixed", inbounds.getJSONObject(1).getString("type"))
+            assertEquals("lanuser", inbounds.getJSONObject(1).getString("username"))
+            assertEquals("lan-secret", inbounds.getJSONObject(1).getString("password"))
+            assertEquals("local-http", inbounds.getJSONObject(2).getString("tag"))
+            assertEquals("http", inbounds.getJSONObject(2).getString("type"))
+            assertEquals("local-socks", inbounds.getJSONObject(3).getString("tag"))
+            assertEquals("socks5", inbounds.getJSONObject(3).getString("type"))
+            assertEquals("/tmp/p.sock", coreRoot.getJSONObject("android").getString("protect_socket_path"))
         } finally {
             dir.deleteRecursively()
         }
@@ -186,12 +235,6 @@ class AndroidHostConfigAndComposerTest {
         assertTrue(WorkspaceComposer.canHotSwitchViaSelector(running = true, targetTag = "ob_sg-02_e5f60708", selectorTag = parsed.selectorTag, selectorMembers = parsed.selectorMembers))
         assertFalse(WorkspaceComposer.canHotSwitchViaSelector(running = true, targetTag = "ob_us-99_00000000", selectorTag = parsed.selectorTag, selectorMembers = parsed.selectorMembers))
         assertFalse(WorkspaceComposer.canHotSwitchViaSelector(running = false, targetTag = "ob_sg-02_e5f60708", selectorTag = parsed.selectorTag, selectorMembers = parsed.selectorMembers))
-
-        val upgradeRes = WorkspaceComposer.parseUpgradeResultJson(
-            """{"ok":true,"workspace_json":"{\"schema_version\":2}","warnings":["hoisted"],"errors":[]}""",
-        )
-        assertTrue(upgradeRes.ok)
-        assertEquals(listOf("hoisted"), upgradeRes.warnings)
 
         val refreshRes = WorkspaceComposer.parseRefreshSubscriptionJson(
             """{"ok":true,"matched_nodes":4,"added_nodes":2,"removed_nodes":1,"workspace_json":"{\"schema_version\":2}","warnings":[],"errors":[]}""",

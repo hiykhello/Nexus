@@ -55,7 +55,7 @@ private val MTU_PRESETS = listOf(1280, 1400, 1500, 9000)
 /**
  * Layer 3 Android Host Adapter Settings card (local-only, never synced with workspace).
  * Hosts Appearance, Run Mode, Split-Tunnel, Local Inbounds, MTU, and host flags
- * (including `autoDetectInterface` & `findProcess` hoisted from v1 routing).
+ * (including `autoDetectInterface` & `findProcess`).
  */
 @Composable
 internal fun HostSettingsCard(

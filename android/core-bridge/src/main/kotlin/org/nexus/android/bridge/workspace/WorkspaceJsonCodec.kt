@@ -5,17 +5,14 @@ import org.json.JSONObject
 
 /**
  * Canonical Workspace v2 JSON codec facade for Layer 1 portable `workspace.json`.
- * Decodes both v2 natively and v1 transparently via [WorkspaceUpgradeV1ToV2].
+ * Strictly encodes and decodes Workspace v2 (`schema_version = 2`).
  */
 object WorkspaceJsonCodec {
     fun encode(doc: WorkspaceDocument, indentSpaces: Int = 2): String =
         WorkspaceJsonEncoder.encode(doc, indentSpaces)
 
-    fun decode(rawJson: String, activeProfileId: String = ""): WorkspaceDocument =
-        WorkspaceJsonDecoder.decode(rawJson, activeProfileId)
-
-    fun decodeWithUpgradeInfo(rawJson: String, activeProfileId: String = ""): WorkspaceUpgradeOutput =
-        WorkspaceJsonDecoder.decodeWithUpgradeInfo(rawJson, activeProfileId)
+    fun decode(rawJson: String): WorkspaceDocument =
+        WorkspaceJsonDecoder.decode(rawJson)
 
     internal fun encodeOutbound(ob: WorkspaceOutbound): JSONObject = WorkspaceJsonEncoder.encodeOutbound(ob)
     internal fun decodeOutbound(obj: JSONObject): WorkspaceOutbound = WorkspaceJsonDecoder.decodeOutbound(obj)

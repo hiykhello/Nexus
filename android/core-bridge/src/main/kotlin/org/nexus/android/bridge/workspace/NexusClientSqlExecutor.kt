@@ -10,8 +10,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Production Android `SQLiteOpenHelper` / `SQLiteDatabase` implementation of [SqlExecutor] for
- * Workspace v2 (`PRAGMA user_version = 2`). Performs WAL-checkpointed `.v1.bak` (`0600`) backup
- * prior to `1 -> 2` upgrade and rejects `user_version > 2` fail-closed.
+ * Workspace v2 (`PRAGMA user_version = 2`). Initializes clean v2 schema on fresh databases and
+ * rejects any unsupported schema version (`user_version != 2`) fail-closed.
  */
 internal class AndroidSqliteExecutor(
     context: Context,
@@ -38,16 +38,14 @@ internal class AndroidSqliteExecutor(
             }
 
             override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-                if (oldVersion == 1 && newVersion == 2) {
-                    NexusClientSqlMigration.migrateAndroidSqliteV1ToV2(db)
-                } else {
-                    NexusClientSchema.DDL_STATEMENTS.forEach { db.execSQL(it) }
-                }
+                throw IllegalStateException(
+                    "Unsupported Nexus client database schema version $oldVersion (expected $newVersion)",
+                )
             }
 
             override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
                 throw IllegalStateException(
-                    "Unsupported Nexus client database schema version $oldVersion (expected <= $newVersion); refusing to downgrade",
+                    "Unsupported Nexus client database schema version $oldVersion (expected $newVersion)",
                 )
             }
 
@@ -64,7 +62,6 @@ internal class AndroidSqliteExecutor(
                 parent.mkdirs()
                 SecretFileIO.restrictDir0700(parent)
             }
-            NexusClientSqlMigration.prepareAndroidBackupBeforeUpgrade(dbFile)
         }
     }
 

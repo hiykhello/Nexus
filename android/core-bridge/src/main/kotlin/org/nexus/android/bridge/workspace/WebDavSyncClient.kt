@@ -43,7 +43,6 @@ sealed interface SyncOutcome {
         val deviceLabel: String = "",
         val envelopeJson: String = "",
         val backupFile: File? = null,
-        val usedLegacyV1Fallback: Boolean = false,
     ) : SyncOutcome
 
     data class Conflict(
@@ -61,10 +60,7 @@ sealed interface SyncOutcome {
 /**
  * E2EE WebDAV v2 Sync HTTP client (`MKCOL`/`HEAD`/`GET`/`PUT`, Basic Auth, strict HTTPS except
  * loopback HTTP for tests, ETag + revision conflict detection, `If-Match` conditional upload,
- * pre-pull `0600` backup):
- * - Writes `nexus-workspace-v2.enc`
- * - Reads `nexus-workspace-v2.enc`, falling back once to `nexus-workspace-v1.enc` on 404
- *   (leaving `nexus-workspace-v1.enc` untouched on the server).
+ * pre-pull `0600` backup) targeting `nexus-workspace-v2.enc`.
  */
 class WebDavSyncClient {
     suspend fun pushEnvelope(
@@ -173,22 +169,7 @@ class WebDavSyncClient {
             ?: return@withContext SyncOutcome.Error("需使用 HTTPS 地址")
         val auth = buildBasicAuth(config.username, config.password)
 
-        var usedFallback = false
-        var probe = fetchRemoteMeta(targetV2, auth, config.timeoutMs, fetchBody = true)
-        if (probe is ProbeResult.NotFound) {
-            val fallbackV1 = resolveLegacyV1FallbackUrl(config.baseUrl)
-            if (fallbackV1 != null) {
-                val v1Probe = fetchRemoteMeta(fallbackV1, auth, config.timeoutMs, fetchBody = true)
-                if (v1Probe is ProbeResult.Found) {
-                    probe = v1Probe
-                    usedFallback = true
-                } else if (v1Probe is ProbeResult.Failed) {
-                    probe = v1Probe
-                }
-            }
-        }
-
-        when (val result = probe) {
+        when (val result = fetchRemoteMeta(targetV2, auth, config.timeoutMs, fetchBody = true)) {
             is ProbeResult.NotFound -> SyncOutcome.NotFound("远端无快照")
             is ProbeResult.Failed -> SyncOutcome.Error(result.message)
             is ProbeResult.Found -> {
@@ -219,11 +200,10 @@ class WebDavSyncClient {
                 SyncOutcome.Success(
                     revision = m.revision,
                     updatedAtMs = m.updatedAtMs,
-                    etag = if (usedFallback) "" else m.etag,
+                    etag = m.etag,
                     deviceLabel = m.deviceLabel,
                     envelopeJson = m.body,
                     backupFile = backup,
-                    usedLegacyV1Fallback = usedFallback,
                 )
             }
         }
@@ -318,7 +298,6 @@ class WebDavSyncClient {
 
     companion object {
         const val ENVELOPE_FILENAME_V2 = "nexus-workspace-v2.enc"
-        const val ENVELOPE_FILENAME_V1 = "nexus-workspace-v1.enc"
         const val ENVELOPE_FILENAME = ENVELOPE_FILENAME_V2
         const val ENVELOPE_FORMAT = "nexus-sync-v1"
         const val MAX_PRE_PULL_BACKUPS = 5
@@ -343,13 +322,6 @@ class WebDavSyncClient {
             val filePart = if (base.query.isNullOrEmpty()) nextPath else "$nextPath?${base.query}"
             val resolved = runCatching { URL(base.protocol, base.host, base.port, filePart) }.getOrNull() ?: return null
             return validateWebDavUrl(resolved.toExternalForm())
-        }
-
-        fun resolveLegacyV1FallbackUrl(rawBase: String): URL? {
-            val base = validateWebDavUrl(rawBase) ?: return null
-            val path = base.path.orEmpty()
-            if (path.endsWith(".enc", ignoreCase = true)) return null
-            return resolveEnvelopeUrl(rawBase, ENVELOPE_FILENAME_V1)
         }
 
         fun resolveCollectionUrl(rawBase: String): URL? {

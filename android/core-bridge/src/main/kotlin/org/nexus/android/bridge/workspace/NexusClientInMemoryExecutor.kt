@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Pure-Kotlin transactional in-memory [SqlExecutor] for local JVM JUnit tests (zero Robolectric):
  * preserves exact Workspace v2 relational semantics including `ON DELETE CASCADE` on
- * `outbound_payloads`, atomic rollback, fail-closed `user_version > 2`, and `1 -> 2` upgrade.
+ * `outbound_payloads`, atomic rollback, and fail-closed `user_version != 2` validation.
  */
 internal class InMemorySqlExecutor(
     override val dbFile: File? = null,
@@ -30,9 +30,9 @@ internal class InMemorySqlExecutor(
     internal val shrinkCalls = AtomicInteger(0)
 
     init {
-        if (userVersion > NexusClientSchema.SCHEMA_VERSION) {
+        if (userVersion != NexusClientSchema.SCHEMA_VERSION) {
             throw IllegalStateException(
-                "Unsupported Nexus client database schema version $userVersion (expected <= ${NexusClientSchema.SCHEMA_VERSION}); refusing to downgrade",
+                "Unsupported Nexus client database schema version $userVersion (expected ${NexusClientSchema.SCHEMA_VERSION})",
             )
         }
         touchDbFile0600()

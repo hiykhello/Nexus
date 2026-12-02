@@ -1,7 +1,6 @@
 package org.nexus.android.bridge.workspace
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import org.json.JSONArray
 import org.json.JSONObject
 import org.nexus.android.bridge.model.AndroidStoragePaths
@@ -370,14 +369,7 @@ class NexusClientDatabase internal constructor(
                 dbFile
             } else {
                 val storage = AndroidStoragePaths.fromContext(context)
-                storage.migrateLegacyIfNeeded { legacyFile ->
-                    val db = SQLiteDatabase.openDatabase(legacyFile.absolutePath, null, SQLiteDatabase.OPEN_READWRITE)
-                    try {
-                        db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
-                    } finally {
-                        db.close()
-                    }
-                }
+                storage.ensureDirectories()
                 storage.dbFile
             }
             val key = runCatching { resolvedFile.canonicalPath }.getOrDefault(resolvedFile.absolutePath)
@@ -390,39 +382,6 @@ class NexusClientDatabase internal constructor(
             dbFile: File? = null,
             userVersion: Int = NexusClientSchema.SCHEMA_VERSION,
         ): NexusClientDatabase = NexusClientDatabase(InMemorySqlExecutor(dbFile, userVersion))
-
-        /**
-         * Simulates opening an on-disk `user_version = 1` SQLite database and executing the
-         * atomic `1 -> 2` backup (`.v1.bak` `0600`) + upgrade transaction for JVM unit tests.
-         */
-        fun inMemoryMigratedFromV1(
-            snapshot: V1DatabaseSnapshot,
-            dbFile: File? = null,
-        ): Pair<NexusClientDatabase, WorkspaceUpgradeOutput> {
-            val exec = InMemorySqlExecutor(dbFile = dbFile, userVersion = 1)
-            NexusClientSqlMigration.createV1BackupIfNeeded(dbFile)
-            val (v1Json, activeProfileId) = NexusClientSqlMigration.buildV1WorkspaceJson(snapshot)
-            val upgradeOut = WorkspaceUpgradeV1ToV2.upgradeV1Json(
-                root = v1Json,
-                activeProfileId = activeProfileId,
-                pinnedProfileIds = snapshot.pinnedProfileIds,
-            )
-            val db = NexusClientDatabase(exec)
-            exec.inTransaction {
-                snapshot.hostKv.forEach { (k, v) -> exec.setHostKv(k, v) }
-                NexusClientSqlMigration.applyHoistedHostFlags(
-                    hostKv = snapshot.hostKv,
-                    autoDetectInterface = upgradeOut.hostAutoDetectInterface,
-                    findProcess = upgradeOut.hostFindProcess,
-                )?.let { patched -> exec.setHostKv(KV_ANDROID_HOST_CONFIG, patched) }
-                db.writeWorkspaceLocked(upgradeOut.document)
-                exec.replaceNodeTelemetry(snapshot.nodeTelemetry)
-                snapshot.trafficLedger.forEach { e ->
-                    exec.recordTrafficDelta(e.bucketHour, e.outboundId, e.uploadBytes, e.downloadBytes)
-                }
-            }
-            return db to upgradeOut
-        }
 
         internal fun containsForbiddenSyncSecret(rawJson: String): Boolean {
             val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return false

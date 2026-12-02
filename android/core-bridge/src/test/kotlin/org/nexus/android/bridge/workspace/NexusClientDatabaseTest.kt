@@ -193,7 +193,10 @@ class NexusClientDatabaseTest {
                 db.setHostKv("any_other_key", """{"sync_passphrase":"top-level-secret"}""")
             }
 
-            // Forward schema version (> 2) fails closed refusing downgrade
+            // Unsupported schema versions (both legacy v1 and future > 2) fail closed
+            assertThrows(IllegalStateException::class.java) {
+                NexusClientDatabase.inMemory(userVersion = 1)
+            }
             assertThrows(IllegalStateException::class.java) {
                 NexusClientDatabase.inMemory(userVersion = 3)
             }

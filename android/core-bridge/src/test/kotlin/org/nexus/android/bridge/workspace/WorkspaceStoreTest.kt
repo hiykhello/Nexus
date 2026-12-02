@@ -158,48 +158,25 @@ class WorkspaceStoreTest {
     }
 
     @Test
-    fun transparentV1JsonUpgradePreservesRevisionAndRejectsFutureSchemaVersion() {
-        val v1Json = """
-            {
-              "schema_version": 1,
-              "revision": 11,
-              "profiles": [{
-                "id": "p1",
-                "remarks": "HK-Reality",
-                "kind": "node",
-                "node": {
-                  "protocol": "vless",
-                  "server": "edge.example.com",
-                  "port": 443,
-                  "transport": { "type": "tcp" }
-                }
-              }],
-              "dns": {
-                "mode": "simple",
-                "simple": { "hosts": { "nas.lan": "192.168.1.50" } }
-              }
-            }
-        """.trimIndent()
-        val decoded = WorkspaceJsonCodec.decode(v1Json)
-        assertEquals(2, decoded.schemaVersion)
-        assertEquals(11L, decoded.revision)
-        assertEquals(1, decoded.outbounds.size)
-        assertEquals("", decoded.outbounds.first().node.transport.type)
-        assertEquals("192.168.1.50", decoded.dns.simple.hosts["nas.lan"])
-        assertTrue(decoded.groups.any { it.id == WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID && it.tag == "proxy" })
-
+    fun strictlyRejectsUnsupportedSchemaVersionsAndParsesVlessReality() {
         val uri = "vless://11111111-1111-1111-1111-111111111111@edge.example.com:443?type=tcp&security=reality&sni=www.microsoft.com&fp=chrome&pbk=abc123&sid=0102&flow=xtls-rprx-vision#VLESS-Reality"
         val item = WorkspaceDefaults.fromParsedOutbound("n-reality", ShareLinkParser.parse(uri).getOrThrow())
         assertEquals("", item.node.transport.type)
         assertEquals("xtls-rprx-vision", item.node.flow)
         assertEquals("abc123", item.node.tls.realityPublicKey)
 
-        // Fail-closed on unsupported schema_version > 2 or <= 0
+        // Fail-closed on unsupported schema_version (1, 0, 3, or missing)
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceJsonCodec.decode("""{"schema_version": 1, "profiles": []}""")
+        }
         assertThrows(IllegalArgumentException::class.java) {
             WorkspaceJsonCodec.decode("""{"schema_version": 3}""")
         }
         assertThrows(IllegalArgumentException::class.java) {
             WorkspaceJsonCodec.decode("""{"schema_version": 0}""")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceJsonCodec.decode("""{"outbounds": []}""")
         }
     }
 

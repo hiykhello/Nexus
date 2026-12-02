@@ -28,7 +28,6 @@ data class SealSyncResult(
     val revision: Long = 0L,
     val updatedAtMs: Long = 0L,
     val blobName: String = WebDavSyncClient.ENVELOPE_FILENAME_V2,
-    val fallbackBlobName: String = WebDavSyncClient.ENVELOPE_FILENAME_V1,
     val envelopeSha256: String = "",
     val warnings: List<String> = emptyList(),
     val errors: List<String> = emptyList(),
@@ -48,7 +47,7 @@ data class OpenSyncResult(
 
 /**
  * Core CLI bridge for `nexus://share/v1/...` portable Workspace v2 DAG share bundles and
- * `nexus-sync-v1` E2EE sync envelope sealing/opening (`nexus-workspace-v2.enc` + v1 fallback).
+ * `nexus-sync-v1` E2EE sync envelope sealing/opening (`nexus-workspace-v2.enc`).
  * Never passes passphrases on argv — uses transient `0600` files zeroed and deleted in `finally`.
  */
 class WorkspaceSyncBridge(
@@ -130,7 +129,6 @@ class WorkspaceSyncBridge(
     suspend fun openSync(
         envelopeFile: File,
         passphrase: String,
-        fallbackEnvelopeFile: File? = null,
         outWorkspaceFile: File? = null,
     ): OpenSyncResult {
         if (passphrase.isEmpty()) {
@@ -140,9 +138,6 @@ class WorkspaceSyncBridge(
             val args = buildList {
                 add("workspace"); add("open-sync")
                 add("--envelope"); add(envelopeFile.absolutePath)
-                if (fallbackEnvelopeFile != null) {
-                    add("--fallback-envelope"); add(fallbackEnvelopeFile.absolutePath)
-                }
                 add("--passphrase-file"); add(passFile.absolutePath)
                 if (outWorkspaceFile != null) {
                     outWorkspaceFile.parentFile?.mkdirs()
@@ -228,8 +223,6 @@ class WorkspaceSyncBridge(
                 updatedAtMs = obj.optLong("updated_at_ms", 0L),
                 blobName = obj.optString("blob_name", WebDavSyncClient.ENVELOPE_FILENAME_V2)
                     .ifBlank { WebDavSyncClient.ENVELOPE_FILENAME_V2 },
-                fallbackBlobName = obj.optString("fallback_blob_name", WebDavSyncClient.ENVELOPE_FILENAME_V1)
-                    .ifBlank { WebDavSyncClient.ENVELOPE_FILENAME_V1 },
                 envelopeSha256 = obj.optString("envelope_sha256", ""),
                 warnings = WorkspaceJsonCodec.readStringList(obj.optJSONArray("warnings")),
                 errors = if (!ok && errors.isEmpty()) listOf("加密快照失败") else errors,

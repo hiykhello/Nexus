@@ -28,16 +28,6 @@ data class ComposeResult(
     val kdl: String = "",
 )
 
-data class CoreUpgradeResult(
-    val ok: Boolean,
-    val sourceSchemaVersion: Int = 2,
-    val hostAutoDetectInterface: Boolean? = null,
-    val hostFindProcess: Boolean? = null,
-    val warnings: List<String> = emptyList(),
-    val errors: List<String> = emptyList(),
-    val workspaceJson: String = "",
-)
-
 data class CoreRefreshSubscriptionResult(
     val ok: Boolean,
     val matchedNodes: Int = 0,
@@ -60,7 +50,6 @@ data class CoreRefreshSubscriptionResult(
  * Single-source Core Workspace v2 bridge:
  * - `workspace compose` (native Core Android inbounds — zero KDL brace-scanning!)
  * - `workspace compose --host-override --raw-kdl` (for Settings -> Advanced Raw Configs)
- * - `workspace upgrade` (Core canonical v1 -> v2 up-converter)
  * - `workspace refresh-subscription` (Core canonical URI/Base64/SIP008/Clash/Sing-Box parser & 5-tier matcher)
  * - 1ms `PUT /v1/groups/{tag}` hot-switch resolution using immutable `ob_...` / `grp_...` tags.
  */
@@ -131,19 +120,6 @@ class WorkspaceComposer(
         }
     }
 
-    suspend fun upgradeWorkspace(
-        workspaceFile: File,
-        activeProfileId: String = "",
-        outWorkspaceFile: File? = null,
-    ): CoreUpgradeResult {
-        val raw = supervisor.upgradeWorkspace(
-            workspaceFile = workspaceFile,
-            activeProfileId = activeProfileId,
-            outWorkspaceFile = outWorkspaceFile,
-        )
-        return parseUpgradeResultJson(raw.output, fallbackOk = raw.ok)
-    }
-
     suspend fun refreshSubscription(
         workspaceFile: File,
         subscriptionId: String,
@@ -194,25 +170,6 @@ class WorkspaceComposer(
                 errors = if (!ok && errors.isEmpty()) listOf("Workspace compose failed") else errors,
                 secretFiles = WorkspaceJsonCodec.readStringList(obj.optJSONArray("secret_files")),
                 kdl = obj.optString("kdl", ""),
-            )
-        }
-
-        fun parseUpgradeResultJson(rawOutput: String, fallbackOk: Boolean = false): CoreUpgradeResult {
-            val obj = WorkspaceSyncBridge.extractJsonObject(rawOutput)
-                ?: return CoreUpgradeResult(
-                    ok = false,
-                    errors = listOf(rawOutput.trim().take(512).ifEmpty { "Empty response from nexus workspace upgrade" }),
-                )
-            val ok = obj.optBoolean("ok", fallbackOk)
-            val errors = WorkspaceJsonCodec.readStringList(obj.optJSONArray("errors"))
-            return CoreUpgradeResult(
-                ok = ok && errors.isEmpty(),
-                sourceSchemaVersion = obj.optInt("source_schema_version", 2),
-                hostAutoDetectInterface = if (obj.has("host_auto_detect_interface")) obj.optBoolean("host_auto_detect_interface") else null,
-                hostFindProcess = if (obj.has("host_find_process")) obj.optBoolean("host_find_process") else null,
-                warnings = WorkspaceJsonCodec.readStringList(obj.optJSONArray("warnings")),
-                errors = if (!ok && errors.isEmpty()) listOf("Workspace upgrade failed") else errors,
-                workspaceJson = obj.optString("workspace_json", ""),
             )
         }
 

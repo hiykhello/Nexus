@@ -37,7 +37,7 @@ class WorkspaceSyncAndProbeTest {
     """.trimIndent()
 
     @Test
-    fun webDavV2WritesV2BlobAndFallsBackToV1On404LeavingV1Untouched() = runBlocking {
+    fun webDavV2ReadsAndWritesStrictlyV2BlobWithConflictAndBackup() = runBlocking {
         val dir = Files.createTempDirectory("nexus-dav-v2-test").toFile()
         val server = MockWebDavServer()
         try {
@@ -50,19 +50,12 @@ class WorkspaceSyncAndProbeTest {
             )
             val client = WebDavSyncClient()
 
-            // Seed ONLY legacy v1 blob -> pullEnvelope falls back to v1.enc and leaves v1.enc untouched
-            val v1Body = sampleEnvelope(5L, "Legacy-Desktop")
-            server.setFile("/nexus/${WebDavSyncClient.ENVELOPE_FILENAME_V1}", v1Body, "\"v1-etag\"")
-            val fallbackPull = client.pullEnvelope(cfg, localRevision = 1L, forceOverwrite = false)
-            assertTrue("Expected fallback Success, got $fallbackPull", fallbackPull is SyncOutcome.Success)
-            val fbOk = fallbackPull as SyncOutcome.Success
-            assertTrue(fbOk.usedLegacyV1Fallback)
-            assertEquals(5L, fbOk.revision)
-            assertEquals("Legacy-Desktop", fbOk.deviceLabel)
-            assertEquals(v1Body, server.getFile("/nexus/${WebDavSyncClient.ENVELOPE_FILENAME_V1}"))
-            assertNull(server.getFile("/nexus/${WebDavSyncClient.ENVELOPE_FILENAME_V2}"))
+            // When nexus-workspace-v2.enc does not exist (even if an unrelated v1 file exists), pull returns NotFound
+            server.setFile("/nexus/nexus-workspace-v1.enc", sampleEnvelope(5L, "Ignored-V1"), "\"v1-etag\"")
+            val missingPull = client.pullEnvelope(cfg, localRevision = 1L, forceOverwrite = false)
+            assertTrue("Expected NotFound when v2 blob is absent, got $missingPull", missingPull is SyncOutcome.NotFound)
 
-            // Push writes strictly to nexus-workspace-v2.enc and leaves v1.enc untouched!
+            // Push writes strictly to nexus-workspace-v2.enc
             val firstPush = client.pushEnvelope(cfg, sampleEnvelope(6L, "Android-v2"), localRevision = 6L)
             assertTrue("Expected Success, got $firstPush", firstPush is SyncOutcome.Success)
             val okFirst = firstPush as SyncOutcome.Success
@@ -71,13 +64,12 @@ class WorkspaceSyncAndProbeTest {
             assertTrue(server.mkcolSeen.get())
             assertTrue(server.authSeen.get())
             assertTrue(server.getFile("/nexus/${WebDavSyncClient.ENVELOPE_FILENAME_V2}")?.contains("Android-v2") == true)
-            assertEquals(v1Body, server.getFile("/nexus/${WebDavSyncClient.ENVELOPE_FILENAME_V1}"))
 
-            // Subsequent pull reads v2.enc directly (usedLegacyV1Fallback == false)
+            // Subsequent pull reads v2.enc directly
             val v2Pull = client.pullEnvelope(cfg, localRevision = 5L, lastSyncedRevision = 5L, forceOverwrite = false)
             assertTrue(v2Pull is SyncOutcome.Success)
-            assertFalse((v2Pull as SyncOutcome.Success).usedLegacyV1Fallback)
-            assertEquals(6L, v2Pull.revision)
+            assertEquals(6L, (v2Pull as SyncOutcome.Success).revision)
+            assertEquals("Android-v2", v2Pull.deviceLabel)
 
             // Stale push triggers Conflict
             server.setFile("/nexus/${WebDavSyncClient.ENVELOPE_FILENAME_V2}", sampleEnvelope(8L, "Desktop-v2"), "\"etag-2\"")
@@ -107,7 +99,7 @@ class WorkspaceSyncAndProbeTest {
     }
 
     @Test
-    fun webDavRejectsNonHttpsCrlfAndResolvesV2AndV1PathsSafely() = runBlocking {
+    fun webDavRejectsNonHttpsCrlfAndResolvesV2PathsSafely() = runBlocking {
         val client = WebDavSyncClient()
         assertNull(WebDavSyncClient.validateWebDavUrl("http://dav.example.com/nexus/"))
         assertNull(WebDavSyncClient.validateWebDavUrl("https://dav.example.com/nexus/\r\nX-Injected: 1"))
@@ -117,13 +109,9 @@ class WorkspaceSyncAndProbeTest {
 
         val colFromV2 = WebDavSyncClient.resolveCollectionUrl("https://dav.example.com/nexus/nexus-workspace-v2.enc?next=/a/b")
         assertEquals("https://dav.example.com/nexus/", colFromV2?.toExternalForm())
-        val colFromV1 = WebDavSyncClient.resolveCollectionUrl("https://dav.example.com/nexus/nexus-workspace-v1.enc?next=/a/b")
-        assertEquals("https://dav.example.com/nexus/", colFromV1?.toExternalForm())
 
         val v2Url = WebDavSyncClient.resolveEnvelopeUrl("https://dav.example.com/nexus/?token=a/b")
         assertEquals("https://dav.example.com/nexus/nexus-workspace-v2.enc?token=a/b", v2Url?.toExternalForm())
-        val v1Url = WebDavSyncClient.resolveEnvelopeUrl("https://dav.example.com/nexus/?token=a/b", WebDavSyncClient.ENVELOPE_FILENAME_V1)
-        assertEquals("https://dav.example.com/nexus/nexus-workspace-v1.enc?token=a/b", v1Url?.toExternalForm())
 
         val res = client.pushEnvelope(WebDavConfig("http://dav.example.com/nexus/"), sampleEnvelope(1L, "A"), 1L)
         assertTrue(res is SyncOutcome.Error)
@@ -178,10 +166,10 @@ class WorkspaceSyncAndProbeTest {
         assertEquals(12L, sealed.revision)
 
         val opened = WorkspaceSyncBridge.parseOpenSyncJson(
-            """{"ok":true,"source_schema_version":1,"revision":12,"updated_at_ms":1700000000123,"device_label":"Desktop","warnings":[],"errors":[],"workspace_json":"{\"schema_version\":2}"}""",
+            """{"ok":true,"source_schema_version":2,"revision":12,"updated_at_ms":1700000000123,"device_label":"Desktop","warnings":[],"errors":[],"workspace_json":"{\"schema_version\":2}"}""",
         )
         assertTrue(opened.ok)
-        assertEquals(1, opened.sourceSchemaVersion)
+        assertEquals(2, opened.sourceSchemaVersion)
         assertEquals("Desktop", opened.deviceLabel)
 
         val stun = UdpProbeClient.parseProbeResultJson(

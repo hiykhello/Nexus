@@ -17,7 +17,7 @@ import java.io.File
 
 /**
  * Coordinates `nexus://share/v1/...` Workspace v2 DAG sharing, E2EE WebDAV v2 sync
- * (`nexus-workspace-v2.enc` + one-time `v1.enc` fallback), and UDP protocol probes.
+ * (`nexus-workspace-v2.enc`), and UDP protocol probes.
  */
 class WorkspaceSyncCoordinator(
     private val coordinator: WorkspaceCoordinator,
@@ -204,8 +204,7 @@ class WorkspaceSyncCoordinator(
                     if (running && imported.outbounds.isNotEmpty()) {
                         coordinator.reloadCurrentRunning()
                     }
-                    val legacyTag = if (outcome.usedLegacyV1Fallback) " · v1升级" else ""
-                    return Triple(nextState, null, "已拉取 · rev $syncedRev$legacyTag")
+                    return Triple(nextState, null, "已拉取 · rev $syncedRev")
                 } finally {
                     WorkspaceSyncBridge.wipeAndDelete(envFile)
                     WorkspaceSyncBridge.wipeAndDelete(wsOut)

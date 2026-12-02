@@ -4,21 +4,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Layer 1 portable `workspace.json` decoder for Workspace v2 with transparent v1 -> v2 upgrade.
- * Rejects unsupported future `schema_version > 2` fail-closed.
+ * Layer 1 portable `workspace.json` decoder for Workspace v2 (`schema_version = 2`).
+ * Rejects any unsupported `schema_version != 2` fail-closed.
  */
 internal object WorkspaceJsonDecoder {
-    fun decode(rawJson: String, activeProfileId: String = ""): WorkspaceDocument =
-        decodeWithUpgradeInfo(rawJson, activeProfileId).document
-
-    fun decodeWithUpgradeInfo(rawJson: String, activeProfileId: String = ""): WorkspaceUpgradeOutput {
+    fun decode(rawJson: String): WorkspaceDocument {
         val root = JSONObject(rawJson)
-        val version = root.optInt("schema_version", WorkspaceDocument.SCHEMA_VERSION)
-        require(version == 1 || version == WorkspaceDocument.SCHEMA_VERSION) {
-            "Unsupported workspace schema_version: $version"
-        }
-        if (version == 1) {
-            return WorkspaceUpgradeV1ToV2.upgradeV1Json(root, activeProfileId = activeProfileId)
+        val version = root.optInt("schema_version", -1)
+        require(version == WorkspaceDocument.SCHEMA_VERSION) {
+            "Unsupported workspace schema_version: $version (expected ${WorkspaceDocument.SCHEMA_VERSION})"
         }
         val outbounds = decodeArray(root.optJSONArray("outbounds")) { decodeOutbound(it) }
         val groups = decodeArray(root.optJSONArray("groups")) { decodeGroup(it) }
@@ -32,7 +26,7 @@ internal object WorkspaceJsonDecoder {
         val activeScheme = root.optString("active_routing_scheme_id", "").trim()
             .takeIf { id -> schemes.any { it.id == id } }
             ?: schemes.first().id
-        val doc = WorkspaceDocument(
+        return WorkspaceDocument(
             schemaVersion = WorkspaceDocument.SCHEMA_VERSION,
             revision = root.optLong("revision", 1L).coerceAtLeast(1L),
             updatedAtMs = root.optLong("updated_at_ms", 0L).coerceAtLeast(0L),
@@ -47,7 +41,6 @@ internal object WorkspaceJsonDecoder {
             ruleSets = ruleSets,
             rawConfigs = rawConfigs,
         )
-        return WorkspaceUpgradeOutput(document = doc, sourceSchemaVersion = 2)
     }
 
     fun decodeOutbound(obj: JSONObject): WorkspaceOutbound {
@@ -208,7 +201,7 @@ internal object WorkspaceJsonDecoder {
         val id = obj.optString("id", "").trim()
         return SubscriptionItem(
             id = id,
-            name = obj.optString("name", "").ifBlank { obj.optString("remarks", "").ifBlank { id } },
+            name = obj.optString("name", "").ifBlank { id },
             kind = SubscriptionKind.fromWire(obj.optString("kind", SubscriptionKind.NODE_LIST.wire)),
             fullConfigMode = FullConfigMode.fromWire(obj.optString("full_config_mode", FullConfigMode.IMPORTED_GRAPH.wire)),
             defaultDetourTarget = obj.optString("default_detour_target", ""),
