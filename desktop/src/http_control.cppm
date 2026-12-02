@@ -10,22 +10,25 @@ export namespace desktop {
     };
 
     struct OutboundMemberSnapshot {
-        std::string name;
-        std::string state;
-        std::int64_t latency_ms = -1;
-        bool selected = false;
-        bool overridden = false;
-        std::int64_t ewma_ms = -1;
+        std::string name, display_name, state;
+        std::int64_t latency_ms = -1, ewma_ms = -1;
         int last_status = 0;
-        bool breaker_open = false;
+        bool selected = false, overridden = false, breaker_open = false;
+        [[nodiscard]] auto label() const noexcept -> std::string_view {
+            return display_name.empty() ? std::string_view(name) : std::string_view(display_name);
+        }
     };
 
     struct OutboundGroupSnapshot {
-        std::string tag;
-        std::string mode;
-        std::string active;
+        std::string tag, display_name, mode, active, selected_display_name;
         bool manual_override = false;
         std::vector<OutboundMemberSnapshot> members;
+        [[nodiscard]] auto label() const noexcept -> std::string_view {
+            return display_name.empty() ? std::string_view(tag) : std::string_view(display_name);
+        }
+        [[nodiscard]] auto selected_label() const noexcept -> std::string_view {
+            return selected_display_name.empty() ? std::string_view(active) : std::string_view(selected_display_name);
+        }
     };
 
     struct ActiveConnectionSnapshot {
@@ -37,6 +40,7 @@ export namespace desktop {
         std::string source;
         std::string target;
         std::string outbound;
+        std::string outbound_display_name;
         std::string route_mode;
         std::string route_rule;
         std::string process_path;
@@ -46,6 +50,10 @@ export namespace desktop {
         std::uint64_t upload_bytes = 0;
         std::uint64_t download_bytes = 0;
         bool can_close = false;
+
+        [[nodiscard]] auto outbound_label() const noexcept -> std::string_view {
+            return outbound_display_name.empty() ? std::string_view(outbound) : std::string_view(outbound_display_name);
+        }
     };
 
     struct LogEntrySnapshot {
@@ -113,7 +121,35 @@ export namespace desktop {
         std::string type;
         std::string action;
         std::string target;
+        std::string target_display_name;
         std::string summary;
+
+        [[nodiscard]] auto target_label() const noexcept -> std::string_view {
+            return target_display_name.empty() ? std::string_view(target) : std::string_view(target_display_name);
+        }
+    };
+
+    struct ModeSnapshot {
+        std::string mode;
+        std::string outbound;
+        std::string outbound_display_name;
+
+        [[nodiscard]] auto outbound_label() const noexcept -> std::string_view {
+            return outbound_display_name.empty() ? std::string_view(outbound) : std::string_view(outbound_display_name);
+        }
+    };
+
+    struct ControlEventItem {
+        std::uint64_t id = 0;
+        std::string event;
+        std::uint64_t control_generation = 0;
+    };
+
+    struct ControlEventsSnapshot {
+        std::uint64_t next = 0;
+        std::uint64_t latest = 0;
+        bool gap = false;
+        std::vector<ControlEventItem> events;
     };
 
     struct DnsAnswerSnapshot {
@@ -201,6 +237,12 @@ export namespace desktop {
 
     // Parses JSON emitted by GET /v1/rules.
     [[nodiscard]] auto parse_rules_json(std::string_view json) -> std::vector<RuleEntrySnapshot>;
+
+    // Parses JSON emitted by GET /v1/mode.
+    [[nodiscard]] auto parse_mode_json(std::string_view json) -> ModeSnapshot;
+
+    // Parses JSON emitted by GET /v1/events.
+    [[nodiscard]] auto parse_events_json(std::string_view json) -> ControlEventsSnapshot;
 
     // Parses JSON emitted by GET /v1/dns/query.
     [[nodiscard]] auto parse_dns_query_json(std::string_view json) -> DnsQueryResult;
@@ -297,6 +339,9 @@ export namespace desktop {
         }
         [[nodiscard]] auto outbounds(this HttpControlClient const& self) -> HttpReply {
             return self.request("GET", "/v1/outbounds");
+        }
+        [[nodiscard]] auto groups(this HttpControlClient const& self) -> HttpReply {
+            return self.request("GET", "/v1/groups");
         }
         [[nodiscard]] auto select_group(this HttpControlClient const& self,
                                         std::string_view tag,

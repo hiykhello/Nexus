@@ -1,4 +1,4 @@
-// Structured UI modal form builders (Full Nexus Outbound Protocols, Route Rule, DNS Rule, Subscription decode).
+// Structured UI modal form builders (Workspace v2 OutboundItem, Route Rule, DNS Rule, Subscription decode).
 #pragma once
 
 namespace desktop_ui_helpers {
@@ -7,6 +7,7 @@ namespace desktop_ui_helpers {
         std::string sub_id = "manual";
         std::string proto = "vless";
         std::string tag, host, port = "443", secret, uuid_str, username, flow, packet_encoding = "xudp";
+        std::string detour_target;
         std::string hy2_ports, hy2_hop_interval, hy2_salamander, hy2_up_mbps, hy2_down_mbps;
         std::string tuic_cc = "bbr";
         bool tuic_udp_over_stream = false;
@@ -23,7 +24,7 @@ namespace desktop_ui_helpers {
         std::string ws_max_early_data, ws_early_data_header;
         bool grpc_permit_without_stream = false;
         bool mux_enabled = false;
-        std::string mux_proto = "h2mux", mux_max_conns, mux_min_streams;
+        std::string mux_proto = "smux-v2", mux_max_conns;
         bool mux_padding = false;
     };
 
@@ -89,16 +90,16 @@ namespace desktop_ui_helpers {
         return out;
     }
 
-    inline auto build_workspace_node_from_form(
+    inline auto build_outbound_from_form(
         OutboundFormDraft const& d,
         std::unordered_set<std::string> const& existing_ids,
-        std::size_t current_count) -> std::expected<desktop::WorkspaceProfileItem, std::string> {
+        std::size_t current_count) -> std::expected<desktop::OutboundItem, std::string> {
         auto proto = std::string(trim_ascii_ws(d.proto));
         auto host = std::string(trim_ascii_ws(d.host));
         auto port_sv = trim_ascii_ws(d.port);
         if (proto.empty()) proto = "vless";
         if (proto == "http-connect") proto = "http";
-        if (host.empty()) return std::unexpected("Server host is required");
+        if (host.empty()) return std::unexpected("Host required");
         std::int64_t port = 0;
         auto [ptr, ec] = std::from_chars(port_sv.data(), port_sv.data() + port_sv.size(), port);
         if (ec != std::errc{} || ptr != port_sv.data() + port_sv.size() || port < 1 || port > 65535) {
@@ -108,36 +109,35 @@ namespace desktop_ui_helpers {
         auto secret = std::string(trim_ascii_ws(d.secret));
         auto uuid_s = std::string(trim_ascii_ws(d.uuid_str));
         auto user = std::string(trim_ascii_ws(d.username));
-        if (proto == "vless" && secret.empty()) return std::unexpected("VLESS UUID is required");
-        if ((proto == "trojan" || proto == "anytls" || proto == "hysteria2") && secret.empty()) {
-            return std::unexpected("Password is required");
-        }
-        if (proto == "shadowsocks" && secret.empty()) return std::unexpected("Shadowsocks key is required");
-        if (proto == "snell" && secret.empty()) return std::unexpected("Snell PSK is required");
-        if (proto == "tuic" && (uuid_s.empty() || secret.empty())) return std::unexpected("TUIC requires both UUID and password");
-        if (proto == "naive" && (user.empty() || secret.empty())) return std::unexpected("Naive requires username and password");
-        if (proto == "ssh" && (user.empty() || secret.empty() || trim_ascii_ws(d.ssh_host_sha).empty())) {
-            return std::unexpected("SSH requires username, credential, and HostKey SHA-256");
-        }
-        if (proto == "wireguard" && (secret.empty() || trim_ascii_ws(d.wg_peer_pbk).empty())) {
-            return std::unexpected("WireGuard requires both local private key and peer public key");
-        }
+        if (proto == "vless" && secret.empty()) return std::unexpected("UUID required");
+        if ((proto == "trojan" || proto == "anytls" || proto == "hysteria2") && secret.empty())
+            return std::unexpected("Password required");
+        if (proto == "shadowsocks" && secret.empty()) return std::unexpected("Key required");
+        if (proto == "snell" && secret.empty()) return std::unexpected("PSK required");
+        if (proto == "tuic" && (uuid_s.empty() || secret.empty())) return std::unexpected("UUID & password required");
+        if (proto == "naive" && (user.empty() || secret.empty())) return std::unexpected("Username & password required");
+        if (proto == "ssh" && (user.empty() || secret.empty() || trim_ascii_ws(d.ssh_host_sha).empty()))
+            return std::unexpected("SSH host SHA-256 required");
+        if (proto == "wireguard" && (secret.empty() || trim_ascii_ws(d.wg_peer_pbk).empty()))
+            return std::unexpected("WireGuard keys required");
 
-        desktop::WorkspaceProfileItem item{};
+        desktop::OutboundItem item{};
         auto sub = trim_ascii_ws(d.sub_id);
         item.subscription_id = sub.empty() ? "manual" : std::string(sub);
-        item.kind = "node";
-        std::string remarks(trim_ascii_ws(d.tag));
-        if (remarks.empty()) remarks = proto + "-" + std::to_string(current_count + 1);
-        item.remarks = remarks;
+        item.kind = "protocol";
+        item.detour_target = std::string(trim_ascii_ws(d.detour_target));
+        std::string name(trim_ascii_ws(d.tag));
+        if (name.empty()) name = proto + "-" + std::to_string(current_count + 1);
+        item.name = name;
         auto edit_id = trim_ascii_ws(d.edit_id);
         if (!edit_id.empty()) {
             item.id = std::string(edit_id);
         } else {
-            auto base = desktop::sanitize_workspace_id(remarks);
+            auto base = "ob-" + desktop::sanitize_workspace_id(name);
             item.id = base;
             for (int n = 2; existing_ids.contains(item.id); ++n) item.id = base + "-" + std::to_string(n);
         }
+        item.tag = desktop::make_outbound_tag(item.id);
 
         auto& n = item.node;
         n.protocol = proto;
@@ -191,7 +191,6 @@ namespace desktop_ui_helpers {
             n.multiplex.enabled = true;
             n.multiplex.protocol = std::string(trim_ascii_ws(d.mux_proto));
             n.multiplex.max_connections = parse_positive_i64_prefix(d.mux_max_conns);
-            n.multiplex.min_streams = parse_positive_i64_prefix(d.mux_min_streams);
             n.multiplex.padding = d.mux_padding;
         }
         if (proto == "hysteria2") {
@@ -232,17 +231,14 @@ namespace desktop_ui_helpers {
         return item;
     }
 
-    struct RouteRuleConditionDraft {
-        std::string kind;
-        std::string value;
-    };
+    struct RouteRuleConditionDraft { std::string kind; std::string value; };
 
     struct RouteRuleFormDraft {
         bool use_rule_set = false;
         std::string rule_set_name;
         std::vector<RouteRuleConditionDraft> conditions;
         std::string action_kind = "route";
-        std::string target_outbound = "proxy";
+        std::string target_outbound = "grp_proxy";
         bool tls_fragment = false;
     };
 
@@ -256,7 +252,7 @@ namespace desktop_ui_helpers {
 
     inline auto build_routing_rule_from_draft(
         RouteRuleFormDraft const& d,
-        std::vector<desktop::WorkspaceProfileItem> const& profiles,
+        desktop::WorkspaceDocument const& doc,
         std::size_t current_rule_count) -> std::expected<desktop::RoutingRule, std::string> {
         desktop::RoutingRule r{};
         r.id = "r-" + std::to_string(current_rule_count + 1);
@@ -265,7 +261,7 @@ namespace desktop_ui_helpers {
 
         if (d.use_rule_set) {
             auto rs = trim_ascii_ws(d.rule_set_name);
-            if (rs.empty()) return std::unexpected("Rule-set name is required");
+            if (rs.empty()) return std::unexpected("Rule-set name required");
             r.rule_sets.emplace_back(rs);
         } else {
             for (auto const& c : d.conditions) {
@@ -273,47 +269,34 @@ namespace desktop_ui_helpers {
                 auto v = trim_ascii_ws(c.value);
                 if (k == "ip-is-private") { r.ips.emplace_back("private"); continue; }
                 if (v.empty()) continue;
-                if (k == "domain-suffix" || k == "domain" || k == "domain-keyword" || k == "domain-wildcard" || k == "domain-regex") {
+                if (k == "domain-suffix" || k == "domain" || k == "domain-keyword" || k == "domain-wildcard" || k == "domain-regex")
                     append_domain_condition(r, k, v);
-                } else if (k == "ip-cidr" || k == "source-ip-cidr") {
-                    r.ips.emplace_back(v);
-                } else if (k == "port" || k == "port-range") {
-                    r.ports.emplace_back(v);
-                } else if (k == "network") {
-                    r.networks.emplace_back(v);
-                } else if (k == "protocol") {
-                    r.protocols.emplace_back(v);
-                } else if (k == "process-name" || k == "process-path") {
-                    r.desktop_process.emplace_back(v);
-                } else if (k == "rule-set") {
-                    r.rule_sets.emplace_back(v);
-                }
+                else if (k == "ip-cidr" || k == "source-ip-cidr") r.ips.emplace_back(v);
+                else if (k == "port" || k == "port-range") r.ports.emplace_back(v);
+                else if (k == "network") r.networks.emplace_back(v);
+                else if (k == "protocol") r.protocols.emplace_back(v);
+                else if (k == "process-name" || k == "process-path") r.desktop_process.emplace_back(v);
+                else if (k == "rule-set") r.rule_sets.emplace_back(v);
             }
             if (r.domains.empty() && r.ips.empty() && r.rule_sets.empty() &&
                 r.ports.empty() && r.networks.empty() && r.protocols.empty() && r.desktop_process.empty()) {
-                return std::unexpected("At least one valid match condition is required");
+                return std::unexpected("Match condition required");
             }
         }
 
         auto act = trim_ascii_ws(d.action_kind);
         auto tgt = trim_ascii_ws(d.target_outbound);
-        if (act == "reject" || act == "block") {
-            r.target_type = "block";
-        } else if (act == "bypass" || tgt == "direct") {
-            r.target_type = "direct";
-        } else if (tgt.empty() || tgt == "proxy") {
-            r.target_type = "proxy";
-        } else {
-            std::string matched_id;
-            for (auto const& p : profiles) {
-                if (p.id == tgt || p.remarks == tgt) { matched_id = p.id; break; }
+        if (act == "reject" || act == "block") r.target = "block";
+        else if (act == "bypass" || tgt == "direct") r.target = "direct";
+        else if (tgt.empty() || tgt == "proxy" || tgt == "grp_proxy") r.target = "grp_proxy";
+        else if (auto* g = desktop::find_group(doc, tgt)) r.target = g->id;
+        else if (auto* o = desktop::find_outbound(doc, tgt)) r.target = o->id;
+        else {
+            for (auto const& g : doc.groups) if (g.name == tgt) { r.target = g.id; break; }
+            if (r.target.empty()) {
+                for (auto const& o : doc.outbounds) if (o.name == tgt) { r.target = o.id; break; }
             }
-            if (!matched_id.empty()) {
-                r.target_type = "profile_id";
-                r.target_profile_id = std::move(matched_id);
-            } else {
-                r.target_type = "proxy";
-            }
+            if (r.target.empty()) r.target = "grp_proxy";
         }
         return r;
     }
@@ -330,7 +313,7 @@ namespace desktop_ui_helpers {
         std::size_t current_rule_count) -> std::expected<desktop::RoutingRule, std::string> {
         auto k = trim_ascii_ws(d.match_kind);
         auto v = trim_ascii_ws(d.match_value);
-        if (v.empty()) return std::unexpected("DNS match value is required");
+        if (v.empty()) return std::unexpected("DNS match required");
         desktop::RoutingRule r{};
         r.id = "dns-" + std::to_string(current_rule_count + 1);
         r.scope = "dns_only";
@@ -339,9 +322,9 @@ namespace desktop_ui_helpers {
 
         auto act = trim_ascii_ws(d.action_kind);
         auto srv = trim_ascii_ws(d.target_server);
-        if (act == "block" || act == "reject") r.target_type = "block";
-        else if (act == "direct" || srv == "direct" || srv == "local") r.target_type = "direct";
-        else r.target_type = "proxy";
+        if (act == "block" || act == "reject") r.target = "block";
+        else if (act == "direct" || srv == "direct" || srv == "local") r.target = "direct";
+        else r.target = "grp_proxy";
         return r;
     }
 }

@@ -1,4 +1,4 @@
-// Quick-Settings Tile Bar & Outbound Mode UI callback bindings included by desktop/src/main.cpp.
+// Quick-Settings Tile Bar, Outbound Mode, & Core Restart callbacks included by desktop/src/main.cpp.
 #pragma once
 
 namespace desktop_ui_helpers {
@@ -14,7 +14,7 @@ namespace desktop_ui_helpers {
             auto endpoint = on ? desktop::select_system_proxy_endpoint(read_inbounds_from_ui(u)) : std::nullopt;
             if (on && !endpoint) {
                 u.set_system_proxy_enabled(false);
-                push_toast(u, tr(en, "请先启用本地入站端口 (Mixed / HTTP / SOCKS5)", "Enable a local inbound port first"), "warn");
+                push_toast(u, tr(en, "请先启用本地入站", "Enable inbound first"), "warn");
                 if (ws_ctx.sync_tray) ws_ctx.sync_tray();
                 return;
             }
@@ -23,16 +23,10 @@ namespace desktop_ui_helpers {
                 bool ok = on ? sys_proxy.enable(endpoint->first, endpoint->second) : sys_proxy.restore();
                 on_ui_thread(ws_ctx.weak_ui, [&ws_ctx, active = ok && on, on, ok, en, core_up, endpoint](auto& s) {
                     s->set_system_proxy_enabled(active);
-                    if (!ok) {
-                        push_toast(*s, tr(en, "设置系统代理失败", "Failed to update system proxy"), "error");
-                    } else if (on && !core_up) {
-                        push_toast(*s, tr(en, "系统代理已就绪，请启动核心以开始转发", "System proxy set; start Core to forward traffic"), "warn");
-                    } else if (on && endpoint) {
-                        push_toast(*s, tr(en, "已启用系统代理 → ", "System proxy → ")
-                            + desktop::format_host_port(endpoint->first, std::to_string(endpoint->second)), "success");
-                    } else {
-                        push_toast(*s, tr(en, "已关闭系统代理", "System proxy disabled"), "info");
-                    }
+                    if (!ok) push_toast(*s, tr(en, "系统代理失败", "System proxy failed"), "error");
+                    else if (on && !core_up) push_toast(*s, tr(en, "系统代理已就绪", "System proxy ready"), "warn");
+                    else if (on && endpoint) push_toast(*s, tr(en, "系统代理 → ", "Proxy → ") + desktop::format_host_port(endpoint->first, std::to_string(endpoint->second)), "success");
+                    else push_toast(*s, tr(en, "系统代理已关闭", "System proxy off"), "info");
                     if (ws_ctx.sync_tray) ws_ctx.sync_tray();
                 });
             });
@@ -42,16 +36,16 @@ namespace desktop_ui_helpers {
             if (!has_any_enabled_inbound(ws_ctx.host)) {
                 ws_ctx.host = std::move(prev_host);
                 sync_workspace_to_ui(ws_ctx);
-                push_toast(ws_ctx.ui, tr(en, "请至少保留一个活动入站 (Mixed / HTTP / SOCKS5 / TUN)", "Keep at least one inbound enabled (Mixed / HTTP / SOCKS5 / TUN)"), "warn");
+                push_toast(ws_ctx.ui, tr(en, "需至少保留一个入站", "Keep one inbound"), "warn");
                 if (ws_ctx.sync_tray) ws_ctx.sync_tray();
                 return;
             }
             auto notices = persist_workspace_and_host(ws_ctx, en);
             sync_workspace_to_ui(ws_ctx);
-            ws_ctx.ui.global<nexus_ui::WorkspaceState>().set_host_strict_route_notice(
+            ws_ctx.ui.global<nexus_ui::WorkspaceState>().set_host_notice(
                 slint::SharedString(notices.empty() ? "" : notices.front()));
             if (!notices.empty()) push_toast(ws_ctx.ui, notices.front(), "warn");
-            if (!ws_ctx.doc.profiles.empty()) recompose_active_workspace(ws_ctx);
+            recompose_active_workspace(ws_ctx);
             sync_system_proxy_with_inbounds(ws_ctx, en);
             if (ws_ctx.sync_tray) ws_ctx.sync_tray();
         };
@@ -62,14 +56,12 @@ namespace desktop_ui_helpers {
             if (on && ws_ctx.host.mixed_listen.empty()) ws_ctx.host.mixed_listen = "127.0.0.1:7890";
             apply_host_inbound_update(std::move(prev), is_en_ui(ws_ctx.ui));
         });
-
         ui.on_toggle_http_port([&ws_ctx, apply_host_inbound_update](bool on) {
             auto prev = ws_ctx.host;
             ws_ctx.host.enable_http = on;
             if (on && ws_ctx.host.http_listen.empty()) ws_ctx.host.http_listen = "127.0.0.1:10809";
             apply_host_inbound_update(std::move(prev), is_en_ui(ws_ctx.ui));
         });
-
         ui.on_toggle_socks_port([&ws_ctx, apply_host_inbound_update](bool on) {
             auto prev = ws_ctx.host;
             ws_ctx.host.enable_socks = on;
@@ -77,7 +69,6 @@ namespace desktop_ui_helpers {
             if (on && ws_ctx.host.socks_listen.empty()) ws_ctx.host.socks_listen = "127.0.0.1:10808";
             apply_host_inbound_update(std::move(prev), is_en_ui(ws_ctx.ui));
         });
-
         ui.on_toggle_lan_share([&ws_ctx, apply_host_inbound_update](bool on) {
             auto prev = ws_ctx.host;
             ws_ctx.host.allow_lan = on;
@@ -103,7 +94,7 @@ namespace desktop_ui_helpers {
                         if (!ok) {
                             s->set_outbound_mode(prev_mode);
                             if (persist_prefs) persist_prefs();
-                            auto err = tr(en, "切换模式失败: ", "Mode switch failed: ") + msg;
+                            auto err = tr(en, "切换模式失败: ", "Mode failed: ") + msg;
                             s->set_diagnostic_message(slint::SharedString(err));
                             push_toast(*s, err, "error");
                         }
@@ -130,47 +121,51 @@ namespace desktop_ui_helpers {
         std::optional<std::chrono::steady_clock::time_point>& core_started_at,
         std::atomic<bool>& metrics_in_flight,
         std::atomic<bool>& lifecycle_busy,
-        std::filesystem::path const& cfg_dir,
+        std::filesystem::path const& data_dir,
+        std::filesystem::path const& log_dir,
         std::filesystem::path const& config_path,
         bool prefer_persistent_tun,
         bool en) -> void {
-        bool posted = worker.post([&, weak_ui, en, prefer_persistent_tun, on_tray_sync = std::move(on_tray_sync)]() mutable {
+        bool posted = worker.post([&, weak_ui, data_dir, log_dir, config_path, en, prefer_persistent_tun,
+                                   on_tray_sync = std::move(on_tray_sync)]() mutable {
             bool running = supervisor.running();
             bool cancelled = false;
             std::optional<desktop::TunPrivilegeProbe> refreshed_probe;
             std::string summary, diag_err;
             auto cfg_text = read_file_text(config_path);
             if (cfg_text.empty()) {
-                diag_err = tr(en, "运行配置为空，无法重启", "Runtime configuration missing");
+                diag_err = tr(en, "运行配置缺失", "Config missing");
                 summary = diag_err;
             } else {
-                desktop::CoreStartOptions start_opts{};
+                desktop::CoreStartOptions start_opts{.data_dir = data_dir, .log_dir = log_dir};
                 bool elev_ok = true;
                 if (config_has_tun_inbound(cfg_text)) {
                     desktop::TunPrivilegeProbe p{};
                     auto elev = resolve_tun_elevation_for_start(
-                        supervisor.binary_path(), config_path, cfg_dir, prefer_persistent_tun, en, start_opts, p);
+                        supervisor.binary_path(), config_path, data_dir, prefer_persistent_tun, en, start_opts, p);
+                    start_opts.data_dir = data_dir;
+                    start_opts.log_dir = log_dir;
                     refreshed_probe = std::move(p);
                     if (!elev.ok) {
                         elev_ok = false;
                         cancelled = elev.cancelled;
                         diag_err = elev.message;
-                        summary = elev.cancelled ? elev.message : (tr(en, "TUN 提权失败: ", "TUN elevation failed: ") + elev.message);
+                        summary = elev.cancelled ? elev.message : (tr(en, "TUN 提权失败: ", "TUN auth failed: ") + elev.message);
                     }
                 }
                 if (elev_ok) {
-                    auto ctl = parse_control_config(cfg_text, cfg_dir);
+                    auto ctl = parse_control_config(cfg_text, data_dir);
                     supervisor.stop();
                     if (supervisor.start(config_path, start_opts)) {
                         running = true;
                         http_ctrl.set_endpoint(ctl.http_host, ctl.http_port);
                         http_ctrl.set_bearer_token(ctl.bearer_token);
-                        summary = tr(en, "核心已重启，配置已生效", "Core restarted; changes active");
+                        summary = tr(en, "核心已重启", "Core restarted");
                     } else {
                         running = false;
                         cancelled = supervisor.last_start_cancelled();
                         diag_err = supervisor.last_error();
-                        summary = tr(en, "重启核心失败: ", "Failed to restart Core: ") + diag_err;
+                        summary = tr(en, "重启失败: ", "Restart failed: ") + diag_err;
                     }
                 }
             }

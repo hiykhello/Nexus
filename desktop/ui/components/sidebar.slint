@@ -294,25 +294,25 @@ export component Sidebar inherits Rectangle {
             triggered => { root.active-tab = 0; }
         }
         NavRailItem {
-            icon: @image-url("../icons/profiles.svg");
-            label: I18n.t("配置文件", "Profiles");
-            tip-text: I18n.t("配置文件与订阅", "Profiles & Subscriptions") + " (" + Shortcuts.format-full(Shortcuts.tab-profiles) + ")";
+            icon: @image-url("../icons/groups.svg");
+            label: I18n.t("代理", "Proxies");
+            tip-text: I18n.t("代理", "Proxies") + " (" + Shortcuts.format-full(Shortcuts.tab-profiles) + ")";
             collapsed: root.eff-collapsed;
             active: root.active-tab == 1;
-            triggered => { root.active-tab = 1; root.refresh-profiles(); }
+            triggered => { root.active-tab = 1; root.refresh-groups(); root.refresh-profiles(); }
         }
         NavRailItem {
-            icon: @image-url("../icons/groups.svg");
-            label: I18n.t("代理组", "Proxy Groups");
-            tip-text: I18n.t("代理组", "Proxy Groups") + " (" + Shortcuts.format-full(Shortcuts.tab-groups) + ")";
+            icon: @image-url("../icons/profiles.svg");
+            label: I18n.t("订阅", "Subscriptions");
+            tip-text: I18n.t("订阅", "Subscriptions") + " (" + Shortcuts.format-full(Shortcuts.tab-groups) + ")";
             collapsed: root.eff-collapsed;
             active: root.active-tab == 2;
-            triggered => { root.active-tab = 2; root.refresh-groups(); }
+            triggered => { root.active-tab = 2; root.refresh-profiles(); }
         }
         NavRailItem {
             icon: @image-url("../icons/rule-edit.svg");
-            label: I18n.t("路由与规则", "Routing");
-            tip-text: I18n.t("路由与规则集", "Routing & Rule-Sets") + " (" + Shortcuts.format-full(Shortcuts.tab-routing) + ")";
+            label: I18n.t("路由", "Routing");
+            tip-text: I18n.t("路由", "Routing") + " (" + Shortcuts.format-full(Shortcuts.tab-routing) + ")";
             collapsed: root.eff-collapsed;
             active: root.active-tab == 3;
             triggered => { root.active-tab = 3; root.refresh-profiles(); }
@@ -320,7 +320,7 @@ export component Sidebar inherits Rectangle {
         NavRailItem {
             icon: @image-url("../icons/config.svg");
             label: I18n.t("DNS 与入站", "DNS & Inbounds");
-            tip-text: I18n.t("DNS 与核心入站参数", "DNS & Core Inbounds") + " (" + Shortcuts.format-full(Shortcuts.tab-dns-host) + ")";
+            tip-text: I18n.t("DNS 与入站", "DNS & Inbounds") + " (" + Shortcuts.format-full(Shortcuts.tab-dns-host) + ")";
             collapsed: root.eff-collapsed;
             active: root.active-tab == 4;
             triggered => { root.active-tab = 4; root.refresh-profiles(); }
@@ -328,7 +328,7 @@ export component Sidebar inherits Rectangle {
         NavRailItem {
             icon: @image-url("../icons/connections.svg");
             label: I18n.t("连接", "Connections");
-            tip-text: I18n.t("实时连接", "Connections") + " (" + Shortcuts.format-full(Shortcuts.tab-connections) + ")";
+            tip-text: I18n.t("连接", "Connections") + " (" + Shortcuts.format-full(Shortcuts.tab-connections) + ")";
             collapsed: root.eff-collapsed;
             active: root.active-tab == 5;
             triggered => { root.active-tab = 5; root.refresh-connections(); }
@@ -336,7 +336,7 @@ export component Sidebar inherits Rectangle {
         NavRailItem {
             icon: @image-url("../icons/logs.svg");
             label: I18n.t("日志", "Logs");
-            tip-text: I18n.t("运行日志", "Logs") + " (" + Shortcuts.format-full(Shortcuts.tab-logs) + ")";
+            tip-text: I18n.t("日志", "Logs") + " (" + Shortcuts.format-full(Shortcuts.tab-logs) + ")";
             collapsed: root.eff-collapsed;
             active: root.active-tab == 6;
             triggered => { root.active-tab = 6; root.refresh-logs(); }
@@ -344,7 +344,7 @@ export component Sidebar inherits Rectangle {
         NavRailItem {
             icon: @image-url("../icons/settings.svg");
             label: I18n.t("设置", "Settings");
-            tip-text: I18n.t("软件设置", "Settings") + " (" + Shortcuts.format-full(Shortcuts.tab-settings) + ")";
+            tip-text: I18n.t("设置", "Settings") + " (" + Shortcuts.format-full(Shortcuts.tab-settings) + ")";
             collapsed: root.eff-collapsed;
             active: root.active-tab == 7;
             triggered => { root.active-tab = 7; }

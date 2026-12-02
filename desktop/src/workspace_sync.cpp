@@ -71,6 +71,7 @@ namespace desktop {
         res.ok = json_get_bool(o, "ok", false);
         res.revision = json_get_i64(o, "revision", 0);
         res.updated_at_ms = json_get_i64(o, "updated_at_ms", 0);
+        res.blob_name = json_get_string(o, "blob_name", "nexus-workspace-v2.enc");
         res.envelope_sha256 = json_get_string(o, "envelope_sha256");
         res.warnings = json_get_string_vec(o, "warnings");
         res.errors = json_get_string_vec(o, "errors");
@@ -88,6 +89,7 @@ namespace desktop {
         }
         auto const& o = std::get<JsonObject>(parsed->data);
         res.ok = json_get_bool(o, "ok", false);
+        res.source_schema_version = static_cast<int>(json_get_i64(o, "source_schema_version", 2));
         res.revision = json_get_i64(o, "revision", 0);
         res.updated_at_ms = json_get_i64(o, "updated_at_ms", 0);
         res.device_label = json_get_string(o, "device_label");
@@ -107,7 +109,7 @@ namespace desktop {
         m.revision = json_get_i64(o, "revision", 0);
         m.updated_at_ms = json_get_i64(o, "updated_at_ms", 0);
         m.device_label = json_get_string(o, "device_label");
-        m.valid = (m.format == "nexus-sync-v1" && !json_get_string(o, "ciphertext_b64").empty());
+        m.valid = ((m.format == "nexus-sync-v1" || m.format == "nexus-sync-v2") && !json_get_string(o, "ciphertext_b64").empty());
         return m;
     }
 

@@ -1,5 +1,5 @@
-// Live Control API inspection callbacks (GET /v1/rules, GET /v1/dns/query, FakeIP/DNS flush,
-// per-node POST /v1/outbounds/{tag}/probe, and multiplexed RFC 6455 /v1/ws with transparent SSE fallback).
+// Live Control API inspection callbacks (GET /v1/rules with display_name, GET /v1/dns/query,
+// FakeIP/DNS flush, per-node probe, multiplexed /v1/ws + SSE fallback + control_generation mirroring).
 #pragma once
 
 namespace desktop_ui_helpers {
@@ -22,6 +22,7 @@ namespace desktop_ui_helpers {
         std::atomic<std::uint64_t>& last_log_seq;
         std::function<void()>& sync_tray;
         std::function<void(std::uint64_t, std::uint64_t)> on_traffic_totals;
+        std::function<void(std::vector<desktop::OutboundGroupSnapshot> const&, std::optional<desktop::ModeSnapshot> const&)> on_groups_synced;
 
         std::vector<desktop::RuleEntrySnapshot> cached_rules;
         std::shared_ptr<slint::VectorModel<nexus_ui::LiveRuleRow>> rules_model =
@@ -36,6 +37,7 @@ namespace desktop_ui_helpers {
         std::atomic<bool> ws_connected{false};
         std::atomic<bool> ws_rejected{false};
         std::atomic<std::uint64_t> last_endpoint_gen{0};
+        std::atomic<std::uint64_t> last_ctrl_gen{0};
         std::atomic<bool> logs_stream_enabled{true};
 
         ~LiveInspectController() { stop_log_stream(); }
@@ -46,14 +48,46 @@ namespace desktop_ui_helpers {
 
         auto reset_ws_fallback() -> void {
             ws_rejected.store(false, std::memory_order_release);
+            last_ctrl_gen.store(0, std::memory_order_release);
             last_endpoint_gen.store(http_ctrl.endpoint_generation(), std::memory_order_release);
+        }
+
+        auto refresh_groups_and_mode_async(bool want_rules = false) -> void {
+            worker.post([this, want_rules] {
+                auto gr = http_ctrl.groups();
+                auto groups = gr.ok ? desktop::parse_outbounds_json(gr.body) : std::vector<desktop::OutboundGroupSnapshot>{};
+                std::optional<desktop::ModeSnapshot> mode_snap;
+                if (auto md = http_ctrl.mode(); md.ok) mode_snap = desktop::parse_mode_json(md.body);
+                std::optional<std::vector<desktop::RuleEntrySnapshot>> rules;
+                if (want_rules) {
+                    if (auto rr = http_ctrl.rules(); rr.ok) rules = desktop::parse_rules_json(rr.body);
+                }
+                on_ui_thread(weak_ui, [this, gr_ok = gr.ok, groups = std::move(groups),
+                                       mode_snap = std::move(mode_snap), rules = std::move(rules)](auto& s2) mutable {
+                    if (mode_snap && !mode_snap->mode.empty()) {
+                        s2->set_outbound_mode(slint::SharedString(mode_snap->mode));
+                    }
+                    if (gr_ok) {
+                        push_group_snapshot_to_ui(*s2, cached_groups, std::move(groups),
+                            std::string(s2->get_selected_group()), member_models,
+                            std::string_view(s2->get_member_filter()),
+                            std::string_view(s2->get_member_sort()), &pinned_members);
+                        if (on_groups_synced) on_groups_synced(cached_groups, mode_snap);
+                        if (sync_tray) sync_tray();
+                    }
+                    if (rules) {
+                        cached_rules = std::move(*rules);
+                        auto const& st = s2->template global<nexus_ui::ControlInspectState>();
+                        apply_rules_filter(std::string_view(st.get_rules_filter()));
+                    }
+                });
+            });
         }
 
         auto ingest_live_log(desktop::LogEntrySnapshot entry) -> void {
             if (entry.seq > 0) {
                 auto prev = last_log_seq.load(std::memory_order_acquire);
-                while (entry.seq > prev &&
-                       !last_log_seq.compare_exchange_weak(prev, entry.seq, std::memory_order_acq_rel)) {}
+                while (entry.seq > prev && !last_log_seq.compare_exchange_weak(prev, entry.seq, std::memory_order_acq_rel)) {}
             }
             bool inserted = false;
             {
@@ -79,8 +113,10 @@ namespace desktop_ui_helpers {
             std::vector<nexus_ui::LiveRuleRow> rows;
             rows.reserve(cached_rules.size());
             for (auto const& r : cached_rules) {
+                auto disp = r.target_label();
                 if (!q.empty()) {
-                    auto hay = lower_ascii(r.type) + " " + lower_ascii(r.action) + " " + lower_ascii(r.target) + " " + lower_ascii(r.summary);
+                    auto hay = lower_ascii(r.type) + " " + lower_ascii(r.action) + " " + lower_ascii(r.target)
+                        + " " + lower_ascii(disp) + " " + lower_ascii(r.summary);
                     if (!hay.contains(q)) continue;
                 }
                 rows.push_back({
@@ -88,6 +124,7 @@ namespace desktop_ui_helpers {
                     slint::SharedString(r.type),
                     slint::SharedString(r.action),
                     slint::SharedString(r.target),
+                    slint::SharedString(disp),
                     slint::SharedString(r.summary),
                 });
             }
@@ -125,10 +162,7 @@ namespace desktop_ui_helpers {
             }
             bool const should_run = !ws_rejected.load(std::memory_order_acquire)
                                  || logs_stream_enabled.load(std::memory_order_acquire);
-            if (!should_run) {
-                stop_log_stream();
-                return;
-            }
+            if (!should_run) { stop_log_stream(); return; }
             std::lock_guard lk(stream_mu);
             if (stream_active) return;
             if (stream_thread.joinable()) stream_thread.join();
@@ -147,32 +181,7 @@ namespace desktop_ui_helpers {
                             ws_connected.store(true, std::memory_order_release);
                             on_ui_thread(weak_ui, [this](auto& s) {
                                 s->template global<nexus_ui::ControlInspectState>().set_logs_stream_connected(true);
-                                bool const want_rules = !cached_rules.empty() || s->get_rule_modal_open();
-                                worker.post([this, want_rules] {
-                                    auto gr = http_ctrl.outbounds();
-                                    auto groups = gr.ok ? desktop::parse_outbounds_json(gr.body)
-                                                        : std::vector<desktop::OutboundGroupSnapshot>{};
-                                    std::optional<std::vector<desktop::RuleEntrySnapshot>> rules;
-                                    if (want_rules) {
-                                        auto rr = http_ctrl.rules();
-                                        if (rr.ok) rules = desktop::parse_rules_json(rr.body);
-                                    }
-                                    on_ui_thread(weak_ui, [this, gr_ok = gr.ok, groups = std::move(groups),
-                                                           rules = std::move(rules)](auto& s2) mutable {
-                                        if (gr_ok) {
-                                            push_group_snapshot_to_ui(*s2, cached_groups, std::move(groups),
-                                                std::string(s2->get_selected_group()), member_models,
-                                                std::string_view(s2->get_member_filter()),
-                                                std::string_view(s2->get_member_sort()), &pinned_members);
-                                            if (sync_tray) sync_tray();
-                                        }
-                                        if (rules) {
-                                            cached_rules = std::move(*rules);
-                                            auto const& st = s2->template global<nexus_ui::ControlInspectState>();
-                                            apply_rules_filter(std::string_view(st.get_rules_filter()));
-                                        }
-                                    });
-                                });
+                                refresh_groups_and_mode_async(!cached_rules.empty() || s->get_rule_modal_open());
                             });
                         };
                         auto ws_res = http_ctrl.stream_ws({"logs", "connections", "metrics"}, [&](desktop::WsEvent const& ev) -> bool {
@@ -186,6 +195,13 @@ namespace desktop_ui_helpers {
                                 });
                             } else if (ev.type == "metrics") {
                                 if (auto m = desktop::parse_status_metrics_json(ev.data_json)) {
+                                    // Mirror Core selector-changed / mode-changed / reload-succeeded via control_generation!
+                                    if (m->control_generation > 0) {
+                                        auto prev_cg = last_ctrl_gen.exchange(m->control_generation, std::memory_order_acq_rel);
+                                        if (prev_cg != 0 && prev_cg != m->control_generation) {
+                                            refresh_groups_and_mode_async(false);
+                                        }
+                                    }
                                     on_ui_thread(weak_ui, [this, m = std::move(*m)](auto& s) {
                                         auto const& cs = s->template global<nexus_ui::ControlInspectState>();
                                         bool prev_deg = cs.get_runtime_health_available() &&
@@ -243,15 +259,13 @@ namespace desktop_ui_helpers {
             g.set_live_rules(rules_model);
             g.set_dns_answers(dns_answers_model);
 
-            g.on_filter_live_rules([this](slint::SharedString q) {
-                apply_rules_filter(std::string_view(q));
-            });
+            g.on_filter_live_rules([this](slint::SharedString q) { apply_rules_filter(std::string_view(q)); });
 
             g.on_refresh_live_rules([this] {
                 bool const en = is_en_ui(ui);
                 auto const& cs = ui.global<nexus_ui::ControlInspectState>();
                 if (!supervisor.running()) {
-                    cs.set_rules_error(slint::SharedString(tr(en, "核心未运行", "Core is not running")));
+                    cs.set_rules_error(slint::SharedString(tr(en, "核心未运行", "Core stopped")));
                     return;
                 }
                 cs.set_rules_loading(true);
@@ -259,7 +273,7 @@ namespace desktop_ui_helpers {
                 bool posted = worker.post([this, en] {
                     auto rep = http_ctrl.rules();
                     auto parsed = rep.ok ? desktop::parse_rules_json(rep.body) : std::vector<desktop::RuleEntrySnapshot>{};
-                    std::string err = rep.ok ? std::string{} : (tr(en, "读取运行规则失败: ", "Failed to fetch live rules: ") + rep.body);
+                    std::string err = rep.ok ? std::string{} : (tr(en, "读取失败: ", "Fetch failed: ") + rep.body);
                     on_ui_thread(weak_ui, [this, parsed = std::move(parsed), err = std::move(err)](auto& s) mutable {
                         auto const& st = s->template global<nexus_ui::ControlInspectState>();
                         st.set_rules_loading(false);
@@ -281,7 +295,7 @@ namespace desktop_ui_helpers {
                 std::string server(trim_ascii_ws(std::string_view(cs.get_dns_query_server())));
                 if (name.empty()) return;
                 if (!supervisor.running()) {
-                    cs.set_dns_query_error(slint::SharedString(tr(en, "核心未运行", "Core is not running")));
+                    cs.set_dns_query_error(slint::SharedString(tr(en, "核心未运行", "Core stopped")));
                     return;
                 }
                 cs.set_dns_query_busy(true);
@@ -294,8 +308,7 @@ namespace desktop_ui_helpers {
                         auto const& st = s->template global<nexus_ui::ControlInspectState>();
                         st.set_dns_query_busy(false);
                         if (!ok) {
-                            st.set_dns_query_error(slint::SharedString(
-                                res.error.empty() ? tr(en, "DNS 查询失败", "DNS query failed") : res.error));
+                            st.set_dns_query_error(slint::SharedString(res.error.empty() ? tr(en, "查询失败", "Query failed") : res.error));
                             st.set_dns_query_rcode(slint::SharedString(""));
                             st.set_dns_query_elapsed_ms(-1);
                             sync_vector_model(*dns_answers_model, {});
@@ -306,7 +319,6 @@ namespace desktop_ui_helpers {
                         st.set_dns_query_elapsed_ms(static_cast<int>(res.elapsed_ms));
                         st.set_dns_query_ttl(static_cast<int>(res.ttl));
                         std::vector<nexus_ui::DnsAnswerRow> rows;
-                        rows.reserve(res.answers.size());
                         for (auto const& a : res.answers) {
                             rows.push_back({slint::SharedString(a.name), slint::SharedString(a.type),
                                             static_cast<int>(a.ttl), slint::SharedString(a.data)});
@@ -320,27 +332,21 @@ namespace desktop_ui_helpers {
             g.on_flush_fakeip([this] {
                 bool const en = is_en_ui(ui);
                 auto const& cs = ui.global<nexus_ui::ControlInspectState>();
-                if (!supervisor.running()) {
-                    push_toast(ui, tr(en, "核心未运行", "Core is not running"), "warn");
-                    return;
-                }
+                if (!supervisor.running()) { push_toast(ui, tr(en, "核心未运行", "Core stopped"), "warn"); return; }
                 cs.set_cache_action_busy(true);
                 bool posted = worker.post([this, en] {
                     auto rep = http_ctrl.flush_fakeip();
                     auto parsed = desktop::parse_fakeip_flush_json(rep.body);
                     bool const ok = rep.ok && parsed.ok;
                     std::string msg = ok
-                        ? (en ? std::format("Flushed {} FakeIP entries", parsed.flushed)
-                              : std::format("已清空 {} 条 FakeIP 映射", parsed.flushed))
-                        : (tr(en, "清空 FakeIP 失败: ", "Flush FakeIP failed: ") + (parsed.error.empty() ? rep.body : parsed.error));
+                        ? (en ? std::format("Flushed {} FakeIP", parsed.flushed) : std::format("已清空 {} 条 FakeIP", parsed.flushed))
+                        : (tr(en, "清空失败: ", "Flush failed: ") + (parsed.error.empty() ? rep.body : parsed.error));
                     on_ui_thread(weak_ui, [this, ok, msg = std::move(msg)](auto& s) {
                         auto const& st = s->template global<nexus_ui::ControlInspectState>();
-                        st.set_cache_action_busy(false);
-                        st.set_cache_action_ok(ok);
+                        st.set_cache_action_busy(false); st.set_cache_action_ok(ok);
                         st.set_cache_action_status(slint::SharedString(msg));
                         push_toast(*s, msg, ok ? "success" : "error");
-                        (void)tray.notify_if_hidden("Nexus", msg,
-                            ok ? desktop::TrayNotificationUrgency::info : desktop::TrayNotificationUrgency::warning);
+                        (void)tray.notify_if_hidden("Nexus", msg, ok ? desktop::TrayNotificationUrgency::info : desktop::TrayNotificationUrgency::warning);
                     });
                 });
                 if (!posted) cs.set_cache_action_busy(false);
@@ -349,24 +355,18 @@ namespace desktop_ui_helpers {
             g.on_clear_dns_cache([this] {
                 bool const en = is_en_ui(ui);
                 auto const& cs = ui.global<nexus_ui::ControlInspectState>();
-                if (!supervisor.running()) {
-                    push_toast(ui, tr(en, "核心未运行", "Core is not running"), "warn");
-                    return;
-                }
+                if (!supervisor.running()) { push_toast(ui, tr(en, "核心未运行", "Core stopped"), "warn"); return; }
                 cs.set_cache_action_busy(true);
                 bool posted = worker.post([this, en] {
                     auto rep = http_ctrl.clear_cache("dns");
-                    std::string msg = rep.ok
-                        ? tr(en, "DNS 缓存已清除", "DNS cache cleared")
-                        : (tr(en, "清除 DNS 缓存失败: ", "Clear DNS cache failed: ") + rep.body);
+                    std::string msg = rep.ok ? tr(en, "DNS 缓存已清除", "DNS cache cleared")
+                                             : (tr(en, "清除失败: ", "Clear failed: ") + rep.body);
                     on_ui_thread(weak_ui, [this, ok = rep.ok, msg = std::move(msg)](auto& s) {
                         auto const& st = s->template global<nexus_ui::ControlInspectState>();
-                        st.set_cache_action_busy(false);
-                        st.set_cache_action_ok(ok);
+                        st.set_cache_action_busy(false); st.set_cache_action_ok(ok);
                         st.set_cache_action_status(slint::SharedString(msg));
                         push_toast(*s, msg, ok ? "success" : "error");
-                        (void)tray.notify_if_hidden("Nexus", msg,
-                            ok ? desktop::TrayNotificationUrgency::info : desktop::TrayNotificationUrgency::warning);
+                        (void)tray.notify_if_hidden("Nexus", msg, ok ? desktop::TrayNotificationUrgency::info : desktop::TrayNotificationUrgency::warning);
                     });
                 });
                 if (!posted) cs.set_cache_action_busy(false);
@@ -375,11 +375,7 @@ namespace desktop_ui_helpers {
             g.on_probe_member([this](slint::SharedString grp_s, slint::SharedString mem_s) {
                 bool const en = is_en_ui(ui);
                 std::string grp(grp_s), mem(mem_s);
-                if (mem.empty()) return;
-                if (!supervisor.running()) {
-                    push_toast(ui, tr(en, "核心未运行", "Core is not running"), "warn");
-                    return;
-                }
+                if (mem.empty() || !supervisor.running()) return;
                 auto const& cs = ui.global<nexus_ui::ControlInspectState>();
                 cs.set_probing_member_name(slint::SharedString(mem));
                 bool posted = probe_worker.post([this, en, grp = std::move(grp), mem = std::move(mem)] {
@@ -387,13 +383,13 @@ namespace desktop_ui_helpers {
                     auto res = desktop::parse_outbound_probe_json(rep.body);
                     on_ui_thread(weak_ui, [this, en, grp, mem, ok = rep.ok && res.ok, res](auto& s) {
                         auto const& st = s->template global<nexus_ui::ControlInspectState>();
-                        if (std::string_view(st.get_probing_member_name()) == mem) {
-                            st.set_probing_member_name(slint::SharedString(""));
-                        }
+                        if (std::string_view(st.get_probing_member_name()) == mem) st.set_probing_member_name(slint::SharedString(""));
                         auto updated = cached_groups;
+                        std::string label = mem;
                         for (auto& g_item : updated) {
                             for (auto& m_item : g_item.members) {
                                 if (m_item.name != mem) continue;
+                                label = std::string(m_item.label());
                                 m_item.latency_ms = ok ? std::max<std::int64_t>(1, res.latency_ms) : 0;
                                 m_item.state = ok ? "healthy" : (res.state.empty() ? "timeout" : res.state);
                                 m_item.last_status = res.status_code;
@@ -403,9 +399,8 @@ namespace desktop_ui_helpers {
                             grp.empty() ? std::string(s->get_selected_group()) : grp, member_models,
                             std::string_view(s->get_member_filter()), std::string_view(s->get_member_sort()), &pinned_members);
                         if (sync_tray) sync_tray();
-                        auto msg = ok
-                            ? std::format("{}: {} ms", mem, std::max<std::int64_t>(1, res.latency_ms))
-                            : std::format("{}: {}", mem, res.error.empty() ? tr(en, "测速超时", "Probe timed out") : res.error);
+                        auto msg = ok ? std::format("{}: {} ms", label, std::max<std::int64_t>(1, res.latency_ms))
+                                      : std::format("{}: {}", label, res.error.empty() ? tr(en, "超时", "Timeout") : res.error);
                         push_toast(*s, msg, ok ? "success" : "warn");
                     });
                 });

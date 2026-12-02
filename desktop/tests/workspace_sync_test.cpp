@@ -58,12 +58,15 @@ namespace {
         std::atomic<bool> stop_{false};
         std::thread thread_;
 
+        struct BlobEntry {
+            std::string etag;
+            std::string body;
+        };
         std::mutex mu_;
         std::string expected_auth_ = "Basic ZGF2dXNlcjpkYXZwYXNz"; // davuser:davpass
-        bool exists_ = false;
+        std::unordered_map<std::string, BlobEntry> blobs_;
+        std::string last_put_path_;
         bool mkcol_seen_ = false;
-        std::string etag_;
-        std::string body_;
         int put_seq_ = 0;
         bool force_next_put_412_ = false;
         bool omit_etag_ = false;
@@ -109,6 +112,9 @@ namespace {
             auto req_line = first_nl == std::string_view::npos ? head_sv : head_sv.substr(0, first_nl);
             auto sp = req_line.find(' ');
             std::string method = sp == std::string_view::npos ? "" : std::string(req_line.substr(0, sp));
+            auto sp2 = sp == std::string_view::npos ? std::string_view::npos : req_line.find(' ', sp + 1);
+            std::string req_path = (sp != std::string_view::npos && sp2 != std::string_view::npos)
+                ? std::string(req_line.substr(sp + 1, sp2 - sp - 1)) : std::string{"/dav/nexus-workspace-v2.enc"};
 
             std::string auth, if_match, if_none_match;
             std::size_t pos = first_nl == std::string_view::npos ? head_sv.size() : first_nl + 2;
@@ -130,34 +136,35 @@ namespace {
             std::string resp;
             {
                 std::lock_guard lk(mu_);
+                auto it = blobs_.find(req_path);
                 if (auth != expected_auth_) {
                     resp = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                 } else if (method == "MKCOL") {
                     mkcol_seen_ = true;
                     resp = "HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                 } else if (method == "HEAD") {
-                    if (!exists_) resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                    else if (omit_etag_) resp = std::format("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body_.size());
-                    else resp = std::format("HTTP/1.1 200 OK\r\nETag: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", etag_, body_.size());
+                    if (it == blobs_.end()) resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    else if (omit_etag_) resp = std::format("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", it->second.body.size());
+                    else resp = std::format("HTTP/1.1 200 OK\r\nETag: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", it->second.etag, it->second.body.size());
                 } else if (method == "GET") {
                     if (fail_next_get_500_) {
                         fail_next_get_500_ = false;
                         resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                    } else if (!exists_) resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                    else if (omit_etag_) resp = std::format("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body_.size(), body_);
-                    else resp = std::format("HTTP/1.1 200 OK\r\nETag: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", etag_, body_.size(), body_);
+                    } else if (it == blobs_.end()) resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    else if (omit_etag_) resp = std::format("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", it->second.body.size(), it->second.body);
+                    else resp = std::format("HTTP/1.1 200 OK\r\nETag: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", it->second.etag, it->second.body.size(), it->second.body);
                 } else if (method == "PUT") {
                     bool precond_fail = force_next_put_412_;
                     force_next_put_412_ = false;
-                    if (!precond_fail && if_none_match == "*" && exists_) precond_fail = true;
-                    if (!precond_fail && !if_match.empty() && (!exists_ || if_match != etag_)) precond_fail = true;
+                    if (!precond_fail && if_none_match == "*" && it != blobs_.end()) precond_fail = true;
+                    if (!precond_fail && !if_match.empty() && (it == blobs_.end() || if_match != it->second.etag)) precond_fail = true;
                     if (precond_fail) {
                         resp = "HTTP/1.1 412 Precondition Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                     } else {
-                        exists_ = true;
-                        body_ = req_body;
-                        etag_ = std::format("\"etag-{}\"", ++put_seq_);
-                        resp = std::format("HTTP/1.1 201 Created\r\nETag: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", etag_);
+                        auto new_etag = std::format("\"etag-{}\"", ++put_seq_);
+                        blobs_[req_path] = {new_etag, req_body};
+                        last_put_path_ = req_path;
+                        resp = std::format("HTTP/1.1 201 Created\r\nETag: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", new_etag);
                     }
                 } else {
                     resp = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -210,11 +217,14 @@ namespace {
 
         auto base_url() const -> std::string { return std::format("http://127.0.0.1:{}/dav/", port_); }
         auto saw_mkcol() -> bool { std::lock_guard lk(mu_); return mkcol_seen_; }
-        auto current_body() -> std::string { std::lock_guard lk(mu_); return body_; }
-        auto set_remote_state(std::string etag, std::string body) -> void {
-            std::lock_guard lk(mu_);
-            exists_ = true; etag_ = std::move(etag); body_ = std::move(body);
+        auto last_put_path() -> std::string { std::lock_guard lk(mu_); return last_put_path_; }
+        auto current_body(std::string const& p = "/dav/nexus-workspace-v2.enc") -> std::string {
+            std::lock_guard lk(mu_); auto it = blobs_.find(p); return it == blobs_.end() ? std::string{} : it->second.body;
         }
+        auto set_remote_state(std::string etag, std::string body, std::string path = "/dav/nexus-workspace-v2.enc") -> void {
+            std::lock_guard lk(mu_); blobs_[std::move(path)] = {std::move(etag), std::move(body)};
+        }
+        auto erase_remote(std::string const& path) -> void { std::lock_guard lk(mu_); blobs_.erase(path); }
         auto set_omit_etag(bool on) -> void { std::lock_guard lk(mu_); omit_etag_ = on; }
         auto trigger_next_put_412() -> void { std::lock_guard lk(mu_); force_next_put_412_ = true; }
         auto trigger_next_get_500() -> void { std::lock_guard lk(mu_); fail_next_get_500_ = true; }
@@ -245,11 +255,12 @@ namespace {
         { std::ofstream(ws_path) << R"({"schema_version":1,"revision":3})"; }
 
         desktop::WebDavConfig cfg{srv.base_url(), "davuser", "davpass", "", 0};
-        // 1. Initial push (404 -> MKCOL + PUT w/ If-None-Match: *)
+        // 1. Initial push (404 -> MKCOL + PUT w/ If-None-Match: *) targets nexus-workspace-v2.enc!
         auto env_v3 = make_fake_envelope(3, "Desktop-Linux");
         auto p1 = desktop::webdav_push_envelope(cfg, env_v3, 3, false);
-        expect(p1.status == desktop::WebDavSyncStatus::ok && p1.remote_etag == "\"etag-1\"" && srv.saw_mkcol(),
-            "initial WebDAV push ran MKCOL and returned ETag");
+        expect(p1.status == desktop::WebDavSyncStatus::ok && p1.remote_etag == "\"etag-1\"" &&
+               srv.saw_mkcol() && srv.last_put_path() == "/dav/nexus-workspace-v2.enc",
+            "initial WebDAV push ran MKCOL and wrote nexus-workspace-v2.enc");
         cfg.last_etag = p1.remote_etag;
         cfg.last_revision = 3;
 
@@ -332,7 +343,17 @@ namespace {
         expect(desktop::webdav_pull_envelope(cfg, ws_path, backups, 6, false).status == desktop::WebDavSyncStatus::conflict,
             "remote rollback (meta.rev 4 < local 6) prompts conflict");
 
-        // 9. Wrong credentials fail with HTTP 401
+        // 9. One-time read-only fallback from nexus-workspace-v1.enc when v2.enc is 404 (leaves v1.enc untouched!)
+        srv.erase_remote("/dav/nexus-workspace-v2.enc");
+        auto env_legacy_v1 = make_fake_envelope(5, "Legacy-v1-Host");
+        srv.set_remote_state("\"etag-v1\"", env_legacy_v1, "/dav/nexus-workspace-v1.enc");
+        auto pull_fb = desktop::webdav_pull_envelope(fresh_cfg, ws_path, backups, 1, false);
+        expect(pull_fb.status == desktop::WebDavSyncStatus::ok && pull_fb.used_v1_fallback &&
+               pull_fb.remote_device_label == "Legacy-v1-Host" &&
+               srv.current_body("/dav/nexus-workspace-v1.enc") == env_legacy_v1,
+            "WebDAV pull falls back read-only to nexus-workspace-v1.enc when v2.enc returns 404");
+
+        // 10. Wrong credentials fail with HTTP 401
         desktop::WebDavConfig bad_cfg{srv.base_url(), "davuser", "wrongpass", "", 0};
         auto p_unauth = desktop::webdav_push_envelope(bad_cfg, env_v3, 3, false);
         expect(p_unauth.status == desktop::WebDavSyncStatus::error && p_unauth.message.contains("401"),
@@ -428,43 +449,35 @@ namespace {
         std::filesystem::remove_all(dir, ec);
     }
 
-    auto test_server_group_crud_move_filter_and_latency_sync() -> void {
+    auto test_subscription_crud_and_latency_sync_v2() -> void {
         desktop::WorkspaceDocument doc = desktop::make_default_workspace();
         auto const base_subs = doc.subscriptions.size();
-        auto loc = desktop_ui_helpers::upsert_server_group(doc, "", "Self-Hosted", "", 0, "", "", "", "");
-        expect(loc.has_value() && !loc->updated && !loc->is_remote && doc.subscriptions.size() == base_subs + 1,
-            "create local server group without URL");
-        auto bad = desktop_ui_helpers::upsert_server_group(doc, "", "Bad", "file:///etc/passwd", 0, "", "", "", "");
+        auto bad = desktop_ui_helpers::upsert_subscription_v2(doc, "", "Bad", "node_list", "imported_graph", "file:///etc/passwd", 0, "", "", "", "");
         expect(!bad.has_value(), "reject unsafe subscription scheme");
-        auto rem = desktop_ui_helpers::upsert_server_group(doc, "", "Provider-A", "https://sub.example.net/feed", 60, "HK|JP", "Expire", "", "");
-        expect(rem.has_value() && rem->is_remote && doc.subscriptions.size() == base_subs + 2, "create remote subscription group");
-        auto ren = desktop_ui_helpers::upsert_server_group(doc, loc->id, "Self-Hosted-EU", "", 0, "", "", "", "");
+        auto rem = desktop_ui_helpers::upsert_subscription_v2(
+            doc, "", "Provider-A", "full_config", "imported_graph", "https://sub.example.net/feed", 60, "HK|JP", "Expire", "Nexus/2", "ob-relay");
+        expect(rem.has_value() && rem->is_remote && doc.subscriptions.size() == base_subs + 1, "create v2 subscription");
+        auto ren = desktop_ui_helpers::upsert_subscription_v2(
+            doc, rem->id, "Provider-A-Renamed", "full_config", "raw_kdl", "https://sub.example.net/feed", 30, "", "", "", "");
         bool renamed_ok = false;
-        for (auto const& s : doc.subscriptions) if (s.id == loc->id && s.remarks == "Self-Hosted-EU") renamed_ok = true;
-        expect(ren.has_value() && ren->updated && ren->id == loc->id && renamed_ok,
-            "rename existing group in-place preserving ID");
+        for (auto const& s : doc.subscriptions)
+            if (s.id == rem->id && s.name == "Provider-A-Renamed" && s.full_config_mode == "raw_kdl") renamed_ok = true;
+        expect(ren.has_value() && ren->updated && ren->id == rem->id && renamed_ok, "update v2 subscription in-place");
 
-        desktop::WorkspaceProfileItem n1{.id = "n-hk", .remarks = "HK-01", .subscription_id = rem->id, .is_from_sub = true, .kind = "node"};
+        desktop::OutboundItem n1{.id = "n-hk", .tag = desktop::make_outbound_tag("n-hk"), .name = "HK-01", .subscription_id = rem->id, .kind = "protocol"};
         n1.node = {.protocol = "vless", .server = "hk.example.net", .port = 443, .password = "11111111-1111-1111-1111-111111111111"};
-        desktop::WorkspaceProfileItem n2{.id = "n-eu", .remarks = "DE-01", .subscription_id = "manual", .is_from_sub = false, .kind = "node"};
+        desktop::OutboundItem n2{.id = "n-eu", .tag = desktop::make_outbound_tag("n-eu"), .name = "DE-01", .subscription_id = "manual", .kind = "protocol"};
         n2.node = {.protocol = "trojan", .server = "de.example.net", .port = 443, .password = "secret"};
-        doc.profiles = {n1, n2};
-
-        expect(desktop_ui_helpers::move_profile_to_group_doc(doc, "n-eu", loc->id), "move manual node into local group");
-        expect(doc.profiles[1].subscription_id == loc->id, "moved node stores target group ID");
-        expect(!desktop_ui_helpers::move_profile_to_group_doc(doc, "n-eu", "nonexistent"), "reject move into unknown group");
-
-        auto loc_tags = desktop_ui_helpers::collect_group_member_tags(doc, loc->id);
-        expect(loc_tags.contains("DE-01") && !loc_tags.contains("HK-01"), "group tag filter isolates target group members");
+        doc.outbounds = {n1, n2};
 
         desktop::TelemetryStoreData tel{};
-        std::unordered_map<std::string, std::int64_t> live_ms{{"HK-01", 32}, {"DE-01", 118}};
-        expect(desktop_ui_helpers::merge_live_latencies_to_telemetry(doc, live_ms, tel), "merge live latencies into telemetry");
-        expect(tel.entries.size() == 2, "merged telemetry contains both probed nodes");
+        std::unordered_map<std::string, std::int64_t> live_ms{{n1.tag, 32}, {"DE-01", 118}};
+        expect(desktop_ui_helpers::merge_live_latencies_to_telemetry(doc, live_ms, tel), "merge live latencies by Core tag & name");
+        expect(tel.entries.size() == 2, "merged telemetry contains both probed outbounds");
 
-        auto moved = desktop_ui_helpers::delete_server_group_safe(doc, loc->id);
-        expect(moved == 1 && doc.subscriptions.size() == base_subs + 1 && doc.profiles[1].subscription_id == "manual",
-            "deleting group safely re-homes nodes to manual");
+        auto moved = desktop_ui_helpers::delete_subscription_safe(doc, rem->id);
+        expect(moved == 1 && doc.subscriptions.size() == base_subs && doc.outbounds[0].subscription_id == "manual",
+            "deleting subscription safely re-homes outbounds to manual");
     }
 }
 
@@ -474,7 +487,7 @@ auto main() -> int {
         test_webdav_push_conflict_412_and_pull_backup();
         test_passphrase_and_webdav_isolation_from_workspace();
         test_share_sync_and_udp_probe_parsers_and_argvs();
-        test_server_group_crud_move_filter_and_latency_sync();
+        test_subscription_crud_and_latency_sync_v2();
         std::println("nexus-desktop-workspace-sync-tests: ALL PASSED");
         return 0;
     } catch (std::exception const& e) {

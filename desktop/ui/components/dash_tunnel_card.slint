@@ -4,6 +4,7 @@ import { Motion } from "../motion.slint";
 import { Theme } from "../theme.slint";
 import { WorkspaceState } from "../workspace_state.slint";
 import { ProportionBar, SlidingSegmentBar } from "nexus_primitives.slint";
+import { NexusChip } from "nexus_buttons.slint";
 import { IconActionButton } from "icon_button.slint";
 
 component RuntimeHealthChip inherits Rectangle {
@@ -236,6 +237,25 @@ export component DashboardTunnelCard inherits Rectangle {
             }
         }
 
+        // Routing Scheme Quick Picker (resets Mode -> Rule and hot-reloads)
+        if WorkspaceState.routing-schemes.length > 0 : HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: I18n.t("路由方案", "Scheme");
+                font-size: 11px; font-weight: 700; color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            FlexboxLayout {
+                horizontal-stretch: 1; spacing: 5px;
+                for rs in WorkspaceState.routing-schemes : NexusChip {
+                    chip-height: 24px;
+                    label: rs.name;
+                    active: rs.active && root.outbound-mode == "rule";
+                    clicked => { WorkspaceState.select-routing-scheme(rs.id); }
+                }
+            }
+        }
+
         // Conditional Explicit Hot-Reload Restart-Required Notice (zero height when not required)
         if root.needs-restart : Rectangle {
             height: 32px; border-radius: Theme.radius-md;
@@ -324,8 +344,8 @@ export component DashboardTunnelCard inherits Rectangle {
                             horizontal-stretch: 1;
                             min-width: 0px;
                             text: WorkspaceState.subscriptions.length > 0
-                                ? (WorkspaceState.subscriptions[0].remarks != "" ? WorkspaceState.subscriptions[0].remarks : WorkspaceState.subscriptions[0].id)
-                                : I18n.t("配置库", "Profiles");
+                                ? (WorkspaceState.subscriptions[0].name != "" ? WorkspaceState.subscriptions[0].name : WorkspaceState.subscriptions[0].id)
+                                : I18n.t("代理", "Proxies");
                             font-size: 11px;
                             font-weight: 600;
                             color: Theme.text-secondary;
@@ -350,7 +370,7 @@ export component DashboardTunnelCard inherits Rectangle {
                     Text {
                         text: WorkspaceState.subscriptions.length > 0 && WorkspaceState.subscriptions[0].quota-text != ""
                             ? WorkspaceState.subscriptions[0].quota-text
-                            : I18n.t("\{WorkspaceState.profiles.length} 个节点", "\{WorkspaceState.profiles.length} nodes");
+                            : I18n.t("\{WorkspaceState.outbounds.length} 个节点", "\{WorkspaceState.outbounds.length} nodes");
                         font-size: 13px;
                         font-weight: 700;
                         font-family: Theme.mono-font;
@@ -431,7 +451,7 @@ export component DashboardTunnelCard inherits Rectangle {
                         overflow: elide;
                     }
                     Text {
-                        text: I18n.t("复制 HTTP / SOCKS5 环境变量", "Copy HTTP / SOCKS5 export");
+                        text: I18n.t("复制终端导出命令", "Copy export command");
                         font-size: 11px;
                         color: Theme.text-muted;
                         overflow: elide;

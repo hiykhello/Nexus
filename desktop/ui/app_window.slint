@@ -13,15 +13,17 @@ import { CommandPaletteModal } from "components/command_palette.slint";
 import { OverlayFeedbackLayer } from "components/overlay_layer.slint";
 import { Sidebar } from "components/sidebar.slint";
 import { StatusCard } from "components/status_card.slint";
-import { GroupsPanel } from "components/groups_panel.slint";
+import { ProxiesPanel } from "components/proxies_panel.slint";
+import { SubscriptionsPanel } from "components/subscriptions_panel.slint";
 import { ConnectionsPanel } from "components/connections_panel.slint";
-import { ProfilesPanel } from "components/profiles_panel.slint";
 import { WorkspaceRoutingDnsView } from "components/workspace_routing_dns_view.slint";
 import { WorkspaceHostPortableView } from "components/workspace_host_view.slint";
 import { LogsPanel } from "components/logs_panel.slint";
 import { RuleModalDialog } from "components/rule_dns_editor.slint";
 import { OutboundModalDialog } from "components/outbound_modal_dialog.slint";
+import { PickerModal } from "components/picker_modal.slint";
 import { AboutPanel } from "components/about_panel.slint";
+import { NexusButton } from "components/nexus_buttons.slint";
 
 export { Theme, Shortcuts, I18n, Motion, LayoutMetrics, TooltipState, ToastState, WorkspaceState, ControlInspectState, CommandPaletteState, TelemetryWaveState, PaletteItem, GroupSpectrumStats }
 
@@ -33,7 +35,7 @@ export component AppWindow inherits Window {
     preferred-width: 1280px;
     preferred-height: 760px;
 
-    in-out property <int> active-tab: 0; // 0: Dashboard, 1: Profiles, 2: Proxy Groups, 3: Routing, 4: DNS & Inbounds, 5: Connections, 6: Logs, 7: Settings
+    in-out property <int> active-tab: 0; // 0: Dashboard, 1: Proxies, 2: Subscriptions, 3: Routing, 4: DNS & Inbounds, 5: Connections, 6: Logs, 7: Settings
     in-out property <int> settings-subtab: 0;
     in-out property <bool> rule-modal-open: false;
     in-out property <int> rule-modal-tab: 0;
@@ -68,7 +70,10 @@ export component AppWindow inherits Window {
     in-out property <string> download-total: "0 B";
     in-out property <[OutboundGroupItem]> groups: [];
     in-out property <[OutboundMemberItem]> members: [];
-    in-out property <string> selected-group: "";
+    in-out property <string> selected-group: "proxy";
+    in-out property <string> selected-group-name: "Proxy";
+    in-out property <string> selected-group-mode: "selector";
+    in-out property <bool> selected-group-canonical: true;
     in-out property <bool> active-group-auto: false;
     in-out property <int> active-group-healthy: 0;
     in-out property <int> active-group-total: 0;
@@ -209,6 +214,10 @@ export component AppWindow inherits Window {
                 CommandPaletteState.toggle-palette();
                 return accept;
             }
+            if (WorkspaceState.picker-open) {
+                if (event.text == Key.Escape) { WorkspaceState.picker-close(); return accept; }
+                return reject;
+            }
             if (CommandPaletteState.open) {
                 if (event.text == Key.Escape) { CommandPaletteState.close-palette(); return accept; }
                 return reject;
@@ -288,6 +297,28 @@ export component AppWindow inherits Window {
                             padding-top: active-tab == 0 ? 0px : 18px;
                             padding-bottom: active-tab == 0 ? 0px : 16px;
 
+                            if WorkspaceState.raw-config-active : Rectangle {
+                                vertical-stretch: 0;
+                                height: 34px;
+                                background: Theme.warn-bg;
+                                border-width: 1px;
+                                border-color: Theme.warn-border;
+                                HorizontalLayout {
+                                    padding-left: 14px; padding-right: 10px; spacing: 8px;
+                                    Text {
+                                        horizontal-stretch: 1; min-width: 0px;
+                                        text: I18n.t("原始配置 · ", "Raw Config · ") + WorkspaceState.raw-config-active-name;
+                                        font-size: 12px; font-weight: 700; color: Theme.warn-fg;
+                                        vertical-alignment: center; overflow: elide;
+                                    }
+                                    NexusButton {
+                                        btn-height: 24px;
+                                        label: I18n.t("退出", "Exit");
+                                        clicked => { WorkspaceState.deactivate-raw-config(); }
+                                    }
+                                }
+                            }
+
                             if active-tab == 0 : StatusCard {
                                 vertical-stretch: 1;
                                 core-running: root.core-running; core-toggling: root.core-toggling; core-uptime: root.core-uptime;
@@ -331,29 +362,32 @@ export component AppWindow inherits Window {
                                 open-connections => { root.active-tab = 5; root.refresh-connections(); }
                             }
 
-                            if active-tab == 1 : ProfilesPanel {
-                                window-width: root.width;
-                                vertical-stretch: 1;
-                                diagnostic-message: root.diagnostic-message; diagnostic-ok: root.diagnostic-ok;
+                            if active-tab == 1 : ProxiesPanel {
+                                window-width: root.width; vertical-stretch: 1;
+                                members: root.members;
+                                selected-group: root.selected-group;
+                                selected-group-name: root.selected-group-name;
+                                selected-group-mode: root.selected-group-mode;
+                                selected-group-canonical: root.selected-group-canonical;
+                                active-group-auto: root.active-group-auto;
+                                probing: root.groups-probing;
+                                member-filter <=> root.member-filter; member-sort <=> root.member-sort;
+                                hide-timeout <=> root.hide-timeout;
+                                filter-members(q) => { root.filter-members(q); }
+                                sort-members(m) => { root.sort-members(m); }
+                                hide-timeout-changed(h) => { root.hide-timeout-changed(h); }
+                                toggle-pin-member(g, m) => { root.toggle-pin-member(g, m); }
+                                select-member(g, m) => { root.select-member(g, m); }
+                                reset-group-auto(g) => { root.reset-group-auto(g); }
+                                probe-group(g) => { root.probe-group(g); }
                                 open-add-outbound => { root.rule-modal-open = false; root.outbound-modal-open = true; }
                                 open-edit-outbound(id) => { root.rule-modal-open = false; root.outbound-modal-open = true; }
+                                open-add-group => { root.rule-modal-open = false; root.outbound-modal-open = true; }
+                                open-edit-group(id) => { root.rule-modal-open = false; root.outbound-modal-open = true; }
                             }
 
-                            if active-tab == 2 : GroupsPanel {
+                            if active-tab == 2 : SubscriptionsPanel {
                                 window-width: root.width; vertical-stretch: 1;
-                                groups: root.groups; members: root.members; selected-group: root.selected-group;
-                                active-group-auto: root.active-group-auto;
-                                active-group-node: root.active-node; active-group-latency-ms: root.active-node-latency-ms;
-                                active-group-fastest-ms: root.active-group-fastest-ms;
-                                active-group-healthy: root.active-group-healthy; active-group-total: root.active-group-total;
-                                member-filter <=> root.member-filter; member-sort <=> root.member-sort;
-                                hide-timeout <=> root.hide-timeout; probing: root.groups-probing;
-                                choose-group(tag) => { root.choose-group(tag); } filter-members(q) => { root.filter-members(q); } sort-members(mode) => { root.sort-members(mode); }
-                                hide-timeout-changed(h) => { root.hide-timeout-changed(h); }
-                                toggle-pin-member(g, m) => { root.toggle-pin-member(g, m); } select-member(g, m) => { root.select-member(g, m); }
-                                reset-group-auto(g) => { root.reset-group-auto(g); } probe-group(g) => { root.probe-group(g); } refresh-groups => { root.refresh-groups(); }
-                                open-add-outbound => { WorkspaceState.request-new-profile("node"); root.rule-modal-open = false; root.outbound-modal-open = true; }
-                                open-config-import => { root.active-tab = 1; root.refresh-profiles(); }
                             }
 
                             if active-tab == 3 : WorkspaceRoutingDnsView {
@@ -438,6 +472,8 @@ export component AppWindow inherits Window {
             close-requested => { root.outbound-modal-open = false; }
             add-outbound-node(draft) => { root.add-outbound-node(draft); }
         }
+
+        if WorkspaceState.picker-open : PickerModal { width: 100%; height: 100%; }
 
         if CommandPaletteState.open : CommandPaletteModal { width: 100%; height: 100%; }
 

@@ -323,22 +323,14 @@ export component ThemeStudioCard inherits Rectangle {
 
             HorizontalLayout {
                 spacing: 8px;
-                VerticalLayout {
+                Text {
                     horizontal-stretch: 1;
                     min-width: 0px;
-                    spacing: 2px;
-                    Text {
-                        text: I18n.t("窗口透明度", "Window Opacity");
-                        font-size: 13px;
-                        font-weight: 600;
-                        color: Theme.text-primary;
-                    }
-                    Text {
-                        text: I18n.t("低于 100% 自动启用窗口透明", "Below 100% enables translucency");
-                        font-size: 11px;
-                        color: Theme.text-muted;
-                        overflow: elide;
-                    }
+                    text: I18n.t("窗口透明度", "Window Opacity");
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
                 }
                 Text {
                     text: "\{Math.round(Theme.clamped-opacity * 100.0)}%";
@@ -394,23 +386,14 @@ export component ThemeStudioCard inherits Rectangle {
             vertical-stretch: 0;
             min-height: 36px;
             spacing: Theme.space-md;
-            VerticalLayout {
+            Text {
                 horizontal-stretch: 1;
                 min-width: 0px;
-                alignment: center;
-                spacing: 2px;
-                Text {
-                    text: I18n.t("背景模糊", "Backdrop Blur");
-                    font-size: 13px;
-                    font-weight: 500;
-                    color: Theme.text-primary;
-                }
-                Text {
-                    text: I18n.t("启用系统毛玻璃效果", "Enable native window blur");
-                    font-size: 11px;
-                    color: Theme.text-muted;
-                    overflow: elide;
-                }
+                text: I18n.t("背景模糊", "Backdrop Blur");
+                font-size: 13px;
+                font-weight: 500;
+                color: Theme.text-primary;
+                vertical-alignment: center;
             }
             VerticalLayout {
                 alignment: center;

@@ -90,7 +90,7 @@ component TrayWindowCard inherits Rectangle {
         }
 
         TraySwitchRow {
-            title: I18n.t("关闭窗口时最小化到托盘", "Minimize to tray on close");
+            title: I18n.t("关闭到托盘", "Close to Tray");
             checked <=> root.close-to-tray;
             toggled => { root.prefs-changed(); }
         }
@@ -98,7 +98,7 @@ component TrayWindowCard inherits Rectangle {
         Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
         TraySwitchRow {
-            title: I18n.t("启动时静默驻留托盘", "Start minimized in tray");
+            title: I18n.t("静默启动", "Start Minimized");
             checked <=> root.start-minimized;
             toggled => { root.prefs-changed(); }
         }
@@ -129,7 +129,7 @@ component TrayMenuCard inherits Rectangle {
         }
 
         TraySwitchRow {
-            title: I18n.t("托盘菜单显示快捷节点", "Show quick nodes in tray menu");
+            title: I18n.t("托盘快捷节点", "Tray Nodes");
             checked <=> root.tray-show-nodes;
             toggled => { root.prefs-changed(); }
         }
@@ -137,7 +137,7 @@ component TrayMenuCard inherits Rectangle {
         Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
         TraySwitchRow {
-            title: I18n.t("托盘提示显示实时网速", "Show live speed in tray tooltip");
+            title: I18n.t("托盘实时网速", "Tray Speed");
             checked <=> root.tray-show-speed;
             toggled => { root.prefs-changed(); }
         }
@@ -147,7 +147,7 @@ component TrayMenuCard inherits Rectangle {
         VerticalLayout {
             spacing: 8px;
             Text {
-                text: I18n.t("左键点击托盘动作", "Left-click tray action");
+                text: I18n.t("托盘点击", "Tray Click");
                 font-size: 13px;
                 font-weight: 600;
                 color: Theme.text-primary;

@@ -127,7 +127,7 @@ export component CommandPaletteModal inherits Rectangle {
                             y: 0px;
                             width: parent.width;
                             height: parent.height;
-                            text: I18n.t("搜索节点、输入 > 执行命令，或输入域名即时诊断...", "Search nodes, type > for commands, or enter a domain to diagnose...");
+                            text: I18n.t("搜索节点、> 命令或域名…", "Search nodes, > commands, domain…");
                             font-size: 13px;
                             color: Theme.text-muted;
                             vertical-alignment: center;
@@ -330,7 +330,7 @@ export component CommandPaletteModal inherits Rectangle {
                         alignment: center;
                         padding: 16px;
                         Text {
-                            text: I18n.t("无匹配项 — 按 Enter 诊断域名，或输入 > 查看快捷命令", "No matches — press Enter to diagnose domain, or type > for commands");
+                            text: I18n.t("无匹配项", "No matches");
                             font-size: 12px; color: Theme.text-muted; horizontal-alignment: center;
                         }
                     }
@@ -457,7 +457,7 @@ export component CommandPaletteModal inherits Rectangle {
                     padding-right: 14px;
                     spacing: 12px;
                     Text {
-                        text: I18n.t("↑↓ 选择 · ↵ 执行 · > 快捷命令 · 输入域名即时诊断 · Esc 关闭", "↑↓ Navigate · ↵ Run · > Commands · Type domain to diagnose · Esc Close");
+                        text: I18n.t("↑↓ 选择 · ↵ 执行 · > 命令 · Esc 关闭", "↑↓ Select · ↵ Run · > Cmd · Esc");
                         font-size: 10px;
                         color: Theme.text-muted;
                         vertical-alignment: center;

@@ -16,33 +16,28 @@ export component WorkspaceSyncCard inherits Rectangle {
             spacing: 8px;
             Text {
                 horizontal-stretch: 1; min-width: 0px;
-                text: I18n.t("端到端加密 WebDAV 同步", "E2EE WebDAV Sync");
-                font-size: 13px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; overflow: elide;
+                text: I18n.t("WebDAV 加密同步", "WebDAV Sync");
+                font-size: 13.5px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; overflow: elide;
             }
             NexusButton {
-                btn-height: 30px; has-icon: true;
+                btn-height: 28px; has-icon: true;
                 icon: @image-url("../icons/save.svg");
-                label: I18n.t("保存凭据", "Save Creds");
+                label: I18n.t("保存", "Save");
                 enabled: !WorkspaceState.sync-busy;
                 clicked => { WorkspaceState.save-sync-settings(); }
             }
-        }
-        Text {
-            text: I18n.t("端到端加密仅同步便携工作区；本机设置与同步凭据均安全隔离保存于本机，永不上传。",
-                         "End-to-end encryption syncs portable workspace only; local settings and sync credentials stay isolated on this device.");
-            font-size: 11px; color: Theme.text-muted; wrap: word-wrap;
         }
         HorizontalLayout {
             spacing: 8px;
             NexusInput {
                 horizontal-stretch: 62; preferred-width: 0px; min-width: 120px; mono: true;
                 text <=> WorkspaceState.sync-webdav-url;
-                placeholder-text: I18n.t("WebDAV HTTPS 地址 (https://dav.example.com/nexus/)", "WebDAV HTTPS URL");
+                placeholder-text: "https://dav.example.com/nexus/";
             }
             NexusInput {
                 horizontal-stretch: 38; preferred-width: 0px; min-width: 80px;
                 text <=> WorkspaceState.sync-device-label;
-                placeholder-text: I18n.t("设备名称 (如 Linux-Laptop)", "Device label");
+                placeholder-text: I18n.t("设备名", "Device");
             }
         }
         HorizontalLayout {
@@ -50,32 +45,32 @@ export component WorkspaceSyncCard inherits Rectangle {
             NexusInput {
                 horizontal-stretch: 30; preferred-width: 0px; min-width: 80px;
                 text <=> WorkspaceState.sync-webdav-user;
-                placeholder-text: I18n.t("WebDAV 用户名", "WebDAV user");
+                placeholder-text: I18n.t("用户名", "Username");
             }
             NexusInput {
                 horizontal-stretch: 32; preferred-width: 0px; min-width: 80px; password: true;
                 text <=> WorkspaceState.sync-webdav-pass;
-                placeholder-text: I18n.t("WebDAV 密码", "WebDAV password");
+                placeholder-text: I18n.t("密码", "Password");
             }
             NexusInput {
                 horizontal-stretch: 38; preferred-width: 0px; min-width: 90px; password: true;
                 text <=> WorkspaceState.sync-passphrase;
-                placeholder-text: I18n.t("E2EE 同步口令 (永不上传)", "E2EE sync passphrase");
+                placeholder-text: I18n.t("加密口令", "Passphrase");
             }
         }
         HorizontalLayout {
             spacing: 8px;
             NexusButton {
-                btn-height: 30px; has-icon: true;
+                btn-height: 28px; has-icon: true;
                 icon: @image-url("../icons/external-link.svg");
-                label: WorkspaceState.sync-busy ? I18n.t("同步中...", "Syncing...") : I18n.t("上传加密快照", "Push Snapshot");
+                label: WorkspaceState.sync-busy ? I18n.t("同步中", "Syncing") : I18n.t("上传", "Push");
                 primary: true; enabled: !WorkspaceState.sync-busy;
                 clicked => { WorkspaceState.sync-push(false); }
             }
             NexusButton {
-                btn-height: 30px; has-icon: true;
+                btn-height: 28px; has-icon: true;
                 icon: @image-url("../icons/download.svg");
-                label: I18n.t("拉取远端快照", "Pull Snapshot");
+                label: I18n.t("拉取", "Pull");
                 enabled: !WorkspaceState.sync-busy;
                 clicked => { WorkspaceState.sync-pull(false); }
             }
@@ -88,29 +83,25 @@ export component WorkspaceSyncCard inherits Rectangle {
                 Text {
                     text: WorkspaceState.sync-conflict-detail != ""
                         ? WorkspaceState.sync-conflict-detail
-                        : I18n.t("检测到远端同步冲突 (ETag / Revision 不一致)，请选择处理策略：",
-                                 "Remote sync conflict detected (ETag / revision mismatch). Choose how to resolve:");
+                        : I18n.t("检测到同步冲突", "Sync conflict");
                     font-size: 11px; font-weight: 600; color: Theme.warn-fg; wrap: word-wrap;
                 }
                 HorizontalLayout {
                     spacing: 8px;
                     NexusButton {
-                        btn-height: 30px; has-icon: true;
-                        icon: @image-url("../icons/download.svg");
-                        label: I18n.t("保留远端 (备份本地后覆盖)", "Keep Remote (Backup Local)");
-                        primary: true; enabled: !WorkspaceState.sync-busy;
+                        btn-height: 28px; primary: true;
+                        label: I18n.t("使用远端", "Keep Remote");
+                        enabled: !WorkspaceState.sync-busy;
                         clicked => { WorkspaceState.sync-pull(true); }
                     }
                     NexusButton {
-                        btn-height: 30px; has-icon: true;
-                        icon: @image-url("../icons/alert-triangle.svg");
-                        label: I18n.t("强制覆盖远端", "Force Overwrite Remote");
-                        danger: true; enabled: !WorkspaceState.sync-busy;
+                        btn-height: 28px; danger: true;
+                        label: I18n.t("覆盖远端", "Overwrite");
+                        enabled: !WorkspaceState.sync-busy;
                         clicked => { WorkspaceState.sync-push(true); }
                     }
                     NexusButton {
-                        btn-height: 30px; has-icon: true;
-                        icon: @image-url("../icons/x.svg");
+                        btn-height: 28px;
                         label: I18n.t("取消", "Dismiss");
                         enabled: !WorkspaceState.sync-busy;
                         clicked => { WorkspaceState.dismiss-sync-conflict(); }
@@ -134,32 +125,28 @@ export component WorkspaceUdpProbeCard inherits Rectangle {
 
     VerticalLayout {
         padding: Theme.space-md; spacing: Theme.space-sm;
-        HorizontalLayout {
-            spacing: 8px;
-            Text {
-                horizontal-stretch: 1; min-width: 0px;
-                text: I18n.t("UDP 连通性探测 (经本地 SOCKS5 UDP Associate)", "UDP Protocol Probe (via Local SOCKS5 UDP Associate)");
-                font-size: 13px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center; overflow: elide;
-            }
+        Text {
+            text: I18n.t("UDP 探测", "UDP Probe");
+            font-size: 13.5px; font-weight: 700; color: Theme.text-primary;
         }
         HorizontalLayout {
             spacing: 8px;
             NexusButton {
-                btn-height: 30px; has-icon: true;
+                btn-height: 28px; has-icon: true;
                 icon: @image-url("../icons/bolt.svg");
-                label: WorkspaceState.udp-probe-busy ? I18n.t("探测中...", "Probing...") : "STUN NAT";
+                label: WorkspaceState.udp-probe-busy ? I18n.t("探测中", "Probing") : "STUN";
                 primary: true; enabled: !WorkspaceState.udp-probe-busy;
                 clicked => { WorkspaceState.run-udp-probe("stun"); }
             }
             NexusButton {
-                btn-height: 30px; has-icon: true;
+                btn-height: 28px; has-icon: true;
                 icon: @image-url("../icons/bolt.svg");
                 label: "DNS UDP";
                 enabled: !WorkspaceState.udp-probe-busy;
                 clicked => { WorkspaceState.run-udp-probe("dns"); }
             }
             NexusButton {
-                btn-height: 30px; has-icon: true;
+                btn-height: 28px; has-icon: true;
                 icon: @image-url("../icons/bolt.svg");
                 label: "NTP UDP";
                 enabled: !WorkspaceState.udp-probe-busy;

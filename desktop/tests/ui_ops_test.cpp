@@ -188,8 +188,8 @@ namespace {
             std::ofstream out(ok_cfg, std::ios::binary | std::ios::trunc);
             out << std::format(
                 "schema-version 1\nrole \"client\"\n"
-                "inbound \"local\" type=\"socks5\" {{ listen host=\"127.0.0.1\" port={}; authentication \"none\"; }}\n"
-                "outbound \"direct\" type=\"direct\"\n"
+                "inbounds {{ inbound \"local\" type=\"socks5\" {{ listen host=\"127.0.0.1\" port={}; authentication \"none\"; }} }}\n"
+                "outbounds {{ outbound \"direct\" type=\"direct\"; }}\n"
                 "routing {{ final \"direct\"; }}\n",
                 port);
         }
@@ -241,13 +241,13 @@ namespace {
         // 2. Quick-nodes selector (active first -> pinned -> fastest healthy, capped & deduped)
         std::unordered_set<std::string> pins = {"jp-mid"};
         std::vector<desktop::OutboundMemberSnapshot> more_members = {
-            {"us-west", "healthy", 240, false, false},
-            {"de-dead", "timeout", -1, false, false},
-            {"hk-fast", "healthy", 35, true, false},
-            {"jp-mid", "healthy", 110, false, false},
-            {"sg-fast", "healthy", 52, false, false},
-            {"uk-slow", "healthy", 310, false, false},
-            {"kr-good", "healthy", 75, false, false},
+            {.name = "us-west", .state = "healthy", .latency_ms = 240},
+            {.name = "de-dead", .state = "timeout", .latency_ms = -1},
+            {.name = "hk-fast", .state = "healthy", .latency_ms = 35, .selected = true},
+            {.name = "jp-mid", .state = "healthy", .latency_ms = 110},
+            {.name = "sg-fast", .state = "healthy", .latency_ms = 52},
+            {.name = "uk-slow", .state = "healthy", .latency_ms = 310},
+            {.name = "kr-good", .state = "healthy", .latency_ms = 75},
         };
         auto picked = desktop::pick_quick_nodes(more_members, pins, 4);
         expect(picked.size() == 4 && picked[0].name == "hk-fast" && picked[1].name == "jp-mid" &&

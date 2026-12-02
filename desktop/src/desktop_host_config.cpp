@@ -31,6 +31,16 @@ namespace desktop {
             return spec.starts_with("127.0.0.1:") || spec.starts_with("[::1]:") || spec.starts_with("localhost:");
         }
 
+        auto current_desktop_platform_id() noexcept -> std::string_view {
+#ifdef _WIN32
+            return "desktop-windows";
+#elif defined(__APPLE__)
+            return "desktop-macos";
+#else
+            return "desktop-linux";
+#endif
+        }
+
         auto write_file_atomic_host(std::filesystem::path const& path, std::string_view content) -> bool {
             std::error_code ec;
             if (!path.parent_path().empty()) std::filesystem::create_directories(path.parent_path(), ec);
@@ -101,12 +111,133 @@ namespace desktop {
             out.push_back('\n');
             return out;
         }
+
+        // Builds canonical Workspace v2 HostConfig.inbounds[] for Core composer (replaces KDL overlay hack).
+        auto build_canonical_inbounds_json(DesktopHostConfig const& cfg) -> JsonArray {
+            JsonArray inbounds;
+            auto push_proxy = [&](std::string tag, std::string type, std::string listen, bool allow_lan) {
+                if (listen.empty()) return;
+                JsonObject obj{
+                    {"tag", std::move(tag)},
+                    {"type", std::move(type)},
+                    {"enabled", true},
+                    {"listen", std::move(listen)},
+                    {"allow_lan", allow_lan},
+                };
+                if (!cfg.lan_username.empty() && !cfg.lan_password.empty()) {
+                    obj.emplace_back("username", cfg.lan_username);
+                    obj.emplace_back("password", cfg.lan_password);
+                }
+                inbounds.emplace_back(std::move(obj));
+            };
+            if (cfg.enable_mixed && !cfg.mixed_listen.empty()) {
+                push_proxy("mixed-in", "mixed", cfg.mixed_listen, cfg.allow_lan);
+            }
+            if (cfg.enable_http && !cfg.http_listen.empty()) {
+                push_proxy("http-in", "http", cfg.http_listen, cfg.allow_lan);
+            }
+            if (cfg.enable_socks && !cfg.socks_listen.empty()) {
+                push_proxy("socks-in", "socks5", cfg.socks_listen, cfg.allow_lan);
+            }
+            if (!cfg.enable_socks && !cfg.second_local_listen.empty()) {
+                push_proxy("local-in-2", "mixed", cfg.second_local_listen, false);
+            }
+            if (!cfg.lan_listen.empty()) {
+                push_proxy("lan-in", "mixed", cfg.lan_listen, false);
+            }
+            if (cfg.enable_tun) {
+                JsonObject tun{
+                    {"tag", std::string("tun-in")},
+                    {"type", std::string("tun")},
+                    {"enabled", true},
+                    {"interface_name", cfg.tun_interface_name},
+                    {"mtu", cfg.tun_mtu},
+                    {"inet4_address", cfg.tun_inet4},
+                    {"inet6_address", cfg.tun_inet6},
+                    {"auto_route", cfg.tun_auto_route},
+                    {"strict_route", cfg.tun_strict_route},
+                    {"route_exclude_private", cfg.tun_route_exclude_private},
+                    {"route_exclude", json_from_string_vec(cfg.tun_route_exclude)},
+                };
+                inbounds.emplace_back(std::move(tun));
+            }
+            return inbounds;
+        }
+
+        auto serialize_host_json(DesktopHostConfig const& cfg, bool include_canonical_inbounds) -> std::string {
+            JsonObject desktop_obj{
+                {"enable_mixed", cfg.enable_mixed},
+                {"mixed_listen", cfg.mixed_listen},
+                {"enable_socks", cfg.enable_socks},
+                {"socks_listen", cfg.socks_listen},
+                {"enable_http", cfg.enable_http},
+                {"http_listen", cfg.http_listen},
+                {"allow_lan", cfg.allow_lan},
+                {"second_local_listen", cfg.second_local_listen},
+                {"lan_listen", cfg.lan_listen},
+                {"lan_username", cfg.lan_username},
+                {"lan_password", cfg.lan_password},
+                {"enable_tun", cfg.enable_tun},
+                {"tun_interface_name", cfg.tun_interface_name},
+                {"tun_mtu", cfg.tun_mtu},
+                {"tun_inet4", cfg.tun_inet4},
+                {"tun_inet6", cfg.tun_inet6},
+                {"tun_auto_route", cfg.tun_auto_route},
+                {"tun_strict_route", cfg.tun_strict_route},
+                {"tun_route_exclude", json_from_string_vec(cfg.tun_route_exclude)},
+                {"tun_route_exclude_private", cfg.tun_route_exclude_private},
+                {"bind_interface", cfg.bind_interface},
+                {"inet4_bind_address", cfg.inet4_bind_address},
+                {"inet6_bind_address", cfg.inet6_bind_address},
+                {"tun_elevation_mode", cfg.tun_elevation_mode},
+                {"system_proxy_mode", cfg.system_proxy_mode},
+                {"system_proxy_exceptions", cfg.system_proxy_exceptions},
+                {"custom_pac_path", cfg.custom_pac_path},
+                {"auto_launch", cfg.auto_launch},
+                {"start_minimized", cfg.start_minimized},
+                {"theme", cfg.theme},
+                {"language", cfg.language},
+                {"webdav_url", cfg.webdav_url},
+                {"webdav_username", cfg.webdav_username},
+                {"webdav_password", cfg.webdav_password},
+                {"sync_passphrase", cfg.sync_passphrase},
+                {"sync_device_label", cfg.sync_device_label},
+                {"webdav_last_etag", cfg.webdav_last_etag},
+                {"webdav_last_revision", cfg.webdav_last_revision},
+            };
+            JsonObject root{
+                {"schema_version", static_cast<std::int64_t>(2)},
+                {"platform", cfg.platform.empty() ? std::string(current_desktop_platform_id()) : cfg.platform},
+                {"log_level", cfg.log_level},
+                {"log_file", cfg.log_file},
+                {"workers", cfg.workers},
+                {"state_dir", cfg.state_dir},
+                {"cache_dir", cfg.cache_dir},
+                {"control_socket", cfg.control_socket},
+                {"control_http_listen", cfg.control_http_listen},
+                {"control_bearer_file", cfg.control_bearer_file},
+                {"ca_file", cfg.ca_file},
+                {"auto_detect_interface", cfg.auto_detect_interface},
+                {"find_process", cfg.find_process},
+                {"max_emitted_outbounds", cfg.max_emitted_outbounds},
+                {"include_sibling_nodes_in_selector", cfg.include_sibling_nodes_in_selector},
+                {"max_selector_members", cfg.max_selector_members},
+                {"desktop", JsonValue(std::move(desktop_obj))},
+            };
+            if (include_canonical_inbounds) {
+                root.emplace_back("inbounds", JsonValue(build_canonical_inbounds_json(cfg)));
+            }
+            if (!cfg.workers_spec.empty()) root.emplace_back("workers_spec", cfg.workers_spec);
+            if (cfg.workers_max > 0) root.emplace_back("workers_max", cfg.workers_max);
+            return json_stringify(JsonValue(std::move(root)), true);
+        }
     }
 
     auto ensure_control_bearer_token(std::filesystem::path const& token_path) -> bool {
         if (token_path.empty()) return false;
         std::error_code ec;
-        if (std::filesystem::is_regular_file(token_path, ec) && !ec && std::filesystem::file_size(token_path, ec) > 0 && !ec) {
+        if (std::filesystem::is_regular_file(token_path, ec) && !ec &&
+            std::filesystem::file_size(token_path, ec) > 0 && !ec) {
             return true;
         }
         if (!token_path.parent_path().empty()) {
@@ -139,18 +270,6 @@ namespace desktop {
 #endif
     }
 
-    namespace {
-        auto current_desktop_platform_id() noexcept -> std::string_view {
-#ifdef _WIN32
-            return "desktop-windows";
-#elif defined(__APPLE__)
-            return "desktop-macos";
-#else
-            return "desktop-linux";
-#endif
-        }
-    }
-
     auto is_valid_workers_spec(std::string_view spec) noexcept -> bool {
         if (spec.empty() || spec == "auto" || spec == "max") return true;
         std::string_view rest;
@@ -167,15 +286,18 @@ namespace desktop {
     }
 
     auto make_default_desktop_host_config(
-        std::filesystem::path const& cfg_dir,
-        std::string_view control_socket) -> DesktopHostConfig {
+        std::filesystem::path const& data_dir,
+        std::string_view control_socket,
+        std::filesystem::path const& cache_dir,
+        std::filesystem::path const& log_file) -> DesktopHostConfig {
         DesktopHostConfig cfg{};
-        cfg.schema_version = 1;
+        cfg.schema_version = 2;
         cfg.platform = std::string(current_desktop_platform_id());
-        cfg.state_dir = path_to_utf8_host(cfg_dir / "state");
-        cfg.cache_dir = path_to_utf8_host(cfg_dir / "cache");
+        cfg.state_dir = path_to_utf8_host(data_dir / "state");
+        cfg.cache_dir = path_to_utf8_host(cache_dir.empty() ? (data_dir / "cache") : cache_dir);
+        if (!log_file.empty()) cfg.log_file = path_to_utf8_host(log_file);
         cfg.control_socket = std::string(control_socket);
-        auto bearer_path = cfg_dir / "secrets" / "control-http.token";
+        auto bearer_path = data_dir / "secrets" / "control-http.token";
         if (ensure_control_bearer_token(bearer_path)) {
             cfg.control_bearer_file = path_to_utf8_host(bearer_path);
         } else if (is_loopback_listen(cfg.control_http_listen)) {
@@ -186,38 +308,29 @@ namespace desktop {
 
     auto normalize_desktop_host_config(DesktopHostConfig& cfg, bool is_en) -> std::vector<std::string> {
         std::vector<std::string> notices;
+        cfg.schema_version = 2;
         if (cfg.platform.empty()) cfg.platform = std::string(current_desktop_platform_id());
         if (cfg.workers < 0) cfg.workers = 1;
         if (cfg.workers_max < 0) cfg.workers_max = 0;
         if (!cfg.workers_spec.empty() && !is_valid_workers_spec(cfg.workers_spec)) {
             cfg.workers_spec.clear();
-            notices.push_back(is_en
-                ? "Invalid workers_spec reset to default (expected auto, max, max-<N>, or auto-<N>)."
-                : "无效的 workers_spec 已重置为默认（仅支持 auto、max、max-<N> 或 auto-<N>）。");
+            notices.push_back(is_en ? "Invalid workers spec reset" : "无效工作线程配置已重置");
         }
         if (cfg.tun_mtu < 576 || cfg.tun_mtu > 9000) cfg.tun_mtu = 1400;
         if (cfg.max_selector_members < 1) cfg.max_selector_members = 128;
         if (cfg.max_selector_members > 4096) cfg.max_selector_members = 4096;
+        if (cfg.max_emitted_outbounds < 64) cfg.max_emitted_outbounds = 2048;
+        if (cfg.max_emitted_outbounds > 16384) cfg.max_emitted_outbounds = 16384;
         if (cfg.platform == "desktop-linux" && cfg.enable_tun && cfg.tun_strict_route) {
-            bool const had_local = cfg.enable_mixed || cfg.enable_http || cfg.enable_socks;
-            bool const had_extra = cfg.allow_lan || !cfg.second_local_listen.empty() || !cfg.lan_listen.empty();
-            if (had_local) {
-                cfg.enable_mixed = false;
-                cfg.enable_http = false;
-                cfg.enable_socks = false;
-            }
+            bool const had_lan = cfg.allow_lan || !cfg.lan_listen.empty();
             if (cfg.allow_lan) cfg.allow_lan = false;
-            if (had_local || had_extra) {
-                notices.push_back(is_en
-                    ? "Linux strict-route forbids extra local/LAN inbounds; local Mixed/HTTP/SOCKS and LAN listeners were disabled while strict-route is active."
-                    : "Linux 严格路由 (strict-route) 下核心已自动禁用本地 Mixed/HTTP/SOCKS 与局域网监听端口。");
+            if (had_lan) {
+                notices.push_back(is_en ? "Strict route disabled LAN" : "严格路由已禁用局域网");
             }
         }
         if (!cfg.enable_mixed && !cfg.enable_http && !cfg.enable_socks &&
             !cfg.enable_tun && cfg.second_local_listen.empty() && cfg.lan_listen.empty()) {
-            notices.push_back(is_en
-                ? "No inbound enabled (Mixed, HTTP, SOCKS5, and TUN are all off); enable at least one inbound before starting Core."
-                : "Mixed、HTTP、SOCKS5 与 TUN 入站均已关闭，启动核心前请至少启用一个入站。");
+            notices.push_back(is_en ? "No inbound enabled" : "未启用任何入站");
         }
         if (!cfg.control_bearer_file.empty()) {
             std::filesystem::path bp(std::u8string_view(
@@ -230,65 +343,7 @@ namespace desktop {
     }
 
     auto desktop_host_to_json(DesktopHostConfig const& cfg) -> std::string {
-        JsonObject desktop_obj{
-            {"enable_mixed", cfg.enable_mixed},
-            {"mixed_listen", cfg.mixed_listen},
-            {"enable_socks", cfg.enable_socks},
-            {"socks_listen", cfg.socks_listen},
-            {"enable_http", cfg.enable_http},
-            {"http_listen", cfg.http_listen},
-            {"allow_lan", cfg.allow_lan},
-            {"second_local_listen", cfg.second_local_listen},
-            {"lan_listen", cfg.lan_listen},
-            {"lan_username", cfg.lan_username},
-            {"lan_password", cfg.lan_password},
-            {"enable_tun", cfg.enable_tun},
-            {"tun_interface_name", cfg.tun_interface_name},
-            {"tun_mtu", cfg.tun_mtu},
-            {"tun_inet4", cfg.tun_inet4},
-            {"tun_inet6", cfg.tun_inet6},
-            {"tun_auto_route", cfg.tun_auto_route},
-            {"tun_strict_route", cfg.tun_strict_route},
-            {"tun_route_exclude", json_from_string_vec(cfg.tun_route_exclude)},
-            {"tun_route_exclude_private", cfg.tun_route_exclude_private},
-            {"bind_interface", cfg.bind_interface},
-            {"inet4_bind_address", cfg.inet4_bind_address},
-            {"inet6_bind_address", cfg.inet6_bind_address},
-            {"tun_elevation_mode", cfg.tun_elevation_mode},
-            {"system_proxy_mode", cfg.system_proxy_mode},
-            {"system_proxy_exceptions", cfg.system_proxy_exceptions},
-            {"custom_pac_path", cfg.custom_pac_path},
-            {"auto_launch", cfg.auto_launch},
-            {"start_minimized", cfg.start_minimized},
-            {"theme", cfg.theme},
-            {"language", cfg.language},
-            {"webdav_url", cfg.webdav_url},
-            {"webdav_username", cfg.webdav_username},
-            {"webdav_password", cfg.webdav_password},
-            {"sync_passphrase", cfg.sync_passphrase},
-            {"sync_device_label", cfg.sync_device_label},
-            {"webdav_last_etag", cfg.webdav_last_etag},
-            {"webdav_last_revision", cfg.webdav_last_revision},
-        };
-        JsonObject root{
-            {"schema_version", cfg.schema_version},
-            {"platform", cfg.platform.empty() ? std::string(current_desktop_platform_id()) : cfg.platform},
-            {"log_level", cfg.log_level},
-            {"log_file", cfg.log_file},
-            {"workers", cfg.workers},
-            {"state_dir", cfg.state_dir},
-            {"cache_dir", cfg.cache_dir},
-            {"control_socket", cfg.control_socket},
-            {"control_http_listen", cfg.control_http_listen},
-            {"control_bearer_file", cfg.control_bearer_file},
-            {"ca_file", cfg.ca_file},
-            {"include_sibling_nodes_in_selector", cfg.include_sibling_nodes_in_selector},
-            {"max_selector_members", cfg.max_selector_members},
-            {"desktop", JsonValue(std::move(desktop_obj))},
-        };
-        if (!cfg.workers_spec.empty()) root.emplace_back("workers_spec", cfg.workers_spec);
-        if (cfg.workers_max > 0) root.emplace_back("workers_max", cfg.workers_max);
-        return json_stringify(JsonValue(std::move(root)), true);
+        return serialize_host_json(cfg, false);
     }
 
     auto desktop_host_to_nonsecret_json(DesktopHostConfig const& cfg) -> std::string {
@@ -296,14 +351,14 @@ namespace desktop {
         copy.webdav_password.clear();
         copy.sync_passphrase.clear();
         copy.lan_password.clear();
-        return desktop_host_to_json(copy);
+        return serialize_host_json(copy, false);
     }
 
     auto desktop_host_to_core_json(DesktopHostConfig const& cfg) -> std::string {
         DesktopHostConfig copy = cfg;
         copy.webdav_password.clear();
         copy.sync_passphrase.clear();
-        return desktop_host_to_json(copy);
+        return serialize_host_json(copy, true);
     }
 
     auto load_sync_secrets(std::filesystem::path const& secrets_dir) -> SyncSecrets {
@@ -350,8 +405,11 @@ namespace desktop {
         if (!parsed->is_object()) return std::unexpected("host.json root must be a JSON object");
         auto const& root = std::get<JsonObject>(parsed->data);
         DesktopHostConfig cfg{};
-        cfg.schema_version = json_get_i64(root, "schema_version", 1);
-        if (cfg.schema_version != 1) return std::unexpected("unsupported host.json schema_version");
+        cfg.schema_version = json_get_i64(root, "schema_version", 2);
+        if (cfg.schema_version != 1 && cfg.schema_version != 2) {
+            return std::unexpected("unsupported host.json schema_version");
+        }
+        cfg.schema_version = 2;
         cfg.platform = json_get_string(root, "platform", current_desktop_platform_id());
         cfg.log_level = json_get_string(root, "log_level", "info");
         cfg.log_file = json_get_string(root, "log_file", "");
@@ -365,6 +423,9 @@ namespace desktop {
         cfg.control_http_listen = json_get_string(root, "control_http_listen", "127.0.0.1:19090");
         cfg.control_bearer_file = json_get_string(root, "control_bearer_file", "");
         cfg.ca_file = json_get_string(root, "ca_file", "");
+        cfg.auto_detect_interface = json_get_bool(root, "auto_detect_interface", true);
+        cfg.find_process = json_get_bool(root, "find_process", true);
+        cfg.max_emitted_outbounds = json_get_i64(root, "max_emitted_outbounds", 2048);
         cfg.include_sibling_nodes_in_selector = json_get_bool(root, "include_sibling_nodes_in_selector", true);
         cfg.max_selector_members = json_get_i64(root, "max_selector_members", 128);
 

@@ -49,9 +49,11 @@ namespace desktop {
             OutboundGroupSnapshot grp{};
             grp.tag = json_get_string(obj, "name");
             if (grp.tag.empty()) grp.tag = json_get_string(obj, "tag");
+            grp.display_name = json_get_string(obj, "display_name");
             grp.mode = json_get_string(obj, "mode");
             grp.active = json_get_string(obj, "selected");
             if (grp.active.empty()) grp.active = json_get_string(obj, "active");
+            grp.selected_display_name = json_get_string(obj, "selected_display_name");
             grp.manual_override = json_get_bool(obj, "override", false);
 
             if (auto const* marr = json_find(obj, "members"); marr && marr->is_array()) {
@@ -60,6 +62,7 @@ namespace desktop {
                     auto const& mobj = std::get<JsonObject>(melem.data);
                     OutboundMemberSnapshot m{};
                     m.name = json_get_string(mobj, "name");
+                    m.display_name = json_get_string(mobj, "display_name");
                     m.state = json_get_string(mobj, "state");
                     m.latency_ms = json_get_i64(mobj, "latency_ms", -1);
                     m.ewma_ms = json_get_i64(mobj, "ewma_ms", -1);
@@ -124,8 +127,42 @@ namespace desktop {
             r.type = json_get_string(obj, "type");
             r.action = json_get_string(obj, "action");
             r.target = json_get_string(obj, "target");
+            r.target_display_name = json_get_string(obj, "target_display_name");
             r.summary = json_get_string(obj, "summary");
             out.push_back(std::move(r));
+        }
+        return out;
+    }
+
+    auto parse_mode_json(std::string_view json) -> ModeSnapshot {
+        ModeSnapshot out{};
+        auto parsed = json_parse(json);
+        if (!parsed || !parsed->is_object()) return out;
+        auto const& obj = std::get<JsonObject>(parsed->data);
+        out.mode = json_get_string(obj, "mode");
+        out.outbound = json_get_string(obj, "outbound");
+        out.outbound_display_name = json_get_string(obj, "outbound_display_name");
+        return out;
+    }
+
+    auto parse_events_json(std::string_view json) -> ControlEventsSnapshot {
+        ControlEventsSnapshot out{};
+        auto parsed = json_parse(json);
+        if (!parsed || !parsed->is_object()) return out;
+        auto const& root = std::get<JsonObject>(parsed->data);
+        out.next = parse_u64_field(root, "next");
+        out.latest = parse_u64_field(root, "latest");
+        out.gap = json_get_bool(root, "gap", false);
+        if (auto const* arr = json_find(root, "events"); arr && arr->is_array()) {
+            for (auto const& elem : std::get<JsonArray>(arr->data)) {
+                if (!elem.is_object()) continue;
+                auto const& eo = std::get<JsonObject>(elem.data);
+                out.events.push_back({
+                    parse_u64_field(eo, "id"),
+                    json_get_string(eo, "event"),
+                    parse_u64_field(eo, "control_generation"),
+                });
+            }
         }
         return out;
     }

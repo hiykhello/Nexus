@@ -193,6 +193,7 @@ namespace desktop {
             c.source = extract_json_string(obj, "source");
             c.target = extract_json_string(obj, "target");
             c.outbound = extract_json_string(obj, "outbound");
+            c.outbound_display_name = extract_json_string(obj, "outbound_display_name");
             c.route_mode = extract_json_string(obj, "route_mode");
             c.route_rule = extract_json_string(obj, "route_rule");
             c.process_path = extract_json_string(obj, "process_path");

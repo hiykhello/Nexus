@@ -1,8 +1,8 @@
-// SQLite 3 WAL Schema v1 DDL, RAII wrappers, and POSIX 0600 helpers for desktop/src/client_db.cpp.
+// SQLite 3 WAL Schema v2 DDL, RAII wrappers, and POSIX 0600 backup helpers for desktop/src/client_db*.
 #pragma once
 
 namespace desktop::db_detail {
-    inline constexpr int kClientDbSchemaVersion = 1;
+    inline constexpr int kClientDbSchemaVersion = 2;
 
     inline constexpr char const* kPragmasSql =
         "PRAGMA journal_mode = WAL;"
@@ -13,10 +13,13 @@ namespace desktop::db_detail {
         "PRAGMA mmap_size = 0;"
         "PRAGMA cache_size = -2000;";
 
-    inline constexpr char const* kSchemaV1Sql = R"SQL(
+    inline constexpr char const* kSchemaV2Sql = R"SQL(
 CREATE TABLE IF NOT EXISTS subscriptions (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'node_list',
+    full_config_mode TEXT NOT NULL DEFAULT 'imported_graph',
+    default_detour_target TEXT NOT NULL DEFAULT '',
     url TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     sort_order INTEGER NOT NULL DEFAULT 0,
@@ -24,32 +27,62 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     updated_at INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE TABLE IF NOT EXISTS profiles (
+CREATE TABLE IF NOT EXISTS outbounds (
     id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,
-    subscription_id TEXT NOT NULL DEFAULT '',
+    tag TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'protocol',
+    subscription_id TEXT NOT NULL DEFAULT '',
     protocol TEXT NOT NULL DEFAULT '',
     server TEXT NOT NULL DEFAULT '',
     port INTEGER NOT NULL DEFAULT 0,
-    sort_order INTEGER NOT NULL DEFAULT 0,
+    detour_target TEXT NOT NULL DEFAULT '',
+    detour_broken INTEGER NOT NULL DEFAULT 0,
     pinned INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE INDEX IF NOT EXISTS idx_profiles_sub_order ON profiles(subscription_id, sort_order);
-CREATE INDEX IF NOT EXISTS idx_profiles_kind ON profiles(kind);
-CREATE INDEX IF NOT EXISTS idx_profiles_protocol ON profiles(protocol);
-CREATE INDEX IF NOT EXISTS idx_profiles_pinned ON profiles(pinned);
+CREATE INDEX IF NOT EXISTS idx_outbounds_sub_order ON outbounds(subscription_id, sort_order);
+CREATE INDEX IF NOT EXISTS idx_outbounds_tag ON outbounds(tag);
+CREATE INDEX IF NOT EXISTS idx_outbounds_protocol ON outbounds(protocol);
+CREATE INDEX IF NOT EXISTS idx_outbounds_pinned ON outbounds(pinned);
 
-CREATE TABLE IF NOT EXISTS profile_payloads (
-    profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS outbound_payloads (
+    outbound_id TEXT PRIMARY KEY REFERENCES outbounds(id) ON DELETE CASCADE,
     payload_json TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS routing_profiles (
+CREATE TABLE IF NOT EXISTS groups (
+    id TEXT PRIMARY KEY,
+    tag TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'selector',
+    subscription_id TEXT NOT NULL DEFAULT '',
+    selected_target TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    payload_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_groups_sort ON groups(sort_order);
+
+CREATE TABLE IF NOT EXISTS routing_schemes (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
+    source_subscription_id TEXT NOT NULL DEFAULT '',
+    default_target TEXT NOT NULL DEFAULT 'grp_proxy',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    payload_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS raw_configs (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    subscription_id TEXT NOT NULL DEFAULT '',
+    untrusted INTEGER NOT NULL DEFAULT 0,
+    override_dns INTEGER NOT NULL DEFAULT 0,
     sort_order INTEGER NOT NULL DEFAULT 0,
     payload_json TEXT NOT NULL,
     updated_at INTEGER NOT NULL DEFAULT 0
@@ -61,7 +94,7 @@ CREATE TABLE IF NOT EXISTS workspace_meta (
 );
 
 CREATE TABLE IF NOT EXISTS node_telemetry (
-    profile_id TEXT PRIMARY KEY,
+    outbound_id TEXT PRIMARY KEY,
     latency_ms INTEGER NOT NULL DEFAULT -1,
     ewma_ms INTEGER NOT NULL DEFAULT -1,
     status_code INTEGER NOT NULL DEFAULT 0,
@@ -71,10 +104,10 @@ CREATE TABLE IF NOT EXISTS node_telemetry (
 
 CREATE TABLE IF NOT EXISTS traffic_ledger (
     bucket_hour INTEGER NOT NULL,
-    profile_id TEXT NOT NULL,
+    outbound_id TEXT NOT NULL,
     upload_bytes INTEGER NOT NULL DEFAULT 0,
     download_bytes INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (bucket_hour, profile_id)
+    PRIMARY KEY (bucket_hour, outbound_id)
 );
 
 CREATE TABLE IF NOT EXISTS host_kv (
@@ -82,7 +115,7 @@ CREATE TABLE IF NOT EXISTS host_kv (
     value_json TEXT NOT NULL
 );
 
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 )SQL";
 
     namespace {
@@ -113,11 +146,9 @@ PRAGMA user_version = 1;
     inline auto ensure_private_db_perms(std::filesystem::path const& db_path) noexcept -> void {
 #ifndef _WIN32
         (void)::chmod(db_path.c_str(), 0600);
-        auto wal = db_path;
-        wal += "-wal";
+        auto wal = db_path; wal += "-wal";
         (void)::chmod(wal.c_str(), 0600);
-        auto shm = db_path;
-        shm += "-shm";
+        auto shm = db_path; shm += "-shm";
         (void)::chmod(shm.c_str(), 0600);
 #else
         (void)db_path;
@@ -135,6 +166,59 @@ PRAGMA user_version = 1;
         }
 #else
         (void)db_path;
+#endif
+    }
+
+    inline auto backup_db_file_atomic_0600(
+        std::filesystem::path const& src, std::filesystem::path const& dst) -> std::expected<void, std::string> {
+        std::error_code ec;
+#ifndef _WIN32
+        struct stat dst_st{};
+        if (::lstat(dst.c_str(), &dst_st) == 0 && S_ISLNK(dst_st.st_mode)) {
+            return std::unexpected("refusing to overwrite symlink backup path");
+        }
+        int sfd = ::open(src.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (sfd < 0) return std::unexpected("cannot open v1 db for backup");
+        static std::atomic<std::uint64_t> seq{0};
+        auto tmp = dst.parent_path() /
+            std::format(".{}.tmp.{}.{}", dst.filename().string(), ::getpid(),
+                        seq.fetch_add(1, std::memory_order_relaxed));
+        int dfd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (dfd < 0) { ::close(sfd); return std::unexpected("cannot create backup temp file"); }
+        if (::fchmod(dfd, 0600) != 0) { ::close(sfd); ::close(dfd); ::unlink(tmp.c_str()); return std::unexpected("fchmod failed"); }
+        char buf[16384];
+        for (;;) {
+            auto r = ::read(sfd, buf, sizeof(buf));
+            if (r < 0 && errno == EINTR) continue;
+            if (r < 0) { ::close(sfd); ::close(dfd); ::unlink(tmp.c_str()); return std::unexpected("backup read failed"); }
+            if (r == 0) break;
+            std::size_t off = 0;
+            while (off < static_cast<std::size_t>(r)) {
+                auto w = ::write(dfd, buf + off, static_cast<std::size_t>(r) - off);
+                if (w < 0 && errno == EINTR) continue;
+                if (w <= 0) { ::close(sfd); ::close(dfd); ::unlink(tmp.c_str()); return std::unexpected("backup write failed"); }
+                off += static_cast<std::size_t>(w);
+            }
+        }
+        ::close(sfd);
+        (void)::fsync(dfd);
+        if (::close(dfd) != 0 || std::rename(tmp.c_str(), dst.c_str()) != 0) {
+            ::unlink(tmp.c_str());
+            return std::unexpected("atomic backup rename failed");
+        }
+        return {};
+#else
+        static std::atomic<std::uint64_t> seq{0};
+        auto tmp = dst;
+        tmp += std::format(".tmp.{}.{}", ::GetCurrentProcessId(), seq.fetch_add(1, std::memory_order_relaxed));
+        if (!std::filesystem::copy_file(src, tmp, std::filesystem::copy_options::overwrite_existing, ec) || ec) {
+            return std::unexpected("failed to copy v1 db backup");
+        }
+        if (!::MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            std::filesystem::remove(tmp, ec);
+            return std::unexpected("failed to install v1 db backup");
+        }
+        return {};
 #endif
     }
 
@@ -200,6 +284,11 @@ PRAGMA user_version = 1;
         }
     };
     }
+
+    auto migrate_sqlite_v1_to_v2(sqlite3* db, std::filesystem::path const& db_path)
+        -> std::expected<void, std::string>;
+    auto write_workspace_v2_rows(sqlite3* db, WorkspaceDocument const& doc, bool preserve_existing_pins)
+        -> std::expected<void, std::string>;
 }
 
 namespace desktop {

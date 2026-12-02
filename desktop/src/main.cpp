@@ -24,6 +24,7 @@ import desktop.client_db;
 import desktop.core_supervisor;
 import desktop.desktop_host_config;
 import desktop.http_control;
+import desktop.paths;
 import desktop.share_link;
 import desktop.single_instance;
 import desktop.system_proxy;
@@ -48,7 +49,6 @@ import desktop.workspace_sync;
 #include "main_inspect_callbacks.hpp"
 #include "main_palette_callbacks.hpp"
 
-using desktop_ui_helpers::default_config_dir;
 using desktop_ui_helpers::is_en_ui;
 using desktop_ui_helpers::on_ui_thread;
 using desktop_ui_helpers::tr;
@@ -58,11 +58,12 @@ auto main(int argc, char** argv) -> int {
 #ifndef _WIN32
     std::signal(SIGPIPE, SIG_IGN);
 #endif
-    auto cfg_dir = default_config_dir();
-    std::error_code dir_ec;
-    std::filesystem::create_directories(cfg_dir, dir_ec);
-    auto config_path = cfg_dir / "config.kdl";
-    auto binary_path = desktop_ui_helpers::resolve_core_binary(argv[0]);
+    auto exe_dir = desktop::current_executable_dir();
+    if (exe_dir.empty() && argv && argv[0]) exe_dir = std::filesystem::path(argv[0]).parent_path();
+    auto paths = desktop::resolve_runtime_desktop_paths(exe_dir);
+    (void)desktop::ensure_desktop_directories(paths);
+    (void)desktop::migrate_legacy_desktop_data(paths);
+    auto config_path = paths.runtime_config_path();
     slint::set_xdg_app_id("nexus-desktop");
 
     auto ui = nexus_ui::AppWindow::create();
@@ -81,13 +82,14 @@ auto main(int argc, char** argv) -> int {
 
     std::unique_ptr<desktop::ClientDatabase> client_db;
     std::string db_open_error;
-    if (auto opened = desktop::ClientDatabase::open(cfg_dir / "nexus-client.db"); opened) {
+    if (auto opened = desktop::ClientDatabase::open(paths.db_path()); opened) {
         client_db = std::make_unique<desktop::ClientDatabase>(std::move(*opened));
     } else {
         db_open_error = opened.error();
     }
 
-    desktop::CoreSupervisor supervisor(binary_path);
+    desktop::CoreSupervisor supervisor(paths.core_binary_path);
+    supervisor.set_runtime_dirs(paths.data_dir, paths.log_dir);
     desktop::HttpControlClient http_ctrl("127.0.0.1", 19090);
     desktop::SystemProxyController sys_proxy;
     std::vector<desktop::OutboundGroupSnapshot> cached_groups;
@@ -107,18 +109,16 @@ auto main(int argc, char** argv) -> int {
     std::atomic<bool> conns_in_flight{false};
     std::atomic<bool> lifecycle_busy{false};
     std::uint64_t last_ledger_up = 0, last_ledger_down = 0;
-    int conn_poll_tick = 0;
-    int hidden_metrics_tick = 0;
+    int conn_poll_tick = 0, hidden_metrics_tick = 0;
     desktop::AsyncWorker worker;
     desktop::AsyncWorker probe_worker;
 
-    auto loaded_prefs = (client_db ? desktop::load_ui_prefs_from_db(*client_db) : std::nullopt)
-                            .value_or(desktop::UiPrefs{});
+    auto loaded_prefs = (client_db ? desktop::load_ui_prefs_from_db(*client_db) : std::nullopt).value_or(desktop::UiPrefs{});
     desktop_ui_helpers::apply_prefs_to_ui(*ui, loaded_prefs, desktop::detect_system_locale());
     desktop_ui_helpers::clear_telemetry_ui(*ui);
     if (!db_open_error.empty()) {
         bool const en = is_en_ui(*ui);
-        auto msg = tr(en, "客户端数据库打开失败: ", "Client database error: ") + db_open_error;
+        auto msg = tr(en, "存储打开失败: ", "Storage error: ") + db_open_error;
         ui->set_diagnostic_ok(false);
         ui->set_diagnostic_message(slint::SharedString(msg));
         desktop_ui_helpers::push_toast(*ui, msg, "error");
@@ -140,21 +140,23 @@ auto main(int argc, char** argv) -> int {
 
     desktop_ui_helpers::WorkspaceUiContext ws_ctx{
         *ui, weak_ui, worker, supervisor, http_ctrl, rate_tracker, core_started_at, lifecycle_busy,
-        cfg_dir, config_path, sync_tray, client_db.get(), {}, {}, {}, {}, {}, {}, "proxy", {}, {}, &sys_proxy
+        paths, config_path, sync_tray, client_db.get(),
+        paths.secrets_dir(), {}, {}, {}, "proxy", {}, {}, &sys_proxy,
+        &cached_groups, &member_models, &pinned_members, {}, 0,
     };
 
     desktop::TrayController tray(desktop_ui_helpers::make_tray_callbacks(
         weak_ui, window_visible, sync_tray, on_window_shown, on_window_hidden, quit_once));
     sync_tray = [&] {
         desktop_ui_helpers::sync_tray_state(
-            tray, supervisor, *ui, cached_groups, pinned_members, ws_ctx.doc, ws_ctx.telemetry.active_profile_id, window_visible);
+            tray, supervisor, *ui, cached_groups, pinned_members, ws_ctx.doc,
+            desktop_ui_helpers::active_proxy_selected_id(ws_ctx.doc), window_visible);
     };
     ui->set_tray_native_active(tray.native_backend_active());
 
     auto sync_perf_ui = [&] {
         auto app_priv = desktop::current_process_memory_bytes();
         ui->set_app_memory_text(slint::SharedString(app_priv > 0 ? desktop_ui_helpers::format_bytes_human(app_priv) : "--"));
-
         if (supervisor.running()) {
             auto core_priv = supervisor.memory_bytes();
             ui->set_core_memory_text(slint::SharedString(core_priv > 0 ? desktop_ui_helpers::format_bytes_human(core_priv) : "--"));
@@ -171,23 +173,28 @@ auto main(int argc, char** argv) -> int {
         last_ledger_down = down_total;
         if (up_d > 0 || down_d > 0) {
             auto hr = std::chrono::duration_cast<std::chrono::hours>(std::chrono::system_clock::now().time_since_epoch()).count();
-            std::string pid = ws_ctx.telemetry.active_profile_id;
-            worker.post([db = client_db.get(), hr, pid = std::move(pid), up_d, down_d] {
-                (void)db->record_traffic_delta(hr, pid, up_d, down_d);
+            std::string ob_id = desktop_ui_helpers::active_proxy_selected_id(ws_ctx.doc);
+            worker.post([db = client_db.get(), hr, ob_id = std::move(ob_id), up_d, down_d] {
+                (void)db->record_traffic_delta(hr, ob_id, up_d, down_d);
             });
         }
+    };
+
+    auto on_groups_synced = [&](std::vector<desktop::OutboundGroupSnapshot> const& groups,
+                                std::optional<desktop::ModeSnapshot> const&) {
+        desktop_ui_helpers::mirror_live_groups_to_db(ws_ctx, groups);
     };
 
     auto poll_telemetry = [&](bool refresh_groups_too) {
         desktop_ui_helpers::poll_telemetry_async(
             weak_ui, worker, http_ctrl, cached_groups, pinned_members, member_models, rate_tracker, metrics_in_flight,
-            refresh_groups_too, sync_tray, record_traffic_totals);
+            refresh_groups_too, sync_tray, record_traffic_totals, on_groups_synced);
     };
 
     desktop_ui_helpers::LiveInspectController inspect_ctrl{
         *ui, weak_ui, worker, probe_worker, supervisor, http_ctrl, tray,
         cached_groups, pinned_members, member_models, conn_models, log_models, rate_tracker,
-        cached_logs, logs_mu, last_log_seq, sync_tray, record_traffic_totals
+        cached_logs, logs_mu, last_log_seq, sync_tray, record_traffic_totals, on_groups_synced,
     };
 
     on_window_shown = [&] {
@@ -203,6 +210,7 @@ auto main(int argc, char** argv) -> int {
         inspect_ctrl.stop_log_stream();
         ui->set_rule_modal_open(false);
         ui->set_outbound_modal_open(false);
+        ui->global<nexus_ui::WorkspaceState>().set_picker_open(false);
         ui->global<nexus_ui::CommandPaletteState>().invoke_close_palette();
         ui->global<nexus_ui::TooltipState>().invoke_hide();
         if (!ui->get_tray_show_speed()) {
@@ -215,10 +223,8 @@ auto main(int argc, char** argv) -> int {
         worker.post([db = client_db.get()] { desktop::reclaim_process_memory(db); });
     };
     show_window_from_ui = [&] {
-        ui->window().show();
-        window_visible = true;
-        on_window_shown();
-        sync_tray();
+        ui->window().show(); window_visible = true;
+        on_window_shown(); sync_tray();
     };
 
     desktop_ui_helpers::bind_quick_control_callbacks(ws_ctx, sys_proxy, persist_prefs);
@@ -231,29 +237,26 @@ auto main(int argc, char** argv) -> int {
         auto sys_proxy_rebind = (!supervisor.running() && ui->get_system_proxy_enabled())
             ? desktop::select_system_proxy_endpoint(desktop_ui_helpers::read_inbounds_from_ui(*ui))
             : std::nullopt;
-        desktop_ui_helpers::toggle_core_with_workspace(ws_ctx, [&, sys_proxy_rebind = std::move(sys_proxy_rebind)](std::string cfg_text, bool prefer_persistent, bool en) mutable {
+        desktop_ui_helpers::toggle_core_with_workspace(ws_ctx, [&, sys_proxy_rebind = std::move(sys_proxy_rebind)](
+            std::string cfg_text, bool prefer_persistent, bool en) mutable {
             desktop_ui_helpers::toggle_core_async(
                 weak_ui, worker, supervisor, sys_proxy, http_ctrl, sync_tray, cached_groups, pinned_members, member_models, rate_tracker,
-                core_started_at, metrics_in_flight, lifecycle_busy, cfg_dir, config_path, std::move(cfg_text), prefer_persistent, en,
-                std::move(sys_proxy_rebind));
+                core_started_at, metrics_in_flight, lifecycle_busy, ws_ctx.paths.data_dir, ws_ctx.paths.log_dir, ws_ctx.config_path,
+                std::move(cfg_text), prefer_persistent, en, std::move(sys_proxy_rebind));
         });
     });
 
     ui->on_reload_config([&] {
         bool en = is_en_ui(*ui);
-        if (!supervisor.running()) {
-            desktop_ui_helpers::push_toast(*ui, tr(en, "核心未运行", "Core is not running"), "warn");
-            return;
-        }
+        if (!supervisor.running()) { desktop_ui_helpers::push_toast(*ui, tr(en, "核心未运行", "Core stopped"), "warn"); return; }
         worker.post([&, weak_ui, en] {
             auto hr = http_ctrl.reload();
             auto res = desktop::parse_reload_json(hr.body, hr.status_code);
             auto reasons = desktop_ui_helpers::format_restart_reasons(res.restart_reasons);
             std::string msg = res.restart_required
-                ? (reasons.empty() ? tr(en, "需要重启核心以生效", "Restart Core required to apply changes")
-                                   : (tr(en, "需要重启核心生效: ", "Restart Core required: ") + reasons))
+                ? (reasons.empty() ? tr(en, "需重启生效", "Restart required") : (tr(en, "需重启: ", "Restart required: ") + reasons))
                 : res.ok ? tr(en, "热重载成功", "Reloaded")
-                : (tr(en, "热重载失败: ", "Reload failed: ") + (res.error.empty() ? hr.body : res.error));
+                : (tr(en, "重载失败: ", "Reload failed: ") + (res.error.empty() ? hr.body : res.error));
             on_ui_thread(weak_ui, [&rate_tracker, en, res = std::move(res), msg = std::move(msg)](auto& s) {
                 desktop_ui_helpers::apply_reload_status_to_ui(*s, res);
                 if (res.ok) rate_tracker.mark_onset(tr(en, "重载", "Reload"));
@@ -264,17 +267,15 @@ auto main(int argc, char** argv) -> int {
 
     ui->global<nexus_ui::ControlInspectState>().on_restart_core([&] {
         bool en = is_en_ui(*ui);
-        if (!supervisor.running()) {
-            desktop_ui_helpers::push_toast(*ui, tr(en, "核心未运行", "Core is not running"), "warn");
-            return;
-        }
+        if (!supervisor.running()) { desktop_ui_helpers::push_toast(*ui, tr(en, "核心未运行", "Core stopped"), "warn"); return; }
         if (lifecycle_busy.exchange(true, std::memory_order_acq_rel)) return;
         inspect_ctrl.reset_ws_fallback();
         last_log_seq.store(0, std::memory_order_release);
         ui->set_core_toggling(true);
         desktop_ui_helpers::restart_core_async(
             weak_ui, worker, supervisor, http_ctrl, sync_tray, cached_groups, pinned_members, member_models, rate_tracker,
-            core_started_at, metrics_in_flight, lifecycle_busy, cfg_dir, config_path, ui->get_tun_elevate_persistent(), en);
+            core_started_at, metrics_in_flight, lifecycle_busy, ws_ctx.paths.data_dir, ws_ctx.paths.log_dir, ws_ctx.config_path,
+            ui->get_tun_elevate_persistent(), en);
     });
 
     ui->global<nexus_ui::ToastState>().set_has_endpoint_formatter(true);
@@ -287,12 +288,9 @@ auto main(int argc, char** argv) -> int {
     ui->on_copy_proxy_env([&] {
         bool en = is_en_ui(*ui);
         auto cmd = desktop_ui_helpers::build_proxy_env_from_inbounds(desktop_ui_helpers::read_inbounds_from_ui(*ui));
-        if (cmd.empty()) {
-            desktop_ui_helpers::push_toast(*ui, tr(en, "请先启用本地入站端口", "Enable a local inbound port first"), "warn");
-            return;
-        }
+        if (cmd.empty()) { desktop_ui_helpers::push_toast(*ui, tr(en, "请先启用本地入站", "Enable inbound first"), "warn"); return; }
         worker.post([cmd = std::move(cmd)] { (void)desktop_ui_helpers::copy_text_to_clipboard(cmd); });
-        desktop_ui_helpers::push_toast(*ui, tr(en, "已复制终端代理环境变量", "Copied proxy export command"), "success");
+        desktop_ui_helpers::push_toast(*ui, tr(en, "已复制终端命令", "Copied export"), "success");
     });
     ui->on_ui_prefs_changed(persist_prefs);
     ui->on_clear_cache([&] {
@@ -307,8 +305,7 @@ auto main(int argc, char** argv) -> int {
                 if (!ok) err = reply.body;
             }
             desktop::reclaim_process_memory(db);
-            auto msg = ok ? tr(en, "缓存与内存已整理", "Cache cleared & memory trimmed")
-                          : (tr(en, "清空缓存失败: ", "Clear cache failed: ") + err);
+            auto msg = ok ? tr(en, "缓存已清除", "Cache cleared") : (tr(en, "清除失败: ", "Clear failed: ") + err);
             on_ui_thread(weak_ui, [&sync_perf_ui, ok, msg = std::move(msg)](auto& s) {
                 sync_perf_ui();
                 desktop_ui_helpers::push_toast(*s, msg, ok ? "success" : "error");
@@ -318,12 +315,11 @@ auto main(int argc, char** argv) -> int {
 
     desktop_ui_helpers::DesktopCallbacksContext cb_ctx{
         *ui, weak_ui, worker, probe_worker, supervisor, http_ctrl, client_db.get(), ws_ctx,
-        cfg_dir, config_path, cached_groups, pinned_members, member_models, conn_models, log_models,
-        rate_tracker, cached_logs, logs_mu, last_log_seq, sync_tray
+        ws_ctx.config_path, cached_groups, pinned_members, member_models, conn_models, log_models,
+        rate_tracker, cached_logs, logs_mu, last_log_seq, sync_tray,
     };
     desktop_ui_helpers::CommandPaletteController palette_ctrl{
-        *ui, weak_ui, probe_worker, supervisor, http_ctrl, ws_ctx,
-        cfg_dir, config_path, cached_groups, persist_prefs
+        *ui, weak_ui, probe_worker, supervisor, http_ctrl, ws_ctx, ws_ctx.config_path, cached_groups, persist_prefs,
     };
     struct ShutdownGuard {
         std::atomic<bool>& quit_once;
@@ -346,9 +342,7 @@ auto main(int argc, char** argv) -> int {
     ui->on_quit_requested([&] { if (!quit_once.exchange(true, std::memory_order_acq_rel)) slint::quit_event_loop(); });
     ui->window().on_close_requested([&] {
         if (ui->get_close_to_tray() && tray.native_backend_active() && !quit_once.load(std::memory_order_acquire)) {
-            window_visible = false;
-            on_window_hidden();
-            sync_tray();
+            window_visible = false; on_window_hidden(); sync_tray();
             return slint::CloseRequestResponse::HideWindow;
         }
         window_visible = false;
@@ -357,8 +351,6 @@ auto main(int argc, char** argv) -> int {
     });
 
     sync_perf_ui();
-
-    // Trim transient startup allocations once initial UI layout settles.
     slint::Timer startup_trim_timer;
     startup_trim_timer.start(slint::TimerMode::SingleShot, std::chrono::milliseconds(2500), [&] {
         worker.post([db = client_db.get(), weak_ui, &sync_perf_ui] {
@@ -383,18 +375,17 @@ auto main(int argc, char** argv) -> int {
             ui->set_system_proxy_enabled(false);
             worker.post([&sys_proxy] { (void)sys_proxy.restore(); });
             auto err = supervisor.last_error();
-            auto msg = err.empty() ? tr(en, "核心意外退出", "Core exited unexpectedly") : (tr(en, "核心已退出: ", "Core exited: ") + err);
+            auto msg = err.empty() ? tr(en, "核心已退出", "Core exited") : (tr(en, "核心退出: ", "Core exited: ") + err);
             ui->set_diagnostic_ok(false); ui->set_diagnostic_message(slint::SharedString(msg));
             desktop_ui_helpers::push_toast(*ui, msg, "error");
             (void)tray.notify_if_hidden("Nexus", msg, desktop::TrayNotificationUrgency::error);
             desktop_ui_helpers::clear_telemetry_ui(*ui);
+            desktop_ui_helpers::sync_workspace_to_ui(ws_ctx);
             sync_tray();
             return;
         }
         if (!window_visible) {
-            if (core_up && ui->get_tray_show_speed() && (++hidden_metrics_tick % 5 == 0)) {
-                poll_telemetry(false);
-            }
+            if (core_up && ui->get_tray_show_speed() && (++hidden_metrics_tick % 5 == 0)) poll_telemetry(false);
             return;
         }
         sync_perf_ui();
@@ -404,9 +395,7 @@ auto main(int argc, char** argv) -> int {
             auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - *core_started_at);
             ui->set_core_uptime(slint::SharedString(desktop_ui_helpers::format_uptime(elapsed)));
             bool const ws_up = inspect_ctrl.ws_live();
-            if (!ws_up) {
-                poll_telemetry(std::string_view(ui->get_active_node()).empty());
-            }
+            if (!ws_up) poll_telemetry(std::string_view(ui->get_active_node()).empty());
             if (!ws_up && ui->get_active_tab() == 5 && !ui->get_connections_paused() && (++conn_poll_tick % 2 == 0) &&
                 !conns_in_flight.exchange(true, std::memory_order_acq_rel)) {
                 bool posted = worker.post([&, weak_ui] {
@@ -415,8 +404,7 @@ auto main(int argc, char** argv) -> int {
                     if (!reply.ok) return;
                     auto parsed = desktop::parse_connections_json(reply.body);
                     on_ui_thread(weak_ui, [&conn_models, parsed = std::move(parsed)](auto& s) mutable {
-                        if (s->get_connections_paused()) return;
-                        conn_models.replace(std::move(parsed));
+                        if (!s->get_connections_paused()) conn_models.replace(std::move(parsed));
                     });
                 });
                 if (!posted) conns_in_flight.store(false, std::memory_order_release);
@@ -425,8 +413,7 @@ auto main(int argc, char** argv) -> int {
     });
 
     if (!loaded_prefs.start_minimized || !tray.native_backend_active()) {
-        ui->window().show();
-        window_visible = true;
+        ui->window().show(); window_visible = true;
     } else {
         window_visible = false;
         desktop::reclaim_process_memory(client_db.get());

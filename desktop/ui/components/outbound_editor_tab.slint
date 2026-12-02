@@ -34,9 +34,8 @@ component OutboundTransportCard inherits VerticalLayout {
     in-out property <string> ws-early-data-header: "";
     in-out property <bool> grpc-permit-without-stream: false;
     in-out property <bool> mux-enabled: false;
-    in-out property <string> mux-proto: "h2mux";
+    in-out property <string> mux-proto: "smux-v2";
     in-out property <string> mux-max-conns: "4";
-    in-out property <string> mux-min-streams: "2";
     in-out property <bool> mux-padding: false;
     in-out property <bool> advanced-open: false;
 
@@ -44,19 +43,19 @@ component OutboundTransportCard inherits VerticalLayout {
     spacing: Theme.space-sm;
 
     Text {
-        text: root.has-tls ? I18n.t("TLS、传输层与多路复用", "TLS, Transport & Multiplex") : I18n.t("传输层与多路复用", "Transport & Multiplex");
+        text: root.has-tls ? I18n.t("TLS 与传输层", "TLS & Transport") : I18n.t("传输层", "Transport");
         font-size: 13px; font-weight: 700; color: Theme.text-primary;
     }
 
     if !root.has-tls && !root.has-transport && !root.can-mux : Rectangle {
-        height: 64px;
+        height: 44px;
         border-radius: Theme.radius-md;
         background: Theme.well-bg;
         HorizontalLayout {
-            padding: 12px;
+            padding: 10px;
             Text {
-                text: I18n.t("当前协议使用原生内核/UDP 隧道封装，无需额外配置 TLS 或流传输。", "This protocol uses native UDP/tunnel encapsulation without extra TLS or stream transport.");
-                font-size: 12px; color: Theme.text-secondary; wrap: word-wrap; vertical-alignment: center;
+                text: I18n.t("原生隧道协议", "Native tunnel");
+                font-size: 12px; color: Theme.text-secondary; vertical-alignment: center;
             }
         }
     }
@@ -138,9 +137,8 @@ component OutboundTransportCard inherits VerticalLayout {
     if root.can-mux : FlexboxLayout {
         spacing: Theme.space-md;
         NexusSwitch { text: "Multiplex"; checked <=> root.mux-enabled; }
-        if root.mux-enabled : NexusSelect { width: 94px; options: ["h2mux", "smux-v2"]; current-value <=> root.mux-proto; }
+        if root.mux-enabled : NexusSelect { width: 94px; options: ["smux-v2", "h2mux"]; current-value <=> root.mux-proto; }
         if root.mux-enabled : NexusInput { width: 48px; mono: true; text <=> root.mux-max-conns; placeholder-text: "4"; }
-        if root.mux-enabled : NexusInput { width: 48px; mono: true; text <=> root.mux-min-streams; placeholder-text: "2"; }
         if root.mux-enabled : NexusSwitch { text: "Padding"; checked <=> root.mux-padding; }
     }
 
@@ -174,6 +172,8 @@ export component OutboundEditorTab inherits VerticalLayout {
     in-out property <string> username: WorkspaceState.editor-node-draft.username;
     in-out property <string> flow: WorkspaceState.editor-node-draft.flow;
     in-out property <string> packet-encoding: WorkspaceState.editor-node-draft.packet-encoding;
+    in-out property <string> detour-target: WorkspaceState.editor-node-draft.detour-target;
+    in-out property <string> detour-name: WorkspaceState.editor-node-draft.detour-name;
     in-out property <string> hy2-ports: WorkspaceState.editor-node-draft.hy2-ports;
     in-out property <string> hy2-hop-interval: WorkspaceState.editor-node-draft.hy2-hop-interval;
     in-out property <string> hy2-salamander: WorkspaceState.editor-node-draft.hy2-salamander;
@@ -217,7 +217,6 @@ export component OutboundEditorTab inherits VerticalLayout {
     in-out property <bool> mux-enabled: WorkspaceState.editor-node-draft.mux-enabled;
     in-out property <string> mux-proto: WorkspaceState.editor-node-draft.mux-proto;
     in-out property <string> mux-max-conns: WorkspaceState.editor-node-draft.mux-max-conns;
-    in-out property <string> mux-min-streams: WorkspaceState.editor-node-draft.mux-min-streams;
     in-out property <bool> mux-padding: WorkspaceState.editor-node-draft.mux-padding;
     in-out property <bool> advanced-open: false;
 
@@ -226,6 +225,7 @@ export component OutboundEditorTab inherits VerticalLayout {
         root.edit-id = d.edit-id; root.sub-id = d.sub-id; root.proto = d.proto; root.tag = d.tag;
         root.host = d.host; root.port = d.port; root.secret = d.secret; root.uuid-str = d.uuid-str;
         root.username = d.username; root.flow = d.flow; root.packet-encoding = d.packet-encoding;
+        root.detour-target = d.detour-target; root.detour-name = d.detour-name;
         root.hy2-ports = d.hy2-ports; root.hy2-hop-interval = d.hy2-hop-interval;
         root.hy2-salamander = d.hy2-salamander; root.hy2-up-mbps = d.hy2-up-mbps; root.hy2-down-mbps = d.hy2-down-mbps;
         root.tuic-cc = d.tuic-cc; root.tuic-udp-over-stream = d.tuic-udp-over-stream; root.ss-method = d.ss-method;
@@ -242,7 +242,7 @@ export component OutboundEditorTab inherits VerticalLayout {
         root.xhttp-mode = d.xhttp-mode; root.ws-max-early-data = d.ws-max-early-data; root.ws-early-data-header = d.ws-early-data-header;
         root.grpc-permit-without-stream = d.grpc-permit-without-stream;
         root.mux-enabled = d.mux-enabled; root.mux-proto = d.mux-proto;
-        root.mux-max-conns = d.mux-max-conns; root.mux-min-streams = d.mux-min-streams; root.mux-padding = d.mux-padding;
+        root.mux-max-conns = d.mux-max-conns; root.mux-padding = d.mux-padding;
     }
 
     changed observed-rev => { root.load-from-state(); }
@@ -257,6 +257,7 @@ export component OutboundEditorTab inherits VerticalLayout {
         {
             edit-id: root.edit-id, sub-id: root.sub-id, proto: root.proto, tag: root.tag, host: root.host, port: root.port,
             secret: root.secret, uuid-str: root.uuid-str, username: root.username, flow: root.flow, packet-encoding: root.packet-encoding,
+            detour-target: root.detour-target, detour-name: root.detour-name,
             hy2-ports: root.hy2-ports, hy2-hop-interval: root.hy2-hop-interval, hy2-salamander: root.hy2-salamander,
             hy2-up-mbps: root.hy2-up-mbps, hy2-down-mbps: root.hy2-down-mbps,
             tuic-cc: root.tuic-cc, tuic-udp-over-stream: root.tuic-udp-over-stream,
@@ -272,7 +273,7 @@ export component OutboundEditorTab inherits VerticalLayout {
             xhttp-mode: root.xhttp-mode, ws-max-early-data: root.ws-max-early-data, ws-early-data-header: root.ws-early-data-header,
             grpc-permit-without-stream: root.grpc-permit-without-stream,
             mux-enabled: root.mux-enabled, mux-proto: root.mux-proto,
-            mux-max-conns: root.mux-max-conns, mux-min-streams: root.mux-min-streams, mux-padding: root.mux-padding,
+            mux-max-conns: root.mux-max-conns, mux-padding: root.mux-padding,
         }
     }
 
@@ -288,6 +289,7 @@ export component OutboundEditorTab inherits VerticalLayout {
             proto <=> root.proto; sub-id <=> root.sub-id; tag <=> root.tag; host <=> root.host; port <=> root.port;
             secret <=> root.secret; uuid-str <=> root.uuid-str; username <=> root.username;
             flow <=> root.flow; packet-encoding <=> root.packet-encoding;
+            detour-target <=> root.detour-target; detour-name <=> root.detour-name;
             hy2-ports <=> root.hy2-ports; hy2-hop-interval <=> root.hy2-hop-interval; hy2-salamander <=> root.hy2-salamander;
             hy2-up-mbps <=> root.hy2-up-mbps; hy2-down-mbps <=> root.hy2-down-mbps;
             tuic-cc <=> root.tuic-cc; tuic-udp-over-stream <=> root.tuic-udp-over-stream; ss-method <=> root.ss-method;
@@ -296,6 +298,10 @@ export component OutboundEditorTab inherits VerticalLayout {
             wg-peer-pbk <=> root.wg-peer-pbk; wg-psk <=> root.wg-psk; wg-local-cidr <=> root.wg-local-cidr;
             wg-reserved <=> root.wg-reserved; wg-mtu <=> root.wg-mtu;
             masque-mode <=> root.masque-mode; masque-path <=> root.masque-path; masque-local-cidr <=> root.masque-local-cidr;
+            choose-detour => {
+                WorkspaceState.editor-node-draft = root.current-draft();
+                WorkspaceState.open-picker("outbound-detour");
+            }
         }
 
         if root.two-col : Rectangle { width: 1px; background: Theme.hairline-subtle; }
@@ -310,7 +316,7 @@ export component OutboundEditorTab inherits VerticalLayout {
             transport <=> root.transport; transport-path <=> root.transport-path; transport-host <=> root.transport-host; xhttp-mode <=> root.xhttp-mode;
             ws-max-early-data <=> root.ws-max-early-data; ws-early-data-header <=> root.ws-early-data-header;
             grpc-permit-without-stream <=> root.grpc-permit-without-stream;
-            mux-enabled <=> root.mux-enabled; mux-proto <=> root.mux-proto; mux-max-conns <=> root.mux-max-conns; mux-min-streams <=> root.mux-min-streams; mux-padding <=> root.mux-padding;
+            mux-enabled <=> root.mux-enabled; mux-proto <=> root.mux-proto; mux-max-conns <=> root.mux-max-conns; mux-padding <=> root.mux-padding;
             advanced-open <=> root.advanced-open;
         }
     }
@@ -324,17 +330,17 @@ export component OutboundEditorTab inherits VerticalLayout {
         transport <=> root.transport; transport-path <=> root.transport-path; transport-host <=> root.transport-host; xhttp-mode <=> root.xhttp-mode;
         ws-max-early-data <=> root.ws-max-early-data; ws-early-data-header <=> root.ws-early-data-header;
         grpc-permit-without-stream <=> root.grpc-permit-without-stream;
-        mux-enabled <=> root.mux-enabled; mux-proto <=> root.mux-proto; mux-max-conns <=> root.mux-max-conns; mux-min-streams <=> root.mux-min-streams; mux-padding <=> root.mux-padding;
+        mux-enabled <=> root.mux-enabled; mux-proto <=> root.mux-proto; mux-max-conns <=> root.mux-max-conns; mux-padding <=> root.mux-padding;
         advanced-open <=> root.advanced-open;
     }
 
     Rectangle { height: 1px; background: Theme.hairline-subtle; }
 
     RuleActionBar {
-        button-text: root.edit-id != "" ? I18n.t("保存节点修改", "Save Node") : I18n.t("保存并添加节点", "Add Server Node");
+        button-text: root.edit-id != "" ? I18n.t("保存", "Save") : I18n.t("添加节点", "Add Outbound");
         status-text: root.status-text;
         status-ok: root.status-ok;
         commit => { root.add-outbound-node(root.current-draft()); }
-        reset => { WorkspaceState.request-new-profile("node"); root.load-from-state(); }
+        reset => { WorkspaceState.request-new-outbound(); root.load-from-state(); }
     }
 }

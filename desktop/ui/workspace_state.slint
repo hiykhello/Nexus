@@ -1,29 +1,45 @@
-import { CustomKdlDraft, OutboundNodeDraft, PolicyGroupDraft, ProxyChainDraft } from "types.slint";
+import { OutboundNodeDraft, PickerChoiceItem, PolicyGroupDraft } from "types.slint";
 
 export struct WorkspaceProfileRow {
     id: string,
-    remarks: string,
-    kind: string, // "node" | "custom_outbound" | "policy_group" | "proxy_chain" | "full_custom_kdl"
+    tag: string,
+    name: string,
     proto-badge: string,
     endpoint: string,
-    transport-summary: string,
-    subtitle: string,
+    detour-id: string,
+    detour-name: string,
+    detour-broken: bool,
     sub-id: string,
     sub-name: string,
     delay-ms: int,
+    pinned: bool,
     active: bool,
+}
+
+export struct WorkspaceGroupRow {
+    id: string,
+    tag: string,
+    name: string,
+    mode: string,
+    member-count: int,
+    selected-id: string,
+    selected-name: string,
+    canonical: bool,
 }
 
 export struct WorkspaceSubRow {
     id: string,
-    remarks: string,
+    name: string,
+    kind: string,             // "node_list" | "full_config"
+    full-config-mode: string, // "imported_graph" | "raw_kdl"
     url: string,
     node-count: int,
     quota-text: string,
     quota-ratio: float,
     expire-text: string,
-    prev-profile-id: string,
-    next-profile-id: string,
+    default-detour-id: string,
+    default-detour-name: string,
+    default-detour-broken: bool,
     auto-update-min: int,
     include-regex: string,
     exclude-regex: string,
@@ -34,16 +50,19 @@ export struct WorkspaceSubRow {
 export struct WorkspaceRoutingRow {
     id: string,
     name: string,
-    default-outbound: string,
+    default-target: string,
+    default-target-name: string,
     domain-strategy: string,
     rule-count: int,
     active: bool,
+    source-sub-id: string,
 }
 
 export struct WorkspaceRuleRow {
     id: string,
     scope: string,
     target-label: string,
+    target-missing: bool,
     match-summary: string,
     process-summary: string,
     tls-fragment: bool,
@@ -56,28 +75,36 @@ export struct WorkspaceRuleSetRow {
     source-type: string,
     format: string,
     locator: string,
+    download-detour: string,
     update-min: int,
 }
 
-export global WorkspaceState {
-    // Server Table Filtering, Subscription Group Tabs & Modal State
-    in-out property <string> selected-sub-tab: "all"; // "all" | "manual" | <sub.id>
-    in-out property <string> dash-sub-tab: "all"; // "all" | "manual" | <sub.id>
-    in-out property <string> groups-sub-filter: "all"; // "all" | "manual" | <sub.id>
-    in property <int> manual-profile-count: 0;
-    in-out property <string> profile-search: "";
-    in-out property <string> profile-sort: "default"; // "default" | "latency" | "name"
-    in-out property <bool> sub-drawer-open: false;
-    in-out property <bool> sub-updating: false;
-    in-out property <string> edit-sub-id: "";
-    in-out property <string> moving-profile-id: "";
+export struct WorkspaceRawConfigRow {
+    id: string,
+    name: string,
+    subscription-id: string,
+    untrusted: bool,
+    override-dns: bool,
+    active: bool,
+    line-count: int,
+}
 
-    // Unified 5-kind Profile Editor Modal state ("node" | "policy_group" | "proxy_chain" | "custom_outbound" | "full_custom_kdl")
-    in-out property <string> editor-kind: "node";
+export global WorkspaceState {
+    // Proxies Left Rail & Filtering State
+    in-out property <string> proxy-rail-kind: "group"; // "group" | "scope"
+    in-out property <string> proxy-rail-id: "grp_proxy"; // group.id | "all" | "manual" | <sub.id>
+    in-out property <string> dash-sub-tab: "all";
+    in property <int> manual-outbound-count: 0;
+    in-out property <string> outbound-search: "";
+    in-out property <string> outbound-sort: "default"; // "default" | "latency" | "name"
+
+    // Unified Outbound / Group Editor Modal (strictly KDL-unaware in normal flow)
+    in-out property <string> editor-kind: "outbound"; // "outbound" | "group"
     in-out property <int> editor-revision: 0;
     in-out property <OutboundNodeDraft> editor-node-draft: {
-        edit-id: "", sub-id: "manual", proto: "vless", tag: "hk-01", host: "hk01.example.net", port: "443",
+        edit-id: "", sub-id: "manual", proto: "vless", tag: "", host: "", port: "443",
         secret: "", uuid-str: "", username: "", flow: "xtls-rprx-vision", packet-encoding: "xudp",
+        detour-target: "", detour-name: "",
         hy2-ports: "", hy2-hop-interval: "", hy2-salamander: "", hy2-up-mbps: "", hy2-down-mbps: "",
         tuic-cc: "bbr", tuic-udp-over-stream: false, ss-method: "2022-blake3-aes-128-gcm",
         snell-ver: 5, snell-obfs: "none", snell-obfs-host: "", naive-proto: "h2", ssh-host-sha: "",
@@ -88,53 +115,94 @@ export global WorkspaceState {
         ech-dns: false, ech-config: "", ech-query-sni: "",
         transport: "tcp", transport-path: "/", transport-host: "", xhttp-mode: "auto",
         ws-max-early-data: "", ws-early-data-header: "", grpc-permit-without-stream: false,
-        mux-enabled: false, mux-proto: "h2mux", mux-max-conns: "4", mux-min-streams: "2", mux-padding: false,
+        mux-enabled: false, mux-proto: "smux-v2", mux-max-conns: "4", mux-padding: false,
     };
     in-out property <PolicyGroupDraft> editor-group-draft: {
-        edit-id: "", remarks: "", strategy: "url-test", member-ids-csv: "",
+        edit-id: "", remarks: "", strategy: "url-test", member-ids-csv: "", member-summary: "",
         dynamic-sub-id: "", include-regex: "", exclude-regex: "",
-        probe-url: "https://www.gstatic.com/generate_204", probe-interval-ms: "300000", tolerance-ms: "100",
+        probe-url: "https://www.gstatic.com/generate_204", probe-interval-ms: "300000", tolerance-ms: "50",
         interrupt-exist: false,
     };
-    in-out property <ProxyChainDraft> editor-chain-draft: {
-        edit-id: "", remarks: "", hop-ids-csv: "",
-    };
-    in-out property <CustomKdlDraft> editor-kdl-draft: {
-        edit-id: "", remarks: "", kind: "custom_outbound", kdl-text: "",
-    };
 
-    in property <[WorkspaceProfileRow]> profiles: [];
-    in property <[WorkspaceProfileRow]> filtered-profiles: [];
-    in property <[WorkspaceProfileRow]> dash-profiles: [];
+    // Virtualized Searchable Picker Modal (replaces unvirtualized 500-chip FlexboxLayout)
+    in-out property <bool> picker-open: false;
+    in-out property <string> picker-purpose: ""; // "outbound-detour" | "group-members" | "sub-detour" | "scheme-default" | "rule-target" | "dns-detour"
+    in-out property <string> picker-title: "";
+    in-out property <bool> picker-multi: false;
+    in-out property <string> picker-query: "";
+    in property <[PickerChoiceItem]> picker-items: [];
+
+    // Workspace v2 Collections
+    in property <[WorkspaceProfileRow]> outbounds: [];
+    in property <[WorkspaceProfileRow]> filtered-outbounds: [];
+    in property <[WorkspaceProfileRow]> dash-outbounds: [];
+    in property <[WorkspaceGroupRow]> ws-groups: [];
     in property <[WorkspaceSubRow]> subscriptions: [];
-    in property <[WorkspaceRoutingRow]> routing-profiles: [];
+    in property <[WorkspaceRoutingRow]> routing-schemes: [];
     in property <[WorkspaceRuleRow]> routing-rules: [];
     in property <[WorkspaceRuleSetRow]> rule-sets: [];
+    in property <[WorkspaceRawConfigRow]> raw-configs: [];
 
-    // Full DNS Layer 1 fields
-    in-out property <string> dns-mode: "simple"; // "simple" | "raw_kdl"
+    // Conditional Raw Config Indicator (ONLY visible when active_config_mode == "raw_config:<id>")
+    in property <bool> raw-config-active: false;
+    in property <string> raw-config-active-name: "";
+    in-out property <string> raw-edit-id: "";
+    in-out property <string> raw-edit-name: "";
+    in-out property <bool> raw-edit-override-dns: false;
+    in-out property <string> raw-edit-kdl: "";
+
+    // Subscriptions editor state
+    in-out property <bool> sub-editor-open: false;
+    in-out property <bool> sub-updating: false;
+    in-out property <string> edit-sub-id: "";
+    in-out property <string> sub-name: "";
+    in-out property <string> sub-kind: "node_list";
+    in-out property <string> sub-full-mode: "imported_graph";
+    in-out property <string> sub-url: "";
+    in-out property <string> sub-detour-id: "";
+    in-out property <string> sub-detour-name: "";
+    in-out property <string> sub-auto-min: "0";
+    in-out property <string> sub-include-regex: "";
+    in-out property <string> sub-exclude-regex: "";
+    in-out property <string> sub-user-agent: "";
+
+    // Routing Schemes & Rules state
+    in property <string> active-scheme-id: "";
+    in property <string> active-scheme-name: "";
+    in-out property <string> routing-domain-strategy: "as-is";
+    in-out property <string> routing-default-target: "grp_proxy";
+    in-out property <string> routing-default-target-name: "Proxy";
+    in-out property <string> new-scheme-name: "";
+    in-out property <string> rule-scope: "both";
+    in-out property <string> rule-target: "grp_proxy";
+    in-out property <string> rule-target-name: "Proxy";
+    in-out property <string> rule-match-input: "";
+    in-out property <string> rule-desktop-process: "";
+    in-out property <bool> rule-tls-fragment: false;
+    in-out property <string> rs-tag: "";
+    in-out property <string> rs-source: "remote";
+    in-out property <string> rs-format: "nxmm";
+    in-out property <string> rs-locator: "";
+    in-out property <string> rs-update-min: "1440";
+
+    // Workspace v2 DNS (3 dead toggles removed; remote_detour_target added)
+    in-out property <string> dns-mode: "simple"; // "simple" | "raw_kdl" (raw_kdl edited only in Settings -> Advanced)
     in-out property <string> dns-bootstrap: "223.5.5.5";
     in-out property <string> dns-direct: "https://223.5.5.5/dns-query";
     in-out property <string> dns-remote: "https://1.1.1.1/dns-query";
+    in-out property <string> dns-remote-detour: "grp_proxy";
+    in-out property <string> dns-remote-detour-name: "Proxy";
     in-out property <string> dns-strategy: "prefer_ipv4";
-    in-out property <bool> dns-parallel: false;
     in-out property <bool> dns-fakeip: false;
     in-out property <string> dns-fakeip-v4: "198.18.0.0/16";
     in-out property <string> dns-fakeip-v6: "fc00::/18";
-    in-out property <bool> dns-fakeip-global: false;
     in-out property <bool> dns-block-aaaa: false;
     in-out property <bool> dns-block-svcb: false;
     in-out property <bool> dns-use-system-hosts: true;
     in-out property <string> dns-hosts-text: "";
     in-out property <string> dns-raw-kdl: "";
 
-    // FullTemplate Layer 1 fields
-    in-out property <bool> tpl-enabled: false;
-    in-out property <bool> tpl-append-only: false;
-    in-out property <string> tpl-proxy-detour: "";
-    in-out property <string> tpl-kdl: "";
-
-    // Isolated Layer 3 Desktop Host fields (device-local only — arbitrary Mixed / HTTP / SOCKS5 combinations)
+    // Layer 3 Desktop Host Inbounds & Runtime (hoisted auto_detect_interface / find_process)
     in property <bool> host-is-linux: true;
     in-out property <bool> host-enable-mixed: true;
     in-out property <string> host-mixed-listen: "127.0.0.1:7890";
@@ -143,7 +211,6 @@ export global WorkspaceState {
     in-out property <bool> host-enable-http: false;
     in-out property <string> host-http-listen: "127.0.0.1:10809";
     in-out property <bool> host-allow-lan: false;
-    in-out property <string> host-lan-listen: "";
     in-out property <string> host-lan-user: "";
     in-out property <string> host-lan-pass: "";
     in-out property <bool> host-enable-tun: false;
@@ -155,30 +222,15 @@ export global WorkspaceState {
     in-out property <bool> host-tun-strict-route: false;
     in-out property <bool> host-tun-exclude-private: true;
     in-out property <string> host-tun-exclude-cidr: "";
+    in-out property <bool> host-auto-detect-interface: true;
+    in-out property <bool> host-find-process: true;
     in-out property <string> host-bind-iface: "";
-    in-out property <string> host-bind-inet4: "";
-    in-out property <string> host-bind-inet6: "";
-    in-out property <bool> host-include-siblings: true;
     in-out property <string> host-workers: "1";
     in-out property <string> host-workers-spec: "";
     in-out property <string> host-workers-max: "0";
-    in property <string> host-strict-route-notice: "";
-    in property <string> portable-status: "";
-    in property <bool> portable-status-ok: true;
+    in property <string> host-notice: "";
 
-    // Inline subscription editor state
-    in-out property <string> edit-chain-sub-id: "";
-    in-out property <string> edit-chain-prev: "";
-    in-out property <string> edit-chain-next: "";
-    in-out property <string> sub-remarks: "";
-    in-out property <string> sub-url: "";
-    in-out property <string> sub-prev-id: "";
-    in-out property <string> sub-next-id: "";
-    in-out property <string> sub-auto-min: "0";
-    in-out property <string> sub-include-regex: "";
-    in-out property <string> sub-exclude-regex: "";
-
-    // E2EE WebDAV Sync & UDP Probe state
+    // E2EE WebDAV Sync (nexus-workspace-v2.enc) & UDP Probe
     in-out property <string> sync-webdav-url: "";
     in-out property <string> sync-webdav-user: "";
     in-out property <string> sync-webdav-pass: "";
@@ -192,66 +244,82 @@ export global WorkspaceState {
     in property <bool> udp-probe-busy: false;
     in property <string> udp-probe-result: "";
     in property <bool> udp-probe-ok: true;
+    in property <string> portable-status: "";
+    in property <bool> portable-status-ok: true;
 
-    // Quick URI paste bar
-    in-out property <string> draft-payload: "";
+    // Settings -> Storage (GUI-isolated namespaces & overrides)
+    in property <string> path-config-dir: "";
+    in property <string> path-data-dir: "";
+    in property <string> path-cache-dir: "";
+    in property <string> path-log-dir: "";
+    in property <string> path-runtime-dir: "";
+    in property <string> path-core-binary: "";
+    in property <string> path-core-source: "";
+    in property <bool> path-portable: false;
+    in-out property <string> override-core-binary: "";
+    in-out property <string> override-data-dir: "";
+    in-out property <string> override-log-dir: "";
+    in property <string> storage-status: "";
+    in property <bool> storage-ok: true;
 
-    // Routing profile, rule adder & RuleSet Asset inputs
-    in-out property <string> routing-domain-strategy: "as-is";
-    in-out property <string> routing-default-outbound: "proxy";
-    in-out property <bool> routing-auto-detect-interface: false;
-    in-out property <bool> routing-find-process: false;
-    in-out property <string> new-routing-name: "";
-    in-out property <string> rule-scope: "both";
-    in-out property <string> rule-target-type: "proxy";
-    in-out property <string> rule-target-profile-id: "";
-    in-out property <string> rule-match-input: "";
-    in-out property <string> rule-desktop-process: "";
-    in-out property <bool> rule-tls-fragment: false;
-    in-out property <string> rs-tag: "";
-    in-out property <string> rs-source: "remote";
-    in-out property <string> rs-format: "srs";
-    in-out property <string> rs-locator: "";
-    in-out property <string> rs-update-min: "1440";
-
-    callback activate-profile(string);
-    callback create-profile(string, string, string);
-    callback delete-profile(string);
-    callback set-sub-filter(string);
+    // Callbacks
+    callback select-proxy-rail(string, string); // kind ("group"|"scope"), id
     callback set-dash-sub-filter(string);
-    callback set-groups-sub-filter(string);
-    callback move-profile-to-group(string, string);
-    callback set-profile-search(string);
-    callback cycle-profile-sort();
+    callback set-outbound-search(string);
+    callback cycle-outbound-sort();
+    callback select-outbound(string);
+    callback toggle-pin-outbound(string);
+    callback delete-outbound(string);
+    callback export-outbound-share(string);
     callback import-clipboard-uris();
-    callback request-new-profile(string);
-    callback request-edit-profile(string);
-    callback save-group-profile(PolicyGroupDraft);
-    callback save-chain-profile(ProxyChainDraft);
-    callback save-kdl-profile(CustomKdlDraft);
-    callback add-subscription(string, string, string, string);
-    callback save-subscription(string, string, string, string, string); // edit-id, remarks, url, prev, next
+    callback request-new-outbound();
+    callback request-edit-outbound(string);
+    callback request-new-group();
+    callback request-edit-group(string);
+    callback save-group-draft(PolicyGroupDraft);
+    callback delete-group(string);
+
+    callback open-picker(string);
+    callback picker-search-changed(string);
+    callback picker-toggle(string);
+    callback picker-confirm();
+    callback picker-close();
+
+    callback start-new-subscription();
+    callback start-edit-subscription(string);
+    callback save-subscription();
     callback refresh-subscription(string); // "" = refresh all
-    callback update-subscription-chain(string, string, string);
     callback delete-subscription(string);
-    callback select-routing-profile(string);
-    callback create-routing-preset(string);
-    callback apply-routing-options(bool, bool);
-    callback apply-routing-strategy(string, string); // domain-strategy, default-outbound
-    callback add-routing-rule(string, string, string, string, string);
+
+    callback select-routing-scheme(string);
+    callback create-routing-scheme(string);
+    callback duplicate-routing-scheme(string);
+    callback delete-routing-scheme(string);
+    callback save-routing-scheme-meta();
+    callback add-routing-rule();
     callback toggle-routing-rule(string, bool);
     callback delete-routing-rule(string);
-    callback add-rule-set(string, string, string, string, string);
+    callback add-rule-set();
     callback delete-rule-set(string);
-    callback apply-dns-config(string, string, string, bool, string);
-    callback apply-full-template();
+
+    callback apply-dns-config();
     callback apply-host-config();
-    callback export-portable-workspace();
-    callback import-portable-workspace();
-    callback export-profile-share(string);
     callback save-sync-settings();
     callback sync-push(bool);
     callback sync-pull(bool);
     callback dismiss-sync-conflict();
     callback run-udp-probe(string);
+    callback export-portable-workspace();
+    callback import-portable-workspace();
+
+    callback open-storage-folder(string);
+    callback save-storage-overrides();
+    callback reset-storage-defaults();
+
+    callback activate-raw-config(string);
+    callback deactivate-raw-config();
+    callback edit-raw-config(string);
+    callback save-raw-config();
+    callback delete-raw-config(string);
+    callback save-dns-raw-override();
 }

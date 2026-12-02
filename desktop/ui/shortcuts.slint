@@ -169,7 +169,7 @@ export global Shortcuts {
             return true;
         }
         if (!ev.modifiers.control && !ev.modifiers.alt && !ev.modifiers.meta) {
-            status-hint = I18n.t("为避免影响正常输入，请搭配 Ctrl 或 Alt 组合使用", "Use Ctrl or Alt modifier to avoid typing conflicts");
+            status-hint = I18n.t("需配合 Ctrl/Alt", "Use Ctrl or Alt");
             return true;
         }
         let nb: KeyBinding = {

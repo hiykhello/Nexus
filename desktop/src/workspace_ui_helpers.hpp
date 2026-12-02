@@ -1,4 +1,4 @@
-// Pure Workspace UI draft/validation/builder helpers included by workspace_ui_flow.hpp and unit-tested directly.
+// Pure Workspace v2 draft/validation/builder helpers included by workspace_ui_flow.hpp and unit-tested directly.
 #pragma once
 
 namespace desktop_ui_helpers {
@@ -103,7 +103,6 @@ namespace desktop_ui_helpers {
         return is_ipv4_literal(tok) || is_ipv6_literal(tok);
     }
 
-    // Matches Core src/config/dns_fakeip.cpp: allows ULA fc00::/7 (/7../96) or RFC 6666 discard 100::/64 (/64../96) with zero host bits.
     inline auto is_valid_fakeip_ipv6_cidr(std::string_view raw) noexcept -> bool {
         auto tok = trim_ascii_ws(raw);
         auto slash = tok.find('/');
@@ -114,7 +113,6 @@ namespace desktop_ui_helpers {
         unsigned prefix = 0;
         auto [p, ec] = std::from_chars(len_sv.data(), len_sv.data() + len_sv.size(), prefix);
         if (ec != std::errc{} || p != len_sv.data() + len_sv.size() || prefix > 96) return false;
-
         auto dbl = addr_sv.find("::");
         if (dbl != std::string_view::npos && addr_sv.find("::", dbl + 2) != std::string_view::npos) return false;
         auto parse_groups = [](std::string_view part, std::array<std::uint16_t, 8>& dst, std::size_t& count) noexcept -> bool {
@@ -168,40 +166,37 @@ namespace desktop_ui_helpers {
 
     inline auto parse_host_port_literal(std::string_view raw) -> std::expected<std::pair<std::string, std::int64_t>, std::string> {
         auto sv = trim_ascii_ws(raw);
-        if (sv.empty()) return std::unexpected("empty host:port");
+        if (sv.empty()) return std::unexpected("Empty host:port");
         std::string host;
         std::int64_t port = 443;
         if (sv.front() == '[') {
             auto close = sv.find(']');
-            if (close == std::string_view::npos || close <= 1) return std::unexpected("invalid bracketed IPv6 address");
+            if (close == std::string_view::npos || close <= 1) return std::unexpected("Invalid IPv6 host");
             host = std::string(sv.substr(1, close - 1));
             auto rest = sv.substr(close + 1);
             if (!rest.empty()) {
-                if (rest.front() != ':' || rest.size() == 1) return std::unexpected("invalid IPv6 port syntax");
+                if (rest.front() != ':' || rest.size() == 1) return std::unexpected("Invalid IPv6 port");
                 auto ps = rest.substr(1);
                 auto [p, ec] = std::from_chars(ps.data(), ps.data() + ps.size(), port);
-                if (ec != std::errc{} || p != ps.data() + ps.size() || port < 1 || port > 65535) {
-                    return std::unexpected("port must be 1..65535");
-                }
+                if (ec != std::errc{} || p != ps.data() + ps.size() || port < 1 || port > 65535)
+                    return std::unexpected("Port must be 1..65535");
             }
         } else {
             auto first_colon = sv.find(':');
             auto last_colon = sv.rfind(':');
-            if (first_colon != std::string_view::npos && first_colon != last_colon) {
-                return std::unexpected("wrap IPv6 literal in [brackets]:port");
-            }
+            if (first_colon != std::string_view::npos && first_colon != last_colon)
+                return std::unexpected("Wrap IPv6 in [brackets]:port");
             if (last_colon != std::string_view::npos) {
                 host = std::string(trim_ascii_ws(sv.substr(0, last_colon)));
                 auto ps = trim_ascii_ws(sv.substr(last_colon + 1));
                 auto [p, ec] = std::from_chars(ps.data(), ps.data() + ps.size(), port);
-                if (ec != std::errc{} || p != ps.data() + ps.size() || port < 1 || port > 65535) {
-                    return std::unexpected("port must be 1..65535");
-                }
+                if (ec != std::errc{} || p != ps.data() + ps.size() || port < 1 || port > 65535)
+                    return std::unexpected("Port must be 1..65535");
             } else {
                 host = std::string(sv);
             }
         }
-        if (host.empty()) return std::unexpected("server host required");
+        if (host.empty()) return std::unexpected("Server host required");
         return std::pair<std::string, std::int64_t>{std::move(host), port};
     }
 
@@ -216,33 +211,37 @@ namespace desktop_ui_helpers {
         return (ec == std::errc{} && ptr == sv.data() + end && val > 0) ? val : 0;
     }
 
-    inline auto ensure_default_workspace_profile(
-        desktop::WorkspaceDocument& doc,
-        desktop::TelemetryStoreData& telemetry) -> bool {
-        bool seeded = false;
-        if (doc.profiles.empty()) {
-            desktop::WorkspaceProfileItem def{};
-            def.id = "direct-default";
-            def.remarks = "Direct";
-            def.subscription_id = "manual";
-            def.kind = "custom_outbound";
-            def.custom_outbound_kdl = "outbound \"{{tag}}\" type=\"direct\" {}\n";
-            doc.profiles.push_back(std::move(def));
-            seeded = true;
+    inline auto active_proxy_selected_id(desktop::WorkspaceDocument const& doc) -> std::string {
+        if (auto* g = desktop::canonical_proxy_group(doc); g && !g->selected_target.empty()) {
+            return g->selected_target;
         }
-        bool active_found = false;
-        for (auto const& p : doc.profiles) {
-            if (p.id == telemetry.active_profile_id) { active_found = true; break; }
-        }
-        if (!active_found && !doc.profiles.empty()) {
-            telemetry.active_profile_id = doc.profiles.front().id;
-        }
-        return seeded;
+        return doc.outbounds.empty() ? std::string{} : doc.outbounds.front().id;
     }
 
-    inline auto populate_node_from_parsed_share_link(
-        desktop::WorkspaceProfileItem& item,
+    inline auto set_canonical_proxy_selected(desktop::WorkspaceDocument& doc, std::string_view target_id) -> void {
+        for (auto& g : doc.groups) {
+            if (g.id == "grp_proxy" || g.tag == "proxy") {
+                g.selected_target = std::string(target_id);
+                return;
+            }
+        }
+    }
+
+    inline auto ensure_workspace_ready(
+        desktop::WorkspaceDocument& doc,
+        desktop::TelemetryStoreData& telemetry) -> bool {
+        auto const prev_groups = doc.groups.size();
+        auto const prev_schemes = doc.routing_schemes.size();
+        desktop::ensure_workspace_v2_invariants(doc);
+        auto sel = active_proxy_selected_id(doc);
+        if (!sel.empty()) telemetry.active_profile_id = sel;
+        return doc.groups.size() != prev_groups || doc.routing_schemes.size() != prev_schemes;
+    }
+
+    inline auto populate_outbound_from_parsed_share_link(
+        desktop::OutboundItem& item,
         desktop::ParsedOutbound const& parsed) -> void {
+        item.kind = "protocol";
         item.node.protocol = std::string(scheme_to_protocol_name(parsed.scheme));
         item.node.server = parsed.host;
         item.node.port = parsed.port;
@@ -277,176 +276,100 @@ namespace desktop_ui_helpers {
         item.node.extra.snell_obfs_host = parsed.obfs_host;
     }
 
-    inline auto build_workspace_profile_from_draft(
-        std::string_view kind_sv,
-        std::string_view remarks_sv,
-        std::string_view payload_sv,
-        std::string_view fallback_full_cfg,
+    inline auto build_outbound_from_share_uri(
+        std::string_view uri_sv,
+        std::string_view sub_id,
         std::unordered_set<std::string> const& existing_ids,
-        std::size_t current_count) -> std::expected<desktop::WorkspaceProfileItem, std::string> {
-        std::string kind(trim_ascii_ws(kind_sv));
-        if (kind.empty()) kind = "node";
-        std::string payload(trim_ascii_ws(payload_sv));
-        std::string remarks(trim_ascii_ws(remarks_sv));
-
-        desktop::WorkspaceProfileItem item{};
-        item.subscription_id = "manual";
-        item.kind = kind;
-
-        if (kind == "node") {
-            if (payload.empty()) return std::unexpected("Node URI or host:port is required");
-            if (payload.contains("://")) {
-                auto parsed = desktop::parse_share_link(payload);
-                if (!parsed) return std::unexpected(parsed.error());
-                populate_node_from_parsed_share_link(item, *parsed);
-                if (remarks.empty() && !parsed->tag.empty()) remarks = parsed->tag;
-            } else {
-                auto hp = parse_host_port_literal(payload);
-                if (!hp) return std::unexpected(hp.error());
-                item.node.protocol = "vless";
-                item.node.server = std::move(hp->first);
-                item.node.port = hp->second;
-            }
-        } else if (kind == "policy_group") {
-            if (payload.empty()) return std::unexpected("Policy group requires strategy:member1,member2");
-            auto colon = payload.find(':');
-            item.policy_group.strategy = (colon == std::string::npos) ? "url-test" : std::string(trim_ascii_ws(std::string_view(payload).substr(0, colon)));
-            item.policy_group.member_ids = split_csv_trim(colon == std::string::npos ? std::string_view(payload) : std::string_view(payload).substr(colon + 1));
-            if (item.policy_group.member_ids.empty()) return std::unexpected("Policy group requires at least one member ID");
-        } else if (kind == "proxy_chain") {
-            item.proxy_chain.hop_ids = split_csv_trim(payload);
-            if (item.proxy_chain.hop_ids.size() < 2) return std::unexpected("Proxy chain requires at least 2 hop IDs");
-        } else if (kind == "custom_outbound") {
-            if (payload.empty()) return std::unexpected("Custom outbound definition is required");
-            item.custom_outbound_kdl = payload;
-        } else {
-            item.full_custom_kdl = payload.empty() ? std::string(fallback_full_cfg) : payload;
-            if (trim_ascii_ws(item.full_custom_kdl).empty()) return std::unexpected("Custom full configuration is required");
-        }
-
-        if (remarks.empty()) remarks = kind + "-" + std::to_string(current_count + 1);
-        item.remarks = remarks;
-        auto base = desktop::sanitize_workspace_id(remarks);
+        std::size_t current_count) -> std::expected<desktop::OutboundItem, std::string> {
+        auto parsed = desktop::parse_share_link(trim_ascii_ws(uri_sv));
+        if (!parsed) return std::unexpected(parsed.error());
+        desktop::OutboundItem item{};
+        item.subscription_id = sub_id.empty() ? "manual" : std::string(sub_id);
+        item.kind = "protocol";
+        populate_outbound_from_parsed_share_link(item, *parsed);
+        item.name = parsed->tag.empty() ? (parsed->host.empty() ? ("Node-" + std::to_string(current_count + 1)) : parsed->host) : parsed->tag;
+        auto base = "ob-" + desktop::sanitize_workspace_id(item.name);
         item.id = base;
         for (int n = 2; existing_ids.contains(item.id); ++n) item.id = base + "-" + std::to_string(n);
+        item.tag = desktop::make_outbound_tag(item.id);
         return item;
     }
 
-    inline auto collect_group_member_tags(
-        desktop::WorkspaceDocument const& doc,
-        std::string_view sub_tab) -> std::unordered_set<std::string> {
-        std::unordered_set<std::string> known_subs;
-        for (auto const& s : doc.subscriptions) if (s.id != "manual") known_subs.insert(s.id);
-        std::unordered_set<std::string> tags;
-        for (auto const& p : doc.profiles) {
-            std::string eff_sub = p.subscription_id.empty() ? "manual" : p.subscription_id;
-            bool match = (sub_tab.empty() || sub_tab == "all")
-                || (sub_tab == "manual" && (eff_sub == "manual" || !known_subs.contains(eff_sub)))
-                || (eff_sub == sub_tab);
-            if (!match) continue;
-            if (!p.id.empty()) tags.insert(p.id);
-            if (!p.remarks.empty()) tags.insert(p.remarks);
-            if (auto live = desktop::resolve_live_switch_tag(doc, p.id); !live.empty()) tags.insert(std::move(live));
-        }
-        return tags;
-    }
-
-    struct UpsertServerGroupResult {
+    struct UpsertSubscriptionResult {
         std::string id;
-        std::string remarks;
+        std::string name;
         bool updated = false;
         bool is_remote = false;
     };
 
-    inline auto upsert_server_group(
+    inline auto upsert_subscription_v2(
         desktop::WorkspaceDocument& doc,
         std::string_view edit_id_sv,
-        std::string_view rem_sv,
+        std::string_view name_sv,
+        std::string_view kind_sv,
+        std::string_view full_mode_sv,
         std::string_view url_sv,
         std::int64_t auto_min,
         std::string_view inc_sv,
         std::string_view exc_sv,
-        std::string_view prev_sv,
-        std::string_view next_sv) -> std::expected<UpsertServerGroupResult, std::string> {
+        std::string_view ua_sv,
+        std::string_view detour_sv) -> std::expected<UpsertSubscriptionResult, std::string> {
         std::string edit_id(trim_ascii_ws(edit_id_sv));
-        std::string rem(trim_ascii_ws(rem_sv));
+        std::string name(trim_ascii_ws(name_sv));
         std::string url(trim_ascii_ws(url_sv));
+        std::string kind = (trim_ascii_ws(kind_sv) == "full_config") ? "full_config" : "node_list";
+        std::string full_mode = (trim_ascii_ws(full_mode_sv) == "raw_kdl") ? "raw_kdl" : "imported_graph";
         if (!url.empty() && !desktop::is_safe_subscription_link(url)) {
-            return std::unexpected("Only http/https/tg subscription URLs allowed");
+            return std::unexpected("Invalid subscription URL");
         }
-        if (rem.empty()) {
-            rem = (url.empty() ? "Group-" : "Sub-") + std::to_string(doc.subscriptions.size() + 1);
-        }
+        if (name.empty()) name = "Sub-" + std::to_string(doc.subscriptions.size() + 1);
         if (!edit_id.empty()) {
             for (auto& s : doc.subscriptions) {
                 if (s.id != edit_id) continue;
-                s.remarks = rem;
+                s.name = name;
+                s.kind = kind;
+                s.full_config_mode = full_mode;
                 s.url = url;
                 s.auto_update_minutes = std::max<std::int64_t>(0, auto_min);
                 s.include_regex = std::string(trim_ascii_ws(inc_sv));
                 s.exclude_regex = std::string(trim_ascii_ws(exc_sv));
-                s.prev_profile_id = std::string(trim_ascii_ws(prev_sv));
-                s.next_profile_id = std::string(trim_ascii_ws(next_sv));
-                return UpsertServerGroupResult{s.id, s.remarks, true, !s.url.empty()};
+                s.user_agent = std::string(trim_ascii_ws(ua_sv));
+                s.default_detour_target = std::string(trim_ascii_ws(detour_sv));
+                return UpsertSubscriptionResult{s.id, s.name, true, !s.url.empty()};
             }
         }
         desktop::SubscriptionItem sub{};
-        auto base_id = desktop::sanitize_workspace_id(rem);
-        if (base_id.empty() || base_id == "manual" || base_id == "all") base_id = "grp-" + base_id;
+        auto base_id = "sub-" + desktop::sanitize_workspace_id(name);
         std::unordered_set<std::string> sub_ids;
         for (auto const& s : doc.subscriptions) sub_ids.insert(s.id);
         sub.id = base_id;
         for (int n = 2; sub_ids.contains(sub.id); ++n) sub.id = base_id + "-" + std::to_string(n);
-        sub.remarks = rem;
+        sub.name = name;
+        sub.kind = kind;
+        sub.full_config_mode = full_mode;
         sub.url = url;
         sub.auto_update_minutes = std::max<std::int64_t>(0, auto_min);
         sub.include_regex = std::string(trim_ascii_ws(inc_sv));
         sub.exclude_regex = std::string(trim_ascii_ws(exc_sv));
-        sub.prev_profile_id = std::string(trim_ascii_ws(prev_sv));
-        sub.next_profile_id = std::string(trim_ascii_ws(next_sv));
-        UpsertServerGroupResult res{sub.id, sub.remarks, false, !sub.url.empty()};
+        sub.user_agent = std::string(trim_ascii_ws(ua_sv));
+        sub.default_detour_target = std::string(trim_ascii_ws(detour_sv));
+        UpsertSubscriptionResult res{sub.id, sub.name, false, !sub.url.empty()};
         doc.subscriptions.push_back(std::move(sub));
         return res;
     }
 
-    inline auto move_profile_to_group_doc(
-        desktop::WorkspaceDocument& doc,
-        std::string_view profile_id,
-        std::string_view target_sub_sv) -> bool {
-        std::string target(trim_ascii_ws(target_sub_sv));
-        if (target.empty() || target == "all") target = "manual";
-        bool target_remote = false;
-        if (target != "manual") {
-            bool found = false;
-            for (auto const& s : doc.subscriptions) {
-                if (s.id == target) { found = true; target_remote = !s.url.empty(); break; }
-            }
-            if (!found) return false;
-        }
-        for (auto& p : doc.profiles) {
-            if (p.id != profile_id) continue;
-            std::string cur = p.subscription_id.empty() ? "manual" : p.subscription_id;
-            if (cur == target) return false;
-            p.subscription_id = target;
-            if (!target_remote) p.is_from_sub = false;
-            return true;
-        }
-        return false;
-    }
-
-    inline auto delete_server_group_safe(
-        desktop::WorkspaceDocument& doc,
-        std::string_view sub_id) -> std::size_t {
+    inline auto delete_subscription_safe(desktop::WorkspaceDocument& doc, std::string_view sub_id) -> std::size_t {
         if (sub_id.empty() || sub_id == "manual" || sub_id == "all") return 0;
         std::erase_if(doc.subscriptions, [&](auto const& s) { return s.id == sub_id; });
         std::size_t moved = 0;
-        for (auto& p : doc.profiles) {
-            if (p.subscription_id == sub_id) {
-                p.subscription_id = "manual";
-                p.is_from_sub = false;
+        for (auto& ob : doc.outbounds) {
+            if (ob.subscription_id == sub_id) {
+                ob.subscription_id = "manual";
                 ++moved;
             }
         }
+        std::erase_if(doc.raw_configs, [&](auto const& rc) { return rc.subscription_id == sub_id; });
+        desktop::ensure_workspace_v2_invariants(doc);
         return moved;
     }
 
@@ -458,28 +381,28 @@ namespace desktop_ui_helpers {
         bool changed = false;
         auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
-        for (auto const& p : doc.profiles) {
+        for (auto const& ob : doc.outbounds) {
             std::int64_t found_ms = -1;
-            if (auto live = desktop::resolve_live_switch_tag(doc, p.id); !live.empty()) {
-                if (auto it = live_ms.find(live); it != live_ms.end()) found_ms = it->second;
+            if (!ob.tag.empty()) {
+                if (auto it = live_ms.find(ob.tag); it != live_ms.end()) found_ms = it->second;
             }
-            if (found_ms <= 0 && !p.remarks.empty()) {
-                if (auto it = live_ms.find(p.remarks); it != live_ms.end()) found_ms = it->second;
+            if (found_ms <= 0 && !ob.name.empty()) {
+                if (auto it = live_ms.find(ob.name); it != live_ms.end()) found_ms = it->second;
             }
             if (found_ms <= 0) {
-                if (auto it = live_ms.find(p.id); it != live_ms.end()) found_ms = it->second;
+                if (auto it = live_ms.find(ob.id); it != live_ms.end()) found_ms = it->second;
             }
             if (found_ms <= 0) continue;
             bool exists = false;
             for (auto& e : telemetry.entries) {
-                if (e.profile_id == p.id) {
+                if (e.profile_id == ob.id) {
                     exists = true;
                     if (e.delay_ms != found_ms) { e.delay_ms = found_ms; e.last_tested_ms = now_ms; changed = true; }
                     break;
                 }
             }
             if (!exists) {
-                telemetry.entries.push_back({.profile_id = p.id, .delay_ms = found_ms, .last_tested_ms = now_ms});
+                telemetry.entries.push_back({.profile_id = ob.id, .delay_ms = found_ms, .last_tested_ms = now_ms});
                 changed = true;
             }
         }

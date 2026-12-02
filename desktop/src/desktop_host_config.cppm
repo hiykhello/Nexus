@@ -4,7 +4,7 @@ import std;
 
 export namespace desktop {
     struct DesktopHostConfig {
-        std::int64_t schema_version = 1;
+        std::int64_t schema_version = 2;
         std::string platform; // "desktop-linux" | "desktop-windows" | "desktop-macos"
         std::string log_level = "info";
         std::string log_file;
@@ -17,10 +17,13 @@ export namespace desktop {
         std::string control_http_listen = "127.0.0.1:19090";
         std::string control_bearer_file;
         std::string ca_file;
+        bool auto_detect_interface = true;
+        bool find_process = true;
+        std::int64_t max_emitted_outbounds = 2048;
         bool include_sibling_nodes_in_selector = true;
         std::int64_t max_selector_members = 128;
 
-        // Desktop-specific runtime adapter fields (arbitrary Mixed / HTTP / SOCKS5 combinations)
+        // Desktop-specific runtime adapter fields (serialized into canonical HostConfig.inbounds[] for Core)
         bool enable_mixed = true;
         std::string mixed_listen = "127.0.0.1:7890";
         bool enable_socks = false;
@@ -45,7 +48,7 @@ export namespace desktop {
         std::string inet4_bind_address;
         std::string inet6_bind_address;
 
-        // Desktop OS/UI keys (ignored by Core compiler; kept strictly in Layer 3 host.json)
+        // Desktop OS/UI keys (ignored by Core compiler; kept strictly in local host config)
         std::string tun_elevation_mode = "persistent"; // "persistent" | "session_only"
         std::string system_proxy_mode = "off"; // "off" | "manual" | "pac"
         std::string system_proxy_exceptions;
@@ -68,11 +71,12 @@ export namespace desktop {
     [[nodiscard]] auto is_valid_workers_spec(std::string_view spec) noexcept -> bool;
 
     [[nodiscard]] auto make_default_desktop_host_config(
-        std::filesystem::path const& cfg_dir,
-        std::string_view control_socket) -> DesktopHostConfig;
+        std::filesystem::path const& data_dir,
+        std::string_view control_socket,
+        std::filesystem::path const& cache_dir = {},
+        std::filesystem::path const& log_file = {}) -> DesktopHostConfig;
 
-    // Enforces host invariants (e.g. Linux strict_route disables enable_mixed because Core forbids a 2nd inbound).
-    // Returns human-readable notices when fields were adjusted.
+    // Enforces host invariants and returns short human-readable notices when fields were adjusted.
     [[nodiscard]] auto normalize_desktop_host_config(DesktopHostConfig& cfg, bool is_en = false)
         -> std::vector<std::string>;
 
@@ -85,7 +89,8 @@ export namespace desktop {
     [[nodiscard]] auto desktop_host_to_json(DesktopHostConfig const& cfg) -> std::string;
     // Serializes DesktopHostConfig with all secrets stripped (safe for SQLite host_kv).
     [[nodiscard]] auto desktop_host_to_nonsecret_json(DesktopHostConfig const& cfg) -> std::string;
-    // Serializes DesktopHostConfig for Core composer (strips WebDAV/E2EE secrets, keeps LAN auth if configured).
+    // Serializes canonical Workspace v2 HostConfig JSON (including inbounds[]) for Core composer.
+    // Strips WebDAV/E2EE secrets, keeps LAN auth password if configured for inbound authentication.
     [[nodiscard]] auto desktop_host_to_core_json(DesktopHostConfig const& cfg) -> std::string;
     [[nodiscard]] auto desktop_host_from_json(std::string_view text) -> std::expected<DesktopHostConfig, std::string>;
 

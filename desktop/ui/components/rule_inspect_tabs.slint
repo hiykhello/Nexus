@@ -14,7 +14,7 @@ export component LiveRulesTab inherits VerticalLayout {
         NexusInput {
             horizontal-stretch: 1; min-width: 120px; search-icon: true;
             text <=> ControlInspectState.rules-filter;
-            placeholder-text: I18n.t("过滤运行中规则 (类型、动作、目标、摘要)...", "Filter active rules (type, action, target, summary)...");
+            placeholder-text: I18n.t("搜索规则…", "Filter rules…");
             edited(q) => { ControlInspectState.filter-live-rules(q); }
             accepted => { ControlInspectState.filter-live-rules(ControlInspectState.rules-filter); }
         }
@@ -60,12 +60,8 @@ export component LiveRulesTab inherits VerticalLayout {
             if ControlInspectState.live-rules.length == 0 : VerticalLayout {
                 vertical-stretch: 1; alignment: center; padding: 16px; spacing: 6px;
                 Text {
-                    text: I18n.t("暂无运行中规则数据", "No live rules loaded");
+                    text: I18n.t("暂无规则", "No live rules");
                     font-size: 13px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center;
-                }
-                Text {
-                    text: I18n.t("启动核心后点击「刷新运行规则」查看当前生效的实时规则表", "Start Core and click Refresh Rules to inspect live active rules");
-                    font-size: 11px; color: Theme.text-muted; horizontal-alignment: center; wrap: word-wrap;
                 }
             }
 
@@ -84,7 +80,11 @@ export component LiveRulesTab inherits VerticalLayout {
                             color: r.action == "reject" || r.action == "block" ? Theme.error-fg : r.action == "direct" ? Theme.proto-direct-fg : Theme.nav-active-fg;
                             vertical-alignment: center; overflow: elide;
                         }
-                        Text { width: 84px; text: r.target != "" ? r.target : "-"; font-size: 11px; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
+                        Text {
+                            width: 84px;
+                            text: r.target-display != "" ? r.target-display : (r.target != "" ? r.target : "-");
+                            font-size: 11px; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; overflow: elide;
+                        }
                         Text { horizontal-stretch: 1; min-width: 0px; text: r.summary; font-size: 11px; font-family: Theme.mono-font; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
                     }
                 }
@@ -101,7 +101,7 @@ export component LiveDnsQueryTab inherits VerticalLayout {
         NexusInput {
             horizontal-stretch: 1; min-width: 140px; mono: true;
             text <=> ControlInspectState.dns-query-name;
-            placeholder-text: I18n.t("查询域名 (如 example.com)", "Domain to query (e.g. example.com)");
+            placeholder-text: I18n.t("查询域名…", "Domain…");
             accepted => { ControlInspectState.run-dns-query(); }
         }
         NexusSelect {
@@ -205,8 +205,8 @@ export component LiveDnsQueryTab inherits VerticalLayout {
                 vertical-stretch: 1; alignment: center; padding: 14px;
                 Text {
                     text: ControlInspectState.dns-query-rcode != ""
-                        ? I18n.t("返回空应答记录", "Query completed with 0 answer records")
-                        : I18n.t("输入域名并点击「立即解析」实测核心 DNS 解析管线", "Enter a domain and click Query to test live DNS resolution");
+                        ? I18n.t("无应答记录", "No records")
+                        : I18n.t("输入域名查询", "Enter domain");
                     font-size: 11px; color: Theme.text-muted; horizontal-alignment: center; wrap: word-wrap;
                 }
             }

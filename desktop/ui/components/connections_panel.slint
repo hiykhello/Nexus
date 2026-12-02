@@ -57,7 +57,7 @@ export component ConnectionsPanel inherits VerticalLayout {
     function select-connection-row(c: ActiveConnectionItem, p-label: string, host: string) {
         if (root.selected-id != c.id) { root.selected-detail = ""; }
         root.selected-id = c.id; root.selected-proto = p-label; root.selected-target = host;
-        root.selected-outbound = c.outbound != "" ? c.outbound : c.path;
+        root.selected-outbound = c.outbound-display != "" ? c.outbound-display : (c.outbound != "" ? c.outbound : c.path);
         root.selected-rule = c.route-rule; root.selected-process = c.process-path; root.selected-source = c.source;
         root.selected-duration = c.duration-text; root.selected-port = c.destination-port;
         root.selected-up-text = c.upload-text; root.selected-down-text = c.download-text;
@@ -87,7 +87,7 @@ export component ConnectionsPanel inherits VerticalLayout {
             min-width: 120px;
             search-icon: true;
             text <=> root.filter-text;
-            placeholder-text: I18n.t("搜索域名、IP、进程或规则…", "Search host, IP, app or rule…");
+            placeholder-text: I18n.t("搜索主机或规则…", "Search host, rule…");
             edited(q) => { root.filter-changed(q); }
             accepted => { root.filter-changed(root.filter-text); }
         }
@@ -154,7 +154,9 @@ export component ConnectionsPanel inherits VerticalLayout {
             : root.connections[0].protocol)
         : root.selected-proto;
     property <string> disp-target: root.hydrate-first ? root.connections[0].target : root.selected-target;
-    property <string> disp-outbound: root.hydrate-first ? root.connections[0].outbound : root.selected-outbound;
+    property <string> disp-outbound: root.hydrate-first
+        ? (root.connections[0].outbound-display != "" ? root.connections[0].outbound-display : root.connections[0].outbound)
+        : root.selected-outbound;
     property <string> disp-rule: root.hydrate-first ? root.connections[0].route-rule : root.selected-rule;
     property <string> disp-process: root.hydrate-first ? root.connections[0].process-path : root.selected-process;
     property <string> disp-source: root.hydrate-first ? root.connections[0].source : root.selected-source;
@@ -225,8 +227,7 @@ export component ConnectionsPanel inherits VerticalLayout {
                                 Image { x: 12px; y: 12px; width: 20px; height: 20px; source: @image-url("../icons/connections.svg"); colorize: Theme.accent; }
                             }
                         }
-                        Text { text: I18n.t("暂无活跃连接", "No active connections"); font-size: 14px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
-                        Text { text: I18n.t("产生流量后将实时显示会话、路由规则与双向速率", "Live sessions, matched rules, and traffic appear here once traffic flows"); font-size: 12px; color: Theme.text-muted; horizontal-alignment: center; wrap: word-wrap; }
+                        Text { text: I18n.t("暂无活跃连接", "No connections"); font-size: 14px; font-weight: 700; color: Theme.text-primary; horizontal-alignment: center; }
                     }
 
                     if root.connections.length > 0 : lv := ListView {
@@ -257,23 +258,23 @@ export component ConnectionsPanel inherits VerticalLayout {
                             ContextMenuArea {
                                 Menu {
                                     MenuItem {
-                                        title: I18n.t("查看连接详情", "Inspect Connection");
+                                        title: I18n.t("连接详情", "Inspect");
                                         activated => { root.select-connection-row(conn, proto-label, display-host); }
                                     }
                                     MenuItem {
-                                        title: I18n.t("在命令面板诊断此域名", "Diagnose Domain in Palette");
+                                        title: I18n.t("诊断域名", "Diagnose");
                                         activated => { CommandPaletteState.open-with-query(conn.target != "" ? conn.target : display-host); }
                                     }
                                     MenuItem {
-                                        title: I18n.t("为此目标创建代理规则", "Create Rule (Proxy)");
+                                        title: I18n.t("代理规则", "Rule: Proxy");
                                         activated => { root.create-rule-from-connection(display-host, conn.destination-port, proto-label, conn.outbound, "proxy"); }
                                     }
                                     MenuItem {
-                                        title: I18n.t("为此目标创建直连规则", "Create Rule (Direct)");
+                                        title: I18n.t("直连规则", "Rule: Direct");
                                         activated => { root.create-rule-from-connection(display-host, conn.destination-port, proto-label, "direct", "direct"); }
                                     }
                                     MenuItem {
-                                        title: I18n.t("断开此连接", "Close Connection");
+                                        title: I18n.t("断开连接", "Close");
                                         activated => { if (is-selected) { root.clear-selection(); } root.close-connection(conn.id); }
                                     }
                                 }
@@ -353,7 +354,7 @@ export component ConnectionsPanel inherits VerticalLayout {
                                     // Col 4: Outbound Pill
                                     Rectangle {
                                         property <bool> is-reject: conn.outbound == "reject" || conn.outbound == "REJECT" || conn.outbound == "block" || conn.outbound == "BLOCK" || conn.path == "block" || conn.path == "reject";
-                                        property <string> ob-text: conn.outbound != "" ? conn.outbound : conn.path;
+                                        property <string> ob-text: conn.outbound-display != "" ? conn.outbound-display : (conn.outbound != "" ? conn.outbound : conn.path);
                                         width: 84px;
                                         Rectangle {
                                             x: 0px; y: (parent.height - self.height) / 2;

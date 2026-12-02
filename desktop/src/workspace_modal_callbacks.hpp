@@ -1,4 +1,4 @@
-// Structured outbound node, route rule, and DNS rule modal form callbacks for desktop/src/main.cpp.
+// Structured Workspace v2 outbound node, route rule, and DNS rule modal form callbacks.
 #pragma once
 
 namespace desktop_ui_helpers {
@@ -12,6 +12,7 @@ namespace desktop_ui_helpers {
                 .secret = std::string(d.secret), .uuid_str = std::string(d.uuid_str),
                 .username = std::string(d.username), .flow = std::string(d.flow),
                 .packet_encoding = std::string(d.packet_encoding),
+                .detour_target = std::string(d.detour_target),
                 .hy2_ports = std::string(d.hy2_ports), .hy2_hop_interval = std::string(d.hy2_hop_interval),
                 .hy2_salamander = std::string(d.hy2_salamander),
                 .hy2_up_mbps = std::string(d.hy2_up_mbps), .hy2_down_mbps = std::string(d.hy2_down_mbps),
@@ -34,12 +35,11 @@ namespace desktop_ui_helpers {
                 .ws_max_early_data = std::string(d.ws_max_early_data), .ws_early_data_header = std::string(d.ws_early_data_header),
                 .grpc_permit_without_stream = d.grpc_permit_without_stream,
                 .mux_enabled = d.mux_enabled, .mux_proto = std::string(d.mux_proto),
-                .mux_max_conns = std::string(d.mux_max_conns), .mux_min_streams = std::string(d.mux_min_streams),
-                .mux_padding = d.mux_padding,
+                .mux_max_conns = std::string(d.mux_max_conns), .mux_padding = d.mux_padding,
             };
             std::unordered_set<std::string> ids;
-            for (auto const& p : ctx.doc.profiles) ids.insert(p.id);
-            auto built = build_workspace_node_from_form(form, ids, ctx.doc.profiles.size());
+            for (auto const& ob : ctx.doc.outbounds) ids.insert(ob.id);
+            auto built = build_outbound_from_form(form, ids, ctx.doc.outbounds.size());
             if (!built) {
                 ctx.ui.set_diagnostic_ok(false);
                 ctx.ui.set_diagnostic_message(slint::SharedString(built.error()));
@@ -47,27 +47,30 @@ namespace desktop_ui_helpers {
                 return;
             }
             std::string target_id = built->id;
-            std::string label = built->remarks;
+            std::string label = built->name;
             bool updated = false;
             if (!form.edit_id.empty()) {
-                for (auto& p : ctx.doc.profiles) {
-                    if (p.id == form.edit_id) {
-                        built->is_from_sub = p.is_from_sub;
-                        p = std::move(*built);
+                for (auto& ob : ctx.doc.outbounds) {
+                    if (ob.id == form.edit_id) {
+                        built->tag = ob.tag.empty() ? desktop::make_outbound_tag(ob.id) : ob.tag;
+                        built->pinned = ob.pinned;
+                        built->sort_order = ob.sort_order;
+                        ob = std::move(*built);
                         updated = true;
                         break;
                     }
                 }
             }
-            if (!updated) ctx.doc.profiles.push_back(std::move(*built));
+            if (!updated) {
+                ctx.doc.outbounds.push_back(std::move(*built));
+                if (active_proxy_selected_id(ctx.doc).empty()) set_canonical_proxy_selected(ctx.doc, target_id);
+            }
             ++ctx.doc.revision;
-            ctx.telemetry.active_profile_id = target_id;
             (void)persist_workspace_db(ctx);
-            (void)persist_telemetry_db(ctx);
             sync_workspace_to_ui(ctx);
             if (ctx.sync_tray) ctx.sync_tray();
             ctx.ui.set_outbound_modal_open(false);
-            push_toast(ctx.ui, (updated ? tr(en, "已更新节点: ", "Updated node: ") : tr(en, "已添加节点: ", "Added node: ")) + label, "success");
+            push_toast(ctx.ui, (updated ? tr(en, "已更新: ", "Updated: ") : tr(en, "已添加: ", "Added: ")) + label, "success");
             recompose_active_workspace(ctx, target_id);
         });
 
@@ -84,23 +87,24 @@ namespace desktop_ui_helpers {
             if (count >= 3) form.conditions.push_back({std::string(d.c3_kind), std::string(d.c3_value)});
             if (count >= 4) form.conditions.push_back({std::string(d.c4_kind), std::string(d.c4_value)});
 
-            if (ctx.doc.routing_profiles.empty()) ctx.doc.routing_profiles = desktop::make_default_workspace().routing_profiles;
-            desktop::RoutingProfile* active_rp = nullptr;
-            for (auto& rp : ctx.doc.routing_profiles) if (rp.is_active) { active_rp = &rp; break; }
-            if (!active_rp) { ctx.doc.routing_profiles.front().is_active = true; active_rp = &ctx.doc.routing_profiles.front(); }
+            desktop::ensure_workspace_v2_invariants(ctx.doc);
+            desktop::RoutingScheme* act = nullptr;
+            for (auto& rs : ctx.doc.routing_schemes) if (rs.id == ctx.doc.active_routing_scheme_id) { act = &rs; break; }
+            if (!act && !ctx.doc.routing_schemes.empty()) act = &ctx.doc.routing_schemes.front();
+            if (!act) return;
 
-            auto built = build_routing_rule_from_draft(form, ctx.doc.profiles, active_rp->rules.size());
+            auto built = build_routing_rule_from_draft(form, ctx.doc, act->rules.size());
             if (!built) {
                 ctx.ui.set_diagnostic_ok(false); ctx.ui.set_diagnostic_message(slint::SharedString(built.error()));
                 push_toast(ctx.ui, built.error(), "error");
                 return;
             }
-            active_rp->rules.push_back(std::move(*built));
+            act->rules.push_back(std::move(*built));
             ++ctx.doc.revision;
             (void)persist_workspace_db(ctx);
             sync_workspace_to_ui(ctx);
             ctx.ui.set_diagnostic_ok(true);
-            ctx.ui.set_diagnostic_message(slint::SharedString(tr(en, "已添加路由规则", "Route rule added")));
+            ctx.ui.set_diagnostic_message(slint::SharedString(tr(en, "已添加规则", "Rule added")));
             recompose_active_workspace(ctx);
         });
 
@@ -110,18 +114,19 @@ namespace desktop_ui_helpers {
                 .match_kind = std::string(d.match_kind), .match_value = std::string(d.match_value),
                 .action_kind = std::string(d.action_kind), .target_server = std::string(d.target_server),
             };
-            if (ctx.doc.routing_profiles.empty()) ctx.doc.routing_profiles = desktop::make_default_workspace().routing_profiles;
-            desktop::RoutingProfile* active_rp = nullptr;
-            for (auto& rp : ctx.doc.routing_profiles) if (rp.is_active) { active_rp = &rp; break; }
-            if (!active_rp) { ctx.doc.routing_profiles.front().is_active = true; active_rp = &ctx.doc.routing_profiles.front(); }
+            desktop::ensure_workspace_v2_invariants(ctx.doc);
+            desktop::RoutingScheme* act = nullptr;
+            for (auto& rs : ctx.doc.routing_schemes) if (rs.id == ctx.doc.active_routing_scheme_id) { act = &rs; break; }
+            if (!act && !ctx.doc.routing_schemes.empty()) act = &ctx.doc.routing_schemes.front();
+            if (!act) return;
 
-            auto built = build_dns_rule_from_draft(form, active_rp->rules.size());
+            auto built = build_dns_rule_from_draft(form, act->rules.size());
             if (!built) {
                 ctx.ui.set_diagnostic_ok(false); ctx.ui.set_diagnostic_message(slint::SharedString(built.error()));
                 push_toast(ctx.ui, built.error(), "error");
                 return;
             }
-            active_rp->rules.push_back(std::move(*built));
+            act->rules.push_back(std::move(*built));
             ++ctx.doc.revision;
             (void)persist_workspace_db(ctx);
             sync_workspace_to_ui(ctx);

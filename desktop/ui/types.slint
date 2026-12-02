@@ -1,5 +1,6 @@
 export struct OutboundMemberItem {
     name: string,
+    display-name: string,
     state: string,
     latency-ms: int,
     ewma-ms: int,
@@ -11,8 +12,10 @@ export struct OutboundMemberItem {
 
 export struct OutboundGroupItem {
     tag: string,
+    display-name: string,
     mode: string,
     active-member: string,
+    active-display-name: string,
     auto-mode: bool,
     active-latency-ms: int,
     member-count: int,
@@ -31,6 +34,7 @@ export struct ActiveConnectionItem {
     target: string,
     inbound: string,
     outbound: string,
+    outbound-display: string,
     route-rule: string,
     process-path: string,
     source: string,
@@ -40,6 +44,14 @@ export struct ActiveConnectionItem {
     download-text: string,
     up-ratio: float,
     has-traffic: bool,
+}
+
+export struct PickerChoiceItem {
+    id: string,
+    label: string,
+    subtitle: string,
+    badge: string,
+    selected: bool,
 }
 
 export struct RouteRuleDraft {
@@ -78,6 +90,8 @@ export struct OutboundNodeDraft {
     username: string,
     flow: string,
     packet-encoding: string,
+    detour-target: string,
+    detour-name: string,
     hy2-ports: string,
     hy2-hop-interval: string,
     hy2-salamander: string,
@@ -121,7 +135,6 @@ export struct OutboundNodeDraft {
     mux-enabled: bool,
     mux-proto: string,
     mux-max-conns: string,
-    mux-min-streams: string,
     mux-padding: bool,
 }
 
@@ -130,6 +143,7 @@ export struct PolicyGroupDraft {
     remarks: string,
     strategy: string,
     member-ids-csv: string,
+    member-summary: string,
     dynamic-sub-id: string,
     include-regex: string,
     exclude-regex: string,
@@ -137,17 +151,4 @@ export struct PolicyGroupDraft {
     probe-interval-ms: string,
     tolerance-ms: string,
     interrupt-exist: bool,
-}
-
-export struct ProxyChainDraft {
-    edit-id: string,
-    remarks: string,
-    hop-ids-csv: string,
-}
-
-export struct CustomKdlDraft {
-    edit-id: string,
-    remarks: string,
-    kind: string,
-    kdl-text: string,
 }

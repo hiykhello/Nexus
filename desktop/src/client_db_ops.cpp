@@ -76,8 +76,7 @@ namespace desktop {
         std::scoped_lock lk(self.impl_->mu);
         auto st = prepare_stmt(
             self.impl_->db,
-            "SELECT (SELECT COUNT(*) FROM node_telemetry) + (SELECT COUNT(*) FROM traffic_ledger) "
-            "+ (SELECT COUNT(*) FROM host_kv WHERE key = 'active_profile_id');");
+            "SELECT (SELECT COUNT(*) FROM node_telemetry) + (SELECT COUNT(*) FROM traffic_ledger);");
         if (!st) return std::unexpected(st.error());
         if (::sqlite3_step(st->get()) != SQLITE_ROW) return std::unexpected(sqlite_err_msg(self.impl_->db, "has_telemetry_data"));
         return ::sqlite3_column_int64(st->get(), 0) > 0;
@@ -89,12 +88,12 @@ namespace desktop {
         std::scoped_lock lk(self.impl_->mu);
         auto st = prepare_stmt(
             self.impl_->db,
-            "INSERT INTO node_telemetry(profile_id, latency_ms, ewma_ms, status_code, state, tested_at) "
+            "INSERT INTO node_telemetry(outbound_id, latency_ms, ewma_ms, status_code, state, tested_at) "
             "VALUES(?1, ?2, ?3, ?4, ?5, ?6) "
-            "ON CONFLICT(profile_id) DO UPDATE SET latency_ms = excluded.latency_ms, ewma_ms = excluded.ewma_ms, "
+            "ON CONFLICT(outbound_id) DO UPDATE SET latency_ms = excluded.latency_ms, ewma_ms = excluded.ewma_ms, "
             "status_code = excluded.status_code, state = excluded.state, tested_at = excluded.tested_at;");
         if (!st) return std::unexpected(st.error());
-        bind_text(st->get(), 1, row.profile_id);
+        bind_text(st->get(), 1, row.outbound_id);
         ::sqlite3_bind_int64(st->get(), 2, row.latency_ms);
         ::sqlite3_bind_int64(st->get(), 3, row.ewma_ms);
         ::sqlite3_bind_int64(st->get(), 4, row.status_code);
@@ -109,7 +108,7 @@ namespace desktop {
         std::scoped_lock lk(self.impl_->mu);
         auto st = prepare_stmt(
             self.impl_->db,
-            "SELECT profile_id, latency_ms, ewma_ms, status_code, state, tested_at FROM node_telemetry ORDER BY profile_id ASC;");
+            "SELECT outbound_id, latency_ms, ewma_ms, status_code, state, tested_at FROM node_telemetry ORDER BY outbound_id ASC;");
         if (!st) return std::unexpected(st.error());
         std::vector<NodeTelemetryRow> out;
         int rc = SQLITE_OK;
@@ -145,7 +144,7 @@ namespace desktop {
 
         auto st = prepare_stmt(
             self.impl_->db,
-            "SELECT profile_id, latency_ms, tested_at FROM node_telemetry ORDER BY profile_id ASC;");
+            "SELECT outbound_id, latency_ms, tested_at FROM node_telemetry ORDER BY outbound_id ASC;");
         if (!st) return std::unexpected(st.error());
         int rc = SQLITE_OK;
         while ((rc = ::sqlite3_step(st->get())) == SQLITE_ROW) {
@@ -167,10 +166,9 @@ namespace desktop {
         TxGuard tx(self.impl_->db);
         if (auto b = tx.begin(); !b) return std::unexpected(b.error());
 
-        // Preserve rich probe telemetry columns (ewma_ms, status_code, state) for retained profile IDs.
         struct RichMeta { std::int64_t ewma_ms = -1; std::int64_t status_code = 0; std::string state; };
         std::unordered_map<std::string, RichMeta> prev_meta;
-        if (auto rd = prepare_stmt(self.impl_->db, "SELECT profile_id, ewma_ms, status_code, state FROM node_telemetry;"); rd) {
+        if (auto rd = prepare_stmt(self.impl_->db, "SELECT outbound_id, ewma_ms, status_code, state FROM node_telemetry;"); rd) {
             int rc = SQLITE_OK;
             while ((rc = ::sqlite3_step(rd->get())) == SQLITE_ROW) {
                 prev_meta.emplace(col_text(rd->get(), 0), RichMeta{
@@ -185,7 +183,7 @@ namespace desktop {
 
         auto st = prepare_stmt(
             self.impl_->db,
-            "INSERT INTO node_telemetry(profile_id, latency_ms, ewma_ms, status_code, state, tested_at) "
+            "INSERT INTO node_telemetry(outbound_id, latency_ms, ewma_ms, status_code, state, tested_at) "
             "VALUES(?1, ?2, ?3, ?4, ?5, ?6);");
         if (!st) return std::unexpected(st.error());
         for (auto const& e : data.entries) {
@@ -219,7 +217,7 @@ namespace desktop {
     auto ClientDatabase::record_traffic_delta(
         this ClientDatabase& self,
         std::int64_t bucket_hour,
-        std::string_view profile_id,
+        std::string_view outbound_id,
         std::int64_t upload_delta,
         std::int64_t download_delta) -> std::expected<void, std::string> {
         if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
@@ -227,12 +225,12 @@ namespace desktop {
         std::scoped_lock lk(self.impl_->mu);
         auto st = prepare_stmt(
             self.impl_->db,
-            "INSERT INTO traffic_ledger(bucket_hour, profile_id, upload_bytes, download_bytes) VALUES(?1, ?2, ?3, ?4) "
-            "ON CONFLICT(bucket_hour, profile_id) DO UPDATE SET "
+            "INSERT INTO traffic_ledger(bucket_hour, outbound_id, upload_bytes, download_bytes) VALUES(?1, ?2, ?3, ?4) "
+            "ON CONFLICT(bucket_hour, outbound_id) DO UPDATE SET "
             "upload_bytes = upload_bytes + excluded.upload_bytes, download_bytes = download_bytes + excluded.download_bytes;");
         if (!st) return std::unexpected(st.error());
         ::sqlite3_bind_int64(st->get(), 1, bucket_hour);
-        bind_text(st->get(), 2, profile_id);
+        bind_text(st->get(), 2, outbound_id);
         ::sqlite3_bind_int64(st->get(), 3, std::max<std::int64_t>(0, upload_delta));
         ::sqlite3_bind_int64(st->get(), 4, std::max<std::int64_t>(0, download_delta));
         if (::sqlite3_step(st->get()) != SQLITE_DONE) return std::unexpected(sqlite_err_msg(self.impl_->db, "record_traffic_delta"));
@@ -243,19 +241,19 @@ namespace desktop {
         this ClientDatabase& self,
         std::int64_t from_hour,
         std::int64_t to_hour,
-        std::string_view profile_id) -> std::expected<std::vector<TrafficLedgerRow>, std::string> {
+        std::string_view outbound_id) -> std::expected<std::vector<TrafficLedgerRow>, std::string> {
         if (!self.impl_ || !self.impl_->db) return std::unexpected("sqlite database is closed");
         std::scoped_lock lk(self.impl_->mu);
-        char const* sql = profile_id.empty()
-            ? "SELECT bucket_hour, profile_id, upload_bytes, download_bytes FROM traffic_ledger "
-              "WHERE bucket_hour >= ?1 AND bucket_hour <= ?2 ORDER BY bucket_hour ASC, profile_id ASC;"
-            : "SELECT bucket_hour, profile_id, upload_bytes, download_bytes FROM traffic_ledger "
-              "WHERE bucket_hour >= ?1 AND bucket_hour <= ?2 AND profile_id = ?3 ORDER BY bucket_hour ASC;";
+        char const* sql = outbound_id.empty()
+            ? "SELECT bucket_hour, outbound_id, upload_bytes, download_bytes FROM traffic_ledger "
+              "WHERE bucket_hour >= ?1 AND bucket_hour <= ?2 ORDER BY bucket_hour ASC, outbound_id ASC;"
+            : "SELECT bucket_hour, outbound_id, upload_bytes, download_bytes FROM traffic_ledger "
+              "WHERE bucket_hour >= ?1 AND bucket_hour <= ?2 AND outbound_id = ?3 ORDER BY bucket_hour ASC;";
         auto st = prepare_stmt(self.impl_->db, sql);
         if (!st) return std::unexpected(st.error());
         ::sqlite3_bind_int64(st->get(), 1, from_hour);
         ::sqlite3_bind_int64(st->get(), 2, to_hour);
-        if (!profile_id.empty()) bind_text(st->get(), 3, profile_id);
+        if (!outbound_id.empty()) bind_text(st->get(), 3, outbound_id);
         std::vector<TrafficLedgerRow> out;
         int rc = SQLITE_OK;
         while ((rc = ::sqlite3_step(st->get())) == SQLITE_ROW) {
@@ -319,26 +317,20 @@ namespace desktop {
         if (auto r = exec_sql(self.impl_->db, "PRAGMA shrink_memory; PRAGMA wal_checkpoint(PASSIVE);"); !r) {
             return r;
         }
-        (void)::sqlite3_db_release_memory(self.impl_->db);
-        ensure_private_db_perms(self.impl_->db_path);
+        ::sqlite3_db_release_memory(self.impl_->db);
         return {};
     }
 
     auto reclaim_process_memory(ClientDatabase* db) noexcept -> void {
-        if (db) {
-            try {
-                (void)db->shrink_memory();
-            } catch (...) {
-            }
-        }
-        (void)::sqlite3_release_memory(1024 * 1024);
+        if (db) (void)db->shrink_memory();
+        ::sqlite3_release_memory(1024 * 1024);
 #if defined(_WIN32)
-        (void)::_heapmin();
-        (void)::SetProcessWorkingSetSize(::GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+        ::_heapmin();
+        (void)::SetProcessWorkingSetSizeEx(::GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1), 0);
 #elif defined(__linux__) && defined(__GLIBC__)
         (void)::malloc_trim(0);
 #elif defined(__APPLE__)
-        ::malloc_zone_pressure_relief(nullptr, 0);
+        (void)::malloc_zone_pressure_relief(nullptr, 0);
 #endif
     }
 }

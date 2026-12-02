@@ -23,6 +23,7 @@ export namespace desktop {
         bool ok = false;
         std::int64_t revision = 0;
         std::int64_t updated_at_ms = 0;
+        std::string blob_name = "nexus-workspace-v2.enc";
         std::string envelope_sha256;
         std::vector<std::string> warnings;
         std::vector<std::string> errors;
@@ -31,6 +32,7 @@ export namespace desktop {
 
     struct SyncOpenResult {
         bool ok = false;
+        int source_schema_version = 2;
         std::int64_t revision = 0;
         std::int64_t updated_at_ms = 0;
         std::string device_label;
@@ -84,6 +86,7 @@ export namespace desktop {
         std::string envelope_json;
         std::string backup_path;
         std::string message;
+        bool used_v1_fallback = false;
     };
 
     // Pure JSON parsers & argv builders (unit-tested independently)

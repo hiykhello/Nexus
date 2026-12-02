@@ -1,12 +1,10 @@
-// Workspace runtime KDL recomposition, live TUN elevation/reload, and Core start/stop toggle hook.
+// Workspace v2 runtime composition via Core (canonical HostConfig.inbounds[], zero overlay hack),
+// live TUN elevation/reload, Routing Scheme mode reset + 1ms reload, and Core start/stop toggle hook.
 #pragma once
 
 namespace desktop_ui_helpers {
-    inline auto resolve_effective_active_profile_id(WorkspaceUiContext const& ctx) -> std::string {
-        if (!ctx.telemetry.active_profile_id.empty()) {
-            for (auto const& p : ctx.doc.profiles) if (p.id == ctx.telemetry.active_profile_id) return p.id;
-        }
-        return ctx.doc.profiles.empty() ? std::string{} : ctx.doc.profiles.front().id;
+    inline auto resolve_effective_active_target(WorkspaceUiContext const& ctx) -> std::string {
+        return active_proxy_selected_id(ctx.doc);
     }
 
     inline auto persist_workspace_and_host(WorkspaceUiContext& ctx, bool en) -> std::vector<std::string> {
@@ -16,38 +14,52 @@ namespace desktop_ui_helpers {
         return notices;
     }
 
-    inline auto compose_workspace_with_overlay(
-        std::filesystem::path const& cfg_dir,
+    // Pure Core Workspace v2 composer (supports both managed Workspace v2 and Settings->Advanced Raw Config).
+    inline auto compose_workspace_v2(
+        std::filesystem::path const& data_dir,
         std::filesystem::path const& binary_path,
         std::filesystem::path const& secrets_dir,
         desktop::WorkspaceDocument const& doc_snap,
         desktop::DesktopHostConfig const& host_snap,
         std::string_view active_id,
+        std::span<std::string const> previous_secrets,
         bool en) -> std::expected<desktop::WorkspaceComposeResult, std::string> {
-        auto ws_tmp = make_temp_compose_workspace(cfg_dir, doc_snap);
-        auto host_tmp = make_temp_compose_host(cfg_dir, host_snap);
+        auto ws_tmp = make_temp_compose_workspace(data_dir, doc_snap);
+        auto host_tmp = make_temp_compose_host(data_dir, host_snap);
         if (!ws_tmp.ok || !host_tmp.ok) {
             ws_tmp.wipe_and_remove();
             host_tmp.wipe_and_remove();
-            return std::unexpected(tr(en, "准备运行配置失败", "Failed to prepare runtime inputs"));
+            return std::unexpected(tr(en, "准备运行配置失败", "Failed to prepare inputs"));
         }
-        auto composed = desktop::compose_workspace_via_core(
-            binary_path, ws_tmp.path, host_tmp.path, secrets_dir, active_id, {});
+
+        desktop::WorkspaceComposeResult composed{};
+        if (desktop::is_raw_config_mode(doc_snap)) {
+            auto const* raw = desktop::active_raw_config(doc_snap);
+            if (!raw || raw->kdl.empty()) {
+                ws_tmp.wipe_and_remove();
+                host_tmp.wipe_and_remove();
+                return std::unexpected(tr(en, "原始配置为空", "Raw config empty"));
+            }
+            ScopedTempFile raw_tmp{};
+            raw_tmp.path = next_temp_runtime_path(data_dir, "compose-raw", ".kdl");
+            raw_tmp.ok = write_file_atomic(raw_tmp.path, raw->kdl);
+            if (raw_tmp.ok) {
+                composed = desktop::compose_raw_kdl_override_via_core(
+                    binary_path, raw_tmp.path, host_tmp.path, secrets_dir, ws_tmp.path,
+                    raw->untrusted, raw->override_dns, {});
+            }
+            raw_tmp.wipe_and_remove();
+        } else {
+            composed = desktop::compose_workspace_via_core(
+                binary_path, ws_tmp.path, host_tmp.path, secrets_dir, active_id, {},
+                !previous_secrets.empty(), previous_secrets);
+        }
         ws_tmp.wipe_and_remove();
         host_tmp.wipe_and_remove();
         if (!composed.ok || composed.kdl.empty()) {
             return std::unexpected(composed.errors.empty()
-                ? tr(en, "生成运行配置失败", "Failed to build runtime configuration")
+                ? tr(en, "生成运行配置失败", "Compose failed")
                 : composed.errors.front());
-        }
-        bool skip_inb_overlay = doc_snap.full_template.enabled;
-        for (auto const& p : doc_snap.profiles) {
-            if (p.id == active_id && p.kind == "full_custom_kdl") skip_inb_overlay = true;
-        }
-        if (!skip_inb_overlay) {
-            auto overlaid = desktop::apply_desktop_inbounds_overlay(composed.kdl, host_snap, secrets_dir, composed.secret_files);
-            if (!overlaid) return std::unexpected(overlaid.error());
-            composed.kdl = std::move(*overlaid);
         }
         return composed;
     }
@@ -57,7 +69,7 @@ namespace desktop_ui_helpers {
         auto endpoint = desktop::select_system_proxy_endpoint(read_inbounds_from_ui(ctx.ui));
         if (!endpoint) {
             ctx.ui.set_system_proxy_enabled(false);
-            push_toast(ctx.ui, tr(en, "无可用本地代理端口，已自动恢复系统代理", "No local proxy port active; restored system proxy"), "info");
+            push_toast(ctx.ui, tr(en, "已恢复系统代理", "System proxy restored"), "info");
             if (ctx.sync_tray) ctx.sync_tray();
             ctx.worker.post([sp = ctx.sys_proxy] { (void)sp->restore(); });
             return;
@@ -71,18 +83,24 @@ namespace desktop_ui_helpers {
         });
     }
 
-    inline auto recompose_active_workspace(WorkspaceUiContext& ctx, std::string target_profile_id = {}) -> void {
-        if (ctx.doc.profiles.empty()) return;
+    inline auto recompose_active_workspace(
+        WorkspaceUiContext& ctx,
+        std::string target_id = {},
+        bool reset_mode_rule = false) -> void {
         bool const en = is_en_ui(ctx.ui);
         bool const prefer_persistent = ctx.ui.get_tun_elevate_persistent();
-        if (target_profile_id.empty()) target_profile_id = resolve_effective_active_profile_id(ctx);
-        if (target_profile_id.empty()) return;
+        if (target_id.empty()) target_id = resolve_effective_active_target(ctx);
         (void)persist_workspace_and_host(ctx, en);
         auto doc_snap = ctx.doc;
         auto host_snap = ctx.host;
-        ctx.ui.set_diagnostic_message(slint::SharedString(tr(en, "正在应用工作区配置...", "Applying workspace configuration...")));
+        auto prev_secrets = ctx.last_secret_files;
+        auto const data_dir = ctx.paths.data_dir;
+        auto const log_dir = ctx.paths.log_dir;
+        ctx.ui.set_diagnostic_message(slint::SharedString(tr(en, "正在应用配置…", "Applying config…")));
 
-        ctx.worker.post([&ctx, doc_snap = std::move(doc_snap), host_snap = std::move(host_snap), id = std::move(target_profile_id), prefer_persistent, en]() mutable {
+        ctx.worker.post([&ctx, doc_snap = std::move(doc_snap), host_snap = std::move(host_snap),
+                         id = std::move(target_id), prev_secrets = std::move(prev_secrets),
+                         data_dir, log_dir, prefer_persistent, reset_mode_rule, en]() mutable {
             auto fail_compose = [&](std::string err) {
                 on_ui_thread(ctx.weak_ui, [&ctx, err = std::move(err)](auto& s) {
                     s->set_diagnostic_ok(false);
@@ -91,16 +109,13 @@ namespace desktop_ui_helpers {
                     if (ctx.sync_tray) ctx.sync_tray();
                 });
             };
-            auto composed_exp = compose_workspace_with_overlay(
-                ctx.cfg_dir, ctx.supervisor.binary_path(), ctx.secrets_dir, doc_snap, host_snap, id, en);
-            if (!composed_exp) {
-                fail_compose(composed_exp.error());
-                return;
-            }
+            auto composed_exp = compose_workspace_v2(
+                data_dir, ctx.supervisor.binary_path(), ctx.secrets_dir, doc_snap, host_snap, id, prev_secrets, en);
+            if (!composed_exp) { fail_compose(composed_exp.error()); return; }
             auto composed = std::move(*composed_exp);
-            auto val = validate_draft_config(ctx.cfg_dir, ctx.supervisor, composed.kdl, en);
+            auto val = validate_draft_config(data_dir, ctx.supervisor, composed.kdl, en);
             if (!val.ok) {
-                fail_compose(tr(en, "配置校验未通过: ", "Configuration invalid: ") + val.message);
+                fail_compose(tr(en, "配置无效: ", "Config invalid: ") + val.message);
                 return;
             }
 
@@ -111,7 +126,7 @@ namespace desktop_ui_helpers {
 
             if (was_running && prev_tun != next_tun) {
                 if (ctx.lifecycle_busy.exchange(true, std::memory_order_acq_rel)) {
-                    auto msg = tr(en, "核心正在切换状态，请稍后重试", "Core is busy; try again shortly");
+                    auto msg = tr(en, "核心繁忙", "Core busy");
                     on_ui_thread(ctx.weak_ui, [msg = std::move(msg)](auto& s) {
                         s->set_diagnostic_ok(false); s->set_diagnostic_message(slint::SharedString(msg));
                         push_toast(*s, msg, "warn");
@@ -119,10 +134,14 @@ namespace desktop_ui_helpers {
                     return;
                 }
                 desktop::CoreStartOptions opts{};
+                opts.data_dir = data_dir;
+                opts.log_dir = log_dir;
                 desktop::TunPrivilegeProbe probe{};
                 if (next_tun) {
                     auto elev = resolve_tun_elevation_for_start(
-                        ctx.supervisor.binary_path(), ctx.config_path, ctx.cfg_dir, prefer_persistent, en, opts, probe);
+                        ctx.supervisor.binary_path(), ctx.config_path, data_dir, prefer_persistent, en, opts, probe);
+                    opts.data_dir = data_dir;
+                    opts.log_dir = log_dir;
                     if (!elev.ok) {
                         ctx.lifecycle_busy.store(false, std::memory_order_release);
                         on_ui_thread(ctx.weak_ui, [probe, msg = std::move(elev.message), tone = elev.cancelled ? "warn" : "error"](auto& s) {
@@ -138,9 +157,10 @@ namespace desktop_ui_helpers {
                 bool started = wrote && ctx.supervisor.start(ctx.config_path, opts);
                 if (!started) {
                     if (!prev_cfg.empty()) (void)write_file_atomic(ctx.config_path, prev_cfg);
-                    bool recovered = ctx.supervisor.start(ctx.config_path, {});
+                    desktop::CoreStartOptions rec_opts{.data_dir = data_dir, .log_dir = log_dir};
+                    bool recovered = ctx.supervisor.start(ctx.config_path, rec_opts);
                     ctx.lifecycle_busy.store(false, std::memory_order_release);
-                    auto err = tr(en, "应用配置并重启核心失败，已回滚: ", "Failed to restart Core; rolled back: ") + ctx.supervisor.last_error();
+                    auto err = tr(en, "重启失败，已回滚: ", "Restart failed; rolled back: ") + ctx.supervisor.last_error();
                     on_ui_thread(ctx.weak_ui, [&ctx, recovered, err = std::move(err)](auto& s) {
                         s->set_core_running(recovered);
                         if (!recovered) ctx.running_selector_members.clear();
@@ -150,12 +170,11 @@ namespace desktop_ui_helpers {
                     });
                     return;
                 }
-                auto next_ctl = parse_control_config(composed.kdl, ctx.cfg_dir);
+                auto next_ctl = parse_control_config(composed.kdl, data_dir);
                 ctx.http_ctrl.set_endpoint(next_ctl.http_host, next_ctl.http_port);
                 ctx.http_ctrl.set_bearer_token(next_ctl.bearer_token);
                 ctx.lifecycle_busy.store(false, std::memory_order_release);
-                auto ok_msg = next_tun ? tr(en, "配置已生效并启用 TUN", "Applied with TUN enabled")
-                                       : tr(en, "配置已生效并关闭 TUN", "Applied with TUN disabled");
+                auto ok_msg = next_tun ? tr(en, "TUN 已启用", "TUN enabled") : tr(en, "TUN 已关闭", "TUN disabled");
                 on_ui_thread(ctx.weak_ui, [&ctx, composed = std::move(composed), ok_msg = std::move(ok_msg), next_tun](auto& s) mutable {
                     ctx.running_selector_tag = composed.selector_tag;
                     ctx.running_selector_members = std::move(composed.selector_members);
@@ -179,6 +198,7 @@ namespace desktop_ui_helpers {
             std::string reload_err;
             if (saved) {
                 if (was_running) {
+                    if (reset_mode_rule) (void)ctx.http_ctrl.set_mode("rule", "");
                     auto hr = ctx.http_ctrl.reload();
                     reload_res = desktop::parse_reload_json(hr.body, hr.status_code);
                     reload_ok = reload_res.ok;
@@ -187,26 +207,24 @@ namespace desktop_ui_helpers {
                     }
                 }
                 if (!was_running || reload_ok) {
-                    auto next_ctl = parse_control_config(composed.kdl, ctx.cfg_dir);
+                    auto next_ctl = parse_control_config(composed.kdl, data_dir);
                     ctx.http_ctrl.set_endpoint(next_ctl.http_host, next_ctl.http_port);
                     ctx.http_ctrl.set_bearer_token(next_ctl.bearer_token);
                 }
             }
             bool const need_restart = saved && was_running && reload_res.restart_required;
             auto reasons = format_restart_reasons(reload_res.restart_reasons);
-            auto msg = !saved ? tr(en, "写入运行配置失败", "Failed to write runtime configuration")
-                : need_restart
-                    ? (reasons.empty() ? tr(en, "配置已保存，需重启核心生效", "Saved; restart Core required")
-                                       : (tr(en, "配置已保存，需重启核心生效: ", "Saved; restart Core required: ") + reasons))
-                : (reload_ok
-                    ? (was_running ? tr(en, "配置已保存并热重载", "Saved & reloaded")
-                                   : tr(en, "配置已保存，启动核心时生效", "Saved; activates on start"))
-                    : (tr(en, "已保存，但热重载失败: ", "Saved; reload failed: ") + reload_err));
+            auto msg = !saved ? tr(en, "保存配置失败", "Save failed")
+                : need_restart ? (reasons.empty() ? tr(en, "需重启生效", "Restart required") : (tr(en, "需重启: ", "Restart required: ") + reasons))
+                : (reload_ok ? (was_running ? tr(en, "已热重载", "Reloaded") : tr(en, "已保存", "Saved"))
+                             : (tr(en, "重载失败: ", "Reload failed: ") + reload_err));
             on_ui_thread(ctx.weak_ui, [&ctx, composed = std::move(composed), ok = saved && (reload_ok || need_restart),
-                                       need_restart, was_running, reload_res = std::move(reload_res), msg = std::move(msg), next_tun](auto& s) mutable {
+                                       need_restart, was_running, reset_mode_rule, reload_res = std::move(reload_res),
+                                       msg = std::move(msg), next_tun](auto& s) mutable {
                 ctx.running_selector_tag = composed.selector_tag;
                 ctx.running_selector_members = std::move(composed.selector_members);
                 ctx.last_secret_files = std::move(composed.secret_files);
+                if (reset_mode_rule) s->set_outbound_mode(slint::SharedString("rule"));
                 if (was_running) apply_reload_status_to_ui(*s, reload_res);
                 s->set_tun_enabled(next_tun);
                 s->set_diagnostic_ok(ok);
@@ -228,17 +246,19 @@ namespace desktop_ui_helpers {
             run_toggle(std::string{}, prefer_persistent, en);
             return;
         }
-        if (ensure_default_workspace_profile(ctx.doc, ctx.telemetry)) {
+        if (ensure_workspace_ready(ctx.doc, ctx.telemetry)) {
             (void)persist_workspace_db(ctx);
-            (void)persist_telemetry_db(ctx);
             sync_workspace_to_ui(ctx);
         }
-        auto active_id = resolve_effective_active_profile_id(ctx);
+        auto active_id = resolve_effective_active_target(ctx);
         (void)persist_workspace_and_host(ctx, en);
         auto doc_snap = ctx.doc;
         auto host_snap = ctx.host;
+        auto prev_secrets = ctx.last_secret_files;
+        auto const data_dir = ctx.paths.data_dir;
         bool posted = ctx.worker.post([&ctx, run_toggle = std::forward<ToggleFn>(run_toggle),
                                        doc_snap = std::move(doc_snap), host_snap = std::move(host_snap),
+                                       prev_secrets = std::move(prev_secrets), data_dir,
                                        active_id = std::move(active_id), prefer_persistent, en]() mutable {
             auto fail_toggle = [&](std::string err) {
                 on_ui_thread(ctx.weak_ui, [&ctx, err = std::move(err)](auto& s) {
@@ -249,12 +269,9 @@ namespace desktop_ui_helpers {
                     ctx.lifecycle_busy.store(false, std::memory_order_release);
                 });
             };
-            auto composed_exp = compose_workspace_with_overlay(
-                ctx.cfg_dir, ctx.supervisor.binary_path(), ctx.secrets_dir, doc_snap, host_snap, active_id, en);
-            if (!composed_exp) {
-                fail_toggle(composed_exp.error());
-                return;
-            }
+            auto composed_exp = compose_workspace_v2(
+                data_dir, ctx.supervisor.binary_path(), ctx.secrets_dir, doc_snap, host_snap, active_id, prev_secrets, en);
+            if (!composed_exp) { fail_toggle(composed_exp.error()); return; }
             auto composed = std::move(*composed_exp);
             std::string cfg_text = composed.kdl;
             on_ui_thread(ctx.weak_ui, [&ctx, composed = std::move(composed)](auto&) mutable {

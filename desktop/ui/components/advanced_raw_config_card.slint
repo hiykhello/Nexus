@@ -1,0 +1,163 @@
+import { TextEdit } from "std-widgets.slint";
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme.slint";
+import { WorkspaceState } from "../workspace_state.slint";
+import { IconActionButton } from "icon_button.slint";
+import { NexusButton } from "nexus_buttons.slint";
+import { NexusSwitch } from "nexus_controls.slint";
+import { NexusInput } from "nexus_primitives.slint";
+
+// Settings -> Advanced: Raw Config management, DNS Raw override, and Portable Backup.
+// Strictly isolated under Settings -> Advanced so normal views remain 100% KDL-unaware!
+export component AdvancedRawConfigCard inherits VerticalLayout {
+    spacing: Theme.space-md;
+
+    // 1. Raw Config List & Editor
+    Rectangle {
+        border-radius: Theme.radius-card;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        background: Theme.card-surface;
+
+        VerticalLayout {
+            padding: Theme.space-lg;
+            spacing: Theme.space-sm;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: I18n.t("原始配置", "Raw Config");
+                    font-size: 14px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center;
+                }
+                if WorkspaceState.raw-config-active : NexusButton {
+                    btn-height: 28px;
+                    warn: true;
+                    label: I18n.t("退出原始模式", "Exit Raw");
+                    clicked => { WorkspaceState.deactivate-raw-config(); }
+                }
+                NexusButton {
+                    btn-height: 28px;
+                    label: I18n.t("新建", "New");
+                    clicked => {
+                        WorkspaceState.raw-edit-id = "";
+                        WorkspaceState.raw-edit-name = "";
+                        WorkspaceState.raw-edit-override-dns = false;
+                        WorkspaceState.raw-edit-kdl = "";
+                    }
+                }
+            }
+
+            for rc in WorkspaceState.raw-configs : Rectangle {
+                height: 40px;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: rc.active ? Theme.warn-border : Theme.well-border;
+                background: rc.active ? Theme.warn-bg : Theme.well-bg;
+
+                HorizontalLayout {
+                    padding-left: 10px; padding-right: 8px; spacing: 8px;
+
+                    Text {
+                        horizontal-stretch: 1; min-width: 0px;
+                        text: rc.name + " · \{rc.line-count}L";
+                        font-size: 12px; font-weight: rc.active ? 700 : 500;
+                        color: Theme.text-primary; vertical-alignment: center; overflow: elide;
+                    }
+
+                    if !rc.active : NexusButton {
+                        btn-height: 24px;
+                        label: I18n.t("启用", "Use");
+                        clicked => { WorkspaceState.activate-raw-config(rc.id); }
+                    }
+                    if rc.active : NexusButton {
+                        btn-height: 24px;
+                        warn: true;
+                        label: I18n.t("退出", "Exit");
+                        clicked => { WorkspaceState.deactivate-raw-config(); }
+                    }
+                    IconActionButton {
+                        size: 24px; icon: @image-url("../icons/edit.svg"); label: I18n.t("编辑", "Edit");
+                        clicked => { WorkspaceState.edit-raw-config(rc.id); }
+                    }
+                    IconActionButton {
+                        size: 24px; icon: @image-url("../icons/trash.svg"); label: I18n.t("删除", "Delete"); danger: true;
+                        clicked => { WorkspaceState.delete-raw-config(rc.id); }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.hairline-subtle; }
+
+            HorizontalLayout {
+                spacing: 8px;
+                NexusInput {
+                    horizontal-stretch: 1;
+                    text <=> WorkspaceState.raw-edit-name;
+                    placeholder-text: I18n.t("配置名称", "Config name");
+                }
+                NexusSwitch {
+                    text: I18n.t("覆盖 DNS", "Override DNS");
+                    checked <=> WorkspaceState.raw-edit-override-dns;
+                }
+                NexusButton {
+                    btn-height: 30px; primary: true;
+                    label: I18n.t("保存", "Save");
+                    clicked => { WorkspaceState.save-raw-config(); }
+                }
+            }
+
+            Rectangle {
+                height: 150px;
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: Theme.well-border;
+                background: Theme.well-bg;
+                TextEdit {
+                    width: 100%; height: 100%;
+                    text <=> WorkspaceState.raw-edit-kdl;
+                    font-size: 12px;
+                }
+            }
+        }
+    }
+
+    // 2. Portable Backup Export / Import
+    Rectangle {
+        border-radius: Theme.radius-card;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        background: Theme.card-surface;
+
+        VerticalLayout {
+            padding: Theme.space-lg;
+            spacing: Theme.space-sm;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: I18n.t("工作区备份", "Workspace Backup");
+                    font-size: 14px; font-weight: 700; color: Theme.text-primary; vertical-alignment: center;
+                }
+                NexusButton {
+                    btn-height: 28px;
+                    label: I18n.t("导出", "Export");
+                    clicked => { WorkspaceState.export-portable-workspace(); }
+                }
+                NexusButton {
+                    btn-height: 28px;
+                    label: I18n.t("导入", "Import");
+                    clicked => { WorkspaceState.import-portable-workspace(); }
+                }
+            }
+
+            if WorkspaceState.portable-status != "" : Text {
+                text: WorkspaceState.portable-status;
+                font-size: 11.5px;
+                color: WorkspaceState.portable-status-ok ? Theme.success-fg : Theme.error-fg;
+                overflow: elide;
+            }
+        }
+    }
+}

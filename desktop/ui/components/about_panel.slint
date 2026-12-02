@@ -7,7 +7,9 @@ import { WorkspaceState } from "../workspace_state.slint";
 import { NexusVScrollBar, SlidingSegmentBar } from "nexus_primitives.slint";
 import { ThemeStudioCard } from "theme_studio_card.slint";
 import { TraySettingsCard } from "tray_settings_card.slint";
+import { StorageSettingsCard } from "storage_settings_card.slint";
 import { ShortcutsCard } from "shortcuts_card.slint";
+import { AdvancedRawConfigCard } from "advanced_raw_config_card.slint";
 
 component SpecRow inherits VerticalLayout {
     in property <string> label;
@@ -73,7 +75,7 @@ component AboutIdentityCard inherits Rectangle {
             VerticalLayout {
                 horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 3px;
                 Text { text: "Nexus"; font-size: 20px; font-weight: 800; letter-spacing: 0.2px; color: Theme.text-primary; }
-                Text { text: I18n.t("高性能跨平台网络代理客户端", "High-performance cross-platform proxy client"); font-size: 12px; color: Theme.text-secondary; overflow: elide; }
+                Text { text: I18n.t("跨平台代理客户端", "Cross-platform proxy"); font-size: 12px; color: Theme.text-secondary; overflow: elide; }
             }
         }
 
@@ -182,10 +184,17 @@ export component AboutPanel inherits VerticalLayout {
 
         SlidingSegmentBar {
             horizontal-stretch: root.is-compact ? 1 : 0;
-            preferred-width: 340px;
-            max-width: root.is-compact ? 9999px : 360px;
+            preferred-width: 480px;
+            max-width: root.is-compact ? 9999px : 520px;
             bar-height: 32px;
-            options: [I18n.t("外观", "Appearance"), I18n.t("系统", "System"), I18n.t("快捷键", "Shortcuts"), I18n.t("关于", "About")];
+            options: [
+                I18n.t("外观", "Appearance"),
+                I18n.t("系统", "System"),
+                I18n.t("存储", "Storage"),
+                I18n.t("快捷键", "Shortcuts"),
+                I18n.t("高级", "Advanced"),
+                I18n.t("关于", "About"),
+            ];
             current-index: root.active-subtab;
             selected(idx) => {
                 root.active-subtab = idx;
@@ -238,11 +247,15 @@ export component AboutPanel inherits VerticalLayout {
                     revoke-tun-privilege => { root.revoke-tun-privilege(); }
                 }
 
-                if root.active-subtab == 2 : ShortcutsCard {
+                if root.active-subtab == 2 : StorageSettingsCard {}
+
+                if root.active-subtab == 3 : ShortcutsCard {
                     window-width: root.window-width;
                 }
 
-                if root.active-subtab == 3 && root.about-two-col : HorizontalLayout {
+                if root.active-subtab == 4 : AdvancedRawConfigCard {}
+
+                if root.active-subtab == 5 && root.about-two-col : HorizontalLayout {
                     vertical-stretch: 0;
                     spacing: Theme.space-md;
                     AboutIdentityCard { horizontal-stretch: 1; preferred-width: 0px; min-width: 0px; }
@@ -252,7 +265,7 @@ export component AboutPanel inherits VerticalLayout {
                     }
                 }
 
-                if root.active-subtab == 3 && !root.about-two-col : VerticalLayout {
+                if root.active-subtab == 5 && !root.about-two-col : VerticalLayout {
                     vertical-stretch: 0;
                     spacing: Theme.space-md;
                     AboutIdentityCard {}

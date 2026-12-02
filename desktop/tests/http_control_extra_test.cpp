@@ -149,14 +149,17 @@ namespace {
 }
 
 auto main() -> int {
-    // 1. Extended outbounds JSON with ewma_ms, last_status, breaker_open
+    // 1. Extended outbounds/groups JSON with display_name, selected_display_name, ewma_ms, last_status, breaker_open
     {
         auto groups = desktop::parse_outbounds_json(
-            R"({"groups":[{"name":"proxy","mode":"url-test","selected":"hk-01","override":true,"members":[)"
-            R"({"name":"hk-01","state":"healthy","latency_ms":34,"ewma_ms":41,"last_status":204},)"
-            R"({"name":"jp-01","state":"timeout","latency_ms":0,"last_status":503,"breaker_open":true}]}]})");
+            R"({"groups":[{"name":"proxy","display_name":"Proxy","mode":"url-test","selected":"ob_hk_01_12345678","selected_display_name":"HK Edge 01","override":true,"members":[)"
+            R"({"name":"ob_hk_01_12345678","display_name":"HK Edge 01","state":"healthy","latency_ms":34,"ewma_ms":41,"last_status":204},)"
+            R"({"name":"ob_jp_01_87654321","state":"timeout","latency_ms":0,"last_status":503,"breaker_open":true}]}]})");
         check(groups.size() == 1, "parse_outbounds_json 1 group");
+        check(groups[0].label() == "Proxy" && groups[0].selected_label() == "HK Edge 01", "group display_name & selected_display_name");
         check(groups[0].members.size() == 2, "parse_outbounds_json 2 members");
+        check(groups[0].members[0].label() == "HK Edge 01" && groups[0].members[1].label() == "ob_jp_01_87654321",
+              "member display_name & tag fallback");
         check(groups[0].members[0].ewma_ms == 41, "ewma_ms parsed");
         check(groups[0].members[0].last_status == 204, "last_status parsed");
         check(!groups[0].members[0].breaker_open, "breaker_open false default");
@@ -164,14 +167,28 @@ auto main() -> int {
         check(groups[0].members[1].last_status == 503, "failed member last_status parsed");
     }
 
-    // 2. Live rules JSON parser
+    // 2. Live rules, connections, mode & events JSON parsers (with display_name + tag fallback)
     {
         auto rules = desktop::parse_rules_json(
-            R"({"rules":[{"index":0,"type":"domain-suffix","action":"route","target":"proxy","summary":"example.com -> proxy"},)"
+            R"({"rules":[{"index":0,"type":"domain-suffix","action":"route","target":"grp_ai_12345678","target_display_name":"AI Group","summary":"openai.com -> AI Group"},)"
             R"({"index":1,"type":"ip-is-private","action":"direct","target":"direct","summary":"private -> direct"}]})");
         check(rules.size() == 2, "parse_rules_json count");
-        check(rules[0].type == "domain-suffix" && rules[0].target == "proxy", "parse_rules_json row 0");
-        check(rules[1].index == 1 && rules[1].action == "direct", "parse_rules_json row 1");
+        check(rules[0].type == "domain-suffix" && rules[0].target == "grp_ai_12345678" && rules[0].target_label() == "AI Group",
+              "parse_rules_json target_display_name");
+        check(rules[1].index == 1 && rules[1].target_label() == "direct", "parse_rules_json fallback target");
+
+        auto conns = desktop::parse_connections_json(
+            R"({"connections":[{"id":7,"inbound":"mixed-in","protocol":"tcp","source":"127.0.0.1:5000","target":"example.com:443","outbound":"ob_hk_12345678","outbound_display_name":"HK Edge"}]})");
+        check(conns.size() == 1 && conns[0].outbound == "ob_hk_12345678" && conns[0].outbound_label() == "HK Edge",
+              "parse_connections_json outbound_display_name");
+
+        auto mode = desktop::parse_mode_json(R"({"mode":"global","outbound":"ob_hk_12345678","outbound_display_name":"HK Edge"})");
+        check(mode.mode == "global" && mode.outbound_label() == "HK Edge", "parse_mode_json outbound_display_name");
+
+        auto ev = desktop::parse_events_json(
+            R"({"next":12,"latest":12,"gap":false,"events":[{"id":12,"event":"selector-changed","control_generation":9}]})");
+        check(ev.latest == 12 && ev.events.size() == 1 && ev.events[0].event == "selector-changed" && ev.events[0].control_generation == 9,
+              "parse_events_json selector-changed");
     }
 
     // 3. Live DNS query JSON parser (NOERROR + error payload)
@@ -393,13 +410,14 @@ auto main() -> int {
         check(saw_domain_payload, "set_log_level forwarded domain field");
     }
 
-    // 7. Extended WorkspaceDocument JSON round-trip (h2mux, min_streams, WS early data, TLS fragment/ECH, interrupt_exist_connections, auto_detect_interface, find_process)
+    // 7. Extended WorkspaceDocument v2 JSON round-trip (h2mux, WS early data, TLS fragment/ECH, detour, groups, routing_schemes, raw_configs)
     {
         auto doc = desktop::make_default_workspace();
-        desktop::WorkspaceProfileItem node{};
+        desktop::OutboundItem node{};
         node.id = "ext-node";
-        node.remarks = "Extended Node";
-        node.kind = "node";
+        node.tag = desktop::make_outbound_tag(node.id);
+        node.name = "Extended Node";
+        node.kind = "protocol";
         node.node.protocol = "vless";
         node.node.server = "edge.example.net";
         node.node.port = 443;
@@ -418,37 +436,39 @@ auto main() -> int {
         node.node.multiplex.enabled = true;
         node.node.multiplex.protocol = "h2mux";
         node.node.multiplex.max_connections = 4;
-        node.node.multiplex.min_streams = 2;
         node.node.multiplex.padding = true;
-        doc.profiles.push_back(std::move(node));
+        doc.outbounds.push_back(std::move(node));
 
-        desktop::WorkspaceProfileItem grp{};
+        desktop::GroupItem grp{};
         grp.id = "ext-grp";
-        grp.kind = "policy_group";
-        grp.policy_group.strategy = "url-test";
-        grp.policy_group.member_ids = {"ext-node"};
-        grp.policy_group.interrupt_exist_connections = true;
-        doc.profiles.push_back(std::move(grp));
+        grp.tag = desktop::make_group_tag(grp.id);
+        grp.name = "Auto Pool";
+        grp.mode = "url-test";
+        grp.static_members = {"ext-node"};
+        grp.interrupt_exist_connections = true;
+        doc.groups.push_back(std::move(grp));
 
-        doc.routing_profiles.front().auto_detect_interface = true;
-        doc.routing_profiles.front().find_process = true;
-        doc.routing_profiles.front().rules.push_back({
-            .id = "r-frag", .domains = {"frag.example.com"}, .tls_fragment = true,
+        doc.routing_schemes.front().rules.push_back({
+            .id = "r-frag", .target = "ext-grp", .domains = {"frag.example.com"}, .tls_fragment = true,
         });
+        doc.dns.simple.remote_detour_target = "ext-grp";
+        doc.raw_configs.push_back({.id = "raw-1", .name = "Lab KDL", .override_dns = true, .kdl = "schema-version 2\n"});
 
         auto json = desktop::workspace_to_json(doc);
         auto parsed = desktop::workspace_from_json(json);
-        check(parsed.has_value(), "workspace_from_json extended round-trip");
+        check(parsed.has_value() && parsed->schema_version == 2, "workspace_from_json v2 extended round-trip");
         if (parsed) {
-            auto const& pn = parsed->profiles.front().node;
+            auto const& pn = parsed->outbounds.front().node;
             check(pn.tls.fragment && pn.tls.record_fragment && pn.tls.ech_query_server_name == "public.example.net", "TLS fragment/ECH round-trip");
             check(pn.transport.max_early_data == 2048 && pn.transport.early_data_header_name == "Sec-WebSocket-Protocol", "WS early-data round-trip");
             check(pn.transport.grpc_idle_timeout_ms == 15000 && pn.transport.grpc_ping_timeout_ms == 5000 && pn.transport.grpc_permit_without_stream, "gRPC keepalive round-trip");
-            check(pn.multiplex.enabled && pn.multiplex.protocol == "h2mux" && pn.multiplex.max_connections == 4 && pn.multiplex.min_streams == 2 && pn.multiplex.padding, "h2mux round-trip");
-            check(parsed->profiles[1].policy_group.interrupt_exist_connections, "interrupt_exist_connections round-trip");
-            auto const& rp = parsed->routing_profiles.front();
-            check(rp.auto_detect_interface && rp.find_process, "auto_detect_interface & find_process round-trip");
-            check(!rp.rules.empty() && rp.rules.back().tls_fragment, "RoutingRule tls_fragment round-trip");
+            check(pn.multiplex.enabled && pn.multiplex.protocol == "h2mux" && pn.multiplex.max_connections == 4 && pn.multiplex.padding, "h2mux round-trip");
+            auto const* g = desktop::find_group(*parsed, "ext-grp");
+            check(g && g->interrupt_exist_connections && g->static_members.size() == 1, "GroupItem interrupt_exist_connections round-trip");
+            auto const& rs = parsed->routing_schemes.front();
+            check(!rs.rules.empty() && rs.rules.back().tls_fragment && rs.rules.back().target == "ext-grp", "RoutingRule v2 round-trip");
+            check(parsed->dns.simple.remote_detour_target == "ext-grp", "DNS remote_detour_target round-trip");
+            check(parsed->raw_configs.size() == 1 && parsed->raw_configs[0].override_dns, "RawConfigItem round-trip");
         }
     }
 

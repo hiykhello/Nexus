@@ -13,18 +13,6 @@ namespace desktop_ui_helpers {
         return ui.global<nexus_ui::I18n>().get_is_en();
     }
 
-    inline auto resolve_core_binary(char const* argv0) -> std::filesystem::path {
-        if (char const* env_bin = std::getenv("NEXUS_CORE_BIN"); env_bin && *env_bin) {
-            return std::filesystem::path(env_bin);
-        }
-        return std::filesystem::path(argv0).parent_path() /
-#ifdef _WIN32
-            "nexus.exe";
-#else
-            "nexus";
-#endif
-    }
-
     inline auto apply_prefs_to_ui(nexus_ui::AppWindow& ui, desktop::UiPrefs const& p, std::string const& sys_locale) -> void {
         auto const& i18n = ui.global<nexus_ui::I18n>();
         i18n.set_system_locale(slint::SharedString(sys_locale));
@@ -62,16 +50,18 @@ namespace desktop_ui_helpers {
     inline auto capture_prefs_from_ui(nexus_ui::AppWindow const& ui) -> desktop::UiPrefs {
         desktop::UiPrefs p{};
         auto lang = ui.global<nexus_ui::I18n>().get_preference();
-        p.language = lang == nexus_ui::LanguagePreference::ZhCn ? "zh-cn" : lang == nexus_ui::LanguagePreference::EnUs ? "en-us" : "system";
+        p.language = lang == nexus_ui::LanguagePreference::ZhCn ? "zh-cn"
+            : lang == nexus_ui::LanguagePreference::EnUs ? "en-us" : "system";
         auto const& theme = ui.global<nexus_ui::Theme>();
         auto pref = theme.get_preference();
         p.theme_preference = pref == nexus_ui::ThemePreference::Paper ? "paper"
             : pref == nexus_ui::ThemePreference::Obsidian ? "obsidian"
-            : pref == nexus_ui::ThemePreference::Amber ? "amber"
-            : "system";
+            : pref == nexus_ui::ThemePreference::Amber ? "amber" : "system";
         auto accent = theme.get_accent_preset();
-        p.accent_preset = accent == nexus_ui::AccentPreset::Emerald ? "emerald" : accent == nexus_ui::AccentPreset::Violet ? "violet"
-            : accent == nexus_ui::AccentPreset::Amber ? "amber" : accent == nexus_ui::AccentPreset::Rose ? "rose" : "ocean";
+        p.accent_preset = accent == nexus_ui::AccentPreset::Emerald ? "emerald"
+            : accent == nexus_ui::AccentPreset::Violet ? "violet"
+            : accent == nexus_ui::AccentPreset::Amber ? "amber"
+            : accent == nexus_ui::AccentPreset::Rose ? "rose" : "ocean";
         p.blur_enabled = theme.get_blur_enabled();
         p.window_opacity = std::clamp(theme.get_window_opacity(), 0.40f, 1.0f);
         p.outbound_mode = std::string(ui.get_outbound_mode());
@@ -139,8 +129,7 @@ namespace desktop_ui_helpers {
                 bool const blur_on = theme.get_blur_enabled();
                 float const win_op = std::clamp(theme.get_window_opacity(), 0.40f, 1.0f);
                 float const eff_op = (blur_on && win_op > 0.96f) ? 0.88f : win_op;
-                bool const en = desktop::should_enable_native_blur(blur_on, eff_op);
-                blur->sync(en, sz.width, sz.height, theme.get_dark());
+                blur->sync(desktop::should_enable_native_blur(blur_on, eff_op), sz.width, sz.height, theme.get_dark());
             } else if (state == slint::RenderingState::RenderingTeardown) {
                 *attempted = false;
                 blur->detach();
@@ -149,7 +138,7 @@ namespace desktop_ui_helpers {
     }
 
     inline auto is_failed_node_state(std::string_view st) -> bool {
-        return st == "timeout" || st == "unreachable" || st == "error" || st == "failed";
+        return st == "timeout" || st == "unreachable" || st == "error" || st == "failed" || st == "unhealthy";
     }
 
     inline auto effective_node_latency(desktop::OutboundMemberSnapshot const& m) -> int {
@@ -170,11 +159,11 @@ namespace desktop_ui_helpers {
         for (auto const& g : groups) {
             if (g.tag == active_tag) { grp = &g; break; }
         }
-        std::string node = grp->active;
+        std::string node(grp->selected_label());
         int lat = -1;
         for (auto const& m : grp->members) {
-            if (m.name == grp->active || (node.empty() && m.selected)) {
-                node = m.name;
+            if (m.name == grp->active || (grp->active.empty() && m.selected)) {
+                node = std::string(m.label());
                 lat = effective_node_latency(m);
                 break;
             }
@@ -258,10 +247,14 @@ namespace desktop_ui_helpers {
         ui.set_core_uptime(slint::SharedString(""));
         ui.set_core_memory_text(slint::SharedString("--"));
         ui.set_active_sessions(0);
-        ui.set_upload_rate(slint::SharedString("0.0 KB/s")); ui.set_download_rate(slint::SharedString("0.0 KB/s"));
-        ui.set_upload_total(slint::SharedString("0 B")); ui.set_download_total(slint::SharedString("0 B"));
-        ui.set_down_speed_value(slint::SharedString("0.0")); ui.set_down_speed_unit(slint::SharedString("KB/s"));
-        ui.set_up_speed_value(slint::SharedString("0.0")); ui.set_up_speed_unit(slint::SharedString("KB/s"));
+        ui.set_upload_rate(slint::SharedString("0.0 KB/s"));
+        ui.set_download_rate(slint::SharedString("0.0 KB/s"));
+        ui.set_upload_total(slint::SharedString("0 B"));
+        ui.set_download_total(slint::SharedString("0 B"));
+        ui.set_down_speed_value(slint::SharedString("0.0"));
+        ui.set_down_speed_unit(slint::SharedString("KB/s"));
+        ui.set_up_speed_value(slint::SharedString("0.0"));
+        ui.set_up_speed_unit(slint::SharedString("KB/s"));
         auto const& wave = ui.global<nexus_ui::TelemetryWaveState>();
         wave.set_rx_area(slint::SharedString(""));
         wave.set_rx_line(slint::SharedString(""));
@@ -296,8 +289,10 @@ namespace desktop_ui_helpers {
             }
             ui_groups.push_back({
                 slint::SharedString(g.tag),
+                slint::SharedString(g.label()),
                 slint::SharedString(g.mode),
                 slint::SharedString(g.active),
+                slint::SharedString(g.selected_label()),
                 !g.manual_override,
                 active_lat,
                 static_cast<int>(g.members.size()),
@@ -307,25 +302,37 @@ namespace desktop_ui_helpers {
         auto group_pins = extract_group_pins(active_tag, pinned_members);
         std::vector<nexus_ui::OutboundMemberItem> ui_members;
         bool active_auto = false;
-        int healthy_cnt = 0;
-        int total_cnt = 0;
+        int healthy_cnt = 0, total_cnt = 0;
+        std::string sel_name = active_tag, sel_mode = "selector";
         GroupLatencySpectrum spec{};
         for (auto const& g : cached_groups) {
-            if (g.tag == active_tag) {
-                active_auto = !g.manual_override;
-                total_cnt = static_cast<int>(g.members.size());
-                spec = compute_group_latency_spectrum(g.members);
-                ui_members.reserve(g.members.size());
-                for (auto const& m : g.members) {
-                    if (m.latency_ms > 0) ++healthy_cnt;
-                    ui_members.push_back({slint::SharedString(m.name), slint::SharedString(m.state),
-                                          static_cast<int>(m.latency_ms), static_cast<int>(m.ewma_ms), m.breaker_open,
-                                          m.selected, m.overridden, group_pins.contains(m.name)});
-                }
-                break;
+            if (g.tag != active_tag) continue;
+            active_auto = !g.manual_override;
+            total_cnt = static_cast<int>(g.members.size());
+            sel_name = std::string(g.label());
+            sel_mode = g.mode.empty() ? "selector" : g.mode;
+            spec = compute_group_latency_spectrum(g.members);
+            ui_members.reserve(g.members.size());
+            for (auto const& m : g.members) {
+                if (m.latency_ms > 0) ++healthy_cnt;
+                ui_members.push_back({
+                    slint::SharedString(m.name),
+                    slint::SharedString(m.label()),
+                    slint::SharedString(m.state),
+                    static_cast<int>(m.latency_ms),
+                    static_cast<int>(m.ewma_ms),
+                    m.breaker_open,
+                    m.selected,
+                    m.overridden,
+                    group_pins.contains(m.name),
+                });
             }
+            break;
         }
         ui.set_selected_group(slint::SharedString(active_tag));
+        ui.set_selected_group_name(slint::SharedString(sel_name));
+        ui.set_selected_group_mode(slint::SharedString(sel_mode));
+        ui.set_selected_group_canonical(active_tag == "proxy");
         ui.set_active_group_auto(active_auto);
         ui.set_active_group_healthy(healthy_cnt);
         ui.set_active_group_total(total_cnt);
@@ -346,10 +353,10 @@ namespace desktop_ui_helpers {
         std::vector<desktop::OutboundGroupSnapshot> const& cached_groups,
         std::unordered_set<std::string> const& pinned_members,
         desktop::WorkspaceDocument const& workspace_doc,
-        std::string_view active_profile_id,
+        std::string_view active_outbound_id,
         bool window_visible) -> void {
         tray.update_snapshot(build_tray_snapshot(
-            ui, supervisor, cached_groups, pinned_members, workspace_doc, active_profile_id,
+            ui, supervisor, cached_groups, pinned_members, workspace_doc, active_outbound_id,
             read_inbounds_from_ui(ui), window_visible, is_en_ui(ui)));
         ui.set_tray_native_active(tray.native_backend_active());
     }
@@ -365,25 +372,31 @@ namespace desktop_ui_helpers {
         std::atomic<bool>& in_flight,
         bool refresh_groups_too,
         std::function<void()> on_tray_sync = {},
-        std::function<void(std::uint64_t, std::uint64_t)> on_traffic_totals = {}) -> void {
+        std::function<void(std::uint64_t, std::uint64_t)> on_traffic_totals = {},
+        std::function<void(std::vector<desktop::OutboundGroupSnapshot> const&, std::optional<desktop::ModeSnapshot> const&)> on_groups_synced = {}) -> void {
         if (in_flight.exchange(true, std::memory_order_acq_rel)) return;
         bool posted = worker.post([&, weak_ui, refresh_groups_too,
                                    on_tray_sync = std::move(on_tray_sync),
-                                   on_traffic_totals = std::move(on_traffic_totals)]() mutable {
+                                   on_traffic_totals = std::move(on_traffic_totals),
+                                   on_groups_synced = std::move(on_groups_synced)]() mutable {
             std::optional<desktop::MetricsSnapshot> m;
             if (auto st = http_ctrl.status(); st.ok) m = desktop::parse_status_metrics_json(st.body);
             if (!m) {
                 if (auto mr = http_ctrl.metrics(); mr.ok) m = desktop::parse_openmetrics_summary(mr.body);
             }
             std::optional<std::vector<desktop::OutboundGroupSnapshot>> grp_snap;
+            std::optional<desktop::ModeSnapshot> mode_snap;
             if (refresh_groups_too) {
-                if (auto gr = http_ctrl.outbounds(); gr.ok) grp_snap = desktop::parse_outbounds_json(gr.body);
+                if (auto gr = http_ctrl.groups(); gr.ok) grp_snap = desktop::parse_outbounds_json(gr.body);
+                if (auto md = http_ctrl.mode(); md.ok) mode_snap = desktop::parse_mode_json(md.body);
             }
             in_flight.store(false, std::memory_order_release);
             if (!m && !grp_snap) return;
-            on_ui_thread(weak_ui, [&cached_groups, &pinned_members, &member_models, &rate_tracker, m = std::move(m), grp_snap = std::move(grp_snap),
+            on_ui_thread(weak_ui, [&cached_groups, &pinned_members, &member_models, &rate_tracker,
+                                   m = std::move(m), grp_snap = std::move(grp_snap), mode_snap = std::move(mode_snap),
                                    on_tray_sync = std::move(on_tray_sync),
-                                   on_traffic_totals = std::move(on_traffic_totals)](auto& s) mutable {
+                                   on_traffic_totals = std::move(on_traffic_totals),
+                                   on_groups_synced = std::move(on_groups_synced)](auto& s) mutable {
                 bool health_changed = false;
                 if (m) {
                     auto const& cs = s->template global<nexus_ui::ControlInspectState>();
@@ -395,9 +408,14 @@ namespace desktop_ui_helpers {
                     health_changed = (prev_deg != next_deg);
                     if (on_traffic_totals) on_traffic_totals(m->upload_bytes, m->download_bytes);
                 }
+                if (mode_snap && !mode_snap->mode.empty()) {
+                    s->set_outbound_mode(slint::SharedString(mode_snap->mode));
+                }
                 if (grp_snap) {
                     push_group_snapshot_to_ui(*s, cached_groups, std::move(*grp_snap), std::string(s->get_selected_group()),
-                                              member_models, std::string_view(s->get_member_filter()), std::string_view(s->get_member_sort()), &pinned_members);
+                                              member_models, std::string_view(s->get_member_filter()),
+                                              std::string_view(s->get_member_sort()), &pinned_members);
+                    if (on_groups_synced) on_groups_synced(cached_groups, mode_snap);
                 }
                 if (on_tray_sync && (grp_snap || health_changed || (m && s->get_tray_show_speed()))) on_tray_sync();
             });

@@ -1,4 +1,5 @@
 #ifndef _WIN32
+#include <cstdio>
 #include <cstddef>
 #include <cstring>
 #include <netinet/in.h>
@@ -260,10 +261,14 @@ namespace {
             cf << std::format(
                 "schema-version 1\nrole \"client\"\n"
                 "control socket=\"{}\" http-listen=\"127.0.0.1:{}\" bearer-token-file=\"{}\" metrics=#true\n"
-                "inbound \"local\" type=\"socks5\" {{ listen host=\"127.0.0.1\" port={}; authentication \"none\"; }}\n"
-                "outbound \"direct\" type=\"direct\"\n"
-                "outbound \"alt\" type=\"socks5\" {{ server host=\"127.0.0.1\" port=18081; }}\n"
-                "outbound \"proxy\" type=\"selector\" {{ member \"direct\"; member \"alt\"; selected \"direct\"; }}\n"
+                "inbounds {{\n"
+                "  inbound \"local\" type=\"socks5\" {{ listen host=\"127.0.0.1\" port={}; authentication \"none\"; }}\n"
+                "}}\n"
+                "outbounds {{\n"
+                "  outbound \"direct\" type=\"direct\"\n"
+                "  outbound \"alt\" type=\"socks5\" {{ server host=\"127.0.0.1\" port=18081; }}\n"
+                "  outbound \"proxy\" type=\"selector\" {{ member \"direct\"; member \"alt\"; selected \"direct\"; }}\n"
+                "}}\n"
                 "routing {{ final \"proxy\"; }}\n",
                 sock_path, http_port, token_path.string(), socks_port);
         }
@@ -273,6 +278,21 @@ namespace {
         expect(val.ok, "live CoreSupervisor::validate_config: " + val.message);
         auto exp_ok = sup.explain_rule(cfg_path, "local", "tcp", "example.com:443", "resolved-ip=93.184.216.34 --expect-outbound=direct");
         expect(exp_ok.ok && exp_ok.message.contains("outbound=direct"), "live CoreSupervisor::explain_rule: " + exp_ok.message);
+        // Check whether the provided Core binary was built with control-http before starting the HTTP control test.
+        bool has_http_ctrl = false;
+        if (FILE* fp = ::popen((std::string("\"") + bin + "\" version --json 2>/dev/null").c_str(), "r")) {
+            std::string ver;
+            char b[256];
+            while (std::size_t n = std::fread(b, 1, sizeof(b), fp)) ver.append(b, n);
+            ::pclose(fp);
+            has_http_ctrl = ver.contains("\"control-http\"");
+        }
+        if (!has_http_ctrl) {
+            std::error_code ec;
+            std::filesystem::remove_all(tmp, ec);
+            std::println("Desktop C++26 live validate/explain PASSED (skipping HTTP control: binary lacks control-http feature)");
+            return;
+        }
         expect(sup.start(cfg_path), "live CoreSupervisor::start");
 
         desktop::HttpControlClient unauth("127.0.0.1", http_port);

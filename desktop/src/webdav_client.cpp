@@ -32,15 +32,26 @@ import std;
 
 namespace desktop {
     namespace {
-        auto resolve_remote_envelope_urls(std::string_view validated_url) -> std::pair<std::string, std::string> {
+        struct RemoteEnvelopeUrls {
+            std::string dir_url;
+            std::string primary_url;
+            std::string fallback_v1_url;
+        };
+
+        auto resolve_remote_envelope_urls(std::string_view validated_url) -> RemoteEnvelopeUrls {
             auto q = validated_url.find_first_of("?#");
             std::string base(q == std::string_view::npos ? validated_url : validated_url.substr(0, q));
             if (base.ends_with(".enc")) {
                 auto slash = base.rfind('/');
-                return {slash != std::string::npos ? base.substr(0, slash + 1) : std::string{}, base};
+                std::string dir = (slash != std::string::npos) ? base.substr(0, slash + 1) : std::string{};
+                std::string fallback;
+                if (base.ends_with("nexus-workspace-v2.enc") && !dir.empty()) {
+                    fallback = dir + "nexus-workspace-v1.enc";
+                }
+                return {std::move(dir), std::move(base), std::move(fallback)};
             }
             if (!base.ends_with('/')) base.push_back('/');
-            return {base, base + "nexus-workspace-v1.enc"};
+            return {base, base + "nexus-workspace-v2.enc", base + "nexus-workspace-v1.enc"};
         }
 
         auto prune_old_backups(std::filesystem::path const& backups_dir, std::size_t max_keep) -> void {
@@ -162,7 +173,9 @@ namespace desktop {
         WebDavSyncOutcome out{};
         auto vurl = validate_webdav_url(cfg.url);
         if (!vurl) { out.message = vurl.error(); return out; }
-        auto [dir_url, file_url] = resolve_remote_envelope_urls(*vurl);
+        auto urls = resolve_remote_envelope_urls(*vurl);
+        auto const& dir_url = urls.dir_url;
+        auto const& file_url = urls.primary_url;
 
         auto head = webdav_request("HEAD", file_url, cfg.username, cfg.password);
         if (!head.transport_ok) { out.message = head.error.empty() ? "WebDAV HEAD failed" : head.error; return out; }
@@ -248,10 +261,17 @@ namespace desktop {
         WebDavSyncOutcome out{};
         auto vurl = validate_webdav_url(cfg.url);
         if (!vurl) { out.message = vurl.error(); return out; }
-        auto [_, file_url] = resolve_remote_envelope_urls(*vurl);
-
-        auto get = webdav_request("GET", file_url, cfg.username, cfg.password);
+        auto urls = resolve_remote_envelope_urls(*vurl);
+        auto get = webdav_request("GET", urls.primary_url, cfg.username, cfg.password);
         if (!get.transport_ok) { out.message = get.error.empty() ? "WebDAV GET failed" : get.error; return out; }
+        if (get.status_code == 404 && !urls.fallback_v1_url.empty()) {
+            // One-time read-only fallback to nexus-workspace-v1.enc (never modifies v1.enc!)
+            auto fb = webdav_request("GET", urls.fallback_v1_url, cfg.username, cfg.password);
+            if (fb.transport_ok && fb.status_code >= 200 && fb.status_code < 300) {
+                get = std::move(fb);
+                out.used_v1_fallback = true;
+            }
+        }
         if (get.status_code == 404) { out.status = WebDavSyncStatus::not_found; out.message = "No remote snapshot found"; return out; }
         if (get.status_code < 200 || get.status_code >= 300) {
             out.message = std::format("WebDAV GET failed (HTTP {})", get.status_code);

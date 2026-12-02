@@ -60,6 +60,8 @@ namespace desktop {
         bool last_start_cancelled = false;
         std::string last_error;
         std::filesystem::path startup_log;
+        std::filesystem::path data_dir;
+        std::filesystem::path log_dir;
 #ifdef _WIN32
         HANDLE process = nullptr;
         HANDLE job = nullptr;
@@ -102,6 +104,18 @@ namespace desktop {
 
     auto CoreSupervisor::binary_path(this CoreSupervisor const& self) noexcept -> std::filesystem::path const& {
         return self.binary_;
+    }
+
+    auto CoreSupervisor::set_binary_path(this CoreSupervisor& self, std::filesystem::path binary) -> void {
+        std::unique_lock lifecycle_lock(self.impl_->lifecycle_mu);
+        self.binary_ = std::move(binary);
+    }
+
+    auto CoreSupervisor::set_runtime_dirs(
+        this CoreSupervisor& self, std::filesystem::path data_dir, std::filesystem::path log_dir) -> void {
+        std::scoped_lock lk(self.impl_->state_mu);
+        self.impl_->data_dir = std::move(data_dir);
+        self.impl_->log_dir = std::move(log_dir);
     }
 
     auto CoreSupervisor::running(this CoreSupervisor const& self) noexcept -> bool {
@@ -240,11 +254,21 @@ namespace desktop {
             return false;
         }
 
-        auto workdir = config_path.parent_path();
+        std::filesystem::path workdir = !opts.data_dir.empty() ? opts.data_dir : [&] {
+            std::scoped_lock lk(self.impl_->state_mu);
+            return !self.impl_->data_dir.empty() ? self.impl_->data_dir : config_path.parent_path();
+        }();
+        std::filesystem::path log_dir = !opts.log_dir.empty() ? opts.log_dir : [&] {
+            std::scoped_lock lk(self.impl_->state_mu);
+            return self.impl_->log_dir;
+        }();
         std::error_code dir_ec;
         bool has_dir = !workdir.empty() && std::filesystem::is_directory(workdir, dir_ec);
         std::filesystem::path log_path;
-        if (has_dir) {
+        if (!log_dir.empty()) {
+            std::filesystem::create_directories(log_dir, dir_ec);
+            log_path = log_dir / "core-run.log";
+        } else if (has_dir) {
             log_path = workdir / ".core-run.log";
         } else {
             std::error_code tmp_ec;
