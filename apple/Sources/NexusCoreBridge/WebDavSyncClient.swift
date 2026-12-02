@@ -171,8 +171,36 @@ public actor WebDavSyncClient {
         ownedSession?.finishTasksAndInvalidate()
     }
 
+    private static func percentDecodeASCII(_ raw: String) -> String {
+        let bytes = Array(raw.utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(bytes.count)
+        var i = 0
+        while i < bytes.count {
+            if bytes[i] == 0x25, i + 2 < bytes.count,
+               let hi = hexNibble(bytes[i + 1]), let lo = hexNibble(bytes[i + 2]) {
+                out.append((hi << 4) | lo)
+                i += 3
+            } else {
+                out.append(bytes[i])
+                i += 1
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    private static func hexNibble(_ b: UInt8) -> UInt8? {
+        if (0x30...0x39).contains(b) { return b - 0x30 }
+        if (0x41...0x46).contains(b) { return b - 0x41 + 10 }
+        if (0x61...0x66).contains(b) { return b - 0x61 + 10 }
+        return nil
+    }
+
     private static func isLegacyV1BlobName(_ raw: String) -> Bool {
-        raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "nexus-workspace-v1.enc"
+        var decoded = percentDecodeASCII(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        while decoded.hasSuffix("/") { decoded.removeLast() }
+        let leaf = decoded.split(separator: "/").last.map(String.init) ?? decoded
+        return leaf.lowercased() == "nexus-workspace-v1.enc"
     }
 
     public static func validateEndpointURL(_ raw: String) throws -> URL {
@@ -183,21 +211,14 @@ public actor WebDavSyncClient {
               let scheme = comps.scheme?.lowercased(),
               let host = comps.host?.lowercased(),
               !host.isEmpty
-        else {
-            throw WebDavSyncError.invalidEndpointURL(raw)
-        }
+        else { throw WebDavSyncError.invalidEndpointURL(raw) }
         var cleanPath = comps.path
         while cleanPath.hasSuffix("/") { cleanPath.removeLast() }
         let lastSeg = cleanPath.split(separator: "/").last.map(String.init) ?? ""
-        if isLegacyV1BlobName(lastSeg) {
-            throw WebDavSyncError.unsupportedLegacyTarget(lastSeg)
+        if isLegacyV1BlobName(lastSeg) || isLegacyV1BlobName(comps.percentEncodedPath) {
+            throw WebDavSyncError.unsupportedLegacyTarget(lastSeg.isEmpty ? comps.percentEncodedPath : lastSeg)
         }
-        if scheme == "https" {
-            return url
-        }
-        if scheme == "http" && (host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]") {
-            return url
-        }
+        if scheme == "https" || (scheme == "http" && AppleHostInboundValidation.isLoopbackHost(host)) { return url }
         throw WebDavSyncError.insecureEndpoint(raw)
     }
 

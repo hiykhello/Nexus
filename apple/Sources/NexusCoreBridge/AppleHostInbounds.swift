@@ -24,13 +24,69 @@ public enum AppleHostInboundValidation {
         return (host, port)
     }
 
+    /// Returns `true` when `rawHost` parses as RFC 4291 IPv6 loopback (`::1`, `0::1`, `0:0::0001`, etc.).
+    public static func isIPv6Loopback(_ rawHost: String) -> Bool {
+        var host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        if host.hasPrefix("[") && host.hasSuffix("]") && host.count >= 2 {
+            host = String(host.dropFirst().dropLast())
+        }
+        guard !host.isEmpty, host.contains(":") else { return false }
+        func parseSide(_ side: Substring) -> [UInt16]? {
+            if side.isEmpty { return [] }
+            let parts = side.split(separator: ":", omittingEmptySubsequences: false)
+            guard parts.count <= 8 else { return nil }
+            var out: [UInt16] = []
+            out.reserveCapacity(parts.count)
+            for tok in parts {
+                guard !tok.isEmpty, tok.count <= 4,
+                      tok.allSatisfy({ $0.isASCII && $0.isHexDigit }),
+                      let val = UInt16(tok, radix: 16)
+                else { return nil }
+                out.append(val)
+            }
+            return out
+        }
+        var full = [UInt16](repeating: 0, count: 8)
+        if let dbl = host.range(of: "::") {
+            let after = host[dbl.upperBound...]
+            if after.range(of: "::") != nil { return false }
+            guard let left = parseSide(host[..<dbl.lowerBound]),
+                  let right = parseSide(after),
+                  left.count + right.count < 8
+            else { return false }
+            for i in left.indices { full[i] = left[i] }
+            for i in right.indices { full[8 - right.count + i] = right[i] }
+        } else {
+            guard let groups = parseSide(host[...]), groups.count == 8 else { return false }
+            full = groups
+        }
+        for i in 0..<7 where full[i] != 0 { return false }
+        return full[7] == 1
+    }
+
+    /// Returns `true` when `rawHost` is `localhost`, `127.0.0.0/8`, or any IPv6 loopback representation.
+    public static func isLoopbackHost(_ rawHost: String) -> Bool {
+        var host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if host.hasPrefix("[") && host.hasSuffix("]") && host.count >= 2 {
+            host = String(host.dropFirst().dropLast())
+        }
+        guard !host.isEmpty else { return false }
+        if host == "localhost" { return true }
+        if host.contains(":") { return isIPv6Loopback(host) }
+        let octets = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard octets.count == 4, octets[0] == "127" else { return false }
+        return octets.allSatisfy { part in
+            !part.isEmpty && part.allSatisfy({ $0.isASCII && $0.isNumber }) && UInt8(part) != nil
+        }
+    }
+
     /// Returns `true` when `listen` targets a loopback host (`127.0.0.0/8`, `::1`, `localhost`).
     public static func isLoopbackListen(_ listen: String) -> Bool {
         let host: String
         if let parsed = parseListenEndpoint(listen) {
-            host = parsed.host.lowercased()
+            host = parsed.host
         } else {
-            let trimmed = listen.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let trimmed = listen.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.hasPrefix("["), let close = trimmed.firstIndex(of: "]") {
                 host = String(trimmed[trimmed.index(after: trimmed.startIndex)..<close])
             } else if let colon = trimmed.firstIndex(of: ":"), colon == trimmed.lastIndex(of: ":") {
@@ -39,14 +95,7 @@ public enum AppleHostInboundValidation {
                 host = trimmed
             }
         }
-        if host == "localhost" || host == "::1" || host == "0:0:0:0:0:0:0:1" {
-            return true
-        }
-        let octets = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard octets.count == 4, octets[0] == "127" else { return false }
-        return octets.allSatisfy { part in
-            !part.isEmpty && part.allSatisfy({ $0.isASCII && $0.isNumber }) && UInt8(part) != nil
-        }
+        return isLoopbackHost(host)
     }
 
     /// Emits LAN auth credentials only on LAN-exposed listeners (never on loopback-only listeners).
@@ -57,7 +106,7 @@ public enum AppleHostInboundValidation {
         username: String,
         password: String
     ) -> Bool {
-        guard !username.isEmpty && !password.isEmpty else { return false }
+        guard !username.isEmpty || !password.isEmpty else { return false }
         return allowLan || !isLoopbackListen(listen) || tag == "lan-in"
     }
 
@@ -165,11 +214,11 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
             )
         }
         let decodedMtu = try c.decodeIfPresent(Int.self, forKey: .mtu) ?? 1500
-        guard (0...65535).contains(decodedMtu) else {
+        guard (68...65535).contains(decodedMtu) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .mtu,
                 in: c,
-                debugDescription: "host inbound mtu out of range (0...65535): \(decodedMtu)"
+                debugDescription: "host inbound mtu out of range (68...65535): \(decodedMtu)"
             )
         }
 

@@ -29,8 +29,9 @@ extension NexusAppModel {
         }
     }
 
-    func persistGroupSelectedTarget(groupTag: String, memberTag: String) async {
-        guard ensureStorageWritable() else { return }
+    @discardableResult
+    func persistGroupSelectedTarget(groupTag: String, memberTag: String) async -> Bool {
+        guard ensureStorageWritable() else { return false }
         let resolvedTargetId: String
         if let ob = workspace.outbounds.first(where: { $0.tag == memberTag || $0.id == memberTag }) {
             resolvedTargetId = ob.id
@@ -39,7 +40,7 @@ extension NexusAppModel {
         } else {
             resolvedTargetId = memberTag
         }
-        guard let idx = workspace.groups.firstIndex(where: { $0.tag == groupTag || $0.id == groupTag }) else { return }
+        guard let idx = workspace.groups.firstIndex(where: { $0.tag == groupTag || $0.id == groupTag }) else { return true }
         let groupID = workspace.groups[idx].id
         let store = WorkspaceStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
         do {
@@ -47,8 +48,10 @@ extension NexusAppModel {
             if let currentIdx = workspace.groups.firstIndex(where: { $0.id == groupID }) {
                 workspace.groups[currentIdx].selectedTarget = resolvedTargetId
             }
+            return true
         } catch {
             actionErrorMessage = "保存失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            return false
         }
     }
 

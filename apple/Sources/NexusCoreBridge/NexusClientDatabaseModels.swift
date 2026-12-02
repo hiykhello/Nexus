@@ -275,18 +275,20 @@ internal enum SQLiteSchemaV2 {
     );
     """
 
-    static let requiredTables: [String] = [
-        "subscriptions",
-        "outbounds",
-        "outbound_payloads",
-        "groups",
-        "routing_schemes",
-        "raw_configs",
-        "workspace_meta",
-        "node_telemetry",
-        "traffic_ledger",
-        "host_kv",
+    static let requiredColumnsByTable: [(table: String, columns: [String])] = [
+        ("subscriptions", ["id", "name", "kind", "url", "enabled", "default_detour_target", "sort_order", "payload_json", "updated_at"]),
+        ("outbounds", ["id", "tag", "name", "subscription_id", "kind", "protocol", "server", "port", "detour_target", "detour_broken", "pinned", "sort_order", "updated_at"]),
+        ("outbound_payloads", ["outbound_id", "payload_json"]),
+        ("groups", ["id", "tag", "name", "mode", "subscription_id", "selected_target", "sort_order", "payload_json", "updated_at"]),
+        ("routing_schemes", ["id", "name", "source_subscription_id", "default_target", "sort_order", "payload_json", "updated_at"]),
+        ("raw_configs", ["id", "name", "subscription_id", "untrusted", "sort_order", "payload_json", "updated_at"]),
+        ("workspace_meta", ["key", "value_json"]),
+        ("node_telemetry", ["outbound_id", "latency_ms", "ewma_ms", "status_code", "state", "tested_at"]),
+        ("traffic_ledger", ["bucket_hour", "outbound_id", "upload_bytes", "download_bytes"]),
+        ("host_kv", ["key", "value_json"]),
     ]
+
+    static let requiredTables: [String] = requiredColumnsByTable.map { $0.table }
 
     static let freshInstallSQL = tablesDDL + "\nPRAGMA user_version = 2;\n"
 }

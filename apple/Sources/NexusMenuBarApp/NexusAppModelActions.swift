@@ -255,9 +255,18 @@ extension NexusAppModel {
     }
 
     func selectMember(group: String, member: String) async {
-        let previousGroups = groups
+        guard !isStorageBlocked else {
+            actionErrorMessage = ClientStorageGuard.formatBlockedWriteMessage(storageErrorMessage ?? "")
+            return
+        }
         groupSelectionGeneration &+= 1
         let gen = groupSelectionGeneration
+
+        // Gate UI update and Core hot-switch on SQLite persistence succeeding first (R2-M4).
+        let persisted = await persistGroupSelectedTarget(groupTag: group, memberTag: member)
+        guard persisted, gen == groupSelectionGeneration else { return }
+
+        let previousGroups = groups
         var onsetTitle = workspace.targetDisplayName(for: member)
         if let idx = groups.firstIndex(where: { $0.tag == group }) {
             let current = groups[idx]
@@ -273,9 +282,6 @@ extension NexusAppModel {
                 members: current.members
             )
         }
-
-        // Persist standby selection immediately in SQLite so offline switches & Core restarts stay consistent.
-        await persistGroupSelectedTarget(groupTag: group, memberTag: member)
 
         guard isRunning else {
             actionErrorMessage = nil

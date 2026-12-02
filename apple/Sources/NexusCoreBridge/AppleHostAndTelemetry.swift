@@ -62,6 +62,10 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
         case inet6BindAddress = "inet6_bind_address"
     }
 
+    public static func normalizeTunMtu(_ raw: Int) -> Int {
+        (68...65535).contains(raw) ? raw : AppleTunnelProfile.maxSafeMtu
+    }
+
     public init(
         enableMixed: Bool = true,
         mixedListen: String = "127.0.0.1:7890",
@@ -102,7 +106,7 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
         self.lanPassword = lanPassword
         self.enableTun = enableTun
         self.tunInterfaceName = tunInterfaceName
-        self.tunMtu = tunMtu
+        self.tunMtu = Self.normalizeTunMtu(tunMtu)
         self.tunInet4 = tunInet4
         self.tunInet6 = tunInet6
         self.tunAutoRoute = tunAutoRoute
@@ -131,7 +135,7 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
         self.lanPassword = try c.decodeIfPresent(String.self, forKey: .lanPassword) ?? ""
         self.enableTun = try c.decodeIfPresent(Bool.self, forKey: .enableTun) ?? false
         self.tunInterfaceName = try c.decodeIfPresent(String.self, forKey: .tunInterfaceName) ?? "utun"
-        self.tunMtu = try c.decodeIfPresent(Int.self, forKey: .tunMtu) ?? AppleTunnelProfile.maxSafeMtu
+        self.tunMtu = Self.normalizeTunMtu(try c.decodeIfPresent(Int.self, forKey: .tunMtu) ?? AppleTunnelProfile.maxSafeMtu)
         self.tunInet4 = try c.decodeIfPresent(String.self, forKey: .tunInet4) ?? "198.18.0.1/30"
         self.tunInet6 = try c.decodeIfPresent(String.self, forKey: .tunInet6) ?? ""
         self.tunAutoRoute = try c.decodeIfPresent(Bool.self, forKey: .tunAutoRoute) ?? true
@@ -357,7 +361,7 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
         if desktop.enableTun {
             out.append(AppleHostInboundConfig(
                 tag: "tun-in", type: "tun", enabled: true, interfaceName: desktop.tunInterfaceName,
-                mtu: desktop.tunMtu, inet4Address: desktop.tunInet4, inet6Address: desktop.tunInet6,
+                mtu: AppleDesktopHostSection.normalizeTunMtu(desktop.tunMtu), inet4Address: desktop.tunInet4, inet6Address: desktop.tunInet6,
                 autoRoute: desktop.tunAutoRoute, strictRoute: desktop.tunStrictRoute,
                 routeExcludePrivate: desktop.tunRouteExcludePrivate, routeExclude: desktop.tunRouteExclude
             ))

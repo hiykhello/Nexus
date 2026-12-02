@@ -365,7 +365,7 @@ public actor NexusClientDatabase {
                     if recheckedVersion == 0 {
                         let existingObjects = try SQLiteCore.readInt64Scalar(
                             ptr,
-                            sql: "SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%';"
+                            sql: "SELECT COUNT(*) FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_';"
                         )
                         guard existingObjects == 0 else {
                             throw NexusDatabaseError.corruptSchema(
@@ -414,6 +414,27 @@ public actor NexusClientDatabase {
         let missing = SQLiteSchemaV2.requiredTables.filter { !existing.contains($0) }
         if !missing.isEmpty {
             throw NexusDatabaseError.corruptSchema("missing v2 tables: \(missing.joined(separator: ", "))")
+        }
+        for spec in SQLiteSchemaV2.requiredColumnsByTable {
+            let colStmt = try SQLiteCore.prepare(db, sql: "PRAGMA table_info(\(spec.table));")
+            defer { sqlite3_finalize(colStmt) }
+            var actualCols: Set<String> = []
+            while true {
+                let rc = sqlite3_step(colStmt)
+                if rc == SQLITE_ROW {
+                    actualCols.insert(SQLiteCore.columnText(colStmt, index: 1).lowercased())
+                } else if rc == SQLITE_DONE {
+                    break
+                } else {
+                    throw NexusDatabaseError.sqlite(code: rc, message: SQLiteCore.lastErrorMessage(db))
+                }
+            }
+            let missingCols = spec.columns.filter { !actualCols.contains($0) }
+            if !missingCols.isEmpty {
+                throw NexusDatabaseError.corruptSchema(
+                    "table '\(spec.table)' missing column(s): \(missingCols.joined(separator: ", "))"
+                )
+            }
         }
     }
 

@@ -313,6 +313,45 @@ final class NexusClientDatabaseTests: XCTestCase {
             }
         }
 
+        // P3A-M2 + R2-M6: user_version == 0 with table matching unescaped LIKE 'sqlite_%' fails closed!
+        let underscoreV0URL = dir.appendingPathComponent("underscore-v0.db")
+        try Self.executeRawSQLite(at: underscoreV0URL, sql: "CREATE TABLE sqliteXlegacy(id TEXT PRIMARY KEY); PRAGMA user_version = 0;")
+        do {
+            _ = try await NexusClientDatabase(dbURL: underscoreV0URL).loadWorkspace()
+            XCTFail("Expected corruptSchema for user_version=0 DB containing sqliteXlegacy")
+        } catch let err as NexusDatabaseError {
+            guard case .corruptSchema = err else {
+                return XCTFail("Expected corruptSchema, got \(err)")
+            }
+        }
+        XCTAssertEqual(try Self.readRawUserVersion(at: underscoreV0URL), 0)
+
+        // R2-M1: user_version == 2 with all 10 tables present but missing a required column must fail closed!
+        let missingColDir = dir.appendingPathComponent("missing-col", isDirectory: true)
+        try FileManager.default.createDirectory(at: missingColDir, withIntermediateDirectories: true)
+        let seedDB = NexusClientDatabase(rootDirectory: missingColDir)
+        _ = try await seedDB.hasWorkspaceData()
+        try await seedDB.checkpointAndClose()
+        try Self.executeRawSQLite(
+            at: seedDB.dbURL,
+            sql: "PRAGMA foreign_keys = OFF; DROP TABLE outbounds; CREATE TABLE outbounds(id TEXT PRIMARY KEY, tag TEXT NOT NULL);"
+        )
+        do {
+            _ = try await NexusClientDatabase(dbURL: seedDB.dbURL).loadWorkspace()
+            XCTFail("Expected corruptSchema for v2 DB missing required column")
+        } catch let err as NexusDatabaseError {
+            guard case .corruptSchema(let detail) = err else {
+                return XCTFail("Expected corruptSchema, got \(err)")
+            }
+            XCTAssertTrue(detail.contains("missing column"))
+        }
+        let blockedMissingCol = await ClientStorageGuard.loadOrBlock(
+            rootDirectory: missingColDir,
+            database: NexusClientDatabase(dbURL: seedDB.dbURL),
+            defaultPlatform: .desktopMacOS
+        )
+        XCTAssertTrue(blockedMissingCol.isBlocked)
+
         // P3A-M9: ClientStorageGuard must surface DB errors explicitly instead of swallowing via try?.
         let v1URL = dir.appendingPathComponent("v1-blocked.db")
         try Self.createDatabaseWithUserVersion(at: v1URL, version: 1)

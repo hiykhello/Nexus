@@ -303,9 +303,11 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
         let roundTrippedHost = try JSONDecoder().decode(AppleHostConfig.self, from: Data(roundTrippedJSON.utf8))
         XCTAssertEqual(roundTrippedHost.inbounds, decodedHost.inbounds)
 
-        // Reject negative/out-of-range mtu, invalid listen ports, and missing type.
+        // Reject negative/out-of-range mtu (< 68 or > 65535), invalid listen ports, and missing type.
         let invalidPayloads = [
             #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","mtu":-1}]}"#,
+            #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","mtu":0}]}"#,
+            #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","mtu":67}]}"#,
             #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","mtu":70000}]}"#,
             #"{"schema_version":2,"inbounds":[{"tag":"a","type":"mixed","listen":"127.0.0.1:0"}]}"#,
             #"{"schema_version":2,"inbounds":[{"tag":"a","type":"mixed","listen":"127.0.0.1:65536"}]}"#,
@@ -318,6 +320,27 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
                 try JSONDecoder().decode(AppleHostConfig.self, from: Data(payload.utf8)),
                 "Expected decode failure for: \(payload)"
             )
+        }
+
+        // Minimum valid RFC 791 MTU (68) decodes cleanly, and desktop tun_mtu < 68 normalizes safely.
+        let minMtuHost = try JSONDecoder().decode(
+            AppleHostConfig.self,
+            from: Data(#"{"schema_version":2,"inbounds":[{"tag":"t","type":"tun","mtu":68}],"desktop":{"enable_tun":true,"tun_mtu":32}}"#.utf8)
+        )
+        XCTAssertEqual(minMtuHost.inbounds.first?.mtu, 68)
+        XCTAssertEqual(minMtuHost.desktop.tunMtu, AppleTunnelProfile.maxSafeMtu)
+
+        // Non-canonical IPv6 loopback forms ([0::1], [0:0::0001]) stay unauthenticated when allow_lan == false.
+        XCTAssertTrue(AppleHostInboundValidation.isLoopbackListen("[0::1]:7890"))
+        XCTAssertTrue(AppleHostInboundValidation.isLoopbackListen("[0:0::0001]:7890"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::]:7890"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[0::0]:7890"))
+        var nonCanonLoop = loopbackHost
+        nonCanonLoop.desktop.mixedListen = "[0::1]:7890"
+        nonCanonLoop.desktop.httpListen = "[0:0::0001]:10809"
+        for inbound in nonCanonLoop.canonicalInbounds() {
+            XCTAssertEqual(inbound.username, "")
+            XCTAssertEqual(inbound.password, "")
         }
     }
 
@@ -346,12 +369,16 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
         XCTAssertEqual(validDoc.schemaVersion, 2)
         XCTAssertEqual(validDoc.revision, 4)
 
-        // P3A-M6: reject explicit nexus-workspace-v1.enc paths & filenames fail-closed.
+        // P3A-M6 + R2-LOW: reject explicit and percent-encoded nexus-workspace-v1.enc paths & filenames fail-closed.
         let legacyConfigs = [
             WebDavSyncConfig(endpointURL: "https://dav.example.com/nexus/", remoteFileName: "nexus-workspace-v1.enc"),
             WebDavSyncConfig(endpointURL: "https://dav.example.com/nexus/", remoteFileName: "NEXUS-WORKSPACE-V1.ENC"),
+            WebDavSyncConfig(endpointURL: "https://dav.example.com/nexus/", remoteFileName: "nexus-workspace-%761.enc"),
             WebDavSyncConfig(endpointURL: "https://dav.example.com/nexus/nexus-workspace-v1.enc"),
             WebDavSyncConfig(endpointURL: "https://dav.example.com/nexus/NEXUS-WORKSPACE-V1.ENC?token=abc"),
+            WebDavSyncConfig(endpointURL: "https://dav.example.com/nexus/nexus-workspace-%761.enc"),
+            WebDavSyncConfig(endpointURL: "https://dav.example.com/nexus/nexus-workspace-v1%2eenc?token=abc"),
+            WebDavSyncConfig(endpointURL: "https://dav.example.com/nexus%2Fnexus-workspace-v1.enc"),
         ]
         for cfg in legacyConfigs {
             XCTAssertThrowsError(try WebDavSyncClient.resolveRemoteFileURL(config: cfg)) { err in
@@ -360,6 +387,8 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
                 }
             }
         }
+        XCTAssertNoThrow(try WebDavSyncClient.validateEndpointURL("http://[0::1]:8080/nexus/"))
+        XCTAssertThrowsError(try WebDavSyncClient.validateEndpointURL("http://[::]:8080/nexus/"))
 
         // Preserve ?query on directory and explicit v2 file URLs.
         let (dirCol, dirFile) = try WebDavSyncClient.resolveRemoteFileURL(
