@@ -196,27 +196,49 @@ export namespace cli::run_detail {
             if (applied_route_sets.size() < inbound_count) applied_route_sets.resize(inbound_count);
             std::vector<std::size_t> applied_indices;
             applied_indices.reserve(pending.size());
-            auto rollback = [&](std::string err) -> std::expected<void, std::string> {
-                std::string rb_err;
+            auto rollback_applied = [&](std::string* rb_err_out) noexcept -> void {
                 for (auto it = applied_indices.rbegin(); it != applied_indices.rend(); ++it) {
-                    auto const& prev = pending[*it];
-                    auto rb = apply_fn(prev.index, prev.previous_tun);
-                    if (!rb || !*rb) {
-                        applied_route_sets[prev.index] = prev.sets;
-                        if (!rb_err.empty()) rb_err += "; ";
-                        rb_err += std::format("rollback inbound #{} failed: {}", prev.index,
-                            !rb ? rb.error() : "inactive TUN device");
+                    auto& prev = pending[*it];
+                    bool ok = false;
+                    std::string detail;
+                    try {
+                        auto rb = apply_fn(prev.index, prev.previous_tun);
+                        ok = rb && *rb;
+                        if (!ok) detail = !rb ? rb.error() : "inactive TUN device";
+                    } catch (std::exception const& e) {
+                        try { detail = e.what(); } catch (...) {}
+                    } catch (...) {
+                        try { detail = "unexpected rollback exception"; } catch (...) {}
+                    }
+                    if (!ok) {
+                        applied_route_sets[prev.index] = std::move(prev.sets);
+                        if (rb_err_out) {
+                            try {
+                                if (!rb_err_out->empty()) *rb_err_out += "; ";
+                                *rb_err_out += std::format("rollback inbound #{} failed: {}", prev.index,
+                                    detail.empty() ? "unknown error" : detail);
+                            } catch (...) {}
+                        }
                     }
                 }
+            };
+            auto rollback = [&](std::string err) -> std::expected<void, std::string> {
+                std::string rb_err;
+                rollback_applied(&rb_err);
                 if (!rb_err.empty()) err += " (" + rb_err + ")";
                 return std::unexpected(std::move(err));
             };
-            for (std::size_t k = 0; k < pending.size(); ++k) {
-                auto const& upd = pending[k];
-                auto applied = apply_fn(upd.index, upd.tun);
-                if (!applied) return rollback("TUN live route-set update failed: " + applied.error());
-                if (!*applied) return rollback("changing TUN kernel route address sets requires restart");
-                applied_indices.push_back(k);
+            try {
+                for (std::size_t k = 0; k < pending.size(); ++k) {
+                    auto const& upd = pending[k];
+                    auto applied = apply_fn(upd.index, upd.tun);
+                    if (!applied) return rollback("TUN live route-set update failed: " + applied.error());
+                    if (!*applied) return rollback("changing TUN kernel route address sets requires restart");
+                    applied_indices.push_back(k);
+                }
+            } catch (...) {
+                rollback_applied(nullptr);
+                throw;
             }
             for (auto& upd : pending) applied_route_sets[upd.index] = std::move(upd.sets);
             return {};

@@ -93,7 +93,7 @@ namespace cli::tailscale_endpoint {
             PreparedRelay const*& selected;
             Relay*& active_relay;
             UserspaceLink* userspace;
-            capy::async_event* relay_sel_wake = nullptr;
+            capy::async_event* relay_sel_wake = nullptr, *relay_stop_wake = nullptr;
             bool ready = false;
 
             auto select(tailscale::map_session::State const& state) const -> PreparedRelay const* {
@@ -127,6 +127,7 @@ namespace cli::tailscale_endpoint {
                 if (active_relay) active_relay->cancel();
                 device.relay_ready(false);
                 device.select_relay(selected ? selected->config->region : 0);
+                if (relay_stop_wake) relay_stop_wake->set();
                 if (relay_sel_wake) relay_sel_wake->set();
             }
             auto install(tailscale::map_session::State const& state) -> bool {
@@ -170,7 +171,7 @@ namespace cli::tailscale_endpoint {
             Relay* active_relay = nullptr;
             PreparedRelay const* selected_relay = nullptr;
             bool registered = false, done = false, fatal = false;
-            capy::async_event relay_tx_wake, relay_sel_wake;
+            capy::async_event relay_tx_wake, relay_sel_wake, relay_stop_wake;
 #if defined(__linux__)
             int pkt_ep_ = -1, pkt_wake_rd_ = -1, pkt_wake_wr_ = -1;
             std::array<int, 2> pkt_watched_{-1, -1};
@@ -226,8 +227,8 @@ namespace cli::tailscale_endpoint {
 
             auto consume(Connection& connection, std::shared_ptr<memory::Budget> const& budget,
                          Clock::time_point deadline, std::uint64_t generation, bool& finished) -> capy::task<capy::results<>> {
-                struct Done { Runtime& r; bool& flag; ~Done() { flag = true; if (r.active_relay) r.active_relay->cancel(); } } completion{*this, finished};
-                Sink sink{device, config, bound.port, relays, selected_relay, active_relay, userspace, &relay_sel_wake};
+                struct Done { Runtime& r; bool& flag; ~Done() { flag = true; if (r.active_relay) r.active_relay->cancel(); r.relay_stop_wake.set(); } } completion{*this, finished};
+                Sink sink{device, config, bound.port, relays, selected_relay, active_relay, userspace, &relay_sel_wake, &relay_stop_wake};
                 auto endpoints = advertised(device.mapping());
                 auto adv = parse_prefixes(config.advertise_routes);
                 app::Options options{config.authority, {node,auth_key,config.name,"linux","Nexus",config.ephemeral,adv}, endpoints, generation};
@@ -279,7 +280,7 @@ namespace cli::tailscale_endpoint {
                     if (!device.deliver_relay(packet->peer,packet->bytes)) { fatal = true; break; }
                 }
                 relay.cancel();
-                relay_tx_wake.set();
+                relay_stop_wake.set(); relay_tx_wake.set();
                 co_return capy::results<>{};
             }
 
@@ -291,8 +292,9 @@ namespace cli::tailscale_endpoint {
                 auto last = Clock::now();
                 std::optional<Device::RelayPacket> pending;
                 device.set_relay_wake([](void* c) noexcept { static_cast<capy::async_event*>(c)->set(); }, &relay_tx_wake);
-                while (relay.settings()) {
+                while (relay.settings() && !stopping()) {
                     relay_tx_wake.clear();
+                    if (stopping() || !relay.settings()) break;
                     if (pending && !device.valid_relay_packet(*pending)) pending.reset();
                     if (!pending) pending = device.next_relay_packet();
                     auto now = Clock::now();
@@ -305,21 +307,20 @@ namespace cli::tailscale_endpoint {
                         if (!limits->bytes_per_second || size <= tokens) {
                             if (!co_await relay.send(pending->peer,pending->bytes,now + std::chrono::seconds(5))) break;
                             if (limits->bytes_per_second) tokens -= size;
-                            pending.reset();
-                            continue;
+                            pending.reset(); continue;
                         }
                         if (size > burst) { pending.reset(); continue; }
-                        auto wait_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                            std::chrono::duration<double>((size - tokens) / limits->bytes_per_second));
-                        auto [error] = co_await io::delay(std::max(wait_ns, std::chrono::nanoseconds(100000)));
-                        if (error) break;
+                        auto wait_ns = std::max(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::duration<double>((size - tokens) / limits->bytes_per_second)), std::chrono::nanoseconds(100000));
+                        auto [error] = co_await io::timeout(relay_stop_wake.wait(), now + wait_ns);
+                        if (stopping() || !relay.settings() || !error || !capy::is_timeout(error)) break;
                         continue;
                     }
                     auto [error] = co_await relay_tx_wake.wait();
                     if (error) break;
                 }
                 device.set_relay_wake(nullptr, nullptr);
-                relay.cancel();
+                relay.cancel(); relay_stop_wake.set();
                 co_return capy::results<>{};
             }
 
@@ -338,8 +339,8 @@ namespace cli::tailscale_endpoint {
                     Relay relay(options.authority,*node_identity,options.pin,context,Resolver{endpoint(options.server)},selected->tls,binding);
                     struct ClearRelay { Runtime& r; ~ClearRelay() { r.active_relay = nullptr; r.device.relay_ready(false); } } clear{*this};
                     active_relay = &relay;
-                    if (co_await relay.start(Clock::now() + std::chrono::seconds(10)) && !finished && selected_relay == selected) {
-                        device.relay_ready(true);
+                    if (co_await relay.start(Clock::now() + std::chrono::seconds(10)) && !finished && !stopping() && selected_relay == selected) {
+                        relay_stop_wake.clear(); device.relay_ready(true);
                         (void)co_await capy::when_all(relay_read(relay),relay_write(relay));
                     }
                     device.relay_ready(false);
@@ -384,7 +385,7 @@ namespace cli::tailscale_endpoint {
                     ~SigGuard() {
                         { ::endpoint::process::SignalMask m; reg.reset(); }
                         stop.request_stop(); if (rd) rd->cancel();
-                        while (waiting) { ctx.restart(); ctx.run_one(); }
+                        while (waiting) { ctx.restart(); if (!ctx.run_one()) break; }
                         rd.reset(); wr.reset();
                     }
                 } sig_guard{context, sig_reg, sig_rd, sig_wr, sig_stop, sig_waiting};
@@ -393,15 +394,15 @@ namespace cli::tailscale_endpoint {
                     if (::endpoint::process::SignalMask mask; mask.active()) {
                         sig_rd.emplace(context); sig_wr.emplace(context);
                         if (!io::connect_pair(*sig_rd, *sig_wr) && (sig_reg.emplace(sig_wr->native_handle()), sig_reg->active())) {
-                            sig_waiting = sig_armed = true;
                             capy::run_async(context.get_executor(), done_sig, [done_sig](std::exception_ptr) noexcept { done_sig(); })(
                                 [](io::local_stream_socket& rd) -> capy::task<> { std::array<char, 1> b{}; (void)co_await rd.read_some(capy::mutable_buffer(b.data(), 1)); }(*sig_rd));
+                            sig_waiting = sig_armed = true;
                         } else { sig_reg.reset(); sig_rd.reset(); sig_wr.reset(); }
                     }
                     if (!sig_armed) {
-                        sig_waiting = true;
                         capy::run_async(context.get_executor(), sig_stop.get_token(), done_sig, [done_sig](std::exception_ptr) noexcept { done_sig(); })(
                             [](Runtime const& r) -> capy::task<> { while (!r.stopping()) if (auto [ec] = co_await io::delay(std::chrono::milliseconds(100)); ec) co_return; }(*this));
+                        sig_waiting = true;
                     }
                 }
                 auto drive_until = [&](bool const& flag, auto&& on_cancel) {
@@ -418,7 +419,7 @@ namespace cli::tailscale_endpoint {
                         [this](std::exception_ptr) noexcept { fatal = true; done = true; context.stop(); })(attempt(generation));
                     drive_until(done, [&] {
                         if (active) active->cancel(); if (active_relay) active_relay->cancel();
-                        relay_sel_wake.set(); relay_tx_wake.set();
+                        relay_sel_wake.set(); relay_stop_wake.set(); relay_tx_wake.set();
 #if defined(__linux__)
                         notify_pkt(); if (pkt_desc_) pkt_desc_->cancel();
 #endif

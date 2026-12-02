@@ -52,13 +52,15 @@ namespace relay {
                 if (target.family == net::ProxyAddressFamily::ipv4 && target.length == 4) {
                     corosio::ipv4_address::bytes_type bytes{}; std::copy_n(target.bytes.begin(), 4, bytes.begin());
                     endpoint = {corosio::ipv4_address(bytes), target.port};
+                    address = platform::format_ipv4(bytes);
                     rev_addr.size = 4; std::copy_n(bytes.begin(), 4, rev_addr.bytes.begin());
                 } else if (target.family == net::ProxyAddressFamily::ipv6 && target.length == 16) {
                     corosio::ipv6_address::bytes_type bytes{}; std::copy_n(target.bytes.begin(), 16, bytes.begin());
                     endpoint = {corosio::ipv6_address(bytes), target.port};
+                    address = platform::format_ipv6(bytes);
                     rev_addr.size = 16; std::copy_n(bytes.begin(), 16, rev_addr.bytes.begin());
                 } else co_return std::nullopt;
-                address = endpoint.address().to_string(); input.ip = address; endpoints.push_back(endpoint);
+                input.ip = address; endpoints.push_back(endpoint);
                 input.domain_absent[static_cast<std::size_t>(rules::DomainSource::explicit_target)] = true;
                 if (session.reverse_cache) {
                     auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(

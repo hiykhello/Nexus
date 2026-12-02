@@ -354,8 +354,9 @@ export namespace cli::run_detail {
         if (!raw_ids) return std::unexpected(std::move(raw_ids.error()));
         auto ids = compact_reload_identities(std::move(*raw_ids));
         auto const& key = ids.full;
-        auto sync_reload_source = [&] {
-            if (running.remote_rulesets.has_remote()) reload_source.assign(input);
+        std::string next_reload_source(input);
+        auto sync_reload_source = [&]() noexcept {
+            if (running.remote_rulesets.has_remote()) reload_source.swap(next_reload_source);
             else std::string{}.swap(reload_source);
         };
         auto next_secrets = cli::outbound_secrets_fingerprint(requested);
@@ -368,15 +369,18 @@ export namespace cli::run_detail {
             return {};
         }
         std::vector<cli::SelectorChoice> pruned;
-        auto commit_pruned = [&] {
+        auto commit_pruned = [&]() noexcept {
             if (pruned.empty()) return;
-            if (auto ok = selector_state.prune(pruned); !ok)
-                running.log.emit(logging::Level::warn, logging::Domain::core, 103, {},
-                    "cannot persist pruned selector state: {}", running.log.private_text(ok.error()));
+            try {
+                if (auto ok = selector_state.prune(pruned); !ok)
+                    running.log.emit(logging::Level::warn, logging::Domain::core, 103, {},
+                        "cannot persist pruned selector state: {}", running.log.private_text(ok.error()));
+            } catch (...) {}
         };
-        auto sync_meta = [&] {
-            route_mode.sync(running.config);
-            if (update_outbound_names && running.config) route_outbound_names = cli::outbound_names(*running.config);
+        auto next_outbound_names = update_outbound_names ? cli::outbound_names(requested) : std::vector<std::string>{};
+        auto sync_meta = [&]() noexcept {
+            try { route_mode.sync(running.config); } catch (...) {}
+            if (update_outbound_names && running.config) route_outbound_names.swap(next_outbound_names);
         };
         auto make_tun_rt = [&]() -> TunReloadRuntime {
             return {running.listeners, running.config, running.messages, running.routes, running.group_files,
@@ -399,12 +403,14 @@ export namespace cli::run_detail {
                 if (auto init = tun_live_reload.ensure_identity(reload_source); !init) return init;
                 if (can_live_swap_non_tun(*running.config, requested, ids,
                         tun_live_reload.tun_live_identity, running.messages.has_listeners())) {
+                    auto next_dns_policy = ids.dns_policy;
+                    auto next_process = ids.process;
                     auto r = tun_live_reload.apply(make_tun_rt(), config_path, std::move(requested), ids,
                         selector_state.choices(), input, &pruned);
                     if (r) {
                         commit_pruned();
-                        listener_reload.dns_policy_identity = ids.dns_policy;
-                        listener_reload.process_identity = ids.process;
+                        listener_reload.dns_policy_identity = std::move(next_dns_policy);
+                        listener_reload.process_identity = std::move(next_process);
                         sync_reload_source();
                         sync_meta();
                         return {};

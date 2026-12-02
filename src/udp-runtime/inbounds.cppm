@@ -385,7 +385,13 @@ export namespace relay::udp_runtime {
                             if (!context_.run() && !all_drained()) (void)context_.run_for(std::chrono::milliseconds(5));
                         } else {
                             context_.restart();
-                            if (!context_.poll() && !all_drained()) (void)context_.run_for(std::chrono::milliseconds(20));
+                            std::size_t polled = 0;
+                            auto const poll_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
+                            while (!all_drained() && polled < 64 && std::chrono::steady_clock::now() < poll_until) {
+                                if (!context_.poll_one()) break;
+                                ++polled;
+                            }
+                            if (!all_drained() && polled == 0) (void)context_.run_one_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(5));
                         }
                     } catch (...) { break; }
                 }

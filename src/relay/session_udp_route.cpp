@@ -9,6 +9,7 @@ import dns.message;
 import dns.reverse;
 import net.datagram_frame;
 import net.lazy_readers;
+import platform.ip_address;
 import relay.request_backend;
 import rules;
 import sniff.route_tcp;
@@ -205,9 +206,15 @@ namespace relay {
                         } else {
                             io::endpoint endpoint;
                             if (packet->address_type == 1) {
-                                io::ipv4_address::bytes_type bytes{}; std::copy_n(packet->address.begin(), 4, bytes.begin()); endpoint = {io::ipv4_address(bytes), packet->port};
-                            } else { io::ipv6_address::bytes_type bytes{}; std::copy_n(packet->address.begin(), 16, bytes.begin()); endpoint = {io::ipv6_address(bytes), packet->port}; }
-                            address = endpoint.address().to_string(); input.ip = address; endpoints.push_back(endpoint);
+                                io::ipv4_address::bytes_type bytes{}; std::copy_n(packet->address.begin(), 4, bytes.begin());
+                                endpoint = {io::ipv4_address(bytes), packet->port};
+                                address = platform::format_ipv4(bytes);
+                            } else {
+                                io::ipv6_address::bytes_type bytes{}; std::copy_n(packet->address.begin(), 16, bytes.begin());
+                                endpoint = {io::ipv6_address(bytes), packet->port};
+                                address = platform::format_ipv6(bytes);
+                            }
+                            input.ip = address; endpoints.push_back(endpoint);
                             input.domain_absent[static_cast<std::size_t>(rules::DomainSource::explicit_target)] = true;
                         }
                         auto domain = input.fakeip_domain ? input.fakeip_domain : input.explicit_domain;
