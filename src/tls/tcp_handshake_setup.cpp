@@ -6,13 +6,8 @@ import tls.server_hello;
 
 namespace tls {
     namespace {
-        struct TcpTickets {
-            std::mutex mutex;
-            ResumptionCache<32> cache;
-        };
-
-        auto tickets() -> TcpTickets& {
-            static TcpTickets store;
+        auto tickets() -> ResumptionCache<32>& {
+            thread_local ResumptionCache<32> store;
             return store;
         }
 
@@ -26,9 +21,8 @@ namespace tls {
     }
 
     auto cache_ticket(ResumptionReceiver& receiver,std::span<std::uint8_t const> body) -> std::expected<void,RecordError> {
-        auto& store=tickets();
-        std::lock_guard lock(store.mutex);
-        auto result=receiver.ticket(body,store.cache,PskSteadyClock::now());
+        auto& cache=tickets();
+        auto result=receiver.ticket(body,cache,PskSteadyClock::now());
         if (!result) return std::unexpected(result.error()==PskError::crypto_error ? RecordError::crypto_error : RecordError::invalid_record);
         return {};
     }
@@ -50,12 +44,11 @@ namespace tls {
             if (!binding) return std::unexpected(Error::invalid_argument);
             containers::inplace_vector<ResumptionTicket,8> offers;
             {
-                auto& store=tickets();
-                std::lock_guard lock(store.mutex);
+                auto& cache=tickets();
                 auto instant=PskSteadyClock::now();
                 auto take=[&](std::span<std::uint8_t const> protocol) {
                     binding->alpn.assign(protocol.begin(),protocol.end());
-                    if (auto ticket=store.cache.take(*binding,hello.cipher_suites,instant)) offers.push_back(std::move(*ticket));
+                    if (auto ticket=cache.take(*binding,hello.cipher_suites,instant)) offers.push_back(std::move(*ticket));
                 };
                 if (auto* alpn=hello.extension(16)) {
                     auto protocols=std::span(alpn->data);

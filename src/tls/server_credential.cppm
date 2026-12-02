@@ -57,8 +57,12 @@ export namespace tls {
         mutable std::mutex mutex_;
         std::shared_ptr<ServerCredential const> current_;
         std::atomic<std::uint64_t> generation_{0};
+        std::uint64_t instance_id_;
+        static auto next_instance_id() noexcept -> std::uint64_t;
     public:
-        AtomicServerCredential() = default;
+        AtomicServerCredential() noexcept : instance_id_(next_instance_id()) {}
+        AtomicServerCredential(AtomicServerCredential const&) = delete;
+        auto operator=(AtomicServerCredential const&) -> AtomicServerCredential& = delete;
         auto update(ServerCredential credential) -> std::uint64_t;
         [[nodiscard]] auto update_pem(std::string_view cert_pem, std::string_view key_pem)
             -> std::expected<std::uint64_t, ServerCredentialError>;

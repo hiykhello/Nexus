@@ -89,5 +89,92 @@ int main() {
         if (large_rb.admit(c, start + 73s, 5061).error() != s::ReplayError::time_reversed) return 35;
         if (!large_rb.admit(c, start + 74s, 5062)) return 36;
     }
+    {
+        // Fast-path clock boundary: (10s, 1009) is at the exact 1s tolerance edge;
+        // (10.999s, 1009) must pass while (11s, 1009) MUST fail as time_reversed!
+        s::ReplayTable edge(8);
+        std::array<std::uint8_t,16> s0{}, s1{}, s2{}, s3{};
+        s1[0] = 1; s2[0] = 2; s3[0] = 3;
+        if (!edge.admit(s0, start, 1000)) return 37;
+        if (!edge.admit(s1, start + 10s, 1009)) return 38;
+        if (!edge.admit(s2, start + 10s + 999ms, 1009)) return 39;
+        if (edge.admit(s3, start + 11s, 1009).error() != s::ReplayError::time_reversed) return 40;
+    }
+    {
+        // Fast-path expiry exactness: admit at start + 61s, then fast-path admit at start + 62s
+        // within the same wall second (1061) must still expire start + 0s entry in size().
+        s::ReplayTable exp_tbl(512);
+        std::array<std::uint8_t,16> s0{}, s1{}, s2{};
+        s1[0] = 1; s2[0] = 2;
+        if (!exp_tbl.admit(s0, start, 1000)) return 41;
+        if (!exp_tbl.admit(s1, start + 61s, 1061)) return 42;
+        if (!exp_tbl.admit(s2, start + 62s, 1061)) return 43;
+        if (exp_tbl.size() != 2) return 44;
+    }
+    {
+        // Exact-capacity multi-worker stress on sharded batch threshold (capacity = 512 >= 256).
+        constexpr std::size_t kWorkers = 8, kPerWorker = 128, kCapacity = 512;
+        s::ReplayTable shared(kCapacity);
+        std::latch gate(kWorkers);
+        std::atomic<std::size_t> accepted{0}, full{0}, other_err{0};
+        std::vector<std::jthread> threads;
+        for (std::size_t t = 0; t < kWorkers; ++t) {
+            threads.emplace_back([&, t] {
+                gate.arrive_and_wait();
+                for (std::size_t i = 0; i < kPerWorker; ++i) {
+                    std::array<std::uint8_t,16> salt{};
+                    salt[0] = static_cast<std::uint8_t>((t * 3 + i) & 0xff);
+                    salt[1] = static_cast<std::uint8_t>(t);
+                    salt[2] = static_cast<std::uint8_t>(i);
+                    auto res = shared.admit(salt, start, 1000);
+                    if (res) accepted.fetch_add(1, std::memory_order_relaxed);
+                    else if (res.error() == s::ReplayError::full) full.fetch_add(1, std::memory_order_relaxed);
+                    else other_err.fetch_add(1, std::memory_order_relaxed);
+                }
+            });
+        }
+        threads.clear();
+        if (other_err.load() != 0 || accepted.load() != kCapacity ||
+            full.load() != kWorkers * kPerWorker - kCapacity || shared.size() != kCapacity) return 45;
+    }
+    {
+        // 8-worker high-throughput admit_current stress (lock-free fast clock + sharded local_reserved).
+        constexpr std::size_t kWorkers = 8, kPerWorker = 8000;
+        s::ReplayTable fast(kWorkers * kPerWorker + 1024);
+        auto wall = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+        std::latch gate(kWorkers);
+        std::atomic<std::size_t> accepted{0}, dup{0}, failed{0};
+        std::vector<std::jthread> threads;
+        for (std::size_t t = 0; t < kWorkers; ++t) {
+            threads.emplace_back([&, t] {
+                gate.arrive_and_wait();
+                for (std::size_t i = 0; i < kPerWorker; ++i) {
+                    std::array<std::uint8_t,16> salt{};
+                    salt[0] = static_cast<std::uint8_t>(i & 0xff);
+                    salt[1] = static_cast<std::uint8_t>((i >> 8) & 0xff);
+                    salt[2] = static_cast<std::uint8_t>(t);
+                    salt[3] = 0x5a;
+                    auto res = fast.admit_current(salt, wall);
+                    if (res) accepted.fetch_add(1, std::memory_order_relaxed);
+                    else failed.fetch_add(1, std::memory_order_relaxed);
+                }
+                // Replay first 16 salts from this worker; every one must reject as duplicate!
+                for (std::size_t i = 0; i < 16; ++i) {
+                    std::array<std::uint8_t,16> salt{};
+                    salt[0] = static_cast<std::uint8_t>(i & 0xff);
+                    salt[1] = static_cast<std::uint8_t>((i >> 8) & 0xff);
+                    salt[2] = static_cast<std::uint8_t>(t);
+                    salt[3] = 0x5a;
+                    auto res = fast.admit_current(salt, wall);
+                    if (!res && res.error() == s::ReplayError::duplicate) dup.fetch_add(1, std::memory_order_relaxed);
+                    else failed.fetch_add(1, std::memory_order_relaxed);
+                }
+            });
+        }
+        threads.clear();
+        if (failed.load() != 0 || accepted.load() != kWorkers * kPerWorker ||
+            dup.load() != kWorkers * 16 || fast.size() != kWorkers * kPerWorker) return 46;
+    }
     std::cout << "Shadowsocks 2022 replay table passed\n";
 }

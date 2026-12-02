@@ -19,7 +19,7 @@ io-uring = ["protocols/io-uring"]
 sources = []
 
 [test]
-discover = ["byte_stream_adapter.cpp", "hello_auth.cpp", "pending_verifier.cpp", "server_negotiation.cpp", "client_handshake.cpp"]
+discover = ["byte_stream_adapter.cpp", "hello_auth.cpp", "pending_verifier.cpp", "server_negotiation.cpp", "client_handshake.cpp", "atomic_server_credential.cpp"]
 
 [targets.tls-server-flight]
 kind = "bin"

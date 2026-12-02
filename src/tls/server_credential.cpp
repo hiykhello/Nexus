@@ -227,6 +227,11 @@ namespace tls {
         return message;
     }
 
+    auto AtomicServerCredential::next_instance_id() noexcept -> std::uint64_t {
+        static std::atomic<std::uint64_t> next_id{1};
+        return next_id.fetch_add(1, std::memory_order_relaxed);
+    }
+
     auto AtomicServerCredential::update(ServerCredential credential) -> std::uint64_t {
         auto next = std::make_shared<ServerCredential const>(std::move(credential));
         std::lock_guard lock(mutex_);
@@ -244,12 +249,31 @@ namespace tls {
     }
 
     auto AtomicServerCredential::clone_current() const -> std::expected<ServerCredential, ServerCredentialError> {
+        auto const gen = generation_.load(std::memory_order_acquire);
+        if (gen == 0) return std::unexpected(ServerCredentialError::invalid_state);
+
+        struct CacheEntry {
+            std::uint64_t instance_id = 0;
+            std::uint64_t generation = 0;
+            std::weak_ptr<ServerCredential const> weak;
+        };
+        thread_local CacheEntry cache{};
+
+        if (cache.instance_id == instance_id_ && cache.generation == gen) {
+            if (auto snap = cache.weak.lock()) return snap->clone();
+        }
+
         std::shared_ptr<ServerCredential const> snap;
+        std::uint64_t observed_gen = 0;
         {
             std::lock_guard lock(mutex_);
             snap = current_;
+            observed_gen = generation_.load(std::memory_order_relaxed);
         }
         if (!snap) return std::unexpected(ServerCredentialError::invalid_state);
+        cache.instance_id = instance_id_;
+        cache.generation = observed_gen;
+        cache.weak = snap;
         return snap->clone();
     }
 }

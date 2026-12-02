@@ -89,6 +89,7 @@ namespace shadowsocks {
         if (count == ring.size()) grow_locked();
         auto const ts = last_admitted && admitted < *last_admitted ? *last_admitted : admitted;
         last_admitted = ts;
+        last_admitted_ticks.store(ts.time_since_epoch().count(), std::memory_order_release);
         auto const rmask = ring.size() - 1;
         auto const idx = (head + count) & rmask;
         ring[idx] = Entry{key, ts, hash};
@@ -98,6 +99,50 @@ namespace shadowsocks {
         buckets[pos] = static_cast<std::uint32_t>(idx + 1);
         ++count;
         if (count == 1) oldest_ns.store(ts.time_since_epoch().count(), std::memory_order_release);
+    }
+
+    auto ReplayTable::publish_fast_clock_locked(std::chrono::steady_clock::time_point now, std::uint64_t wall_seconds) noexcept -> void {
+        auto const min_ticks = now.time_since_epoch().count();
+        auto const wall_delta = wall_seconds - anchor_wall_;
+        std::int64_t valid_until = min_ticks;
+        if (wall_delta <= 1'000'000'000ull) {
+            auto const span = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::seconds(wall_delta + 2)).count();
+            auto const anchor_ticks = anchor_mono_.time_since_epoch().count();
+            if (anchor_ticks <= std::numeric_limits<std::int64_t>::max() - span) {
+                valid_until = anchor_ticks + span;
+            }
+        }
+        auto const s = fast_clock_.seq.load(std::memory_order_relaxed);
+        fast_clock_.seq.store(s + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+        fast_clock_.wall_sec.store(wall_seconds, std::memory_order_relaxed);
+        fast_clock_.min_mono_ticks.store(min_ticks, std::memory_order_relaxed);
+        fast_clock_.valid_until_ticks.store(valid_until, std::memory_order_relaxed);
+        fast_clock_.seq.store(s + 2, std::memory_order_release);
+    }
+
+    auto ReplayTable::invalidate_fast_clock_locked() noexcept -> void {
+        auto const s = fast_clock_.seq.load(std::memory_order_relaxed);
+        if (s == 0) return;
+        fast_clock_.seq.store(s + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+        fast_clock_.min_mono_ticks.store(std::numeric_limits<std::int64_t>::max(), std::memory_order_relaxed);
+        fast_clock_.valid_until_ticks.store(std::numeric_limits<std::int64_t>::min(), std::memory_order_relaxed);
+        fast_clock_.seq.store(s + 2, std::memory_order_release);
+    }
+
+    auto ReplayTable::try_fast_clock(std::chrono::steady_clock::time_point now, std::uint64_t wall_seconds) const noexcept -> bool {
+        auto const s1 = fast_clock_.seq.load(std::memory_order_acquire);
+        if (s1 == 0 || (s1 & 1u) != 0) return false;
+        auto const w = fast_clock_.wall_sec.load(std::memory_order_relaxed);
+        auto const lo = fast_clock_.min_mono_ticks.load(std::memory_order_relaxed);
+        auto const hi = fast_clock_.valid_until_ticks.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        auto const s2 = fast_clock_.seq.load(std::memory_order_relaxed);
+        if (s1 != s2) return false;
+        auto const now_ticks = now.time_since_epoch().count();
+        return wall_seconds == w && now_ticks >= lo && now_ticks < hi;
     }
 
     auto ReplayTable::check_clock_locked(std::chrono::steady_clock::time_point now, std::uint64_t wall_seconds)
@@ -111,6 +156,7 @@ namespace shadowsocks {
             // One second accounts for the phase of the whole-second wall clock.
             regressed = regressed || (elapsed_seconds > wall_delta && elapsed_seconds - wall_delta > 1);
             if (regressed) {
+                invalidate_fast_clock_locked();
                 if (!recovery_anchor_) {
                     recovery_anchor_ = {now, wall_seconds};
                     return std::unexpected(ReplayError::time_reversed);
@@ -137,16 +183,23 @@ namespace shadowsocks {
             }
         } else { anchor_wall_=wall_seconds; anchor_mono_=now; recovery_anchor_.reset(); }
         last_=now;
+        publish_fast_clock_locked(now, wall_seconds);
         return {};
     }
 
-    auto ReplayTable::sweep_expired(std::chrono::steady_clock::time_point now) const noexcept -> void {
+    auto ReplayTable::sweep_expired(std::chrono::steady_clock::time_point now, bool drain_reserved) const noexcept -> void {
         auto const cutoff_ns = (now - std::chrono::seconds(62)).time_since_epoch().count();
         for (auto& shard : shards_) {
-            if (shard.oldest_ns.load(std::memory_order_acquire) > cutoff_ns) continue;
+            bool const may_expire = shard.oldest_ns.load(std::memory_order_acquire) <= cutoff_ns;
+            bool const may_drain = drain_reserved && shard.reserved_count.load(std::memory_order_acquire) > 0;
+            if (!may_expire && !may_drain) continue;
             std::lock_guard lock(shard.mutex);
-            if (auto expired = shard.expire_locked(now))
-                total_size_.fetch_sub(expired, std::memory_order_acq_rel);
+            std::size_t freed = shard.expire_locked(now);
+            if (drain_reserved && shard.local_reserved) {
+                freed += std::exchange(shard.local_reserved, 0);
+                shard.reserved_count.store(0, std::memory_order_release);
+            }
+            if (freed) total_size_.fetch_sub(freed, std::memory_order_acq_rel);
         }
     }
 
@@ -157,27 +210,58 @@ namespace shadowsocks {
         key.size = static_cast<std::uint8_t>(salt.size());
         auto const hash = hash_salt(salt);
         auto& shard = shards_[salt[0] & (kShards - 1)];
-        auto try_reserve = [&]() noexcept -> bool {
+        auto const use_batch = capacity_ >= kBatchThreshold;
+        auto try_reserve = [&](bool allow_batch) noexcept -> std::size_t {
             auto cur = total_size_.load(std::memory_order_acquire);
             while (cur < capacity_) {
-                if (total_size_.compare_exchange_weak(cur, cur + 1, std::memory_order_acq_rel, std::memory_order_acquire))
-                    return true;
+                auto const avail = capacity_ - cur;
+                std::size_t const want = (allow_batch && avail >= kShards * 2)
+                    ? std::clamp<std::size_t>(avail / kShards, std::size_t{1}, kBatchSize)
+                    : std::size_t{1};
+                if (total_size_.compare_exchange_weak(cur, cur + want, std::memory_order_acq_rel, std::memory_order_acquire))
+                    return want;
             }
-            return false;
+            return 0;
         };
-        for (int pass = 0; pass < 2; ++pass) {
+        for (int pass = 0; pass < 3; ++pass) {
             {
                 std::lock_guard lock(shard.mutex);
-                if (auto expired = shard.expire_locked(now))
-                    total_size_.fetch_sub(expired, std::memory_order_acq_rel);
+                if (auto expired = shard.expire_locked(now)) {
+                    if (use_batch) {
+                        shard.local_reserved += expired;
+                        if (shard.local_reserved > kMaxLocalReserved) {
+                            auto const excess = shard.local_reserved - kMaxLocalReserved;
+                            shard.local_reserved = kMaxLocalReserved;
+                            total_size_.fetch_sub(excess, std::memory_order_acq_rel);
+                        }
+                        shard.reserved_count.store(shard.local_reserved, std::memory_order_release);
+                    } else {
+                        total_size_.fetch_sub(expired, std::memory_order_acq_rel);
+                    }
+                }
                 if (shard.contains_locked(key, hash)) return std::unexpected(ReplayError::duplicate);
-                if (try_reserve()) {
+                if (shard.local_reserved > 0) {
+                    --shard.local_reserved;
+                    shard.reserved_count.store(shard.local_reserved, std::memory_order_release);
+                    try { shard.insert_locked(key, hash, now); }
+                    catch (...) {
+                        ++shard.local_reserved;
+                        shard.reserved_count.store(shard.local_reserved, std::memory_order_release);
+                        throw;
+                    }
+                    return {};
+                }
+                if (auto got = try_reserve(use_batch && pass == 0); got > 0) {
+                    if (got > 1) {
+                        shard.local_reserved += got - 1;
+                        shard.reserved_count.store(shard.local_reserved, std::memory_order_release);
+                    }
                     try { shard.insert_locked(key, hash, now); }
                     catch (...) { total_size_.fetch_sub(1, std::memory_order_acq_rel); throw; }
                     return {};
                 }
             }
-            if (pass == 0 && capacity_ > 0) sweep_expired(now);
+            if (pass < 2 && capacity_ > 0) sweep_expired(now, true);
             else break;
         }
         return std::unexpected(ReplayError::full);
@@ -186,7 +270,7 @@ namespace shadowsocks {
     auto ReplayTable::admit(std::span<std::uint8_t const> salt, std::chrono::steady_clock::time_point now, std::uint64_t wall_seconds)
         -> std::expected<void,ReplayError> {
         if (salt.size()!=16 && salt.size()!=32) return std::unexpected(ReplayError::invalid_salt);
-        {
+        if (!try_fast_clock(now, wall_seconds)) {
             std::lock_guard lock(clock_mutex_);
             if (auto ok = check_clock_locked(now, wall_seconds); !ok) return ok;
         }
@@ -196,13 +280,18 @@ namespace shadowsocks {
     auto ReplayTable::admit_current(std::span<std::uint8_t const> salt, std::uint64_t timestamp)
         -> std::expected<void,ReplayError> {
         if (salt.size()!=16 && salt.size()!=32) return std::unexpected(ReplayError::invalid_salt);
-        std::chrono::steady_clock::time_point now;
-        {
+        auto now = std::chrono::steady_clock::now();
+        auto wall = platform::calibrated_wall_seconds();
+        if (wall < 0) return std::unexpected(ReplayError::time_reversed);
+        auto seconds = static_cast<std::uint64_t>(wall);
+        if ((timestamp > seconds ? timestamp - seconds : seconds - timestamp) > 30)
+            return std::unexpected(ReplayError::invalid_timestamp);
+        if (!try_fast_clock(now, seconds)) {
             std::lock_guard lock(clock_mutex_);
             now = std::chrono::steady_clock::now();
-            auto wall = platform::calibrated_wall_seconds();
+            wall = platform::calibrated_wall_seconds();
             if (wall < 0) return std::unexpected(ReplayError::time_reversed);
-            auto seconds = static_cast<std::uint64_t>(wall);
+            seconds = static_cast<std::uint64_t>(wall);
             if ((timestamp > seconds ? timestamp - seconds : seconds - timestamp) > 30)
                 return std::unexpected(ReplayError::invalid_timestamp);
             if (auto ok = check_clock_locked(now, seconds); !ok) return ok;
@@ -211,12 +300,22 @@ namespace shadowsocks {
     }
 
     auto ReplayTable::size() const -> std::size_t {
-        std::optional<std::chrono::steady_clock::time_point> last;
+        std::optional<std::chrono::steady_clock::time_point> latest;
         {
             std::lock_guard lock(clock_mutex_);
-            last = last_;
+            latest = last_;
         }
-        if (last) sweep_expired(*last);
-        return total_size_.load(std::memory_order_acquire);
+        for (auto const& shard : shards_) {
+            auto const ticks = shard.last_admitted_ticks.load(std::memory_order_acquire);
+            if (ticks != kEmptyLastTs) {
+                auto const tp = std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(ticks));
+                if (!latest || tp > *latest) latest = tp;
+            }
+        }
+        if (latest) sweep_expired(*latest, false);
+        auto const total = total_size_.load(std::memory_order_acquire);
+        std::size_t reserved = 0;
+        for (auto const& shard : shards_) reserved += shard.reserved_count.load(std::memory_order_acquire);
+        return total > reserved ? (total - reserved) : std::size_t{0};
     }
 }
