@@ -26,14 +26,23 @@ export namespace net {
         if (wire==AddressWire::packetaddr) return {1,2,0xff};
         return {0,1,2};
     }
+    inline auto write_proxy_address(std::uint8_t* output,ProxyAddress const& address,AddressWire wire) noexcept -> std::size_t {
+        auto tags=address_tags(wire);
+        std::size_t pos=0;
+        output[pos++]=address.family==ProxyAddressFamily::ipv4 ? tags[0] : address.family==ProxyAddressFamily::ipv6 ? tags[1] : tags[2];
+        if (address.family==ProxyAddressFamily::domain) output[pos++]=address.length;
+        std::memcpy(output+pos,address.bytes.data(),address.length);
+        pos+=address.length;
+        output[pos++]=static_cast<std::uint8_t>(address.port>>8);
+        output[pos++]=static_cast<std::uint8_t>(address.port);
+        return pos;
+    }
     inline auto append_proxy_address(std::vector<std::uint8_t>& output,ProxyAddress const& address,AddressWire wire) -> bool {
         if (!valid_proxy_address(address) || (wire==AddressWire::packetaddr && address.family==ProxyAddressFamily::domain))
             return false;
-        auto tags=address_tags(wire);
-        output.push_back(address.family==ProxyAddressFamily::ipv4 ? tags[0] : address.family==ProxyAddressFamily::ipv6 ? tags[1] : tags[2]);
-        if (address.family==ProxyAddressFamily::domain) output.push_back(address.length);
-        output.insert(output.end(),address.bytes.begin(),address.bytes.begin()+address.length);
-        output.push_back(static_cast<std::uint8_t>(address.port>>8)); output.push_back(static_cast<std::uint8_t>(address.port));
+        std::array<std::uint8_t,260> tmp;
+        auto n=write_proxy_address(tmp.data(),address,wire);
+        output.insert(output.end(),tmp.data(),tmp.data()+n);
         return true;
     }
     inline auto parse_proxy_address(std::span<std::uint8_t const> input,AddressWire wire) noexcept -> AddressResult {
@@ -75,28 +84,39 @@ export namespace net {
     struct DatagramFeed { DatagramStatus status=DatagramStatus::incomplete; std::size_t consumed=0; };
     inline auto encode_datagram(DatagramFraming framing,ProxyAddress const& address,std::span<std::uint8_t const> payload)
         -> std::expected<std::vector<std::uint8_t>,DatagramStatus> {
+        auto build=[](std::size_t total,auto&& fill) -> std::vector<std::uint8_t> {
+            if (total<=2048) {
+                std::array<std::uint8_t,2048> stack_buf;
+                fill(stack_buf.data());
+                return std::vector<std::uint8_t>(stack_buf.data(),stack_buf.data()+total);
+            }
+            std::vector<std::uint8_t> output(total);
+            fill(output.data());
+            return output;
+        };
         if (framing.address==AddressWire::packetaddr) {
             if (!valid_proxy_address(address) || address.family==ProxyAddressFamily::domain || !address.port)
                 return std::unexpected(DatagramStatus::invalid_address);
             auto header_size=std::size_t{3}+address.length;
             if (payload.size()>65535-header_size) return std::unexpected(DatagramStatus::too_large);
             auto size=header_size+payload.size();
-            std::vector<std::uint8_t> output;
-            output.reserve(2+size);
-            output.push_back(static_cast<std::uint8_t>(size>>8)); output.push_back(static_cast<std::uint8_t>(size));
-            (void)append_proxy_address(output,address,framing.address);
-            output.insert(output.end(),payload.begin(),payload.end());
-            return output;
+            return build(2+size,[&](std::uint8_t* out) noexcept {
+                out[0]=static_cast<std::uint8_t>(size>>8); out[1]=static_cast<std::uint8_t>(size);
+                auto pos=std::size_t{2}+write_proxy_address(out+2,address,framing.address);
+                if (!payload.empty()) std::memcpy(out+pos,payload.data(),payload.size());
+            });
         }
         if ((!framing.connected && !valid_proxy_address(address))) return std::unexpected(DatagramStatus::invalid_address);
         if (payload.size()>65535) return std::unexpected(DatagramStatus::too_large);
-        std::vector<std::uint8_t> output;
-        output.reserve((framing.connected ? 0 : 4+address.length)+2+(framing.crlf ? 2 : 0)+payload.size());
-        if (!framing.connected) (void)append_proxy_address(output,address,framing.address);
-        output.push_back(static_cast<std::uint8_t>(payload.size()>>8)); output.push_back(static_cast<std::uint8_t>(payload.size()));
-        if (framing.crlf) { output.push_back('\r'); output.push_back('\n'); }
-        output.insert(output.end(),payload.begin(),payload.end());
-        return output;
+        auto addr_size=framing.connected ? std::size_t{0} : (address.family==ProxyAddressFamily::domain ? std::size_t{4} : std::size_t{3})+address.length;
+        auto total=addr_size+2+(framing.crlf ? 2 : 0)+payload.size();
+        return build(total,[&](std::uint8_t* out) noexcept {
+            std::size_t pos=0;
+            if (!framing.connected) pos+=write_proxy_address(out,address,framing.address);
+            out[pos++]=static_cast<std::uint8_t>(payload.size()>>8); out[pos++]=static_cast<std::uint8_t>(payload.size());
+            if (framing.crlf) { out[pos++]='\r'; out[pos++]='\n'; }
+            if (!payload.empty()) std::memcpy(out+pos,payload.data(),payload.size());
+        });
     }
     inline auto parse_datagram(DatagramFraming framing,ProxyAddress const& destination,std::span<std::uint8_t const> input) noexcept -> DatagramResult {
         std::size_t offset=0;
@@ -131,9 +151,25 @@ export namespace net {
         DatagramFraming framing_;
         ProxyAddress destination_;
         std::size_t max_payload_,header_size_=0,frame_size_=0;
-        std::vector<std::uint8_t> input_;
+        std::unique_ptr<std::uint8_t[]> input_;
+        std::size_t input_size_=0,input_cap_=0;
         DatagramStatus failure_=DatagramStatus::incomplete;
         bool ready_=false,closed_=false;
+        auto append_input(std::uint8_t const* src,std::size_t count) -> void {
+            if (!count) return;
+            auto needed=input_size_+count;
+            if (needed>input_cap_) {
+                auto next_cap=std::max(needed,input_cap_ ? input_cap_*2 : std::size_t{256});
+                auto next=std::make_unique_for_overwrite<std::uint8_t[]>(next_cap);
+                if (input_size_) std::memcpy(next.get(),input_.get(),input_size_);
+                input_=std::move(next); input_cap_=next_cap;
+            }
+            std::memcpy(input_.get()+input_size_,src,count);
+            input_size_+=count;
+        }
+        auto input_view() const noexcept -> std::span<std::uint8_t const> {
+            return {input_.get(),input_size_};
+        }
     public:
         explicit DatagramDecoder(DatagramFraming framing,ProxyAddress destination={},std::size_t max_payload=65535) noexcept
             : framing_(framing),destination_(destination),max_payload_(std::min(max_payload,std::size_t{65535})) {}
@@ -148,25 +184,25 @@ export namespace net {
             auto trailer=framing_.crlf && !packetaddr ? 4u : 2u;
             while (!header_size_) {
                 if (framing_.connected || packetaddr) header_size_=trailer;
-                else if (!input_.empty()) {
+                else if (input_size_) {
                     auto tags=address_tags(framing_.address);
                     if (input_[0]==tags[0]) header_size_=7+trailer;
                     else if (input_[0]==tags[1]) header_size_=19+trailer;
-                    else if (input_[0]==tags[2] && input_.size()>=2) {
+                    else if (input_[0]==tags[2] && input_size_>=2) {
                         if (!input_[1]) { failure_=DatagramStatus::invalid_address; return {failure_,consumed}; }
                         header_size_=2+input_[1]+2+trailer;
                     } else if (input_[0]!=tags[2]) { failure_=DatagramStatus::invalid_address; return {failure_,consumed}; }
                 }
                 if (header_size_) break;
                 if (consumed==bytes.size()) return {DatagramStatus::incomplete,consumed};
-                input_.push_back(bytes[consumed++]);
+                append_input(bytes.data()+consumed,1); ++consumed;
             }
             auto copy=[&](std::size_t amount) {
                 auto size=std::min(amount,bytes.size()-consumed);
-                input_.insert(input_.end(),bytes.begin()+consumed,bytes.begin()+consumed+size); consumed+=size;
+                append_input(bytes.data()+consumed,size); consumed+=size;
             };
-            if (input_.size()<header_size_) copy(header_size_-input_.size());
-            if (input_.size()<header_size_) return {DatagramStatus::incomplete,consumed};
+            if (input_size_<header_size_) copy(header_size_-input_size_);
+            if (input_size_<header_size_) return {DatagramStatus::incomplete,consumed};
             if (!frame_size_) {
                 if (trailer==4 && (input_[header_size_-2]!='\r' || input_[header_size_-1]!='\n')) {
                     failure_=DatagramStatus::invalid_frame; return {failure_,consumed};
@@ -176,10 +212,10 @@ export namespace net {
                 if (!packetaddr && size>max_payload_) { failure_=DatagramStatus::too_large; return {failure_,consumed}; }
                 frame_size_=header_size_+size;
             }
-            if (input_.size()<frame_size_) copy(frame_size_-input_.size());
-            if (input_.size()<frame_size_) return {DatagramStatus::incomplete,consumed};
-            auto parsed=parse_datagram(framing_,destination_,input_);
-            if (parsed.status!=DatagramStatus::accepted || parsed.consumed!=input_.size()) {
+            if (input_size_<frame_size_) copy(frame_size_-input_size_);
+            if (input_size_<frame_size_) return {DatagramStatus::incomplete,consumed};
+            auto parsed=parse_datagram(framing_,destination_,input_view());
+            if (parsed.status!=DatagramStatus::accepted || parsed.consumed!=input_size_) {
                 failure_=parsed.status==DatagramStatus::incomplete ? DatagramStatus::invalid_frame : parsed.status;
                 return {failure_,consumed};
             }
@@ -190,13 +226,13 @@ export namespace net {
         }
         auto packet() const noexcept -> std::optional<DatagramResult> {
             if (!ready_ || closed_) return {};
-            return parse_datagram(framing_,destination_,input_);
+            return parse_datagram(framing_,destination_,input_view());
         }
         auto consume() noexcept -> bool {
             if (!ready_ || closed_) return false;
-            input_.clear(); header_size_=frame_size_=0; ready_=false; return true;
+            input_size_=0; header_size_=frame_size_=0; ready_=false; return true;
         }
-        auto at_boundary() const noexcept -> bool { return !closed_ && failure_==DatagramStatus::incomplete && !ready_ && input_.empty(); }
-        auto close() noexcept -> void { closed_=true; ready_=false; input_.clear(); }
+        auto at_boundary() const noexcept -> bool { return !closed_ && failure_==DatagramStatus::incomplete && !ready_ && input_size_==0; }
+        auto close() noexcept -> void { closed_=true; ready_=false; input_.reset(); input_size_=input_cap_=0; }
     };
 }

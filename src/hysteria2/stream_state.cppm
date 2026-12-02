@@ -23,6 +23,7 @@ export namespace hysteria2 {
     template<std::size_t Window> struct StreamState {
         std::int64_t id=-1;
         std::uint64_t generation=0,received=0;
+        std::uint16_t slot=0,active_pos=0;
         StreamDispatch dispatch;
         std::variant<TcpRequestDecoder,TcpResponseDecoder> decoder;
         quic::Http3Headers<> headers;

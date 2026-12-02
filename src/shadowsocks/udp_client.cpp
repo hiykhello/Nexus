@@ -32,8 +32,8 @@ namespace shadowsocks {
         auto id=next_;
         if (id==std::numeric_limits<std::uint64_t>::max()) exhausted_=true;
         else ++next_;
-        UdpPacket packet{client_,id,wall,{}, {address.begin(),address.end()}, {payload.begin(),payload.end()}};
-        auto result=encode_udp_packet(std::span{key_}.first(key_size_),UdpDirection::client,packet,padding,method_,identities);
+        UdpPacketView packet{client_,id,wall,{},address,payload};
+        auto result=encode_udp_packet_view(std::span{key_}.first(key_size_),UdpDirection::client,packet,padding,method_,identities);
         if (!result) return std::unexpected(UdpClientError::packet);
         return std::move(*result);
     }

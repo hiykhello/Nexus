@@ -9,8 +9,9 @@ import std;
 export namespace utility {
     inline auto secure_zero(void* ptr, std::size_t size) noexcept -> void {
         if (!ptr || size == 0) return;
-        volatile unsigned char* p = static_cast<volatile unsigned char*>(ptr);
-        for (std::size_t i = 0; i < size; ++i) p[i] = 0;
+        using MemsetFn = void* (*)(void*, int, std::size_t);
+        static MemsetFn const volatile memset_fn = &std::memset;
+        memset_fn(ptr, 0, size);
 #if defined(_MSC_VER) && !defined(__clang__)
         _ReadWriteBarrier();
 #else

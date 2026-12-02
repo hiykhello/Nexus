@@ -35,7 +35,8 @@ export namespace rulefile {
     class PrivateFile {
         std::unique_ptr<char[]> data_;
         std::size_t size_ = 0;
-        explicit PrivateFile(std::unique_ptr<char[]>&& data,std::size_t size) noexcept;
+        std::size_t capacity_ = 0;
+        explicit PrivateFile(std::unique_ptr<char[]>&& data,std::size_t size,std::size_t capacity) noexcept;
         friend auto read_private_file(std::string_view path) -> std::expected<PrivateFile,std::string>;
     public:
         ~PrivateFile();

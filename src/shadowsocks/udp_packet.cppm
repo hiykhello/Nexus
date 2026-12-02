@@ -13,8 +13,19 @@ export namespace shadowsocks {
         std::vector<std::uint8_t> address;
         std::vector<std::uint8_t> payload;
     };
+    struct UdpPacketView {
+        std::array<std::uint8_t,8> session_id{};
+        std::uint64_t packet_id=0;
+        std::uint64_t timestamp=0;
+        std::optional<std::array<std::uint8_t,8>> client_session;
+        std::span<std::uint8_t const> address;
+        std::span<std::uint8_t const> payload;
+    };
     // Inputs are owned by the caller; the session owner enforces packet ID
     // uniqueness and supplies fresh session IDs and any desired random padding.
+    [[nodiscard]] auto encode_udp_packet_view(std::span<std::uint8_t const> psk, UdpDirection direction,
+        UdpPacketView const& packet, std::span<std::uint8_t const> padding,CipherMethod method=CipherMethod::aes,
+        std::span<std::array<std::uint8_t,32> const> identities={}) -> std::expected<std::vector<std::uint8_t>,UdpPacketError>;
     [[nodiscard]] auto encode_udp_packet(std::span<std::uint8_t const> psk, UdpDirection direction,
         UdpPacket const& packet, std::span<std::uint8_t const> padding,CipherMethod method=CipherMethod::aes,
         std::span<std::array<std::uint8_t,32> const> identities={}) -> std::expected<std::vector<std::uint8_t>,UdpPacketError>;

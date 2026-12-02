@@ -78,6 +78,7 @@ export namespace shadowsocks::detail {
             DuplexRelay& relay;
             net::stream_relay::Delivery delivery;
             static constexpr bool locked_upload=false;
+            static constexpr std::size_t max_upload_chunk=65472;
             auto local() const -> LocalSocket& { return relay.local_; }
             auto start_upload() -> bool {
                 if (relay.canceled_ || relay.upload_started_) return false;

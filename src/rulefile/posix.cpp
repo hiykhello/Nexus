@@ -162,13 +162,15 @@ namespace rulefile {
     }
 
     namespace { constexpr std::size_t private_file_capacity=1048577; }
-    PrivateFile::PrivateFile(std::unique_ptr<char[]>&& data,std::size_t size) noexcept : data_(std::move(data)),size_(size) {}
-    PrivateFile::~PrivateFile() { if (data_) utility::secure_zero(data_.get(),private_file_capacity); }
-    PrivateFile::PrivateFile(PrivateFile&& other) noexcept : data_(std::move(other.data_)),size_(std::exchange(other.size_,0)) {}
+    PrivateFile::PrivateFile(std::unique_ptr<char[]>&& data,std::size_t size,std::size_t capacity) noexcept
+        : data_(std::move(data)),size_(size),capacity_(capacity) {}
+    PrivateFile::~PrivateFile() { if (data_) utility::secure_zero(data_.get(),capacity_); }
+    PrivateFile::PrivateFile(PrivateFile&& other) noexcept
+        : data_(std::move(other.data_)),size_(std::exchange(other.size_,0)),capacity_(std::exchange(other.capacity_,0)) {}
     auto PrivateFile::operator=(PrivateFile&& other) noexcept -> PrivateFile& {
         if (this!=&other) {
-            if (data_) utility::secure_zero(data_.get(),private_file_capacity);
-            data_=std::move(other.data_); size_=std::exchange(other.size_,0);
+            if (data_) utility::secure_zero(data_.get(),capacity_);
+            data_=std::move(other.data_); size_=std::exchange(other.size_,0); capacity_=std::exchange(other.capacity_,0);
         }
         return *this;
     }
@@ -182,10 +184,19 @@ namespace rulefile {
         if (::fstat(input.get(),&info)<0) return system_error("inspect private file");
         if (!S_ISREG(info.st_mode) || info.st_uid!=::geteuid() || (info.st_mode & 07077)!=0)
             return std::unexpected("private file must be a private regular file owned by the current user");
-        if (info.st_size>1048576) return std::unexpected("private file exceeds 1 MiB");
-        PrivateFile data(std::make_unique_for_overwrite<char[]>(private_file_capacity),0);
+        if (info.st_size<0 || info.st_size>1048576) return std::unexpected("private file exceeds 1 MiB");
+        auto const init_cap=std::min<std::size_t>(private_file_capacity,std::max<std::size_t>(static_cast<std::size_t>(info.st_size)+1,256));
+        PrivateFile data(std::make_unique_for_overwrite<char[]>(init_cap),0,init_cap);
         while (data.size_<private_file_capacity) {
-            auto n=::read(input.get(),data.data_.get()+data.size_,private_file_capacity-data.size_);
+            if (data.size_==data.capacity_) {
+                auto const next_cap=std::min<std::size_t>(private_file_capacity,data.capacity_*2);
+                auto fresh=std::make_unique_for_overwrite<char[]>(next_cap);
+                std::memcpy(fresh.get(),data.data_.get(),data.size_);
+                utility::secure_zero(data.data_.get(),data.capacity_);
+                data.data_=std::move(fresh);
+                data.capacity_=next_cap;
+            }
+            auto n=::read(input.get(),data.data_.get()+data.size_,data.capacity_-data.size_);
             if (n==0) break;
             if (n<0) { if (errno==EINTR) continue; return system_error("read private file"); }
             data.size_+=static_cast<std::size_t>(n);

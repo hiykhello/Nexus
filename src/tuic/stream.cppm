@@ -60,9 +60,17 @@ export namespace tuic {
         auto close_output() -> capy::task<bool> {
             auto [ec, guard] = co_await write_lock_.scoped_lock();
             if (ec || canceled_) co_return false;
-            bool ok = app_.close_stream_write(handle_);
-            if (ok) { output_closed_ = true; driver_.notify(); }
-            co_return ok;
+            if (!app_.close_stream_write(handle_)) co_return false;
+            output_closed_ = true;
+            driver_.notify();
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(300);
+            while (!app_.stream_fin_flushed(handle_)) {
+                if (canceled_ || app_.stopping() || app_.stream_failed(handle_) || !driver_.running()) co_return false;
+                driver_.changed().clear();
+                auto [werr] = co_await corosio::timeout(driver_.changed().wait(), deadline);
+                if (werr) co_return false;
+            }
+            co_return true;
         }
     };
 }

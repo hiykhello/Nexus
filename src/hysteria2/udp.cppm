@@ -48,8 +48,18 @@ export namespace hysteria2 {
     inline auto encode_udp_packet(UdpPacket const& packet) -> std::expected<std::vector<std::uint8_t>,UdpError> {
         std::array<std::uint8_t,8+8+max_address_bytes> header{};
         auto size=write_udp_header(header,packet);if(!size)return std::unexpected(size.error());
-        std::vector<std::uint8_t> output;output.reserve(*size+packet.payload.size());
-        output.insert(output.end(),header.begin(),header.begin()+*size);output.insert(output.end(),packet.payload.begin(),packet.payload.end());
+        auto const total=*size+packet.payload.size();
+        auto write=[&](std::uint8_t* out) noexcept {
+            std::memcpy(out,header.data(),*size);
+            if (!packet.payload.empty()) std::memcpy(out+*size,packet.payload.data(),packet.payload.size());
+        };
+        if (total<=2048) {
+            std::array<std::uint8_t,2048> stack_buf;
+            write(stack_buf.data());
+            return std::vector<std::uint8_t>(stack_buf.data(),stack_buf.data()+total);
+        }
+        std::vector<std::uint8_t> output(total);
+        write(output.data());
         return output;
     }
     // The owner keeps address and payload alive through every QUIC write.

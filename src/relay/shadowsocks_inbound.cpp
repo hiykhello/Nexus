@@ -101,6 +101,7 @@ namespace relay {
         }
         struct RelayInbound {
             Incoming& incoming;
+            static constexpr std::size_t max_write_chunk = 65472;
             auto read(std::span<std::uint8_t> bytes) {
                 return incoming.read(bytes,Clock::time_point::max());
             }

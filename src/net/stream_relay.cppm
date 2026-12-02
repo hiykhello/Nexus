@@ -104,6 +104,10 @@ export namespace net::stream_relay {
                 else large_failed=true;
             }
             auto buf=large_buf ? std::span<std::uint8_t>(large_buf.get(),large_buf.size) : std::span<std::uint8_t>(small_buf.get(),small_buf.size);
+            if constexpr (requires { Adapter::max_read_size; }) {
+                if (Adapter::max_read_size && buf.size() > Adapter::max_read_size)
+                    buf = buf.first(Adapter::max_read_size);
+            }
             std::size_t got=0;
             bool need_async_read=true;
 #if !defined(_WIN32)
@@ -253,6 +257,10 @@ export namespace net::stream_relay {
     struct UploadAdapter {
         Adapter adapter;
         static constexpr bool socket_input=true, socket_output=false, locked_output=Adapter::locked_upload;
+        static constexpr std::size_t max_read_size = []() constexpr -> std::size_t {
+            if constexpr (requires { Adapter::max_upload_chunk; }) return Adapter::max_upload_chunk;
+            else return 0;
+        }();
         auto delegates() const requires requires(Adapter const& a) { a.delegates(); } { return adapter.delegates(); }
         auto delegate() const requires requires(Adapter const& a) { a.delegate(); } { return adapter.delegate(); }
         auto start() { return adapter.start_upload(); }

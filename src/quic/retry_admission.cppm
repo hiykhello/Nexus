@@ -37,6 +37,7 @@ export namespace quic {
         RetryTokenAuthority<Entropy> authority_;
         RetryPacketWriter writer_;
         std::array<std::optional<Entry>,Capacity> entries_;
+        std::size_t pending_count_=0;
         std::optional<std::size_t> sealed_;
         std::uint64_t next_token_=1;
         net::DatagramClock::time_point refill_{};
@@ -99,7 +100,7 @@ export namespace quic {
         }
         auto statistics() const noexcept -> Statistics requires(TrackStatistics) {return statistics_.value;}
         auto key_slots() const noexcept -> unsigned {return static_cast<unsigned>(authority_.valid())+static_cast<unsigned>(writer_.valid());}
-        auto pending() const noexcept -> std::size_t {return std::ranges::count_if(entries_,[](auto const& entry){return entry.has_value();});}
+        auto pending() const noexcept -> std::size_t {return pending_count_;}
         // The original datagram length is supplied by the sole port parser.
         // Only valid minimum-size v1 Initials can cause any response. Even the
         // maximal local Retry is146B, so its amplification ratio stays below1.
@@ -124,6 +125,7 @@ export namespace quic {
             if((rate_per_second_ && !quota_) || free==entries_.end()){if constexpr(TrackStatistics)++statistics_.value.throttled;return std::optional<RetryClaims>{};}
             if(!next_token_)return std::unexpected(failure(RetryTokenError::exhausted));
             free->emplace(Entry{cid(initial.dcid),cid(initial.scid),peer,now+std::chrono::milliseconds(250),next_token_++});
+            ++pending_count_;
             if(rate_per_second_)--quota_;if constexpr(TrackStatistics)++statistics_.value.queued;return std::optional<RetryClaims>{};
         }
         auto output(std::span<std::uint8_t> bytes,net::DatagramClock::time_point now) noexcept
@@ -131,7 +133,10 @@ export namespace quic {
             if(!initialized_)return std::unexpected(RetryFailure{});
             if(stopped_)return std::optional<net::DatagramOutput>{};
             if(sealed_)return std::unexpected(RetryFailure{});
-            (void)expire(now);std::optional<std::size_t> selected;
+            if(!pending_count_)return std::optional<net::DatagramOutput>{};
+            (void)expire(now);
+            if(!pending_count_)return std::optional<net::DatagramOutput>{};
+            std::optional<std::size_t> selected;
             for(std::size_t i=0;i<Capacity;++i)if(entries_[i] && (!selected || entries_[i]->token<entries_[*selected]->token))selected=i;
             if(!selected)return std::optional<net::DatagramOutput>{};
             auto& entry=*entries_[*selected];std::array<std::uint8_t,RetryCidBytes> source{};bool distinct=false;
@@ -151,22 +156,26 @@ export namespace quic {
         }
         auto transmitted(std::uint64_t token,net::DatagramClock::time_point) noexcept -> std::expected<void,RetryFailure> {
             if(!sealed_ || !entries_[*sealed_] || entries_[*sealed_]->token!=token)return std::unexpected(RetryFailure{});
-            entries_[*sealed_].reset();sealed_.reset();if constexpr(TrackStatistics)++statistics_.value.committed;return {};
+            entries_[*sealed_].reset();--pending_count_;sealed_.reset();if constexpr(TrackStatistics)++statistics_.value.committed;return {};
         }
         auto next_expiry() const noexcept -> net::DatagramDeadline {
-            if(stopped_)return {};net::DatagramDeadline next;
+            if(stopped_ || !pending_count_)return {};
+            net::DatagramDeadline next;
             for(std::size_t i=0;i<Capacity;++i)if(entries_[i] && sealed_!=i && (!next || entries_[i]->expires<*next))next=entries_[i]->expires;
             return next;
         }
         auto expire(net::DatagramClock::time_point now) noexcept -> std::expected<void,RetryFailure> {
-            for(std::size_t i=0;i<Capacity;++i)if(entries_[i] && sealed_!=i && entries_[i]->expires<=now){entries_[i].reset();if constexpr(TrackStatistics)++statistics_.value.expired;}
+            if(!pending_count_)return {};
+            for(std::size_t i=0;i<Capacity;++i)if(entries_[i] && sealed_!=i && entries_[i]->expires<=now){entries_[i].reset();--pending_count_;if constexpr(TrackStatistics)++statistics_.value.expired;}
             return {};
         }
         auto request_stop() noexcept -> void {stopped_=true;}
         // The owning port invokes stop only after its unique UDP driver joins.
         // A queued/sealed response is canceled, never counted as transmitted.
         auto stop() noexcept -> void {
-            stopped_=joined_=true;for(auto& entry:entries_)entry.reset();sealed_.reset();authority_.clear();writer_.clear();
+            stopped_=joined_=true;
+            if(pending_count_){for(auto& entry:entries_)entry.reset();pending_count_=0;}
+            sealed_.reset();authority_.clear();writer_.clear();
         }
         auto drained() const noexcept -> bool {return stopped_ && joined_ && !pending() && !sealed_ && !key_slots();}
     };

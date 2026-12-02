@@ -151,6 +151,8 @@ namespace relay {
                 UdpResolution& resolution, rules::RouteProgram const& fallback_policy) -> capy::task<capy::results<>> {
                 using namespace std::chrono_literals;
                 try {
+                    std::string address, sniffed, sniffed_client;
+                    std::vector<io::endpoint> endpoints;
                     while (!session.closed) {
                         ingress.changed().clear();
                         if (!ingress.pending_route()) (void)ingress.replay_deferred();
@@ -191,9 +193,8 @@ namespace relay {
                             } else input.domain_absent[static_cast<std::size_t>(rules::DomainSource::fakeip)] = true;
                         }
 #endif
-                        std::string address, sniffed, sniffed_client;
+                        address.clear(); sniffed.clear(); sniffed_client.clear(); endpoints.clear();
                         bool override_with_sniff = false;
-                        std::vector<io::endpoint> endpoints;
                         sniff::RouteCandidates candidates;
                         if (routed_packet.address_type == 3) {
                             if (!input.fakeip_domain && !input.explicit_domain) {

@@ -11,7 +11,8 @@ export namespace sniff {
     // Replacement is transactional; published views stay valid only until the
     // next successful replacement or destruction of this owner.
     class RouteCandidates {
-        std::array<rules::ProgramAddress,256> addresses_{};
+        static constexpr std::size_t max_candidates_ = 256;
+        std::unique_ptr<rules::ProgramAddress[]> addresses_;
         std::size_t size_=0;
         bool resolved_=false;
     public:
@@ -19,19 +20,26 @@ export namespace sniff {
         RouteCandidates(RouteCandidates const&)=delete;
         auto operator=(RouteCandidates const&) -> RouteCandidates& = delete;
         [[nodiscard]] auto assign(std::span<corosio::endpoint const> endpoints,rules::ProgramInput& input) noexcept -> bool {
-            if(input.ip || endpoints.size()>addresses_.size())return false;
-            std::array<rules::ProgramAddress,256> next{};
-            for(std::size_t i=0;i<endpoints.size();++i) {
-                auto address=endpoints[i].address();
-                if(address.is_v4()) {auto bytes=address.to_v4().to_bytes();next[i].size=4;std::ranges::copy(bytes,next[i].bytes.begin());}
-                else if(address.is_v6()) {auto bytes=address.to_v6().to_bytes();next[i].size=16;std::ranges::copy(bytes,next[i].bytes.begin());}
-                else return false;
+            if(input.ip || endpoints.size()>max_candidates_)return false;
+            for(auto const& endpoint : endpoints) {
+                auto address=endpoint.address();
+                if(!address.is_v4() && !address.is_v6())return false;
             }
-            addresses_=next;size_=endpoints.size();resolved_=true;input.candidates=view();return true;
+            std::unique_ptr<rules::ProgramAddress[]> next;
+            if(!endpoints.empty()) {
+                next.reset(new (std::nothrow) rules::ProgramAddress[endpoints.size()]);
+                if(!next)return false;
+                for(std::size_t i=0;i<endpoints.size();++i) {
+                    auto address=endpoints[i].address();
+                    if(address.is_v4()) {auto bytes=address.to_v4().to_bytes();next[i].size=4;std::ranges::copy(bytes,next[i].bytes.begin());}
+                    else {auto bytes=address.to_v6().to_bytes();next[i].size=16;std::ranges::copy(bytes,next[i].bytes.begin());}
+                }
+            }
+            addresses_=std::move(next);size_=endpoints.size();resolved_=true;input.candidates=view();return true;
         }
         [[nodiscard]] auto view() const noexcept -> std::optional<std::span<rules::ProgramAddress const>> {
             if(!resolved_)return {};
-            return std::span(addresses_).first(size_);
+            return std::span<rules::ProgramAddress const>(addresses_.get(),size_);
         }
     };
     // The pre-read buffer is borrowed through replay. Feeding occurs once,

@@ -139,10 +139,8 @@ namespace shadowsocks {
         auto packet_id=entry.next_packet;
         if (packet_id==std::numeric_limits<std::uint64_t>::max()) entry.exhausted=true;
         else ++entry.next_packet;
-        UdpPacket packet{*entry.server_id,packet_id,wall,client,
-            std::vector<std::uint8_t>(address.begin(),address.end()),
-            std::vector<std::uint8_t>(payload.begin(),payload.end())};
-        auto wire=encode_udp_packet(psk,UdpDirection::server,packet,padding,method_);
+        UdpPacketView packet{*entry.server_id,packet_id,wall,client,address,payload};
+        auto wire=encode_udp_packet_view(psk,UdpDirection::server,packet,padding,method_);
         if (!wire) return std::unexpected(UdpSessionError::packet);
         entry.last=now;
         touch_order(*found);

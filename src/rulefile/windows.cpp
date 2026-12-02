@@ -167,16 +167,17 @@ namespace rulefile {
             reinterpret_cast<std::uintptr_t>(std::exchange(mapping.value, nullptr)));
     }
 
-    PrivateFile::PrivateFile(std::unique_ptr<char[]>&& data, std::size_t size) noexcept
-        : data_(std::move(data)), size_(size) {}
-    PrivateFile::~PrivateFile() { if (data_) ::SecureZeroMemory(data_.get(), private_file_capacity); }
+    PrivateFile::PrivateFile(std::unique_ptr<char[]>&& data, std::size_t size, std::size_t capacity) noexcept
+        : data_(std::move(data)), size_(size), capacity_(capacity) {}
+    PrivateFile::~PrivateFile() { if (data_) ::SecureZeroMemory(data_.get(), capacity_); }
     PrivateFile::PrivateFile(PrivateFile&& other) noexcept
-        : data_(std::move(other.data_)), size_(std::exchange(other.size_, 0)) {}
+        : data_(std::move(other.data_)), size_(std::exchange(other.size_, 0)), capacity_(std::exchange(other.capacity_, 0)) {}
     auto PrivateFile::operator=(PrivateFile&& other) noexcept -> PrivateFile& {
         if (this != &other) {
-            if (data_) ::SecureZeroMemory(data_.get(), private_file_capacity);
+            if (data_) ::SecureZeroMemory(data_.get(), capacity_);
             data_ = std::move(other.data_);
             size_ = std::exchange(other.size_, 0);
+            capacity_ = std::exchange(other.capacity_, 0);
         }
         return *this;
     }
@@ -193,11 +194,20 @@ namespace rulefile {
             return std::unexpected("private file must be a private regular file owned by the current user");
         LARGE_INTEGER sz{};
         if (!::GetFileSizeEx(input.value, &sz)) return win_error("inspect private file");
-        if (sz.QuadPart > 1048576) return std::unexpected("private file exceeds 1 MiB");
-        PrivateFile data(std::make_unique_for_overwrite<char[]>(private_file_capacity), 0);
+        if (sz.QuadPart < 0 || sz.QuadPart > 1048576) return std::unexpected("private file exceeds 1 MiB");
+        auto const init_cap = std::min<std::size_t>(private_file_capacity, std::max<std::size_t>(static_cast<std::size_t>(sz.QuadPart) + 1, 256));
+        PrivateFile data(std::make_unique_for_overwrite<char[]>(init_cap), 0, init_cap);
         while (data.size_ < private_file_capacity) {
+            if (data.size_ == data.capacity_) {
+                auto const next_cap = std::min<std::size_t>(private_file_capacity, data.capacity_ * 2);
+                auto fresh = std::make_unique_for_overwrite<char[]>(next_cap);
+                std::memcpy(fresh.get(), data.data_.get(), data.size_);
+                ::SecureZeroMemory(data.data_.get(), data.capacity_);
+                data.data_ = std::move(fresh);
+                data.capacity_ = next_cap;
+            }
             DWORD n = 0;
-            DWORD chunk = static_cast<DWORD>(private_file_capacity - data.size_);
+            DWORD chunk = static_cast<DWORD>(data.capacity_ - data.size_);
             if (!::ReadFile(input.value, data.data_.get() + data.size_, chunk, &n, nullptr))
                 return win_error("read private file");
             if (n == 0) break;

@@ -77,10 +77,13 @@ export namespace hysteria2 {
         template<class Expired>
         auto expire(UdpClock::time_point now,Expired&& expired) -> std::size_t {
             if (!observe(now)) return 0;
-            std::size_t removed=0;
-            for (std::size_t i=0;i<entries_.size();++i) {
+            if (!size_) return 0;
+            std::size_t removed=0,seen=0,target=size_;
+            for (std::size_t i=0;i<entries_.size() && seen<target;++i) {
                 auto& entry=entries_[i];
-                if (!entry.active || now<entry.touched || now-entry.touched<idle_) continue;
+                if (!entry.active) continue;
+                ++seen;
+                if (now<entry.touched || now-entry.touched<idle_) continue;
                 auto handle=UdpSessionHandle{static_cast<std::uint16_t>(i),entry.generation}; auto id=entry.id;
                 entry.active=false; --size_; ++removed; expired(handle,id);
             }
@@ -88,23 +91,27 @@ export namespace hysteria2 {
         }
         template<class Closed>
         auto close(Closed&& closed) -> void {
-            for (std::size_t i=0;i<entries_.size();++i) if (entries_[i].active) {
+            if (!size_) return;
+            for (std::size_t i=0;i<entries_.size() && size_;++i) if (entries_[i].active) {
                 auto handle=UdpSessionHandle{static_cast<std::uint16_t>(i),entries_[i].generation}; auto id=entries_[i].id;
                 entries_[i].active=false; --size_; closed(handle,id);
             }
         }
         auto size() const noexcept -> std::size_t { return size_; }
         auto find(std::uint32_t id,UdpClock::time_point now) const noexcept -> std::optional<UdpSessionHandle> {
-            if (observed_ && now<*observed_) return {};
+            if (!size_ || (observed_ && now<*observed_)) return {};
             for (std::size_t i=0;i<Capacity;++i) if (entries_[i].active && entries_[i].id==id) {
                 UdpSessionHandle handle{static_cast<std::uint16_t>(i),entries_[i].generation};if(live(handle,now))return handle;
             }return {};
         }
         auto expiry() const noexcept -> std::optional<UdpClock::time_point> {
+            if (!size_) return {};
             std::optional<UdpClock::time_point> result;
+            std::size_t seen=0;
             for(auto const& entry:entries_)if(entry.active){
                 auto value=entry.touched>UdpClock::time_point::max()-idle_ ? UdpClock::time_point::max() : entry.touched+idle_;
                 if(!result || value<*result)result=value;
+                if(++seen==size_) break;
             }return result;
         }
     };

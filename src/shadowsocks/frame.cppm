@@ -23,10 +23,13 @@ export namespace shadowsocks {
     };
     class FrameDecoder {
         ChunkCipher cipher_;
-        std::vector<std::uint8_t> buffer_;
+        std::unique_ptr<std::uint8_t[]> buffer_;
+        std::size_t buf_size_=0;
+        std::size_t buf_cap_=0;
         std::size_t needed_=18;
         bool length_=true;
         bool active_=true;
+        auto ensure_buffer(std::size_t target) -> void;
     public:
         explicit FrameDecoder(ChunkCipher cipher) noexcept : cipher_(std::move(cipher)) {}
         FrameDecoder(FrameDecoder const&) = delete;

@@ -30,6 +30,16 @@ namespace shadowsocks {
         if (!wire) return std::unexpected(wire.error());
         return std::vector<std::uint8_t>(wire->begin(), wire->end());
     }
+    auto FrameDecoder::ensure_buffer(std::size_t target) -> void {
+        if (buf_cap_ >= target) return;
+        auto next_cap = buf_cap_ ? buf_cap_ : std::size_t{256};
+        while (next_cap < target) next_cap = std::min<std::size_t>(std::size_t{65551}, next_cap * 2);
+        next_cap = std::max(next_cap, target);
+        auto fresh = std::make_unique_for_overwrite<std::uint8_t[]>(next_cap);
+        if (buf_size_) std::memcpy(fresh.get(), buffer_.get(), buf_size_);
+        buffer_ = std::move(fresh);
+        buf_cap_ = next_cap;
+    }
     auto FrameDecoder::feed_span(std::span<std::uint8_t const> input, std::span<std::uint8_t> direct_out,
         std::vector<std::uint8_t>& overflow_out) -> std::expected<FrameSpanStep,FrameError> {
         if (!active_) return std::unexpected(FrameError::closed);
@@ -37,20 +47,22 @@ namespace shadowsocks {
         std::size_t consumed=0;
         while (consumed<input.size()) {
             std::span<std::uint8_t const> chunk;
-            if (buffer_.empty() && input.size()-consumed>=needed_) {
+            if (buf_size_==0 && input.size()-consumed>=needed_) {
                 chunk=input.subspan(consumed,needed_);
                 consumed+=needed_;
             } else {
-                auto count=std::min(needed_-buffer_.size(),input.size()-consumed);
-                buffer_.insert(buffer_.end(),input.begin()+consumed,input.begin()+consumed+count);
+                auto count=std::min(needed_-buf_size_,input.size()-consumed);
+                ensure_buffer(buf_size_+count);
+                if (count) std::memcpy(buffer_.get()+buf_size_,input.data()+consumed,count);
+                buf_size_+=count;
                 consumed+=count;
-                if (buffer_.size()!=needed_) break;
-                chunk=buffer_;
+                if (buf_size_!=needed_) break;
+                chunk=std::span<std::uint8_t const>(buffer_.get(),buf_size_);
             }
             if (length_) {
                 std::array<std::uint8_t,2> plain_len{};
                 auto written=cipher_.process_to(chunk,plain_len);
-                buffer_.clear();
+                buf_size_=0;
                 if (!written) return std::unexpected(frame_error(written.error()));
                 if (*written!=2) return std::unexpected(FrameError::crypto);
                 needed_=((static_cast<std::size_t>(plain_len[0])<<8)|plain_len[1])+16;
@@ -59,14 +71,14 @@ namespace shadowsocks {
                 auto const plain_size = needed_ - 16;
                 if (plain_size <= direct_out.size()) {
                     auto written=cipher_.process_to(chunk, direct_out.first(plain_size));
-                    buffer_.clear();
+                    buf_size_=0;
                     if (!written) return std::unexpected(frame_error(written.error()));
                     needed_=18; length_=true; active_=true;
                     return FrameSpanStep{consumed,*written,true,false};
                 }
                 if (overflow_out.size() < plain_size) overflow_out.resize(plain_size);
                 auto written=cipher_.process_to(chunk, std::span(overflow_out).first(plain_size));
-                buffer_.clear();
+                buf_size_=0;
                 if (!written) { overflow_out.clear(); return std::unexpected(frame_error(written.error())); }
                 overflow_out.resize(*written);
                 needed_=18; length_=true; active_=true;
@@ -96,7 +108,7 @@ namespace shadowsocks {
     auto FrameDecoder::finish() -> std::expected<void,FrameError> {
         if (!active_) return std::unexpected(FrameError::closed);
         active_=false;
-        if (!length_ || !buffer_.empty()) return std::unexpected(FrameError::truncated);
+        if (!length_ || buf_size_!=0) return std::unexpected(FrameError::truncated);
         return {};
     }
 }

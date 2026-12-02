@@ -19,6 +19,10 @@ export namespace relay::stream_relay {
         static constexpr bool socket_input=!Upload && !Tunnel;
         static constexpr bool socket_output=Upload && !Tunnel;
         static constexpr bool locked_output=false;
+        static constexpr std::size_t max_read_size = []() constexpr -> std::size_t {
+            if constexpr (!Upload && requires { Inbound::max_write_chunk; }) return Inbound::max_write_chunk;
+            else return 0;
+        }();
 
         auto input_fd() const noexcept -> int requires socket_input {
             if constexpr (requires { { session.target.native_handle() } -> std::convertible_to<int>; })

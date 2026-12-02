@@ -18,8 +18,8 @@ namespace shadowsocks {
             }
             return address.size()>=size ? std::optional{size} : std::nullopt;
         }
-        auto store_u64(std::vector<std::uint8_t>& out,std::uint64_t value) -> void {
-            for (int shift=56;shift>=0;shift-=8) out.push_back(static_cast<std::uint8_t>(value>>shift));
+        auto store_u64(std::uint8_t* out,std::uint64_t value) noexcept -> void {
+            for (std::size_t i=0;i<8;++i) out[i]=static_cast<std::uint8_t>(value>>(56-8*i));
         }
         auto read_u64(std::span<std::uint8_t const,8> bytes) -> std::uint64_t {
             std::uint64_t value=0;
@@ -36,9 +36,9 @@ namespace shadowsocks {
             return UdpPacketError::crypto;
         }
     }
-    auto encode_udp_packet(std::span<std::uint8_t const> psk,UdpDirection direction,UdpPacket const& packet,
-                           std::span<std::uint8_t const> padding,CipherMethod method,
-                           std::span<std::array<std::uint8_t,32> const> identities) -> std::expected<std::vector<std::uint8_t>,UdpPacketError> {
+    auto encode_udp_packet_view(std::span<std::uint8_t const> psk,UdpDirection direction,UdpPacketView const& packet,
+                                std::span<std::uint8_t const> padding,CipherMethod method,
+                                std::span<std::array<std::uint8_t,32> const> identities) -> std::expected<std::vector<std::uint8_t>,UdpPacketError> {
         auto address=length(packet.address);
         if (!address || *address!=packet.address.size()) return std::unexpected(UdpPacketError::invalid_address);
         auto server=direction==UdpDirection::server;
@@ -51,19 +51,32 @@ namespace shadowsocks {
         if (padding.size()>65535 || fixed+padding.size()+packet.address.size()>maximum ||
             packet.payload.size()>maximum-fixed-padding.size()-packet.address.size())
             return std::unexpected(UdpPacketError::invalid_length);
-        std::vector<std::uint8_t> body; body.reserve(fixed+padding.size()+packet.address.size()+packet.payload.size());
-        body.push_back(server ? 1 : 0); store_u64(body,packet.timestamp);
-        if (server) body.insert(body.end(),packet.client_session->begin(),packet.client_session->end());
-        body.push_back(static_cast<std::uint8_t>(padding.size()>>8)); body.push_back(static_cast<std::uint8_t>(padding.size()));
-        body.insert(body.end(),padding.begin(),padding.end());
-        body.insert(body.end(),packet.address.begin(),packet.address.end());
-        body.insert(body.end(),packet.payload.begin(),packet.payload.end());
+        auto const body_size=fixed+padding.size()+packet.address.size()+packet.payload.size();
+        std::array<std::uint8_t,2048> stack_body;
+        std::unique_ptr<std::uint8_t[]> heap_body;
+        std::uint8_t* body=body_size<=stack_body.size() ? stack_body.data() : (heap_body=std::make_unique_for_overwrite<std::uint8_t[]>(body_size)).get();
+        std::size_t pos=0;
+        body[pos++]=server ? 1 : 0;
+        store_u64(body+pos,packet.timestamp); pos+=8;
+        if (server) { std::memcpy(body+pos,packet.client_session->data(),8); pos+=8; }
+        body[pos++]=static_cast<std::uint8_t>(padding.size()>>8);
+        body[pos++]=static_cast<std::uint8_t>(padding.size());
+        if (!padding.empty()) { std::memcpy(body+pos,padding.data(),padding.size()); pos+=padding.size(); }
+        std::memcpy(body+pos,packet.address.data(),packet.address.size()); pos+=packet.address.size();
+        if (!packet.payload.empty()) { std::memcpy(body+pos,packet.payload.data(),packet.payload.size()); pos+=packet.payload.size(); }
         std::array<std::uint8_t,16> header{};
-        std::ranges::copy(packet.session_id,header.begin());
-        for (std::size_t i=0;i<8;++i) header[8+i]=static_cast<std::uint8_t>(packet.packet_id>>(56-8*i));
-        auto sealed=seal_udp(psk,header,body,method,identities);
+        std::memcpy(header.data(),packet.session_id.data(),8);
+        store_u64(header.data()+8,packet.packet_id);
+        auto sealed=seal_udp(psk,header,std::span<std::uint8_t const>(body,body_size),method,identities);
         if (!sealed) return std::unexpected(map(sealed.error()));
         return *std::move(sealed);
+    }
+    auto encode_udp_packet(std::span<std::uint8_t const> psk,UdpDirection direction,UdpPacket const& packet,
+                           std::span<std::uint8_t const> padding,CipherMethod method,
+                           std::span<std::array<std::uint8_t,32> const> identities) -> std::expected<std::vector<std::uint8_t>,UdpPacketError> {
+        return encode_udp_packet_view(psk,direction,
+            UdpPacketView{packet.session_id,packet.packet_id,packet.timestamp,packet.client_session,packet.address,packet.payload},
+            padding,method,identities);
     }
     namespace {
     auto decode_plaintext(UdpPlaintext const& plaintext,UdpDirection direction,
@@ -93,8 +106,8 @@ namespace shadowsocks {
         auto remaining=body.subspan(fixed+padding);
         auto address=length(remaining);
         if (!address) return std::unexpected(UdpPacketError::invalid_address);
-        result.address.assign(remaining.begin(),remaining.begin()+*address);
-        result.payload.assign(remaining.begin()+*address,remaining.end());
+        result.address.assign(remaining.data(),remaining.data()+*address);
+        result.payload.assign(remaining.data()+*address,remaining.data()+remaining.size());
         return result;
     }
     }
