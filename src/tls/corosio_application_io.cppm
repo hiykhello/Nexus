@@ -9,6 +9,7 @@ import std;
 export import tls.application_io;
 import capy;
 import corosio;
+import platform.socket_options;
 
 export namespace tls::detail {
     enum class AsyncApplicationError { transport, state, truncated, protocol, timeout, key_update_required, record_overflow };
@@ -28,7 +29,9 @@ export namespace tls::detail {
     class TlsPooledBuffer {
         struct Pool {
             std::vector<std::unique_ptr<std::uint8_t[]>> free;
-            Pool() { free.reserve(MaxCached); }
+            static auto reclaim(void* p) noexcept -> void { static_cast<Pool*>(p)->free.clear(); }
+            Pool() { free.reserve(MaxCached); platform::register_thread_reclaim_hook(&reclaim, this); }
+            ~Pool() { platform::unregister_thread_reclaim_hook(&reclaim, this); }
         };
         static auto local_pool() noexcept -> Pool& {
             thread_local Pool pool;

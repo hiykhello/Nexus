@@ -11,6 +11,7 @@ import shadowsocks.key;
 import shadowsocks.request;
 import shadowsocks.response;
 import shadowsocks.frame;
+import platform.socket_options;
 import platform.wall_clock;
 import capy;
 import corosio;
@@ -174,7 +175,9 @@ export namespace shadowsocks::detail {
         static constexpr std::size_t kMaxCached = 32;
         struct Pool {
             std::vector<std::unique_ptr<std::uint8_t[]>> free;
-            Pool() { free.reserve(kMaxCached); }
+            static auto reclaim(void* p) noexcept -> void { static_cast<Pool*>(p)->free.clear(); }
+            Pool() { free.reserve(kMaxCached); platform::register_thread_reclaim_hook(&reclaim, this); }
+            ~Pool() { platform::unregister_thread_reclaim_hook(&reclaim, this); }
         };
         static auto local_pool() noexcept -> Pool& {
             thread_local Pool pool;

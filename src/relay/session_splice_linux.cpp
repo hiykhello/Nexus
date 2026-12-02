@@ -53,7 +53,9 @@ namespace relay {
             std::vector<Entry> free_;
         public:
             static constexpr std::size_t kMaxCached = 16;
-            ~ThreadPipePool() { clear(); }
+            static auto reclaim(void* p) noexcept -> void { static_cast<ThreadPipePool*>(p)->clear(); }
+            ThreadPipePool() noexcept { platform::register_thread_reclaim_hook(&reclaim, this); }
+            ~ThreadPipePool() { platform::unregister_thread_reclaim_hook(&reclaim, this); clear(); }
 
             auto acquire() noexcept -> SplicePipePool::Pipe {
                 if (!free_.empty()) {

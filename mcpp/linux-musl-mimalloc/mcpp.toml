@@ -57,6 +57,7 @@ ldflags = [
     "-Wl,--no-dynamic-linker",
     "-Wl,-u,mi_malloc",
     "-Wl,-u,nexus_mimalloc_version_anchor",
+    "-Wl,-u,nexus_mimalloc_collect",
     "-Wl,-z,stack-size=2097152",
     "-Wl,-z,noexecstack",
     "-Wl,-z,relro,-z,now",

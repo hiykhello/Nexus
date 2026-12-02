@@ -1,6 +1,10 @@
 module platform.socket_options;
 import std;
 
+#if defined(__ELF__) && (defined(__clang__) || defined(__GNUC__))
+extern "C" __attribute__((weak)) void nexus_mimalloc_collect(bool force) noexcept;
+#endif
+
 namespace platform {
     namespace {
         struct ProtectSlot {
@@ -54,5 +58,59 @@ namespace platform {
         if (rc == 0) return {};
         return rc > 0 ? std::error_code{rc, std::generic_category()}
                       : std::make_error_code(std::errc::operation_not_permitted);
+    }
+
+    namespace {
+        struct ThreadReclaimRegistry {
+            struct Hook {
+                void (*fn)(void*) noexcept = nullptr;
+                void* ctx = nullptr;
+            };
+            static constexpr std::size_t kMaxHooks = 32;
+            std::array<Hook, kMaxHooks> hooks{};
+            std::size_t count = 0;
+
+            auto add(void (*fn)(void*) noexcept, void* ctx) noexcept -> void {
+                if (!fn || count >= kMaxHooks) return;
+                for (std::size_t i = 0; i < count; ++i)
+                    if (hooks[i].fn == fn && hooks[i].ctx == ctx) return;
+                hooks[count++] = {fn, ctx};
+            }
+            auto remove(void (*fn)(void*) noexcept, void* ctx) noexcept -> void {
+                for (std::size_t i = 0; i < count; ++i) {
+                    if (hooks[i].fn == fn && hooks[i].ctx == ctx) {
+                        hooks[i] = hooks[--count];
+                        hooks[count] = {};
+                        return;
+                    }
+                }
+            }
+            auto run_all() noexcept -> void {
+                for (std::size_t i = 0; i < count; ++i)
+                    if (hooks[i].fn) hooks[i].fn(hooks[i].ctx);
+            }
+        };
+
+        auto thread_reclaim_registry() noexcept -> ThreadReclaimRegistry& {
+            thread_local ThreadReclaimRegistry registry;
+            return registry;
+        }
+    }
+
+    auto register_thread_reclaim_hook(void (*fn)(void*) noexcept, void* ctx) noexcept -> void {
+        thread_reclaim_registry().add(fn, ctx);
+    }
+
+    auto unregister_thread_reclaim_hook(void (*fn)(void*) noexcept, void* ctx) noexcept -> void {
+        thread_reclaim_registry().remove(fn, ctx);
+    }
+
+    auto reclaim_allocator_memory(bool force) noexcept -> void {
+        thread_reclaim_registry().run_all();
+#if defined(__ELF__) && (defined(__clang__) || defined(__GNUC__))
+        if (nexus_mimalloc_collect) nexus_mimalloc_collect(force);
+#else
+        (void)force;
+#endif
     }
 }

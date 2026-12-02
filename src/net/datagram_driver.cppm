@@ -18,6 +18,7 @@ import std;
 import capy;
 import corosio;
 import platform.ip_address;
+import platform.socket_options;
 import platform.udp_batch;
 
 export namespace net {
@@ -38,7 +39,10 @@ export namespace net {
     struct DatagramOutput { corosio::endpoint peer; std::size_t size=0; std::uint64_t token=0; bool mtu_probe=false,mtu_recoverable=false; };
     struct DatagramBatchOutput { corosio::endpoint peer; std::size_t total_size=0; std::uint16_t segment_size=0; std::uint64_t token=0; bool mtu_probe=false,mtu_recoverable=false; };
     namespace datagram_detail {
-        struct Slab { std::unique_ptr<std::uint8_t[]> data; std::size_t cap=0; bool in_use=false; };
+        struct Slab {
+            std::unique_ptr<std::uint8_t[]> data; std::size_t cap=0; bool in_use=false;
+            static auto reclaim(void* p) noexcept -> void { if (auto* s=static_cast<Slab*>(p); !s->in_use) { s->data.reset(); s->cap=0; } }
+            Slab() noexcept { platform::register_thread_reclaim_hook(&reclaim,this); } ~Slab() { platform::unregister_thread_reclaim_hook(&reclaim,this); } };
         struct SlabLease {
             std::uint8_t* data=nullptr; bool* flag=nullptr;
             SlabLease(std::uint8_t* d=nullptr,bool* f=nullptr) noexcept : data(d),flag(f) {}

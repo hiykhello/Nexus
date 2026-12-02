@@ -22,3 +22,10 @@ extern "C" NEXUS_MI_PREINIT_CONSTRUCTOR void nexus_mimalloc_configure_defaults()
 extern "C" __attribute__((used)) int nexus_mimalloc_version_anchor() noexcept {
     return mi_version();
 }
+
+// Reclaim freed mimalloc pages back to the OS on phase transitions (startup,
+// config reload, or worker idle settling). Resolved via weak ELF hook from
+// platform::reclaim_allocator_memory.
+extern "C" __attribute__((used)) void nexus_mimalloc_collect(bool force) noexcept {
+    mi_collect(force);
+}

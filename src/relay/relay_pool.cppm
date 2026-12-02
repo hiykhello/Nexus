@@ -9,7 +9,7 @@ namespace relay {
     public:
         static constexpr std::size_t kBufferSize = 128 * 1024;
         static constexpr std::size_t kMaxBuffers = 32;
-        static constexpr auto kIdleTtl = std::chrono::seconds(5);
+        static constexpr auto kIdleTtl = std::chrono::milliseconds(500);
 
         class Lease {
             DirectBufferPool* pool_ = nullptr;
@@ -90,6 +90,7 @@ namespace relay {
         auto clear() noexcept -> void {
             free_.clear();
         }
+        [[nodiscard]] auto has_idle() const noexcept -> bool { return !free_.empty(); }
     };
 
     class SplicePipePool {

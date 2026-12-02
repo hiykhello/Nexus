@@ -20,6 +20,7 @@ import dns.quic_query;
 import relay.dns_backend;
 import relay.dns_state;
 import platform.network_state;
+import platform.socket_options;
 import corosio;
 
 #if defined(NEXUS_TEST_VLESS_ABANDON) || defined(NEXUS_TEST_SS_ABANDON) || defined(NEXUS_TEST_TUNNEL_PROFILE) || defined(NEXUS_TEST_DNS_OWNER) || defined(NEXUS_TEST_FAKEIP_ABANDON)
@@ -284,6 +285,7 @@ namespace relay {
             if (dns && dns->message_cache) dns->message_cache->clear_entries();
             if (reverse_cache) (void)reverse_cache->clear();
         }
+        if (level>=1) platform::reclaim_allocator_memory(true);
     }
 
     auto Server::prepare_poll() -> std::chrono::milliseconds {
@@ -299,7 +301,8 @@ namespace relay {
         if (net_curr) apply_memory_reclaim(2, net_prev.get(), net_curr.get());
         start_pending_probe();
         auto cap = std::chrono::milliseconds::max();
-        if (splice_pipe_pool.has_idle()) cap = std::min(cap, std::chrono::milliseconds(100));
+        if (splice_pipe_pool.has_idle() || direct_buffers.has_idle() || (idle_reclaim_pending && sessions.empty()))
+            cap = std::min(cap, std::chrono::milliseconds(100));
 #ifdef NEXUS_TPROXY_UDP
         if (transparent_udp) {
             poll_transparent_udp();
@@ -331,6 +334,10 @@ namespace relay {
             if (!session.done && !session.closed && ((!session.transport_owner && (expired || now >= session.lifetime_deadline)) ||
                 session.traffic.close_requested())) session.close();
         });
+        if (!sessions.empty()) last_session_activity = now;
+        else if (idle_reclaim_pending && !direct_buffers.has_idle() && !splice_pipe_pool.has_idle() && now - last_session_activity >= 250ms) {
+            idle_reclaim_pending = false; platform::reclaim_allocator_memory(true);
+        }
         if (drain_requested.load(std::memory_order_relaxed) && sessions.empty() && active_probes.load(std::memory_order_acquire)==0 &&
             !(inbound_type == Inbound::fixed_udp && accept_task_active)
 #ifdef NEXUS_ENABLE_NAIVE

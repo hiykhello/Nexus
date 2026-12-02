@@ -218,4 +218,8 @@ export namespace platform {
         SocketDeadline deadline = SocketDeadline::max()) noexcept -> std::error_code;
     // Best-effort low-latency & dead-peer eviction tuning for interactive TCP sockets.
     auto tune_tcp_low_latency(int fd, std::uint32_t user_timeout_ms = 20000) noexcept -> void;
+    // Best-effort heap page reclamation after startup, reload, or idle settling.
+    auto register_thread_reclaim_hook(void (*fn)(void*) noexcept, void* ctx) noexcept -> void;
+    auto unregister_thread_reclaim_hook(void (*fn)(void*) noexcept, void* ctx) noexcept -> void;
+    auto reclaim_allocator_memory(bool force = false) noexcept -> void;
 }

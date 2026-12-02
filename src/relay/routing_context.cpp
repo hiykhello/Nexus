@@ -292,6 +292,7 @@ namespace relay {
             session.inbound=snap.matcher.inbound(); session.ordered_tcp=snap.ordered ? &*snap.ordered : nullptr;
         } else { session.inbound=policy.inbound(); session.ordered_tcp=ordered_tcp.get(); }
         session.started=session.touched=Clock::now(); session.handshake_deadline=session.started+std::chrono::seconds(10);
+        idle_reclaim_pending=true; last_session_activity=session.started;
         session.direct_connect_timeout_ms=direct_connect_timeout_ms;
         session.direct_tcp_options=direct_tcp_options.configured() ? &direct_tcp_options : nullptr;
         session.tunnel_factories=&outbound_factories();
