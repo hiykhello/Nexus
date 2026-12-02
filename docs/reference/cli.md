@@ -430,6 +430,8 @@ nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port>] [--socks5 <ho
 | 环境变量 | 适用范围 | 默认值与行为说明 |
 | --- | --- | --- |
 | `NEXUS_IO_BACKEND` | Linux（编译启用 `io-uring` 特性时） | 可选值：`auto`（默认）、`io_uring`（或 `uring`）、`epoll`。设为 `auto` 或未设置时，内核在启动阶段执行一次轻量内核探测（`io_uring_setup`）：内核支持且未被 seccomp 拦截时自动启用 `io_uring`；遇到 `ENOSYS`/`EPERM`/`EACCES`/`EINVAL`（如 Docker 默认 seccomp 配置或旧内核）时**无缝静默回退至 `epoll`**，无需切换二进制或重新编译。可通过 `nexus version --json` 中的 `backend` 字段确认实际生效值。 |
+| `NEXUS_NO_WORKER_AFFINITY` | Linux（多 worker 模式） | 默认未设置（混合架构 CPU 自动启用 P-Core 优先亲和性调度）。设为 `1` 或 `true` 时禁用 Linux 混合架构（Intel P-Core / ARM big.LITTLE）自动 worker 亲和性约束，保留操作系统默认调度策略。详见[并发与多线程架构](../architecture/concurrency.md#3-linux-混合架构-cpu-p-core-优先亲和性调度)。 |
+| `NEXUS_WORKER_PIN_STRICT` | Linux（多 worker 模式） | 默认未设置（默认将 worker 线程掩码限定至全部可用 P-Core 与继承亲和性的交集，避免多实例单核冲突）。设为 `1` 时启用严格 1 对 1 单核绑定：按物理核首线程优先顺序（先全部物理核首线程、再 SMT 兄弟线程）结合进程 PID 加盐轮转分配核心；当 `NEXUS_NO_WORKER_AFFINITY` 生效、非异构拓扑或 `workers` 超出可用 P-Core 数时自动跳过。 |
 | `SSL_CERT_FILE` | 全局 TLS 客户端 | 指定自定义系统根证书 PEM 文件的**绝对路径**，供内置证书信任缓存加载。 |
 | `HOME` | POSIX `nexus service --user` | 用于解析用户态服务单元安装路径（如 `~/.config/systemd/user` 或 `~/Library/LaunchAgents`）。 |
 | `NEXUS_TUN_FD_SOCK` | 平台集成（内部） | 供上层宿主（如移动端/沙箱桥接）向内核传递预创建 TUN 文件描述符的内部控制 socket 路径。 |

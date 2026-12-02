@@ -1,80 +1,98 @@
 # 性能与资源设计
 
-本文阐述 Nexus 数据面转发、规则索引、加速通道与资源预算的核心设计，工程原则见[性能与数据面原则](../design-principles/performance-and-datapath.md)，验收方法见[验证体系与实机基线](../planning/validation.md#4-性能验证准则与-linux-实机基线)。
+本文阐述 Nexus 数据面转发、加速通道、多 worker QUIC/UDP 路径、规则索引与内存回收的核心设计。工程原则见[性能与数据面原则](../design-principles/performance-and-datapath.md)，并发架构见[并发与多线程架构](concurrency.md)，验收方法见[验证体系与实机基线](../planning/validation.md#4-性能验证准则与-linux-实机基线)。
 
 ## 设计目标
 
-同时评估吞吐、尾延迟、公平性、常驻内存、空闲开销和资源耗尽行为。优化必须保留报文、错误、关闭、取消、计数和路由语义；任何加速路径都要有明确进入条件和可验证的普通路径。
+同时评估吞吐、尾延迟、公平性、常驻内存、空闲开销与资源耗尽行为。优化必须保留报文、错误、关闭、取消、计数与路由语义；任何加速路径均须具备明确进入条件与可验证的常规回退路径。
 
-实现统一采用 C++26 Modules、Corosio、concept、`ngcpp/proxy` 和自研网络/TLS 能力，遵循[C++ 编码规范](../development/cpp-guidelines.md)。
+实现统一采用 C++26 Modules、Corosio、concept、`ngcpp/proxy` 与自研网络/TLS 协议栈，遵循[C++ 编码规范](../development/cpp-guidelines.md)。
 
 ## 机制与代价
 
 | 机制 | 预期收益 | 主要代价或限制 | 定位 |
 | --- | --- | --- | --- |
-| 握手与公共转发器分离 | 复用生命周期与拷贝策略 | 必须显式携带首包、成功响应和 flush 状态 | 核心路径 |
-| 包视图与明确所有权 | 减少头部剥离和转发复制 | 小视图可能长期持有巨大底层存储 | 核心路径 |
-| 每轮处理预算 | 避免大流饿死其他连接 | 过小增加调度成本，过大增加尾延迟 | 核心路径 |
-| RAII 配额与有界队列 | 控制资源峰值，失败可回收 | 明确等待、拒绝、丢弃或降级的不同语义 | 核心路径 |
-| 不可变预编译规则 | 将排序、合并和匹配结构构建移出热路径 | 编译峰值、索引大小和重载重叠成本 | 路由核心 |
-| 按规模选索引 | 同时兼顾小集合与大型规则源 | 阈值依赖规则、CPU、内存布局 | 路由核心 |
-| 结果缓存 | 减少重复匹配 | 依赖遗漏导致错误结果，命中维护可能争锁 | 按需启用 |
-| 批量 I/O 与 GSO/GRO | 摊薄调用、分帧及调度成本 | 小包延迟、报文边界、平台与 MTU 限制 | 平台加速 |
-| 条件化 splice / kTLS 卸载 | 减少裸 TCP / TLS 记录层的复制与 CPU 用量 | 管道/FD 预算、协议转换屏障与统计语义 | Linux 可选加速 |
-| 多 worker 与流分片 | 提高多核利用，缩小热状态共享 | 跨队列路由、NAT、返回路径和迁移复杂度 | 多核并发 |
-| 合并唤醒与空闲回收 | 降低定时、调度和空闲驻留成本 | 精度、竞态与回收后重新分配成本 | 资源回收 |
+| 握手与公共转发器分离 | 复用生命周期与拷贝策略 | 须显式携带首包、成功响应与 flush 状态 | 核心路径 |
+| 包视图与零分配帧直写 | 消除热路径中间缓冲分配与头部复制 | 须严格界定缓冲寿命与容量回退 | 核心路径 |
+| 自适应每轮让出预算 | 兼顾单流吞吐与高并发连接公平性 | 阈值须随活跃连接数动态折中 | 核心路径 |
+| RAII 配额与分片无锁原语 | 控制资源峰值并消除多核锁争用 | 限额变更与析构须显式排空同步 | 核心路径 |
+| 不可变预编译规则与内联快路径 | 将索引构建移出热路径并免除冗余协程调度 | 编译期峰值与快路径进入前提校验 | 路由核心 |
+| Linux `splice` / kTLS 卸载 | 降低裸 TCP 与 TLS 记录层拷贝及 CPU 开销 | 管道/FD 预算、背压排空与统计一致性 | Linux 可选加速 |
+| `UDP_GRO` / `UDP_GSO` 与批量收发 | 摊薄系统调用与内核协议栈路径成本 | 依赖内核能力探测与无损回退语义 | 平台加速 |
+| 多 worker 与 cBPF CID 路由 | 实现多核线性扩展并消除跨核热状态共享 | 连接 ID 编码约束与无状态混淆跳过边界 | 多核并发 |
+| 紧凑配置与空闲页回收 | 压低多节点常驻内存与空闲驻留 RSS | 回收后再分配的瞬时抖动权衡 | 资源回收 |
 
-## 公共转发契约
+## 公共转发契约与加速进入条件
 
-握手结果应区分字节流、数据报、带目标/来源信息的消息及长期任务。结果需携带已读取但尚未转发的字节、响应发送时机和 flush 要求，不能让公共转发器猜测协议状态。
+握手结果区分字节流、数据报、带目标/来源信息的消息及长期任务，显式携带已读未转发前缀、响应发送时机与 flush 要求，不让公共转发器猜测协议状态。双向转发独立跟踪读结束、待写数据、flush 与半关闭：读到 EOF 后先排空对应方向再半关闭写侧；任一方向失败先取消会话再等待对端排空。
 
-双向转发独立跟踪读结束、待写数据、flush 与半关闭。读到 EOF 后先排空对应方向，再结束写侧；另一方向按协议继续工作。取消和停止需要等待在途操作结束，关闭期限与连接活跃寿命分别设置。
+进入任何加速路径前必须确认：
 
-当前 TCP 字节流的入站、出站和直连共享按方向运行的编译期传输循环；协议适配提供已解帧读、完整帧写、关闭和错误规则，socket 端保留部分写循环。已选隧道在拨号成功后由会话持有至两个方向排空，失败先取消会话再等待另一方向。方向包装直接返回原协程，VLESS 写锁仍覆盖发送与关闭；详见[构建与测试入口](../build/mcpp-workspace.md)。
+- 剩余数据不再需要加密、解密、分帧、padding、限速或内容嗅探；
+- 原有读写缓冲、初始响应与 flush 已全部排空；
+- 两方向状态切换、流量计数、取消与半关闭语义均完整保留；
+- 平台能力、描述符所有权与配额满足要求，资源不足或后端拒绝时无损排空并回退常规路径，不丢包、不乱序、不重复。
 
-按每轮字节、包数或时间设置处理预算；一直就绪的操作不能无限占用执行器。具体 Corosio 让出方式需要验证，不假定其他运行时的协作调度会自动存在。
+动态能力通过窄 facade 暴露，避免按包/按字节重复探测；仅在语义等价成立时缓存选路结果，详见[构建与测试入口](../build/mcpp-workspace.md)。
 
-## 加速路径的进入与退出
+## 1. 直连 TCP 零拷贝 Linux `splice` 与每 Worker 缓冲池
 
-进入加速前必须确认：
+Linux 裸 TCP 直连路径在握手与已读前缀写完后进入零拷贝 `relay_splice()`（`src/relay/session_splice_linux.cpp`、`src/relay/relay_pool.cppm`）：
 
-- 剩余数据是否仍需加密、解密、分帧、padding、限速或内容处理。
-- 原有读写缓冲、初始响应和 flush 是否全部排空。
-- 两方向是否仍允许切换，统计、取消及关闭处理能否保留。
-- 平台能力、FD 所有权、优化所需配额是否满足。
+- **每 Worker `SplicePipePool` 与管道配额**：
+  - 管道并发总数受监听器 `SessionQuota` 约束；每个 worker 拥有独立的无锁 `SplicePipePool`（默认通过 `F_SETPIPE_SZ` 申请 `kTargetPipeSize = 1 MiB` 管道，受内核上限约束时自动回退至 `kFallbackPipeSize = 256 KiB`），缓存管道的空闲生存时间 `kIdleTtl = 500 ms`。
+  - 管道生命周期由 RAII `PipeLease` 管理：仅当管道内零残余字节（`remaining == 0`）且读写两端均无错误（`!dirty`）时才清洁归还池中复用，否则立即关闭销毁。
+  - 在 `io_uring` 后端下，若反向协程正占用同一 socket 的单等待槽（`splice_wait_busy`），自动切换至 `read_wait_fallback` / `write_backpressure_head` 直接执行异步 `read_some` / `write_some`，避免 `POLL_ADD` 等待队列争用；遇到 `EINVAL` / `ENOSYS` 等后端不支持错误时，经 `drain_splice_pipe` 无损排空管道内已读数据并回退常规缓冲转发。
+- **自适应让出阈值**：连续零拷贝转发达到单轮字节预算后，通过无定时器 `YieldToExecutor`（向当前执行器 `post` 续体）主动让出事件循环。低并发场景（当前 worker 活跃会话数 `<= 32`）让出阈值取 `8 × 256 KiB`（`2 MiB`）以兼顾单流大吞吐；高并发场景（`> 32`）取 `256 KiB`（`kYieldBurst`）以保障多流公平性与尾延迟。
+- **每 Worker `DirectBufferPool`**：每个 worker 维护最多 `32` 块 `128 KiB`（`kBufferSize = 128 * 1024`）堆缓冲租约（`kIdleTtl = 500 ms`），供非 splice 直连转发（`src/relay/session_direct_relay.cpp`）、HTTP 转发大块载荷（`src/relay/http_forward.cpp`）及 splice 背压排空复用；池满时无阻塞降级至 `16 KiB` 栈缓冲。
 
-优化资源不足时优先继续普通路径；协议错误和连接错误则保留原语义。降级需处理已经读取到 pipe、批缓存或其他中间存储的数据，不能直接重启读取导致丢失、乱序或重复。
+## 2. 事件驱动多 Worker QUIC 与零分配 UDP 路径
 
-Linux 裸 TCP 的 `splice(2)` 在握手和已读前缀写完后进入。每个方向读取就绪时尝试取得监听器共享的一个管道配额，写入目的 socket 后累计字节。背压时通过普通异步写排空已读的管道数据，恢复后继续使用 `splice(2)`；后端拒绝时排空后沿缓冲路径继续。
+`TuicHost`（`src/relay/tuic_inbound.cpp`）与 `Hysteria2Host`（`src/relay/hysteria2_host.cpp`）均采用每核独立 `corosio::io_context` 与事件驱动状态机（详见[并发与多线程架构](concurrency.md)），并针对高并发多核与 UDP 数据面实施系统化优化：
 
-动态能力通过窄 facade 暴露，避免要求每条包或每个字节重复类型探测。只有证明后续语义等价时才能缓存已选路径；协议状态变化应使能力重新判定。
+- **Linux `SO_ATTACH_REUSEPORT_CBPF` 连接 ID 精准路由**（`src/platform/socket_namespace_linux.cpp`、`src/tuic/server.cppm`、`src/hysteria2/listener.cppm`、`src/quic/datagram_port.cppm`、`src/quic/retry_admission.cppm`）：
+  - 支持最多 `256` 个多 worker（`uint16_t` 计数与 1 字节 `worker_index` 标识）。服务端在 `RetryAdmission`、`DatagramPort` 与 `NEW_CONNECTION_ID` 签发路径（`stamp_connection_id`）统一将下发给客户端的 SCID 首字节置为本 worker 编号。
+  - cBPF 过滤器在剥离 8 字节 UDP 头后检查 QUIC 首字节：对短头 1-RTT 报文（bit 7 == 0）按偏移 1 的 `DCID[0] % worker_count` 精准投递，保证客户端 NAT 源端口迁移后仍命中原 worker；对长头 Initial 报文（bit 7 == 1）优先使用 `SKF_AD_RXHASH % worker_count`，在回环接口或未计算内核哈希（`SKF_AD_RXHASH == 0`）且报文长度 `>= 7` 时自动回退到 RFC 9000 长头偏移 6 的 `DCID[0] % worker_count`。
+  - 当 Hysteria2 启用 Salamander 混淆（UDP 负载首字节非原始 QUIC 头）时自动跳过 cBPF 附加；非 Linux 平台不支持 cBPF 时安全回退或返回 `operation_not_supported`。
+- **客户端无碰撞加盐轮询 Initial `DCID[0]`**（`src/tuic/client.cppm`、`src/hysteria2/client.cppm`）：
+  - `next_initial_dcid_byte()` 在进程初始化时通过 CSPRNG 生成随机 1 字节 `seed`，每次新建 QUIC 连接以原子递增 `seed + lane.fetch_add(1, relaxed)` 生成 Initial `DCID[0]`，其余字节保持密码学随机。既满足 RFC 9000 对 Initial DCID 不可预测性的要求，又消除多连接并发建连在回环或 `DCID[0]` 路由场景下的 worker 分配偏斜。
+- **零分配 UDP 转发路径**：
+  - **出站直写序列化与批量排空**（`src/relay/tuic.cpp`、`src/relay/hysteria2_outbound.cpp`）：TUIC 与 Hysteria2 出站 UDP 读路径直接将收到的数据报编码写入调用方缓冲区（`write_uot_frame` / `write_hy2_uot_frame`），并通过 `peek_udp()` / `udp_packet()` 循环批量合包排空，仅在调用方缓冲不足单帧时回退复用已保留容量的 scratch 缓冲；发路径复用 `udp_tx_target_` 与栈上 IPv4/域名 authority 格式化（IPv6 命中最近目标缓存），消除每包 `std::vector` 堆分配。
+  - **入站单包直发与同步上行快路径**：TUIC 入站 `TuicHooks::udp_packet`（`src/relay/tuic_inbound_hooks.cppm`）在稳态关联上避免每包 `shared_ptr` 拷贝，POSIX 平台单包上行直接使用非阻塞 `::sendto`（避免单槽 `sendmmsg` 封装开销与冗余 128 字节 `sockaddr_storage` 零初始化）；Hysteria2 入站 `Hysteria2Business::UdpOwner::input`（`src/relay/hysteria2_business.cpp`）对无积压、非有序路由的直连 IP 目标提供同步上行快路径，绕过载荷堆拷贝、`pending` 队列与额外协程唤醒。
+- **内核批量 UDP 与高容量接收队列**（`src/net/datagram_driver.cppm`、`src/platform/udp_batch_posix.cppm`、`src/platform/udp_batch_linux.cpp`）：
+  - `DatagramDriver` 在 Linux 上自动尝试启用 `UDP_GRO`（`64 KiB` 合并接收缓冲 + `split_udp_gro` 顺序切分），不可用时使用 `recvmmsg`（单次最多 `kUdpBatchMax = 32` 包）；发包侧结合 `UDP_GSO`（`UDP_SEGMENT`，内核/网卡返回 `EIO`/`EINVAL`/`EOPNOTSUPP` 时由 `UdpGsoSender` 无损回退 `sendmmsg`）与 `4 MiB` `SO_RCVBUF`/`SO_SNDBUF` 缓冲调优。
+  - TUIC 客户端 `udp_rx` 队列上界为 `1024` 包 / `1 MiB` / 单关联 `512` 包（提供 `O(1)` 单关联与队头匹配），Hysteria2 客户端 `UdpReceiver` 就绪队列容量为 `64`，用于吸收突发 UDP 流量并降低队列背压丢包。
 
-## 规则与缓存
+## 3. SOCKS5 UDP 内联直连 IPv4/IPv6 快路径
 
-配置/规则源经过解析、规范化、校验与编译形成不可变执行模型。对精确域名、标签后缀、IP 与端口区间等选择专用结构，多关键字或正则能力仅在实际支持时加入；不因参考项目有某功能就默认为 Nexus 已支持。
+在 `udp_associate()`（`src/relay/session_udp_route.cpp`）中，当会话满足全部静态前提（未启用有序嗅探/路由 `ordered_tcp`、无 DNS 劫持、无进程/UID/网络监控/FakeIP/反向缓存及扩展元数据依赖）时，为 `socks5::UdpIngress` 启用 `set_inline_ip_route(true)`（`src/socks5/udp_ingress.cpp`）：
 
-规则集已确定使用 KDL 文本与指定 Glaze 分支的 BEVE 二进制并提供双向转换，详见[格式设计](rule-set-format.md)与[转换设计](../configuration/rule-sets.md)。序列化、解压和索引构建分别计时，二进制编码不自动加速匹配；预编译索引与可逆规则表示分别版本化。
+- 直连 IPv4/IPv6 目标的数据报在 `UdpIngress::step()` 内同步完成 `udp_select()` 规则评估、配额扣减、流量统计与直连发包，零额外协程切换与堆分配；
+- 规则语义与常规路径完全一致：命中代理出站、域名目标（`address_type == 3`）或处于回放/前瞻状态的数据报自动落入既有异步路由与 UoT 转发通道。
 
-首个命中与信息不足的语义优先于索引效率。缓存条件必须列出结果依赖；按代次隔离配置变化，DNS、嗅探、健康状态等变化分别规定失效或绕过策略。热点缓存读取是否更新淘汰顺序，是有同步成本的策略选择。
+## 4. 规则索引与缓存
 
-DNS 的 TTL、负缓存、同键合并及乐观后台刷新见[DNS 设计](dns.md)；批写阈值与硬预算、读取可见与持久提交的区别见[缓存与状态](state-and-cache.md)。同时测量响应延迟、旧答案年龄与上游/磁盘放大，不能仅以缓存命中率证明收益。
+配置与规则源经解析、规范化、校验与编译形成不可变 `RouteProgram` 执行模型，按精确域名、标签后缀、IP 与端口区间选择专用索引结构。规则集支持 KDL 文本与 BEVE / NXMM 二进制表示，详见[格式设计](rule-set-format.md)与[转换设计](../configuration/rule-sets.md)。
 
-## 资源模型
+首个命中与信息不足语义始终优先于索引加速；缓存按代次隔离配置变化，DNS TTL、负缓存、同键合并及乐观后台刷新见[DNS 设计](dns.md)，批写阈值与持久化边界见[缓存与状态](state-and-cache.md)。
 
-预算至少覆盖连接、会话、协程/任务、包与字节队列、乱序与分片重组、优化 FD、缓存和规则编译。计量“保留的实际存储”与“可见载荷字节”时说明差异，不能仅用载荷大小宣称内存有界。
+## 5. 多节点内存紧凑存储与空闲回收
 
-建议配额采用只移动 RAII 对象，绑定实际资源寿命；异步操作完成前保留配额。减少限制不抹去旧 reservation，新申请如何失败单独定义。池同时控制对象数、容量及空闲时间，对长期排队的小载荷允许紧凑复制以释放大存储。
+预算覆盖连接、会话、协程、包与字节队列、优化 FD、缓存与规则编译；热重载期间须同时计入存量连接持有的旧代次快照、新代编译与共享缓存的重叠内存。
 
-热重载期间需计算存量连接保留的旧配置代次、候选编译、当前索引与共享缓存的重叠内存；“发布指针已切换”不等于旧资源已经释放。
-
-多线程的 worker 所有权、全局预算及停机顺序见[并发与多线程架构](concurrency.md)。
+- **多节点配置与出站结构紧凑化**（`src/utility/utility.cppm`、`src/config/config.cppm`、`src/config/config.cpp`、`src/relay/tunnel_facade.cppm`、`src/config/reload.cpp`）：
+  - 对 `VlessOutbound`、`PasswordTlsOutbound`、`vless::detail::ClientProfile` 与 `TunnelFactory` 中的低频可选字段使用 `utility::IndirectOptional` 与 `IndirectMoveOnlyFunction` 装箱，控制大规模节点订阅场景下的单节点常驻内存占用；
+  - 通过 `utility::SharedString` 驻留重复的 `uuid_file` / `ca_file` 路径并在出站构建批次内复用文件读取；
+  - 校验阶段使用哈希集合实现线性查重，重载标识将大体积节点定义收敛为 BLAKE3 摘要并在启动装配完成后释放原始重载源文本。
+- **每线程空闲池回收与 `mimalloc` 页面归还**（`src/platform/socket_protect.cpp`、`src/relay/server_runtime.cpp`、`src/tools/proxy_run.cppm`）：
+  - `platform::register_thread_reclaim_hook` 提供零堆分配的 `thread_local` 回收钩子注册表，涵盖流转发缓冲池（`src/net/stream_relay.cppm`）、数据报收发 Slab（`src/net/datagram_driver.cppm`）、TLS 应用 I/O 缓冲池（`src/tls/corosio_application_io.cppm`）、Shadowsocks 流缓冲池（`src/shadowsocks/corosio_client.cppm`）、SOCKS5 UDP 回复 scratch（`src/socks5/udp_alias_relay.cpp`）及回退 splice 管道池（`src/relay/session_splice_linux.cpp`）。
+  - Worker 常规轮询按 `500 ms` TTL 清理 `DirectBufferPool` 与 `SplicePipePool`；当活跃会话清零且本地空闲池排空持续 `250 ms`（空闲稳态），或处于启动阶段切换、网络切换及内存压力回收（`apply_memory_reclaim`）时，调用 `platform::reclaim_allocator_memory(true)` 依次触发全部线程局部回收钩子，并经弱 ELF 符号 `nexus_mimalloc_collect` 执行 `mi_collect(true)` 将空闲堆页归还操作系统。
+- **静态 Linux `musl + mimalloc` 内存基线**（`mcpp/linux-musl-mimalloc/`）：
+  - `mimalloc_anchor.cpp` 通过优先于 mimalloc 自身初始化的 `constructor(100)`（`nexus_mimalloc_configure_defaults`）预设 `mi_option_allow_thp = 0`（禁用透明大页造成的 RSS 膨胀）与 `mi_option_arena_eager_commit = 0`（按需提交 arena 页面），同时保留 `MIMALLOC_*` 环境变量覆写能力；
+  - 链接阶段显式设置 `-Wl,-z,stack-size=2097152`（2 MiB musl 默认线程栈），兼顾深层异步调用链安全与多 worker 内存可控性。
 
 ## 运行时边界
 
-Corosio 管理异步 I/O 和执行器（Linux 默认 `profile-linux-uring` 支持运行期 `io_uring -> epoll` 自动回退），自研状态机管理协议。若使用原生系统调用，必须明确就绪/完成通知、FD 所有权和取消归属，避免重复管理相同描述符。
+Corosio 负责异步 I/O 与执行器调度，自研状态机负责协议处理；凡绕过 Corosio 直接调用原生系统调用的路径（如 `splice`、`recvmmsg`/`sendmmsg`/`UDP_GRO`/`UDP_GSO`、`::sendto`），均须明确就绪通知、FD 所有权与取消归属，杜绝重复接管同一描述符。日志在会话层关联上下文，热路径仅做计数与限频汇总，所有加速路径均不得绕过流量统计与配额核算。
 
-日志在会话层关联上下文，热路径使用计数和限频汇总，避免按包构建文本。监控开启前后都要保证优化路径不绕过统计。
-
-验证准则见[验证体系与实机基线](../planning/validation.md#4-性能验证准则与-linux-实机基线)。
-
-Linux 专属的内核 bypass、conntrack 判定复用、策略路由与自动分流见[平台设计](../platform/linux/networking.md)。NFQUEUE、nftables 和系统服务的收益需按实际路径测量，不由上游推荐直接推导。
+Linux 专属内核 bypass、conntrack 判定复用与策略路由见[平台设计](../platform/linux/networking.md)。
