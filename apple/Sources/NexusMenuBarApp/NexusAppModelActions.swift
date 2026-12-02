@@ -148,6 +148,7 @@ extension NexusAppModel {
                 outboundModeTransition.syncConfirmed(modeSnap.mode)
                 outboundMode = outboundModeTransition.current
             }
+            await restoreActiveRawConfigSelectionsIfNeeded()
             startLiveStreams()
             return
         }
@@ -156,8 +157,10 @@ extension NexusAppModel {
             isRunning = true
             if !isStorageBlocked { actionErrorMessage = nil }
             statusSummary = NexusDisplayCopy.coreStateTitle(text.trimmingCharacters(in: .whitespacesAndNewlines))
+            await restoreActiveRawConfigSelectionsIfNeeded()
         } catch {
             isRunning = false
+            lastRestoredRawConfigId = nil
             pendingReloadRestartRequired = false
             pendingReloadRestartReasons = []
             stopLiveStreams()
@@ -241,102 +244,6 @@ extension NexusAppModel {
         } else if let cached = connections.first(where: { $0.id == id }) {
             selectedConnectionDetail = cached
         }
-    }
-
-    func refreshGroupsAndMetrics() async {
-        if let fetched = try? await httpControl.groups() { groups = fetched }
-        if let conns = try? await httpControl.connections() { connections = conns }
-        if let snap = try? await httpControl.metrics() {
-            metrics = snap
-            recordThroughputSample(up: snap.uploadBytes, down: snap.downloadBytes)
-        }
-        if let diag = try? await httpControl.diagnostics() { diagnostics = diag }
-        residentMemoryMiB = TunnelMemoryMonitor.currentResidentMemoryMiB()
-    }
-
-    func selectMember(group: String, member: String) async {
-        guard !isStorageBlocked else {
-            actionErrorMessage = ClientStorageGuard.formatBlockedWriteMessage(storageErrorMessage ?? "")
-            return
-        }
-        let gen = groupSelectionGenerations[group, default: 0] &+ 1
-        groupSelectionGenerations[group] = gen
-        let previousTask = groupSelectionTasks[group]
-        let task = Task {
-            _ = await previousTask?.value
-            guard gen == groupSelectionGenerations[group] else { return }
-
-            // Gate UI update and Core hot-switch on confirmed SQLite persistence first.
-            let persisted = await persistGroupSelectedTarget(groupTag: group, memberTag: member)
-            guard persisted, gen == groupSelectionGenerations[group] else { return }
-
-            let previousGroup = groups.first(where: { $0.tag == group })
-            var onsetTitle = workspace.targetDisplayName(for: member)
-            if let idx = groups.firstIndex(where: { $0.tag == group }) {
-                let current = groups[idx]
-                let memberDisplay = current.members.first(where: { $0.name == member })?.displayTitle
-                if let memberDisplay, !memberDisplay.isEmpty { onsetTitle = memberDisplay }
-                groups[idx] = OutboundGroupSnapshot(
-                    tag: current.tag,
-                    displayName: current.displayName,
-                    mode: current.mode,
-                    active: member,
-                    selectedDisplayName: memberDisplay,
-                    manualOverride: true,
-                    members: current.members
-                )
-            }
-
-            guard isRunning else {
-                actionErrorMessage = nil
-                recordSparklineOnset(onsetTitle)
-                return
-            }
-
-            do {
-                try await httpControl.selectGroup(tag: group, member: member)
-                guard gen == groupSelectionGenerations[group] else { return }
-                actionErrorMessage = nil
-                recordSparklineOnset(onsetTitle)
-            } catch {
-                do {
-                    _ = try await session.selectOutbound(group: group, member: member)
-                    guard gen == groupSelectionGenerations[group] else { return }
-                    actionErrorMessage = nil
-                    recordSparklineOnset(onsetTitle)
-                } catch {
-                    guard gen == groupSelectionGenerations[group] else { return }
-                    if let previousGroup, let idx = groups.firstIndex(where: { $0.tag == group }) {
-                        groups[idx] = previousGroup
-                    }
-                    actionErrorMessage = "切换失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
-                }
-            }
-            guard gen == groupSelectionGenerations[group] else { return }
-            await refreshGroupsAndMetrics()
-        }
-        groupSelectionTasks[group] = task
-        await task.value
-        if groupSelectionGenerations[group] == gen {
-            groupSelectionTasks[group] = nil
-        }
-    }
-
-    func mirrorExternalSelectorChange(groupTag: String, memberTag: String) {
-        if let idx = groups.firstIndex(where: { $0.tag == groupTag }) {
-            let current = groups[idx]
-            let memberDisplay = current.members.first(where: { $0.name == memberTag })?.displayTitle
-            groups[idx] = OutboundGroupSnapshot(
-                tag: current.tag,
-                displayName: current.displayName,
-                mode: current.mode,
-                active: memberTag,
-                selectedDisplayName: memberDisplay,
-                manualOverride: true,
-                members: current.members
-            )
-        }
-        Task { await persistGroupSelectedTarget(groupTag: groupTag, memberTag: memberTag, reportMissingGroupError: false) }
     }
 
     func resetGroupAuto(group: String) async {

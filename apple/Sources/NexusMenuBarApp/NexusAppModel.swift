@@ -167,6 +167,7 @@ final class NexusAppModel {
     var logLevelGeneration: UInt64 = 0
     var groupSelectionGenerations: [String: UInt64] = [:]
     var groupSelectionTasks: [String: Task<Void, Never>] = [:]
+    var lastRestoredRawConfigId: String?
 
     init() {
         let bootstrapDir = AppleStoragePaths.bootstrapConfigDirectory()
@@ -443,6 +444,7 @@ final class NexusAppModel {
         statusSnapshot = snap
         isRunning = snap.state.lowercased() == "running"
         if !isRunning {
+            lastRestoredRawConfigId = nil
             pendingReloadRestartRequired = false
             pendingReloadRestartReasons = []
         }

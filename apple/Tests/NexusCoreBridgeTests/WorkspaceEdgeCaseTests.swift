@@ -366,6 +366,20 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
         XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[0:0:0:0:0:0::0.0.0.1]:7890"))
         XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::01.0.0.1]:7890"))
         XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[0.0.0.1::1]:7890"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::0.0.0.1]:bad"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::1]:bad"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::1]:0"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::1]:65536"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::1]:080"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::1]"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::1]trailing"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[127.0.0.1]:7890"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[localhost]:7890"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("127.0.0.1:bad"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("127.0.0.1:0"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("127.0.0.1:65536"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("localhost:bad"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("127.0.0.1"))
         var nonCanonLoop = loopbackHost
         nonCanonLoop.desktop.mixedListen = "[::0.0.0.1]:7890"
         nonCanonLoop.desktop.httpListen = "[0:0::0001]:10809"

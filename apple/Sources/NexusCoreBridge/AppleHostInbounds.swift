@@ -10,7 +10,9 @@ public enum AppleHostInboundValidation {
             guard let close = trimmed.firstIndex(of: "]") else { return nil }
             let host = String(trimmed[trimmed.index(after: trimmed.startIndex)..<close])
             let rest = trimmed[trimmed.index(after: close)...]
-            guard !host.isEmpty, rest.first == ":" else { return nil }
+            guard !host.isEmpty, host.contains(":"), !host.contains("["), !host.contains("]"), rest.first == ":" else {
+                return nil
+            }
             let portStr = String(rest.dropFirst())
             guard let port = parseValidPort(portStr) else { return nil }
             return (host, port)
@@ -20,7 +22,9 @@ public enum AppleHostInboundValidation {
         }
         let host = String(trimmed[..<colon])
         let portStr = String(trimmed[trimmed.index(after: colon)...])
-        guard !host.isEmpty, let port = parseValidPort(portStr) else { return nil }
+        guard !host.isEmpty, !host.contains("["), !host.contains("]"), let port = parseValidPort(portStr) else {
+            return nil
+        }
         return (host, port)
     }
 
@@ -101,22 +105,14 @@ public enum AppleHostInboundValidation {
         }
     }
 
-    /// Returns `true` when `listen` targets a loopback host (`127.0.0.0/8`, `::1`, `localhost`).
+    /// Returns `true` when `listen` is a valid `host:port` / `[ipv6]:port` endpoint targeting loopback (`127.0.0.0/8`, `::1`, `localhost`).
     public static func isLoopbackListen(_ listen: String) -> Bool {
-        let host: String
-        if let parsed = parseListenEndpoint(listen) {
-            host = parsed.host
-        } else {
-            let trimmed = listen.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.hasPrefix("["), let close = trimmed.firstIndex(of: "]") {
-                host = String(trimmed[trimmed.index(after: trimmed.startIndex)..<close])
-            } else if let colon = trimmed.firstIndex(of: ":"), colon == trimmed.lastIndex(of: ":") {
-                host = String(trimmed[..<colon])
-            } else {
-                host = trimmed
-            }
+        guard let parsed = parseListenEndpoint(listen) else { return false }
+        let trimmed = listen.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("[") {
+            return isIPv6Loopback(parsed.host)
         }
-        return isLoopbackHost(host)
+        return isLoopbackHost(parsed.host)
     }
 
     /// Emits LAN auth credentials only on LAN-exposed listeners (never on loopback-only listeners).
@@ -133,6 +129,8 @@ public enum AppleHostInboundValidation {
 
     private static func parseValidPort(_ raw: String) -> Int? {
         guard !raw.isEmpty,
+              raw.count <= 5,
+              raw.first != "0",
               raw.allSatisfy({ $0.isASCII && $0.isNumber }),
               let value = Int(raw),
               (1...65535).contains(value)

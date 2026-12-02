@@ -33,54 +33,78 @@ extension NexusAppModel {
     func persistGroupSelectedTarget(
         groupTag: String,
         memberTag: String,
+        expectedConfigMode: String? = nil,
+        expectedGroupID: String? = nil,
+        selectionKey: String? = nil,
+        expectedGeneration: UInt64? = nil,
         reportMissingGroupError: Bool = true
     ) async -> Bool {
-        guard ensureStorageWritable() else { return false }
-        let store = WorkspaceStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
-        if let idx = workspace.groups.firstIndex(where: { $0.tag == groupTag || $0.id == groupTag }) {
-            let resolvedTargetId: String
-            if let ob = workspace.outbounds.first(where: { $0.tag == memberTag || $0.id == memberTag }) {
-                resolvedTargetId = ob.id
-            } else if let grp = workspace.groups.first(where: { $0.tag == memberTag || $0.id == memberTag }) {
-                resolvedTargetId = grp.id
-            } else {
-                resolvedTargetId = memberTag
-            }
-            let groupID = workspace.groups[idx].id
-            do {
-                let updated = try await store.updateGroupSelectedTarget(groupIdOrTag: groupID, selectedTarget: resolvedTargetId)
-                guard updated else {
-                    if reportMissingGroupError { actionErrorMessage = "保存失败：未找到代理组 \(groupTag)" }
-                    return false
-                }
-                if let currentIdx = workspace.groups.firstIndex(where: { $0.id == groupID }) {
-                    workspace.groups[currentIdx].selectedTarget = resolvedTargetId
-                }
-                return true
-            } catch {
-                actionErrorMessage = "保存失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+        func isCurrent() -> Bool {
+            guard !Task.isCancelled else { return false }
+            if let expectedConfigMode, currentActiveConfigMode != expectedConfigMode { return false }
+            if let selectionKey, let expectedGeneration, groupSelectionGenerations[selectionKey] != expectedGeneration {
                 return false
             }
+            return true
         }
+        guard isCurrent(), ensureStorageWritable() else { return false }
+        let store = WorkspaceStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
+
+        // Resolve the active config BEFORE resolving group tags so raw KDL tags (e.g. "proxy")
+        // never overwrite a managed workspace group row.
         if let rawConfig = workspace.activeRawConfig {
+            let rawConfigID = rawConfig.id
             do {
                 let updated = try await store.updateRawConfigGroupSelection(
-                    rawConfigId: rawConfig.id,
+                    rawConfigId: rawConfigID,
                     groupTag: groupTag,
                     memberTag: memberTag
                 )
+                guard isCurrent(), workspace.activeRawConfig?.id == rawConfigID else { return false }
                 guard updated else {
-                    if reportMissingGroupError { actionErrorMessage = "保存失败：未找到原始配置 \(rawConfig.id)" }
+                    if reportMissingGroupError { actionErrorMessage = "保存失败：未找到原始配置 \(rawConfigID)" }
                     return false
                 }
                 return true
             } catch {
+                guard isCurrent() else { return false }
                 actionErrorMessage = "保存失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
                 return false
             }
         }
-        if reportMissingGroupError { actionErrorMessage = "保存失败：未找到代理组 \(groupTag)" }
-        return false
+
+        let targetIdx: Int? = if let expectedGroupID {
+            workspace.groups.firstIndex(where: { $0.id == expectedGroupID })
+        } else {
+            workspace.groups.firstIndex(where: { $0.tag == groupTag || $0.id == groupTag })
+        }
+        guard let idx = targetIdx else {
+            if reportMissingGroupError, isCurrent() { actionErrorMessage = "保存失败：未找到代理组 \(groupTag)" }
+            return false
+        }
+        let resolvedTargetId: String
+        if let ob = workspace.outbounds.first(where: { $0.tag == memberTag || $0.id == memberTag }) {
+            resolvedTargetId = ob.id
+        } else if let grp = workspace.groups.first(where: { $0.tag == memberTag || $0.id == memberTag }) {
+            resolvedTargetId = grp.id
+        } else {
+            resolvedTargetId = memberTag
+        }
+        let groupID = workspace.groups[idx].id
+        do {
+            let updated = try await store.updateGroupSelectedTarget(groupIdOrTag: groupID, selectedTarget: resolvedTargetId)
+            guard isCurrent() else { return false }
+            guard updated, let currentIdx = workspace.groups.firstIndex(where: { $0.id == groupID }) else {
+                if reportMissingGroupError { actionErrorMessage = "保存失败：未找到代理组 \(groupTag)" }
+                return false
+            }
+            workspace.groups[currentIdx].selectedTarget = resolvedTargetId
+            return true
+        } catch {
+            guard isCurrent() else { return false }
+            actionErrorMessage = "保存失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            return false
+        }
     }
 
     // MARK: - Outbounds, Groups & Subscriptions
@@ -291,7 +315,11 @@ extension NexusAppModel {
         var next = workspace
         next.activeConfigMode = "raw_config:\(id)"
         guard await saveWorkspaceDocument(next, successStatus: "已启用原始配置") else { return }
-        if isRunning { await reloadConfig() }
+        lastRestoredRawConfigId = nil
+        if isRunning {
+            await reloadConfig()
+            await restoreActiveRawConfigSelectionsIfNeeded(force: true)
+        }
     }
 
     func exitRawConfigMode() async {
@@ -299,6 +327,7 @@ extension NexusAppModel {
         var next = workspace
         next.activeConfigMode = "workspace"
         guard await saveWorkspaceDocument(next, successStatus: "已恢复标准模式") else { return }
+        lastRestoredRawConfigId = nil
         if isRunning { await reloadConfig() }
     }
 
@@ -307,9 +336,10 @@ extension NexusAppModel {
         next.rawConfigs.removeAll { $0.id == id }
         if next.activeConfigMode == "raw_config:\(id)" {
             next.activeConfigMode = "workspace"
+            lastRestoredRawConfigId = nil
         }
         if await saveWorkspaceDocument(next, successStatus: "原始配置已删除") {
-            try? await clientDatabase.deleteHostKV("raw_config_selections:\(id)")
+            try? await clientDatabase.deleteHostKV(WorkspaceStore.rawConfigSelectionsKey(for: id))
         }
     }
 

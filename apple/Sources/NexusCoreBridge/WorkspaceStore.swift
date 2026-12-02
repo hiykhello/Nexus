@@ -74,6 +74,10 @@ public actor WorkspaceStore {
         try await database.updateGroupSelectedTarget(groupIdOrTag: groupIdOrTag, selectedTarget: selectedTarget)
     }
 
+    public static func rawConfigSelectionsKey(for rawConfigId: String) -> String {
+        "raw_config_selections:\(rawConfigId)"
+    }
+
     @discardableResult
     public func updateRawConfigGroupSelection(rawConfigId: String, groupTag: String, memberTag: String) async throws -> Bool {
         try await database.updateRawConfigGroupSelection(
@@ -81,6 +85,13 @@ public actor WorkspaceStore {
             groupTag: groupTag,
             memberTag: memberTag
         )
+    }
+
+    public func loadRawConfigGroupSelections(rawConfigId: String) async throws -> [String: String] {
+        guard let raw = try await database.getHostKV(Self.rawConfigSelectionsKey(for: rawConfigId)),
+              let data = raw.data(using: .utf8)
+        else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
     }
 
     public func shrinkMemory() async throws {

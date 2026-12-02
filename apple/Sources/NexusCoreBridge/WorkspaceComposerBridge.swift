@@ -170,6 +170,29 @@ public actor WorkspaceComposerBridge {
         return decoded
     }
 
+    /// Restores persisted group selections for an active raw KDL config through a live selector hook.
+    @discardableResult
+    public static func restoreRawConfigSelections(
+        rawConfigId: String,
+        database: NexusClientDatabase,
+        applySelection: @Sendable (_ groupTag: String, _ memberTag: String) async -> Bool
+    ) async -> Int {
+        let key = WorkspaceStore.rawConfigSelectionsKey(for: rawConfigId)
+        guard let raw = try? await database.getHostKV(key),
+              let data = raw.data(using: .utf8),
+              let selections = try? JSONDecoder().decode([String: String].self, from: data),
+              !selections.isEmpty
+        else { return 0 }
+        var applied = 0
+        for (groupTag, memberTag) in selections.sorted(by: { $0.key < $1.key }) {
+            if Task.isCancelled { break }
+            if await applySelection(groupTag, memberTag) {
+                applied += 1
+            }
+        }
+        return applied
+    }
+
     private static func ensureFailClosed(code: Int32, ok: Bool, errors: [String], errorMessage: String) throws {
         if code != 0 && (ok || errors.isEmpty) {
             let msg = errorMessage.isEmpty ? "exit \(code)" : errorMessage

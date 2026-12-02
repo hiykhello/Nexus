@@ -34,5 +34,233 @@ extension NexusAppModel {
             statusSummary = "已触发热重载"
         }
     }
+
+    var currentActiveConfigMode: String {
+        if let rawConfig = workspace.activeRawConfig {
+            return "raw_config:\(rawConfig.id)"
+        }
+        return "workspace"
+    }
+
+    func selectionKey(for group: String, configMode: String? = nil) -> String {
+        "\(configMode ?? currentActiveConfigMode)\u{1F}\(group)"
+    }
+
+    func refreshGroupsAndMetrics(allowingSelectionKey: String? = nil) async {
+        let configModeBefore = currentActiveConfigMode
+        let generationsBefore = groupSelectionGenerations
+        let activeTasksBefore = Set(groupSelectionTasks.keys)
+        if let fetched = try? await httpControl.groups() {
+            applyRefreshedGroups(
+                fetched,
+                configModeBefore: configModeBefore,
+                generationsBefore: generationsBefore,
+                activeTasksBefore: activeTasksBefore,
+                allowingSelectionKey: allowingSelectionKey
+            )
+        }
+        if let conns = try? await httpControl.connections() { connections = conns }
+        if let snap = try? await httpControl.metrics() {
+            metrics = snap
+            recordThroughputSample(up: snap.uploadBytes, down: snap.downloadBytes)
+        }
+        if let diag = try? await httpControl.diagnostics() { diagnostics = diag }
+        residentMemoryMiB = TunnelMemoryMonitor.currentResidentMemoryMiB()
+    }
+
+    func selectMember(group: String, member: String) async {
+        guard !isStorageBlocked else {
+            actionErrorMessage = ClientStorageGuard.formatBlockedWriteMessage(storageErrorMessage ?? "")
+            return
+        }
+        let expectedConfigMode = currentActiveConfigMode
+        let key = selectionKey(for: group, configMode: expectedConfigMode)
+        let expectedGroupID: String? = (workspace.activeRawConfig == nil)
+            ? workspace.groups.first(where: { $0.tag == group || $0.id == group })?.id
+            : nil
+        let gen = groupSelectionGenerations[key, default: 0] &+ 1
+        groupSelectionGenerations[key] = gen
+        let previousTask = groupSelectionTasks[key]
+        previousTask?.cancel()
+        let task = Task { @MainActor in
+            _ = await previousTask?.value
+            func isStillCurrent() -> Bool {
+                guard !Task.isCancelled,
+                      gen == groupSelectionGenerations[key],
+                      currentActiveConfigMode == expectedConfigMode
+                else { return false }
+                if let expectedGroupID {
+                    return workspace.groups.contains(where: { $0.id == expectedGroupID })
+                }
+                return true
+            }
+            guard isStillCurrent() else { return }
+
+            // Gate UI update and Core hot-switch on confirmed SQLite persistence first.
+            let persisted = await persistGroupSelectedTarget(
+                groupTag: group,
+                memberTag: member,
+                expectedConfigMode: expectedConfigMode,
+                expectedGroupID: expectedGroupID,
+                selectionKey: key,
+                expectedGeneration: gen
+            )
+            guard persisted, isStillCurrent() else { return }
+
+            let previousGroup = groups.first(where: { $0.tag == group })
+            var onsetTitle = workspace.targetDisplayName(for: member)
+            if let idx = groups.firstIndex(where: { $0.tag == group }) {
+                let current = groups[idx]
+                let memberDisplay = current.members.first(where: { $0.name == member })?.displayTitle
+                if let memberDisplay, !memberDisplay.isEmpty { onsetTitle = memberDisplay }
+                groups[idx] = OutboundGroupSnapshot(
+                    tag: current.tag,
+                    displayName: current.displayName,
+                    mode: current.mode,
+                    active: member,
+                    selectedDisplayName: memberDisplay,
+                    manualOverride: true,
+                    members: current.members
+                )
+            }
+
+            guard isRunning else {
+                actionErrorMessage = nil
+                recordSparklineOnset(onsetTitle)
+                return
+            }
+
+            do {
+                try await httpControl.selectGroup(tag: group, member: member)
+                guard isStillCurrent() else { return }
+                actionErrorMessage = nil
+                recordSparklineOnset(onsetTitle)
+            } catch {
+                guard isStillCurrent() else { return }
+                do {
+                    _ = try await session.selectOutbound(group: group, member: member)
+                    guard isStillCurrent() else { return }
+                    actionErrorMessage = nil
+                    recordSparklineOnset(onsetTitle)
+                } catch {
+                    guard isStillCurrent() else { return }
+                    if let previousGroup, let idx = groups.firstIndex(where: { $0.tag == group }) {
+                        groups[idx] = previousGroup
+                    }
+                    actionErrorMessage = "切换失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+                }
+            }
+            guard isStillCurrent() else { return }
+            await refreshGroupsAndMetrics(allowingSelectionKey: key)
+        }
+        groupSelectionTasks[key] = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if groupSelectionGenerations[key] == gen {
+            groupSelectionTasks[key] = nil
+        }
+    }
+
+    func applyRefreshedGroups(
+        _ fetched: [OutboundGroupSnapshot],
+        configModeBefore: String,
+        generationsBefore: [String: UInt64],
+        activeTasksBefore: Set<String>,
+        allowingSelectionKey: String? = nil
+    ) {
+        guard !Task.isCancelled, currentActiveConfigMode == configModeBefore else { return }
+        let currentByTag = Dictionary(uniqueKeysWithValues: groups.map { ($0.tag, $0) })
+        groups = fetched.map { incoming in
+            let key = selectionKey(for: incoming.tag, configMode: configModeBefore)
+            let genChanged = groupSelectionGenerations[key] != generationsBefore[key]
+            let isOwnKey = (allowingSelectionKey != nil && key == allowingSelectionKey)
+            let hasInFlight = !isOwnKey && (groupSelectionTasks[key] != nil || activeTasksBefore.contains(key))
+            if (genChanged || hasInFlight), let existing = currentByTag[incoming.tag] {
+                return existing
+            }
+            return incoming
+        }
+    }
+
+    func mirrorExternalSelectorChange(groupTag: String, memberTag: String) {
+        let configMode = currentActiveConfigMode
+        let key = selectionKey(for: groupTag, configMode: configMode)
+        guard groupSelectionTasks[key] == nil else { return }
+        let gen = groupSelectionGenerations[key, default: 0] &+ 1
+        groupSelectionGenerations[key] = gen
+        let expectedGroupID: String? = (workspace.activeRawConfig == nil)
+            ? workspace.groups.first(where: { $0.tag == groupTag || $0.id == groupTag })?.id
+            : nil
+        if let idx = groups.firstIndex(where: { $0.tag == groupTag }) {
+            let current = groups[idx]
+            let memberDisplay = current.members.first(where: { $0.name == memberTag })?.displayTitle
+            groups[idx] = OutboundGroupSnapshot(
+                tag: current.tag,
+                displayName: current.displayName,
+                mode: current.mode,
+                active: memberTag,
+                selectedDisplayName: memberDisplay,
+                manualOverride: true,
+                members: current.members
+            )
+        }
+        Task { @MainActor in
+            await persistGroupSelectedTarget(
+                groupTag: groupTag,
+                memberTag: memberTag,
+                expectedConfigMode: configMode,
+                expectedGroupID: expectedGroupID,
+                selectionKey: key,
+                expectedGeneration: gen,
+                reportMissingGroupError: false
+            )
+        }
+    }
+
+    func restoreActiveRawConfigSelectionsIfNeeded(force: Bool = false) async {
+        guard !isStorageBlocked, isRunning, let rawConfig = workspace.activeRawConfig else { return }
+        let rawConfigID = rawConfig.id
+        let expectedMode = "raw_config:\(rawConfigID)"
+        if !force && lastRestoredRawConfigId == rawConfigID { return }
+        let gensBefore = groupSelectionGenerations
+        let store = WorkspaceStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
+        guard let saved = try? await store.loadRawConfigGroupSelections(rawConfigId: rawConfigID),
+              !saved.isEmpty
+        else {
+            if currentActiveConfigMode == expectedMode && isRunning {
+                lastRestoredRawConfigId = rawConfigID
+            }
+            return
+        }
+        guard !Task.isCancelled, isRunning, currentActiveConfigMode == expectedMode else { return }
+        var restoredAny = false
+        var skippedForActiveSelection = false
+        for (groupTag, memberTag) in saved.sorted(by: { $0.key < $1.key }) {
+            guard !Task.isCancelled, isRunning, currentActiveConfigMode == expectedMode else { return }
+            let key = selectionKey(for: groupTag, configMode: expectedMode)
+            if groupSelectionTasks[key] != nil || groupSelectionGenerations[key] != gensBefore[key] {
+                skippedForActiveSelection = true
+                continue
+            }
+            do {
+                try await httpControl.selectGroup(tag: groupTag, member: memberTag)
+                restoredAny = true
+            } catch {
+                guard !Task.isCancelled, isRunning, currentActiveConfigMode == expectedMode else { return }
+                if (try? await session.selectOutbound(group: groupTag, member: memberTag)) != nil {
+                    restoredAny = true
+                }
+            }
+        }
+        if (restoredAny || skippedForActiveSelection) && currentActiveConfigMode == expectedMode && isRunning {
+            lastRestoredRawConfigId = rawConfigID
+        }
+        if restoredAny && !Task.isCancelled && isRunning && currentActiveConfigMode == expectedMode {
+            await refreshGroupsAndMetrics()
+        }
+    }
 }
 #endif

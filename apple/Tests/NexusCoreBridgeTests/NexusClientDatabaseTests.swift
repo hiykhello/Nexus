@@ -3,6 +3,12 @@ import SQLite3
 import XCTest
 @testable import NexusCoreBridge
 
+private actor RawSelectionRecorder {
+    var pairs: [(String, String)] = []
+    func record(_ groupTag: String, _ memberTag: String) { pairs.append((groupTag, memberTag)) }
+    func snapshot() -> [(String, String)] { pairs }
+}
+
 final class NexusClientDatabaseTests: XCTestCase {
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
@@ -137,13 +143,30 @@ final class NexusClientDatabaseTests: XCTestCase {
         let afterSelect = try await db.loadWorkspace()
         XCTAssertEqual(afterSelect?.canonicalProxyGroup?.selectedTarget, "ob_us_exit")
 
-        // Raw-config group selection persists under raw_configs.id and rejects missing raw config IDs.
+        // Raw-config group selection persists under raw_configs.id without overwriting managed "proxy" group, and restores cleanly.
         let updatedRaw = try await db.updateRawConfigGroupSelection(rawConfigId: "raw_1", groupTag: "raw_proxy", memberTag: "hk-1")
         XCTAssertTrue(updatedRaw)
+        let updatedCollidingRaw = try await db.updateRawConfigGroupSelection(rawConfigId: "raw_1", groupTag: "proxy", memberTag: "raw-us-2")
+        XCTAssertTrue(updatedCollidingRaw)
         let updatedMissingRaw = try await db.updateRawConfigGroupSelection(rawConfigId: "raw_missing", groupTag: "raw_proxy", memberTag: "hk-1")
         XCTAssertFalse(updatedMissingRaw)
-        let storedRawSel = try await db.getHostKV("raw_config_selections:raw_1")
-        XCTAssertEqual(storedRawSel, #"{"raw_proxy":"hk-1"}"#)
+        let wsStore = WorkspaceStore(rootDirectory: dir, database: db)
+        let loadedRawSelections = try await wsStore.loadRawConfigGroupSelections(rawConfigId: "raw_1")
+        XCTAssertEqual(loadedRawSelections, ["proxy": "raw-us-2", "raw_proxy": "hk-1"])
+        let managedAfterRaw = try await db.loadWorkspace()
+        XCTAssertEqual(managedAfterRaw?.canonicalProxyGroup?.selectedTarget, "ob_us_exit")
+        let recorder = RawSelectionRecorder()
+        let restoredCount = await WorkspaceComposerBridge.restoreRawConfigSelections(
+            rawConfigId: "raw_1",
+            database: db
+        ) { groupTag, memberTag in
+            await recorder.record(groupTag, memberTag)
+            return true
+        }
+        XCTAssertEqual(restoredCount, 2)
+        let recordedPairs = await recorder.snapshot()
+        XCTAssertEqual(recordedPairs.map(\.0), ["proxy", "raw_proxy"])
+        XCTAssertEqual(recordedPairs.map(\.1), ["raw-us-2", "hk-1"])
 
         // Deleting an outbound cascades cleanly to outbound_payloads via ON DELETE CASCADE.
         try await db.deleteOutbound(id: "ob_jp_1")
