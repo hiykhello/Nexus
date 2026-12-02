@@ -319,6 +319,11 @@ opt = 3
 lto = true
 strip = true
 
+[workspace.profile.pgo-gen]
+opt = "z"
+lto = false
+strip = false
+
 [workspace.profile.ci]
 opt = 0
 debug = "lines"

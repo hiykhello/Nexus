@@ -294,14 +294,19 @@ run_pgo_pipeline() {
     local merged_profdata="$pgo_work/merged.profdata"
     mkdir -p "$profraw_dir"
 
-    local common_args=(--arch "$ARCH" --profile "$PROFILE" --engine "$ENGINE" --image "$IMAGE")
+    local common_args=(--arch "$ARCH" --engine "$ENGINE" --image "$IMAGE")
     [ "$MODE" = "native" ] && common_args+=(--native) || common_args+=(--container)
     [ -n "$FEATURES" ] && common_args+=(--features "$FEATURES")
     [ "$CLIENT_ONLY" -eq 1 ] && common_args+=(--client-only)
     [ "$OFFLINE" -eq 1 ] && common_args+=(--offline)
 
-    echo "==> [PGO 1/3] Building instrumented Stage 1 binary via build.mcpp..."
-    bash "$script_path" "${common_args[@]}" \
+    local stage1_profile="$PROFILE"
+    if [ "$PROFILE" = "release" ] || [ "$PROFILE" = "size" ]; then
+        stage1_profile="pgo-gen"
+    fi
+
+    echo "==> [PGO 1/3] Building instrumented Stage 1 binary ($stage1_profile) via build.mcpp..."
+    bash "$script_path" "${common_args[@]}" --profile "$stage1_profile" \
         --pgo-generate "$profraw_dir" --no-verify --out "$stage1_bin"
 
     echo "==> [PGO 2/3] Running loopback training workload (SOCKS5, HTTP, SS-2022, Hy2)..."
@@ -323,7 +328,7 @@ run_pgo_pipeline() {
     ls -lh "$merged_profdata"
 
     echo "==> [PGO 3/3] Building Stage 2 PGO-optimized ($PROFILE + LTO) binary..."
-    local stage2_args=("${common_args[@]}" --pgo-use "$merged_profdata" --out "$OUT_BIN")
+    local stage2_args=("${common_args[@]}" --profile "$PROFILE" --pgo-use "$merged_profdata" --out "$OUT_BIN")
     [ "$VERIFY" -eq 0 ] && stage2_args+=(--no-verify)
     bash "$script_path" "${stage2_args[@]}"
 }

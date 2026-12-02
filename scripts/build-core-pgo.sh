@@ -204,6 +204,11 @@ opt = 3
 lto = true
 strip = true
 
+[profile.pgo-gen]
+opt = "z"
+lto = false
+strip = false
+
 [targets.nexus]
 kind = "bin"
 main = { from = "nexus/nexus-cli" }
@@ -213,9 +218,13 @@ EOF
 build_darwin_stage() {
     local pkg_dir="$1" dest_bin="$2" pgo_mode="${3:-none}" pgo_path="${4:-}"
     local build_log="$WORK_DIR/mcpp-build-${pgo_mode}.log"
+    local stage_profile="$PROFILE"
+    if [ "$pgo_mode" = "generate" ] && { [ "$PROFILE" = "release" ] || [ "$PROFILE" = "size" ]; }; then
+        stage_profile="pgo-gen"
+    fi
     local mcpp_flags=()
     [ "$OFFLINE" -eq 1 ] && mcpp_flags+=(--offline)
-    local build_args=(build --profile "$PROFILE" --print-fingerprint --cache=off)
+    local build_args=(build --profile "$stage_profile" --print-fingerprint --cache=off)
     [ -n "$FEATURES" ] && build_args+=(--features "$FEATURES")
     build_args+=(nexus)
     local pgo_env=(NEXUS_PGO_GENERATE= NEXUS_PGO_USE=)

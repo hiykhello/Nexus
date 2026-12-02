@@ -9,7 +9,7 @@ set -euo pipefail
 #
 # Options:
 #   --arch <x86_64|aarch64>        Target architecture (must match host in --container mode)
-#   --profile <dev|release|size|speed> Build profile (default: release)
+#   --profile <dev|release|size|speed|pgo-gen> Build profile (default: release)
 #   --features <list>              Optional extra features (e.g. io-uring)
 #   --client-only                  Build minimal client-only profile (profile-client-only)
 #   --pgo                          2-stage PGO build (generate -> loopback train -> merge -> use)
@@ -109,9 +109,13 @@ case "$ARCH" in
     aarch64) DOCKER_PLATFORM="linux/arm64" ;;
 esac
 case "$PROFILE" in
-    dev|release|size|speed) ;;
-    *) echo "error: unsupported --profile '$PROFILE' (expected dev, release, size, or speed)" >&2; exit 2 ;;
+    dev|release|size|speed|pgo-gen) ;;
+    *) echo "error: unsupported --profile '$PROFILE' (expected dev, release, size, speed, or pgo-gen)" >&2; exit 2 ;;
 esac
+if [ "$PGO_MODE" = "auto" ] && [ "$PROFILE" = "pgo-gen" ]; then
+    echo "error: --profile pgo-gen is for Stage 1 instrumentation only; use --profile release|size|speed with --pgo" >&2
+    exit 2
+fi
 OUT_BIN="$(resolve_abs_path "$OUT_BIN")"
 if [ "$PGO_MODE" = "generate" ] || [ "$PGO_MODE" = "use" ]; then
     [ -n "$PGO_PATH" ] || { echo "error: --pgo-$PGO_MODE requires a non-empty path" >&2; exit 2; }

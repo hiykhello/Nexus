@@ -75,6 +75,11 @@ opt = 3
 lto = true
 strip = true
 
+[profile.pgo-gen]
+opt = "z"
+lto = false
+strip = false
+
 [targets.nexus]
 kind = "bin"
 main = { from = "nexus/nexus-cli" }

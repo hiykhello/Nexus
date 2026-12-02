@@ -92,6 +92,11 @@ opt = 3
 lto = true
 strip = true
 
+[profile.pgo-gen]
+opt = "z"
+lto = false
+strip = false
+
 [targets.nexus]
 kind = "bin"
 main = { from = "nexus/nexus-cli" }
@@ -100,9 +105,10 @@ main = { from = "nexus/nexus-cli" }
 }
 
 function Invoke-McppWindowsBuild([string]$PkgDir, [string]$DestExe, [string]$PgoMode, [string]$PgoPath, [string]$LogPath) {
+    $stageProfile = if ($PgoMode -eq "generate" -and ($Profile -eq "release" -or $Profile -eq "size")) { "pgo-gen" } else { $Profile }
     $args = @()
     if ($Offline) { $args += "--offline" }
-    $args += @("build", "--profile", $Profile, "--print-fingerprint", "--cache=off", "nexus")
+    $args += @("build", "--profile", $stageProfile, "--print-fingerprint", "--cache=off", "nexus")
     $prevHome = $env:MCPP_HOME
     $prevGen = $env:NEXUS_PGO_GENERATE
     $prevUse = $env:NEXUS_PGO_USE
