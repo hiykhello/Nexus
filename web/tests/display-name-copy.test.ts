@@ -246,7 +246,7 @@ test('resolveTransitExit and previewRuleMatch render display_name cleanly withou
   );
 });
 
-test('nexusApi uses /v1/groups (with 404 fallback), sends immutable tags on PUT, and streams outbound_display_name', async () => {
+test('nexusApi uses /v1/groups directly, sends immutable tags on PUT, and streams outbound_display_name', async () => {
   const origFetch = globalThis.fetch;
   const calls: Array<{ url: string; method: string; body: string }> = [];
   let groups404 = false;
@@ -260,7 +260,7 @@ test('nexusApi uses /v1/groups (with 404 fallback), sends immutable tags on PUT,
     if (url === '/v1/groups' && groups404) {
       return new Response('{"error":{"code":"not-found","message":"not found"}}', { status: 404 });
     }
-    if (url === '/v1/groups' || url === '/v1/outbounds') {
+    if (url === '/v1/groups') {
       return new Response(
         JSON.stringify({
           groups: [
@@ -321,19 +321,18 @@ test('nexusApi uses /v1/groups (with 404 fallback), sends immutable tags on PUT,
     assert.equal(g1.groups[0].selected_display_name, 'HK Edge 01');
 
     groups404 = true;
-    const g2 = await nexusApi.groups();
+    await assert.rejects(() => nexusApi.groups(), { status: 404 });
+    assert.equal(calls.length, 2);
     assert.equal(calls[1].url, '/v1/groups');
-    assert.equal(calls[2].url, '/v1/outbounds');
-    assert.equal(g2.groups[0].display_name, 'Main Proxy');
 
     await nexusApi.selectGroup('grp_001122334455', 'ob_aabbccddeeff');
-    assert.equal(calls[3].url, '/v1/groups/grp_001122334455');
-    assert.equal(calls[3].method, 'PUT');
-    assert.deepEqual(JSON.parse(calls[3].body), { member: 'ob_aabbccddeeff' });
+    assert.equal(calls[2].url, '/v1/groups/grp_001122334455');
+    assert.equal(calls[2].method, 'PUT');
+    assert.deepEqual(JSON.parse(calls[2].body), { member: 'ob_aabbccddeeff' });
 
     const modeRes = await nexusApi.setMode('global', 'grp_001122334455');
-    assert.equal(calls[4].url, '/v1/mode');
-    assert.deepEqual(JSON.parse(calls[4].body), { mode: 'global', outbound: 'grp_001122334455' });
+    assert.equal(calls[3].url, '/v1/mode');
+    assert.deepEqual(JSON.parse(calls[3].body), { mode: 'global', outbound: 'grp_001122334455' });
     assert.equal(modeRes.outbound_display_name, 'Main Proxy');
 
     // SSE stream preserves outbound_display_name
