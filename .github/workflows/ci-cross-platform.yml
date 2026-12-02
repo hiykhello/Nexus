@@ -47,8 +47,21 @@ jobs:
               return "$rc"
             fi
           }
-          forbid_rg -n '^export module (nexus|thirdparty)\.' src/ 3rdparty/modules/ tests/
-          forbid_rg -n 'import (nexus|thirdparty)\.' src/ 3rdparty/modules/ tests/ --glob '!*.patch' --glob '!**/build.mcpp'
+          forbid_rg -n '^export[[:space:]]+module[[:space:]]+(nexus|thirdparty)\.' src/ 3rdparty/modules/ tests/
+          forbid_rg -n '\bimport\s+(nexus|thirdparty)\.' src/ 3rdparty/modules/ tests/ --glob '!*.patch' --glob '!**/build.mcpp'
+          build_rc=0
+          build_hits="$(rg -n '\bimport\s+(nexus|thirdparty)\.' src/ 3rdparty/modules/ tests/ --glob '**/build.mcpp')" || build_rc=$?
+          if [[ "$build_rc" -ne 0 && "$build_rc" -ne 1 ]]; then
+            echo "FAIL: rg errored (exit $build_rc) scanning build.mcpp imports" >&2
+            exit "$build_rc"
+          fi
+          if [[ -n "$build_hits" ]]; then
+            bad_build="$(printf '%s\n' "$build_hits" | grep -Ev '^[^:]+:[0-9]+:[[:space:]]*import[[:space:]]+nexus\.mplugin\.pgo[[:space:]]*;$' || true)"
+            if [[ -n "$bad_build" ]]; then
+              printf 'FAIL: unauthorized import in build.mcpp:\n%s\n' "$bad_build" >&2
+              exit 1
+            fi
+          fi
           forbid_rg -n '\bnex::|namespace nex\b|nexus_(ngtcp2|nghttp3|boringssl)_abi' src/ 3rdparty/modules/ tests/ scripts/
           forbid_rg -n 'nexus\.compat|compat_callable' src/ 3rdparty/modules/ tests/ mcpp/ scripts/ mcpp.toml
           forbid_rg -n '/home/yk' docs/ README.md PRODUCT.md DESIGN.md mcpp/ scripts/ packaging/ android/ apple/ desktop/ web/src/ web/README.md

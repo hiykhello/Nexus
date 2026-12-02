@@ -124,10 +124,34 @@ build() {
     fi
 }
 
+_verify_elf_machine() {
+    local bin="$1"
+    local target_arch="${CARCH:-$(uname -m)}"
+    local elf_hdr expected_pat actual_machine
+
+    case "$target_arch" in
+        x86_64) expected_pat='Machine:[[:space:]]+Advanced Micro Devices X86-64([[:space:]]|$)' ;;
+        aarch64) expected_pat='Machine:[[:space:]]+AArch64([[:space:]]|$)' ;;
+        *)
+            echo "ERROR: unsupported target architecture '$target_arch' for ELF machine check on $bin" >&2
+            return 1
+            ;;
+    esac
+
+    elf_hdr="$(LC_ALL=C readelf -h "$bin")" || { echo "ERROR: readelf -h failed on $bin" >&2; return 1; }
+    if ! grep -Eq "$expected_pat" <<< "$elf_hdr"; then
+        actual_machine="$(awk -F: '/^[[:space:]]*Machine:/ { gsub(/^[[:space:]]+/, "", $2); print $2; exit }' <<< "$elf_hdr")"
+        echo "ERROR: ELF machine mismatch in $bin for CARCH=$target_arch (got '${actual_machine:-unknown}')" >&2
+        return 1
+    fi
+}
+
 _verify_core_elf() {
     local bin="$1"
     local help_out elf_hdr elf_phdr elf_dyn elf_syms stack_line stack_memsiz stack_flg
     local host_arch target_arch
+
+    _verify_elf_machine "$bin"
 
     host_arch="$(uname -m)"
     target_arch="${CARCH:-$host_arch}"
@@ -173,6 +197,10 @@ check() {
     fi
     if [[ "$only" == "both" || "$only" == "desktop" ]]; then
         _verify_core_elf "$srcdir/nexus-client"
+        _verify_elf_machine "$srcdir/nexus-desktop"
+        if [[ -f "$srcdir/libslint_cpp.so" ]]; then
+            _verify_elf_machine "$srcdir/libslint_cpp.so"
+        fi
 
         local d_phdr
         d_phdr="$(LC_ALL=C readelf -lW "$srcdir/nexus-desktop")"
@@ -206,11 +234,9 @@ package_nexus() {
 
 package_nexus-desktop() {
     pkgdesc='Nexus Desktop GUI client with bundled private client-only core (no systemd units)'
-    depends=('glibc' 'gcc-libs' 'fontconfig' 'freetype2' 'libxkbcommon')
+    depends=('glibc' 'gcc-libs' 'fontconfig' 'freetype2' 'libxkbcommon' 'libinput' 'systemd-libs' 'mesa')
     optdepends=(
         'ca-certificates: TLS root certificate store'
-        'libinput: Linux KMS/Wayland input support'
-        'mesa: GPU-accelerated rendering'
     )
 
     local src_dir

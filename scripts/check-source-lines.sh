@@ -15,6 +15,24 @@ exception_reason() {
 failed=0
 checked=0
 
+list_file="$(mktemp "${TMPDIR:-/tmp}/check-source-lines.XXXXXX")"
+trap 'rm -f "$list_file"' EXIT
+
+rg_rc=0
+rg --files --hidden -0 \
+    -g '!.git/**' -g '!target/**' \
+    -g '!3rdparty/vendor/**' -g '!docs/**' \
+    -g '!web/node_modules/**' -g '!web/dist/**' \
+    -g '!android/**/build/**' -g '!apple/.build/**' \
+    -g '*.c' -g '*.cc' -g '*.cpp' -g '*.cxx' -g '*.h' -g '*.hpp' \
+    -g '*.hxx' -g '*.ixx' -g '*.cppm' -g '*.mcpp' -g '*.lua' -g '*.py' -g '*.sh' \
+    -g '*.kt' -g '*.swift' -g '*.slint' -g '*.ts' -g '*.tsx' \
+    -g '!3rdparty/modules/ngtcp2.cppm' -g '!3rdparty/modules/nghttp3.cppm' > "$list_file" || rg_rc=$?
+if (( rg_rc != 0 )); then
+    printf 'FAIL: rg file enumeration failed (exit %s)\n' "$rg_rc" >&2
+    exit "$rg_rc"
+fi
+
 while IFS= read -r -d '' path; do
     checked=$((checked + 1))
     lines=$(awk 'END { print NR }' "$path")
@@ -28,15 +46,7 @@ while IFS= read -r -d '' path; do
     elif (( lines > 300 )); then
         printf 'REVIEW %s: %s lines (target 300)\n' "$path" "$lines"
     fi
-done < <(rg --files --hidden -0 \
-    -g '!.git/**' -g '!target/**' \
-    -g '!3rdparty/vendor/**' -g '!docs/**' \
-    -g '!web/node_modules/**' -g '!web/dist/**' \
-    -g '!android/**/build/**' -g '!apple/.build/**' \
-    -g '*.c' -g '*.cc' -g '*.cpp' -g '*.cxx' -g '*.h' -g '*.hpp' \
-    -g '*.hxx' -g '*.ixx' -g '*.cppm' -g '*.mcpp' -g '*.lua' -g '*.py' -g '*.sh' \
-    -g '*.kt' -g '*.swift' -g '*.slint' -g '*.ts' -g '*.tsx' \
-    -g '!3rdparty/modules/ngtcp2.cppm' -g '!3rdparty/modules/nghttp3.cppm')
+done < "$list_file"
 
 if (( checked == 0 )); then
     printf 'FAIL: checked 0 source files\n' >&2

@@ -168,6 +168,10 @@ bootstrap_host_mcpp_cache() {
     local xpkg_cache="$host_home/musl-xpkgs"
 
     if [ ! -d "$mcpp_reg/data/xpkgs/xim-x-llvm/23.1.6" ] || [ ! -d "$mcpp_reg/data/xpkgs/xim-x-ninja" ]; then
+        if [ "${OFFLINE:-0}" -eq 1 ]; then
+            echo "error: --offline requested, but managed llvm@23.1.6 or ninja cache is missing under $mcpp_reg" >&2
+            return 1
+        fi
         echo "==> Bootstrapping managed llvm@23.1.6 and ninja into $mcpp_reg..."
         local boot_dir
         boot_dir="$(mktemp -d "${TMPDIR:-/tmp}/nexus-mcpp-boot.XXXXXX")"
@@ -187,7 +191,9 @@ kind = "bin"
 main = "src/main.c"
 EOF
         printf 'int main(void) { return 0; }\n' > "$boot_dir/src/main.c"
-        (cd "$boot_dir" && MCPP_HOME="$host_home" mcpp build --sysroot glibc@system boot >/dev/null)
+        local boot_flags=()
+        [ "${OFFLINE:-0}" -eq 1 ] && boot_flags+=(--offline)
+        (cd "$boot_dir" && MCPP_HOME="$host_home" mcpp "${boot_flags[@]}" build --sysroot glibc@system boot >/dev/null)
         rm -rf "$boot_dir"
     fi
 

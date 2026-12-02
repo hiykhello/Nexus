@@ -55,8 +55,8 @@ jobs:
             VER="${VER#v}"
             TAG="v${VER}"
           fi
-          if [[ ! "$VER" =~ ^[0-9A-Za-z._+-]+$ ]]; then
-            echo "FAIL: invalid release version '$VER' (expected ^[0-9A-Za-z._+-]+$)" >&2
+          if [[ ! "$VER" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ ]] || ! git check-ref-format "refs/tags/${TAG}"; then
+            echo "FAIL: invalid release version '$VER' or Git tag '$TAG'" >&2
             exit 1
           fi
           echo "version=${VER}" >> "$GITHUB_OUTPUT"

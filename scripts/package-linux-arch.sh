@@ -85,6 +85,33 @@ fi
 [ -n "$SLINT_LIB" ] && SLINT_LIB="$(resolve_abs "$SLINT_LIB")"
 OUT_DIR="$(resolve_abs "$OUT_DIR")"
 
+TARGET_ARCH="${ARCH:-$(uname -m)}"
+case "$TARGET_ARCH" in
+    x86_64|amd64) TARGET_ARCH="x86_64" ;;
+    aarch64|arm64) TARGET_ARCH="aarch64" ;;
+    *) echo "error: unsupported Arch Linux arch '$TARGET_ARCH'" >&2; exit 2 ;;
+esac
+
+verify_elf_machine() {
+    local bin="$1" expected_pat elf_hdr actual_machine
+    case "$TARGET_ARCH" in
+        x86_64) expected_pat='Machine:[[:space:]]+Advanced Micro Devices X86-64([[:space:]]|$)' ;;
+        aarch64) expected_pat='Machine:[[:space:]]+AArch64([[:space:]]|$)' ;;
+    esac
+    command -v readelf >/dev/null 2>&1 || { echo "error: readelf (binutils) required to verify ELF machine for $bin" >&2; exit 1; }
+    elf_hdr="$(LC_ALL=C readelf -h "$bin")" || { echo "error: readelf -h failed on $bin" >&2; exit 1; }
+    if ! grep -Eq "$expected_pat" <<< "$elf_hdr"; then
+        actual_machine="$(awk -F: '/^[[:space:]]*Machine:/ { gsub(/^[[:space:]]+/, "", $2); print $2; exit }' <<< "$elf_hdr")"
+        echo "error: ELF machine mismatch in $bin for target arch '$TARGET_ARCH' (got '${actual_machine:-unknown}')" >&2
+        exit 1
+    fi
+}
+
+[ -n "$CORE_BIN" ] && verify_elf_machine "$CORE_BIN"
+[ -n "$CLIENT_BIN" ] && verify_elf_machine "$CLIENT_BIN"
+[ -n "$DESKTOP_BIN" ] && verify_elf_machine "$DESKTOP_BIN"
+[ -n "$SLINT_LIB" ] && [ -f "$SLINT_LIB" ] && verify_elf_machine "$SLINT_LIB"
+
 # Arch pkgver cannot contain '-'
 VERSION="${VERSION#v}"
 VERSION="${VERSION//-/.}"

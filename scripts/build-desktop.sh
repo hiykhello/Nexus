@@ -13,7 +13,7 @@ set -euo pipefail
 #   NEXUS_SLINT_DIR / SLINT_DIR        Optional prebuilt Slint 1.19.1 SDK root (auto-fetches xpkg if unset)
 #   NEXUS_CORE_BIN=<path>              Optional nexus core binary for live Desktop integration tests
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
 OUT_DIR="${NEXUS_DESKTOP_BUILD_DIR:-$ROOT/target/desktop-build}"
 BUILD_UI="${NEXUS_DESKTOP_BUILD_UI:-OFF}"
 PROFILE="${NEXUS_DESKTOP_PROFILE:-release}"
@@ -63,8 +63,8 @@ if [ "$BUILD_UI" = "ON" ] || [ "$BUILD_UI" = "1" ] || [ "$BUILD_UI" = "true" ]; 
         GUI_FEATURE="gui-local"
     fi
 
-    mkdir -p "$OUT_DIR"
-    OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+    mkdir -p -- "$OUT_DIR"
+    OUT_DIR="$(CDPATH= cd -- "$OUT_DIR" && pwd)"
     BUILD_LOG="$OUT_DIR/mcpp-desktop-build.log"
     (
         set -o pipefail

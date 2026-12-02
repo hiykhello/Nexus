@@ -112,8 +112,8 @@ case "$PROFILE" in
     dev|release|size|speed|pgo-gen) ;;
     *) echo "error: unsupported --profile '$PROFILE' (expected dev, release, size, speed, or pgo-gen)" >&2; exit 2 ;;
 esac
-if [ "$PGO_MODE" = "auto" ] && [ "$PROFILE" = "pgo-gen" ]; then
-    echo "error: --profile pgo-gen is for Stage 1 instrumentation only; use --profile release|size|speed with --pgo" >&2
+if [ "$PROFILE" = "pgo-gen" ] && [ "$PGO_MODE" != "generate" ]; then
+    echo "error: --profile pgo-gen is reserved for Stage 1 instrumentation (--pgo-generate); use --profile dev|release|size|speed" >&2
     exit 2
 fi
 OUT_BIN="$(resolve_abs_path "$OUT_BIN")"

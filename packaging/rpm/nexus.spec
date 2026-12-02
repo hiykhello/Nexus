@@ -36,6 +36,9 @@ Requires:       libstdc++
 Requires:       fontconfig
 Requires:       freetype
 Requires:       libxkbcommon
+Requires:       libinput
+Requires:       systemd-libs
+Requires:       mesa-libgbm
 Recommends:     ca-certificates
 
 %description -n nexus-desktop
