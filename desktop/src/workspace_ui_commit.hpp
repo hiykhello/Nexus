@@ -37,6 +37,11 @@ namespace desktop_ui_helpers {
         for (auto& fn : pending) {
             if (fn) fn();
         }
+        if (!ctx.host_transition_busy.load(std::memory_order_acquire)) {
+            if (auto req = ctx.deferred_recompose.take(); req && ctx.run_deferred_recompose) {
+                ctx.run_deferred_recompose(std::move(req->target_id), req->reset_mode_rule);
+            }
+        }
     }
 
     inline auto commit_host_mutation(

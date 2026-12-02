@@ -41,21 +41,34 @@ namespace desktop::host_detail {
         return net_detail::is_ipv6_loopback_addr(host);
     }
 
+    inline auto is_valid_listen_port(std::string_view port_text) noexcept -> bool {
+        if (port_text.empty() || port_text.size() > 5 || port_text.front() == '0') return false;
+        for (char c : port_text) {
+            if (c < '0' || c > '9') return false;
+        }
+        unsigned port = 0;
+        auto [ptr, ec] = std::from_chars(port_text.data(), port_text.data() + port_text.size(), port);
+        return ec == std::errc{} && ptr == port_text.data() + port_text.size() && port >= 1u && port <= 65535u;
+    }
+
     inline auto is_loopback_listen_endpoint(std::string_view spec) noexcept -> bool {
         auto sv = trim_ws(spec);
         if (sv.empty()) return false;
         std::string_view host;
         if (sv.front() == '[') {
             auto close = sv.find(']');
-            if (close == std::string_view::npos || close <= 1) return false;
-            if (close + 1 < sv.size() && sv[close + 1] != ':') return false;
+            if (close == std::string_view::npos || close <= 1 ||
+                close + 1 >= sv.size() || sv[close + 1] != ':') return false;
+            if (!is_valid_listen_port(sv.substr(close + 2))) return false;
             host = sv.substr(1, close - 1);
+            if (host.contains('[') || host.contains(']')) return false;
             return is_ipv6_loopback(host);
         }
         auto colon = sv.rfind(':');
-        if (colon == std::string_view::npos || colon == 0) return false;
+        if (colon == std::string_view::npos || colon == 0 || sv.find(':') != colon) return false;
+        if (!is_valid_listen_port(sv.substr(colon + 1))) return false;
         host = sv.substr(0, colon);
-        if (host.contains(':')) return false;
+        if (host.contains('[') || host.contains(']')) return false;
         if (is_ipv4_loopback(host)) return true;
         if (host.size() == 9) {
             constexpr std::string_view lh = "localhost";

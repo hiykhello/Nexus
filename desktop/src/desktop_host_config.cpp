@@ -351,18 +351,10 @@ namespace desktop {
         return out;
     }
 
-    auto save_sync_secrets(std::filesystem::path const& secrets_dir, SyncSecrets const& secrets) -> bool {
-        if (secrets_dir.empty()) return false;
-        std::error_code ec;
-        std::filesystem::create_directories(secrets_dir, ec);
-#ifndef _WIN32
-        (void)::chmod(secrets_dir.c_str(), 0700);
-#endif
-        auto const path = secrets_dir / "sync-creds.json";
+    auto serialize_sync_secrets_json(SyncSecrets const& secrets) -> std::optional<std::string> {
         if (secrets.webdav_password.empty() && secrets.sync_passphrase.empty() &&
             secrets.lan_password.empty() && secrets.inbound_passwords.empty()) {
-            std::filesystem::remove(path, ec);
-            return true;
+            return std::nullopt;
         }
         JsonObject obj{
             {"schema_version", static_cast<std::int64_t>(1)},
@@ -373,7 +365,34 @@ namespace desktop {
         if (!secrets.inbound_passwords.empty()) {
             obj.emplace_back("inbound_passwords", json_from_string_map(secrets.inbound_passwords));
         }
-        return write_file_atomic_host(path, json_stringify(JsonValue(std::move(obj)), false));
+        return json_stringify(JsonValue(std::move(obj)), false);
+    }
+
+    auto write_prepared_sync_secrets(
+        std::filesystem::path const& secrets_dir,
+        std::optional<std::string> const& payload_json) -> bool {
+        if (secrets_dir.empty()) return false;
+        auto const path = secrets_dir / "sync-creds.json";
+        std::error_code ec;
+        if (!payload_json.has_value()) {
+            (void)std::filesystem::remove(path, ec);
+            return !ec || ec == std::errc::no_such_file_or_directory;
+        }
+        bool const created = std::filesystem::create_directories(secrets_dir, ec);
+        if (ec) return false;
+#ifndef _WIN32
+        struct stat st{};
+        if (created || (::stat(secrets_dir.c_str(), &st) == 0 && (st.st_mode & 0077) != 0)) {
+            (void)::chmod(secrets_dir.c_str(), 0700);
+        }
+#else
+        (void)created;
+#endif
+        return write_file_atomic_host(path, *payload_json);
+    }
+
+    auto save_sync_secrets(std::filesystem::path const& secrets_dir, SyncSecrets const& secrets) -> bool {
+        return write_prepared_sync_secrets(secrets_dir, serialize_sync_secrets_json(secrets));
     }
 
     auto desktop_host_from_json(std::string_view text) -> std::expected<DesktopHostConfig, std::string> {

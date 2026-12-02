@@ -35,6 +35,8 @@ namespace desktop_ui_helpers {
         std::string db_open_error;
         std::atomic<bool> host_transition_busy{false};
         std::vector<std::function<void()>> deferred_host_commits;
+        DeferredRecomposeState deferred_recompose;
+        std::function<void(std::string, bool)> run_deferred_recompose;
     };
 
     inline auto has_any_enabled_inbound(desktop::DesktopHostConfig const& h) -> bool {

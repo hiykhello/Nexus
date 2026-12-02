@@ -351,6 +351,70 @@ namespace {
         expect(db_after.enable_tun && db_after.webdav_url == "https://dav.example.net/nexus/",
             "post-transition WebDAV save preserves committed enable_tun=true");
 
+        // P4A-M4: DeferredRecomposeState coalesces edits during TUN transition and drains post-transition.
+        desktop_ui_helpers::DeferredRecomposeState deferred{};
+        expect(!deferred.take().has_value(), "empty deferred recompose returns nullopt");
+        deferred.schedule("ob_a", false);
+        deferred.schedule("", true);
+        auto req = deferred.take();
+        expect(req.has_value() && req->target_id == "ob_a" && req->reset_mode_rule,
+            "deferred recompose preserves target_id and coalesces reset_mode_rule");
+        expect(!deferred.take().has_value(), "deferred recompose clears after take");
+
+        // P4A-M5: ScopedBusyGuards always clears lifecycle_busy and host_transition_busy on exception unwind.
+        std::atomic<bool> life_flag{true}, trans_flag{true};
+        try {
+            desktop_ui_helpers::ScopedBusyGuards guard(&life_flag, &trans_flag);
+            throw std::runtime_error("simulated worker exception");
+        } catch (std::runtime_error const&) {
+        }
+        expect(!life_flag.load() && !trans_flag.load(),
+            "ScopedBusyGuards releases both busy flags when worker throws");
+
+        // P4A-M6: Failed TUN disable recovery restarts previous Core after rollback, and surfaces failure when restart fails.
+        desktop_ui_helpers::TunTransitionPhase stopped_phase{.host_persisted = true, .config_written = true, .core_stopped = true};
+        int restart_calls = 0;
+        auto rec_ok = desktop_ui_helpers::rollback_tun_on_exception(
+            stopped_phase, &*db, sec_dir, seeded, cfg_path, prev_kdl, write_file,
+            [&] { ++restart_calls; return true; });
+        expect(rec_ok.rollback.host_restored && rec_ok.rollback.config_restored &&
+               rec_ok.recovery_attempted && rec_ok.core_recovered && restart_calls == 1,
+            "failed TUN disable rollback restarts previous Core once");
+
+        auto rec_fail = desktop_ui_helpers::rollback_tun_on_exception(
+            stopped_phase, &*db, sec_dir, seeded, cfg_path, prev_kdl, write_file,
+            [&] { ++restart_calls; return false; });
+        expect(rec_fail.recovery_attempted && !rec_fail.core_recovered && restart_calls == 2,
+            "failed recovery restart reported accurately");
+        std::string rec_msg = "Restart failed";
+        desktop_ui_helpers::append_tun_recovery_notice(rec_msg, rec_fail, true);
+        expect(rec_msg.contains("failed to restart previous core"),
+            "failed recovery restart notice appended");
+
+        // P4A-M7: save_sync_secrets checks remove(path, ec) error; clearing last credential fails closed and rolls back SQLite.
+        auto m7_dir = dir / "m7-secrets-nonempty";
+        std::filesystem::create_directories(m7_dir / "sync-creds.json" / "nested", ec);
+        expect(!desktop::save_sync_secrets(m7_dir, desktop::SyncSecrets{}),
+            "save_sync_secrets returns false when sync-creds.json removal fails");
+        auto cleared_host = seeded;
+        cleared_host.enable_tun = false;
+        cleared_host.webdav_password.clear();
+        cleared_host.sync_passphrase.clear();
+        cleared_host.lan_password.clear();
+        cleared_host.inbounds.clear();
+        expect(!desktop::save_host_config_to_db(*db, m7_dir, cleared_host),
+            "save_host_config_to_db fails and rolls back SQLite when sync-creds.json removal fails");
+        auto after_m7_fail = desktop::load_host_config_from_db(*db, dir, sec_dir, "/run/nexus.sock");
+        expect(after_m7_fail.enable_tun && after_m7_fail.webdav_password == "orig-webdav-pw",
+            "SQLite desktop_host rolled back cleanly on failed credential removal");
+        // Removing an existing file succeeds, and clearing when already absent also succeeds.
+        expect(desktop::save_host_config_to_db(*db, sec_dir, cleared_host),
+            "clearing last credential removes sync-creds.json cleanly");
+        expect(!std::filesystem::exists(sec_dir / "sync-creds.json", ec),
+            "sync-creds.json deleted when all credentials cleared");
+        expect(desktop::save_sync_secrets(sec_dir, desktop::SyncSecrets{}),
+            "clearing secrets when sync-creds.json is already absent succeeds");
+
         std::filesystem::remove_all(dir, ec);
     }
 }

@@ -252,6 +252,27 @@ namespace {
         expect(!loop_core_json.contains("\"username\": \"alice\"") && !loop_core_json.contains("\"password\": \"secret-pw\""),
             "desktop_host_to_core_json omits LAN creds on loopback inbounds when allow_lan=false");
 
+        // Client LOW: valid mixed IPv6 loopback stays unauthenticated; malformed port tails must NOT classify as loopback.
+        desktop::DesktopHostConfig mixed_loop_cfg = loop_cfg;
+        mixed_loop_cfg.mixed_listen = "[::0.0.0.1]:7890";
+        mixed_loop_cfg.http_listen = "[0::0.0.0.1]:10809";
+        mixed_loop_cfg.second_local_listen.clear();
+        mixed_loop_cfg.enable_tun = false;
+        for (auto const& in : desktop::build_canonical_inbounds(mixed_loop_cfg)) {
+            expect(in.username.empty() && in.password.empty(),
+                "valid mixed IPv6 loopback endpoint must stay unauthenticated");
+        }
+        for (std::string_view bad_ep : {
+                 "[::0.0.0.1]:bad", "[::1]:bad", "[::1]:0", "[::1]:65536", "[::1]:080",
+                 "[::1]", "[::1]trailing", "[127.0.0.1]:7890", "127.0.0.1:bad", "127.0.0.1:0", "localhost:bad"}) {
+            desktop::DesktopHostConfig bad_cfg = mixed_loop_cfg;
+            bad_cfg.enable_http = false;
+            bad_cfg.mixed_listen = std::string(bad_ep);
+            auto bad_inbs = desktop::build_canonical_inbounds(bad_cfg);
+            expect(bad_inbs.size() == 1 && bad_inbs[0].username == "alice" && bad_inbs[0].password == "secret-pw",
+                "malformed loopback endpoint must not be classified as loopback");
+        }
+
         // Half-credentials on LAN-exposed inbound preserve username so Core rejects fail-closed!
         desktop::DesktopHostConfig half_lan = combo_cfg;
         half_lan.allow_lan = true;

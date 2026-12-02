@@ -124,6 +124,10 @@ export namespace desktop {
     [[nodiscard]] auto desktop_host_from_json(std::string_view text) -> std::expected<DesktopHostConfig, std::string>;
 
     [[nodiscard]] auto load_sync_secrets(std::filesystem::path const& secrets_dir) -> SyncSecrets;
+    [[nodiscard]] auto serialize_sync_secrets_json(SyncSecrets const& secrets) -> std::optional<std::string>;
+    [[nodiscard]] auto write_prepared_sync_secrets(
+        std::filesystem::path const& secrets_dir,
+        std::optional<std::string> const& payload_json) -> bool;
     [[nodiscard]] auto save_sync_secrets(std::filesystem::path const& secrets_dir, SyncSecrets const& secrets) -> bool;
 
     [[nodiscard]] auto save_desktop_host_config(

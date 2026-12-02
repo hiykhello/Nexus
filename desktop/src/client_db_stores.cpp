@@ -56,25 +56,47 @@ namespace desktop {
         }
         auto const prev_kv = std::move(*prev_kv_exp);
         auto const nonsecret_json = desktop_host_to_nonsecret_json(cfg);
-        if (!db.set_host_kv("desktop_host", nonsecret_json)) {
-            return false;
-        }
+        // Prepare and serialize credentials BEFORE mutating SQLite so allocation errors
+        // cannot split SQLite host state from sync-creds.json.
         SyncSecrets secrets{cfg.webdav_password, cfg.sync_passphrase, cfg.lan_password, {}};
+        secrets.inbound_passwords.reserve(cfg.inbounds.size());
         for (std::size_t i = 0; i < cfg.inbounds.size(); ++i) {
             if (!cfg.inbounds[i].password.empty()) {
                 auto key = cfg.inbounds[i].tag.empty() ? std::format("#{}", i) : cfg.inbounds[i].tag;
                 secrets.inbound_passwords.emplace_back(std::move(key), cfg.inbounds[i].password);
             }
         }
-        if (!save_sync_secrets(secrets_dir, secrets)) {
-            if (prev_kv.has_value()) {
-                (void)db.set_host_kv("desktop_host", *prev_kv);
-            } else {
-                (void)db.delete_host_kv("desktop_host");
-            }
+        auto const prepared_secrets = serialize_sync_secrets_json(secrets);
+        if (!db.set_host_kv("desktop_host", nonsecret_json)) {
             return false;
         }
-        return true;
+        bool committed = false;
+        struct SqliteHostRollbackGuard {
+            ClientDatabase& db;
+            std::optional<std::string> const& prev_kv;
+            bool& committed;
+            ~SqliteHostRollbackGuard() {
+                if (committed) return;
+                try {
+                    if (prev_kv.has_value()) {
+                        (void)db.set_host_kv("desktop_host", *prev_kv);
+                    } else {
+                        (void)db.delete_host_kv("desktop_host");
+                    }
+                } catch (...) {
+                }
+            }
+        } rollback_guard{db, prev_kv, committed};
+
+        try {
+            if (!write_prepared_sync_secrets(secrets_dir, prepared_secrets)) {
+                return false;
+            }
+            committed = true;
+            return true;
+        } catch (...) {
+            return false;
+        }
     }
 
     auto load_ui_prefs_from_db(ClientDatabase& db) -> std::optional<UiPrefs> {
