@@ -24,14 +24,14 @@ export namespace cli {
         std::vector<std::unique_ptr<ListenerKeys>> keys_;
         std::shared_ptr<relay::ShadowsocksUserDirectory> dynamic_users_;
         std::unique_ptr<relay::Server> routing_;
-        std::optional<relay::udp_runtime::CoordinatorUdpInbounds> inbounds_;
+        std::unique_ptr<relay::udp_runtime::CoordinatorUdpInbounds> inbounds_;
         bool routing_active_ = false;
         bool shared_context_ = false;
     public:
         ShadowsocksUdpRuntime() = default;
         ShadowsocksUdpRuntime(ShadowsocksUdpRuntime const&) = delete;
         auto operator=(ShadowsocksUdpRuntime const&) -> ShadowsocksUdpRuntime& = delete;
-        ~ShadowsocksUdpRuntime() { stop(); }
+        ~ShadowsocksUdpRuntime();
         auto set_dynamic_users(std::shared_ptr<relay::ShadowsocksUserDirectory> users) noexcept -> void {
             dynamic_users_ = std::move(users);
         }
@@ -43,9 +43,10 @@ export namespace cli {
         auto publish_admission() noexcept -> void {
             if (ingress_) ingress_->publish(generation_);
         }
-        [[nodiscard]] auto has_listeners() const noexcept -> bool { return inbounds_.has_value(); }
+        [[nodiscard]] auto has_listeners() const noexcept -> bool { return inbounds_ != nullptr; }
         [[nodiscard]] auto uses_shared_context() const noexcept -> bool { return shared_context_; }
         [[nodiscard]] auto idle() const noexcept -> bool { return !inbounds_ || inbounds_->idle(); }
+        [[nodiscard]] auto drained() const noexcept -> bool { return !inbounds_ || inbounds_->drained(); }
         auto resize(std::size_t count, bool has_shadowsocks) -> void;
         auto remember(std::size_t index, std::span<std::uint8_t const> bytes,
             std::span<relay::ShadowsocksUserKey const> users) -> void;
@@ -58,6 +59,6 @@ export namespace cli {
         [[nodiscard]] auto failed() const noexcept -> bool;
         [[nodiscard]] auto wait(std::chrono::milliseconds) const noexcept -> std::chrono::milliseconds;
         auto poll(std::chrono::milliseconds = std::chrono::milliseconds(1)) -> void;
-        auto stop() noexcept -> void;
+        auto stop() noexcept -> bool;
     };
 }

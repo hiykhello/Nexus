@@ -101,6 +101,19 @@ namespace shadowsocks {
         if (count == 1) oldest_ns.store(ts.time_since_epoch().count(), std::memory_order_release);
     }
 
+    auto ReplayTable::fold_fast_hwm_locked() const noexcept -> std::optional<std::chrono::steady_clock::time_point> {
+        auto latest = last_;
+        if (published_gen_ != 0) {
+            auto const cur = fast_clock_.hwm.load(std::memory_order_acquire);
+            if ((cur >> 32) == published_gen_) {
+                auto const hi_ticks = published_min_ticks_ + static_cast<std::int64_t>(cur & 0xffffffffull);
+                auto const tp = std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(hi_ticks));
+                if (!latest || tp > *latest) latest = tp;
+            }
+        }
+        return latest;
+    }
+
     auto ReplayTable::publish_fast_clock_locked(std::chrono::steady_clock::time_point now, std::uint64_t wall_seconds) noexcept -> void {
         auto const min_ticks = now.time_since_epoch().count();
         auto const wall_delta = wall_seconds - anchor_wall_;
@@ -113,20 +126,43 @@ namespace shadowsocks {
                 valid_until = anchor_ticks + span;
             }
         }
+        if (valid_until <= min_ticks) {
+            invalidate_fast_clock_locked();
+            return;
+        }
+        auto const window = static_cast<std::uint64_t>(valid_until) - static_cast<std::uint64_t>(min_ticks);
+        if (window > 0xffffffffull) {
+            valid_until = static_cast<std::int64_t>(static_cast<std::uint64_t>(min_ticks) + 0xffffffffull);
+        }
+        if (++next_gen_ == 0) next_gen_ = 1u;
+        auto const next_gen = next_gen_;
+        published_gen_ = next_gen;
+        published_min_ticks_ = min_ticks;
         auto const s = fast_clock_.seq.load(std::memory_order_relaxed);
         fast_clock_.seq.store(s + 1, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
         fast_clock_.wall_sec.store(wall_seconds, std::memory_order_relaxed);
         fast_clock_.min_mono_ticks.store(min_ticks, std::memory_order_relaxed);
         fast_clock_.valid_until_ticks.store(valid_until, std::memory_order_relaxed);
+        fast_clock_.gen.store(next_gen, std::memory_order_relaxed);
+        fast_clock_.hwm.store(static_cast<std::uint64_t>(next_gen) << 32, std::memory_order_release);
         fast_clock_.seq.store(s + 2, std::memory_order_release);
     }
 
     auto ReplayTable::invalidate_fast_clock_locked() noexcept -> void {
+        if (published_gen_ == 0) return;
+        auto const prev = fast_clock_.hwm.exchange(0, std::memory_order_acq_rel);
+        if ((prev >> 32) == published_gen_) {
+            auto const hi_ticks = published_min_ticks_ + static_cast<std::int64_t>(prev & 0xffffffffull);
+            auto const tp = std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(hi_ticks));
+            if (!last_ || tp > *last_) last_ = tp;
+        }
+        published_gen_ = 0;
         auto const s = fast_clock_.seq.load(std::memory_order_relaxed);
         if (s == 0) return;
         fast_clock_.seq.store(s + 1, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
+        fast_clock_.gen.store(0, std::memory_order_relaxed);
         fast_clock_.min_mono_ticks.store(std::numeric_limits<std::int64_t>::max(), std::memory_order_relaxed);
         fast_clock_.valid_until_ticks.store(std::numeric_limits<std::int64_t>::min(), std::memory_order_relaxed);
         fast_clock_.seq.store(s + 2, std::memory_order_release);
@@ -138,16 +174,32 @@ namespace shadowsocks {
         auto const w = fast_clock_.wall_sec.load(std::memory_order_relaxed);
         auto const lo = fast_clock_.min_mono_ticks.load(std::memory_order_relaxed);
         auto const hi = fast_clock_.valid_until_ticks.load(std::memory_order_relaxed);
+        auto const gen = fast_clock_.gen.load(std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_acquire);
         auto const s2 = fast_clock_.seq.load(std::memory_order_relaxed);
-        if (s1 != s2) return false;
+        if (s1 != s2 || gen == 0) return false;
         auto const now_ticks = now.time_since_epoch().count();
-        return wall_seconds == w && now_ticks >= lo && now_ticks < hi;
+        if (wall_seconds != w || now_ticks < lo || now_ticks >= hi) return false;
+        auto const offset = static_cast<std::uint64_t>(now_ticks) - static_cast<std::uint64_t>(lo);
+        if (offset > 0xffffffffull) return false;
+        auto const target = (static_cast<std::uint64_t>(gen) << 32) | offset;
+        auto cur = fast_clock_.hwm.load(std::memory_order_acquire);
+        for (;;) {
+            if ((cur >> 32) != gen) return false;
+            auto const cur_off = cur & 0xffffffffull;
+            if (offset < cur_off) return false;
+            if (offset == cur_off) return true;
+            if (fast_clock_.hwm.compare_exchange_weak(cur, target, std::memory_order_acq_rel, std::memory_order_acquire))
+                return true;
+        }
     }
 
     auto ReplayTable::check_clock_locked(std::chrono::steady_clock::time_point now, std::uint64_t wall_seconds)
         -> std::expected<void,ReplayError> {
-        if (last_ && now<*last_) return std::unexpected(ReplayError::time_reversed);
+        if (auto current_last = fold_fast_hwm_locked(); current_last && now < *current_last)
+            return std::unexpected(ReplayError::time_reversed);
+        invalidate_fast_clock_locked();
+        if (last_ && now < *last_) return std::unexpected(ReplayError::time_reversed);
         if (last_) {
             auto elapsed=std::chrono::duration_cast<std::chrono::seconds>(now-anchor_mono_).count();
             bool regressed = wall_seconds < anchor_wall_;
@@ -156,7 +208,6 @@ namespace shadowsocks {
             // One second accounts for the phase of the whole-second wall clock.
             regressed = regressed || (elapsed_seconds > wall_delta && elapsed_seconds - wall_delta > 1);
             if (regressed) {
-                invalidate_fast_clock_locked();
                 if (!recovery_anchor_) {
                     recovery_anchor_ = {now, wall_seconds};
                     return std::unexpected(ReplayError::time_reversed);
@@ -190,9 +241,9 @@ namespace shadowsocks {
     auto ReplayTable::sweep_expired(std::chrono::steady_clock::time_point now, bool drain_reserved) const noexcept -> void {
         auto const cutoff_ns = (now - std::chrono::seconds(62)).time_since_epoch().count();
         for (auto& shard : shards_) {
-            bool const may_expire = shard.oldest_ns.load(std::memory_order_acquire) <= cutoff_ns;
-            bool const may_drain = drain_reserved && shard.reserved_count.load(std::memory_order_acquire) > 0;
-            if (!may_expire && !may_drain) continue;
+            // When draining reserved capacity on a full table, acquire every shard lock
+            // unconditionally so an in-flight batch refill cannot be skipped by an unlocked hint.
+            if (!drain_reserved && shard.oldest_ns.load(std::memory_order_acquire) > cutoff_ns) continue;
             std::lock_guard lock(shard.mutex);
             std::size_t freed = shard.expire_locked(now);
             if (drain_reserved && shard.local_reserved) {
@@ -223,11 +274,22 @@ namespace shadowsocks {
             }
             return 0;
         };
+        struct DrainGuard {
+            std::atomic<std::uint32_t>& active;
+            bool held = false;
+            auto enter() noexcept -> void {
+                if (!held) { active.fetch_add(1, std::memory_order_acq_rel); held = true; }
+            }
+            ~DrainGuard() noexcept {
+                if (held) active.fetch_sub(1, std::memory_order_release);
+            }
+        } drain_guard{draining_};
         for (int pass = 0; pass < 3; ++pass) {
             {
                 std::lock_guard lock(shard.mutex);
+                bool const batch_ok = use_batch && draining_.load(std::memory_order_acquire) == 0;
                 if (auto expired = shard.expire_locked(now)) {
-                    if (use_batch) {
+                    if (batch_ok) {
                         shard.local_reserved += expired;
                         if (shard.local_reserved > kMaxLocalReserved) {
                             auto const excess = shard.local_reserved - kMaxLocalReserved;
@@ -245,13 +307,12 @@ namespace shadowsocks {
                     shard.reserved_count.store(shard.local_reserved, std::memory_order_release);
                     try { shard.insert_locked(key, hash, now); }
                     catch (...) {
-                        ++shard.local_reserved;
-                        shard.reserved_count.store(shard.local_reserved, std::memory_order_release);
+                        total_size_.fetch_sub(1, std::memory_order_acq_rel);
                         throw;
                     }
                     return {};
                 }
-                if (auto got = try_reserve(use_batch && pass == 0); got > 0) {
+                if (auto got = try_reserve(batch_ok && pass == 0); got > 0) {
                     if (got > 1) {
                         shard.local_reserved += got - 1;
                         shard.reserved_count.store(shard.local_reserved, std::memory_order_release);
@@ -261,8 +322,12 @@ namespace shadowsocks {
                     return {};
                 }
             }
-            if (pass < 2 && capacity_ > 0) sweep_expired(now, true);
-            else break;
+            if (pass < 2 && capacity_ > 0) {
+                drain_guard.enter();
+                sweep_expired(now, true);
+            } else {
+                break;
+            }
         }
         return std::unexpected(ReplayError::full);
     }
@@ -288,6 +353,9 @@ namespace shadowsocks {
             return std::unexpected(ReplayError::invalid_timestamp);
         if (!try_fast_clock(now, seconds)) {
             std::lock_guard lock(clock_mutex_);
+            // Close the lock-free fast-clock window BEFORE resampling so no concurrent
+            // try_fast_clock() can advance hwm past our fresh monotonic sample.
+            invalidate_fast_clock_locked();
             now = std::chrono::steady_clock::now();
             wall = platform::calibrated_wall_seconds();
             if (wall < 0) return std::unexpected(ReplayError::time_reversed);
@@ -303,7 +371,7 @@ namespace shadowsocks {
         std::optional<std::chrono::steady_clock::time_point> latest;
         {
             std::lock_guard lock(clock_mutex_);
-            latest = last_;
+            latest = fold_fast_hwm_locked();
         }
         for (auto const& shard : shards_) {
             auto const ticks = shard.last_admitted_ticks.load(std::memory_order_acquire);

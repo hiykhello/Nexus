@@ -196,7 +196,7 @@ export namespace net {
             auto slab=datagram_detail::recv_batch_slab(platform::kUdpGroBufferSize);
             if (!slab) { fail({DatagramError::allocation}); return false; }
             constexpr std::size_t kMaxGroDrain=64;
-            std::size_t delivered=0,syscalls=0; bool have_now=false; DatagramClock::time_point now{};
+            std::size_t delivered=0,syscalls=0;
             while (!stopped_ && delivered<kMaxGroDrain && syscalls<kMaxGroDrain) {
                 ++syscalls;
                 auto rx=platform::recv_udp_gro(fd,{slab.data,platform::kUdpGroBufferSize});
@@ -205,7 +205,6 @@ export namespace net {
                     fail({DatagramError::receive,rx.error()}); return false;
                 }
                 if (!rx->has_packet) break;
-                if (!have_now) { now=DatagramClock::now(); have_now=true; if (stopped_ || expired(now)) return false; }
                 if (rx->truncated) {
                     if (unconnected_socket()) continue;
                     fail({DatagramError::receive,std::make_error_code(std::errc::message_size)}); return false;
@@ -222,6 +221,7 @@ export namespace net {
                             if (unconnected_socket()) continue;
                             fail({DatagramError::receive,std::make_error_code(std::errc::message_size)}); return false;
                         }
+                        auto const now=DatagramClock::now(); if (stopped_ || expired(now)) return false;
                         if (!invoke([&] { return protocol_.receive(*peer,std::span(segs[i].data,segs[i].size),now); })) return false;
                         ++delivered;
                     }
@@ -284,8 +284,8 @@ export namespace net {
                                     if (slots[i].truncated || slots[i].received>ReceiveCapacity) {
                                         fail({DatagramError::receive,std::make_error_code(std::errc::message_size)}); break;
                                     }
-                                    auto peer=datagram_detail::sockaddr_to_endpoint(slots[i].peer,slots[i].peer_len);
-                                    if (!peer) continue;
+                                    auto peer=datagram_detail::sockaddr_to_endpoint(slots[i].peer,slots[i].peer_len); if (!peer) continue;
+                                    now=DatagramClock::now(); if (stopped_ || expired(now)) break;
                                     if (!invoke([&] { return protocol_.receive(*peer,std::span(slots[i].data,slots[i].received),now); })) break;
                                 }
                                 if (*got<kRecvBatch) break;

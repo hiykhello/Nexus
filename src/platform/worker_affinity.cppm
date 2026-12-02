@@ -4,8 +4,8 @@ import std;
 export namespace platform {
     // Parse Linux kernel CPU list strings such as "0-11" or "0,2,4-7,10\n".
     // Returns a sorted, deduplicated vector of CPU IDs, or empty on empty/malformed input.
-    [[nodiscard]] inline auto parse_cpu_list(std::string_view text) -> std::vector<unsigned> {
-        constexpr unsigned kMaxCpuId = 4095;
+    [[nodiscard]] inline auto parse_cpu_list(std::string_view text, unsigned max_cpu_id = 65535) -> std::vector<unsigned> {
+        constexpr std::size_t kMaxEntries = 65536;
         auto trim = [](std::string_view s) noexcept -> std::string_view {
             auto ws = [](char c) noexcept { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
             while (!s.empty() && ws(s.front())) s.remove_prefix(1);
@@ -37,15 +37,20 @@ export namespace platform {
             auto const dash = token.find('-');
             if (dash == std::string_view::npos) {
                 auto cpu = parse_u32(token);
-                if (!cpu || *cpu > kMaxCpuId) return {};
+                if (!cpu || *cpu > max_cpu_id || out.size() >= kMaxEntries) return {};
                 out.push_back(*cpu);
             } else {
                 if (token.find('-', dash + 1) != std::string_view::npos) return {};
                 auto lo = parse_u32(trim(token.substr(0, dash)));
                 auto hi = parse_u32(trim(token.substr(dash + 1)));
-                if (!lo || !hi || *lo > *hi || *hi > kMaxCpuId) return {};
-                out.reserve(out.size() + static_cast<std::size_t>(*hi - *lo + 1));
-                for (unsigned cpu = *lo; cpu <= *hi; ++cpu) out.push_back(cpu);
+                if (!lo || !hi || *lo > *hi || *hi > max_cpu_id) return {};
+                auto const span = static_cast<std::uint64_t>(*hi) - static_cast<std::uint64_t>(*lo) + 1u;
+                if (span > kMaxEntries - out.size()) return {};
+                out.reserve(out.size() + static_cast<std::size_t>(span));
+                for (unsigned cpu = *lo;; ++cpu) {
+                    out.push_back(cpu);
+                    if (cpu == *hi) break;
+                }
             }
             if (comma == std::string_view::npos) break;
             pos = comma + 1;
@@ -58,13 +63,19 @@ export namespace platform {
     // Order CPUs physical-core-first given a parallel primary-sibling ID for each CPU
     // (e.g. lowest CPU ID in each CPU's SMT thread_siblings_list).
     // Round 0 yields the first logical CPU of every physical core; Round 1 yields the
-    // second SMT sibling of every physical core, etc.
+    // second SMT sibling of every physical core, etc. Optional core_rotation rotates
+    // physical-core groups before emitting SMT rounds so strict pinning never picks a
+    // secondary sibling while another physical core remains available.
     [[nodiscard]] inline auto order_physical_cores_first(
         std::span<unsigned const> cpus,
-        std::span<unsigned const> primary_siblings) -> std::vector<unsigned> {
+        std::span<unsigned const> primary_siblings,
+        std::size_t core_rotation = 0) -> std::vector<unsigned> {
         if (cpus.empty()) return {};
         if (primary_siblings.size() != cpus.size()) {
-            return {cpus.begin(), cpus.end()};
+            std::vector<unsigned> fallback(cpus.begin(), cpus.end());
+            auto const shift = core_rotation % fallback.size();
+            std::rotate(fallback.begin(), fallback.begin() + static_cast<std::ptrdiff_t>(shift), fallback.end());
+            return fallback;
         }
         struct Group {
             unsigned primary;
@@ -87,6 +98,10 @@ export namespace platform {
             std::ranges::sort(g.members);
             max_depth = std::max(max_depth, g.members.size());
         }
+        if (core_rotation && !groups.empty()) {
+            auto const shift = core_rotation % groups.size();
+            std::rotate(groups.begin(), groups.begin() + static_cast<std::ptrdiff_t>(shift), groups.end());
+        }
         std::vector<unsigned> ordered;
         ordered.reserve(cpus.size());
         for (std::size_t depth = 0; depth < max_depth; ++depth) {
@@ -95,6 +110,17 @@ export namespace platform {
             }
         }
         return ordered;
+    }
+
+    [[nodiscard]] inline auto select_strict_cpu(
+        std::span<unsigned const> allowed,
+        std::span<unsigned const> allowed_primary,
+        std::size_t worker_index,
+        std::size_t worker_count,
+        std::size_t salt) -> std::optional<unsigned> {
+        auto ordered = order_physical_cores_first(allowed, allowed_primary, salt * worker_count);
+        if (ordered.empty()) return std::nullopt;
+        return ordered[worker_index % ordered.size()];
     }
 
 #if defined(__linux__)

@@ -16,6 +16,7 @@ export namespace cli {
         [[nodiscard]] auto has_listeners() const noexcept -> bool {return false;}
         [[nodiscard]] auto uses_shared_context() const noexcept -> bool {return false;}
         [[nodiscard]] auto idle() const noexcept -> bool {return true;}
+        [[nodiscard]] auto drained() const noexcept -> bool {return true;}
         UdpRuntime(UdpRuntime const&)=delete;
         auto operator=(UdpRuntime const&) -> UdpRuntime& = delete;
         auto resize(std::size_t,bool) -> void {}
@@ -36,6 +37,6 @@ export namespace cli {
         [[nodiscard]] auto failed() const noexcept -> bool { return false; }
         [[nodiscard]] auto wait(std::chrono::milliseconds value) const noexcept -> std::chrono::milliseconds { return value; }
         auto poll(std::chrono::milliseconds = std::chrono::milliseconds(1)) -> void {}
-        auto stop() noexcept -> void {}
+        auto stop() noexcept -> bool { return true; }
     };
 }

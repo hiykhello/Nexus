@@ -34,15 +34,16 @@ export namespace cli::tun_enabled {
         rules::IngressMetadata ingress{};
         rules::RouteMode mode = rules::RouteMode::rule;
         std::size_t global_outbound = 0, outbound = 0;
+        std::uint64_t generation = 0;
         bool valid = false;
         std::vector<UdpOverrideMapping> overrides{};
         auto matches(net::UdpEndpoint const& ep, rules::IngressMetadata const& in,
-            rules::RouteMode m, std::size_t g) const noexcept -> bool {
-            return valid && same_udp_endpoint(target, ep) && ingress == in && mode == m && global_outbound == g;
+            rules::RouteMode m, std::size_t g, std::uint64_t gen = 0) const noexcept -> bool {
+            return valid && generation == gen && same_udp_endpoint(target, ep) && ingress == in && mode == m && global_outbound == g;
         }
         auto set_route(net::UdpEndpoint const& ep, rules::IngressMetadata const& in,
-            rules::RouteMode m, std::size_t g, std::size_t out) noexcept -> void {
-            target = ep; ingress = in; mode = m; global_outbound = g; outbound = out; valid = true;
+            rules::RouteMode m, std::size_t g, std::size_t out, std::uint64_t gen = 0) noexcept -> void {
+            target = ep; ingress = in; mode = m; global_outbound = g; outbound = out; generation = gen; valid = true;
         }
         auto record_override(net::UdpEndpoint const& dial, net::UdpEndpoint const& client) -> void {
             if (same_udp_endpoint(dial, client)) {
@@ -115,8 +116,14 @@ export namespace cli::tun_enabled {
                     auto deadline = received + std::chrono::seconds(10);
                     auto direct = direct_map.find(flow);
                     auto tunnels = proxy_map.find(flow);
-                    auto snapshot = direct != direct_map.end() ? direct->second->route :
-                        tunnels != proxy_map.end() ? tunnels->second.front()->session.route_snapshot : host.routing.current_route_snapshot();
+                    // Always read the latest published route snapshot so live reloads and subsequent
+                    // RuntimeRouteMode updates apply to active UDP flows with paired matcher/outbound indices.
+                    auto snapshot = host.routing.current_route_snapshot();
+                    if (!snapshot) {
+                        snapshot = direct != direct_map.end() ? direct->second->route :
+                            tunnels != proxy_map.end() ? tunnels->second.front()->session.route_snapshot : std::shared_ptr<relay::RouteSnapshot const>{};
+                    }
+                    auto const cur_gen = snapshot ? snapshot->generation : std::uint64_t{0};
                     auto const* ordered = snapshot ? (snapshot->ordered ? &*snapshot->ordered : nullptr) :
                         host.routing.ordered_routing_policy();
                     if (ordered && !ordered->udp) { (void)bridge.complete(flow, tok, false, now); return; }
@@ -135,11 +142,11 @@ export namespace cli::tun_enabled {
                     std::optional<std::size_t> cached_out;
                     std::shared_ptr<typename Impl::UdpProxyFlow> cached_pf;
                     if (!ordered) {
-                        if (direct != direct_map.end() && direct->second->cached_route.matches(client_ep, ingress, cur_mode, cur_global)) {
+                        if (direct != direct_map.end() && direct->second->cached_route.matches(client_ep, ingress, cur_mode, cur_global, cur_gen)) {
                             cached_out = direct->second->cached_route.outbound;
                         } else if (tunnels != proxy_map.end()) {
                             for (auto const& owner : tunnels->second) {
-                                if (!owner->failed && owner->cached_route.matches(client_ep, ingress, cur_mode, cur_global)) {
+                                if (!owner->failed && owner->cached_route.matches(client_ep, ingress, cur_mode, cur_global, cur_gen)) {
                                     cached_out = owner->cached_route.outbound;
                                     cached_pf = owner;
                                     break;
@@ -295,8 +302,10 @@ export namespace cli::tun_enabled {
                             capy::run_async(host.routing.executor_context().get_executor(), [] {}, [pf](std::exception_ptr) noexcept {
                                 pf->failed = true;
                             })(TunUdpProxyOps::run_udp_proxy(host, is_v6, flow, pf));
+                        } else if (snapshot && pf->session.route_snapshot != snapshot) {
+                            pf->session.route_snapshot = std::move(snapshot);
                         }
-                        if (!ordered && !cached_out) pf->cached_route.set_route(client_ep, ingress, cur_mode, cur_global, out_idx);
+                        if (!ordered && !cached_out) pf->cached_route.set_route(client_ep, ingress, cur_mode, cur_global, out_idx, cur_gen);
                         if (ordered) pf->cached_route.record_override(dial_ep, client_ep);
                         auto wire = net::encode_datagram(pf->framing, pa, payload);
                         if (wire && pf->tx_queue.size() < 64) {
@@ -317,8 +326,10 @@ export namespace cli::tun_enabled {
                         auto traffic = host.routing.track_traffic(relay::TrafficProtocol::tun_udp, relay::ConnectPath::direct, source, client_ep.port, true);
                         auto owner = std::make_unique<typename Impl::UdpDirectFlow>(&host.udp_binding, std::move(traffic), std::move(snapshot));
                         it = direct_map.emplace(flow, std::move(owner)).first;
+                    } else if (snapshot && it->second->route != snapshot) {
+                        it->second->route = std::move(snapshot);
                     }
-                    if (!ordered && !cached_out) it->second->cached_route.set_route(client_ep, ingress, cur_mode, cur_global, 0);
+                    if (!ordered && !cached_out) it->second->cached_route.set_route(client_ep, ingress, cur_mode, cur_global, 0, cur_gen);
                     if (ordered) it->second->cached_route.record_override(dial_ep, client_ep);
                     std::optional<net::UdpEndpoint> local_ep;
                     for (auto const& bound : it->second->socket.local_endpoints()) {

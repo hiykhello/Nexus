@@ -151,9 +151,7 @@ routing {{ final "tuic-out" }}
 
     struct MockPort {
         using Failure = quic::DatagramPortError;
-        auto request_stop() noexcept -> void {}
-        auto stop() noexcept -> void {}
-        auto drain() noexcept -> void {}
+        auto request_stop() noexcept -> void {} auto stop() noexcept -> void {} auto drain() noexcept -> void {}
         auto next_expiry() const noexcept -> net::DatagramDeadline { return {}; }
         auto expire(net::DatagramClock::time_point) -> std::expected<void, Failure> { return {}; }
         auto transmitted(std::uint64_t, net::DatagramClock::time_point) -> std::expected<void, Failure> { return {}; }
@@ -162,16 +160,12 @@ routing {{ final "tuic-out" }}
     };
 
     auto test_hop_jitter() -> int {
-        hysteria2::TransportOptions opts;
-        opts.port_ranges = {{10000, 10050}};
-        opts.hop_interval = std::chrono::milliseconds(1000);
-        opts.hop_interval_max = std::chrono::milliseconds(5000);
+        hysteria2::TransportOptions opts; opts.port_ranges = {{10000, 10050}};
+        opts.hop_interval = std::chrono::milliseconds(1000); opts.hop_interval_max = std::chrono::milliseconds(5000);
         if (!opts.valid()) return 30;
         opts.hop_interval_max = std::chrono::milliseconds(900);
         if (opts.valid()) return 31;
-
-        MockPort port;
-        hysteria2::SalamanderPort<MockPort> wire(port, std::nullopt);
+        MockPort port; hysteria2::SalamanderPort<MockPort> wire(port, std::nullopt);
         std::array<std::pair<std::uint16_t, std::uint16_t>, 1> ranges{{{10000, 10050}}};
         auto t = net::DatagramClock::now();
         wire.configure_hopping(443, ranges, std::chrono::milliseconds(1000), t, std::chrono::milliseconds(5000));
@@ -182,19 +176,15 @@ routing {{ final "tuic-out" }}
             if (ms < 1000 || ms > 5000) return 32;
             auto p = wire.active_hop_port();
             if (p < 10000 || p > 10050) return 33;
-            seen.insert(ms);
-            t = next;
+            seen.insert(ms); t = next;
             if (!wire.expire(t)) return 34;
         }
-        if (seen.size() < 5) return 35;
-        return 0;
+        return seen.size() < 5 ? 35 : 0;
     }
 
     struct CidStubSession {
         using Failure = int;
-        auto request_stop() noexcept -> void {}
-        auto stop() noexcept -> void {}
-        auto drain() noexcept -> void {}
+        auto request_stop() noexcept -> void {} auto stop() noexcept -> void {} auto drain() noexcept -> void {}
         auto stopping() const noexcept -> bool { return false; }
         auto receive(io::endpoint const&, std::span<std::uint8_t const>, net::DatagramClock::time_point) -> std::expected<void, int> { return {}; }
         auto output(std::span<std::uint8_t>, net::DatagramClock::time_point) -> std::expected<std::optional<net::DatagramOutput>, int> { return std::nullopt; }
@@ -204,74 +194,48 @@ routing {{ final "tuic-out" }}
     };
 
     struct CidStubFactory {
-        using Session = CidStubSession;
-        std::vector<std::uint8_t> seen_cid0;
+        using Session = CidStubSession; std::vector<std::uint8_t> seen_cid0;
         auto admit(auto const&, io::endpoint const&, net::DatagramClock::time_point) noexcept -> bool { return true; }
         auto create(auto, auto&, std::span<std::uint8_t const> source, auto const&, io::endpoint const&, net::DatagramClock::time_point) noexcept -> std::expected<Session*, int> {
-            if (!source.empty()) seen_cid0.push_back(source[0]);
-            return std::unexpected(-1);
+            if (!source.empty()) seen_cid0.push_back(source[0]); return std::unexpected(-1);
         }
         auto application_drained(auto, Session const&) const noexcept -> bool { return true; }
-        auto failed(auto, int) noexcept -> void {}
-        auto destroy(auto, Session&) noexcept -> void {}
+        auto failed(auto, int) noexcept -> void {} auto destroy(auto, Session&) noexcept -> void {}
     };
 
     auto make_quic_v1_initial(std::uint8_t seed) -> std::array<std::uint8_t, 1200> {
-        std::array<std::uint8_t, 1200> pkt{};
-        pkt[0] = 0xc3; // Long header, Fixed=1, Initial, 4-byte PN
-        pkt[4] = 0x01; // QUIC v1 (0x00000001)
-        pkt[5] = 8;    // DCID length
-        for (std::size_t i = 0; i < 8; ++i) pkt[6 + i] = static_cast<std::uint8_t>(seed + i);
-        pkt[14] = 8;   // SCID length
-        for (std::size_t i = 0; i < 8; ++i) pkt[15 + i] = static_cast<std::uint8_t>(0xa0 + seed + i);
-        pkt[23] = 0;   // Token length = 0
-        std::uint16_t const rem = static_cast<std::uint16_t>(pkt.size() - 26); // 1174
-        pkt[24] = static_cast<std::uint8_t>(0x40 | (rem >> 8));
-        pkt[25] = static_cast<std::uint8_t>(rem & 0xff);
+        std::array<std::uint8_t, 1200> pkt{}; pkt[0] = 0xc3; pkt[4] = 0x01; pkt[5] = 8; pkt[14] = 8; pkt[23] = 0;
+        for (std::size_t i = 0; i < 8; ++i) { pkt[6 + i] = static_cast<std::uint8_t>(seed + i); pkt[15 + i] = static_cast<std::uint8_t>(0xa0 + seed + i); }
+        std::uint16_t const rem = static_cast<std::uint16_t>(pkt.size() - 26);
+        pkt[24] = static_cast<std::uint8_t>(0x40 | (rem >> 8)); pkt[25] = static_cast<std::uint8_t>(rem & 0xff);
         return pkt;
     }
 
     auto test_cid_worker_count_256() -> int {
         // F3-L1: exact member-function type (no uint16_t->uint8_t narrowing) + observed worker-255 CID prefix.
-        CidStubFactory fac;
-        using Port = quic::DatagramPort<CidStubFactory, 2, 4, 8, false>;
+        CidStubFactory fac; using Port = quic::DatagramPort<CidStubFactory, 2, 4, 8, false>;
         static_assert(std::same_as<decltype(&Port::set_cid_worker), void (Port::*)(std::uint8_t, std::uint16_t) noexcept>);
         static_assert(std::same_as<decltype(&quic::RetryAdmission<8>::set_cid_worker), void (quic::RetryAdmission<8>::*)(std::uint8_t, std::uint16_t) noexcept>);
-        Port port(fac);
-        port.set_cid_worker(255, 256);
-        auto const now = net::DatagramClock::now();
-        io::endpoint const peer{io::ipv4_address::loopback(), 40000};
-        for (std::uint8_t i = 0; i < 16; ++i) {
-            auto pkt = make_quic_v1_initial(static_cast<std::uint8_t>(i + 1));
-            if (!port.receive(peer, pkt, now)) return 36;
-        }
+        Port port(fac); port.set_cid_worker(255, 256);
+        auto const now = net::DatagramClock::now(); io::endpoint const peer{io::ipv4_address::loopback(), 40000};
+        for (std::uint8_t i = 0; i < 16; ++i) if (!port.receive(peer, make_quic_v1_initial(static_cast<std::uint8_t>(i + 1)), now)) return 36;
         if (fac.seen_cid0.size() != 16 || port.size() != 0) return 37;
         for (auto b : fac.seen_cid0) if (b != 255) return 38;
-
-        quic::RetryAdmission<8> retry;
-        if (!retry.initialize()) return 39;
-        retry.set_cid_worker(255, 256);
+        quic::RetryAdmission<8> retry; if (!retry.initialize()) return 39; retry.set_cid_worker(255, 256);
         for (std::uint8_t i = 0; i < 4; ++i) {
             auto pkt = make_quic_v1_initial(static_cast<std::uint8_t>(0x40 + i));
-            ngtcp2::ngtcp2_pkt_hd hd{};
-            if (ngtcp2::ngtcp2_accept(&hd, pkt.data(), pkt.size()) != 0) return 39;
-            if (!retry.inspect(hd, peer, now, pkt.size())) return 39;
-            std::array<std::uint8_t, 256> out{};
+            ngtcp2::ngtcp2_pkt_hd hd{}; std::array<std::uint8_t, 256> out{}; ngtcp2::ngtcp2_version_cid vc{};
+            if (ngtcp2::ngtcp2_accept(&hd, pkt.data(), pkt.size()) != 0 || !retry.inspect(hd, peer, now, pkt.size())) return 39;
             auto r = retry.output(out, now);
-            if (!r || !*r) return 39;
-            ngtcp2::ngtcp2_version_cid vc{};
-            if (ngtcp2::ngtcp2_pkt_decode_version_cid(&vc, out.data(), (*r)->size, 8) != 0 || vc.scidlen < 1 || vc.scid[0] != 255) return 39;
-            if (!retry.transmitted((*r)->token, now)) return 39;
+            if (!r || !*r || ngtcp2::ngtcp2_pkt_decode_version_cid(&vc, out.data(), (*r)->size, 8) != 0 || vc.scidlen < 1 || vc.scid[0] != 255 || !retry.transmitted((*r)->token, now)) return 39;
         }
         return 0;
     }
 
     struct DeadlineHooks {
-        auto changed() noexcept -> void {}
-        auto authenticated(std::size_t) -> void {}
+        auto changed() noexcept -> void {} auto authenticated(std::size_t) -> void {}
         auto connect_stream(tuic::StreamHandle, tuic::TargetAddress const&) -> void {}
-        auto udp_packet(tuic::IncomingUdpPacket) -> void {}
-        auto udp_dissociate(std::uint16_t) -> void {}
+        auto udp_packet(tuic::IncomingUdpPacket) -> void {} auto udp_dissociate(std::uint16_t) -> void {}
         auto transport_closed() noexcept -> void {}
         auto add_connection_id(ngtcp2::ngtcp2_cid const&, ngtcp2::ngtcp2_stateless_reset_token const&) noexcept -> int { return 0; }
         auto remove_connection_id(ngtcp2::ngtcp2_cid const&) noexcept -> int { return 0; }
@@ -295,7 +259,7 @@ routing {{ final "tuic-out" }}
         auto prof = tuic::ClientProfile::load("localhost", cert_p, tmp.uuid, tmp.pass, 0x001d, false, {}, tls::Fingerprint::native);
         if (!prof) return 73;
 
-        auto run_case = [&](std::chrono::milliseconds delay_before_auth, bool expect_ok) -> int {
+        auto run_case = [&](std::chrono::milliseconds delay_before_auth, bool expect_ok, bool test_zero_resets = false) -> int {
             io::endpoint const srv_ep{io::ipv4_address::loopback(), 8443}, cli_ep{io::ipv4_address::loopback(), 44444};
             auto c_tls = (*prof)->tls_client(srv_ep); if (!c_tls) return 74;
             quic::TlsServer s_tls(*cred, "h3");
@@ -339,15 +303,46 @@ routing {{ final "tuic-out" }}
                 }
             }
             if (held_auth.empty() || s_app.authenticated() || s_app.auth_failed()) return 79;
+            // P4A-M12: Pre-auth zero-length RESET_STREAM on fresh peer-initiated bidi streams
+            // must not strand MAX_STREAMS_BIDI credit after auth, nor on repeated post-auth resets.
+            if (test_zero_resets) {
+                for (int r = 0; r < 4; ++r) {
+                    std::int64_t sid = -1;
+                    if (ngtcp2::ngtcp2_conn_open_bidi_stream(c_sess.transport().native(), &sid, nullptr) != 0) return 82;
+                    if (ngtcp2::ngtcp2_conn_shutdown_stream_write(c_sess.transport().native(), 0, sid, 0) != 0) return 82;
+                }
+                for (auto const& p : drain_out(c_sess, t0 + std::chrono::milliseconds(10)))
+                    if (!s_sess.receive(cli_ep, p, t0 + std::chrono::milliseconds(10))) return 82;
+            }
             // Deliver valid Authenticate packet directly to receive() at t0 + delay WITHOUT calling expire().
             auto const t_rx = t0 + delay_before_auth;
             bool rx_failed = false;
             for (auto const& p : held_auth) if (!s_sess.receive(cli_ep, p, t_rx)) { rx_failed = true; break; }
-            if (expect_ok) return (!rx_failed && s_app.authenticated() && !s_app.auth_failed()) ? 0 : 80;
-            return (rx_failed && !s_app.authenticated() && s_app.auth_failed()) ? 0 : 81;
+            if (!expect_ok) return (rx_failed && !s_app.authenticated() && s_app.auth_failed()) ? 0 : 81;
+            if (rx_failed || !s_app.authenticated() || s_app.auth_failed()) return 80;
+            if (test_zero_resets) {
+                auto t = t_rx;
+                auto pump = [&](int rounds) {
+                    for (int k = 0; k < rounds; ++k) {
+                        t += std::chrono::milliseconds(5);
+                        for (auto const& p : drain_out(s_sess, t)) (void)c_sess.receive(srv_ep, p, t);
+                        for (auto const& p : drain_out(c_sess, t)) (void)s_sess.receive(cli_ep, p, t);
+                    }
+                };
+                pump(4);
+                // Open & zero-length-reset 24 more bidi streams (> Streams=16!) to verify credit never strands.
+                for (int r = 0; r < 24; ++r) {
+                    std::int64_t sid = -1;
+                    if (ngtcp2::ngtcp2_conn_open_bidi_stream(c_sess.transport().native(), &sid, nullptr) != 0) return 83;
+                    if (ngtcp2::ngtcp2_conn_shutdown_stream_write(c_sess.transport().native(), 0, sid, 0) != 0) return 83;
+                    pump(3);
+                }
+                if (ngtcp2_abi::ngtcp2_conn_get_streams_bidi_left2(c_sess.transport().native()) < 16) return 84;
+            }
+            return 0;
         };
-        if (int r = run_case(std::chrono::milliseconds(20), true); r) return r;
-        if (int r = run_case(std::chrono::milliseconds(250), false); r) return r;
+        if (int r = run_case(std::chrono::milliseconds(20), true, true); r) return r;
+        if (int r = run_case(std::chrono::milliseconds(250), false, false); r) return r;
         return 0;
     }
 
@@ -380,6 +375,15 @@ routing {{ final "tuic-out" }}
         workers.clear();
         if (!copy_ok.load()) return 91;
         for (std::size_t i = 0; i < ids.size(); ++i) if (wins[i].load() != 1) return 92;
+        // P4A-M13: Earlier-clock worker lookup & publish must retain fresher tickets (now < created_ms) while pruning expired ones.
+        std::array<std::uint8_t, 32> exp_id{}, fresh_id{}, old_id{};
+        exp_id[0] = 0xe1; fresh_id[0] = 0xf1; old_id[0] = 0xd1;
+        if (!store.publish_with_suite({tls::Secret(::crypto::Bytes(32, 0xaa)), exp_id, binding, ::crypto::Hash::sha256, 100, 1}, 100, 0x1301)) return 93;
+        if (!store.publish_with_suite({tls::Secret(::crypto::Bytes(32, 0xbb)), fresh_id, binding, ::crypto::Hash::sha256, 5000, 3600}, 5000, 0x1301)) return 94;
+        if (store.find_copy(fresh_id, binding, ::crypto::Hash::sha256, 4995).has_value()) return 95;
+        if (!store.contains(fresh_id) || store.contains(exp_id)) return 96;
+        if (!store.publish_with_suite({tls::Secret(::crypto::Bytes(32, 0xcc)), old_id, binding, ::crypto::Hash::sha256, 4990, 3600}, 4995, 0x1301)) return 97;
+        if (!store.contains(fresh_id) || !store.find_copy(fresh_id, binding, ::crypto::Hash::sha256, 5000).has_value()) return 98;
         return 0;
     }
 

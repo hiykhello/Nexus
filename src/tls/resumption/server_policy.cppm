@@ -32,8 +32,14 @@ export namespace tls {
         crypto::Hash hash;
         std::uint64_t created_ms;
         std::uint32_t lifetime;
+        [[nodiscard]] auto valid_format() const noexcept -> bool {
+            return lifetime && lifetime<=604800 && secret.view().size()==psk_hash_size(hash);
+        }
+        [[nodiscard]] auto expired(std::uint64_t now) const noexcept -> bool {
+            return !valid_format() || (now>=created_ms && now-created_ms>=std::uint64_t{lifetime}*1000);
+        }
         [[nodiscard]] auto usable(std::uint64_t now) const noexcept -> bool {
-            return lifetime && lifetime<=604800 && now>=created_ms && now-created_ms<std::uint64_t{lifetime}*1000 && secret.view().size()==psk_hash_size(hash);
+            return valid_format() && now>=created_ms && now-created_ms<std::uint64_t{lifetime}*1000;
         }
     };
     // One executor owns a store and all policies borrowing it. No global cache
@@ -50,13 +56,13 @@ export namespace tls {
         }
         [[nodiscard]] auto find(std::span<std::uint8_t const> identity,ServerTicketBinding const& binding,crypto::Hash hash,std::uint64_t now)
             -> std::optional<PskOfferView> {
-            containers::erase_if(entries_,[&](auto const& entry){return !entry.usable(now);});
-            for(auto const& entry:entries_)if (entry.hash==hash && entry.binding==binding && std::ranges::equal(identity,entry.identity))
+            containers::erase_if(entries_,[&](auto const& entry){return entry.expired(now);});
+            for(auto const& entry:entries_)if (entry.usable(now) && entry.hash==hash && entry.binding==binding && std::ranges::equal(identity,entry.identity))
                 return PskOfferView{entry.identity,entry.secret.view(),entry.hash,PskKind::resumption,0};
             return {};
         }
         [[nodiscard]] auto publish(ServerTicketEntry&& entry,std::uint64_t now) -> bool {
-            containers::erase_if(entries_,[&](auto const& value){return !value.usable(now);});
+            containers::erase_if(entries_,[&](auto const& value){return value.expired(now);});
             if (!entry.usable(now) || contains(entry.identity)) return false;
             if (entries_.size()==Capacity)entries_.erase(entries_.begin());
             entries_.push_back(std::move(entry));return true;

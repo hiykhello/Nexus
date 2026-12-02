@@ -250,23 +250,27 @@ namespace platform {
             return std::make_error_code(std::errc::invalid_argument);
         // SO_ATTACH_REUSEPORT_CBPF on UDP pulls the 8-byte udphdr before running:
         // offset 0 = QUIC first byte (bit 7 == 0 => short header 1-RTT), offset 1 = short DCID[0].
-        // For long headers (bit 7 == 1), use SKF_AD_RXHASH when non-zero; on loopback or unhashed
-        // ingress (RXHASH == 0), fall back to byte 6 (RFC 9000 long-header DCID[0]) when len >= 7.
+        // For long headers (bit 7 == 1): whenever len >= 7 && pkt[5] > 0 (non-empty DCID),
+        // route by DCID[0] (offset 6) % worker_count FIRST so server-stamped Retry/Handshake/0-RTT
+        // CIDs and client Initial DCID lanes keep worker affinity even on real NICs with RXHASH != 0
+        // or across NAT rebinds; fall back to SKF_AD_RXHASH only on empty DCID or truncated packets.
         std::uint32_t const n = worker_count;
         sock_filter const prog[] = {
-            {BPF_LD | BPF_W | BPF_LEN, 0, 0, 0},
-            {BPF_JMP | BPF_JGE | BPF_K, 0, 4, 2},
-            {BPF_LD | BPF_B | BPF_ABS, 0, 0, 0},
-            {BPF_JMP | BPF_JSET | BPF_K, 2, 0, 0x80},
-            {BPF_LD | BPF_B | BPF_ABS, 0, 0, 1},
-            {BPF_JMP | BPF_JA, 0, 0, 5},
-            {BPF_LD | BPF_W | BPF_ABS, 0, 0, static_cast<std::uint32_t>(SKF_AD_OFF + SKF_AD_RXHASH)},
-            {BPF_JMP | BPF_JEQ | BPF_K, 0, 3, 0},
-            {BPF_LD | BPF_W | BPF_LEN, 0, 0, 0},
-            {BPF_JMP | BPF_JGE | BPF_K, 0, 1, 7},
-            {BPF_LD | BPF_B | BPF_ABS, 0, 0, 6},
-            {BPF_ALU | BPF_MOD | BPF_K, 0, 0, n},
-            {BPF_RET | BPF_A, 0, 0, 0},
+            /* 0 */ {BPF_LD | BPF_W | BPF_LEN, 0, 0, 0},
+            /* 1 */ {BPF_JMP | BPF_JGE | BPF_K, 0, 10, 2},
+            /* 2 */ {BPF_LD | BPF_B | BPF_ABS, 0, 0, 0},
+            /* 3 */ {BPF_JMP | BPF_JSET | BPF_K, 2, 0, 0x80},
+            /* 4 */ {BPF_LD | BPF_B | BPF_ABS, 0, 0, 1},
+            /* 5 */ {BPF_JMP | BPF_JA, 0, 0, 7},
+            /* 6 */ {BPF_LD | BPF_W | BPF_LEN, 0, 0, 0},
+            /* 7 */ {BPF_JMP | BPF_JGE | BPF_K, 0, 4, 7},
+            /* 8 */ {BPF_LD | BPF_B | BPF_ABS, 0, 0, 5},
+            /* 9 */ {BPF_JMP | BPF_JEQ | BPF_K, 2, 0, 0},
+            /*10 */ {BPF_LD | BPF_B | BPF_ABS, 0, 0, 6},
+            /*11 */ {BPF_JMP | BPF_JA, 0, 0, 1},
+            /*12 */ {BPF_LD | BPF_W | BPF_ABS, 0, 0, static_cast<std::uint32_t>(SKF_AD_OFF + SKF_AD_RXHASH)},
+            /*13 */ {BPF_ALU | BPF_MOD | BPF_K, 0, 0, n},
+            /*14 */ {BPF_RET | BPF_A, 0, 0, 0},
         };
         sock_fprog fprog{static_cast<std::uint16_t>(std::size(prog)), const_cast<sock_filter*>(prog)};
         if (::setsockopt(fd, SOL_SOCKET, SO_ATTACH_REUSEPORT_CBPF, &fprog, sizeof(fprog)) != 0)

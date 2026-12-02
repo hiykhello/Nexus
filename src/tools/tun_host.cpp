@@ -116,6 +116,7 @@ namespace cli::tun_enabled {
             relay::Session session;
             net::UdpDialSockets socket;
             net::UdpEndpoint alias, target;
+            std::uint64_t route_generation = 0; rules::RouteMode route_mode = rules::RouteMode::rule; std::size_t global_outbound = 0;
             UdpAliasFlow(corosio::io_context& context,platform::SocketBinding const* binding,
                 net::UdpEndpoint original) : session(context),socket(binding),alias(original) {}
         };

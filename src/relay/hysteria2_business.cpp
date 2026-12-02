@@ -164,7 +164,7 @@ namespace relay {
                     if(parsed.kind==http::HostKind::domain){if(parsed.host.size()>target.bytes.size()){(void)receiver.consume();return 0;}target.family=net::ProxyAddressFamily::domain;target.length=parsed.host.size();std::ranges::copy(parsed.host,target.bytes.begin());}
                     else{target.family=parsed.kind==http::HostKind::ipv4?net::ProxyAddressFamily::ipv4:net::ProxyAddressFamily::ipv6;target.length=target.family==net::ProxyAddressFamily::ipv4?4:16;std::copy_n(parsed.address.begin(),target.length,target.bytes.begin());}
                     auto& state=*slot->state;
-                    if(state.pending.empty() && !state.resolving && !state.forwarding && !state.ordered && target.family!=net::ProxyAddressFamily::domain){
+                    if(state.pending.empty() && !state.sending && !state.resolving && !state.forwarding && !state.ordered && target.family!=net::ProxyAddressFamily::domain){
                         auto const kind=target.family==net::ProxyAddressFamily::ipv4 ? net::UdpTargetKind::ipv4 : net::UdpTargetKind::ipv6;
                         net::UdpTarget udp_target{kind,std::span(target.bytes).first(target.length),target.port};
                         net::UdpEndpoint peer{target.family==net::ProxyAddressFamily::ipv4 ? std::uint8_t{4} : std::uint8_t{6},{},target.port};

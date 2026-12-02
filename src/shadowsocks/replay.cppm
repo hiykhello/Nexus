@@ -32,6 +32,9 @@ export namespace shadowsocks {
             std::atomic<std::uint64_t> wall_sec{0};
             std::atomic<std::int64_t> min_mono_ticks{0};
             std::atomic<std::int64_t> valid_until_ticks{0};
+            std::atomic<std::uint32_t> gen{0};
+            // Packed (gen << 32) | max_offset_ticks; gen == 0 means closed/unpublished.
+            alignas(64) mutable std::atomic<std::uint64_t> hwm{0};
         };
         struct alignas(64) Shard {
             mutable std::mutex mutex;
@@ -54,9 +57,14 @@ export namespace shadowsocks {
         std::chrono::steady_clock::time_point anchor_mono_{};
         std::uint64_t anchor_wall_=0;
         std::optional<std::pair<std::chrono::steady_clock::time_point, std::uint64_t>> recovery_anchor_;
+        std::uint32_t next_gen_ = 0;
+        std::uint32_t published_gen_ = 0;
+        std::int64_t published_min_ticks_ = 0;
         FastClock fast_clock_{};
         alignas(64) mutable std::atomic<std::size_t> total_size_{0};
+        alignas(64) mutable std::atomic<std::uint32_t> draining_{0};
         mutable std::array<Shard, kShards> shards_{};
+        auto fold_fast_hwm_locked() const noexcept -> std::optional<std::chrono::steady_clock::time_point>;
         auto publish_fast_clock_locked(std::chrono::steady_clock::time_point now, std::uint64_t wall_seconds) noexcept -> void;
         auto invalidate_fast_clock_locked() noexcept -> void;
         [[nodiscard]] auto try_fast_clock(std::chrono::steady_clock::time_point now, std::uint64_t wall_seconds) const noexcept -> bool;

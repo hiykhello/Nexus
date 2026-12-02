@@ -27,12 +27,16 @@ import cli.proxy_run_state;
 import cli.proxy_selector_state;
 import cli.proxy_tun_reload;
 import cli.route_files;
+import cli.tun_udp;
 import cli.udp_enabled;
 import config;
 import dns.reverse;
 import functional;
 import logging;
+import net.udp_socket;
 import logging.cli;
+import net.datagram_frame;
+import net.stream_datagrams;
 import packet.tun_default_policy;
 import platform.netlink_socket;
 import platform.network_state;
@@ -160,6 +164,32 @@ routing {{
         check(!clean_err.has_value() && trace == std::vector<std::string>{"ap-0", "ap-1", "rb-0"} &&
               kernel_inc[0] == std::vector<std::string>{"10.10.0.0/16"},
             "F3-M5: clean unexpected on tun1 rolls back tun0 strictly once");
+        // 3. P4A-M15: Failed rollback marks tun0 unknown so retrying gen-2 never skips kernel reconciliation.
+        trace.clear();
+        auto rb_fail = tun_reload.publish_same_config_routes_with(listeners, snapshots, *cfg, *files2, false, nullptr,
+            [&](std::size_t idx, config::TunInbound const& tun) -> std::expected<bool, std::string> {
+                bool const is_rb = (tun.route_includes.size() == 1);
+                trace.push_back(std::format("{}-{}", is_rb ? "rb" : "ap", idx));
+                if (idx == 0 && !is_rb) { kernel_inc[0] = tun.route_includes; return true; }
+                return std::unexpected(is_rb ? "rb-netlink-fail" : "ap1-netlink-fail");
+            });
+        check(!rb_fail.has_value() && tun_reload.applied_route_sets[0].unknown && tun_reload.applied_route_sets[1].unknown &&
+              snapshots.load()->front().generation == 1, "P4A-M15: failed rollback marks applied_route_sets unknown");
+        trace.clear();
+        auto retry_still_bad = tun_reload.publish_same_config_routes_with(listeners, snapshots, *cfg, *files2, false, nullptr,
+            [&](std::size_t idx, config::TunInbound const&) -> std::expected<bool, std::string> {
+                trace.push_back(std::format("retry-{}", idx)); return std::unexpected("kernel-drift-restart-required");
+            });
+        check(!retry_still_bad.has_value() && trace == std::vector<std::string>{"retry-0"} &&
+              snapshots.load()->front().generation == 1, "P4A-M15: retry forces kernel update and blocks snapshot on drift");
+        trace.clear();
+        auto retry_ok = tun_reload.publish_same_config_routes_with(listeners, snapshots, *cfg, *files2, false, nullptr,
+            [&](std::size_t idx, config::TunInbound const& tun) -> std::expected<bool, std::string> {
+                trace.push_back(std::format("ok-{}", idx)); kernel_inc[idx] = tun.route_includes; return true;
+            });
+        check(retry_ok.has_value() && trace == std::vector<std::string>{"ok-0", "ok-1"} &&
+              !tun_reload.applied_route_sets[0].unknown && !tun_reload.applied_route_sets[1].unknown &&
+              snapshots.load()->front().generation == 2, "P4A-M15: reconciliation clears unknown and publishes gen-2");
     }
 
     // F3-M6: Atomic RuntimeRouteMode prepare/commit & per-generation index isolation on live + staged TCP reload.
@@ -243,6 +273,14 @@ routing {{ final "g"; }})kdl", port);
             auto m1_after = snap1->front().matcher.match_with_rule({.domain = "example.com", .port = 443, .network = rules::Network::tcp});
             check(gen1_intact_at_publish && m2 && m2->outbound == 4 && m1_after && m1_after->outbound == 3,
                 "F3-M6A gen2 snapshot immediately routes -> 4 while retained gen1 stays at -> 3");
+            // P4A-M16: CachedUdpRoute invalidates when route generation changes or post-reload RuntimeRouteMode changes.
+            cli::tun_enabled::CachedUdpRoute cache;
+            net::UdpEndpoint ep{4, {8, 8, 8, 8}, 53}; rules::IngressMetadata in{};
+            cache.set_route(ep, in, rules::RouteMode::global, 3, 3, snap1->front().generation);
+            check(cache.matches(ep, in, rules::RouteMode::global, 3, snap1->front().generation) &&
+                  !cache.matches(ep, in, rules::RouteMode::global, 3, snap2->front().generation) &&
+                  !cache.matches(ep, in, rules::RouteMode::global, 4, snap2->front().generation),
+                "P4A-M16: TUN UDP cached route invalidates on generation and mode/global changes");
         }
 
         // Part B: Full dispatch_reload_routes staged TCP generation swap with shifting global outbound index.
@@ -328,7 +366,7 @@ routing {{ final "g"; }})kdl", port);
         struct MockCtx {
             int poll_throws = 0, run_until_throws = 0, run_throws = 0;
             int poll_calls = 0, run_until_calls = 0, run_calls = 0, drain_at = 1, ticks = 0;
-            bool poll_returns_zero = false;
+            bool poll_returns_zero = false, run_returns_zero = false;
             auto restart() -> void {}
             auto poll_one() -> std::size_t {
                 ++poll_calls;
@@ -339,35 +377,24 @@ routing {{ final "g"; }})kdl", port);
             auto run_one_until(std::chrono::steady_clock::time_point) -> std::size_t {
                 ++run_until_calls;
                 if (run_until_throws > 0) { --run_until_throws; throw std::system_error(std::make_error_code(std::errc::io_error), "iocp-wait"); }
+                if (run_returns_zero) return 0;
                 ++ticks; return 1;
             }
             auto run() -> std::size_t {
                 ++run_calls;
                 if (run_throws > 0) { --run_throws; throw std::system_error(std::make_error_code(std::errc::io_error), "owned-run"); }
+                if (run_returns_zero) return 0;
                 ++ticks; return 1;
             }
-            auto run_for(std::chrono::milliseconds) -> std::size_t { ++ticks; return 1; }
+            auto run_for(std::chrono::milliseconds) -> std::size_t { if (run_returns_zero) return 0; ++ticks; return 1; }
         };
-        {
-            MockCtx m{.poll_throws = 3, .drain_at = 2};
-            bool ok = relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return m.ticks >= m.drain_at; }, 16);
-            check(ok && m.poll_throws == 0 && m.ticks >= 2, "F3-M7A borrowed poll_one retries transient throws until drained");
-        }
-        {
-            MockCtx m{.run_until_throws = 3, .drain_at = 1, .poll_returns_zero = true};
-            bool ok = relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return m.ticks >= m.drain_at; }, 16);
-            check(ok && m.run_until_throws == 0 && m.ticks >= 1, "F3-M7A borrowed run_one_until retries transient throws until drained");
-        }
-        {
-            MockCtx m{.poll_throws = 100, .drain_at = 999};
-            bool ok = relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return m.ticks >= m.drain_at; }, 5);
-            check(!ok && m.poll_calls == 5, "F3-M7A permanent scheduler throws stop cleanly after max_consecutive_errors");
-        }
-        {
-            MockCtx m{.run_throws = 2, .drain_at = 1};
-            bool ok = relay::udp_runtime::drain_udp_stop_context(m, true, [&]() noexcept { return m.ticks >= m.drain_at; }, 8);
-            check(ok && m.run_throws == 0 && m.ticks >= 1, "F3-M7A owned context retries transient throws until drained");
-        }
+        { MockCtx m{.poll_throws = 3, .drain_at = 2}; check(relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return m.ticks >= m.drain_at; }, 16) && m.poll_throws == 0 && m.ticks >= 2, "F3-M7A borrowed poll_one retries"); }
+        { MockCtx m{.run_until_throws = 3, .drain_at = 1, .poll_returns_zero = true}; check(relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return m.ticks >= m.drain_at; }, 16) && m.run_until_throws == 0 && m.ticks >= 1, "F3-M7A borrowed run_one_until retries"); }
+        { MockCtx m{.poll_throws = 100, .drain_at = 999}; check(!relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return m.ticks >= m.drain_at; }, 5) && m.poll_calls == 5, "F3-M7A permanent throws bound"); }
+        { MockCtx m{.run_throws = 2, .drain_at = 1}; check(relay::udp_runtime::drain_udp_stop_context(m, true, [&]() noexcept { return m.ticks >= m.drain_at; }, 8) && m.run_throws == 0 && m.ticks >= 1, "F3-M7A owned retries"); }
+        // P4A-M17: Zero-progress stalls return false cleanly on both borrowed and owned contexts.
+        { MockCtx m{.drain_at = 999, .poll_returns_zero = true, .run_returns_zero = true}; check(!relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return false; }, 8, 2) && m.run_until_calls == 2, "P4A-M17 borrowed zero-progress bound"); }
+        { MockCtx m{.drain_at = 999, .run_returns_zero = true}; check(!relay::udp_runtime::drain_udp_stop_context(m, true, [&]() noexcept { return false; }, 8, 2) && m.run_calls == 2, "P4A-M17 owned zero-progress bound"); }
 
         // Part B: Real UdpInbounds on a BORROWED corosio::io_context with throwing tasks queued ahead of stop().
         auto udp_port = alloc_loopback_port(SOCK_DGRAM);
@@ -403,27 +430,47 @@ routing {{ final "g"; }})kdl", port);
                 ThrowingCoro& operator=(ThrowingCoro&&) = delete;
                 ~ThrowingCoro() { if (h) h.destroy(); }
             };
-            auto make_thrower = [](int& count) -> ThrowingCoro {
-                ++count;
-                throw std::system_error(std::make_error_code(std::errc::io_error), "injected-borrowed-ctx-error");
-                co_return;
-            };
-            int thrown_count = 0;
-            std::vector<ThrowingCoro> throwers;
-            for (int i = 0; i < 4; ++i) {
-                throwers.push_back(make_thrower(thrown_count));
-                borrowed_ctx.get_executor().post(throwers.back().h);
-            }
-            // Before F3-M7, the first thrown system_error out of poll_one() broke stop()'s drain loop
-            // and destroyed the undrained BasicUdpListener, triggering std::terminate().
-            inbounds.stop();
-            check(inbounds.drained() && thrown_count == 4,
-                "F3-M7B borrowed-context stop() survived 4 scheduler throws and fully drained UDP listener");
+            auto make_thrower = [](int& count) -> ThrowingCoro { ++count; throw std::system_error(std::make_error_code(std::errc::io_error), "injected"); co_return; };
+            int thrown_count = 0; std::vector<ThrowingCoro> throwers;
+            for (int i = 0; i < 4; ++i) { throwers.push_back(make_thrower(thrown_count)); borrowed_ctx.get_executor().post(throwers.back().h); }
+            // P4A-M17: Exceeding max_consecutive_errors returns false, retains undrained listener safely,
+            // blocks restart, and allows a later stop() retry to finish draining without std::terminate().
+            bool const first_stop = inbounds.stop(2, 2);
+            check(!first_stop && !inbounds.drained() && thrown_count == 2 &&
+                  inbounds.start(dns_cfg) == std::errc::operation_in_progress,
+                "P4A-M17 incomplete stop() returns false, retains listener, and rejects restart");
+            bool const second_stop = inbounds.stop(16, 16);
+            check(second_stop && inbounds.drained() && thrown_count == 4,
+                "P4A-M17 retry stop() survived remaining throws and fully drained UDP listener");
             // Prove the same UdpInbounds cleanly restarts and stops again afterward.
             auto restarted = inbounds.start(dns_cfg);
-            check(!restarted, "F3-M7B clean restart after throw-resilient stop()");
-            inbounds.stop();
-            check(inbounds.drained(), "F3-M7B clean second stop()");
+            check(!restarted && inbounds.stop() && inbounds.drained(), "F3-M7B clean restart and second stop()");
+        }
+        // P4B-M5: Verify net::stream_datagrams::Server::sending stays true while process() awaits send().
+        {
+            ::corosio::io_context sd_ctx; relay::Session sd_sess(sd_ctx);
+            struct DummyIn { auto send_packet(net::ProxyAddress const&, std::span<std::uint8_t const>) -> ::capy::task<bool> { co_return true; } } in;
+            bool saw_sending = false;
+            auto pol = rules::RouteProgram::compile_policy({}, 0, 2);
+            auto resolver = [](std::string, std::uint16_t, std::chrono::steady_clock::time_point)
+                -> ::capy::task<std::expected<std::vector<::corosio::endpoint>, std::error_code>> {
+                (void)co_await ::corosio::delay(std::chrono::milliseconds(5));
+                co_return std::vector<::corosio::endpoint>{};
+            };
+            net::stream_datagrams::Server<relay::Session, DummyIn, decltype(resolver)> st(sd_sess, sd_ctx, in, *pol, std::move(resolver), net::DatagramFraming{});
+            net::ProxyAddress dom{}; dom.family = net::ProxyAddressFamily::domain; dom.length = 7; dom.port = 53;
+            std::ranges::copy(std::string_view("a.local"), dom.bytes.begin());
+            st.pending.push_back({dom, {1, 2, 3}, std::chrono::steady_clock::now()}); st.pending_bytes += 3;
+            bool proc_done = false;
+            ::capy::run_async(sd_ctx.get_executor(), [&](auto) { proc_done = true; }, [&](std::exception_ptr) noexcept { proc_done = true; })(net::stream_datagrams::process(st));
+            ::capy::run_async(sd_ctx.get_executor())([](bool& saw, auto& state, relay::Session& sess) -> ::capy::task<> {
+                (void)co_await ::corosio::delay(std::chrono::milliseconds(1));
+                saw = state.pending.empty() && state.sending;
+                (void)co_await ::corosio::delay(std::chrono::milliseconds(15));
+                sess.close(); state.cancel();
+            }(saw_sending, st, sd_sess));
+            sd_ctx.run_for(std::chrono::seconds(2));
+            check(saw_sending && !st.sending && proc_done, "P4B-M5: stream_datagrams sending flag blocks fast-path while send() suspended");
         }
     }
 }
@@ -431,17 +478,9 @@ routing {{ final "g"; }})kdl", port);
 auto main() -> int {
     try {
         TempDir tmp("nexus-f3-reload-udp");
-        test_f3_m5_tun_throw_rollback(tmp);
-        test_f3_m6_atomic_route_mode_reload(tmp);
-        test_f3_m7_borrowed_udp_stop_exceptions();
-    } catch (std::exception const& e) {
-        std::cerr << "UNCAUGHT EXCEPTION: " << e.what() << '\n';
-        return 1;
-    }
-    if (g_failures != 0) {
-        std::cerr << "f3_reload_udp_audit_unit: FAIL (" << g_failures << " failures)\n";
-        return 1;
-    }
-    std::println("f3_reload_udp_audit_unit: ALL PASSED (F3-M5 + F3-M6 + F3-M7)");
+        test_f3_m5_tun_throw_rollback(tmp); test_f3_m6_atomic_route_mode_reload(tmp); test_f3_m7_borrowed_udp_stop_exceptions();
+    } catch (std::exception const& e) { std::cerr << "UNCAUGHT EXCEPTION: " << e.what() << '\n'; return 1; }
+    if (g_failures != 0) { std::cerr << "f3_reload_udp_audit_unit: FAIL (" << g_failures << " failures)\n"; return 1; }
+    std::println("f3_reload_udp_audit_unit: ALL PASSED (F3-M5/M6/M7 + P4A-M15/M16/M17 + P4B-M5)");
     return 0;
 }

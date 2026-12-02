@@ -283,10 +283,19 @@ namespace {
             }
             sockaddr_in dst{}; dst.sin_family = AF_INET; dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK); dst.sin_port = htons(port);
             for (int kind = 0; kind < 2; ++kind) for (std::uint8_t idx = 0; idx < 4; ++idx) {
+                int s = (kind == 0 && (idx & 1)) ? open_nb_sock(SOCK_DGRAM) : cli;
                 std::array<std::uint8_t, 16> p{}; p[0] = kind ? 0x40 : 0xc0; p[4] = 1; p[5] = 8; p[kind ? 1 : 6] = idx;
-                require(::sendto(cli, p.data(), p.size(), 0, reinterpret_cast<sockaddr const*>(&dst), sizeof(dst)) == 16, "bpf send");
+                require(::sendto(s, p.data(), p.size(), 0, reinterpret_cast<sockaddr const*>(&dst), sizeof(dst)) == 16, "bpf send");
+                if (s != cli) ::close(s);
                 pollfd pf{fds[idx], POLLIN, 0}; std::array<std::uint8_t, 16> rx{};
                 require(::poll(&pf, 1, 200) > 0 && ::recv(fds[idx], rx.data(), rx.size(), 0) == 16 && rx[kind ? 1 : 6] == idx, "bpf loopback worker routing");
+            }
+            // P4B-M4: empty-DCID long header (pkt[5]==0) & short (<7B) packets fall back to RXHASH without dropping.
+            for (std::vector<std::uint8_t> edge : {std::vector<std::uint8_t>{0xc0,0,0,0,1,0,9,9}, std::vector<std::uint8_t>{0xc0,0,0,0,1}, std::vector<std::uint8_t>{0x40}}) {
+                require(::sendto(cli, edge.data(), edge.size(), 0, reinterpret_cast<sockaddr const*>(&dst), sizeof(dst)) == static_cast<ssize_t>(edge.size()), "bpf edge send");
+                std::array<pollfd, 4> pfs{}; for (std::size_t i = 0; i < 4; ++i) pfs[i] = {fds[i], POLLIN, 0};
+                require(::poll(pfs.data(), 4, 200) > 0, "bpf edge delivered");
+                for (std::size_t i = 0; i < 4; ++i) if (pfs[i].revents & POLLIN) { std::array<std::uint8_t, 16> rx{}; (void)::recv(fds[i], rx.data(), rx.size(), 0); }
             }
             ::close(cli); for (int f : fds) ::close(f);
         }

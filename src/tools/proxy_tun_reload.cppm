@@ -136,6 +136,7 @@ export namespace cli::run_detail {
         struct AppliedRouteSets {
             std::vector<std::string> includes;
             std::vector<std::string> excludes;
+            bool unknown = false;
         };
         struct PendingTunUpdate {
             std::size_t index;
@@ -158,7 +159,7 @@ export namespace cli::run_detail {
                 if (!copy.route_address_sets.empty() || !copy.route_exclude_address_sets.empty()) {
                     if (auto ok = cli::apply_tun_route_sets(copy, files); !ok) return ok;
                 }
-                applied_route_sets[i] = {std::move(copy.route_includes), std::move(copy.route_excludes)};
+                applied_route_sets[i] = {std::move(copy.route_includes), std::move(copy.route_excludes), false};
             }
             return {};
         }
@@ -170,14 +171,15 @@ export namespace cli::run_detail {
                 auto const& in = cfg.inbounds[i];
                 if (!in.tun) continue;
                 bool has_sets = !in.tun->route_address_sets.empty() || !in.tun->route_exclude_address_sets.empty();
+                bool is_unknown = i < applied_route_sets.size() && applied_route_sets[i].unknown;
                 bool had_applied = i < applied_route_sets.size() &&
-                    (!applied_route_sets[i].includes.empty() || !applied_route_sets[i].excludes.empty());
+                    (is_unknown || !applied_route_sets[i].includes.empty() || !applied_route_sets[i].excludes.empty());
                 if (!has_sets && !had_applied) continue;
                 auto copy = *in.tun;
                 if (has_sets) {
                     if (auto ok = cli::apply_tun_route_sets(copy, files); !ok) return std::unexpected(std::move(ok.error()));
                 }
-                if (i >= applied_route_sets.size() ||
+                if (i >= applied_route_sets.size() || is_unknown ||
                     copy.route_includes != applied_route_sets[i].includes ||
                     copy.route_excludes != applied_route_sets[i].excludes) {
                     auto prev_tun = *in.tun;
@@ -185,7 +187,7 @@ export namespace cli::run_detail {
                         prev_tun.route_includes = applied_route_sets[i].includes;
                         prev_tun.route_excludes = applied_route_sets[i].excludes;
                     }
-                    AppliedRouteSets next_sets{copy.route_includes, copy.route_excludes};
+                    AppliedRouteSets next_sets{copy.route_includes, copy.route_excludes, false};
                     pending.push_back({i, std::move(copy), std::move(prev_tun), std::move(next_sets)});
                 }
             }
@@ -215,7 +217,9 @@ export namespace cli::run_detail {
                         try { detail = "unexpected rollback exception"; } catch (...) {}
                     }
                     if (!ok) {
-                        applied_route_sets[prev.index] = std::move(prev.sets);
+                        // Kernel state is unverified after a failed rollback; mark unknown so
+                        // retrying the same reload never skips kernel reconciliation.
+                        applied_route_sets[prev.index].unknown = true;
                         if (rb_err_out) {
                             try {
                                 if (!rb_err_out->empty()) *rb_err_out += "; ";
@@ -223,6 +227,8 @@ export namespace cli::run_detail {
                                     detail.empty() ? "unknown error" : detail);
                             } catch (...) {}
                         }
+                    } else {
+                        applied_route_sets[prev.index].unknown = false;
                     }
                 }
             };
@@ -234,7 +240,12 @@ export namespace cli::run_detail {
                     in_flight = k;
                     auto applied = apply_fn(pending[k].index, pending[k].tun);
                     in_flight.reset();
-                    if (!applied) { failed = true; fail_detail = std::move(applied.error()); break; }
+                    if (!applied) {
+                        failed = true;
+                        fail_detail = std::move(applied.error());
+                        applied_route_sets[pending[k].index].unknown = true;
+                        break;
+                    }
                     if (!*applied) { failed = true; inactive = true; break; }
                     applied_indices.push_back(k);
                 }
@@ -252,7 +263,7 @@ export namespace cli::run_detail {
                 if (!rb_err.empty()) err += " (" + rb_err + ")";
                 return std::unexpected(std::move(err));
             }
-            for (auto& upd : pending) applied_route_sets[upd.index] = std::move(upd.sets);
+            for (auto& upd : pending) { upd.sets.unknown = false; applied_route_sets[upd.index] = std::move(upd.sets); }
             return {};
         }
 

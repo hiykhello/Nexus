@@ -45,11 +45,11 @@ namespace cli {
             if (!parent) return std::unexpected("UDP routing parent is unavailable");
             routing_ = std::make_unique<relay::Server>(relay::RoutingOnly{});
             routing_->inherit_routing(*parent, 0, 1);
-            inbounds_.emplace(routing_->executor_context());
+            inbounds_ = std::make_unique<relay::udp_runtime::CoordinatorUdpInbounds>(routing_->executor_context());
         } else if (parent && parent->uses_shared_context()) {
-            inbounds_.emplace(parent->executor_context());
+            inbounds_ = std::make_unique<relay::udp_runtime::CoordinatorUdpInbounds>(parent->executor_context());
             shared_context_ = true;
-        } else inbounds_.emplace();
+        } else inbounds_ = std::make_unique<relay::udp_runtime::CoordinatorUdpInbounds>();
         if (config.ordered_tcp || native_outbound) {
             auto program = rules::RouteProgram::compile(ordered_rules, 2 + config.tunnel_count());
             if (!program) return std::unexpected("UDP routing: " + program.error().message);
@@ -124,6 +124,28 @@ namespace cli {
             setup.bind_local(generation.local_registry());
     }
 
+    ShadowsocksUdpRuntime::~ShadowsocksUdpRuntime() {
+        if (stop() || !inbounds_ || inbounds_->drained()) return;
+        // Retain the undrained UDP generation alongside its borrowed routing_ / DNS / ingress
+        // dependencies so destroying routing_ never dangles undrained listeners or triggers terminate().
+        struct UndrainedUdpRuntime {
+            std::shared_ptr<shadowsocks::detail::UdpListenerIngress> ingress;
+            std::optional<relay::DnsRouting> dns;
+            std::shared_ptr<relay::ShadowsocksUserDirectory> dynamic_users;
+            std::unique_ptr<relay::Server> routing;
+            std::unique_ptr<relay::udp_runtime::CoordinatorUdpInbounds> inbounds;
+        };
+        try {
+            static std::mutex mu;
+            static auto* retained = new std::vector<std::unique_ptr<UndrainedUdpRuntime>>();
+            auto bundle = std::make_unique<UndrainedUdpRuntime>(UndrainedUdpRuntime{
+                std::move(ingress_), std::move(dns_), std::move(dynamic_users_),
+                std::move(routing_), std::move(inbounds_)});
+            std::scoped_lock lock(mu);
+            retained->push_back(std::move(bundle));
+        } catch (...) { (void)inbounds_.release(); (void)routing_.release(); }
+    }
+
     auto ShadowsocksUdpRuntime::start() -> std::expected<void, std::string> {
         if (routing_) {
             auto prepared = routing_->prepare_routing(1);
@@ -133,7 +155,7 @@ namespace cli {
             routing_active_ = true;
         }
         if (inbounds_) if (auto error = inbounds_->start(*dns_)) {
-            stop(); return std::unexpected("cannot listen for SS-2022 UDP: " + error.message());
+            (void)stop(); return std::unexpected("cannot listen for SS-2022 UDP: " + error.message());
         }
         return {};
     }
@@ -147,8 +169,9 @@ namespace cli {
     auto ShadowsocksUdpRuntime::poll(std::chrono::milliseconds wait) -> void {
         if (inbounds_) inbounds_->poll(wait);
     }
-    auto ShadowsocksUdpRuntime::stop() noexcept -> void {
-        if (inbounds_) inbounds_->stop();
+    auto ShadowsocksUdpRuntime::stop() noexcept -> bool {
+        if (inbounds_ && !inbounds_->stop()) return false;
         if (routing_active_) { routing_->stop(); routing_active_ = false; }
+        return true;
     }
 }

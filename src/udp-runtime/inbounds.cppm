@@ -109,11 +109,11 @@ export namespace relay::udp_runtime {
 
     // Drain a context until all_drained() holds, retrying recoverable scheduler
     // exceptions (e.g., Windows IOCP system_error or borrowed-context handler
-    // throws) while bounding consecutive zero-progress failures.
+    // throws) while bounding both consecutive errors and non-throwing zero-progress stalls.
     template<class Context, class Pred>
     inline auto drain_udp_stop_context(Context& context, bool owned, Pred&& all_drained,
-        std::size_t max_consecutive_errors = 64) noexcept -> bool {
-        std::size_t consecutive_errors = 0;
+        std::size_t max_consecutive_errors = 64, std::size_t max_zero_progress = 64) noexcept -> bool {
+        std::size_t consecutive_errors = 0, zero_progress = 0;
         auto backoff = [&]() noexcept {
             if (++consecutive_errors >= max_consecutive_errors) return false;
             try { std::this_thread::sleep_for(std::chrono::milliseconds(1)); } catch (...) {}
@@ -124,10 +124,11 @@ export namespace relay::udp_runtime {
                 try {
                     context.restart();
                     auto ran = context.run();
-                    if (ran) consecutive_errors = 0;
-                    if (!all_drained() && !ran) {
+                    if (ran) { consecutive_errors = 0; zero_progress = 0; }
+                    else if (!all_drained()) {
                         context.restart();
-                        if (context.run_for(std::chrono::milliseconds(5))) consecutive_errors = 0;
+                        if (context.run_for(std::chrono::milliseconds(5))) { consecutive_errors = 0; zero_progress = 0; }
+                        else if (!all_drained() && ++zero_progress >= max_zero_progress) return false;
                     }
                 } catch (...) {
                     if (!backoff()) return false;
@@ -143,8 +144,7 @@ export namespace relay::udp_runtime {
                 while (!all_drained() && polled < 64 && std::chrono::steady_clock::now() < poll_until) {
                     try {
                         if (!context.poll_one()) break;
-                        ++polled;
-                        consecutive_errors = 0;
+                        ++polled; consecutive_errors = 0; zero_progress = 0;
                     } catch (...) {
                         threw = true;
                         if (++consecutive_errors >= max_consecutive_errors) return false;
@@ -157,8 +157,9 @@ export namespace relay::udp_runtime {
                         continue;
                     }
                     try {
-                        if (context.run_one_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(5)))
-                            consecutive_errors = 0;
+                        if (context.run_one_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(5))) {
+                            consecutive_errors = 0; zero_progress = 0;
+                        } else if (!all_drained() && ++zero_progress >= max_zero_progress) return false;
                     } catch (...) {
                         if (!backoff()) return false;
                     }
@@ -199,62 +200,71 @@ export namespace relay::udp_runtime {
             std::unique_ptr<Group> group;
             std::unique_ptr<Listener> listener;
         };
-        std::unique_ptr<udp_io::io_context> owned_context_;
+        struct Generation {
+            std::unique_ptr<udp_io::io_context> owned_context;
+            platform::SocketBinding binding;
+            std::optional<shadowsocks::detail::UdpListenerIngress> owned_ingress;
+            shadowsocks::detail::UdpListenerIngress* ingress=nullptr;
+            std::uint64_t generation=0;
+            shadowsocks::detail::UdpListenerRegistry registry{1024};
+            std::deque<Group> groups;
+            Setup setup;
+            std::shared_ptr<shadowsocks::detail::UdpOrderedRouting const> ordered;
+            std::vector<std::unique_ptr<Listener>> listeners;
+            std::vector<DynamicBase> dynamic_bases;
+            std::vector<DynamicActive> dynamic_active;
+            std::vector<std::pair<std::unique_ptr<Listener>,std::unique_ptr<Group>>> retired_dynamic;
+            std::optional<detail::UdpDnsConfig> started_dns_config;
+            dns::TlsQueryMaintenance dns_tls_maintenance;
+        };
+        static auto make_owned_generation() -> std::unique_ptr<Generation> {
+            auto g = std::make_unique<Generation>();
+            g->owned_context.reset(new udp_io::io_context(udp_io::make_io_context(udp_io::should_use_uring())));
+            return g;
+        }
+        std::unique_ptr<Generation> gen_;
         udp_io::io_context& context_;
-        platform::SocketBinding binding_;
-        std::optional<shadowsocks::detail::UdpListenerIngress> owned_ingress_;
-        shadowsocks::detail::UdpListenerIngress* ingress_=nullptr;
-        std::uint64_t generation_=0;
-        shadowsocks::detail::UdpListenerRegistry registry_{1024};
-        std::deque<Group> groups_;
-        Setup setup_;
-        std::shared_ptr<shadowsocks::detail::UdpOrderedRouting const> ordered_;
-        std::vector<std::unique_ptr<Listener>> listeners_;
-        std::vector<DynamicBase> dynamic_bases_;
-        std::vector<DynamicActive> dynamic_active_;
-        std::vector<std::pair<std::unique_ptr<Listener>,std::unique_ptr<Group>>> retired_dynamic_;
-        std::optional<detail::UdpDnsConfig> started_dns_config_;
-        dns::TlsQueryMaintenance dns_tls_maintenance_;
 
         auto sync_dynamic_users() -> void {
-            std::erase_if(retired_dynamic_, [](auto& item) { return item.first->drained(); });
-            if (!started_dns_config_ || dynamic_bases_.empty()) return;
+            auto& g = *gen_;
+            std::erase_if(g.retired_dynamic, [](auto& item) { return item.first->drained(); });
+            if (!g.started_dns_config || g.dynamic_bases.empty()) return;
             auto alive_in = [](DynamicBase const& base, std::vector<std::shared_ptr<relay::ShadowsocksDynamicUser>> const& snap,
                                relay::ShadowsocksDynamicUser const* ptr) {
                 return ptr->key_len == base.key_len && ptr->admits() &&
                     std::ranges::any_of(snap, [ptr](auto const& u) { return u.get() == ptr; });
             };
             std::vector<std::shared_ptr<std::vector<std::shared_ptr<relay::ShadowsocksDynamicUser>> const>> snaps;
-            snaps.reserve(dynamic_bases_.size());
-            for (auto const& b : dynamic_bases_)
+            snaps.reserve(g.dynamic_bases.size());
+            for (auto const& b : g.dynamic_bases)
                 snaps.push_back(b.users ? b.users->snapshot() : std::make_shared<std::vector<std::shared_ptr<relay::ShadowsocksDynamicUser>> const>());
-            for (auto it = dynamic_active_.begin(); it != dynamic_active_.end(); ) {
+            for (auto it = g.dynamic_active.begin(); it != g.dynamic_active.end(); ) {
                 bool keep = false;
-                for (std::size_t i = 0; i < dynamic_bases_.size() && !keep; ++i)
-                    if (it->group->endpoints[0] == dynamic_bases_[i].listen && alive_in(dynamic_bases_[i], *snaps[i], it->entry.get()))
+                for (std::size_t i = 0; i < g.dynamic_bases.size() && !keep; ++i)
+                    if (it->group->endpoints[0] == g.dynamic_bases[i].listen && alive_in(g.dynamic_bases[i], *snaps[i], it->entry.get()))
                         keep = true;
                 if (keep) { ++it; continue; }
                 it->listener->stop();
-                retired_dynamic_.emplace_back(std::move(it->listener), std::move(it->group));
-                it = dynamic_active_.erase(it);
+                g.retired_dynamic.emplace_back(std::move(it->listener), std::move(it->group));
+                it = g.dynamic_active.erase(it);
             }
-            for (std::size_t i = 0; i < dynamic_bases_.size(); ++i) {
-                auto const& base = dynamic_bases_[i];
+            for (std::size_t i = 0; i < g.dynamic_bases.size(); ++i) {
+                auto const& base = g.dynamic_bases[i];
                 auto const* principals = base.traffic ? base.traffic->principal_policy() : nullptr;
                 for (auto const& entry : *snaps[i]) {
                     if (entry->key_len != base.key_len || !entry->admits()) continue;
-                    bool exists = std::ranges::any_of(dynamic_active_, [&](auto const& a) {
+                    bool exists = std::ranges::any_of(g.dynamic_active, [&](auto const& a) {
                         return a.entry.get() == entry.get() && a.group->endpoints[0] == base.listen;
                     });
                     if (exists) continue;
-                    auto* st = registry_.find(entry->key_span(), shadowsocks::CipherMethod::aes);
+                    auto* st = g.registry.find(entry->key_span(), shadowsocks::CipherMethod::aes);
                     if (!st) {
                         shadowsocks::UdpListenerReplay rep;
-                        if (ingress_) {
-                            rep = {ingress_->replay(entry->key_span(), 64, shadowsocks::CipherMethod::aes), generation_};
+                        if (g.ingress) {
+                            rep = {g.ingress->replay(entry->key_span(), 64, shadowsocks::CipherMethod::aes), g.generation};
                             if (!rep.sessions) continue;
                         }
-                        auto created = registry_.add(entry->key_span(), base.policy, 64, 64, 64, &binding_, std::move(rep));
+                        auto created = g.registry.add(entry->key_span(), base.policy, 64, 64, 64, &g.binding, std::move(rep));
                         if (!created) continue;
                         st = *created;
                     }
@@ -269,11 +279,11 @@ export namespace relay::udp_runtime {
                         principals ? principals->find(entry->username) : nullptr, entry, false});
                     auto unused = udp_io::endpoint(udp_io::ipv4_address::loopback(), 0);
                     auto lst = std::make_unique<Listener>(context_, *st, unused, 64, std::chrono::milliseconds(5),
-                        started_dns_config_->options, started_dns_config_->routing, &setup_.cache(), setup_.reader(),
-                        setup_.extra(), ordered_, ingress_, generation_);
+                        g.started_dns_config->options, g.started_dns_config->routing, &g.setup.cache(), g.setup.reader(),
+                        g.setup.extra(), g.ordered, g.ingress, g.generation);
                     lst->set_stop_ordered(false);
                     if (lst->start(grp->endpoints, grp->policies, grp->traffic_listeners, grp->identities)) continue;
-                    dynamic_active_.push_back({entry, std::move(grp), std::move(lst)});
+                    g.dynamic_active.push_back({entry, std::move(grp), std::move(lst)});
                 }
             }
         }
@@ -302,51 +312,63 @@ export namespace relay::udp_runtime {
             }
         }
     public:
-        BasicUdpInbounds() : owned_context_(new udp_io::io_context(udp_io::make_io_context(udp_io::should_use_uring()))),context_(*owned_context_) {}
+        BasicUdpInbounds() : gen_(make_owned_generation()), context_(*gen_->owned_context) {}
         // The borrowed context and its owners must outlive stop() and this
         // object; poll() and stop() must not race another context runner.
-        explicit BasicUdpInbounds(udp_io::io_context& context) : context_(context) {}
+        explicit BasicUdpInbounds(udp_io::io_context& context) : gen_(std::make_unique<Generation>()), context_(context) {}
         BasicUdpInbounds(BasicUdpInbounds const&)=delete;
         auto operator=(BasicUdpInbounds const&) -> BasicUdpInbounds& = delete;
-        ~BasicUdpInbounds() { stop(); }
-        [[nodiscard]] auto setup() noexcept -> Setup& { return setup_; }
+        ~BasicUdpInbounds() {
+            if (!gen_) return;
+            if (!stop()) {
+                // Retain undrained listeners and their dependencies instead of destroying an
+                // undrained BasicUdpListener and triggering std::terminate().
+                try {
+                    static std::mutex mu;
+                    static auto* retained = new std::vector<std::unique_ptr<Generation>>();
+                    std::lock_guard lock(mu);
+                    retained->push_back(std::move(gen_));
+                } catch (...) { (void)gen_.release(); }
+            }
+        }
+        [[nodiscard]] auto setup() noexcept -> Setup& { return gen_->setup; }
         auto set_ingress(shadowsocks::detail::UdpListenerIngress& owner,std::uint64_t generation) noexcept -> void {
-            ingress_=&owner;
-            generation_=generation;
+            gen_->ingress=&owner; gen_->generation=generation;
         }
         // The callbacks and their transferred work must remain valid until
         // stop() has drained the listeners and the external sender owner.
         [[nodiscard]] auto set_ordered(shadowsocks::detail::UdpOrderedRouting routing) -> bool {
-            if (setup_.active() || !routing.program || routing.sniff_timeout <= std::chrono::milliseconds::zero() ||
+            if (gen_->setup.active() || !routing.program || routing.sniff_timeout <= std::chrono::milliseconds::zero() ||
                 !routing.allows || !routing.send || !routing.stop || !routing.drained || !routing.finish) return false;
-            ordered_=std::make_shared<shadowsocks::detail::UdpOrderedRouting>(std::move(routing)); return true;
+            gen_->ordered=std::make_shared<shadowsocks::detail::UdpOrderedRouting>(std::move(routing)); return true;
         }
         [[nodiscard]] auto set_socket_binding(platform::SocketBinding binding) noexcept -> bool {
-            if (!groups_.empty() || setup_.active() || !binding.valid()) return false;
-            binding_=std::move(binding); return true;
+            if (!gen_->groups.empty() || gen_->setup.active() || !binding.valid()) return false;
+            gen_->binding=std::move(binding); return true;
         }
         [[nodiscard]] auto add(std::span<std::uint8_t const> key,udp_io::endpoint listen,rules::RouteProgram const& policy,
             Server* traffic=nullptr,shadowsocks::CipherMethod method=shadowsocks::CipherMethod::aes,
             std::optional<shadowsocks::detail::UdpIdentityRoute> identity={})
             -> std::expected<void,std::string> {
-            if (setup_.active() || !valid_listen_endpoint(listen)) return std::unexpected("invalid UDP listener state");
-            if (identity && (!ingress_ || !identity->secret || method!=shadowsocks::CipherMethod::aes))
+            auto& g = *gen_;
+            if (g.setup.active() || !valid_listen_endpoint(listen)) return std::unexpected("invalid UDP listener state");
+            if (identity && (!g.ingress || !identity->secret || method!=shadowsocks::CipherMethod::aes))
                 return std::unexpected("invalid UDP identity route");
-            auto* state=registry_.find(key,method);
+            auto* state=g.registry.find(key,method);
             if (!state) {
                 shadowsocks::UdpListenerReplay replay;
-                if (ingress_) {
-                    replay={ingress_->replay(key,64,method),generation_};
+                if (g.ingress) {
+                    replay={g.ingress->replay(key,64,method),g.generation};
                     if (!replay.sessions) return std::unexpected("native UDP replay owner capacity exhausted");
                 } else if (method!=shadowsocks::CipherMethod::aes)
                     replay.sessions=std::make_shared<shadowsocks::UdpServerSessions>(64,method);
-                auto created=registry_.add(key,policy,64,64,64,&binding_,std::move(replay));
+                auto created=g.registry.add(key,policy,64,64,64,&g.binding,std::move(replay));
                 if (!created) return std::unexpected("cannot create UDP key owner");
                 state=*created;
-                groups_.push_back({state,{},{}});
+                g.groups.push_back({state,{},{}});
             }
-            auto group=std::ranges::find(groups_,state,&Group::state);
-            if (group==groups_.end() || group->endpoints.size()>=16) return std::unexpected("too many UDP listeners for one key");
+            auto group=std::ranges::find(g.groups,state,&Group::state);
+            if (group==g.groups.end() || group->endpoints.size()>=16) return std::unexpected("too many UDP listeners for one key");
             group->policies.push_back(policy);
             group->endpoints.push_back(listen);
             group->traffic_listeners.push_back(traffic);
@@ -362,11 +384,12 @@ export namespace relay::udp_runtime {
         [[nodiscard]] auto add_dynamic_base(std::span<std::uint8_t const> primary, udp_io::endpoint listen,
             rules::RouteProgram const& policy, Server* traffic, std::shared_ptr<relay::ShadowsocksUserDirectory> users)
             -> std::expected<void, std::string> {
-            if (setup_.active() || !valid_listen_endpoint(listen) || (primary.size() != 16 && primary.size() != 32) || !users)
+            auto& g = *gen_;
+            if (g.setup.active() || !valid_listen_endpoint(listen) || (primary.size() != 16 && primary.size() != 32) || !users)
                 return std::unexpected("invalid dynamic UDP listener state");
-            if (!ingress_) { owned_ingress_.emplace(); ingress_ = &*owned_ingress_; }
-            bool bound = std::ranges::any_of(groups_, [&](Group const& g) {
-                return std::ranges::any_of(g.endpoints, [&](auto const& e) { return e == listen; });
+            if (!g.ingress) { g.owned_ingress.emplace(); g.ingress = &*g.owned_ingress; }
+            bool bound = std::ranges::any_of(g.groups, [&](Group const& grp) {
+                return std::ranges::any_of(grp.endpoints, [&](auto const& e) { return e == listen; });
             });
             auto secret = std::make_shared<shadowsocks::detail::UdpIdentitySecret const>(primary);
             if (!bound) {
@@ -374,7 +397,7 @@ export namespace relay::udp_runtime {
                     shadowsocks::detail::UdpIdentityRoute{secret, {}, {}, nullptr, {}, true});
                 if (!added) return added;
             }
-            dynamic_bases_.push_back({std::move(secret), static_cast<std::uint8_t>(primary.size()),
+            g.dynamic_bases.push_back({std::move(secret), static_cast<std::uint8_t>(primary.size()),
                 listen, policy, traffic, std::move(users)});
             return {};
         }
@@ -384,73 +407,73 @@ export namespace relay::udp_runtime {
             return add_dynamic_base(primary, udp_io::endpoint(udp_io::ipv4_address::loopback(), port), policy, traffic, std::move(users));
         }
         [[nodiscard]] auto start(DnsRouting const& routing) -> std::error_code {
-            if (setup_.active() || !listeners_.empty() || !dynamic_active_.empty() || !retired_dynamic_.empty())
+            auto& g = *gen_;
+            if (g.setup.active() || !g.listeners.empty() || !g.dynamic_active.empty() || !g.retired_dynamic.empty())
                 return std::make_error_code(std::errc::operation_in_progress);
             auto config=detail::udp_dns_config(routing);
             if (!config) return config.error();
             auto unused=udp_io::endpoint(udp_io::ipv4_address::loopback(),0);
             try {
-                if (owned_context_) {
-                    dns::resume_tls_queries(context_);
-                    dns::resume_https_queries(context_);
-                    dns::resume_quic_queries(context_);
+                if (g.owned_context) {
+                    dns::resume_tls_queries(context_); dns::resume_https_queries(context_); dns::resume_quic_queries(context_);
                 }
-                if (auto error=setup_.start(context_,routing)) { stop(); return error; }
-                for (auto const& group:groups_) {
-                    listeners_.push_back(std::make_unique<Listener>(context_,*group.state,unused,64,
-                        std::chrono::milliseconds(5),config->options,config->routing,&setup_.cache(),setup_.reader(),setup_.extra(),ordered_,ingress_,generation_));
-                    if (auto error=listeners_.back()->start(group.endpoints,group.policies,group.traffic_listeners,group.identities)) {
-                        stop(); return error;
+                if (auto error=g.setup.start(context_,routing)) { (void)stop(); return error; }
+                for (auto const& group:g.groups) {
+                    g.listeners.push_back(std::make_unique<Listener>(context_,*group.state,unused,64,
+                        std::chrono::milliseconds(5),config->options,config->routing,&g.setup.cache(),g.setup.reader(),g.setup.extra(),g.ordered,g.ingress,g.generation));
+                    if (auto error=g.listeners.back()->start(group.endpoints,group.policies,group.traffic_listeners,group.identities)) {
+                        (void)stop(); return error;
                     }
                 }
-                started_dns_config_.emplace(detail::UdpDnsConfig{config->routing, config->options});
+                g.started_dns_config.emplace(detail::UdpDnsConfig{config->routing, config->options});
                 sync_dynamic_users();
-            } catch (...) { stop(); throw; }
+            } catch (...) { (void)stop(); throw; }
             return {};
         }
         auto poll(std::chrono::milliseconds wait) -> void {
-            if (listeners_.empty() && dynamic_active_.empty() && dynamic_bases_.empty()) return;
-            run_timed(wait);
-            sync_dynamic_users();
-            dns_tls_maintenance_.poll(context_);
+            auto& g = *gen_;
+            if (g.listeners.empty() && g.dynamic_active.empty() && g.dynamic_bases.empty()) return;
+            run_timed(wait); sync_dynamic_users(); g.dns_tls_maintenance.poll(context_);
         }
         [[nodiscard]] auto healthy() const noexcept -> bool {
-            return std::ranges::all_of(listeners_,[](auto const& listener) { return listener->running(); });
+            return std::ranges::all_of(gen_->listeners,[](auto const& listener) { return listener->running(); });
         }
         [[nodiscard]] auto idle() const noexcept -> bool {
-            return std::ranges::all_of(listeners_,[](auto const& listener) {return listener->idle();}) &&
-                std::ranges::all_of(dynamic_active_,[](auto const& item) {return item.listener->idle();});
+            return std::ranges::all_of(gen_->listeners,[](auto const& listener) {return listener->idle();}) &&
+                std::ranges::all_of(gen_->dynamic_active,[](auto const& item) {return item.listener->idle();});
         }
-        [[nodiscard]] auto empty() const noexcept -> bool { return groups_.empty() && dynamic_bases_.empty(); }
+        [[nodiscard]] auto empty() const noexcept -> bool { return gen_->groups.empty() && gen_->dynamic_bases.empty(); }
         [[nodiscard]] auto drained() const noexcept -> bool {
-            return setup_.drained() &&
-                std::ranges::all_of(listeners_,[](auto const& l){return l->drained();}) &&
-                std::ranges::all_of(dynamic_active_,[](auto const& a){return a.listener->drained();}) &&
-                std::ranges::all_of(retired_dynamic_,[](auto const& r){return r.first->drained();});
+            auto const& g = *gen_;
+            return g.setup.drained() &&
+                std::ranges::all_of(g.listeners,[](auto const& l){return l->drained();}) &&
+                std::ranges::all_of(g.dynamic_active,[](auto const& a){return a.listener->drained();}) &&
+                std::ranges::all_of(g.retired_dynamic,[](auto const& r){return r.first->drained();});
         }
-        auto stop() noexcept -> void {
-            started_dns_config_.reset();
-            for (auto& listener:listeners_) listener->stop();
-            for (auto& item:dynamic_active_) item.listener->stop();
-            for (auto& item:retired_dynamic_) item.first->stop();
-            setup_.stop_begin();
-            if (owned_context_) {
-                dns::stop_tls_queries(context_);
-                dns::stop_https_queries(context_);
-                dns::stop_quic_queries(context_);
+        auto stop(std::size_t max_consecutive_errors = 64, std::size_t max_zero_progress = 400) noexcept -> bool {
+            if (!gen_) return true;
+            auto& g = *gen_;
+            g.started_dns_config.reset();
+            for (auto& listener:g.listeners) listener->stop();
+            for (auto& item:g.dynamic_active) item.listener->stop();
+            for (auto& item:g.retired_dynamic) item.first->stop();
+            g.setup.stop_begin();
+            if (g.owned_context) {
+                dns::stop_tls_queries(context_); dns::stop_https_queries(context_); dns::stop_quic_queries(context_);
             }
-            if (!listeners_.empty() || !dynamic_active_.empty() || !retired_dynamic_.empty() || !setup_.drained()) {
-                (void)drain_udp_stop_context(context_, bool(owned_context_), [&]() noexcept { return drained(); });
+            if (!g.listeners.empty() || !g.dynamic_active.empty() || !g.retired_dynamic.empty() || !g.setup.drained()) {
+                (void)drain_udp_stop_context(context_, bool(g.owned_context), [&]() noexcept { return drained(); },
+                    max_consecutive_errors, max_zero_progress);
             }
-            std::erase_if(dynamic_active_, [](auto const& item) noexcept { return item.listener->drained(); });
-            std::erase_if(retired_dynamic_, [](auto const& item) noexcept { return item.first->drained(); });
-            std::erase_if(listeners_, [](auto const& l) noexcept { return l->drained(); });
-            if (listeners_.empty() && dynamic_active_.empty() && retired_dynamic_.empty() && setup_.drained()) {
-                setup_.stop_end();
-                if (owned_context_) {
-                    try { context_.restart(); (void)context_.run(); } catch (...) {}
-                }
+            std::erase_if(g.dynamic_active, [](auto const& item) noexcept { return item.listener->drained(); });
+            std::erase_if(g.retired_dynamic, [](auto const& item) noexcept { return item.first->drained(); });
+            std::erase_if(g.listeners, [](auto const& l) noexcept { return l->drained(); });
+            if (g.listeners.empty() && g.dynamic_active.empty() && g.retired_dynamic.empty() && g.setup.drained()) {
+                g.setup.stop_end();
+                if (g.owned_context) { try { context_.restart(); (void)context_.run(); } catch (...) {} }
+                return true;
             }
+            return false;
         }
     };
     using UdpInbounds=BasicUdpInbounds<DefaultCacheSetup>;

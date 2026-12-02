@@ -64,8 +64,9 @@ export namespace tuic {
         std::uint64_t next_gen_ = 1, time_ = 0, auth_timeout_ns_ = 5'000'000'000ULL, auth_deadline_ns_ = 0;
         std::size_t active_count_ = 0, cursor_ = 0, pre_auth_rx_bytes_ = 0, deferred_conn_credit_ = 0, pre_auth_freed_bidi_ = 0, pre_auth_freed_uni_ = 0;
         bool handshake_ = false, authenticated_ = false, auth_failed_ = false, auth_flushed_ = false, stopping_ = false, joined_ = false, issue_tickets_ = false, tickets_issued_ = false;
-        std::int64_t auth_stream_id_ = -1;
-        std::deque<std::vector<std::uint8_t>> early_datagrams_{};
+        std::int64_t auth_stream_id_ = -1; std::deque<std::vector<std::uint8_t>> early_datagrams_{};
+        std::vector<std::int64_t> dataless_peer_resets_{};
+        static inline char credited_stream_sentinel_ = 0, dataless_reset_sentinel_ = 0;
         detail::EarlyDataState early_{};
         std::optional<std::size_t> auth_user_;
         std::uint16_t max_udp_payload_ = 0;
@@ -90,8 +91,19 @@ export namespace tuic {
             return err;
         }
         auto find(std::int64_t id) noexcept -> StreamState* { for (std::size_t i = 0; i < active_count_; ++i) if (auto& s = streams_[active_slots_[i]]; s->id == id) return s.get(); return nullptr; }
-        auto resolve(std::int64_t id, void* owner) noexcept -> StreamState* { auto* s = static_cast<StreamState*>(owner); return s && s->id == id ? s : find(id); }
-        auto clear_user_data(std::int64_t id) noexcept -> void { if (transport_ && transport_->native() && id >= 0) (void)ngtcp2::ngtcp2_conn_set_stream_user_data(transport_->native(), id, nullptr); }
+        auto resolve(std::int64_t id, void* owner) noexcept -> StreamState* {
+            if (owner == &credited_stream_sentinel_ || owner == &dataless_reset_sentinel_) return nullptr;
+            auto* s = static_cast<StreamState*>(owner); return s && s->id == id ? s : find(id);
+        }
+        auto set_user_data(std::int64_t id, void* ptr) noexcept -> void { if (transport_ && transport_->native() && id >= 0) (void)ngtcp2::ngtcp2_conn_set_stream_user_data(transport_->native(), id, ptr); }
+        auto clear_user_data(std::int64_t id) noexcept -> void { set_user_data(id, nullptr); }
+        auto is_peer_initiated(std::int64_t id) const noexcept -> bool { return id >= 0 && (server_ ? ((id & 1) == 0) : ((id & 1) == 1)); }
+        auto credit_peer_stream(bool uni) noexcept -> void {
+            if (!transport_ || !transport_->active()) return;
+            if (server_ && !authenticated_) { if (uni) ++pre_auth_freed_uni_; else ++pre_auth_freed_bidi_; }
+            else if (uni) ngtcp2::ngtcp2_conn_extend_max_streams_uni(transport_->native(), 1);
+            else ngtcp2::ngtcp2_conn_extend_max_streams_bidi(transport_->native(), 1);
+        }
         auto get(StreamHandle h) noexcept -> StreamState* { return (h.slot < Streams && streams_[h.slot] && !streams_[h.slot]->released && streams_[h.slot]->generation == h.generation) ? streams_[h.slot].get() : nullptr; }
         auto get(StreamHandle h) const noexcept -> StreamState const* { return (h.slot < Streams && streams_[h.slot] && !streams_[h.slot]->released && streams_[h.slot]->generation == h.generation) ? streams_[h.slot].get() : nullptr; }
         auto allocate_slot(std::int64_t id, bool uni, bool local, Phase phase) noexcept -> std::optional<StreamHandle> {
@@ -100,10 +112,8 @@ export namespace tuic {
                 auto gen = next_gen_++;
                 auto* raw = new (std::nothrow) StreamState(id, gen, static_cast<std::uint16_t>(i), uni, local, phase);
                 if (!raw) return {};
-                raw->active_pos = static_cast<std::uint16_t>(active_count_);
-                active_slots_[active_count_++] = static_cast<std::uint16_t>(i);
-                streams_[i].reset(raw);
-                return StreamHandle{static_cast<std::uint16_t>(i), gen};
+                raw->active_pos = static_cast<std::uint16_t>(active_count_); active_slots_[active_count_++] = static_cast<std::uint16_t>(i);
+                streams_[i].reset(raw); return StreamHandle{static_cast<std::uint16_t>(i), gen};
             }
             return {};
         }
@@ -115,21 +125,25 @@ export namespace tuic {
         }
         auto rebuild_active_slots() noexcept -> void {
             active_count_ = 0;
-            for (std::size_t i = 0; i < Streams; ++i) if (streams_[i]) {
-                streams_[i]->active_pos = static_cast<std::uint16_t>(active_count_); active_slots_[active_count_++] = static_cast<std::uint16_t>(i);
-            }
+            for (std::size_t i = 0; i < Streams; ++i) if (streams_[i]) { streams_[i]->active_pos = static_cast<std::uint16_t>(active_count_); active_slots_[active_count_++] = static_cast<std::uint16_t>(i); }
         }
         auto free_slot(std::unique_ptr<StreamState>& slot) noexcept -> void {
             if (!slot) return;
-            clear_user_data(slot->id); bool const peer = !slot->local, uni = slot->uni; release_raw_slot(slot->slot);
-            if (peer && transport_ && transport_->active()) {
-                if (server_ && !authenticated_) { if (uni) ++pre_auth_freed_uni_; else ++pre_auth_freed_bidi_; }
-                else if (uni) ngtcp2::ngtcp2_conn_extend_max_streams_uni(transport_->native(), 1);
-                else ngtcp2::ngtcp2_conn_extend_max_streams_bidi(transport_->native(), 1);
-            }
+            bool const peer = !slot->local, uni = slot->uni;
+            set_user_data(slot->id, peer ? &credited_stream_sentinel_ : nullptr); release_raw_slot(slot->slot);
+            if (peer) credit_peer_stream(uni);
         }
         friend struct detail::UniInput;
-        auto handle_uni_complete(StreamState& s) -> int { return detail::UniInput::handle_complete(*this, s); }
+        auto handle_uni_complete(StreamState& s) -> int {
+            bool const was_auth = authenticated_; auto err = detail::UniInput::handle_complete(*this, s);
+            if (!err && !was_auth && authenticated_ && transport_ && transport_->active())
+                for (std::size_t i = dataless_peer_resets_.size(); i > 0; ) {
+                    auto sid = dataless_peer_resets_[--i];
+                    if ((sid & 2) == 0) (void)ngtcp2::ngtcp2_conn_shutdown_stream(transport_->native(), 0, sid, 0);
+                    if (i > dataless_peer_resets_.size()) i = dataless_peer_resets_.size();
+                }
+            return err;
+        }
 
         auto process_packet_wire(std::span<std::uint8_t const> wire, bool over_stream) -> int {
             if (!authenticated_) {
@@ -152,25 +166,12 @@ export namespace tuic {
             return 0;
         }
 
-        auto flush_one_stream(StreamState& s, std::span<std::uint8_t> out, std::uint64_t now,
-            ngtcp2::ngtcp2_path* path, std::optional<std::size_t> budget) -> std::expected<std::size_t, int> {
-            return detail::UniInput::flush_one_stream(*this, s, out, now, path, budget);
-        }
-        auto flush_stream(std::span<std::uint8_t> out, std::uint64_t now, ngtcp2::ngtcp2_path* path)
-            -> std::expected<std::size_t, int> {
-            return detail::UniInput::flush_stream(*this, out, now, path);
-        }
-
+        auto flush_one_stream(StreamState& s, std::span<std::uint8_t> out, std::uint64_t now, ngtcp2::ngtcp2_path* path, std::optional<std::size_t> budget) -> std::expected<std::size_t, int> { return detail::UniInput::flush_one_stream(*this, s, out, now, path, budget); }
+        auto flush_stream(std::span<std::uint8_t> out, std::uint64_t now, ngtcp2::ngtcp2_path* path) -> std::expected<std::size_t, int> { return detail::UniInput::flush_stream(*this, out, now, path); }
     public:
-        Application(Tls& tls, Hooks& hooks, std::array<std::uint8_t, 16> uuid, std::string password)
-            : tls_(tls), hooks_(hooks), server_(false), client_uuid_(uuid), client_password_(std::move(password)) {}
-
-        Application(Tls& tls, Hooks& hooks, std::span<UserCredential const> users,
-                    detail::UserIndex const* user_index = nullptr)
-            : tls_(tls), hooks_(hooks), server_(true), server_users_(users), server_user_index_(user_index) {}
-
-        Application(Application const&) = delete;
-        auto operator=(Application const&) -> Application& = delete;
+        Application(Tls& tls, Hooks& hooks, std::array<std::uint8_t, 16> uuid, std::string password) : tls_(tls), hooks_(hooks), server_(false), client_uuid_(uuid), client_password_(std::move(password)) {}
+        Application(Tls& tls, Hooks& hooks, std::span<UserCredential const> users, detail::UserIndex const* user_index = nullptr) : tls_(tls), hooks_(hooks), server_(true), server_users_(users), server_user_index_(user_index) {}
+        Application(Application const&) = delete; auto operator=(Application const&) -> Application& = delete;
 
         auto attach(Transport& t) noexcept -> void { transport_ = &t; }
         auto time(std::uint64_t now) noexcept -> void { time_ = now; }
@@ -387,6 +388,13 @@ export namespace tuic {
             if (auto* s = resolve(id, owner)) {
                 s->peer_fin = true; s->phase = Phase::closed; clear_user_data(id);
                 if (s->uni || s->released || (!s->local && !s->accepted_connect)) free_slot(streams_[s->slot]);
+            } else if (owner != &credited_stream_sentinel_ && is_peer_initiated(id)) {
+                auto it = std::ranges::find(dataless_peer_resets_, id);
+                if (owner == &dataless_reset_sentinel_ || it != dataless_peer_resets_.end()) {
+                    if (it != dataless_peer_resets_.end()) dataless_peer_resets_.erase(it);
+                    set_user_data(id, &credited_stream_sentinel_);
+                    credit_peer_stream((id & 2) != 0);
+                }
             }
             signal(); return 0;
         }
@@ -405,6 +413,13 @@ export namespace tuic {
                     s->pending_connect = false;
                     if (transport_ && transport_->active() && (!server_ || authenticated_)) (void)ngtcp2::ngtcp2_conn_shutdown_stream(transport_->native(), 0, id, 0);
                 }
+            } else if (owner != &credited_stream_sentinel_ && is_peer_initiated(id)) {
+                if (owner != &dataless_reset_sentinel_ && !std::ranges::contains(dataless_peer_resets_, id)) {
+                    dataless_peer_resets_.push_back(id);
+                    set_user_data(id, &dataless_reset_sentinel_);
+                }
+                if ((id & 2) == 0 && transport_ && transport_->active() && (!server_ || authenticated_))
+                    (void)ngtcp2::ngtcp2_conn_shutdown_stream(transport_->native(), 0, id, 0);
             }
             signal(); return 0;
         }
@@ -439,6 +454,7 @@ export namespace tuic {
                 clear_user_data(entry->id); entry->phase = Phase::closed; entry->reset_flag = true;
                 if (entry->uni || entry->released || (!entry->local && !entry->accepted_connect)) release_raw_slot(sl);
             }
+            dataless_peer_resets_.clear();
             request_stop(); tls_.cancel();
         }
         auto add_connection_id(Transport&, ngtcp2::ngtcp2_cid const& id, ngtcp2::ngtcp2_stateless_reset_token const& tok) -> int {

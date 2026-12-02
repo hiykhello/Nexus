@@ -176,5 +176,58 @@ int main() {
         if (failed.load() != 0 || accepted.load() != kWorkers * kPerWorker ||
             dup.load() != kWorkers * 16 || fast.size() != kWorkers * kPerWorker) return 46;
     }
+    {
+        // P4B-M2: Backward steady_clock samples inside a published fast-clock window MUST be rejected
+        // on BOTH fast path (same wall second) and slow path (advanced wall second).
+        s::ReplayTable mono(16);
+        auto mk = [](std::uint8_t tag) { std::array<std::uint8_t, 16> x{}; x[0] = tag; x[15] = 0x77; return x; };
+        if (!mono.admit(mk(1), start + 10s, 2000)) return 47;
+        // Advances fast-clock HWM without taking clock_mutex_.
+        if (!mono.admit(mk(2), start + 10s + 500ms, 2000)) return 48;
+        // Same wall second, earlier steady_clock inside [10s, 12s) window -> MUST reject as time_reversed!
+        if (mono.admit(mk(3), start + 10s + 400ms, 2000).error() != s::ReplayError::time_reversed) return 49;
+        if (mono.admit(mk(4), start + 10s, 2000).error() != s::ReplayError::time_reversed) return 50;
+        // Different wall second (slow path) with steady_clock behind fast-path HWM -> MUST also reject!
+        if (mono.admit(mk(5), start + 10s + 450ms, 2001).error() != s::ReplayError::time_reversed) return 51;
+        // Equal or greater steady_clock still succeeds cleanly.
+        if (!mono.admit(mk(6), start + 10s + 500ms, 2000)) return 52;
+        if (!mono.admit(mk(7), start + 10s + 600ms, 2000)) return 53;
+        if (mono.size() != 4) return 54;
+    }
+    {
+        // P4B-M3: Shard-local batch reservations must drain across all shards with zero false ReplayError::full.
+        constexpr std::size_t kCap = 256;
+        s::ReplayTable table(kCap);
+        auto mk = [](std::uint8_t shard, std::uint16_t seq) {
+            std::array<std::uint8_t, 16> x{};
+            x[0] = shard; x[1] = static_cast<std::uint8_t>(seq >> 8); x[2] = static_cast<std::uint8_t>(seq);
+            return x;
+        };
+        // Repeatedly fill across single-shard then cross-shard patterns + concurrent refill/drain races.
+        for (int round = 0; round < 3; ++round) {
+            auto const t = start + std::chrono::seconds(round * 70);
+            auto const w = static_cast<std::uint64_t>(3000 + round * 70);
+            // Warm batch reservations on shard 0, then fill remaining capacity on shards 1..15.
+            if (!table.admit(mk(0, static_cast<std::uint16_t>(round * 1000)), t, w)) return 55;
+            std::atomic<std::size_t> ok{0}, full{0}, other{0};
+            std::latch gate(8);
+            std::vector<std::jthread> workers;
+            for (std::size_t tid = 0; tid < 8; ++tid) {
+                workers.emplace_back([&, tid] {
+                    gate.arrive_and_wait();
+                    for (std::size_t i = 0; i < 40; ++i) {
+                        auto shard = static_cast<std::uint8_t>(1 + ((tid * 7 + i) % 15));
+                        auto res = table.admit(mk(shard, static_cast<std::uint16_t>(round * 1000 + tid * 64 + i)), t, w);
+                        if (res) ok.fetch_add(1, std::memory_order_relaxed);
+                        else if (res.error() == s::ReplayError::full) full.fetch_add(1, std::memory_order_relaxed);
+                        else other.fetch_add(1, std::memory_order_relaxed);
+                    }
+                });
+            }
+            workers.clear();
+            if (other.load() != 0 || ok.load() != kCap - 1 || full.load() != 8 * 40 - (kCap - 1) || table.size() != kCap)
+                return 56;
+        }
+    }
     std::cout << "Shadowsocks 2022 replay table passed\n";
 }

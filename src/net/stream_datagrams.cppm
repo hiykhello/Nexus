@@ -79,7 +79,7 @@ export namespace net::stream_datagrams {
         FixedDatagramSlots<Slot,UdpEndpoint,fixed_slots> fixed;
         LazyReaders<0> readers;
         std::deque<Packet> pending; std::size_t pending_bytes=0;
-        bool resolving=false,canceled=false; Clock::time_point deadline{}; Slot* forwarding=nullptr;
+        bool resolving=false,sending=false,canceled=false; Clock::time_point deadline{}; Slot* forwarding=nullptr;
         capy::async_event pending_wake,space_wake,timeout_wake;
         Server(Session& owner,io::io_context& executor,Stream& stream,rules::RouteProgram const& rules,Resolver resolve,
             DatagramFraming format,ProxyAddress target={},std::optional<UdpEndpoint> peer={},OrderedRouter router={},
@@ -360,6 +360,8 @@ export namespace net::stream_datagrams {
                 if (state.pending.empty()) { auto [error]=co_await state.pending_wake.wait(); if (error) state.session.close(); continue; }
                 auto packet=std::move(state.pending.front()); state.pending.pop_front(); state.pending_bytes-=packet.payload.size();
                 state.space_wake.set();
+                state.sending=true;
+                struct SendingGuard { bool& flag; ~SendingGuard() noexcept { flag=false; } } sending_guard{state.sending};
                 co_await send(state,packet);
             }
         } catch (...) { state.session.close(); state.cancel(); throw; }

@@ -19,9 +19,13 @@ namespace {
         if (parse_cpu_list("4-6,2,5-7,0") != std::vector<unsigned>{0, 2, 4, 5, 6, 7}) return false;
         if (parse_cpu_list(" 0 - 2 , 5 \r\n") != std::vector<unsigned>{0, 1, 2, 5}) return false;
 
+        // Large & sparse CPU IDs above 4095 (up to 65535) must be accepted for >1024-CPU kernels.
+        if (parse_cpu_list("4096,8192-8195,65535") != std::vector<unsigned>{4096, 8192, 8193, 8194, 8195, 65535})
+            return false;
+
         // Invalid / empty inputs must cleanly return empty.
         for (std::string_view bad : {
-                 "", "   \n\t ", ",", "0,", ",1", "0,,2", "5-2", "0-1-2", "-1", "abc", "0-99999", "4096"}) {
+                 "", "   \n\t ", ",", "0,", ",1", "0,,2", "5-2", "0-1-2", "-1", "abc", "0-99999", "65536"}) {
             if (!parse_cpu_list(bad).empty()) return false;
         }
         return true;
@@ -45,6 +49,22 @@ namespace {
         std::vector<unsigned> const partial_primary{0, 2, 2, 4};
         std::vector<unsigned> const partial_expected{1, 2, 5, 3};
         if (order_physical_cores_first(partial_cpus, partial_primary) != partial_expected) return false;
+
+        // Strict pinning with PID salt must rotate physical-core groups BEFORE emitting SMT rounds,
+        // so 2 or 3 workers on uneven mask {1,2,3,5} NEVER select SMT siblings {2,3} while a core is free.
+        auto core_of = [](unsigned cpu) -> unsigned { return (cpu == 2 || cpu == 3) ? 2u : (cpu == 1 ? 0u : 4u); };
+        for (std::size_t wc : {std::size_t{2}, std::size_t{3}}) {
+            for (std::size_t salt = 0; salt < 32; ++salt) {
+                std::vector<unsigned> cores;
+                for (std::size_t w = 0; w < wc; ++w) {
+                    auto picked = platform::select_strict_cpu(partial_cpus, partial_primary, w, wc, salt);
+                    if (!picked) return false;
+                    auto c = core_of(*picked);
+                    if (std::ranges::contains(cores, c)) return false;
+                    cores.push_back(c);
+                }
+            }
+        }
         return true;
     }
 
