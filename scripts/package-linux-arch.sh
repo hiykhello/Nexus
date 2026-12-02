@@ -11,7 +11,7 @@ set -euo pipefail
 #     --client-bin <static-client-only-nexus> \
 #     --desktop-bin <nexus-desktop> \
 #     [--slint-lib <libslint_cpp.so>] \
-#     [--version 0.1.0] [--release 1] [--out-dir dist/arch] [--only both|core|desktop]
+#     [--version 0.1.0] [--release 1] [--arch x86_64|aarch64] [--out-dir dist/arch] [--only both|core|desktop]
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE_BIN=""
@@ -20,6 +20,7 @@ DESKTOP_BIN=""
 SLINT_LIB="${NEXUS_SLINT_LIB:-}"
 VERSION="${NEXUS_PKGVER:-0.1.0}"
 RELEASE="${NEXUS_PKGREL:-1}"
+ARCH=""
 OUT_DIR="$ROOT/target/release-packages/arch"
 ONLY="both"
 
@@ -44,6 +45,8 @@ while [ "$#" -gt 0 ]; do
         --version=*) VERSION="${1#*=}"; shift ;;
         --release) RELEASE="${2:?--release requires a value}"; shift 2 ;;
         --release=*) RELEASE="${1#*=}"; shift ;;
+        --arch) ARCH="${2:?--arch requires a value}"; shift 2 ;;
+        --arch=*) ARCH="${1#*=}"; shift ;;
         --out-dir) OUT_DIR="${2:?--out-dir requires a path}"; shift 2 ;;
         --out-dir=*) OUT_DIR="${1#*=}"; shift ;;
         --only) ONLY="${2:?--only requires both|core|desktop}"; shift 2 ;;
@@ -60,6 +63,13 @@ case "$ONLY" in
     both|core|desktop) ;;
     *) echo "error: --only must be both, core, or desktop" >&2; exit 2 ;;
 esac
+if [ -n "$ARCH" ]; then
+    case "$ARCH" in
+        x86_64|amd64) ARCH="x86_64" ;;
+        aarch64|arm64) ARCH="aarch64" ;;
+        *) echo "error: unsupported Arch Linux arch '$ARCH'" >&2; exit 2 ;;
+    esac
+fi
 
 command -v makepkg >/dev/null 2>&1 || { echo "error: makepkg not found (run on Arch Linux or archlinux:base-devel)" >&2; exit 1; }
 if [ "$ONLY" = "both" ] || [ "$ONLY" = "core" ]; then
@@ -96,7 +106,16 @@ cp "$ROOT/packaging/arch/PKGBUILD" "$WORK/pkg/PKGBUILD"
     export NEXUS_PKGREL="$RELEASE"
     export PKGDEST="$WORK/out"
     export PKGEXT=".pkg.tar.zst"
-    makepkg -f --noconfirm --nodeps
+    MAKEPKG_ARGS=(-f --noconfirm --nodeps)
+    if [ -n "$ARCH" ]; then
+        {
+            [ -r /etc/makepkg.conf ] && cat /etc/makepkg.conf
+            printf '\nCARCH="%s"\n' "$ARCH"
+        } > "$WORK/makepkg.conf"
+        MAKEPKG_ARGS+=(--config "$WORK/makepkg.conf")
+        export CARCH="$ARCH"
+    fi
+    makepkg "${MAKEPKG_ARGS[@]}"
 )
 
 CORE_PKG=""

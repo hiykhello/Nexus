@@ -253,10 +253,18 @@ if [ "$USE_PGO" -eq 0 ]; then
 else
     command -v python3 >/dev/null 2>&1 || { echo "error: python3 required for PGO training" >&2; exit 1; }
     if [ ! -d "$HOST_MCPP_HOME/registry/data/xpkgs/xim-x-llvm/23.1.6" ]; then
-        (cd "$PKG_DIR" && MCPP_HOME="$HOST_MCPP_HOME" mcpp fetch --profile "$PROFILE" >/dev/null || true)
+        if [ "$OFFLINE" -eq 1 ]; then
+            (cd "$PKG_DIR" && MCPP_HOME="$HOST_MCPP_HOME" mcpp --offline fetch --profile "$PROFILE" >/dev/null || true)
+        else
+            (cd "$PKG_DIR" && MCPP_HOME="$HOST_MCPP_HOME" mcpp fetch --profile "$PROFILE" >/dev/null || true)
+        fi
     fi
     PROFDATA_BIN="$(find_darwin_llvm_profdata)" || {
-        echo "error: llvm-profdata not found (install llvm@23.1.6 via mcpp or Xcode Command Line Tools)" >&2
+        if [ "$OFFLINE" -eq 1 ]; then
+            echo "error: llvm-profdata not found in offline cache or PATH (pre-fetch llvm@23.1.6 or install Xcode Command Line Tools)" >&2
+        else
+            echo "error: llvm-profdata not found (install llvm@23.1.6 via mcpp or Xcode Command Line Tools)" >&2
+        fi
         exit 1
     }
     PROFRAW_DIR="$WORK_DIR/profraw"

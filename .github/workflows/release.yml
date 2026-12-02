@@ -22,7 +22,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -44,14 +44,20 @@ jobs:
       tag: ${{ steps.ver.outputs.tag }}
     steps:
       - id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
             VER="${TAG#v}"
           else
-            VER="${{ inputs.version || '0.1.0' }}"
+            VER="${INPUT_VERSION:-0.1.0}"
             VER="${VER#v}"
             TAG="v${VER}"
+          fi
+          if [[ ! "$VER" =~ ^[0-9A-Za-z._+-]+$ ]]; then
+            echo "FAIL: invalid release version '$VER' (expected ^[0-9A-Za-z._+-]+$)" >&2
+            exit 1
           fi
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -112,8 +118,9 @@ jobs:
           install -m 0755 "$BIN_DIR/nexus-desktop" dist-linux-bins/nexus-desktop
           [ -f "$BIN_DIR/libslint_cpp.so" ] && install -m 0755 "$BIN_DIR/libslint_cpp.so" dist-linux-bins/libslint_cpp.so
       - name: Package dual .deb, .rpm, and .tar.gz Linux release artifacts
+        env:
+          VER: ${{ needs.resolve-version.outputs.version }}
         run: |
-          VER="${{ needs.resolve-version.outputs.version }}"
           SLINT_ARG=(); [ -f dist-linux-bins/libslint_cpp.so ] && SLINT_ARG=(--slint-lib dist-linux-bins/libslint_cpp.so)
           mkdir -p release-linux
           bash scripts/package-linux-deb.sh --core-bin dist-linux-bins/nexus --client-bin dist-linux-bins/nexus-client --desktop-bin dist-linux-bins/nexus-desktop "${SLINT_ARG[@]}" --version "$VER" --arch amd64 --out-dir release-linux/deb
@@ -153,8 +160,9 @@ jobs:
           name: release-linux-bins
           path: dist-linux-bins
       - name: Build & verify dual Arch .pkg.tar.zst packages
+        env:
+          VER: ${{ needs.resolve-version.outputs.version }}
         run: |
-          VER="${{ needs.resolve-version.outputs.version }}"
           chmod +x dist-linux-bins/nexus dist-linux-bins/nexus-client dist-linux-bins/nexus-desktop
           rm -rf /tmp/nexus-arch-rel "$GITHUB_WORKSPACE/release-arch"
           mkdir -p /tmp/nexus-arch-rel/out "$GITHUB_WORKSPACE/release-arch"
@@ -258,8 +266,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package Windows Core & Desktop zip bundles
         shell: pwsh
+        env:
+          VER: ${{ needs.resolve-version.outputs.version }}
         run: |
-          $ver = "${{ needs.resolve-version.outputs.version }}"
+          $ver = $env:VER
           $lineageMatch = Select-String -Path "target\desktop-win-mcpp.log" -Pattern '^Lineage:\s+(\S+)' | Select-Object -First 1
           if (-not $lineageMatch) { throw "Failed to extract desktop mcpp lineage from target\desktop-win-mcpp.log" }
           $lineage = $lineageMatch.Matches[0].Groups[1].Value
@@ -338,8 +348,9 @@ jobs:
           swift test --parallel
           swift build -c release --product NexusMenuBarApp
       - name: Package macOS Core tar.gz, Nexus.app.zip & DMG
+        env:
+          VER: ${{ needs.resolve-version.outputs.version }}
         run: |
-          VER="${{ needs.resolve-version.outputs.version }}"
           APP_BIN="$(cd apple && swift build -c release --show-bin-path)/NexusMenuBarApp"
           bash scripts/package-macos-release.sh \
             --app-bin "$APP_BIN" \
@@ -408,18 +419,43 @@ jobs:
           gradle-version: "9.9.2"
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-      - name: Bundle arm64-v8a core, test & assemble release APK
+      - name: Bundle arm64-v8a core, test, sign & verify release APK
         working-directory: android
         env:
           NEXUS_CORE_BIN: ${{ github.workspace }}/dist-android-core/nexus-arm64
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x "$NEXUS_CORE_BIN"
           gradle :core-bridge:testDebugUnitTest :app:testDebugUnitTest :app:assembleRelease --no-daemon
           mkdir -p ../release-android
-          APK="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
-          test -f "$APK"
-          cp "$APK" ../release-android/nexus-android-arm64-v8a.apk
-          ls -lh ../release-android/nexus-android-arm64-v8a.apk
+          RAW_APK="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
+          test -f "$RAW_APK"
+          OUT_APK="../release-android/nexus-android-arm64-v8a.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -n 1)"
+          test -n "$APKSIGNER" && test -x "$APKSIGNER"
+          BUILD_TOOLS="$(dirname "$APKSIGNER")"
+          if [ -z "${ANDROID_KEYSTORE_B64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ] || [ -z "${ANDROID_KEY_ALIAS:-}" ] || [ -z "${ANDROID_KEY_PASSWORD:-}" ]; then
+            echo "FAIL: Android release APK signing requires ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD secrets" >&2
+            exit 1
+          fi
+          KS_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/nexus-android-ks.XXXXXX.jks")"
+          ALIGNED_APK="$(mktemp "${RUNNER_TEMP:-/tmp}/nexus-android-aligned.XXXXXX.apk")"
+          trap 'rm -f "$KS_FILE" "$ALIGNED_APK"' EXIT
+          chmod 600 "$KS_FILE"
+          printf '%s' "$ANDROID_KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$KS_FILE"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" "$ALIGNED_APK"
+          "$APKSIGNER" sign \
+            --ks "$KS_FILE" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$OUT_APK" \
+            "$ALIGNED_APK"
+          "$APKSIGNER" verify --verbose "$OUT_APK"
+          ls -lh "$OUT_APK"
       - name: Upload Android release APK
         uses: actions/upload-artifact@v7
         with:
@@ -457,6 +493,8 @@ jobs:
 
   publish-release:
     name: Generate SHA256SUMS & Publish Release
+    permissions:
+      contents: write
     needs:
       - resolve-version
       - linux-x86_64-pgo-and-gui
@@ -490,11 +528,13 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve-version.outputs.tag }}
+          IS_DRAFT: ${{ inputs.draft }}
         run: |
-          TAG="${{ needs.resolve-version.outputs.tag }}"
-          DRAFT_FLAG=""
-          if [ "${{ inputs.draft }}" = "true" ]; then
-            DRAFT_FLAG="--draft"
+          DRAFT_ARGS=()
+          if [ "${IS_DRAFT}" = "true" ]; then
+            DRAFT_ARGS=(--draft)
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-final/* --clobber
@@ -502,5 +542,5 @@ jobs:
             gh release create "$TAG" release-final/* \
               --title "Nexus ${TAG}" \
               --generate-notes \
-              $DRAFT_FLAG
+              "${DRAFT_ARGS[@]}"
           fi

@@ -95,6 +95,7 @@ void configure_linux_pack_formats() {
         .arg("--core-bin").arg("${mcpp.stage_dir}/bin/nexus")
         .arg("--version").arg(clean_ver.c_str())
         .arg("--release").arg(rel.c_str())
+        .arg("--arch").arg(linux_arch.c_str())
         .arg("--out-dir").arg(out_base.c_str());
     a.output(artifact.c_str());
     a.submit();

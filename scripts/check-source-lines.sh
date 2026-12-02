@@ -7,7 +7,11 @@ if ! command -v rg >/dev/null 2>&1; then
 fi
 
 # Explicit, reviewed exceptions are listed here and in docs/development/file-sizes.md.
-declare -A exceptions=()
+exception_reason() {
+    case "$1" in
+        *) return 1 ;;
+    esac
+}
 failed=0
 checked=0
 
@@ -15,8 +19,8 @@ while IFS= read -r -d '' path; do
     checked=$((checked + 1))
     lines=$(awk 'END { print NR }' "$path")
     if (( lines > 500 )); then
-        if [[ -n ${exceptions["$path"]:-} ]]; then
-            printf 'EXEMPT %s: %s lines (%s)\n' "$path" "$lines" "${exceptions["$path"]}"
+        if reason="$(exception_reason "$path")"; then
+            printf 'EXEMPT %s: %s lines (%s)\n' "$path" "$lines" "$reason"
         else
             printf 'FAIL %s: %s lines (maximum 500)\n' "$path" "$lines" >&2
             failed=1

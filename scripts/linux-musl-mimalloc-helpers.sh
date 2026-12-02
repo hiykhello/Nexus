@@ -95,7 +95,7 @@ prepare_client_only_musl_pkg() {
     local stage_pkg="$stage_root/mcpp/linux-musl-mimalloc"
     local src_pkg="$root_dir/mcpp/linux-musl-mimalloc"
 
-    mkdir -p "$stage_pkg" || return 1
+    mkdir -p "$stage_root/mcpp" "$stage_pkg" || return 1
     local entry bn
     for entry in "$root_dir"/*; do
         [ -e "$entry" ] || continue
@@ -103,6 +103,11 @@ prepare_client_only_musl_pkg() {
         case "$bn" in mcpp|target) continue ;; esac
         ln -s "$entry" "$stage_root/$bn" || return 1
     done
+    [ -f "$root_dir/mcpp/pgo-plugin/mcpp.toml" ] || {
+        echo "error: missing $root_dir/mcpp/pgo-plugin/mcpp.toml" >&2
+        return 1
+    }
+    ln -s "$root_dir/mcpp/pgo-plugin" "$stage_root/mcpp/pgo-plugin" || return 1
     cp -a "$src_pkg/mimalloc-dep" "$stage_pkg/mimalloc-dep" || return 1
     rm -rf "$stage_pkg/mimalloc-dep/target" || return 1
     cp "$src_pkg/build.mcpp" "$stage_pkg/build.mcpp" || return 1
@@ -230,7 +235,9 @@ EOF
         fi
         (
             cd "$stage_dir/mcpp/linux-musl-mimalloc"
-            MCPP_HOME="$host_home" mcpp --locked fetch --profile "$PROFILE"
+            local fetch_flags=(--locked)
+            [ "${OFFLINE:-0}" -eq 1 ] && fetch_flags=(--offline "${fetch_flags[@]}")
+            MCPP_HOME="$host_home" mcpp "${fetch_flags[@]}" fetch --profile "$PROFILE"
         )
         rm -rf "$xpkg_cache/.mcpp" "$xpkg_cache/.lock-stamp"
         mkdir -p "$xpkg_cache"

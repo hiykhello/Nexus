@@ -197,7 +197,7 @@ Architecture: ${DEB_ARCH}
 Installed-Size: ${INSTALLED_KB}
 Maintainer: Nexus Contributors <noreply@github.com>
 Homepage: https://github.com/hiykhello/Nexus
-Depends: libc6 (>= 2.31), libstdc++6, libfontconfig1, libfreetype6, libxkbcommon0
+Depends: libc6 (>= 2.35), libstdc++6, libfontconfig1, libfreetype6, libxkbcommon0
 Recommends: ca-certificates, libgl1 | libegl1
 Description: Nexus Desktop GUI client with bundled private core
  Native Slint desktop controller for Nexus with a private static client-only

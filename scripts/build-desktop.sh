@@ -64,6 +64,7 @@ if [ "$BUILD_UI" = "ON" ] || [ "$BUILD_UI" = "1" ] || [ "$BUILD_UI" = "true" ]; 
     fi
 
     mkdir -p "$OUT_DIR"
+    OUT_DIR="$(cd "$OUT_DIR" && pwd)"
     BUILD_LOG="$OUT_DIR/mcpp-desktop-build.log"
     (
         set -o pipefail

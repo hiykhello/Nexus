@@ -127,10 +127,15 @@ build() {
 _verify_core_elf() {
     local bin="$1"
     local help_out elf_hdr elf_phdr elf_dyn elf_syms stack_line stack_memsiz stack_flg
+    local host_arch target_arch
 
-    help_out="$(LLVM_PROFILE_FILE=/dev/null "$bin" --help)"
-    grep -q 'usage: nexus' <<< "$help_out"
-    LLVM_PROFILE_FILE=/dev/null "$bin" --version --json >/dev/null
+    host_arch="$(uname -m)"
+    target_arch="${CARCH:-$host_arch}"
+    if [[ "$target_arch" == "$host_arch" ]]; then
+        help_out="$(LLVM_PROFILE_FILE=/dev/null "$bin" --help)"
+        grep -q 'usage: nexus' <<< "$help_out"
+        LLVM_PROFILE_FILE=/dev/null "$bin" --version --json >/dev/null
+    fi
 
     elf_hdr="$(LC_ALL=C readelf -h "$bin")"
     elf_phdr="$(LC_ALL=C readelf -lW "$bin")"

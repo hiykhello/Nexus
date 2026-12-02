@@ -153,8 +153,19 @@ try {
         Invoke-McppWindowsBuild $pkgDir $Out "none" "" (Join-Path $workRoot "mcpp-build.log")
     } else {
         if (-not (Test-Path (Join-Path $origReg "data\xpkgs\xim-x-llvm\23.1.6") -PathType Container)) {
+            $fetchArgs = if ($Offline) { @("--offline", "fetch", "--profile", $Profile) } else { @("fetch", "--profile", $Profile) }
+            $prevHome = $env:MCPP_HOME
             Push-Location $pkgDir
-            try { $env:MCPP_HOME = $McppHome; & mcpp fetch --profile $Profile | Out-Null } finally { Pop-Location }
+            try {
+                $env:MCPP_HOME = $McppHome
+                & mcpp @fetchArgs | Out-Null
+                if ($LASTEXITCODE -ne 0 -and -not $Offline) {
+                    throw "mcpp fetch failed with exit code $LASTEXITCODE"
+                }
+            } finally {
+                Pop-Location
+                $env:MCPP_HOME = $prevHome
+            }
         }
         $profdataBin = Find-LlvmProfdata $origReg
         $profrawDir = Join-Path $workRoot "profraw"
