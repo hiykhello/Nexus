@@ -82,6 +82,7 @@ export namespace net {
 
         auto close() noexcept -> void {
             if (layered_) layered_->close();
+            erased_.view = {};
             udp_.close();
         }
 

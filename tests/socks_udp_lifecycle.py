@@ -5,6 +5,7 @@ import pathlib
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -70,7 +71,15 @@ server = str(pathlib.Path(sys.argv[1]).resolve())
 with socket.socket() as reserve:
     reserve.bind(('127.0.0.1', 0))
     port = reserve.getsockname()[1]
-proc = subprocess.Popen([server, 'run', str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+tmpdir = tempfile.TemporaryDirectory(prefix='nexus-socks-udp-')
+cfg = pathlib.Path(tmpdir.name) / 'proxy.kdl'
+cfg.write_text(
+    f'schema-version 1\nrole "client"\n'
+    f'inbounds {{ inbound "s" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}; }}\n'
+    f'outbounds {{ outbound "direct" type="direct"; }}\n'
+    f'routing {{ final "direct"; }}\n'
+)
+proc = subprocess.Popen([server, 'run', '-c', str(cfg)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 try:
     deadline = time.monotonic() + 8
     while True:
@@ -135,3 +144,4 @@ finally:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+    tmpdir.cleanup()

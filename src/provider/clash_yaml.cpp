@@ -34,10 +34,15 @@ namespace provider::detail {
             ParsedProxy p{};
             p.host = srv->as_str();
             p.port = static_cast<std::uint16_t>(*port);
-            p.tag = sanitize_tag(item.get("name") ? item.get("name")->as_str() : std::string{}, kind + "-" + p.host);
+            auto raw_name = item.get("name") ? clean_display_name(item.get("name")->as_str()) : std::string{};
+            p.tag = sanitize_tag(raw_name, kind + "-" + p.host);
+            p.display_name = raw_name.empty() ? p.tag : raw_name;
             if (auto* v = item.get("udp")) p.udp = v->as_bool(true);
             if (auto* v = item.get("udp-over-tcp")) p.uot = v->as_bool(false);
-            if (auto* v = item.get("dialer-proxy")) p.detour = sanitize_tag(v->as_str(), {});
+            if (auto* v = item.get("dialer-proxy")) {
+                p.detour_raw = clean_display_name(v->as_str());
+                p.detour = sanitize_tag(p.detour_raw, {});
+            }
             if (auto* v = item.get("skip-cert-verify")) p.skip_cert_verify = v->as_bool(false);
             if (auto* v = item.get("client-fingerprint")) p.fingerprint = v->as_str();
             else if (auto* v2 = item.get("fingerprint")) p.fingerprint = v2->as_str();
@@ -200,18 +205,22 @@ namespace provider::detail {
         if (auto* pgs = root->get("proxy-groups"); pgs && pgs->kind == YamlVal::Kind::arr_v) {
             for (auto const& item : pgs->arr) {
                 auto* nv = item.get("name");
-                if (!nv || nv->as_str().empty()) continue;
+                if (!nv) continue;
+                auto raw_gname = clean_display_name(nv->as_str());
+                if (raw_gname.empty()) continue;
                 ParsedGroup g{};
-                g.name = sanitize_tag(nv->as_str(), "group");
+                g.display_name = raw_gname;
+                auto gl = lower_ascii(raw_gname);
+                g.name = (gl == "direct" || gl == "block") ? (gl + "-group") : raw_gname;
                 auto t = lower_ascii(item.get("type") ? item.get("type")->as_str() : std::string("select"));
                 g.type = (t == "select") ? "selector" : (t == "url-test" || t == "fallback" || t == "load-balance") ? t : "selector";
                 if (auto* pr = item.get("proxies"); pr && pr->kind == YamlVal::Kind::arr_v) {
                     for (auto const& m : pr->arr) {
-                        auto s = m.as_str();
+                        auto s = clean_display_name(m.as_str());
                         auto l = lower_ascii(s);
                         if (l == "direct") g.members.push_back("direct");
-                        else if (l == "reject") g.members.push_back("block");
-                        else if (!s.empty()) g.members.push_back(sanitize_tag(s, {}));
+                        else if (l == "reject" || l == "reject-drop" || l == "block") g.members.push_back("block");
+                        else if (!s.empty()) g.members.push_back(std::move(s));
                     }
                 }
                 if (auto* us = item.get("use"); us && us->kind == YamlVal::Kind::arr_v) {
@@ -224,11 +233,54 @@ namespace provider::detail {
                     auto ms = sec <= 0 ? std::int64_t{500} : (sec >= 3600 ? std::int64_t{3600000} : sec * 1000);
                     g.interval_ms = static_cast<std::uint32_t>(std::clamp<std::int64_t>(ms, 500, 3600000));
                 }
+                if (auto* to = item.get("timeout"); to && to->as_int())
+                    g.timeout_ms = static_cast<std::uint32_t>(std::clamp<std::int64_t>(*to->as_int(), 100, 10000));
                 if (auto* tl = item.get("tolerance"); tl && tl->as_int())
                     g.tolerance_ms = static_cast<std::uint32_t>(std::clamp<std::int64_t>(*tl->as_int(), 0, 10000));
                 doc.groups.push_back(std::move(g));
             }
         }
+        if (auto* rps = root->get("rule-providers"); rps && rps->kind == YamlVal::Kind::map_v) {
+            for (auto const& [k, v] : rps->map) {
+                if (v.kind != YamlVal::Kind::map_v) continue;
+                auto tag = sanitize_tag(k, {});
+                if (tag.empty()) continue;
+                ParsedRuleSet rs{};
+                rs.tag = tag;
+                auto t = lower_ascii(v.get("type") ? v.get("type")->as_str() : std::string("http"));
+                rs.source_type = (t == "file" || t == "local") ? "local" : "remote";
+                auto beh = lower_ascii(v.get("behavior") ? v.get("behavior")->as_str() : std::string("classical"));
+                auto fmt = lower_ascii(v.get("format") ? v.get("format")->as_str() : std::string{});
+                if (fmt == "srs" || fmt == "nxmm" || fmt == "json" || fmt == "kdl" || fmt == "beve" ||
+                    fmt == "domain-list" || fmt == "ipcidr-list" || fmt == "classical" || fmt == "adguard") {
+                    rs.format = fmt;
+                } else if (fmt == "mrs") {
+                    doc.warnings.push_back("Clash rule-provider '" + tag + "' uses unsupported mrs format");
+                    rs.format = "mrs";
+                } else if (beh == "domain") {
+                    rs.format = "domain-list";
+                } else if (beh == "ipcidr") {
+                    rs.format = "ipcidr-list";
+                } else {
+                    rs.format = "classical";
+                }
+                if (auto* u = v.get("url")) rs.url = std::string(trim(u->as_str()));
+                if (auto* p = v.get("path")) rs.path = std::string(trim(p->as_str()));
+                if (auto* iv = v.get("interval"); iv && iv->as_int()) {
+                    auto sec = *iv->as_int();
+                    auto ms = sec <= 0 ? std::int64_t{60000} : (sec >= 86400 ? std::int64_t{86400000} : sec * 1000);
+                    rs.update_interval_ms = static_cast<std::uint32_t>(std::clamp<std::int64_t>(ms, 1000, 86400000));
+                }
+                doc.rule_sets.push_back(std::move(rs));
+            }
+        }
+        auto map_clash_target = [](std::string_view raw) -> std::pair<std::string, std::string> {
+            auto clean = clean_display_name(raw);
+            auto l = lower_ascii(clean);
+            if (l == "direct") return {"direct", "direct"};
+            if (l == "reject" || l == "reject-drop" || l == "block") return {"block", "block"};
+            return {clean.empty() ? std::string("direct") : clean, clean.empty() ? std::string("direct") : clean};
+        };
         if (auto* rls = root->get("rules"); rls && rls->kind == YamlVal::Kind::arr_v) {
             for (auto const& r : rls->arr) {
                 auto line = r.as_str();
@@ -237,29 +289,58 @@ namespace provider::detail {
                 auto kind = lower_ascii(trim(std::string_view(line).substr(0, c1)));
                 auto rest = std::string_view(line).substr(c1 + 1);
                 if (kind == "match" || kind == "final") {
-                    auto dl = lower_ascii(trim(rest));
-                    doc.default_outbound = dl == "direct" ? "direct" : sanitize_tag(rest, "direct");
+                    auto raw_t = trim(rest);
+                    if (auto ce = raw_t.find(','); ce != std::string_view::npos) raw_t = trim(raw_t.substr(0, ce));
+                    auto [tgt, tgt_raw] = map_clash_target(raw_t);
+                    doc.default_outbound = std::move(tgt);
+                    doc.default_outbound_raw = std::move(tgt_raw);
                     continue;
                 }
-                auto c2 = rest.find(',');
-                if (c2 == std::string::npos) continue;
-                auto val = std::string(trim(rest.substr(0, c2)));
-                auto rem = trim(rest.substr(c2 + 1));
-                if (auto c3 = rem.find(','); c3 != std::string_view::npos) rem = trim(rem.substr(0, c3));
-                auto tl = lower_ascii(rem);
-                auto target = tl == "direct" ? std::string("direct") : tl == "reject" ? std::string("block") : sanitize_tag(rem, "direct");
+                std::string val;
+                std::string_view rem;
+                if (kind == "domain-regex") {
+                    auto work = trim(rest);
+                    auto last_c = work.rfind(',');
+                    if (last_c == std::string_view::npos) continue;
+                    auto tail = trim(work.substr(last_c + 1));
+                    if (lower_ascii(tail) == "no-resolve") {
+                        work = trim(work.substr(0, last_c));
+                        last_c = work.rfind(',');
+                        if (last_c == std::string_view::npos) continue;
+                        tail = trim(work.substr(last_c + 1));
+                    }
+                    val = std::string(trim(work.substr(0, last_c)));
+                    rem = tail;
+                } else {
+                    auto c2 = rest.find(',');
+                    if (c2 == std::string_view::npos) continue;
+                    val = std::string(trim(rest.substr(0, c2)));
+                    rem = trim(rest.substr(c2 + 1));
+                    if (auto c3 = rem.find(','); c3 != std::string_view::npos) rem = trim(rem.substr(0, c3));
+                }
+                if (val.empty()) continue;
+                auto [target, target_raw] = map_clash_target(rem);
                 std::string k;
                 if (kind == "domain") k = "domain";
                 else if (kind == "domain-suffix") k = "domain-suffix";
                 else if (kind == "domain-keyword") k = "domain-keyword";
+                else if (kind == "domain-regex") k = "domain-regex";
+                else if (kind == "domain-wildcard") k = "domain-wildcard";
                 else if (kind == "ip-cidr" || kind == "ip-cidr6") k = "ip-cidr";
                 else if (kind == "src-ip-cidr") k = "source-ip-cidr";
+                else if (kind == "geoip") { k = "geoip"; val = lower_ascii(val); }
+                else if (kind == "geosite") { k = "geosite"; val = lower_ascii(val); }
                 else if (kind == "dst-port") k = "port";
                 else if (kind == "src-port") k = "source-port";
                 else if (kind == "process-name") k = "process-name";
+                else if (kind == "process-path") k = "process-path";
+                else if (kind == "process-path-regex") k = "process-path-regex";
                 else if (kind == "network") k = "network";
                 else if (kind == "rule-set") k = "rule-set";
-                if (!k.empty()) doc.rules.push_back({std::move(k), std::move(val), std::move(target), false});
+                if (!k.empty()) {
+                    ParsedRule rule{k, val, target, false, std::move(target_raw), {{k, {val}}}};
+                    doc.rules.push_back(std::move(rule));
+                }
             }
         }
         if (doc.proxies.empty() && doc.groups.empty() && !doc.warnings.empty())

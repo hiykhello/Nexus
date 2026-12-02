@@ -206,11 +206,7 @@ auto NamedHttpClient::create(config::Config config,std::string_view name,std::st
         if (!impl->server->prepare_routing(1) || !impl->server->activate_context())
             return std::unexpected("cannot start HTTP outbound context");
     } else {
-#if BOOST_COROSIO_HAVE_LIBURING
-        impl->direct.emplace(io::uring);
-#else
-        impl->direct.emplace();
-#endif
+        io::emplace_io_context(impl->direct, io::should_use_uring());
     }
     return std::unique_ptr<NamedHttpClient>(new NamedHttpClient(std::move(impl)));
 }

@@ -70,6 +70,45 @@ namespace {
         auto no_auto_plan = plan_cross_platform_tun_routes(no_auto_in);
         require(no_auto_plan.has_value() && required_tun_excludes(*no_auto_plan).empty(),
             "no capture routes means no required exclude routes");
+
+        // Family-scoped route includes keep default split routes for the unrestricted IP family.
+        TunRoutePlanInput v4_inc_dual{
+            .inet4 = cidr("172.19.0.1/30"),
+            .inet6 = cidr("fdfe:dcba:9876::1/126"),
+            .mtu = 1500,
+            .auto_route = true,
+            .includes = {cidr("198.18.0.0/15")},
+        };
+        auto v4_dual_plan = plan_cross_platform_tun_routes(v4_inc_dual);
+        require(v4_dual_plan.has_value() && v4_dual_plan->routes.size() == 3 &&
+                std::ranges::contains(v4_dual_plan->routes, cidr("198.18.0.0/15")) &&
+                std::ranges::contains(v4_dual_plan->routes, TunCidr{6, {0}, 1}) &&
+                std::ranges::contains(v4_dual_plan->routes, TunCidr{6, {0x80}, 1}),
+            "IPv4-only includes preserve IPv6 default split routes");
+
+        TunRoutePlanInput v6_inc_dual{
+            .inet4 = cidr("172.19.0.1/30"),
+            .inet6 = cidr("fdfe:dcba:9876::1/126"),
+            .mtu = 1500,
+            .auto_route = true,
+            .includes = {cidr("2001:db8::/32")},
+        };
+        auto v6_dual_plan = plan_cross_platform_tun_routes(v6_inc_dual);
+        require(v6_dual_plan.has_value() && v6_dual_plan->routes.size() == 3 &&
+                std::ranges::contains(v6_dual_plan->routes, cidr("2001:db8::/32")) &&
+                std::ranges::contains(v6_dual_plan->routes, TunCidr{4, {0}, 1}) &&
+                std::ranges::contains(v6_dual_plan->routes, TunCidr{4, {128}, 1}),
+            "IPv6-only includes preserve IPv4 default split routes");
+
+        require(!parse_tun_cidr("0.0.0.0/0").has_value() && parse_tun_cidr("0.0.0.0/0", true).has_value(),
+            "parse_tun_cidr only accepts /0 when allow_zero=true");
+        auto z_plan = plan_cross_platform_tun_routes({.inet4 = cidr("172.19.0.1/30"), .mtu = 1500, .auto_route = true,
+            .includes = {*parse_tun_cidr("0.0.0.0/0", true)}});
+        require(z_plan && z_plan->routes.size() == 2 && std::ranges::contains(z_plan->routes, TunCidr{4, {0}, 1}) &&
+                std::ranges::contains(z_plan->routes, TunCidr{4, {128}, 1}), "/0 include splits to /1 routes");
+        auto exc_dom = plan_cross_platform_tun_routes({.inet4 = cidr("172.19.0.1/30"), .mtu = 1500, .auto_route = true,
+            .includes = {cidr("10.1.2.0/24")}, .excludes = {cidr("10.0.0.0/8")}});
+        require(exc_dom && exc_dom->routes.empty(), "exclude covering more-specific include yields empty routes, not default");
     }
 
     auto test_tun_apply_rollback_and_ordering() -> void {

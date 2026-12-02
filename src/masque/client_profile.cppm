@@ -25,16 +25,16 @@ export namespace masque {
         std::string bearer_header_;
         hysteria2::TransportOptions options_;
         tls::Fingerprint fingerprint_ = tls::Fingerprint::native;
+        std::optional<tls::PinnedSpki> remote_public_key_spki_;
 #ifdef NEXUS_QUIC_RESUMPTION
         std::shared_ptr<HttpTicketCache> tickets_;
-        std::vector<std::span<std::uint8_t const>> anchors_;
         std::optional<platform::IpAddress> ip_identity_;
-
 #endif
 
         ClientProfile(tls::ClientProfile tls, std::string authority, std::string bearer_header,
                       hysteria2::TransportOptions opts,tls::Fingerprint fp,
-                      std::shared_ptr<HttpTicketCache> tickets={});
+                      std::shared_ptr<HttpTicketCache> tickets={},
+                      std::optional<tls::PinnedSpki> remote_public_key_spki={});
 
     public:
         ~ClientProfile();
@@ -66,7 +66,8 @@ export namespace masque {
             bool hybrid_only = false,
             hysteria2::TransportOptions options = {},
             tls::Fingerprint fingerprint = tls::Fingerprint::native,
-            std::span<std::array<std::uint8_t,32> const> pins = {}) -> std::expected<std::unique_ptr<ClientProfile>, std::string>;
+            std::span<std::array<std::uint8_t,32> const> pins = {},
+            std::span<std::uint8_t const> remote_public_key_spki = {}) -> std::expected<std::unique_ptr<ClientProfile>, std::string>;
 
         static auto for_http(tls::ClientProfile const& tls, std::string_view authority,
                              hysteria2::TransportOptions options,
@@ -79,6 +80,13 @@ export namespace masque {
         auto authority() const noexcept -> std::string_view { return authority_; }
         auto authorization() const noexcept -> std::string_view { return bearer_header_; }
         auto transport() const noexcept -> hysteria2::TransportOptions const& { return options_; }
+        [[nodiscard]] auto resumption_enabled() const noexcept -> bool {
+#ifdef NEXUS_QUIC_RESUMPTION
+            return static_cast<bool>(tickets_) && tls_.certificate_pins.empty() && !remote_public_key_spki_;
+#else
+            return false;
+#endif
+        }
     };
 
 }

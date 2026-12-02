@@ -28,16 +28,16 @@ namespace tls {
         }
     }
 
-    Tls12Client::Tls12Client(ClientHello&& offer,std::vector<crypto::Bytes> anchors,crypto::Bytes name,
+    Tls12Client::Tls12Client(ClientHello&& offer,SharedTrustAnchors anchors,crypto::Bytes name,
         PeerNameKind kind,std::int64_t time,HandshakeDecoder&& messages)
         : offer_(std::move(offer)),anchors_(std::move(anchors)),name_(std::move(name)),kind_(kind),
           verification_time_(time),messages_(std::move(messages)) {}
 
     auto Tls12Client::create(std::optional<std::string_view> server_name,std::span<std::string_view const> alpn,
-        std::vector<crypto::Bytes> anchors,crypto::Bytes name,PeerNameKind kind,std::int64_t time)
+        SharedTrustAnchors anchors,crypto::Bytes name,PeerNameKind kind,std::int64_t time)
         -> std::expected<Tls12Client,Tls12ClientError> {
         auto hello=make_client_hello(server_name,alpn,groups);
-        if (!hello || anchors.empty() || name.empty()) return std::unexpected(Error::protocol);
+        if (!hello || !anchors || !anchors->valid_limits || name.empty()) return std::unexpected(Error::protocol);
         hello->cipher_suites={0xc02b,0xc02f,0xc02c,0xc030,0x00ff};
         std::erase_if(hello->extensions,[](Extension const& ext) {return ext.type==43 || ext.type==51;});
         for (auto& extension:hello->extensions) if (extension.type==13) {
@@ -52,12 +52,25 @@ namespace tls {
         return from_offer(std::move(*hello),std::move(anchors),std::move(name),kind,time);
     }
 
-    auto Tls12Client::from_offer(ClientHello offer,std::vector<crypto::Bytes> anchors,crypto::Bytes name,
+    auto Tls12Client::create(std::optional<std::string_view> server_name,std::span<std::string_view const> alpn,
+        std::vector<crypto::Bytes> anchors,crypto::Bytes name,PeerNameKind kind,std::int64_t time)
+        -> std::expected<Tls12Client,Tls12ClientError> {
+        if (anchors.empty()) return std::unexpected(Error::protocol);
+        return create(server_name,alpn,make_shared_trust_anchors(std::move(anchors)),std::move(name),kind,time);
+    }
+
+    auto Tls12Client::from_offer(ClientHello offer,SharedTrustAnchors anchors,crypto::Bytes name,
         PeerNameKind kind,std::int64_t time) -> std::expected<Tls12Client,Tls12ClientError> {
-        if (anchors.empty() || name.empty()) return std::unexpected(Error::protocol);
+        if (!anchors || !anchors->valid_limits || name.empty()) return std::unexpected(Error::protocol);
         auto decoder=HandshakeDecoder::create(handshake_limit);
         if (!decoder) return std::unexpected(Error::protocol);
         return Tls12Client(std::move(offer),std::move(anchors),std::move(name),kind,time,std::move(*decoder));
+    }
+
+    auto Tls12Client::from_offer(ClientHello offer,std::vector<crypto::Bytes> anchors,crypto::Bytes name,
+        PeerNameKind kind,std::int64_t time) -> std::expected<Tls12Client,Tls12ClientError> {
+        if (anchors.empty()) return std::unexpected(Error::protocol);
+        return from_offer(std::move(offer),make_shared_trust_anchors(std::move(anchors)),std::move(name),kind,time);
     }
 
     auto Tls12Client::initial_record() const -> std::expected<crypto::Bytes,Tls12ClientError> {

@@ -1,7 +1,7 @@
 module tls.client_handshake;
 import std;
 namespace tls {
-    ClientHandshake::ClientHandshake(ClientFlight&& f, HandshakeDecoder&& d, std::vector<crypto::Bytes>&& a,
+    ClientHandshake::ClientHandshake(ClientFlight&& f, HandshakeDecoder&& d, SharedTrustAnchors a,
         crypto::Bytes&& n, PeerNameKind k, std::int64_t time) noexcept
         : flight_(std::move(f)), decoder_(std::move(d)), anchors_(std::move(a)), name_(std::move(n)), kind_(k), time_(time) {}
     ClientHandshake::ClientHandshake(ClientHandshake&& o) noexcept
@@ -12,18 +12,26 @@ namespace tls {
             anchors_=std::move(o.anchors_); name_=std::move(o.name_); kind_=o.kind_; time_=o.time_;pins_=std::move(o.pins_); negotiated_=std::move(o.negotiated_); verifier_=std::move(o.verifier_); o.state_=State::failed; }
         return *this;
     }
+    auto ClientHandshake::setup(ClientFlight&& flight, SharedTrustAnchors anchors,
+        PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t time) -> std::expected<ClientHandshake,ClientHandshakeError> {
+        if (!anchors || !anchors->valid_limits || name.empty() || name.size()>253 ||
+            (kind!=PeerNameKind::dns && kind!=PeerNameKind::ip) || (kind==PeerNameKind::ip && name.size()!=4 && name.size()!=16))
+            return std::unexpected(ClientHandshakeError::invalid_configuration);
+        auto decoder=HandshakeDecoder::create(4194300); if (!decoder) return std::unexpected(ClientHandshakeError::invalid_configuration);
+        return ClientHandshake(std::move(flight),std::move(*decoder),std::move(anchors),crypto::Bytes(name.begin(),name.end()),kind,time);
+    }
     auto ClientHandshake::setup(ClientFlight&& flight, std::span<std::span<std::uint8_t const> const> anchors,
         PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t time) -> std::expected<ClientHandshake,ClientHandshakeError> {
         if (anchors.empty() || anchors.size()>1024 || name.empty() || name.size()>253 ||
             (kind!=PeerNameKind::dns && kind!=PeerNameKind::ip) || (kind==PeerNameKind::ip && name.size()!=4 && name.size()!=16))
             return std::unexpected(ClientHandshakeError::invalid_configuration);
         std::size_t total=0; std::vector<crypto::Bytes> copies;
+        copies.reserve(anchors.size());
         for (auto cert:anchors) {
             if (cert.empty() || cert.size()>1048576 || cert.size()>4194304-total) return std::unexpected(ClientHandshakeError::invalid_configuration);
             total+=cert.size(); copies.emplace_back(cert.begin(),cert.end());
         }
-        auto decoder=HandshakeDecoder::create(4194300); if (!decoder) return std::unexpected(ClientHandshakeError::invalid_configuration);
-        return ClientHandshake(std::move(flight),std::move(*decoder),std::move(copies),crypto::Bytes(name.begin(),name.end()),kind,time);
+        return setup(std::move(flight),make_shared_trust_anchors(std::move(copies)),kind,name,time);
     }
     auto ClientHandshake::create_x25519(std::span<std::uint8_t const> c, std::span<std::uint8_t const> s, crypto::X25519Private&& key,
         std::span<std::span<std::uint8_t const> const> a, PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t time)
@@ -93,6 +101,10 @@ namespace tls {
     auto ClientHandshake::create_from_flight(ClientFlight&& flight,std::span<std::span<std::uint8_t const> const> anchors,PeerNameKind kind,
         std::span<std::uint8_t const> name,std::int64_t time) -> std::expected<ClientHandshake,ClientHandshakeError> {
         return setup(std::move(flight),anchors,kind,name,time);
+    }
+    auto ClientHandshake::create_from_flight(ClientFlight&& flight,SharedTrustAnchors anchors,PeerNameKind kind,
+        std::span<std::uint8_t const> name,std::int64_t time) -> std::expected<ClientHandshake,ClientHandshakeError> {
+        return setup(std::move(flight),std::move(anchors),kind,name,time);
     }
     auto ClientHandshake::create_from_flight_with_verifier(ClientFlight&& flight,CertificateVerifier verifier) -> std::expected<ClientHandshake,ClientHandshakeError> {
         return setup_verifier(std::move(flight),std::move(verifier));

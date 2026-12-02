@@ -75,14 +75,17 @@ export namespace cli::run_detail {
                     rm.summary += std::format(" domain-source={}", src);
                 }
                 if (rm.summary.size() > 192) { rm.summary.resize(189); rm.summary += "..."; }
+                rm.target_display_name = std::string(cfg.outbound_display_name(rm.target));
                 out.push_back(std::move(rm));
             }
+            auto final_label = std::string(cfg.outbound_display_name(default_target));
             out.push_back({cfg.ordered_tcp->rules.size() + 1, "final",
-                cfg.default_outbound == 1 ? "reject" : "route", default_target, "default-outbound"});
+                cfg.default_outbound == 1 ? "reject" : "route", default_target, "default-outbound", std::move(final_label)});
             return out;
         }
+        auto final_label = std::string(cfg.outbound_display_name(default_target));
         out.push_back({1, "final",
-            cfg.default_outbound == 1 ? "reject" : "route", std::move(default_target), "default-outbound"});
+            cfg.default_outbound == 1 ? "reject" : "route", std::move(default_target), "default-outbound", std::move(final_label)});
         return out;
     }
 
@@ -186,6 +189,8 @@ export namespace cli::run_detail {
             } else if (running) {
                 snap.global_outbound = running->default_outbound_name;
             }
+            if (running && !snap.global_outbound.empty())
+                snap.global_outbound_display_name = std::string(running->outbound_display_name(snap.global_outbound));
             snap.instance = std::string(operations.resolve_instance(control.instance()));
             snap.workers = workers;
             snap.control_generation = operations.generation();
@@ -237,8 +242,10 @@ export namespace cli::run_detail {
                         cm.target = control_endpoint(row.route->target);
                         cm.route_mode = row.route->mode == relay::TrafficRouteMode::ordered ? "ordered" : "indexed";
                         cm.route_rule = row.route->rule ? std::to_string(*row.route->rule + 1) : "default";
-                        if (row.route->outbound < outbound_names.size())
+                        if (row.route->outbound < outbound_names.size()) {
                             cm.outbound = outbound_names[row.route->outbound];
+                            if (running) cm.outbound_display_name = std::string(running->outbound_display_name(cm.outbound));
+                        }
                     }
                     snap.connections.push_back(std::move(cm));
                     if (target_connection_id) return true;
@@ -276,12 +283,15 @@ export namespace cli::run_detail {
             for (std::size_t idx = 0; idx < running->selectors.size(); ++idx) {
                 auto const& group = running->selectors[idx];
                 control_api::GroupMetric gm{group.name, std::string(control_group_mode(group.mode)),
-                    group.selected, health && health->override_member(idx).has_value(), {}};
+                    group.selected, health && health->override_member(idx).has_value(), {},
+                    std::string(running->outbound_display_name(group.name)),
+                    std::string(running->outbound_display_name(group.selected))};
                 for (std::size_t m = 0; m < group.members.size(); ++m) {
                     auto obs = health ? health->observe(*running, idx, m, generation) :
                         OutboundGroupHealth::Observation{.state = "not-probed"};
                     gm.members.push_back({group.members[m], std::string(obs.state), obs.latency_ms,
-                        obs.ewma_ms, obs.last_status, obs.breaker_open});
+                        obs.ewma_ms, obs.last_status, obs.breaker_open,
+                        std::string(running->outbound_display_name(group.members[m]))});
                 }
                 snap.groups.push_back(std::move(gm));
             }

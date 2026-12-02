@@ -19,9 +19,6 @@ export namespace hysteria2 {
         std::optional<SalamanderKey> salamander_;
         TransportOptions options_;
         tls::Fingerprint fingerprint_=tls::Fingerprint::native;
-#ifdef NEXUS_QUIC_RESUMPTION
-        std::vector<std::span<std::uint8_t const>> anchors_;
-#endif
         ClientProfile(tls::ClientProfile tls,Password password,std::optional<SalamanderKey> salamander,
             TransportOptions options,tls::Fingerprint fingerprint);
     public:

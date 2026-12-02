@@ -75,7 +75,7 @@ namespace relay {
         co_return result;
     }
     auto Server::set_outbound_detours(std::span<OutboundDetour const> detours) -> std::expected<void,std::string> {
-        if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
+        if (!can_mutate_outbounds())
             return std::unexpected("stop the server before changing outbound detours");
         if (detours.size()>outbounds.size()) return std::unexpected("too many outbound detours");
         std::vector<policy::DependencyEdge> edges;

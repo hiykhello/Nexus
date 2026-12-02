@@ -1,16 +1,5 @@
 module;
 #include <boost/capy/ex/run_async.hpp>
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <netdb.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#endif
 
 export module cli.svc_acme_dns01;
 import std;
@@ -149,31 +138,26 @@ export namespace cli::acme_detail {
         return resp;
     }
 
-    inline auto resolve_acme_ep(std::string const& host, std::uint16_t port) -> std::expected<corosio::endpoint, std::string> {
-        if (auto ip = parse_ip_ep(host, port); ip) return *ip;
-        addrinfo hints{};
-        hints.ai_socktype = SOCK_STREAM;
-        hints.ai_family = AF_UNSPEC;
-        auto ps = std::to_string(port);
-        addrinfo* res = nullptr;
-        if (::getaddrinfo(host.c_str(), ps.c_str(), &hints, &res) == 0 && res) {
-            struct Free { addrinfo* p; ~Free() { ::freeaddrinfo(p); } } fg{res};
-            for (auto* rp = res; rp; rp = rp->ai_next) {
-                if (rp->ai_family == AF_INET) {
-                    auto* sin = reinterpret_cast<sockaddr_in const*>(rp->ai_addr);
-                    corosio::ipv4_address::bytes_type b{};
-                    std::memcpy(b.data(), &sin->sin_addr, 4);
-                    return corosio::endpoint(corosio::ipv4_address(b), port);
-                }
-                if (rp->ai_family == AF_INET6) {
-                    auto* sin6 = reinterpret_cast<sockaddr_in6 const*>(rp->ai_addr);
-                    corosio::ipv6_address::bytes_type b{};
-                    std::memcpy(b.data(), &sin6->sin6_addr, 16);
-                    return corosio::endpoint(corosio::ipv6_address(b), port);
-                }
-            }
-        }
-        return std::unexpected("acme: cannot resolve host: " + host);
+    inline auto resolve_acme_eps(corosio::io_context& io, std::string const& host, std::uint16_t port,
+        Clock::time_point dl) -> capy::task<std::expected<std::vector<corosio::endpoint>, std::string>> {
+        if (auto ip = parse_ip_ep(host, port); ip) co_return std::vector<corosio::endpoint>{*ip};
+        auto stop = co_await capy::this_coro::stop_token;
+        if (stop.stop_requested()) co_return std::unexpected("acme: resolve canceled");
+        corosio::resolver res(io);
+        std::stop_callback on_stop(stop, [&]() noexcept { res.cancel(); });
+        auto [ec, list] = co_await corosio::timeout(res.resolve(host, std::to_string(port)), dl);
+        if (ec || list.empty()) co_return std::unexpected("acme: cannot resolve host: " + host);
+        std::vector<corosio::endpoint> eps;
+        for (auto const& ep : list) eps.push_back(ep);
+        if (eps.empty()) co_return std::unexpected("acme: cannot resolve host: " + host);
+        co_return eps;
+    }
+
+    inline auto resolve_acme_ep(corosio::io_context& io, std::string const& host, std::uint16_t port,
+        Clock::time_point dl) -> capy::task<std::expected<corosio::endpoint, std::string>> {
+        auto eps = co_await resolve_acme_eps(io, host, port, dl);
+        if (!eps) co_return std::unexpected(std::move(eps.error()));
+        co_return eps->front();
     }
 
     inline auto http_exchange_coro(corosio::io_context& io, acme::HttpRequest const& req, std::string_view ca_file)
@@ -181,14 +165,26 @@ export namespace cli::acme_detail {
         using namespace std::chrono_literals;
         auto u = parse_acme_url(req.url);
         if (!u) co_return std::unexpected(std::move(u.error()));
-        auto ep = resolve_acme_ep(u->host, u->port);
-        if (!ep) co_return std::unexpected(std::move(ep.error()));
+        auto dl = Clock::now() + 5s;
+        auto eps = co_await resolve_acme_eps(io, u->host, u->port, dl);
+        if (!eps) co_return std::unexpected(std::move(eps.error()));
 
         corosio::tcp_socket sock(io);
-        if (sock.open()) co_return std::unexpected("acme: socket open failed");
-        auto dl = Clock::now() + 5s;
-        auto [ce] = co_await corosio::timeout(sock.connect(*ep), dl);
-        if (ce) co_return std::unexpected("acme: connect failed: " + ce.message());
+        std::error_code ce;
+        auto stop = co_await capy::this_coro::stop_token;
+        for (auto const& ep : *eps) {
+            if (stop.stop_requested() || Clock::now() >= dl) {
+                ce = std::make_error_code(stop.stop_requested() ? std::errc::operation_canceled : std::errc::timed_out);
+                break;
+            }
+            sock.close();
+            if (auto oe = sock.open(ep.address().family()); oe) { ce = oe; continue; }
+            auto [err] = co_await corosio::timeout(sock.connect(ep), dl);
+            ce = err;
+            if (!ce) break;
+            if (ce == capy::make_error_condition(capy::cond::canceled) || capy::is_timeout(ce)) break;
+        }
+        if (ce || !sock.is_open()) co_return std::unexpected("acme: connect failed: " + ce.message());
 
         if (req.method.empty() || std::ranges::any_of(req.method, [](unsigned char c) { return c <= 0x20 || c >= 0x7f; }) ||
             std::ranges::any_of(req.content_type, [](unsigned char c) { return c < 0x20 || c == 0x7f; }))

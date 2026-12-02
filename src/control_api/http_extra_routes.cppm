@@ -73,9 +73,11 @@ export namespace control_api::http_detail {
         for (std::size_t i = 0; i < snap.rules.size(); ++i) {
             if (i) out.push_back(',');
             auto const& r = snap.rules[i];
-            out += std::format("{{\"index\":{},\"type\":{},\"action\":{},\"target\":{},\"summary\":{}}}",
+            out += std::format("{{\"index\":{},\"type\":{},\"action\":{},\"target\":{},\"summary\":{}",
                 r.index, json_escape(r.type), json_escape(r.action),
                 json_escape(r.target), json_escape(r.summary));
+            if (!r.target_display_name.empty()) out += std::format(",\"target_display_name\":{}", json_escape(r.target_display_name));
+            out.push_back('}');
         }
         out += "]}\n";
         return out;

@@ -379,7 +379,7 @@ EOF
         stage_dir="$(mktemp -d "${TMPDIR:-/tmp}/nexus-musl-fetch.XXXXXX")"
         _cleanup_dirs+=("$stage_dir")
         tar -C "$ROOT" \
-            --exclude='./target' --exclude='./mcpp/epoll/target' \
+            --exclude='./target' \
             --exclude='./mcpp/linux-musl-mimalloc/target' --exclude='./.git' \
             --exclude='./android' --exclude='./apple' --exclude='./desktop' \
             --exclude='./web' --exclude='./.mcpp' --exclude='./mcpp/linux-musl-mimalloc/.mcpp' \

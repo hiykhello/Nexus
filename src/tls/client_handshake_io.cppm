@@ -41,6 +41,10 @@ export namespace tls {
         [[nodiscard]] static auto create(Tls12Client&& handshake,std::uint64_t now,std::uint64_t deadline)
             -> std::expected<ClientHandshakeIo,ClientHandshakeIoError>;
         [[nodiscard]] static auto create(ClientHello hello,std::span<std::uint16_t const> groups,
+            SharedTrustAnchors anchors,PeerNameKind kind,std::span<std::uint8_t const> peer_name,
+            std::int64_t verification_time,std::uint64_t now,std::uint64_t deadline,std::span<std::uint8_t const> target={},std::span<std::array<std::uint8_t,32> const> pins={},quic::EchConfig const* ech=nullptr)
+            -> std::expected<ClientHandshakeIo,ClientHandshakeIoError>;
+        [[nodiscard]] static auto create(ClientHello hello,std::span<std::uint16_t const> groups,
             std::span<crypto::Bytes const> anchors,PeerNameKind kind,std::span<std::uint8_t const> peer_name,
             std::int64_t verification_time,std::uint64_t now,std::uint64_t deadline,std::span<std::uint8_t const> target={},std::span<std::array<std::uint8_t,32> const> pins={},quic::EchConfig const* ech=nullptr)
             -> std::expected<ClientHandshakeIo,ClientHandshakeIoError>;

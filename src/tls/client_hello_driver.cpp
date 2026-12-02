@@ -22,7 +22,7 @@ namespace tls {
         if (!exchange) return std::unexpected(exchange.error());
         auto outer=client->seal(exchange->first_hello(),false);
         if (!outer) return std::unexpected(outer.error()==quic::EchHandshakeError::crypto ? ClientHelloDriverError::crypto_error : ClientHelloDriverError::invalid_hello);
-        if (outer->size()>16384) return std::unexpected(ClientHelloDriverError::invalid_hello);
+        if (outer->size()>65539) return std::unexpected(ClientHelloDriverError::invalid_hello);
         auto stream=ServerHelloStream::create();
         if (!stream) return std::unexpected(ClientHelloDriverError::crypto_error);
         return ClientHelloDriver(std::move(*exchange),std::move(*stream),std::make_unique<quic::EchClient>(std::move(*client)),std::move(*outer));

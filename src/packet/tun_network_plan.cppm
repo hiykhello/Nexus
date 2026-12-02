@@ -10,7 +10,7 @@ export namespace packet {
         auto operator==(TunCidr const&) const -> bool = default;
     };
 
-    [[nodiscard]] inline auto parse_tun_cidr(std::string_view text) -> std::optional<TunCidr> {
+    [[nodiscard]] inline auto parse_tun_cidr(std::string_view text, bool allow_zero = false) -> std::optional<TunCidr> {
         auto slash = text.find('/');
         if (slash == std::string_view::npos || slash == 0 || slash + 1 >= text.size())
             return std::nullopt;
@@ -24,7 +24,8 @@ export namespace packet {
         if (!parsed) return std::nullopt;
         std::uint8_t family = parsed->size == 4 ? 4 : 6;
         unsigned max_prefix = family == 4 ? 32u : 128u;
-        if (prefix < 1 || prefix > max_prefix) return std::nullopt;
+        unsigned min_prefix = allow_zero ? 0u : 1u;
+        if (prefix < min_prefix || prefix > max_prefix) return std::nullopt;
         TunCidr out{.family = family, .address = parsed->bytes, .prefix = static_cast<std::uint8_t>(prefix)};
         if (family == 4) std::fill(out.address.begin() + 4, out.address.end(), 0);
         return out;
@@ -41,6 +42,56 @@ export namespace packet {
             cidr.address[i] = 0;
         return cidr;
     }
+
+    [[nodiscard]] constexpr auto tun_cidr_covers(TunCidr const& outer, TunCidr const& inner) noexcept -> bool {
+        if (outer.family != inner.family || (outer.family != 4 && outer.family != 6)) return false;
+        std::uint8_t const max_bits = outer.family == 4 ? 32u : 128u;
+        if (outer.prefix > max_bits || inner.prefix > max_bits || outer.prefix > inner.prefix) return false;
+        std::size_t const full_bytes = outer.prefix / 8u;
+        for (std::size_t i = 0; i < full_bytes; ++i)
+            if (outer.address[i] != inner.address[i]) return false;
+        std::uint8_t const rem = static_cast<std::uint8_t>(outer.prefix % 8u);
+        if (rem != 0) {
+            std::uint8_t const mask = static_cast<std::uint8_t>(0xffu << (8u - rem));
+            if ((outer.address[full_bytes] & mask) != (inner.address[full_bytes] & mask)) return false;
+        }
+        return true;
+    }
+
+    struct TunCidrHash {
+        [[nodiscard]] auto operator()(TunCidr const& c) const noexcept -> std::size_t {
+            std::size_t h = (std::size_t(c.family) << 8) ^ c.prefix;
+            for (auto b : c.address) h = (h ^ b) * 1099511628211ull;
+            return h;
+        }
+    };
+
+    class TunPrefixIndex {
+        std::array<std::vector<TunCidr>, 2> by_fam_{};
+    public:
+        explicit TunPrefixIndex(std::span<TunCidr const> prefixes) {
+            for (auto const& raw : prefixes) {
+                if (raw.family != 4 && raw.family != 6) continue;
+                by_fam_[raw.family == 4 ? 0 : 1].push_back(mask_tun_cidr(raw));
+            }
+            for (auto& v : by_fam_) {
+                std::ranges::sort(v, [](TunCidr const& a, TunCidr const& b) noexcept {
+                    return a.address < b.address || (a.address == b.address && a.prefix < b.prefix);
+                });
+                std::size_t w = 0;
+                for (auto const& p : v)
+                    if (!w || !tun_cidr_covers(v[w - 1], p)) v[w++] = p;
+                v.resize(w);
+            }
+        }
+        [[nodiscard]] auto covers(TunCidr const& raw) const noexcept -> bool {
+            if (raw.family != 4 && raw.family != 6) return false;
+            auto const c = mask_tun_cidr(raw);
+            auto const& v = by_fam_[c.family == 4 ? 0 : 1];
+            auto it = std::ranges::upper_bound(v, c.address, {}, &TunCidr::address);
+            return it != v.begin() && tun_cidr_covers(*std::prev(it), c);
+        }
+    };
 
     struct TunRoutePlanInput {
         std::optional<TunCidr> inet4, inet6;
@@ -66,9 +117,10 @@ export namespace packet {
         auto family_enabled = [&](std::uint8_t family) noexcept -> bool {
             return (family == 4 && input.inet4) || (family == 6 && input.inet6);
         };
-        auto valid_cidr = [](TunCidr const& c) noexcept -> bool {
-            return (c.family == 4 && c.prefix >= 1 && c.prefix <= 32) ||
-                   (c.family == 6 && c.prefix >= 1 && c.prefix <= 128);
+        auto valid_cidr = [](TunCidr const& c, bool allow_zero = false) noexcept -> bool {
+            std::uint8_t min_pfx = allow_zero ? 0u : 1u;
+            return (c.family == 4 && c.prefix >= min_pfx && c.prefix <= 32) ||
+                   (c.family == 6 && c.prefix >= min_pfx && c.prefix <= 128);
         };
         TunRoutePlan plan;
         plan.mtu = input.mtu;
@@ -84,28 +136,15 @@ export namespace packet {
                 return std::unexpected("invalid IPv6 TUN address");
             push_unique(plan.addresses, *input.inet6);
         }
-        if (input.auto_route) {
-            if (plan.addresses.empty())
-                return std::unexpected("auto-route requires at least one TUN address");
-            if (!input.includes.empty()) {
-                for (auto const& inc : input.includes) {
-                    if (!valid_cidr(inc)) return std::unexpected("invalid route-include CIDR");
-                    if (family_enabled(inc.family)) push_unique(plan.routes, mask_tun_cidr(inc));
-                }
-            } else {
-                if (input.inet4) {
-                    push_unique(plan.routes, TunCidr{4, {0}, 1});
-                    push_unique(plan.routes, TunCidr{4, {128}, 1});
-                }
-                if (input.inet6) {
-                    push_unique(plan.routes, TunCidr{6, {0}, 1});
-                    push_unique(plan.routes, TunCidr{6, {0x80}, 1});
-                }
-            }
-        }
+        std::unordered_set<TunCidr, TunCidrHash> seen_exc, seen_rt;
+        seen_exc.reserve(input.excludes.size() + 7);
+        seen_rt.reserve(input.includes.size() + 4);
+        auto push_exc = [&](TunCidr const& val) {
+            if (seen_exc.insert(val).second) plan.excludes.push_back(val);
+        };
         for (auto const& exc : input.excludes) {
             if (!valid_cidr(exc)) return std::unexpected("invalid route-exclude CIDR");
-            if (family_enabled(exc.family)) push_unique(plan.excludes, mask_tun_cidr(exc));
+            if (family_enabled(exc.family)) push_exc(mask_tun_cidr(exc));
         }
         if (input.route_exclude_private) {
             constexpr std::array private_cidrs{
@@ -115,34 +154,45 @@ export namespace packet {
                 TunCidr{6, {0xfe, 0x80}, 10}
             };
             for (auto const& exc : private_cidrs)
-                if (family_enabled(exc.family)) push_unique(plan.excludes, exc);
+                if (family_enabled(exc.family)) push_exc(exc);
+        }
+        TunPrefixIndex const exc_index(plan.excludes);
+        auto emit_capture = [&](TunCidr const& candidate) {
+            if (!exc_index.covers(candidate) && seen_rt.insert(candidate).second) plan.routes.push_back(candidate);
+        };
+        if (input.auto_route) {
+            if (plan.addresses.empty())
+                return std::unexpected("auto-route requires at least one TUN address");
+            bool has_v4_inc = false, has_v6_inc = false;
+            for (auto const& inc : input.includes) {
+                if (!valid_cidr(inc, true)) return std::unexpected("invalid route-include CIDR");
+                if (inc.family == 4) has_v4_inc = true;
+                else if (inc.family == 6) has_v6_inc = true;
+                if (!family_enabled(inc.family)) continue;
+                if (inc.prefix == 0) {
+                    emit_capture(TunCidr{inc.family, {0}, 1});
+                    emit_capture(TunCidr{inc.family, {0x80}, 1});
+                } else {
+                    emit_capture(mask_tun_cidr(inc));
+                }
+            }
+            if (input.inet4 && !has_v4_inc) {
+                emit_capture(TunCidr{4, {0}, 1});
+                emit_capture(TunCidr{4, {128}, 1});
+            }
+            if (input.inet6 && !has_v6_inc) {
+                emit_capture(TunCidr{6, {0}, 1});
+                emit_capture(TunCidr{6, {0x80}, 1});
+            }
         }
         return plan;
     }
 
-    [[nodiscard]] constexpr auto tun_cidr_covers(TunCidr const& outer, TunCidr const& inner) noexcept -> bool {
-        if (outer.family != inner.family || (outer.family != 4 && outer.family != 6)) return false;
-        std::uint8_t const max_bits = outer.family == 4 ? 32u : 128u;
-        if (outer.prefix > max_bits || inner.prefix > max_bits || outer.prefix > inner.prefix) return false;
-        std::size_t const full_bytes = outer.prefix / 8u;
-        for (std::size_t i = 0; i < full_bytes; ++i)
-            if (outer.address[i] != inner.address[i]) return false;
-        std::uint8_t const rem = static_cast<std::uint8_t>(outer.prefix % 8u);
-        if (rem != 0) {
-            std::uint8_t const mask = static_cast<std::uint8_t>(0xffu << (8u - rem));
-            if ((outer.address[full_bytes] & mask) != (inner.address[full_bytes] & mask)) return false;
-        }
-        return true;
-    }
-
     [[nodiscard]] inline auto required_tun_excludes(TunRoutePlan const& plan) -> std::vector<TunCidr> {
+        TunPrefixIndex const route_index(plan.routes);
         std::vector<TunCidr> required;
-        for (auto const& exc : plan.excludes) {
-            bool const covered = std::ranges::any_of(plan.routes, [&](TunCidr const& rt) {
-                return tun_cidr_covers(rt, exc);
-            });
-            if (covered) required.push_back(exc);
-        }
+        for (auto const& exc : plan.excludes)
+            if (route_index.covers(exc)) required.push_back(exc);
         return required;
     }
 

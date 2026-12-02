@@ -236,7 +236,8 @@ export namespace cli::run_detail {
         std::shared_ptr<relay::SnellReplayRegistry>& snell_replay,
         functional::function_ref<void(std::span<std::uint8_t const>, std::span<relay::ShadowsocksUserKey const>)> remember_ss,
         relay::PrincipalRegistry& principals, std::shared_ptr<void> const& acme_credential = {},
-        cli::CertReloaderHub* cert_reloaders = nullptr, logging::Runtime const* logs = nullptr) -> std::expected<void, std::string> {
+        cli::CertReloaderHub* cert_reloaders = nullptr, logging::Runtime const* logs = nullptr,
+        relay::SharedOutboundsHandle shared_outbounds = {}) -> std::expected<void, std::string> {
         if (!entry.user_limits.empty()) {
             constexpr auto unlimited = std::numeric_limits<std::size_t>::max();
             std::vector<relay::PrincipalLimits> limits;
@@ -265,7 +266,7 @@ export namespace cli::run_detail {
         if (entry.fixed_udp && !server.set_fixed_udp_target(entry.fixed_udp->target_host, entry.fixed_udp->target_port, entry.fixed_udp->idle_timeout_ms)) {
             return std::unexpected("invalid fixed-udp target");
         }
-        if (auto outbounds = cli::configure_outbounds(server, config, dns_transports); !outbounds) return outbounds;
+        if (auto outbounds = cli::configure_outbounds(server, config, dns_transports, std::move(shared_outbounds)); !outbounds) return outbounds;
         if (entry.transparent_udp && !server.enable_transparent_udp()) {
             return std::unexpected("TPROXY UDP is unavailable in this build");
         }
@@ -418,14 +419,10 @@ export namespace cli::run_detail {
             auto sio = relay::make_shared_io_context();
             if (!sio) return std::unexpected(sio.error().message());
             shared_io = std::move(*sio);
-            if (is_ord(cfg.inbounds.front())) {
-                auto first = relay::Server::create_shared(*shared_io);
-                if (!first) return std::unexpected(first.error().message());
-                listeners.front().server = std::move(*first);
-            }
         }
-        listeners.front() = make_listener(std::move(listeners.front().server), cfg.inbounds.front());
-        for (auto const& entry : std::span(cfg.inbounds).subspan(1)) {
+        listeners.clear();
+        listeners.reserve(cfg.inbounds.size());
+        for (auto const& entry : cfg.inbounds) {
             auto next = mk(entry);
             if (!next) return std::unexpected(next.error().message());
             listeners.push_back(make_listener(std::move(*next), entry));

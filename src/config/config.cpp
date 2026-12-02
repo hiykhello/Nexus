@@ -77,7 +77,7 @@ namespace config {
     auto parse_certificate_block(kdl::Node const&) -> std::expected<CertificateConfig, std::string>;
     auto parse_ntp_block(kdl::Node const&) -> std::expected<NtpConfig, std::string>;
     auto apply_certificate_defaults(Config&) -> std::expected<void, std::string>;
-    auto normalize_groups(g::KdlDocument&) -> std::expected<void, std::string>;
+    auto normalize_groups(g::KdlDocument&, bool, FlatNameMap<std::string>*) -> std::expected<void, std::string>;
     auto parse_outbound_selector(g::KdlNode const&, std::string_view, std::string_view) -> std::expected<OutboundSelector, std::string>;
     auto is_process_option(std::string_view) noexcept -> bool;
     auto parse_process_option(kdl::Node const&, Config&) -> std::expected<void, std::string>;
@@ -85,11 +85,11 @@ namespace config {
     auto parse_kdl(std::string_view input) -> std::expected<Config, std::string> {
         auto document = kdl::read_document(input,max_config_bytes);
         if (!document) return std::unexpected(document.error());
-        if (auto result=normalize_groups(*document); !result) return std::unexpected(result.error());
+        Config result; result.host_parallelism = detect_host_parallelism();
+        if (auto norm=normalize_groups(*document,false,&result.outbound_display_names); !norm) return std::unexpected(norm.error());
         bool version_seen = false, role_seen = false, inbound_seen = false, workers_seen = false, dns_seen = false;
         std::optional<std::string> direct, block;
         std::optional<Route> route;
-        Config result; result.host_parallelism = detect_host_parallelism();
         std::vector<Node const*> nodes;
         bool inbounds_block=false, outbounds_block=false;
         for (auto const& node : *document) {
@@ -433,6 +433,11 @@ namespace config {
             return error("fixed-tcp Unix streams require a plain direct outbound");
         result.default_outbound=*fallback;
         result.default_outbound_name=*route->default_outbound;
+        if (route->global_outbound) {
+            auto glob=outbound(*route->global_outbound);
+            if (!glob || *glob==1) return error("routing global-outbound must name a direct or tunnel outbound");
+            result.global_outbound_name=*route->global_outbound;
+        }
         result.direct_outbound_name=*direct;
         result.block_outbound_name=block;
         if (auto checked=valid_fakeip_routing(result,*route); !checked) return std::unexpected(std::move(checked.error()));

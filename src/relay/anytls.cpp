@@ -102,8 +102,8 @@ namespace relay {
             using Socket=typename Connector::Socket;
             Node(OutboundContext const& environment,Profile const& profile,TunnelFactory const* detour,TcpSocketOptions const& options,Mode mode)
                 : context_(environment.context), profile_(profile), state_(environment.context), ktls_eligible_(!profile.transport && mode!=Mode::layered) {
-                state_.dns=environment.dns; state_.local_dns=environment.local_dns;
-                if (environment.owner) state_.route_snapshot=environment.owner->current_route_snapshot();
+                state_.dns=environment.resolve_dns(); state_.local_dns=environment.resolve_local_dns();
+                state_.route_snapshot=environment.resolve_route_snapshot();
                 state_.tunnel_factories=environment.factories; state_.direct_tcp_options=environment.direct_options;
                 if (mode==Mode::layered) connector_.emplace(environment.context,profile.tls,std::in_place,state_,environment,*detour,profile);
                 else connector_.emplace(mode,environment.context,Resolver{state_,environment.context,profile},profile.tls,options);

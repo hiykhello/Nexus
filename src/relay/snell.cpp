@@ -255,7 +255,7 @@ namespace relay {
             SnellNode(SnellMode mode, OutboundContext const& env, SnellProfile const& profile,
                       TcpSocketOptions options, TunnelFactory const* detour)
                 : mode_(mode), state_(env.context), env_(env), profile_(profile), options_(std::move(options)), detour_(detour) {
-                state_.dns = env.dns; state_.local_dns = env.local_dns;
+                state_.dns = env.resolve_dns(); state_.local_dns = env.resolve_local_dns();
                 state_.tunnel_factories = env.factories; state_.direct_tcp_options = env.direct_options;
             }
             ~SnellNode() { cancel(); }

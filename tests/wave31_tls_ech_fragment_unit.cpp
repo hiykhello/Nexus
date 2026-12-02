@@ -235,7 +235,7 @@ namespace {
         auto ep = acceptor.local_endpoint();
         auto cred = tls::ServerCredential::create_file_contents(to_bytes(cert.cert_pem), to_bytes(cert.key_pem));
         if (!cred) return false;
-        tls::ClientProfile cp{"inner.secret.example", {cert.cert_der}, 0x001d, false, {std::string(alpn_proto)}};
+        tls::ClientProfile cp{"inner.secret.example", tls::make_shared_trust_anchors({cert.cert_der}), 0x001d, false, {std::string(alpn_proto)}};
         cp.tls_fragment = frag_opts;
         bool server_ok = false, client_ok = false;
         auto now_ms = [] { return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -353,7 +353,7 @@ int main() {
         check(!tls::parse_ech_server_keys(to_bytes(bad_text)), "reject mismatched ECH private/public key");
 
         // 2a. Full Client ECH <-> Server ECH AES-128-GCM with memory budget.
-        tls::ClientProfile cp{"inner.secret.example", {cert.cert_der}, 0x001d, false, {"h2"}};
+        tls::ClientProfile cp{"inner.secret.example", tls::make_shared_trust_anchors({cert.cert_der}), 0x001d, false, {"h2"}};
         auto client = cp.handshake(100, 5000, cert.valid_time, {}, &ech_aes.parsed);
         check(client.has_value(), "create client ECH handshake");
         auto ch_sv = to_sv(client->pending_output());

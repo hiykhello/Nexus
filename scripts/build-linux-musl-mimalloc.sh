@@ -277,7 +277,6 @@ apk add --no-cache \
 mkdir -p /tmp/nexus-src
 tar -C /work \
     --exclude="./target" \
-    --exclude="./mcpp/epoll/target" \
     --exclude="./mcpp/linux-musl-mimalloc/target" \
     --exclude="./.git" \
     --exclude="./android" \

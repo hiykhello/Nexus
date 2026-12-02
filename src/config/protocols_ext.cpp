@@ -5,6 +5,7 @@ import config.kdl_common;
 import glaze;
 
 namespace config {
+    auto parse_masque_spki_der(std::string_view) -> std::expected<std::vector<std::uint8_t>, std::string>;
     auto dns_ipv4(std::string_view) -> std::optional<std::array<std::uint8_t,4>>;
     auto dns_ipv6(std::string_view) -> std::optional<std::array<std::uint8_t,16>>;
     auto dns_hostname(std::string_view) -> bool;
@@ -73,7 +74,8 @@ namespace config {
         auto parse_quic_tls_block(Node const& child, std::string& sni, std::string& ca,
                                   TlsKeyExchange& exchange, TlsFingerprint& fp, QuicEchOptions& ech,
                                   std::vector<std::array<std::uint8_t,32>>& pins,
-                                  std::vector<std::string>& alpn, std::string_view label)
+                                  std::vector<std::string>& alpn, std::string_view label,
+                                  std::vector<std::uint8_t>* remote_public_key_spki = nullptr)
             -> std::expected<void, std::string> {
             if (child.tag || !child.arguments.empty() || !child.properties.empty())
                 return error("invalid " + std::string(label) + " TLS");
@@ -82,7 +84,13 @@ namespace config {
                 auto val = scalar(field);
                 if (field.name == "server-name" && sni.empty() && val && endpoint_name(*val)) sni = *val;
                 else if (field.name == "ca-file" && ca.empty() && val && absolute_path(*val)) ca = *val;
-                else if (field.name == "certificate-sha256") {
+                else if (remote_public_key_spki && field.name == "remote-public-key") {
+                    if (!remote_public_key_spki->empty() || !val)
+                        return error("invalid or duplicate " + std::string(label) + " TLS remote-public-key");
+                    auto parsed = parse_masque_spki_der(*val);
+                    if (!parsed) return error("invalid " + std::string(label) + " TLS remote-public-key: " + parsed.error());
+                    *remote_public_key_spki = std::move(*parsed);
+                } else if (field.name == "certificate-sha256") {
                     if (auto ok = parse_certificate_sha256(field, pins); !ok) return std::unexpected(ok.error());
                 } else if (field.name == "alpn") {
                     if (field.tag || !field.properties.empty() || !field.children.empty() || field.arguments.empty())
@@ -112,6 +120,14 @@ namespace config {
             }
             if (!verify || sni.empty())
                 return error(std::string(label) + " requires authenticated TLS");
+            if (remote_public_key_spki && !remote_public_key_spki->empty()) {
+                if (!ca.empty())
+                    return error(std::string(label) + " TLS remote-public-key cannot be combined with ca-file");
+                if (!pins.empty())
+                    return error(std::string(label) + " TLS remote-public-key cannot be combined with certificate-sha256");
+                if (ech.dns || !ech.config_file.empty() || !ech.query_server_name.empty())
+                    return error(std::string(label) + " TLS remote-public-key cannot be combined with ECH");
+            }
             return {};
         }
 
@@ -207,7 +223,7 @@ namespace config {
                 cfg.bearer_file = *f; auth = true;
             } else if (child.name == "tls") {
                 if (tls) return error("duplicate MASQUE TLS");
-                if (auto ok = parse_quic_tls_block(child, cfg.server_name, cfg.ca_file, cfg.key_exchange, cfg.fingerprint, cfg.ech, cfg.certificate_sha256, cfg.alpn, "MASQUE"); !ok)
+                if (auto ok = parse_quic_tls_block(child, cfg.server_name, cfg.ca_file, cfg.key_exchange, cfg.fingerprint, cfg.ech, cfg.certificate_sha256, cfg.alpn, "MASQUE", &cfg.remote_public_key_spki); !ok)
                     return std::unexpected(ok.error());
                 tls = true;
             } else if (child.name == "handshake-timeout-ms") {

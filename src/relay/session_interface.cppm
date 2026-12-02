@@ -191,7 +191,12 @@ namespace relay {
         SplicePipePool* splice_pipe_pool = nullptr;
         std::size_t splice_max_idle_pipes = SplicePipePool::kMaxIdlePipes;
         std::array<bool, 2> splice_wait_busy{};
-        auto inspect_source_owner(rules::RouteProgram const&, std::optional<io::endpoint> original = {}) -> void;
+        [[nodiscard]] auto needs_source_owner(rules::RouteProgram const& policy) const noexcept -> bool {
+            auto const* program = ordered_tcp ? &ordered_tcp->program : nullptr;
+            return find_process || policy.uses_process() || policy.uses_source_uid() ||
+                (program && (program->uses_process() || program->uses_source_uid()));
+        }
+        auto inspect_source_owner(io::io_context&, rules::RouteProgram const&, std::optional<io::endpoint> original = {}) -> capy::task<>;
         io::tcp_socket client;
         io::tcp_socket target;
         // The parent server holds the registry until all workers drain.
@@ -314,6 +319,10 @@ namespace relay {
         TcpSocketOptions const* direct_options;
         Server const* owner = nullptr;
         std::size_t factory_index = 0;
+        std::shared_ptr<SharedOutboundContextLease> shared_lease{};
+        [[nodiscard]] auto resolve_dns() const noexcept -> DnsState*;
+        [[nodiscard]] auto resolve_local_dns() const noexcept -> LocalDnsState*;
+        [[nodiscard]] auto resolve_route_snapshot() const noexcept -> std::shared_ptr<RouteSnapshot const>;
         [[nodiscard]] auto prewarm_allowed() const noexcept -> bool;
     };
     struct TunnelChainStep { TunnelLayerFactory const* factory; io::endpoint endpoint; };

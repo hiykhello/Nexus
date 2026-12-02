@@ -93,15 +93,20 @@ namespace cli::tun_enabled {
         std::array<packet::TunAddress,2> outer_hosts;
         std::size_t outer_count=0;
         io::endpoint peer;
+        io::io_context* active_context = nullptr;
         std::jthread worker;
         mutable std::mutex mutex;
+        std::condition_variable stop_cv;
         std::optional<std::string> error;
         std::atomic_bool stopped{false}, failed{false};
 
         auto fail(std::string reason) -> void {
-            std::lock_guard lock(mutex);
-            if (!error) error = std::move(reason);
-            failed.store(true, std::memory_order_release);
+            {
+                std::lock_guard lock(mutex);
+                if (!error) error = std::move(reason);
+                failed.store(true, std::memory_order_release);
+            }
+            stop_cv.notify_all();
         }
 
         auto prepare() -> std::expected<void, std::string> {
@@ -126,6 +131,9 @@ namespace cli::tun_enabled {
             if (outbound.local_v4 || outbound.local_v6)
                 return std::unexpected("CONNECT-IP TUN takes its local addresses from the peer");
             if (outbound.ech.dns) return std::unexpected("CONNECT-IP TUN uses ech-config-file for ECH");
+            if (!outbound.remote_public_key_spki.empty() &&
+                (outbound.ech.dns || !outbound.ech.config_file.empty() || !outbound.ech.query_server_name.empty()))
+                return std::unexpected("MASQUE remote-public-key cannot be combined with ECH");
             if (!outbound.ech.config_file.empty()) {
                 auto config = quic::read_ech_config(outbound.ech.config_file);
                 if (!config) return std::unexpected(config.error());
@@ -163,7 +171,7 @@ namespace cli::tun_enabled {
             auto group = outbound.key_exchange == config::TlsKeyExchange::x25519 ? 0x001d : 0x11ec;
             auto loaded = masque::ClientProfile::load(outbound.server_name, outbound.ca_file, outbound.authority,
                 outbound.bearer_file, group, outbound.key_exchange == config::TlsKeyExchange::x25519_mlkem768_only,
-                transport, *fp, outbound.certificate_sha256);
+                transport, *fp, outbound.certificate_sha256, outbound.remote_public_key_spki);
             if (!loaded) return std::unexpected(loaded.error());
             profile = std::move(*loaded);
             return {};
@@ -345,22 +353,38 @@ namespace cli::tun_enabled {
             std::optional<io::io_context> direct;
             if (!lower_host) direct.emplace();
             auto& context = direct ? *direct : server.executor_context();
+            struct ClearContext {
+                Impl& owner;
+                ~ClearContext() { std::lock_guard lock(owner.mutex); owner.active_context = nullptr; }
+            } clear_context{*this};
+            { std::lock_guard lock(mutex); active_context = &context; }
             auto backoff = std::chrono::milliseconds(100);
             while (!stopped.load(std::memory_order_acquire) && !failed.load(std::memory_order_acquire)) {
                 bool done = false;
                 std::stop_source cancel;
                 auto deadline = Clock::now() + std::chrono::milliseconds(outbound.connect_timeout_ms);
-                capy::run_async(context.get_executor(), cancel.get_token(), [&]() noexcept { done = true; },
-                    [&](std::exception_ptr) noexcept { done = true; })
+                capy::run_async(context.get_executor(), cancel.get_token(),
+                    [&]() noexcept { done = true; context.stop(); },
+                    [&](std::exception_ptr) noexcept { done = true; context.stop(); })
                     (direct ? drive_direct(context,server,deadline) : drive_detour(server, deadline));
                 while (!done) {
-                    if (stopped.load(std::memory_order_acquire)) cancel.request_stop();
                     context.restart();
-                    context.run_for(std::chrono::milliseconds(10));
+                    bool stop_now = false;
+                    {
+                        std::lock_guard lock(mutex);
+                        stop_now = stopped.load(std::memory_order_relaxed);
+                    }
+                    if (stop_now) cancel.request_stop();
+                    context.run();
                 }
+                if (stopped.load(std::memory_order_acquire) || failed.load(std::memory_order_acquire)) break;
                 auto retry_at = Clock::now() + backoff;
-                while (!stopped.load(std::memory_order_acquire) && !failed.load(std::memory_order_acquire) && Clock::now() < retry_at)
-                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                {
+                    std::unique_lock lock(mutex);
+                    stop_cv.wait_until(lock, retry_at, [this] {
+                        return stopped.load(std::memory_order_acquire) || failed.load(std::memory_order_acquire);
+                    });
+                }
                 backoff = std::min(backoff * 2, std::chrono::milliseconds(2000));
             }
         }
@@ -390,7 +414,12 @@ namespace cli::tun_enabled {
         return impl_->error;
     }
     auto MasqueTunHost::stop() noexcept -> void {
-        impl_->stopped.store(true, std::memory_order_release);
+        {
+            std::lock_guard lock(impl_->mutex);
+            impl_->stopped.store(true, std::memory_order_release);
+            if (impl_->active_context) impl_->active_context->stop();
+        }
+        impl_->stop_cv.notify_all();
         if (impl_->worker.joinable()) impl_->worker.join();
     }
 }

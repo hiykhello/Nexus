@@ -6,7 +6,7 @@ namespace relay {
     auto Server::add_shadowtls(std::string_view host,std::uint16_t port,std::string_view password_file,
         std::string_view server_name,std::string_view ca_file,TlsKeyExchange exchange,std::optional<std::size_t> bootstrap,
         std::uint32_t timeout_ms,TcpSocketOptions options,TlsFingerprint fingerprint,bool strict_tls13,std::span<std::array<std::uint8_t,32> const> pins) -> std::expected<std::size_t,std::string> {
-        if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty()) return std::unexpected("stop the server before changing the outbound");
+        if (!can_mutate_outbounds()) return std::unexpected("stop the server before changing the outbound");
 #ifdef NEXUS_ENABLE_SHADOWTLS
         if (outbounds.size()>=max_tunnel_outbounds) return std::unexpected("too many tunnel outbounds");
         if (bootstrap && (!dns_routing || *bootstrap>=dns_routing->resolver_count())) return std::unexpected("invalid bootstrap resolver");

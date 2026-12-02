@@ -299,11 +299,7 @@ namespace cli {
                 if (auto p=routes_->prepare_routing(1); !p) return std::unexpected(p.error().message());
                 if (auto a=routes_->activate_context(); !a) return std::unexpected(a.error().message());
             } else {
-#if BOOST_COROSIO_HAVE_LIBURING
-                context_.emplace(corosio::uring);
-#else
-                context_.emplace();
-#endif
+                corosio::emplace_io_context(context_, corosio::should_use_uring());
             }
             auto& io=routes_ ? routes_->executor_context() : *context_;
             auto timeout=std::chrono::seconds(10);

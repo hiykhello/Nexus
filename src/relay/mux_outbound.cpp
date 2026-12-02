@@ -64,8 +64,8 @@ namespace relay {
                   proto(lower, true, mux::smux::version_2,
                         mux::smux::Limits{.max_streams = std::max<std::size_t>(
                             {cfg.max_streams > 0 ? cfg.max_streams : 64u, cfg.min_streams, 64u})}) {
-                state.dns = env.dns; state.local_dns = env.local_dns;
-                if (env.owner) state.route_snapshot = env.owner->current_route_snapshot();
+                state.dns = env.resolve_dns(); state.local_dns = env.resolve_local_dns();
+                state.route_snapshot = env.resolve_route_snapshot();
                 state.tunnel_factories = env.factories;
                 state.direct_tcp_options = direct ? env.direct_options : nullptr;
                 state.direct_connect_timeout_ms = 10000;
@@ -478,7 +478,7 @@ namespace relay {
 
     auto Server::wrap_outbound_multiplex(std::size_t outbound_index, config::MultiplexConfig const& cfg) -> std::expected<void, std::string> {
         if (!cfg.enabled) return {};
-        if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
+        if (!can_mutate_outbounds())
             return std::unexpected("stop the server before wrapping outbound multiplex");
         if (outbound_index < 2 || outbound_index - 2 >= outbounds.size()) return std::unexpected("invalid outbound index for multiplex");
         auto wrapped = make_mux_factory(std::move(outbounds[outbound_index - 2]), cfg);

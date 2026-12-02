@@ -103,6 +103,21 @@ namespace cli {
             default: return error(std::format("cannot commit snapshot ({})", ::state::describe(failure.stage)));
             }
         }
+        auto encode_choices(std::span<SelectorChoice const> choices) -> std::string {
+            std::string payload(version);
+            auto count = static_cast<std::uint16_t>(choices.size());
+            payload.push_back(static_cast<char>(count & 0xffu));
+            payload.push_back(static_cast<char>((count >> 8) & 0xffu));
+            auto append = [&](std::string_view name) {
+                payload.push_back(static_cast<char>(static_cast<unsigned char>(name.size())));
+                payload.append(name);
+            };
+            for (auto const& choice : choices) {
+                append(choice.group);
+                append(choice.member);
+            }
+            return payload;
+        }
     }
 
     SelectorState::~SelectorState() = default;
@@ -182,23 +197,42 @@ namespace cli {
             choices.push_back({std::string(group),std::string(member)});
         } else found->member=member;
 
-        std::string payload(version);
-        auto count=static_cast<std::uint16_t>(choices.size());
-        payload.push_back(static_cast<char>(count & 0xffu));
-        payload.push_back(static_cast<char>((count >> 8) & 0xffu));
-        auto append=[&](std::string_view name) {
-            payload.push_back(static_cast<char>(static_cast<unsigned char>(name.size())));
-            payload.append(name);
-        };
-        for (auto const& choice:choices) {
-            append(choice.group);
-            append(choice.member);
-        }
-
+        auto payload = encode_choices(choices);
         auto revision=self.revision_+1;
         auto persisted=::state::commit_snapshot(*self.instance_,selector_snapshot,revision,0,
             std::as_bytes(std::span(payload)));
         if (!persisted) return io_error(persisted.error());
+        self.revision_=revision;
+        self.choices_.swap(choices);
+        return persisted->state==::state::CommitState::committed;
+    }
+
+    auto SelectorState::prune(this SelectorState& self,std::span<SelectorChoice const> stale)
+        -> std::expected<bool,std::string> {
+        if (stale.empty()) return true;
+        auto choices=self.choices_;
+        auto removed=std::erase_if(choices,[&](SelectorChoice const& cur) {
+            return std::ranges::any_of(stale,[&](SelectorChoice const& s) {
+                return s.group==cur.group && s.member==cur.member;
+            });
+        });
+        if (removed==0) return true;
+        if (!self.instance_) {
+            self.choices_.swap(choices);
+            return true;
+        }
+        if (self.revision_==std::numeric_limits<std::uint64_t>::max()) {
+            self.choices_.swap(choices);
+            return error("revision exhausted");
+        }
+        auto payload=encode_choices(choices);
+        auto revision=self.revision_+1;
+        auto persisted=::state::commit_snapshot(*self.instance_,selector_snapshot,revision,0,
+            std::as_bytes(std::span(payload)));
+        if (!persisted) {
+            self.choices_.swap(choices);
+            return io_error(persisted.error());
+        }
         self.revision_=revision;
         self.choices_.swap(choices);
         return persisted->state==::state::CommitState::committed;

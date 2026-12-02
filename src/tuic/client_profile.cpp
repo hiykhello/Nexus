@@ -15,12 +15,7 @@ import corosio;
 namespace tuic {
     ClientProfile::ClientProfile(tls::ClientProfile tls,std::array<std::uint8_t,16> uuid,std::string password,
         ClientTransportOptions options,tls::Fingerprint fingerprint)
-        :tls_(std::move(tls)),uuid_(uuid),password_(std::move(password)),options_(options),fingerprint_(fingerprint) {
-#ifdef NEXUS_QUIC_RESUMPTION
-        anchors_.reserve(tls_.anchors.size());
-        for (auto const& anchor:tls_.anchors) anchors_.emplace_back(anchor);
-#endif
-    }
+        :tls_(std::move(tls)),uuid_(uuid),password_(std::move(password)),options_(options),fingerprint_(fingerprint) {}
 
     ClientProfile::~ClientProfile() {
         crypto::cleanse(std::span(reinterpret_cast<std::uint8_t*>(password_.data()),password_.size()));
@@ -28,25 +23,19 @@ namespace tuic {
 
     auto ClientProfile::CertificatePolicy::operator()(std::span<std::span<std::uint8_t const> const> chain) const
         -> std::expected<void,tls::CertificateTrustError> {
-        std::vector<std::span<std::uint8_t const>> anchors;
-        anchors.reserve(profile_.tls_.anchors.size());
-        for (auto const& certificate:profile_.tls_.anchors) anchors.emplace_back(certificate);
         auto now=std::chrono::duration_cast<std::chrono::seconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
         auto const& name=profile_.tls_.server_name;
         auto ip=platform::parse_ip_address(name);
         auto identity=ip ? ip->view() : std::span(reinterpret_cast<std::uint8_t const*>(name.data()),name.size());
-        return tls::verify_server_certificate_chain(chain,anchors,ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns,identity,now,profile_.tls_.certificate_pins);
+        return tls::verify_server_certificate_chain(chain,profile_.tls_.anchor_views(),ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns,identity,now,profile_.tls_.certificate_pins);
     }
 
     auto ClientProfile::CertificatePolicy::verify_outer_dns(std::span<std::span<std::uint8_t const> const> chain,std::string_view dns_name) const
         -> std::expected<void,tls::CertificateTrustError> {
-        std::vector<std::span<std::uint8_t const>> anchors;
-        anchors.reserve(profile_.tls_.anchors.size());
-        for (auto const& certificate:profile_.tls_.anchors) anchors.emplace_back(certificate);
         auto now=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         auto identity=std::span(reinterpret_cast<std::uint8_t const*>(dns_name.data()),dns_name.size());
-        return tls::verify_server_certificate_chain(chain,anchors,tls::PeerNameKind::dns,identity,now);
+        return tls::verify_server_certificate_chain(chain,profile_.tls_.anchor_views(),tls::PeerNameKind::dns,identity,now);
     }
 
     auto ClientProfile::load(std::string_view server_name,std::string_view ca_file,std::string_view uuid_file,
@@ -86,7 +75,7 @@ namespace tuic {
             auto now=std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
             auto setup=quic::ClientResumptionSetup<Tickets>::create(std::move(shaped->hello),shaped->initial_groups(),
-                anchors_,ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns,identity,now,"h3",tickets_,
+                tls_.anchor_views(),ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns,identity,now,"h3",tickets_,
                 quic::ticket_peer_scope(peer),options_.zero_rtt_handshake);
             if (!setup) return std::unexpected("cannot initialize TUIC TLS recovery");
             return std::make_unique<Tls>(std::move(*setup));

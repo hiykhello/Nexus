@@ -56,6 +56,9 @@ namespace {
         auto prev = std::signal(SIGINT, custom_sigint_handler);
 
         std::string a0 = "run", a1 = "--config", a2 = cfg_path.filename().string(), a3 = "-D", a4 = dir.string();
+        std::string pos_port = std::to_string(port);
+        char* const legacy_pos_argv[] = {a0.data(), pos_port.data(), nullptr};
+        assert(nexus_core_run_args(2, legacy_pos_argv) == 2);
         char* const missing_dir_argv[] = {a0.data(), a1.data(), a2.data(), a3.data(), nullptr};
         assert(nexus_core_run_args(4, missing_dir_argv) == 2);
 
@@ -205,6 +208,11 @@ int main() {
     assert(nexus_core_runtime_info_json(info_json, sizeof(info_json), &info_len) == 0 && info_len > 20 && info_len < sizeof(info_json));
     {
         std::string_view sv(info_json, info_len);
+        if (auto* b = std::getenv("NEXUS_IO_BACKEND"); b && std::string_view(b) == "epoll")
+            assert(sv.contains("\"backend\":\"epoll\""));
+        else
+            assert(sv.contains("\"backend\":\"io_uring\"") || sv.contains("\"backend\":\"epoll\"") ||
+                   sv.contains("\"backend\":\"kqueue\"") || sv.contains("\"backend\":\"iocp\""));
         assert(sv.contains("\"restart_required\":false"));
         assert(sv.contains("\"restart_reasons\":[]"));
         assert(sv.contains("\"components\":{\"listeners\":{\"state\":\"stopped\",\"healthy\":true,\"count\":0},"));
@@ -271,7 +279,7 @@ int main() {
         assert(nexus_core_workspace_import_share(ws_json, share_uri.c_str(), nullptr, nullptr, 0, &imp_len, err_buf, sizeof(err_buf)) == -4);
         std::string imp_buf(imp_len + 1, '\0');
         assert(nexus_core_workspace_import_share(ws_json, share_uri.c_str(), nullptr, imp_buf.data(), imp_buf.size(), &imp_len, err_buf, sizeof(err_buf)) == 0);
-        assert(imp_buf.find("\"ok\":true") != std::string::npos && imp_buf.find("sh-") != std::string::npos);
+        assert(imp_buf.find("\"ok\":true") != std::string::npos && imp_buf.find("ob_") != std::string::npos);
         // Oversized >256 KiB share URI must fail cleanly with -2
         std::string big_uri = "nexus://share/v1/" + std::string(360000, 'A');
         size_t big_len = 0;
@@ -304,6 +312,87 @@ int main() {
         std::string bad_open_buf(bad_open_len + 1, '\0');
         assert(nexus_core_workspace_open_sync(env_json.c_str(), "wrong-pass", bad_open_buf.data(), bad_open_buf.size(), &bad_open_len, err_buf, sizeof(err_buf)) == -2);
         assert(bad_open_buf.find("\"ok\":false") != std::string::npos);
+
+        // Workspace v2 C APIs: compose v2 (nullptr active + diagnostics), upgrade, refresh_subscription, compose_raw_kdl_override
+        auto call_json = [](auto fn, std::string& out) -> int {
+            size_t need = 0;
+            int rc = fn(nullptr, 0, &need);
+            assert(rc == -4 && need > 2);
+            out.assign(need + 1, '\0');
+            return fn(out.data(), out.size(), &need);
+        };
+        const char* ws_v2_json = R"json({
+            "schema_version": 2,
+            "active_config_mode": "workspace",
+            "active_routing_scheme_id": "rs_def",
+            "subscriptions": [{"id": "sub1", "name": "DemoSub", "kind": "node_list"}],
+            "outbounds": [
+                {"id": "ob_hk1", "tag": "ob_hk1", "name": "HK-1", "subscription_id": "sub1", "kind": "protocol", "node": {
+                    "protocol": "vless", "server": "edge.example.test", "port": 443,
+                    "password": "11111111-2222-3333-4444-555555555555",
+                    "tls": {"enabled": true, "sni": "edge.example.test"}
+                }}
+            ],
+            "groups": [
+                {"id": "grp_proxy", "tag": "proxy", "name": "Proxy", "mode": "selector",
+                 "filters": [{"subscription_id": "*"}]},
+                {"id": "grp_empty", "tag": "grp_empty", "name": "Empty", "mode": "selector",
+                 "filters": [{"subscription_id": "sub_none"}]}
+            ],
+            "routing_schemes": [{"id": "rs_def", "name": "Default", "default_target": "grp_proxy"}],
+            "dns": {"mode": "simple", "simple": {"direct_dns": ["223.5.5.5"], "remote_dns": ["https://1.1.1.1/dns-query"]}}
+        })json";
+        auto v2_sec = tmp_dir / "ws-v2-secrets";
+        std::string v2_comp;
+        assert(call_json([&](char* b, size_t c, size_t* l) {
+            return nexus_core_compose_workspace(ws_v2_json, host_json, v2_sec.c_str(), nullptr, b, c, l, err_buf, sizeof(err_buf));
+        }, v2_comp) == 0);
+        assert(v2_comp.contains("\"ok\":true") && v2_comp.contains("\"selector_tag\":\"proxy\""));
+        assert(v2_comp.contains("\"diagnostics\":[") && v2_comp.contains("\"code\":\"empty_group\"") && v2_comp.contains("grp_empty"));
+
+        assert(nexus_core_workspace_upgrade(nullptr, nullptr, nullptr, 0, nullptr, err_buf, sizeof(err_buf)) == -1);
+        std::string up_buf, bad_up_buf;
+        assert(call_json([&](char* b, size_t c, size_t* l) {
+            return nexus_core_workspace_upgrade(ws_json, "n1", b, c, l, err_buf, sizeof(err_buf));
+        }, up_buf) == 0);
+        assert(up_buf.contains("\"ok\":true") && up_buf.contains("\"source_schema_version\":1") && up_buf.contains("grp_proxy"));
+        assert(call_json([&](char* b, size_t c, size_t* l) {
+            return nexus_core_workspace_upgrade("{bad", nullptr, b, c, l, err_buf, sizeof(err_buf));
+        }, bad_up_buf) == -2);
+        assert(bad_up_buf.contains("\"ok\":false"));
+
+        const char* refresh_uris =
+            "vless://11111111-2222-3333-4444-555555555555@edge.example.test:443?security=tls&sni=edge.example.test#HK-1-Renamed\n"
+            "ss://MjAyMi1ibGFrZTMtYWVzLTEyOC1nY206QVFJREJBVUdCd2dKQ2dzTURRNFBFQT09@198.51.100.9:8388#SG-New\n";
+        assert(nexus_core_workspace_refresh_subscription(nullptr, "sub1", refresh_uris, "uri", 1700000000000LL, nullptr, 0, nullptr, err_buf, sizeof(err_buf)) == -1);
+        assert(nexus_core_workspace_refresh_subscription(ws_v2_json, "sub1", refresh_uris, "nope", 1700000000000LL, nullptr, 0, nullptr, err_buf, sizeof(err_buf)) == -1);
+        std::string ref_buf, bad_ref_buf;
+        assert(call_json([&](char* b, size_t c, size_t* l) {
+            return nexus_core_workspace_refresh_subscription(ws_v2_json, "sub1", refresh_uris, "uri", 1700000000000LL, b, c, l, err_buf, sizeof(err_buf));
+        }, ref_buf) == 0);
+        assert(ref_buf.contains("\"ok\":true") && ref_buf.contains("\"matched_nodes\":1") && ref_buf.contains("\"added_nodes\":1"));
+        assert(ref_buf.contains("ob_hk1") && ref_buf.contains("1700000000000"));
+        assert(call_json([&](char* b, size_t c, size_t* l) {
+            return nexus_core_workspace_refresh_subscription(ws_v2_json, "sub_missing", refresh_uris, "auto", 0, b, c, l, err_buf, sizeof(err_buf));
+        }, bad_ref_buf) == -2);
+        assert(bad_ref_buf.contains("\"ok\":false"));
+
+        const char* raw_ok_kdl = "schema-version 1\nrole \"client\"\ninbounds { inbound \"old\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; }; }\noutbounds { outbound \"direct\" type=\"direct\"; }\nrouting { final \"direct\"; }\n";
+        const char* raw_bad_kdl = "schema-version 1\nrole \"client\"\ninbounds { inbound \"old\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; }; }\noutbounds { outbound \"direct\" type=\"direct\"; outbound \"p\" type=\"trojan\" { server \"198.51.100.1\" port=443; password-file \"/etc/passwd\"; tls { sni \"a.test\"; }; }; }\nrouting { final \"direct\"; }\n";
+        assert(nexus_core_compose_raw_kdl_override(nullptr, host_json, nullptr, 1, 0, nullptr, 0, nullptr, err_buf, sizeof(err_buf)) == -1);
+        std::string raw_buf, raw_dns_buf, raw_sbx_buf;
+        assert(call_json([&](char* b, size_t c, size_t* l) {
+            return nexus_core_compose_raw_kdl_override(raw_ok_kdl, host_json, nullptr, 1, 0, b, c, l, err_buf, sizeof(err_buf));
+        }, raw_buf) == 0);
+        assert(raw_buf.contains("\"ok\":true") && raw_buf.contains("7890"));
+        assert(call_json([&](char* b, size_t c, size_t* l) {
+            return nexus_core_compose_raw_kdl_override(raw_ok_kdl, host_json, ws_v2_json, 1, 1, b, c, l, err_buf, sizeof(err_buf));
+        }, raw_dns_buf) == 0);
+        assert(raw_dns_buf.contains("\"ok\":true") && raw_dns_buf.contains("dns"));
+        assert(call_json([&](char* b, size_t c, size_t* l) {
+            return nexus_core_compose_raw_kdl_override(raw_bad_kdl, host_json, nullptr, 1, 0, b, c, l, err_buf, sizeof(err_buf));
+        }, raw_sbx_buf) == -2);
+        assert(raw_sbx_buf.contains("\"ok\":false") && raw_sbx_buf.contains("sandbox"));
     }
     test_directory_flag_and_signals(tmp_dir);
     test_callback_drain_barriers_and_fd_adopt();

@@ -7,92 +7,156 @@ import relay.dns_state;
 import platform.network_state;
 
 namespace relay {
-    auto OutboundContext::prewarm_allowed() const noexcept -> bool {
-        if (!owner || !factories) return true;
-        auto snapshot=owner->current_route_snapshot();
-        if (!snapshot) return true;
-        auto matches_chain=[&](std::size_t root) noexcept -> bool {
-            auto candidate=std::optional{root};
-            for (std::size_t hops=0;candidate && *candidate<factories->size() && hops<factories->size();++hops) {
-                if (*candidate==factory_index) return true;
-                candidate=(*factories)[*candidate].detour;
+    struct SharedOutboundContextLease {
+        SharedOutboundsHandle table;
+        std::vector<Server const*> servers;
+        TcpSocketOptions direct_options;
+        std::vector<std::uint32_t> order;
+        bool stopping = false;
+        bool stopped = false;
+    };
+
+    namespace {
+        class OutboundContextRegistry final : public capy::execution_context::service {
+            auto shutdown() noexcept -> void override { entries.clear(); }
+        public:
+            std::vector<std::shared_ptr<SharedOutboundContextLease>> entries;
+            explicit OutboundContextRegistry(capy::execution_context&) noexcept {}
+            auto find(SharedOutbounds const* key) noexcept -> std::shared_ptr<SharedOutboundContextLease> {
+                for (auto const& e : entries)
+                    if (e && e->table.get() == key && !e->stopped) return e;
+                return {};
             }
+            auto erase(SharedOutboundContextLease const* lease) noexcept -> void {
+                std::erase_if(entries, [lease](auto const& e) { return e.get() == lease; });
+            }
+        };
+
+        auto prewarm_allowed_for(Server const* srv, std::vector<TunnelFactory> const* factories,
+            std::size_t factory_index, DnsState* fallback_dns) noexcept -> bool {
+            if (!srv || !factories) return true;
+            auto snapshot=srv->current_route_snapshot();
+            if (!snapshot) return true;
+            auto matches_chain=[&](std::size_t root) noexcept -> bool {
+                auto candidate=std::optional{root};
+                for (std::size_t hops=0;candidate && *candidate<factories->size() && hops<factories->size();++hops) {
+                    if (*candidate==factory_index) return true;
+                    candidate=(*factories)[*candidate].detour;
+                }
+                return false;
+            };
+            auto matches_outbound=[&](std::size_t root) noexcept -> bool {
+                auto const& dist=snapshot->matcher.distribution();
+                auto const physical=dist ? dist->physical_count : (2+factories->size());
+                if (root<2) return false;
+                if (root<physical) return root-2<factories->size() && matches_chain(root-2);
+                if (!dist) return false;
+                auto const n_groups=dist->groups.size();
+                auto const start_g=root-physical;
+                if (start_g>=n_groups) return false;
+                if (n_groups<=512) {
+                    std::bitset<512> seen_group{};
+                    std::array<std::size_t,512> stack{};
+                    std::size_t sp=0;
+                    seen_group.set(start_g);
+                    stack[sp++]=start_g;
+                    while (sp) {
+                        auto g=stack[--sp];
+                        for (auto member : dist->groups[g]) {
+                            if (member<2) continue;
+                            if (member<physical) {
+                                if (member-2<factories->size() && matches_chain(member-2)) return true;
+                            } else if (auto mg=member-physical; mg<n_groups && !seen_group.test(mg)) {
+                                seen_group.set(mg);
+                                stack[sp++]=mg;
+                            }
+                        }
+                    }
+                    return false;
+                }
+                try {
+                    std::vector<std::uint8_t> seen_group(n_groups,0);
+                    std::vector<std::size_t> stack;
+                    stack.reserve(std::min<std::size_t>(n_groups,64));
+                    seen_group[start_g]=1;
+                    stack.push_back(start_g);
+                    while (!stack.empty()) {
+                        auto g=stack.back();
+                        stack.pop_back();
+                        for (auto member : dist->groups[g]) {
+                            if (member<2) continue;
+                            if (member<physical) {
+                                if (member-2<factories->size() && matches_chain(member-2)) return true;
+                            } else if (auto mg=member-physical; mg<n_groups && !seen_group[mg]) {
+                                seen_group[mg]=1;
+                                stack.push_back(mg);
+                            }
+                        }
+                    }
+                    return false;
+                } catch (...) {
+                    return true;
+                }
+            };
+            if (snapshot->dns_transports) {
+                for (auto const& outbound : snapshot->dns_transports->outbounds)
+                    if (outbound && matches_outbound(*outbound)) return true;
+            } else if (!snapshot->dns_disabled) {
+                auto const* active_routing = snapshot->dns_runtime ? &snapshot->dns_runtime->routing :
+                    (fallback_dns ? &fallback_dns->routing : nullptr);
+                if (active_routing && std::ranges::any_of(active_routing->servers, &DnsServer::proxy_detour))
+                    return true;
+            }
+            if (auto const& runtime=srv->get_runtime_mode()) {
+                auto mode=runtime->mode.load(std::memory_order_acquire);
+                if (mode==rules::RouteMode::global)
+                    return matches_outbound(runtime->global_outbound.load(std::memory_order_acquire));
+                if (mode==rules::RouteMode::direct) return false;
+            }
+            if (!snapshot->tunnel_references) return true;
+            auto const& referenced=*snapshot->tunnel_references;
+            auto limit=std::min(factories->size(),referenced.size());
+            for (std::size_t index=0;index<limit;++index)
+                if (referenced.test(index) && matches_chain(index)) return true;
             return false;
-        };
-        auto matches_outbound=[&](std::size_t root) noexcept -> bool {
-            auto const& dist=snapshot->matcher.distribution();
-            auto const physical=dist ? dist->physical_count : (2+factories->size());
-            if (root<2) return false;
-            if (root<physical) return root-2<factories->size() && matches_chain(root-2);
-            if (!dist) return false;
-            auto const n_groups=dist->groups.size();
-            auto const start_g=root-physical;
-            if (start_g>=n_groups) return false;
-            if (n_groups<=512) {
-                std::bitset<512> seen_group{};
-                std::array<std::size_t,512> stack{};
-                std::size_t sp=0;
-                seen_group.set(start_g);
-                stack[sp++]=start_g;
-                while (sp) {
-                    auto g=stack[--sp];
-                    for (auto member : dist->groups[g]) {
-                        if (member<2) continue;
-                        if (member<physical) {
-                            if (member-2<factories->size() && matches_chain(member-2)) return true;
-                        } else if (auto mg=member-physical; mg<n_groups && !seen_group.test(mg)) {
-                            seen_group.set(mg);
-                            stack[sp++]=mg;
-                        }
-                    }
-                }
-                return false;
-            }
-            try {
-                std::vector<std::uint8_t> seen_group(n_groups,0);
-                std::vector<std::size_t> stack;
-                stack.reserve(std::min<std::size_t>(n_groups,64));
-                seen_group[start_g]=1;
-                stack.push_back(start_g);
-                while (!stack.empty()) {
-                    auto g=stack.back();
-                    stack.pop_back();
-                    for (auto member : dist->groups[g]) {
-                        if (member<2) continue;
-                        if (member<physical) {
-                            if (member-2<factories->size() && matches_chain(member-2)) return true;
-                        } else if (auto mg=member-physical; mg<n_groups && !seen_group[mg]) {
-                            seen_group[mg]=1;
-                            stack.push_back(mg);
-                        }
-                    }
-                }
-                return false;
-            } catch (...) {
-                return true;
-            }
-        };
-        if (snapshot->dns_transports) {
-            for (auto const& outbound : snapshot->dns_transports->outbounds)
-                if (outbound && matches_outbound(*outbound)) return true;
-        } else if (!snapshot->dns_disabled) {
-            auto const* active_routing = snapshot->dns_runtime ? &snapshot->dns_runtime->routing :
-                (dns ? &dns->routing : nullptr);
-            if (active_routing && std::ranges::any_of(active_routing->servers, &DnsServer::proxy_detour))
-                return true;
         }
-        if (auto const& runtime=owner->get_runtime_mode()) {
-            auto mode=runtime->mode.load(std::memory_order_acquire);
-            if (mode==rules::RouteMode::global)
-                return matches_outbound(runtime->global_outbound.load(std::memory_order_acquire));
-            if (mode==rules::RouteMode::direct) return false;
+    }
+
+    auto OutboundContext::resolve_dns() const noexcept -> DnsState* {
+        if (shared_lease) {
+            for (auto const* s : shared_lease->servers) if (s && s->dns) return s->dns.get();
+            return nullptr;
         }
-        if (!snapshot->tunnel_references) return true;
-        auto const& referenced=*snapshot->tunnel_references;
-        auto limit=std::min(factories->size(),referenced.size());
-        for (std::size_t index=0;index<limit;++index)
-            if (referenced.test(index) && matches_chain(index)) return true;
-        return false;
+        return dns;
+    }
+
+    auto OutboundContext::resolve_local_dns() const noexcept -> LocalDnsState* {
+        if (shared_lease) {
+            for (auto const* s : shared_lease->servers) if (s && s->local_dns) return s->local_dns.get();
+            return nullptr;
+        }
+        return local_dns;
+    }
+
+    auto OutboundContext::resolve_route_snapshot() const noexcept -> std::shared_ptr<RouteSnapshot const> {
+        if (shared_lease) {
+            for (auto const* s : shared_lease->servers) {
+                if (!s) continue;
+                if (auto snap = s->current_route_snapshot()) return snap;
+            }
+            return {};
+        }
+        return owner ? owner->current_route_snapshot() : std::shared_ptr<RouteSnapshot const>{};
+    }
+
+    auto OutboundContext::prewarm_allowed() const noexcept -> bool {
+        if (shared_lease) {
+            if (shared_lease->servers.empty()) return false;
+            for (auto const* s : shared_lease->servers)
+                if (prewarm_allowed_for(s, factories, factory_index, s ? s->dns.get() : nullptr)) return true;
+            return false;
+        }
+        return prewarm_allowed_for(owner, factories, factory_index, dns);
     }
     struct PacketTunnel::Impl {
         pro::proxy<TunnelFacade> tunnel;
@@ -142,13 +206,39 @@ namespace relay {
         co_return co_await impl_->tunnel->read(bytes);
     }
     auto PacketTunnel::cancel() noexcept -> void {if(impl_ && impl_->tunnel)impl_->tunnel->cancel();}
+    auto Server::share_outbounds() -> std::expected<SharedOutboundsHandle, std::string> {
+        if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
+            return std::unexpected("stop the server before sharing outbounds");
+        if (shared_outbounds) return shared_outbounds;
+        if (borrowed_outbounds) return std::unexpected("cannot share borrowed outbounds");
+        shared_outbounds = SharedOutboundsHandle(new SharedOutbounds(
+            std::move(outbounds), max_bootstrap_index, tor_outbound_index, tor_config));
+        outbounds.clear();
+        return shared_outbounds;
+    }
+
+    auto Server::use_shared_outbounds(SharedOutboundsHandle shared) -> std::expected<void, std::string> {
+        if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
+            return std::unexpected("stop the server before changing the outbound");
+        if (!shared) return std::unexpected("shared outbounds handle is null");
+        if (!outbounds.empty() || borrowed_outbounds)
+            return std::unexpected("cannot attach shared outbounds when local outbounds are already configured");
+        if (auto max_boot = shared->max_bootstrap_index()) {
+            if (!dns_routing || *max_boot >= dns_routing->resolver_count())
+                return std::unexpected("invalid bootstrap resolver");
+            if (!max_bootstrap_index || *max_boot > *max_bootstrap_index) max_bootstrap_index = max_boot;
+        }
+        shared_outbounds = std::move(shared);
+        return {};
+    }
+
     auto Server::has_packet_outbound(std::size_t outbound) const noexcept -> bool {
-        auto const& factories=borrowed_outbounds ? *borrowed_outbounds : outbounds;
+        auto const& factories=outbound_factories();
         return outbound>=2 && outbound-2<factories.size();
     }
     auto Server::open_stream(Session& session,std::size_t outbound,corosio::endpoint target,Clock::time_point limit)
         -> capy::task<PacketConnectResult> {
-        auto const& factories=borrowed_outbounds ? *borrowed_outbounds : outbounds;
+        auto const& factories=outbound_factories();
         if(!running || session.closed || session.registry!=&sessions || session.tunnel ||
             outbound<2 || outbound-2>=factories.size() || !valid_destination(target))
             co_return PacketConnectResult::failed;
@@ -168,7 +258,7 @@ namespace relay {
     }
     auto Server::open_packet_tunnel(Session& session,std::size_t outbound) -> std::unique_ptr<PacketTunnel> {
         if (!running || session.closed || session.registry!=&sessions || outbound<2) return {};
-        auto const& factories=borrowed_outbounds ? *borrowed_outbounds : outbounds;
+        auto const& factories=outbound_factories();
         auto index=outbound-2;
         if (index>=factories.size()) return {};
         auto tunnel=factories[index](session,context,false);
@@ -178,19 +268,51 @@ namespace relay {
     auto Server::start_outbound_contexts() -> bool {
         if (outbound_contexts_started) return false;
         outbound_contexts_started=true;
-        auto const& factories=borrowed_outbounds ? *borrowed_outbounds : outbounds;
+        owns_shared_outbound_stop=false;
+        active_shared_lease.reset();
+        auto const& factories=outbound_factories();
         if (factories.size()>max_tunnel_outbounds) return false;
-        outbound_context_order.clear();
-        outbound_context_order.reserve(factories.size());
-        std::vector<std::uint8_t> marks(factories.size(),0);
-        auto visit=[&](auto&& self,std::size_t index) -> bool {
-            if(index>=factories.size() || marks[index]==1)return false;
-            if(marks[index]==2)return true;
-            marks[index]=1;
-            if(factories[index].detour && !self(self,*factories[index].detour))return false;
-            marks[index]=2;outbound_context_order.push_back(static_cast<std::uint32_t>(index));return true;
+        auto compute_order = [&](std::vector<std::uint32_t>& out) -> bool {
+            out.clear();
+            out.reserve(factories.size());
+            std::vector<std::uint8_t> marks(factories.size(),0);
+            auto visit=[&](auto&& self,std::size_t index) -> bool {
+                if(index>=factories.size() || marks[index]==1)return false;
+                if(marks[index]==2)return true;
+                marks[index]=1;
+                if(factories[index].detour && !self(self,*factories[index].detour))return false;
+                marks[index]=2;out.push_back(static_cast<std::uint32_t>(index));return true;
+            };
+            for(std::size_t index=0;index<factories.size();++index)if(!visit(visit,index))return false;
+            return true;
         };
-        for(std::size_t index=0;index<factories.size();++index)if(!visit(visit,index))return false;
+        if (shared_outbounds) {
+            auto& reg = context.use_service<OutboundContextRegistry>();
+            if (auto existing = reg.find(shared_outbounds.get()); existing && !existing->stopping) {
+                existing->servers.push_back(this);
+                active_shared_lease = std::move(existing);
+                outbound_context_order = active_shared_lease->order;
+                return true;
+            }
+            if (!compute_order(outbound_context_order)) return false;
+            auto lease = std::make_shared<SharedOutboundContextLease>();
+            lease->table = shared_outbounds;
+            lease->servers.push_back(this);
+            lease->direct_options = direct_tcp_options;
+            lease->order = outbound_context_order;
+            reg.entries.push_back(lease);
+            active_shared_lease = lease;
+            OutboundContext environment{context,dns.get(),local_dns.get(),&factories,&lease->direct_options,this,0,lease};
+            for(auto idx : lease->order) {
+                environment.factory_index=idx;
+                auto const& factory=factories[idx];
+                if (!factory.start_context) continue;
+                TunnelFactory const* detour=factory.detour ? &factories[*factory.detour] : nullptr;
+                if (!factory.start_context(environment,detour,factory.detour_direct)) return false;
+            }
+            return true;
+        }
+        if (!compute_order(outbound_context_order)) return false;
         OutboundContext environment{context,dns.get(),local_dns.get(),&factories,&direct_tcp_options,this};
         for(auto idx : outbound_context_order) {
             environment.factory_index=idx;
@@ -204,10 +326,20 @@ namespace relay {
     }
     auto Server::stop_outbound_contexts(std::optional<Clock::time_point> overall_deadline) noexcept -> void {
         if (!outbound_contexts_started) return;
-        auto const& factories=borrowed_outbounds ? *borrowed_outbounds : outbounds;
+        if (active_shared_lease) {
+            std::erase(active_shared_lease->servers, this);
+            if (!active_shared_lease->servers.empty()) {
+                owns_shared_outbound_stop = false;
+                return;
+            }
+            active_shared_lease->stopping = true;
+            owns_shared_outbound_stop = true;
+        }
+        auto const& factories=outbound_factories();
+        auto const& order = active_shared_lease ? active_shared_lease->order : outbound_context_order;
         bool context_broken=false;
-        for(std::size_t i=outbound_context_order.size();i>0;--i) {
-            auto const& factory=factories[outbound_context_order[i-1]];
+        for(std::size_t i=order.size();i>0;--i) {
+            auto const& factory=factories[order[i-1]];
             if(factory.stop_context)factory.stop_context(context);
             if(!context_broken && factory.quiesced_context) {
                 auto const now=Clock::now();
@@ -223,7 +355,8 @@ namespace relay {
     auto Server::reap_outbound_contexts(platform::network::Snapshot const* prev,
         platform::network::Snapshot const* curr) noexcept -> void {
         if (!outbound_contexts_started) return;
-        auto const& factories=borrowed_outbounds ? *borrowed_outbounds : outbounds;
+        auto const& factories=outbound_factories();
+        auto const& order = active_shared_lease ? active_shared_lease->order : outbound_context_order;
         auto should_reap=[&](std::size_t idx) noexcept -> bool {
             if (!prev || !curr) return true;
             std::size_t cur=idx;
@@ -240,15 +373,17 @@ namespace relay {
             try { return platform::network::egress_scope_changed(*prev,*curr,scope); }
             catch (...) { return false; }
         };
-        for(auto idx : outbound_context_order) {
+        for(auto idx : order) {
             auto const& factory=factories[idx];
             if(factory.reap_context && should_reap(idx))factory.reap_context(context);
         }
     }
     auto Server::outbound_contexts_quiesced() const noexcept -> bool {
         if (!outbound_contexts_started) return true;
-        auto const& factories=borrowed_outbounds ? *borrowed_outbounds : outbounds;
-        for(auto idx : outbound_context_order) {
+        if (active_shared_lease && !owns_shared_outbound_stop) return true;
+        auto const& factories=outbound_factories();
+        auto const& order = active_shared_lease ? active_shared_lease->order : outbound_context_order;
+        for(auto idx : order) {
             auto const& factory=factories[idx];
             if(factory.quiesced_context && !factory.quiesced_context(context)) return false;
         }
@@ -256,7 +391,25 @@ namespace relay {
     }
     auto Server::finish_outbound_contexts() noexcept -> void {
         if (!outbound_contexts_started) return;
-        auto const& factories=borrowed_outbounds ? *borrowed_outbounds : outbounds;
+        if (active_shared_lease) {
+            if (owns_shared_outbound_stop) {
+                auto const& factories=outbound_factories();
+                auto const& order = active_shared_lease->order;
+                for(std::size_t i=order.size();i>0;--i) {
+                    auto const& factory=factories[order[i-1]];
+                    if(factory.finish_context)factory.finish_context(context);
+                }
+                active_shared_lease->stopped = true;
+                if (auto* reg = context.find_service<OutboundContextRegistry>())
+                    reg->erase(active_shared_lease.get());
+            }
+            active_shared_lease.reset();
+            owns_shared_outbound_stop = false;
+            outbound_context_order.clear();
+            outbound_contexts_started = false;
+            return;
+        }
+        auto const& factories=outbound_factories();
         for(std::size_t i=outbound_context_order.size();i>0;--i) {
             auto const& factory=factories[outbound_context_order[i-1]];
             if(factory.finish_context)factory.finish_context(context);

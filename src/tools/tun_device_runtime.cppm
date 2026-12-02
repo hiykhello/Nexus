@@ -32,7 +32,7 @@ export namespace cli::tun_enabled {
         packet::TunRoutePlanInput in{.mtu = cfg.mtu, .auto_route = cfg.auto_route, .route_exclude_private = cfg.route_exclude_private};
             if (cfg.inet4_address) { auto p = packet::parse_tun_cidr(*cfg.inet4_address); if (!p || p->family != 4) return std::unexpected("invalid inet4-address"); in.inet4 = *p; }
             if (cfg.inet6_address) { auto p = packet::parse_tun_cidr(*cfg.inet6_address); if (!p || p->family != 6) return std::unexpected("invalid inet6-address"); in.inet6 = *p; }
-            for (auto const& text : cfg.route_includes) { auto p = packet::parse_tun_cidr(text); if (!p) return std::unexpected("invalid TUN route-include: " + text); in.includes.push_back(*p); }
+            for (auto const& text : cfg.route_includes) { auto p = packet::parse_tun_cidr(text, true); if (!p) return std::unexpected("invalid TUN route-include: " + text); in.includes.push_back(*p); }
             for (auto const& text : cfg.route_excludes) { auto p = packet::parse_tun_cidr(text); if (!p) return std::unexpected("invalid TUN route-exclude: " + text); in.excludes.push_back(*p); }
 #if defined(__APPLE__)
         return packet::plan_darwin_tun_network(in, cfg.interface_name);
@@ -44,14 +44,14 @@ export namespace cli::tun_enabled {
     }
 
     namespace detail {
-        inline auto parse_cidr_addr(std::string_view text, bool ipv6) -> std::optional<packet::TunAddress> {
+        inline auto parse_cidr_addr(std::string_view text, bool ipv6, bool allow_zero = false) -> std::optional<packet::TunAddress> {
             auto slash = text.find('/');
             if (slash == std::string_view::npos) return std::nullopt;
-            unsigned pfx = 0, max_pfx = ipv6 ? 128u : 32u;
+            unsigned pfx = 0, max_pfx = ipv6 ? 128u : 32u, min_pfx = allow_zero ? 0u : 1u;
             auto ps = text.substr(slash + 1);
             auto [end, ec] = std::from_chars(ps.data(), ps.data() + ps.size(), pfx);
             auto parsed = platform::parse_ip_address(text.substr(0, slash));
-            if (ec != std::errc{} || end != ps.data() + ps.size() || pfx < 1u || pfx > max_pfx ||
+            if (ec != std::errc{} || end != ps.data() + ps.size() || pfx < min_pfx || pfx > max_pfx ||
                 !parsed || (parsed->size == 16) != ipv6) return std::nullopt;
             packet::TunAddress out{.family = static_cast<std::uint8_t>(ipv6 ? 6 : 4), .prefix = static_cast<std::uint8_t>(pfx)};
             std::copy_n(parsed->bytes.begin(), parsed->size, out.bytes.begin());
@@ -79,7 +79,7 @@ export namespace cli::tun_enabled {
             excludes.clear(); includes.clear();
             std::unordered_set<packet::TunAddress, TunAddrHash> seen_inc, seen_exc;
             for (auto const& text : cfg.route_includes) {
-                auto pfx = parse_cidr_addr(text, text.contains(':'));
+                auto pfx = parse_cidr_addr(text, text.contains(':'), true);
                 if (!pfx || !(pfx->family == 4 ? cfg.inet4_address : cfg.inet6_address)) continue;
                 auto norm = mask_network(*pfx);
                 if (!seen_inc.insert(norm).second) continue;
@@ -112,6 +112,33 @@ export namespace cli::tun_enabled {
             }
             return {};
         }
+#if defined(__linux__)
+        inline auto populate_non_strict_routes(config::TunInbound const& cfg, packet::TunNetworkOptions& opts) -> std::expected<void, std::string> {
+            opts.route_count = 0;
+            auto push = [&](packet::TunAddress const& r) -> std::expected<void, std::string> {
+                if (std::ranges::contains(std::span(opts.routes).first(opts.route_count), r)) return {};
+                if (opts.route_count >= opts.routes.size()) return std::unexpected("non-strict TUN route limit exceeded");
+                opts.routes[opts.route_count++] = r; return {};
+            };
+            auto push_split = [&](std::uint8_t fam) -> std::expected<void, std::string> {
+                if (auto ok = push({fam, {0}, 1}); !ok) return ok;
+                return push({fam, {128}, 1});
+            };
+            for (std::size_t i = 0; i < opts.address_count; ++i)
+                if (auto const& a = opts.addresses[i]; (a.family == 4 && a.prefix < 32) || (a.family == 6 && a.prefix < 128))
+                    if (auto ok = push(mask_network(a)); !ok) return ok;
+            bool has4 = false, has6 = false;
+            for (auto const& text : cfg.route_includes) {
+                auto pfx = parse_cidr_addr(text, text.contains(':'), true);
+                if (!pfx || !(pfx->family == 4 ? cfg.inet4_address : cfg.inet6_address)) continue;
+                (pfx->family == 4 ? has4 : has6) = true;
+                if (auto ok = pfx->prefix == 0 ? push_split(pfx->family) : push(mask_network(*pfx)); !ok) return ok;
+            }
+            if (cfg.auto_route && cfg.inet4_address && !has4) if (auto ok = push_split(4); !ok) return ok;
+            if (cfg.auto_route && cfg.inet6_address && !has6) if (auto ok = push_split(6); !ok) return ok;
+            return {};
+        }
+#endif
 
         inline auto is_fatal_io_error(std::error_code ec) noexcept -> bool {
             return ec == std::errc::bad_file_descriptor || ec == std::errc::no_such_device ||
@@ -239,12 +266,6 @@ export namespace cli::tun_enabled {
                 auto addr = detail::parse_cidr_addr(*cidr, ipv6);
                 if (!addr) return std::unexpected(ipv6 ? "invalid inet6-address" : "invalid inet4-address");
                 nopts.addresses[nopts.address_count++] = *addr;
-                if (!cfg.strict_route && addr->prefix < (ipv6 ? 128 : 32)) nopts.routes[nopts.route_count++] = detail::mask_network(*addr);
-                if (cfg.auto_route && !cfg.strict_route && cfg.route_includes.empty()) {
-                    std::uint8_t fam = ipv6 ? 6 : 4;
-                    nopts.routes[nopts.route_count++] = {fam, {0}, 1};
-                    nopts.routes[nopts.route_count++] = {fam, {128}, 1};
-                }
                 return {};
             };
             if (auto ok = add_fam(cfg.inet4_address, false); !ok) return std::unexpected(std::move(ok.error()));
@@ -258,14 +279,8 @@ export namespace cli::tun_enabled {
                 request.policy.dynamic_route_table = !cfg.route_address_sets.empty() || !cfg.route_exclude_address_sets.empty();
                 if (auto ok = detail::collect_linux_route_cidrs(cfg, false, request.excludes, request.includes); !ok)
                     return std::unexpected(std::move(ok.error()));
-            } else {
-                for (auto const& text : cfg.route_includes) {
-                    auto pfx = detail::parse_cidr_addr(text, text.contains(':'));
-                    if (!pfx || !(pfx->family == 4 ? cfg.inet4_address : cfg.inet6_address)) continue;
-                    auto norm = detail::mask_network(*pfx);
-                    if (nopts.route_count < nopts.routes.size() && !std::ranges::contains(std::span(nopts.routes).first(nopts.route_count), norm))
-                        nopts.routes[nopts.route_count++] = norm;
-                }
+            } else if (auto ok = detail::populate_non_strict_routes(cfg, nopts); !ok) {
+                return std::unexpected(std::move(ok.error()));
             }
             request.multi_queue = cfg.multi_queue; request.vnet_hdr = cfg.gso;
             return request;
@@ -303,7 +318,7 @@ export namespace cli::tun_enabled {
             if (!p) return std::unexpected("failed initializing TUN packet pump");
             fd_pump.emplace(std::move(*p));
 #if defined(__linux__) && defined(NEXUS_ENABLE_IO_URING)
-            if (!use_vnet) {
+            if (!use_vnet && (!std::getenv("NEXUS_IO_BACKEND") || std::string_view(std::getenv("NEXUS_IO_BACKEND")) != "epoll")) {
                 auto bsz = std::max<std::uint32_t>(cfg.mtu + 64u, 4096u);
                 if (auto r = platform::UringMultishotLoop::create({.ring_entries = 32, .buffer_size = bsz, .buffer_group_id = 1, .sq_entries = 64}))
                     if (r->arm_read_multishot(platform_tun->native_handle(), 1) && r->submit()) {
@@ -339,21 +354,8 @@ export namespace cli::tun_enabled {
                 return {};
             }
             if (lease) {
-                auto opts = lease->network_options(); opts.route_count = 0;
-                for (std::size_t i = 0; i < opts.address_count; ++i) {
-                    auto const& a = opts.addresses[i];
-                    if ((a.family == 4 && a.prefix < 32) || (a.family == 6 && a.prefix < 128)) opts.routes[opts.route_count++] = detail::mask_network(a);
-                }
-                if (next_cfg.route_includes.empty() && next_cfg.auto_route) {
-                    if (next_cfg.inet4_address) { opts.routes[opts.route_count++] = {4,{0},1}; opts.routes[opts.route_count++] = {4,{128},1}; }
-                    if (next_cfg.inet6_address) { opts.routes[opts.route_count++] = {6,{0},1}; opts.routes[opts.route_count++] = {6,{128},1}; }
-                } else for (auto const& text : next_cfg.route_includes) {
-                    auto pfx = detail::parse_cidr_addr(text, text.contains(':'));
-                    if (!pfx || !(pfx->family == 4 ? next_cfg.inet4_address : next_cfg.inet6_address)) continue;
-                    auto norm = detail::mask_network(*pfx);
-                    if (opts.route_count >= opts.routes.size()) return std::unexpected("non-strict TUN route limit exceeded");
-                    if (!std::ranges::contains(std::span(opts.routes).first(opts.route_count), norm)) opts.routes[opts.route_count++] = norm;
-                }
+                auto opts = lease->network_options();
+                if (auto ok = detail::populate_non_strict_routes(next_cfg, opts); !ok) return ok;
                 auto rep = lease->replace(opts, Clock::now() + std::chrono::seconds(3), Clock::now() + std::chrono::seconds(5));
                 if (!rep) return std::unexpected(std::format("TUN route replace failed (code={})", static_cast<int>(rep.error().code)));
             }
@@ -377,7 +379,7 @@ export namespace cli::tun_enabled {
                 if (auto st = darwin_network->start(active_name, *plan); !st) return std::unexpected("failed configuring Darwin utun routes: " + st.error().message());
 #elif defined(_WIN32)
                 windows_network.emplace();
-                if (auto st = windows_network->start(platform_tun->luid(), *plan); !st) return std::unexpected("failed configuring Wintun network: " + st.error().message());
+                if (auto st = windows_network->start(platform_tun->luid(), *plan); !st) return std::unexpected("failed configuring Windows TUN network: " + st.error().message());
 #endif
             }
             auto p = packet::TunDevicePump<packet::PlatformTun>::create(*platform_tun, link, cfg.mtu);

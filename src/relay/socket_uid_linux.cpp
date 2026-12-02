@@ -6,17 +6,23 @@ module;
 #include <linux/sock_diag.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <poll.h>
 #include <pwd.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <boost/capy/task.hpp>
 #include <boost/corosio/endpoint.hpp>
+#include <boost/corosio/io_context.hpp>
 #include <boost/corosio/ipv4_address.hpp>
 #include <boost/corosio/ipv6_address.hpp>
+#include <boost/corosio/posix_stream_descriptor.hpp>
 #include <boost/corosio/tcp_socket.hpp>
+#include <boost/corosio/timeout.hpp>
+#include <boost/corosio/wait_type.hpp>
 
 module relay;
 import std;
+import capy;
+import corosio;
 import containers.inplace_vector;
 import platform.ip_address;
 import platform.unique_fd;
@@ -125,100 +131,198 @@ namespace relay {
         auto operator==(SocketOwner const&) const -> bool = default;
     };
 
-    static auto local_socket_owner(io::endpoint peer,io::endpoint local) noexcept -> std::optional<SocketOwner> {
-        auto source=loopback(peer),destination=loopback(local);
-        if (!source || !destination || source->family!=destination->family) return {};
-        static const auto overflow_uid=read_overflow_uid();
-        if (!overflow_uid) return {};
+    struct ThreadNetlinkSocket {
+        Fd fd;
+        std::uint32_t seq = 0;
+        bool borrowed = false;
 
-        Fd netlink{::socket(AF_NETLINK,SOCK_RAW|SOCK_NONBLOCK|SOCK_CLOEXEC,NETLINK_SOCK_DIAG)};
-        if (netlink.get()<0) return {};
+        auto next_seq() noexcept -> std::uint32_t {
+            if (++seq == 0) ++seq;
+            return seq;
+        }
+        auto open_raw() noexcept -> int {
+            return ::socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_SOCK_DIAG);
+        }
+        auto acquire(std::uint32_t& out_seq, bool& from_pool) noexcept -> int {
+            out_seq = next_seq();
+            if (!borrowed) {
+                if (fd.get() < 0) fd = Fd{open_raw()};
+                if (fd.get() >= 0) {
+                    borrowed = true;
+                    from_pool = true;
+                    return fd.get();
+                }
+            }
+            from_pool = false;
+            return open_raw();
+        }
+        auto release(bool healthy) noexcept -> void {
+            if (!healthy) fd.reset();
+            borrowed = false;
+        }
+        auto detach() noexcept -> int {
+            borrowed = false;
+            return fd.release();
+        }
+    };
+
+    static auto wait_netlink_ready(io::posix_stream_descriptor& desc, std::stop_token session_stop,
+        std::stop_token coro_stop, io::wait_type wt, std::chrono::steady_clock::time_point dl) -> capy::task<bool> {
+        auto canceled = [&]() noexcept -> bool {
+            return session_stop.stop_requested() || coro_stop.stop_requested();
+        };
+        if (canceled() || std::chrono::steady_clock::now() >= dl) co_return false;
+        std::stop_callback on_session(session_stop, [&]() noexcept { desc.cancel(); });
+        std::stop_callback on_coro(coro_stop, [&]() noexcept { desc.cancel(); });
+        if (canceled()) co_return false;
+        auto [ec] = co_await io::timeout(desc.wait(wt), dl);
+        co_return !ec && !canceled();
+    }
+
+    static auto local_socket_owner(io::io_context& context, std::stop_token session_stop,
+        io::endpoint peer, io::endpoint local) -> capy::task<std::optional<SocketOwner>> {
+        auto source = loopback(peer), destination = loopback(local);
+        if (!source || !destination || source->family != destination->family) co_return std::nullopt;
+        static const auto overflow_uid = read_overflow_uid();
+        if (!overflow_uid) co_return std::nullopt;
+
+        thread_local ThreadNetlinkSocket pool;
+        std::uint32_t seq = 0;
+        bool from_pool = false;
+        int raw_fd = pool.acquire(seq, from_pool);
+        if (raw_fd < 0) co_return std::nullopt;
+
+        Fd owned{from_pool ? -1 : raw_fd};
+        bool healthy = false;
+        struct PoolGuard {
+            ThreadNetlinkSocket& p;
+            bool active;
+            bool& healthy;
+            auto detach() noexcept -> int {
+                if (!active) return -1;
+                active = false;
+                return p.detach();
+            }
+            ~PoolGuard() { if (active) p.release(healthy); }
+        } pool_guard{pool, from_pool, healthy};
+
+        std::optional<io::posix_stream_descriptor> async_desc;
+        auto attach_async = [&]() noexcept -> bool {
+            if (async_desc) return true;
+            int fd_to_own = from_pool ? pool_guard.detach() : owned.release();
+            from_pool = false;
+            if (fd_to_own < 0) return false;
+            async_desc.emplace(context);
+            if (async_desc->assign(fd_to_own)) {
+                async_desc.reset();
+                ::close(fd_to_own);
+                raw_fd = -1;
+                return false;
+            }
+            raw_fd = fd_to_own;
+            return true;
+        };
+
+        auto coro_stop = co_await capy::this_coro::stop_token;
+
         struct Request {
             nlmsghdr header;
             inet_diag_req_v2 body;
         } request{};
-        request.header.nlmsg_len=sizeof(request);
-        request.header.nlmsg_type=SOCK_DIAG_BY_FAMILY;
-        request.header.nlmsg_flags=NLM_F_REQUEST;
-        request.header.nlmsg_seq=1;
-        request.body.sdiag_family=source->family;
-        request.body.sdiag_protocol=IPPROTO_TCP;
-        request.body.idiag_states=1U<<TCP_ESTABLISHED;
-        auto& tuple=request.body.id;
-        tuple.idiag_sport=platform::host_to_net16(peer.port());
-        tuple.idiag_dport=platform::host_to_net16(local.port());
-        tuple.idiag_cookie[0]=tuple.idiag_cookie[1]=INET_DIAG_NOCOOKIE;
-        std::memcpy(tuple.idiag_src,source->bytes.data(),source->bytes.size());
-        std::memcpy(tuple.idiag_dst,destination->bytes.data(),destination->bytes.size());
-        sockaddr_nl kernel{.nl_family=AF_NETLINK};
+        request.header.nlmsg_len = sizeof(request);
+        request.header.nlmsg_type = SOCK_DIAG_BY_FAMILY;
+        request.header.nlmsg_flags = NLM_F_REQUEST;
+        request.header.nlmsg_seq = seq;
+        request.body.sdiag_family = source->family;
+        request.body.sdiag_protocol = IPPROTO_TCP;
+        request.body.idiag_states = 1U << TCP_ESTABLISHED;
+        auto& tuple = request.body.id;
+        tuple.idiag_sport = platform::host_to_net16(peer.port());
+        tuple.idiag_dport = platform::host_to_net16(local.port());
+        tuple.idiag_cookie[0] = tuple.idiag_cookie[1] = INET_DIAG_NOCOOKIE;
+        std::memcpy(tuple.idiag_src, source->bytes.data(), source->bytes.size());
+        std::memcpy(tuple.idiag_dst, destination->bytes.data(), destination->bytes.size());
+        sockaddr_nl kernel{.nl_family = AF_NETLINK};
         auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(15);
+
         ssize_t sent = -1;
-        do {
-            sent = ::sendto(netlink.get(),&request,sizeof(request),0,reinterpret_cast<sockaddr*>(&kernel),sizeof(kernel));
-        } while (sent < 0 && errno == EINTR && std::chrono::steady_clock::now() < deadline);
-        if (sent != static_cast<ssize_t>(sizeof(request))) return {};
+        for (;;) {
+            sent = ::sendto(raw_fd, &request, sizeof(request), MSG_DONTWAIT,
+                reinterpret_cast<sockaddr*>(&kernel), sizeof(kernel));
+            if (sent == static_cast<ssize_t>(sizeof(request))) break;
+            if (sent < 0 && errno == EINTR && std::chrono::steady_clock::now() < deadline) continue;
+            if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && attach_async()) {
+                if (co_await wait_netlink_ready(*async_desc, session_stop, coro_stop, io::wait_type::write, deadline)) continue;
+            }
+            co_return std::nullopt;
+        }
 
         std::array<std::byte, 1024> rx{};
         sockaddr_nl sender{};
         iovec data{rx.data(), rx.size()};
-        msghdr message{.msg_name=&sender,.msg_namelen=sizeof(sender),.msg_iov=&data,.msg_iovlen=1};
+        msghdr message{.msg_name = &sender, .msg_namelen = sizeof(sender), .msg_iov = &data, .msg_iovlen = 1};
         ssize_t size = -1;
         for (;;) {
-            size = ::recvmsg(netlink.get(), &message, 0);
+            message.msg_namelen = sizeof(sender);
+            message.msg_flags = 0;
+            size = ::recvmsg(raw_fd, &message, MSG_DONTWAIT);
             if (size >= 0) break;
             if (errno == EINTR && std::chrono::steady_clock::now() < deadline) continue;
-            if ((errno == EAGAIN || errno == EWOULDBLOCK) && std::chrono::steady_clock::now() < deadline) {
-                auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-                pollfd pfd{netlink.get(), POLLIN, 0};
-                if (::poll(&pfd, 1, static_cast<int>(std::clamp<long long>(rem, 1, 15))) > 0) continue;
+            if ((errno == EAGAIN || errno == EWOULDBLOCK) && attach_async()) {
+                if (co_await wait_netlink_ready(*async_desc, session_stop, coro_stop, io::wait_type::read, deadline)) continue;
             }
-            return {};
+            co_return std::nullopt;
         }
-        if (size < static_cast<ssize_t>(NLMSG_LENGTH(sizeof(inet_diag_msg))) ||
+
+        if (size < static_cast<ssize_t>(sizeof(nlmsghdr)) ||
             (message.msg_flags & MSG_TRUNC) != 0 || message.msg_namelen != sizeof(sender) ||
             sender.nl_family != AF_NETLINK || sender.nl_pid || sender.nl_groups)
-            return {};
+            co_return std::nullopt;
         nlmsghdr nlh{};
         std::memcpy(&nlh, rx.data(), sizeof(nlh));
-        if (nlh.nlmsg_seq != 1 || nlh.nlmsg_type != SOCK_DIAG_BY_FAMILY ||
+        if (nlh.nlmsg_seq != seq) co_return std::nullopt;
+        healthy = true;
+        if (nlh.nlmsg_type == NLMSG_ERROR || nlh.nlmsg_type != SOCK_DIAG_BY_FAMILY ||
             nlh.nlmsg_len < NLMSG_LENGTH(sizeof(inet_diag_msg)) ||
             nlh.nlmsg_len > static_cast<std::size_t>(size))
-            return {};
+            co_return std::nullopt;
         inet_diag_msg owner{};
         std::memcpy(&owner, rx.data() + NLMSG_HDRLEN, sizeof(owner));
-        if ((owner.idiag_family!=AF_INET && owner.idiag_family!=AF_INET6) ||
-            owner.idiag_state!=TCP_ESTABLISHED || !owner.idiag_inode || owner.idiag_uid==*overflow_uid ||
-            owner.id.idiag_sport!=tuple.idiag_sport || owner.id.idiag_dport!=tuple.idiag_dport ||
-            response_address(owner.idiag_family,owner.id.idiag_src)!=*source ||
-            response_address(owner.idiag_family,owner.id.idiag_dst)!=*destination)
-            return {};
-        return SocketOwner{owner.idiag_uid,owner.idiag_inode,{owner.id.idiag_cookie[0],owner.id.idiag_cookie[1]}};
+        if ((owner.idiag_family != AF_INET && owner.idiag_family != AF_INET6) ||
+            owner.idiag_state != TCP_ESTABLISHED || !owner.idiag_inode || owner.idiag_uid == *overflow_uid ||
+            owner.id.idiag_sport != tuple.idiag_sport || owner.id.idiag_dport != tuple.idiag_dport ||
+            response_address(owner.idiag_family, owner.id.idiag_src) != *source ||
+            response_address(owner.idiag_family, owner.id.idiag_dst) != *destination)
+            co_return std::nullopt;
+        co_return SocketOwner{owner.idiag_uid, owner.idiag_inode, {owner.id.idiag_cookie[0], owner.id.idiag_cookie[1]}};
     }
 
-    auto Session::inspect_source_owner(rules::RouteProgram const& policy,std::optional<io::endpoint> original) -> void {
-        auto const* program=ordered_tcp ? &ordered_tcp->program : nullptr;
-        auto needs_process=find_process || policy.uses_process() || (program && program->uses_process());
-        if (!needs_process && !policy.uses_source_uid() && !(program && program->uses_source_uid())) return;
-        auto peer=accepted_peer(client);
-        auto destination=original ? *original : accepted_local(client);
-        auto owner=local_socket_owner(peer,destination);
-        if (!owner) return;
-        source_uid=owner->uid;
+    auto Session::inspect_source_owner(io::io_context& context, rules::RouteProgram const& policy,
+        std::optional<io::endpoint> original) -> capy::task<> {
+        auto const* program = ordered_tcp ? &ordered_tcp->program : nullptr;
+        auto needs_process = find_process || policy.uses_process() || (program && program->uses_process());
+        if (!needs_process && !policy.uses_source_uid() && !(program && program->uses_source_uid())) co_return;
+        auto peer = accepted_peer(client);
+        auto destination = original ? *original : accepted_local(client);
+        auto owner = co_await local_socket_owner(context, stop.get_token(), peer, destination);
+        if (!owner || closed) co_return;
+        source_uid = owner->uid;
         if (auto user = cached_user_for_uid(owner->uid); !user.empty())
             ensure_mutable_extras().source_user = std::move(user);
         if (needs_process) {
             std::optional<std::uint32_t> gid;
             std::string pkg;
             containers::inplace_vector<std::string, 8> paths;
-            local_process_details(owner->inode,owner->uid,gid,pkg,paths);
-            if ((!paths.empty() || !pkg.empty()) && local_socket_owner(peer,destination)==owner) {
-                auto& ex=ensure_mutable_extras();
+            local_process_details(owner->inode, owner->uid, gid, pkg, paths);
+            if ((!paths.empty() || !pkg.empty()) && !closed &&
+                (co_await local_socket_owner(context, stop.get_token(), peer, destination)) == owner) {
+                auto& ex = ensure_mutable_extras();
                 if (!paths.empty()) {
-                    ex.process_path=paths.front();
-                    ex.process_paths=std::move(paths);
+                    ex.process_path = paths.front();
+                    ex.process_paths = std::move(paths);
                 }
-                if (gid) source_gid=gid;
-                if (!pkg.empty()) ex.package_name=std::move(pkg);
+                if (gid) source_gid = gid;
+                if (!pkg.empty()) ex.package_name = std::move(pkg);
             }
         }
     }

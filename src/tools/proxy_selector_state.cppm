@@ -4,6 +4,8 @@ import std;
 import cli.control;
 import config;
 import http.connect;
+import logging;
+import logging.cli;
 import platform.network_state;
 import relay;
 import socks5;
@@ -56,20 +58,82 @@ export namespace cli::run_detail {
         return ParsedProbeTarget{request, std::move(wire), use_tls, std::move(host_name)};
     }
 
-    inline auto overlay_selector_state(config::Config& candidate, std::span<SelectorChoice const> choices)
-        -> std::expected<void, std::string> {
+    inline auto overlay_selector_state(config::Config& candidate, std::span<SelectorChoice const> choices,
+        logging::Runtime const* logs = nullptr, std::vector<SelectorChoice>* stale_out = nullptr) -> std::size_t {
+        std::size_t pruned = 0;
         for (auto const& choice : choices) {
             auto group = std::ranges::find(candidate.selectors, choice.group, &config::OutboundSelector::name);
             if (group == candidate.selectors.end() || group->mode != config::OutboundGroupMode::select ||
-                std::ranges::find(group->members, choice.member) == group->members.end())
-                return std::unexpected("selector state does not match a configured manual group and member");
+                std::ranges::find(group->members, choice.member) == group->members.end()) {
+                ++pruned;
+                if (stale_out) stale_out->push_back(choice);
+                if (logs) logs->emit(logging::Level::warn, logging::Domain::core, 103, {},
+                    "pruning stale persisted selector choice for group '{}' member '{}'",
+                    logs->private_text(choice.group), logs->private_text(choice.member));
+                continue;
+            }
             group->selected = choice.member;
         }
-        return {};
+        return pruned;
     }
 
-    inline auto initialize_selector_state(SelectorState& state, config::Config& config)
-        -> std::expected<void, std::string> {
+    inline auto apply_selector_choices_safely(config::Config const& base, std::span<SelectorChoice const> choices,
+        logging::Runtime const* logs = nullptr, std::vector<SelectorChoice>* stale_out = nullptr,
+        config::Config const* automatic_source = nullptr) -> config::Config {
+        auto requested = base;
+        if (automatic_source) {
+            for (auto& group : requested.selectors) {
+                if (group.mode == config::OutboundGroupMode::select) continue;
+                auto active = std::ranges::find(automatic_source->selectors, group.name, &config::OutboundSelector::name);
+                if (active != automatic_source->selectors.end() && std::ranges::contains(group.members, active->selected))
+                    group.selected = active->selected;
+            }
+        }
+        std::vector<SelectorChoice> applied_manual;
+        for (auto const& choice : choices) {
+            auto group = std::ranges::find(requested.selectors, choice.group, &config::OutboundSelector::name);
+            if (group == requested.selectors.end() || group->mode != config::OutboundGroupMode::select ||
+                std::ranges::find(group->members, choice.member) == group->members.end()) {
+                if (stale_out) stale_out->push_back(choice);
+                if (logs) logs->emit(logging::Level::warn, logging::Domain::core, 103, {},
+                    "pruning stale persisted selector choice for group '{}' member '{}'",
+                    logs->private_text(choice.group), logs->private_text(choice.member));
+                continue;
+            }
+            group->selected = choice.member;
+            applied_manual.push_back(choice);
+        }
+        if (auto next = config::reselect_outbounds(base, requested)) return std::move(*next);
+        auto safe = base;
+        if (automatic_source) {
+            auto auto_only = base;
+            for (auto& group : auto_only.selectors) {
+                if (group.mode == config::OutboundGroupMode::select) continue;
+                auto active = std::ranges::find(automatic_source->selectors, group.name, &config::OutboundSelector::name);
+                if (active != automatic_source->selectors.end() && std::ranges::contains(group.members, active->selected))
+                    group.selected = active->selected;
+            }
+            if (auto next = config::reselect_outbounds(base, auto_only)) safe = std::move(*next);
+        }
+        for (auto const& choice : applied_manual) {
+            auto trial = safe;
+            auto group = std::ranges::find(trial.selectors, choice.group, &config::OutboundSelector::name);
+            if (group == trial.selectors.end()) continue;
+            group->selected = choice.member;
+            if (auto next = config::reselect_outbounds(safe, trial)) {
+                safe = std::move(*next);
+            } else {
+                if (stale_out) stale_out->push_back(choice);
+                if (logs) logs->emit(logging::Level::warn, logging::Domain::core, 103, {},
+                    "pruning incompatible persisted selector choice for group '{}' member '{}'",
+                    logs->private_text(choice.group), logs->private_text(choice.member));
+            }
+        }
+        return safe;
+    }
+
+    inline auto initialize_selector_state(SelectorState& state, config::Config& config,
+        logging::Runtime const* logs = nullptr) -> std::expected<void, std::string> {
         if (config.selector_state_directory.empty()) {
             if (config.state && !config.state->directory.empty())
                 return state.open_route_mode_only(config.state->directory);
@@ -77,12 +141,13 @@ export namespace cli::run_detail {
         }
         auto opened = state.open(config.selector_state_directory);
         if (!opened || state.choices().empty()) return opened;
-        auto requested = config;
-        auto restored = overlay_selector_state(requested, state.choices());
-        if (!restored) return restored;
-        auto next = config::reselect_outbounds(config, requested);
-        if (!next) return std::unexpected("selector state: " + next.error());
-        config = std::move(*next);
+        std::vector<SelectorChoice> stale;
+        config = apply_selector_choices_safely(config, state.choices(), logs, &stale);
+        if (!stale.empty()) {
+            if (auto pruned = state.prune(stale); !pruned && logs)
+                logs->emit(logging::Level::warn, logging::Domain::core, 103, {},
+                    "cannot persist pruned selector state: {}", logs->private_text(pruned.error()));
+        }
         return {};
     }
 

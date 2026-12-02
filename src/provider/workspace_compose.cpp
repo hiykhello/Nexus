@@ -1,9 +1,8 @@
-// Stages 1, 5, 6, 7: Unified 7-stage workspace compiler & strict JSON serializer.
+// Single O(N) topological Workspace v2 compiler, deterministic safety fuse & strict JSON serializer.
 module provider.workspace_compose;
 import std;
 import config;
 import glaze;
-import platform.ip_address;
 import provider.types;
 import rules.regex;
 import :detail;
@@ -12,333 +11,459 @@ namespace provider {
     using namespace ws_detail;
 
     namespace {
-        // Stage 1 recursive resolver with Fail-Closed ProxyChain validation & cycle detection.
-        struct DagResolver {
-            ComposeContext& ctx;
-            std::map<std::string, std::string> resolved_tag;
-            std::map<std::string, std::vector<std::string>> group_members_by_tag;
-
-            auto expand_chain_hops(std::vector<std::string> const& hop_ids, std::set<std::string>& visiting,
-                                   std::vector<WorkspaceProfile const*>& flat_hops) -> std::expected<void, std::string> {
-                if (hop_ids.empty()) return std::unexpected("proxy_chain has no hops");
-                for (auto const& hid : hop_ids) {
-                    auto it = ctx.profile_by_id.find(hid);
-                    if (it == ctx.profile_by_id.end())
-                        return std::unexpected("proxy_chain hop not found: " + hid);
-                    if (visiting.contains(hid))
-                        return std::unexpected("proxy_chain cycle detected at: " + hid);
-                    auto const* hp = it->second;
-                    if (hp->kind == "full_custom_kdl")
-                        return std::unexpected("proxy_chain cannot include full_custom_kdl hop: " + hid);
-                    if (node_is_xhttp_vless(*hp))
-                        return std::unexpected("proxy_chain cannot include vless+xhttp hop: " + hid);
-                    if (hp->kind == "policy_group" && lower_ascii(hp->policy_group.strategy) != "selector")
-                        return std::unexpected("proxy_chain hop '" + hid + "' cannot target non-selector policy_group (" + hp->policy_group.strategy + ")");
-                    if (hp->kind == "proxy_chain") {
-                        visiting.insert(hid);
-                        if (auto ok = expand_chain_hops(hp->proxy_chain.hop_ids, visiting, flat_hops); !ok) return ok;
-                        visiting.erase(hid);
-                    } else {
-                        flat_hops.push_back(hp);
-                    }
-                }
-                return {};
-            }
-
-            auto emit_chain(std::string_view chain_label, std::vector<std::string> const& hop_ids,
-                            std::set<std::string>& visiting, bool note_datagram) -> std::expected<std::string, std::string> {
-                std::vector<WorkspaceProfile const*> hops;
-                if (auto ok = expand_chain_hops(hop_ids, visiting, hops); !ok) return std::unexpected(ok.error());
-                if (hops.empty()) return std::unexpected("proxy_chain resolved to zero hops");
-                for (std::size_t i = 0; i < hops.size(); ++i)
-                    for (std::size_t j = i + 1; j < hops.size(); ++j)
-                        if (hops[i]->id == hops[j]->id)
-                            return std::unexpected("proxy_chain contains duplicate/cyclic hop: " + hops[i]->id);
-                // Hop[0] is the physical entry outbound (or a pure selector); hops[1..N-1] detour through previous hop.
-                std::string prev_tag;
-                for (std::size_t i = 0; i < hops.size(); ++i) {
-                    auto const& hp = *hops[i];
-                    if (i == 0) {
-                        auto t = resolve_profile(hp.id, visiting, note_datagram);
-                        if (!t) return std::unexpected("proxy_chain entry hop failed: " + t.error());
-                        prev_tag = *t;
-                    } else {
-                        if (hp.kind == "policy_group")
-                            return std::unexpected("proxy_chain policy_group hop '" + hp.id + "' is only valid as entry hop[0]");
-                        auto hop_tag = ctx.alloc_tag(std::string(chain_label) + "-h" + std::to_string(i) + "-" +
-                                                     (!hp.remarks.empty() ? hp.remarks : hp.id), "hop");
-                        std::expected<std::string, std::string> kdl = (hp.kind == "custom_outbound")
-                            ? emit_custom_outbound(ctx, hp.custom_outbound_kdl, hop_tag, prev_tag)
-                            : emit_node_outbound(ctx, hp.node, hop_tag, prev_tag, note_datagram);
-                        if (!kdl) return std::unexpected("proxy_chain hop '" + hp.id + "': " + kdl.error());
-                        ctx.emitted_outbound_kdl.push_back(std::move(*kdl));
-                        ctx.emitted_tags.insert(hop_tag);
-                        ++ctx.physical_outbound_count;
-                        prev_tag = hop_tag;
-                    }
-                }
-                return prev_tag;
-            }
-
-            auto resolve_profile(std::string const& id, std::set<std::string>& visiting, bool note_datagram)
-                -> std::expected<std::string, std::string> {
-                if (auto it = resolved_tag.find(id); it != resolved_tag.end()) return it->second;
-                auto pit = ctx.profile_by_id.find(id);
-                if (pit == ctx.profile_by_id.end()) return std::unexpected("profile not found: " + id);
-                if (!visiting.insert(id).second) return std::unexpected("profile dependency cycle detected at: " + id);
-                auto const& p = *pit->second;
-                auto done = [&](std::expected<std::string, std::string> r) {
-                    visiting.erase(id);
-                    if (r) resolved_tag.emplace(id, *r);
-                    return r;
-                };
-                if (p.kind == "full_custom_kdl") return done(std::unexpected("full_custom_kdl cannot be referenced as a nested outbound: " + id));
-                if (p.kind == "node") {
-                    auto tag = ctx.tag_for_profile(p);
-                    auto kdl = emit_node_outbound(ctx, p.node, tag, {}, note_datagram);
-                    if (!kdl) return done(std::unexpected(kdl.error()));
-                    ctx.emitted_outbound_kdl.push_back(std::move(*kdl));
-                    ctx.emitted_tags.insert(tag);
-                    ++ctx.physical_outbound_count;
-                    return done(tag);
-                }
-                if (p.kind == "custom_outbound") {
-                    auto tag = ctx.tag_for_profile(p);
-                    auto kdl = emit_custom_outbound(ctx, p.custom_outbound_kdl, tag, {});
-                    if (!kdl) return done(std::unexpected(kdl.error()));
-                    ctx.emitted_outbound_kdl.push_back(std::move(*kdl));
-                    ctx.emitted_tags.insert(tag);
-                    ++ctx.physical_outbound_count;
-                    return done(tag);
-                }
-                if (p.kind == "proxy_chain") {
-                    auto label = !p.remarks.empty() ? p.remarks : p.id;
-                    return done(emit_chain(label, p.proxy_chain.hop_ids, visiting, note_datagram));
-                }
-                if (p.kind == "policy_group") {
-                    std::vector<std::string> candidate_ids;
-                    std::set<std::string> seen_ids;
-                    for (auto const& mid : p.policy_group.member_ids)
-                        if (seen_ids.insert(mid).second) candidate_ids.push_back(mid);
-                    if (!p.policy_group.dynamic_sub_id.empty()) {
-                        std::vector<rules::BoundedRegex> inc, exc;
-                        if (!p.policy_group.include_regex.empty()) {
-                            auto r = compile_filter_regex(p.policy_group.include_regex);
-                            if (!r) return done(std::unexpected("invalid policy_group include_regex on " + id));
-                            inc = std::move(*r);
-                        }
-                        if (!p.policy_group.exclude_regex.empty()) {
-                            auto r = compile_filter_regex(p.policy_group.exclude_regex);
-                            if (!r) return done(std::unexpected("invalid policy_group exclude_regex on " + id));
-                            exc = std::move(*r);
-                        }
-                        for (auto const& cand : ctx.ws.profiles) {
-                            if (cand.subscription_id != p.policy_group.dynamic_sub_id || cand.id == p.id || cand.kind == "full_custom_kdl")
-                                continue;
-                            auto hay = !cand.remarks.empty() ? cand.remarks : cand.id;
-                            if (!inc.empty() && !std::ranges::any_of(inc, [&](auto const& re) { return re.search(hay); })) continue;
-                            if (!exc.empty() && std::ranges::any_of(exc, [&](auto const& re) { return re.search(hay); })) continue;
-                            if (seen_ids.insert(cand.id).second) candidate_ids.push_back(cand.id);
-                        }
-                    }
-                    std::vector<std::string> member_tags;
-                    for (auto const& mid : candidate_ids) {
-                        if (visiting.contains(mid)) return done(std::unexpected("policy_group cycle detected at: " + mid));
-                        auto mt = resolve_profile_isolated(mid, visiting, note_datagram);
-                        if (!mt) { ctx.warnings.push_back("policy_group '" + id + "' skipped member '" + mid + "': " + mt.error()); continue; }
-                        if (!std::ranges::contains(member_tags, *mt)) member_tags.push_back(*mt);
-                    }
-                    if (member_tags.empty()) return done(std::unexpected("policy_group '" + id + "' resolved to zero valid members"));
-                    auto tag = ctx.tag_for_profile(p);
-                    ctx.emitted_outbound_kdl.push_back(emit_policy_group_outbound(ctx, p, tag, member_tags));
-                    ctx.emitted_tags.insert(tag);
-                    group_members_by_tag.emplace(tag, std::move(member_tags));
-                    return done(tag);
-                }
-                return done(std::unexpected("unsupported profile kind '" + p.kind + "' on " + id));
-            }
-
-            auto resolve_profile_isolated(std::string const& id, std::set<std::string>& visiting, bool note_datagram)
-                -> std::expected<std::string, std::string> {
-                auto cp = ctx.checkpoint();
-                auto saved_used = ctx.used_tags;
-                auto saved_base = ctx.base_tag_for_id;
-                auto saved_emitted = ctx.emitted_tags;
-                auto saved_resolved = resolved_tag;
-                auto saved_groups = group_members_by_tag;
-                auto r = resolve_profile(id, visiting, note_datagram);
-                if (!r) {
-                    ctx.rollback_to(cp);
-                    ctx.used_tags = std::move(saved_used);
-                    ctx.base_tag_for_id = std::move(saved_base);
-                    ctx.emitted_tags = std::move(saved_emitted);
-                    resolved_tag = std::move(saved_resolved);
-                    group_members_by_tag = std::move(saved_groups);
-                }
-                return r;
-            }
+        struct CompiledGroupFilter {
+            std::string subscription_id;
+            std::vector<rules::BoundedRegex> inc, exc;
         };
+
+        auto compile_filters_for_group(ComposeContext& ctx, WorkspaceGroup const& g) -> std::vector<CompiledGroupFilter> {
+            std::vector<CompiledGroupFilter> out;
+            out.reserve(g.filters.size());
+            for (auto const& f : g.filters) {
+                CompiledGroupFilter cf{.subscription_id = f.subscription_id};
+                if (!f.include_regex.empty()) {
+                    auto r = compile_filter_regex(f.include_regex);
+                    if (!r) { ctx.warnings.push_back("invalid include_regex on group '" + g.id + "'"); continue; }
+                    cf.inc = std::move(*r);
+                }
+                if (!f.exclude_regex.empty()) {
+                    auto r = compile_filter_regex(f.exclude_regex);
+                    if (!r) { ctx.warnings.push_back("invalid exclude_regex on group '" + g.id + "'"); continue; }
+                    cf.exc = std::move(*r);
+                }
+                out.push_back(std::move(cf));
+            }
+            return out;
+        }
+
+        auto filter_matches(WorkspaceOutbound const& ob, std::vector<CompiledGroupFilter> const& filters) -> bool {
+            for (auto const& f : filters) {
+                bool sub_ok = (f.subscription_id == "*" || f.subscription_id.empty()) ||
+                              (f.subscription_id == "manual" && ob.subscription_id.empty()) ||
+                              (ob.subscription_id == f.subscription_id);
+                if (!sub_ok) continue;
+                auto hay = !ob.name.empty() ? ob.name : ob.tag;
+                if (!f.inc.empty() && !std::ranges::any_of(f.inc, [&](auto const& re) { return re.search(hay) || re.search(ob.tag); }))
+                    continue;
+                if (!f.exc.empty() && std::ranges::any_of(f.exc, [&](auto const& re) { return re.search(hay) || re.search(ob.tag); }))
+                    continue;
+                return true;
+            }
+            return false;
+        }
+
+        auto parse_host_config(std::string_view host_json) -> std::expected<HostConfig, std::string> {
+            if (host_json.size() > kMaxWorkspaceJsonBytes) return std::unexpected("host.json exceeds 8 MiB limit");
+            HostConfig host{};
+            if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(host, host_json))
+                return std::unexpected("invalid host.json: " + format_json_error(
+                    static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, host_json));
+            if (host.schema_version != 1 && host.schema_version != 2)
+                return std::unexpected("unsupported host schema_version");
+            if (!host.workers_spec.empty() && !config::validate_workers_spec(host.workers_spec))
+                return std::unexpected("invalid host workers_spec: " + host.workers_spec);
+            return host;
+        }
     }
 
     auto compose_workspace(std::string_view workspace_json, std::string_view host_json,
                            WorkspaceComposeOptions const& opts) -> WorkspaceComposeResult {
         WorkspaceComposeResult res{};
-        constexpr std::size_t max_input_json_bytes = 8u * 1024u * 1024u;
-        if (workspace_json.size() > max_input_json_bytes) { res.errors.push_back("workspace.json exceeds 8 MiB limit"); return res; }
-        if (host_json.size() > max_input_json_bytes) { res.errors.push_back("host.json exceeds 8 MiB limit"); return res; }
-        Workspace ws{};
-        HostConfig host{};
-        if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(ws, workspace_json)) {
-            res.errors.push_back("invalid workspace.json: " + format_json_error(static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, workspace_json));
-            return res;
+        auto host_r = parse_host_config(host_json);
+        if (!host_r) { res.errors.push_back(host_r.error()); return res; }
+        auto loaded_r = load_and_upgrade_workspace(workspace_json, opts.active_profile_id);
+        if (!loaded_r) { res.errors.push_back(loaded_r.error()); return res; }
+
+        auto& host = *host_r;
+        auto& ws = loaded_r->ws;
+
+        // If caller explicitly passed opts.active_profile_id on a v2 workspace, seed grp_proxy.selected_target or raw_config mode
+        if (loaded_r->source_schema_version == 2 && !opts.active_profile_id.empty()) {
+            if (std::ranges::any_of(ws.raw_configs, [&](auto const& rc) { return rc.id == opts.active_profile_id; })) {
+                ws.active_config_mode = "raw_config:" + opts.active_profile_id;
+            } else {
+                auto git = std::ranges::find(ws.groups, kCanonicalProxyGroupId, &WorkspaceGroup::id);
+                if (git != ws.groups.end()) {
+                    if (std::ranges::any_of(ws.outbounds, [&](auto const& o) { return o.id == opts.active_profile_id; }) ||
+                        std::ranges::any_of(ws.groups, [&](auto const& g) { return g.id == opts.active_profile_id && g.id != kCanonicalProxyGroupId; })) {
+                        git->selected_target = opts.active_profile_id;
+                    }
+                }
+            }
         }
-        if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(host, host_json)) {
-            res.errors.push_back("invalid host.json: " + format_json_error(static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, host_json));
-            return res;
-        }
-        if (ws.schema_version != 1) { res.errors.push_back("unsupported workspace schema_version"); return res; }
-        if (host.schema_version != 1) { res.errors.push_back("unsupported host schema_version"); return res; }
-        if (!host.workers_spec.empty() && !config::validate_workers_spec(host.workers_spec)) {
-            res.errors.push_back("invalid host workers_spec: " + host.workers_spec);
-            return res;
-        }
-        if (ws.profiles.empty()) { res.errors.push_back("workspace contains no profiles"); return res; }
 
         ComposeContext ctx{ws, host, opts};
+        ctx.warnings = std::move(loaded_r->warnings);
         ctx.resolved_ca_file = !host.ca_file.empty() ? host.ca_file : system_ca_path();
-        for (auto const& p : ws.profiles) if (!p.id.empty()) ctx.profile_by_id.emplace(p.id, &p);
+        ctx.eff_auto_detect_interface = host.auto_detect_interface || loaded_r->host_auto_detect_interface.value_or(false);
+        ctx.eff_find_process = host.find_process || loaded_r->host_find_process.value_or(false);
+        ctx.outbound_by_id.reserve(ws.outbounds.size());
+        ctx.group_by_id.reserve(ws.groups.size());
+        for (auto const& o : ws.outbounds) if (!o.id.empty()) ctx.outbound_by_id.emplace(o.id, &o);
+        for (auto const& g : ws.groups) if (!g.id.empty()) ctx.group_by_id.emplace(g.id, &g);
         for (auto const& s : ws.subscriptions) if (!s.id.empty()) ctx.sub_by_id.emplace(s.id, &s);
-        for (auto const& a : ws.rule_set_assets) if (!a.tag.empty()) ctx.asset_by_tag.emplace(a.tag, &a);
-
-        std::string active_id = opts.active_profile_id.empty() ? ws.profiles.front().id : opts.active_profile_id;
-        auto active_it = ctx.profile_by_id.find(active_id);
-        if (active_it == ctx.profile_by_id.end()) {
-            res.errors.push_back("active profile not found: " + active_id);
-            return res;
+        for (auto const& a : ws.rule_sets) {
+            if (a.tag.empty()) continue;
+            ctx.asset_by_tag.emplace(a.tag, &a);
+            if (lower_ascii(a.source_type) == "remote" && a.url.starts_with("https://"))
+                ctx.any_workspace_remote_ruleset = true;
         }
-        auto const& active = *active_it->second;
 
         auto fail = [&](std::string msg) {
             ctx.rollback_secrets();
             res.warnings = std::move(ctx.warnings);
+            res.diagnostics = std::move(ctx.diagnostics);
+            res.omitted_group_ids = std::move(ctx.omitted_group_ids);
+            res.quarantined_rule_ids = std::move(ctx.quarantined_rule_ids);
             res.errors.push_back(std::move(msg));
             return res;
         };
 
-        std::string final_kdl;
-        if (active.kind == "full_custom_kdl") {
-            auto overridden = compose_full_custom_kdl(ctx, active);
+        // 1. Raw config mode (`active_config_mode == "raw_config:<id>"`)
+        if (ws.active_config_mode.starts_with("raw_config:")) {
+            auto raw_id = ws.active_config_mode.substr(11);
+            auto it = std::ranges::find(ws.raw_configs, raw_id, &WorkspaceRawConfig::id);
+            if (it == ws.raw_configs.end()) return fail("active raw_config not found: " + raw_id);
+            bool sandbox = it->untrusted || !it->subscription_id.empty() || opts.untrusted_raw_kdl;
+            auto overridden = compose_raw_kdl_with_host_override(ctx, it->kdl, sandbox, it->override_dns || opts.override_dns);
             if (!overridden) return fail(overridden.error());
-            final_kdl = std::move(*overridden);
-            res.active_tag = ctx.tag_for_profile(active);
-        } else {
-            DagResolver dag{ctx};
-            std::set<std::string> visiting;
-            // Check subscription prev/next chaining for active profile ONLY
-            std::vector<std::string> sub_chain;
-            if (!active.subscription_id.empty()) {
-                if (auto sit = ctx.sub_by_id.find(active.subscription_id); sit != ctx.sub_by_id.end()) {
-                    auto const& sub = *sit->second;
-                    if (!sub.prev_profile_id.empty() || !sub.next_profile_id.empty()) {
-                        if (!sub.prev_profile_id.empty()) sub_chain.push_back(sub.prev_profile_id);
-                        sub_chain.push_back(active.id);
-                        if (!sub.next_profile_id.empty()) sub_chain.push_back(sub.next_profile_id);
-                    }
+            if (overridden->size() > config::max_config_bytes)
+                return fail("composed KDL exceeds 8 MiB max_config_bytes limit");
+            auto validated = config::parse_kdl(*overridden);
+            if (!validated) return fail("KDL validation failed: " + validated.error());
+            res.ok = true;
+            res.active_tag = it->id;
+            res.warnings = std::move(ctx.warnings);
+            res.diagnostics = std::move(ctx.diagnostics);
+            res.secret_files = std::move(ctx.secret_files);
+            res.kdl = std::move(*overridden);
+            return res;
+        }
+
+        // Fail-closed if an explicit active_profile_id points to a broken v1 proxy_chain or missing entity
+        if (!opts.active_profile_id.empty()) {
+            if (auto bit = loaded_r->v1_broken_chain_errors.find(opts.active_profile_id);
+                bit != loaded_r->v1_broken_chain_errors.end())
+                return fail(bit->second);
+            if (!ctx.outbound_by_id.contains(opts.active_profile_id) && !ctx.group_by_id.contains(opts.active_profile_id))
+                return fail("active target not found: " + opts.active_profile_id);
+        }
+        if (ws.outbounds.empty() && ws.groups.empty()) return fail("workspace contains no outbounds or groups");
+
+        // 2. O(N) 3-color topological pass over outbounds[].detour_target (leaf-only, cycle-checked, fail-closed!)
+        std::size_t const n_obs = ws.outbounds.size();
+        std::unordered_map<std::string, std::size_t> ob_index;
+        ob_index.reserve(n_obs);
+        for (std::size_t i = 0; i < n_obs; ++i) ob_index.emplace(ws.outbounds[i].id, i);
+
+        std::vector<int> ob_color(n_obs, 0); // 0=unvisited, 1=visiting, 2=valid, 3=broken
+        std::vector<std::size_t> ob_topo;
+        ob_topo.reserve(n_obs);
+        auto visit_ob = [&](auto&& self, std::size_t i) -> bool {
+            if (ob_color[i] == 2) return true;
+            if (ob_color[i] == 3) return false;
+            auto const& ob = ws.outbounds[i];
+            if (ob.detour_broken) {
+                ob_color[i] = 3;
+                ctx.add_diagnostic("detour_broken", ob.id, "outbound '" + ob.id + "' excluded: detour_broken");
+                return false;
+            }
+            if (ob_color[i] == 1) {
+                ob_color[i] = 3;
+                ctx.add_diagnostic("detour_broken", ob.id, "outbound '" + ob.id + "' excluded: detour cycle");
+                return false;
+            }
+            ob_color[i] = 1;
+            auto dt = trim(ob.detour_target);
+            if (!dt.empty() && lower_ascii(dt) != "direct") {
+                auto norm = normalize_target_ref(dt);
+                auto dit = ob_index.find(norm);
+                if (dit == ob_index.end() || ctx.group_by_id.contains(norm) || dit->second == i ||
+                    outbound_is_xhttp_vless(ob) || outbound_is_xhttp_vless(ws.outbounds[dit->second])) {
+                    ob_color[i] = 3;
+                    ctx.add_diagnostic("detour_broken", ob.id, "outbound '" + ob.id + "' excluded: invalid detour_target '" + ob.detour_target + "'");
+                    return false;
+                }
+                if (!self(self, dit->second)) {
+                    ob_color[i] = 3;
+                    ctx.add_diagnostic("detour_broken", ob.id, "outbound '" + ob.id + "' excluded: broken detour_target '" + ob.detour_target + "'");
+                    return false;
                 }
             }
+            ob_color[i] = 2;
+            ob_topo.push_back(i);
+            return true;
+        };
+        for (std::size_t i = 0; i < n_obs; ++i) (void)visit_ob(visit_ob, i);
+        if (!opts.active_profile_id.empty()) {
+            if (auto it = ob_index.find(opts.active_profile_id); it != ob_index.end() && ob_color[it->second] == 3)
+                return fail("active outbound '" + opts.active_profile_id + "' has broken detour_target");
+        }
 
-            std::expected<std::string, std::string> entry = sub_chain.empty()
-                ? dag.resolve_profile(active.id, visiting, true)
-                : dag.emit_chain("subchain", sub_chain, visiting, true);
-            if (!entry) return fail(entry.error());
-            res.active_tag = *entry;
+        // 3. O(N) Group filter evaluation & bottom-up topological liveness (breaking group cycles, excluding empty groups)
+        std::size_t const n_grps = ws.groups.size();
+        std::unordered_map<std::string, std::size_t> grp_index;
+        grp_index.reserve(n_grps);
+        for (std::size_t i = 0; i < n_grps; ++i) grp_index.emplace(ws.groups[i].id, i);
 
-            // Sibling selector population (up to min(max_selector_members, max_tunnel_outbounds))
-            std::vector<std::string> proxy_members{*entry};
-            if (host.include_sibling_nodes_in_selector && sub_chain.empty() && active.kind == "node") {
-                std::size_t cap = std::min<std::size_t>(host.max_selector_members ? host.max_selector_members : 128, config::max_tunnel_outbounds);
-                auto add_siblings = [&](bool same_sub) {
-                    for (auto const& cand : ws.profiles) {
-                        if (proxy_members.size() >= cap || ctx.physical_outbound_count >= config::max_tunnel_outbounds) break;
-                        if (cand.id == active.id || cand.kind != "node") continue;
-                        if ((cand.subscription_id == active.subscription_id) != same_sub) continue;
-                        std::set<std::string> sv;
-                        auto st = dag.resolve_profile_isolated(cand.id, sv, true);
-                        if (!st) { ctx.warnings.push_back("skipped sibling node '" + cand.id + "': " + st.error()); continue; }
-                        if (!std::ranges::contains(proxy_members, *st)) proxy_members.push_back(*st);
-                    }
-                };
-                add_siblings(true);
-                add_siblings(false);
+        std::vector<std::vector<std::string>> grp_members(n_grps);
+        for (std::size_t gi = 0; gi < n_grps; ++gi) {
+            auto const& g = ws.groups[gi];
+            std::unordered_set<std::string> seen;
+            for (auto const& raw_m : g.static_members) {
+                auto m = normalize_target_ref(raw_m);
+                if (m.empty() || m == g.id) continue;
+                bool ok = (m == "direct" || m == "block" || grp_index.contains(m) ||
+                           (ob_index.contains(m) && ob_color[ob_index[m]] == 2));
+                if (ok && seen.insert(m).second) grp_members[gi].push_back(std::move(m));
             }
-
-            if (active.kind == "policy_group" && lower_ascii(active.policy_group.strategy) == "selector" && sub_chain.empty()) {
-                res.selector_tag = *entry;
-                if (auto it = dag.group_members_by_tag.find(*entry); it != dag.group_members_by_tag.end())
-                    res.selector_members = it->second;
-            } else {
-                res.selector_tag = "proxy";
-                res.selector_members = proxy_members;
-            }
-
-            // Pick active routing profile and fault-isolated resolve any target_type == "profile_id"
-            WorkspaceRoutingProfile default_rp{};
-            WorkspaceRoutingProfile const* active_rp = &default_rp;
-            for (auto const& rp : ws.routing_profiles) if (rp.is_active) { active_rp = &rp; break; }
-            if (active_rp == &default_rp && !ws.routing_profiles.empty()) active_rp = &ws.routing_profiles.front();
-
-            bool is_desktop = host.platform.starts_with("desktop-");
-            bool is_android = (host.platform == "android");
-            auto rule_has_platform_preds = [&](WorkspaceRoutingRule const& r) {
-                auto sc = lower_ascii(r.scope);
-                if (sc != "both" && sc != "routing_only") return false;
-                if (!r.domains.empty() || !r.ips.empty() || !r.rule_sets.empty() ||
-                    !r.ports.empty() || !r.networks.empty() || !r.protocols.empty()) return true;
-                if (is_desktop && !r.desktop_process.empty()) return true;
-                if (is_android && !r.android_packages.empty()) return true;
-                return false;
-            };
-            std::map<std::string, std::string> rule_profile_tags;
-            for (auto const& r : active_rp->rules) {
-                if (!r.enabled || !rule_has_platform_preds(r) || lower_ascii(r.target_type) != "profile_id" || r.target_profile_id.empty()) continue;
-                if (rule_profile_tags.contains(r.target_profile_id)) continue;
-                std::set<std::string> rv;
-                auto rt = dag.resolve_profile_isolated(r.target_profile_id, rv, false);
-                if (!rt) ctx.warnings.push_back("routing rule target profile '" + r.target_profile_id + "' fallback to proxy: " + rt.error());
-                else rule_profile_tags.emplace(r.target_profile_id, *rt);
-            }
-
-            // Emit routing & DNS (also determines ctx.fake_ip_active for TUN!)
-            std::ostringstream routing_os, dns_os, http_clients_os;
-            if (auto ok = emit_routing_and_dns(ctx, *active_rp, rule_profile_tags, routing_os, dns_os, http_clients_os); !ok)
-                return fail(ok.error());
-
-            std::ostringstream full;
-            emit_host_header(ctx, full);
-            if (auto ok = emit_host_inbounds(ctx, full); !ok) return fail(ok.error());
-            full << "outbounds {\n";
-            if (active_rp->auto_detect_interface) full << "  auto-detect-interface #true\n";
-            emit_direct_and_block(ctx, full);
-            for (auto const& ob : ctx.emitted_outbound_kdl) full << ob;
-            full << "  outbound \"proxy\" type=\"selector\" {\n";
-            for (auto const& m : proxy_members) full << "    member " << kdl_quote(m) << '\n';
-            full << "    selected " << kdl_quote(*entry) << "\n  }\n";
-            full << "}\n";
-            full << dns_os.str() << http_clients_os.str() << routing_os.str();
-            final_kdl = full.str();
-
-            if (ws.full_template.enabled && !trim(ws.full_template.template_kdl).empty()) {
-                auto overlaid = apply_full_template(ws.full_template, final_kdl);
-                if (!overlaid) return fail(overlaid.error());
-                final_kdl = std::move(*overlaid);
+            if (!g.filters.empty()) {
+                auto compiled = compile_filters_for_group(ctx, g);
+                for (std::size_t oi = 0; oi < n_obs; ++oi) {
+                    if (ob_color[oi] != 2) continue;
+                    if (filter_matches(ws.outbounds[oi], compiled) && seen.insert(ws.outbounds[oi].id).second)
+                        grp_members[gi].push_back(ws.outbounds[oi].id);
+                }
             }
         }
 
-        // Stage 7: Mandatory full in-memory validation via Core parser
+        // Break group cycles via O(G+E) DFS & compute topological order
+        std::vector<int> grp_color(n_grps, 0);
+        std::vector<std::size_t> grp_topo;
+        grp_topo.reserve(n_grps);
+        auto visit_grp = [&](auto&& self, std::size_t gi) -> void {
+            if (grp_color[gi] == 2) return;
+            grp_color[gi] = 1;
+            std::vector<std::string> clean;
+            clean.reserve(grp_members[gi].size());
+            for (auto const& m : grp_members[gi]) {
+                if (auto it = grp_index.find(m); it != grp_index.end()) {
+                    if (grp_color[it->second] == 1) {
+                        ctx.warnings.push_back("broken cycle in group '" + ws.groups[gi].id + "' -> '" + m + "'");
+                        continue;
+                    }
+                    self(self, it->second);
+                }
+                clean.push_back(m);
+            }
+            grp_members[gi] = std::move(clean);
+            grp_color[gi] = 2;
+            grp_topo.push_back(gi);
+        };
+        for (std::size_t gi = 0; gi < n_grps; ++gi) visit_grp(visit_grp, gi);
+
+        // 4. Compute stable transitive closure across ALL routing schemes, ALL groups, DNS detours & detour chains
+        //    + Deterministic host.max_emitted_outbounds safety fuse (selected -> pinned -> manual -> active-sub -> rest)
+        std::size_t const max_obs = std::clamp<std::size_t>(
+            host.max_emitted_outbounds ? host.max_emitted_outbounds : 2048u, 1u, config::max_tunnel_outbounds);
+        std::unordered_set<std::size_t> closure_obs;
+        auto mark_ob_closure = [&](auto&& self, std::size_t idx) -> void {
+            if (ob_color[idx] != 2 || !closure_obs.insert(idx).second) return;
+            auto dt = trim(ws.outbounds[idx].detour_target);
+            if (!dt.empty() && lower_ascii(dt) != "direct") {
+                if (auto dit = ob_index.find(normalize_target_ref(dt)); dit != ob_index.end()) self(self, dit->second);
+            }
+        };
+        auto mark_ref = [&](std::string_view ref) {
+            auto norm = normalize_target_ref(ref);
+            if (auto it = ob_index.find(norm); it != ob_index.end()) mark_ob_closure(mark_ob_closure, it->second);
+        };
+        for (auto const& sc : ws.routing_schemes) {
+            mark_ref(sc.default_target);
+            for (auto const& r : sc.rules) if (r.enabled && !r.target_missing) mark_ref(r.target);
+        }
+        mark_ref(ws.dns.simple.remote_detour_target);
+        for (auto const& cs : ws.dns.simple.custom_servers) mark_ref(cs.detour_target);
+        for (auto const& a : ws.rule_sets) if (!a.download_detour.empty()) mark_ref(a.download_detour);
+        for (std::size_t gi = 0; gi < n_grps; ++gi) {
+            for (auto const& m : grp_members[gi]) mark_ref(m);
+            if (!ws.groups[gi].selected_target.empty()) mark_ref(ws.groups[gi].selected_target);
+        }
+        if (!opts.active_profile_id.empty()) mark_ref(opts.active_profile_id);
+
+        std::unordered_set<std::size_t> kept_obs;
+        if (closure_obs.size() <= max_obs) {
+            kept_obs = closure_obs;
+        } else {
+            auto add_chain = [&](std::size_t start) {
+                std::vector<std::size_t> chain;
+                for (std::size_t cur = start; ; ) {
+                    if (kept_obs.contains(cur)) break;
+                    chain.push_back(cur);
+                    auto dt = trim(ws.outbounds[cur].detour_target);
+                    if (dt.empty() || lower_ascii(dt) == "direct") break;
+                    auto dit = ob_index.find(normalize_target_ref(dt));
+                    if (dit == ob_index.end()) break;
+                    cur = dit->second;
+                }
+                if (kept_obs.size() + chain.size() <= max_obs)
+                    for (std::size_t idx : chain) kept_obs.insert(idx);
+            };
+            std::string active_sub_id;
+            auto seed_selected = [&](std::string_view ref) {
+                auto norm = normalize_target_ref(ref);
+                if (auto it = ob_index.find(norm); it != ob_index.end() && closure_obs.contains(it->second)) {
+                    add_chain(it->second);
+                    if (active_sub_id.empty()) active_sub_id = ws.outbounds[it->second].subscription_id;
+                }
+            };
+            // Tier 1: selected leaves, scheme defaults/rules, DNS detours
+            if (!opts.active_profile_id.empty()) seed_selected(opts.active_profile_id);
+            for (auto const& g : ws.groups) seed_selected(g.selected_target);
+            for (auto const& sc : ws.routing_schemes) {
+                seed_selected(sc.default_target);
+                for (auto const& r : sc.rules) if (r.enabled && !r.target_missing) seed_selected(r.target);
+            }
+            seed_selected(ws.dns.simple.remote_detour_target);
+            for (auto const& cs : ws.dns.simple.custom_servers) seed_selected(cs.detour_target);
+            // Tier 2: pinned -> Tier 3: manual -> Tier 4: active-sub -> Tier 5: remaining
+            for (int tier = 0; tier < 4 && kept_obs.size() < max_obs; ++tier) {
+                for (std::size_t idx = 0; idx < n_obs && kept_obs.size() < max_obs; ++idx) {
+                    if (!closure_obs.contains(idx) || kept_obs.contains(idx)) continue;
+                    auto const& ob = ws.outbounds[idx];
+                    bool take = (tier == 0 && ob.pinned) ||
+                                (tier == 1 && ob.subscription_id.empty()) ||
+                                (tier == 2 && !active_sub_id.empty() && ob.subscription_id == active_sub_id) ||
+                                (tier == 3);
+                    if (take) add_chain(idx);
+                }
+            }
+            ctx.add_diagnostic("outbound_capped", "host.max_emitted_outbounds",
+                std::format("emitted outbounds capped to {} of {} live outbounds by max_emitted_outbounds",
+                            kept_obs.size(), closure_obs.size()));
+        }
+
+        // 5. Emit kept physical outbounds ONCE in topological detour order (zero map copies!)
+        std::vector<std::string> emitted_ob_kdl;
+        emitted_ob_kdl.reserve(kept_obs.size());
+        std::unordered_set<std::string> failed_ob_ids;
+        std::string active_ob_error;
+        for (std::size_t idx : ob_topo) {
+            if (!kept_obs.contains(idx)) continue;
+            auto const& ob = ws.outbounds[idx];
+            std::string detour_tag;
+            if (auto dt = trim(ob.detour_target); !dt.empty() && lower_ascii(dt) != "direct") {
+                detour_tag = ctx.resolve_target_tag(dt);
+                if (detour_tag.empty()) {
+                    failed_ob_ids.insert(ob.id);
+                    ctx.add_diagnostic("detour_broken", ob.id, "outbound '" + ob.id + "' skipped: detour failed to emit");
+                    continue;
+                }
+            }
+            auto kdl = (ob.kind == "custom_kdl")
+                ? emit_custom_outbound(ctx, ob.custom_kdl, ob.tag, ob.name, detour_tag)
+                : emit_node_outbound(ctx, ob.node, ob.tag, ob.name, detour_tag);
+            if (!kdl) {
+                failed_ob_ids.insert(ob.id);
+                if (ob.id == opts.active_profile_id) active_ob_error = kdl.error();
+                ctx.add_diagnostic("outbound_invalid", ob.id, "skipped invalid outbound '" + ob.id + "': " + kdl.error());
+                continue;
+            }
+            ctx.target_tag_by_id.emplace(ob.id, ob.tag);
+            ctx.emitted_outbound_tags.push_back(ob.tag);
+            if (ob.kind == "custom_kdl" || node_is_datagram_capable(ob.node)) ctx.datagram_capable_tags.insert(ob.tag);
+            emitted_ob_kdl.push_back(std::move(*kdl));
+        }
+        if (!active_ob_error.empty()) return fail(active_ob_error);
+        if (!closure_obs.empty() && emitted_ob_kdl.empty()) {
+            std::string reason = ctx.warnings.empty() ? "no valid outbounds could be emitted" : ctx.warnings.back();
+            return fail(reason);
+        }
+
+        // 6. Emit non-empty groups in topological order (never emit 0-member group!)
+        std::vector<std::string> emitted_grp_kdl;
+        emitted_grp_kdl.reserve(n_grps);
+        std::unordered_map<std::string, std::vector<std::string>> emitted_grp_members;
+        std::unordered_map<std::string, std::string> emitted_grp_selected;
+        for (std::size_t gi : grp_topo) {
+            auto const& g = ws.groups[gi];
+            std::vector<std::string> mtags;
+            mtags.reserve(grp_members[gi].size());
+            std::unordered_set<std::string> seen_t;
+            bool all_dgram = true;
+            for (auto const& m : grp_members[gi]) {
+                auto tag = ctx.resolve_target_tag(m);
+                if (tag.empty() || !seen_t.insert(tag).second) continue;
+                if (tag != "direct" && tag != "block" && !ctx.datagram_capable_tags.contains(tag)) all_dgram = false;
+                mtags.push_back(std::move(tag));
+            }
+            if (mtags.empty()) {
+                ctx.omitted_group_ids.push_back(g.id);
+                ctx.add_diagnostic("empty_group", g.id, "Empty group '" + (!g.name.empty() ? g.name : g.id) + "' omitted from KDL");
+                continue;
+            }
+            std::string sel_tag = ctx.resolve_target_tag(g.selected_target);
+            if (sel_tag.empty() || !std::ranges::contains(mtags, sel_tag)) sel_tag = mtags.front();
+            ctx.target_tag_by_id.emplace(g.id, g.tag);
+            if (all_dgram) ctx.datagram_capable_tags.insert(g.tag);
+            emitted_grp_kdl.push_back(emit_group_outbound(g, g.tag, mtags, sel_tag));
+            emitted_grp_selected.emplace(g.tag, sel_tag);
+            emitted_grp_members.emplace(g.tag, std::move(mtags));
+        }
+
+        // 7. Select active routing scheme & emit DNS, stable http-clients, routing
+        WorkspaceRoutingScheme default_scheme{.id = "rs_default", .name = "Default", .default_target = std::string(kCanonicalProxyGroupId)};
+        WorkspaceRoutingScheme const* active_scheme = &default_scheme;
+        if (!ws.active_routing_scheme_id.empty()) {
+            auto it = std::ranges::find(ws.routing_schemes, ws.active_routing_scheme_id, &WorkspaceRoutingScheme::id);
+            if (it != ws.routing_schemes.end()) active_scheme = &*it;
+        }
+        if (active_scheme == &default_scheme && !ws.routing_schemes.empty()) active_scheme = &ws.routing_schemes.front();
+
+        std::ostringstream routing_os, dns_os, http_clients_os;
+        if (auto ok = emit_routing_and_dns(ctx, *active_scheme, routing_os, dns_os, http_clients_os); !ok)
+            return fail(ok.error());
+
+        // 8. Assemble final KDL (deterministic outbounds order across all schemes!)
+        std::ostringstream full;
+        emit_host_header(ctx, full);
+        if (auto ok = emit_host_inbounds(ctx, full); !ok) return fail(ok.error());
+        full << "outbounds {\n";
+        if (ctx.eff_auto_detect_interface) full << "  auto-detect-interface #true\n";
+        emit_direct_and_block(ctx, full);
+        for (auto const& k : emitted_ob_kdl) full << k;
+        for (auto const& k : emitted_grp_kdl) full << k;
+        full << "}\n";
+        full << dns_os.str() << http_clients_os.str() << routing_os.str();
+        std::string final_kdl = full.str();
+
+        if (loaded_r->v1_template.enabled && !trim(loaded_r->v1_template.template_kdl).empty()) {
+            auto overlaid = apply_legacy_full_template(loaded_r->v1_template, final_kdl);
+            if (!overlaid) return fail(overlaid.error());
+            final_kdl = std::move(*overlaid);
+        }
+
+        if (final_kdl.size() > config::max_config_bytes)
+            return fail("composed KDL exceeds 8 MiB max_config_bytes limit");
+
+        // 9. Mandatory full in-memory validation via Core parser
         auto validated = config::parse_kdl(final_kdl);
         if (!validated) return fail("KDL validation failed: " + validated.error());
 
+        // 10. Optional prev-gen-safe orphan secret GC (only on successful compose!)
+        if (opts.gc_orphan_secrets && !opts.secrets_dir.empty()) {
+            std::vector<std::string> extra_kdl;
+            for (auto const& o : ws.outbounds) if (!o.custom_kdl.empty()) extra_kdl.push_back(o.custom_kdl);
+            for (auto const& rc : ws.raw_configs) if (!rc.kdl.empty()) extra_kdl.push_back(rc.kdl);
+            (void)gc_orphan_secrets(opts.secrets_dir, ctx.secret_files, opts.previous_secret_files, extra_kdl);
+        }
+
+        // Populate result summary fields
+        if (auto pt = ctx.resolve_target_tag(kCanonicalProxyGroupId); !pt.empty()) {
+            res.selector_tag = pt;
+            if (auto mit = emitted_grp_members.find(pt); mit != emitted_grp_members.end()) res.selector_members = mit->second;
+            if (auto sit = emitted_grp_selected.find(pt); sit != emitted_grp_selected.end()) res.active_tag = sit->second;
+        }
+        if (!opts.active_profile_id.empty()) {
+            if (auto t = ctx.resolve_target_tag(opts.active_profile_id); !t.empty()) res.active_tag = t;
+        }
+        if (res.active_tag.empty() && !ctx.emitted_outbound_tags.empty()) res.active_tag = ctx.emitted_outbound_tags.front();
+
         res.ok = true;
+        res.emitted_outbound_tags = std::move(ctx.emitted_outbound_tags);
+        res.omitted_group_ids = std::move(ctx.omitted_group_ids);
+        res.quarantined_rule_ids = std::move(ctx.quarantined_rule_ids);
+        res.diagnostics = std::move(ctx.diagnostics);
         res.warnings = std::move(ctx.warnings);
         res.secret_files = std::move(ctx.secret_files);
         res.kdl = std::move(final_kdl);
@@ -346,22 +471,18 @@ namespace provider {
     }
 
     auto serialize_compose_result_json(WorkspaceComposeResult const& r) -> std::string {
-        auto write_arr = [](std::string& out, std::vector<std::string> const& items) {
-            out.push_back('[');
-            for (std::size_t i = 0; i < items.size(); ++i) {
-                if (i) out.push_back(',');
-                out += json_quote(items[i]);
-            }
-            out.push_back(']');
-        };
         std::string out = "{\"ok\":";
         out += r.ok ? "true" : "false";
         out += ",\"active_tag\":"; out += json_quote(r.active_tag);
         out += ",\"selector_tag\":"; out += json_quote(r.selector_tag);
-        out += ",\"selector_members\":"; write_arr(out, r.selector_members);
-        out += ",\"warnings\":"; write_arr(out, r.warnings);
-        out += ",\"errors\":"; write_arr(out, r.errors);
-        out += ",\"secret_files\":"; write_arr(out, r.secret_files);
+        out += ",\"selector_members\":"; append_json_string_array(out, r.selector_members);
+        out += ",\"emitted_outbound_tags\":"; append_json_string_array(out, r.emitted_outbound_tags);
+        out += ",\"omitted_group_ids\":"; append_json_string_array(out, r.omitted_group_ids);
+        out += ",\"quarantined_rule_ids\":"; append_json_string_array(out, r.quarantined_rule_ids);
+        out += ",\"diagnostics\":"; append_json_diagnostics(out, r.diagnostics);
+        out += ",\"warnings\":"; append_json_string_array(out, r.warnings);
+        out += ",\"errors\":"; append_json_string_array(out, r.errors);
+        out += ",\"secret_files\":"; append_json_string_array(out, r.secret_files);
         out += ",\"kdl\":"; out += json_quote(r.kdl);
         out += "}\n";
         return out;

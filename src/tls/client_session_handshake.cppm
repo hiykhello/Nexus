@@ -18,14 +18,14 @@ export namespace tls {
         enum class State { initial, hello, retry_write, encrypted, finished_write, complete, failed } state_=State::initial;
         ClientHelloDriver hello_;
         std::optional<ClientHandshake> handshake_;
-        std::vector<crypto::Bytes> anchors_;
+        SharedTrustAnchors anchors_;
         crypto::Bytes name_;
         PeerNameKind kind_;
         std::int64_t time_;
         std::vector<std::array<std::uint8_t,32>> pins_;
         bool ech_rejected_=false;
         crypto::Bytes ech_retry_configs_;
-        ClientSessionHandshake(ClientHelloDriver&& hello, std::vector<crypto::Bytes>&& anchors, crypto::Bytes&& name, PeerNameKind kind, std::int64_t time) noexcept;
+        ClientSessionHandshake(ClientHelloDriver&& hello, SharedTrustAnchors anchors, crypto::Bytes&& name, PeerNameKind kind, std::int64_t time) noexcept;
     public:
         auto set_certificate_pins(std::span<std::array<std::uint8_t,32> const> pins) -> void { pins_.assign(pins.begin(),pins.end()); }
         [[nodiscard]] auto ech_retry_configs() const noexcept -> std::span<std::uint8_t const> { return ech_retry_configs_; }
@@ -38,6 +38,10 @@ export namespace tls {
             std::span<std::uint8_t const> name, std::int64_t time) -> std::expected<ClientSessionHandshake,ClientSessionHandshakeError>;
         [[nodiscard]] static auto create_ech(ClientHello hello, std::span<std::uint16_t const> groups,
             std::span<std::span<std::uint8_t const> const> anchors, PeerNameKind kind,
+            std::span<std::uint8_t const> name, std::int64_t time, quic::EchConfig const& ech)
+            -> std::expected<ClientSessionHandshake,ClientSessionHandshakeError>;
+        [[nodiscard]] static auto create_ech(ClientHello hello, std::span<std::uint16_t const> groups,
+            SharedTrustAnchors anchors, PeerNameKind kind,
             std::span<std::uint8_t const> name, std::int64_t time, quic::EchConfig const& ech)
             -> std::expected<ClientSessionHandshake,ClientSessionHandshakeError>;
         [[nodiscard]] static auto create(ClientTlsConfig config) -> std::expected<ClientSessionHandshake,ClientSessionHandshakeError>;
@@ -58,15 +62,21 @@ export namespace tls {
         [[nodiscard]] auto complete() const noexcept -> bool { return state_==State::complete; }
         [[nodiscard]] auto take_application_records() -> std::expected<ApplicationRecords,ClientSessionHandshakeError>;
         template<class... Recovery>
-        static inline auto create(ClientHello hello, std::span<std::uint16_t const> groups, std::span<std::span<std::uint8_t const> const> anchors, PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t time,Recovery&... recovery) -> std::expected<ClientSessionHandshake,ClientSessionHandshakeError>{
+        static inline auto create(ClientHello hello, std::span<std::uint16_t const> groups, SharedTrustAnchors anchors, PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t time,Recovery&... recovery) -> std::expected<ClientSessionHandshake,ClientSessionHandshakeError>{
         using Policy=RecoveryPolicy<Recovery...>;
-        if (anchors.empty() || anchors.size()>1024 || name.empty() || name.size()>253 || (kind!=PeerNameKind::dns && kind!=PeerNameKind::ip) || (kind==PeerNameKind::ip && name.size()!=4 && name.size()!=16)) return std::unexpected(ClientSessionHandshakeError::invalid_configuration);
+        if (!anchors || !anchors->valid_limits || name.empty() || name.size()>253 || (kind!=PeerNameKind::dns && kind!=PeerNameKind::ip) || (kind==PeerNameKind::ip && name.size()!=4 && name.size()!=16)) return std::unexpected(ClientSessionHandshakeError::invalid_configuration);
         if (kind==PeerNameKind::dns && std::ranges::any_of(name,[](auto c) { return c<=0x20 || c>=0x7f; }))
             return std::unexpected(ClientSessionHandshakeError::invalid_configuration);
-        std::size_t total=0; std::vector<crypto::Bytes> copies;
-        for (auto cert:anchors) { if (cert.empty() || cert.size()>1048576 || cert.size()>4194304-total) return std::unexpected(ClientSessionHandshakeError::invalid_configuration); total+=cert.size(); copies.emplace_back(cert.begin(),cert.end()); }
         auto driver=ClientHelloDriver::create(std::move(hello),groups,recovery...); if (!driver) return std::unexpected(driver.error()==ClientHelloDriverError::crypto_error ? ClientSessionHandshakeError::crypto_error : ClientSessionHandshakeError::invalid_configuration);
-        return ClientSessionHandshake(std::move(*driver),std::move(copies),crypto::Bytes(name.begin(),name.end()),kind,time);
+        return ClientSessionHandshake(std::move(*driver),std::move(anchors),crypto::Bytes(name.begin(),name.end()),kind,time);
+        }
+        template<class... Recovery>
+        static inline auto create(ClientHello hello, std::span<std::uint16_t const> groups, std::span<std::span<std::uint8_t const> const> anchors, PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t time,Recovery&... recovery) -> std::expected<ClientSessionHandshake,ClientSessionHandshakeError>{
+        if (anchors.empty() || anchors.size()>1024) return std::unexpected(ClientSessionHandshakeError::invalid_configuration);
+        std::size_t total=0; std::vector<crypto::Bytes> copies;
+        copies.reserve(anchors.size());
+        for (auto cert:anchors) { if (cert.empty() || cert.size()>1048576 || cert.size()>4194304-total) return std::unexpected(ClientSessionHandshakeError::invalid_configuration); total+=cert.size(); copies.emplace_back(cert.begin(),cert.end()); }
+        return create(std::move(hello),groups,make_shared_trust_anchors(std::move(copies)),kind,name,time,recovery...);
         }
         template<class... Recovery>
         inline auto sent(Recovery&... recovery) -> std::expected<void,ClientSessionHandshakeError>{
@@ -86,16 +96,15 @@ export namespace tls {
             ClientSessionHandshakeFeed out{result->consumed,std::move(result->outbound)};
             if (out.outbound) state_=State::retry_write;
             if (result->server_hello) {
-                std::vector<std::span<std::uint8_t const>> anchors; for (auto const& a:anchors_) anchors.emplace_back(a);
                 if (hello_.ech_rejected()) {
                     auto pub=hello_.ech_public_name();
                     auto pub_bytes=std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(pub.data()),pub.size());
-                    auto handshake=hello_.take_handshake(anchors,PeerNameKind::dns,pub_bytes,time_,recovery...);
+                    auto handshake=hello_.take_handshake(std::move(anchors_),PeerNameKind::dns,pub_bytes,time_,recovery...);
                     if (!handshake) { state_=State::failed; return std::unexpected(handshake.error()==ClientHelloDriverError::crypto_error ? ClientSessionHandshakeError::crypto_error : ClientSessionHandshakeError::protocol_error); }
                     ech_rejected_=true;
                     handshake_=std::move(*handshake); state_=State::encrypted;
                 } else {
-                    auto handshake=hello_.uses_authentication() ? hello_.take_authenticated_handshake() : hello_.take_handshake(anchors,kind_,name_,time_,recovery...); if (!handshake) { state_=State::failed; return std::unexpected(handshake.error()==ClientHelloDriverError::crypto_error ? ClientSessionHandshakeError::crypto_error : ClientSessionHandshakeError::protocol_error); }
+                    auto handshake=hello_.uses_authentication() ? hello_.take_authenticated_handshake() : hello_.take_handshake(std::move(anchors_),kind_,name_,time_,recovery...); if (!handshake) { state_=State::failed; return std::unexpected(handshake.error()==ClientHelloDriverError::crypto_error ? ClientSessionHandshakeError::crypto_error : ClientSessionHandshakeError::protocol_error); }
                     handshake->set_certificate_pins(pins_);
                     handshake_=std::move(*handshake); state_=State::encrypted;
                 }

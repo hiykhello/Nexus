@@ -249,8 +249,9 @@ export namespace control_api::http_detail {
     }
 
     inline auto render_mode_json(control_api::ControlSnapshot const& snap) -> std::string {
-        return std::format("{{\"mode\":{},\"outbound\":{}}}\n",
-            json_escape(snap.route_mode), json_escape(snap.global_outbound));
+        std::string out = std::format("{{\"mode\":{},\"outbound\":{}", json_escape(snap.route_mode), json_escape(snap.global_outbound));
+        if (!snap.global_outbound_display_name.empty()) out += std::format(",\"outbound_display_name\":{}", json_escape(snap.global_outbound_display_name));
+        return out + "}\n";
     }
 
     inline auto render_outbounds_json(control_api::ControlSnapshot const& snap) -> std::string {
@@ -258,13 +259,16 @@ export namespace control_api::http_detail {
         for (std::size_t i = 0; i < snap.groups.size(); ++i) {
             if (i) out.push_back(',');
             auto const& g = snap.groups[i];
-            out += std::format("{{\"name\":{},\"mode\":{},\"selected\":{},\"override\":{},\"members\":[",
-                json_escape(g.name), json_escape(g.mode), json_escape(g.selected),
-                g.manual_override ? "true" : "false");
+            out += std::format("{{\"name\":{},\"mode\":{},\"selected\":{},\"override\":{}",
+                json_escape(g.name), json_escape(g.mode), json_escape(g.selected), g.manual_override ? "true" : "false");
+            if (!g.display_name.empty()) out += std::format(",\"display_name\":{}", json_escape(g.display_name));
+            if (!g.selected_display_name.empty()) out += std::format(",\"selected_display_name\":{}", json_escape(g.selected_display_name));
+            out += ",\"members\":[";
             for (std::size_t j = 0; j < g.members.size(); ++j) {
                 if (j) out.push_back(',');
                 auto const& m = g.members[j];
                 out += std::format("{{\"name\":{},\"state\":{}", json_escape(m.name), json_escape(m.state));
+                if (!m.display_name.empty()) out += std::format(",\"display_name\":{}", json_escape(m.display_name));
                 if (m.latency_ms) out += std::format(",\"latency_ms\":{}", *m.latency_ms);
                 if (m.ewma_ms) out += std::format(",\"ewma_ms\":{}", *m.ewma_ms);
                 if (m.last_status) out += std::format(",\"last_status\":{}", *m.last_status);
@@ -288,6 +292,7 @@ export namespace control_api::http_detail {
         if (!c.source.empty()) out += std::format(",\"source\":{}", json_escape(c.source));
         if (!c.target.empty()) out += std::format(",\"target\":{}", json_escape(c.target));
         if (!c.outbound.empty()) out += std::format(",\"outbound\":{}", json_escape(c.outbound));
+        if (!c.outbound_display_name.empty()) out += std::format(",\"outbound_display_name\":{}", json_escape(c.outbound_display_name));
         if (!c.route_mode.empty()) out += std::format(",\"route_mode\":{}", json_escape(c.route_mode));
         if (!c.route_rule.empty()) out += std::format(",\"route_rule\":{}", json_escape(c.route_rule));
         if (!c.process_path.empty()) out += std::format(",\"process_path\":{}", json_escape(c.process_path));

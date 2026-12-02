@@ -102,7 +102,7 @@ namespace endpoint {
         // Declaration order also retains resolver owners if context teardown
         // must abandon a launch that threw before its root was published.
         std::optional<Batch> batch;
-        auto context=io::make_io_context(use_uring);
+        auto context=io::make_io_context(use_uring && io::should_use_uring());
         batch.emplace(context,config,material,*snapshot,deadline);
         bool launched=false,restored=true;
         auto cleanup=[&]() {

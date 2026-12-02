@@ -1,10 +1,13 @@
 module;
+#include <fcntl.h>
 #include <sys/eventfd.h>
+#include <unistd.h>
 export module endpoint.owner;
 import std;
 import endpoint.host_dns_types;
 import endpoint.config;
 import endpoint.credentials;
+import endpoint.process_signals;
 import endpoint.route_probe;
 import platform.socket_options;
 import platform.netlink_abi;
@@ -89,11 +92,14 @@ export namespace endpoint {
                 while (!stop_.load(std::memory_order_acquire)) {
                     auto now = Clock::now();
                     auto next = dns.next_poll();
-                    auto delay = next <= now ? std::int64_t{0} : std::chrono::ceil<std::chrono::milliseconds>(next - now).count();
-                    if (timeouts && delay < 100) delay = 100;
-                    if (delay > 250) delay = 250;
+                    int timeout_ms = -1;
+                    if (next != Clock::time_point::max()) {
+                        auto delay = next <= now ? std::int64_t{0} : std::chrono::ceil<std::chrono::milliseconds>(next - now).count();
+                        if (timeouts && delay < 100) delay = 100;
+                        timeout_ms = static_cast<int>(std::min<std::int64_t>(delay, std::numeric_limits<int>::max()));
+                    }
                     std::array<a::pollfd, 2> fds{{{dns.native_handle(), a::POLLIN, 0}, {wake_fd_, a::POLLIN, 0}}};
-                    int ready = a::poll(fds.data(), fds.size(), static_cast<int>(delay));
+                    int ready = a::poll(fds.data(), fds.size(), timeout_ms);
                     if (stop_.load(std::memory_order_acquire)) break;
                     if (ready < 0) {
                         if (*a::__errno_location() == std::to_underlying(std::errc::interrupted)) continue;
@@ -147,6 +153,33 @@ export namespace endpoint {
             }
             [[nodiscard]] auto descriptor_failed() const noexcept -> bool {
                 return descriptor_failed_.load(std::memory_order_acquire);
+            }
+        };
+        class SignalWakePipe {
+            int rd_ = -1, wr_ = -1;
+            std::optional<process::WakeRegistration> reg_;
+        public:
+            SignalWakePipe() noexcept {
+                process::SignalMask mask;
+                if (!mask.active()) return;
+                int fds[2]{-1, -1};
+                if (::pipe2(fds, O_NONBLOCK | O_CLOEXEC) != 0) return;
+                reg_.emplace(fds[1]);
+                if (!reg_->active()) { reg_.reset(); ::close(fds[0]); ::close(fds[1]); return; }
+                rd_ = fds[0]; wr_ = fds[1];
+            }
+            ~SignalWakePipe() {
+                { process::SignalMask mask; reg_.reset(); }
+                if (rd_ >= 0) ::close(rd_);
+                if (wr_ >= 0) ::close(wr_);
+            }
+            SignalWakePipe(SignalWakePipe const&) = delete;
+            auto operator=(SignalWakePipe const&) -> SignalWakePipe& = delete;
+            [[nodiscard]] auto read_fd() const noexcept -> int { return rd_; }
+            auto drain() const noexcept -> void {
+                if (rd_ < 0) return;
+                std::array<char, 64> buf{};
+                while (::read(rd_, buf.data(), buf.size()) > 0) {}
             }
         };
     }
@@ -303,7 +336,7 @@ export namespace endpoint {
             checked=budget(deadline); if (!checked) return failure(checked.error());
             started_=true; return {};
         }
-        template<class Cancel> [[nodiscard]] auto run(Cancel cancel) -> std::expected<void,std::string> {
+        template<class Cancel> [[nodiscard]] auto run(Cancel cancel, int external_wake_fd = -1) -> std::expected<void,std::string> {
             namespace a=platform::netlink_abi;
             if (!started_ || !tun_ || !port_) return std::unexpected("endpoint is not active");
             static_assert(noexcept(cancel()));
@@ -313,6 +346,12 @@ export namespace endpoint {
                 if (cancel()) return {};
                 if (!dns_monitor.start(dns_)) return std::unexpected("endpoint DNS monitor setup failed");
             }
+            std::optional<owner_detail::SignalWakePipe> sig_wake;
+            if constexpr(std::same_as<Cancel,process::StopRequested>) {
+                if (external_wake_fd < 0) sig_wake.emplace();
+            }
+            int const wake_fd = external_wake_fd >= 0 ? external_wake_fd : (sig_wake ? sig_wake->read_fd() : -1);
+            constexpr std::size_t base_count = 2 + std::size_t(default_policy) + std::size_t(dns_policy);
             while (!cancel()) {
                 auto now=Clock::now(); auto progress=tun_->step(now,std::chrono::system_clock::now());
                 if (!progress) return std::unexpected("endpoint packet step failed");
@@ -324,16 +363,25 @@ export namespace endpoint {
                 }
                 short network=static_cast<short>((progress->network.read_paused ? 0 : a::POLLIN)|(progress->network.write_blocked ? a::POLLOUT : 0));
                 short device=static_cast<short>((progress->device.input_backpressured ? 0 : a::POLLIN)|(progress->device.output_backpressured ? a::POLLOUT : 0));
-                std::array<a::pollfd,2+std::size_t(default_policy)+std::size_t(dns_policy)> descriptors{{{port_->native_handle(),network,0},{tun_->native_handle(),device,0}}};
+                std::array<a::pollfd,base_count+1> descriptors{{{port_->native_handle(),network,0},{tun_->native_handle(),device,0}}};
                 if constexpr(default_policy)descriptors[2]={policy_.native_handle(),a::POLLIN,0};
                 if constexpr(dns_policy)descriptors[2+std::size_t(default_policy)]={dns_monitor.alert_fd(),a::POLLIN,0};
+                std::size_t count = base_count;
+                if (wake_fd >= 0) descriptors[count++] = {wake_fd, a::POLLIN, 0};
                 auto next=progress->network.next_poll;now=Clock::now();
-                auto delay=next<=now ? 0 : std::chrono::ceil<std::chrono::milliseconds>(next-now).count();
+                int timeout_ms = next == Clock::time_point::max() ? -1
+                    : static_cast<int>(std::min<std::int64_t>(
+                        next <= now ? std::int64_t{0} : std::chrono::ceil<std::chrono::milliseconds>(next-now).count(),
+                        std::numeric_limits<int>::max()));
                 if (cancel()) break;
-                int ready=a::poll(descriptors.data(),descriptors.size(),static_cast<int>(std::min<std::int64_t>(delay,std::numeric_limits<int>::max())));
+                int ready=a::poll(descriptors.data(),count,timeout_ms);
                 if (ready<0) {
                     if (*a::__errno_location()==std::to_underlying(std::errc::interrupted)) continue;
                     return std::unexpected("endpoint readiness wait failed");
+                }
+                if (wake_fd >= 0 && descriptors[base_count].revents) {
+                    if (sig_wake) sig_wake->drain();
+                    if (cancel()) break;
                 }
                 if constexpr(default_policy)if(descriptors[2].revents&a::POLLIN)if(!policy_.check())return std::unexpected("endpoint default-route policy changed");
                 if constexpr(dns_policy)if(descriptors[2+std::size_t(default_policy)].revents || dns_monitor.has_alert()) {
@@ -345,7 +393,8 @@ export namespace endpoint {
                     }
                     if (dns_monitor.descriptor_failed()) return std::unexpected("endpoint descriptor became unavailable");
                 }
-                for (auto const& descriptor:descriptors) if (descriptor.revents&(a::POLLERR|a::POLLHUP|a::POLLNVAL)) return std::unexpected("endpoint descriptor became unavailable");
+                for (std::size_t i = 0; i < base_count; ++i)
+                    if (descriptors[i].revents&(a::POLLERR|a::POLLHUP|a::POLLNVAL)) return std::unexpected("endpoint descriptor became unavailable");
             }
             return {};
         }

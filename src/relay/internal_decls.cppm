@@ -89,7 +89,7 @@ namespace relay {
 #endif
 #ifdef NEXUS_ENABLE_MASQUE_OUTBOUND
     auto make_masque_factory(std::string_view, std::uint16_t, std::string_view, std::string_view, std::string_view, std::string_view,
-        TlsKeyExchange, TlsFingerprint, std::uint32_t, std::uint32_t, std::size_t, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, MasqueIpOptions, QuicEchOptions const&, bool, std::span<std::array<std::uint8_t, 32> const> pins = {}) -> std::expected<TunnelFactory, std::string>;
+        TlsKeyExchange, TlsFingerprint, std::uint32_t, std::uint32_t, std::size_t, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions, MasqueIpOptions, QuicEchOptions const&, bool, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::span<std::uint8_t const> remote_public_key_spki = {}) -> std::expected<TunnelFactory, std::string>;
 #endif
 #ifdef NEXUS_ENABLE_WIREGUARD
     auto make_wireguard_factory(std::string_view, std::uint16_t, std::string_view, std::string_view, std::optional<std::string_view>,

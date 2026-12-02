@@ -148,6 +148,8 @@ namespace provider {
             return std::unexpected("certificate-sha256 is not supported for " + std::string(proto_str) + " on " + p.tag);
         std::ostringstream os;
         os << "  outbound " << kdl_escape(p.tag) << " type=" << kdl_escape(proto_str) << " {\n";
+        if (!p.display_name.empty() && p.display_name != p.tag)
+            os << "    display-name " << kdl_escape(p.display_name) << '\n';
         os << "    server host=" << kdl_escape(p.host) << " port=" << p.port << '\n';
 
         if (p.protocol == ProxyProtocol::vless) {
@@ -327,6 +329,7 @@ namespace provider {
         std::string fallback_ca = !opts.ca_file.empty() ? opts.ca_file : opts.filter.ca_file;
         std::vector<std::pair<std::string, std::string>> emitted;
         std::set<std::string> valid_tags{"direct", "block"};
+        std::unordered_map<std::string, std::string> name_to_tag;
         bool any_insecure = false;
         for (auto const& p : doc.proxies) {
             if (p.skip_cert_verify) any_insecure = true;
@@ -345,6 +348,8 @@ namespace provider {
                 continue;
             }
             valid_tags.insert(p.tag);
+            if (!p.display_name.empty()) name_to_tag.try_emplace(p.display_name, p.tag);
+            name_to_tag.try_emplace(p.tag, p.tag);
             emitted.emplace_back(p.tag, std::move(*kdl));
         }
         if (!doc.proxies.empty() && emitted.empty()) {
@@ -379,18 +384,25 @@ namespace provider {
         for (auto const& g : doc.groups) {
             if (g.name.empty() || valid_tags.contains(g.name) || !declared_groups.insert(g.name).second) continue;
             group_candidates.push_back({&g, {}, true});
+            name_to_tag.try_emplace(g.name, g.name);
         }
+        auto resolve_member = [&](std::string const& m) -> std::string {
+            if (valid_tags.contains(m) || declared_groups.contains(m)) return m;
+            if (auto it = name_to_tag.find(m); it != name_to_tag.end() &&
+                (valid_tags.contains(it->second) || declared_groups.contains(it->second)))
+                return it->second;
+            return {};
+        };
         for (;;) {
             bool changed = false;
             for (auto& rg : group_candidates) {
                 if (!rg.alive) continue;
                 auto const& g = *rg.group;
                 rg.members.clear();
-                for (auto const& m : g.members) {
-                    if (m == g.name) continue;
-                    if ((valid_tags.contains(m) || declared_groups.contains(m)) &&
-                        !std::ranges::contains(rg.members, m))
-                        rg.members.push_back(m);
+                for (auto const& raw_m : g.members) {
+                    auto m = resolve_member(raw_m);
+                    if (m.empty() || m == g.name) continue;
+                    if (!std::ranges::contains(rg.members, m)) rg.members.push_back(std::move(m));
                 }
                 if (rg.members.empty() && g.use_providers.empty()) {
                     for (auto const& [t, _] : emitted) rg.members.push_back(t);
@@ -415,6 +427,7 @@ namespace provider {
             valid_tags.insert(g.name);
             std::ostringstream go;
             go << "  outbound " << kdl_escape(g.name) << " type=" << kdl_escape(g.type) << " {\n";
+            if (!g.display_name.empty()) go << "    display-name " << kdl_escape(g.display_name) << '\n';
             if (!mems.empty()) {
                 go << "    members";
                 for (auto const& m : mems) go << ' ' << kdl_escape(m);
@@ -451,40 +464,22 @@ namespace provider {
             std::string reason = doc.warnings.empty() ? "no valid proxies could be emitted" : doc.warnings.back();
             return std::unexpected("failed to import any valid proxy: " + reason);
         }
-        if (!doc.default_outbound.empty() && doc.default_outbound != "direct" &&
-            doc.default_outbound != "block" && !valid_tags.contains(doc.default_outbound)) {
+        std::string resolved_default = doc.default_outbound;
+        if (!resolved_default.empty() && !valid_tags.contains(resolved_default)) {
+            if (auto it = name_to_tag.find(resolved_default); it != name_to_tag.end() && valid_tags.contains(it->second))
+                resolved_default = it->second;
+        }
+        if (!resolved_default.empty() && resolved_default != "direct" &&
+            resolved_default != "block" && !valid_tags.contains(resolved_default)) {
             std::string reason = doc.warnings.empty() ? "outbound was not emitted" : doc.warnings.back();
             return std::unexpected("default outbound '" + doc.default_outbound + "' is unavailable: " + reason);
         }
 
-        std::string def_out = valid_tags.contains(doc.default_outbound) ? doc.default_outbound :
-            (group_names.contains(def_group) ? def_group : (emitted.empty() ? "direct" : emitted.front().first));
-        if (def_out == "block") def_out = group_names.contains(def_group) ? def_group : "direct";
-        out << "routing {\n  final " << kdl_escape(def_out) << '\n';
-        bool has_rules = std::ranges::any_of(doc.rules, [&](auto const& r) {
-            return r.kind != "rule-set" && valid_tags.contains(r.target);
-        });
-        if (has_rules) {
-            out << "  rules {\n";
-            for (auto const& r : doc.rules) {
-                if (!valid_tags.contains(r.target)) continue;
-                if (r.kind == "rule-set") {
-                    doc.warnings.push_back("skipped rule-set routing rule '" + r.value + "' (no local rule-set block emitted)");
-                    continue;
-                }
-                if ((r.kind == "port" || r.kind == "source-port") && !r.value.empty() &&
-                    std::ranges::all_of(r.value, [](unsigned char c) { return std::isdigit(c); })) {
-                    out << "    - " << kdl_escape(r.kind) << ' ' << r.value;
-                } else {
-                    auto val = r.kind == "network" ? lower_ascii(r.value) : r.value;
-                    out << "    - " << kdl_escape(r.kind) << ' ' << kdl_escape(val);
-                }
-                if (r.invert) out << " invert=#true";
-                out << " to=" << kdl_escape(r.target) << '\n';
-            }
-            out << "  }\n";
-        }
-        out << "}\n";
+        bool def_block = (resolved_default == "block");
+        std::string def_out = def_block ? std::string("direct") :
+            (valid_tags.contains(resolved_default) ? resolved_default :
+             (group_names.contains(def_group) ? def_group : (emitted.empty() ? "direct" : emitted.front().first)));
+        emit_converted_routing_kdl(out, doc, valid_tags, name_to_tag, def_out, def_block);
         return std::pair{out.str(), std::move(doc.warnings)};
     }
 }

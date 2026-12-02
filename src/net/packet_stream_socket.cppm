@@ -81,8 +81,9 @@ export namespace net {
         // UoT's request precedes every framed packet. The caller supplies the
         // same connection deadline already used to establish the lower stream.
         auto prepare(Clock::time_point deadline) -> capy::task<bool> {
-            if(!stream_ || closed_ || prepared_ || Clock::now()>=deadline)co_return false;
+            if(!stream_ || closed_ || prepared_)co_return false;
             Guard guard{*this};
+            if(Clock::now()>=deadline)co_return false;
             if(transport_.needs_uot_request) {
                 if(transport_.kind!=PacketTransportKind::framed)co_return false;
                 auto request=uot::encode_request({transport_.framing.connected,target_});

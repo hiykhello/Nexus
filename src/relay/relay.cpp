@@ -110,7 +110,7 @@ namespace relay {
             co_await serve_transparent_tcp(*session,context,policy,bound_listener,inbound_type==Inbound::tproxy,redirect_tcp_dns);
             co_return;
         }
-        session->inspect_source_owner(policy);
+        if (session->needs_source_owner(policy)) co_await session->inspect_source_owner(context, policy);
         auto mode=inbound_type==Inbound::mixed ? ProxyHandshake::mixed :
             inbound_type==Inbound::http ? ProxyHandshake::http : ProxyHandshake::socks5;
         co_await handshake(*session,context,policy,mode,credentials);
@@ -187,7 +187,7 @@ namespace relay {
     }
 
     auto Server::set_block_rules(std::string_view data, RuleFormat format) -> std::expected<void, std::string> {
-        return set_route(data,format,RouteAction::block,!this->outbounds.empty() ? RouteAction::vless : RouteAction::direct);
+        return set_route(data,format,RouteAction::block,!outbound_factories().empty() ? RouteAction::vless : RouteAction::direct);
     }
     auto Server::set_route(std::optional<std::string_view> data, RuleFormat format,
                            RouteAction action, RouteAction fallback) -> std::expected<void, std::string> {
@@ -293,7 +293,7 @@ namespace relay {
 
     auto Server::add_vless(std::string_view host, std::uint16_t port, std::string_view uuid_file,
                            std::string_view server_name, std::string_view ca_file, TlsKeyExchange key_exchange, std::optional<std::size_t> bootstrap, std::optional<Reality> reality, bool vision, std::uint32_t timeout_ms,TcpSocketOptions tcp_options,std::optional<HttpUpgradeTransport> transport,std::optional<GrpcTransport> grpc,bool fast_open,TlsFingerprint fingerprint,std::optional<std::uint16_t> record_size_limit,bool packetaddr,bool fixed_udp,std::optional<xhttp::Profile> xhttp,std::span<std::array<std::uint8_t,32> const> pins,QuicEchOptions const& ech,config::OutboundTlsFragment const& tls_fragment,std::span<std::string const> alpn) -> std::expected<std::size_t, std::string> {
-        if (this->running || (this->listener && this->listener->is_open()) || !this->sessions.empty() || !this->workers.empty())
+        if (!can_mutate_outbounds())
             return std::unexpected("stop the server before changing the outbound");
 #ifdef NEXUS_ENABLE_VLESS
         if (this->outbounds.size()>=max_tunnel_outbounds) return std::unexpected("too many VLESS outbounds");
@@ -324,7 +324,7 @@ namespace relay {
     auto Server::add_shadowsocks(std::string_view host,std::uint16_t port,std::span<std::uint8_t const> key,std::optional<std::size_t> bootstrap,bool udp_over_tcp,std::uint32_t timeout_ms,TcpSocketOptions tcp_options,bool fast_open,
         std::span<std::array<std::uint8_t,32> const> identity_keys,ShadowsocksCipher cipher,bool udp_native)
         -> std::expected<std::size_t,std::string> {
-        if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
+        if (!can_mutate_outbounds())
             return std::unexpected("stop the server before changing the outbound");
 #ifdef NEXUS_ENABLE_SS2022
         if (outbounds.size()>=max_tunnel_outbounds) return std::unexpected("too many tunnel outbounds");

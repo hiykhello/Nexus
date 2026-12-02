@@ -103,12 +103,32 @@ namespace relay {
             if(!start||session.closed){fail();co_return;}
             auto request=std::move(start->request);auto early=std::move(start->early);
             std::optional<snell::Record<snell::Cipher>> reader(std::move(start->reader)),writer;
+            auto send_error=[&](std::uint8_t code,std::string_view msg)->capy::task<> {
+                if(session.closed)co_return;
+                auto err_dl=Clock::now()+2s;
+                session.handshake_deadline=std::max(session.handshake_deadline,err_dl+300ms);
+                bool sent=false;
+                if(!writer) sent=bool(co_await snell::server_error_reply(socket,profile.owner.psk(),code,msg,err_dl));
+                else sent=bool(co_await snell::send_record(socket,*writer,snell::encode_error_reply(code,msg),{},err_dl));
+                if(!sent||session.closed)co_return;
+                (void)session.client.shutdown(corosio::shutdown_send);
+                auto drain_dl=std::min(session.handshake_deadline,Clock::now()+200ms);
+                std::array<std::uint8_t,2048> junk{};
+                for(std::size_t drained=0;drained<16384 && !session.closed && Clock::now()<drain_dl;) {
+                    auto [ec,n]=co_await corosio::timeout(session.client.read_some(capy::mutable_buffer(junk.data(),junk.size())),drain_dl);
+                    if(ec||!n)break;
+                    drained+=n;
+                }
+            };
             for(;;){
                 if(request.command==5){
-                    auto destination=target(request.host,request.port);if(!destination){fail();co_return;}
+                    auto destination=target(request.host,request.port);if(!destination){co_await send_error(1,"invalid target");fail();co_return;}
                     session.begin_traffic(TrafficProtocol::snell,destination->port);
+                    // Reserve reply + drain headroom in session.handshake_deadline so a dial timeout
+                    // triggers corosio::timeout instead of closing the client before sending 0x02.
+                    session.handshake_deadline=std::max(session.handshake_deadline,deadline+3s);
                     if (session.ordered_tcp) {
-                        OrderedTcpRequest route; if (!route.prepare(session, *destination)) { fail(); co_return; }
+                        OrderedTcpRequest route; if (!route.prepare(session, *destination)) { co_await send_error(1, "invalid target"); fail(); co_return; }
                         std::array<std::uint8_t, 16640> wire{}, scratch{};
                         sniff::TcpSniffer sniffer(wire, scratch); rules::ProgramCursor cursor;
                         if (!early.empty()) (void)sniffer.feed(std::span<std::uint8_t const>(early.data(), std::min(early.size(), sniffer.remaining())));
@@ -120,10 +140,14 @@ namespace relay {
                             route.candidates, route.endpoints, ordered.fallback,
                             std::min(deadline, Clock::now() + ordered.sniff_timeout), deadline, ordered.unknown_policy,
                             nullptr, no_read, early.empty() ? std::nullopt : std::optional<std::span<std::uint8_t const>>(early));
-                        if (session.closed || res.stop != sniff::RouteTcpStop::terminal || res.code) { fail(); co_return; }
+                        if (session.closed || res.stop != sniff::RouteTcpStop::terminal || res.code) {
+                            if (!session.closed && !res.reject_drop) co_await send_error(static_cast<std::uint8_t>(res.code ? res.code : 1), "dial failed");
+                            fail(); co_return;
+                        }
                         if (res.first_sent) early.clear();
                     } else {
-                        auto dialed=co_await dial(session,context,policy,*destination,deadline);if(dialed||session.closed){fail();co_return;}
+                        auto dialed=co_await dial(session,context,policy,*destination,deadline);
+                        if(dialed||session.closed){if(!session.closed)co_await send_error(dialed,"dial failed");fail();co_return;}
                     }
                     if(!writer){auto initial=co_await snell::server_reply(socket,profile.owner.psk(),deadline);if(!initial||session.closed){fail();co_return;}writer.emplace(std::move(*initial));}
                     else {snell::Bytes ack{0};if(!co_await snell::send_record(socket,*writer,ack,{},deadline)||session.closed){fail();co_return;}}

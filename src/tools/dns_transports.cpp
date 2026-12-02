@@ -15,13 +15,13 @@ import tls.certificate_trust;
 
 namespace cli {
     auto dns_system_trust_identity() -> std::expected<std::string, std::string> {
-        auto anchors = tls::load_system_trust_bundle();
+        auto anchors = tls::load_shared_system_trust_bundle();
         if (!anchors) return std::unexpected("cannot read DNS cache system trust identity");
         ::state::Bytes combined;
         std::size_t total = 0;
-        for (auto const& cert : *anchors) total += 4 + cert.size();
+        for (auto const& cert : (*anchors)->certificates) total += 4 + cert.size();
         combined.reserve(total);
-        for (auto const& cert : *anchors) {
+        for (auto const& cert : (*anchors)->certificates) {
             ::state::append_le(combined, cert.size(), 4);
             combined.append_range(std::as_bytes(std::span(cert)));
         }

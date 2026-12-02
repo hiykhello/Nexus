@@ -9,7 +9,8 @@ import config.desugar_blocks;
 namespace config {
     using namespace config::kdl;
 
-    auto normalize_groups(g::KdlDocument& document, bool allow_synthetic_routing) -> std::expected<void, std::string> {
+    auto normalize_groups(g::KdlDocument& document, bool allow_synthetic_routing,
+        FlatNameMap<std::string>* outbound_display_names) -> std::expected<void, std::string> {
         auto typed = [](Node& group, std::string_view canonical, std::initializer_list<std::string_view> allowed)
             -> std::expected<void, std::string> {
             for (auto& child : group.children) {
@@ -18,11 +19,39 @@ namespace config {
                     return error("unsupported type in " + group.name);
                 if (group.name == "inbounds" && child.arguments.empty() && !child.tag && !property(child, "name"))
                     child.arguments.push_back({child.name, {}});
+                auto only_display_name = child.properties.size() == 1 && child.properties[0].first == "display-name";
                 if (group.name == "outbounds" && (child.name == "direct" || child.name == "block") &&
-                    child.arguments.empty() && child.properties.empty() && !child.tag)
+                    child.arguments.empty() && (child.properties.empty() || only_display_name) && !child.tag)
                     child.arguments.push_back({child.name, {}});
                 child.properties.push_back({"type", {child.name, {}}});
                 child.name = canonical;
+            }
+            return {};
+        };
+        auto hoist_display_name = [&](Node& child) -> std::expected<void, std::string> {
+            std::optional<std::string> found;
+            auto valid_label = [](std::string_view sv) noexcept {
+                return sv.size() <= 512 && std::ranges::none_of(sv, [](unsigned char c) {
+                    return c < 0x20 || c == 0x7f;
+                });
+            };
+            for (auto it = child.properties.begin(); it != child.properties.end();) {
+                if (it->first != "display-name") { ++it; continue; }
+                auto s = string(it->second);
+                if (found || !s || !valid_label(*s)) return error("invalid or duplicate outbound display-name");
+                found = *s;
+                it = child.properties.erase(it);
+            }
+            for (auto it = child.children.begin(); it != child.children.end();) {
+                if (it->name != "display-name") { ++it; continue; }
+                auto s = scalar(*it);
+                if (found || !s || !valid_label(*s)) return error("invalid or duplicate outbound display-name");
+                found = *s;
+                it = child.children.erase(it);
+            }
+            if (found && !found->empty() && outbound_display_names) {
+                if (auto tag = argument(child); tag && valid_name(*tag))
+                    outbound_display_names->insert_or_assign(*tag, std::move(*found));
             }
             return {};
         };
@@ -44,10 +73,13 @@ namespace config {
                 if (auto ok = desugar_detail::desugar_endpoints(node); !ok) return ok;
                 if (node.name == "outbounds") {
                     for (auto& child : node.children) {
+                        if (auto ok = hoist_display_name(child); !ok) return ok;
                         if (auto ok = desugar_detail::desugar_group_members(child); !ok) return ok;
                         if (auto ok = desugar_detail::desugar_vless_outbound_auth(child); !ok) return ok;
                     }
                 }
+            } else if (node.name == "outbound") {
+                if (auto ok = hoist_display_name(node); !ok) return ok;
             } else if (node.name == "http-clients") {
                 if (std::exchange(http_clients_seen, true)) return error("duplicate http-clients block");
                 if (auto ok = desugar_detail::desugar_http_clients(node, hoisted, hoisted_keys); !ok) return ok;
@@ -69,8 +101,12 @@ namespace config {
         return {};
     }
 
+    auto normalize_groups(g::KdlDocument& document, bool allow_synthetic_routing) -> std::expected<void, std::string> {
+        return normalize_groups(document, allow_synthetic_routing, nullptr);
+    }
+
     auto normalize_groups(g::KdlDocument& document) -> std::expected<void, std::string> {
-        return normalize_groups(document, false);
+        return normalize_groups(document, false, nullptr);
     }
 
     auto parse_probe_status_item(g::KdlValue const& value) -> std::expected<OutboundStatusRange, std::string> {

@@ -1,4 +1,4 @@
-// E2EE cross-device workspace sync envelope (nexus-sync-v1: scrypt + XChaCha20-Poly1305).
+// E2EE cross-device Workspace v2 sync envelope (nexus-sync-v1: scrypt + XChaCha20-Poly1305; v2.enc + v1 fallback).
 module provider.workspace_compose;
 import std;
 import crypto;
@@ -11,7 +11,6 @@ namespace provider {
     using namespace ws_detail;
 
     namespace {
-        constexpr std::size_t kMaxWorkspaceBytes = 8u * 1024u * 1024u;
         constexpr std::size_t kMaxEnvelopeBytes = 16u * 1024u * 1024u;
         constexpr std::size_t kMaxPassphraseBytes = 4096u;
         constexpr std::uint64_t kDefaultScryptN = 32768u;
@@ -106,24 +105,21 @@ namespace provider {
         std::string_view passphrase,
         std::string_view device_label) -> WorkspaceSyncSealResult {
         WorkspaceSyncSealResult res{};
-        if (workspace_json.size() > kMaxWorkspaceBytes) {
-            res.errors.push_back("workspace.json exceeds 8 MiB limit");
-            return res;
-        }
+        res.blob_name = std::string(kWorkspaceSyncBlobV2);
         if (passphrase.empty() || passphrase.size() > kMaxPassphraseBytes) {
             res.errors.push_back("sync passphrase must be 1..4096 bytes");
             return res;
         }
-        Workspace ws{};
-        if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(ws, workspace_json)) {
-            res.errors.push_back("invalid workspace.json: " + format_json_error(static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, workspace_json));
+        auto loaded = load_and_upgrade_workspace(workspace_json);
+        if (!loaded) {
+            res.errors.push_back(loaded.error());
             return res;
         }
-        if (ws.schema_version != 1) {
-            res.errors.push_back("unsupported workspace schema_version");
-            return res;
-        }
-        // Re-serialize strictly through canonical Layer 1 schema so zero host/telemetry/cred keys leak.
+        res.warnings = std::move(loaded->warnings);
+        auto& ws = loaded->ws;
+        ws.schema_version = 2;
+
+        // Re-serialize strictly through canonical Layer 1 v2 schema so zero host/telemetry/cred keys leak.
         auto canonical_pt = glaze::write_json(ws);
         if (!canonical_pt) {
             res.errors.push_back("failed to canonicalize workspace.json");
@@ -131,10 +127,7 @@ namespace provider {
         }
         StringCleaner clean_pt{*canonical_pt};
         auto pt_hash = sha256_bytes(*canonical_pt);
-        if (!pt_hash) {
-            res.errors.push_back(pt_hash.error());
-            return res;
-        }
+        if (!pt_hash) { res.errors.push_back(pt_hash.error()); return res; }
 
         std::array<std::uint8_t, 16> salt{};
         std::array<std::uint8_t, 24> nonce{};
@@ -153,10 +146,7 @@ namespace provider {
 
         auto key_res = crypto::scrypt_derive_key(
             passphrase, salt, env.kdf_n, env.kdf_r, env.kdf_p, 32u, kScryptMaxMem);
-        if (!key_res) {
-            res.errors.push_back("scrypt key derivation failed");
-            return res;
-        }
+        if (!key_res) { res.errors.push_back("scrypt key derivation failed"); return res; }
         BytesCleaner clean_key{*key_res};
 
         auto aad = make_sync_aad(env);
@@ -165,22 +155,13 @@ namespace provider {
         auto aad_span = std::span<std::uint8_t const>(
             reinterpret_cast<std::uint8_t const*>(aad.data()), aad.size());
         auto ct = crypto::seal(crypto::Aead::xchacha20_poly1305, *key_res, nonce, pt_span, aad_span);
-        if (!ct) {
-            res.errors.push_back("AEAD encryption failed");
-            return res;
-        }
+        if (!ct) { res.errors.push_back("AEAD encryption failed"); return res; }
         env.ciphertext_b64 = encoding::encode_base64(*ct, false, true);
 
         auto env_json = glaze::write_json(env);
-        if (!env_json) {
-            res.errors.push_back("failed to serialize sync envelope JSON");
-            return res;
-        }
+        if (!env_json) { res.errors.push_back("failed to serialize sync envelope JSON"); return res; }
         auto env_hash = sha256_bytes(*env_json);
-        if (!env_hash) {
-            res.errors.push_back(env_hash.error());
-            return res;
-        }
+        if (!env_hash) { res.errors.push_back(env_hash.error()); return res; }
 
         res.ok = true;
         res.revision = env.revision;
@@ -204,49 +185,35 @@ namespace provider {
         }
         SyncEnvelope env{};
         if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(env, envelope_json)) {
-            res.errors.push_back("invalid sync envelope JSON: " + format_json_error(static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, envelope_json));
+            res.errors.push_back("invalid sync envelope JSON: " + format_json_error(
+                static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, envelope_json));
             return res;
         }
-        if (env.format != "nexus-sync-v1") {
-            res.errors.push_back("unsupported sync envelope format");
-            return res;
-        }
+        if (env.format != "nexus-sync-v1") { res.errors.push_back("unsupported sync envelope format"); return res; }
         if (env.kdf != "scrypt" || env.kdf_n < 16384u || env.kdf_n > 131072u ||
             (env.kdf_n & (env.kdf_n - 1u)) != 0u || env.kdf_r < 1u || env.kdf_r > 16u ||
             env.kdf_p < 1u || env.kdf_p > 4u) {
             res.errors.push_back("unsupported or out-of-range scrypt parameters");
             return res;
         }
-        if (env.aead != "xchacha20-poly1305") {
-            res.errors.push_back("unsupported sync AEAD algorithm");
-            return res;
-        }
+        if (env.aead != "xchacha20-poly1305") { res.errors.push_back("unsupported sync AEAD algorithm"); return res; }
         auto expected_sha = decode_hex_32(env.plaintext_sha256);
-        if (!expected_sha) {
-            res.errors.push_back("invalid plaintext_sha256 in sync envelope");
-            return res;
-        }
+        if (!expected_sha) { res.errors.push_back("invalid plaintext_sha256 in sync envelope"); return res; }
 
         std::vector<std::uint8_t> salt, nonce, ct;
         if (!encoding::decode_base64_strict(env.salt_b64, salt) || salt.size() < 16u || salt.size() > 64u) {
-            res.errors.push_back("invalid salt_b64 in sync envelope");
-            return res;
+            res.errors.push_back("invalid salt_b64 in sync envelope"); return res;
         }
         if (!encoding::decode_base64_strict(env.nonce_b64, nonce) || nonce.size() != 24u) {
-            res.errors.push_back("invalid nonce_b64 in sync envelope");
-            return res;
+            res.errors.push_back("invalid nonce_b64 in sync envelope"); return res;
         }
         if (!encoding::decode_base64_strict(env.ciphertext_b64, ct) || ct.size() < 16u) {
-            res.errors.push_back("invalid ciphertext_b64 in sync envelope");
-            return res;
+            res.errors.push_back("invalid ciphertext_b64 in sync envelope"); return res;
         }
 
         auto key_res = crypto::scrypt_derive_key(
             passphrase, salt, env.kdf_n, env.kdf_r, env.kdf_p, 32u, kScryptMaxMem);
-        if (!key_res) {
-            res.errors.push_back("scrypt key derivation failed");
-            return res;
-        }
+        if (!key_res) { res.errors.push_back("scrypt key derivation failed"); return res; }
         BytesCleaner clean_key{*key_res};
 
         auto aad = make_sync_aad(env);
@@ -270,20 +237,18 @@ namespace provider {
             return res;
         }
 
-        Workspace ws{};
-        if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(ws, pt_view)) {
-            res.errors.push_back("decrypted payload is not valid workspace.json: " + format_json_error(static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, pt_view));
+        // Accepts both v2 envelopes (nexus-workspace-v2.enc) and legacy v1 fallback blobs (nexus-workspace-v1.enc).
+        auto loaded = load_and_upgrade_workspace(pt_view);
+        if (!loaded) {
+            res.errors.push_back("decrypted payload is not valid workspace.json: " + loaded.error());
             return res;
         }
-        if (ws.schema_version != 1) {
-            res.errors.push_back("unsupported decrypted workspace schema_version");
-            return res;
-        }
-        auto sanitized = glaze::write_json(ws);
-        if (!sanitized) {
-            res.errors.push_back("failed to sanitize decrypted workspace.json");
-            return res;
-        }
+        res.source_schema_version = loaded->source_schema_version;
+        res.warnings = std::move(loaded->warnings);
+        loaded->ws.schema_version = 2;
+
+        auto sanitized = glaze::write_json(loaded->ws);
+        if (!sanitized) { res.errors.push_back("failed to sanitize decrypted workspace.json"); return res; }
 
         res.ok = true;
         res.revision = env.revision;
@@ -298,6 +263,8 @@ namespace provider {
         out += r.ok ? "true" : "false";
         out += ",\"revision\":"; out += std::to_string(r.revision);
         out += ",\"updated_at_ms\":"; out += std::to_string(r.updated_at_ms);
+        out += ",\"blob_name\":"; out += json_quote(r.blob_name.empty() ? kWorkspaceSyncBlobV2 : std::string_view(r.blob_name));
+        out += ",\"fallback_blob_name\":"; out += json_quote(kWorkspaceSyncBlobV1);
         out += ",\"envelope_sha256\":"; out += json_quote(r.envelope_sha256);
         out += ",\"warnings\":"; append_json_string_array(out, r.warnings);
         out += ",\"errors\":"; append_json_string_array(out, r.errors);
@@ -309,6 +276,7 @@ namespace provider {
     auto serialize_sync_open_result_json(WorkspaceSyncOpenResult const& r) -> std::string {
         std::string out = "{\"ok\":";
         out += r.ok ? "true" : "false";
+        out += ",\"source_schema_version\":"; out += std::to_string(r.source_schema_version);
         out += ",\"revision\":"; out += std::to_string(r.revision);
         out += ",\"updated_at_ms\":"; out += std::to_string(r.updated_at_ms);
         out += ",\"device_label\":"; out += json_quote(r.device_label);

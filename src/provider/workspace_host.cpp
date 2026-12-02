@@ -1,4 +1,4 @@
-// Stage 2 secret writer, Stage 3 wrappers, Stage 5 host adapter & Stage 6 template overlay.
+// Memoized secret writer, prev-gen-safe secret GC, group/custom emitters & canonical HostConfig inbounds.
 module;
 #if !defined(_WIN32)
 #include <cerrno>
@@ -15,18 +15,58 @@ import platform.ip_address;
 import :detail;
 
 namespace provider::ws_detail {
+    namespace {
+        auto is_loopback_ip(platform::IpAddress const& ip) noexcept -> bool {
+            return ip.size == 4
+                ? (ip.bytes[0] == 127)
+                : (std::ranges::all_of(std::span(ip.bytes).first(15), [](auto b) { return b == 0; }) && ip.bytes[15] == 1);
+        }
+
+#if !defined(_WIN32)
+        auto existing_secret_matches(int dfd, std::string const& filename, std::string_view content) -> bool {
+            int fd = ::openat(dfd, filename.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+            if (fd < 0) return false;
+            struct FdGuard { int f; ~FdGuard() { if (f >= 0) ::close(f); } } g{fd};
+            struct stat st{};
+            if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid() ||
+                (st.st_mode & 0777) != 0600 || static_cast<std::size_t>(st.st_size) != content.size())
+                return false;
+            std::string existing(content.size(), '\0');
+            for (std::size_t off = 0; off < existing.size();) {
+                auto n = ::read(fd, existing.data() + off, existing.size() - off);
+                if (n < 0) { if (errno == EINTR) continue; return false; }
+                if (n == 0) return false;
+                off += static_cast<std::size_t>(n);
+            }
+            return existing == content;
+        }
+#endif
+    }
+
     auto ComposeContext::write_hashed_secret(std::string_view kind, std::string_view content, std::string_view ext)
         -> std::expected<std::string, std::string> {
         std::string hash = sha256_hex_16(content);
         std::string filename = sanitize_tag(kind, "sec") + "-" + hash + std::string(ext);
-        if (opts.secrets_dir.empty()) return "/etc/nexus/secrets/" + filename;
+        if (auto it = secret_path_cache.find(filename); it != secret_path_cache.end()) {
+            if (secret_file_set.insert(it->second).second) secret_files.push_back(it->second);
+            return it->second;
+        }
+        if (opts.secrets_dir.empty()) {
+            auto p = "/etc/nexus/secrets/" + filename;
+            secret_path_cache.emplace(filename, p);
+            return p;
+        }
         std::error_code ec;
-        auto dir = std::filesystem::weakly_canonical(opts.secrets_dir, ec);
-        if (ec) dir = std::filesystem::absolute(opts.secrets_dir, ec);
-        std::filesystem::create_directories(dir, ec);
-        if (ec) return std::unexpected("cannot create secrets-dir: " + ec.message());
+        if (!secrets_dir_ready) {
+            cached_secrets_dir = std::filesystem::weakly_canonical(opts.secrets_dir, ec);
+            if (ec) cached_secrets_dir = std::filesystem::absolute(opts.secrets_dir, ec);
+            std::filesystem::create_directories(cached_secrets_dir, ec);
+            if (ec) return std::unexpected("cannot create secrets-dir: " + ec.message());
+            secrets_dir_ready = true;
+        }
+        auto const& dir = cached_secrets_dir;
         auto full_path = dir / filename;
-        bool existed = std::filesystem::exists(full_path, ec) && !ec;
+        auto path_str = full_path.string();
 #if !defined(_WIN32)
         int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         if (dfd < 0) return std::unexpected("cannot open secrets-dir safely: " + dir.string());
@@ -34,33 +74,54 @@ namespace provider::ws_detail {
         struct stat st{};
         if (::fstat(dfd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid() || ::fchmod(dfd, 0700) != 0)
             return std::unexpected("unsafe secrets-dir ownership or permissions: " + dir.string());
+
+        // Memoized on-disk fast path: skip rewriting existing 0600 euid-owned file with matching content!
+        if (existing_secret_matches(dfd, filename, content)) {
+            secret_path_cache.emplace(filename, path_str);
+            if (secret_file_set.insert(path_str).second) secret_files.push_back(path_str);
+            return path_str;
+        }
+
+        bool existed = (::fstatat(dfd, filename.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0);
         static std::atomic<std::uint64_t> seq{0};
         auto tmp = std::format(".{}.tmp.{}.{}", filename, ::getpid(), seq.fetch_add(1, std::memory_order_relaxed));
         int fd = ::openat(dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (fd < 0) return std::unexpected("cannot create secret file: " + full_path.string());
+        if (fd < 0) return std::unexpected("cannot create secret file: " + path_str);
         auto drop = [&] { ::close(fd); (void)::unlinkat(dfd, tmp.c_str(), 0); };
-        if (::fchmod(fd, 0600) != 0) { drop(); return std::unexpected("cannot chmod secret file: " + full_path.string()); }
+        if (::fchmod(fd, 0600) != 0) { drop(); return std::unexpected("cannot chmod secret file: " + path_str); }
         for (std::size_t off = 0; off < content.size();) {
             auto n = ::write(fd, content.data() + off, content.size() - off);
-            if (n <= 0) { if (n < 0 && errno == EINTR) continue; drop(); return std::unexpected("cannot write secret file: " + full_path.string()); }
+            if (n <= 0) { if (n < 0 && errno == EINTR) continue; drop(); return std::unexpected("cannot write secret file: " + path_str); }
             off += static_cast<std::size_t>(n);
         }
         if (::close(fd) != 0 || ::renameat(dfd, tmp.c_str(), dfd, filename.c_str()) != 0) {
             (void)::unlinkat(dfd, tmp.c_str(), 0);
-            return std::unexpected("cannot install secret file: " + full_path.string());
+            return std::unexpected("cannot install secret file: " + path_str);
         }
 #else
+        bool existed = std::filesystem::is_regular_file(full_path, ec) && !ec;
+        if (existed) {
+            std::ifstream in(full_path, std::ios::in | std::ios::binary);
+            if (in) {
+                std::string cur((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                if (cur == content) {
+                    secret_path_cache.emplace(filename, path_str);
+                    if (secret_file_set.insert(path_str).second) secret_files.push_back(path_str);
+                    return path_str;
+                }
+            }
+        }
         std::filesystem::permissions(dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace, ec);
         std::ofstream out(full_path, std::ios::out | std::ios::binary | std::ios::trunc);
-        if (!out) return std::unexpected("cannot write secret file: " + full_path.string());
+        if (!out) return std::unexpected("cannot write secret file: " + path_str);
         out.write(content.data(), static_cast<std::streamsize>(content.size()));
         out.close();
-        if (!out) return std::unexpected("cannot flush secret file: " + full_path.string());
+        if (!out) return std::unexpected("cannot flush secret file: " + path_str);
         std::filesystem::permissions(full_path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
                                      std::filesystem::perm_options::replace, ec);
 #endif
-        auto path_str = full_path.string();
         if (!existed) created_secrets.push_back(path_str);
+        secret_path_cache.emplace(filename, path_str);
         if (secret_file_set.insert(path_str).second) secret_files.push_back(path_str);
         return path_str;
     }
@@ -82,7 +143,8 @@ namespace provider::ws_detail {
     }
 
     auto emit_custom_outbound(ComposeContext& ctx, std::string_view raw_kdl, std::string_view tag,
-                              std::string_view detour) -> std::expected<std::string, std::string> {
+                              std::string_view display_name, std::string_view detour)
+        -> std::expected<std::string, std::string> {
         std::string text(raw_kdl);
         auto replace_all = [](std::string& s, std::string_view from, std::string_view to) {
             for (std::size_t pos = 0; (pos = s.find(from, pos)) != std::string::npos; pos += to.size())
@@ -92,7 +154,7 @@ namespace provider::ws_detail {
         replace_all(text, "{{detour}}", detour);
         auto doc = glaze::read_kdl<glaze::KdlDocument>(text);
         if (!doc || doc->size() != 1)
-            return std::unexpected("custom_outbound_kdl must contain exactly one outbound node on " + std::string(tag));
+            return std::unexpected("custom_kdl must contain exactly one outbound node on " + std::string(tag));
         auto& node = doc->front();
         if (node.name != "outbound") {
             if (!std::ranges::any_of(node.properties, [](auto const& kv) { return kv.first == "type"; }))
@@ -101,10 +163,15 @@ namespace provider::ws_detail {
         }
         node.arguments = {glaze::KdlValue{std::string(tag), {}}};
         std::erase_if(node.children, [](auto const& c) {
+            if (c.name == "display-name") return true;
             if (c.name != "detour" || c.arguments.size() != 1) return false;
             auto* s = std::get_if<std::string>(&c.arguments[0].data);
             return s && s->empty();
         });
+        if (!display_name.empty()) {
+            node.children.insert(node.children.begin(),
+                glaze::KdlNode{.name = "display-name", .arguments = {glaze::KdlValue{std::string(display_name), {}}}});
+        }
         for (auto const& c : node.children)
             if (c.name == "server")
                 for (auto const& [k, v] : c.properties)
@@ -112,30 +179,43 @@ namespace provider::ws_detail {
         if (!detour.empty() && !std::ranges::any_of(node.children, [](auto const& c) { return c.name == "detour"; }))
             node.children.push_back(glaze::KdlNode{.name = "detour", .arguments = {glaze::KdlValue{std::string(detour), {}}}});
         auto rendered = glaze::write_kdl(*doc);
-        if (!rendered) return std::unexpected("failed to serialize custom_outbound on " + std::string(tag));
+        if (!rendered) return std::unexpected("failed to serialize custom_kdl on " + std::string(tag));
         return *rendered;
     }
 
-    auto emit_policy_group_outbound(ComposeContext&, WorkspaceProfile const& p, std::string_view tag,
-                                    std::vector<std::string> const& member_tags) -> std::string {
-        auto strat = lower_ascii(p.policy_group.strategy);
-        if (strat != "selector" && strat != "url-test" && strat != "fallback" && strat != "load-balance") strat = "selector";
+    auto emit_group_outbound(WorkspaceGroup const& g, std::string_view tag,
+                             std::vector<std::string> const& member_tags,
+                             std::string_view selected_tag) -> std::string {
+        auto mode = lower_ascii(g.mode);
+        if (mode != "selector" && mode != "url-test" && mode != "fallback" && mode != "load-balance")
+            mode = "selector";
         std::ostringstream os;
-        os << "  outbound " << kdl_quote(tag) << " type=" << kdl_quote(strat) << " {\n";
+        os << "  outbound " << kdl_quote(tag) << " type=" << kdl_quote(mode) << " {\n";
+        if (!g.name.empty()) os << "    display-name " << kdl_quote(g.name) << '\n';
         for (auto const& m : member_tags) os << "    member " << kdl_quote(m) << '\n';
-        if (strat == "selector" && !member_tags.empty()) os << "    selected " << kdl_quote(member_tags.front()) << '\n';
-        if (strat == "url-test" || strat == "fallback" || strat == "load-balance") {
-            auto url = p.policy_group.probe_url.empty() ? std::string_view("https://www.gstatic.com/generate_204")
-                                                        : std::string_view(p.policy_group.probe_url);
+        if (mode == "selector" && !member_tags.empty()) {
+            std::string_view sel = (!selected_tag.empty() && std::ranges::contains(member_tags, std::string(selected_tag)))
+                ? selected_tag : std::string_view(member_tags.front());
+            os << "    selected " << kdl_quote(sel) << '\n';
+        }
+        if (mode == "url-test" || mode == "fallback" || mode == "load-balance") {
+            auto url = g.probe.url.empty() ? std::string_view("https://www.gstatic.com/generate_204")
+                                           : std::string_view(g.probe.url);
             if (url.starts_with("http://") || url.starts_with("https://")) {
                 os << "    probe-url " << kdl_quote(url) << '\n';
-                auto iv = std::clamp<std::uint32_t>(p.policy_group.probe_interval_ms ? p.policy_group.probe_interval_ms : 300000, 500, 3600000);
+                auto iv = std::clamp<std::uint32_t>(g.probe.interval_ms ? g.probe.interval_ms : 300000, 500, 3600000);
                 os << "    probe-interval-ms " << iv << '\n';
-                if (strat == "url-test")
-                    os << "    tolerance-ms " << std::clamp<std::uint32_t>(p.policy_group.tolerance_ms, 0, 10000) << '\n';
+                auto to = std::clamp<std::uint32_t>(g.probe.timeout_ms ? g.probe.timeout_ms : 5000, 100, 10000);
+                os << "    probe-timeout-ms " << to << '\n';
+                auto conc = std::clamp<std::uint16_t>(g.probe.concurrency ? g.probe.concurrency : 8, 1, 1024);
+                os << "    probe-concurrency " << conc << '\n';
+                auto idle = std::clamp<std::uint32_t>(g.probe.idle_timeout_ms ? g.probe.idle_timeout_ms : 300000, 0, 86400000);
+                os << "    idle-timeout-ms " << idle << '\n';
+                if (mode == "url-test")
+                    os << "    tolerance-ms " << std::clamp<std::uint32_t>(g.probe.tolerance_ms, 0, 10000) << '\n';
             }
         }
-        if (p.policy_group.interrupt_exist_connections) os << "    interrupt-exist-connections #true\n";
+        if (g.interrupt_exist_connections) os << "    interrupt-exist-connections #true\n";
         os << "  }\n";
         return os.str();
     }
@@ -177,13 +257,9 @@ namespace provider::ws_detail {
         auto const& h = ctx.host;
         std::ostringstream ins;
         std::size_t count = 0;
-        auto is_loopback_ip = [](platform::IpAddress const& ip) noexcept -> bool {
-            return ip.size == 4
-                ? (ip.bytes[0] == 127)
-                : (std::ranges::all_of(std::span(ip.bytes).first(15), [](auto b) { return b == 0; }) && ip.bytes[15] == 1);
-        };
         auto emit_proxy_in = [&](std::string_view name, std::string_view proto_type, std::string_view spec,
-                                 bool allow_lan_bind, std::string_view user, std::string_view pass) -> std::expected<void, std::string> {
+                                 bool allow_lan_bind, std::string_view user, std::string_view pass,
+                                 bool force_auth = false) -> std::expected<void, std::string> {
             auto hp = platform::split_host_port(spec, true);
             auto parsed_ip = hp ? platform::parse_ip_address(hp->host) : std::nullopt;
             if (!hp || !parsed_ip)
@@ -196,7 +272,7 @@ namespace provider::ws_detail {
             }
             ins << "  inbound " << kdl_quote(name) << " type=" << kdl_quote(proto_type)
                 << " {\n    listen host=" << kdl_quote(eff_host) << " port=" << hp->port << '\n';
-            if (!user.empty() && !pass.empty() && (non_loopback || name == "lan-in")) {
+            if (!user.empty() && !pass.empty() && (non_loopback || force_auth || name == "lan-in")) {
                 auto pf = ctx.write_hashed_secret("in-pass", pass);
                 if (!pf) return std::unexpected(pf.error());
                 ins << "    authentication \"password\" username=" << kdl_quote(user) << " password-file=" << kdl_quote(*pf) << '\n';
@@ -208,6 +284,64 @@ namespace provider::ws_detail {
             return {};
         };
 
+        // Canonical multi-inbound HostConfig.inbounds[] path (replaces Desktop brace-scanning overlay!)
+        if (!h.inbounds.empty()) {
+            bool is_linux = (h.platform == "desktop-linux");
+            bool linux_strict = is_linux && std::ranges::any_of(h.inbounds, [](auto const& in) {
+                return in.enabled && lower_ascii(in.type) == "tun" && in.strict_route;
+            });
+            std::unordered_set<std::string> seen_tags;
+            for (std::size_t i = 0; i < h.inbounds.size(); ++i) {
+                auto const& in = h.inbounds[i];
+                if (!in.enabled) continue;
+                auto tp = lower_ascii(in.type);
+                if (tp == "socks") tp = "socks5";
+                std::string tag = in.tag.empty() ? (tp + "-in-" + std::to_string(i)) : in.tag;
+                if (!seen_tags.insert(tag).second) return std::unexpected("duplicate host inbound tag: " + tag);
+                if (tp == "mixed" || tp == "http" || tp == "socks5") {
+                    if (linux_strict) {
+                        if (auto hp = platform::split_host_port(in.listen, true)) {
+                            if (auto ip = platform::parse_ip_address(hp->host)) {
+                                if (in.allow_lan || !is_loopback_ip(*ip)) {
+                                    ctx.warnings.push_back("desktop-linux TUN strict-route permits only loopback coexisting listeners; non-loopback " + tag + " omitted");
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    if (auto ok = emit_proxy_in(tag, tp, in.listen, in.allow_lan, in.username, in.password, !in.username.empty() && !in.password.empty()); !ok)
+                        return ok;
+                } else if (tp == "tun") {
+                    auto mtu = std::clamp<std::uint16_t>(in.mtu ? in.mtu : 1500, 68, 65535);
+                    ins << "  inbound " << kdl_quote(tag) << " type=\"tun\" {\n";
+                    if (!in.device_mode.empty()) ins << "    device-mode " << kdl_quote(in.device_mode) << '\n';
+                    if (!in.interface_name.empty()) ins << "    interface-name " << kdl_quote(in.interface_name) << '\n';
+                    ins << "    mtu " << mtu << '\n';
+                    if (!in.inet4_address.empty()) ins << "    inet4-address " << kdl_quote(in.inet4_address) << '\n';
+                    if (!in.inet6_address.empty()) ins << "    inet6-address " << kdl_quote(in.inet6_address) << '\n';
+                    bool auto_r = in.auto_route || (is_linux && in.strict_route);
+                    if (auto_r) ins << "    auto-route #true\n";
+                    if (is_linux && in.strict_route) ins << "    strict-route #true\n";
+                    bool eim = in.endpoint_independent_nat.value_or(true);
+                    if (ctx.fake_ip_active || !eim) ins << "    endpoint-independent-nat #false\n";
+                    if (is_linux ? in.strict_route : auto_r) {
+                        if (in.route_exclude_private) ins << "    route-exclude-private #true\n";
+                        for (auto const& ex : in.route_exclude)
+                            if ((ex.contains(':') && !in.inet6_address.empty()) || (!ex.contains(':') && !in.inet4_address.empty()))
+                                ins << "    route-exclude " << kdl_quote(ex) << '\n';
+                    }
+                    ins << "  }\n";
+                    ++count;
+                } else {
+                    return std::unexpected("unsupported host inbound type '" + in.type + "' on " + tag);
+                }
+            }
+            if (count == 0) return std::unexpected("host configuration enables no inbounds");
+            out << "inbounds {\n" << ins.str() << "}\n";
+            return {};
+        }
+
+        // Legacy platform-specific HostConfig fallback
         if (h.platform == "android") {
             auto const& a = h.android;
             auto mode = lower_ascii(a.run_mode);
@@ -286,172 +420,53 @@ namespace provider::ws_detail {
         out << "inbounds {\n" << ins.str() << "}\n";
         return {};
     }
+}
 
-    auto compose_full_custom_kdl(ComposeContext& ctx, WorkspaceProfile const& active) -> std::expected<std::string, std::string> {
-        auto base_doc = glaze::read_kdl<glaze::KdlDocument>(active.full_custom_kdl);
-        if (!base_doc) return std::unexpected("full_custom_kdl has invalid KDL syntax");
-        auto upsert = [&](std::string_view kdl_snippet, std::string_view name) {
-            auto sub = glaze::read_kdl<glaze::KdlDocument>(kdl_snippet);
-            if (!sub || sub->empty()) return;
-            auto it = std::ranges::find(*base_doc, name, &glaze::KdlNode::name);
-            if (it != base_doc->end()) {
-                *it = std::move(sub->front());
-                base_doc->erase(std::remove_if(std::next(it), base_doc->end(), [&](auto const& n) { return n.name == name; }), base_doc->end());
-            } else base_doc->push_back(std::move(sub->front()));
+namespace provider {
+    using namespace ws_detail;
+
+    auto gc_orphan_secrets(
+        std::string_view secrets_dir,
+        std::vector<std::string> const& active_secrets,
+        std::vector<std::string> const& previous_generation_secrets,
+        std::vector<std::string> const& extra_protected_kdl) -> SecretGcResult {
+        SecretGcResult res{};
+        if (secrets_dir.empty()) return res;
+        std::error_code ec;
+        auto dir = std::filesystem::weakly_canonical(secrets_dir, ec);
+        if (ec) dir = std::filesystem::absolute(secrets_dir, ec);
+        if (ec || !std::filesystem::is_directory(dir, ec)) return res;
+
+        std::unordered_set<std::string> keep;
+        auto add_keep = [&](std::vector<std::string> const& list) {
+            for (auto const& p : list) {
+                if (p.empty()) continue;
+                std::error_code pec;
+                auto canon = std::filesystem::weakly_canonical(p, pec);
+                keep.insert(pec ? p : canon.string());
+                keep.insert(std::filesystem::path(p).filename().string());
+            }
         };
-        auto const& h = ctx.host;
-        if (!h.workers_spec.empty()) {
-            std::string w = "workers " + kdl_quote(h.workers_spec);
-            if (h.workers_max >= 1) w += " max=" + std::to_string(h.workers_max);
-            upsert(w + "\n", "workers");
-        } else if (h.workers >= 1) upsert("workers " + std::to_string(h.workers) + "\n", "workers");
-        if (!h.control_socket.empty() || !h.control_http_listen.empty()) {
-            std::string c = "control";
-            if (!h.control_socket.empty()) c += " socket=" + kdl_quote(h.control_socket);
-            if (!h.control_http_listen.empty()) c += " http-listen=" + kdl_quote(h.control_http_listen) + " metrics=#true";
-            if (!h.control_bearer_file.empty() && !h.control_http_listen.empty())
-                c += " bearer-token-file=" + kdl_quote(h.control_bearer_file);
-            upsert(c + "\n", "control");
-        }
-        if ((!h.state_dir.empty() && h.state_dir.starts_with('/')) || (!h.cache_dir.empty() && h.cache_dir.starts_with('/'))) {
-            std::string s = "state {\n";
-            if (!h.state_dir.empty() && h.state_dir.starts_with('/')) s += "  directory " + kdl_quote(h.state_dir) + "\n";
-            if (!h.cache_dir.empty() && h.cache_dir.starts_with('/')) s += "  cache-directory " + kdl_quote(h.cache_dir) + "\n";
-            upsert(s + "}\n", "state");
-        }
-        if (!h.log_level.empty() || !h.log_file.empty()) {
-            auto lvl = lower_ascii(h.log_level);
-            if (lvl != "trace" && lvl != "debug" && lvl != "info" && lvl != "warn" && lvl != "error" && lvl != "off") lvl = "info";
-            std::string l = "log {\n  level " + kdl_quote(lvl) + "\n";
-            if (!h.log_file.empty() && h.log_file.starts_with('/')) l += "  sink \"file\" path=" + kdl_quote(h.log_file) + "\n";
-            upsert(l + "}\n", "log");
-        }
-        if (h.platform == "android") {
-            auto is_tun = [](glaze::KdlNode const& n) {
-                if (n.name == "tun") return true;
-                if (n.name != "inbound") return false;
-                for (auto const& [k, v] : n.properties)
-                    if (k == "type") if (auto* s = std::get_if<std::string>(&v.data); s && *s == "tun") return true;
-                return false;
-            };
-            std::size_t remaining_inbounds = 0;
-            for (auto& n : *base_doc) {
-                if (n.name == "inbounds") { std::erase_if(n.children, is_tun); remaining_inbounds += n.children.size(); }
-            }
-            auto inject_inbound = [&](std::string const& snippet) {
-                if (auto d = glaze::read_kdl<glaze::KdlDocument>(snippet); d && !d->empty()) {
-                    auto grp = std::ranges::find(*base_doc, std::string_view("inbounds"), &glaze::KdlNode::name);
-                    if (grp == base_doc->end()) {
-                        base_doc->push_back(glaze::KdlNode{.name = "inbounds"});
-                        grp = std::prev(base_doc->end());
-                    }
-                    grp->children.push_back(std::move(d->front()));
-                }
-            };
-            if (lower_ascii(h.android.run_mode) != "proxy_only") {
-                auto mtu = std::clamp<std::uint16_t>(h.android.tun_mtu ? h.android.tun_mtu : 1500, 68, 65535);
-                inject_inbound("inbound \"tun-in\" type=\"tun\" { mtu " + std::to_string(mtu) + "; endpoint-independent-nat #false; }\n");
-            } else if (remaining_inbounds == 0) {
-                auto listen = h.android.local_listen.empty() ? std::string_view("127.0.0.1:7890") : std::string_view(h.android.local_listen);
-                if (auto hp = platform::split_host_port(listen, true))
-                    inject_inbound("inbound \"local-mixed\" type=\"mixed\" { listen host=" + kdl_quote(hp->host) +
-                                   " port=" + std::to_string(hp->port) + "; authentication \"none\"; }\n");
+        add_keep(active_secrets);
+        add_keep(previous_generation_secrets);
+
+        for (auto const& ent : std::filesystem::directory_iterator(dir, ec)) {
+            if (ec || !ent.is_regular_file(ec)) continue;
+            auto fname = ent.path().filename().string();
+            if (!fname.ends_with(".secret") && !fname.ends_with(".pem") && !fname.ends_with(".ech")) continue;
+            ++res.scanned;
+            auto full = ent.path().string();
+            if (keep.contains(full) || keep.contains(fname)) continue;
+            bool in_extra = std::ranges::any_of(extra_protected_kdl, [&](std::string const& k) { return k.contains(fname); });
+            if (in_extra) continue;
+            std::error_code rm_ec;
+            if (std::filesystem::remove(ent.path(), rm_ec) && !rm_ec) {
+                ++res.removed;
+                res.removed_files.push_back(std::move(full));
+            } else if (rm_ec) {
+                res.errors.push_back("failed to remove orphan secret '" + full + "': " + rm_ec.message());
             }
         }
-        auto written = glaze::write_kdl(*base_doc);
-        if (!written) return std::unexpected("failed to serialize overridden full_custom_kdl");
-        return std::move(*written);
-    }
-
-    namespace {
-        auto outbound_tag_and_type(glaze::KdlNode const& n) -> std::pair<std::string, std::string> {
-            if (n.name == "auto-detect-interface" || n.name == "interface" || n.name == "mark" ||
-                n.name == "network-type" || n.name == "network-strategy") return {};
-            std::string tag, type;
-            if (!n.arguments.empty()) if (auto* s = std::get_if<std::string>(&n.arguments[0].data)) tag = *s;
-            if (n.name == "outbound") {
-                for (auto const& [k, v] : n.properties)
-                    if (k == "type") if (auto* s = std::get_if<std::string>(&v.data)) type = *s;
-            } else {
-                type = n.name;
-                if (tag.empty() && (n.name == "direct" || n.name == "block")) tag = n.name;
-            }
-            return {tag, type};
-        }
-
-        auto is_vless_xhttp_node(glaze::KdlNode const& ob, std::string_view type) -> bool {
-            if (type != "vless") return false;
-            for (auto const& c : ob.children)
-                if (c.name == "transport" && !c.arguments.empty())
-                    if (auto* s = std::get_if<std::string>(&c.arguments[0].data); s && *s == "xhttp") return true;
-            return false;
-        }
-    }
-
-    auto apply_full_template(WorkspaceFullTemplate const& tmpl, std::string_view compiled_kdl)
-        -> std::expected<std::string, std::string> {
-        auto tdoc = glaze::read_kdl<glaze::KdlDocument>(tmpl.template_kdl);
-        if (!tdoc) return std::unexpected("full_template.template_kdl has invalid KDL syntax");
-        auto cdoc = glaze::read_kdl<glaze::KdlDocument>(compiled_kdl);
-        if (!cdoc) return std::unexpected("internal error reading compiled KDL for template overlay");
-        auto c_obs = std::ranges::find(*cdoc, std::string_view("outbounds"), &glaze::KdlNode::name);
-        auto t_obs = std::ranges::find(*tdoc, std::string_view("outbounds"), &glaze::KdlNode::name);
-
-        if (tmpl.append_proxies_only) {
-            if (c_obs != cdoc->end()) {
-                std::set<std::string> existing;
-                if (t_obs != tdoc->end()) {
-                    for (auto const& ch : t_obs->children)
-                        if (auto [nm, _] = outbound_tag_and_type(ch); !nm.empty()) existing.insert(nm);
-                    for (auto const& ch : c_obs->children)
-                        if (auto [nm, _] = outbound_tag_and_type(ch); !nm.empty() && existing.insert(nm).second)
-                            t_obs->children.push_back(ch);
-                } else {
-                    tdoc->push_back(*c_obs);
-                }
-            }
-            auto out = glaze::write_kdl(*tdoc);
-            return out ? std::expected<std::string, std::string>(std::move(*out)) : std::unexpected("failed to serialize template overlay");
-        }
-
-        std::set<std::string> template_tags;
-        if (c_obs != cdoc->end()) {
-            std::set<std::string> existing;
-            for (auto const& ch : c_obs->children)
-                if (auto [nm, _] = outbound_tag_and_type(ch); !nm.empty()) existing.insert(nm);
-            auto import_ob = [&](glaze::KdlNode const& n) {
-                auto [nm, _] = outbound_tag_and_type(n);
-                if (!nm.empty() && existing.insert(nm).second) {
-                    c_obs->children.push_back(n);
-                    template_tags.insert(nm);
-                }
-            };
-            if (t_obs != tdoc->end()) for (auto const& ch : t_obs->children) import_ob(ch);
-
-            if (!tmpl.proxy_detour.empty()) {
-                for (auto& ob : c_obs->children) {
-                    auto [tag, type] = outbound_tag_and_type(ob);
-                    if (tag.empty() || tag == tmpl.proxy_detour || template_tags.contains(tag)) continue;
-                    if (type == "direct" || type == "block" || type == "selector" || type == "url-test" ||
-                        type == "fallback" || type == "load-balance" || is_vless_xhttp_node(ob, type)) continue;
-                    if (!std::ranges::any_of(ob.children, [](auto const& c) { return c.name == "detour"; })) {
-                        std::erase_if(ob.children, [](auto const& c) {
-                            return c.name == "bind-interface" || c.name == "inet4-bind-address" ||
-                                   c.name == "inet6-bind-address" || c.name == "protect-path";
-                        });
-                        ob.children.push_back(glaze::KdlNode{.name = "detour", .arguments = {glaze::KdlValue{tmpl.proxy_detour, {}}}});
-                    }
-                }
-            }
-        }
-        for (auto& n : *tdoc) {
-            if (n.name == "routing" || n.name == "dns" || n.name == "http-clients") {
-                auto it = std::ranges::find(*cdoc, n.name, &glaze::KdlNode::name);
-                if (it != cdoc->end()) *it = std::move(n);
-                else cdoc->push_back(std::move(n));
-            }
-        }
-        auto out = glaze::write_kdl(*cdoc);
-        return out ? std::expected<std::string, std::string>(std::move(*out)) : std::unexpected("failed to serialize template overlay");
+        return res;
     }
 }

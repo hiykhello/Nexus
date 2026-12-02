@@ -352,7 +352,8 @@ namespace relay {
         TlsKeyExchange exchange, TlsFingerprint fingerprint, std::uint32_t handshake_ms,
         std::uint32_t idle_ms, std::size_t native_bytes, std::optional<std::size_t> bootstrap,
         std::uint32_t timeout_ms, TcpSocketOptions options, MasqueIpOptions ip,
-        QuicEchOptions const& ech, bool dns_available, std::span<std::array<std::uint8_t,32> const> pins) -> std::expected<TunnelFactory, std::string> {
+        QuicEchOptions const& ech, bool dns_available, std::span<std::array<std::uint8_t,32> const> pins,
+        std::span<std::uint8_t const> remote_public_key_spki) -> std::expected<TunnelFactory, std::string> {
         using namespace masque_detail;
         if (host.empty() || !port || !timeout_ms || timeout_ms > 3600000 || !options.valid())
             return std::unexpected("invalid MASQUE outbound options");
@@ -370,12 +371,14 @@ namespace relay {
         hysteria2::TransportOptions opts{
             std::chrono::milliseconds(handshake_ms), std::chrono::milliseconds(idle_ms), native_bytes, true};
         if (ip.enabled) opts.max_udp_payload_size = std::clamp<std::size_t>(static_cast<std::size_t>(ip.mtu) + 64, 1200, 1452);
+        if (!remote_public_key_spki.empty() && (ech.dns || !ech.config_file.empty() || !ech.query_server_name.empty()))
+            return std::unexpected("MASQUE remote-public-key cannot be combined with ECH");
         auto ech_profile = quic_ech::Profile::load(ech, server_name, dns_available);
         if (!ech_profile) return std::unexpected(ech_profile.error());
         auto client = masque::ClientProfile::load(
             server_name, ca_file, authority, bearer_file,
             exchange == TlsKeyExchange::x25519 ? 0x001d : 0x11ec,
-            exchange == TlsKeyExchange::x25519_mlkem768_only, opts, *fp, pins);
+            exchange == TlsKeyExchange::x25519_mlkem768_only, opts, *fp, pins, remote_public_key_spki);
         if (!client) return std::unexpected(client.error());
         auto profile = std::make_shared<MasqueOutProfile>(
             std::string(host), port, bootstrap, timeout_ms, std::move(*client), options, std::move(ip), std::move(scope), std::move(*ech_profile));

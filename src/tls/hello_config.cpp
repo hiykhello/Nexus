@@ -18,33 +18,52 @@ namespace tls {
         }
         return hello.validate_encoding(maximum);
     }
-    auto make_client_hello(std::optional<std::string_view> server_name, std::span<std::string_view const> alpn,
-        std::span<std::uint16_t const> groups) -> std::expected<ClientHello,ClientHelloConfigError> {
-        auto dns=[](std::string_view name) {
-            if (name.empty() || name.size()>253) return false;
-            bool only_numeric=true; std::size_t start=0;
-            for (std::size_t i=0;i<=name.size();++i) {
-                if (i==name.size() || name[i]=='.') {
-                    auto label=name.substr(start,i-start);
-                    if (label.empty() || label.size()>63 || label.front()=='-' || label.back()=='-') return false;
-                    start=i+1; continue;
-                }
-                unsigned char c=name[i];
-                if (!((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='-')) return false;
-                if (!(c>='0' && c<='9')) only_numeric=false;
+    auto is_valid_sni_hostname(std::string_view name) noexcept -> bool {
+        if (name.empty() || name.size()>253) return false;
+        bool only_numeric=true; std::size_t start=0;
+        for (std::size_t i=0;i<=name.size();++i) {
+            if (i==name.size() || name[i]=='.') {
+                auto label=name.substr(start,i-start);
+                if (label.empty() || label.size()>63 || label.front()=='-' || label.back()=='-') return false;
+                start=i+1; continue;
             }
-            return !only_numeric;
-        };
-        if (server_name && !dns(*server_name)) return std::unexpected(ClientHelloConfigError::invalid_server_name);
+            unsigned char c=name[i];
+            if (!((c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='-')) return false;
+            if (!(c>='0' && c<='9')) only_numeric=false;
+        }
+        return !only_numeric;
+    }
+
+    auto validate_client_hello_params(std::optional<std::string_view> server_name, std::span<std::string_view const> alpn,
+        std::span<std::uint16_t const> groups) -> std::expected<void,ClientHelloConfigError> {
+        if (server_name && !is_valid_sni_hostname(*server_name)) return std::unexpected(ClientHelloConfigError::invalid_server_name);
         if (groups.empty() || groups.size()>5) return std::unexpected(ClientHelloConfigError::invalid_group);
-        crypto::Bytes group_data{0,static_cast<std::uint8_t>(groups.size()*2)};
         for (std::size_t i=0;i<groups.size();++i) {
             auto group=groups[i];
-            if ((group!=0x001d && group!=0x11ec && group!=23 && group!=24 && group!=25) || std::find(groups.begin(),groups.begin()+static_cast<std::ptrdiff_t>(i),group)!=groups.begin()+static_cast<std::ptrdiff_t>(i)) return std::unexpected(ClientHelloConfigError::invalid_group);
+            if ((group!=0x001d && group!=0x11ec && group!=23 && group!=24 && group!=25) ||
+                std::find(groups.begin(),groups.begin()+static_cast<std::ptrdiff_t>(i),group)!=groups.begin()+static_cast<std::ptrdiff_t>(i))
+                return std::unexpected(ClientHelloConfigError::invalid_group);
+        }
+        std::size_t protocol_bytes=0;
+        for (std::size_t i=0;i<alpn.size();++i) {
+            auto id=alpn[i];
+            if (id.empty() || id.size()>255 || protocol_bytes+id.size()+1>15000 ||
+                std::find(alpn.begin(),alpn.begin()+static_cast<std::ptrdiff_t>(i),id)!=alpn.begin()+static_cast<std::ptrdiff_t>(i))
+                return std::unexpected(ClientHelloConfigError::invalid_alpn);
+            protocol_bytes+=id.size()+1;
+        }
+        return {};
+    }
+
+    auto make_client_hello(std::optional<std::string_view> server_name, std::span<std::string_view const> alpn,
+        std::span<std::uint16_t const> groups) -> std::expected<ClientHello,ClientHelloConfigError> {
+        if (auto ok=validate_client_hello_params(server_name,alpn,groups); !ok) return std::unexpected(ok.error());
+        crypto::Bytes group_data{0,static_cast<std::uint8_t>(groups.size()*2)};
+        for (auto group : groups) {
             group_data.push_back(static_cast<std::uint8_t>(group>>8)); group_data.push_back(static_cast<std::uint8_t>(group));
         }
-        crypto::Bytes protocols; for (std::size_t i=0;i<alpn.size();++i) {
-            auto id=alpn[i]; if (id.empty() || id.size()>255 || protocols.size()+id.size()+1>15000 || std::find(alpn.begin(),alpn.begin()+static_cast<std::ptrdiff_t>(i),id)!=alpn.begin()+static_cast<std::ptrdiff_t>(i)) return std::unexpected(ClientHelloConfigError::invalid_alpn);
+        crypto::Bytes protocols;
+        for (auto id : alpn) {
             protocols.push_back(static_cast<std::uint8_t>(id.size())); protocols.insert(protocols.end(),id.begin(),id.end());
         }
         ClientHello hello; if (!crypto::random_bytes(hello.random)) return std::unexpected(ClientHelloConfigError::random_error);

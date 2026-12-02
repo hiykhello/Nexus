@@ -1,4 +1,5 @@
 import std;
+import corosio;
 import cli.endpoint;
 import cli.control;
 import cli.route_files;
@@ -122,17 +123,7 @@ namespace {
 #else
         constexpr std::string_view kArch = "unknown";
 #endif
-#if defined(__APPLE__) || defined(__FreeBSD__)
-        constexpr std::string_view kBackend = "kqueue";
-#elif defined(_WIN32)
-        constexpr std::string_view kBackend = "iocp";
-#elif defined(BOOST_COROSIO_HAVE_LIBURING) && BOOST_COROSIO_HAVE_LIBURING
-        constexpr std::string_view kBackend = "io_uring";
-#elif defined(__linux__)
-        constexpr std::string_view kBackend = "epoll";
-#else
-        constexpr std::string_view kBackend = "unknown";
-#endif
+        auto const backend = corosio::runtime_backend_name();
 #if defined(__clang_version__)
         constexpr std::string_view kCompiler = "clang " __clang_version__;
 #elif defined(__GNUC__)
@@ -233,12 +224,12 @@ namespace {
             std::cout << std::format(
                 "{{\"version\":{},\"os\":{},\"arch\":{},\"backend\":{},\"cpp_standard\":\"C++26\",\"cplusplus\":{},\"compiler\":{},\"features\":{}}}\n",
                 encoding::json_quote(kVersion), encoding::json_quote(kOs), encoding::json_quote(kArch),
-                encoding::json_quote(kBackend), static_cast<long>(__cplusplus),
+                encoding::json_quote(backend), static_cast<long>(__cplusplus),
                 encoding::json_quote(kCompiler), fl);
             return 0;
         }
         std::cout << std::format("nexus {} ({}/{})\nbackend: {}\nstandard: C++26 ({})\ncompiler: {}\nfeatures:",
-            kVersion, kOs, kArch, kBackend, static_cast<long>(__cplusplus), kCompiler);
+            kVersion, kOs, kArch, backend, static_cast<long>(__cplusplus), kCompiler);
         if (features.empty()) std::cout << " none";
         else for (auto f : features) std::cout << ' ' << f;
         std::cout << '\n';

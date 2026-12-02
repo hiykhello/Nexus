@@ -60,6 +60,8 @@ export namespace cli {
         // False means rename succeeded but directory sync did not confirm durability.
         auto select(this SelectorState& self,std::string_view group,std::string_view member)
             -> std::expected<bool,std::string>;
+        auto prune(this SelectorState& self,std::span<SelectorChoice const> stale)
+            -> std::expected<bool,std::string>;
         auto save_route_mode(this SelectorState& self,std::string_view mode,std::string_view global_outbound)
             -> std::expected<bool,std::string>;
         [[nodiscard]] auto choices(this SelectorState const& self) noexcept -> std::span<SelectorChoice const> {

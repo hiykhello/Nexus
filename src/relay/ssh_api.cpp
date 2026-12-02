@@ -8,7 +8,7 @@ namespace relay {
         std::span<std::array<std::uint8_t, 32> const> host_key_sha256, std::string_view cipher,
         std::optional<std::size_t> bootstrap, std::uint32_t timeout_ms, std::uint32_t keepalive_ms,
         std::size_t max_sessions, TcpSocketOptions options, bool fast_open) -> std::expected<std::size_t, std::string> {
-        if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
+        if (!can_mutate_outbounds())
             return std::unexpected("stop the server before changing the outbound");
 #ifdef NEXUS_ENABLE_SSH
         if (outbounds.size() >= max_tunnel_outbounds) return std::unexpected("too many tunnel outbounds");

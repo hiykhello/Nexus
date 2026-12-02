@@ -18,45 +18,51 @@ namespace cli {
             std::array<std::uint8_t,32> bytes{};
             ~SecretKey() { utility::secure_zero(bytes.data(),bytes.size()); }
         };
+
+        auto configure_server_base(relay::Server& server, config::Config const& config,
+            std::span<DnsProtection const> protection) -> std::expected<void, std::string> {
+            if (config.dns) {
+                relay::DnsRouting routing;
+                routing.final=config.dns->final;
+                for (auto const& view:config.dns->views) routing.view_finals.push_back(view.final);
+                routing.disable_cache=config.dns->disable_cache;
+                routing.independent_cache=config.dns->independent_cache;
+                routing.edns=config.dns->edns;
+                routing.optimistic_cache_seconds=config.dns->optimistic_cache_seconds;
+                switch (config.dns->strategy) {
+                    case config::DnsStrategy::automatic: break;
+                    case config::DnsStrategy::prefer_ipv4: routing.strategy=relay::DnsStrategy::prefer_ipv4; break;
+                    case config::DnsStrategy::prefer_ipv6: routing.strategy=relay::DnsStrategy::prefer_ipv6; break;
+                    case config::DnsStrategy::ipv4_only: routing.strategy=relay::DnsStrategy::ipv4_only; break;
+                    case config::DnsStrategy::ipv6_only: routing.strategy=relay::DnsStrategy::ipv6_only; break;
+                }
+                for (auto const& dns_srv : config.dns->servers) {
+                    relay::DnsServer entry;
+                    if (dns_srv.upstream) entry={dns_srv.upstream->address,dns_srv.upstream->ipv6,dns_srv.upstream->port,
+                                                dns_srv.upstream->tcp,dns_srv.upstream->host,dns_srv.upstream->resolver};
+                    else if (dns_srv.kind!=config::DnsServerKind::standard) { entry.address={127,0,0,1}; entry.port=53; }
+                    if (routing.servers.size() < protection.size())
+                        entry.protection=protection[routing.servers.size()];
+                    entry.proxy_detour=dns_srv.upstream && (dns_srv.upstream->detour_index || dns_srv.upstream->detour_group);
+                    routing.servers.push_back(std::move(entry));
+                }
+                for (auto const& rule : config.dns->rules) routing.rules.push_back(rule);
+                auto result=server.set_dns_routing(std::move(routing));
+                if (!result) { return std::unexpected("DNS configuration: "+result.error().message()); }
+            }
+            if (auto result=server.set_direct_connect_timeout(config.direct_connect_timeout_ms); !result) {
+                return std::unexpected("configuration: "+result.error());
+            }
+            if (auto result=server.set_direct_tcp_options(config.direct_tcp_options); !result) {
+                return std::unexpected("configuration: "+result.error());
+            }
+            return {};
+        }
     }
 
     auto configure_outbounds(relay::Server& server,config::Config const& config,std::span<DnsProtection const> protection) -> std::expected<void,std::string> {
         using ::encoding::decode_key;
-        if (config.dns) {
-            relay::DnsRouting routing;
-            routing.final=config.dns->final;
-            for (auto const& view:config.dns->views) routing.view_finals.push_back(view.final);
-            routing.disable_cache=config.dns->disable_cache;
-            routing.independent_cache=config.dns->independent_cache;
-            routing.edns=config.dns->edns;
-            routing.optimistic_cache_seconds=config.dns->optimistic_cache_seconds;
-            switch (config.dns->strategy) {
-                case config::DnsStrategy::automatic: break;
-                case config::DnsStrategy::prefer_ipv4: routing.strategy=relay::DnsStrategy::prefer_ipv4; break;
-                case config::DnsStrategy::prefer_ipv6: routing.strategy=relay::DnsStrategy::prefer_ipv6; break;
-                case config::DnsStrategy::ipv4_only: routing.strategy=relay::DnsStrategy::ipv4_only; break;
-                case config::DnsStrategy::ipv6_only: routing.strategy=relay::DnsStrategy::ipv6_only; break;
-            }
-            for (auto const& server : config.dns->servers) {
-                relay::DnsServer entry;
-                if (server.upstream) entry={server.upstream->address,server.upstream->ipv6,server.upstream->port,
-                                            server.upstream->tcp,server.upstream->host,server.upstream->resolver};
-                else if (server.kind!=config::DnsServerKind::standard) { entry.address={127,0,0,1}; entry.port=53; }
-                if (routing.servers.size() < protection.size())
-                    entry.protection=protection[routing.servers.size()];
-                entry.proxy_detour=server.upstream && (server.upstream->detour_index || server.upstream->detour_group);
-                routing.servers.push_back(std::move(entry));
-            }
-            for (auto const& rule : config.dns->rules) routing.rules.push_back(rule);
-            auto result=server.set_dns_routing(std::move(routing));
-            if (!result) { return std::unexpected("DNS configuration: "+result.error().message()); }
-        }
-        if (auto result=server.set_direct_connect_timeout(config.direct_connect_timeout_ms); !result) {
-            return std::unexpected("configuration: "+result.error());
-        }
-        if (auto result=server.set_direct_tcp_options(config.direct_tcp_options); !result) {
-            return std::unexpected("configuration: "+result.error());
-        }
+        if (auto base = configure_server_base(server, config, protection); !base) return base;
         auto to_kx=[](config::TlsKeyExchange k) {
             return k==config::TlsKeyExchange::x25519 ? relay::TlsKeyExchange::x25519 :
                 k==config::TlsKeyExchange::x25519_mlkem768 ? relay::TlsKeyExchange::x25519_mlkem768 :
@@ -152,7 +158,7 @@ namespace cli {
         }
         for (auto const& n : config.masque_outbounds) { auto const& m = n.config;
             relay::MasqueIpOptions ip{m.connect_ip, m.path, m.mtu, m.local_v4, m.local_v6, m.protocol, m.connect_headers};
-            if (auto r = server.add_masque(m.host, m.port, m.authority, m.bearer_file, m.server_name, m.ca_file, to_kx(m.key_exchange), m.fingerprint, m.handshake_timeout_ms, m.idle_timeout_ms, m.native_bytes, m.bootstrap_index, m.connect_timeout_ms, m.tcp_options, std::move(ip), m.ech, m.certificate_sha256); !r) {
+            if (auto r = server.add_masque(m.host, m.port, m.authority, m.bearer_file, m.server_name, m.ca_file, to_kx(m.key_exchange), m.fingerprint, m.handshake_timeout_ms, m.idle_timeout_ms, m.native_bytes, m.bootstrap_index, m.connect_timeout_ms, m.tcp_options, std::move(ip), m.ech, m.certificate_sha256, m.remote_public_key_spki); !r) {
                 return std::unexpected("MASQUE outbound configuration: "+r.error()); }
         }
         for (auto const& n : config.wireguard_outbounds) {
@@ -209,6 +215,27 @@ namespace cli {
         if (auto result=server.set_outbound_detours(detours); !result) {
             return std::unexpected("configuration: "+result.error());
         }
+        return {};
+    }
+
+    auto build_shared_outbounds(config::Config const& config, std::span<DnsProtection const> protection,
+        config::TorServiceConfig const* tor_service) -> std::expected<relay::SharedOutboundsHandle, std::string> {
+        auto builder = relay::Server::create_routing_only();
+        if (!builder) return std::unexpected("cannot initialize shared outbound builder: " + builder.error().message());
+        if (auto ok = configure_outbounds(**builder, config, protection); !ok) return std::unexpected(std::move(ok.error()));
+        if (tor_service) {
+            if (auto added = (*builder)->add_tor(*tor_service); !added)
+                return std::unexpected("tor outbound registration failed: " + added.error());
+        }
+        return (*builder)->share_outbounds();
+    }
+
+    auto configure_outbounds(relay::Server& server, config::Config const& config,
+        std::span<DnsProtection const> protection, relay::SharedOutboundsHandle shared) -> std::expected<void, std::string> {
+        if (!shared) return configure_outbounds(server, config, protection);
+        if (auto base = configure_server_base(server, config, protection); !base) return base;
+        if (auto attached = server.use_shared_outbounds(std::move(shared)); !attached)
+            return std::unexpected("configuration: " + attached.error());
         return {};
     }
 

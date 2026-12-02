@@ -109,7 +109,9 @@ namespace provider {
             out.host = std::move(hp->first);
             out.port = hp->second;
         }
+        out.display_name = clean_display_name(fragment);
         out.tag = sanitize_tag(fragment, scheme + "-" + out.host);
+        if (out.display_name.empty()) out.display_name = out.tag;
 
         auto qget = [&](std::initializer_list<char const*> keys) -> std::string {
             for (auto* k : keys) {
@@ -285,10 +287,11 @@ namespace provider {
         kept.reserve(proxies.size());
         used_tags.reserve(proxies.size());
         for (auto& p : proxies) {
-            if (!inc_list.empty() &&
-                !std::ranges::any_of(inc_list, [&](auto const& re) { return re.search(p.tag); })) continue;
-            if (!exc_list.empty() &&
-                std::ranges::any_of(exc_list, [&](auto const& re) { return re.search(p.tag); })) continue;
+            auto matches_re = [&](auto const& re) {
+                return (!p.display_name.empty() && re.search(p.display_name)) || re.search(p.tag);
+            };
+            if (!inc_list.empty() && !std::ranges::any_of(inc_list, matches_re)) continue;
+            if (!exc_list.empty() && std::ranges::any_of(exc_list, matches_re)) continue;
             std::string raw_tag = filter.tag_prefix + p.tag;
             std::string base = sanitize_tag(raw_tag, "proxy-node");
             std::string unique = base;

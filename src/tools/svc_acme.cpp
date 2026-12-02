@@ -164,14 +164,24 @@ namespace cli {
                 return {};
             }
 
-            auto run_renewal_once() -> void {
-                auto http_fn = [this](acme::HttpRequest const& req) -> std::expected<acme::HttpResponse, std::string> {
-                    corosio::io_context cctx{corosio::unsafe_io_options()};
+            auto run_renewal_once(std::stop_token st) -> void {
+                auto http_fn = [this, st](acme::HttpRequest const& req) -> std::expected<acme::HttpResponse, std::string> {
+                    if (st.stop_requested() || stopping.load(std::memory_order_acquire))
+                        return std::unexpected("acme HTTP canceled");
+                    corosio::io_context cctx;
                     std::expected<acme::HttpResponse, std::string> out = std::unexpected("acme HTTP did not complete");
-                    capy::run_async(cctx.get_executor(),
-                        [&](auto res) noexcept { out = std::move(res); },
-                        [&](std::exception_ptr) noexcept {})(http_exchange_coro(cctx, req, ca_file));
+                    bool done = false;
+                    std::stop_source req_stop;
+                    std::stop_callback link_stop(st, [&]() noexcept { req_stop.request_stop(); });
+                    capy::run_async(cctx.get_executor(), req_stop.get_token(),
+                        [&](auto res) noexcept { out = std::move(res); done = true; },
+                        [&](std::exception_ptr) noexcept { done = true; })(http_exchange_coro(cctx, req, ca_file));
                     cctx.run_for(6s);
+                    if (!done) {
+                        req_stop.request_stop();
+                        cctx.restart();
+                        cctx.run_for(1s);
+                    }
                     return out;
                 };
                 std::vector<acme::Dns01RecordHandle> active_dns_handles;
@@ -229,7 +239,7 @@ namespace cli {
 
             auto renew_loop(std::stop_token st) -> void {
                 while (!st.stop_requested() && !stopping.load(std::memory_order_acquire)) {
-                    if (store.needs_renewal(now_epoch(), cfg.renew_before_seconds)) run_renewal_once();
+                    if (store.needs_renewal(now_epoch(), cfg.renew_before_seconds)) run_renewal_once(st);
                     std::unique_lock lk(cv_mu);
                     cv.wait_for(lk, st, std::chrono::milliseconds(std::max<std::uint32_t>(check_interval_ms, 50u)),
                         [this] { return stopping.load(std::memory_order_acquire); });

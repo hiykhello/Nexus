@@ -216,7 +216,7 @@ export namespace relay::udp_runtime {
             }
         }
     public:
-        BasicUdpInbounds() : owned_context_(new udp_io::io_context(udp_io::make_io_context(udp_io::has_uring))),context_(*owned_context_) {}
+        BasicUdpInbounds() : owned_context_(new udp_io::io_context(udp_io::make_io_context(udp_io::should_use_uring()))),context_(*owned_context_) {}
         // The borrowed context and its owners must outlive stop() and this
         // object; poll() and stop() must not race another context runner.
         explicit BasicUdpInbounds(udp_io::io_context& context) : context_(context) {}

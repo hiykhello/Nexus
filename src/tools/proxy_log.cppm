@@ -78,27 +78,24 @@ export namespace cli::run_detail {
     }
 
     struct RunArgs {
-        bool help = false, traffic_stats = false, is_cfg = false, config_is_dir = false;
-        unsigned port = 0;
-        std::string config_path, host_override_path, rule_format, rule_path;
+        bool help = false, traffic_stats = false, config_is_dir = false;
+        std::string config_path, host_override_path;
     };
 
     inline auto parse_run_args(int argc, char** argv) -> std::expected<RunArgs, int> {
         constexpr std::string_view run_usage =
-            "usage: nexus run [--traffic-stats] <loopback-port> [kdl|beve|srs|nxmm <block-rules>]\n"
-            "       nexus run [--traffic-stats] [--host-override <file>] (--config|-c <config.kdl> | --config-dir|-C <dir>)\n";
+            "usage: nexus run [--traffic-stats] [--host-override <file>] (--config|-c <config.kdl> | --config-dir|-C <dir>)\n";
         if (argc == 2 && std::string_view(argv[1]) == "--help") { std::cout << run_usage; return RunArgs{.help = true}; }
         RunArgs out{};
-        bool has_host_override = false;
-        std::vector<std::string_view> pos;
+        bool has_cfg = false, has_host_override = false;
         for (int i = 1; i < argc; ++i) {
             std::string_view arg(argv[i]);
             if (arg == "--traffic-stats") { out.traffic_stats = true; continue; }
             if (arg == "--config" || arg == "-c" || arg == "--config-dir" || arg == "-C") {
-                if (out.is_cfg || i + 1 >= argc || std::string_view(argv[i + 1]).empty()) {
+                if (has_cfg || i + 1 >= argc || std::string_view(argv[i + 1]).empty()) {
                     std::cerr << "--config/-c/--config-dir/-C accepts exactly one path\n"; return std::unexpected(2);
                 }
-                out.is_cfg = true;
+                has_cfg = true;
                 out.config_is_dir = (arg == "--config-dir" || arg == "-C");
                 out.config_path = argv[++i];
                 continue;
@@ -111,27 +108,12 @@ export namespace cli::run_detail {
                 out.host_override_path = argv[++i];
                 continue;
             }
-            if (arg.starts_with('-')) { std::cerr << run_usage; return std::unexpected(2); }
-            pos.push_back(arg);
-        }
-        if (out.is_cfg) {
-            if (!pos.empty()) { std::cerr << "--config/-c/--config-dir/-C accepts exactly one path\n"; return std::unexpected(2); }
-            return out;
-        }
-        if (has_host_override) { std::cerr << "--host-override requires --config or --config-dir\n"; return std::unexpected(2); }
-        if (pos.size() != 1 && pos.size() != 3) { std::cerr << run_usage; return std::unexpected(2); }
-        auto [end, error] = std::from_chars(pos[0].data(), pos[0].data() + pos[0].size(), out.port);
-        if (error != std::errc{} || end != pos[0].data() + pos[0].size() || out.port == 0 || out.port > 65535) {
-            std::cerr << "port must be an integer from 1 to 65535\n";
+            std::cerr << run_usage;
             return std::unexpected(2);
         }
-        if (pos.size() == 3) {
-            if (pos[1] != "kdl" && pos[1] != "beve" && pos[1] != "srs" && pos[1] != "nxmm") {
-                std::cerr << "rule format must be kdl, beve, srs or nxmm\n";
-                return std::unexpected(2);
-            }
-            out.rule_format = std::string(pos[1]);
-            out.rule_path = std::string(pos[2]);
+        if (!has_cfg) {
+            std::cerr << (has_host_override ? "--host-override requires --config or --config-dir\n" : run_usage);
+            return std::unexpected(2);
         }
         return out;
     }
@@ -195,12 +177,11 @@ export namespace cli::run_detail {
             auto cur_ids = config::reload_identities(running_source);
             auto nxt_ids = config::reload_identities(*input);
             if (!cur_ids || !nxt_ids) return {.ok = false};
+            (void)has_providers;
             std::string_view hint;
             if (tcp_admission_reloadable) {
                 if (!reloadable_tcp(*candidate)) hint = "listener change requires restart";
-                else if (!has_providers && nxt_ids->process != cur_ids->process)
-                    hint = "configuration change requires restart";
-                else if (has_providers) {
+                else {
                     auto proc_reasons = classify_reload_restart_reasons(running, *candidate, true, false, false);
                     if (!proc_reasons.empty()) hint = "configuration change requires restart";
                 }
@@ -215,6 +196,10 @@ export namespace cli::run_detail {
                 if (secrets_changed) hint = "changing outbound credentials requires restart";
                 else if (nxt_ids->tun_live != cur_ids->tun_live || running.inbounds.size() != candidate->inbounds.size())
                     hint = "configuration change requires restart";
+                else if (!running.dns && candidate->dns)
+                    hint = "adding DNS configuration requires restart";
+                else if (running.defaults != candidate->defaults)
+                    hint = "changing outbound dial defaults requires restart";
                 else if (has_strict && strict_tun_hijack_tuple(running) != strict_tun_hijack_tuple(*candidate))
                     hint = "changing TUN strict-route DNS hijack requires restart";
                 else if (had_rev != want_rev) hint = "changing DNS reverse-mapping requires restart";

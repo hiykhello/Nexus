@@ -6,6 +6,7 @@ import pathlib
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -29,7 +30,15 @@ with contextlib.ExitStack() as stack:
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         port = probe.getsockname()[1]
-    process = subprocess.Popen([binary, 'run', str(port)], env=dict(os.environ, LD_PRELOAD=shim),
+    tmpdir = stack.enter_context(tempfile.TemporaryDirectory(prefix='nexus-socks-udp-'))
+    cfg = pathlib.Path(tmpdir) / 'proxy.kdl'
+    cfg.write_text(
+        f'schema-version 1\nrole "client"\n'
+        f'inbounds {{ inbound "s" type="socks5" {{ listen host="127.0.0.1" port={port}; authentication "none"; }}; }}\n'
+        f'outbounds {{ outbound "direct" type="direct"; }}\n'
+        f'routing {{ final "direct"; }}\n'
+    )
+    process = subprocess.Popen([binary, 'run', '-c', str(cfg)], env=dict(os.environ, LD_PRELOAD=shim),
                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
         deadline = time.monotonic() + 5

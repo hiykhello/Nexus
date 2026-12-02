@@ -17,7 +17,7 @@ export namespace tls {
     class Tls12Client {
         enum class State { hello,certificate,key_exchange,hello_done,change_cipher,finished,complete,failed } state_=State::hello;
         ClientHello offer_;
-        std::vector<crypto::Bytes> anchors_;
+        SharedTrustAnchors anchors_;
         crypto::Bytes name_;
         PeerNameKind kind_;
         std::int64_t verification_time_;
@@ -38,7 +38,7 @@ export namespace tls {
         std::optional<RecordLayer> write_,read_;
         EncryptedExtensions negotiated_;
         bool taken_=false;
-        Tls12Client(ClientHello&&,std::vector<crypto::Bytes>,crypto::Bytes,PeerNameKind,std::int64_t,HandshakeDecoder&&);
+        Tls12Client(ClientHello&&,SharedTrustAnchors,crypto::Bytes,PeerNameKind,std::int64_t,HandshakeDecoder&&);
         auto hello(std::span<std::uint8_t const>) -> std::expected<void,Tls12ClientError>;
         auto certificate(std::span<std::uint8_t const>) -> std::expected<void,Tls12ClientError>;
         auto key_exchange(std::span<std::uint8_t const>) -> std::expected<void,Tls12ClientError>;
@@ -50,8 +50,13 @@ export namespace tls {
         Tls12Client(Tls12Client&&) noexcept=default;
         auto operator=(Tls12Client&&) noexcept -> Tls12Client& = default;
         [[nodiscard]] static auto create(std::optional<std::string_view> server_name,std::span<std::string_view const> alpn,
+            SharedTrustAnchors anchors,crypto::Bytes name,PeerNameKind kind,std::int64_t verification_time)
+            -> std::expected<Tls12Client,Tls12ClientError>;
+        [[nodiscard]] static auto create(std::optional<std::string_view> server_name,std::span<std::string_view const> alpn,
             std::vector<crypto::Bytes> anchors,crypto::Bytes name,PeerNameKind kind,std::int64_t verification_time)
             -> std::expected<Tls12Client,Tls12ClientError>;
+        [[nodiscard]] static auto from_offer(ClientHello offer,SharedTrustAnchors anchors,crypto::Bytes name,
+            PeerNameKind kind,std::int64_t time) -> std::expected<Tls12Client,Tls12ClientError>;
         [[nodiscard]] static auto from_offer(ClientHello offer,std::vector<crypto::Bytes> anchors,crypto::Bytes name,
             PeerNameKind kind,std::int64_t time) -> std::expected<Tls12Client,Tls12ClientError>;
         [[nodiscard]] auto initial_record() const -> std::expected<crypto::Bytes,Tls12ClientError>;

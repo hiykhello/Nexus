@@ -91,9 +91,9 @@ namespace relay::grpc_pool {
         inline Node(OutboundContext const& environment, EndpointSpec const& spec, TunnelFactory const* detour,
              TcpSocketOptions const& options, Mode mode)
             : context_(environment.context), port_(spec.port), bootstrap_(spec.bootstrap), ech_(spec.ech), state_(environment.context) {
-            state_.dns = environment.dns;
-            state_.local_dns = environment.local_dns;
-            if (environment.owner) state_.route_snapshot = environment.owner->current_route_snapshot();
+            state_.dns = environment.resolve_dns();
+            state_.local_dns = environment.resolve_local_dns();
+            state_.route_snapshot = environment.resolve_route_snapshot();
             state_.tunnel_factories = environment.factories;
             state_.direct_tcp_options = environment.direct_options;
             if (mode == Mode::layered)

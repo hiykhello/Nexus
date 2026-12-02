@@ -80,8 +80,10 @@ routing {{
 
     config.write_text(source.replace('member "blocked"; ', ""))
     snapshot.write_bytes(saved)
-    failed_start(binary, config, "selector state does not match a configured manual group and member")
-    assert snapshot.read_bytes() == saved
+    with nexus_process(binary, config) as pruned_proc:
+        assert "group=manual selected=direct" in run(binary, control, "status")
+        stream_request(front, origin.port, "127.0.0.1")
+        assert snapshot.read_bytes() != saved
     config.write_text(source)
     unsupported = saved[:6] + b"\x02\x00" + saved[8:]
     snapshot.write_bytes(unsupported)

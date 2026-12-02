@@ -72,8 +72,8 @@ namespace relay {
 
     auto serve_fixed_tcp(Session& session, io::io_context& context, rules::RouteProgram const& policy,
         socks5::Request const& destination) -> capy::task<> {
-        session.inspect_source_owner(policy);
-        return forward_tcp_destination(session, context, policy, destination, TrafficProtocol::fixed_tcp);
+        if (session.needs_source_owner(policy)) co_await session.inspect_source_owner(context, policy);
+        co_await forward_tcp_destination(session, context, policy, destination, TrafficProtocol::fixed_tcp);
     }
 
     auto serve_transparent_tcp(Session& session, io::io_context& context, rules::RouteProgram const& policy,
@@ -108,7 +108,7 @@ namespace relay {
         }
         if (auto source = source_endpoint(session, session.network_monitor != nullptr))
             session.ingress = ingress_metadata(session.network_monitor, *source);
-        session.inspect_source_owner(policy, *original);
+        if (session.needs_source_owner(policy)) co_await session.inspect_source_owner(context, policy, *original);
         co_await forward_tcp_destination(session, context, policy, destination,
             tproxy ? TrafficProtocol::tproxy : TrafficProtocol::redirect, redirect_dns, scoped_dest);
     }

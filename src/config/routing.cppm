@@ -39,6 +39,7 @@ export namespace config::routing_detail {
     struct Route {
         std::vector<NamedRouteFile> files;
         std::optional<std::string> default_outbound;
+        std::optional<std::string> global_outbound;
         std::optional<std::string> default_http_client;
         std::optional<PendingOrderedTcp> ordered_tcp;
         RoutingDefaults defaults{};
@@ -51,6 +52,7 @@ export namespace config::routing_detail {
                 return server.upstream && server.upstream->detour == name;
             })) ||
             route.default_outbound == name ||
+            route.global_outbound == name ||
             (route.ordered_tcp && std::ranges::any_of(route.ordered_tcp->rules, [&](auto const& rule) {
                 return rule.outbound && *rule.outbound == name;
             })) ||
@@ -425,6 +427,11 @@ export namespace config::routing_detail {
                 if (route.default_outbound || !value || !valid_name(*value))
                     return error("one routing final is required");
                 route.default_outbound = *value;
+            } else if (child.name == "global-outbound") {
+                auto value = scalar(child);
+                if (route.global_outbound || !value || !valid_name(*value))
+                    return error("invalid or duplicate routing global-outbound");
+                route.global_outbound = *value;
             } else return error("unsupported routing node: " + child.name);
         }
         if (route.defaults.default_network_strategy && route.defaults.default_network_type) {

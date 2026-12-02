@@ -1,125 +1,139 @@
 module;
-#ifndef _WIN32
-#include <cerrno>
-#include <netdb.h>
-#include <poll.h>
-#include <sys/socket.h>
-#endif
+#include <boost/capy/ex/run_async.hpp>
 
 module cli.proxy_services;
 import std;
+import capy;
+import corosio;
 import config;
 import logging;
 import logging.cli;
+import platform.ip_address;
 import platform.socket_options;
-import platform.unique_fd;
 import relay.tor_outbound;
 
 namespace cli {
     namespace {
         using Clock = std::chrono::steady_clock;
 
-#ifndef _WIN32
-        using FdGuard = platform::UniqueFd;
-
-        auto wait_fd(int fd, short events, Clock::time_point dl) -> bool {
-            for (;;) {
-                auto now = Clock::now();
-                if (now >= dl) return false;
-                auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(dl - now).count();
-                pollfd pfd{fd, events, 0};
-                int r = ::poll(&pfd, 1, static_cast<int>(std::clamp<long long>(ms, 1, 500)));
-                if (r < 0 && errno == EINTR) continue;
-                return r > 0 && (pfd.revents & (events | POLLERR | POLLHUP));
-            }
-        }
-
-        auto connect_tcp(std::string const& host, std::uint16_t port, Clock::time_point dl)
-            -> std::expected<FdGuard, std::string> {
-            addrinfo hints{};
-            hints.ai_socktype = SOCK_STREAM;
-            hints.ai_family = AF_UNSPEC;
-            auto port_str = std::to_string(port);
-            addrinfo* res = nullptr;
-            if (::getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res)
-                return std::unexpected("tor control: cannot resolve " + host);
-            struct AddrFree { addrinfo* p; ~AddrFree() { ::freeaddrinfo(p); } } af{res};
-            for (auto* rp = res; rp; rp = rp->ai_next) {
-                int s = ::socket(rp->ai_family, rp->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, rp->ai_protocol);
-                if (s < 0) continue;
-                FdGuard g{s};
-                if (platform::invoke_protect_fd(s)) return std::unexpected("tor control: protect_fd failed");
-                int r = ::connect(s, rp->ai_addr, rp->ai_addrlen);
-                if (r == 0) return g;
-                if (errno != EINPROGRESS) continue;
-                if (!wait_fd(s, POLLOUT, dl)) continue;
-                int err = 0; socklen_t len = sizeof(err);
-                if (::getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0) return g;
-            }
-            return std::unexpected("tor control: connect failed to " + host + ":" + port_str);
-        }
-
-        auto send_all(int fd, std::string_view data, Clock::time_point dl) -> bool {
-            while (!data.empty()) {
-                if (!wait_fd(fd, POLLOUT, dl)) return false;
-                auto n = ::send(fd, data.data(), data.size(), MSG_NOSIGNAL);
-                if (n < 0) {
-                    if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
-                    return false;
+        auto resolve_control_eps(corosio::io_context& io, std::string const& host, std::uint16_t port,
+            Clock::time_point dl) -> capy::task<std::expected<std::vector<corosio::endpoint>, std::string>> {
+            if (auto ip = platform::parse_ip_address(host)) {
+                if (ip->size == 4) {
+                    corosio::ipv4_address::bytes_type b{};
+                    std::copy_n(ip->bytes.begin(), 4, b.begin());
+                    co_return std::vector<corosio::endpoint>{corosio::endpoint(corosio::ipv4_address(b), port)};
                 }
-                if (n == 0) return false;
-                data.remove_prefix(static_cast<std::size_t>(n));
+                co_return std::vector<corosio::endpoint>{corosio::endpoint(corosio::ipv6_address(ip->bytes), port)};
             }
-            return true;
+            auto stop = co_await capy::this_coro::stop_token;
+            if (stop.stop_requested()) co_return std::unexpected("tor control: resolve canceled");
+            corosio::resolver res(io);
+            std::stop_callback on_stop(stop, [&]() noexcept { res.cancel(); });
+            auto [ec, list] = co_await corosio::timeout(res.resolve(host, std::to_string(port)), dl);
+            if (ec || list.empty()) co_return std::unexpected("tor control: cannot resolve " + host);
+            std::vector<corosio::endpoint> eps;
+            for (auto const& ep : list) eps.push_back(ep);
+            if (eps.empty()) co_return std::unexpected("tor control: cannot resolve " + host);
+            co_return eps;
         }
 
-        auto recv_reply(int fd, Clock::time_point dl) -> std::expected<relay::tor::ControlReply, std::string> {
+        auto connect_tcp(corosio::io_context& io, std::string const& host, std::uint16_t port, Clock::time_point dl)
+            -> capy::task<std::expected<corosio::tcp_socket, std::string>> {
+            auto eps = co_await resolve_control_eps(io, host, port, dl);
+            if (!eps) co_return std::unexpected(std::move(eps.error()));
+            auto stop = co_await capy::this_coro::stop_token;
+            for (auto const& ep : *eps) {
+                if (stop.stop_requested() || Clock::now() >= dl) break;
+                corosio::tcp_socket sock(io);
+                if (sock.open(ep.address().family())) continue;
+                if (platform::invoke_protect_fd(static_cast<int>(sock.native_handle())))
+                    co_return std::unexpected("tor control: protect_fd failed");
+                auto [ce] = co_await corosio::timeout(sock.connect(ep), dl);
+                if (!ce) co_return sock;
+                if (ce == capy::make_error_condition(capy::cond::canceled) || capy::is_timeout(ce)) break;
+            }
+            co_return std::unexpected("tor control: connect failed to " + host + ":" + std::to_string(port));
+        }
+
+        auto send_all(corosio::tcp_socket& sock, std::string_view data, Clock::time_point dl) -> capy::task<bool> {
+            while (!data.empty()) {
+                auto [we, n] = co_await corosio::timeout(sock.write_some(capy::const_buffer(data.data(), data.size())), dl);
+                if (we || n == 0) co_return false;
+                data.remove_prefix(n);
+            }
+            co_return true;
+        }
+
+        auto recv_reply(corosio::tcp_socket& sock, Clock::time_point dl)
+            -> capy::task<std::expected<relay::tor::ControlReply, std::string>> {
             std::string raw;
             std::array<char, 1024> buf{};
             while (raw.size() < 16384) {
-                if (!wait_fd(fd, POLLIN, dl)) return std::unexpected("tor control: read timeout");
-                auto n = ::recv(fd, buf.data(), buf.size(), 0);
-                if (n < 0) {
-                    if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
-                    return std::unexpected("tor control: read error");
+                auto [re, n] = co_await corosio::timeout(sock.read_some(capy::mutable_buffer(buf.data(), buf.size())), dl);
+                if (n > 0) {
+                    raw.append(buf.data(), n);
+                    // Final ControlPort reply line has space after 3-digit code and ends with \r\n.
+                    if (raw.ends_with("\r\n")) {
+                        auto prev = raw.size() >= 3 ? raw.rfind('\n', raw.size() - 3) : std::string::npos;
+                        auto last = prev == std::string::npos ? std::string_view(raw) : std::string_view(raw).substr(prev + 1);
+                        if (last.size() >= 4 && last[3] == ' ') break;
+                    }
+                }
+                if (re) {
+                    if (capy::is_eof(re)) break;
+                    if (capy::is_timeout(re) || Clock::now() >= dl) co_return std::unexpected("tor control: read timeout");
+                    co_return std::unexpected("tor control: read error");
                 }
                 if (n == 0) break;
-                raw.append(buf.data(), static_cast<std::size_t>(n));
-                // Final ControlPort reply line has space after 3-digit code and ends with \r\n.
-                if (raw.ends_with("\r\n")) {
-                    auto prev = raw.size() >= 3 ? raw.rfind('\n', raw.size() - 3) : std::string::npos;
-                    auto last = prev == std::string::npos ? std::string_view(raw) : std::string_view(raw).substr(prev + 1);
-                    if (last.size() >= 4 && last[3] == ' ') break;
-                }
             }
-            return relay::tor::parse_control_reply(raw);
+            co_return relay::tor::parse_control_reply(raw);
         }
-#endif
+
+        auto control_exchange_coro(corosio::io_context& io, relay::tor::Config const& cfg, std::string_view command)
+            -> capy::task<std::expected<relay::tor::ControlReply, std::string>> {
+            auto auth = relay::tor::build_control_authenticate(cfg);
+            if (!auth) co_return std::unexpected(std::move(auth.error()));
+            struct Wipe {
+                std::string& s;
+                ~Wipe() {
+                    for (volatile char* p = s.data(); p < s.data() + s.size(); ++p) *p = '\0';
+                }
+            } wipe{*auth};
+            auto dl = Clock::now() + std::chrono::seconds(2);
+            auto sock = co_await connect_tcp(io, cfg.control_host, cfg.control_port, dl);
+            if (!sock) co_return std::unexpected(std::move(sock.error()));
+            if (!co_await send_all(*sock, *auth, dl)) co_return std::unexpected("tor control: AUTHENTICATE send failed");
+            auto arep = co_await recv_reply(*sock, dl);
+            if (!arep) co_return std::unexpected(std::move(arep.error()));
+            if (!arep->ok) co_return std::unexpected(std::format("tor control: AUTHENTICATE rejected ({})", arep->code));
+            if (!co_await send_all(*sock, command, dl)) co_return std::unexpected("tor control: command send failed");
+            auto crep = co_await recv_reply(*sock, dl);
+            if (!crep) co_return std::unexpected(std::move(crep.error()));
+            if (!crep->ok) co_return std::unexpected(std::format("tor control: command rejected ({})", crep->code));
+            co_return crep;
+        }
 
         struct TorState {
             relay::tor::Config config;
             std::optional<std::size_t> outbound_index;
 
             auto control_exchange(std::string_view command) -> std::expected<relay::tor::ControlReply, std::string> {
-#ifdef _WIN32
-                (void)command;
-                return std::unexpected("tor control client is not implemented on Windows");
-#else
-                auto auth = relay::tor::build_control_authenticate(config);
-                if (!auth) return std::unexpected(std::move(auth.error()));
-                auto dl = Clock::now() + std::chrono::seconds(2);
-                auto sock = connect_tcp(config.control_host, config.control_port, dl);
-                if (!sock) return std::unexpected(std::move(sock.error()));
-                if (!send_all(sock->get(), *auth, dl)) return std::unexpected("tor control: AUTHENTICATE send failed");
-                auto arep = recv_reply(sock->get(), dl);
-                if (!arep) return std::unexpected(std::move(arep.error()));
-                if (!arep->ok) return std::unexpected(std::format("tor control: AUTHENTICATE rejected ({})", arep->code));
-                if (!send_all(sock->get(), command, dl)) return std::unexpected("tor control: command send failed");
-                auto crep = recv_reply(sock->get(), dl);
-                if (!crep) return std::unexpected(std::move(crep.error()));
-                if (!crep->ok) return std::unexpected(std::format("tor control: command rejected ({})", crep->code));
-                return crep;
-#endif
+                corosio::io_context io;
+                std::expected<relay::tor::ControlReply, std::string> out =
+                    std::unexpected("tor control: exchange did not complete");
+                bool done = false;
+                std::stop_source cancel;
+                capy::run_async(io.get_executor(), cancel.get_token(),
+                    [&](auto res) noexcept { out = std::move(res); done = true; },
+                    [&](std::exception_ptr) noexcept { done = true; })(control_exchange_coro(io, config, command));
+                io.run_for(std::chrono::seconds(3));
+                if (!done) {
+                    cancel.request_stop();
+                    io.restart();
+                    io.run_for(std::chrono::seconds(1));
+                }
+                return out;
             }
         };
     }

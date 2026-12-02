@@ -35,7 +35,7 @@ case "$OPT_PROFILE" in
 esac
 
 LOCK_FILE="$ROOT/mcpp.lock"
-if [ ! -s "$LOCK_FILE" ] || [ ! -s "$ROOT/mcpp/epoll/mcpp.lock" ]; then
+if [ ! -s "$LOCK_FILE" ]; then
     echo "error: missing mcpp.lock before offline release" >&2
     exit 1
 fi

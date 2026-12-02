@@ -130,13 +130,10 @@ namespace tls {
             chain.push_back(body.subspan(offset,length));
             offset+=length;
         }
-        std::vector<std::span<std::uint8_t const>> anchors;
-        anchors.reserve(anchors_.size());
-        for (auto const& anchor:anchors_) anchors.emplace_back(anchor);
-        auto trusted=verify_server_certificate_chain(chain,anchors,kind_,name_,verification_time_,pins_);
+        auto trusted=verify_server_certificate_chain(chain,trust_anchor_views(anchors_),kind_,name_,verification_time_,pins_);
         if (!trusted) return std::unexpected(trusted.error()==CertificateTrustError::crypto_error ? Error::crypto : Error::authentication);
         leaf_.assign(chain.front().begin(),chain.front().end());
-        anchors_.clear();
+        anchors_.reset();
         state_=State::key_exchange;
         return {};
     }

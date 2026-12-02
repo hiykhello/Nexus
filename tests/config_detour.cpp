@@ -46,5 +46,72 @@ tls { server-name "middle.test"; ca-file "/ca"; verify #true; }
         R"(outbound "exit" type="shadowsocks" { server host="exit.test" port=443; bootstrap-resolver "boot"; detour "middle"; method "2022-blake3-aes-128-gcm"; key-file "/key"; }
 )",dns);
     if (!with_dns || with_dns->shadowsocks_outbounds[1].config.bootstrap_index!=0) return 7;
-    std::println("Detour configuration references, mixed chains, bounds and cycles passed");
+
+    // display-name hoisting & stripping across leaf outbounds, groups, direct/block + reload_identities invariance.
+    auto make_dn = [](std::string_view dn_vless, std::string_view dn_grp, std::string_view dn_dir, bool as_prop) {
+        std::string vless_line = as_prop
+            ? std::format("    vless \"ob_hk1\" display-name=\"{}\" {{ server \"hk.test:443\"; authentication {{ uuid-file \"/uuid\"; }}; tls {{ server-name \"hk.test\"; ca-file \"/ca\"; verify #true; }}; }}\n", dn_vless)
+            : std::format("    vless \"ob_hk1\" {{ display-name \"{}\"; server \"hk.test:443\"; authentication {{ uuid-file \"/uuid\"; }}; tls {{ server-name \"hk.test\"; ca-file \"/ca\"; verify #true; }}; }}\n", dn_vless);
+        std::string grp_line = as_prop
+            ? std::format("    selector \"grp_proxy\" display-name=\"{}\" {{ member \"ob_hk1\"; member \"direct\"; selected \"ob_hk1\"; }}\n", dn_grp)
+            : std::format("    selector \"grp_proxy\" {{ display-name \"{}\"; member \"ob_hk1\"; member \"direct\"; selected \"ob_hk1\"; }}\n", dn_grp);
+        std::string dir_line = as_prop
+            ? std::format("    direct display-name=\"{}\"\n", dn_dir)
+            : std::format("    direct {{ display-name \"{}\"; }}\n", dn_dir);
+        return std::string("schema-version 1\nrole \"client\"\ninbounds { socks5 \"in\" { listen \"127.0.0.1:1080\"; authentication \"none\"; }; }\noutbounds {\n")
+            + dir_line + "    block { display-name \"拦截\"; }\n" + vless_line + grp_line
+            + "}\nrouting { global-outbound \"grp_proxy\"; final \"direct\"; }\n";
+    };
+    auto k_child = make_dn("🇭🇰 香港 IPLC-01", "节点选择", "直连", false);
+    auto k_prop = make_dn("🇺🇸 US West 02", "Proxy Group", "Direct", true);
+    auto k_plain = std::string(R"kdl(schema-version 1
+role "client"
+inbounds { socks5 "in" { listen "127.0.0.1:1080"; authentication "none"; }; }
+outbounds {
+    direct
+    block
+    vless "ob_hk1" { server "hk.test:443"; authentication { uuid-file "/uuid"; }; tls { server-name "hk.test"; ca-file "/ca"; verify #true; }; }
+    selector "grp_proxy" { member "ob_hk1"; member "direct"; selected "ob_hk1"; }
+}
+routing { global-outbound "grp_proxy"; final "direct"; }
+)kdl");
+    auto c_child = config::parse_kdl(k_child);
+    auto c_prop = config::parse_kdl(k_prop);
+    auto c_plain = config::parse_kdl(k_plain);
+    if (!c_child || !c_prop || !c_plain) return 8;
+    if (c_child->outbound_display_name("ob_hk1") != "🇭🇰 香港 IPLC-01" ||
+        c_child->outbound_display_name("grp_proxy") != "节点选择" ||
+        c_child->outbound_display_name("direct") != "直连" ||
+        c_child->outbound_display_name("block") != "拦截" ||
+        c_child->global_outbound_name != "grp_proxy") return 9;
+    if (c_prop->outbound_display_name("ob_hk1") != "🇺🇸 US West 02" ||
+        c_prop->outbound_display_name("grp_proxy") != "Proxy Group" ||
+        c_prop->outbound_display_name("direct") != "Direct" ||
+        !c_plain->outbound_display_name("ob_hk1").empty()) return 10;
+    auto id_child = config::reload_identities(k_child);
+    auto id_prop = config::reload_identities(k_prop);
+    auto id_plain = config::reload_identities(k_plain);
+    if (!id_child || !id_prop || !id_plain ||
+        id_child->full != id_plain->full || id_prop->full != id_plain->full ||
+        id_child->tun_live != id_plain->tun_live || id_prop->tun_live != id_plain->tun_live ||
+        id_child->process != id_plain->process || id_child->dns_policy != id_plain->dns_policy) return 11;
+    // reselect_outbounds updates outbound_display_names from requested.
+    auto reselected = config::reselect_outbounds(*c_child, *c_prop);
+    if (!reselected || reselected->outbound_display_name("ob_hk1") != "🇺🇸 US West 02") return 12;
+    // Invalid display-name and global-outbound rejections.
+    if (config::parse_kdl(k_plain.substr(0, k_plain.find("routing")) +
+        "routing { global-outbound \"block\"; final \"direct\"; }\n").has_value()) return 13;
+    if (config::parse_kdl(k_plain.substr(0, k_plain.find("routing")) +
+        "routing { global-outbound \"missing\"; final \"direct\"; }\n").has_value()) return 14;
+    if (config::parse_kdl(R"kdl(schema-version 1; role "client"
+inbounds { socks5 "in" { listen "127.0.0.1:1080"; authentication "none"; }; }
+outbounds { direct display-name="A" { display-name "B"; }; }
+routing { final "direct"; })kdl").has_value()) return 15;
+    if (config::parse_kdl(R"kdl(schema-version 1; role "client"
+inbounds { socks5 "in" { listen "127.0.0.1:1080"; authentication "none"; }; }
+outbounds { direct { display-name 42; }; }
+routing { final "direct"; })kdl").has_value()) return 16;
+    if (config::parse_kdl("schema-version 1\nrole \"client\"\ninbounds { socks5 \"in\" { listen \"127.0.0.1:1080\"; authentication \"none\"; }; }\noutbounds { direct { display-name \"bad\\nname\"; }; }\nrouting { final \"direct\"; }\n").has_value()) return 17;
+
+    std::println("Detour configuration references, display-name hoisting, global-outbound and reload identities passed");
 }

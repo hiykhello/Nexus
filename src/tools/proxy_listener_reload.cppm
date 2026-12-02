@@ -8,12 +8,16 @@ import cli.cert_reloader;
 import cli.control;
 import cli.dns_message_runtime;
 import cli.dns_transports;
+import cli.outbounds;
+import cli.proxy_control_operations;
 import cli.proxy_dns_reload;
 import cli.proxy_group_health;
 import cli.proxy_host;
 import cli.proxy_listener;
+import cli.proxy_mode;
 import cli.proxy_run_state;
 import cli.proxy_selector_state;
+import cli.proxy_tun_reload;
 import cli.route_files;
 import config;
 import corosio;
@@ -106,8 +110,10 @@ export namespace cli::run_detail {
         auto apply(ListenerReloadRuntime running, std::string_view path, std::string_view input,
             std::string identity, bool traffic_stats, bool automatic_groups, std::shared_ptr<UdpRuntime>& udp,
             std::span<SelectorChoice const> choices, bool provider_refresh = false,
-            std::optional<config::ReloadIdentities> precomputed = {})
+            std::optional<config::ReloadIdentities> precomputed = {},
+            std::vector<SelectorChoice>* pruned_out = nullptr)
             -> std::expected<void, std::string> {
+            (void)provider_refresh;
             auto [listeners, reload_config, dns_generation, dns_messages, route_snapshots, group_route_files,
                 group_health, snell_replay, network, reload_identity, log, reverse_cache, remote_rulesets, runtime_mode,
                 memory_shed, ssmapi_users, shared_io, tor_service, group_hooks, acme_credential, cert_reloaders] = running;
@@ -118,26 +124,16 @@ export namespace cli::run_detail {
                 precomputed = std::move(*parsed_ids);
             }
             auto& key = precomputed->process;
-            if (!provider_refresh && key != process_identity) return std::unexpected("configuration change requires restart");
             auto& dns_key = precomputed->dns_policy;
             auto config = config::parse_kdl(input);
             if (!config) return std::unexpected(std::move(config.error()));
-            if (provider_refresh && !provider_refresh_process_options_match(*config, *reload_config))
+            if (!provider_refresh_process_options_match(*config, *reload_config))
                 return std::unexpected("configuration change requires restart");
             config->direct_tcp_options.binding.network = reload_config->direct_tcp_options.binding.network;
             if (!reloadable_tcp(*config)) return std::unexpected("listener change requires restart");
             if (automatic_groups || !choices.empty()) {
-                auto wanted = *config;
-                auto restored = overlay_selector_state(wanted, choices);
-                if (!restored) return restored;
-                for (auto& group : wanted.selectors) {
-                    if (group.mode == config::OutboundGroupMode::select) continue;
-                    auto running = std::ranges::find(reload_config->selectors, group.name, &config::OutboundSelector::name);
-                    if (running != reload_config->selectors.end() && std::ranges::contains(group.members, running->selected))
-                        group.selected = running->selected;
-                }
-                config = config::reselect_outbounds(*config, wanted);
-                if (!config) return std::unexpected(std::move(config.error()));
+                *config = apply_selector_choices_safely(*config, choices, &log, pruned_out,
+                    automatic_groups ? &*reload_config : nullptr);
             }
             if (auto ok = validate_client_only_config(*config); !ok) return std::unexpected(std::move(ok.error()));
             bool next_active_groups = std::ranges::any_of(config->selectors, [](auto const& g) {
@@ -182,11 +178,22 @@ export namespace cli::run_detail {
             } catch (std::out_of_range const& e) {
                 return std::unexpected("DNS shared setup: " + std::string(e.what()));
             }
-            if (route_snapshots || uses_dns_groups(config->dns) || !config->selectors.empty() ||
+            if (!has_udp || route_snapshots || uses_dns_groups(config->dns) || !config->selectors.empty() ||
                 (config->dns && (!config->dns->rule_files.empty() || config->dns->fakeip))) {
                 candidate.routes = std::make_shared<relay::RouteSnapshots>();
-                if (route_snapshots)
-                    candidate.routes->store(route_snapshots->load(std::memory_order_acquire), std::memory_order_relaxed);
+                if (route_snapshots) {
+                    if (auto prev = route_snapshots->load(std::memory_order_acquire); prev && !prev->empty()) {
+                        auto seed = std::make_shared<std::vector<relay::RouteSnapshot>>();
+                        relay::RouteSnapshot s{};
+                        s.generation = prev->front().generation;
+                        if (dns_key == dns_policy_identity) {
+                            s.dns = prev->front().dns;
+                            s.dns_transports = prev->front().dns_transports;
+                        }
+                        seed->push_back(std::move(s));
+                        candidate.routes->store(std::move(seed), std::memory_order_relaxed);
+                    }
+                }
             }
             auto candidate_reverse = config->dns && config->dns->reverse_mapping ?
                 (reverse_cache ? reverse_cache : make_reverse_cache()) : std::shared_ptr<dns::ReverseCache>{};
@@ -202,6 +209,8 @@ export namespace cli::run_detail {
             auto monitor = network;
             if (!monitor && observe_neighbors)
                 monitor = std::make_shared<::platform::network::Monitor>(true);
+            auto shared_outbounds = cli::build_shared_outbounds(*config, *protections, tor_service);
+            if (!shared_outbounds) return std::unexpected(std::move(shared_outbounds.error()));
             for (auto const& entry : config->inbounds) {
                 auto server = (workers == 1 && shared_io) ? relay::Server::create_shared(*shared_io) : relay::Server::create();
                 if (!server) return std::unexpected(server.error().message());
@@ -215,7 +224,7 @@ export namespace cli::run_detail {
                     candidate_udp->remember(index, key, users);
                 };
                 if (auto result = configure_listener(**server, *config, entry, *protections, *files,
-                        candidate_replay, remember, principals, acme_credential, &candidate_cert_reloaders, &log); !result)
+                        candidate_replay, remember, principals, acme_credential, &candidate_cert_reloaders, &log, *shared_outbounds); !result)
                     return std::unexpected("invalid TCP listener " + entry.name + ": " + result.error());
                 if (tor_service) {
                     if (auto added = (*server)->add_tor(*tor_service); !added)
@@ -227,7 +236,9 @@ export namespace cli::run_detail {
                         return std::unexpected("cannot configure TCP splice");
                 }
                 auto packet_slots = has_udp && entry.shadowsocks ? 64u : 0u;
-                if (traffic_stats && !(*server)->enable_traffic_stats(packet_slots))
+                bool need_traffic = traffic_stats || config->defaults.find_process ||
+                    std::ranges::any_of(config->selectors, [](auto const& g) { return g.interrupt_exist_connections; });
+                if (need_traffic && !(*server)->enable_traffic_stats(packet_slots))
                     return std::unexpected("cannot enable traffic statistics");
                 if (auto bound = (*server)->bind_shared_dns(*candidate.dns, index, index * workers); !bound)
                     return std::unexpected("DNS shared setup: " + bound.error().message());
@@ -320,4 +331,102 @@ export namespace cli::run_detail {
             return {};
         }
     };
+
+    template<class UdpRuntime>
+    auto dispatch_reload_routes(
+        ListenerReload& listener_reload, TunLiveReload& tun_live_reload, ListenerReloadRuntime running,
+        std::string_view config_path, std::string_view input, config::Config requested,
+        std::string& reload_source, std::string& outbound_secrets_id, std::string_view reload_unavailable,
+        bool traffic_stats, bool provider_refresh, bool update_outbound_names,
+        std::vector<std::string>& route_outbound_names, RuntimeRouteModeController& route_mode,
+        cli::SelectorState& selector_state, std::shared_ptr<UdpRuntime>& udp) -> std::expected<void, std::string> {
+        if (auto init = listener_reload.ensure_identities(reload_source, running.identity); !init) return init;
+        auto ids = config::reload_identities(input);
+        if (!ids) return std::unexpected(std::move(ids.error()));
+        auto const& key = ids->full;
+        auto next_secrets = cli::outbound_secrets_fingerprint(requested);
+        if (!next_secrets) return std::unexpected(std::move(next_secrets.error()));
+        bool secrets_changed = (*next_secrets != outbound_secrets_id);
+        if (!running.config || (!running.routes && !listener_reload.tcp_admission)) {
+            if (key != running.identity || secrets_changed) return std::unexpected(std::string(reload_unavailable));
+            if (running.config) running.config->outbound_display_names = std::move(requested.outbound_display_names);
+            reload_source.assign(input);
+            return {};
+        }
+        std::vector<cli::SelectorChoice> pruned;
+        auto commit_pruned = [&] {
+            if (pruned.empty()) return;
+            if (auto ok = selector_state.prune(pruned); !ok)
+                running.log.emit(logging::Level::warn, logging::Domain::core, 103, {},
+                    "cannot persist pruned selector state: {}", running.log.private_text(ok.error()));
+        };
+        auto sync_meta = [&] {
+            route_mode.sync(running.config);
+            if (update_outbound_names && running.config) route_outbound_names = cli::outbound_names(*running.config);
+        };
+        auto make_tun_rt = [&]() -> TunReloadRuntime {
+            return {running.listeners, running.config, running.messages, running.routes, running.group_files,
+                running.group_health, running.identity, running.log, running.reverse_cache, running.remote_rulesets};
+        };
+        if (listener_reload.tcp_admission) {
+            if (key == running.identity && !secrets_changed && !udp->has_listeners()) {
+                if (running.routes) {
+                    auto pub = tun_live_reload.apply_same_config(make_tun_rt(), config_path, std::move(requested),
+                        selector_state.choices(), input, &pruned);
+                    if (!pub) return std::unexpected(std::move(pub.error()));
+                    commit_pruned(); reload_source.assign(input); if (*pub) sync_meta();
+                    return {};
+                }
+                running.config->outbound_display_names = std::move(requested.outbound_display_names);
+                reload_source.assign(input);
+                return {};
+            }
+            if (running.routes && !secrets_changed && !udp->has_listeners()) {
+                if (auto init = tun_live_reload.ensure_identity(reload_source); !init) return init;
+                if (can_live_swap_non_tun(*running.config, requested, *ids,
+                        tun_live_reload.tun_live_identity, running.messages.has_listeners())) {
+                    auto r = tun_live_reload.apply(make_tun_rt(), config_path, std::move(requested), *ids,
+                        selector_state.choices(), input, &pruned);
+                    if (r) {
+                        commit_pruned();
+                        listener_reload.dns_policy_identity = ids->dns_policy;
+                        listener_reload.process_identity = ids->process;
+                        reload_source.assign(input);
+                        sync_meta();
+                        return {};
+                    }
+                    if (!error_implies_restart(r.error())) return r;
+                }
+            }
+            pruned.clear();
+            auto next_tun_live = ids->tun_live;
+            auto r = listener_reload.apply(running, config_path, input, std::string(key), traffic_stats,
+                running.group_health.has_value(), udp, selector_state.choices(), provider_refresh, std::move(*ids), &pruned);
+            if (r) {
+                commit_pruned();
+                tun_live_reload.tun_live_identity = std::move(next_tun_live);
+                tun_live_reload.identity_initialized = true;
+                reload_source.assign(input);
+                outbound_secrets_id = std::move(*next_secrets);
+                sync_meta();
+            }
+            return r;
+        }
+        if (secrets_changed) return std::unexpected("changing outbound credentials requires restart");
+        if (key != running.identity) {
+            if (running.routes && std::ranges::any_of(running.listeners, [](auto const& item) { return item.routed_tun; })) {
+                if (auto init = tun_live_reload.ensure_identity(reload_source); !init) return init;
+                auto r = tun_live_reload.apply(make_tun_rt(), config_path, std::move(requested), std::move(*ids),
+                    selector_state.choices(), input, &pruned);
+                if (r) { commit_pruned(); reload_source.assign(input); sync_meta(); }
+                return r;
+            }
+            return std::unexpected("configuration change requires restart");
+        }
+        auto pub = tun_live_reload.apply_same_config(make_tun_rt(), config_path, std::move(requested),
+            selector_state.choices(), input, &pruned);
+        if (!pub) return std::unexpected(std::move(pub.error()));
+        commit_pruned(); reload_source.assign(input); if (*pub) sync_meta();
+        return {};
+    }
 }

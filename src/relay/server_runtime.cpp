@@ -30,6 +30,14 @@ namespace relay {
     using namespace std::chrono_literals;
 
     namespace {
+        struct OwnedContextFactory {
+            bool use_uring;
+            std::optional<io::io_context_options> opts;
+            operator io::io_context() const {
+                return opts ? io::make_io_context(use_uring, *opts) : io::make_io_context(use_uring);
+            }
+        };
+
         // A close may synchronously release other sessions. Reverse indices
         // keep unvisited survivors below remaining despite swap/pop removal.
         // No iterator or Session reference is used after invoking the visitor.
@@ -48,15 +56,9 @@ namespace relay {
 
     auto Server::record_failure(RuntimeFailure value) -> void { std::lock_guard lock(failure_mutex); if (!failure_state) failure_state=value; }
     auto Server::get_failure() const -> std::optional<RuntimeFailure> { std::lock_guard lock(failure_mutex); return failure_state; }
-#if BOOST_COROSIO_HAVE_LIBURING
-    Server::Server() : owned_context(std::in_place, io::uring), context(*owned_context), listener(std::in_place, *owned_context) {}
-    Server::Server(WorkerContext) : owned_context(std::in_place, io::uring, io::unsafe_io_options()), context(*owned_context), worker_context(true), listener(std::in_place, *owned_context) {}
-    Server::Server(RoutingOnly) : owned_context(std::in_place, io::uring, io::unsafe_io_options()), context(*owned_context) {}
-#else
-    Server::Server() : owned_context(std::in_place), context(*owned_context), listener(std::in_place, *owned_context) {}
-    Server::Server(WorkerContext) : owned_context(std::in_place, io::unsafe_io_options()), context(*owned_context), worker_context(true), listener(std::in_place, *owned_context) {}
-    Server::Server(RoutingOnly) : owned_context(std::in_place, io::unsafe_io_options()), context(*owned_context) {}
-#endif
+    Server::Server() : owned_context(std::in_place, OwnedContextFactory{io::should_use_uring(), std::nullopt}), context(*owned_context), listener(std::in_place, *owned_context) {}
+    Server::Server(WorkerContext) : owned_context(std::in_place, OwnedContextFactory{io::should_use_uring(), io::unsafe_io_options()}), context(*owned_context), worker_context(true), listener(std::in_place, *owned_context) {}
+    Server::Server(RoutingOnly) : owned_context(std::in_place, OwnedContextFactory{io::should_use_uring(), io::unsafe_io_options()}), context(*owned_context) {}
     Server::Server(io::io_context& external_context) : owned_context(std::nullopt), context(external_context), shared_context(true), listener(std::in_place, external_context) {}
     Server::~Server() {
         publish_detour(false);
@@ -70,15 +72,15 @@ namespace relay {
     }
     auto make_shared_io_context() -> std::expected<std::unique_ptr<io::io_context>, std::error_code> {
         try {
-#if BOOST_COROSIO_HAVE_LIBURING
-            return std::make_unique<io::io_context>(io::uring, io::unsafe_io_options());
-#else
-            return std::make_unique<io::io_context>(io::unsafe_io_options());
-#endif
+            return io::make_unique_io_context(io::should_use_uring(), io::unsafe_io_options());
         } catch (std::system_error const& error) { return std::unexpected(error.code()); }
     }
     auto Server::create() -> std::expected<std::unique_ptr<Server>, std::error_code> {
         try { return std::make_unique<Server>(); }
+        catch (std::system_error const& error) { return std::unexpected(error.code()); }
+    }
+    auto Server::create_routing_only() -> std::expected<std::unique_ptr<Server>, std::error_code> {
+        try { return std::make_unique<Server>(RoutingOnly{}); }
         catch (std::system_error const& error) { return std::unexpected(error.code()); }
     }
     auto Server::create_shared(io::io_context& external_context) -> std::expected<std::unique_ptr<Server>, std::error_code> {

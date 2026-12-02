@@ -283,6 +283,20 @@ namespace {
         require(cli::tor_signal_newnym(*tor_h).has_value() && newnym_count.load() == 1, "Tor ControlPort NEWNYM");
         auto boot = cli::tor_query_bootstrap(*tor_h);
         require(boot.has_value() && *boot == 100, "Tor ControlPort bootstrap=100");
+
+        // Async hostname resolution + candidate fallback on Tor ControlPort ("localhost" -> ::1 / 127.0.0.1).
+        config::TorServiceConfig lcfg = tcfg;
+        lcfg.control_host = "localhost";
+        auto tor_lh = cli::init_tor_service(lcfg, logs);
+        require(tor_lh.has_value(), tor_lh ? "" : tor_lh.error());
+        require(cli::tor_signal_newnym(*tor_lh).has_value() && newnym_count.load() == 2, "Tor ControlPort localhost NEWNYM");
+        auto lboot = cli::tor_query_bootstrap(*tor_lh);
+        require(lboot.has_value() && *lboot == 100, "Tor ControlPort localhost bootstrap=100");
+        config::TorServiceConfig bcfg = tcfg;
+        bcfg.control_host = "127.0.0.1";
+        bcfg.control_port = 1;
+        auto tor_bh = cli::init_tor_service(bcfg, logs);
+        require(tor_bh.has_value() && !cli::tor_signal_newnym(*tor_bh).has_value(), "Tor ControlPort unreachable fails cleanly");
         stop = true;
     }
 

@@ -1,8 +1,14 @@
-// Layer 1 portable workspace & Layer 3 host adapter canonical v1 schema types.
+// Canonical Layer 1 Workspace v2 (schema_version = 2) & Layer 3 HostConfig types.
 export module provider.workspace_types;
 import std;
+import provider.types;
 
 export namespace provider {
+    inline constexpr std::string_view kWorkspaceSyncBlobV2 = "nexus-workspace-v2.enc";
+    inline constexpr std::string_view kWorkspaceSyncBlobV1 = "nexus-workspace-v1.enc";
+    inline constexpr std::string_view kCanonicalProxyGroupId = "grp_proxy";
+    inline constexpr std::string_view kCanonicalProxyGroupTag = "proxy";
+
     struct WorkspaceTls {
         bool enabled = true;
         std::string sni;
@@ -80,35 +86,55 @@ export namespace provider {
         WorkspaceNodeExtra extra{};
     };
 
-    struct WorkspacePolicyGroup {
-        std::string strategy = "selector";
-        std::vector<std::string> member_ids;
-        std::string dynamic_sub_id;
+    // 1. Leaf physical dialers only (native detour_target -> leaf outbound ONLY, cycle-checked).
+    struct WorkspaceOutbound {
+        std::string id;
+        std::string tag;
+        std::string name;
+        std::string subscription_id;
+        std::string kind = "protocol"; // "protocol" | "custom_kdl"
+        WorkspaceNode node{};
+        std::string custom_kdl;
+        std::string detour_target;
+        bool detour_broken = false;
+        bool pinned = false;
+        std::int32_t sort_order = 0;
+    };
+
+    // 2. Outbound groups (1:1 with Core OutboundSelector).
+    struct WorkspaceGroupFilter {
+        std::string subscription_id; // "*" | "manual" | <sub_id>
         std::string include_regex;
         std::string exclude_regex;
-        std::string probe_url = "https://www.gstatic.com/generate_204";
-        std::uint32_t probe_interval_ms = 300000;
+        auto operator==(WorkspaceGroupFilter const&) const -> bool = default;
+    };
+
+    struct WorkspaceGroupProbe {
+        std::string url = "https://www.gstatic.com/generate_204";
+        std::uint32_t interval_ms = 300000;
+        std::uint32_t timeout_ms = 5000;
         std::uint32_t tolerance_ms = 50;
-        bool interrupt_exist_connections = false;
+        std::uint16_t concurrency = 8;
+        std::uint32_t idle_timeout_ms = 300000;
+        auto operator==(WorkspaceGroupProbe const&) const -> bool = default;
     };
 
-    struct WorkspaceProxyChain {
-        std::vector<std::string> hop_ids;
-    };
-
-    struct WorkspaceProfile {
+    struct WorkspaceGroup {
         std::string id;
-        std::string remarks;
+        std::string tag;
+        std::string name;
+        std::string source_name;
+        std::string mode = "selector"; // "selector" | "url-test" | "fallback" | "load-balance"
         std::string subscription_id;
-        bool is_from_sub = false;
-        std::string kind = "node";
-        WorkspaceNode node{};
-        std::string custom_outbound_kdl;
-        WorkspacePolicyGroup policy_group{};
-        WorkspaceProxyChain proxy_chain{};
-        std::string full_custom_kdl;
+        std::vector<std::string> static_members; // TargetRef[]
+        std::vector<WorkspaceGroupFilter> filters;
+        WorkspaceGroupProbe probe{};
+        bool interrupt_exist_connections = false;
+        std::string selected_target; // TargetRef
+        std::int32_t sort_order = 0;
     };
 
+    // 3. Subscriptions ("node_list" | "full_config").
     struct WorkspaceSubUsage {
         std::int64_t upload_bytes = 0;
         std::int64_t download_bytes = 0;
@@ -121,32 +147,38 @@ export namespace provider {
 
     struct WorkspaceSubscription {
         std::string id;
-        std::string remarks;
+        std::string name;
+        std::string kind = "node_list"; // "node_list" | "full_config"
+        std::string full_config_mode = "imported_graph"; // "imported_graph" | "raw_kdl"
+        std::string default_detour_target;
+        bool default_detour_broken = false;
+        std::string include_regex;
+        std::string exclude_regex;
         std::string url;
         std::vector<std::string> more_urls;
         bool enabled = true;
         std::uint32_t auto_update_minutes = 0;
         std::string user_agent;
         std::map<std::string, std::string> request_headers;
-        std::string include_regex;
-        std::string exclude_regex;
-        std::string prev_profile_id;
-        std::string next_profile_id;
-        std::int64_t updated_at_ms = 0;
         WorkspaceSubUsage usage{};
+        std::int64_t updated_at_ms = 0;
     };
 
+    // 4. Routing schemes (orthogonal to Core Rule | Global | Direct mode).
     struct WorkspaceRoutingRule {
         std::string id;
         bool enabled = true;
         bool locked = false;
-        std::string scope = "both";
-        std::string target_type = "proxy";
-        std::string target_profile_id;
+        std::string scope = "both";       // "both" | "routing_only" | "dns_only"
+        std::string target = "grp_proxy"; // TargetRef: "direct" | "block" | <outbound_id> | <group_id>
+        bool target_missing = false;
+        bool invert = false;
         std::vector<std::string> domains;
         std::vector<std::string> ips;
         std::vector<std::string> rule_sets;
         std::vector<std::string> ports;
+        std::vector<std::string> source_ips;
+        std::vector<std::string> source_ports;
         std::vector<std::string> networks;
         std::vector<std::string> protocols;
         std::vector<std::string> desktop_process;
@@ -154,27 +186,33 @@ export namespace provider {
         bool tls_fragment = false;
     };
 
-    struct WorkspaceRoutingProfile {
+    struct WorkspaceRoutingScheme {
         std::string id;
         std::string name;
-        bool is_active = false;
-        std::string domain_strategy = "as-is";
-        std::string default_outbound = "proxy";
-        bool auto_detect_interface = false;
-        bool find_process = false;
+        std::string source_subscription_id;
+        std::string domain_strategy = "as-is"; // "as-is" | "ip-if-non-match" | "ip-on-demand"
+        std::string default_target = "grp_proxy";
         std::vector<WorkspaceRoutingRule> rules;
+    };
+
+    // 5. DNS + Rule-Sets (0 dead SimpleDNS toggles; detour_target on remote/custom servers).
+    struct WorkspaceDnsServerEntry {
+        std::string tag;
+        std::string address;
+        std::string detour_target; // TargetRef
+        std::vector<std::string> domains;
+        std::vector<std::string> rule_sets;
     };
 
     struct WorkspaceSimpleDns {
         std::string bootstrap_dns;
         std::vector<std::string> direct_dns;
         std::vector<std::string> remote_dns;
-        bool parallel_query = false;
-        std::vector<std::string> direct_expected_rule_sets;
+        std::string remote_detour_target = "grp_proxy";
+        std::vector<WorkspaceDnsServerEntry> custom_servers;
         bool fake_ip_enabled = false;
         std::string fake_ip_v4_pool = "198.18.0.0/16";
         std::string fake_ip_v6_pool = "fc00::/18";
-        bool fake_ip_global = false;
         bool block_aaaa = false;
         bool block_svcb_https = false;
         std::uint32_t serve_stale_seconds = 0;
@@ -184,38 +222,67 @@ export namespace provider {
     };
 
     struct WorkspaceDns {
-        std::string mode = "simple";
+        std::string mode = "simple"; // "simple" | "raw_kdl"
         WorkspaceSimpleDns simple{};
         std::string raw_kdl;
     };
 
     struct WorkspaceRuleSetAsset {
         std::string tag;
-        std::string source_type = "local";
+        std::string source_type = "local"; // "local" | "remote"
         std::string format = "nxmm";
         std::string path;
         std::string url;
         std::string sha256;
+        std::string download_detour;
+        std::string source_subscription_id;
         std::uint32_t update_interval_ms = 3600000;
     };
 
-    struct WorkspaceFullTemplate {
-        bool enabled = false;
-        std::string template_kdl;
-        bool append_proxies_only = false;
-        std::string proxy_detour;
+    // 6. Raw KDL configs (excluded from share bundles; sandboxed when untrusted/remote).
+    struct WorkspaceRawConfig {
+        std::string id;
+        std::string name;
+        std::string subscription_id;
+        bool untrusted = false;
+        bool override_dns = false;
+        std::string kdl;
     };
 
     struct Workspace {
-        int schema_version = 1;
+        int schema_version = 2;
         std::int64_t revision = 0;
         std::int64_t updated_at_ms = 0;
-        std::vector<WorkspaceProfile> profiles;
+        std::string active_config_mode = "workspace"; // "workspace" | "raw_config:<id>"
+        std::string active_routing_scheme_id;
+        std::vector<WorkspaceOutbound> outbounds;
+        std::vector<WorkspaceGroup> groups;
         std::vector<WorkspaceSubscription> subscriptions;
-        std::vector<WorkspaceRoutingProfile> routing_profiles;
+        std::vector<WorkspaceRoutingScheme> routing_schemes;
         WorkspaceDns dns{};
-        std::vector<WorkspaceRuleSetAsset> rule_set_assets;
-        WorkspaceFullTemplate full_template{};
+        std::vector<WorkspaceRuleSetAsset> rule_sets;
+        std::vector<WorkspaceRawConfig> raw_configs;
+    };
+
+    // Canonical multi-inbound host definition (replaces Desktop brace-scanning overlay).
+    struct HostInboundConfig {
+        std::string tag;
+        std::string type; // "mixed" | "http" | "socks5" | "tun"
+        bool enabled = true;
+        std::string listen;
+        bool allow_lan = false;
+        std::string username;
+        std::string password;
+        std::string interface_name;
+        std::string device_mode;
+        std::uint16_t mtu = 1500;
+        std::string inet4_address;
+        std::string inet6_address;
+        bool auto_route = false;
+        bool strict_route = false;
+        bool route_exclude_private = true;
+        std::vector<std::string> route_exclude;
+        std::optional<bool> endpoint_independent_nat;
     };
 
     struct DesktopHostConfig {
@@ -264,7 +331,7 @@ export namespace provider {
     };
 
     struct HostConfig {
-        int schema_version = 1;
+        int schema_version = 2;
         std::string platform = "desktop-linux";
         std::string log_level = "info";
         std::string log_file;
@@ -277,8 +344,11 @@ export namespace provider {
         std::string control_http_listen;
         std::string control_bearer_file;
         std::string ca_file;
-        bool include_sibling_nodes_in_selector = true;
-        std::uint32_t max_selector_members = 128;
+        std::string dns_listen;
+        bool auto_detect_interface = false;
+        bool find_process = false;
+        std::uint32_t max_emitted_outbounds = 2048;
+        std::vector<HostInboundConfig> inbounds;
         DesktopHostConfig desktop{};
         AndroidHostConfig android{};
     };
@@ -286,6 +356,17 @@ export namespace provider {
     struct WorkspaceComposeOptions {
         std::string secrets_dir;
         std::string active_profile_id;
+        std::vector<std::string> previous_secret_files;
+        bool gc_orphan_secrets = false;
+        bool untrusted_raw_kdl = false;
+        bool override_dns = false;
+    };
+
+    struct WorkspaceDiagnostic {
+        std::string code;
+        std::string entity_id;
+        std::string message;
+        auto operator==(WorkspaceDiagnostic const&) const -> bool = default;
     };
 
     struct WorkspaceComposeResult {
@@ -293,10 +374,56 @@ export namespace provider {
         std::string active_tag;
         std::string selector_tag;
         std::vector<std::string> selector_members;
+        std::vector<std::string> emitted_outbound_tags;
+        std::vector<std::string> omitted_group_ids;
+        std::vector<std::string> quarantined_rule_ids;
+        std::vector<WorkspaceDiagnostic> diagnostics;
         std::vector<std::string> warnings;
         std::vector<std::string> errors;
         std::vector<std::string> secret_files;
         std::string kdl;
+    };
+
+    struct WorkspaceUpgradeResult {
+        bool ok = false;
+        int source_schema_version = 0;
+        std::optional<bool> host_auto_detect_interface;
+        std::optional<bool> host_find_process;
+        std::vector<std::string> warnings;
+        std::vector<std::string> errors;
+        std::string workspace_json;
+    };
+
+    struct WorkspaceRefreshOptions {
+        std::string subscription_id;
+        ProviderFormat format = ProviderFormat::auto_detect;
+        std::int64_t now_ms = 0;
+        std::optional<SubscriptionUserinfo> userinfo;
+    };
+
+    struct WorkspaceRefreshResult {
+        bool ok = false;
+        std::size_t matched_nodes = 0;
+        std::size_t added_nodes = 0;
+        std::size_t removed_nodes = 0;
+        std::size_t matched_groups = 0;
+        std::size_t added_groups = 0;
+        std::size_t removed_groups = 0;
+        std::vector<std::string> removed_outbound_ids;
+        std::vector<std::string> empty_group_ids;
+        std::vector<std::string> broken_detour_ids;
+        std::vector<std::string> quarantined_rule_ids;
+        std::vector<WorkspaceDiagnostic> diagnostics;
+        std::vector<std::string> warnings;
+        std::vector<std::string> errors;
+        std::string workspace_json;
+    };
+
+    struct SecretGcResult {
+        std::size_t scanned = 0;
+        std::size_t removed = 0;
+        std::vector<std::string> removed_files;
+        std::vector<std::string> errors;
     };
 
     struct WorkspaceShareExportResult {
@@ -319,6 +446,7 @@ export namespace provider {
         bool ok = false;
         std::int64_t revision = 0;
         std::int64_t updated_at_ms = 0;
+        std::string blob_name = std::string(kWorkspaceSyncBlobV2);
         std::string envelope_sha256;
         std::vector<std::string> warnings;
         std::vector<std::string> errors;
@@ -327,6 +455,7 @@ export namespace provider {
 
     struct WorkspaceSyncOpenResult {
         bool ok = false;
+        int source_schema_version = 2;
         std::int64_t revision = 0;
         std::int64_t updated_at_ms = 0;
         std::string device_label;

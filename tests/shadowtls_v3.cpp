@@ -44,7 +44,7 @@ namespace {
         return record;
     }
 
-    auto make_server_hello(std::span<std::uint8_t const, 32> server_random, bool tls13) -> std::vector<std::uint8_t> {
+    auto make_server_hello(std::span<std::uint8_t const, 32> server_random, bool tls13, bool include_key_share = true) -> std::vector<std::uint8_t> {
         std::vector<std::uint8_t> body;
         body.push_back(st::tls_handshake_server_hello);
         body.push_back(0); body.push_back(0); body.push_back(0);
@@ -53,7 +53,10 @@ namespace {
         body.push_back(4);
         body.insert(body.end(), {0xaa, 0xbb, 0xcc, 0xdd});
         body.insert(body.end(), {0x13, 0x01, 0x00}); // TLS_AES_128_GCM_SHA256 + no compression
-        if (tls13) {
+        if (tls13 && include_key_share) {
+            body.insert(body.end(), {0x00, 46, 0x00, 43, 0x00, 0x02, 0x03, 0x04, 0x00, 51, 0x00, 36, 0x00, 0x1d, 0x00, 32});
+            body.resize(body.size() + 32, 0x42);
+        } else if (tls13) {
             body.insert(body.end(), {0x00, 0x06, 0x00, 43, 0x00, 0x02, 0x03, 0x04});
         } else {
             body.insert(body.end(), {0x00, 0x06, 0x00, 43, 0x00, 0x02, 0x03, 0x03});
@@ -234,6 +237,149 @@ int main() {
         st::is_blocked_wildcard_ipv6(mk6({0,0,0,0, 0,0,0,0, 0,0,0xff,0xff, 1,1,1,1})) ||
         st::is_blocked_wildcard_ipv6(mk6({0,0x64,0xff,0x9b, 0,0,0,0, 0,0,0,0, 1,1,1,1})))            // 64:ff9b::1.1.1.1 (public)
         return 35;
+
+    // 7. ServerHello record-length & handshake-length bounds (coalesced handshake messages & malformed lengths).
+    {
+        // TLS 1.2 ServerHello with NO extensions coalesced with a trailing handshake message whose bytes mimic ext 43=0x0304.
+        std::vector<std::uint8_t> sh12_body{st::tls_handshake_server_hello, 0, 0, 0, 0x03, 0x03};
+        sh12_body.insert(sh12_body.end(), server_random.begin(), server_random.end());
+        sh12_body.push_back(4);
+        sh12_body.insert(sh12_body.end(), {0xaa, 0xbb, 0xcc, 0xdd, 0x00, 0x2f, 0x00});
+        std::size_t const sh12_hs_len = sh12_body.size() - 4;
+        sh12_body[1] = static_cast<std::uint8_t>(sh12_hs_len >> 16);
+        sh12_body[2] = static_cast<std::uint8_t>(sh12_hs_len >> 8);
+        sh12_body[3] = static_cast<std::uint8_t>(sh12_hs_len);
+        std::vector<std::uint8_t> fake_tail{0x00, 0x06, 0x00, 43, 0x00, 0x02, 0x03, 0x04};
+        std::size_t const total_len = sh12_body.size() + fake_tail.size();
+        std::vector<std::uint8_t> coalesced12{st::tls_record_handshake, 0x03, 0x03,
+            static_cast<std::uint8_t>(total_len >> 8), static_cast<std::uint8_t>(total_len)};
+        coalesced12.insert(coalesced12.end(), sh12_body.begin(), sh12_body.end());
+        coalesced12.insert(coalesced12.end(), fake_tail.begin(), fake_tail.end());
+        if (st::is_server_hello_tls13(coalesced12)) return 36;
+        auto got_rnd = st::extract_server_random(coalesced12);
+        if (!got_rnd || *got_rnd != server_random) return 37;
+
+        // TLS 1.3 ServerHello coalesced with a trailing handshake message in the same TLS record.
+        auto coalesced13 = sh13;
+        coalesced13.insert(coalesced13.end(), {0x0b, 0x00, 0x00, 0x02, 0x00, 0x00});
+        std::size_t const c13_len = coalesced13.size() - st::tls_header_size;
+        coalesced13[3] = static_cast<std::uint8_t>(c13_len >> 8);
+        coalesced13[4] = static_cast<std::uint8_t>(c13_len);
+        if (!st::is_server_hello_tls13(coalesced13) || st::extract_server_random(coalesced13) != server_random) return 38;
+
+        // Oversized TLS record length or handshake length must be rejected.
+        auto bad_rec_len = sh13; bad_rec_len[4] += 1;
+        if (st::extract_server_random(bad_rec_len).has_value() || st::is_server_hello_tls13(bad_rec_len)) return 39;
+        auto bad_hs_len = sh13; bad_hs_len[8] += 1;
+        if (st::extract_server_random(bad_hs_len).has_value() || st::is_server_hello_tls13(bad_hs_len)) return 40;
+        auto short_hs = sh13; short_hs[6] = 0; short_hs[7] = 0; short_hs[8] = 20;
+        if (st::extract_server_random(short_hs).has_value() || st::is_server_hello_tls13(short_hs)) return 41;
+    }
+
+    // 8. Fragmented ServerHello reassembly, HRR skipping, and strict full-extension validation.
+    {
+        auto wrap_hs = [](std::span<std::uint8_t const> frag) {
+            std::vector<std::uint8_t> rec{st::tls_record_handshake, 0x03, 0x03,
+                static_cast<std::uint8_t>(frag.size() >> 8), static_cast<std::uint8_t>(frag.size())};
+            rec.insert(rec.end(), frag.begin(), frag.end());
+            return rec;
+        };
+        auto sh13_body = std::span(sh13).subspan(st::tls_header_size);
+        st::ServerHelloAssembler frag_asm;
+        auto [s1, i1] = frag_asm.feed_record(wrap_hs(sh13_body.first(2)));
+        auto [s2, i2] = frag_asm.feed_record(wrap_hs(sh13_body.subspan(2, 20)));
+        auto [s3, i3] = frag_asm.feed_record(wrap_hs(sh13_body.subspan(22)));
+        if (s1 != st::ServerHelloStatus::incomplete || s2 != st::ServerHelloStatus::incomplete ||
+            s3 != st::ServerHelloStatus::complete || !i3 || i3->server_random != server_random || !i3->is_tls13)
+            return 42;
+
+        // HelloRetryRequest reports distinct hello_retry_request status, then ServerHello2 returns complete.
+        static constexpr std::array<std::uint8_t, 32> kHrr{
+            0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
+            0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
+        };
+        auto hrr_no_change = make_server_hello(kHrr, true, false); // only supported_versions, no cookie or key_share -> malformed!
+        if (st::parse_server_hello_handshake(std::span(hrr_no_change).subspan(st::tls_header_size)).has_value()) return 49;
+        // Final TLS 1.3 ServerHello without key_share or pre_shared_key must be rejected per RFC 8446 §4.1.3.
+        auto sh13_no_key = make_server_hello(server_random, true, false);
+        if (st::parse_server_hello_handshake(std::span(sh13_no_key).subspan(st::tls_header_size)).has_value()) return 55;
+        // Valid RFC 8446 HRR with supported_versions + key_share(secp256r1).
+        std::vector<std::uint8_t> hrr_body(hrr_no_change.begin() + st::tls_header_size, hrr_no_change.end());
+        hrr_body.insert(hrr_body.end(), {0x00, 51, 0x00, 0x02, 0x00, 0x17});
+        hrr_body[hrr_body.size() - 14] = 0; hrr_body[hrr_body.size() - 13] = 12;
+        std::size_t const hrr_hs_len = hrr_body.size() - 4;
+        hrr_body[1] = static_cast<std::uint8_t>(hrr_hs_len >> 16);
+        hrr_body[2] = static_cast<std::uint8_t>(hrr_hs_len >> 8);
+        hrr_body[3] = static_cast<std::uint8_t>(hrr_hs_len);
+        st::ServerHelloAssembler hrr_asm;
+        auto [hs1, hi1] = hrr_asm.feed_record(wrap_hs(hrr_body));
+        auto [hs2, hi2] = hrr_asm.feed_record(sh13);
+        if (hs1 != st::ServerHelloStatus::hello_retry_request || !hi1 || !hi1->is_tls13 ||
+            hs2 != st::ServerHelloStatus::complete || !hi2 || hi2->server_random != server_random || !hi2->is_tls13)
+            return 43;
+
+        // TLS 1.3 ServerHello with non-zero legacy_compression_method or bad legacy_version must be rejected.
+        std::vector<std::uint8_t> bad_comp(sh13_body.begin(), sh13_body.end());
+        bad_comp[39 + 4 + 2] = 0x01; // legacy_compression_method != 0
+        if (st::parse_server_hello_handshake(bad_comp).has_value()) return 50;
+        std::vector<std::uint8_t> bad_ver(sh13_body.begin(), sh13_body.end());
+        bad_ver[5] = 0x01; // legacy_version = 0x0301 != 0x0303
+        if (st::parse_server_hello_handshake(bad_ver).has_value()) return 51;
+
+        // Valid TLS 1.2 ServerHello returns complete with is_tls13=false (distinct from malformed).
+        st::ServerHelloAssembler sh12_asm;
+        auto [s12, i12] = sh12_asm.feed_record(sh12);
+        if (s12 != st::ServerHelloStatus::complete || !i12 || i12->is_tls13 || i12->server_random != server_random)
+            return 46;
+
+        // Duplicate supported_versions (ext 43), duplicate key_share (ext 51), and truncated trailing extension all rejected.
+        auto append_exts_to = [&](std::span<std::uint8_t const> base, std::initializer_list<std::uint8_t> extra) {
+            std::vector<std::uint8_t> out(base.begin(), base.end());
+            out.insert(out.end(), extra.begin(), extra.end());
+            std::size_t const ext_len_off = 4 + 2 + 32 + 1 + 4 + 2 + 1;
+            std::size_t const orig_ext_len = (static_cast<std::size_t>(out[ext_len_off]) << 8) | out[ext_len_off + 1];
+            std::size_t const new_ext_len = orig_ext_len + extra.size();
+            out[ext_len_off] = static_cast<std::uint8_t>(new_ext_len >> 8);
+            out[ext_len_off + 1] = static_cast<std::uint8_t>(new_ext_len);
+            std::size_t const hs_len = out.size() - 4;
+            out[1] = static_cast<std::uint8_t>(hs_len >> 16);
+            out[2] = static_cast<std::uint8_t>(hs_len >> 8);
+            out[3] = static_cast<std::uint8_t>(hs_len);
+            return out;
+        };
+        auto append_exts = [&](std::initializer_list<std::uint8_t> extra) { return append_exts_to(sh13_body, extra); };
+        auto dup_sv = append_exts({0x00, 43, 0x00, 0x02, 0x03, 0x04});
+        if (st::is_server_hello_tls13_handshake(dup_sv) || st::parse_server_hello_handshake(dup_sv).has_value()) return 44;
+
+        auto dup_ks = append_exts({0x00, 51, 0x00, 0x06, 0x00, 0x1d, 0x00, 0x02, 0xaa, 0xbb});
+        if (st::is_server_hello_tls13_handshake(dup_ks) || st::parse_server_hello_handshake(dup_ks).has_value()) return 47;
+        st::ServerHelloAssembler dup_asm;
+        if (dup_asm.feed_record(wrap_hs(dup_ks)).first != st::ServerHelloStatus::malformed) return 48;
+
+        auto trunc_ext = append_exts({0x00, 41, 0x00, 0x08, 0xaa, 0xbb});
+        if (st::is_server_hello_tls13_handshake(trunc_ext) || st::parse_server_hello_handshake(trunc_ext).has_value()) return 45;
+
+        // Final TLS 1.3 ServerHello containing HRR-only cookie (ext 44) or 2-byte HRR key_share (ext 51) must be rejected.
+        auto sh13_cookie = append_exts({0x00, 44, 0x00, 0x04, 0x00, 0x02, 0xab, 0xcd});
+        if (st::parse_server_hello_handshake(sh13_cookie).has_value()) return 52;
+        auto sh13_hrr_ks = append_exts_to(std::span(sh13_no_key).subspan(st::tls_header_size), {0x00, 51, 0x00, 0x02, 0x00, 0x1d});
+        if (st::parse_server_hello_handshake(sh13_hrr_ks).has_value()) return 54;
+
+        // Valid fragmented HRR with a 20 KiB cookie (>16 KiB handshake message split across two TLS records) must be accepted.
+        std::vector<std::uint8_t> big_hrr{st::tls_handshake_server_hello, 0, 0, 0, 0x03, 0x03};
+        big_hrr.insert(big_hrr.end(), hrr_sentinel.begin(), hrr_sentinel.end());
+        big_hrr.insert(big_hrr.end(), {0x00, 0x13, 0x01, 0x00});
+        std::size_t const big_ext_len = 6 + 4 + 2 + 20000;
+        big_hrr.insert(big_hrr.end(), {static_cast<std::uint8_t>(big_ext_len >> 8), static_cast<std::uint8_t>(big_ext_len),
+            0x00, 43, 0x00, 0x02, 0x03, 0x04, 0x00, 44, static_cast<std::uint8_t>(20002 >> 8), static_cast<std::uint8_t>(20002),
+            static_cast<std::uint8_t>(20000 >> 8), static_cast<std::uint8_t>(20000)});
+        big_hrr.resize(big_hrr.size() + 20000, 0x5a);
+        std::size_t const bh_len = big_hrr.size() - 4;
+        big_hrr[1] = static_cast<std::uint8_t>(bh_len >> 16); big_hrr[2] = static_cast<std::uint8_t>(bh_len >> 8); big_hrr[3] = static_cast<std::uint8_t>(bh_len);
+        st::ServerHelloAssembler big_asm;
+        if (big_asm.feed_record(wrap_hs(std::span(big_hrr).first(16000))).first != st::ServerHelloStatus::incomplete) return 53;
+        if (big_asm.feed_record(wrap_hs(std::span(big_hrr).subspan(16000))).first != st::ServerHelloStatus::hello_retry_request) return 55;
+    }
 
     std::println("ShadowTLS v3 ClientHello HMAC/SNI, wildcard-sni SSRF validation, handshake routing and chained verified records passed");
 }

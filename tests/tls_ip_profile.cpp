@@ -1,4 +1,5 @@
 import std;
+import tls.certificate_trust;
 import tls.profiles;
 import tls.fingerprint;
 import tls.client_handshake_io;
@@ -37,8 +38,9 @@ int main(int argc,char** argv) {
     auto ip6=::platform::parse_ip_address("2001:db8::1");
     if(!ip4 || ip4->size!=4 || ip4->bytes[0]!=127 || ip4->bytes[3]!=1 || !ip6 || ip6->size!=16 ||
        ::platform::parse_ip_address("::1%lo") || ::platform::parse_ip_address(std::string_view("::1\0extra",9)))return 1;
+    auto dummy_anchors=t::make_shared_trust_anchors({{1}});
     for(auto name:{"127.0.0.1","2001:db8::1","server.example"}) {
-        t::ClientProfile profile{name,{{1}},29,false,{}};
+        t::ClientProfile profile{name,dummy_anchors,29,false,{}};
         for(bool fingerprint:{false,true}) {
             t::FingerprintConfig shape;shape.profile=t::Fingerprint::tls13_grease;
             auto io=fingerprint ? profile.handshake(0,1000,0,shape) : profile.handshake(0,1000,0);
@@ -51,7 +53,7 @@ int main(int argc,char** argv) {
     }
     for(auto name:{"127.0.0.1","2001:db8::1","server.example"}) {
         for(auto shape:{t::Fingerprint::native,t::Fingerprint::tls13_grease,t::Fingerprint::tls13_randomized}) {
-            t::ClientProfile base{name,{{1}},29,false,{}};
+            t::ClientProfile base{name,dummy_anchors,29,false,{}};
             auto profile=t::ShapedClientProfile::create(std::move(base),shape);if(!profile)return 32;
             auto io=profile->handshake(0,1000,0);if(!io)return 33;
             auto record=io->pending_output();if(record.size()<9)return 34;
@@ -62,7 +64,7 @@ int main(int argc,char** argv) {
     }
     // A server cannot use HRR to introduce the unconfigured hybrid group.
     for(auto shape:{t::Fingerprint::native,t::Fingerprint::tls13_grease,t::Fingerprint::tls13_randomized}) {
-        t::ClientProfile base{"server.example",{{1}},29,false,{}};
+        t::ClientProfile base{"server.example",dummy_anchors,29,false,{}};
         auto profile=t::ShapedClientProfile::create(std::move(base),shape);if(!profile)return 37;
         auto io=profile->handshake(0,1000,0);if(!io)return 38;
         auto initial=io->pending_output();if(initial.size()<9)return 39;
@@ -79,7 +81,7 @@ int main(int argc,char** argv) {
     // Public TCP policy retains the configured real key exchange and SNI.
     for(auto [group,hybrid_only]:{std::pair<std::uint16_t,bool>{29,false},{0x11ec,false},{0x11ec,true},{23,false}}) {
         for(auto shape:{t::Fingerprint::native,t::Fingerprint::tls13_grease,t::Fingerprint::tls13_randomized}) {
-            t::ClientProfile base{"server.example",{{1}},group,hybrid_only,{}};
+            t::ClientProfile base{"server.example",dummy_anchors,group,hybrid_only,{}};
             auto profile=t::ShapedClientProfile::create(std::move(base),shape);if(!profile)return 24;
             auto io=profile->handshake(0,1000,0);if(!io)return 25;
             auto record=io->pending_output();if(record.size()<9)return 26;
@@ -92,7 +94,8 @@ int main(int argc,char** argv) {
                     grease_shares.push_back(share.group);
                 } else {++count;matched|=share.group==group;}
             }
-            if(count!=1 || !matched)return 29;
+            auto expected_shares=(group==0x11ec && !hybrid_only && shape==t::Fingerprint::native) ? 2u : 1u;
+            if(count!=expected_shares || !matched)return 29;
             auto const& groups=hello->extension(10)->data;
             std::vector<std::uint16_t> advertised,grease_groups;
             for(std::size_t i=2;i+1<groups.size();i+=2) {
@@ -104,7 +107,83 @@ int main(int argc,char** argv) {
             if(advertised!=expected || grease_groups!=grease_shares || grease_groups.size()!=(shape==t::Fingerprint::native ? 0u : 1u))return 30;
         }
     }
-    { t::ClientProfile base{"server.example",{{1}},29,false,{}};
+    { t::ClientProfile base{"server.example",dummy_anchors,29,false,{}};
       if(t::ShapedClientProfile::create(std::move(base),static_cast<t::Fingerprint>(255)))return 31; }
+    // Zero-keygen startup parameter validation checks (reject invalid params without keygen).
+    {
+        for (auto bad_name : {"", "-bad.example", "bad-.example", "bad host", "123.456"}) {
+            t::ClientProfile bad{bad_name, dummy_anchors, 29, false, {}};
+            if (bad.validate()) return 45;
+        }
+        { t::ClientProfile bad{"server.example", dummy_anchors, 0x9999, false, {}}; if (bad.validate()) return 46; }
+        { t::ClientProfile bad{"server.example", dummy_anchors, 29, true, {}}; if (bad.validate()) return 47; }
+        { t::ClientProfile bad{"server.example", nullptr, 29, false, {}}; if (bad.validate()) return 48; }
+        { t::ClientProfile bad{"server.example", t::make_shared_trust_anchors(std::vector<std::vector<std::uint8_t>>{}), 29, false, {}}; if (bad.validate()) return 49; }
+        { t::ClientProfile bad{"server.example", dummy_anchors, 29, false, {"h2", "h2"}}; if (bad.validate()) return 50; }
+        { t::ClientProfile bad{"server.example", dummy_anchors, 29, false, {""}}; if (bad.validate()) return 51; }
+        {
+            t::ClientProfile base{"server.example", dummy_anchors, 0x11ec, false, {}};
+            if (t::ShapedClientProfile::create(std::move(base), t::Fingerprint::tls12)) return 52;
+        }
+        {
+            t::ClientProfile base{"server.example", dummy_anchors, 29, false, {}};
+            if (t::ShapedClientProfile::create(std::move(base), t::Fingerprint::tls12, std::uint16_t{1024})) return 53;
+        }
+        {
+            t::ClientProfile base{"server.example", dummy_anchors, 29, false, {}};
+            if (t::ShapedClientProfile::create(std::move(base), t::Fingerprint::chrome, std::uint16_t{63})) return 54;
+        }
+        {
+            t::ClientProfile base{"server.example", dummy_anchors, 29, false, {}};
+            if (t::ShapedClientProfile::create(std::move(base), t::Fingerprint::chrome, std::uint16_t{16386})) return 55;
+        }
+    }
+    // 2,000 TLS profile loads + shaped profile creations: shared TrustAnchors pointer + zero-keygen speed.
+    if (std::filesystem::exists("/etc/ssl/certs/ca-certificates.crt")) {
+        auto read_rss_kb = []() -> std::size_t {
+            std::ifstream f("/proc/self/status");
+            std::string line;
+            while (std::getline(f, line)) {
+                if (line.starts_with("VmRSS:")) {
+                    std::istringstream iss(line.substr(6));
+                    std::size_t kb = 0;
+                    iss >> kb;
+                    return kb;
+                }
+            }
+            return 0;
+        };
+        constexpr std::array<std::string_view, 1> alpn{"h2"};
+        constexpr std::array<t::Fingerprint, 5> shapes{
+            t::Fingerprint::native, t::Fingerprint::chrome, t::Fingerprint::firefox,
+            t::Fingerprint::random, t::Fingerprint::tls12
+        };
+        // Prime system bundle once so RSS delta measures 2,000 outbound profiles.
+        auto prime = t::ClientProfile::load("prime.example", "/etc/ssl/certs/ca-certificates.crt", 0x001d, false, alpn);
+        if (!prime || !prime->anchors) return 56;
+        auto const* shared_ptr = prime->anchors.get();
+        auto rss_before = read_rss_kb();
+        auto t0 = std::chrono::steady_clock::now();
+        std::vector<t::ShapedClientProfile> loaded;
+        loaded.reserve(2000);
+        for (std::size_t i = 0; i < 2000; ++i) {
+            auto fp = shapes[i % shapes.size()];
+            std::uint16_t group = (fp == t::Fingerprint::tls12) ? std::uint16_t{0x001d}
+                                : ((i % 2 == 0) ? std::uint16_t{0x11ec} : std::uint16_t{0x001d});
+            auto ca = (i % 2 == 0) ? std::string_view{} : std::string_view{"/etc/ssl/certs/ca-certificates.crt"};
+            auto base = t::ClientProfile::load("node.example", ca, group, false, alpn);
+            if (!base || base->anchors.get() != shared_ptr) return 57;
+            auto shaped = t::ShapedClientProfile::create(std::move(*base), fp);
+            if (!shaped || shaped->profile().anchors.get() != shared_ptr) return 58;
+            loaded.push_back(std::move(*shaped));
+        }
+        auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - t0).count();
+        auto rss_after = read_rss_kb();
+        auto rss_delta_kb = rss_after > rss_before ? (rss_after - rss_before) : 0;
+        std::cout << "2000 TLS shaped profiles loaded in " << elapsed_ms << " ms, RSS delta=" << rss_delta_kb << " KB\n";
+        // Previously 2,000 profiles copied ~500 MB DER and ran 2,000-4,000 ML-KEM-768/X25519 keygens.
+        if (rss_delta_kb > 32768) return 59;
+    }
     return 0;
 }

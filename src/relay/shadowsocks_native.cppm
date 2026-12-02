@@ -76,6 +76,7 @@ namespace relay::ss_detail {
                 if (connected != TunnelConnectResult::connected) co_return connected;
                 if (session.closed || !socket.attach_detour(*this, transport, peer)) co_return TunnelConnectResult::failed;
                 if (co_await socket.prepare_detour(deadline) && !session.closed) co_return TunnelConnectResult::connected;
+                socket.close();
                 co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
             }
         };
@@ -121,9 +122,14 @@ namespace relay::ss_detail {
             auto stop = co_await capy::this_coro::stop_token;
             std::stop_callback cancel_on_stop(stop, [this]() noexcept { cancel(); });
             if (canceled_) co_return TunnelConnectResult::failed;
-            auto endpoints = profile_.bootstrap
-                ? co_await resolve_bootstrap_owned(session_, context_, dns_, *profile_.bootstrap, profile_.host, profile_.port, deadline)
-                : co_await resolve_local_owned(session_, context_, dns_, profile_.host, profile_.port, deadline);
+            std::optional<std::vector<io::endpoint>> endpoints;
+            if (profile_.static_endpoint && !profile_.bootstrap) {
+                endpoints.emplace(1, *profile_.static_endpoint);
+            } else {
+                endpoints = profile_.bootstrap
+                    ? co_await resolve_bootstrap_owned(session_, context_, dns_, *profile_.bootstrap, profile_.host, profile_.port, deadline)
+                    : co_await resolve_local_owned(session_, context_, dns_, profile_.host, profile_.port, deadline);
+            }
             if (canceled_ || session_.closed) co_return TunnelConnectResult::failed;
             if (Clock::now() >= deadline) co_return TunnelConnectResult::timeout;
             if (!endpoints || endpoints->size() > 64) co_return TunnelConnectResult::retryable;
@@ -133,6 +139,7 @@ namespace relay::ss_detail {
                     lower_ = std::make_unique<Lower>(session_, context_);
                     auto result = co_await lower_->connect(*detour_, context_, socket_, endpoint, deadline);
                     if (result != TunnelConnectResult::connected || canceled_ || session_.closed) {
+                        socket_.close();
                         lower_.reset();
                         co_return canceled_ || session_.closed ? TunnelConnectResult::failed : result;
                     }
@@ -185,7 +192,9 @@ namespace relay::ss_detail {
                         if (!codec) continue;
                         auto packet = codec->receive(std::span(input).first(size), now, wall);
                         if (!packet && (packet.error() == shadowsocks::UdpClientError::session_conflict ||
-                            packet.error() == shadowsocks::UdpClientError::time_reversed))
+                            packet.error() == shadowsocks::UdpClientError::time_reversed ||
+                            packet.error() == shadowsocks::UdpClientError::full ||
+                            packet.error() == shadowsocks::UdpClientError::invalid_key))
                             co_return std::unexpected("native SS UDP session is no longer valid");
                         if (!packet) continue;
                         auto address = net::parse_proxy_address(packet->address, framing.address);

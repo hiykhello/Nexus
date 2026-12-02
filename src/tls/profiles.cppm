@@ -3,7 +3,7 @@ import std;
 import tls.tls12_client;
 import rulefile;
 import crypto;
-import tls.certificate_trust;
+export import tls.certificate_trust;
 import tls.client_handshake_io;
 import tls.fingerprint;
 import tls.server_handshake_io;
@@ -15,13 +15,19 @@ export namespace tls {
     // before listeners start; every attempt gets fresh handshake randomness.
     struct ClientProfile {
         std::string server_name;
-        std::vector<crypto::Bytes> anchors;
+        SharedTrustAnchors anchors;
         std::uint16_t key_share=0x001d;
         bool hybrid_only=false;
         std::vector<std::string> alpn;
         std::vector<std::array<std::uint8_t,32>> certificate_pins;
         OutboundFragmentOptions tls_fragment{};
 
+        [[nodiscard]] auto anchor_views() const noexcept -> std::span<std::span<std::uint8_t const> const> {
+            return trust_anchor_views(anchors);
+        }
+        [[nodiscard]] auto validate(quic::EchConfig const* ech=nullptr) const -> std::expected<void,std::string>;
+        [[nodiscard]] auto validate(FingerprintConfig const& fingerprint,quic::EchConfig const* ech=nullptr) const
+            -> std::expected<void,std::string>;
         auto handshake(std::uint64_t now,std::uint64_t deadline,std::int64_t verification_time,
             std::span<std::uint8_t const> target={},quic::EchConfig const* ech=nullptr) const -> std::expected<ClientHandshakeIo,std::string>;
         // Explicit policy replaces the legacy key_share selection for this
@@ -129,16 +135,64 @@ namespace tls {
         return std::move(*io);
     }
 
+    auto ClientProfile::validate(quic::EchConfig const* ech) const -> std::expected<void,std::string> {
+        std::array<std::uint16_t,1> classical{key_share};
+        constexpr std::array<std::uint16_t,1> hybrid_only_groups{0x11ec};
+        constexpr std::array<std::uint16_t,2> hybrid{0x11ec,0x001d};
+        if ((key_share!=0x001d && key_share!=0x11ec && !crypto::nist_curve(key_share)) || (hybrid_only && key_share!=0x11ec))
+            return std::unexpected("invalid TLS key exchange");
+        auto groups=key_share!=0x11ec ? std::span<std::uint16_t const>{classical} : hybrid_only ?
+            std::span<std::uint16_t const>{hybrid_only_groups} : std::span<std::uint16_t const>{hybrid};
+        if (alpn.size()>16) return std::unexpected("too many TLS application protocols");
+        std::array<std::string_view,16> protocols{};
+        for (std::size_t index=0;index<alpn.size();++index) protocols[index]=alpn[index];
+        auto ip=platform::parse_ip_address(server_name);
+        if (ech && ip) return std::unexpected("TLS ECH requires a DNS server-name");
+        auto sni=ip ? std::optional<std::string_view>{} : std::optional<std::string_view>{server_name};
+        if (!validate_client_hello_params(sni,std::span(protocols).first(alpn.size()),groups))
+            return std::unexpected("invalid TLS server name or ClientHello");
+        if (!anchors || !anchors->valid_limits)
+            return std::unexpected("invalid TLS handshake deadline");
+        return {};
+    }
+
+    auto ClientProfile::validate(FingerprintConfig const& fingerprint,quic::EchConfig const* ech) const
+        -> std::expected<void,std::string> {
+        if (alpn.size()>16) return std::unexpected("too many TLS application protocols");
+        std::array<std::string_view,16> protocols{};
+        for (std::size_t index=0;index<alpn.size();++index) protocols[index]=alpn[index];
+        auto ip=platform::parse_ip_address(server_name);
+        if (ech && ip) return std::unexpected("TLS ECH requires a DNS server-name");
+        auto sni=ip ? std::optional<std::string_view>{} : std::optional<std::string_view>{server_name};
+        if (fingerprint.profile==Fingerprint::tls12) {
+            if (ech) return std::unexpected("TLS ECH requires TLS 1.3");
+            if (key_share!=29 || hybrid_only || fingerprint.record_size_limit)
+                return std::unexpected("TLS 1.2 requires X25519 and the default record size");
+            constexpr std::array<std::uint16_t,4> tls12_groups{29,23,24,25};
+            if (!validate_client_hello_params(sni,std::span(protocols).first(alpn.size()),tls12_groups) ||
+                !anchors || !anchors->valid_limits)
+                return std::unexpected("invalid TLS 1.2 configuration");
+            return {};
+        }
+        auto fp=fingerprint;
+        if (ech) fp.allow_tls12=false;
+        if (!validate_fingerprint_config(sni,std::span(protocols).first(alpn.size()),fp,HandshakeTransport::tcp,{},{},ech!=nullptr))
+            return std::unexpected("invalid TLS fingerprint configuration");
+        if (!anchors || !anchors->valid_limits)
+            return std::unexpected("invalid TLS handshake deadline");
+        return {};
+    }
+
     auto ClientProfile::load(std::string_view name,std::string_view ca,std::uint16_t key_share,
         bool hybrid_only,std::span<std::string_view const> alpn) -> std::expected<ClientProfile,std::string> {
         if (!ca.empty() && (ca.front()!='/' || ca.find('\0')!=ca.npos))
             return std::unexpected("TLS CA path must be absolute");
-        auto anchors=ca.empty() ? load_system_trust_bundle() : load_trust_bundle(ca);
+        auto anchors=ca.empty() ? load_shared_system_trust_bundle() : load_shared_trust_bundle(ca);
         if (!anchors) return std::unexpected(ca.empty() ? "cannot load system TLS CA bundle" : "cannot load TLS CA bundle");
         ClientProfile profile{std::string(name),std::move(*anchors),key_share,hybrid_only};
         if (alpn.size()>16) return std::unexpected("too many TLS application protocols");
         for (auto value:alpn) profile.alpn.emplace_back(value);
-        if (auto checked=profile.handshake(0,1,0); !checked) return std::unexpected(checked.error());
+        if (auto checked=profile.validate(); !checked) return std::unexpected(checked.error());
         return profile;
     }
 
@@ -148,8 +202,10 @@ namespace tls {
             return std::unexpected("invalid TLS fingerprint configuration");
         ShapedClientProfile result(std::move(profile),selected,limit);
         if(selected!=Fingerprint::native || limit) {
-            auto checked=result.handshake(0,1,0);
-            if(!checked)return std::unexpected(checked.error());
+            auto config=make_profile_fingerprint_config(selected,result.profile_.key_share,
+                result.profile_.hybrid_only,HandshakeTransport::tcp,limit);
+            if(auto checked=result.profile_.validate(config); !checked)
+                return std::unexpected(checked.error());
         }
         return result;
     }

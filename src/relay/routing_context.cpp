@@ -100,7 +100,7 @@ namespace relay {
                                     std::optional<std::string_view> inbound) -> std::expected<void, std::string> {
         if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
             return std::unexpected("stop the server before changing rules");
-        auto matcher=compile_indexed_routes(input,fallback,2+outbounds.size(),inbound);
+        auto matcher=compile_indexed_routes(input,fallback,2+outbound_factories().size(),inbound);
         if(!matcher)return std::unexpected(std::move(matcher.error()));
         if (runtime_mode) matcher->set_runtime_mode(runtime_mode);
         policy=std::move(*matcher);
@@ -112,7 +112,7 @@ namespace relay {
         std::uint32_t timeout_ms,bool skip_unknown,bool udp) -> std::expected<void,std::string> {
         if(running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
             return std::unexpected("stop the server before changing rules");
-        auto candidate=compile_ordered_rules({entries,timeout_ms,skip_unknown,udp},fallback,2+outbounds.size());
+        auto candidate=compile_ordered_rules({entries,timeout_ms,skip_unknown,udp},fallback,2+outbound_factories().size());
         if(!candidate)return std::unexpected(std::move(candidate.error()));
         ordered_tcp=std::make_shared<OrderedTcpPolicy>(std::move(*candidate));
         return {};
@@ -163,7 +163,7 @@ namespace relay {
         std::optional<std::string_view> inbound,std::optional<OrderedRuleInput> ordered,
         std::shared_ptr<rules::OutboundDistribution const> distribution) const
         -> std::expected<RouteSnapshot,std::string> {
-        auto result=compile_routes(input,fallback,2+outbounds.size(),inbound,ordered,std::move(distribution));
+        auto result=compile_routes(input,fallback,2+outbound_factories().size(),inbound,ordered,std::move(distribution));
         if (result && runtime_mode) result->matcher.set_runtime_mode(runtime_mode);
         return result;
     }
@@ -294,7 +294,7 @@ namespace relay {
         session.started=session.touched=Clock::now(); session.handshake_deadline=session.started+std::chrono::seconds(10);
         session.direct_connect_timeout_ms=direct_connect_timeout_ms;
         session.direct_tcp_options=direct_tcp_options.configured() ? &direct_tcp_options : nullptr;
-        session.tunnel_factories=borrowed_outbounds ? borrowed_outbounds : &outbounds;
+        session.tunnel_factories=&outbound_factories();
         sessions.push_back(&session); session.registry_index=sessions.size()-1; session.registry=&sessions;
     }
     auto register_context_server(corosio::io_context& io, Server* srv, bool has_proxy_dns) -> void {
@@ -431,7 +431,8 @@ namespace relay {
                 this->fakeip_view=parent.fakeip_view;
 #endif
                 this->reverse_cache=parent.reverse_cache;
-                this->borrowed_outbounds=&parent.outbounds;
+                this->shared_outbounds=parent.shared_outbounds;
+                this->borrowed_outbounds=this->shared_outbounds ? nullptr : &parent.outbound_factories();
 #ifdef NEXUS_ENABLE_SNELL
                 this->borrowed_snell_inbound=&parent.snell_inbound;
 #endif

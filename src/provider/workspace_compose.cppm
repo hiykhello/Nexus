@@ -1,40 +1,73 @@
-// Unified single-source Nexus workspace compiler public interface.
+// Unified single-source Nexus Workspace v2 compiler, matcher, share, sync & sandbox API.
 export module provider.workspace_compose;
 import std;
+export import provider.types;
 export import provider.workspace_types;
 
 export namespace provider {
-    /// Compiles canonical Layer 1 workspace JSON + Layer 3 host adapter JSON into validated KDL 2.0.
+    /// Converts a ParsedProxy from provider::parse_subscription into a canonical WorkspaceNode.
+    [[nodiscard]] auto parsed_proxy_to_workspace_node(ParsedProxy const& proxy) -> WorkspaceNode;
+
+    /// Parses Workspace JSON (schema_version 1 or 2), transparently up-converting v1 -> v2, and serializes schema_version 2.
+    [[nodiscard]] auto upgrade_workspace_json(
+        std::string_view workspace_json,
+        std::string_view active_profile_id = {}) -> WorkspaceUpgradeResult;
+
+    /// Compiles canonical Workspace JSON (v1 or v2) + HostConfig JSON into validated KDL 2.0 via a single O(N) pass.
     [[nodiscard]] auto compose_workspace(
         std::string_view workspace_json,
         std::string_view host_json,
         WorkspaceComposeOptions const& opts = {}) -> WorkspaceComposeResult;
 
-    /// Serializes a WorkspaceComposeResult as strict RFC 8259 UTF-8 JSON.
-    [[nodiscard]] auto serialize_compose_result_json(WorkspaceComposeResult const& result) -> std::string;
+    /// Sandboxed raw_kdl --host-override AST merge (injecting host inbounds/control/state/log/certificate/optional dns).
+    [[nodiscard]] auto compose_raw_kdl_override(
+        std::string_view raw_kdl,
+        std::string_view host_json,
+        WorkspaceComposeOptions const& opts = {},
+        std::string_view dns_workspace_json = {}) -> WorkspaceComposeResult;
 
-    /// Exports selected profiles (and transitive deps, rejecting full_custom_kdl) as nexus://share/v1/...
+    /// Canonical Core 5-tier identity-preserving subscription refresh + full_config group matching + single-TX dangling-ref reconciliation.
+    [[nodiscard]] auto refresh_workspace_subscription(
+        std::string_view workspace_json,
+        std::string_view subscription_payload,
+        WorkspaceRefreshOptions const& opts) -> WorkspaceRefreshResult;
+
+    /// Enforces single-TX dangling-reference policy in-place on a v2 Workspace (returns diagnostics).
+    auto reconcile_workspace_references(Workspace& ws, std::vector<WorkspaceDiagnostic>& diagnostics,
+                                        std::vector<std::string>& warnings) -> void;
+
+    /// Prev-gen-safe orphan secret GC (deletes managed .secret/.pem/.ech files absent from active ∪ previous_generation).
+    [[nodiscard]] auto gc_orphan_secrets(
+        std::string_view secrets_dir,
+        std::vector<std::string> const& active_secrets,
+        std::vector<std::string> const& previous_generation_secrets = {},
+        std::vector<std::string> const& extra_protected_kdl = {}) -> SecretGcResult;
+
+    /// Exports selected outbounds/groups (transitively, rejecting raw_configs) as nexus://share/v1/...
     [[nodiscard]] auto export_workspace_share(
         std::string_view workspace_json,
-        std::vector<std::string> const& profile_ids) -> WorkspaceShareExportResult;
+        std::vector<std::string> const& target_ids) -> WorkspaceShareExportResult;
 
-    /// Imports a nexus://share/v1/... bundle into workspace_json with fresh collision-free IDs.
+    /// Imports a nexus://share/v1/... bundle (v1 or v2 DAG, forbidding raw_configs) into workspace_json (outputs v2).
     [[nodiscard]] auto import_workspace_share(
         std::string_view workspace_json,
         std::string_view share_uri,
         std::string_view target_subscription_id = {}) -> WorkspaceShareImportResult;
 
-    /// Encrypts canonical Layer 1 workspace JSON into a nexus-sync-v1 E2EE envelope (scrypt + XChaCha20-Poly1305).
+    /// Encrypts canonical Workspace JSON (v1 up-converted to v2, or v2) into a nexus-sync-v1 E2EE envelope for nexus-workspace-v2.enc.
     [[nodiscard]] auto seal_workspace_sync(
         std::string_view workspace_json,
         std::string_view passphrase,
         std::string_view device_label = {}) -> WorkspaceSyncSealResult;
 
-    /// Decrypts and verifies a nexus-sync-v1 E2EE envelope back into canonical Layer 1 workspace JSON.
+    /// Decrypts and verifies a nexus-sync-v1 E2EE envelope back into canonical Workspace v2 JSON (accepting v1 fallback blobs).
     [[nodiscard]] auto open_workspace_sync(
         std::string_view envelope_json,
         std::string_view passphrase) -> WorkspaceSyncOpenResult;
 
+    [[nodiscard]] auto serialize_compose_result_json(WorkspaceComposeResult const& result) -> std::string;
+    [[nodiscard]] auto serialize_upgrade_result_json(WorkspaceUpgradeResult const& result) -> std::string;
+    [[nodiscard]] auto serialize_refresh_result_json(WorkspaceRefreshResult const& result) -> std::string;
     [[nodiscard]] auto serialize_share_export_result_json(WorkspaceShareExportResult const& result) -> std::string;
     [[nodiscard]] auto serialize_share_import_result_json(WorkspaceShareImportResult const& result) -> std::string;
     [[nodiscard]] auto serialize_sync_seal_result_json(WorkspaceSyncSealResult const& result) -> std::string;

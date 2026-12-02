@@ -31,6 +31,9 @@ module;
 #endif
 
 #include <cstddef>
+#include <memory>
+#include <optional>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <vector>
@@ -114,9 +117,15 @@ export namespace corosio {
 #else
     inline constexpr bool has_uring=false;
 #endif
+    /// Probes once at runtime whether io_uring is usable (honors NEXUS_IO_BACKEND=epoll|io_uring|auto).
+    [[nodiscard]] auto should_use_uring() noexcept -> bool;
+    /// Returns the active runtime I/O backend name ("io_uring", "epoll", "kqueue", "iocp", "unknown").
+    [[nodiscard]] auto runtime_backend_name() noexcept -> std::string_view;
+
     inline auto make_io_context(bool use_uring) -> io_context {
 #if BOOST_COROSIO_HAVE_LIBURING
-        return use_uring ? io_context(uring) : io_context(epoll);
+        if (use_uring) return io_context(uring);
+        return io_context(epoll);
 #elif BOOST_COROSIO_HAS_EPOLL
         (void)use_uring;
         return io_context(epoll);
@@ -129,6 +138,62 @@ export namespace corosio {
 #else
         (void)use_uring;
         return io_context();
+#endif
+    }
+
+    inline auto make_io_context(bool use_uring, io_context_options const& opts) -> io_context {
+#if BOOST_COROSIO_HAVE_LIBURING
+        if (use_uring) return io_context(uring, opts);
+        return io_context(epoll, opts);
+#elif BOOST_COROSIO_HAS_EPOLL
+        (void)use_uring;
+        return io_context(epoll, opts);
+#elif BOOST_COROSIO_HAS_KQUEUE
+        (void)use_uring;
+        return io_context(kqueue, opts);
+#elif BOOST_COROSIO_HAS_IOCP
+        (void)use_uring;
+        return io_context(iocp, opts);
+#else
+        (void)use_uring;
+        return io_context(opts);
+#endif
+    }
+
+    inline auto make_unique_io_context(bool use_uring, io_context_options const& opts) -> std::unique_ptr<io_context> {
+#if BOOST_COROSIO_HAVE_LIBURING
+        if (use_uring) return std::make_unique<io_context>(uring, opts);
+        return std::make_unique<io_context>(epoll, opts);
+#elif BOOST_COROSIO_HAS_EPOLL
+        (void)use_uring;
+        return std::make_unique<io_context>(epoll, opts);
+#elif BOOST_COROSIO_HAS_KQUEUE
+        (void)use_uring;
+        return std::make_unique<io_context>(kqueue, opts);
+#elif BOOST_COROSIO_HAS_IOCP
+        (void)use_uring;
+        return std::make_unique<io_context>(iocp, opts);
+#else
+        (void)use_uring;
+        return std::make_unique<io_context>(opts);
+#endif
+    }
+
+    inline auto emplace_io_context(std::optional<io_context>& dst, bool use_uring) -> io_context& {
+#if BOOST_COROSIO_HAVE_LIBURING
+        return use_uring ? dst.emplace(uring) : dst.emplace(epoll);
+#elif BOOST_COROSIO_HAS_EPOLL
+        (void)use_uring;
+        return dst.emplace(epoll);
+#elif BOOST_COROSIO_HAS_KQUEUE
+        (void)use_uring;
+        return dst.emplace(kqueue);
+#elif BOOST_COROSIO_HAS_IOCP
+        (void)use_uring;
+        return dst.emplace(iocp);
+#else
+        (void)use_uring;
+        return dst.emplace();
 #endif
     }
 }

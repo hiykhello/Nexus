@@ -119,8 +119,8 @@ namespace relay::naive_out_detail {
                            TcpSocketOptions const& opts, TunnelFactory const* lower, quic_ech::Profile const& e)
             : state(ctx), context(ctx), host(std::move(h)), port(p), bootstrap(bs),
               options(opts), factory(lower), ech(e) {
-            state.dns = env.dns; state.local_dns = env.local_dns;
-            if (env.owner) state.route_snapshot = env.owner->current_route_snapshot();
+            state.dns = env.resolve_dns(); state.local_dns = env.resolve_local_dns();
+            state.route_snapshot = env.resolve_route_snapshot();
             state.tunnel_factories = env.factories; state.direct_tcp_options = env.direct_options;
             if (factory) detour.emplace(state, ctx);
         }

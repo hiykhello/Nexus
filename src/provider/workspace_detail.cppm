@@ -1,6 +1,7 @@
-// Internal helpers & shared state for the workspace compiler.
+// Internal helpers & shared state for Workspace v2 compiler, upgrader, matcher, share & sync.
 module provider.workspace_compose:detail;
 import std;
+import crypto;
 import encoding.base64;
 import encoding.hex;
 import encoding.json;
@@ -8,6 +9,8 @@ import platform.ip_address;
 import provider.workspace_types;
 
 namespace provider::ws_detail {
+    inline constexpr std::size_t kMaxWorkspaceJsonBytes = 8u * 1024u * 1024u;
+
     inline auto trim(std::string_view s) noexcept -> std::string_view {
         while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
         while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
@@ -78,6 +81,18 @@ namespace provider::ws_detail {
         out.push_back(']');
     }
 
+    inline auto append_json_diagnostics(std::string& out, std::vector<WorkspaceDiagnostic> const& items) -> void {
+        out.push_back('[');
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (i) out.push_back(',');
+            out += "{\"code\":"; out += json_quote(items[i].code);
+            out += ",\"entity_id\":"; out += json_quote(items[i].entity_id);
+            out += ",\"message\":"; out += json_quote(items[i].message);
+            out.push_back('}');
+        }
+        out.push_back(']');
+    }
+
     inline auto format_json_error(std::uint32_t code, std::size_t byte_offset,
                                   std::string_view custom_msg, std::string_view input) -> std::string {
         std::size_t pos = std::min(byte_offset, input.size());
@@ -92,53 +107,10 @@ namespace provider::ws_detail {
     }
 
     inline auto sha256_hex_16(std::string_view input) -> std::string {
-        static constexpr std::array<std::uint32_t, 64> K{
-            0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
-            0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
-            0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
-            0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,
-            0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,
-            0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,
-            0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
-            0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u
-        };
-        std::array<std::uint32_t, 8> h{0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u};
-        std::vector<std::uint8_t> buf(input.begin(), input.end());
-        std::uint64_t bit_len = static_cast<std::uint64_t>(buf.size()) * 8u;
-        buf.push_back(0x80u);
-        while ((buf.size() % 64u) != 56u) buf.push_back(0u);
-        for (int i = 7; i >= 0; --i) buf.push_back(static_cast<std::uint8_t>((bit_len >> (i * 8)) & 0xffu));
-        auto rotr = [](std::uint32_t x, unsigned n) noexcept { return (x >> n) | (x << (32u - n)); };
-        for (std::size_t off = 0; off < buf.size(); off += 64u) {
-            std::uint32_t w[64]{};
-            for (int i = 0; i < 16; ++i)
-                w[i] = (std::uint32_t(buf[off + i * 4]) << 24) | (std::uint32_t(buf[off + i * 4 + 1]) << 16) |
-                       (std::uint32_t(buf[off + i * 4 + 2]) << 8) | std::uint32_t(buf[off + i * 4 + 3]);
-            for (int i = 16; i < 64; ++i) {
-                std::uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-                std::uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-                w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-            }
-            auto [a, b, c, d, e, f, g, hh] = h;
-            for (int i = 0; i < 64; ++i) {
-                std::uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-                std::uint32_t ch = (e & f) ^ ((~e) & g);
-                std::uint32_t t1 = hh + S1 + ch + K[i] + w[i];
-                std::uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-                std::uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-                std::uint32_t t2 = S0 + maj;
-                hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
-            }
-            h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
-        }
-        std::array<std::uint8_t, 8> prefix{};
-        for (int i = 0; i < 2; ++i) {
-            prefix[i * 4 + 0] = static_cast<std::uint8_t>((h[i] >> 24) & 0xffu);
-            prefix[i * 4 + 1] = static_cast<std::uint8_t>((h[i] >> 16) & 0xffu);
-            prefix[i * 4 + 2] = static_cast<std::uint8_t>((h[i] >> 8) & 0xffu);
-            prefix[i * 4 + 3] = static_cast<std::uint8_t>(h[i] & 0xffu);
-        }
-        return encoding::hex_encode(prefix);
+        auto span = std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(input.data()), input.size());
+        if (auto d = crypto::digest(crypto::Hash::sha256, span); d && d->size() >= 8u)
+            return encoding::hex_encode(std::span<std::uint8_t const>(d->data(), 8u));
+        return "0000000000000000";
     }
 
     inline auto is_valid_hostname(std::string_view name) noexcept -> bool {
@@ -180,6 +152,39 @@ namespace provider::ws_detail {
         return out;
     }
 
+    inline auto is_clean_tag(std::string_view tag) noexcept -> bool {
+        if (tag.empty() || tag.size() > 64) return false;
+        return std::ranges::all_of(tag, [](unsigned char c) noexcept {
+            return std::isalnum(c) || c == '-' || c == '_';
+        });
+    }
+
+    // Collision-free immutable tag: "<prefix>" + slug(id, 44) + "_" + sha256(id)[:8]
+    inline auto make_collision_free_tag(std::string_view prefix, std::string_view id) -> std::string {
+        std::string slug;
+        slug.reserve(std::min<std::size_t>(id.size(), 44u));
+        for (unsigned char c : id) {
+            if (slug.size() >= 44u) break;
+            if (std::isalnum(c) || c == '-' || c == '_') slug.push_back(static_cast<char>(c));
+            else if ((c == ' ' || c == '.' || c == '+' || c == '/') && !slug.empty() && slug.back() != '-') slug.push_back('-');
+        }
+        while (!slug.empty() && slug.front() == '-') slug.erase(slug.begin());
+        while (!slug.empty() && slug.back() == '-') slug.pop_back();
+        if (slug.empty()) slug = "item";
+        return std::string(prefix) + slug + "_" + sha256_hex_16(id).substr(0, 8u);
+    }
+
+    inline auto make_fresh_v2_id(std::string_view prefix, std::unordered_set<std::string>& used)
+        -> std::expected<std::string, std::string> {
+        for (int tries = 0; tries < 64; ++tries) {
+            std::array<std::uint8_t, 6> rnd{};
+            if (!crypto::random_bytes(rnd)) return std::unexpected("random_bytes failed");
+            auto id = std::string(prefix) + encoding::hex_encode(rnd);
+            if (used.insert(id).second) return id;
+        }
+        return std::unexpected("failed to allocate unique v2 id");
+    }
+
     inline auto normalize_reality_pbk(std::string_view pbk) -> std::optional<std::string> {
         if (pbk.size() == 64 && std::ranges::all_of(pbk, [](char c) { return encoding::hex_value(c) >= 0; }))
             return lower_ascii(pbk);
@@ -196,40 +201,71 @@ namespace provider::ws_detail {
         return {};
     }
 
+    inline auto normalize_target_ref(std::string_view raw) -> std::string {
+        auto t = trim(raw);
+        auto l = lower_ascii(t);
+        if (l == "direct") return "direct";
+        if (l == "block" || l == "reject") return "block";
+        if (l == "proxy") return std::string(kCanonicalProxyGroupId);
+        return std::string(t);
+    }
+
+    struct LegacyV1Template {
+        bool enabled = false;
+        std::string template_kdl;
+        bool append_proxies_only = false;
+        std::string proxy_detour;
+    };
+
+    struct LoadedWorkspace {
+        Workspace ws{};
+        int source_schema_version = 2;
+        std::optional<bool> host_auto_detect_interface;
+        std::optional<bool> host_find_process;
+        std::map<std::string, std::string> v1_broken_chain_errors;
+        LegacyV1Template v1_template{};
+        std::vector<std::string> warnings;
+    };
+
     struct ComposeContext {
         Workspace const& ws;
         HostConfig const& host;
         WorkspaceComposeOptions const& opts;
-        std::map<std::string, WorkspaceProfile const*, std::less<>> profile_by_id;
-        std::map<std::string, WorkspaceSubscription const*, std::less<>> sub_by_id;
-        std::map<std::string, WorkspaceRuleSetAsset const*, std::less<>> asset_by_tag;
-        std::set<std::string> used_tags{"direct", "block", "proxy"};
-        std::map<std::string, std::string> base_tag_for_id;
+        bool eff_auto_detect_interface = false;
+        bool eff_find_process = false;
+        std::unordered_map<std::string, WorkspaceOutbound const*> outbound_by_id;
+        std::unordered_map<std::string, WorkspaceGroup const*> group_by_id;
+        std::unordered_map<std::string, WorkspaceSubscription const*> sub_by_id;
+        std::unordered_map<std::string, WorkspaceRuleSetAsset const*> asset_by_tag;
+        std::unordered_map<std::string, std::string> target_tag_by_id; // id -> emitted KDL tag ("direct"/"block"/tag)
+        std::unordered_set<std::string> datagram_capable_tags;
         std::vector<std::string> protect_domains;
-        std::set<std::string> protect_domain_set;
+        std::unordered_set<std::string> protect_domain_set;
+        std::vector<WorkspaceDiagnostic> diagnostics;
         std::vector<std::string> warnings;
         std::vector<std::string> errors;
         std::vector<std::string> secret_files;
-        std::set<std::string> secret_file_set;
+        std::unordered_set<std::string> secret_file_set;
         std::vector<std::string> created_secrets;
-        std::vector<std::string> emitted_outbound_kdl;
-        std::set<std::string> emitted_tags;
-        std::size_t physical_outbound_count = 0;
-        bool proxy_datagram_capable = true;
+        std::unordered_map<std::string, std::string> secret_path_cache;
+        std::filesystem::path cached_secrets_dir;
+        bool secrets_dir_ready = false;
+        std::vector<std::string> emitted_outbound_tags;
+        std::vector<std::string> omitted_group_ids;
+        std::vector<std::string> quarantined_rule_ids;
         bool fake_ip_active = false;
         bool dns_emitted = false;
+        bool any_workspace_remote_ruleset = false;
         std::string resolved_ca_file;
         std::string direct_dns_primary;
         std::string remote_dns_primary;
 
         struct Checkpoint {
-            std::size_t created_n, secret_n, outbound_n, protect_n, phys_n;
-            bool dgram_capable;
+            std::size_t created_n, secret_n, protect_n;
         };
 
         auto checkpoint() const noexcept -> Checkpoint {
-            return {created_secrets.size(), secret_files.size(), emitted_outbound_kdl.size(),
-                    protect_domains.size(), physical_outbound_count, proxy_datagram_capable};
+            return {created_secrets.size(), secret_files.size(), protect_domains.size()};
         }
 
         auto rollback_to(Checkpoint const& cp) noexcept -> void {
@@ -242,34 +278,28 @@ namespace provider::ws_detail {
                 secret_file_set.erase(secret_files.back());
                 secret_files.pop_back();
             }
-            emitted_outbound_kdl.resize(cp.outbound_n);
             while (protect_domains.size() > cp.protect_n) {
                 protect_domain_set.erase(protect_domains.back());
                 protect_domains.pop_back();
             }
-            physical_outbound_count = cp.phys_n;
-            proxy_datagram_capable = cp.dgram_capable;
         }
 
-        auto alloc_tag(std::string_view preferred, std::string_view fallback) -> std::string {
-            auto base = sanitize_tag(preferred, fallback);
-            std::string candidate = base;
-            for (unsigned n = 2; !used_tags.insert(candidate).second; ++n)
-                candidate = base + "-" + std::to_string(n);
-            return candidate;
-        }
-
-        auto tag_for_profile(WorkspaceProfile const& p) -> std::string {
-            if (auto it = base_tag_for_id.find(p.id); it != base_tag_for_id.end()) return it->second;
-            auto t = alloc_tag(!p.remarks.empty() ? p.remarks : p.id, "node");
-            base_tag_for_id.emplace(p.id, t);
-            return t;
+        auto add_diagnostic(std::string code, std::string entity_id, std::string message) -> void {
+            warnings.push_back(message);
+            diagnostics.push_back({std::move(code), std::move(entity_id), std::move(message)});
         }
 
         auto note_protect_host(std::string_view host_str) -> void {
             auto h = lower_ascii(trim(host_str));
             if (h.empty() || platform::parse_ip_address(h) || is_loopback_host(h) || !is_valid_hostname(h)) return;
             if (protect_domain_set.insert(h).second) protect_domains.push_back(std::move(h));
+        }
+
+        auto resolve_target_tag(std::string_view target_ref) const -> std::string {
+            auto norm = normalize_target_ref(target_ref);
+            if (norm == "direct" || norm == "block") return norm;
+            if (auto it = target_tag_by_id.find(norm); it != target_tag_by_id.end()) return it->second;
+            return {};
         }
 
         auto write_hashed_secret(std::string_view kind, std::string_view content, std::string_view ext = ".secret")
@@ -281,30 +311,51 @@ namespace provider::ws_detail {
             created_secrets.clear();
             secret_files.clear();
             secret_file_set.clear();
+            secret_path_cache.clear();
         }
     };
 
+    // Implemented in workspace_upgrade.cpp
+    auto load_and_upgrade_workspace(std::string_view workspace_json, std::string_view active_profile_id = {})
+        -> std::expected<LoadedWorkspace, std::string>;
+    auto ensure_canonical_proxy_group(Workspace& ws) -> void;
+
     // Implemented in workspace_emit.cpp
-    auto node_is_xhttp_vless(WorkspaceProfile const& p) noexcept -> bool;
+    auto outbound_is_xhttp_vless(WorkspaceOutbound const& ob) noexcept -> bool;
     auto node_is_datagram_capable(WorkspaceNode const& n) noexcept -> bool;
     auto emit_node_outbound(ComposeContext& ctx, WorkspaceNode const& n, std::string_view tag,
-                            std::string_view detour, bool note_datagram) -> std::expected<std::string, std::string>;
+                            std::string_view display_name, std::string_view detour)
+        -> std::expected<std::string, std::string>;
 
     // Implemented in workspace_host.cpp
     auto emit_direct_and_block(ComposeContext& ctx, std::ostringstream& out) -> void;
     auto emit_custom_outbound(ComposeContext& ctx, std::string_view raw_kdl, std::string_view tag,
-                              std::string_view detour) -> std::expected<std::string, std::string>;
-    auto emit_policy_group_outbound(ComposeContext& ctx, WorkspaceProfile const& p, std::string_view tag,
-                                    std::vector<std::string> const& member_tags) -> std::string;
+                              std::string_view display_name, std::string_view detour)
+        -> std::expected<std::string, std::string>;
+    auto emit_group_outbound(WorkspaceGroup const& g, std::string_view tag,
+                             std::vector<std::string> const& member_tags,
+                             std::string_view selected_tag) -> std::string;
     auto emit_host_header(ComposeContext const& ctx, std::ostringstream& out) -> void;
     auto emit_host_inbounds(ComposeContext& ctx, std::ostringstream& out) -> std::expected<void, std::string>;
-    auto compose_full_custom_kdl(ComposeContext& ctx, WorkspaceProfile const& active) -> std::expected<std::string, std::string>;
-    auto apply_full_template(WorkspaceFullTemplate const& tmpl, std::string_view compiled_kdl)
+
+    // Implemented in workspace_raw_kdl.cpp
+    auto validate_untrusted_raw_kdl(std::string_view raw_kdl) -> std::expected<void, std::string>;
+    auto compose_raw_kdl_with_host_override(ComposeContext& ctx, std::string_view raw_kdl,
+                                            bool untrusted, bool override_dns)
+        -> std::expected<std::string, std::string>;
+    auto apply_legacy_full_template(LegacyV1Template const& tmpl, std::string_view compiled_kdl)
         -> std::expected<std::string, std::string>;
 
-    // Implemented in workspace_route_dns.cpp
-    auto emit_routing_and_dns(ComposeContext& ctx, WorkspaceRoutingProfile const& rp,
-                              std::map<std::string, std::string> const& rule_profile_tags,
+    struct DomainAtom { std::string kind, value; };
+    auto parse_domain_expr(std::string_view raw) -> std::optional<DomainAtom>;
+    auto valid_ruleset_asset(ComposeContext const& ctx, WorkspaceRuleSetAsset const& a, bool is_dns, std::string& why) -> bool;
+    auto emit_ruleset_decl(std::ostringstream& os, WorkspaceRuleSetAsset const& a, bool is_dns, bool& has_remote) -> void;
+
+    // Implemented in workspace_dns.cpp & workspace_route_dns.cpp
+    auto emit_dns_block(ComposeContext& ctx, WorkspaceRoutingScheme const& scheme,
+                        std::string_view resolved_default_tag,
+                        std::ostringstream& dns_out, bool& dns_has_remote) -> std::expected<void, std::string>;
+    auto emit_routing_and_dns(ComposeContext& ctx, WorkspaceRoutingScheme const& scheme,
                               std::ostringstream& routing_out, std::ostringstream& dns_out,
                               std::ostringstream& http_clients_out) -> std::expected<void, std::string>;
 }

@@ -97,6 +97,15 @@ export namespace relay {
         TcpSocketOptions direct_tcp_options;
         std::vector<TunnelFactory> outbounds;
         std::vector<TunnelFactory> const* borrowed_outbounds = nullptr;
+        SharedOutboundsHandle shared_outbounds;
+        std::optional<std::size_t> tor_outbound_index;
+        std::optional<config::TorServiceConfig> tor_config;
+        [[nodiscard]] auto outbound_factories() const noexcept -> std::vector<TunnelFactory> const& {
+            return shared_outbounds ? shared_outbounds->factories() : (borrowed_outbounds ? *borrowed_outbounds : outbounds);
+        }
+        [[nodiscard]] auto can_mutate_outbounds() const noexcept -> bool {
+            return !running && !(listener && listener->is_open()) && sessions.empty() && workers.empty() && !shared_outbounds && !borrowed_outbounds;
+        }
 #ifdef NEXUS_ENABLE_SS2022
         InboundFactory shadowsocks_inbound;
         InboundFactory const* borrowed_shadowsocks_inbound = nullptr;
@@ -208,7 +217,11 @@ export namespace relay {
         std::vector<std::thread> threads;
         std::atomic_bool stopping{false}, failed{false};
         bool outbound_contexts_started = false;
+        bool owns_shared_outbound_stop = false;
+        std::shared_ptr<SharedOutboundContextLease> active_shared_lease;
         std::vector<std::uint32_t> outbound_context_order;
+        friend struct SharedOutboundContextLease;
+        friend struct OutboundContext;
         auto start_outbound_contexts() -> bool; auto stop_outbound_contexts(std::optional<Clock::time_point> deadline = {}) noexcept -> void;
         auto finish_outbound_contexts() noexcept -> void;
         auto reap_outbound_contexts(platform::network::Snapshot const* prev = nullptr,
@@ -315,7 +328,11 @@ export namespace relay {
         auto routing_policy() const noexcept -> rules::RouteProgram const& { return policy; }
         // Converts context initialization system failures into an error result.
         [[nodiscard]] static auto create() -> std::expected<std::unique_ptr<Server>, std::error_code>;
+        [[nodiscard]] static auto create_routing_only() -> std::expected<std::unique_ptr<Server>, std::error_code>;
         [[nodiscard]] static auto create_shared(io::io_context& external_context) -> std::expected<std::unique_ptr<Server>, std::error_code>;
+        [[nodiscard]] auto share_outbounds() -> std::expected<SharedOutboundsHandle, std::string>;
+        [[nodiscard]] auto use_shared_outbounds(SharedOutboundsHandle shared) -> std::expected<void, std::string>;
+        [[nodiscard]] auto shared_outbounds_handle() const noexcept -> SharedOutboundsHandle const& { return shared_outbounds; }
         [[nodiscard]] auto uses_shared_context() const noexcept -> bool { return shared_context; }
         [[nodiscard]] auto has_workers() const noexcept -> bool { return !workers.empty(); }
         auto prepare_poll() -> std::chrono::milliseconds;
@@ -426,7 +443,7 @@ export namespace relay {
             std::string_view server_name, std::string_view ca_file, TlsKeyExchange exchange = TlsKeyExchange::x25519,
             TlsFingerprint fingerprint = TlsFingerprint::native, std::uint32_t handshake_ms = 10000, std::uint32_t idle_ms = 300000,
             std::size_t native_bytes = 8 * 1024 * 1024, std::optional<std::size_t> bootstrap = {},
-            std::uint32_t timeout_ms = 10000, TcpSocketOptions options = {}, MasqueIpOptions ip = {}, QuicEchOptions const& ech = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}) -> std::expected<std::size_t, std::string>;
+            std::uint32_t timeout_ms = 10000, TcpSocketOptions options = {}, MasqueIpOptions ip = {}, QuicEchOptions const& ech = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::span<std::uint8_t const> remote_public_key_spki = {}) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_wireguard(config::WireGuardOutbound const&) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_ssh(std::string_view host, std::uint16_t port, std::string_view user,
             std::optional<std::string_view> password_file, std::optional<std::string_view> private_key_file,

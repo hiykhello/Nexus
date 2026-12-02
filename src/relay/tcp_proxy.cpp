@@ -45,7 +45,7 @@ namespace relay {
     }
 
     auto Server::add_tcp_proxy(config::TcpProxyOutbound const& config) -> std::expected<std::size_t, std::string> {
-        bool busy = running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty();
+        bool busy = !can_mutate_outbounds();
         return tcp_proxy_detail::add_tcp_proxy_impl<tcp_proxy_detail::NoTlsOps>(
             config, outbounds, dns_routing, max_bootstrap_index, busy);
     }

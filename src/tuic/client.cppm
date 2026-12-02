@@ -35,7 +35,6 @@ export namespace tuic {
 #ifdef NEXUS_QUIC_RESUMPTION
         using Tickets=quic::SharedResumptionCache<tls::ResumptionCache<8,quic::TransportTicket>>;
         mutable Tickets tickets_;
-        std::vector<std::span<std::uint8_t const>> anchors_;
 #endif
 
         ClientProfile(tls::ClientProfile tls, std::array<std::uint8_t, 16> uuid, std::string password,

@@ -41,6 +41,11 @@ export namespace dns {
     [[nodiscard]] auto query_client_subnet(QueryEdns const& edns) -> std::expected<std::optional<ClientSubnet>,MessageError>;
     inline constexpr std::uint16_t checking_disabled_flag=0x0010;
     inline constexpr std::uint16_t authenticated_data_flag=0x0020;
+    inline constexpr std::uint16_t edns_option_tcp_keepalive=11;
+    struct TcpKeepalive {
+        bool present=false;
+        std::optional<std::chrono::milliseconds> timeout;
+    };
     struct QueryMessage { std::uint16_t id,flags;Question question;std::optional<QueryEdns> edns; };
     // Conservative retained size for one parsed listener-owned question.
     // Includes container capacities and inline object; excludes allocator
@@ -79,6 +84,10 @@ export namespace dns {
         -> std::expected<Bytes,MessageError>;
     [[nodiscard]] auto restore_response_ecs(QueryMessage const& client,ResponseEcsView const& upstream,Response const& response)
         -> std::expected<Bytes,MessageError>;
+    // Extract and strip hop-by-hop EDNS0 TCP keepalive (option 11), optionally
+    // removing a transport-synthesized OPT record when rcode fits in 4 bits.
+    [[nodiscard]] auto strip_response_tcp_keepalive(Response& response,std::uint16_t id,
+        Question const& expected,bool remove_synthesized_opt,bool strip_option=true) -> std::expected<TcpKeepalive,MessageError>;
     [[nodiscard]] auto encode_response(Response const& response,std::uint16_t id,std::optional<std::uint32_t> ttl) -> std::expected<Bytes,MessageError>;
     // Validate every record before modifying either the wire or parsed TTLs.
     [[nodiscard]] auto rewrite_response(Response& response,std::uint16_t id,std::optional<std::uint32_t> ttl) -> std::expected<void,MessageError>;

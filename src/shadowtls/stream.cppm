@@ -175,14 +175,11 @@ export namespace shadowtls {
             if (!crypto::random_bytes(shaped->hello.session_id))
                 co_return std::unexpected("ShadowTLS CSPRNG failed");
         }
-        std::vector<std::span<std::uint8_t const>> anchor_views;
-        anchor_views.reserve(profile.anchors.size());
-        for (auto const& cert : profile.anchors) anchor_views.emplace_back(cert);
         auto peer_name = ip
             ? ip->view()
             : std::span(reinterpret_cast<std::uint8_t const*>(profile.server_name.data()), profile.server_name.size());
         auto tls_hs = tls::ClientSessionHandshake::create(
-            std::move(shaped->hello), shaped->initial_groups(), anchor_views,
+            std::move(shaped->hello), shaped->initial_groups(), profile.anchors,
             ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns, peer_name, verification_time);
         if (!tls_hs) co_return std::unexpected("invalid ShadowTLS TLS session");
         if (!profile.certificate_pins.empty()) tls_hs->set_certificate_pins(profile.certificate_pins);
@@ -206,6 +203,8 @@ export namespace shadowtls {
             co_return std::unexpected("failed sending ShadowTLS ClientHello");
 
         TlsRecordReader reader;
+        ServerHelloAssembler sh_assembler;
+        bool saw_hrr = false;
         std::optional<std::array<std::uint8_t, tls_random_size>> server_random;
         std::optional<ClientHandshakeUnmasker> unmasker;
         std::array<std::uint8_t, 16640> rx{};
@@ -225,12 +224,20 @@ export namespace shadowtls {
                 std::vector<std::uint8_t> plain_rec;
                 std::span<std::uint8_t const> feed_bytes = rec;
                 if (rec[0] == tls_record_handshake && !server_random) {
-                    if (auto sr = extract_server_random(rec)) {
-                        if (strict_tls13 && !is_server_hello_tls13(rec))
+                    auto [sh_st, sh_info] = sh_assembler.feed_record(rec);
+                    if (sh_st == ServerHelloStatus::malformed)
+                        co_return std::unexpected("malformed ShadowTLS ServerHello");
+                    if (sh_st == ServerHelloStatus::hello_retry_request) {
+                        if (saw_hrr) co_return std::unexpected("unexpected duplicate ShadowTLS HelloRetryRequest");
+                        if (strict_tls13 && !sh_info->is_tls13)
                             co_return std::unexpected("ShadowTLS v3 requires TLS 1.3 ServerHello");
-                        auto um = ClientHandshakeUnmasker::create(password, *sr);
+                        saw_hrr = true;
+                    } else if (sh_st == ServerHelloStatus::complete) {
+                        if (strict_tls13 && !sh_info->is_tls13)
+                            co_return std::unexpected("ShadowTLS v3 requires TLS 1.3 ServerHello");
+                        auto um = ClientHandshakeUnmasker::create(password, sh_info->server_random);
                         if (!um) co_return std::unexpected("ShadowTLS unmasker setup failed");
-                        server_random = *sr;
+                        server_random = sh_info->server_random;
                         unmasker.emplace(std::move(*um));
                     }
                 } else if (rec[0] == tls_record_application_data) {
@@ -285,72 +292,119 @@ export namespace shadowtls {
         std::size_t matched_user,
         StreamClock::time_point deadline,
         bool strict_tls13 = true) -> capy::task<std::expected<ServerSession<ClientSocket>, std::string>> {
+        if (matched_user >= passwords.size())
+            co_return std::unexpected("ShadowTLS user index out of range");
+        auto const& pass = passwords[matched_user];
         net::SocketByteStream<ClientSocket> cli(client);
         net::SocketByteStream<HandshakeSocket> hs(handshake_socket);
         if (!co_await hs.send(first_client_record, deadline))
             co_return std::unexpected("failed writing ClientHello to handshake server");
 
-        TlsRecordReader hs_reader;
-        std::optional<std::array<std::uint8_t, tls_random_size>> server_random;
-        std::array<std::uint8_t, 16640> hs_rx{};
-        std::vector<std::uint8_t> hs_unread;
-        while (!server_random) {
-            auto n = co_await hs.read(hs_rx, deadline);
-            if (!n || !*n) co_return std::unexpected("handshake server closed before ServerHello");
-            auto chunk = std::span(hs_rx).first(*n);
-            while (!chunk.empty()) {
-                auto step = hs_reader.feed(chunk);
-                chunk = chunk.subspan(step.consumed);
-                if (step.status != RecordStatus::complete && step.status != RecordStatus::incomplete)
-                    co_return std::unexpected("malformed record from handshake server");
-                if (step.status != RecordStatus::complete) continue;
-                if (!co_await cli.send(step.record, deadline))
-                    co_return std::unexpected("failed forwarding ServerHello to client");
-                if (auto sr = extract_server_random(step.record)) {
-                    if (strict_tls13 && !is_server_hello_tls13(step.record))
-                        co_return std::unexpected("ShadowTLS v3 requires TLS 1.3 handshake server");
-                    server_random = *sr;
-                    hs_unread.assign(chunk.begin(), chunk.end());
-                }
-                hs_reader.consume();
-                if (server_random) break;
-            }
-        }
-        if (matched_user >= passwords.size())
-            co_return std::unexpected("ShadowTLS user index out of range");
-        auto const& pass = passwords[matched_user];
-        auto masker = ServerHandshakeMasker::create(pass, *server_random);
-        auto stream = VerifiedStream::create(StreamRole::server, pass, *server_random, {}, true);
-        if (!masker || !stream) co_return std::unexpected("ShadowTLS server state setup failed");
-
-        bool cutover_done = false;
+        std::optional<ServerHandshakeMasker> masker;
+        std::optional<VerifiedStream> stream;
+        bool cutover_done = false, aborted = false;
         std::vector<std::uint8_t> cli_unread;
         std::vector<std::uint8_t> init_payload;
         std::optional<std::string> relay_err;
+        auto abort_relay = [&](std::string_view reason) {
+            if (!cutover_done && !aborted) {
+                aborted = true;
+                if (!relay_err) relay_err = std::string(reason);
+                hs.cancel();
+                cli.cancel();
+            }
+        };
 
+        // Run both relay directions concurrently from the start so a cover-server
+        // HelloRetryRequest can relay ClientHello2 without deadlocking.
         auto pump_hs_to_cli = [&]() -> capy::task<capy::results<>> {
-            std::vector<std::uint8_t> pending = std::move(hs_unread);
+            TlsRecordReader hs_reader;
+            ServerHelloAssembler sh_assembler;
+            bool saw_hrr = false, hs_sent_app_data = false;
+            std::vector<std::uint8_t> pending;
             for (;;) {
+                if (aborted || cutover_done) co_return capy::results<>{};
+                pending.resize(16640);
+                auto n = co_await hs.read(pending, deadline);
+                if (!n) {
+                    abort_relay("handshake server read failed");
+                    co_return capy::results<>{};
+                }
+                if (!*n) {
+                    if (!masker || !hs_sent_app_data || hs_reader.pending())
+                        abort_relay("handshake server closed before TLS handshake completed");
+                    co_return capy::results<>{};
+                }
+                pending.resize(*n);
                 std::span<std::uint8_t const> span = pending;
                 while (!span.empty()) {
+                    if (aborted || cutover_done) co_return capy::results<>{};
                     auto step = hs_reader.feed(span);
                     span = span.subspan(step.consumed);
-                    if (step.status != RecordStatus::complete && step.status != RecordStatus::incomplete) co_return capy::results<>{};
+                    if (step.status != RecordStatus::complete && step.status != RecordStatus::incomplete) {
+                        abort_relay("malformed record from handshake server");
+                        co_return capy::results<>{};
+                    }
                     if (step.status != RecordStatus::complete) continue;
                     auto rec = step.record;
-                    if (rec[0] == tls_record_application_data) {
+                    if (!masker) {
+                        if (rec[0] == tls_record_application_data) {
+                            hs_reader.consume();
+                            abort_relay("unexpected ApplicationData before ServerHello");
+                            co_return capy::results<>{};
+                        }
+                        if (rec[0] == tls_record_handshake) {
+                            auto [sh_st, sh_info] = sh_assembler.feed_record(rec);
+                            if (sh_st == ServerHelloStatus::malformed) {
+                                hs_reader.consume();
+                                abort_relay("malformed ServerHello from handshake server");
+                                co_return capy::results<>{};
+                            }
+                            if (sh_st == ServerHelloStatus::hello_retry_request) {
+                                if (saw_hrr || (strict_tls13 && !sh_info->is_tls13)) {
+                                    hs_reader.consume();
+                                    abort_relay(saw_hrr ? "duplicate HelloRetryRequest from handshake server"
+                                                        : "ShadowTLS v3 requires TLS 1.3 handshake server");
+                                    co_return capy::results<>{};
+                                }
+                                saw_hrr = true;
+                            } else if (sh_st == ServerHelloStatus::complete) {
+                                if (strict_tls13 && !sh_info->is_tls13) {
+                                    hs_reader.consume();
+                                    abort_relay("ShadowTLS v3 requires TLS 1.3 handshake server");
+                                    co_return capy::results<>{};
+                                }
+                                auto mk = ServerHandshakeMasker::create(pass, sh_info->server_random);
+                                auto st = VerifiedStream::create(StreamRole::server, pass, sh_info->server_random, {}, true);
+                                if (!mk || !st) {
+                                    hs_reader.consume();
+                                    abort_relay("ShadowTLS server state setup failed");
+                                    co_return capy::results<>{};
+                                }
+                                masker.emplace(std::move(*mk));
+                                stream.emplace(std::move(*st));
+                            }
+                        }
+                        if (!co_await cli.send(rec, deadline)) {
+                            hs_reader.consume();
+                            abort_relay("failed forwarding ServerHello to client");
+                            co_return capy::results<>{};
+                        }
+                    } else if (rec[0] == tls_record_application_data) {
                         auto masked = masker->mask_record(rec);
-                        if (!masked || !co_await cli.send(*masked, deadline)) { hs_reader.consume(); co_return capy::results<>{}; }
+                        if (!masked || !co_await cli.send(*masked, deadline)) {
+                            hs_reader.consume();
+                            abort_relay(!masked ? "failed masking handshake record" : "failed forwarding handshake record to client");
+                            co_return capy::results<>{};
+                        }
+                        hs_sent_app_data = true;
                     } else if (!co_await cli.send(rec, deadline)) {
                         hs_reader.consume();
+                        abort_relay("failed forwarding handshake record to client");
                         co_return capy::results<>{};
                     }
                     hs_reader.consume();
                 }
-                pending.resize(16640);
-                auto n = co_await hs.read(pending, deadline);
-                if (!n || !*n) co_return capy::results<>{};
-                pending.resize(*n);
             }
         };
 
@@ -358,39 +412,41 @@ export namespace shadowtls {
             TlsRecordReader cli_reader;
             std::vector<std::uint8_t> pending(first_client_leftover.begin(), first_client_leftover.end());
             for (;;) {
+                if (aborted || cutover_done) co_return capy::results<>{};
                 std::span<std::uint8_t const> span = pending;
                 while (!span.empty()) {
+                    if (aborted || cutover_done) co_return capy::results<>{};
                     auto step = cli_reader.feed(span);
                     span = span.subspan(step.consumed);
                     if (step.status != RecordStatus::complete && step.status != RecordStatus::incomplete) {
-                        relay_err = "malformed client TLS record";
-                        hs.cancel();
-                        cli.cancel();
+                        abort_relay("malformed client TLS record");
                         co_return capy::results<>{};
                     }
                     if (step.status != RecordStatus::complete) continue;
                     auto rec = step.record;
-                    auto probe = stream->accept_cutover_record(rec);
-                    if (probe.status == VerifiedStream::DecodeStatus::payload) {
-                        init_payload.assign(probe.payload.begin(), probe.payload.end());
-                        cli_unread.assign(span.begin(), span.end());
-                        cutover_done = true;
-                        hs.cancel();
-                        co_return capy::results<>{};
+                    if (stream) {
+                        auto probe = stream->accept_cutover_record(rec);
+                        if (probe.status == VerifiedStream::DecodeStatus::payload) {
+                            if (aborted) co_return capy::results<>{};
+                            init_payload.assign(probe.payload.begin(), probe.payload.end());
+                            cli_unread.assign(span.begin(), span.end());
+                            cutover_done = true;
+                            hs.cancel();
+                            co_return capy::results<>{};
+                        }
                     }
                     if (!co_await hs.send(rec, deadline)) {
                         cli_reader.consume();
-                        if (!cutover_done) { relay_err = "failed relaying client TLS handshake"; hs.cancel(); cli.cancel(); }
+                        abort_relay("failed relaying client TLS handshake");
                         co_return capy::results<>{};
                     }
                     cli_reader.consume();
                 }
+                if (aborted || cutover_done) co_return capy::results<>{};
                 pending.resize(16640);
                 auto n = co_await cli.read(pending, deadline);
                 if (!n || !*n) {
-                    relay_err = "client closed before ShadowTLS cutover";
-                    hs.cancel();
-                    cli.cancel();
+                    abort_relay("client closed before ShadowTLS cutover");
                     co_return capy::results<>{};
                 }
                 pending.resize(*n);
@@ -398,7 +454,7 @@ export namespace shadowtls {
         };
 
         (void)co_await capy::when_all(pump_hs_to_cli(), pump_cli_to_hs());
-        if (!cutover_done)
+        if (!cutover_done || aborted || !stream)
             co_return std::unexpected(relay_err.value_or("ShadowTLS server cutover failed"));
         co_return ServerSession<ClientSocket>{
             matched_user, std::move(*stream), std::move(cli_unread), std::move(init_payload)

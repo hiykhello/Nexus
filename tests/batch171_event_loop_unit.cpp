@@ -27,6 +27,7 @@ import platform.tun_bridge;
 import cli.tun_event_wait;
 import relay;
 import relay.l3_mux;
+import rules;
 import tcp.engine;
 import tcp.table;
 
@@ -448,6 +449,37 @@ namespace {
         require(!ops.reload_status().restart_required && ops.reload_status().restart_reasons.empty(),
             "successful reload clears restart_required");
     }
+
+    auto test_171f_async_socket_uid_lookup() -> void {
+        corosio::io_context echo_ctx;
+        corosio::tcp_acceptor echo_acc(echo_ctx);
+        require(!echo_acc.open() && !echo_acc.bind({corosio::ipv4_address::loopback(), 0}) && !echo_acc.listen(), "uid echo listen");
+        auto echo_port = echo_acc.local_endpoint().port();
+        std::atomic<bool> stop{false};
+        capy::run_async(echo_ctx.get_executor())(echo_accept_loop(echo_ctx, echo_acc, stop));
+        std::jthread echo_thr([&] { echo_ctx.run_for(5s); });
+
+        auto run_uid_server = [&](std::uint32_t match_uid, bool expect_ok) {
+            auto srv = relay::Server::create();
+            require(srv.has_value(), "uid srv create");
+            std::array<rules::ProgramRule, 2> r{{
+                {{.rules = {{"source-uid", std::to_string(match_uid), {}}}, .version = 2}, {rules::ProgramActionKind::route, 0}},
+                {{.rules = {}, .version = 2}, {rules::ProgramActionKind::reject}},
+            }};
+            require((*srv)->set_ordered_tcp(r, 0, 50, true, false).has_value(), "uid ordered rules");
+            auto lp = (*srv)->start(0, relay::Inbound::socks5, 1);
+            require(lp.has_value(), "uid srv start");
+            std::atomic<bool> sstop{false};
+            std::jthread sthr([&] { while (!sstop) (*srv)->poll(5ms); (*srv)->stop(); });
+            for (int i = 0; i < 4; ++i)
+                require(socks5_echo(*lp, echo_port) == expect_ok, expect_ok ? "async uid match allowed" : "async uid mismatch rejected");
+            sstop = true;
+            sthr.join();
+        };
+        run_uid_server(static_cast<std::uint32_t>(::geteuid()), true);
+        run_uid_server(static_cast<std::uint32_t>(::geteuid()) + 1u, false);
+        stop = true; echo_ctx.stop(); echo_thr.join(); echo_acc.close();
+    }
 }
 
 int main() {
@@ -456,6 +488,7 @@ int main() {
     test_171c_tun_engine_bridge_and_wait();
     test_171d_direct_wait_and_l3_mux();
     test_171e_reload_restart_contract_and_component_health();
+    test_171f_async_socket_uid_lookup();
     std::cout << "batch171-event-loop-unit: ALL PASSED\n";
     return 0;
 }

@@ -392,6 +392,25 @@ routing { final "auto-grp"; })kdl";
             "R4 P2-5 HTTP-only snapshot returns distinct non-empty instance_id across startups");
         std::cout << "  [PASS] R3 P2-2 group health (up, not stale) & R4 P2-5 HTTP-only unique non-empty instance_id\n";
     }
+
+    auto test_shared_outbounds_cli_hook() -> void {
+        constexpr std::string_view kdl = R"kdl(schema-version 1; role "client"
+inbounds { socks5 "in1" { listen "127.0.0.1:1080"; authentication "none"; }; http "in2" { listen "127.0.0.1:1082"; authentication "none"; }; }
+outbounds { direct; socks5 "up" { server "127.0.0.1:1081"; }; }
+routing { final "up"; })kdl";
+        auto cfg = config::parse_kdl(kdl);
+        expect(cfg.has_value(), cfg ? "" : cfg.error());
+        auto shared = cli::build_shared_outbounds(*cfg, {});
+        auto sio = relay::make_shared_io_context();
+        expect(shared && *shared && (*shared)->size() == 1 && sio, "cli::build_shared_outbounds builds one table");
+        auto s1 = relay::Server::create_shared(**sio), s2 = relay::Server::create_shared(**sio);
+        expect(s1 && s2 && cli::configure_outbounds(**s1, *cfg, {}, *shared) && cli::configure_outbounds(**s2, *cfg, {}, *shared),
+            "cli::configure_outbounds attaches shared handle to two listeners");
+        expect((*s1)->shared_outbounds_handle().get() == shared->get() && (*s2)->shared_outbounds_handle().get() == shared->get(),
+            "both listeners share identical SharedOutbounds pointer");
+        expect((*s1)->start(0, relay::Inbound::socks5, 1) && (*s2)->start(0, relay::Inbound::http, 1), "start shared listeners");
+        (*s1)->stop(); s1->reset(); expect((*s2)->healthy(), "second listener stays healthy after first stops"); (*s2)->stop();
+    }
 }
 
 int main() {
@@ -473,6 +492,7 @@ int main() {
     test_r3_p1_2_outbound_secret_rotation_fingerprint();
     test_r3_p2_1_retired_tcp_inspect_and_close();
     test_r3_p2_2_group_health_network_generation();
+    test_shared_outbounds_cli_hook();
     std::cout << "BATCH 165 RUNTIME ROUTE MODE UNIT TESTS PASSED\n";
     return 0;
 }

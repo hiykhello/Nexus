@@ -1,6 +1,7 @@
 #include "../../include/nexus/core_c_api.h"
 
 import std;
+import corosio;
 import utility;
 import config;
 import provider;
@@ -24,6 +25,27 @@ namespace {
         auto n = std::min(text.size(), cap - 1);
         std::ranges::copy_n(text.data(), n, dst);
         dst[n] = '\0';
+    }
+
+    auto parse_provider_format(char const* format) -> std::optional<provider::ProviderFormat> {
+        std::string_view fmt = format ? std::string_view(format) : std::string_view("auto");
+        if (fmt == "auto" || fmt.empty()) return provider::ProviderFormat::auto_detect;
+        if (fmt == "clash" || fmt == "clash-yaml") return provider::ProviderFormat::clash_yaml;
+        if (fmt == "singbox" || fmt == "sing-box" || fmt == "singbox-json") return provider::ProviderFormat::singbox_json;
+        if (fmt == "uri" || fmt == "uri-list") return provider::ProviderFormat::uri_list;
+        if (fmt == "base64") return provider::ProviderFormat::base64_uri;
+        if (fmt == "sip008") return provider::ProviderFormat::sip008_json;
+        return std::nullopt;
+    }
+
+    auto write_json_result(bool ok, std::vector<std::string> const& errors, std::string_view json,
+        char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) noexcept -> int {
+        if (!ok && !errors.empty()) write_c_buf(errors.front(), err_buf, err_cap);
+        if (out_len) *out_len = json.size();
+        if (!out_buf || out_cap <= json.size()) return -4;
+        std::ranges::copy(json, out_buf);
+        out_buf[json.size()] = '\0';
+        return ok ? 0 : -2;
     }
 
     auto feature_list_literal() -> char const* {
@@ -238,19 +260,12 @@ extern "C" {
                 write_c_buf("input_text must not be null", err_buf, err_cap);
                 return -1;
             }
-            provider::ConvertOptions opts{};
-            std::string_view fmt = format ? std::string_view(format) : std::string_view("auto");
-            if (fmt == "auto" || fmt.empty()) opts.format = provider::ProviderFormat::auto_detect;
-            else if (fmt == "clash" || fmt == "clash-yaml") opts.format = provider::ProviderFormat::clash_yaml;
-            else if (fmt == "singbox" || fmt == "sing-box" || fmt == "singbox-json")
-                opts.format = provider::ProviderFormat::singbox_json;
-            else if (fmt == "uri" || fmt == "uri-list") opts.format = provider::ProviderFormat::uri_list;
-            else if (fmt == "base64") opts.format = provider::ProviderFormat::base64_uri;
-            else if (fmt == "sip008") opts.format = provider::ProviderFormat::sip008_json;
-            else {
+            auto parsed_fmt = parse_provider_format(format);
+            if (!parsed_fmt) {
                 write_c_buf("unsupported config format", err_buf, err_cap);
                 return -1;
             }
+            provider::ConvertOptions opts{.format = *parsed_fmt};
             auto res = provider::convert_config_to_kdl(input_text, opts);
             if (!res) {
                 write_c_buf(res.error(), err_buf, err_cap);
@@ -325,17 +340,14 @@ extern "C" {
             }
             reasons_json.push_back(']');
             auto json = std::format(
-                "{{\"version\":\"0.1.0\",\"os\":\"{}\",\"arch\":\"{}\",\"running\":{},\"protect_fd\":{},\"tun_bridge\":{},\"features\":\"{}\","
+                "{{\"version\":\"0.1.0\",\"os\":\"{}\",\"arch\":\"{}\",\"backend\":\"{}\",\"running\":{},\"protect_fd\":{},\"tun_bridge\":{},\"features\":\"{}\","
                 "\"restart_required\":{},\"restart_reasons\":{},\"components\":{{\"listeners\":{{\"state\":\"{}\",\"healthy\":{},\"count\":{}}},"
                 "\"dns\":{{\"state\":\"{}\",\"healthy\":{}}},\"tun\":{{\"state\":\"{}\",\"healthy\":{}}}}}}}",
-                os, arch, running ? "true" : "false",
-                platform::has_protect_fd_callback() ? "true" : "false",
-                platform::global_tun_bridge() ? "true" : "false",
-                feature_list_literal(),
-                h.restart_required ? "true" : "false", reasons_json,
+                os, arch, corosio::runtime_backend_name(), running ? "true" : "false",
+                platform::has_protect_fd_callback() ? "true" : "false", platform::global_tun_bridge() ? "true" : "false",
+                feature_list_literal(), h.restart_required ? "true" : "false", reasons_json,
                 h.listeners_state, h.listeners_healthy ? "true" : "false", h.listeners_count,
-                h.dns_state, h.dns_healthy ? "true" : "false",
-                h.tun_state, h.tun_healthy ? "true" : "false");
+                h.dns_state, h.dns_healthy ? "true" : "false", h.tun_state, h.tun_healthy ? "true" : "false");
             if (out_len) *out_len = json.size();
             if (!out_buf || out_cap <= json.size()) return -4;
             std::ranges::copy(json, out_buf);
@@ -346,53 +358,85 @@ extern "C" {
         }
     }
 
-    int nexus_core_compose_workspace(
-        const char* workspace_json,
-        const char* host_json,
-        const char* secrets_dir,
-        const char* active_profile_id,
-        char* out_buf, size_t out_cap, size_t* out_len,
-        char* err_buf, size_t err_cap) {
+    int nexus_core_compose_workspace(const char* workspace_json, const char* host_json,
+        const char* secrets_dir, const char* active_profile_id,
+        char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) {
         try {
             if (out_len) *out_len = 0;
             write_c_buf({}, err_buf, err_cap);
-            if (!workspace_json || !host_json) {
-                write_c_buf("workspace_json and host_json must not be null", err_buf, err_cap);
-                return -1;
-            }
+            if (!workspace_json || !host_json) { write_c_buf("workspace_json and host_json must not be null", err_buf, err_cap); return -1; }
             provider::WorkspaceComposeOptions opts{
                 .secrets_dir = secrets_dir ? std::string(secrets_dir) : std::string{},
                 .active_profile_id = active_profile_id ? std::string(active_profile_id) : std::string{},
             };
             auto res = provider::compose_workspace(workspace_json, host_json, opts);
-            auto json = provider::serialize_compose_result_json(res);
-            if (!res.ok && !res.errors.empty()) write_c_buf(res.errors.front(), err_buf, err_cap);
-            if (out_len) *out_len = json.size();
-            if (!out_buf || out_cap <= json.size()) return -4;
-            std::ranges::copy(json, out_buf);
-            out_buf[json.size()] = '\0';
-            return res.ok ? 0 : -2;
-        } catch (...) {
-            write_c_buf("internal error", err_buf, err_cap);
-            return -2;
-        }
+            return write_json_result(res.ok, res.errors, provider::serialize_compose_result_json(res),
+                out_buf, out_cap, out_len, err_buf, err_cap);
+        } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
     }
 
-    int nexus_core_workspace_export_share(
-        const char* workspace_json,
-        const char* profile_ids_csv,
-        char* out_buf, size_t out_cap, size_t* out_len,
-        char* err_buf, size_t err_cap) {
+    int nexus_core_workspace_upgrade(const char* workspace_json, const char* active_profile_id,
+        char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) {
         try {
             if (out_len) *out_len = 0;
             write_c_buf({}, err_buf, err_cap);
-            if (!workspace_json || !profile_ids_csv) {
-                write_c_buf("workspace_json and profile_ids_csv must not be null", err_buf, err_cap);
+            if (!workspace_json) { write_c_buf("workspace_json must not be null", err_buf, err_cap); return -1; }
+            auto res = provider::upgrade_workspace_json(
+                workspace_json, active_profile_id ? std::string_view(active_profile_id) : std::string_view{});
+            return write_json_result(res.ok, res.errors, provider::serialize_upgrade_result_json(res),
+                out_buf, out_cap, out_len, err_buf, err_cap);
+        } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
+    }
+
+    int nexus_core_workspace_refresh_subscription(const char* workspace_json, const char* subscription_id,
+        const char* payload_text, const char* format, long long now_ms,
+        char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) {
+        try {
+            if (out_len) *out_len = 0;
+            write_c_buf({}, err_buf, err_cap);
+            if (!workspace_json || !subscription_id || !payload_text) {
+                write_c_buf("workspace_json, subscription_id, and payload_text must not be null", err_buf, err_cap);
                 return -1;
             }
+            auto parsed_fmt = parse_provider_format(format);
+            if (!parsed_fmt) { write_c_buf("unsupported config format", err_buf, err_cap); return -1; }
+            provider::WorkspaceRefreshOptions opts{
+                .subscription_id = subscription_id,
+                .format = *parsed_fmt,
+                .now_ms = static_cast<std::int64_t>(now_ms),
+            };
+            auto res = provider::refresh_workspace_subscription(workspace_json, payload_text, opts);
+            return write_json_result(res.ok, res.errors, provider::serialize_refresh_result_json(res),
+                out_buf, out_cap, out_len, err_buf, err_cap);
+        } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
+    }
+
+    int nexus_core_compose_raw_kdl_override(const char* raw_kdl, const char* host_json,
+        const char* workspace_json, int untrusted, int override_dns,
+        char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) {
+        try {
+            if (out_len) *out_len = 0;
+            write_c_buf({}, err_buf, err_cap);
+            if (!raw_kdl || !host_json) { write_c_buf("raw_kdl and host_json must not be null", err_buf, err_cap); return -1; }
+            provider::WorkspaceComposeOptions opts{
+                .untrusted_raw_kdl = (untrusted != 0),
+                .override_dns = (override_dns != 0),
+            };
+            auto res = provider::compose_raw_kdl_override(
+                raw_kdl, host_json, opts, workspace_json ? std::string_view(workspace_json) : std::string_view{});
+            return write_json_result(res.ok, res.errors, provider::serialize_compose_result_json(res),
+                out_buf, out_cap, out_len, err_buf, err_cap);
+        } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
+    }
+
+    int nexus_core_workspace_export_share(const char* workspace_json, const char* profile_ids_csv,
+        char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) {
+        try {
+            if (out_len) *out_len = 0;
+            write_c_buf({}, err_buf, err_cap);
+            if (!workspace_json || !profile_ids_csv) { write_c_buf("workspace_json and profile_ids_csv must not be null", err_buf, err_cap); return -1; }
             std::vector<std::string> ids;
-            std::string_view rest(profile_ids_csv);
-            while (!rest.empty()) {
+            for (std::string_view rest(profile_ids_csv); !rest.empty();) {
                 auto c = rest.find(',');
                 auto tok = rest.substr(0, c);
                 while (!tok.empty() && std::isspace(static_cast<unsigned char>(tok.front()))) tok.remove_prefix(1);
@@ -402,96 +446,48 @@ extern "C" {
                 rest.remove_prefix(c + 1);
             }
             auto res = provider::export_workspace_share(workspace_json, ids);
-            auto json = provider::serialize_share_export_result_json(res);
-            if (!res.ok && !res.errors.empty()) write_c_buf(res.errors.front(), err_buf, err_cap);
-            if (out_len) *out_len = json.size();
-            if (!out_buf || out_cap <= json.size()) return -4;
-            std::ranges::copy(json, out_buf);
-            out_buf[json.size()] = '\0';
-            return res.ok ? 0 : -2;
-        } catch (...) {
-            write_c_buf("internal error", err_buf, err_cap);
-            return -2;
-        }
+            return write_json_result(res.ok, res.errors, provider::serialize_share_export_result_json(res),
+                out_buf, out_cap, out_len, err_buf, err_cap);
+        } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
     }
 
-    int nexus_core_workspace_import_share(
-        const char* workspace_json,
-        const char* share_uri,
-        const char* subscription_id,
-        char* out_buf, size_t out_cap, size_t* out_len,
+    int nexus_core_workspace_import_share(const char* workspace_json, const char* share_uri,
+        const char* subscription_id, char* out_buf, size_t out_cap, size_t* out_len,
         char* err_buf, size_t err_cap) {
         try {
             if (out_len) *out_len = 0;
             write_c_buf({}, err_buf, err_cap);
-            if (!workspace_json || !share_uri) {
-                write_c_buf("workspace_json and share_uri must not be null", err_buf, err_cap);
-                return -1;
-            }
-            auto res = provider::import_workspace_share(workspace_json, share_uri, subscription_id ? std::string_view(subscription_id) : std::string_view{});
-            auto json = provider::serialize_share_import_result_json(res);
-            if (!res.ok && !res.errors.empty()) write_c_buf(res.errors.front(), err_buf, err_cap);
-            if (out_len) *out_len = json.size();
-            if (!out_buf || out_cap <= json.size()) return -4;
-            std::ranges::copy(json, out_buf);
-            out_buf[json.size()] = '\0';
-            return res.ok ? 0 : -2;
-        } catch (...) {
-            write_c_buf("internal error", err_buf, err_cap);
-            return -2;
-        }
+            if (!workspace_json || !share_uri) { write_c_buf("workspace_json and share_uri must not be null", err_buf, err_cap); return -1; }
+            auto res = provider::import_workspace_share(
+                workspace_json, share_uri, subscription_id ? std::string_view(subscription_id) : std::string_view{});
+            return write_json_result(res.ok, res.errors, provider::serialize_share_import_result_json(res),
+                out_buf, out_cap, out_len, err_buf, err_cap);
+        } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
     }
 
-    int nexus_core_workspace_seal_sync(
-        const char* workspace_json,
-        const char* passphrase,
-        const char* device_label,
-        char* out_buf, size_t out_cap, size_t* out_len,
+    int nexus_core_workspace_seal_sync(const char* workspace_json, const char* passphrase,
+        const char* device_label, char* out_buf, size_t out_cap, size_t* out_len,
         char* err_buf, size_t err_cap) {
         try {
             if (out_len) *out_len = 0;
             write_c_buf({}, err_buf, err_cap);
-            if (!workspace_json || !passphrase) {
-                write_c_buf("workspace_json and passphrase must not be null", err_buf, err_cap);
-                return -1;
-            }
-            auto res = provider::seal_workspace_sync(workspace_json, passphrase, device_label ? std::string_view(device_label) : std::string_view{});
-            auto json = provider::serialize_sync_seal_result_json(res);
-            if (!res.ok && !res.errors.empty()) write_c_buf(res.errors.front(), err_buf, err_cap);
-            if (out_len) *out_len = json.size();
-            if (!out_buf || out_cap <= json.size()) return -4;
-            std::ranges::copy(json, out_buf);
-            out_buf[json.size()] = '\0';
-            return res.ok ? 0 : -2;
-        } catch (...) {
-            write_c_buf("internal error", err_buf, err_cap);
-            return -2;
-        }
+            if (!workspace_json || !passphrase) { write_c_buf("workspace_json and passphrase must not be null", err_buf, err_cap); return -1; }
+            auto res = provider::seal_workspace_sync(
+                workspace_json, passphrase, device_label ? std::string_view(device_label) : std::string_view{});
+            return write_json_result(res.ok, res.errors, provider::serialize_sync_seal_result_json(res),
+                out_buf, out_cap, out_len, err_buf, err_cap);
+        } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
     }
 
-    int nexus_core_workspace_open_sync(
-        const char* envelope_json,
-        const char* passphrase,
-        char* out_buf, size_t out_cap, size_t* out_len,
-        char* err_buf, size_t err_cap) {
+    int nexus_core_workspace_open_sync(const char* envelope_json, const char* passphrase,
+        char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) {
         try {
             if (out_len) *out_len = 0;
             write_c_buf({}, err_buf, err_cap);
-            if (!envelope_json || !passphrase) {
-                write_c_buf("envelope_json and passphrase must not be null", err_buf, err_cap);
-                return -1;
-            }
+            if (!envelope_json || !passphrase) { write_c_buf("envelope_json and passphrase must not be null", err_buf, err_cap); return -1; }
             auto res = provider::open_workspace_sync(envelope_json, passphrase);
-            auto json = provider::serialize_sync_open_result_json(res);
-            if (!res.ok && !res.errors.empty()) write_c_buf(res.errors.front(), err_buf, err_cap);
-            if (out_len) *out_len = json.size();
-            if (!out_buf || out_cap <= json.size()) return -4;
-            std::ranges::copy(json, out_buf);
-            out_buf[json.size()] = '\0';
-            return res.ok ? 0 : -2;
-        } catch (...) {
-            write_c_buf("internal error", err_buf, err_cap);
-            return -2;
-        }
+            return write_json_result(res.ok, res.errors, provider::serialize_sync_open_result_json(res),
+                out_buf, out_cap, out_len, err_buf, err_cap);
+        } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
     }
 }

@@ -36,6 +36,7 @@ export namespace control_api {
         std::optional<std::uint32_t> ewma_ms;
         std::optional<std::uint16_t> last_status;
         bool breaker_open = false;
+        std::string display_name;
     };
 
     struct GroupMetric {
@@ -44,6 +45,8 @@ export namespace control_api {
         std::string selected;
         bool manual_override = false;
         std::vector<GroupMemberMetric> members;
+        std::string display_name;
+        std::string selected_display_name;
     };
 
     struct ConnectionMetric {
@@ -64,6 +67,7 @@ export namespace control_api {
         std::optional<std::uint32_t> source_uid;
         std::uint64_t duration_ms = 0;
         bool can_close = false;
+        std::string outbound_display_name;
     };
 
     struct RuleMetric {
@@ -72,6 +76,7 @@ export namespace control_api {
         std::string action;
         std::string target;
         std::string summary;
+        std::string target_display_name;
     };
 
     struct ComponentHealth {
@@ -108,6 +113,7 @@ export namespace control_api {
         std::vector<RuleMetric> rules;
         std::string route_mode = "rule";
         std::string global_outbound;
+        std::string global_outbound_display_name;
         RuntimeComponents components{};
         ReloadSummary reload{};
     };

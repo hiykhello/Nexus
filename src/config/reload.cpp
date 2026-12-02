@@ -151,14 +151,20 @@ namespace config {
     namespace {
         auto strip_reload_base(auto& doc) -> void {
             std::erase_if(doc, [](auto const& node) { return node.name == "log"; });
-            auto remove_selection = [](Node& outbound) {
+            auto strip_outbound = [](Node& outbound) {
+                if (outbound.name != "outbound") return;
+                std::erase_if(outbound.properties, [](auto const& kv) { return kv.first == "display-name"; });
                 auto type = text_property(outbound, "type");
-                if (outbound.name == "outbound" && type && *type == "selector")
-                    std::erase_if(outbound.children, [](auto const& field) { return field.name == "selected"; });
+                bool is_sel = type && *type == "selector";
+                std::erase_if(outbound.children, [is_sel](auto const& field) {
+                    return field.name == "display-name" || (is_sel && field.name == "selected");
+                });
             };
             for (auto& node : doc) {
                 if (node.name == "outbounds")
-                    for (auto& child : node.children) remove_selection(child);
+                    for (auto& child : node.children) strip_outbound(child);
+                else if (node.name == "outbound")
+                    strip_outbound(node);
             }
         }
         auto strip_dns_policy_scope(auto& doc) -> void {

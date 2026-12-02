@@ -178,6 +178,7 @@ namespace config {
         if (running.selectors.size()!=requested.selectors.size())
             return std::unexpected("selector definitions require restart");
         auto next=running;
+        next.outbound_display_names=requested.outbound_display_names;
         for (auto& selector : next.selectors) {
             auto const* wanted=find_selector(requested,selector.name);
             if (!wanted || wanted->members!=selector.members ||
@@ -208,6 +209,8 @@ namespace config {
         auto lookup=[&](std::string_view name) {return *outbound_index(next,direct,block,name);};
         next.default_outbound=lookup(next.default_outbound_name);
         if (next.default_outbound==1) return std::unexpected("default-outbound cannot select block");
+        if (!next.global_outbound_name.empty() && lookup(next.global_outbound_name)==1)
+            return std::unexpected("global-outbound cannot select block");
         if (next.ordered_tcp)
             for (auto& rule : next.ordered_tcp->rules)
                 if (rule.outbound_name) rule.outbound=lookup(*rule.outbound_name);

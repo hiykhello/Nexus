@@ -31,15 +31,47 @@ import crypto;
 import std;
 
 namespace tls {
-    namespace {
-        auto parse_trust_bundle_impl(std::string_view pem, bool skip_duplicates)
-            -> std::expected<std::vector<std::vector<std::uint8_t>>, TrustBundleError> {
+    TrustAnchors::TrustAnchors(std::vector<std::vector<std::uint8_t>> certs)
+        : certificates(std::move(certs)) {
+        views.reserve(certificates.size());
+        bool ok = !certificates.empty() && certificates.size() <= 1024;
+        std::size_t sum = 0;
+        for (auto const& cert : certificates) {
+            views.emplace_back(cert);
+            if (cert.empty() || cert.size() > 1048576 || cert.size() > 4194304 - sum) ok = false;
+            else sum += cert.size();
+        }
+        total_bytes = sum;
+        valid_limits = ok;
+    }
+
+    auto make_shared_trust_anchors(std::vector<std::vector<std::uint8_t>> certificates) -> SharedTrustAnchors {
+        return std::make_shared<TrustAnchors const>(std::move(certificates));
+    }
+
+    auto make_shared_trust_anchors(std::span<std::span<std::uint8_t const> const> certificates) -> SharedTrustAnchors {
+        std::vector<std::vector<std::uint8_t>> copies;
+        copies.reserve(certificates.size());
+        for (auto cert : certificates) copies.emplace_back(cert.begin(), cert.end());
+        return std::make_shared<TrustAnchors const>(std::move(copies));
+    }
+
+    auto trust_anchor_views(SharedTrustAnchors const& anchors) noexcept -> std::span<std::span<std::uint8_t const> const> {
+        return anchors ? std::span<std::span<std::uint8_t const> const>(anchors->views)
+                       : std::span<std::span<std::uint8_t const> const>{};
+    }
+
+    namespace detail {
+        auto parse_trust_bundle_raw(std::string_view pem, bool skip_duplicates)
+            -> std::expected<ParsedTrustBundle, TrustBundleError> {
             constexpr std::size_t max_bytes=4194304, max_cert=1048576, max_count=1024;
             constexpr std::string_view begin="-----BEGIN CERTIFICATE-----", end="-----END CERTIFICATE-----";
             if (pem.empty()) return std::unexpected(TrustBundleError::invalid_input);
             if (pem.size()>max_bytes) return std::unexpected(TrustBundleError::limit_exceeded);
             auto whitespace=[](char c) { return c==' ' || c=='\t' || c=='\r' || c=='\n'; };
-            std::vector<std::vector<std::uint8_t>> result; std::size_t total=0;
+            ParsedTrustBundle out;
+            auto& result = out.certificates;
+            std::size_t total=0;
             while (true) {
                 while (true) {
                     while (!pem.empty() && whitespace(pem.front())) pem.remove_prefix(1);
@@ -74,190 +106,146 @@ namespace tls {
                 if (i2d_X509(cert.get(),&cursor)!=size) return std::unexpected(TrustBundleError::invalid_certificate);
                 if (std::ranges::find(result,der)!=result.end()) {
                     if (!skip_duplicates) return std::unexpected(TrustBundleError::invalid_certificate);
+                    out.had_duplicates = true;
                 } else {
                     total+=der.size(); result.push_back(std::move(der));
                 }
                 pem.remove_prefix(block.size());
             }
             if (result.empty()) return std::unexpected(TrustBundleError::invalid_input);
-            return result;
+            return out;
         }
 
-        auto load_trust_bundle_impl(std::string_view path, bool skip_duplicates)
-            -> std::expected<std::vector<std::vector<std::uint8_t>>, TrustBundleError> {
-            constexpr std::size_t max_bytes=4194304;
-            if (path.empty() || path.find('\0')!=std::string_view::npos) return std::unexpected(TrustBundleError::invalid_input);
+        auto load_os_system_trust_bundle_raw() -> std::expected<std::vector<std::vector<std::uint8_t>>, TrustBundleError> {
 #ifdef _WIN32
-            (void)skip_duplicates;
-            (void)max_bytes;
+            constexpr std::size_t max_bytes = 4194304, max_count = 1024;
+            HCERTSTORE store = ::CertOpenSystemStoreW(0, L"ROOT");
+            if (!store) return std::unexpected(TrustBundleError::io_error);
+            std::vector<std::vector<std::uint8_t>> result;
+            std::size_t total = 0;
+            PCCERT_CONTEXT ctx = nullptr;
+            while ((ctx = ::CertEnumCertificatesInStore(store, ctx)) != nullptr) {
+                if (!ctx->pbCertEncoded || !ctx->cbCertEncoded) continue;
+                if (result.size() >= max_count || ctx->cbCertEncoded > max_bytes - total) break;
+                std::vector<std::uint8_t> der(ctx->pbCertEncoded, ctx->pbCertEncoded + ctx->cbCertEncoded);
+                if (std::ranges::find(result, der) == result.end()) {
+                    total += der.size();
+                    result.push_back(std::move(der));
+                }
+            }
+            ::CertCloseStore(store, 0);
+            if (result.empty()) return std::unexpected(TrustBundleError::io_error);
+            return result;
+#elif defined(__APPLE__) && TARGET_OS_OSX
+            constexpr std::size_t max_bytes = 4194304, max_count = 1024;
+            struct CfDeleter {
+                auto operator()(CFTypeRef ref) const noexcept -> void { if (ref) CFRelease(ref); }
+            };
+            using CfArray = std::unique_ptr<std::remove_pointer_t<CFArrayRef>, CfDeleter>;
+            using CfData = std::unique_ptr<std::remove_pointer_t<CFDataRef>, CfDeleter>;
+            using CfDict = std::unique_ptr<std::remove_pointer_t<CFDictionaryRef>, CfDeleter>;
+            enum class TrustDecision : std::uint8_t { none, trusted, denied, restricted };
+            auto domain_decision = [](SecCertificateRef cert, SecTrustSettingsDomain domain) noexcept -> TrustDecision {
+                CFArrayRef raw_settings = nullptr;
+                if (SecTrustSettingsCopyTrustSettings(cert, domain, &raw_settings) != errSecSuccess || !raw_settings)
+                    return TrustDecision::none;
+                CfArray settings(raw_settings);
+                auto const count = CFArrayGetCount(settings.get());
+                if (count == 0) return TrustDecision::trusted;
+                bool trusted = false;
+                for (CFIndex i = 0; i < count; ++i) {
+                    auto const* entry = CFArrayGetValueAtIndex(settings.get(), i);
+                    if (!entry || CFGetTypeID(entry) != CFDictionaryGetTypeID()) continue;
+                    auto dict = static_cast<CFDictionaryRef>(entry);
+                    if (CFDictionaryGetValue(dict, kSecTrustSettingsPolicyString) != nullptr ||
+                        CFDictionaryGetValue(dict, kSecTrustSettingsAllowedError) != nullptr)
+                        continue;
+                    if (auto const* policy_val = CFDictionaryGetValue(dict, kSecTrustSettingsPolicy)) {
+                        if (CFGetTypeID(policy_val) != SecPolicyGetTypeID()) continue;
+                        auto policy = static_cast<SecPolicyRef>(const_cast<void*>(policy_val));
+                        CfDict props(SecPolicyCopyProperties(policy));
+                        if (!props || CFDictionaryGetValue(props.get(), kSecPolicyName) != nullptr) continue;
+                        if (auto const* client = CFDictionaryGetValue(props.get(), kSecPolicyClient); client && CFEqual(client, kCFBooleanTrue)) continue;
+                        auto const* oid = CFDictionaryGetValue(props.get(), kSecPolicyOid);
+                        if (!oid || !CFEqual(oid, kSecPolicyAppleSSL)) continue;
+                    }
+                    auto const* val = CFDictionaryGetValue(dict, kSecTrustSettingsResult);
+                    if (!val) {
+                        trusted = true;
+                        continue;
+                    }
+                    if (CFGetTypeID(val) != CFNumberGetTypeID()) continue;
+                    std::int32_t res = 0;
+                    if (!CFNumberGetValue(static_cast<CFNumberRef>(val), kCFNumberSInt32Type, &res) || res < 0) continue;
+                    auto const ures = static_cast<std::uint32_t>(res);
+                    if (ures == kSecTrustSettingsResultDeny) return TrustDecision::denied;
+                    if (ures == kSecTrustSettingsResultTrustRoot || ures == kSecTrustSettingsResultTrustAsRoot)
+                        trusted = true;
+                }
+                return trusted ? TrustDecision::trusted : TrustDecision::restricted;
+            };
+            std::vector<std::vector<std::uint8_t>> result;
+            std::size_t total = 0;
+            auto append_cert = [&](SecCertificateRef cert) {
+                if (!cert || result.size() >= max_count) return;
+                CfData data(SecCertificateCopyData(cert));
+                if (!data) return;
+                auto const len = CFDataGetLength(data.get());
+                auto const* ptr = reinterpret_cast<std::uint8_t const*>(CFDataGetBytePtr(data.get()));
+                if (!ptr || len <= 0 || static_cast<std::size_t>(len) > max_bytes - total) return;
+                std::vector<std::uint8_t> der(ptr, ptr + static_cast<std::size_t>(len));
+                if (std::ranges::find(result, der) == result.end()) {
+                    total += der.size();
+                    result.push_back(std::move(der));
+                }
+            };
+            auto as_cert = [](void const* item) noexcept -> SecCertificateRef {
+                if (!item || CFGetTypeID(item) != SecCertificateGetTypeID()) return nullptr;
+                return static_cast<SecCertificateRef>(const_cast<void*>(item));
+            };
+            for (SecTrustSettingsDomain domain : {kSecTrustSettingsDomainUser, kSecTrustSettingsDomainAdmin}) {
+                CFArrayRef raw_certs = nullptr;
+                if (SecTrustSettingsCopyCertificates(domain, &raw_certs) != errSecSuccess || !raw_certs) continue;
+                CfArray certs(raw_certs);
+                auto const count = CFArrayGetCount(certs.get());
+                for (CFIndex i = 0; i < count; ++i) {
+                    auto cert = as_cert(CFArrayGetValueAtIndex(certs.get(), i));
+                    if (!cert) continue;
+                    if (domain == kSecTrustSettingsDomainAdmin &&
+                        domain_decision(cert, kSecTrustSettingsDomainUser) == TrustDecision::denied) continue;
+                    if (domain_decision(cert, domain) == TrustDecision::trusted) append_cert(cert);
+                }
+            }
+            CFArrayRef raw_anchors = nullptr;
+            if (SecTrustCopyAnchorCertificates(&raw_anchors) == errSecSuccess && raw_anchors) {
+                CfArray anchors(raw_anchors);
+                auto const count = CFArrayGetCount(anchors.get());
+                for (CFIndex i = 0; i < count; ++i) {
+                    auto cert = as_cert(CFArrayGetValueAtIndex(anchors.get(), i));
+                    if (!cert) continue;
+                    auto const user = domain_decision(cert, kSecTrustSettingsDomainUser);
+                    if (user == TrustDecision::denied) continue;
+                    if (user == TrustDecision::trusted) { append_cert(cert); continue; }
+                    auto const admin = domain_decision(cert, kSecTrustSettingsDomainAdmin);
+                    if (admin == TrustDecision::denied) continue;
+                    if (admin == TrustDecision::trusted) { append_cert(cert); continue; }
+                    auto const sys = domain_decision(cert, kSecTrustSettingsDomainSystem);
+                    if (sys == TrustDecision::denied || sys == TrustDecision::restricted) continue;
+                    append_cert(cert);
+                }
+            }
+            if (!result.empty()) return result;
             return std::unexpected(TrustBundleError::io_error);
 #else
-            std::string name(path); int fd=::open(name.c_str(),O_RDONLY|O_CLOEXEC|O_NONBLOCK);
-            if (fd<0) return std::unexpected(TrustBundleError::io_error);
-            struct Fd { int value; ~Fd() { ::close(value); } } guard{fd};
-            struct stat st{}; if (::fstat(fd,&st)!=0 || !S_ISREG(st.st_mode)) return std::unexpected(TrustBundleError::io_error);
-            std::string bytes; std::array<char,8192> chunk{};
-            while (true) {
-                auto n=::read(fd,chunk.data(),chunk.size());
-                if (n<0 && errno==EINTR) continue;
-                if (n<0) return std::unexpected(TrustBundleError::io_error);
-                if (!n) break;
-                if (static_cast<std::size_t>(n)>max_bytes-bytes.size()) return std::unexpected(TrustBundleError::limit_exceeded);
-                bytes.append(chunk.data(),static_cast<std::size_t>(n));
-            }
-            return parse_trust_bundle_impl(bytes, skip_duplicates);
+            return std::unexpected(TrustBundleError::io_error);
 #endif
         }
     }
 
     auto parse_trust_bundle(std::string_view pem) -> std::expected<std::vector<std::vector<std::uint8_t>>, TrustBundleError> {
-        return parse_trust_bundle_impl(pem, false);
-    }
-    auto load_trust_bundle(std::string_view path) -> std::expected<std::vector<std::vector<std::uint8_t>>, TrustBundleError> {
-        return load_trust_bundle_impl(path, false);
-    }
-    auto load_system_trust_bundle() -> std::expected<std::vector<std::vector<std::uint8_t>>, TrustBundleError> {
-#ifdef _WIN32
-        constexpr std::size_t max_bytes = 4194304, max_count = 1024;
-        HCERTSTORE store = ::CertOpenSystemStoreW(0, L"ROOT");
-        if (!store) return std::unexpected(TrustBundleError::io_error);
-        std::vector<std::vector<std::uint8_t>> result;
-        std::size_t total = 0;
-        PCCERT_CONTEXT ctx = nullptr;
-        while ((ctx = ::CertEnumCertificatesInStore(store, ctx)) != nullptr) {
-            if (!ctx->pbCertEncoded || !ctx->cbCertEncoded) continue;
-            if (result.size() >= max_count || ctx->cbCertEncoded > max_bytes - total) break;
-            std::vector<std::uint8_t> der(ctx->pbCertEncoded, ctx->pbCertEncoded + ctx->cbCertEncoded);
-            if (std::ranges::find(result, der) == result.end()) {
-                total += der.size();
-                result.push_back(std::move(der));
-            }
-        }
-        ::CertCloseStore(store, 0);
-        if (result.empty()) return std::unexpected(TrustBundleError::io_error);
-        return result;
-#elif defined(__APPLE__)
-        if (char const* env = std::getenv("SSL_CERT_FILE"); env && env[0] == '/') {
-            if (auto loaded = load_trust_bundle_impl(env, true); loaded && !loaded->empty()) return loaded;
-        }
-#if TARGET_OS_OSX
-        constexpr std::size_t max_bytes = 4194304, max_count = 1024;
-        struct CfDeleter {
-            auto operator()(CFTypeRef ref) const noexcept -> void { if (ref) CFRelease(ref); }
-        };
-        using CfArray = std::unique_ptr<std::remove_pointer_t<CFArrayRef>, CfDeleter>;
-        using CfData = std::unique_ptr<std::remove_pointer_t<CFDataRef>, CfDeleter>;
-        using CfDict = std::unique_ptr<std::remove_pointer_t<CFDictionaryRef>, CfDeleter>;
-        enum class TrustDecision : std::uint8_t { none, trusted, denied, restricted };
-        auto domain_decision = [](SecCertificateRef cert, SecTrustSettingsDomain domain) noexcept -> TrustDecision {
-            CFArrayRef raw_settings = nullptr;
-            if (SecTrustSettingsCopyTrustSettings(cert, domain, &raw_settings) != errSecSuccess || !raw_settings)
-                return TrustDecision::none;
-            CfArray settings(raw_settings);
-            auto const count = CFArrayGetCount(settings.get());
-            if (count == 0) return TrustDecision::trusted;
-            bool trusted = false;
-            for (CFIndex i = 0; i < count; ++i) {
-                auto const* entry = CFArrayGetValueAtIndex(settings.get(), i);
-                if (!entry || CFGetTypeID(entry) != CFDictionaryGetTypeID()) continue;
-                auto dict = static_cast<CFDictionaryRef>(entry);
-                if (CFDictionaryGetValue(dict, kSecTrustSettingsPolicyString) != nullptr ||
-                    CFDictionaryGetValue(dict, kSecTrustSettingsAllowedError) != nullptr)
-                    continue;
-                if (auto const* policy_val = CFDictionaryGetValue(dict, kSecTrustSettingsPolicy)) {
-                    if (CFGetTypeID(policy_val) != SecPolicyGetTypeID()) continue;
-                    auto policy = static_cast<SecPolicyRef>(const_cast<void*>(policy_val));
-                    CfDict props(SecPolicyCopyProperties(policy));
-                    if (!props || CFDictionaryGetValue(props.get(), kSecPolicyName) != nullptr) continue;
-                    if (auto const* client = CFDictionaryGetValue(props.get(), kSecPolicyClient); client && CFEqual(client, kCFBooleanTrue)) continue;
-                    auto const* oid = CFDictionaryGetValue(props.get(), kSecPolicyOid);
-                    if (!oid || !CFEqual(oid, kSecPolicyAppleSSL)) continue;
-                }
-                auto const* val = CFDictionaryGetValue(dict, kSecTrustSettingsResult);
-                if (!val) {
-                    trusted = true;
-                    continue;
-                }
-                if (CFGetTypeID(val) != CFNumberGetTypeID()) continue;
-                std::int32_t res = 0;
-                if (!CFNumberGetValue(static_cast<CFNumberRef>(val), kCFNumberSInt32Type, &res) || res < 0) continue;
-                auto const ures = static_cast<std::uint32_t>(res);
-                if (ures == kSecTrustSettingsResultDeny) return TrustDecision::denied;
-                if (ures == kSecTrustSettingsResultTrustRoot || ures == kSecTrustSettingsResultTrustAsRoot)
-                    trusted = true;
-            }
-            return trusted ? TrustDecision::trusted : TrustDecision::restricted;
-        };
-        std::vector<std::vector<std::uint8_t>> result;
-        std::size_t total = 0;
-        auto append_cert = [&](SecCertificateRef cert) {
-            if (!cert || result.size() >= max_count) return;
-            CfData data(SecCertificateCopyData(cert));
-            if (!data) return;
-            auto const len = CFDataGetLength(data.get());
-            auto const* ptr = reinterpret_cast<std::uint8_t const*>(CFDataGetBytePtr(data.get()));
-            if (!ptr || len <= 0 || static_cast<std::size_t>(len) > max_bytes - total) return;
-            std::vector<std::uint8_t> der(ptr, ptr + static_cast<std::size_t>(len));
-            if (std::ranges::find(result, der) == result.end()) {
-                total += der.size();
-                result.push_back(std::move(der));
-            }
-        };
-        auto as_cert = [](void const* item) noexcept -> SecCertificateRef {
-            if (!item || CFGetTypeID(item) != SecCertificateGetTypeID()) return nullptr;
-            return static_cast<SecCertificateRef>(const_cast<void*>(item));
-        };
-        for (SecTrustSettingsDomain domain : {kSecTrustSettingsDomainUser, kSecTrustSettingsDomainAdmin}) {
-            CFArrayRef raw_certs = nullptr;
-            if (SecTrustSettingsCopyCertificates(domain, &raw_certs) != errSecSuccess || !raw_certs) continue;
-            CfArray certs(raw_certs);
-            auto const count = CFArrayGetCount(certs.get());
-            for (CFIndex i = 0; i < count; ++i) {
-                auto cert = as_cert(CFArrayGetValueAtIndex(certs.get(), i));
-                if (!cert) continue;
-                if (domain == kSecTrustSettingsDomainAdmin &&
-                    domain_decision(cert, kSecTrustSettingsDomainUser) == TrustDecision::denied) continue;
-                if (domain_decision(cert, domain) == TrustDecision::trusted) append_cert(cert);
-            }
-        }
-        CFArrayRef raw_anchors = nullptr;
-        if (SecTrustCopyAnchorCertificates(&raw_anchors) == errSecSuccess && raw_anchors) {
-            CfArray anchors(raw_anchors);
-            auto const count = CFArrayGetCount(anchors.get());
-            for (CFIndex i = 0; i < count; ++i) {
-                auto cert = as_cert(CFArrayGetValueAtIndex(anchors.get(), i));
-                if (!cert) continue;
-                auto const user = domain_decision(cert, kSecTrustSettingsDomainUser);
-                if (user == TrustDecision::denied) continue;
-                if (user == TrustDecision::trusted) { append_cert(cert); continue; }
-                auto const admin = domain_decision(cert, kSecTrustSettingsDomainAdmin);
-                if (admin == TrustDecision::denied) continue;
-                if (admin == TrustDecision::trusted) { append_cert(cert); continue; }
-                auto const sys = domain_decision(cert, kSecTrustSettingsDomainSystem);
-                if (sys == TrustDecision::denied || sys == TrustDecision::restricted) continue;
-                append_cert(cert);
-            }
-        }
-        if (!result.empty()) return result;
-#endif
-        if (auto loaded = load_trust_bundle_impl("/etc/ssl/cert.pem", true); loaded && !loaded->empty()) return loaded;
-        return std::unexpected(TrustBundleError::io_error);
-#else
-        if (char const* env = std::getenv("SSL_CERT_FILE"); env && env[0] == '/') {
-            if (auto loaded = load_trust_bundle_impl(env, true)) return loaded;
-        }
-        constexpr std::array<std::string_view, 5> kCandidates{
-            "/etc/ssl/certs/ca-certificates.crt",
-            "/etc/pki/tls/certs/ca-bundle.crt",
-            "/etc/ssl/ca-bundle.pem",
-            "/etc/ssl/cert.pem",
-            "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
-        };
-        for (auto path : kCandidates) {
-            if (auto loaded = load_trust_bundle_impl(path, true); loaded && !loaded->empty()) return loaded;
-        }
-        return std::unexpected(TrustBundleError::io_error);
-#endif
+        auto parsed = detail::parse_trust_bundle_raw(pem, false);
+        if (!parsed) return std::unexpected(parsed.error());
+        return std::move(parsed->certificates);
     }
     auto verify_server_certificate_chain(std::span<std::span<std::uint8_t const> const> chain,
         std::span<std::span<std::uint8_t const> const> anchors, PeerNameKind kind,

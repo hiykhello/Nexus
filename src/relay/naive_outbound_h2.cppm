@@ -82,9 +82,9 @@ namespace relay::naive_out_detail {
                        tls::ShapedClientProfile const& tls_profile, quic_ech::Profile const& ech,
                        TunnelFactory const* detour, TcpSocketOptions const& options)
             : context_(env.context), port_(port), bootstrap_(bootstrap), ech_(ech), state_(env.context) {
-            state_.dns = env.dns;
-            state_.local_dns = env.local_dns;
-            if (env.owner) state_.route_snapshot = env.owner->current_route_snapshot();
+            state_.dns = env.resolve_dns();
+            state_.local_dns = env.resolve_local_dns();
+            state_.route_snapshot = env.resolve_route_snapshot();
             state_.tunnel_factories = env.factories;
             state_.direct_tcp_options = env.direct_options;
             if (mode == tls::detail::TransportMode::layered)

@@ -7,7 +7,7 @@ namespace relay {
         TcpSocketOptions options,std::uint32_t handshake_ms,std::uint32_t idle_ms,std::size_t native_bytes,bool udp,
         std::optional<std::string_view> salamander_file,std::optional<std::size_t> max_udp_payload_size,bool disable_path_mtu_discovery,std::uint64_t send_bps,std::uint64_t receive_bps,bool disable_compensation,TlsFingerprint fingerprint,bool lazy_tcp_response,QuicEchOptions const& ech,quic::ReceiveWindows windows,std::span<std::array<std::uint8_t,32> const> pins,
         std::span<config::PortRange const> port_ranges,std::uint32_t hop_interval_ms,std::uint32_t hop_interval_max_ms,Hysteria2DialTuning tuning) -> std::expected<std::size_t,std::string> {
-        if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty()) return std::unexpected("stop the server before changing the outbound");
+        if (!can_mutate_outbounds()) return std::unexpected("stop the server before changing the outbound");
 #ifdef NEXUS_ENABLE_HY2_CLIENT
         if (outbounds.size()>=max_tunnel_outbounds) return std::unexpected("too many tunnel outbounds");
         if (bootstrap && (!dns_routing || *bootstrap>=dns_routing->resolver_count())) return std::unexpected("invalid bootstrap resolver");

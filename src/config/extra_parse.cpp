@@ -91,7 +91,9 @@ namespace config {
         for (auto& e : config.hysteria2_outbounds) if (auto ok = fill(e.config.connection.ca_file, "Hysteria2"); !ok) return ok;
         for (auto& e : config.shadowtls_outbounds) if (auto ok = fill(e.config.connection.ca_file, "ShadowTLS"); !ok) return ok;
         for (auto& e : config.tuic_outbounds) if (auto ok = fill(e.config.ca_file, "TUIC"); !ok) return ok;
-        for (auto& e : config.masque_outbounds) if (auto ok = fill(e.config.ca_file, "MASQUE"); !ok) return ok;
+        for (auto& e : config.masque_outbounds)
+            if (e.config.remote_public_key_spki.empty())
+                if (auto ok = fill(e.config.ca_file, "MASQUE"); !ok) return ok;
         for (auto& e : config.naive_outbounds) if (auto ok = fill(e.config.ca_file, "NaiveProxy"); !ok) return ok;
         for (auto& e : config.openvpn_outbounds) if (auto ok = fill(e.config.ca_file, "OpenVPN"); !ok) return ok;
         for (auto& e : config.openconnect_outbounds) if (auto ok = fill(e.config.ca_file, "OpenConnect"); !ok) return ok;

@@ -1,7 +1,7 @@
 module tls.client_session_handshake;
 import std;
 namespace tls {
-    ClientSessionHandshake::ClientSessionHandshake(ClientHelloDriver&& hello, std::vector<crypto::Bytes>&& anchors, crypto::Bytes&& name, PeerNameKind kind, std::int64_t time) noexcept
+    ClientSessionHandshake::ClientSessionHandshake(ClientHelloDriver&& hello, SharedTrustAnchors anchors, crypto::Bytes&& name, PeerNameKind kind, std::int64_t time) noexcept
         : hello_(std::move(hello)), anchors_(std::move(anchors)), name_(std::move(name)), kind_(kind), time_(time) {}
     ClientSessionHandshake::ClientSessionHandshake(ClientSessionHandshake&& o) noexcept : state_(o.state_), hello_(std::move(o.hello_)), handshake_(std::move(o.handshake_)), anchors_(std::move(o.anchors_)), name_(std::move(o.name_)), kind_(o.kind_), time_(o.time_), pins_(std::move(o.pins_)), ech_rejected_(o.ech_rejected_), ech_retry_configs_(std::move(o.ech_retry_configs_)) { o.state_=State::failed; o.ech_rejected_=false; }
     auto ClientSessionHandshake::operator=(ClientSessionHandshake&& o) noexcept -> ClientSessionHandshake& {
@@ -21,22 +21,31 @@ namespace tls {
         return create(std::move(hello),group ? std::span<std::uint16_t const>(&group,1) : std::span<std::uint16_t const>{},anchors,kind,name,time);
     }
     auto ClientSessionHandshake::create_ech(ClientHello hello, std::span<std::uint16_t const> groups,
+        SharedTrustAnchors anchors, PeerNameKind kind,
+        std::span<std::uint8_t const> name, std::int64_t time, quic::EchConfig const& ech)
+        -> std::expected<ClientSessionHandshake,ClientSessionHandshakeError> {
+        if (!anchors || !anchors->valid_limits || name.empty() || name.size()>253 || kind!=PeerNameKind::dns ||
+            std::ranges::any_of(name,[](auto c) { return c<=0x20 || c>=0x7f; }))
+            return std::unexpected(ClientSessionHandshakeError::invalid_configuration);
+        auto driver=ClientHelloDriver::create_ech(std::move(hello),groups,ech);
+        if (!driver) return std::unexpected(driver.error()==ClientHelloDriverError::crypto_error
+            ? ClientSessionHandshakeError::crypto_error : ClientSessionHandshakeError::invalid_configuration);
+        return ClientSessionHandshake(std::move(*driver),std::move(anchors),crypto::Bytes(name.begin(),name.end()),kind,time);
+    }
+    auto ClientSessionHandshake::create_ech(ClientHello hello, std::span<std::uint16_t const> groups,
         std::span<std::span<std::uint8_t const> const> anchors, PeerNameKind kind,
         std::span<std::uint8_t const> name, std::int64_t time, quic::EchConfig const& ech)
         -> std::expected<ClientSessionHandshake,ClientSessionHandshakeError> {
-        if (anchors.empty() || anchors.size()>1024 || name.empty() || name.size()>253 || kind!=PeerNameKind::dns ||
-            std::ranges::any_of(name,[](auto c) { return c<=0x20 || c>=0x7f; }))
+        if (anchors.empty() || anchors.size()>1024)
             return std::unexpected(ClientSessionHandshakeError::invalid_configuration);
         std::size_t total=0; std::vector<crypto::Bytes> copies;
+        copies.reserve(anchors.size());
         for (auto cert:anchors) {
             if (cert.empty() || cert.size()>1048576 || cert.size()>4194304-total)
                 return std::unexpected(ClientSessionHandshakeError::invalid_configuration);
             total+=cert.size(); copies.emplace_back(cert.begin(),cert.end());
         }
-        auto driver=ClientHelloDriver::create_ech(std::move(hello),groups,ech);
-        if (!driver) return std::unexpected(driver.error()==ClientHelloDriverError::crypto_error
-            ? ClientSessionHandshakeError::crypto_error : ClientSessionHandshakeError::invalid_configuration);
-        return ClientSessionHandshake(std::move(*driver),std::move(copies),crypto::Bytes(name.begin(),name.end()),kind,time);
+        return create_ech(std::move(hello),groups,make_shared_trust_anchors(std::move(copies)),kind,name,time,ech);
     }
 
     auto ClientSessionHandshake::initial_record() const -> std::expected<crypto::Bytes,ClientSessionHandshakeError> {

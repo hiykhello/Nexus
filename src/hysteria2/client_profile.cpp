@@ -19,32 +19,22 @@ namespace hysteria2 {
         tls::Fingerprint fingerprint)
         :tls_(std::move(tls)),password_(std::move(password)),salamander_(std::move(salamander)),options_(options),fingerprint_(fingerprint) {
         if(salamander_)options_.salamander_password=salamander_->bytes();
-#ifdef NEXUS_QUIC_RESUMPTION
-        anchors_.reserve(tls_.anchors.size());
-        for (auto const& anchor:tls_.anchors) anchors_.emplace_back(anchor);
-#endif
     }
 
     auto ClientProfile::CertificatePolicy::operator()(std::span<std::span<std::uint8_t const> const> chain) const
         -> std::expected<void,tls::CertificateTrustError> {
-        std::vector<std::span<std::uint8_t const>> anchors;
-        anchors.reserve(profile_.tls_.anchors.size());
-        for (auto const& certificate:profile_.tls_.anchors) anchors.emplace_back(certificate);
         auto now=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         auto const& name=profile_.tls_.server_name;
         auto ip=platform::parse_ip_address(name);
         auto identity=ip ? ip->view() : std::span(reinterpret_cast<std::uint8_t const*>(name.data()),name.size());
-        return tls::verify_server_certificate_chain(chain,anchors,ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns,identity,now,profile_.tls_.certificate_pins);
+        return tls::verify_server_certificate_chain(chain,profile_.tls_.anchor_views(),ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns,identity,now,profile_.tls_.certificate_pins);
     }
 
     auto ClientProfile::CertificatePolicy::verify_outer_dns(std::span<std::span<std::uint8_t const> const> chain,std::string_view dns_name) const
         -> std::expected<void,tls::CertificateTrustError> {
-        std::vector<std::span<std::uint8_t const>> anchors;
-        anchors.reserve(profile_.tls_.anchors.size());
-        for (auto const& certificate:profile_.tls_.anchors) anchors.emplace_back(certificate);
         auto now=std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         auto identity=std::span(reinterpret_cast<std::uint8_t const*>(dns_name.data()),dns_name.size());
-        return tls::verify_server_certificate_chain(chain,anchors,tls::PeerNameKind::dns,identity,now);
+        return tls::verify_server_certificate_chain(chain,profile_.tls_.anchor_views(),tls::PeerNameKind::dns,identity,now);
     }
 
     auto ClientProfile::load(std::string_view server_name,std::string_view ca_file,std::string_view password_file,
@@ -89,7 +79,7 @@ namespace hysteria2 {
                 auto identity=ip ? ip->view() : std::span(reinterpret_cast<std::uint8_t const*>(name.data()),name.size());
                 auto now=std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count();
-                auto setup=quic::ClientResumptionSetup<Tickets>::create(std::move(hello),groups,anchors_,
+                auto setup=quic::ClientResumptionSetup<Tickets>::create(std::move(hello),groups,tls_.anchor_views(),
                     ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns,identity,now,"h3",*tickets,
                     quic::ticket_peer_scope(peer));
                 if (!setup) return std::unexpected("cannot initialize Hysteria2 TLS recovery");

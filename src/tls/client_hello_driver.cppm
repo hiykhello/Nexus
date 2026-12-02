@@ -98,9 +98,16 @@ export namespace tls {
         bool ech_rejected_=false;
         std::string ech_public_name_;
         static auto record(std::span<std::uint8_t const> wire,std::uint8_t version) -> std::expected<crypto::Bytes,ClientHelloDriverError> {
-            if (wire.size()>16384)return std::unexpected(ClientHelloDriverError::invalid_hello);
-            crypto::Bytes result{22,3,version,static_cast<std::uint8_t>(wire.size()>>8),static_cast<std::uint8_t>(wire.size())};
-            result.insert(result.end(),wire.begin(),wire.end());return result;
+            if (wire.empty() || wire.size()>65539)return std::unexpected(ClientHelloDriverError::invalid_hello);
+            crypto::Bytes result;
+            result.reserve(wire.size()+((wire.size()+16383)/16384)*5);
+            for (std::size_t off=0;off<wire.size();) {
+                std::size_t const chunk=std::min<std::size_t>(16384,wire.size()-off);
+                result.insert(result.end(),{22,3,version,static_cast<std::uint8_t>(chunk>>8),static_cast<std::uint8_t>(chunk)});
+                result.insert(result.end(),wire.begin()+static_cast<std::ptrdiff_t>(off),wire.begin()+static_cast<std::ptrdiff_t>(off+chunk));
+                off+=chunk;
+            }
+            return result;
         }
         ClientHelloDriver(ClientHelloExchange&& exchange,ServerHelloStream&& stream,
             std::unique_ptr<quic::EchClient> ech={},std::optional<crypto::Bytes> initial_outer={}) noexcept;
@@ -150,7 +157,7 @@ export namespace tls {
         using Policy=RecoveryPolicy<Recovery...>;
         auto exchange=ClientHelloExchange::create(std::move(hello),groups,HandshakeTransport::tcp,recovery...);
         if (!exchange) return std::unexpected(exchange.error());
-        if (exchange->initial().size()>16384) return std::unexpected(ClientHelloDriverError::invalid_hello);
+        if (exchange->initial().size()>65539) return std::unexpected(ClientHelloDriverError::invalid_hello);
         auto stream=ServerHelloStream::create(); if (!stream) return std::unexpected(ClientHelloDriverError::crypto_error);
         return ClientHelloDriver(std::move(*exchange),std::move(*stream));
         }
@@ -204,6 +211,17 @@ export namespace tls {
         auto raw=exchange_.take_flight(recovery...); if (!raw) return std::unexpected(raw.error());
         auto flight=ClientFlight::from_raw(std::move(*raw)); if (!flight) return std::unexpected(ClientHelloDriverError::invalid_hello);
         auto handshake=ClientHandshake::create_from_flight(std::move(*flight),anchors,kind,name,time);
+        if (!handshake) return std::unexpected(ClientHelloDriverError::invalid_hello);
+        return std::move(*handshake);
+        }
+        template<class... Recovery>
+        inline auto take_handshake(SharedTrustAnchors anchors,PeerNameKind kind,std::span<std::uint8_t const> name,std::int64_t time,Recovery&... recovery) -> std::expected<ClientHandshake,ClientHelloDriverError>{
+        using Policy=RecoveryPolicy<Recovery...>;
+        if (!exchange_.ready()) return std::unexpected(ClientHelloDriverError::invalid_state);
+        if (authenticated_) { exchange_.cancel(); verifier_=nullptr; return std::unexpected(ClientHelloDriverError::invalid_state); }
+        auto raw=exchange_.take_flight(recovery...); if (!raw) return std::unexpected(raw.error());
+        auto flight=ClientFlight::from_raw(std::move(*raw)); if (!flight) return std::unexpected(ClientHelloDriverError::invalid_hello);
+        auto handshake=ClientHandshake::create_from_flight(std::move(*flight),std::move(anchors),kind,name,time);
         if (!handshake) return std::unexpected(ClientHelloDriverError::invalid_hello);
         return std::move(*handshake);
         }

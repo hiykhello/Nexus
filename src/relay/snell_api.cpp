@@ -6,7 +6,7 @@ namespace relay {
 #endif
     auto Server::add_snell(std::string_view host,std::uint16_t port,std::string_view psk,std::optional<std::string_view> user,
         std::optional<std::size_t> bootstrap,std::uint32_t timeout,TcpSocketOptions options,bool fast_open,bool http_obfs,std::string_view obfs_host,std::string_view obfs_uri,bool reuse)->std::expected<std::size_t,std::string> {
-        if(running||(listener && listener->is_open())||!sessions.empty()||!workers.empty())return std::unexpected("stop the server before changing the outbound");
+        if(!can_mutate_outbounds())return std::unexpected("stop the server before changing the outbound");
 #ifdef NEXUS_ENABLE_SNELL
         if(outbounds.size()>=max_tunnel_outbounds)return std::unexpected("too many tunnel outbounds");
         if(bootstrap&&(!dns_routing||*bootstrap>=dns_routing->resolver_count()))return std::unexpected("invalid bootstrap resolver");

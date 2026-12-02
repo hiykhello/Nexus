@@ -8,7 +8,7 @@ namespace relay {
         std::string_view cc,bool udp_over_stream,std::uint32_t heartbeat_ms,std::uint32_t handshake_ms,
         std::uint32_t idle_ms,std::size_t native_bytes,std::optional<std::size_t> bootstrap,
         std::uint32_t timeout_ms,TcpSocketOptions options,QuicEchOptions const& ech,std::span<std::array<std::uint8_t,32> const> pins,bool zero_rtt_handshake) -> std::expected<std::size_t,std::string> {
-        if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty()) return std::unexpected("stop the server before changing the outbound");
+        if (!can_mutate_outbounds()) return std::unexpected("stop the server before changing the outbound");
 #ifdef NEXUS_ENABLE_TUIC
         if (outbounds.size()>=max_tunnel_outbounds) return std::unexpected("too many tunnel outbounds");
         if (bootstrap && (!dns_routing || *bootstrap>=dns_routing->resolver_count())) return std::unexpected("invalid bootstrap resolver");

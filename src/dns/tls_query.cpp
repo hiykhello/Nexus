@@ -22,9 +22,7 @@ namespace dns {
         struct FixedResolver {
             Endpoint endpoint;
             auto cancel() noexcept -> void {}
-            auto operator()(Clock::time_point) const -> capy::task<std::optional<std::vector<Endpoint>>> {
-                co_return std::vector{endpoint};
-            }
+            auto operator()(Clock::time_point) const -> capy::task<std::optional<std::vector<Endpoint>>> { co_return std::vector{endpoint}; }
         };
         class FastOpenStream {
             using Connector=tls::detail::FastOpenPhysicalConnector<FixedResolver,tls::ClientProfile>;
@@ -33,44 +31,51 @@ namespace dns {
         public:
             FastOpenStream(Io& context,Endpoint endpoint,tls::ClientProfile const& profile,platform::TcpSocketOptions const& options)
                 :connector_(context,FixedResolver{endpoint},profile,options) {}
-
             auto start(Clock::time_point deadline) -> capy::task<bool> {
                 if (co_await connector_.start(deadline)!=tls::detail::ConnectResult::connected) co_return false;
-                stream_.emplace(*connector_.application());
-                co_return true;
+                stream_.emplace(*connector_.application()); co_return true;
             }
-            auto read(std::span<std::uint8_t> bytes) -> capy::task<std::size_t> {
-                auto result=co_await stream_->read(bytes);
-                co_return result.value_or(0);
-            }
-            auto send(std::span<std::uint8_t const> bytes,Clock::time_point deadline) -> capy::task<bool> {
-                return stream_->send(bytes,deadline);
-            }
+            auto read(std::span<std::uint8_t> bytes) -> capy::task<std::size_t> { auto r=co_await stream_->read(bytes); co_return r.value_or(0); }
+            auto send(std::span<std::uint8_t const> bytes,Clock::time_point deadline) -> capy::task<bool> { return stream_->send(bytes,deadline); }
             auto cancel() noexcept -> void {connector_.cancel();}
         };
 
-        struct Physical {
-            tls::ClientProfile tls;
-            platform::TcpSocketOptions socket;
-        };
-        struct TlsProfile {
-            std::variant<Physical,TlsDnsStreamFactory> transport;
-            std::chrono::milliseconds connect_timeout;
-        };
-        struct Frame {
-            Bytes bytes;
-            InputBudget::Lease lease;
-        };
+        struct Physical { tls::ClientProfile tls; platform::TcpSocketOptions socket; };
+        struct TlsProfile { std::variant<Physical,TlsDnsStreamFactory> transport; std::chrono::milliseconds connect_timeout; };
+        struct ValidatedReply { Response response; InputBudget::Lease lease; bool retry_no_edns=false; };
         struct Request {
             capy::async_event wake;
             Bytes outgoing;
+            Question question;
             Clock::time_point deadline;
             std::uint16_t id=0;
-            bool submitted=false;
-            std::optional<std::expected<Frame,Error>> result;
+            bool submitted=false, sent_keepalive=false, added_opt=false, can_retry_sent=false, can_retry_unsent=false;
+            std::optional<std::expected<ValidatedReply,Error>> result;
 
-            Request(Bytes bytes,Clock::time_point until):outgoing(std::move(bytes)),deadline(until) {}
+            Request(Bytes bytes,Question q,Clock::time_point until,bool keepalive,bool opt,bool retry_sent,bool retry_unsent)
+                :outgoing(std::move(bytes)),question(std::move(q)),deadline(until),sent_keepalive(keepalive),added_opt(opt),
+                 can_retry_sent(retry_sent),can_retry_unsent(retry_unsent) {}
         };
+        auto is_questionless_edns_error(std::span<std::uint8_t const> wire,std::uint16_t id,bool added_opt) noexcept -> bool {
+            if (wire.size()<12 || ((unsigned(wire[0])<<8)|wire[1])!=id) return false;
+            auto const flags=(unsigned(wire[2])<<8)|wire[3];
+            if (!(flags&0x8000u) || (flags&0x7a00u)) return false;
+            for (std::size_t i=4;i<10;++i) if (wire[i]!=0) return false;
+            auto const arcount=(unsigned(wire[10])<<8)|wire[11];
+            auto const base_rc=flags&0x0fu;
+            if (arcount==0) return wire.size()==12 && (base_rc==1u || base_rc==4u);
+            if (arcount!=1 || wire.size()<23 || wire[12]!=0 || wire[13]!=0 || wire[14]!=41) return false;
+            auto const rdlen=(std::size_t(wire[21])<<8)|wire[22];
+            if (23+rdlen!=wire.size()) return false;
+            for (std::size_t p=23;p<wire.size();) {
+                if (wire.size()-p<4) return false;
+                auto const olen=(std::size_t(wire[p+2])<<8)|wire[p+3];
+                if (olen>wire.size()-(p+4)) return false;
+                p+=4+olen;
+            }
+            auto const full_rc=(unsigned(wire[17])<<4)|base_rc;
+            return full_rc==1u || full_rc==4u || (added_opt && full_rc==16u);
+        }
 
         // One serialized executor owns the connection and request registry.
         // Each transaction ID is used once per connection, including canceled
@@ -93,7 +98,24 @@ namespace dns {
             std::uint64_t served_epoch_=0;
             capy::async_event writer_changed_;
             Clock::time_point idle_since_{};
-            bool started_=false, quiescing_=false, closed_=false, served_=false;
+            std::chrono::milliseconds idle_timeout_{10s};
+            bool started_=false, quiescing_=false, closed_=false, served_=false, reuse_allowed_=true, edns_unsupported_=false;
+
+            auto fail_unsent_writes(Error error) noexcept -> void {
+                auto unsent=std::move(writes_);
+                writes_.clear();
+                for (auto const& req : unsent) {
+                    auto it=std::ranges::find(pending_,req->id,[](auto const& entry){return entry.first;});
+                    if (it!=pending_.end()) {
+                        if (it!=std::prev(pending_.end())) *it=std::move(pending_.back());
+                        pending_.pop_back();
+                    }
+                    if (!req->result) {
+                        req->result.emplace(std::unexpected(error));
+                        req->wake.set();
+                    }
+                }
+            }
 
             auto fill(std::span<std::uint8_t> bytes) -> capy::task<bool> {
                 while (!bytes.empty()) {
@@ -125,13 +147,28 @@ namespace dns {
                     auto request=std::move(it->second);
                     if (it!=std::prev(pending_.end())) *it=std::move(pending_.back());
                     pending_.pop_back();
-                    served_=true;
-                    ++served_epoch_;
-                    if (pending_.empty()) {
-                        quiescing_=true;
-                        writer_changed_.set();
+                    if (request->sent_keepalive && is_questionless_edns_error(bytes,request->id,request->added_opt)) {
+                        served_=true; ++served_epoch_;
+                        request->result.emplace(ValidatedReply{Response{},std::move(*lease),true});
+                    } else if (auto parsed=parse_owned_response(std::move(bytes),request->id,request->question); !parsed) {
+                        request->result.emplace(std::unexpected(parsed.error()==MessageError::truncated ? Error::truncated : Error::protocol));
+                    } else if (request->sent_keepalive && (parsed->rcode==1 || parsed->rcode==4 || (request->added_opt && parsed->rcode==16))) {
+                        served_=true; ++served_epoch_;
+                        request->result.emplace(ValidatedReply{std::move(*parsed),std::move(*lease),true});
+                    } else {
+                        served_=true; ++served_epoch_;
+                        std::optional<TcpKeepalive> ka;
+                        if (parsed->edns || request->sent_keepalive || request->added_opt) {
+                            auto stripped=strip_response_tcp_keepalive(*parsed,request->id,request->question,request->added_opt,true);
+                            if (!stripped) request->result.emplace(std::unexpected(Error::protocol));
+                            else {
+                                if (request->sent_keepalive) ka=*stripped;
+                                request->result.emplace(ValidatedReply{std::move(*parsed),std::move(*lease),false});
+                            }
+                        } else request->result.emplace(ValidatedReply{std::move(*parsed),std::move(*lease),false});
+                        if (ka) apply_keepalive(*ka);
                     }
-                    request->result.emplace(Frame{std::move(bytes),std::move(*lease)});
+                    if (pending_.empty()) { quiescing_=true; writer_changed_.set(); }
                     request->wake.set();
                 }
                 co_return capy::results<>{};
@@ -143,6 +180,11 @@ namespace dns {
                         auto [error]=co_await writer_changed_.wait();
                         if (error) {close(Error::canceled); break;}
                         continue;
+                    }
+                    if (!reuse_allowed_) {
+                        fail_unsent_writes(Error::transport);
+                        if (pending_.empty()) quiescing_=true;
+                        break;
                     }
                     auto request=std::move(writes_.front());
                     writes_.pop_front();
@@ -189,13 +231,29 @@ namespace dns {
             [[nodiscard]] auto idle() const noexcept -> bool {return !started_;}
             [[nodiscard]] auto reusable() const noexcept -> bool {return served_;}
             [[nodiscard]] auto pending_count() const noexcept -> std::size_t {return pending_.size();}
+            [[nodiscard]] auto all_pending_retryable() const noexcept -> bool { return std::ranges::all_of(pending_,[](auto const& e){return e.second->submitted ? e.second->can_retry_sent : e.second->can_retry_unsent;}); }
             [[nodiscard]] auto served_epoch() const noexcept -> std::uint64_t {return served_epoch_;}
             [[nodiscard]] auto evict(Clock::time_point now) const noexcept -> bool {
-                return idle() && (closed_ || transactions_>=max_transactions || now>=idle_since_+15s);
+                return idle() && (closed_ || !reuse_allowed_ || transactions_>=max_transactions || now>=idle_since_+idle_timeout_);
             }
             [[nodiscard]] auto accepts(TlsProfile const& profile,Endpoint endpoint) const noexcept -> bool {
-                return &profile==profile_.get() && endpoint==endpoint_ && !closed_ &&
+                return &profile==profile_.get() && endpoint==endpoint_ && !closed_ && reuse_allowed_ &&
                     pending_.size()<max_requests && writes_.size()<max_requests && transactions_<max_transactions;
+            }
+            [[nodiscard]] auto supports_edns() const noexcept -> bool {return !edns_unsupported_;}
+            auto mark_edns_unsupported() noexcept -> void {edns_unsupported_=true;}
+            auto apply_keepalive(TcpKeepalive const& keepalive) noexcept -> void {
+                if (!keepalive.present || !keepalive.timeout) return;
+                auto const timeout=*keepalive.timeout;
+                if (timeout<=0ms) {
+                    reuse_allowed_=false; idle_timeout_=0ms;
+                    fail_unsent_writes(Error::transport);
+                    if (pending_.empty()) { quiescing_=true; writer_changed_.set(); }
+                    if (idle()) close(Error::transport);
+                    return;
+                }
+                if (!reuse_allowed_) return;
+                idle_timeout_=timeout-std::min(timeout/10,std::chrono::milliseconds{1000});
             }
             auto close(Error error) noexcept -> void {
                 if (std::exchange(closed_,true)) return;
@@ -239,8 +297,10 @@ namespace dns {
                         self->idle_since_=Clock::now();
                         self->quiescing_=false;
                         self->started_=false;
-                        if (self->closed_) self->routed_={};
-                        else if (!self->pending_.empty()) self->start(context,self);
+                        if (self->closed_ || (!self->reuse_allowed_ && self->pending_.empty())) {
+                            self->close(Error::transport);
+                            self->routed_={};
+                        } else if (!self->pending_.empty()) self->start(context,self);
                     },[self](std::exception_ptr) noexcept {
                         self->started_=false;
                         self->close(Error::transport);
@@ -259,35 +319,40 @@ namespace dns {
         // connections even when the new endpoint and credentials are equal.
         class TlsPool final : public capy::execution_context::service {
             std::vector<std::shared_ptr<TlsConnection>> connections_;
+            std::deque<std::pair<std::weak_ptr<TlsProfile const>,Endpoint>> no_edns_;
             bool stopped_=false;
             auto shutdown() noexcept -> void override {stop();}
 
         public:
             explicit TlsPool(capy::execution_context&) {}
-            auto stop() noexcept -> void {
-                stopped_=true;
-                for (auto const& connection:connections_) connection->close(Error::canceled);
-                connections_.clear();
-            }
+            auto stop() noexcept -> void { stopped_=true; for (auto const& c:connections_) c->close(Error::canceled); connections_.clear(); no_edns_.clear(); }
             auto resume() noexcept -> void {stopped_=false;}
-            auto reap(Clock::time_point now) noexcept -> void {
-                std::erase_if(connections_,[now](auto const& connection) {return connection->evict(now);});
+            auto supports_edns(std::shared_ptr<TlsProfile const> const& p,Endpoint ep) noexcept -> bool {
+                std::erase_if(no_edns_,[](auto const& e){return e.first.expired();});
+                return !std::ranges::any_of(no_edns_,[&](auto const& e){return e.second==ep && !e.first.owner_before(p) && !p.owner_before(e.first);});
             }
-            auto acquire(Io& context,std::shared_ptr<TlsProfile const> const& profile,Endpoint endpoint)
-                -> std::shared_ptr<TlsConnection> {
+            auto mark_no_edns(std::shared_ptr<TlsProfile const> const& p,Endpoint ep) -> void {
+                if (!supports_edns(p,ep)) return;
+                if (no_edns_.size()>=64) no_edns_.pop_front();
+                no_edns_.emplace_back(p,ep);
+            }
+            auto reap(Clock::time_point now) noexcept -> void {
+                std::erase_if(no_edns_,[](auto const& e){return e.first.expired();});
+                std::erase_if(connections_,[now](auto const& c){ if (!c->evict(now)) return false; c->close(Error::canceled); return true; });
+            }
+            auto acquire(Io& context,std::shared_ptr<TlsProfile const> const& profile,Endpoint endpoint) -> std::shared_ptr<TlsConnection> {
                 if (stopped_) return {};
                 reap(Clock::now());
-                auto existing=std::ranges::find_if(connections_,[&](auto const& connection) {
-                    return connection->accepts(*profile,endpoint);
-                });
+                auto existing=std::ranges::find_if(connections_,[&](auto const& c){return c->accepts(*profile,endpoint);});
                 if (existing!=connections_.end()) return *existing;
                 constexpr std::size_t capacity=32;
                 if (connections_.size()==capacity) {
-                    auto idle=std::ranges::find_if(connections_,[](auto const& connection) {return connection->idle();});
+                    auto idle=std::ranges::find_if(connections_,[](auto const& c){return c->idle();});
                     if (idle==connections_.end()) return {};
                     connections_.erase(idle);
                 }
                 auto connection=std::make_shared<TlsConnection>(context,profile,endpoint);
+                if (!supports_edns(profile,endpoint)) connection->mark_edns_unsupported();
                 connections_.push_back(connection);
                 return connection;
             }
@@ -296,67 +361,102 @@ namespace dns {
         struct TlsQuery {
             std::shared_ptr<TlsProfile const> profile;
 
+            static auto wait_request(capy::async_event& wake,Clock::time_point until) -> capy::task<std::error_code> {
+                auto [ec]=co_await corosio::timeout(wake.wait(),until);
+                co_return ec;
+            }
+
             auto operator()(Io& context,Endpoint endpoint,QueryMessage const& query,std::uint16_t id,
                 Clock::time_point deadline,InputBudget& budget,std::stop_token stop) const
                 -> capy::task<std::expected<Response,Error>> {
                 auto& pool=context.use_service<TlsPool>();
-                for (bool retried=false;;retried=true) {
+                bool retried_transport=false, retried_no_edns=false, mark_no_edns=false;
+                for (;;) {
                     if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                     if (Clock::now()>=deadline) co_return std::unexpected(Error::timeout);
-                    auto encoded=encode_query(query);
+                    auto connection=pool.acquire(context,profile,endpoint);
+                    if (!connection) co_return std::unexpected(Error::budget_exhausted);
+                    if (mark_no_edns) { pool.mark_no_edns(profile,endpoint); connection->mark_edns_unsupported(); }
+                    bool const allow_keepalive=!retried_no_edns && connection->supports_edns() && pool.supports_edns(profile,endpoint);
+                    bool const edns0_query=query.edns && query.edns->version==0;
+                    bool added_opt=false, sent_keepalive=false;
+                    std::expected<Bytes,MessageError> encoded=std::unexpected(MessageError::invalid_name);
+                    auto encode_clean=[&]{
+                        if (!query.edns || !std::ranges::any_of(query.edns->options,[](QueryOption const& o){return o.code==edns_option_tcp_keepalive;})) return encode_query(query);
+                        QueryMessage clean=query; std::erase_if(clean.edns->options,[](QueryOption const& o){return o.code==edns_option_tcp_keepalive;}); return encode_query(clean);
+                    };
+                    if (!query.edns && allow_keepalive) {
+                        QueryMessage upstream=query; upstream.edns=QueryEdns{1232,0,false,{{edns_option_tcp_keepalive,{}}}};
+                        encoded=encode_query(upstream);
+                        if (encoded) { added_opt=true; sent_keepalive=true; }
+                        else if (encoded.error()==MessageError::limit) encoded=encode_clean();
+                    } else if (edns0_query && allow_keepalive) {
+                        QueryMessage upstream=query;
+                        std::erase_if(upstream.edns->options,[](QueryOption const& opt){return opt.code==edns_option_tcp_keepalive;});
+                        if (upstream.edns->options.size()<128) {
+                            upstream.edns->options.push_back({edns_option_tcp_keepalive,{}}); encoded=encode_query(upstream);
+                            if (encoded) sent_keepalive=true; else if (encoded.error()==MessageError::limit) encoded=encode_clean();
+                        } else encoded=encode_clean();
+                    } else encoded=encode_clean();
                     if (!encoded || encoded->size()>65535) co_return std::unexpected(Error::invalid_query);
                     Bytes frame{static_cast<std::uint8_t>(encoded->size()>>8),static_cast<std::uint8_t>(encoded->size())};
                     frame.insert(frame.end(),encoded->begin(),encoded->end());
-                    auto connection=pool.acquire(context,profile,endpoint);
-                    if (!connection) co_return std::unexpected(Error::budget_exhausted);
                     bool retryable=connection->reusable();
                     auto const epoch_before=connection->served_epoch();
-                    auto request=std::make_shared<Request>(std::move(frame),deadline);
+                    bool const can_retry_sent=(retryable && !retried_transport) || (sent_keepalive && !retried_no_edns);
+                    auto request=std::make_shared<Request>(std::move(frame),query.question,deadline,sent_keepalive,added_opt,can_retry_sent,!retried_transport);
                     connection->submit(request,id);
-                    bool const check_liveness=retryable && !retried && connection->pending_count()==1;
-                    struct Registration {
-                        TlsConnection& connection;
-                        std::shared_ptr<Request> const& request;
-                        ~Registration() {connection.leave(request);}
-                    } registration{*connection,request};
-                    std::stop_callback cancellation(stop,[&request]() noexcept {request->wake.set();});
+                    bool const check_liveness=retryable && !retried_transport && connection->pending_count()==1;
+                    struct Registration { TlsConnection& connection; std::shared_ptr<Request> const& request; ~Registration() {connection.leave(request);} } registration{*connection,request};
                     connection->start(context,connection);
                     auto const wait_deadline=check_liveness ? std::min(deadline,Clock::now()+2s) : deadline;
-                    auto [error]=co_await corosio::timeout(request->wake.wait(),wait_deadline);
+                    auto error=co_await capy::run(stop)(wait_request(request->wake,wait_deadline));
                     if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                     if (check_liveness && capy::is_timeout(error) && !request->result && Clock::now()<deadline) {
-                        if (connection->served_epoch()==epoch_before) {
+                        if (connection->served_epoch()==epoch_before && connection->all_pending_retryable()) {
+                            if (sent_keepalive && request->submitted) retried_no_edns=true;
                             connection->close(Error::transport);
+                            retried_transport=true;
                             continue;
                         }
                         request->wake.clear();
                         if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                         error={};
-                        if (!request->result) {
-                            auto [wait_error]=co_await corosio::timeout(request->wake.wait(),deadline);
-                            error=wait_error;
-                        }
+                        if (!request->result)
+                            error=co_await capy::run(stop)(wait_request(request->wake,deadline));
                         if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                     }
-                    if (Clock::now()>=deadline || capy::is_timeout(error)) co_return std::unexpected(Error::timeout);
+                    if (Clock::now()>=deadline || capy::is_timeout(error)) {
+                        if (!retryable && sent_keepalive && request->submitted && connection->served_epoch()==0) pool.mark_no_edns(profile,endpoint);
+                        co_return std::unexpected(Error::timeout);
+                    }
                     if (error) co_return std::unexpected(Error::canceled);
                     if (!request->result) co_return std::unexpected(Error::transport);
                     auto& result=*request->result;
                     if (!result) {
-                        if (retryable && !retried && result.error()==Error::transport) continue;
+                        if (sent_keepalive && !retried_no_edns && request->submitted && result.error()==Error::transport) {
+                            if (!retryable) { pool.mark_no_edns(profile,endpoint); connection->mark_edns_unsupported(); mark_no_edns=true; }
+                            retried_no_edns=true; retried_transport=true; continue;
+                        }
+                        if ((retryable || !request->submitted) && !retried_transport && result.error()==Error::transport) {
+                            retried_transport=true; continue;
+                        }
                         co_return std::unexpected(result.error());
+                    }
+                    if (result->retry_no_edns) {
+                        if (sent_keepalive && !retried_no_edns) {
+                            pool.mark_no_edns(profile,endpoint); connection->mark_edns_unsupported(); mark_no_edns=true; retried_no_edns=true; continue;
+                        }
+                        if (result->response.wire.empty()) co_return std::unexpected(Error::protocol);
                     }
                     std::optional<InputBudget::Lease> lease;
                     if (&budget!=&default_upstream_receive_budget()) {
-                        lease=budget.acquire(result->bytes.size());
+                        lease=budget.acquire(result->response.wire.size());
                         if (!lease) co_return std::unexpected(Error::budget_exhausted);
                     }
-                    auto response=parse_owned_response(std::move(result->bytes),request->id,query.question);
-                    if (!response)
-                        co_return std::unexpected(response.error()==MessageError::truncated ? Error::truncated : Error::protocol);
-                    response->wire[0]=static_cast<std::uint8_t>(id>>8);
-                    response->wire[1]=static_cast<std::uint8_t>(id);
-                    co_return std::move(*response);
+                    result->response.wire[0]=static_cast<std::uint8_t>(id>>8);
+                    result->response.wire[1]=static_cast<std::uint8_t>(id);
+                    co_return std::move(result->response);
                 }
             }
         };

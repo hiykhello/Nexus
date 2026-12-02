@@ -38,14 +38,11 @@ namespace dns::doq_detail {
 
             auto operator()(std::span<std::span<std::uint8_t const> const> certificates) const
                 -> std::expected<void, tls::CertificateTrustError> {
-                std::vector<std::span<std::uint8_t const>> anchors;
-                anchors.reserve(profile.anchors.size());
-                for (auto const& certificate : profile.anchors) anchors.emplace_back(certificate);
                 auto now = std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count();
                 auto const& server = profile.server_name;
                 auto name = std::span(reinterpret_cast<std::uint8_t const*>(server.data()), server.size());
-                return tls::verify_server_certificate_chain(certificates, anchors, tls::PeerNameKind::dns, name, now);
+                return tls::verify_server_certificate_chain(certificates, profile.anchor_views(), tls::PeerNameKind::dns, name, now);
             }
         };
         using Tls = quic::TlsClient<CertificatePolicy>;

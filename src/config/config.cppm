@@ -134,7 +134,9 @@ export namespace config {
     struct NamedTuicOutbound {std::string name;TuicOutbound config;};
     struct MasqueOutbound {
         std::string host; std::uint16_t port=0;
-        std::string authority,bearer_file,server_name,ca_file; std::vector<std::array<std::uint8_t,32>> certificate_sha256;
+        std::string authority,bearer_file,server_name,ca_file;
+        std::vector<std::array<std::uint8_t,32>> certificate_sha256;
+        std::vector<std::uint8_t> remote_public_key_spki;
         TlsKeyExchange key_exchange=TlsKeyExchange::x25519;
         TlsFingerprint fingerprint=TlsFingerprint::native;
         std::uint32_t handshake_timeout_ms=10000,idle_timeout_ms=300000,connect_timeout_ms=10000;
@@ -301,7 +303,7 @@ export namespace config {
         std::optional<ControlHttpConfig> control_http;
         std::optional<OrderedTcpConfig> ordered_tcp;
         std::size_t default_outbound = 0;
-        std::string default_outbound_name, direct_outbound_name;
+        std::string default_outbound_name, direct_outbound_name, global_outbound_name;
         std::optional<std::string> block_outbound_name;
         std::uint32_t direct_connect_timeout_ms = 10000;
         TcpSocketOptions direct_tcp_options;
@@ -322,6 +324,11 @@ export namespace config {
         std::vector<OutboundSelector> selectors;
         FlatNameMap<std::uint32_t> physical_index;
         FlatNameMap<std::uint32_t> selector_index;
+        FlatNameMap<std::string> outbound_display_names;
+        [[nodiscard]] auto outbound_display_name(std::string_view tag) const noexcept -> std::string_view {
+            auto it = outbound_display_names.find(tag);
+            return it == outbound_display_names.end() ? std::string_view{} : std::string_view(it->second);
+        }
         [[nodiscard]] auto tunnel_count() const noexcept -> std::size_t {
             return vless_outbounds.size()+shadowsocks_outbounds.size()+trojan_outbounds.size()+
                 anytls_outbounds.size()+hysteria2_outbounds.size()+snell_outbounds.size()+

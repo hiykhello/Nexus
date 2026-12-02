@@ -1200,6 +1200,8 @@ discover = [
     "tests/session_quota.cpp", "tests/session_registry.cpp",
     "tests/wave32_workspace_schema_unit.cpp",
     "tests/wave34_provider_audit_unit.cpp",
+    "tests/workspace_v2_parser_matcher_unit.cpp",
+    "tests/workspace_v2_compiler_unit.cpp",
     "tests/containers_swiss_unit.cpp",
 ]
 

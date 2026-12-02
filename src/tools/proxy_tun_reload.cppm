@@ -244,20 +244,15 @@ export namespace cli::run_detail {
         }
 
         auto apply_same_config(TunReloadRuntime rt, std::string_view config_path, config::Config requested,
-            std::span<SelectorChoice const> choices, std::string_view input) -> std::expected<bool, std::string> {
+            std::span<SelectorChoice const> choices, std::string_view input,
+            std::vector<SelectorChoice>* pruned_out = nullptr) -> std::expected<bool, std::string> {
             cli::RuleFileInput rule_input(config_path);
             auto staged_remote = rt.remote_rulesets.prepare_reload(requested, input, rule_input);
             if (!staged_remote) return std::unexpected(std::move(staged_remote.error()));
             std::optional<config::Config> selection;
             if (!rt.reload_config->selectors.empty() || (rt.reload_config->dns && !rt.reload_config->dns->rule_files.empty())) {
-                for (auto& group : requested.selectors) {
-                    if (group.mode == config::OutboundGroupMode::select) continue;
-                    auto active_group = std::ranges::find(rt.reload_config->selectors, group.name, &config::OutboundSelector::name);
-                    if (active_group != rt.reload_config->selectors.end()) group.selected = active_group->selected;
-                }
-                if (auto restored = overlay_selector_state(requested, choices); !restored)
-                    return std::unexpected(std::move(restored.error()));
-                auto selected = config::reselect_outbounds(*rt.reload_config, requested);
+                auto reselected = apply_selector_choices_safely(requested, choices, &rt.logs, pruned_out, &*rt.reload_config);
+                auto selected = config::reselect_outbounds(*rt.reload_config, reselected);
                 if (!selected) return std::unexpected(std::move(selected.error()));
                 if (requested.dns && !requested.dns->rule_files.empty()) {
                     if (auto loaded = load_dns_rules(*requested.dns, rule_input); !loaded)
@@ -277,6 +272,7 @@ export namespace cli::run_detail {
             rt.remote_rulesets.commit_reload(std::move(*staged_remote));
             bool selection_changed = selection.has_value();
             if (selection) rt.reload_config = std::move(selection);
+            else rt.reload_config->outbound_display_names = std::move(requested.outbound_display_names);
             if (rt.group_route_files) *rt.group_route_files = std::move(*files);
             return selection_changed;
         }
@@ -291,7 +287,8 @@ export namespace cli::run_detail {
         }
 
         auto apply(TunReloadRuntime rt, std::string_view config_path, config::Config requested,
-            config::ReloadIdentities ids, std::span<SelectorChoice const> choices, std::string_view input = {})
+            config::ReloadIdentities ids, std::span<SelectorChoice const> choices, std::string_view input = {},
+            std::vector<SelectorChoice>* pruned_out = nullptr)
             -> std::expected<void, std::string> {
             if (!rt.reload_config || !rt.route_snapshots)
                 return std::unexpected("configuration change requires restart");
@@ -300,6 +297,10 @@ export namespace cli::run_detail {
             auto const& running = *rt.reload_config;
             if (running.inbounds.size() != requested.inbounds.size() || rt.listeners.size() != requested.inbounds.size())
                 return std::unexpected("configuration change requires restart");
+            if (!running.dns && requested.dns)
+                return std::unexpected("adding DNS configuration requires restart");
+            if (running.defaults != requested.defaults)
+                return std::unexpected("changing outbound dial defaults requires restart");
 
             bool has_strict_tun = std::ranges::any_of(running.inbounds, [](auto const& in) {
                 return in.tun && in.tun->strict_route;
@@ -319,19 +320,9 @@ export namespace cli::run_detail {
             requested.direct_tcp_options.binding.network = running.direct_tcp_options.binding.network;
             config::Config next_cfg = std::move(requested);
             if (!next_cfg.selectors.empty()) {
-                auto wanted = next_cfg;
-                for (auto& group : wanted.selectors) {
-                    if (group.mode == config::OutboundGroupMode::select) continue;
-                    auto active_group = std::ranges::find(running.selectors, group.name, &config::OutboundSelector::name);
-                    if (active_group != running.selectors.end() && std::ranges::contains(group.members, active_group->selected))
-                        group.selected = active_group->selected;
-                }
-                if (auto restored = overlay_selector_state(wanted, choices); !restored) return restored;
-                auto reselected = config::reselect_outbounds(next_cfg, wanted);
-                if (!reselected) return std::unexpected(std::move(reselected.error()));
-                if (auto stable = config::reselect_outbounds(running, *reselected); !stable)
+                next_cfg = apply_selector_choices_safely(next_cfg, choices, &rt.logs, pruned_out, &running);
+                if (auto stable = config::reselect_outbounds(running, next_cfg); !stable)
                     return std::unexpected(std::move(stable.error()));
-                next_cfg = std::move(*reselected);
             }
 
             cli::RuleFileInput rule_input(config_path);
@@ -386,6 +377,7 @@ export namespace cli::run_detail {
 
             auto routes = cli::project_routes(next_cfg, *files);
             if (rt.group_health) routes.distribution = rt.group_health->filter_distribution(next_cfg, std::move(routes.distribution));
+            auto group_tags = build_group_tag_map(next_cfg);
             auto next = std::make_shared<std::vector<relay::RouteSnapshot>>();
             next->reserve(rt.listeners.size());
             for (std::size_t i = 0; i < rt.listeners.size(); ++i) {
@@ -396,6 +388,7 @@ export namespace cli::run_detail {
                 candidate->dns_transports = *transports;
                 candidate->dns_runtime = dns_runtime;
                 candidate->dns_disabled = !next_cfg.dns.has_value();
+                candidate->group_tags = group_tags;
                 candidate->generation = generation;
                 next->push_back(std::move(*candidate));
             }
@@ -409,8 +402,36 @@ export namespace cli::run_detail {
             rt.reload_identity = std::move(ids.full);
             rt.reload_config = std::move(next_cfg);
             rt.remote_rulesets.commit_reload(std::move(*staged_remote));
-            if (rt.group_route_files) *rt.group_route_files = std::move(*files);
+            if (rt.group_route_files || !rt.reload_config->selectors.empty()) rt.group_route_files = std::move(*files);
             return {};
         }
     };
+
+    inline auto can_live_swap_non_tun(
+        config::Config const& running,
+        config::Config const& requested,
+        config::ReloadIdentities const& ids,
+        std::string_view tun_live_identity,
+        bool dns_messages_has_listeners) noexcept -> bool {
+        if (ids.tun_live != tun_live_identity) return false;
+        if (running.inbounds.size() != requested.inbounds.size()) return false;
+        if (running.defaults != requested.defaults) return false;
+        if (running.default_http_client != requested.default_http_client) return false;
+        if (running.dns.has_value() != requested.dns.has_value()) return false;
+        if (running.dns) {
+            auto const& a = *running.dns;
+            auto const& b = *requested.dns;
+            if (a.reverse_mapping != b.reverse_mapping || a.optimistic_cache_seconds != b.optimistic_cache_seconds ||
+                a.unified_cache_root != b.unified_cache_root || a.unified_cache_bytes != b.unified_cache_bytes ||
+                a.cache_flush_interval_ms != b.cache_flush_interval_ms) return false;
+            if (dns_messages_has_listeners && a.servers != b.servers) return false;
+        }
+        if (!tun_reload_detail::outbound_bootstraps_match(running, requested)) return false;
+#ifdef NEXUS_DNS_RESPONSE
+        bool had_response = running.dns && policy::dns_has_response_program(running.dns->rules);
+        bool want_response = requested.dns && policy::dns_has_response_program(requested.dns->rules);
+        if (!had_response && want_response) return false;
+#endif
+        return true;
+    }
 }

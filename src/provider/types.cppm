@@ -22,6 +22,7 @@ export namespace provider {
 
     struct ParsedProxy {
         std::string tag;
+        std::string display_name;
         ProxyProtocol protocol = ProxyProtocol::vless;
         std::string host;
         std::uint16_t port = 0;
@@ -48,6 +49,7 @@ export namespace provider {
         std::uint32_t mux_max_connections = 0, mux_min_streams = 0, mux_max_streams = 0;
         bool mux_padding = false, mux_only_tcp = false;
         std::string detour;
+        std::string detour_raw;
         std::string wg_private_key, wg_peer_public_key, wg_preshared_key;
         std::string wg_local_ipv4, wg_local_ipv6;
         std::uint16_t wg_mtu = 1420;
@@ -168,16 +170,41 @@ export namespace provider {
 
     struct ParsedGroup {
         std::string name;
+        std::string display_name;
         std::string type = "selector";
         std::vector<std::string> members, use_providers;
+        std::string selected;
         std::string probe_url = "https://www.gstatic.com/generate_204";
         std::uint32_t interval_ms = 300000;
+        std::uint32_t timeout_ms = 5000;
         std::uint32_t tolerance_ms = 50;
+        bool interrupt_exist_connections = false;
+    };
+
+    struct ParsedRuleSet {
+        std::string tag;
+        std::string source_type = "remote";
+        std::string format = "srs";
+        std::string path;
+        std::string url;
+        std::string sha256;
+        std::string download_detour;
+        std::uint32_t update_interval_ms = 3600000;
+        auto operator==(ParsedRuleSet const&) const -> bool = default;
+    };
+
+    struct ParsedRulePredicate {
+        std::string kind;
+        std::vector<std::string> values;
+        auto operator==(ParsedRulePredicate const&) const -> bool = default;
     };
 
     struct ParsedRule {
         std::string kind, value, target;
         bool invert = false;
+        std::string target_raw;
+        std::vector<ParsedRulePredicate> predicates;
+        auto operator==(ParsedRule const&) const -> bool = default;
     };
 
     struct ParsedDocument {
@@ -185,7 +212,9 @@ export namespace provider {
         std::vector<ParsedProxy> proxies;
         std::vector<ParsedGroup> groups;
         std::vector<ParsedRule> rules;
+        std::vector<ParsedRuleSet> rule_sets;
         std::string default_outbound = "direct";
+        std::string default_outbound_raw = "direct";
         std::uint16_t inbound_port = 7890;
         std::string inbound_type = "mixed";
         std::vector<std::string> warnings;

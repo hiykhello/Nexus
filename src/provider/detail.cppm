@@ -55,6 +55,35 @@ namespace provider::detail {
         return std::pair{std::string(parsed->host), parsed->port};
     }
 
+    inline auto clean_display_name(std::string_view raw) -> std::string {
+        auto s = trim(raw);
+        std::string out;
+        out.reserve(std::min<std::size_t>(s.size(), 255u));
+        auto cont = [](unsigned char b) noexcept { return (b & 0xC0u) == 0x80u; };
+        for (std::size_t i = 0; i < s.size();) {
+            auto c = static_cast<unsigned char>(s[i]);
+            std::size_t len = 0;
+            if (c < 0x80u) {
+                if (c < 0x20u || c == 0x7fu) { ++i; continue; }
+                len = 1u;
+            } else if (c >= 0xC2u && c <= 0xDFu && i + 1u < s.size() && cont(static_cast<unsigned char>(s[i + 1u]))) {
+                len = 2u;
+            } else if (c >= 0xE0u && c <= 0xEFu && i + 2u < s.size()) {
+                auto b1 = static_cast<unsigned char>(s[i + 1u]), b2 = static_cast<unsigned char>(s[i + 2u]);
+                if (cont(b1) && cont(b2) && !(c == 0xE0u && b1 < 0xA0u) && !(c == 0xEDu && b1 >= 0xA0u)) len = 3u;
+            } else if (c >= 0xF0u && c <= 0xF4u && i + 3u < s.size()) {
+                auto b1 = static_cast<unsigned char>(s[i + 1u]), b2 = static_cast<unsigned char>(s[i + 2u]),
+                     b3 = static_cast<unsigned char>(s[i + 3u]);
+                if (cont(b1) && cont(b2) && cont(b3) && !(c == 0xF0u && b1 < 0x90u) && !(c == 0xF4u && b1 >= 0x90u)) len = 4u;
+            }
+            if (len == 0u) { ++i; continue; }
+            if (out.size() + len > 255u) break;
+            out.append(s.data() + i, len);
+            i += len;
+        }
+        return out;
+    }
+
     inline auto sanitize_tag(std::string_view raw, std::string_view fallback) -> std::string {
         std::string out;
         for (unsigned char c : raw) {
@@ -221,6 +250,44 @@ namespace provider::detail {
         std::set<std::string>& committed_secrets, std::vector<StagedSecret> const& staged,
         std::vector<std::string>* written_paths = nullptr)
         -> std::expected<void, std::string>;
+
+    struct JsonVal {
+        enum class Kind { null_v, bool_v, int_v, dbl_v, str_v, arr_v, obj_v } kind = Kind::null_v;
+        bool bval = false;
+        std::int64_t ival = 0;
+        std::string sval;
+        std::vector<JsonVal> arr;
+        std::vector<std::pair<std::string, JsonVal>> obj;
+        [[nodiscard]] auto get(std::string_view key) const noexcept -> JsonVal const* {
+            if (kind != Kind::obj_v) return nullptr;
+            for (auto const& [k, v] : obj) if (k == key) return &v;
+            return nullptr;
+        }
+        [[nodiscard]] auto as_str() const -> std::string {
+            if (kind == Kind::str_v) return sval;
+            if (kind == Kind::int_v) return std::to_string(ival);
+            return kind == Kind::bool_v ? (bval ? "true" : "false") : std::string{};
+        }
+        [[nodiscard]] auto as_int() const -> std::optional<std::int64_t> {
+            if (kind == Kind::int_v) return ival;
+            if (kind == Kind::str_v && !sval.empty()) {
+                std::int64_t v = 0;
+                auto [e, ec] = std::from_chars(sval.data(), sval.data() + sval.size(), v);
+                if (ec == std::errc{} && e == sval.data() + sval.size()) return v;
+            }
+            return std::nullopt;
+        }
+        [[nodiscard]] auto as_bool(bool def = false) const noexcept -> bool {
+            return kind == Kind::bool_v ? bval : (kind == Kind::int_v ? ival != 0 : def);
+        }
+    };
+
+    [[nodiscard]] auto parse_duration_ms(std::string_view s) -> std::uint32_t;
+    auto parse_singbox_route(JsonVal const& route, ParsedDocument& doc) -> void;
+    auto emit_converted_routing_kdl(std::ostringstream& out, ParsedDocument& doc,
+        std::set<std::string> const& valid_tags,
+        std::unordered_map<std::string, std::string> const& name_to_tag,
+        std::string const& def_out, bool def_block) -> void;
 
     [[nodiscard]] auto parse_yaml_dom(std::string_view body) -> std::expected<YamlVal, std::string>;
     [[nodiscard]] auto parse_uri_list(std::string_view body, bool was_base64)

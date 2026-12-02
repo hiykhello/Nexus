@@ -1,0 +1,360 @@
+// Wave 2 Phase 1 unit tests: Workspace v2 Up-Converter, O(N) Compiler, Safety Fuse, Memoized Secrets, Sandboxed raw_kdl, Share/Sync v2.
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+import std;
+import config;
+import crypto;
+import encoding.base64;
+import encoding.hex;
+import glaze;
+import provider.workspace_compose;
+
+namespace {
+    int g_failures = 0;
+
+    auto check(bool ok, std::string_view msg) -> void {
+        if (!ok) {
+            ++g_failures;
+            std::cerr << "FAIL: " << msg << '\n';
+        }
+    }
+
+    struct TempDir {
+        std::filesystem::path path;
+        explicit TempDir(std::string_view stem) {
+#if !defined(_WIN32)
+            auto pid = static_cast<std::uint64_t>(::getpid());
+#else
+            auto pid = std::uint64_t{0};
+#endif
+            auto tick = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+            path = std::filesystem::temp_directory_path() / std::format("{}-{}-{}", stem, pid, tick);
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+            std::filesystem::create_directories(path);
+        }
+        ~TempDir() {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    };
+
+    auto extract_block(std::string_view kdl, std::string_view header) -> std::string {
+        auto pos = kdl.find(header);
+        if (pos == std::string_view::npos) return {};
+        auto brace = kdl.find('{', pos);
+        if (brace == std::string_view::npos) return {};
+        int depth = 0;
+        bool in_str = false;
+        for (std::size_t i = brace; i < kdl.size(); ++i) {
+            char c = kdl[i];
+            if (c == '"' && (i == 0 || kdl[i - 1] != '\\')) in_str = !in_str;
+            if (in_str) continue;
+            if (c == '{') ++depth;
+            else if (c == '}' && --depth == 0) return std::string(kdl.substr(pos, i - pos + 1));
+        }
+        return {};
+    }
+
+    auto make_ob(std::string id, std::string name, std::string srv, std::string sub = "", bool pinned = false)
+        -> provider::WorkspaceOutbound {
+        provider::WorkspaceOutbound o{};
+        o.id = id; o.tag = id; o.name = name; o.subscription_id = sub; o.kind = "protocol"; o.pinned = pinned;
+        o.node.protocol = "vless"; o.node.server = srv; o.node.port = 443;
+        o.node.password = "11111111-2222-3333-4444-555555555555";
+        o.node.tls.enabled = true; o.node.tls.sni = srv;
+        return o;
+    }
+
+    auto test_v1_to_v2_upconverter() -> void {
+        constexpr std::string_view v1_json = R"json({
+          "schema_version": 1, "revision": 77, "updated_at_ms": 1700000009,
+          "profiles": [
+            {"id": "h1", "remarks": "SameName", "subscription_id": "s1", "kind": "node",
+             "node": {"protocol": "trojan", "server": "h1.test", "port": 443, "password": "p1", "tls": {"enabled": true, "sni": "h1.test"}}},
+            {"id": "h2", "remarks": "SameName", "subscription_id": "s1", "kind": "node",
+             "node": {"protocol": "trojan", "server": "h2.test", "port": 443, "password": "p2", "tls": {"enabled": true, "sni": "h2.test"}}},
+            {"id": "h3", "remarks": "Exit", "kind": "node",
+             "node": {"protocol": "trojan", "server": "h3.test", "port": 443, "password": "p3", "tls": {"enabled": true, "sni": "h3.test"}}},
+            {"id": "ch_shared", "remarks": "MyChain", "kind": "proxy_chain", "proxy_chain": {"hop_ids": ["h1", "h2", "h3"]}}
+          ],
+          "routing_profiles": [
+            {"id": "global", "name": "Global", "default_outbound": "proxy", "rules": []},
+            {"id": "direct", "name": "Direct", "default_outbound": "direct", "rules": []},
+            {"id": "custom", "name": "Custom", "is_active": true, "auto_detect_interface": true, "find_process": true,
+             "default_outbound": "proxy", "rules": [{"id": "r1", "enabled": true, "target_type": "direct", "domains": ["domain:cn.test"]}]}
+          ],
+          "dns": {"mode": "simple", "simple": {"parallel_query": true, "direct_expected_rule_sets": ["cn"], "fake_ip_global": true}}
+        })json";
+
+        auto up = provider::upgrade_workspace_json(v1_json, "ch_shared");
+        check(up.ok && up.source_schema_version == 1, "v1 -> v2 upgrade ok");
+        check(up.host_auto_detect_interface == true && up.host_find_process == true,
+              "v1 routing_profile host flags hoisted out of routing_scheme");
+        provider::Workspace ws{};
+        check(!glaze::read<glaze::opts{.error_on_unknown_keys = false}>(ws, up.workspace_json), "upgraded JSON parses as v2");
+        check(ws.schema_version == 2 && ws.revision == 77, "upgrade writes schema_version=2 and never bumps revision");
+        // Collision-free tags even when remarks are identical ("SameName")!
+        std::set<std::string> tags;
+        for (auto const& o : ws.outbounds) tags.insert(o.tag);
+        check(tags.size() == ws.outbounds.size() && ws.outbounds.size() == 5,
+              "shared chain hop cloned cleanly with collision-free unique tags (3 base + 1 mid clone + 1 exit)");
+        // Unmodified global/direct presets dropped, custom kept
+        check(ws.routing_schemes.size() == 1 && ws.routing_schemes[0].id == "custom" &&
+              ws.active_routing_scheme_id == "custom",
+              "unmodified v1 global/direct presets dropped, custom scheme active");
+        // grp_proxy seeded and selected_target = ch_shared
+        check(!ws.groups.empty() && ws.groups[0].id == "grp_proxy" && ws.groups[0].tag == "proxy" &&
+              ws.groups[0].selected_target == "ch_shared",
+              "grp_proxy seeded with selected_target=ch_shared");
+        // Dead SimpleDNS toggles warned
+        auto wjoin = std::ranges::fold_left(up.warnings, std::string{}, [](auto a, auto b) { return a + "\n" + b; });
+        check(wjoin.contains("parallel_query") && wjoin.contains("direct_expected_rule_sets") && wjoin.contains("fake_ip_global"),
+              "v1 dead SimpleDNS toggles emit deprecation warnings");
+    }
+
+    auto test_on_compiler_stability_safety_fuse_dns_inbounds(TempDir const& tmp) -> void {
+        provider::Workspace ws{};
+        ws.schema_version = 2;
+        ws.subscriptions.push_back({.id = "sub1", .name = "Sub1", .kind = "node_list"});
+        // Add 2 special outbounds (ob_a for scheme A, ob_b for scheme B), 1 pinned, 1 manual, 1 broken detour, plus 600 sub nodes!
+        ws.outbounds.push_back(make_ob("ob_a", "Node A", "a.example.test", "sub1"));
+        ws.outbounds.push_back(make_ob("ob_b", "Node B", "b.example.test", "sub1"));
+        ws.outbounds.push_back(make_ob("ob_pin", "Pinned", "pin.example.test", "sub1", true));
+        ws.outbounds.push_back(make_ob("ob_man", "Manual", "man.example.test", ""));
+        auto broken = make_ob("ob_broken", "Broken", "br.example.test", "");
+        broken.detour_broken = true;
+        ws.outbounds.push_back(std::move(broken));
+        for (int i = 0; i < 600; ++i)
+            ws.outbounds.push_back(make_ob(std::format("ob_s{:03d}", i), std::format("🇭🇰 Sub {}", i),
+                                           std::format("s{}.example.test", i), "sub1"));
+
+        ws.groups.push_back({.id = "grp_proxy", .tag = "proxy", .name = "Proxy", .mode = "selector",
+                             .filters = {{.subscription_id = "*"}}, .selected_target = "ob_a"});
+        ws.groups.push_back({.id = "grp_auto", .tag = "grp_auto", .name = "Auto", .mode = "url-test",
+                             .static_members = {"ob_a", "ob_b"}});
+        ws.groups.push_back({.id = "grp_empty", .tag = "grp_empty", .name = "Empty", .mode = "selector"});
+
+        ws.rule_sets.push_back({.tag = "rs_rem", .source_type = "remote", .url = "https://rules.example.test/a.nxmm", .format = "nxmm"});
+
+        // Scheme A uses ob_a + rs_rem + rule pointing to grp_empty + 260 domain rules (proves >240 DNS rule cap removed!)
+        provider::WorkspaceRoutingScheme rs_a{.id = "rs_a", .name = "Scheme A", .default_target = "grp_auto"};
+        rs_a.rules.push_back({.id = "r_a_node", .enabled = true, .scope = "routing_only", .target = "ob_a", .domains = {"domain:only-a.test"}});
+        rs_a.rules.push_back({.id = "r_a_rs", .enabled = true, .scope = "routing_only", .target = "direct", .rule_sets = {"rs_rem"}});
+        rs_a.rules.push_back({.id = "r_a_empty", .enabled = true, .scope = "routing_only", .target = "grp_empty", .domains = {"domain:empty.test"}});
+        for (int i = 0; i < 260; ++i) {
+            rs_a.rules.push_back({.id = std::format("r_dns_{}", i), .enabled = true, .scope = "both", .target = "direct",
+                                  .domains = {std::format("domain:d{}.cn.test", i)}});
+        }
+        // Scheme B uses ob_b + ZERO rule-sets!
+        provider::WorkspaceRoutingScheme rs_b{.id = "rs_b", .name = "Scheme B", .default_target = "grp_proxy"};
+        rs_b.rules.push_back({.id = "r_b_node", .enabled = true, .scope = "routing_only", .target = "ob_b", .domains = {"domain:only-b.test"}});
+        ws.routing_schemes = {rs_a, rs_b};
+        ws.active_routing_scheme_id = "rs_a";
+
+        ws.dns.mode = "simple";
+        ws.dns.simple.bootstrap_dns = "223.5.5.5";
+        ws.dns.simple.direct_dns = {"https://dns.alidns.com/dns-query"};
+        ws.dns.simple.remote_dns = {"https://1.1.1.1/dns-query"};
+        ws.dns.simple.remote_detour_target = "grp_auto";
+        ws.dns.simple.custom_servers.push_back({.tag = "corp-dns", .address = "https://dns.corp.test/dns-query", .detour_target = "ob_man"});
+
+        // HostConfig with canonical inbounds[] + safety fuse max_emitted_outbounds = 32
+        provider::HostConfig host{};
+        host.schema_version = 2;
+        host.platform = "desktop-linux";
+        host.max_emitted_outbounds = 32;
+        host.auto_detect_interface = true;
+        host.find_process = true;
+        host.inbounds = {
+            {.tag = "m1", .type = "mixed", .listen = "127.0.0.1:7890"},
+            {.tag = "h1", .type = "http", .listen = "127.0.0.1:7891", .username = "u", .password = "p"},
+            {.tag = "s1", .type = "socks5", .listen = "127.0.0.1:7892"},
+        };
+
+        auto host_json = glaze::write_json(host);
+        auto ws_a_json = glaze::write_json(ws);
+        ws.active_routing_scheme_id = "rs_b";
+        auto ws_b_json = glaze::write_json(ws);
+        check(host_json && ws_a_json && ws_b_json, "v2 compiler fixtures serialized");
+
+        auto sec_dir = (tmp.path / "comp-sec").string();
+        auto res_a = provider::compose_workspace(*ws_a_json, *host_json, {.secrets_dir = sec_dir});
+        auto res_b = provider::compose_workspace(*ws_b_json, *host_json, {.secrets_dir = sec_dir});
+        if (!res_a.ok) for (auto const& e : res_a.errors) std::cerr << "res_a err: " << e << '\n';
+        if (!res_b.ok) for (auto const& e : res_b.errors) std::cerr << "res_b err: " << e << '\n';
+        check(res_a.ok && res_b.ok, "both scheme A and scheme B compose cleanly");
+        if (!res_a.ok || !res_b.ok) return;
+
+        // 1. Both pass config::parse_kdl!
+        auto cfg_a = config::parse_kdl(res_a.kdl);
+        auto cfg_b = config::parse_kdl(res_b.kdl);
+        check(cfg_a.has_value(), cfg_a ? "scheme A KDL valid" : "scheme A parse_kdl: " + cfg_a.error());
+        check(cfg_b.has_value(), cfg_b ? "scheme B KDL valid" : "scheme B parse_kdl: " + cfg_b.error());
+
+        // 2. Deterministic safety fuse clamped to <= 32, preserving selected/pinned/manual/scheme-targets!
+        check(res_a.emitted_outbound_tags.size() == 32,
+              std::format("safety fuse emitted exactly 32 outbounds, got {}", res_a.emitted_outbound_tags.size()));
+        check(std::ranges::contains(res_a.emitted_outbound_tags, std::string("ob_a")) &&
+              std::ranges::contains(res_a.emitted_outbound_tags, std::string("ob_b")) &&
+              std::ranges::contains(res_a.emitted_outbound_tags, std::string("ob_pin")) &&
+              std::ranges::contains(res_a.emitted_outbound_tags, std::string("ob_man")),
+              "safety fuse prioritized selected, scheme targets, pinned, and manual outbounds");
+        check(!std::ranges::contains(res_a.emitted_outbound_tags, std::string("ob_broken")),
+              "detour_broken outbound excluded from KDL");
+        check(std::ranges::any_of(res_a.diagnostics, [](auto const& d) { return d.code == "outbound_capped"; }),
+              "safety fuse emitted outbound_capped diagnostic");
+
+        // 3. BYTE-IDENTICAL outbounds {} AND http-clients {} across routing scheme switch!
+        auto ob_a = extract_block(res_a.kdl, "outbounds {");
+        auto ob_b = extract_block(res_b.kdl, "outbounds {");
+        auto hc_a = extract_block(res_a.kdl, "http-clients {");
+        auto hc_b = extract_block(res_b.kdl, "http-clients {");
+        check(!ob_a.empty() && ob_a == ob_b, "outbounds {} block is BYTE-IDENTICAL across routing scheme switches");
+        check(!hc_a.empty() && hc_a == hc_b, "http-clients {} block is BYTE-IDENTICAL across scheme switches (even when scheme B has 0 rule-sets)");
+
+        // 4. Smart KDL features: display-name, selected, probe-concurrency 8, idle-timeout-ms 300000, route-mode global, inbounds[], DNS detour + >240 DNS rules!
+        check(res_a.kdl.contains("display-name \"Node A\""), "display-name emitted on outbound");
+        check(res_a.kdl.contains("selected \"ob_a\""), "selected emitted on selector group");
+        check(res_a.kdl.contains("probe-concurrency 8") && res_a.kdl.contains("idle-timeout-ms 300000"),
+              "probe-concurrency 8 and idle-timeout-ms 300000 emitted on url-test group");
+        check(res_a.kdl.contains("- \"route-mode\" \"global\" to=\"grp_auto\""),
+              "route-mode global wired to active scheme's default_target (grp_auto)");
+        check(res_b.kdl.contains("- \"route-mode\" \"global\" to=\"proxy\""),
+              "scheme B route-mode global wired to proxy");
+        check(res_a.kdl.contains("inbound \"m1\" type=\"mixed\"") &&
+              res_a.kdl.contains("inbound \"h1\" type=\"http\"") &&
+              res_a.kdl.contains("inbound \"s1\" type=\"socks5\""),
+              "HostConfig.inbounds[] multi-inbound definitions emitted cleanly");
+        check(res_a.kdl.contains("detour=\"grp_auto\"") && res_a.kdl.contains("server \"corp-dns\"") && res_a.kdl.contains("detour=\"ob_man\""),
+              "DNS remote_detour_target and custom_servers[].detour_target emitted");
+        check(res_a.kdl.contains("domain-suffix=\"d259.cn.test\""),
+              "old max_dns_rules=240 cap removed (rule #259 emitted)");
+
+        // 5. Fail-closed empty-group omission + rule quarantine
+        check(!res_a.kdl.contains("outbound \"grp_empty\""), "0-member group NEVER emitted to KDL");
+        check(std::ranges::contains(res_a.omitted_group_ids, std::string("grp_empty")), "empty group reported in omitted_group_ids");
+        check(std::ranges::contains(res_a.quarantined_rule_ids, std::string("r_a_empty")), "rule targeting empty group quarantined");
+
+        // 6. default_target == "block" fails closed cleanly (catch-all reject + valid KDL)
+        ws.routing_schemes[1].default_target = "block";
+        ws.active_routing_scheme_id = "rs_b";
+        auto ws_blk = glaze::write_json(ws);
+        auto res_blk = provider::compose_workspace(*ws_blk, *host_json, {.secrets_dir = sec_dir});
+        check(res_blk.ok && res_blk.kdl.contains("- action=\"reject\""), "default_target=block emits catch-all reject");
+        check(res_blk.ok && config::parse_kdl(res_blk.kdl).has_value(), "default_target=block KDL parses cleanly");
+    }
+
+    auto test_memoized_secrets_and_prev_gen_gc(TempDir const& tmp) -> void {
+        auto sec_dir = tmp.path / "memo-sec";
+        constexpr std::string_view ws = R"json({
+          "schema_version": 2,
+          "outbounds": [{"id": "ob_1", "tag": "ob_1", "name": "N1", "kind": "protocol",
+            "node": {"protocol": "vless", "server": "198.51.100.1", "port": 443,
+                     "password": "11111111-2222-3333-4444-555555555555", "tls": {"enabled": true, "sni": "n1.test"}}}],
+          "groups": [{"id": "grp_proxy", "tag": "proxy", "name": "Proxy", "mode": "selector", "filters": [{"subscription_id": "*"}]}],
+          "routing_schemes": [{"id": "rs1", "name": "Default", "default_target": "grp_proxy"}],
+          "active_routing_scheme_id": "rs1"
+        })json";
+        constexpr std::string_view host = R"json({"schema_version":2,"platform":"desktop-linux","inbounds":[{"tag":"m","type":"mixed","listen":"127.0.0.1:7890"}]})json";
+
+        auto r1 = provider::compose_workspace(ws, host, {.secrets_dir = sec_dir.string()});
+        check(r1.ok && r1.secret_files.size() == 1, "first compose wrote 1 secret file");
+        if (!r1.ok || r1.secret_files.empty()) return;
+#if !defined(_WIN32)
+        struct stat st1{};
+        check(::stat(r1.secret_files[0].c_str(), &st1) == 0 && (st1.st_mode & 0777) == 0600, "secret file is 0600");
+        auto r2 = provider::compose_workspace(ws, host, {.secrets_dir = sec_dir.string()});
+        check(r2.ok && r2.secret_files == r1.secret_files, "second compose succeeded with same secret path");
+        struct stat st2{};
+        check(::stat(r2.secret_files[0].c_str(), &st2) == 0 && st1.st_ino == st2.st_ino &&
+              st1.st_mtim.tv_sec == st2.st_mtim.tv_sec && st1.st_mtim.tv_nsec == st2.st_mtim.tv_nsec,
+              "memoized write_hashed_secret skipped rewriting existing matching 0600 secret (inode & mtime preserved)");
+#endif
+        // Prev-gen-safe GC: keep active ∪ prev_gen, delete older orphan!
+        auto prev_f = sec_dir / "vless-uuid-prevgen.secret";
+        auto orphan_f = sec_dir / "vless-uuid-orphan.secret";
+        { std::ofstream(prev_f) << "prev"; std::ofstream(orphan_f) << "old"; }
+        auto gc = provider::gc_orphan_secrets(sec_dir.string(), r1.secret_files, {prev_f.string()});
+        check(gc.removed == 1 && std::filesystem::exists(r1.secret_files[0]) &&
+              std::filesystem::exists(prev_f) && !std::filesystem::exists(orphan_f),
+              "prev-gen-safe GC kept active + previous_generation secrets and removed only older orphan");
+    }
+
+    auto test_sandboxed_raw_kdl_and_sync_v1_fallback(TempDir const& tmp) -> void {
+        constexpr std::string_view host = R"json({
+          "schema_version": 2, "platform": "desktop-linux",
+          "state_dir": "/tmp/nx-sb-state", "control_socket": "/tmp/nx-sb-ctl.sock",
+          "inbounds": [{"tag": "m-host", "type": "mixed", "listen": "127.0.0.1:7890"}]
+        })json";
+        // Reject untrusted raw_kdl with forbidden local paths
+        constexpr std::array<std::pair<std::string_view, std::string_view>, 6> bad_raws{{
+            {"key-file", "schema-version 1\nrole \"client\"\noutbounds { outbound \"s\" type=\"shadowsocks\" { server host=\"1.1.1.1\" port=443; method \"aes-256-gcm\"; key-file \"/etc/shadow\"; }; direct; }\nrouting { final \"direct\"; }\n"},
+            {"ca-file", "schema-version 1\nrole \"client\"\noutbounds { outbound \"t\" type=\"trojan\" { server host=\"1.1.1.1\" port=443; tls { ca-file \"/etc/ca.pem\"; }; }; direct; }\nrouting { final \"direct\"; }\n"},
+            {"rule-set-path", "schema-version 1\nrole \"client\"\noutbounds { direct; }\nrouting { rule-sets { rule-set \"r\" path=\"/etc/passwd\"; }; final \"direct\"; }\n"},
+            {"log-file", "schema-version 1\nrole \"client\"\nlog { file \"/tmp/evil.log\"; }\noutbounds { direct; }\nrouting { final \"direct\"; }\n"},
+            {"control-socket", "schema-version 1\nrole \"client\"\ncontrol socket=\"/tmp/evil.sock\"\noutbounds { direct; }\nrouting { final \"direct\"; }\n"},
+            {"state-dir", "schema-version 1\nrole \"client\"\nstate { directory \"/tmp/evil-state\"; }\noutbounds { direct; }\nrouting { final \"direct\"; }\n"},
+        }};
+        for (auto [label, kdl] : bad_raws) {
+            auto r = provider::compose_raw_kdl_override(kdl, host, {.secrets_dir = (tmp.path / "rk").string(), .untrusted_raw_kdl = true});
+            check(!r.ok && !r.errors.empty(), std::format("untrusted raw_kdl rejected forbidden {}", label));
+        }
+        // Clean untrusted raw_kdl succeeds with host AST override + optional workspace DNS override
+        constexpr std::string_view clean_raw =
+            "schema-version 1\nrole \"client\"\n"
+            "inbounds { inbound \"old\" type=\"mixed\" { listen \"127.0.0.1:9999\"; authentication \"none\"; }; }\n"
+            "outbounds { outbound \"direct\" type=\"direct\"; outbound \"block\" type=\"block\"; }\n"
+            "routing { final \"direct\"; }\n";
+        constexpr std::string_view dns_ws = R"json({
+          "schema_version": 2,
+          "dns": {"mode": "simple", "simple": {"direct_dns": ["223.5.5.5"], "remote_dns": ["1.1.1.1"]}}
+        })json";
+        auto ok_r = provider::compose_raw_kdl_override(
+            clean_raw, host, {.secrets_dir = (tmp.path / "rk-ok").string(), .untrusted_raw_kdl = true, .override_dns = true}, dns_ws);
+        check(ok_r.ok, ok_r.ok ? "clean untrusted raw_kdl host-override ok" : "raw_kdl failed: " + (ok_r.errors.empty() ? "" : ok_r.errors[0]));
+        if (ok_r.ok) {
+            check(!ok_r.kdl.contains("inbound \"old\"") && ok_r.kdl.contains("inbound \"m-host\"") &&
+                  ok_r.kdl.contains("/tmp/nx-sb-ctl.sock") && ok_r.kdl.contains("/tmp/nx-sb-state") &&
+                  ok_r.kdl.contains("server \"direct-dns-0\""),
+                  "raw_kdl host-override injected host inbounds, control, state, and optional workspace DNS");
+            check(config::parse_kdl(ok_r.kdl).has_value(), "sandboxed raw_kdl host-override passes config::parse_kdl");
+        }
+
+        // Sync v2 opens legacy v1 plaintext encrypted inside nexus-sync-v1 envelope (simulating nexus-workspace-v1.enc fallback!)
+        std::string v1_pt = R"({"schema_version":1,"revision":9,"updated_at_ms":1700000010,"profiles":[{"id":"p1","remarks":"LegacySync","kind":"node","node":{"protocol":"trojan","server":"198.51.100.9","port":443,"password":"pw","tls":{"enabled":true,"sni":"ls.test"}}}]})";
+        std::array<std::uint8_t, 16> salt{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
+        std::array<std::uint8_t, 24> nonce{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24};
+        auto salt_b64 = encoding::encode_base64(salt, false, true);
+        auto nonce_b64 = encoding::encode_base64(nonce, false, true);
+        auto aad = std::format("nexus-sync-v1|scrypt|16384|8|1|xchacha20-poly1305|{}|{}|9|1700000010", salt_b64, nonce_b64);
+        auto key = crypto::scrypt_derive_key("sync-pass", salt, 16384, 8, 1, 32, 64u * 1024u * 1024u);
+        auto pt_span = std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(v1_pt.data()), v1_pt.size());
+        auto pt_sha = crypto::digest(crypto::Hash::sha256, pt_span);
+        auto ct = crypto::seal(crypto::Aead::xchacha20_poly1305, *key, nonce, pt_span,
+                               {reinterpret_cast<std::uint8_t const*>(aad.data()), aad.size()});
+        auto v1_env = std::format(
+            R"({{"format":"nexus-sync-v1","kdf":"scrypt","kdf_n":16384,"kdf_r":8,"kdf_p":1,"aead":"xchacha20-poly1305","salt_b64":"{}","nonce_b64":"{}","revision":9,"updated_at_ms":1700000010,"device_label":"old-v1","plaintext_sha256":"{}","ciphertext_b64":"{}"}})",
+            salt_b64, nonce_b64, encoding::hex_encode(*pt_sha), encoding::encode_base64(*ct, false, true));
+        auto opened = provider::open_workspace_sync(v1_env, "sync-pass");
+        check(opened.ok && opened.source_schema_version == 1 && opened.revision == 9,
+              "open_workspace_sync transparently opens and up-converts legacy v1 sync blob (source_schema_version=1)");
+        provider::Workspace ws_up{};
+        check(opened.ok && !glaze::read<glaze::opts{.error_on_unknown_keys = false}>(ws_up, opened.workspace_json) &&
+              ws_up.schema_version == 2 && ws_up.outbounds.size() == 1 && ws_up.outbounds[0].name == "LegacySync",
+              "legacy v1 sync blob upgraded cleanly to Workspace v2 preserving node and revision");
+    }
+}
+
+int main() {
+    TempDir tmp("nexus-v2-comp");
+    test_v1_to_v2_upconverter();
+    test_on_compiler_stability_safety_fuse_dns_inbounds(tmp);
+    test_memoized_secrets_and_prev_gen_gc(tmp);
+    test_sandboxed_raw_kdl_and_sync_v1_fallback(tmp);
+    if (g_failures == 0) std::cout << "WORKSPACE V2 COMPILER UNIT TESTS PASSED\n";
+    return g_failures == 0 ? 0 : 1;
+}

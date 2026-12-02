@@ -248,10 +248,10 @@ namespace provider::ws_detail {
         }
     }
 
-    auto node_is_xhttp_vless(WorkspaceProfile const& p) noexcept -> bool {
-        if (p.kind != "node") return false;
-        auto pr = lower_ascii(p.node.protocol);
-        auto tr = lower_ascii(p.node.transport.type);
+    auto outbound_is_xhttp_vless(WorkspaceOutbound const& ob) noexcept -> bool {
+        if (ob.kind != "protocol") return false;
+        auto pr = lower_ascii(ob.node.protocol);
+        auto tr = lower_ascii(ob.node.transport.type);
         return pr == "vless" && (tr == "xhttp" || tr == "splithttp");
     }
 
@@ -267,7 +267,8 @@ namespace provider::ws_detail {
     }
 
     auto emit_node_outbound(ComposeContext& ctx, WorkspaceNode const& n, std::string_view tag,
-                            std::string_view detour, bool note_datagram) -> std::expected<std::string, std::string> {
+                            std::string_view display_name, std::string_view detour)
+        -> std::expected<std::string, std::string> {
         auto proto = lower_ascii(n.protocol);
         if (proto == "ss") proto = "shadowsocks";
         if (proto == "hy2") proto = "hysteria2";
@@ -284,11 +285,11 @@ namespace provider::ws_detail {
             bool ok = false;
             ~RollbackGuard() { if (!ok) c.rollback_to(cp); }
         } guard{ctx, ctx.checkpoint()};
-        if (note_datagram && !node_is_datagram_capable(n)) ctx.proxy_datagram_capable = false;
         ctx.note_protect_host(n.server);
 
         std::ostringstream os;
         os << "  outbound " << kdl_quote(tag) << " type=" << kdl_quote(proto) << " {\n";
+        if (!display_name.empty()) os << "    display-name " << kdl_quote(display_name) << '\n';
         os << "    server host=" << kdl_quote(n.server) << " port=" << n.port << '\n';
 
         if (proto == "vless") {

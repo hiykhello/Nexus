@@ -16,6 +16,7 @@ namespace cli {
             std::mutex mutex;
             std::condition_variable_any cv;
             std::vector<corosio::endpoint> endpoints;
+            dns::DhcpRetentionState retention{};
             std::jthread worker;
 
             explicit DhcpServerCache(std::string iface) : interface_name(std::move(iface)) {
@@ -36,19 +37,35 @@ namespace cli {
                 cv.notify_all();
                 if (worker.joinable()) worker.join();
             }
-            auto refresh() -> void {
-                auto found = dns::discover_dhcp_dns_servers({}, interface_name);
-                std::vector<corosio::endpoint> next;
-                next.reserve(found.size());
-                for (auto const& e : found) {
-                    if (auto ep = resolve_dhcp_endpoint(e.address, e.scope, interface_name, 53))
-                        next.push_back(*ep);
+            auto rebuild_endpoints_locked() -> void {
+                endpoints.clear();
+                endpoints.reserve(retention.active.size());
+                for (auto const& item : retention.active) {
+                    if (auto ep = resolve_dhcp_endpoint(item.server.address, item.server.scope, interface_name, 53))
+                        endpoints.push_back(*ep);
                 }
+            }
+            auto refresh() -> void {
+                bool authoritative_empty = false, partial_failure = false;
+                auto found = dns::discover_dhcp_dns_servers({}, interface_name, &authoritative_empty, &partial_failure);
+                std::vector<dns::DhcpServerEntry> valid;
+                valid.reserve(found.size());
+                for (auto const& e : found) {
+                    if (resolve_dhcp_endpoint(e.address, e.scope, interface_name, 53).has_value())
+                        valid.push_back(e);
+                }
+                auto const now = std::chrono::steady_clock::now();
                 std::lock_guard lk(mutex);
-                endpoints = std::move(next);
+                dns::reconcile_dhcp_retention(retention, valid, now,
+                    !partial_failure && (authoritative_empty || (!found.empty() && valid.empty())), partial_failure);
+                rebuild_endpoints_locked();
             }
             auto snapshot() -> std::vector<corosio::endpoint> {
+                auto const now = std::chrono::steady_clock::now();
                 std::lock_guard lk(mutex);
+                auto const before = retention.active.size();
+                dns::prune_dhcp_retention(retention, now);
+                if (retention.active.size() != before) rebuild_endpoints_locked();
                 return endpoints;
             }
         };

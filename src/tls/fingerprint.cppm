@@ -45,6 +45,13 @@ export namespace tls {
         std::uint16_t primary_group=0x001d,bool hybrid_only=false,
         HandshakeTransport transport=HandshakeTransport::tcp,
         std::optional<std::uint16_t> record_size_limit={}) -> FingerprintConfig;
+    // Pure parameter validation without CSPRNG, key generation, or ClientHello construction.
+    [[nodiscard]] auto validate_fingerprint_config(std::optional<std::string_view> server_name,
+        std::span<std::string_view const> alpn,FingerprintConfig const& config,
+        HandshakeTransport transport=HandshakeTransport::tcp,
+        std::optional<std::span<std::uint8_t const>> quic_parameters={},
+        std::optional<std::uint16_t> required_signature={},bool real_ech=false)
+        -> std::expected<void,FingerprintError>;
     // Protocol IDs are supplied by the actual caller. QUIC additionally supplies
     // its validated transport parameters; a present empty span remains present.
     [[nodiscard]] auto make_fingerprint_hello(std::optional<std::string_view> server_name,

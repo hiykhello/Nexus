@@ -69,9 +69,9 @@ namespace relay {
         public:
             SshNode(OutboundContext const& env, SshProfile const& p, TunnelFactory const* detour, TcpSocketOptions const& opts)
                 : state_(env.context), environment_(env), profile_(p), options_(opts) {
-                state_.dns = env.dns;
-                state_.local_dns = env.local_dns;
-                if (env.owner) state_.route_snapshot = env.owner->current_route_snapshot();
+                state_.dns = env.resolve_dns();
+                state_.local_dns = env.resolve_local_dns();
+                state_.route_snapshot = env.resolve_route_snapshot();
                 state_.tunnel_factories = env.factories;
                 state_.direct_tcp_options = env.direct_options;
                 if constexpr (Mode == 1) socket_.emplace(state_, env, *detour, p);

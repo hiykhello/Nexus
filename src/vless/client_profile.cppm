@@ -9,6 +9,7 @@ import tls.certificate_trust;
 import tls.client_handshake_io;
 import tls.encrypted_extensions;
 import tls.fingerprint;
+import tls.hello_config;
 import tls.outbound_fragment;
 import tls.tls12_client;
 import httpupgrade;
@@ -16,14 +17,14 @@ import platform.ip_address;
 import quic.ech_config;
 
 export namespace vless::detail {
-    // Prepared once before accepting clients. The CA bundle is a snapshot; every
+    // Prepared once before accepting clients. The CA bundle is a shared immutable snapshot; every
     // handshake gets fresh random values, current verification time and its own deadline.
     struct ClientProfile {
         std::string host;
         std::uint16_t port;
         std::array<std::uint8_t,16> user;
         std::string server_name;
-        std::vector<crypto::Bytes> anchors;
+        tls::SharedTrustAnchors anchors;
         config::TlsKeyExchange key_exchange;
         std::optional<config::VlessOutbound::Reality> reality;
         bool vision=false;
@@ -34,6 +35,93 @@ export namespace vless::detail {
         bool packetaddr=false,fixed_udp=false;
         tls::OutboundFragmentOptions tls_fragment{};
         std::vector<std::string> custom_alpn;
+
+        [[nodiscard]] static auto is_low_order_x25519(std::array<std::uint8_t,32> const& key) noexcept -> bool {
+            std::array<std::uint8_t,32> u = key;
+            u[31] &= 0x7fu;
+            static constexpr std::array<std::array<std::uint8_t,32>,7> kLowOrder{{
+                {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+                 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00},
+                {0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+                 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00},
+                {0xe0,0xeb,0x7a,0x7c,0x3b,0x41,0xb8,0xae,0x16,0x56,0xe3,0xfa,0xf1,0x9f,0xc4,0x6a,
+                 0xda,0x09,0x8d,0xeb,0x9c,0x32,0xb1,0xfd,0x86,0x62,0x05,0x16,0x5f,0x49,0xb8,0x00},
+                {0x5f,0x9c,0x95,0xbc,0xa3,0x50,0x8c,0x24,0xb1,0xd0,0xb1,0x55,0x9c,0x83,0xef,0x5b,
+                 0x04,0x44,0x5c,0xc4,0x58,0x1c,0x8e,0x86,0xd8,0x22,0x4e,0xdd,0xd0,0x9f,0x11,0x57},
+                {0xec,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
+                 0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x7f},
+                {0xed,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
+                 0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x7f},
+                {0xee,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
+                 0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x7f},
+            }};
+            return std::ranges::any_of(kLowOrder,[&](auto const& bad) { return u==bad; });
+        }
+
+        [[nodiscard]] auto validate(std::span<std::string_view const> application_protocols={},
+                                    quic::EchConfig const* ech=nullptr) const -> std::expected<void, std::string> {
+            constexpr std::array<std::uint16_t,1> classical{0x001d};
+            constexpr std::array<std::uint16_t,2> hybrid{0x11ec,0x001d};
+            constexpr std::array<std::uint16_t,1> hybrid_only{0x11ec};
+            auto use_hybrid=key_exchange!=config::TlsKeyExchange::x25519;
+            auto groups=key_exchange==config::TlsKeyExchange::x25519_mlkem768_only ? std::span<std::uint16_t const>{hybrid_only} :
+                use_hybrid ? std::span<std::uint16_t const>{hybrid} : std::span<std::uint16_t const>{classical};
+            constexpr std::array<std::string_view,1> h1{"http/1.1"};
+            std::array<std::string_view,16> custom_alpn_views{};
+            std::size_t custom_alpn_count=std::min(custom_alpn.size(),custom_alpn_views.size());
+            for (std::size_t i=0;i<custom_alpn_count;++i) custom_alpn_views[i]=custom_alpn[i];
+            auto alpn=!application_protocols.empty() ? application_protocols :
+                custom_alpn_count ? std::span<std::string_view const>(custom_alpn_views).first(custom_alpn_count) :
+                transport ? std::span<std::string_view const>(h1) : std::span<std::string_view const>{};
+            auto ip=reality ? std::optional<platform::IpAddress>{} : platform::parse_ip_address(server_name);
+            if (ech && (reality || ip)) return std::unexpected("VLESS ECH requires ordinary TLS with a DNS server-name");
+            auto sni=ip ? std::optional<std::string_view>{} : std::optional<std::string_view>{server_name};
+            if (fingerprint==config::TlsFingerprint::tls12) {
+                if (ech) return std::unexpected("VLESS ECH requires TLS 1.3");
+                if (reality || vision || use_hybrid || record_size_limit)
+                    return std::unexpected("VLESS TLS 1.2 requires ordinary TLS, X25519 and the default record size");
+                constexpr std::array<std::uint16_t,4> tls12_groups{29,23,24,25};
+                if (!tls::validate_client_hello_params(sni,alpn,tls12_groups) || !anchors || !anchors->valid_limits)
+                    return std::unexpected("invalid VLESS TLS 1.2 configuration");
+                return {};
+            }
+            if (fingerprint!=config::TlsFingerprint::native || record_size_limit) {
+                auto resolved=tls::parse_fingerprint(config::tls_fingerprint_name(fingerprint));
+                if (!resolved) return std::unexpected("invalid TLS fingerprint configuration");
+                auto primary=use_hybrid ? std::uint16_t{0x11ec} : std::uint16_t{0x001d};
+                auto shape_config=tls::make_profile_fingerprint_config(*resolved,primary,
+                    key_exchange==config::TlsKeyExchange::x25519_mlkem768_only,tls::HandshakeTransport::tcp,record_size_limit);
+                if ((vision && !reality) || ech) shape_config.allow_tls12=false;
+                if (reality && key_exchange==config::TlsKeyExchange::x25519_mlkem768 && !shape_config.group_count) {
+                    shape_config.group_count=2;
+                    shape_config.group_order={hybrid[0],hybrid[1]};
+                    shape_config.key_share_count=2;
+                    shape_config.key_share_groups={hybrid[0],hybrid[1],0};
+                }
+                constexpr std::uint16_t ed25519=0x0807;
+                if (!tls::validate_fingerprint_config(sni,alpn,shape_config,tls::HandshakeTransport::tcp,{},
+                        reality ? std::optional{ed25519} : std::nullopt,ech!=nullptr))
+                    return std::unexpected("invalid TLS fingerprint configuration");
+                if (reality) {
+                    if (is_low_order_x25519(reality->public_key))
+                        return std::unexpected("invalid Reality client configuration");
+                    return {};
+                }
+                if (!anchors || !anchors->valid_limits)
+                    return std::unexpected("invalid TLS handshake deadline");
+                return {};
+            }
+            if (!tls::validate_client_hello_params(sni,alpn,groups))
+                return std::unexpected("invalid TLS server name or ClientHello");
+            if (reality) {
+                if (is_low_order_x25519(reality->public_key))
+                    return std::unexpected("invalid Reality client configuration");
+                return {};
+            }
+            if (!anchors || !anchors->valid_limits)
+                return std::unexpected("invalid TLS handshake deadline");
+            return {};
+        }
 
         [[nodiscard]] auto accepts_alpn(tls::EncryptedExtensions const* negotiated) const noexcept -> bool {
             return !transport || (negotiated && negotiated->alpn &&
@@ -152,8 +240,8 @@ export namespace vless::detail {
             auto user=parse_user_id(*secret);
             std::fill(secret->begin(),secret->end(),'\0');
             if (!user) return std::unexpected("UUID file must contain a canonical UUID");
-            std::vector<crypto::Bytes> anchors;
-            if (!config.reality) { auto loaded=tls::load_trust_bundle(config.ca_file); if (!loaded) return std::unexpected("cannot load TLS CA bundle"); anchors=std::move(*loaded); }
+            tls::SharedTrustAnchors anchors;
+            if (!config.reality) { auto loaded=tls::load_shared_trust_bundle(config.ca_file); if (!loaded) return std::unexpected("cannot load TLS CA bundle"); anchors=std::move(*loaded); }
             ClientProfile profile{config.host,config.port,*user,config.server_name,std::move(anchors),config.key_exchange,config.reality,config.vision};
             profile.fingerprint=config.fingerprint;profile.record_size_limit=config.record_size_limit;
             profile.certificate_pins=config.certificate_sha256;
@@ -180,8 +268,8 @@ export namespace vless::detail {
                 if (!compiled) return std::unexpected("invalid HTTPUpgrade client profile");
                 profile.transport.emplace(std::move(*compiled));
             }
-            // Validate the identity and the complete TLS configuration before listening.
-            auto validation=profile.handshake(0,1,0);
+            // Validate the identity and the complete TLS configuration without startup keygen.
+            auto validation=profile.validate();
             if (!validation) return std::unexpected(validation.error());
             return profile;
         }

@@ -151,7 +151,8 @@ namespace {
     // 173.B: ACME Real HTTP-01 / TLS-ALPN-01 / DNS-01 + Atomic Credential Swap + R6 P1-3 Cold-Start & Mismatch Rejection
     auto run_acme_challenge_e2e(std::string const& challenge_type,
                                 bool seed_mismatched_disk = false,
-                                bool return_mismatched_cert = false) -> void {
+                                bool return_mismatched_cert = false,
+                                std::string const& host = "127.0.0.1") -> void {
         auto [ca_fd, ca_port] = listen_loopback();
         std::atomic_bool stop{false};
         std::atomic_bool challenge_verified{false};
@@ -159,7 +160,7 @@ namespace {
         std::atomic<std::uint16_t> live_alpn_port{0};
         std::string issued_cert;
         std::string order_status = "pending";
-        std::string base = std::format("http://127.0.0.1:{}", ca_port);
+        std::string base = std::format("http://{}:{}", host, ca_port);
 
         auto verify_alpn01_tls = [&](std::uint16_t port) -> bool {
             corosio::io_context io;
@@ -467,6 +468,7 @@ namespace {
 
 int main() {
     run_acme_challenge_e2e("http-01");
+    run_acme_challenge_e2e("http-01", false, false, "localhost");
     run_acme_challenge_e2e("tls-alpn-01");
     run_acme_challenge_e2e("dns-01");
     run_acme_challenge_e2e("http-01", true, false);

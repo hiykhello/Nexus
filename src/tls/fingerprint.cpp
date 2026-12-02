@@ -38,6 +38,98 @@ namespace tls {
 }
 
 namespace tls {
+    namespace {
+        auto validate_single_fingerprint(std::optional<std::string_view> name,std::span<std::string_view const> alpn,
+            FingerprintConfig config,HandshakeTransport transport,
+            std::optional<std::span<std::uint8_t const>> parameters,std::optional<std::uint16_t> required_signature,bool real_ech)
+            -> std::expected<void,FingerprintError> {
+            using E=FingerprintError;
+            (void)real_ech;
+            auto spec=browser_preset_spec(config.profile);
+            if (!spec.valid) return std::unexpected(E::invalid_policy);
+            if ((config.shares!=FingerprintShares::x25519 && config.shares!=FingerprintShares::hybrid && config.shares!=FingerprintShares::dual && config.shares!=FingerprintShares::retry) ||
+                (transport!=HandshakeTransport::tcp && transport!=HandshakeTransport::quic) ||
+                (transport==HandshakeTransport::tcp && parameters) || (transport==HandshakeTransport::quic && (!parameters || alpn.empty())) ||
+                (parameters && parameters->size()>12000) || config.pad_to>16000) return std::unexpected(E::invalid_policy);
+            if (config.record_size_limit && (transport!=HandshakeTransport::tcp || *config.record_size_limit<64 || *config.record_size_limit>16385)) return std::unexpected(E::invalid_policy);
+            if (spec.browser) {
+                if (config.cipher_count==3 && config.cipher_order==std::array<std::uint16_t,3>{0x1301,0x1302,0x1303}) {
+                    config.cipher_order=spec.ciphers; config.cipher_count=spec.cipher_count;
+                }
+                if (config.signature_count==3 && config.signature_order==std::array<std::uint16_t,10>{0x0804,0x0403,0x0807,0x0805,0x0806,0x0503,0x0603}) {
+                    config.signature_order=spec.signatures; config.signature_count=spec.sig_count;
+                }
+                if (!config.record_size_limit && transport==HandshakeTransport::tcp && spec.default_rsl)
+                    config.record_size_limit=spec.default_rsl;
+            }
+            if (!config.cipher_count || config.cipher_count>config.cipher_order.size()) return std::unexpected(E::invalid_policy);
+            auto suites=std::span(config.cipher_order).first(config.cipher_count);
+            for (std::size_t index=0;index<suites.size();++index) {
+                auto suite=suites[index];
+                if ((suite!=0x1301 && suite!=0x1302 && suite!=0x1303) ||
+                    std::ranges::contains(suites.first(index),suite)) return std::unexpected(E::invalid_policy);
+            }
+            if (!config.signature_count || config.signature_count>config.signature_order.size()) return std::unexpected(E::invalid_policy);
+            if (required_signature &&
+                !std::ranges::contains(std::span(config.signature_order).first(config.signature_count),*required_signature)) {
+                if (config.signature_count==config.signature_order.size()) return std::unexpected(E::invalid_policy);
+                config.signature_order[config.signature_count++]=*required_signature;
+            }
+            auto signatures=std::span(config.signature_order).first(config.signature_count);
+            for (std::size_t index=0;index<signatures.size();++index)
+                if (!signature_parameters(signatures[index]) || std::ranges::contains(signatures.first(index),signatures[index])) return std::unexpected(E::invalid_policy);
+            auto x=config.shares==FingerprintShares::x25519;
+            std::array<std::uint16_t,2> groups=x ? std::array<std::uint16_t,2>{29,x25519_mlkem768_group} : std::array<std::uint16_t,2>{x25519_mlkem768_group,29};
+            if (config.group_count>config.group_order.size() || config.key_share_count>config.key_share_groups.size()) return std::unexpected(E::invalid_policy);
+            auto offered_groups=config.group_count ? std::span(config.group_order).first(config.group_count) : std::span<std::uint16_t const>(groups);
+            if (!validate_client_hello_params(name,alpn,offered_groups)) return std::unexpected(E::invalid_hello);
+            std::size_t key_share_bytes=0;
+            if (config.group_count) {
+                std::size_t position=0;
+                for (std::size_t i=0;i<config.key_share_count;++i) {
+                    auto value=config.key_share_groups[i];
+                    while(position<offered_groups.size() && offered_groups[position]!=value) ++position;
+                    if (position==offered_groups.size()) return std::unexpected(E::invalid_policy);
+                    auto share_len=value==29 ? std::size_t{32} : value==0x11ec ? std::size_t{1216} : crypto::nist_curve(value)->public_size();
+                    key_share_bytes+=4+share_len;
+                    ++position;
+                }
+            } else if (config.shares!=FingerprintShares::retry) {
+                key_share_bytes+=4+(groups[0]==29 ? 32u : 1216u);
+                if (config.shares==FingerprintShares::dual) key_share_bytes+=4+(groups[1]==29 ? 32u : 1216u);
+            }
+            if (config.pad_to && (transport==HandshakeTransport::tcp || !spec.browser)) {
+                auto overhead=4u+(transport==HandshakeTransport::tcp ? 5u : 0u);
+                if (config.pad_to<=overhead || config.pad_to-overhead>16000u) return std::unexpected(E::invalid_policy);
+            }
+            std::size_t alpn_bytes=0;
+            for (auto id : alpn) alpn_bytes+=id.size()+1;
+            std::size_t estimated=128+(name ? name->size()+9 : 0)+alpn_bytes+key_share_bytes+(parameters ? parameters->size()+4 : 0);
+            if (estimated>16000u) return std::unexpected(E::too_large);
+            return {};
+        }
+    }
+
+    auto validate_fingerprint_config(std::optional<std::string_view> name,std::span<std::string_view const> alpn,
+        FingerprintConfig const& input_config,HandshakeTransport transport,
+        std::optional<std::span<std::uint8_t const>> parameters,std::optional<std::uint16_t> required_signature,bool real_ech)
+        -> std::expected<void,FingerprintError> {
+        if (input_config.profile==Fingerprint::random) {
+            static constexpr std::array<Fingerprint,7> pool{
+                Fingerprint::chrome,Fingerprint::firefox,Fingerprint::safari,
+                Fingerprint::ios,Fingerprint::android,Fingerprint::edge,Fingerprint::tls13_randomized
+            };
+            for (auto preset : pool) {
+                auto candidate=input_config;
+                candidate.profile=preset;
+                if (auto ok=validate_single_fingerprint(name,alpn,candidate,transport,parameters,required_signature,real_ech); !ok)
+                    return ok;
+            }
+            return {};
+        }
+        return validate_single_fingerprint(name,alpn,input_config,transport,parameters,required_signature,real_ech);
+    }
+
     auto make_fingerprint_hello(std::optional<std::string_view> name,std::span<std::string_view const> alpn,
         FingerprintConfig const& input_config,HandshakeTransport transport,
         std::optional<std::span<std::uint8_t const>> parameters,std::optional<std::uint16_t> required_signature,bool real_ech)

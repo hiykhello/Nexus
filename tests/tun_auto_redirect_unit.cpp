@@ -1,6 +1,10 @@
 import std;
 import config;
 import platform.nftables;
+#if defined(__linux__)
+import packet.tun_default_policy;
+import packet.tun_network_types;
+#endif
 
 namespace {
     namespace nft=platform::nftables;
@@ -123,6 +127,62 @@ namespace {
         auto e_udp53=nft::encode(table,&udp_p53,129);
         check(e_udp53 && std::ranges::count(commands(*e_udp53),0xa06)+2==std::ranges::count(commands(*enc_udp),0xa06),
             "tproxy_port 53 skips intercept_udp_dns to avoid self-redirect loop");
+
+        // Verify UID range uses byteorder + big-endian bounds on little-endian hosts (1000..1100 = 0x03e8..0x044c).
+        nft::UidRange uid_r{1000,1100};
+        nft::Redirect uid_cfg{.port=32123,.ipv4=true,.ipv6=false,.socket_mark=42,.exclude_uids=std::span(&uid_r,1)};
+        auto enc_uid=nft::encode(table,&uid_cfg,129);
+        check(enc_uid.has_value(),"encode uid range");
+        constexpr std::array<std::uint8_t,4> be1000{0,0,0x03,0xe8}, be1100{0,0,0x04,0x4c};
+        check(contains_seq(enc_uid->bytes,be1000) && contains_seq(enc_uid->bytes,be1100),"uid range uses big-endian bounds");
+        if constexpr (std::endian::native==std::endian::little)
+            check(contains_str(enc_uid->bytes,std::string_view("byteorder\0",10)),"little-endian uid range emits byteorder expr");
+
+        // Verify staged encoding splits large CIDR sets AND max-selector subchains into <=16 KiB datagrams + atomic commit.
+        std::vector<nft::Prefix> many_locals, many_v6;
+        for (std::uint8_t i=1; i<=32; ++i) many_locals.push_back({6,128,{0xfe,0x80,0,0,0,0,0,0,0,0,0,0,0,0,0,i}});
+        for (std::uint32_t i=0; i<400; ++i) many_v6.push_back({6,64,{0x20,0x01,0x0d,0xb8,static_cast<std::uint8_t>(i>>7),static_cast<std::uint8_t>((i&0x7f)<<1),0,0}});
+        std::array<nft::UidRange,16> max_uids; for (std::size_t i=0;i<16;++i) max_uids[i]={static_cast<std::uint32_t>(1000+i*10),static_cast<std::uint32_t>(1005+i*10)};
+        std::array<std::array<std::uint8_t,6>,16> max_macs{}; for (std::size_t i=0;i<16;++i) max_macs[i]={0x02,0,0,0,0,static_cast<std::uint8_t>(i+1)};
+        std::array<std::array<char,16>,8> max_ifs{};
+        for (std::size_t i=0;i<8;++i) { auto s=std::format("ethiface000000{}",i); std::ranges::copy(s,max_ifs[i].begin()); }
+        std::string_view const prod_table="nexus_auto_redirect_0123456789abcdef0123456789abcdef0123456789a"; // max 63 chars
+        check(prod_table.size()==63,"max supported 63-char nftables table name");
+        nft::Redirect big_cfg{.port=32123,.ipv4=true,.ipv6=true,.intercept_dns=true,.intercept_udp_dns=true,.exclude_mptcp=true,
+            .socket_mark=42,.excludes=std::span(many_v6).first(64),.protected_destinations=std::span(&fake_ip,1),
+            .local_destinations=many_locals,.includes=std::span(many_v6).subspan(64,301),
+            .input_mark=0x2222u,.output_mark=0x1111u,.reset_mark=43,.tproxy_mark=0x4444u,.tproxy_port=15444u,
+            .include_uids=max_uids,.exclude_uids=max_uids,.include_interfaces=max_ifs,.exclude_interfaces=max_ifs,
+            .include_macs=max_macs,.exclude_macs=max_macs};
+        big_cfg.include_mark.emplace(); big_cfg.include_mark->mark=0x10u; big_cfg.include_mark->mask=0xffu;
+        big_cfg.exclude_mark.emplace(); big_cfg.exclude_mark->mark=0x20u; big_cfg.exclude_mark->mask=0xffu;
+        auto check_seq_and_size=[&](nft::StagedPlan const& plan,std::uint32_t expected_seq,char const* label){
+            auto verify_tx=[&](nft::Transaction const& tx){
+                check(tx.bytes.size()<=16384,label);
+                std::size_t pos=0; std::uint32_t cur=expected_seq;
+                while (pos<tx.bytes.size()) {
+                    auto bytes=std::span(tx.bytes).subspan(pos);
+                    auto len=read<std::uint32_t>(bytes,0), msg_seq=read<std::uint32_t>(bytes,8);
+                    auto type=read<std::uint16_t>(bytes,4), flags=read<std::uint16_t>(bytes,6);
+                    check(len>=20 && len<=bytes.size() && len%4==0 && msg_seq==cur++,label);
+                    if (pos==0) check(type==16,label);
+                    else if (pos+len==tx.bytes.size()) check(type==17,label);
+                    else check((flags&4)!=0,label);
+                    pos+=len;
+                }
+                check(cur==tx.end && pos==tx.bytes.size(),label);
+                expected_seq=tx.end;
+            };
+            for (auto const& tx : plan.setup) verify_tx(tx);
+            verify_tx(plan.commit);
+        };
+        auto staged_start=nft::encode_staged(prod_table,big_cfg,129,0,{},{},false,false);
+        check(staged_start && staged_start->setup.size()>=9 && staged_start->chain_names.size()==4 && staged_start->set_names.size()==3,"staged start splits max-selector subchains & sets");
+        check_seq_and_size(*staged_start,129,"staged start datagrams <= 16 KiB with contiguous seq");
+        auto staged_rep=nft::encode_staged(prod_table,big_cfg,staged_start->commit.end,4294967295u,staged_start->chain_names,staged_start->set_names,true,true);
+        check(staged_rep && staged_rep->setup.size()>=9 && staged_rep->set_names[0]!=staged_start->set_names[0] &&
+              staged_rep->chain_names[0]!=staged_start->chain_names[0],"staged replace splits max-selector subchains & swaps generation");
+        check_seq_and_size(*staged_rep,staged_start->commit.end,"staged replace datagrams <= 16 KiB with contiguous seq");
     }
 
     auto configuration() -> void {
@@ -267,6 +327,39 @@ routing {
         check(repl_cmds.size()>3 && repl_cmds[1]==0xa02 && repl_cmds[2]==0xa00,
             "atomic replace emits DELTABLE then NEWTABLE in one batch");
 
+        // Dual-stack route-address includes are family-scoped (IPv4-only includes must not bypass IPv6, and vice versa).
+        auto count_output_rules=[&](nft::Transaction const& tx) {
+            std::size_t n=0;
+            for (std::size_t pos=0;pos<tx.bytes.size();) {
+                auto msg=std::span(tx.bytes).subspan(pos);
+                auto size=read<std::uint32_t>(msg,0);
+                auto type=read<std::uint16_t>(msg,4);
+                auto body=msg.first(size);
+                if (type==0xa06 && has_bytes(body,std::string_view("output\0",7)) && !has_bytes(body,"tproxy_output")) ++n;
+                pos+=size;
+            }
+            return n;
+        };
+        std::array<nft::Prefix,1> one_v4{{{4,24,{198,18,1,0}}}};
+        std::array<nft::Prefix,1> one_v6{{{6,32,{0x20,0x01,0x0d,0xb8}}}};
+        std::array<nft::Prefix,2> both_fam{one_v4[0],one_v6[0]};
+        nft::Redirect rd_base{.port=32123,.ipv4=true,.ipv6=true,.socket_mark=42};
+        nft::Redirect rd_v4_only=rd_base; rd_v4_only.includes=one_v4;
+        nft::Redirect rd_v6_only=rd_base; rd_v6_only.includes=one_v6;
+        nft::Redirect rd_both=rd_base; rd_both.includes=both_fam;
+        auto e_base=nft::encode("nexus_auto_redirect_fam_base",&rd_base,1,false);
+        auto e_v4=nft::encode("nexus_auto_redirect_fam_v4",&rd_v4_only,1,false);
+        auto e_v6=nft::encode("nexus_auto_redirect_fam_v6",&rd_v6_only,1,false);
+        auto e_both=nft::encode("nexus_auto_redirect_fam_both",&rd_both,1,false);
+        check(e_base && e_v4 && e_v6 && e_both,"encode family-scoped includes");
+        auto base_out=count_output_rules(*e_base);
+        check(has_bytes(e_v4->bytes,"incl_v4") && !has_bytes(e_v4->bytes,"incl_v6") &&
+            count_output_rules(*e_v4)==base_out+1,"IPv4-only includes add only incl_v4 rule without bypassing IPv6");
+        check(!has_bytes(e_v6->bytes,"incl_v4") && has_bytes(e_v6->bytes,"incl_v6") &&
+            count_output_rules(*e_v6)==base_out+1,"IPv6-only includes add only incl_v6 rule without bypassing IPv4");
+        check(has_bytes(e_both->bytes,"incl_v4") && has_bytes(e_both->bytes,"incl_v6") &&
+            count_output_rules(*e_both)==base_out+2,"dual-family includes add both incl_v4 and incl_v6 rules");
+
         // FakeIP IPv4 CIDR validation rejects /31 and /32 while accepting /30
         auto parse_fakeip=[](std::string_view cidr) {
             return config::parse_kdl(std::format(R"kdl(schema-version 1
@@ -310,6 +403,64 @@ routing {{ final "oc"; }}
         auto oc_direct=parse_oc_detour("direct");
         check(oc_direct.has_value(),oc_direct ? "ok" : "OpenConnect strict DTLS allowed over direct detour: "+oc_direct.error());
         check(!parse_oc_detour("hop").has_value(),"OpenConnect strict DTLS rejected over proxy detour");
+
+        // TUN KDL route-address accepts /0 (IPv4 & IPv6), while route-exclude and interface addresses still reject /0.
+        auto parse_tun_field=[](std::string_view field,std::string_view cidr) {
+            return config::parse_kdl(std::format(R"kdl(schema-version 1
+role "client"
+inbounds {{
+    inbound "t" type="tun" {{
+        inet4-address "172.19.0.1/30"
+        inet6-address "fdfe:dcba:9876::1/126"
+        auto-route #true
+        strict-route #true
+        {} "{}"
+    }}
+}}
+outbounds {{ outbound "direct" type="direct"; }}
+routing {{ final "direct"; }}
+)kdl",field,cidr));
+        };
+        check(parse_tun_field("route-address","0.0.0.0/0").has_value(),"KDL TUN route-address 0.0.0.0/0 accepted");
+        check(parse_tun_field("route-address","::/0").has_value(),"KDL TUN route-address ::/0 accepted");
+        check(!parse_tun_field("route-exclude","0.0.0.0/0").has_value(),"KDL TUN route-exclude 0.0.0.0/0 rejected");
+        check(!parse_tun_field("route-exclude","::/0").has_value(),"KDL TUN route-exclude ::/0 rejected");
+        check(!config::parse_kdl(R"kdl(schema-version 1
+role "client"
+inbounds { inbound "t" type="tun" { inet4-address "0.0.0.0/0"; }; }
+outbounds { outbound "direct" type="direct"; }
+routing { final "direct"; }
+)kdl").has_value(),"KDL TUN inet4-address /0 rejected");
+#if defined(__linux__)
+        // SmallList inline compaction & tail reallocation stability + PrefixIndex O(log N) coverage.
+        namespace pd = packet::tun_policy_detail;
+        pd::SmallList<int, 4> sl;
+        for (int i = 0; i < 4; ++i) sl.push_back(i);
+        sl.erase_if([](int v) { return v == 1; }); // inline head compaction
+        std::vector<int> seen;
+        sl.for_each([&](int v) { seen.push_back(v); });
+        check((seen == std::vector<int>{0, 2, 3}), "SmallList inline compaction");
+        for (int i = 10; i < 30; ++i) sl.push_back(i); // force tail growth & reallocation
+        sl.erase_if([](int v) { return v % 2 == 0; });
+        seen.clear();
+        sl.for_each([&](int v) { seen.push_back(v); });
+        check(seen.size() == 11 && seen.front() == 3 && seen.back() == 29, "SmallList tail growth & compaction");
+        std::size_t const pre_append = sl.size();
+        int const tail0 = sl[1];
+        sl.push_back(99);
+        check(sl.size() == pre_append + 1 && sl[1] == tail0 && sl[pre_append] == 99, "SmallList append after compaction preserves tail indices");
+
+        std::vector<packet::TunAddress> excs;
+        excs.push_back({4, {10, 0, 0, 0}, 8});
+        excs.push_back({4, {10, 1, 0, 0}, 16}); // redundant child pruned by PrefixIndex
+        for (std::uint32_t i = 0; i < 1024; ++i)
+            excs.push_back({4, {192, static_cast<std::uint8_t>((i >> 8) + 1), static_cast<std::uint8_t>(i & 0xff), 0}, 24});
+        pd::PrefixIndex pidx(excs);
+        check(pidx.covers({4, {10, 42, 7, 0}, 24}), "PrefixIndex covers nested v4");
+        check(pidx.covers({4, {192, 4, 255, 0}, 24}), "PrefixIndex covers exact v4");
+        check(!pidx.covers({4, {10, 0, 0, 0}, 7}), "PrefixIndex rejects broader v4");
+        check(!pidx.covers({4, {198, 51, 100, 0}, 24}), "PrefixIndex rejects unrelated v4");
+#endif
     }
 }
 int main() {

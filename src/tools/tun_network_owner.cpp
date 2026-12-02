@@ -41,11 +41,21 @@ namespace cli::tun_enabled {
             return 0;
         }
 
-        auto send_addrs(int channel,std::span<packet::TunAddress const> list) noexcept -> bool {
+        auto send_packet(int channel,void const* data,std::size_t size,Clock::time_point deadline) noexcept -> bool {
+            while (Clock::now()<deadline) {
+                if (!(wait_events(channel,POLLOUT,deadline)&POLLOUT)) return false;
+                auto n=::send(channel,data,size,MSG_NOSIGNAL|MSG_DONTWAIT);
+                if (n==static_cast<ssize_t>(size)) return true;
+                if (n<0 && (errno==EINTR || errno==EAGAIN || errno==EWOULDBLOCK)) continue;
+                return false;
+            }
+            return false;
+        }
+
+        auto send_addrs(int channel,std::span<packet::TunAddress const> list,Clock::time_point deadline) noexcept -> bool {
             for (std::size_t off=0; off<list.size(); off+=kAddrChunk) {
                 auto n=std::min(kAddrChunk,list.size()-off);
-                auto bytes=n*sizeof(packet::TunAddress);
-                if (::send(channel,list.data()+off,bytes,MSG_NOSIGNAL)!=static_cast<ssize_t>(bytes)) return false;
+                if (!send_packet(channel,list.data()+off,n*sizeof(packet::TunAddress),deadline)) return false;
             }
             return true;
         }
@@ -201,7 +211,11 @@ namespace cli::tun_enabled {
         socket_=local.release();
         auto cleanup_fail=[&](std::string msg) -> std::expected<packet::LinuxTun,std::string> {
             if (socket_>=0) (void)::close(std::exchange(socket_,-1));
-            if (pid_>=0) { int s=0; ::kill(pid_,SIGKILL); while(::waitpid(pid_,&s,0)<0 && errno==EINTR){} pid_=-1; }
+            if (pid_>=0) {
+                int s=0; pid_t done; auto dl=Clock::now()+12s;
+                do { done=::waitpid(pid_,&s,WNOHANG); if (done==pid_ || (done<0 && errno!=EINTR)) { pid_=-1; break; } (void)::poll(nullptr,0,10); } while (Clock::now()<dl);
+                if (pid_>=0) { (void)::kill(pid_,SIGKILL); while(::waitpid(pid_,&s,0)<0 && errno==EINTR){} pid_=-1; }
+            }
             return std::unexpected(std::move(msg));
         };
         StrictTunHeader hdr{
@@ -211,9 +225,10 @@ namespace cli::tun_enabled {
             .multi_queue=request.multi_queue,.vnet_hdr=request.vnet_hdr,.redirect=request.redirect
         };
         static_assert(std::is_trivially_copyable_v<StrictTunHeader>);
-        if (::send(socket_,&hdr,sizeof hdr,MSG_NOSIGNAL)!=sizeof hdr ||
-            !send_addrs(socket_,request.excludes) || !send_addrs(socket_,request.includes) ||
-            !wait_events(socket_,POLLIN,Clock::now()+(request.dns_stub.front() ? 19s : 12s)))
+        auto send_dl=Clock::now()+4s;
+        if (!send_packet(socket_,&hdr,sizeof hdr,send_dl) ||
+            !send_addrs(socket_,request.excludes,send_dl) || !send_addrs(socket_,request.includes,send_dl) ||
+            !wait_events(socket_,POLLIN,Clock::now()+(request.dns_stub.front() ? 25s : 18s)))
             return cleanup_fail("TUN strict-route installation failed or timed out");
         int redirect_error=0;
         FileDescriptor fd(receive_fd(socket_,redirect_error));
@@ -232,14 +247,26 @@ namespace cli::tun_enabled {
         if (socket_<0 || pid_<0) return std::unexpected("TUN network owner not running");
         if (excludes.size()>packet::max_tun_excludes || includes.size()>packet::max_tun_excludes)
             return std::unexpected("TUN route limit exceeded");
+        auto abort_desync=[&](std::string msg) -> std::expected<void,std::string> {
+            if (socket_>=0) (void)::close(std::exchange(socket_,-1));
+            if (pid_>=0) {
+                int s=0; pid_t done; auto dl=Clock::now()+12s;
+                do { done=::waitpid(pid_,&s,WNOHANG); if (done==pid_ || (done<0 && errno!=EINTR)) { pid_=-1; break; } (void)::poll(nullptr,0,10); } while (Clock::now()<dl);
+                if (pid_>=0) { (void)::kill(pid_,SIGKILL); while(::waitpid(pid_,&s,0)<0 && errno==EINTR){} pid_=-1; }
+            }
+            return std::unexpected(std::move(msg));
+        };
+        auto send_dl=Clock::now()+4s;
         RouteUpdateHeader hdr{'U',static_cast<std::uint32_t>(excludes.size()),static_cast<std::uint32_t>(includes.size())};
-        if (::send(socket_,&hdr,sizeof hdr,MSG_NOSIGNAL)!=sizeof hdr ||
-            !send_addrs(socket_,excludes) || !send_addrs(socket_,includes))
-            return std::unexpected("failed sending TUN route-set update");
-        if (!wait_events(socket_,POLLIN,Clock::now()+5s))
-            return std::unexpected("TUN route-set update timed out");
+        if (!send_packet(socket_,&hdr,sizeof hdr,send_dl) ||
+            !send_addrs(socket_,excludes,send_dl) || !send_addrs(socket_,includes,send_dl))
+            return abort_desync("failed sending TUN route-set update");
+        if (!wait_events(socket_,POLLIN,Clock::now()+12s))
+            return abort_desync("TUN route-set update timed out");
         std::uint8_t status=1;
-        if (::recv(socket_,&status,sizeof status,MSG_TRUNC)!=sizeof status || status!=0)
+        if (::recv(socket_,&status,sizeof status,MSG_TRUNC)!=sizeof status)
+            return abort_desync("TUN live route-set update lost owner channel");
+        if (status!=0)
             return std::unexpected("TUN live route-set update rejected by kernel owner");
         return {};
     }
@@ -258,7 +285,7 @@ namespace cli::tun_enabled {
         if (socket_>=0) (void)::close(std::exchange(socket_,-1));
         if (pid_<0) return true;
         int status=0; pid_t done;
-        auto deadline=Clock::now()+9s;
+        auto deadline=Clock::now()+12s;
         do {
             done=::waitpid(pid_,&status,WNOHANG);
             if (done==pid_) {
@@ -325,9 +352,9 @@ namespace cli::tun_enabled {
             auto st=build_nft_redirect(hdr,excludes,includes,policy.local_destinations());
             if (auto error=firewall.start(st.options,Clock::now()+2s)) {
                 auto detail=error.value();
-                (void)::send(channel.get(),&detail,sizeof detail,MSG_NOSIGNAL);
                 if (resolver) (void)resolver->stop(Clock::now()+2s);
                 (void)policy.stop(Clock::now()+3s); (void)network->stop(Clock::now()+3s);
+                (void)::send(channel.get(),&detail,sizeof detail,MSG_NOSIGNAL);
                 return policy.drained() && network->drained() ? 2 : 1;
             }
         }
@@ -340,14 +367,32 @@ namespace cli::tun_enabled {
                     if (n==sizeof upd && upd.tag=='U') {
                         std::vector<packet::TunAddress> next_exc, next_inc;
                         std::uint8_t rc=1;
-                        if (recv_addrs(channel.get(),upd.exclude_count,next_exc,Clock::now()+3s) &&
-                            recv_addrs(channel.get(),upd.include_count,next_inc,Clock::now()+3s)) {
-                            bool ok=policy.update_routes(next_exc,next_inc,Clock::now()+3s).has_value();
+                        if (recv_addrs(channel.get(),upd.exclude_count,next_exc,Clock::now()+2s) &&
+                            recv_addrs(channel.get(),upd.include_count,next_inc,Clock::now()+2s)) {
+                            auto fam_ok=[&](std::uint8_t fam){ return std::ranges::any_of(std::span(hdr.network.addresses).first(hdr.network.address_count),[fam](auto const& a){return a.family==fam;}); };
+                            bool ok=std::ranges::all_of(next_exc,[&](auto const& p){return packet::tun_policy_detail::valid_policy_prefix(p,false) && fam_ok(p.family);}) &&
+                                    std::ranges::all_of(next_inc,[&](auto const& p){return packet::tun_policy_detail::valid_policy_prefix(p,true) && fam_ok(p.family);});
+                            bool routes_updated=false;
+                            if (ok) {
+                                ok=policy.update_routes(next_exc,next_inc,Clock::now()+3s,Clock::now()+5s).has_value();
+                                routes_updated=ok;
+                            }
                             if (ok && hdr.redirect.port) {
                                 auto st=build_nft_redirect(hdr,next_exc,next_inc,policy.local_destinations());
                                 ok=!firewall.replace(st.options,Clock::now()+2s);
+                                if (!ok && firewall.dirty()) drift=true;
+                            }
+                            if (!ok && routes_updated) {
+                                if (!policy.update_routes(excludes,includes,Clock::now()+3s,Clock::now()+5s)) drift=true;
                             }
                             if (ok) { excludes=std::move(next_exc); includes=std::move(next_inc); rc=0; }
+                            else if (drift || !policy.check()) {
+                                drift=true;
+                                (void)::send(channel.get(),&rc,sizeof rc,MSG_NOSIGNAL);
+                                (void)::shutdown(channel.get(),SHUT_WR);
+                                (void)wait_events(channel.get(),POLLIN,Clock::now()+2s);
+                                break;
+                            }
                         }
                         (void)::send(channel.get(),&rc,sizeof rc,MSG_NOSIGNAL);
                         continue;

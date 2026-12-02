@@ -67,9 +67,9 @@ namespace relay {
                 : state(env.context), lower(cfg.padding),
                   proto(lower, true, mux::h2mux::Limits{.max_streams = std::max<std::size_t>(
                       {cfg.max_streams > 0 ? cfg.max_streams : 64u, cfg.min_streams, 64u})}) {
-                state.dns = env.dns;
-                state.local_dns = env.local_dns;
-                if (env.owner) state.route_snapshot = env.owner->current_route_snapshot();
+                state.dns = env.resolve_dns();
+                state.local_dns = env.resolve_local_dns();
+                state.route_snapshot = env.resolve_route_snapshot();
                 state.tunnel_factories = env.factories;
                 state.direct_tcp_options = direct ? env.direct_options : nullptr;
                 state.direct_connect_timeout_ms = 10000;

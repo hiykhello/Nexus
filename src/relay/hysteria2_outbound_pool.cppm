@@ -44,7 +44,7 @@ namespace relay::hy2_pool {
         Session session;
         LowerStream stream;
         explicit LowerSession(OutboundContext const& env) : session(env.context) {
-            session.dns = env.dns; session.local_dns = env.local_dns;
+            session.dns = env.resolve_dns(); session.local_dns = env.resolve_local_dns();
             session.tunnel_factories = env.factories; session.direct_tcp_options = env.direct_options;
         }
         ~LowerSession() { cancel(); }

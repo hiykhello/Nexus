@@ -6,6 +6,7 @@ export module relay:tunnel_facade;
 import std;
 import capy;
 import corosio;
+import config;
 import functional;
 import proxy.v4;
 import net.datagram_frame;
@@ -115,6 +116,28 @@ namespace relay {
             Session&, io::io_context&, OutboundProbe const&, TunnelFactory const*) const> probe_outbound;
         // Only the terminal relay owns cancellation of the inbound socket.
         auto operator()(Session& session, io::io_context& context, bool relay_local = true) const -> pro::proxy<TunnelFacade>;
+    };
+    // Immutable compiled outbound factory table shareable across multiple
+    // relay::Server listeners in the same generation without duplicating profiles.
+    export class SharedOutbounds {
+        friend class Server;
+        std::vector<TunnelFactory> factories_;
+        std::optional<std::size_t> max_bootstrap_index_;
+        std::optional<std::size_t> tor_outbound_index_;
+        std::optional<config::TorServiceConfig> tor_config_;
+        SharedOutbounds(std::vector<TunnelFactory> factories, std::optional<std::size_t> max_bootstrap_index,
+            std::optional<std::size_t> tor_outbound_index, std::optional<config::TorServiceConfig> tor_config) noexcept
+            : factories_(std::move(factories)), max_bootstrap_index_(max_bootstrap_index),
+              tor_outbound_index_(tor_outbound_index), tor_config_(std::move(tor_config)) {}
+        [[nodiscard]] auto factories() const noexcept -> std::vector<TunnelFactory> const& { return factories_; }
+    public:
+        SharedOutbounds() = default;
+        SharedOutbounds(SharedOutbounds const&) = delete;
+        auto operator=(SharedOutbounds const&) -> SharedOutbounds& = delete;
+        [[nodiscard]] auto size() const noexcept -> std::size_t { return factories_.size(); }
+        [[nodiscard]] auto empty() const noexcept -> bool { return factories_.empty(); }
+        [[nodiscard]] auto max_bootstrap_index() const noexcept -> std::optional<std::size_t> { return max_bootstrap_index_; }
+        [[nodiscard]] auto tor_outbound_index() const noexcept -> std::optional<std::size_t> { return tor_outbound_index_; }
     };
     export enum class PacketConnectResult { connected, retryable, failed, timeout };
     // A packet transport borrows its routing session and factory. Cancel and

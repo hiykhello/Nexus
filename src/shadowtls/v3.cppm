@@ -123,6 +123,77 @@ export namespace shadowtls {
     // Return true iff record is a TLS ServerHello negotiating TLS 1.3 (supported_versions == 0x0304).
     [[nodiscard]] auto is_server_hello_tls13(std::span<std::uint8_t const> record) noexcept -> bool;
 
+    struct ParsedServerHello {
+        std::array<std::uint8_t, tls_random_size> server_random{};
+        bool is_retry = false;
+        bool is_tls13 = false;
+    };
+
+    // Parse and strictly validate an assembled ServerHello handshake message (starts at type byte 0x02),
+    // rejecting truncated or duplicate extensions and distinguishing HelloRetryRequest from ServerHello.
+    [[nodiscard]] auto parse_server_hello_handshake(
+        std::span<std::uint8_t const> handshake) noexcept -> std::optional<ParsedServerHello>;
+
+    // Extract ServerHello.random (32 bytes) from an assembled ServerHello handshake message (starts at type byte 0x02).
+    [[nodiscard]] auto extract_server_random_handshake(
+        std::span<std::uint8_t const> handshake) noexcept -> std::optional<std::array<std::uint8_t, tls_random_size>>;
+
+    // Return true iff assembled ServerHello handshake message negotiates TLS 1.3 and has a valid full extension list.
+    [[nodiscard]] auto is_server_hello_tls13_handshake(std::span<std::uint8_t const> handshake) noexcept -> bool;
+
+    enum class ServerHelloStatus : std::uint8_t { incomplete, hello_retry_request, complete, malformed };
+    struct ServerHelloInfo {
+        std::array<std::uint8_t, tls_random_size> server_random{};
+        bool is_tls13 = false;
+    };
+
+    // Reassembles a ServerHello handshake message across one or more TLS Handshake records,
+    // exposing HelloRetryRequest explicitly so relays can forward ClientHello2 before ServerHello2.
+    class ServerHelloAssembler {
+        static constexpr std::size_t max_bytes = 65539;
+        std::vector<std::uint8_t> hs_buf_;
+        bool failed_ = false;
+    public:
+        [[nodiscard]] auto feed_record(std::span<std::uint8_t const> record)
+            -> std::pair<ServerHelloStatus, std::optional<ServerHelloInfo>> {
+            if (failed_ || record.size() < tls_header_size) { failed_ = true; return {ServerHelloStatus::malformed, {}}; }
+            std::size_t const rec_len = (static_cast<std::size_t>(record[3]) << 8) | record[4];
+            if (rec_len > record.size() - tls_header_size) { failed_ = true; return {ServerHelloStatus::malformed, {}}; }
+            if (record[0] != tls_record_handshake) return {ServerHelloStatus::incomplete, {}};
+            if (!rec_len) { failed_ = true; return {ServerHelloStatus::malformed, {}}; }
+            auto payload = record.subspan(tls_header_size, rec_len);
+            std::size_t off = 0;
+            for (;;) {
+                if (off < payload.size() && hs_buf_.size() < max_bytes) {
+                    auto take = std::min(payload.size() - off, max_bytes - hs_buf_.size());
+                    hs_buf_.insert(hs_buf_.end(), payload.begin() + static_cast<std::ptrdiff_t>(off),
+                                   payload.begin() + static_cast<std::ptrdiff_t>(off + take));
+                    off += take;
+                }
+                if (hs_buf_.size() < 4) return {ServerHelloStatus::incomplete, {}};
+                if (hs_buf_[0] != tls_handshake_server_hello) { failed_ = true; return {ServerHelloStatus::malformed, {}}; }
+                std::size_t const hs_len = (static_cast<std::size_t>(hs_buf_[1]) << 16) |
+                                           (static_cast<std::size_t>(hs_buf_[2]) << 8) | hs_buf_[3];
+                std::size_t const msg_len = 4 + hs_len;
+                if (msg_len > max_bytes) { failed_ = true; return {ServerHelloStatus::malformed, {}}; }
+                if (hs_buf_.size() < msg_len) return {ServerHelloStatus::incomplete, {}};
+                auto parsed = parse_server_hello_handshake(std::span(hs_buf_).first(msg_len));
+                if (!parsed) { failed_ = true; return {ServerHelloStatus::malformed, {}}; }
+                if (parsed->is_retry) {
+                    hs_buf_.erase(hs_buf_.begin(), hs_buf_.begin() + static_cast<std::ptrdiff_t>(msg_len));
+                    if (off < payload.size() && hs_buf_.size() < max_bytes) {
+                        auto take = std::min(payload.size() - off, max_bytes - hs_buf_.size());
+                        hs_buf_.insert(hs_buf_.end(), payload.begin() + static_cast<std::ptrdiff_t>(off),
+                                       payload.begin() + static_cast<std::ptrdiff_t>(off + take));
+                    }
+                    return {ServerHelloStatus::hello_retry_request, ServerHelloInfo{parsed->server_random, parsed->is_tls13}};
+                }
+                hs_buf_.clear();
+                return {ServerHelloStatus::complete, ServerHelloInfo{parsed->server_random, parsed->is_tls13}};
+            }
+        }
+    };
+
     // SHA-256(password || server_random) used by ShadowTLS v3 to mask server TLS 1.3 records.
     [[nodiscard]] auto derive_mask_key(
         std::string_view password,

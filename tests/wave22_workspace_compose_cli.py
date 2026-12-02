@@ -134,14 +134,14 @@ def test_five_kinds_and_siblings(nexus: str, root: Path) -> None:
     # 1. Node active + sibling selector + FakeIP /15->/16 coercion + desktop_process (no android_packages)
     rc, res, sec_d, _ = compose(nexus, root, "desk-node", ws, host_desk, active="n1", emit_kdl=True)
     assert rc == 0 and res["ok"], res
-    assert res["selector_tag"] == "proxy" and res["active_tag"] == "HK-1", res
-    assert set(res["selector_members"]) == {"HK-1", "JP-2", "US-3"}, res
-    assert any("/15" in w and "/16" in w for w in res["warnings"]), res["warnings"]
-    assert any("deleted-profile" in w for w in res["warnings"]), res["warnings"]
+    assert res["selector_tag"] == "proxy" and res["active_tag"].startswith("ob_n1_"), res
+    assert all(any(m.startswith(p) for m in res["selector_members"]) for p in ("ob_n1_", "ob_n2_", "ob_n3_")), res
+    assert any("/15" in w and "/16" in w for w in res["warnings"]) and any("deleted-profile" in w for w in res["warnings"]), res["warnings"]
+    assert "r-bad-tgt" in res["quarantined_rule_ids"], res
     kdl = res["kdl"]
+    assert all(s in kdl for s in ('display-name "HK-1"', 'display-name "JP-2"', 'display-name "US-3"', f'selected "{res["active_tag"]}"')), kdl
     assert 'ipv4-pool="198.18.0.0/16"' in kdl and 'strategy "prefer_ipv4"' in kdl, kdl
-    assert 'query-type="AAAA" action="reject" reject-rcode="NOERROR"' in kdl, kdl
-    assert 'query-type="SVCB" action="reject" reject-rcode="NOERROR"' in kdl, kdl
+    assert 'query-type="AAAA" action="reject" reject-rcode="NOERROR"' in kdl and 'query-type="SVCB" action="reject" reject-rcode="NOERROR"' in kdl, kdl
     assert 'domain="hk1.example.test" to="direct-dns-0"' in kdl, kdl
     assert 'process-name "curl"' in kdl and 'process-path "/usr/bin/git"' in kdl, kdl
     assert "package-name" not in kdl and "com.example.app" not in kdl, kdl
@@ -157,7 +157,7 @@ def test_five_kinds_and_siblings(nexus: str, root: Path) -> None:
     # 3. 3-hop ProxyChain (n1 physical -> n2 detour -> co1 detour)
     rc, res_ch, _, _ = compose(nexus, root, "desk-ch", ws, host_desk, active="ch1", emit_kdl=True)
     assert rc == 0 and res_ch["ok"], res_ch
-    assert 'detour "HK-1"' in res_ch["kdl"], res_ch["kdl"]
+    assert f'detour "{res["active_tag"]}"' in res_ch["kdl"], res_ch["kdl"]
     assert 'custom.example.test' in res_ch["kdl"], res_ch["kdl"]
 
     # 4. Android host: protect-path, detour="direct" on direct encrypted DNS, android_packages (no desktop_process), TUN without auto-route
@@ -271,7 +271,7 @@ def test_fail_closed_chains_and_sub_chaining(nexus: str, root: Path) -> None:
     }
     rc, res_sc, _, _ = compose(nexus, root, "sub-chain", ws_sub, host, active="b", emit_kdl=True)
     assert rc == 0 and res_sc["ok"], res_sc
-    assert 'detour "Node-A"' in res_sc["kdl"] and "subchain-h1-Node-B" in res_sc["kdl"] and "subchain-h2-Node-C" in res_sc["kdl"], res_sc["kdl"]
+    assert 'detour "ob_a_' in res_sc["kdl"] and 'detour "ob_b_mid_' in res_sc["kdl"] and 'display-name "Node-B"' in res_sc["kdl"], res_sc["kdl"]
 
 
 def test_linux_strict_route_full_custom_and_template(nexus: str, root: Path) -> None:

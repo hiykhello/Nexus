@@ -22,16 +22,18 @@ export namespace tls {
         RecordStream records_;
         HandshakeDecoder decoder_;
         std::size_t pre_extensions_record_max_=0;
-        std::vector<crypto::Bytes> anchors_;
+        SharedTrustAnchors anchors_;
         crypto::Bytes name_;
         PeerNameKind kind_;
         std::int64_t time_;
         std::vector<std::array<std::uint8_t,32>> pins_;
         std::optional<EncryptedExtensions> negotiated_;
         CertificateVerifier verifier_;
-        ClientHandshake(ClientFlight&& flight, HandshakeDecoder&& decoder, std::vector<crypto::Bytes>&& anchors,
+        ClientHandshake(ClientFlight&& flight, HandshakeDecoder&& decoder, SharedTrustAnchors anchors,
             crypto::Bytes&& name, PeerNameKind kind, std::int64_t time) noexcept;
         static auto setup(ClientFlight&& flight, std::span<std::span<std::uint8_t const> const> anchors,
+            PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t time) -> std::expected<ClientHandshake,ClientHandshakeError>;
+        static auto setup(ClientFlight&& flight, SharedTrustAnchors anchors,
             PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t time) -> std::expected<ClientHandshake,ClientHandshakeError>;
         static auto setup_verifier(ClientFlight&& flight, CertificateVerifier verifier) -> std::expected<ClientHandshake,ClientHandshakeError>;
     public:
@@ -69,6 +71,8 @@ export namespace tls {
             std::span<std::span<std::uint8_t const> const> anchors, PeerNameKind kind,
             std::span<std::uint8_t const> name, std::int64_t time) -> std::expected<ClientHandshake,ClientHandshakeError>;
         [[nodiscard]] static auto create_from_flight(ClientFlight&& flight,std::span<std::span<std::uint8_t const> const> anchors,
+            PeerNameKind kind,std::span<std::uint8_t const> name,std::int64_t time) -> std::expected<ClientHandshake,ClientHandshakeError>;
+        [[nodiscard]] static auto create_from_flight(ClientFlight&& flight,SharedTrustAnchors anchors,
             PeerNameKind kind,std::span<std::uint8_t const> name,std::int64_t time) -> std::expected<ClientHandshake,ClientHandshakeError>;
         [[nodiscard]] static auto create_from_flight_with_verifier(ClientFlight&& flight,CertificateVerifier verifier)
             -> std::expected<ClientHandshake,ClientHandshakeError>;
@@ -118,12 +122,13 @@ export namespace tls {
                 if constexpr(Policy::enabled)state_=recovery_policy(recovery...).selected() ? State::finished : State::certificate;
                 else state_=State::certificate;
             } else if (state_==State::certificate && (msg.type==11 || msg.type==compressed_certificate_message)) {
-                std::vector<std::span<std::uint8_t const>> anchors; for (auto const& a:anchors_) anchors.emplace_back(a);
+                auto anchors=trust_anchor_views(anchors_);
                 if (!pins_.empty()) verifier_=[&](std::span<std::span<std::uint8_t const> const> chain) {
                     return bool(verify_server_certificate_chain(chain,anchors,kind_,name_,time_,pins_));
                 };
                 auto accepted=verifier_ ? flight_.certificate(*wire,verifier_) : flight_.certificate(*wire,anchors,kind_,name_,time_);
                 verifier_=nullptr;
+                anchors_.reset();
                 if (!accepted) {
                     state_=State::failed;
                     switch (accepted.error()) {

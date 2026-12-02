@@ -58,7 +58,6 @@ namespace dns::doq_detail {
 
         class Profile {
             std::array<std::uint8_t, 16> generation_;
-            std::vector<std::span<std::uint8_t const>> anchors_;
 
         public:
             tls::ClientProfile tls;
@@ -69,15 +68,12 @@ namespace dns::doq_detail {
 
             Profile(tls::ClientProfile identity, platform::SocketBinding socket, std::chrono::milliseconds timeout,
                 std::array<std::uint8_t, 16> generation, bool early, QuicDnsDatagramFactory route)
-                : generation_(generation), tls(std::move(identity)), binding(std::move(socket)), connect_timeout(timeout), datagram(std::move(route)), early_data(early) {
-                anchors_.reserve(tls.anchors.size());
-                for (auto const& certificate : tls.anchors) anchors_.emplace_back(certificate);
-            }
+                : generation_(generation), tls(std::move(identity)), binding(std::move(socket)), connect_timeout(timeout), datagram(std::move(route)), early_data(early) {}
             Profile(Profile const&) = delete;
             auto operator=(Profile const&) -> Profile& = delete;
 
             auto anchors(this Profile const& self) noexcept -> std::span<std::span<std::uint8_t const> const> {
-                return self.anchors_;
+                return self.tls.anchor_views();
             }
 
             auto scope(this Profile const& self, corosio::endpoint const& peer) noexcept

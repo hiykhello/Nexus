@@ -20,14 +20,14 @@ namespace config {
             });
         }
 
-        auto canonical_cidr_key(std::string_view text, bool ipv6) -> std::optional<std::array<std::uint8_t, 18>> {
+        auto canonical_cidr_key(std::string_view text, bool ipv6, bool allow_zero = false) -> std::optional<std::array<std::uint8_t, 18>> {
             auto slash = text.find('/');
             if (slash == std::string_view::npos || text.find('/', slash + 1) != std::string_view::npos) return std::nullopt;
             auto ip = text.substr(0, slash), pfx = text.substr(slash + 1);
             if (ip.empty() || pfx.empty() || pfx.size() > 3 || (pfx.size() > 1 && pfx.front() == '0')) return std::nullopt;
             unsigned bits = 0;
             auto [end, ec] = std::from_chars(pfx.data(), pfx.data() + pfx.size(), bits);
-            if (ec != std::errc{} || end != pfx.data() + pfx.size() || bits < 1 || bits > (ipv6 ? 128u : 32u)) return std::nullopt;
+            if (ec != std::errc{} || end != pfx.data() + pfx.size() || bits < (allow_zero ? 0u : 1u) || bits > (ipv6 ? 128u : 32u)) return std::nullopt;
             std::array<std::uint8_t, 18> key{static_cast<std::uint8_t>(ipv6 ? 6 : 4), static_cast<std::uint8_t>(bits)};
             if (ipv6) { auto a = dns_ipv6(ip); if (!a) return std::nullopt; std::ranges::copy(*a, key.begin() + 2); }
             else { auto a = dns_ipv4(ip); if (!a) return std::nullopt; std::ranges::copy(*a, key.begin() + 2); }
@@ -144,7 +144,7 @@ namespace config {
                 auto& dst = is_inc ? cfg.route_includes : cfg.route_excludes;
                 auto& seen = is_inc ? seen_includes : seen_excludes;
                 auto value=scalar(child);
-                auto key = value ? canonical_cidr_key(*value, value->find(':')!=std::string::npos) : std::nullopt;
+                auto key = value ? canonical_cidr_key(*value, value->find(':')!=std::string::npos, is_inc) : std::nullopt;
                 if (!key || dst.size()>=65536) return error("invalid TUN "+child.name);
                 if (seen.insert(*key).second) dst.push_back(*value);
             } else if (child.name=="route-address-set" || child.name=="route-exclude-address-set") {

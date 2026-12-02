@@ -17,6 +17,14 @@ import corosio;
 namespace relay {
     namespace {
         struct StlsInboundProfile {
+            struct ReplayKeyHash {
+                auto operator()(std::array<std::uint8_t, 64> const& k) const noexcept -> std::size_t {
+                    std::size_t h = 14695981039346656037ull;
+                    for (auto b : k) { h ^= b; h *= 1099511628211ull; }
+                    return h;
+                }
+            };
+            static constexpr std::size_t max_replay_entries = 8192;
             std::string handshake_host;
             std::uint16_t handshake_port = 0;
             std::string target_host;
@@ -26,6 +34,26 @@ namespace relay {
             bool strict_tls13 = true;
             std::vector<shadowtls::SniHandshakeEntry> handshake_for_server_name;
             shadowtls::WildcardSniMode wildcard_sni = shadowtls::WildcardSniMode::off;
+            mutable std::mutex replay_mu;
+            mutable std::unordered_set<std::array<std::uint8_t, 64>, ReplayKeyHash> replay_seen;
+            mutable std::deque<std::array<std::uint8_t, 64>> replay_fifo;
+
+            auto record_fresh_client_hello(std::span<std::uint8_t const> rec) const -> bool {
+                constexpr std::size_t rnd_off = shadowtls::tls_header_size + 6;
+                constexpr std::size_t sid_off = rnd_off + shadowtls::tls_random_size + 1;
+                if (rec.size() < sid_off + shadowtls::tls_session_id_size) return false;
+                std::array<std::uint8_t, 64> key{};
+                std::copy_n(rec.begin() + rnd_off, shadowtls::tls_random_size, key.begin());
+                std::copy_n(rec.begin() + sid_off, shadowtls::tls_session_id_size, key.begin() + shadowtls::tls_random_size);
+                std::lock_guard lk(replay_mu);
+                if (!replay_seen.insert(key).second) return false;
+                replay_fifo.push_back(key);
+                if (replay_fifo.size() > max_replay_entries) {
+                    replay_seen.erase(replay_fifo.front());
+                    replay_fifo.pop_front();
+                }
+                return true;
+            }
 
             ~StlsInboundProfile() {
                 for (auto& p : passwords)
@@ -84,6 +112,10 @@ namespace relay {
             views.reserve(profile.passwords.size());
             for (auto const& p : profile.passwords) views.push_back(p);
             auto matched = shadowtls::verify_client_hello(first_rec, views);
+            if (matched && !profile.record_fresh_client_hello(first_rec)) matched.reset();
+            if (matched && *matched < profile.names.size() && !session.admit_principal(profile.names[*matched])) {
+                finish(); co_return;
+            }
             auto const sni = shadowtls::extract_client_hello_sni(first_rec);
             auto chosen = shadowtls::select_handshake_target(
                 sni ? std::optional<std::string_view>{*sni} : std::nullopt,
@@ -110,7 +142,6 @@ namespace relay {
                 co_return;
             }
 
-            if (*matched<profile.names.size() && !session.admit_principal(profile.names[*matched])) {finish(); co_return;}
             auto established = co_await shadowtls::handshake_server(
                 session.client, hs_sock, profile.passwords, first_rec, leftover,
                 *matched, deadline, profile.strict_tls13);

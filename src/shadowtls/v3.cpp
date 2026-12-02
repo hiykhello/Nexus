@@ -12,78 +12,51 @@ namespace shadowtls {
         auto as_bytes(std::string_view text) noexcept -> std::span<std::uint8_t const> {
             return {reinterpret_cast<std::uint8_t const*>(text.data()), text.size()};
         }
-        auto hmac_sha1_chunked(
-            std::string_view key,
-            std::initializer_list<std::span<std::uint8_t const>> parts) -> std::expected<std::array<std::uint8_t, 20>, crypto::Error> {
+        auto hmac_sha1_chunked(std::string_view key, std::initializer_list<std::span<std::uint8_t const>> parts)
+            -> std::expected<std::array<std::uint8_t, 20>, crypto::Error> {
             auto ctx = crypto::HmacSha1Context::create(as_bytes(key));
             if (!ctx) return std::unexpected(ctx.error());
-            for (auto part : parts) {
-                if (auto ok = ctx->update(part); !ok) return std::unexpected(ok.error());
-            }
+            for (auto part : parts) if (auto ok = ctx->update(part); !ok) return std::unexpected(ok.error());
             return ctx->snapshot();
         }
         auto seed_hmac(std::string_view password, std::span<std::uint8_t const, tls_random_size> server_random,
-                       std::span<std::uint8_t const> role = {})
-            -> std::expected<crypto::HmacSha1Context, crypto::Error> {
+                       std::span<std::uint8_t const> role = {}) -> std::expected<crypto::HmacSha1Context, crypto::Error> {
             auto ctx = crypto::HmacSha1Context::create(as_bytes(password));
             if (!ctx) return std::unexpected(ctx.error());
             if (auto ok = ctx->update(server_random); !ok) return std::unexpected(ok.error());
-            if (!role.empty()) {
-                if (auto ok = ctx->update(role); !ok) return std::unexpected(ok.error());
-            }
+            if (!role.empty()) if (auto ok = ctx->update(role); !ok) return std::unexpected(ok.error());
             return ctx;
         }
         auto verify_frame(crypto::HmacSha1Context& ctx, std::span<std::uint8_t const> record, bool chain_tag) -> bool {
-            if (record.size() < tls_hmac_header_size || record[0] != tls_record_application_data ||
-                record[1] != 3 || record[2] != 3) return false;
-            auto payload = record.subspan(tls_hmac_header_size);
-            auto tag = record.subspan(tls_header_size, hmac_tag_size);
+            if (record.size() < tls_hmac_header_size || record[0] != tls_record_application_data || record[1] != 3 || record[2] != 3) return false;
+            auto payload = record.subspan(tls_hmac_header_size), tag = record.subspan(tls_header_size, hmac_tag_size);
             if (!ctx.update(payload)) return false;
             auto digest = ctx.snapshot();
-            if (!digest) return false;
-            if (!crypto::constant_time_equal(tag, std::span(*digest).first(hmac_tag_size))) return false;
-            return !chain_tag || ctx.update(tag).has_value();
+            return digest && crypto::constant_time_equal(tag, std::span(*digest).first(hmac_tag_size)) && (!chain_tag || ctx.update(tag).has_value());
         }
     }
 
     auto TlsRecordReader::feed(std::span<std::uint8_t const> input) -> RecordStep {
         if (failed_) return {RecordStatus::malformed, 0, {}};
-        if (header_bytes_ == tls_header_size && buffer_.size() == tls_header_size + payload_size_) {
-            return {RecordStatus::complete, 0, buffer_};
-        }
+        if (header_bytes_ == tls_header_size && buffer_.size() == tls_header_size + payload_size_) return {RecordStatus::complete, 0, buffer_};
         std::size_t pos = 0;
         if (header_bytes_ < tls_header_size) {
             auto take = std::min(tls_header_size - header_bytes_, input.size());
             std::copy_n(input.begin(), take, header_.begin() + header_bytes_);
-            header_bytes_ += take;
-            pos += take;
+            header_bytes_ += take; pos += take;
             if (header_bytes_ < tls_header_size) return {RecordStatus::incomplete, pos, {}};
             payload_size_ = (static_cast<std::size_t>(header_[3]) << 8) | header_[4];
-            if (payload_size_ > max_record_payload) {
-                failed_ = true;
-                return {RecordStatus::too_large, pos, {}};
-            }
-            buffer_.clear();
-            buffer_.reserve(tls_header_size + payload_size_);
-            buffer_.insert(buffer_.end(), header_.begin(), header_.end());
+            if (payload_size_ > max_record_payload) { failed_ = true; return {RecordStatus::too_large, pos, {}}; }
+            buffer_.clear(); buffer_.reserve(tls_header_size + payload_size_); buffer_.insert(buffer_.end(), header_.begin(), header_.end());
         }
-        auto remaining = (tls_header_size + payload_size_) - buffer_.size();
-        auto copy_len = std::min(remaining, input.size() - pos);
+        auto copy_len = std::min((tls_header_size + payload_size_) - buffer_.size(), input.size() - pos);
         buffer_.insert(buffer_.end(), input.begin() + pos, input.begin() + pos + copy_len);
         pos += copy_len;
-        if (buffer_.size() < tls_header_size + payload_size_) return {RecordStatus::incomplete, pos, {}};
-        return {RecordStatus::complete, pos, buffer_};
+        return buffer_.size() < tls_header_size + payload_size_ ? RecordStep{RecordStatus::incomplete, pos, {}} : RecordStep{RecordStatus::complete, pos, buffer_};
     }
 
-    auto TlsRecordReader::consume() noexcept -> void {
-        header_bytes_ = 0;
-        payload_size_ = 0;
-        buffer_.clear();
-    }
-
-    auto TlsRecordReader::pending() const noexcept -> bool {
-        return header_bytes_ > 0 || !buffer_.empty();
-    }
+    auto TlsRecordReader::consume() noexcept -> void { header_bytes_ = 0; payload_size_ = 0; buffer_.clear(); }
+    auto TlsRecordReader::pending() const noexcept -> bool { return header_bytes_ > 0 || !buffer_.empty(); }
 
     auto stamp_client_hello_session_id(
         std::string_view password,
@@ -269,44 +242,100 @@ namespace shadowtls {
         return {std::string(default_host), default_port, false};
     }
 
-    auto extract_server_random(
-        std::span<std::uint8_t const> record) noexcept -> std::optional<std::array<std::uint8_t, tls_random_size>> {
+    namespace {
+        auto server_hello_slice(std::span<std::uint8_t const> record) noexcept -> std::span<std::uint8_t const> {
+            if (record.size() < tls_header_size + 4 || record[0] != tls_record_handshake ||
+                record[tls_header_size] != tls_handshake_server_hello) return {};
+            std::size_t const rec_len = (static_cast<std::size_t>(record[3]) << 8) | record[4];
+            if (rec_len < 4 || rec_len > record.size() - tls_header_size) return {};
+            std::size_t const hs_len = (static_cast<std::size_t>(record[6]) << 16) |
+                                       (static_cast<std::size_t>(record[7]) << 8) | record[8];
+            if (hs_len > rec_len - 4) return {};
+            return record.subspan(tls_header_size, 4 + hs_len);
+        }
+    }
+
+    auto parse_server_hello_handshake(
+        std::span<std::uint8_t const> hs) noexcept -> std::optional<ParsedServerHello> {
         static constexpr std::array<std::uint8_t, tls_random_size> kHrrSentinel{
             0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91,
             0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
         };
-        if (record.size() < sh_rec_random_off + tls_random_size ||
-            record[0] != tls_record_handshake ||
-            record[tls_header_size] != tls_handshake_server_hello) return {};
-        std::array<std::uint8_t, tls_random_size> out{};
-        std::copy_n(record.begin() + sh_rec_random_off, tls_random_size, out.begin());
-        if (out == kHrrSentinel) return {};
-        return out;
-    }
-
-    auto is_server_hello_tls13(std::span<std::uint8_t const> record) noexcept -> bool {
-        if (record.size() <= sh_rec_session_id_len_off ||
-            record[0] != tls_record_handshake ||
-            record[tls_header_size] != tls_handshake_server_hello) return false;
-        std::size_t pos = sh_rec_session_id_len_off;
-        auto sid_len = static_cast<std::size_t>(record[pos++]);
-        if (sid_len > 32 || pos + sid_len + 3 + 2 > record.size()) return false;
-        pos += sid_len + 3; // session_id + cipher_suite(2) + compression_method(1)
-        std::size_t ext_len = (static_cast<std::size_t>(record[pos]) << 8) | record[pos + 1];
+        if (hs.size() < 42 || hs[0] != tls_handshake_server_hello) return {};
+        std::size_t const hs_len = (static_cast<std::size_t>(hs[1]) << 16) |
+                                   (static_cast<std::size_t>(hs[2]) << 8) | hs[3];
+        if (4 + hs_len != hs.size()) return {};
+        bool const legacy_v12 = (hs[4] == 0x03 && hs[5] == 0x03);
+        ParsedServerHello out{};
+        std::copy_n(hs.begin() + 6, tls_random_size, out.server_random.begin());
+        out.is_retry = (out.server_random == kHrrSentinel);
+        std::size_t pos = 6 + tls_random_size;
+        auto const sid_len = static_cast<std::size_t>(hs[pos++]);
+        if (sid_len > 32 || sid_len + 3 > hs.size() - pos) return {};
+        pos += sid_len + 2; // session_id + cipher_suite(2)
+        std::uint8_t const comp_method = hs[pos++];
+        if (pos == hs.size()) return out.is_retry ? std::nullopt : std::optional(out);
+        if (hs.size() - pos < 2) return {};
+        std::size_t const ext_len = (static_cast<std::size_t>(hs[pos]) << 8) | hs[pos + 1];
         pos += 2;
-        if (pos + ext_len > record.size()) return false;
-        auto end = pos + ext_len;
-        while (pos + 4 <= end) {
-            std::uint16_t ext_type = (static_cast<std::uint16_t>(record[pos]) << 8) | record[pos + 1];
-            std::uint16_t len = (static_cast<std::uint16_t>(record[pos + 2]) << 8) | record[pos + 3];
+        if (ext_len != hs.size() - pos) return {};
+        std::bitset<65536> seen;
+        bool hrr_has_change = false, sh13_bad_ext = false, sh13_has_key = false;
+        while (pos < hs.size()) {
+            if (hs.size() - pos < 4) return {};
+            std::uint16_t const ext_type = (static_cast<std::uint16_t>(hs[pos]) << 8) | hs[pos + 1];
+            std::uint16_t const len = (static_cast<std::uint16_t>(hs[pos + 2]) << 8) | hs[pos + 3];
             pos += 4;
-            if (pos + len > end) return false;
+            if (len > hs.size() - pos || seen.test(ext_type)) return {};
+            seen.set(ext_type);
             if (ext_type == 43) {
-                return len == 2 && record[pos] == 0x03 && record[pos + 1] == 0x04;
+                if (len != 2) return {};
+                out.is_tls13 = (hs[pos] == 0x03 && hs[pos + 1] == 0x04);
+            } else if (out.is_retry) {
+                if (ext_type == 44) {
+                    if (len < 3) return {};
+                    std::size_t const ck_len = (static_cast<std::size_t>(hs[pos]) << 8) | hs[pos + 1];
+                    if (ck_len == 0 || 2 + ck_len != len) return {};
+                    hrr_has_change = true;
+                } else if (ext_type == 51) { if (len != 2 || (hs[pos] == 0 && hs[pos + 1] == 0)) return {}; hrr_has_change = true; }
+                else if (ext_type == 0xfe0du) { if (len != 8) return {}; }
+                else return {};
+            } else {
+                if (ext_type == 44) return {};
+                if (ext_type == 51) {
+                    if (len < 5 || (hs[pos] == 0 && hs[pos + 1] == 0) || 4u + ((static_cast<std::size_t>(hs[pos + 2]) << 8) | hs[pos + 3]) != len) sh13_bad_ext = true;
+                    else sh13_has_key = true;
+                } else if (ext_type == 41 && len == 2) sh13_has_key = true;
+                else sh13_bad_ext = true;
             }
             pos += len;
         }
-        return false;
+        if ((out.is_tls13 || out.is_retry) && (!legacy_v12 || comp_method != 0)) return {};
+        if (out.is_retry && (!out.is_tls13 || !hrr_has_change)) return {};
+        if (!out.is_retry && out.is_tls13 && (sh13_bad_ext || !sh13_has_key)) return {};
+        return out;
+    }
+
+    auto extract_server_random_handshake(
+        std::span<std::uint8_t const> hs) noexcept -> std::optional<std::array<std::uint8_t, tls_random_size>> {
+        auto parsed = parse_server_hello_handshake(hs);
+        return (parsed && !parsed->is_retry) ? std::optional(parsed->server_random) : std::nullopt;
+    }
+
+    auto is_server_hello_tls13_handshake(std::span<std::uint8_t const> hs) noexcept -> bool {
+        auto parsed = parse_server_hello_handshake(hs);
+        return parsed && !parsed->is_retry && parsed->is_tls13;
+    }
+
+    auto extract_server_random(
+        std::span<std::uint8_t const> record) noexcept -> std::optional<std::array<std::uint8_t, tls_random_size>> {
+        auto hs = server_hello_slice(record);
+        return hs.empty() ? std::nullopt : extract_server_random_handshake(hs);
+    }
+
+    auto is_server_hello_tls13(std::span<std::uint8_t const> record) noexcept -> bool {
+        auto hs = server_hello_slice(record);
+        return !hs.empty() && is_server_hello_tls13_handshake(hs);
     }
 
     auto derive_mask_key(
@@ -355,12 +384,9 @@ namespace shadowtls {
         auto payload_len = record.size() - tls_header_size;
         if (payload_len > 65535 - hmac_tag_size) return std::unexpected(crypto::Error::invalid_length);
         std::vector<std::uint8_t> out(tls_hmac_header_size + payload_len);
-        out[0] = tls_record_application_data;
-        out[1] = record[1];
-        out[2] = record[2];
         auto new_len = static_cast<std::uint16_t>(payload_len + hmac_tag_size);
-        out[3] = static_cast<std::uint8_t>(new_len >> 8);
-        out[4] = static_cast<std::uint8_t>(new_len);
+        out[0] = tls_record_application_data; out[1] = record[1]; out[2] = record[2];
+        out[3] = static_cast<std::uint8_t>(new_len >> 8); out[4] = static_cast<std::uint8_t>(new_len);
         std::copy(record.begin() + tls_header_size, record.end(), out.begin() + tls_hmac_header_size);
         auto masked_payload = std::span(out).subspan(tls_hmac_header_size);
         xor_mask(masked_payload, mask_key_);
@@ -394,11 +420,8 @@ namespace shadowtls {
         if (!crypto::constant_time_equal(tag, std::span(*mac).first(hmac_tag_size)))
             return std::unexpected(crypto::Error::authentication_failed);
         std::vector<std::uint8_t> out(tls_header_size + masked_payload.size());
-        out[0] = tls_record_application_data;
-        out[1] = record[1];
-        out[2] = record[2];
-        out[3] = static_cast<std::uint8_t>(masked_payload.size() >> 8);
-        out[4] = static_cast<std::uint8_t>(masked_payload.size());
+        out[0] = tls_record_application_data; out[1] = record[1]; out[2] = record[2];
+        out[3] = static_cast<std::uint8_t>(masked_payload.size() >> 8); out[4] = static_cast<std::uint8_t>(masked_payload.size());
         std::copy(masked_payload.begin(), masked_payload.end(), out.begin() + tls_header_size);
         xor_mask(std::span(out).subspan(tls_header_size), mask_key_);
         return out;

@@ -172,9 +172,9 @@ export namespace cli::run_detail {
                 if (a.name != b.name || a.mode != b.mode || a.members != b.members) { outbounds_changed = true; break; }
             }
         }
-        if (outbounds_changed && !error_hint.empty()) add("outbounds");
+        if (!tcp_admission_reloadable && outbounds_changed && !error_hint.empty()) add("outbounds");
 
-        if (!has_routed_tun && !error_hint.empty()) {
+        if (!tcp_admission_reloadable && !has_routed_tun && !error_hint.empty()) {
             bool routing_changed = running.ordered_tcp.has_value() != candidate.ordered_tcp.has_value();
             if (!routing_changed && running.ordered_tcp) {
                 routing_changed = running.ordered_tcp->udp != candidate.ordered_tcp->udp ||

@@ -341,5 +341,116 @@ routing {{ final "tuic-out"; }}
         if (config::parse_kdl(doc)) return 16;
     }
 
-    std::println("ShadowTLS/TUIC/MASQUE/TUN/WireGuard KDL, ECH query-server-name, zero-rtt-handshake and SNI config validation passed");
+    // MASQUE independent SPKI public-key pinning (remote-public-key: raw base64 and PEM).
+    {
+        constexpr std::string_view kP256Spki =
+            "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEnpvuZ73kDBsn03QAL1TuxUsrUr0lDcQ6py6Aoy18UZUzQyKwcJcPCWyBOVhLPvjUC9Xhz03DUfrJJp2mP8zAzg==";
+        constexpr std::string_view kEd25519Spki =
+            "MCowBQYDK2VwAyEALFi77TFFdC6XERZKSXIHYHxXQqM97OePJNuchPLzdjw=";
+        constexpr std::string_view kRsa1024Spki =
+            "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDQGLCKMOx9F7RfbyV9ZR32zK9jDwGLrPtXG2Zj9t0ZdT9BV+8mrDYO3n6ImzNzuLAL6jSoooTuYqeW5rz1SWMCJ7Z6OxP3fKDl3A7dxj+Lvr0IIOOvLT+TlQGUNFhSaQzhquirFRxHbisDfRf3ctxBBmfLE6uNZWJVInjjT6bKYwIDAQAB";
+        constexpr std::string_view kRsaPrimeSpki =
+            "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwKdAjmBV2dfKE55KqXmddl6VwNO7T1JSWbkGbmZYpwqe8Kp+1cca7kL2ODaY+Wdp/kxT11IeiczUdfH7JLFO4jW4QMvgczKvgK0FCADiGz++NHxv3QE1+KF8C9WrMmgTEeYYJM/EBxt1HBKvrIvnJf6GvuEKCbM2zSiLYsW0sxmXZ1Go2XkKbKhr9Qm62hTE8ByNxhFC2oWuVuAKAEdDUL3PElrKb/TmGk0h34SaqpPWQ5G6tFQnHuG4vaxorZIZQ35SguLmifJIK/eD84r3kLTJgbj7Kcxg+ZJOoM5JibffFfci0SI/9/MolHhixHK4qr9TcICcxqGzPrz/rikPcwIDAQAB";
+        constexpr std::string_view kEdIdentitySpki =
+            "MCowBQYDK2VwAyEAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        constexpr std::string_view kEdOffCurveSpki =
+            "MCowBQYDK2VwAyEAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        constexpr std::string_view kP256CompressedSpki =
+            "MDkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDIgADWT2LGM71KK7LlMGTdwy+GqjHCKMUOUhWa64KfdseVlY=";
+        constexpr std::string_view kX25519Spki =
+            "MCowBQYDK2VuAyEA1Vvwar7Vs21fgBcH0fTJBdFxhoA5bZVVi/Z5Unn4eWE=";
+
+        auto mq_b64 = config::parse_kdl(std::format(R"(schema-version 1
+role "client"
+inbounds {{ inbound "socks" type="socks5" {{ listen host="127.0.0.1" port=1080; authentication "none"; }}; }}
+outbounds {{
+    outbound "d" type="direct"
+    outbound "mq-pin" type="masque" {{
+        server host="127.0.0.1" port=8445
+        authority "masque-pin.example"
+        authentication {{ bearer-file "/tmp/bearer"; }}
+        tls {{ server-name "spoofed.example"; remote-public-key "{}"; verify #true; }}
+    }}
+}}
+routing {{ final "mq-pin"; }}
+)", kP256Spki));
+        if (!mq_b64 || mq_b64->masque_outbounds.size() != 1 ||
+            !mq_b64->masque_outbounds.front().config.ca_file.empty() ||
+            mq_b64->masque_outbounds.front().config.remote_public_key_spki.empty())
+            return 17;
+
+        auto mq_pem_global_ca = config::parse_kdl(std::format(R"(schema-version 1
+role "client"
+certificate {{ ca-file "/tmp/global-ca.pem"; }}
+inbounds {{ inbound "socks" type="socks5" {{ listen host="127.0.0.1" port=1080; authentication "none"; }}; }}
+outbounds {{
+    outbound "d" type="direct"
+    outbound "mq-pin" type="masque" {{
+        server host="127.0.0.1" port=8445
+        authority "masque-pin.example"
+        authentication {{ bearer-file "/tmp/bearer"; }}
+        tls {{
+            server-name "spoofed.example"
+            remote-public-key "-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n"
+            verify #true
+        }}
+    }}
+}}
+routing {{ final "mq-pin"; }}
+)", kEd25519Spki));
+        if (!mq_pem_global_ca || mq_pem_global_ca->masque_outbounds.size() != 1 ||
+            !mq_pem_global_ca->masque_outbounds.front().config.ca_file.empty() ||
+            mq_pem_global_ca->masque_outbounds.front().config.remote_public_key_spki.size() != 44)
+            return 18;
+
+        for (auto const& [bad_tls, expected_err] : std::vector<std::pair<std::string, std::string_view>>{
+                 {std::format(R"(server-name "s"; ca-file "/tmp/ca.pem"; remote-public-key "{}"; verify #true;)", kP256Spki), "cannot be combined with ca-file"},
+                 {std::format(R"(server-name "s"; certificate-sha256 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"; remote-public-key "{}"; verify #true;)", kP256Spki), "cannot be combined with certificate-sha256"},
+                 {std::format(R"(server-name "s.example"; ech-config-file "/tmp/ech.bin"; remote-public-key "{}"; verify #true;)", kP256Spki), "cannot be combined with ECH"},
+                 {std::format(R"(server-name "s"; remote-public-key "{}"; remote-public-key "{}"; verify #true;)", kP256Spki, kEd25519Spki), "invalid or duplicate MASQUE TLS remote-public-key"},
+                 {std::format(R"(server-name "s"; remote-public-key "{}";)", kP256Spki), "MASQUE requires authenticated TLS"},
+                 {R"(server-name "s"; remote-public-key "not-valid-base64!!!"; verify #true;)", "invalid remote-public-key base64"},
+                 {std::format(R"(server-name "s"; remote-public-key "{}"; verify #true;)", kRsa1024Spki), "unsupported, weak, or degenerate remote-public-key"},
+                 {std::format(R"(server-name "s"; remote-public-key "{}"; verify #true;)", kRsaPrimeSpki), "unsupported, weak, or degenerate remote-public-key"},
+                 {std::format(R"(server-name "s"; remote-public-key "{}"; verify #true;)", kEdIdentitySpki), "unsupported, weak, or degenerate remote-public-key"},
+                 {std::format(R"(server-name "s"; remote-public-key "{}"; verify #true;)", kEdOffCurveSpki), "unsupported, weak, or degenerate remote-public-key"},
+                 {std::format(R"(server-name "s"; remote-public-key "{}"; verify #true;)", kP256CompressedSpki), "non-canonical remote-public-key SPKI DER"},
+                 {std::format(R"(server-name "s"; remote-public-key "{}"; verify #true;)", kX25519Spki), "unsupported, weak, or degenerate remote-public-key"},
+             }) {
+            auto doc = std::format(R"(schema-version 1
+role "client"
+inbounds {{ inbound "socks" type="socks5" {{ listen host="127.0.0.1" port=1080; authentication "none"; }}; }}
+outbounds {{
+    outbound "d" type="direct"
+    outbound "mq-pin" type="masque" {{
+        server host="127.0.0.1" port=8445
+        authority "masque-pin.example"
+        authentication {{ bearer-file "/tmp/bearer"; }}
+        tls {{ {} }}
+    }}
+}}
+routing {{ final "mq-pin"; }}
+)", bad_tls);
+            auto parsed = config::parse_kdl(doc);
+            if (parsed || !parsed.error().contains(expected_err)) return 19;
+        }
+
+        // TUIC must reject MASQUE-only remote-public-key even when ca-file is present.
+        auto bad_tuic = config::parse_kdl(std::format(R"(schema-version 1
+role "client"
+inbounds {{ inbound "socks" type="socks5" {{ listen host="127.0.0.1" port=1080; authentication "none"; }}; }}
+outbounds {{
+    outbound "d" type="direct"
+    outbound "t" type="tuic" {{
+        server host="127.0.0.1" port=8444
+        authentication {{ uuid-file "/tmp/u1"; password-file "/tmp/p1"; }}
+        tls {{ server-name "tuic.example"; ca-file "/tmp/ca.pem"; remote-public-key "{}"; verify #true; }}
+    }}
+}}
+routing {{ final "t"; }}
+)", kP256Spki));
+        if (bad_tuic || !bad_tuic.error().contains("unsupported")) return 20;
+    }
+
+    std::println("ShadowTLS/TUIC/MASQUE/TUN/WireGuard KDL, ECH query-server-name, zero-rtt-handshake, SPKI pin and SNI config validation passed");
 }

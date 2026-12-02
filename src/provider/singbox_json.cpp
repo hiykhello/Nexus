@@ -4,37 +4,6 @@ import :detail;
 
 namespace provider::detail {
     namespace {
-        struct JsonVal {
-            enum class Kind { null_v, bool_v, int_v, dbl_v, str_v, arr_v, obj_v } kind = Kind::null_v;
-            bool bval = false;
-            std::int64_t ival = 0;
-            std::string sval;
-            std::vector<JsonVal> arr;
-            std::vector<std::pair<std::string, JsonVal>> obj;
-            auto get(std::string_view key) const noexcept -> JsonVal const* {
-                if (kind != Kind::obj_v) return nullptr;
-                for (auto const& [k, v] : obj) if (k == key) return &v;
-                return nullptr;
-            }
-            auto as_str() const -> std::string {
-                if (kind == Kind::str_v) return sval;
-                if (kind == Kind::int_v) return std::to_string(ival);
-                return kind == Kind::bool_v ? (bval ? "true" : "false") : std::string{};
-            }
-            auto as_int() const -> std::optional<std::int64_t> {
-                if (kind == Kind::int_v) return ival;
-                if (kind == Kind::str_v && !sval.empty()) {
-                    std::int64_t v = 0;
-                    auto [e, ec] = std::from_chars(sval.data(), sval.data() + sval.size(), v);
-                    if (ec == std::errc{} && e == sval.data() + sval.size()) return v;
-                }
-                return std::nullopt;
-            }
-            auto as_bool(bool def = false) const noexcept -> bool {
-                return kind == JsonVal::Kind::bool_v ? bval : (kind == JsonVal::Kind::int_v ? ival != 0 : def);
-            }
-        };
-
         auto append_pin_list(JsonVal const* val, std::vector<std::string>& out, std::string_view field)
             -> std::expected<void, std::string> {
             if (!val || val->kind == JsonVal::Kind::null_v) return {};
@@ -160,18 +129,6 @@ namespace provider::detail {
             }
         };
 
-        auto parse_duration_ms(std::string_view s) -> std::uint32_t {
-            s = trim(s);
-            if (s.empty()) return 300000;
-            std::int64_t num = 0;
-            auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), num);
-            if (ec != std::errc{} || num <= 0) return 300000;
-            auto unit = trim(s.substr(static_cast<std::size_t>(ptr - s.data())));
-            std::int64_t mult = (unit == "m" || unit == "min") ? 60000 : (unit == "h") ? 3600000 : (unit == "ms") ? 1 : 1000;
-            if (num >= 3600000 / mult) return 3600000;
-            return static_cast<std::uint32_t>(std::clamp<std::int64_t>(num * mult, 500, 3600000));
-        }
-
         auto get_str(JsonVal const& ob, std::string_view key) -> std::string {
             auto const* v = ob.get(key);
             return v ? v->as_str() : std::string{};
@@ -190,16 +147,17 @@ namespace provider::detail {
                 p.protocol = ProxyProtocol::shadowsocks; p.tls_enabled = false;
                 p.host = srv->as_str(); p.port = static_cast<std::uint16_t>(*port);
                 p.method = meth->as_str(); p.secret = pwd->as_str();
-                auto raw_tag = get_str(item, "remarks");
-                if (raw_tag.empty()) raw_tag = get_str(item, "id");
+                auto raw_tag = clean_display_name(get_str(item, "remarks"));
+                if (raw_tag.empty()) raw_tag = clean_display_name(get_str(item, "id"));
                 p.tag = sanitize_tag(raw_tag, "ss-" + p.host);
+                p.display_name = raw_tag.empty() ? p.tag : raw_tag;
                 doc.proxies.push_back(std::move(p));
             }
         }
 
         auto parse_singbox_proxy(JsonVal const& ob) -> std::expected<ParsedProxy, std::string> {
             auto type = lower_ascii(get_str(ob, "type"));
-            auto tag_raw = get_str(ob, "tag");
+            auto tag_raw = clean_display_name(get_str(ob, "tag"));
             ParsedProxy p{};
             if (type == "wireguard") {
                 p.protocol = ProxyProtocol::wireguard; p.tls_enabled = false;
@@ -231,6 +189,8 @@ namespace provider::detail {
                 if (auto* mtu = ob.get("mtu"); mtu && mtu->as_int() && *mtu->as_int() >= 68 && *mtu->as_int() <= 65535)
                     p.wg_mtu = static_cast<std::uint16_t>(*mtu->as_int());
                 p.tag = sanitize_tag(tag_raw, "wg-" + p.host);
+                p.display_name = tag_raw.empty() ? p.tag : tag_raw;
+                if (auto* dt = ob.get("detour")) { p.detour_raw = clean_display_name(dt->as_str()); p.detour = sanitize_tag(p.detour_raw, {}); }
                 if (p.host.empty() || !p.port || p.wg_private_key.empty() || p.wg_peer_public_key.empty())
                     return std::unexpected("incomplete WireGuard outbound");
                 return p;
@@ -241,8 +201,20 @@ namespace provider::detail {
                 return std::unexpected("outbound '" + tag_raw + "' missing server/server_port");
             p.host = srv->as_str(); p.port = static_cast<std::uint16_t>(*port);
             p.tag = sanitize_tag(tag_raw, type + "-" + p.host);
-            if (auto* dt = ob.get("detour")) p.detour = sanitize_tag(dt->as_str(), {});
+            p.display_name = tag_raw.empty() ? p.tag : tag_raw;
+            if (auto* dt = ob.get("detour")) { p.detour_raw = clean_display_name(dt->as_str()); p.detour = sanitize_tag(p.detour_raw, {}); }
 
+            auto parse_multiplex = [](JsonVal const& obj, ParsedProxy& dst) {
+                if (auto* mux = obj.get("multiplex"); mux && mux->get("enabled") && mux->get("enabled")->as_bool()) {
+                    dst.mux_enabled = true;
+                    if (auto* pr = mux->get("protocol")) dst.mux_protocol = pr->as_str();
+                    if (auto* mc = mux->get("max_connections"); mc && mc->as_int() && *mc->as_int() > 0) dst.mux_max_connections = static_cast<std::uint32_t>(*mc->as_int());
+                    if (auto* ms = mux->get("min_streams"); ms && ms->as_int() && *ms->as_int() > 0) dst.mux_min_streams = static_cast<std::uint32_t>(*ms->as_int());
+                    if (auto* mx = mux->get("max_streams"); mx && mx->as_int() && *mx->as_int() > 0) dst.mux_max_streams = static_cast<std::uint32_t>(*mx->as_int());
+                    if (auto* pd = mux->get("padding")) dst.mux_padding = pd->as_bool();
+                    if (auto* ot = mux->get("only_tcp")) dst.mux_only_tcp = ot->as_bool();
+                }
+            };
             if (type == "vless") {
                 p.protocol = ProxyProtocol::vless; p.secret = get_str(ob, "uuid"); p.flow = get_str(ob, "flow");
             } else if (type == "trojan") {
@@ -252,6 +224,7 @@ namespace provider::detail {
                 p.method = get_str(ob, "method"); p.secret = get_str(ob, "password");
                 if (auto* uot = ob.get("udp_over_tcp"))
                     p.uot = uot->kind == JsonVal::Kind::obj_v ? (uot->get("enabled") && uot->get("enabled")->as_bool()) : uot->as_bool();
+                parse_multiplex(ob, p);
                 return p;
             } else if (type == "hysteria2") {
                 p.protocol = ProxyProtocol::hysteria2;
@@ -343,15 +316,7 @@ namespace provider::detail {
                 }
                 if (auto* m = tr->get("mode")) p.xhttp_mode = m->as_str();
             }
-            if (auto* mux = ob.get("multiplex"); mux && mux->get("enabled") && mux->get("enabled")->as_bool()) {
-                p.mux_enabled = true;
-                if (auto* pr = mux->get("protocol")) p.mux_protocol = pr->as_str();
-                if (auto* mc = mux->get("max_connections"); mc && mc->as_int() && *mc->as_int() > 0) p.mux_max_connections = static_cast<std::uint32_t>(*mc->as_int());
-                if (auto* ms = mux->get("min_streams"); ms && ms->as_int() && *ms->as_int() > 0) p.mux_min_streams = static_cast<std::uint32_t>(*ms->as_int());
-                if (auto* mx = mux->get("max_streams"); mx && mx->as_int() && *mx->as_int() > 0) p.mux_max_streams = static_cast<std::uint32_t>(*mx->as_int());
-                if (auto* pd = mux->get("padding")) p.mux_padding = pd->as_bool();
-                if (auto* ot = mux->get("only_tcp")) p.mux_only_tcp = ot->as_bool();
-            }
+            parse_multiplex(ob, p);
             return p;
         }
     }
@@ -386,17 +351,27 @@ namespace provider::detail {
                 if (type == "direct" || type == "block" || type == "dns") continue;
                 if (type == "selector" || type == "urltest") {
                     ParsedGroup g{};
-                    g.name = sanitize_tag(ob.get("tag") ? ob.get("tag")->as_str() : std::string("proxy"), "proxy");
+                    auto raw_gname = clean_display_name(ob.get("tag") ? ob.get("tag")->as_str() : std::string("proxy"));
+                    if (raw_gname.empty()) raw_gname = "proxy";
+                    g.display_name = raw_gname;
+                    auto gl = lower_ascii(raw_gname);
+                    g.name = (gl == "direct" || gl == "block") ? (gl + "-group") : raw_gname;
                     g.type = (type == "urltest") ? "url-test" : "selector";
                     if (auto* mems = ob.get("outbounds"); mems && mems->kind == JsonVal::Kind::arr_v) {
                         std::unordered_set<std::string> seen;
                         for (auto const& m : mems->arr) {
-                            auto ms = m.as_str();
+                            auto ms = clean_display_name(m.as_str());
                             auto ml = lower_ascii(ms);
-                            std::string norm = (ml == "direct") ? "direct" : (ml == "block") ? "block" : (ms.empty() ? std::string{} : sanitize_tag(ms, {}));
+                            std::string norm = (ml == "direct") ? "direct" : (ml == "block" || ml == "reject") ? "block" : ms;
                             if (!norm.empty() && seen.insert(norm).second) g.members.push_back(std::move(norm));
                         }
                     }
+                    if (auto* df = ob.get("default"); df && !df->as_str().empty()) {
+                        auto ds = clean_display_name(df->as_str());
+                        auto dl = lower_ascii(ds);
+                        g.selected = (dl == "direct") ? "direct" : (dl == "block" || dl == "reject") ? "block" : ds;
+                    }
+                    if (auto* iec = ob.get("interrupt_exist_connections")) g.interrupt_exist_connections = iec->as_bool(false);
                     if (auto* u = ob.get("url"); u && !u->as_str().empty()) g.probe_url = u->as_str();
                     if (auto* iv = ob.get("interval")) {
                         if (iv->kind == JsonVal::Kind::int_v) {
@@ -422,68 +397,9 @@ namespace provider::detail {
                 else doc.proxies.push_back(std::move(*p));
             }
         }
-        if (auto* route = root->get("route")) {
-            if (auto* fn = route->get("final"); fn && !fn->as_str().empty()) {
-                auto fl = lower_ascii(fn->as_str());
-                doc.default_outbound = (fl == "direct") ? "direct" : sanitize_tag(fn->as_str(), "direct");
-            }
-            if (auto* rules = route->get("rules"); rules && rules->kind == JsonVal::Kind::arr_v) {
-                for (auto const& r : rules->arr) {
-                    auto out = r.get("outbound") ? r.get("outbound")->as_str() : std::string{};
-                    auto act = r.get("action") ? lower_ascii(r.get("action")->as_str()) : std::string{};
-                    if (act == "reject") out = "block";
-                    if (out.empty()) continue;
-                    auto ol = lower_ascii(out);
-                    auto target = (ol == "direct") ? "direct" : (ol == "block") ? "block" : sanitize_tag(out, "direct");
-                    bool inv = r.get("invert") && r.get("invert")->as_bool();
-                    for (std::string_view k : {"domain", "domain_suffix", "domain_keyword", "domain_regex", "ip_cidr", "source_ip_cidr", "port", "port_range", "source_port", "source_port_range", "protocol", "process_name", "process_path", "package_name", "network", "rule_set"}) {
-                        auto const* v = r.get(k);
-                        if (!v) continue;
-                        std::string kk(k);
-                        std::ranges::replace(kk, '_', '-');
-                        auto emit = [&](std::string s) { if (!s.empty()) doc.rules.push_back({kk, std::move(s), target, inv}); };
-                        if (v->kind == JsonVal::Kind::arr_v) { for (auto const& el : v->arr) emit(el.as_str()); }
-                        else emit(v->as_str());
-                    }
-                }
-            }
-        }
+        if (auto* route = root->get("route")) parse_singbox_route(*route, doc);
         if (doc.proxies.empty() && doc.groups.empty() && !doc.warnings.empty())
             return std::unexpected("no supported outbounds in sing-box JSON (" + doc.warnings.front() + ")");
         return doc;
-    }
-}
-
-namespace provider {
-    auto parse_subscription(std::string_view body, ProviderFormat fmt)
-        -> std::expected<ParsedDocument, std::string> {
-        if (body.size() >= 3 && body.substr(0, 3) == "\xef\xbb\xbf") body.remove_prefix(3);
-        body = detail::trim(body);
-        if (body.empty()) return std::unexpected("empty subscription input");
-        if (fmt == ProviderFormat::uri_list) return detail::parse_uri_list(body, false);
-        if (fmt == ProviderFormat::clash_yaml) return detail::parse_clash_yaml(body);
-        if (fmt == ProviderFormat::singbox_json || fmt == ProviderFormat::sip008_json)
-            return detail::parse_singbox_or_sip008(body, fmt);
-        if (fmt == ProviderFormat::base64_uri) {
-            auto dec = detail::base64_decode(body);
-            if (!dec) return std::unexpected("invalid base64 subscription payload");
-            return detail::parse_uri_list(*dec, true);
-        }
-        if (body.starts_with('{') || body.starts_with('['))
-            return detail::parse_singbox_or_sip008(body, ProviderFormat::auto_detect);
-        auto looks_clash_yaml = [](std::string_view sv) {
-            return sv.starts_with("proxies:") || sv.starts_with("proxy-groups:") || sv.starts_with("mixed-port:") ||
-                   sv.contains("\nproxies:") || sv.contains("\nproxy-groups:");
-        };
-        if (looks_clash_yaml(body)) return detail::parse_clash_yaml(body);
-        if (body.contains("://")) return detail::parse_uri_list(body, false);
-        if (auto dec = detail::base64_decode(body)) {
-            auto dec_sv = detail::trim(*dec);
-            if (dec_sv.starts_with('{') || dec_sv.starts_with('['))
-                return detail::parse_singbox_or_sip008(dec_sv, ProviderFormat::auto_detect);
-            if (looks_clash_yaml(dec_sv)) return detail::parse_clash_yaml(dec_sv);
-            if (dec_sv.contains("://")) return detail::parse_uri_list(dec_sv, true);
-        }
-        return std::unexpected("unrecognized subscription or configuration format");
     }
 }

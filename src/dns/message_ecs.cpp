@@ -39,11 +39,13 @@ namespace dns {
         return {};
     }
     namespace {
-    auto rebase_ecs_edit(Response const& response,Bytes& output,std::size_t start_edit,std::size_t removed,std::size_t added) -> std::expected<void,MessageError> {
+    auto rebase_ecs_edit(Response const& response,Bytes& output,std::size_t start_edit,std::size_t removed,std::size_t added,
+        bool retarget_deleted_root=false) -> std::expected<void,MessageError> {
         auto end_edit=start_edit+removed;
+        std::optional<std::size_t> qname_root;
         // Record owners and the name-bearing RDATA understood by the
-        // parser have known pointer locations. Rebase those pointers;
-        // retain the conservative scan for opaque RDATA.
+        // parser have known pointer locations. RFC 3597 unknown RDATA is
+        // opaque binary and must not contain compression pointers.
         auto name=[&](std::size_t& pos,std::size_t limit) -> bool {
             while(pos<limit) {
                 auto size=response.wire[pos];
@@ -51,8 +53,13 @@ namespace dns {
                     if(pos+1>=limit)return false;
                     auto target=(std::size_t(size&0x3f)<<8)|response.wire[pos+1];
                     if(pos>=end_edit && target>=start_edit) {
-                        if(target<end_edit)return false;
-                        target=target-removed+added;if(target>=16384)return false;
+                        if(target<end_edit) {
+                            if(!retarget_deleted_root || target!=start_edit || !qname_root) return false;
+                            target=*qname_root;
+                        } else {
+                            target=target-removed+added;
+                            if(target>=16384)return false;
+                        }
                         output[pos]=static_cast<std::uint8_t>(0xc0|(target>>8));output[pos+1]=static_cast<std::uint8_t>(target);
                     }
                     pos+=2;return true;
@@ -64,6 +71,7 @@ namespace dns {
         };
         std::size_t cursor=12;
         if(!name(cursor,response.wire.size()) || cursor+4>response.wire.size())return std::unexpected(MessageError::malformed);
+        if(cursor>12 && response.wire[cursor-1]==0) qname_root=cursor-1;
         cursor+=4;
         for(auto const& record:response.records) {
             auto owner=cursor;
@@ -75,23 +83,16 @@ namespace dns {
                 if(record.type==15 || record.type==18 || record.type==21 || record.type==26 || record.type==36)pos+=2;
                 if(record.type==33)pos+=6;
                 if(!name(pos,end) || ((record.type==6 || record.type==14 || record.type==17 || record.type==26) && !name(pos,end)))return std::unexpected(MessageError::unsupported);
-            } else if(record.type==35 || record.type==46 || record.type==47 || record.type==64 || record.type==65) {
+            } else if(record.type==24 || record.type==30 || record.type==35 || record.type==46 || record.type==47 || record.type==64 || record.type==65) {
                 if(record.type==35) {
                     pos+=4;
                     for(unsigned i=0;i<3;++i) {
                         if(pos>=end || std::size_t(response.wire[pos])+1>end-pos)return std::unexpected(MessageError::malformed);
                         pos+=std::size_t(response.wire[pos])+1;
                     }
-                } else if(record.type==46)pos+=18;
+                } else if(record.type==24 || record.type==46)pos+=18;
                 else if(record.type==64 || record.type==65)pos+=2;
                 if(!name(pos,end))return std::unexpected(MessageError::unsupported);
-            } else if(record.type!=13 && record.type!=16 && record.type!=99 && record.type!=257 &&
-                      (record.klass!=1 || (record.type!=1 && record.type!=28))) {
-                for(;pos+1<end;++pos) {
-                    if((response.wire[pos]&0xc0)!=0xc0)continue;
-                    auto target=(std::size_t(response.wire[pos]&0x3f)<<8)|response.wire[pos+1];
-                    if(target>=start_edit)return std::unexpected(MessageError::unsupported);
-                }
             }
         }
         return {};
@@ -205,5 +206,65 @@ namespace dns {
             pos+=size;
         }
         return std::unexpected(MessageError::malformed);
+    }
+    auto strip_response_tcp_keepalive(Response& response,std::uint16_t id,
+        Question const& expected,bool remove_synthesized_opt,bool strip_option) -> std::expected<TcpKeepalive,MessageError> {
+        auto opt=std::ranges::find(response.records,std::uint16_t{41},&Record::type);
+        if(opt==response.records.end()) return TcpKeepalive{};
+        if(opt->data_offset<11 || opt->data_offset>response.wire.size() ||
+           opt->data_length>response.wire.size()-opt->data_offset)
+            return std::unexpected(MessageError::malformed);
+        bool const edns0_ok=response.edns && response.edns->version==0 && response.rcode!=16;
+        auto options=std::span(response.wire).subspan(opt->data_offset,opt->data_length);
+        TcpKeepalive keepalive{};
+        Bytes kept;
+        kept.reserve(options.size());
+        for(std::size_t pos=0;pos<options.size();) {
+            if(options.size()-pos<4) return std::unexpected(MessageError::malformed);
+            auto code=get16(options,pos),length=get16(options,pos+2);
+            if(length>options.size()-(pos+4)) return std::unexpected(MessageError::malformed);
+            if(remove_synthesized_opt && code==8) return std::unexpected(MessageError::mismatch);
+            if(strip_option && code==edns_option_tcp_keepalive) {
+                if(edns0_ok) {
+                    keepalive.present=true;
+                    if(length==2) {
+                        auto ms=std::chrono::milliseconds(static_cast<std::uint64_t>(get16(options,pos+4))*100ull);
+                        keepalive.timeout=keepalive.timeout ? std::min(*keepalive.timeout,ms) : ms;
+                    }
+                }
+            } else {
+                kept.insert(kept.end(),options.begin()+static_cast<std::ptrdiff_t>(pos),
+                    options.begin()+static_cast<std::ptrdiff_t>(pos+4+length));
+            }
+            pos+=4+length;
+        }
+        bool const drop_opt=remove_synthesized_opt && response.rcode<=15;
+        bool const changed=drop_opt || (strip_option && kept.size()!=options.size());
+        if(!changed) return keepalive;
+        auto output=copy_response_wire(response,id,{});
+        if(!output) return std::unexpected(output.error());
+        if(drop_opt) {
+            auto count=get16(*output,10);
+            if(!count) return std::unexpected(MessageError::malformed);
+            auto start=opt->data_offset-11, size=opt->data_length+11;
+            if(auto rebased=rebase_ecs_edit(response,*output,start,size,0,true);!rebased)
+                return std::unexpected(rebased.error());
+            --count;
+            (*output)[10]=static_cast<std::uint8_t>(count>>8);(*output)[11]=static_cast<std::uint8_t>(count);
+            output->erase(output->begin()+static_cast<std::ptrdiff_t>(start),
+                output->begin()+static_cast<std::ptrdiff_t>(start+size));
+        } else {
+            if(auto rebased=rebase_ecs_edit(response,*output,opt->data_offset,opt->data_length,kept.size());!rebased)
+                return std::unexpected(rebased.error());
+            (*output)[opt->data_offset-2]=static_cast<std::uint8_t>(kept.size()>>8);
+            (*output)[opt->data_offset-1]=static_cast<std::uint8_t>(kept.size());
+            auto begin=output->begin()+static_cast<std::ptrdiff_t>(opt->data_offset);
+            output->erase(begin,begin+static_cast<std::ptrdiff_t>(opt->data_length));
+            output->insert(output->begin()+static_cast<std::ptrdiff_t>(opt->data_offset),kept.begin(),kept.end());
+        }
+        auto reparsed=parse_owned_response(std::move(*output),id,expected);
+        if(!reparsed) return std::unexpected(reparsed.error());
+        response=std::move(*reparsed);
+        return keepalive;
     }
 }

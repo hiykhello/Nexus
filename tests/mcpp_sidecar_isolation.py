@@ -156,7 +156,6 @@ def check_subproject_opt_profiles() -> None:
         raise SystemExit(f"mcpp.toml: unexpected [workspace.profile.speed]: {ws_profile.get('speed')!r}")
 
     entrypoints = (
-        "mcpp/epoll/mcpp.toml",
         "mcpp/android-arm64/mcpp.toml",
         "mcpp/ios-arm64/mcpp.toml",
         "mcpp/darwin-arm64/mcpp.toml",

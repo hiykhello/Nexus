@@ -131,9 +131,12 @@ export namespace relay {
     class TransparentUdp;
     class FixedUdpInbound;
     class TcpAdmission;
+    class SharedOutbounds;
+    using SharedOutboundsHandle = std::shared_ptr<SharedOutbounds const>;
 }
 
 namespace relay {
+    struct SharedOutboundContextLease;
     namespace capy = ::capy;
     namespace io = ::corosio;
     using Clock = std::chrono::steady_clock;

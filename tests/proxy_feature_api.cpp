@@ -139,5 +139,68 @@ auto main() -> int {
         (*server)->stop();
     }
 
-    std::println("Proxy feature APIs and standalone worker-count restarts passed");
+    // Shared immutable outbound factory table across multiple listeners:
+    // separate io_contexts, shared io_context with partial teardown, and multi-worker inheritance.
+    {
+        auto builder = relay::Server::create_routing_only();
+        if (!builder) return 60;
+        if (!(*builder)->set_dns_routing(dns)) return 61;
+#if defined(NEXUS_ENABLE_SS2022) || defined(MCPP_FEATURE_SS2022)
+        std::array<std::uint8_t,16> key{};
+        for (unsigned i = 0; i < 4; ++i)
+            if (!(*builder)->add_shadowsocks("127.0.0.1", static_cast<std::uint16_t>(443 + i), key, 0)) return 62;
+        std::array shared_detours{relay::OutboundDetour{5, 4}, relay::OutboundDetour{4, 3}};
+        if (!(*builder)->set_outbound_detours(shared_detours)) return 63;
+#endif
+        auto shared = (*builder)->share_outbounds();
+        if (!shared || !*shared) return 64;
+        // Idempotent share returns the exact same immutable handle.
+        auto shared_again = (*builder)->share_outbounds();
+        if (!shared_again || shared_again->get() != shared->get()) return 65;
+        // Immutable once shared: further outbound mutation is rejected.
+        if ((*builder)->set_outbound_detours({})) return 66;
+        // Separate io_context listeners (e.g. mixed + tun) share the same factory table.
+        auto sep_a = relay::Server::create();
+        auto sep_b = relay::Server::create();
+        if (!sep_a || !sep_b) return 67;
+        // Bootstrap validation must reject missing DNS when shared outbounds use bootstrap index.
+#if defined(NEXUS_ENABLE_SS2022) || defined(MCPP_FEATURE_SS2022)
+        if ((*sep_a)->use_shared_outbounds(*shared)) return 68;
+#endif
+        if (!(*sep_a)->set_dns_routing(dns) || !(*sep_b)->set_dns_routing(dns)) return 69;
+        if (!(*sep_a)->use_shared_outbounds(*shared) || !(*sep_b)->use_shared_outbounds(*shared)) return 70;
+        if ((*sep_a)->shared_outbounds_handle().get() != (*sep_b)->shared_outbounds_handle().get()) return 71;
+#if defined(NEXUS_ENABLE_SS2022) || defined(MCPP_FEATURE_SS2022)
+        if (!(*sep_a)->has_packet_outbound(5) || (*sep_a)->has_packet_outbound(6)) return 72;
+        if (!(*sep_a)->set_indexed_routes({}, 5) || !(*sep_b)->set_indexed_routes({}, 5)) return 73;
+        if (!(*sep_a)->compile_route_snapshot({}, 5, {}, {})) return 74;
+#endif
+        auto port_a = (*sep_a)->start(0, relay::Inbound::socks5, 2);
+        auto port_b = (*sep_b)->start(0, relay::Inbound::mixed, 1);
+        if (!port_a || !port_b) return 75;
+        (*sep_a)->poll(std::chrono::milliseconds(5));
+        (*sep_b)->poll(std::chrono::milliseconds(5));
+        (*sep_a)->stop();
+        (*sep_b)->stop();
+
+        // Two listeners sharing BOTH the same SharedOutboundsHandle AND the same io_context:
+        // stopping the first must leave the second running and healthy until it stops too.
+        auto shared_io = relay::make_shared_io_context();
+        if (!shared_io) return 76;
+        auto sh_a = relay::Server::create_shared(**shared_io);
+        auto sh_b = relay::Server::create_shared(**shared_io);
+        if (!sh_a || !sh_b) return 77;
+        if (!(*sh_a)->set_dns_routing(dns) || !(*sh_b)->set_dns_routing(dns)) return 78;
+        if (!(*sh_a)->use_shared_outbounds(*shared) || !(*sh_b)->use_shared_outbounds(*shared)) return 79;
+        auto sh_port_a = (*sh_a)->start(0, relay::Inbound::socks5, 1);
+        auto sh_port_b = (*sh_b)->start(0, relay::Inbound::http, 1);
+        if (!sh_port_a || !sh_port_b) return 80;
+        (*sh_a)->stop();
+        sh_a->reset(); // Destroy S0 while S1 is still running on shared_io!
+        if (!(*sh_b)->healthy()) return 81;
+        (*sh_b)->poll(std::chrono::milliseconds(5));
+        (*sh_b)->stop();
+    }
+
+    std::println("Proxy feature APIs, shared outbounds and standalone worker-count restarts passed");
 }

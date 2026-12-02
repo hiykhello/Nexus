@@ -8,6 +8,8 @@
 #include <boost/corosio/timeout.hpp>
 #include <boost/corosio/udp_socket.hpp>
 import std;
+import cli.outbounds;
+import config;
 import crypto;
 import dns.local_config;
 import hysteria2.transport_options;
@@ -21,21 +23,26 @@ import masque.listener;
 import masque.session;
 import masque.udp_session;
 import net.datagram_driver;
+import net.datagram_frame;
 import packet;
 import quic.cid_registry;
 import quic.datagram_port;
 import quic.datagram_session;
+import quic.ech_config;
 import quic.native_memory;
 import quic.tls_server;
 import quic.varint;
 import tcp.receive;
 import tcp.send;
+import tls.certificate_trust;
+import tls.client_auth;
 import tls.fingerprint;
 import tls.server_credential;
 import capy;
 import corosio;
 import nghttp3;
 import ngtcp2;
+import relay;
 import relay.l3_mux;
 import relay.masque_ip_addresses;
 
@@ -93,6 +100,7 @@ namespace {
 }
 
 #include "support/masque_ip_addresses.hpp"
+#include "support/masque_spki_pin_test.hpp"
 
 auto main() -> int {
     if (!check_address_replacement()) {
@@ -146,6 +154,7 @@ auto main() -> int {
     };
 
     int result = 0;
+    bool clients_done = false; std::stop_source udp_stop;
     auto run_clients = [&]() -> capy::task<> {
         struct Shutdown { bool& s; io::udp_socket& u; m::Listener<>& l;
             ~Shutdown() { s = true; u.close(); l.stop(); } } shutdown{stop_echo, udp_echo, listener};
@@ -159,6 +168,7 @@ auto main() -> int {
             if (!prof) { result = 10; co_return; }
             m::Client<> client(ctx, **prof);
             if (!client.start(*bound)) { result = 11; co_return; }
+            std::stop_callback sc(udp_stop.get_token(), [&]() noexcept { client.finish(); });
             auto ops = [&]() -> capy::task<capy::results<>> {
                 struct Fin { m::Client<>& c; ~Fin() { c.finish(); } } fin{client};
                 if (!co_await client.connect_udp("127.0.0.1", echo_port, deadline) || client.connect_status() != 200) { result = 12; co_return capy::results<>{}; }
@@ -171,7 +181,7 @@ auto main() -> int {
                 co_return capy::results<>{};
             };
             (void)co_await capy::when_all(client.run(), ops());
-            if (result) co_return;
+            if (result || udp_stop.stop_requested()) co_return;
         }
 
         // 2. Wrong bearer rejected by MASQUE listener
@@ -182,6 +192,7 @@ auto main() -> int {
             if (!prof) { result = 15; co_return; }
             m::Client<> bad_client(ctx, **prof);
             if (!bad_client.start(*bound)) { result = 16; co_return; }
+            std::stop_callback sc(udp_stop.get_token(), [&]() noexcept { bad_client.finish(); });
             auto ops = [&]() -> capy::task<capy::results<>> {
                 struct Fin { m::Client<>& c; ~Fin() { c.finish(); } } fin{bad_client};
                 if (co_await bad_client.connect_udp("127.0.0.1", echo_port, Clock::now() + std::chrono::seconds(3)) || bad_client.connect_status() < 400) {
@@ -190,20 +201,26 @@ auto main() -> int {
                 co_return capy::results<>{};
             };
             (void)co_await capy::when_all(bad_client.run(), ops());
-            if (result) co_return;
+            if (result || udp_stop.stop_requested()) co_return;
         }
 
-        stop_echo = true;
-        udp_echo.close();
-        listener.stop();
+        // 2b. Independent SPKI public-key pinning (P-256 + KDL/relay + wrong SPKI fail-closed)
+        if (auto spki_rc = co_await run_spki_pin_loopback_checks(ctx, *bound, echo_port, *tmp, cert, *credential, udp_stop.get_token()); spki_rc != 0) {
+            result = spki_rc; co_return;
+        }
+
+        clients_done = true;
+        stop_echo = true; udp_echo.close(); listener.stop();
     };
 
-    capy::run_async(ctx.get_executor())(echo_loop());
-    capy::run_async(ctx.get_executor())(run_clients());
+    capy::run_async(ctx.get_executor(), udp_stop.get_token())(echo_loop());
+    capy::run_async(ctx.get_executor(), udp_stop.get_token())(run_clients());
     ctx.run_for(std::chrono::seconds(8));
-    udp_echo.close();
-    listener.stop();
-    if (result != 0) return result;
+    bool timed_out = !clients_done;
+    udp_stop.request_stop(); stop_echo = true; udp_echo.close(); listener.stop(); ctx.restart(); ctx.run();
+    if (timed_out || result != 0) return result ? result : 99;
+    if (auto ed_rc = run_ed25519_safari_loopback(*tmp, cfg, snapshots); ed_rc != 0) return ed_rc;
+    if (auto r_rc = run_kdl_relay_spki_loopback(*tmp, cert, cfg, *credential, snapshots); r_rc != 0) return r_rc;
 
     // 3. CONNECT-IP loopback over real UDP (ADDRESS_ASSIGN + ROUTE_ADVERTISEMENT + IPv4/IPv6 echo + dynamic address rotation)
     {
@@ -410,6 +427,9 @@ auto main() -> int {
             auto destroy(q::SessionHandle, Session&) noexcept -> void { bundle.reset(); }
         };
 
+    auto ip_server_spki = tls::extract_certificate_spki_der(credential->certificate());
+    if (!ip_server_spki) return 56;
+    for (bool use_spki_pin : {false, true}) {
         io::io_context ip_ctx;
         io::udp_socket srv_sock(ip_ctx);
         auto ep = io::endpoint(io::ipv4_address::loopback(), 0);
@@ -420,41 +440,39 @@ auto main() -> int {
         net::DatagramDriver<decltype(srv_port)> srv_drv(srv_sock, srv_port);
         fac.ev = &srv_drv.changed();
 
-        auto prof = m::ClientProfile::load("localhost", tmp->cert_file, "localhost", tmp->bearer_file,
-                                           0x001d, false, hysteria2::TransportOptions{}, tls::Fingerprint::chrome);
+        auto prof = use_spki_pin
+            ? m::ClientProfile::load("spoofed-ip.example", "", "localhost", tmp->bearer_file, 0x001d, false, hysteria2::TransportOptions{}, tls::Fingerprint::chrome, {}, *ip_server_spki)
+            : m::ClientProfile::load("localhost", tmp->cert_file, "localhost", tmp->bearer_file, 0x001d, false, hysteria2::TransportOptions{}, tls::Fingerprint::chrome);
         if (!prof) return 19;
         m::Client<> ip_client(ip_ctx, **prof);
         if (!ip_client.start(srv_ep)) return 20;
 
+        bool ip_done = false; std::stop_source ip_stop;
         auto ip_test = [&]() -> capy::task<capy::results<>> {
             struct Fin {
-                m::Client<>& c;
-                SrvFactory& f;
-                decltype(srv_port)& p;
-                decltype(srv_drv)& d;
-                io::udp_socket& s;
+                m::Client<>& c; SrvFactory& f; decltype(srv_port)& p; decltype(srv_drv)& d; io::udp_socket& s;
                 ~Fin() { c.finish(); f.joined = true; p.request_stop(); d.finish(); p.stop(); s.close(); }
             } fin{ip_client, fac, srv_port, srv_drv, srv_sock};
             auto deadline = Clock::now() + std::chrono::seconds(5);
             if (!co_await ip_client.connect_ip("/.well-known/masque/ip/*/*/", deadline)) { result = 21; co_return capy::results<>{}; }
-            for (int i = 0; i < 40; ++i) {
+            for (int i = 0; i < 40 && !ip_stop.stop_requested(); ++i) {
                 ip_client.rx_event().clear();
                 if (ip_client.address_epoch() > 0 && !ip_client.advertised_routes().empty()) break;
                 co_await io::timeout(ip_client.rx_event().wait(), Clock::now() + std::chrono::milliseconds(50));
             }
-            if (ip_client.address_epoch() != 1 || ip_client.assigned_addresses().size() != 2 || ip_client.advertised_routes().size() != 2) {
+            if (ip_stop.stop_requested() || ip_client.address_epoch() != 1 || ip_client.assigned_addresses().size() != 2 || ip_client.advertised_routes().size() != 2) {
                 result = 22; co_return capy::results<>{};
             }
             std::vector<std::uint8_t> pkt{0x45, 0, 0, 24, 0, 0, 0, 0, 64, 17, 0, 0, 10, 10, 0, 2, 198, 51, 100, 42, 1, 2, 3, 4};
             if (!ip_client.send(pkt)) { result = 23; co_return capy::results<>{}; }
             auto rx = co_await ip_client.receive(deadline);
             if (!rx || *rx != pkt) { result = 24; co_return capy::results<>{}; }
-            for (int i = 0; i < 40; ++i) {
+            for (int i = 0; i < 40 && !ip_stop.stop_requested(); ++i) {
                 ip_client.rx_event().clear();
                 if (ip_client.address_epoch() >= 2) break;
                 co_await io::timeout(ip_client.rx_event().wait(), Clock::now() + std::chrono::milliseconds(50));
             }
-            if (ip_client.address_epoch() != 2 || ip_client.assigned_addresses().empty() ||
+            if (ip_stop.stop_requested() || ip_client.address_epoch() != 2 || ip_client.assigned_addresses().empty() ||
                 ip_client.assigned_addresses()[0].address[3] != 99) {
                 result = 25; co_return capy::results<>{};
             }
@@ -468,12 +486,12 @@ auto main() -> int {
             co_return capy::results<>{};
         };
 
-        auto run_all = [&]() -> capy::task<> {
-            (void)co_await capy::when_all(srv_drv.run(), ip_client.run(), ip_test());
-        };
-        capy::run_async(ip_ctx.get_executor())(run_all());
+        auto run_all = [&]() -> capy::task<> { (void)co_await capy::when_all(srv_drv.run(), ip_client.run(), ip_test()); ip_done = true; };
+        capy::run_async(ip_ctx.get_executor(), ip_stop.get_token())(run_all());
         ip_ctx.run_for(std::chrono::seconds(8));
+        if (!ip_done) { ip_stop.request_stop(); ip_client.finish(); fac.joined = true; srv_port.request_stop(); srv_drv.finish(); srv_port.stop(); srv_sock.close(); ip_ctx.restart(); ip_ctx.run(); return result ? result : 57; }
         if (result != 0) return result;
+    }
     }
 
     std::println("MASQUE outbound loopback (CONNECT-UDP, bad bearer, CONNECT-IP address updates and Capsule fallback) passed");
