@@ -172,19 +172,16 @@ namespace desktop_ui_helpers {
         };
         for (auto const& m : g.static_members) add_id(m);
         for (auto const& f : g.filters) {
-            std::optional<std::regex> inc_re, exc_re;
-            try {
-                if (!f.include_regex.empty()) inc_re.emplace(f.include_regex, std::regex::ECMAScript | std::regex::icase);
-                if (!f.exclude_regex.empty()) exc_re.emplace(f.exclude_regex, std::regex::ECMAScript | std::regex::icase);
-            } catch (...) {}
+            desktop::FilterMatcher inc_re(f.include_regex);
+            desktop::FilterMatcher exc_re(f.exclude_regex);
             for (auto const& ob : doc.outbounds) {
                 bool const is_manual = ob.subscription_id.empty() || ob.subscription_id == "manual";
                 if (!f.subscription_id.empty() && f.subscription_id != "*") {
                     if (f.subscription_id == "manual") { if (!is_manual) continue; }
                     else if (ob.subscription_id != f.subscription_id) continue;
                 }
-                if (inc_re && !std::regex_search(ob.name, *inc_re)) continue;
-                if (exc_re && std::regex_search(ob.name, *exc_re)) continue;
+                if (inc_re.valid() && !inc_re.matches(ob.name)) continue;
+                if (exc_re.valid() && exc_re.matches(ob.name)) continue;
                 add_id(ob.id);
             }
         }

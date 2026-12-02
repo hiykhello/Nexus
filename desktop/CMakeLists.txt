@@ -62,6 +62,7 @@ set(NEXUS_BRIDGE_IMPLS
     src/http_sse.cpp
     src/http_ws.cpp
     src/mini_json.cpp
+    src/regex_filter.cpp
     src/service_installer.cpp
     src/share_link.cpp
     src/single_instance.cpp

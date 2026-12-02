@@ -1,4 +1,5 @@
 #include "app_window.h"
+#include "regex_filter.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
