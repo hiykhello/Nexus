@@ -344,11 +344,11 @@ class NexusControlClient(
             if (uri.rawQuery != null || uri.rawFragment != null) return fallback
             if (!uri.rawPath.isNullOrEmpty() && uri.rawPath != "/") return fallback
             val rawHost = uri.host?.lowercase(Locale.ROOT) ?: return fallback
-            val normalizedHost = when (rawHost) {
-                "0.0.0.0" -> "127.0.0.1"
-                "::", "[::]" -> "[::1]"
-                "::1", "[::1]" -> "[::1]"
-                "127.0.0.1", "localhost" -> rawHost
+            val normalizedHost = when {
+                rawHost == "0.0.0.0" -> "127.0.0.1"
+                rawHost == "::" || rawHost == "[::]" -> "[::1]"
+                org.nexus.android.bridge.workspace.AndroidHostConfig.isLoopbackHost(rawHost) ->
+                    if (rawHost.contains(':')) "[::1]" else rawHost
                 else -> return fallback
             }
             val port = uri.port
@@ -361,7 +361,7 @@ class NexusControlClient(
             if (!uri.scheme.equals("http", ignoreCase = true)) return false
             if (!uri.rawUserInfo.isNullOrEmpty()) return false
             val host = uri.host?.lowercase(Locale.ROOT) ?: return false
-            return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]"
+            return org.nexus.android.bridge.workspace.AndroidHostConfig.isLoopbackHost(host)
         }
 
         fun encodePathSegment(segment: String): String =

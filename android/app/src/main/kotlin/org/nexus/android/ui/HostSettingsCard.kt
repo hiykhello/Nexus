@@ -75,7 +75,7 @@ internal fun HostSettingsCard(
 
     fun updateAndroid(transform: (AndroidHostSection) -> AndroidHostSection) {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        onUpdateHost(host.copy(android = transform(host.android)))
+        onUpdateHost(host.copy(android = transform(host.android), inbounds = emptyList()))
     }
 
     fun updateCommon(transform: (HostCommonConfig) -> HostCommonConfig) {

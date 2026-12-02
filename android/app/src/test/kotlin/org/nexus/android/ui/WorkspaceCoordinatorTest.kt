@@ -200,4 +200,85 @@ class WorkspaceCoordinatorTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun missingColumnAndSqliteExceptionAreCaughtCleanlyAndHostEditClearsStaleInbounds() = runBlocking {
+        // R2-M1: Missing required v2 columns AND raw SQLiteException are caught cleanly without crashing!
+        val dir = java.nio.file.Files.createTempDirectory("nexus-coord-r2").toFile()
+        try {
+            val storage = org.nexus.android.bridge.model.AndroidStoragePaths(
+                filesDir = java.io.File(dir, "files"),
+                cacheRootDir = java.io.File(dir, "cache"),
+                noBackupDir = java.io.File(dir, "nobackup"),
+            )
+            storage.ensureDirectories()
+            val sockets = storage.runtimeSockets()
+            val stubCtx = android.content.ContextWrapper(null)
+
+            val missingColSchema = org.nexus.android.bridge.workspace.NexusClientSchema.REQUIRED_V2_COLUMNS.toMutableMap().apply {
+                put("outbounds", org.nexus.android.bridge.workspace.NexusClientSchema.REQUIRED_V2_COLUMNS.getValue("outbounds") - "pinned")
+            }
+            val missingColDb = org.nexus.android.bridge.workspace.NexusClientDatabase.inMemory(
+                dbFile = storage.dbFile,
+                userVersion = 2,
+                existingColumnsOnV2 = missingColSchema,
+                deferValidation = true,
+            )
+            val missingColCoord = WorkspaceCoordinator(
+                dataDir = storage.dataDir,
+                socketPaths = sockets,
+                db = missingColDb,
+                supervisor = org.nexus.android.bridge.core.CoreProcessSupervisor(stubCtx),
+                controlClient = org.nexus.android.bridge.ipc.NexusControlClient(sockets.controlSocket.absolutePath),
+                storagePaths = storage,
+            )
+            val blockedCol = missingColCoord.loadInitialState()
+            assertTrue("Missing v2 column must block cleanly", blockedCol.isStorageBlocked)
+            assertTrue(blockedCol.storageError.contains("损坏"))
+
+            // Direct SQLiteException guard check via guardWorkspaceMutation / guardWorkspaceState
+            val okDb = org.nexus.android.bridge.workspace.NexusClientDatabase.inMemory(dbFile = java.io.File(dir, "ok.db"))
+            val okCoord = WorkspaceCoordinator(
+                dataDir = storage.dataDir,
+                socketPaths = sockets,
+                db = okDb,
+                supervisor = org.nexus.android.bridge.core.CoreProcessSupervisor(stubCtx),
+                controlClient = org.nexus.android.bridge.ipc.NexusControlClient(sockets.controlSocket.absolutePath),
+                storagePaths = storage,
+            )
+            val (mutState, mutMsg) = okCoord.guardWorkspaceMutation {
+                throw android.database.sqlite.SQLiteException("no such column: pinned")
+            }
+            assertTrue("SQLiteException must be caught cleanly by WorkspaceStorageGuard", mutState.isStorageBlocked)
+            assertTrue(mutMsg.contains("存储已锁定"))
+
+            // R2-H2: mutateHost clears pre-existing saved inbounds[] when UI edits port/mode/LAN
+            val editDb = org.nexus.android.bridge.workspace.NexusClientDatabase.inMemory(dbFile = java.io.File(dir, "edit.db"))
+            val editCoord = WorkspaceCoordinator(
+                dataDir = storage.dataDir,
+                socketPaths = sockets,
+                db = editDb,
+                supervisor = org.nexus.android.bridge.core.CoreProcessSupervisor(stubCtx),
+                controlClient = org.nexus.android.bridge.ipc.NexusControlClient(sockets.controlSocket.absolutePath),
+                storagePaths = storage,
+            )
+            val seededHost = org.nexus.android.bridge.workspace.AndroidHostConfig(
+                inbounds = listOf(
+                    org.nexus.android.bridge.workspace.HostInboundConfig(
+                        tag = "local-mixed",
+                        type = "mixed",
+                        listen = "127.0.0.1:10808",
+                    ),
+                ),
+            )
+            editCoord.hostStore.save(seededHost)
+            val (afterEdit, _) = editCoord.mutateHost { cur ->
+                cur.copy(android = cur.android.copy(localListen = "127.0.0.1:19999"))
+            }
+            assertTrue("UI port edit must clear stale inbounds[]", afterEdit.host.inbounds.isEmpty())
+            assertEquals("127.0.0.1:19999", afterEdit.host.android.localListen)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

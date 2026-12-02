@@ -116,10 +116,16 @@ class WorkspaceSyncAndProbeTest {
         val res = client.pushEnvelope(WebDavConfig("http://dav.example.com/nexus/"), sampleEnvelope(1L, "A"), 1L)
         assertTrue(res is SyncOutcome.Error)
 
-        // P3A-M6: Reject explicit legacy nexus-workspace-v1.enc WebDAV paths fail-closed
+        // P3A-M6 + R2-LOW: Reject explicit, percent-encoded, and trailing-slash legacy nexus-workspace-v1.enc paths fail-closed
         assertNull(WebDavSyncClient.validateWebDavUrl("https://dav.example.com/nexus/nexus-workspace-v1.enc"))
         assertNull(WebDavSyncClient.validateWebDavUrl("https://dav.example.com/nexus/NEXUS-WORKSPACE-V1.ENC?token=abc"))
+        assertNull(WebDavSyncClient.validateWebDavUrl("https://dav.example.com/nexus/nexus-workspace-%761.enc"))
+        assertNull(WebDavSyncClient.validateWebDavUrl("https://dav.example.com/nexus/nexus-workspace-v1%2eenc?tok=1"))
+        assertNull(WebDavSyncClient.validateWebDavUrl("https://dav.example.com/nexus%2Fnexus-workspace-v1.enc"))
+        assertNull(WebDavSyncClient.validateWebDavUrl("https://dav.example.com/nexus/nexus-workspace-v1.enc/"))
         assertNull(WebDavSyncClient.resolveEnvelopeUrl("https://dav.example.com/nexus/nexus-workspace-v1.enc"))
+        assertNotNull(WebDavSyncClient.validateWebDavUrl("http://[0::1]:8080/nexus/"))
+        assertNull(WebDavSyncClient.validateWebDavUrl("http://[::]:8080/nexus/"))
         val v1Push = client.pushEnvelope(WebDavConfig("https://dav.example.com/nexus/nexus-workspace-v1.enc"), sampleEnvelope(2L, "A"), 2L)
         val v1Pull = client.pullEnvelope(WebDavConfig("https://dav.example.com/nexus/nexus-workspace-v1.enc"), localRevision = 1L)
         assertTrue(v1Push is SyncOutcome.Error)

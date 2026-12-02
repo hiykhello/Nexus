@@ -14,12 +14,14 @@ internal class InMemorySqlExecutor(
     userVersion: Int = NexusClientSchema.SCHEMA_VERSION,
     preexistingObjectsOnV0: Collection<String> = emptyList(),
     existingTablesOnV2: Set<String> = NexusClientSchema.REQUIRED_V2_TABLES,
+    existingColumnsOnV2: Map<String, Set<String>> = NexusClientSchema.REQUIRED_V2_COLUMNS,
     deferValidation: Boolean = false,
 ) : SqlExecutor {
     private val lock = Any()
     private val configuredVersion = userVersion
     private val configuredPreexistingObjects = preexistingObjectsOnV0.toList()
     private val configuredTables = existingTablesOnV2.toSet()
+    private val configuredColumns = existingColumnsOnV2.mapValues { it.value.toSet() }
     private var schemaValidated = false
     private val outbounds = linkedMapOf<String, OutboundIndexRow>()
     private val outboundPayloads = linkedMapOf<String, String>()
@@ -46,8 +48,12 @@ internal class InMemorySqlExecutor(
             0 -> {
                 NexusClientSchema.verifyFreshUserVersionZero(configuredPreexistingObjects)
                 NexusClientSchema.verifyRequiredTables(configuredTables)
+                NexusClientSchema.verifyRequiredColumns(configuredColumns)
             }
-            NexusClientSchema.SCHEMA_VERSION -> NexusClientSchema.verifyRequiredTables(configuredTables)
+            NexusClientSchema.SCHEMA_VERSION -> {
+                NexusClientSchema.verifyRequiredTables(configuredTables)
+                NexusClientSchema.verifyRequiredColumns(configuredColumns)
+            }
             else -> throw UnsupportedDatabaseVersionException(configuredVersion, NexusClientSchema.SCHEMA_VERSION)
         }
         schemaValidated = true

@@ -310,8 +310,29 @@ class WebDavSyncClient {
         private const val MAX_ENVELOPE_BYTES = 16 * 1024 * 1024
         private val backupSeq = AtomicLong(0L)
 
-        fun isLegacyV1Path(path: String): Boolean =
-            path.substringAfterLast('/').equals("nexus-workspace-v1.enc", ignoreCase = true)
+        private fun percentDecodeAscii(raw: String): String {
+            val sb = StringBuilder(raw.length)
+            var i = 0
+            while (i < raw.length) {
+                if (raw[i] == '%' && i + 2 < raw.length) {
+                    val hi = Character.digit(raw[i + 1], 16)
+                    val lo = Character.digit(raw[i + 2], 16)
+                    if (hi >= 0 && lo >= 0) {
+                        sb.append(((hi shl 4) or lo).toChar())
+                        i += 3
+                        continue
+                    }
+                }
+                sb.append(raw[i])
+                i++
+            }
+            return sb.toString()
+        }
+
+        fun isLegacyV1Path(path: String): Boolean {
+            val decoded = percentDecodeAscii(path).trimEnd('/')
+            return decoded.substringAfterLast('/').equals("nexus-workspace-v1.enc", ignoreCase = true)
+        }
 
         fun isLegacyV1Url(raw: String): Boolean {
             val parsed = runCatching { URL(raw.trim()) }.getOrNull() ?: return false
@@ -325,7 +346,7 @@ class WebDavSyncClient {
             if (parsed.host.isNullOrBlank()) return null
             if (isLegacyV1Path(parsed.path.orEmpty())) return null
             val proto = parsed.protocol.lowercase()
-            val loopback = parsed.host.lowercase() in setOf("127.0.0.1", "localhost", "::1", "[::1]")
+            val loopback = AndroidHostInbounds.isLoopbackHost(parsed.host)
             return if (proto == "https" || (proto == "http" && loopback)) parsed else null
         }
 

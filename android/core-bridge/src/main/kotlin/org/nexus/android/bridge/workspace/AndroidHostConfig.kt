@@ -410,6 +410,14 @@ data class AndroidHostConfig(
             return if (parts.isEmpty()) "本地监听关" else parts.joinToString(" · ")
         }
 
+        fun isLoopbackHost(host: String): Boolean = AndroidHostInbounds.isLoopbackHost(host)
+
+        fun clearStaleInboundsOnEdit(prev: AndroidHostConfig, next: AndroidHostConfig): AndroidHostConfig =
+            AndroidHostInbounds.clearStaleInboundsOnEdit(prev, next)
+
+        fun selectActiveInboundTag(config: AndroidHostConfig): String =
+            AndroidHostInbounds.selectActiveInboundTag(config.android, config.inbounds)
+
         fun selectActiveInboundTag(host: AndroidHostSection): String = when {
             host.runMode == AndroidRunMode.VPN -> "tun-in"
             host.enableLocalProxy -> "local-mixed"

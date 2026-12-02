@@ -367,7 +367,7 @@ internal fun NexusRootScreen(
                                         runtimeHealth = liveRuntimeHealth,
                                         onRestartCore = onRestartVpn,
                                         onUpdateHostSection = { next ->
-                                            scope.launch { diagnostic = workspaceActions.onUpdateHost(workspaceState.host.copy(android = next)) }
+                                            scope.launch { diagnostic = workspaceActions.onUpdateHost(workspaceState.host.copy(android = next, inbounds = emptyList())) }
                                         },
                                     )
                                 }

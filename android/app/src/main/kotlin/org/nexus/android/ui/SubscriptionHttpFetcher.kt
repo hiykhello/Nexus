@@ -1,6 +1,7 @@
 package org.nexus.android.ui
 
 import org.nexus.android.bridge.profile.SecretFileIO
+import org.nexus.android.bridge.workspace.AndroidHostConfig
 import org.nexus.android.bridge.workspace.SubscriptionItem
 import java.net.HttpURLConnection
 import java.net.URL
@@ -15,7 +16,7 @@ internal object SubscriptionHttpFetcher {
         val initialOrigin = urlOriginKey(initial)
         var current = initial
         repeat(4) { hop ->
-            val loopback = current.host in setOf("127.0.0.1", "localhost", "::1", "[::1]")
+            val loopback = AndroidHostConfig.isLoopbackHost(current.host.orEmpty())
             require(current.protocol == "https" || (current.protocol == "http" && loopback)) {
                 "仅允许 HTTPS 订阅链接"
             }

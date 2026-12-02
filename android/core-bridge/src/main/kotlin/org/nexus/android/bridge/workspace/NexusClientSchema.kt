@@ -26,18 +26,35 @@ object NexusClientSchema {
     const val SCHEMA_VERSION = 2
     const val DEFAULT_DB_NAME = "nexus-client.db"
 
-    val REQUIRED_V2_TABLES: Set<String> = setOf(
-        "subscriptions",
-        "outbounds",
-        "outbound_payloads",
-        "groups",
-        "routing_schemes",
-        "raw_configs",
-        "workspace_meta",
-        "node_telemetry",
-        "traffic_ledger",
-        "host_kv",
+    val REQUIRED_V2_COLUMNS: Map<String, Set<String>> = linkedMapOf(
+        "subscriptions" to setOf(
+            "id", "name", "kind", "full_config_mode", "default_detour_target",
+            "url", "enabled", "sort_order", "payload_json", "updated_at",
+        ),
+        "outbounds" to setOf(
+            "id", "tag", "name", "subscription_id", "kind", "protocol", "server",
+            "port", "detour_target", "detour_broken", "pinned", "sort_order", "updated_at",
+        ),
+        "outbound_payloads" to setOf("outbound_id", "payload_json"),
+        "groups" to setOf(
+            "id", "tag", "name", "source_name", "mode", "subscription_id",
+            "selected_target", "sort_order", "payload_json", "updated_at",
+        ),
+        "routing_schemes" to setOf(
+            "id", "name", "source_subscription_id", "sort_order", "payload_json", "updated_at",
+        ),
+        "raw_configs" to setOf(
+            "id", "name", "subscription_id", "untrusted", "override_dns", "kdl", "updated_at",
+        ),
+        "workspace_meta" to setOf("key", "value_json"),
+        "node_telemetry" to setOf(
+            "outbound_id", "latency_ms", "ewma_ms", "status_code", "state", "tested_at",
+        ),
+        "traffic_ledger" to setOf("bucket_hour", "outbound_id", "upload_bytes", "download_bytes"),
+        "host_kv" to setOf("key", "value_json"),
     )
+
+    val REQUIRED_V2_TABLES: Set<String> = REQUIRED_V2_COLUMNS.keys
 
     fun verifyFreshUserVersionZero(existingObjects: Collection<String>) {
         val unexpected = existingObjects.filterNot { name ->
@@ -56,6 +73,19 @@ object NexusClientSchema {
             throw CorruptDatabaseSchemaException(
                 "Corrupt client database v2 schema: missing table(s) ${missing.sorted().joinToString(",")}",
             )
+        }
+    }
+
+    fun verifyRequiredColumns(tableColumns: Map<String, Set<String>>) {
+        for ((table, requiredCols) in REQUIRED_V2_COLUMNS) {
+            val actual = tableColumns[table]?.mapTo(hashSetOf()) { it.lowercase() }
+                ?: throw CorruptDatabaseSchemaException("Corrupt client database v2 schema: missing table '$table'")
+            val missing = requiredCols.filterNot { it in actual }
+            if (missing.isNotEmpty()) {
+                throw CorruptDatabaseSchemaException(
+                    "Corrupt client database v2 schema: table '$table' missing column(s) ${missing.sorted().joinToString(",")}",
+                )
+            }
         }
     }
 

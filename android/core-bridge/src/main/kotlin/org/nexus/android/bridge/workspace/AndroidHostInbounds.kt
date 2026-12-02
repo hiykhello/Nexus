@@ -24,24 +24,53 @@ data class HostInboundConfig(
 )
 
 internal object AndroidHostInbounds {
-    fun isLoopbackListen(listen: String): Boolean {
-        val trimmed = listen.trim()
-        if (trimmed.isEmpty()) return false
-        val host = if (trimmed.startsWith("[")) {
-            val close = trimmed.indexOf(']')
-            if (close <= 1) return false
-            if (close + 1 < trimmed.length && trimmed[close + 1] != ':') return false
-            trimmed.substring(1, close).lowercase()
+    fun isIpv6Loopback(rawHost: String): Boolean {
+        val trimmed = rawHost.trim()
+        val host = if (trimmed.startsWith('[') && trimmed.endsWith(']') && trimmed.length >= 2) {
+            trimmed.substring(1, trimmed.length - 1)
         } else {
-            val colon = trimmed.lastIndexOf(':')
-            if (colon <= 0) return false
-            val h = trimmed.substring(0, colon)
-            if (h.contains(':')) return false
-            h.lowercase()
+            trimmed
         }
-        if (host == "::1" || host == "0:0:0:0:0:0:0:1" || host == "0000:0000:0000:0000:0000:0000:0000:0001" || host == "localhost") {
-            return true
+        if (host.isEmpty() || !host.contains(':')) return false
+        fun parseSide(side: String): List<Int>? {
+            if (side.isEmpty()) return emptyList()
+            val parts = side.split(':')
+            if (parts.size > 8) return null
+            return parts.map { tok ->
+                if (tok.isEmpty() || tok.length > 4 || !tok.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                    return null
+                }
+                tok.toInt(16)
+            }
         }
+        val full = IntArray(8)
+        val dbl = host.indexOf("::")
+        if (dbl < 0) {
+            val groups = parseSide(host) ?: return false
+            if (groups.size != 8) return false
+            for (i in 0 until 8) full[i] = groups[i]
+        } else {
+            if (host.indexOf("::", dbl + 2) >= 0) return false
+            val left = parseSide(host.substring(0, dbl)) ?: return false
+            val right = parseSide(host.substring(dbl + 2)) ?: return false
+            if (left.size + right.size >= 8) return false
+            for (i in left.indices) full[i] = left[i]
+            for (i in right.indices) full[8 - right.size + i] = right[i]
+        }
+        for (i in 0 until 7) if (full[i] != 0) return false
+        return full[7] == 1
+    }
+
+    fun isLoopbackHost(rawHost: String): Boolean {
+        val trimmed = rawHost.trim().lowercase()
+        val host = if (trimmed.startsWith('[') && trimmed.endsWith(']') && trimmed.length >= 2) {
+            trimmed.substring(1, trimmed.length - 1)
+        } else {
+            trimmed
+        }
+        if (host.isEmpty()) return false
+        if (host == "localhost") return true
+        if (host.contains(':')) return isIpv6Loopback(host)
         val parts = host.split('.')
         if (parts.size != 4) return false
         val octets = parts.map { p ->
@@ -53,6 +82,27 @@ internal object AndroidHostInbounds {
         return octets[0] == 127
     }
 
+    fun isLoopbackListen(listen: String): Boolean {
+        val trimmed = listen.trim()
+        if (trimmed.isEmpty()) return false
+        val host = if (trimmed.startsWith("[")) {
+            val close = trimmed.indexOf(']')
+            if (close <= 1) return false
+            if (close + 1 < trimmed.length && trimmed[close + 1] != ':') return false
+            trimmed.substring(1, close)
+        } else {
+            val colon = trimmed.lastIndexOf(':')
+            if (colon <= 0) return false
+            val h = trimmed.substring(0, colon)
+            if (h.contains(':')) return false
+            h
+        }
+        return isLoopbackHost(host)
+    }
+
+    fun isLanExposed(tag: String, listen: String, allowLan: Boolean): Boolean =
+        allowLan || tag == "lan-in" || !isLoopbackListen(listen)
+
     fun shouldAttachLanAuth(
         tag: String,
         listen: String,
@@ -60,10 +110,44 @@ internal object AndroidHostInbounds {
         username: String,
         password: String,
     ): Boolean {
-        if (username.isEmpty() || password.isEmpty()) return false
-        if (allowLan) return true
-        if (tag == "lan-in") return true
-        return !isLoopbackListen(listen)
+        if (username.isEmpty() && password.isEmpty()) return false
+        return isLanExposed(tag, listen, allowLan)
+    }
+
+    fun clearStaleInboundsOnEdit(prev: AndroidHostConfig, next: AndroidHostConfig): AndroidHostConfig {
+        if (next.inbounds.isEmpty() || next.inbounds != prev.inbounds) return next
+        val pa = prev.android
+        val na = next.android
+        val inboundChanged = pa.runMode != na.runMode ||
+            pa.enableLocalProxy != na.enableLocalProxy ||
+            pa.localListen != na.localListen ||
+            pa.enableHttp != na.enableHttp ||
+            pa.httpListen != na.httpListen ||
+            pa.enableSocks != na.enableSocks ||
+            pa.socksListen != na.socksListen ||
+            pa.allowLan != na.allowLan ||
+            pa.lanUsername != na.lanUsername ||
+            pa.lanPassword != na.lanPassword ||
+            pa.tunMtu != na.tunMtu
+        return if (inboundChanged) next.copy(inbounds = emptyList()) else next
+    }
+
+    fun selectActiveInboundTag(android: AndroidHostSection, explicitInbounds: List<HostInboundConfig>): String {
+        if (explicitInbounds.isNotEmpty()) {
+            val enabled = explicitInbounds.mapIndexedNotNull { idx, inb ->
+                if (!inb.enabled) return@mapIndexedNotNull null
+                val tp = inb.type.trim().lowercase().let { if (it == "socks") "socks5" else it }
+                val tag = inb.tag.ifEmpty { "$tp-in-$idx" }
+                tp to tag
+            }
+            if (enabled.isNotEmpty()) {
+                if (android.runMode == AndroidRunMode.VPN) {
+                    enabled.firstOrNull { it.first == "tun" }?.let { return it.second }
+                }
+                return enabled.first().second
+            }
+        }
+        return AndroidHostConfig.selectActiveInboundTag(android)
     }
 
     fun toJsonArray(
@@ -188,8 +272,8 @@ internal object AndroidHostInbounds {
         put("listen", listen)
         put("allow_lan", android.allowLan)
         if (shouldAttachLanAuth(tag, listen, android.allowLan, android.lanUsername, android.lanPassword)) {
-            put("username", android.lanUsername)
-            if (includeAuthPassword) {
+            if (android.lanUsername.isNotEmpty()) put("username", android.lanUsername)
+            if (includeAuthPassword && android.lanPassword.isNotEmpty()) {
                 put("password", android.lanPassword)
             }
         }

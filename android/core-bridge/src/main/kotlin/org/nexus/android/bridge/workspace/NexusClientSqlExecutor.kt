@@ -36,7 +36,7 @@ internal class AndroidSqliteExecutor(
             override fun onCreate(db: SQLiteDatabase) {
                 val existingObjects = mutableListOf<String>()
                 db.rawQuery(
-                    "SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name != 'android_metadata'",
+                    "SELECT name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_' AND name != 'android_metadata'",
                     null,
                 ).use { c ->
                     while (c.moveToNext()) existingObjects.add(c.getString(0))
@@ -60,6 +60,16 @@ internal class AndroidSqliteExecutor(
                     while (c.moveToNext()) existingTables.add(c.getString(0))
                 }
                 NexusClientSchema.verifyRequiredTables(existingTables)
+                val tableCols = buildMap<String, Set<String>>(NexusClientSchema.REQUIRED_V2_COLUMNS.size) {
+                    for (table in NexusClientSchema.REQUIRED_V2_COLUMNS.keys) {
+                        val cols = hashSetOf<String>()
+                        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+                            while (c.moveToNext()) cols.add(c.getString(1))
+                        }
+                        put(table, cols)
+                    }
+                }
+                NexusClientSchema.verifyRequiredColumns(tableCols)
                 enforceDbPermissions0600()
             }
         }

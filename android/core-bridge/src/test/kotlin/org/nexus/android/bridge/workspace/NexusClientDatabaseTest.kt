@@ -207,18 +207,30 @@ class NexusClientDatabaseTest {
             }
             assertEquals(3, v3Err.actualVersion)
 
-            // P3A-M2: user_version == 0 with existing non-internal objects fails closed (ignores sqlite_* & android_metadata)
+            // P3A-M2 + R2-M6: user_version == 0 with existing non-internal objects (including sqliteX* wildcard lookalike) fails closed
             assertThrows(CorruptDatabaseSchemaException::class.java) {
                 NexusClientDatabase.inMemory(userVersion = 0, preexistingObjectsOnV0 = listOf("legacy_profiles"))
+            }
+            assertThrows(CorruptDatabaseSchemaException::class.java) {
+                NexusClientDatabase.inMemory(userVersion = 0, preexistingObjectsOnV0 = listOf("sqliteXlegacy"))
             }
             // Fresh user_version == 0 with only android_metadata/sqlite_sequence initializes cleanly
             NexusClientDatabase.inMemory(userVersion = 0, preexistingObjectsOnV0 = listOf("android_metadata", "sqlite_sequence")).close()
 
-            // P3A-M2: user_version == 2 with missing required v2 tables fails closed
+            // P3A-M2 + R2-M1: user_version == 2 with missing required v2 tables OR missing required columns fails closed
             assertThrows(CorruptDatabaseSchemaException::class.java) {
                 NexusClientDatabase.inMemory(
                     userVersion = 2,
                     existingTablesOnV2 = NexusClientSchema.REQUIRED_V2_TABLES - "outbound_payloads",
+                )
+            }
+            val missingColSchema = NexusClientSchema.REQUIRED_V2_COLUMNS.toMutableMap().apply {
+                put("outbounds", NexusClientSchema.REQUIRED_V2_COLUMNS.getValue("outbounds") - "pinned")
+            }
+            assertThrows(CorruptDatabaseSchemaException::class.java) {
+                NexusClientDatabase.inMemory(
+                    userVersion = 2,
+                    existingColumnsOnV2 = missingColSchema,
                 )
             }
 

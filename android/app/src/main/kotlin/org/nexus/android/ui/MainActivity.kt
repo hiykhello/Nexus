@@ -406,7 +406,7 @@ class MainActivity : ComponentActivity() {
                     onQueryDns = { name, type, server -> controlClient.queryDns(name, type, server) },
                     onFlushFakeIp = { controlClient.flushFakeIp() },
                     onExplainRule = { target, routeMode ->
-                        val inbound = AndroidHostConfig.selectActiveInboundTag(workspaceState.host.android)
+                        val inbound = AndroidHostConfig.selectActiveInboundTag(workspaceState.host)
                         if (!socketPaths.composedConfigFile.isFile) {
                             workspaceCoordinator.composeForLaunch()
                         }

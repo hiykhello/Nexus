@@ -383,6 +383,7 @@ class NexusClientDatabase internal constructor(
             userVersion: Int = NexusClientSchema.SCHEMA_VERSION,
             preexistingObjectsOnV0: Collection<String> = emptyList(),
             existingTablesOnV2: Set<String> = NexusClientSchema.REQUIRED_V2_TABLES,
+            existingColumnsOnV2: Map<String, Set<String>> = NexusClientSchema.REQUIRED_V2_COLUMNS,
             deferValidation: Boolean = false,
         ): NexusClientDatabase = NexusClientDatabase(
             InMemorySqlExecutor(
@@ -390,6 +391,7 @@ class NexusClientDatabase internal constructor(
                 userVersion = userVersion,
                 preexistingObjectsOnV0 = preexistingObjectsOnV0,
                 existingTablesOnV2 = existingTablesOnV2,
+                existingColumnsOnV2 = existingColumnsOnV2,
                 deferValidation = deferValidation,
             ),
         )
