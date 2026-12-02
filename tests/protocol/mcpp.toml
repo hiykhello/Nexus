@@ -5,7 +5,7 @@ version = "0.1.0"
 # These are protocol integration and cryptographic tests, not a copy of the
 # server build: they exercise the real package with its VLESS feature enabled.
 [dependencies]
-nexus = { path = "../..", features = ["vless"] }
+nexus = { path = "../..", features = ["vless", "snell-core"] }
 
 [features]
 ss-relay = ["nexus/ss2022"]
@@ -21,6 +21,7 @@ discover = [
     "tls_client_hello_driver.cpp", "tls_client_handshake_io.cpp", "vision_corosio_writer.cpp",
     "vless_vision_server.cpp", "xudp_client_io.cpp", "xudp_client_sessions.cpp",
     "xudp_server_direct.cpp", "xudp_server_io.cpp", "xudp_server_sessions.cpp",
+    "snell_tls_obfs.cpp", "snell_v6.cpp", "snell_v6_io.cpp",
 ]
 
 [targets.reality-client-fixture]

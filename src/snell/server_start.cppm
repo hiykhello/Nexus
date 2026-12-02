@@ -12,6 +12,8 @@ export namespace snell {
     enum class StartError { timeout,transport,truncated,crypto,authentication,request,unauthorized,replay,capacity };
     struct ServerStart {
         Request request;Bytes early;Record<Cipher> reader;
+        std::optional<std::size_t> user_index;
+        std::string user_name;
         ServerStart(Request r,Bytes e,Record<Cipher> cipher):request(std::move(r)),early(std::move(e)),reader(std::move(cipher)){}
         ServerStart(ServerStart&&)=default;auto operator=(ServerStart&&) -> ServerStart& =default;ServerStart(ServerStart const&)=delete;
     };

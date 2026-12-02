@@ -2,28 +2,56 @@ export module snell.owner;
 import std;
 import crypto;
 import snell.record;
+import snell.users;
 import snell.replay;
 import snell.server_start;
 import snell.async_record;
 import capy;
 export namespace snell {
-    enum class CredentialError { missing_psk,userkey_too_long };
+    enum class CredentialError { missing_psk, userkey_too_long, no_users, empty_userkey, duplicate_userkey, invalid_psk_length };
     // Parsed file bytes are consumed, never copied to diagnostics. A null
-    // user key permits single-PSK mode; a present key must match exactly.
+    // user key permits single-PSK mode; a single key or multi-user table
+    // requires a constant-time credential match.
     class Credential {
-        Bytes psk_;std::optional<Bytes> user_;
-        Credential(Bytes psk,std::optional<Bytes> user):psk_(std::move(psk)),user_(std::move(user)){}
-        auto clear() noexcept ->void {crypto::cleanse(psk_);if(user_)crypto::cleanse(*user_);}
+        Bytes psk_;std::optional<Bytes> user_;std::optional<UserTable> users_;
+        Credential(Bytes psk,std::optional<Bytes> user,std::optional<UserTable> users={})
+            :psk_(std::move(psk)),user_(std::move(user)),users_(std::move(users)){}
+        auto clear() noexcept ->void {crypto::cleanse(psk_);if(user_)crypto::cleanse(*user_);users_.reset();}
     public:
         ~Credential(){clear();}Credential(Credential const&)=delete;auto operator=(Credential const&)->Credential& =delete;
-        Credential(Credential&&)=default;auto operator=(Credential&& other) noexcept ->Credential& {if(this!=&other){clear();psk_=std::move(other.psk_);user_=std::move(other.user_);}return *this;}
+        Credential(Credential&&)=default;auto operator=(Credential&& other) noexcept ->Credential& {
+            if(this!=&other){clear();psk_=std::move(other.psk_);user_=std::move(other.user_);users_=std::move(other.users_);}return *this;
+        }
         [[nodiscard]] static auto create(Bytes psk,std::optional<Bytes> user)->std::expected<Credential,CredentialError> {
             if(psk.empty() || (user && user->size()>255)) {crypto::cleanse(psk);if(user)crypto::cleanse(*user);return std::unexpected(psk.empty()?CredentialError::missing_psk:CredentialError::userkey_too_long);}
             return Credential(std::move(psk),std::move(user));
         }
+        [[nodiscard]] static auto create_multi(Bytes psk,std::vector<SnellUser> users)->std::expected<Credential,CredentialError> {
+            auto table=UserTable::create_owning(std::move(users));
+            if(psk.empty()){crypto::cleanse(psk);return std::unexpected(CredentialError::missing_psk);}
+            if(!table){
+                crypto::cleanse(psk);
+                switch(table.error()){
+                    case UserTableError::no_users: return std::unexpected(CredentialError::no_users);
+                    case UserTableError::empty_userkey: return std::unexpected(CredentialError::empty_userkey);
+                    case UserTableError::userkey_too_long: return std::unexpected(CredentialError::userkey_too_long);
+                    case UserTableError::duplicate_userkey: return std::unexpected(CredentialError::duplicate_userkey);
+                }
+            }
+            return Credential(std::move(psk),std::nullopt,std::move(*table));
+        }
         [[nodiscard]] auto psk() const noexcept ->View{return psk_;}
         [[nodiscard]] auto user() const noexcept ->std::optional<View>{if(!user_)return {};return View(*user_);}
-        [[nodiscard]] auto accepts(Request const& request) const noexcept ->bool {return !user_ || crypto::constant_time_equal(*user_,request.client_id);}
+        [[nodiscard]] auto is_multi_user() const noexcept ->bool{return users_.has_value();}
+        [[nodiscard]] auto users() const noexcept ->UserTable const*{return users_?&*users_:nullptr;}
+        [[nodiscard]] auto authenticate(Request const& request) const noexcept ->std::optional<UserMatch> {
+            if(!users_)return std::nullopt;
+            return users_->authenticate(request.client_id);
+        }
+        [[nodiscard]] auto accepts(Request const& request) const noexcept ->bool {
+            if(users_) return request.command==0 || users_->authenticate(request.client_id).has_value();
+            return !user_ || crypto::constant_time_equal(*user_,request.client_id);
+        }
     };
     // Shared across workers for one credential generation. Owner must outlive
     // every pending handshake; retirement waits for all streams to drain.
@@ -33,9 +61,24 @@ export namespace snell {
         ServerOwner(Credential credential,std::chrono::steady_clock::duration window,std::shared_ptr<ReplayCache<Capacity>> replay):credential_(std::move(credential)),replay_(std::move(replay)),window_(window){if(!replay_ || window<=std::chrono::steady_clock::duration::zero())throw std::invalid_argument("invalid Snell replay window");}
         ServerOwner(ServerOwner const&)=delete;auto operator=(ServerOwner const&)->ServerOwner& =delete;
         template<class Socket> auto start(Socket& socket,Deadline deadline)->capy::task<std::expected<ServerStart,StartError>> {
-            return server_start(socket,credential_.psk(),*replay_,window_,deadline,[this](Request const& request){return credential_.accepts(request);});
+            std::optional<UserMatch> matched;
+            auto started=co_await server_start(socket,credential_.psk(),*replay_,window_,deadline,[this,&matched](Request const& request){
+                if(credential_.is_multi_user()){
+                    if(request.command==0)return true;
+                    matched=credential_.authenticate(request);
+                    return matched.has_value();
+                }
+                return credential_.accepts(request);
+            });
+            if(started && matched){
+                started->user_index=matched->index;
+                started->user_name=std::string(matched->name);
+            }
+            co_return started;
         }
         [[nodiscard]] auto psk() const noexcept ->View{return credential_.psk();}
+        [[nodiscard]] auto is_multi_user() const noexcept ->bool{return credential_.is_multi_user();}
+        [[nodiscard]] auto authenticate(Request const& request) const noexcept ->std::optional<UserMatch>{return credential_.authenticate(request);}
         [[nodiscard]] auto accepts(Request const& request) const noexcept ->bool{return credential_.accepts(request);}
     };
 }
