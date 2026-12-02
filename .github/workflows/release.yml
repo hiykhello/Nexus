@@ -29,8 +29,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MCPP_VER: "2026.11.24.1"
-  MCPP_LINUX_X64_SHA256: "fb4ef3b15cf99f284d6362d5232b13f633fa1aedbf99858f8592af28541b81ee"
+  MCPP_VER: "2026.11.27.1"
+  MCPP_LINUX_X64_SHA256: "e9f6477c10f64cdb30ae06cbed2173b523d63e4ddf3381adc50d2f9c08a537c0"
+  MCPP_WINDOWS_X64_SHA256: "0db0038c069fe25cc60b6bbe06af133ec6c4c2783f993f28e70713dfb6a17ced"
+  MCPP_MACOS_ARM64_SHA256: "7de9986721801a4efc881dc5a76a0fdac7aaec0e71e638fe1a03e392a82e696e"
   SLINT_VER: "1.19.1"
 
 jobs:
@@ -62,7 +64,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      - name: Install pinned mcpp v2026.11.24.1
+      - name: Install pinned mcpp v2026.11.27.1
         run: |
           TMP_TGZ="/tmp/mcpp-${MCPP_VER}.tar.gz"
           curl -fsSL -o "$TMP_TGZ" "https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-linux-x86_64.tar.gz"
@@ -191,9 +193,9 @@ jobs:
           $url = "https://github.com/mcpp-community/mcpp/releases/download/v$env:MCPP_VER/mcpp-$env:MCPP_VER-windows-x86_64.zip"
           $dst = "C:\opt\mcpp"
           Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\mcpp.zip" -UseBasicParsing
-          if ($env:MCPP_VER -eq "2026.11.24.1") {
+          if ($env:MCPP_VER -eq "2026.11.27.1") {
             $sha = (Get-FileHash -Path "$env:TEMP\mcpp.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($sha -ne "d8daa68cb4aca10ab5468711b6ea159e2c2761d766c18d8daed82eaeecae1bac") {
+            if ($sha -ne $env:MCPP_WINDOWS_X64_SHA256) {
               throw "mcpp zip SHA-256 mismatch: $sha"
             }
           }
@@ -299,8 +301,8 @@ jobs:
         run: |
           if ! command -v mcpp >/dev/null 2>&1; then
             TMP_TGZ="/tmp/mcpp-${MCPP_VER}-macos.tar.gz"
-            if curl -fsSL -o "$TMP_TGZ" "https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-darwin-arm64.tar.gz" \
-              || curl -fsSL -o "$TMP_TGZ" "https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-macos-arm64.tar.gz"; then
+            if curl -fsSL -o "$TMP_TGZ" "https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-macosx-arm64.tar.gz"; then
+              echo "${MCPP_MACOS_ARM64_SHA256}  ${TMP_TGZ}" | shasum -a 256 -c -
               mkdir -p "$HOME/.local/opt/mcpp"
               tar -xzf "$TMP_TGZ" --strip-components=1 -C "$HOME/.local/opt/mcpp"
               rm -f "$TMP_TGZ"
