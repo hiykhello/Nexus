@@ -399,13 +399,14 @@ extern "C" {
     }
 
     int nexus_core_compose_raw_kdl_override(const char* raw_kdl, const char* host_json,
-        const char* workspace_json, int untrusted, int override_dns,
+        const char* secrets_dir, const char* workspace_json, int untrusted, int override_dns,
         char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) {
         try {
             if (out_len) *out_len = 0;
             write_c_buf({}, err_buf, err_cap);
             if (!raw_kdl || !host_json) { write_c_buf("raw_kdl and host_json must not be null", err_buf, err_cap); return -1; }
             provider::WorkspaceComposeOptions opts{
+                .secrets_dir = secrets_dir ? std::string(secrets_dir) : std::string{},
                 .untrusted_raw_kdl = (untrusted != 0),
                 .override_dns = (override_dns != 0),
             };

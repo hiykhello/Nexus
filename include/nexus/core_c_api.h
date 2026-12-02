@@ -103,11 +103,13 @@ NEXUS_CORE_EXPORT int nexus_core_workspace_refresh_subscription(
     char* err_buf, size_t err_cap);
 
 /// Composes a raw KDL configuration with host-override AST merge (inbounds, control, state, log, certificate, optional DNS).
+/// `secrets_dir` is required whenever host inbounds configure password auth (may be NULL/empty otherwise).
 /// `workspace_json` may be NULL or empty (used for DNS config when `override_dns != 0`); `untrusted != 0` enables sandbox checks.
 /// Uses `-4` buffer-sizing convention (0 ok, -2 errors, -1 bad args).
 NEXUS_CORE_EXPORT int nexus_core_compose_raw_kdl_override(
     const char* raw_kdl,
     const char* host_json,
+    const char* secrets_dir,
     const char* workspace_json,
     int untrusted,
     int override_dns,

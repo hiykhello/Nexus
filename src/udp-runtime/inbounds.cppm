@@ -382,9 +382,10 @@ export namespace relay::udp_runtime {
                     try {
                         if (owned_context_) {
                             context_.restart();
-                            if (!context_.run() && !all_drained()) run_timed(std::chrono::milliseconds(5));
+                            if (!context_.run() && !all_drained()) (void)context_.run_for(std::chrono::milliseconds(5));
                         } else {
-                            run_timed(std::chrono::milliseconds(20));
+                            context_.restart();
+                            if (!context_.poll() && !all_drained()) (void)context_.run_for(std::chrono::milliseconds(20));
                         }
                     } catch (...) { break; }
                 }

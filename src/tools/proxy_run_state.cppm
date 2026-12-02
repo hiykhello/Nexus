@@ -60,26 +60,32 @@ export namespace cli::run_detail {
     }
 
     inline std::atomic<bool> stopped{false};
-    extern "C" inline auto handle_signal(int) -> void { stopped.store(true, std::memory_order_relaxed); notify_proxy_wakeup(); }
+    extern "C" inline auto handle_signal(int) -> void { stopped.store(true, std::memory_order_release); notify_proxy_wakeup(); }
 
     inline std::atomic<bool> reload_requested{false};
-    extern "C" inline auto handle_reload(int) -> void { reload_requested.store(true, std::memory_order_relaxed); notify_proxy_wakeup(); }
+    extern "C" inline auto handle_reload(int) -> void { reload_requested.store(true, std::memory_order_release); notify_proxy_wakeup(); }
 
     inline std::atomic<bool> traffic_requested{false};
-    extern "C" inline auto handle_traffic(int) -> void { traffic_requested.store(true, std::memory_order_relaxed); notify_proxy_wakeup(); }
+    extern "C" inline auto handle_traffic(int) -> void { traffic_requested.store(true, std::memory_order_release); notify_proxy_wakeup(); }
 
     inline auto wait_proxy_wakeup(std::chrono::milliseconds wait) noexcept -> void {
         if (wait <= std::chrono::milliseconds::zero()) return;
         auto const observed = wake_seq.load(std::memory_order_acquire);
         auto has_event = [&]() noexcept {
-            return stopped.load(std::memory_order_relaxed) ||
-                   reload_requested.load(std::memory_order_relaxed) ||
-                   traffic_requested.load(std::memory_order_relaxed) ||
+            return stopped.load(std::memory_order_acquire) ||
+                   reload_requested.load(std::memory_order_acquire) ||
+                   traffic_requested.load(std::memory_order_acquire) ||
                    wake_seq.load(std::memory_order_acquire) != observed;
         };
         if (has_event()) return;
+        auto const deadline = std::chrono::steady_clock::now() + wait;
         std::unique_lock lock(wake_cv_mutex());
-        (void)wake_cv().wait_for(lock, wait, has_event);
+        while (!has_event()) {
+            auto const now = std::chrono::steady_clock::now();
+            if (now >= deadline) break;
+            auto const slice = std::min(deadline, now + std::chrono::milliseconds(10));
+            if (wake_cv().wait_until(lock, slice, has_event)) break;
+        }
     }
 
     class SignalGuard {

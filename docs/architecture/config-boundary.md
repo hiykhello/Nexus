@@ -140,7 +140,7 @@ Desktop and Mobile clients persist canonical **Layer 1** `workspace.json` (`sche
   ```json
   {"ok":true,"active_tag":"proxy","selector_tag":"proxy","selector_members":["HK-Edge","JP-Edge"],"warnings":[],"errors":[],"secret_files":["/path/to/secrets/vless-uuid-....secret"],"kdl":"..."}
   ```
-  Raw KDL configs under `Settings → Advanced` compose via `nexus workspace compose --raw-kdl <file.kdl> --host <host.json> --secrets-dir <dir> [--untrusted] [--dns-workspace <workspace.json>]`.
+  Raw KDL configs under `Settings → Advanced` compose via `nexus workspace compose --host-override --raw-kdl <file.kdl> --host <host.json> [--secrets-dir <dir>] [--workspace <workspace.json>] [--untrusted] [--override-dns]`.
 - **C API** (`include/nexus/core_c_api.h`):
   ```c
   int nexus_core_compose_workspace(

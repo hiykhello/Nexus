@@ -264,6 +264,8 @@ namespace provider::ws_detail {
             auto parsed_ip = hp ? platform::parse_ip_address(hp->host) : std::nullopt;
             if (!hp || !parsed_ip)
                 return std::unexpected("invalid listen endpoint '" + std::string(spec) + "' for " + std::string(name));
+            if (user.empty() != pass.empty())
+                return std::unexpected("host inbound '" + std::string(name) + "' requires both username and password when authentication is configured");
             std::string eff_host(hp->host);
             bool non_loopback = !is_loopback_ip(*parsed_ip);
             if (allow_lan_bind && !non_loopback) {
@@ -273,6 +275,8 @@ namespace provider::ws_detail {
             ins << "  inbound " << kdl_quote(name) << " type=" << kdl_quote(proto_type)
                 << " {\n    listen host=" << kdl_quote(eff_host) << " port=" << hp->port << '\n';
             if (!user.empty() && !pass.empty() && (non_loopback || force_auth || name == "lan-in")) {
+                if (ctx.opts.secrets_dir.empty())
+                    return std::unexpected("host inbound '" + std::string(name) + "' password authentication requires secrets_dir");
                 auto pf = ctx.write_hashed_secret("in-pass", pass);
                 if (!pf) return std::unexpected(pf.error());
                 ins << "    authentication \"password\" username=" << kdl_quote(user) << " password-file=" << kdl_quote(*pf) << '\n';

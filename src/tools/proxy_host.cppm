@@ -25,7 +25,9 @@ export namespace cli::run_detail {
     }
 
     inline auto configure_splice(auto& listeners, std::size_t maximum) -> bool {
+#if defined(SIGPIPE) && !defined(_WIN32)
         if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR) return false;
+#endif
         return std::ranges::all_of(listeners, [maximum](auto& listener) {
             return listener.server->set_tcp_splice_pipes(maximum);
         });

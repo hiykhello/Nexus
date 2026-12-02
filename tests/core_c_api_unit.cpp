@@ -383,20 +383,34 @@ int main() {
 
         const char* raw_ok_kdl = "schema-version 1\nrole \"client\"\ninbounds { inbound \"old\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; }; }\noutbounds { outbound \"direct\" type=\"direct\"; }\nrouting { final \"direct\"; }\n";
         const char* raw_bad_kdl = "schema-version 1\nrole \"client\"\ninbounds { inbound \"old\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; }; }\noutbounds { outbound \"direct\" type=\"direct\"; outbound \"p\" type=\"trojan\" { server \"198.51.100.1\" port=443; password-file \"/etc/passwd\"; tls { sni \"a.test\"; }; }; }\nrouting { final \"direct\"; }\n";
-        assert(nexus_core_compose_raw_kdl_override(nullptr, host_json, nullptr, 1, 0, nullptr, 0, nullptr, err_buf, sizeof(err_buf)) == -1);
-        std::string raw_buf, raw_dns_buf, raw_sbx_buf;
+        assert(nexus_core_compose_raw_kdl_override(nullptr, host_json, nullptr, nullptr, 1, 0, nullptr, 0, nullptr, err_buf, sizeof(err_buf)) == -1);
+        std::string raw_buf, raw_dns_buf, raw_sbx_buf, raw_auth_ok, raw_auth_fail;
         assert(call_json([&](char* b, size_t c, size_t* l) {
-            return nexus_core_compose_raw_kdl_override(raw_ok_kdl, host_json, nullptr, 1, 0, b, c, l, err_buf, sizeof(err_buf));
+            return nexus_core_compose_raw_kdl_override(raw_ok_kdl, host_json, v2_sec.c_str(), nullptr, 1, 0, b, c, l, err_buf, sizeof(err_buf));
         }, raw_buf) == 0);
         assert(raw_buf.contains("\"ok\":true") && raw_buf.contains("7890"));
         assert(call_json([&](char* b, size_t c, size_t* l) {
-            return nexus_core_compose_raw_kdl_override(raw_ok_kdl, host_json, ws_v2_json, 1, 1, b, c, l, err_buf, sizeof(err_buf));
+            return nexus_core_compose_raw_kdl_override(raw_ok_kdl, host_json, v2_sec.c_str(), ws_v2_json, 1, 1, b, c, l, err_buf, sizeof(err_buf));
         }, raw_dns_buf) == 0);
         assert(raw_dns_buf.contains("\"ok\":true") && raw_dns_buf.contains("dns"));
         assert(call_json([&](char* b, size_t c, size_t* l) {
-            return nexus_core_compose_raw_kdl_override(raw_bad_kdl, host_json, nullptr, 1, 0, b, c, l, err_buf, sizeof(err_buf));
+            return nexus_core_compose_raw_kdl_override(raw_bad_kdl, host_json, v2_sec.c_str(), nullptr, 1, 0, b, c, l, err_buf, sizeof(err_buf));
         }, raw_sbx_buf) == -2);
         assert(raw_sbx_buf.contains("\"ok\":false") && raw_sbx_buf.contains("sandbox"));
+        const char* auth_host_json = R"json({
+            "schema_version": 2, "platform": "desktop-linux",
+            "inbounds": [{"tag": "lan-in", "type": "mixed", "listen": "127.0.0.1:7891", "allow_lan": true, "username": "alice", "password": "secret-lan-password"}]
+        })json";
+        auto raw_sec = tmp_dir / "raw-kdl-secrets";
+        assert(call_json([&](char* b, size_t c, size_t* l) {
+            return nexus_core_compose_raw_kdl_override(raw_ok_kdl, auth_host_json, nullptr, nullptr, 1, 0, b, c, l, err_buf, sizeof(err_buf));
+        }, raw_auth_fail) == -2);
+        assert(raw_auth_fail.contains("\"ok\":false") && raw_auth_fail.contains("secrets_dir"));
+        assert(call_json([&](char* b, size_t c, size_t* l) {
+            return nexus_core_compose_raw_kdl_override(raw_ok_kdl, auth_host_json, raw_sec.c_str(), nullptr, 1, 0, b, c, l, err_buf, sizeof(err_buf));
+        }, raw_auth_ok) == 0);
+        assert(raw_auth_ok.contains("\"ok\":true") && raw_auth_ok.contains("in-pass-") && !raw_auth_ok.contains("/etc/nexus/secrets/"));
+        assert(std::filesystem::exists(raw_sec) && !std::filesystem::is_empty(raw_sec));
     }
     test_directory_flag_and_signals(tmp_dir);
     test_callback_drain_barriers_and_fd_adopt();

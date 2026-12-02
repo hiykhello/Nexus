@@ -224,8 +224,8 @@ nexus workspace <compose | refresh-subscription | export-share | import-share | 
 | --- | --- |
 | `compose` | 将规范 Workspace v2 工作区（`outbounds` / `groups` / `routing_schemes` / `dns` / `rule_sets` 等）与 `HostConfig` 组合编译为内核可直接运行的完整 KDL 2.0 配置文件；支持 `--raw-kdl` 沙盒模式对原生 KDL 叠加宿主覆写。 |
 | `refresh-subscription` | 抓取或读取订阅源（自动识别 URI 列表、Base64 订阅、SIP008、`clash` YAML 或 `sing-box` JSON 导入格式），规范化为工作区节点集合并保留本地自定义元数据与 `display-name`。 |
-| `export-share` | 将工作区中的节点或策略组导出为标准协议分享链接（URI）或 `schema_version = 2` 结构化分享载体。 |
-| `import-share` | 解析协议分享链接或 `schema_version = 2` 分享载体并导入工作区节点池（支持自动识别与去重）。 |
+| `export-share` | 将工作区中选定的节点或策略组导出为 `nexus://share/v1/...` 结构化分享包（JSON 结果内含分享 URI）。 |
+| `import-share` | 解析并校验 `nexus://share/v1/...` 结构化分享包，将其中的节点与策略组导入工作区（支持绑定 `--subscription-id` 并自动重映射冲突 ID）。 |
 | `seal-sync` | 使用强口令派生密钥对 Workspace v2 快照执行认证加密（AEAD）封装，生成 `nexus-workspace-v2.enc` 密文同步包。 |
 | `open-sync` | 校验并解密 `seal-sync` 生成的 Workspace v2 同步密文包，还原为本地工作区快照。 |
 

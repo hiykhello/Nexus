@@ -1,10 +1,16 @@
 // Signal handling & trust dependency tracking for rule watch clients.
 module;
+#include <cerrno>
 #include <csignal>
-#include <sys/stat.h>
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -20,13 +26,21 @@ import http.named_client;
 import state.core;
 
 export namespace cli::rule_fetch_detail {
-    inline volatile std::sig_atomic_t interrupted = 0;
+    inline std::atomic<int> interrupted{0};
     inline std::atomic<int> watch_wake_wr{-1};
+    inline std::atomic<std::uint32_t> watch_wake_inflight{0};
+    static_assert(std::atomic<int>::is_always_lock_free);
+    static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+
     extern "C" inline void stop_rule_watch(int) {
-        interrupted = 1;
+        interrupted.store(1, std::memory_order_release);
 #if !defined(_WIN32)
-        int fd = watch_wake_wr.load(std::memory_order_relaxed);
+        int const saved_errno = errno;
+        watch_wake_inflight.fetch_add(1, std::memory_order_seq_cst);
+        int fd = watch_wake_wr.load(std::memory_order_seq_cst);
         if (fd >= 0) { char b = 1; (void)::write(fd, &b, 1); }
+        watch_wake_inflight.fetch_sub(1, std::memory_order_seq_cst);
+        errno = saved_errno;
 #endif
     }
 
@@ -50,7 +64,7 @@ export namespace cli::rule_fetch_detail {
 #endif
                 rd_ = fds[0];
                 wr_ = fds[1];
-                watch_wake_wr.store(wr_, std::memory_order_release);
+                watch_wake_wr.store(wr_, std::memory_order_seq_cst);
             }
 #endif
             interrupt = std::signal(SIGINT, stop_rule_watch);
@@ -59,9 +73,14 @@ export namespace cli::rule_fetch_detail {
         ~Signals() {
             if (interrupt != SIG_ERR) std::signal(SIGINT, interrupt);
             if (terminate != SIG_ERR) std::signal(SIGTERM, terminate);
-            watch_wake_wr.store(-1, std::memory_order_release);
 #if !defined(_WIN32)
-            if (wr_ >= 0) ::close(wr_);
+            if (wr_ >= 0) {
+                int expected = wr_;
+                (void)watch_wake_wr.compare_exchange_strong(expected, -1, std::memory_order_seq_cst);
+                while (watch_wake_inflight.load(std::memory_order_seq_cst) != 0)
+                    std::this_thread::yield();
+                ::close(wr_);
+            }
             if (rd_ >= 0) ::close(rd_);
 #endif
         }
@@ -69,7 +88,7 @@ export namespace cli::rule_fetch_detail {
         auto wake_fd() const noexcept -> int { return rd_; }
     };
 
-    using FileIdentity = std::tuple<dev_t, ino_t, off_t, time_t, long, time_t, long>;
+    using FileIdentity = std::tuple<std::uint64_t, std::uint64_t, std::uint64_t, std::int64_t, std::int64_t, std::int64_t, std::int64_t>;
     using WatchDependencies = std::vector<FileIdentity>;
 
     struct WatchState {
@@ -82,29 +101,57 @@ export namespace cli::rule_fetch_detail {
     };
 
     struct WatchSignalArm {
-#if !defined(_WIN32)
         corosio::io_context* ctx_ = nullptr;
+#if !defined(_WIN32)
         std::optional<corosio::posix_stream_descriptor> desc_;
+#endif
+        std::stop_source arm_stop_;
         bool active_ = false;
-        WatchSignalArm(corosio::io_context& ctx, std::stop_source& stop, int wake_fd) : ctx_(&ctx) {
-            if (wake_fd < 0) return;
-            int dup_fd = ::fcntl(wake_fd, F_DUPFD_CLOEXEC, 0);
-            if (dup_fd < 0) return;
-            int fl = ::fcntl(dup_fd, F_GETFL, 0);
-            if (fl >= 0) (void)::fcntl(dup_fd, F_SETFL, fl | O_NONBLOCK);
-            desc_.emplace(ctx);
-            if (desc_->assign(dup_fd)) { ::close(dup_fd); desc_.reset(); return; }
+        WatchSignalArm(corosio::io_context& ctx, std::stop_source& stop, int wake_fd, bool watch_mode = false)
+            : ctx_(&ctx) {
+#if !defined(_WIN32)
+            if (wake_fd >= 0) {
+                int dup_fd = ::fcntl(wake_fd, F_DUPFD_CLOEXEC, 0);
+                if (dup_fd >= 0) {
+                    int fl = ::fcntl(dup_fd, F_GETFL, 0);
+                    if (fl >= 0) (void)::fcntl(dup_fd, F_SETFL, fl | O_NONBLOCK);
+                    desc_.emplace(ctx);
+                    if (!desc_->assign(dup_fd)) {
+                        active_ = true;
+                        auto waiter = [](corosio::posix_stream_descriptor& d, std::stop_source& s) -> capy::task<> {
+                            (void)co_await d.wait(corosio::wait_type::read);
+                            if (interrupted.load(std::memory_order_acquire)) s.request_stop();
+                        };
+                        capy::run_async(ctx.get_executor(),
+                            [this]() noexcept { active_ = false; },
+                            [this](std::exception_ptr) noexcept { active_ = false; })(waiter(*desc_, stop));
+                        return;
+                    }
+                    ::close(dup_fd);
+                    desc_.reset();
+                }
+            }
+#else
+            (void)wake_fd;
+#endif
+            if (!watch_mode) return;
             active_ = true;
-            auto waiter = [](corosio::posix_stream_descriptor& d, std::stop_source& s) -> capy::task<> {
-                (void)co_await d.wait(corosio::wait_type::read);
-                if (interrupted) s.request_stop();
+            auto fallback = [](std::stop_source& s, std::stop_token tk) -> capy::task<> {
+                while (!tk.stop_requested()) {
+                    if (interrupted.load(std::memory_order_acquire)) { s.request_stop(); co_return; }
+                    auto [ec] = co_await corosio::delay(std::chrono::milliseconds(50));
+                    if (ec) co_return;
+                }
             };
-            capy::run_async(ctx.get_executor(),
+            capy::run_async(ctx.get_executor(), arm_stop_.get_token(),
                 [this]() noexcept { active_ = false; },
-                [this](std::exception_ptr) noexcept { active_ = false; })(waiter(*desc_, stop));
+                [this](std::exception_ptr) noexcept { active_ = false; })(fallback(stop, arm_stop_.get_token()));
         }
         auto disarm() noexcept -> void {
+#if !defined(_WIN32)
             if (desc_) desc_->close();
+#endif
+            arm_stop_.request_stop();
         }
         ~WatchSignalArm() {
             disarm();
@@ -112,16 +159,14 @@ export namespace cli::rule_fetch_detail {
                 if (ctx_->stopped()) ctx_->restart();
                 if (!ctx_->poll() && !ctx_->run_one()) break;
             }
+#if !defined(_WIN32)
             desc_.reset();
-        }
-#else
-        WatchSignalArm(corosio::io_context&, std::stop_source&, int) noexcept {}
-        auto disarm() noexcept -> void {}
 #endif
+        }
     };
 
     inline auto wait_watch_interval(WatchState& watch, std::chrono::steady_clock::time_point next) -> void {
-        if (interrupted || std::chrono::steady_clock::now() >= next) return;
+        if (interrupted.load(std::memory_order_acquire) || std::chrono::steady_clock::now() >= next) return;
 #if !defined(_WIN32)
         if (watch.client && watch.wake_fd >= 0) {
             int dup_fd = ::fcntl(watch.wake_fd, F_DUPFD_CLOEXEC, 0);
@@ -149,42 +194,93 @@ export namespace cli::rule_fetch_detail {
                 ::close(dup_fd);
             }
         }
-        while (!interrupted) {
+        while (!interrupted.load(std::memory_order_acquire)) {
             auto now = std::chrono::steady_clock::now();
             if (now >= next) break;
-            auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(next - now).count();
-            int ms = static_cast<int>(std::clamp<long long>(rem, 1, 60000));
             if (watch.wake_fd >= 0) {
+                auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(next - now).count();
+                int ms = static_cast<int>(std::clamp<long long>(rem, 1, 60000));
                 pollfd pfd{watch.wake_fd, POLLIN, 0};
                 (void)::poll(&pfd, 1, ms);
+            } else {
+                auto slice = std::min(next, now + std::chrono::milliseconds(50));
+                std::mutex mu;
+                std::condition_variable cv;
+                std::unique_lock lk(mu);
+                (void)cv.wait_until(lk, slice, [] { return interrupted.load(std::memory_order_acquire) != 0; });
+            }
+        }
+#else
+        while (!interrupted.load(std::memory_order_acquire)) {
+            auto now = std::chrono::steady_clock::now();
+            if (now >= next) break;
+            auto slice = std::min(next, now + std::chrono::milliseconds(50));
+            if (watch.client) {
+                auto& ctx = watch.client->executor();
+                bool done = false;
+                auto waiter = [](std::chrono::steady_clock::time_point dl) -> capy::task<> {
+                    (void)co_await corosio::delay(dl);
+                };
+                ctx.restart();
+                capy::run_async(ctx.get_executor(),
+                    [&]() noexcept { done = true; ctx.stop(); },
+                    [&](std::exception_ptr) noexcept { done = true; ctx.stop(); })(waiter(slice));
+                while (!done) {
+                    if (ctx.stopped()) ctx.restart();
+                    if (!ctx.run() && !ctx.stopped()) break;
+                }
             } else {
                 std::mutex mu;
                 std::condition_variable cv;
                 std::unique_lock lk(mu);
-                (void)cv.wait_until(lk, next, [] { return interrupted != 0; });
+                (void)cv.wait_until(lk, slice, [] { return interrupted.load(std::memory_order_acquire) != 0; });
             }
         }
+#endif
+    }
+
+    inline auto query_file_identity(char const* path, bool follow) -> std::optional<FileIdentity> {
+        if (!path || !path[0]) return std::nullopt;
+#if defined(_WIN32)
+        DWORD flags = FILE_ATTRIBUTE_NORMAL | (follow ? 0u : FILE_FLAG_OPEN_REPARSE_POINT);
+        HANDLE h = ::CreateFileA(path, FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, flags, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return std::nullopt;
+        struct HandleGuard { HANDLE h; ~HandleGuard() { ::CloseHandle(h); } } g{h};
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!::GetFileInformationByHandle(h, &info)) return std::nullopt;
+        if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) return std::nullopt;
+        if (!follow && (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return std::nullopt;
+        auto u64 = [](DWORD hi, DWORD lo) -> std::uint64_t {
+            return (static_cast<std::uint64_t>(hi) << 32) | static_cast<std::uint64_t>(lo);
+        };
+        auto mtime = static_cast<std::int64_t>(u64(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime));
+        auto ctime = mtime;
+        FILE_BASIC_INFO basic{};
+        if (::GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof(basic)))
+            ctime = static_cast<std::int64_t>(basic.ChangeTime.QuadPart);
+        return FileIdentity{
+            static_cast<std::uint64_t>(info.dwVolumeSerialNumber),
+            u64(info.nFileIndexHigh, info.nFileIndexLow),
+            u64(info.nFileSizeHigh, info.nFileSizeLow),
+            mtime, 0, ctime, 0};
 #else
-        if (watch.client) {
-            auto& ctx = watch.client->executor();
-            bool done = false;
-            auto waiter = [](std::chrono::steady_clock::time_point dl) -> capy::task<> {
-                (void)co_await corosio::delay(dl);
-            };
-            ctx.restart();
-            capy::run_async(ctx.get_executor(),
-                [&]() noexcept { done = true; ctx.stop(); },
-                [&](std::exception_ptr) noexcept { done = true; ctx.stop(); })(waiter(next));
-            while (!done) {
-                if (ctx.stopped()) ctx.restart();
-                if (!ctx.run() && !ctx.stopped()) break;
-            }
-            return;
-        }
-        std::mutex mu;
-        std::condition_variable cv;
-        std::unique_lock lk(mu);
-        (void)cv.wait_until(lk, next, [] { return interrupted != 0; });
+        struct stat file{};
+        auto status = follow ? ::stat(path, &file) : ::lstat(path, &file);
+        if (status != 0 || !S_ISREG(file.st_mode)) return std::nullopt;
+#if defined(__APPLE__)
+        return FileIdentity{
+            static_cast<std::uint64_t>(file.st_dev), static_cast<std::uint64_t>(file.st_ino),
+            static_cast<std::uint64_t>(file.st_size),
+            static_cast<std::int64_t>(file.st_mtimespec.tv_sec), static_cast<std::int64_t>(file.st_mtimespec.tv_nsec),
+            static_cast<std::int64_t>(file.st_ctimespec.tv_sec), static_cast<std::int64_t>(file.st_ctimespec.tv_nsec)};
+#else
+        return FileIdentity{
+            static_cast<std::uint64_t>(file.st_dev), static_cast<std::uint64_t>(file.st_ino),
+            static_cast<std::uint64_t>(file.st_size),
+            static_cast<std::int64_t>(file.st_mtim.tv_sec), static_cast<std::int64_t>(file.st_mtim.tv_nsec),
+            static_cast<std::int64_t>(file.st_ctim.tv_sec), static_cast<std::int64_t>(file.st_ctim.tv_nsec)};
+#endif
 #endif
     }
 
@@ -199,11 +295,9 @@ export namespace cli::rule_fetch_detail {
 
         WatchDependencies result;
         auto record = [&](char const* path, bool follow = true) {
-            struct stat file{};
-            auto status = follow ? ::stat(path, &file) : ::lstat(path, &file);
-            if (status != 0 || !S_ISREG(file.st_mode)) return false;
-            result.emplace_back(file.st_dev, file.st_ino, file.st_size,
-                file.st_mtim.tv_sec, file.st_mtim.tv_nsec, file.st_ctim.tv_sec, file.st_ctim.tv_nsec);
+            auto id = query_file_identity(path, follow);
+            if (!id) return false;
+            result.push_back(*id);
             return true;
         };
         if (!record(selected->ca_file.c_str()) ||
@@ -214,7 +308,11 @@ export namespace cli::rule_fetch_detail {
             if (!server.upstream) local = true;
             else if (server.upstream->tls && !record(server.upstream->tls->ca_file.c_str())) return {};
         }
+#if defined(_WIN32)
+        if (local) return {};
+#else
         if (local && (!record("/etc/resolv.conf") || !record("/etc/hosts"))) return {};
+#endif
         return result;
     }
 

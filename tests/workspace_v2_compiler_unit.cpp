@@ -302,6 +302,28 @@ namespace {
                   "raw_kdl host-override injected host inbounds, control, state, and optional workspace DNS");
             check(config::parse_kdl(ok_r.kdl).has_value(), "sandboxed raw_kdl host-override passes config::parse_kdl");
         }
+        // Half-specified LAN credentials must fail closed instead of binding 0.0.0.0 with authentication "none"
+        constexpr std::string_view half_user_host = R"json({
+          "schema_version": 2, "platform": "desktop-linux",
+          "inbounds": [{"tag": "lan-in", "type": "mixed", "listen": "127.0.0.1:7891", "allow_lan": true, "username": "alice"}]
+        })json";
+        constexpr std::string_view half_pass_host = R"json({
+          "schema_version": 2, "platform": "desktop-linux",
+          "inbounds": [{"tag": "lan-in", "type": "mixed", "listen": "127.0.0.1:7891", "allow_lan": true, "password": "secret"}]
+        })json";
+        auto r_hu = provider::compose_raw_kdl_override(clean_raw, half_user_host, {.secrets_dir = (tmp.path / "rk-hu").string()});
+        auto r_hp = provider::compose_raw_kdl_override(clean_raw, half_pass_host, {.secrets_dir = (tmp.path / "rk-hp").string()});
+        check(!r_hu.ok && !r_hu.errors.empty() && r_hu.errors[0].contains("username and password"),
+              "half-specified LAN username-only fails closed");
+        check(!r_hp.ok && !r_hp.errors.empty() && r_hp.errors[0].contains("username and password"),
+              "half-specified LAN password-only fails closed");
+        constexpr std::string_view full_auth_host = R"json({
+          "schema_version": 2, "platform": "desktop-linux",
+          "inbounds": [{"tag": "lan-in", "type": "mixed", "listen": "127.0.0.1:7891", "allow_lan": true, "username": "alice", "password": "secret"}]
+        })json";
+        auto r_nosec = provider::compose_raw_kdl_override(clean_raw, full_auth_host, {});
+        check(!r_nosec.ok && !r_nosec.errors.empty() && r_nosec.errors[0].contains("secrets_dir"),
+              "password-authenticated host inbound without secrets_dir fails closed");
 
         // Sync v2 strictly rejects legacy v1 plaintext inside nexus-sync-v1 envelope (requires v2 payload!)
         std::string v1_pt = R"({"schema_version":1,"revision":9,"updated_at_ms":1700000010,"profiles":[{"id":"p1","remarks":"LegacySync","kind":"node","node":{"protocol":"trojan","server":"198.51.100.9","port":443,"password":"pw","tls":{"enabled":true,"sni":"ls.test"}}}]})";

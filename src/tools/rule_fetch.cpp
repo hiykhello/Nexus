@@ -1,5 +1,4 @@
 #include <csignal>
-#include <sys/stat.h>
 
 import std;
 import state.ruleset_cache;
@@ -138,7 +137,7 @@ static auto fetch_once(int argc,char** argv,WatchState* watch=nullptr) -> int {
         std::stop_source stop;
         context.restart();
         result=std::unexpected("HTTPS operation did not complete");
-        WatchSignalArm sig_arm(context, stop, watch ? watch->wake_fd : -1);
+        WatchSignalArm sig_arm(context, stop, watch ? watch->wake_fd : -1, watch != nullptr);
         capy::run_async(context.get_executor(),stop.get_token(),[&](auto value) noexcept {
             if (value) result=fetch::Response{*value,std::move(data)};
             else result=std::unexpected(std::move(value.error()));
