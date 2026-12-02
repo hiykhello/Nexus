@@ -48,6 +48,31 @@ namespace relay::tcp_listener_detail {
 #endif
     }
 
+    // Explicitly detach a Windows socket's underlying FILE_OBJECT from its IOCP
+    // (FileReplaceCompletionInformation = 61) so callers can verify success before
+    // releasing ownership, since Corosio's socket release() is best-effort.
+    [[nodiscard]] inline auto dissociate_native_socket(NativeSocketHandle h) noexcept -> bool {
+        if (!is_valid_native_socket(h)) return false;
+#if defined(_WIN32)
+        using NtSetInformationFileFn = LONG(NTAPI*)(HANDLE, ULONG_PTR*, void*, ULONG, ULONG);
+        static NtSetInformationFileFn const fn = []() noexcept -> NtSetInformationFileFn {
+            if (HMODULE mod = ::GetModuleHandleW(L"ntdll.dll")) {
+                return reinterpret_cast<NtSetInformationFileFn>(
+                    reinterpret_cast<void (*)()>(::GetProcAddress(mod, "NtSetInformationFile")));
+            }
+            return nullptr;
+        }();
+        if (!fn) return false;
+        ULONG_PTR iosb[2] = {0, 0};
+        void* info[2] = {nullptr, nullptr};
+        constexpr ULONG kFileReplaceCompletionInformation = 61;
+        return fn(reinterpret_cast<HANDLE>(static_cast<SOCKET>(h)), iosb, &info, sizeof(info),
+                  kFileReplaceCompletionInformation) == 0;
+#else
+        return true;
+#endif
+    }
+
     [[nodiscard]] inline auto duplicate_native_socket(NativeSocketHandle src) noexcept
         -> std::expected<NativeSocketHandle, std::error_code> {
         if (!is_valid_native_socket(src))

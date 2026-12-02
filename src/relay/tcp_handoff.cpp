@@ -9,6 +9,8 @@ module;
 #endif
 #include <boost/capy/ex/run_async.hpp>
 #include <boost/capy/task.hpp>
+#include <boost/corosio/io_context.hpp>
+#include <boost/corosio/tcp_acceptor.hpp>
 #include <boost/corosio/tcp_socket.hpp>
 
 module relay;
@@ -20,49 +22,6 @@ import :tcp_listener_helpers;
 namespace relay {
     using namespace tcp_listener_detail;
     using namespace std::chrono_literals;
-
-    auto TcpAdmission::attach(std::uint64_t gen, Server* srv, bool threaded) -> void {
-        std::lock_guard lock(mutex);
-        std::erase_if(entries, [srv](Entry const& e) { return e.server == srv; });
-        entries.push_back({gen, srv, threaded});
-    }
-    auto TcpAdmission::detach(Server* srv) noexcept -> void {
-        std::lock_guard lock(mutex);
-        std::erase_if(entries, [srv](Entry const& e) { return e.server == srv; });
-    }
-    auto TcpAdmission::publish(std::uint64_t next, functional::function_ref<void() noexcept> prepare) -> bool {
-        std::vector<Entry> retire_local, retire_threaded;
-        {
-            std::lock_guard lock(mutex);
-            if (next <= generation.load(std::memory_order_relaxed)) return false;
-            auto it = std::remove_if(entries.begin(), entries.end(), [&](Entry const& e) {
-                if (e.generation >= next) return false;
-                (e.threaded ? retire_threaded : retire_local).push_back(e);
-                return true;
-            });
-            entries.erase(it, entries.end());
-        }
-        for (auto const& e : retire_local) e.server->retire_acceptor();
-        if (!retire_threaded.empty()) {
-            struct Quiesce {
-                std::mutex m; std::condition_variable cv; std::size_t pending = 0;
-                auto done() noexcept -> void { std::lock_guard lk(m); if (pending && --pending == 0) cv.notify_one(); }
-                static auto retire_task(Server* srv, std::shared_ptr<Quiesce> st) -> capy::task<> { srv->retire_acceptor(); st->done(); co_return; }
-            };
-            auto state = std::make_shared<Quiesce>();
-            state->pending = retire_threaded.size();
-            for (auto const& e : retire_threaded) {
-                capy::run_async(e.server->context.get_executor(), [] {}, [state](std::exception_ptr) noexcept { state->done(); })(Quiesce::retire_task(e.server, state));
-            }
-            std::unique_lock lk(state->m);
-            state->cv.wait_for(lk, 500ms, [&] { return state->pending == 0; });
-        }
-        std::lock_guard lock(mutex);
-        if (next <= generation.load(std::memory_order_relaxed)) return false;
-        prepare();
-        generation.store(next, std::memory_order_release);
-        return true;
-    }
 
     namespace {
         struct HandoffPendingGuard {
@@ -84,6 +43,269 @@ namespace relay {
                 if (auto* c = std::exchange(counter, nullptr)) c->fetch_sub(1, std::memory_order_acq_rel);
             }
         };
+    }
+
+    auto Server::begin_quiesce_for_publish(
+        functional::move_only_function<void(bool, NativeSocketHandle) noexcept> on_done) noexcept -> void {
+        accepting = false;
+        staged_listener.close();
+        if (!listener || !listener->is_open()) {
+            if (on_done) on_done(true, kInvalidSocket);
+            return;
+        }
+#if defined(_WIN32)
+        if (accept_task_active) {
+            retire_for_publish = true;
+            retire_done = std::move(on_done);
+            listener->cancel();
+            return;
+        }
+        bool ok = dissociate_native_socket(listener->native_handle());
+        NativeSocketHandle released = kInvalidSocket;
+        if (ok) {
+            auto [ec, fd] = listener->release();
+            if (!ec && is_valid_native_socket(fd)) released = fd;
+            else ok = false;
+        }
+        if (on_done) on_done(ok, released);
+#else
+        auto [ec, fd] = listener->release();
+        bool const ok = !ec && is_valid_native_socket(fd);
+        if (on_done) on_done(ok, ok ? fd : kInvalidSocket);
+#endif
+    }
+
+    auto Server::finish_retire_for_publish() noexcept -> void {
+        retire_for_publish = false;
+        staged_listener.close();
+        bool ok = true;
+        NativeSocketHandle released = kInvalidSocket;
+        if (listener && listener->is_open()) {
+#if defined(_WIN32)
+            ok = dissociate_native_socket(listener->native_handle());
+            if (ok) {
+                auto [ec, fd] = listener->release();
+                if (!ec && is_valid_native_socket(fd)) released = fd;
+                else ok = false;
+            }
+#else
+            auto [ec, fd] = listener->release();
+            if (!ec && is_valid_native_socket(fd)) released = fd;
+            else ok = false;
+#endif
+        }
+        if (auto cb = std::exchange(retire_done, nullptr)) cb(ok, released);
+        else close_native_socket(released);
+    }
+
+    auto Server::adopt_staged_listener() noexcept -> bool {
+        if (listener && listener->is_open()) return true;
+        if (!staged_listener.valid()) return running;
+        if (!accepting || !listener) return false;
+        auto fd = staged_listener.release();
+        if (auto error = listener->assign(fd)) {
+            staged_listener = RetainedListener(fd);
+            return false;
+        }
+        return true;
+    }
+
+    auto Server::revert_adopted_listener() noexcept -> void {
+        if (!listener || !listener->is_open()) return;
+#if defined(_WIN32)
+        (void)dissociate_native_socket(listener->native_handle());
+#endif
+        auto [ec, fd] = listener->release();
+        if (!ec && is_valid_native_socket(fd)) staged_listener = RetainedListener(fd);
+    }
+
+    auto Server::rearm_after_failed_publish(NativeSocketHandle raw_fd) noexcept -> void {
+        AdoptedNativeSocket owned(raw_fd);
+        if (!running || !listener) return;
+        if (!listener->is_open() && owned.valid()) {
+            if (auto ec = listener->assign(owned.handle_ref())) return;
+            (void)owned.release();
+        }
+        if (!listener->is_open()) return;
+        accepting = true;
+        if (accept_task_active) { accept_rearmed = true; return; }
+        try { launch_accept_loop(); } catch (...) { accepting = false; }
+    }
+
+    auto TcpAdmission::attach(std::uint64_t gen, Server* srv, bool threaded) -> void {
+        std::lock_guard lock(mutex);
+        std::erase_if(entries, [srv](Entry const& e) { return e.server == srv; });
+        entries.push_back({gen, srv, threaded});
+    }
+    auto TcpAdmission::detach(Server* srv) noexcept -> void {
+        std::lock_guard lock(mutex);
+        std::erase_if(entries, [srv](Entry const& e) { return e.server == srv; });
+    }
+    auto TcpAdmission::publish(std::uint64_t next, functional::function_ref<void() noexcept> prepare) -> bool {
+        auto post_worker = [](Server* dst, auto fn) noexcept -> bool {
+            if (!dst) return false;
+            std::unique_lock lk(dst->handoff_mutex);
+            if (dst->handoff_closed.load(std::memory_order_acquire)) return false;
+            HandoffPendingGuard guard(dst->pending_handoffs);
+            struct Task {
+                static auto run(decltype(fn) f, HandoffPendingGuard g) -> capy::task<> {
+                    (void)g; f(); co_return;
+                }
+            };
+            try {
+                capy::run_async(dst->context.get_executor(), [] {}, [](std::exception_ptr) noexcept {})(
+                    Task::run(std::move(fn), std::move(guard)));
+                return true;
+            } catch (...) { return false; }
+        };
+
+        std::vector<Entry> retire, adopt;
+        {
+            std::lock_guard lock(mutex);
+            if (next <= generation.load(std::memory_order_relaxed)) return false;
+            auto it = std::remove_if(entries.begin(), entries.end(), [&](Entry const& e) {
+                if (e.generation < next) { retire.push_back(e); return true; }
+                if (e.generation == next) adopt.push_back(e);
+                return false;
+            });
+            entries.erase(it, entries.end());
+        }
+
+        struct QuiesceState {
+            std::mutex m; std::condition_variable cv;
+            std::size_t pending = 0; bool all_ok = true; bool timed_out = false;
+            std::vector<std::pair<Server*, AdoptedNativeSocket>> released;
+            auto finish_one(Server* srv, bool ok, Server::NativeSocketHandle fd, bool dec) noexcept -> void {
+                AdoptedNativeSocket owned(fd);
+                std::lock_guard lk(m);
+                if (!ok) all_ok = false;
+                if (!timed_out && owned.valid()) {
+                    try { released.emplace_back(srv, std::move(owned)); } catch (...) { all_ok = false; }
+                }
+                if (dec && pending && --pending == 0) cv.notify_one();
+            }
+        };
+        auto qstate = std::make_shared<QuiesceState>();
+
+        std::vector<Entry> retire_threaded;
+        for (auto const& e : retire) {
+            if (e.threaded) { retire_threaded.push_back(e); continue; }
+            auto local_done = std::make_shared<bool>(false);
+            e.server->begin_quiesce_for_publish([qstate, local_done, srv = e.server](bool ok, Server::NativeSocketHandle fd) noexcept {
+                qstate->finish_one(srv, ok, fd, false);
+                *local_done = true;
+            });
+#if defined(_WIN32)
+            auto const deadline = Clock::now() + 500ms;
+            while ((!*local_done || e.server->accept_task_active) && Clock::now() < deadline) {
+                e.server->context.restart();
+                if (!e.server->context.poll_one()) {
+                    auto const now = Clock::now(); if (now >= deadline) break;
+                    e.server->context.restart(); (void)e.server->context.run_one_until(std::min(now + 10ms, deadline));
+                }
+            }
+            if (!*local_done || e.server->accept_task_active) {
+                e.server->retire_done = nullptr;
+                e.server->retire_for_publish = false;
+                std::lock_guard lk(qstate->m); qstate->all_ok = false;
+            }
+#endif
+        }
+        if (!retire_threaded.empty()) {
+            { std::lock_guard lk(qstate->m); qstate->pending = retire_threaded.size(); }
+            for (auto const& e : retire_threaded) {
+                if (!post_worker(e.server, [srv = e.server, qstate]() noexcept {
+                        srv->begin_quiesce_for_publish([srv, qstate](bool ok, Server::NativeSocketHandle fd) noexcept {
+                            qstate->finish_one(srv, ok, fd, true);
+                        });
+                    })) {
+                    qstate->finish_one(e.server, true, Server::kInvalidSocket, true);
+                }
+            }
+            std::unique_lock lk(qstate->m);
+            if (!qstate->cv.wait_for(lk, 500ms, [&] { return qstate->pending == 0; })) {
+                qstate->timed_out = true; qstate->all_ok = false;
+            }
+        }
+
+        bool phase_ok = false;
+        { std::lock_guard lk(qstate->m); phase_ok = qstate->all_ok; }
+
+        // Adopt replacement listeners BEFORE committing generation so any Windows IOCP
+        // assign() failure leaves the prior generation intact and rejects publish().
+        std::vector<Entry> adopted;
+        if (phase_ok) {
+            for (auto const& e : adopt) {
+                bool ok = false;
+                if (!e.threaded) {
+                    ok = e.server->adopt_staged_listener();
+                } else {
+                    struct AdoptSync { std::mutex m; std::condition_variable cv; bool done = false, ok = false; };
+                    auto st = std::make_shared<AdoptSync>();
+                    if (post_worker(e.server, [srv = e.server, st]() noexcept {
+                            bool const res = srv->adopt_staged_listener();
+                            std::lock_guard lk(st->m); st->ok = res; st->done = true; st->cv.notify_one();
+                        })) {
+                        std::unique_lock lk(st->m);
+                        ok = st->cv.wait_for(lk, 500ms, [&] { return st->done; }) && st->ok;
+                    }
+                }
+                if (!ok) { phase_ok = false; break; }
+                adopted.push_back(e);
+            }
+        }
+
+        if (phase_ok) {
+            std::lock_guard lock(mutex);
+            if (next > generation.load(std::memory_order_relaxed)) {
+                prepare();
+                generation.store(next, std::memory_order_release);
+                return true;
+            }
+        }
+
+        // Rollback: release any adopted replacement listeners and re-arm retired acceptors.
+        for (auto const& e : adopted) {
+            if (!e.threaded) { e.server->revert_adopted_listener(); continue; }
+            struct Sync { std::mutex m; std::condition_variable cv; bool done = false; };
+            auto st = std::make_shared<Sync>();
+            if (post_worker(e.server, [srv = e.server, st]() noexcept {
+                    srv->revert_adopted_listener();
+                    std::lock_guard lk(st->m); st->done = true; st->cv.notify_one();
+                })) {
+                std::unique_lock lk(st->m);
+                st->cv.wait_for(lk, 500ms, [&] { return st->done; });
+            }
+        }
+        std::vector<std::pair<Server*, AdoptedNativeSocket>> to_restore;
+        { std::lock_guard lk(qstate->m); qstate->timed_out = true; to_restore.swap(qstate->released); }
+        {
+            std::lock_guard lock(mutex);
+            for (auto const& e : retire) {
+                if (!e.server->handoff_closed.load(std::memory_order_acquire)) {
+                    std::erase_if(entries, [&](Entry const& x) { return x.server == e.server; });
+                    entries.push_back(e);
+                }
+            }
+        }
+        for (auto const& e : retire) {
+            AdoptedNativeSocket fd;
+            for (auto& [srv, sock] : to_restore) {
+                if (srv == e.server && sock.valid()) { fd = std::move(sock); break; }
+            }
+            if (!e.threaded) { e.server->rearm_after_failed_publish(fd.release()); continue; }
+            struct Sync { std::mutex m; std::condition_variable cv; bool done = false; };
+            auto st = std::make_shared<Sync>();
+            auto shared_fd = std::make_shared<AdoptedNativeSocket>(std::move(fd));
+            if (post_worker(e.server, [srv = e.server, shared_fd, st]() noexcept {
+                    srv->rearm_after_failed_publish(shared_fd->release());
+                    std::lock_guard lk(st->m); st->done = true; st->cv.notify_one();
+                })) {
+                std::unique_lock lk(st->m);
+                st->cv.wait_for(lk, 500ms, [&] { return st->done; });
+            }
+        }
+        return false;
     }
 
     auto Server::use_single_acceptor_handoff(unsigned count) const noexcept -> bool {
@@ -117,18 +339,19 @@ namespace relay {
         return {};
     }
 
-    auto Server::accept_handed_off(NativeSocketHandle& fd) -> void {
-        if (!running || handoff_closed.load(std::memory_order_acquire) ||
+    auto Server::accept_handed_off(NativeSocketHandle& fd, SessionQuota::Lease&& lease) -> void {
+        if (!running || shedding_memory() || handoff_closed.load(std::memory_order_acquire) ||
             drain_requested.load(std::memory_order_acquire) ||
             (admission && admission->generation.load(std::memory_order_acquire) != listener_generation))
             return;
         io::tcp_socket sock(context);
         if (auto err = sock.assign(fd); err) return;
         fd = kInvalidSocket;
-        dispatch_accepted(std::move(sock));
+        dispatch_accepted(std::move(sock), std::move(lease));
     }
 
     auto Server::route_accepted(io::tcp_socket&& accepted) -> void {
+        if (shedding_memory()) return;
         if (handoff_targets.size() <= 1) {
             dispatch_accepted(std::move(accepted));
             return;
@@ -139,23 +362,36 @@ namespace relay {
             return;
         }
         auto* target = handoff_targets[idx];
-        if (!target || target->handoff_closed.load(std::memory_order_acquire) ||
+        if (!target || target->shedding_memory() ||
+            target->handoff_closed.load(std::memory_order_acquire) ||
             target->drain_requested.load(std::memory_order_acquire))
             return;
+        auto lease = quota.try_acquire();
+        if (!lease) return;
+#if defined(_WIN32)
+        if (!dissociate_native_socket(accepted.native_handle())) {
+            dispatch_accepted(std::move(accepted), std::move(lease));
+            return;
+        }
+#endif
         auto [rel_err, raw_fd] = accepted.release();
         if (rel_err || !is_valid_native_socket(raw_fd)) return;
         AdoptedNativeSocket owned(raw_fd);
+        std::unique_lock lk(target->handoff_mutex);
+        if (target->handoff_closed.load(std::memory_order_acquire) ||
+            target->drain_requested.load(std::memory_order_acquire))
+            return;
         HandoffPendingGuard guard(target->pending_handoffs);
         struct HandoffTask {
-            static auto run(Server* dst, AdoptedNativeSocket sock, HandoffPendingGuard g) -> capy::task<> {
+            static auto run(Server* dst, AdoptedNativeSocket sock, SessionQuota::Lease l, HandoffPendingGuard g) -> capy::task<> {
                 (void)g;
-                if (dst) dst->accept_handed_off(sock.handle_ref());
+                if (dst) dst->accept_handed_off(sock.handle_ref(), std::move(l));
                 co_return;
             }
         };
         try {
             capy::run_async(target->context.get_executor(), [] {}, [](std::exception_ptr) noexcept {})(
-                HandoffTask::run(target, std::move(owned), std::move(guard)));
+                HandoffTask::run(target, std::move(owned), std::move(*lease), std::move(guard)));
         } catch (...) {
         }
     }

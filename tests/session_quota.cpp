@@ -187,6 +187,87 @@ namespace {
         }
         return true;
     }
+
+    auto test_concurrent_with_limit_and_exact_cap() -> bool {
+        // 1. Cold-shard exact-cap saturation: 8 threads racing for exact cap=128 with zero
+        //    false rejections (no unpublished batch over-reservation).
+        constexpr std::size_t kCap = 128;
+        constexpr int kThreads = 8;
+        for (int r = 0; r < 100; ++r) {
+            SessionQuota quota(kCap);
+            std::atomic<std::size_t> grabbed{0};
+            std::vector<std::vector<SessionQuota::Lease>> per_thread(kThreads);
+            std::barrier gate(kThreads);
+            std::vector<std::thread> threads;
+            for (int t = 0; t < kThreads; ++t) {
+                threads.emplace_back([&, t] {
+                    gate.arrive_and_wait();
+                    for (int i = 0; i < 32; ++i) {
+                        if (auto l = quota.try_acquire()) {
+                            per_thread[t].push_back(std::move(*l));
+                            grabbed.fetch_add(1, std::memory_order_relaxed);
+                        }
+                    }
+                });
+            }
+            for (auto& th : threads) th.join();
+            if (grabbed.load() != kCap || quota.used() != kCap || quota.try_acquire()) return false;
+            per_thread.clear();
+            if (quota.used() != 0) return false;
+        }
+
+        // 2. Concurrent with_limit() callers racing while shards hold cached free tokens:
+        //    no caller may return before drained tokens are subtracted from global counts.
+        for (int r = 0; r < 200; ++r) {
+            SessionQuota big(256);
+            std::vector<SessionQuota::Lease> baseline;
+            {
+                // Warm 8 shards so ~64 free tokens sit cached across shards while 60 remain live.
+                std::barrier warm_gate(kThreads);
+                std::vector<std::vector<SessionQuota::Lease>> live(kThreads);
+                std::vector<std::thread> warmers;
+                for (int t = 0; t < kThreads; ++t) {
+                    warmers.emplace_back([&, t] {
+                        warm_gate.arrive_and_wait();
+                        for (int i = 0; i < 16; ++i) {
+                            if (auto l = big.try_acquire()) live[t].push_back(std::move(*l));
+                        }
+                        if (live[t].size() > 8) live[t].erase(live[t].begin() + 8, live[t].end());
+                    });
+                }
+                for (auto& th : warmers) th.join();
+                for (auto& vec : live) {
+                    for (auto& l : vec) {
+                        if (baseline.size() < 60) baseline.push_back(std::move(l));
+                    }
+                }
+            }
+            if (baseline.size() != 60 || big.used() != 60) return false;
+
+            std::atomic<std::size_t> added{0};
+            std::vector<std::vector<SessionQuota::Lease>> extra(kThreads);
+            std::barrier race_gate(kThreads);
+            std::vector<std::thread> racers;
+            for (int t = 0; t < kThreads; ++t) {
+                racers.emplace_back([&, t] {
+                    race_gate.arrive_and_wait();
+                    auto shrunk = big.with_limit(80);
+                    for (int i = 0; i < 10; ++i) {
+                        if (auto l = shrunk.try_acquire()) {
+                            extra[t].push_back(std::move(*l));
+                            added.fetch_add(1, std::memory_order_relaxed);
+                        }
+                    }
+                });
+            }
+            for (auto& th : racers) th.join();
+            if (added.load() != 20 || big.used() != 80 || big.with_limit(80).try_acquire()) return false;
+            extra.clear();
+            baseline.clear();
+            if (big.used() != 0) return false;
+        }
+        return true;
+    }
 }
 
 auto main() -> int {
@@ -236,5 +317,6 @@ auto main() -> int {
     if (!test_exact_limit_steal()) return 11;
     if (!test_with_limit_transitions()) return 12;
     if (!test_owner_destroyed_while_leases_live()) return 13;
+    if (!test_concurrent_with_limit_and_exact_cap()) return 14;
     std::println("concurrent session quota, sharded fast-path, with_limit, and lease lifetime passed");
 }

@@ -168,10 +168,71 @@ auto test_traffic_registry_children_and_ids() -> bool {
     return true;
 }
 
+auto test_concurrent_detach_child_snapshot_monotonic() -> bool {
+    constexpr int kChildren = 8;
+    constexpr int kSessionsPerChild = 500;
+    constexpr std::uint64_t kUp = 100, kDown = 200;
+    for (int round = 0; round < 20; ++round) {
+        auto parent = std::make_shared<p::TrafficRegistry>(4);
+        std::vector<std::shared_ptr<p::TrafficRegistry>> children;
+        children.reserve(kChildren);
+        for (int i = 0; i < kChildren; ++i) {
+            auto c = std::make_shared<p::TrafficRegistry>(4);
+            parent->attach_child(c);
+            children.push_back(std::move(c));
+        }
+
+        std::atomic_bool workers_done{false};
+        std::atomic_bool mono_ok{true};
+        std::barrier start_gate(kChildren + 2);
+        std::vector<std::thread> readers;
+        for (int r = 0; r < 2; ++r) {
+            readers.emplace_back([&] {
+                start_gate.arrive_and_wait();
+                std::uint64_t prev_up = 0, prev_down = 0;
+                while (!workers_done.load(std::memory_order_acquire)) {
+                    auto snap = parent->snapshot();
+                    if (snap.bytes.upload < prev_up || snap.bytes.download < prev_down) {
+                        mono_ok.store(false, std::memory_order_relaxed);
+                        return;
+                    }
+                    prev_up = snap.bytes.upload;
+                    prev_down = snap.bytes.download;
+                }
+            });
+        }
+        std::vector<std::thread> workers;
+        for (int i = 0; i < kChildren; ++i) {
+            workers.emplace_back([&, c = children[i]] {
+                start_gate.arrive_and_wait();
+                for (int s = 0; s < kSessionsPerChild; ++s) {
+                    auto* slot = c->add({.destination_port = 443, .protocol = p::TrafficProtocol::socks5});
+                    if (!slot) { mono_ok.store(false, std::memory_order_relaxed); return; }
+                    slot->upload.fetch_add(kUp, std::memory_order_relaxed);
+                    slot->download.fetch_add(kDown, std::memory_order_relaxed);
+                    c->remove(*slot);
+                }
+                parent->detach_child(c.get());
+            });
+        }
+        for (auto& w : workers) w.join();
+        workers_done.store(true, std::memory_order_release);
+        for (auto& rd : readers) rd.join();
+        if (!mono_ok.load()) return false;
+        auto final_snap = parent->snapshot();
+        auto const expected_up = static_cast<std::uint64_t>(kChildren) * kSessionsPerChild * kUp;
+        auto const expected_down = static_cast<std::uint64_t>(kChildren) * kSessionsPerChild * kDown;
+        if (!final_snap.active.empty() || final_snap.bytes.upload != expected_up ||
+            final_snap.bytes.download != expected_down) return false;
+    }
+    return true;
+}
+
 auto main() -> int {
     if (!removals()) return 1;
     if (!reentrant_close(false)) return 2;
     if (!reentrant_close(true)) return 3;
     if (!test_traffic_registry_children_and_ids()) return 4;
+    if (!test_concurrent_detach_child_snapshot_monotonic()) return 5;
     std::println("session registry: arbitrary removal, quota recovery, reentrant traversal, and TrafficRegistry children/IDs passed");
 }

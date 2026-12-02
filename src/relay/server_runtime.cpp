@@ -221,6 +221,7 @@ namespace relay {
             for (auto& worker : workers) worker->context.stop();
             return;
         }
+        { std::lock_guard lk(handoff_mutex); }
         accepting=false;
         if (admission) admission->detach(this);
         close_listener();
@@ -244,7 +245,7 @@ namespace relay {
     }
 
     auto Server::drained() const noexcept -> bool {
-        if (workers.empty()) return drain_complete.load(std::memory_order_acquire);
+        if (workers.empty()) return drain_complete.load(std::memory_order_acquire) && pending_handoffs.load(std::memory_order_acquire) == 0;
         return std::ranges::all_of(workers,[](auto const& worker) {return worker->drained();});
     }
     auto Server::set_memory_shed(std::shared_ptr<std::atomic_bool const> flag) noexcept -> void {
@@ -379,7 +380,9 @@ namespace relay {
             state.workers.clear(); state.handoff_active = false; state.running = false; state.admission.reset();
             return;
         }
-        state.running = false; state.accepting = false; state.handoff_closed.store(true, std::memory_order_release);
+        state.running = false; state.accepting = false;
+        { std::lock_guard lk(state.handoff_mutex); state.handoff_closed.store(true, std::memory_order_release); }
+        if (auto cb = std::exchange(state.retire_done, nullptr)) cb(false, kInvalidSocket);
         if (state.admission) state.admission->detach(&state);
         {
             std::lock_guard lock(state.probe_mutex);

@@ -13,7 +13,6 @@ export namespace relay {
             static constexpr std::uint64_t kOwnerUnit = std::uint64_t{1} << 33;
             static constexpr std::size_t kShards = 16;
             static constexpr std::size_t kShardThreshold = 64;
-            static constexpr std::uint32_t kBatchSize = 32;
             static constexpr std::uint32_t kMaxLocalFree = 64;
 
             static_assert((kUsedMask & kClosingBit) == 0);
@@ -30,9 +29,9 @@ export namespace relay {
             };
 
             alignas(64) std::atomic<std::uint64_t> counts{kOwnerUnit};
-            std::atomic<std::uint32_t> in_flight_refills{0};
             alignas(64) std::atomic<std::uint64_t> active_cap{0};
-            std::atomic<bool> sharding_disabled{false};
+            // 0 = sharded, 1 = draining shards into counts, 2 = fully disabled.
+            std::atomic<std::uint8_t> disable_state{0};
             std::array<Shard, kShards> shards{};
 
             explicit State(std::size_t initial_limit) noexcept
@@ -42,7 +41,6 @@ export namespace relay {
         std::size_t limit_ = 0;
         static auto thread_shard() noexcept -> std::size_t;
         static auto try_pop_shard(State::Shard& shard) noexcept -> bool;
-        static auto try_push_shard(State::Shard& shard, std::uint32_t count) noexcept -> bool;
         static auto disable_sharding(State* state) noexcept -> void;
         static auto add_owner(State* state) noexcept -> void;
         static auto release_owner(State* state) noexcept -> void;
@@ -99,21 +97,16 @@ namespace relay {
         return false;
     }
 
-    auto SessionQuota::try_push_shard(State::Shard& shard, std::uint32_t count) noexcept -> bool {
-        auto cur = shard.state.load(std::memory_order_relaxed);
-        while ((cur & State::Shard::kStopMask) == 0 &&
-               (cur & State::Shard::kCountMask) <= State::kMaxLocalFree) {
-            if (shard.state.compare_exchange_weak(
-                    cur, cur + count, std::memory_order_release, std::memory_order_relaxed)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     auto SessionQuota::disable_sharding(State* state) noexcept -> void {
         if (!state) return;
-        state->sharding_disabled.store(true, std::memory_order_release);
+        std::uint8_t expected = 0;
+        if (!state->disable_state.compare_exchange_strong(
+                expected, 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            while (state->disable_state.load(std::memory_order_acquire) != 2) {
+                std::this_thread::yield();
+            }
+            return;
+        }
         std::uint64_t drained = 0;
         for (auto& shard : state->shards) {
             auto cur = shard.state.load(std::memory_order_acquire);
@@ -131,11 +124,7 @@ namespace relay {
         if (drained) {
             state->counts.fetch_sub(drained, std::memory_order_acq_rel);
         }
-        // Wait for any in-flight batch refill that began before sharding_disabled became visible
-        // to return its uncached excess back to global counts.
-        while (state->in_flight_refills.load(std::memory_order_acquire) != 0) {
-            std::this_thread::yield();
-        }
+        state->disable_state.store(2, std::memory_order_release);
     }
 
     auto SessionQuota::add_owner(State* state) noexcept -> void {
@@ -187,37 +176,17 @@ namespace relay {
     auto SessionQuota::Lease::acquire(State* state, std::size_t maximum) noexcept -> std::optional<Lease> {
         if (!state || !maximum) return {};
         auto const cap = std::min<std::uint64_t>(maximum, State::kMaxUsed);
-        auto const use_shards = cap >= State::kShardThreshold
-            && !state->sharding_disabled.load(std::memory_order_acquire);
-
-        if (use_shards) {
+        if (cap >= State::kShardThreshold &&
+            state->disable_state.load(std::memory_order_acquire) == 0) {
             auto const home = thread_shard();
             if (try_pop_shard(state->shards[home])) {
                 return Lease(state, maximum);
             }
 
+            // Reserve one permit globally so no unpublished spare tokens can cause
+            // another worker to see false exhaustion below cap.
             auto cur = state->counts.load(std::memory_order_acquire);
             while ((cur & State::kClosingBit) == 0 && (cur & State::kUsedMask) < cap) {
-                auto const avail = cap - (cur & State::kUsedMask);
-                bool const disabled = state->sharding_disabled.load(std::memory_order_acquire);
-                auto const want = disabled
-                    ? std::uint64_t{1}
-                    : std::clamp<std::uint64_t>(avail / 4, 1, State::kBatchSize);
-                if (want > 1) {
-                    state->in_flight_refills.fetch_add(1, std::memory_order_acq_rel);
-                    bool const ok = state->counts.compare_exchange_weak(
-                        cur, cur + want, std::memory_order_acq_rel, std::memory_order_acquire);
-                    if (ok) {
-                        auto const extra = static_cast<std::uint32_t>(want - 1);
-                        if (!try_push_shard(state->shards[home], extra)) {
-                            state->counts.fetch_sub(extra, std::memory_order_acq_rel);
-                        }
-                        state->in_flight_refills.fetch_sub(1, std::memory_order_release);
-                        return Lease(state, maximum);
-                    }
-                    state->in_flight_refills.fetch_sub(1, std::memory_order_release);
-                    continue;
-                }
                 if (state->counts.compare_exchange_weak(
                         cur, cur + 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
                     return Lease(state, maximum);
@@ -225,35 +194,26 @@ namespace relay {
             }
 
             if ((cur & State::kClosingBit) == 0) {
-                // Global reserved reached cap; steal a cached token from another shard before rejecting.
-                for (int attempt = 0; attempt < 2; ++attempt) {
-                    for (std::size_t off = 0; off < State::kShards; ++off) {
-                        if (try_pop_shard(state->shards[(home + off) & (State::kShards - 1)])) {
-                            return Lease(state, maximum);
-                        }
+                // Global reserved reached cap; steal a cached token from any shard before rejecting.
+                for (std::size_t off = 0; off < State::kShards; ++off) {
+                    if (try_pop_shard(state->shards[(home + off) & (State::kShards - 1)])) {
+                        return Lease(state, maximum);
                     }
-                    cur = state->counts.load(std::memory_order_acquire);
-                    while ((cur & State::kUsedMask) < cap) {
-                        if (state->counts.compare_exchange_weak(
-                                cur, cur + 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                            return Lease(state, maximum);
-                        }
-                    }
-                    if (state->in_flight_refills.load(std::memory_order_acquire) == 0) break;
-                    std::this_thread::yield();
                 }
-                return {};
             }
         }
 
-        auto cur = state->counts.load(std::memory_order_acquire);
-        while ((cur & State::kUsedMask) < cap) {
-            if (state->counts.compare_exchange_weak(
-                    cur, cur + 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
-                return Lease(state, maximum);
+        for (;;) {
+            auto cur = state->counts.load(std::memory_order_acquire);
+            while ((cur & State::kUsedMask) < cap) {
+                if (state->counts.compare_exchange_weak(
+                        cur, cur + 1, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                    return Lease(state, maximum);
+                }
             }
+            if (state->disable_state.load(std::memory_order_acquire) != 1) return {};
+            std::this_thread::yield();
         }
-        return {};
     }
 
     auto SessionQuota::Lease::release() noexcept -> void {

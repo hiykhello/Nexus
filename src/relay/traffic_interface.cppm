@@ -97,6 +97,7 @@ namespace relay {
         std::vector<std::shared_ptr<TrafficRegistry>> children_;
         TrafficBytes finished_;
         std::uint64_t next_id_ = 1;
+        std::uint64_t topology_epoch_ = 0;
     };
 
     export class TrafficRegistration {

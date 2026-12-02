@@ -1,13 +1,4 @@
 // Multi-worker single-acceptor IOCP-style handoff + QUIC child TrafficRegistry unit tests.
-#if !defined(_WIN32)
-#include <arpa/inet.h>
-#include <cerrno>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#endif
-
 #include <boost/capy/buffers.hpp>
 #include <boost/capy/ex/run_async.hpp>
 #include <boost/capy/task.hpp>
@@ -16,6 +7,7 @@
 #include <boost/corosio/endpoint.hpp>
 #include <boost/corosio/io_context.hpp>
 #include <boost/corosio/ipv4_address.hpp>
+#include <boost/corosio/tcp_acceptor.hpp>
 #include <boost/corosio/tcp_socket.hpp>
 
 import std;
@@ -46,7 +38,6 @@ namespace {
         return {reinterpret_cast<std::uint8_t const*>(s.data()), s.size()};
     }
 
-#if !defined(_WIN32)
     auto count_open_fds() -> std::size_t {
 #if defined(__linux__)
         return static_cast<std::size_t>(std::ranges::distance(
@@ -57,50 +48,56 @@ namespace {
     }
 
     struct EchoTarget {
-        int listen_fd = -1;
+        io::io_context ctx;
+        io::tcp_acceptor acceptor{ctx};
         std::uint16_t port = 0;
-        std::atomic_bool stop{false};
         bool stall = false;
+        std::atomic_bool stopping{false};
+        std::vector<io::tcp_socket*> active_clients;
         std::thread worker;
 
         explicit EchoTarget(bool stall_mode = false) : stall(stall_mode) {
-            listen_fd = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-            require(listen_fd >= 0, "echo target socket");
-            int one = 1; (void)::setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-            sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            require(::bind(listen_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0, "echo bind");
-            socklen_t len = sizeof(addr);
-            require(::getsockname(listen_fd, reinterpret_cast<sockaddr*>(&addr), &len) == 0, "echo getsockname");
-            port = ntohs(addr.sin_port);
-            require(::listen(listen_fd, 256) == 0, "echo listen");
-            worker = std::thread([this] { run(); });
+            require(!acceptor.open(io::family::v4), "echo open");
+            require(!acceptor.bind({io::ipv4_address::loopback(), 0}), "echo bind");
+            port = acceptor.local_endpoint().port();
+            require(port != 0 && !acceptor.listen(256), "echo listen");
+            capy::run_async(ctx.get_executor(), [] {}, [](std::exception_ptr) noexcept {})(accept_loop());
+            worker = std::thread([this] { (void)ctx.run(); });
         }
-        void run() {
-            std::vector<int> clients; std::vector<pollfd> pfds; std::array<std::uint8_t, 4096> buf{};
-            while (!stop.load(std::memory_order_acquire)) {
-                pfds.clear(); pfds.push_back({listen_fd, POLLIN, 0});
-                for (int fd : clients) pfds.push_back({fd, POLLIN, 0});
-                if (::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), 10) <= 0) continue;
-                if (pfds[0].revents & POLLIN) {
-                    for (int c = ::accept4(listen_fd, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC); c >= 0;
-                         c = ::accept4(listen_fd, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC)) clients.push_back(c);
-                }
-                for (std::size_t i = clients.size(); i > 0; --i) {
-                    if (i >= pfds.size() || !(pfds[i].revents & (POLLIN | POLLHUP | POLLERR))) continue;
-                    int fd = clients[i - 1]; auto n = ::recv(fd, buf.data(), buf.size(), 0);
-                    if (n <= 0) { ::close(fd); clients[i - 1] = clients.back(); clients.pop_back(); continue; }
-                    if (stall) continue;
-                    for (std::size_t off = 0; off < static_cast<std::size_t>(n); ) {
-                        auto w = ::send(fd, buf.data() + off, static_cast<std::size_t>(n) - off, MSG_NOSIGNAL);
-                        if (w > 0) { off += static_cast<std::size_t>(w); continue; }
-                        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) continue;
-                        ::close(fd); clients[i - 1] = clients.back(); clients.pop_back(); break;
-                    }
+        auto handle_client(io::tcp_socket sock) -> capy::task<> {
+            struct Guard { EchoTarget* self; io::tcp_socket* s; ~Guard() { std::erase(self->active_clients, s); s->close(); } };
+            active_clients.push_back(&sock);
+            Guard guard{this, &sock};
+            std::array<std::uint8_t, 4096> buf{};
+            while (!stopping.load(std::memory_order_acquire)) {
+                auto [ec, n] = co_await sock.read_some(capy::mutable_buffer(buf.data(), buf.size()));
+                if (ec || n == 0) break;
+                if (stall) continue;
+                for (std::size_t off = 0; off < n; ) {
+                    auto [wec, w] = co_await sock.write_some(capy::const_buffer(buf.data() + off, n - off));
+                    if (wec || w == 0) co_return;
+                    off += w;
                 }
             }
-            for (int fd : clients) ::close(fd);
         }
-        ~EchoTarget() { stop.store(true, std::memory_order_release); if (worker.joinable()) worker.join(); if (listen_fd >= 0) ::close(listen_fd); }
+        auto accept_loop() -> capy::task<> {
+            while (!stopping.load(std::memory_order_acquire)) {
+                auto [ec, sock] = co_await acceptor.accept();
+                if (ec || stopping.load(std::memory_order_acquire)) break;
+                capy::run_async(ctx.get_executor(), [] {}, [](std::exception_ptr) noexcept {})(handle_client(std::move(sock)));
+            }
+        }
+        ~EchoTarget() {
+            stopping.store(true, std::memory_order_release);
+            capy::run_async(ctx.get_executor(), [] {}, [](std::exception_ptr) noexcept {})(
+                [](EchoTarget* self) -> capy::task<> {
+                    self->acceptor.close();
+                    auto copy = self->active_clients;
+                    for (auto* s : copy) s->close();
+                    co_return;
+                }(this));
+            if (worker.joinable()) worker.join();
+        }
     };
 
     auto write_all(io::tcp_socket& sock, std::span<std::uint8_t const> data) -> capy::task<bool> {
@@ -164,6 +161,17 @@ namespace {
         co_return rx == payload;
     }
 
+    auto open_socks5_hold(io::io_context& ctx, std::uint16_t proxy_port, std::uint16_t stall_port) -> capy::task<std::optional<io::tcp_socket>> {
+        io::tcp_socket s(ctx);
+        if (auto [ce] = co_await s.connect({io::ipv4_address::loopback(), proxy_port}); ce) co_return std::nullopt;
+        std::array<std::uint8_t, 3> g{5, 1, 0}; std::array<std::uint8_t, 2> gr{};
+        std::array<std::uint8_t, 10> r{5, 1, 0, 1, 127, 0, 0, 1, static_cast<std::uint8_t>(stall_port >> 8), static_cast<std::uint8_t>(stall_port & 0xff)}, rp{};
+        if (!co_await write_all(s, g) || !co_await read_exact(s, gr) || gr != std::array<std::uint8_t, 2>{5, 0} ||
+            !co_await write_all(s, r) || !co_await read_exact(s, rp) || rp[0] != 5 || rp[1] != 0 ||
+            !co_await write_all(s, as_u8("ping"))) co_return std::nullopt;
+        co_return std::move(s);
+    }
+
     auto test_tcp_handoff_120_concurrent(EchoTarget& echo, EchoTarget& stall) -> void {
         relay::Server server;
         require(server.set_session_limit(256) && server.enable_traffic_stats(64), "handoff limits & traffic stats");
@@ -171,7 +179,6 @@ namespace {
         auto port = server.start(0, relay::Inbound::mixed, 4);
         require(port.has_value() && *port != 0, "handoff 4-worker mixed start");
 
-        // 120 concurrent mixed (60 SOCKS5 + 60 HTTP CONNECT) echo connections across all 4 workers.
         constexpr std::size_t kTotal = 120, kPayloadBytes = 256;
         std::string const payload(kPayloadBytes, 'H');
         io::io_context cctx;
@@ -184,30 +191,31 @@ namespace {
         }
         (void)cctx.run();
         require(passed.load() == kTotal, "all 120 concurrent SOCKS5+HTTP handoff echo connections passed");
+        for (auto dl = Clock::now() + 2s; !server.traffic_snapshot().active.empty() && Clock::now() < dl; ) std::this_thread::sleep_for(5ms);
+        require(server.traffic_snapshot().active.empty(), "batch-1 traffic rows cleared before hold phase");
 
-        // Keep 8 active sessions across all 4 workers: verify TrafficRegistry snapshot, close-by-ID, and close_group_sessions.
         cctx.restart();
         std::vector<io::tcp_socket> held; held.reserve(8);
         bool vis_ok = false;
         auto hold_task = [&]() -> capy::task<> {
             for (int i = 0; i < 8; ++i) {
-                io::tcp_socket s(cctx);
-                auto [ce] = co_await s.connect({io::ipv4_address::loopback(), *port});
-                require(!ce, "hold connect");
-                std::array<std::uint8_t, 3> g{5, 1, 0}; std::array<std::uint8_t, 2> gr{};
-                std::array<std::uint8_t, 10> r{5, 1, 0, 1, 127, 0, 0, 1, static_cast<std::uint8_t>(stall.port >> 8), static_cast<std::uint8_t>(stall.port & 0xff)};
-                std::array<std::uint8_t, 10> rp{};
-                require(co_await write_all(s, g) && co_await read_exact(s, gr) &&
-                    co_await write_all(s, r) && co_await read_exact(s, rp) && rp[1] == 0 &&
-                    co_await write_all(s, as_u8("ping")), "hold socks5 handshake");
-                held.push_back(std::move(s));
+                auto s = co_await open_socks5_hold(cctx, *port, stall.port);
+                require(s.has_value(), "hold socks5 handshake"); held.push_back(std::move(*s));
             }
             relay::TrafficSnapshot snap;
-            for (int i = 0; i < 50 && (snap = server.traffic_snapshot()).active.size() < 8; ++i) (void)co_await io::delay(10ms);
-            require(snap.active.size() >= 8, "all 8 active handoff sessions visible in parent traffic_snapshot");
-            require(server.request_traffic_close(snap.active.front().id) == relay::TrafficCloseRequest::queued, "handoff close-by-id queued");
-            for (int i = 0; i < 60 && server.traffic_snapshot().active.size() >= 8; ++i) (void)co_await io::delay(20ms);
-            require(server.traffic_snapshot().active.size() == 7, "handoff close-by-id closed one session");
+            for (int i = 0; i < 60 && (snap = server.traffic_snapshot()).active.size() < 8; ++i) (void)co_await io::delay(10ms);
+            require(snap.active.size() == 8 && std::ranges::all_of(snap.active, [&](auto const& r) { return r.destination_port == stall.port; }),
+                "exact 8 held handoff sessions visible in parent traffic_snapshot");
+            std::uint64_t const target_id = snap.active.front().id;
+            std::vector<std::uint64_t> remaining_ids;
+            for (std::size_t i = 1; i < snap.active.size(); ++i) remaining_ids.push_back(snap.active[i].id);
+            require(server.request_traffic_close(target_id) == relay::TrafficCloseRequest::queued, "handoff close-by-id queued");
+            for (int i = 0; i < 60 && (snap = server.traffic_snapshot()).active.size() > 7; ++i) (void)co_await io::delay(20ms);
+            bool const target_gone = std::ranges::none_of(snap.active, [&](auto const& r) { return r.id == target_id; });
+            bool const others_present = std::ranges::all_of(remaining_ids, [&](std::uint64_t id) {
+                return std::ranges::any_of(snap.active, [&](auto const& r) { return r.id == id; });
+            });
+            require(snap.active.size() == 7 && target_gone && others_present, "handoff close-by-id closed exact target session");
             require(server.close_group_sessions("", std::size_t{0}) == 7, "handoff close_group_sessions closed remaining 7");
             for (int i = 0; i < 60 && !server.traffic_snapshot().active.empty(); ++i) (void)co_await io::delay(20ms);
             vis_ok = server.traffic_snapshot().active.empty();
@@ -233,6 +241,38 @@ namespace {
             "post-stop detach_child folded upload & download bytes preserved");
         std::println("  [tcp-handoff-120] 4-worker single-acceptor ({}/{}/{}/{}) + TrafficRegistry fold PASSED",
             counts[0], counts[1], counts[2], counts[3]);
+    }
+
+    auto test_tcp_handoff_quota_and_shedding(EchoTarget& stall) -> void {
+        relay::Server server;
+        auto shed = std::make_shared<std::atomic_bool>(false);
+        server.set_memory_shed(shed);
+        require(server.set_session_limit(4) && server.enable_traffic_stats(8), "quota/shed setup");
+        server.enable_single_acceptor_handoff_for_test(true);
+        auto port = server.start(0, relay::Inbound::socks5, 4);
+        require(port.has_value() && *port != 0, "quota/shed 4-worker start");
+        io::io_context ctx; bool ok = false;
+        auto run = [&]() -> capy::task<> {
+            std::vector<io::tcp_socket> held;
+            for (int i = 0; i < 4; ++i) { auto s = co_await open_socks5_hold(ctx, *port, stall.port); require(s.has_value(), "quota fill 4"); held.push_back(std::move(*s)); }
+            for (int i = 0; i < 40 && server.traffic_snapshot().active.size() < 4; ++i) (void)co_await io::delay(10ms);
+            require(server.traffic_snapshot().active.size() == 4, "4 active sessions saturating quota");
+            require(!(co_await open_socks5_hold(ctx, *port, stall.port)).has_value(), "5th connection rejected before queuing remote handoff");
+            for (auto& s : held) s.close();
+            held.clear();
+            for (int i = 0; i < 60 && !server.traffic_snapshot().active.empty(); ++i) (void)co_await io::delay(15ms);
+            require(server.traffic_snapshot().active.empty(), "quota drained after closing 4");
+            shed->store(true, std::memory_order_release);
+            require(!(co_await open_socks5_hold(ctx, *port, stall.port)).has_value(), "connection rejected under shedding_memory");
+            shed->store(false, std::memory_order_release);
+            auto recovered = co_await open_socks5_hold(ctx, *port, stall.port);
+            require(recovered.has_value(), "connection accepted after clearing shedding_memory");
+            recovered->close(); ok = true; ctx.stop();
+        };
+        capy::run_async(ctx.get_executor(), [] {}, [](std::exception_ptr) noexcept {})(run());
+        (void)ctx.run(); server.stop();
+        require(ok, "quota & memory shedding enforcement on handoff acceptor");
+        std::println("  [tcp-handoff-quota] acceptor pre-handoff quota + memory-shed gating PASSED");
     }
 
     auto test_tcp_handoff_stage_reload(EchoTarget& echo) -> void {
@@ -280,15 +320,19 @@ namespace {
             require(port.has_value() && *port != 0, "drain start");
             std::atomic_bool stop_hammer{false};
             std::thread hammer([&, p = *port] {
-                sockaddr_in addr{}; addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); addr.sin_port = htons(p);
-                for (int i = 0; i < 64 && !stop_hammer.load(std::memory_order_acquire); ++i) {
-                    int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-                    if (fd < 0) continue;
-                    if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
-                        std::array<std::uint8_t, 3> g{5, 1, 0}; (void)::send(fd, g.data(), g.size(), MSG_NOSIGNAL);
+                io::io_context hctx;
+                auto run = [&]() -> capy::task<> {
+                    for (int i = 0; i < 64 && !stop_hammer.load(std::memory_order_acquire); ++i) {
+                        io::tcp_socket s(hctx);
+                        if (auto [ce] = co_await s.connect({io::ipv4_address::loopback(), p}); !ce) {
+                            std::array<std::uint8_t, 3> g{5, 1, 0};
+                            (void)co_await s.write_some(capy::const_buffer(g.data(), g.size()));
+                        }
+                        s.close();
                     }
-                    ::close(fd);
-                }
+                };
+                capy::run_async(hctx.get_executor(), [] {}, [](std::exception_ptr) noexcept {})(run());
+                (void)hctx.run();
             });
             std::this_thread::sleep_for(5ms);
             if (mode == 0) {
@@ -305,7 +349,7 @@ namespace {
         std::println("  [tcp-handoff-drain] mid-flight drain + abrupt stop zero fd leak ({} -> {}) PASSED", fds_before, fds_after);
     }
 
-#if defined(NEXUS_ENABLE_TUIC) && defined(NEXUS_ENABLE_HY2)
+#if !defined(_WIN32) && defined(NEXUS_ENABLE_TUIC) && defined(NEXUS_ENABLE_HY2)
     struct QuicFixture {
         std::filesystem::path dir; std::string cert_file, key_file, uuid_file, pass_file;
         QuicFixture() {
@@ -360,12 +404,13 @@ namespace {
                 std::string rx; std::array<std::uint8_t, 512> b{};
                 for (;;) { auto n = co_await (*ch_echo)->read(b); require(n.has_value(), "tuic echo read"); if (*n == 0) break; rx.append(reinterpret_cast<char const*>(b.data()), *n); }
                 require(rx == msg, "tuic echo match");
+                for (int i = 0; i < 60 && !parent.traffic_snapshot().active.empty(); ++i) (void)co_await io::delay(15ms);
                 auto ch1 = client.open_channel({tuic::AddressType::ipv4, {}, {127, 0, 0, 1}, stall.port});
                 auto ch2 = client.open_channel({tuic::AddressType::ipv4, {}, {127, 0, 0, 1}, stall.port});
                 require(ch1 && ch2 && co_await (*ch1)->send(as_u8("hold-1")) && co_await (*ch2)->send(as_u8("hold-2")), "tuic hold");
                 relay::TrafficSnapshot snap;
                 for (int i = 0; i < 50 && (snap = parent.traffic_snapshot()).active.size() < 2; ++i) (void)co_await io::delay(15ms);
-                require(snap.active.size() >= 2, "tuic child active visible");
+                require(snap.active.size() == 2, "tuic child active visible");
                 require(parent.request_traffic_close(snap.active[0].id) == relay::TrafficCloseRequest::queued, "tuic close id");
                 for (int i = 0; i < 60 && parent.traffic_snapshot().active.size() >= 2; ++i) (void)co_await io::delay(20ms);
                 require(parent.traffic_snapshot().active.size() == 1, "tuic close id closed first stream");
@@ -405,7 +450,7 @@ namespace {
                 client.driver().notify();
                 relay::TrafficSnapshot snap;
                 for (int i = 0; i < 60 && (snap = parent.traffic_snapshot()).active.size() < 2; ++i) (void)co_await io::delay(15ms);
-                require(snap.active.size() >= 2, "hy2 child active visible");
+                require(snap.active.size() == 2, "hy2 child active visible");
                 require(parent.request_traffic_close(snap.active[0].id) == relay::TrafficCloseRequest::queued, "hy2 close id");
                 for (int i = 0; i < 60 && parent.traffic_snapshot().active.size() >= 2; ++i) (void)co_await io::delay(20ms);
                 require(parent.traffic_snapshot().active.size() == 1, "hy2 close id closed first stream");
@@ -425,18 +470,16 @@ namespace {
         std::println("  [quic-child-traffic] {}-worker TuicHost & Hysteria2Host child TrafficRegistry + group close + fold PASSED", kQuicWorkers);
     }
 #endif
-#endif
 }
 
 int main() {
-#if !defined(_WIN32)
     EchoTarget echo(false), stall(true);
     test_tcp_handoff_120_concurrent(echo, stall);
+    test_tcp_handoff_quota_and_shedding(stall);
     test_tcp_handoff_stage_reload(echo);
     test_tcp_handoff_drain_and_fd_leaks();
-#if defined(NEXUS_ENABLE_TUIC) && defined(NEXUS_ENABLE_HY2)
+#if !defined(_WIN32) && defined(NEXUS_ENABLE_TUIC) && defined(NEXUS_ENABLE_HY2)
     test_quic_child_traffic_registries(echo, stall);
-#endif
 #endif
     std::println("multi_worker_handoff_unit: ALL PASSED");
     return 0;

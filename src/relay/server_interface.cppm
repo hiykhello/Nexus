@@ -131,9 +131,7 @@ export namespace relay {
         auto prepare_modern_h3_naive(config::NaiveInbound const&) -> std::expected<void, std::string>;
         auto prepare_modern_h3_http(config::HttpInbound const&, std::optional<Credentials> const&) -> std::expected<void, std::string>;
         auto start_modern_h3(io::endpoint) -> std::expected<std::uint16_t, std::error_code>;
-        auto drain_modern_h3() noexcept -> void;
-        auto stop_modern_h3() noexcept -> void;
-        auto modern_h3_drained() const noexcept -> bool;
+        auto drain_modern_h3() noexcept -> void; auto stop_modern_h3() noexcept -> void; auto modern_h3_drained() const noexcept -> bool;
 #endif
         DirectBufferPool direct_buffers;
         SplicePipePool splice_pipe_pool;
@@ -170,6 +168,8 @@ export namespace relay {
         std::vector<RetainedListener> retained_listeners;
         std::shared_ptr<TcpAdmission> admission;
         std::uint64_t listener_generation = 0;
+        bool retire_for_publish = false, accept_rearmed = false;
+        functional::move_only_function<void(bool, NativeSocketHandle) noexcept> retire_done;
 #ifdef NEXUS_TPROXY_UDP
         std::shared_ptr<TransparentUdp> transparent_udp;
         bool transparent_datagrams = false;
@@ -179,9 +179,7 @@ export namespace relay {
 #endif
         std::shared_ptr<FixedUdpInbound> fixed_udp_inbound;
         auto start_fixed_udp(io::endpoint) -> std::expected<std::uint16_t, std::error_code>;
-        auto poll_fixed_udp(Clock::time_point) -> void;
-        auto drain_fixed_udp() noexcept -> void;
-        auto stop_fixed_udp() noexcept -> void;
+        auto poll_fixed_udp(Clock::time_point) -> void; auto drain_fixed_udp() noexcept -> void; auto stop_fixed_udp() noexcept -> void;
         SessionQuota quota{64};
         std::shared_ptr<PrincipalPolicy const> principals;
         std::optional<SessionQuota> splice_pipes;
@@ -213,6 +211,7 @@ export namespace relay {
         std::atomic_bool stopping{false}, failed{false};
         bool force_single_acceptor_handoff = false, handoff_active = false;
         std::vector<Server*> handoff_targets; std::size_t handoff_rr = 0;
+        std::mutex handoff_mutex;
         std::atomic_bool worker_stop_requested{false}, handoff_closed{false};
         std::atomic<std::size_t> pending_handoffs{0}; std::atomic<std::uint64_t> dispatched_sessions{0};
         bool outbound_contexts_started = false;
@@ -238,14 +237,19 @@ export namespace relay {
         std::atomic<std::size_t> active_probes{0};
         dns::TlsQueryMaintenance dns_tls_maintenance;
         auto close_listener() noexcept -> void; auto retire_acceptor() noexcept -> void;
+        auto begin_quiesce_for_publish(functional::move_only_function<void(bool, NativeSocketHandle) noexcept>) noexcept -> void;
+        auto finish_retire_for_publish() noexcept -> void; auto adopt_staged_listener() noexcept -> bool;
+        auto revert_adopted_listener() noexcept -> void; auto rearm_after_failed_publish(NativeSocketHandle) noexcept -> void;
+        auto launch_accept_loop() -> void;
         auto probe_http(Session&, OutboundProbe&) -> capy::task<bool>;
         auto probe_https(Session&, OutboundProbe&) -> capy::task<bool>;
         auto probe_h2_ping(Session&, OutboundProbe&) -> capy::task<std::optional<std::uint32_t>>;
         auto run_probe(std::shared_ptr<OutboundProbe>) -> capy::task<>;
         auto accept_loop() -> capy::task<>; auto accept_unix() -> capy::task<>;
         auto ensure_detour_handle() -> std::shared_ptr<DetourHandle>; auto publish_detour(bool active) noexcept -> void;
-        auto dispatch_accepted(io::tcp_socket&& accepted) -> void; auto route_accepted(io::tcp_socket&& accepted) -> void;
-        auto accept_handed_off(NativeSocketHandle& fd) -> void;
+        auto dispatch_accepted(io::tcp_socket&& accepted, std::optional<SessionQuota::Lease> lease = {}) -> void;
+        auto route_accepted(io::tcp_socket&& accepted) -> void;
+        auto accept_handed_off(NativeSocketHandle& fd, SessionQuota::Lease&& lease) -> void;
         auto serve_session(std::unique_ptr<Session> session) -> capy::task<>;
         auto start_one(io::endpoint endpoint, Inbound inbound, bool reuse, NativeSocketHandle shared_fd = kInvalidSocket, bool threaded = false) -> std::expected<std::uint16_t, std::error_code>;
         auto start_handoff_worker(io::endpoint bound_ep, Inbound inbound, std::shared_ptr<TcpAdmission> gate, std::uint64_t generation) -> std::expected<void, std::error_code>;
@@ -257,9 +261,7 @@ export namespace relay {
         auto prepare_xhttp3(std::string_view, std::string_view, std::span<std::string const>,
             std::span<std::string const>, xhttp::Profile) -> std::expected<void, std::string>;
         auto start_xhttp3(io::endpoint) -> std::expected<std::uint16_t, std::error_code>;
-        auto drain_xhttp3() noexcept -> void;
-        auto stop_xhttp3() noexcept -> void;
-        auto xhttp3_drained() const noexcept -> bool;
+        auto drain_xhttp3() noexcept -> void; auto stop_xhttp3() noexcept -> void; auto xhttp3_drained() const noexcept -> bool;
 #endif
 #ifdef NEXUS_ENABLE_NAIVE
         std::unique_ptr<struct ModernHttp3Inbound, void(*)(ModernHttp3Inbound*)> modern_h3_inbound{

@@ -104,7 +104,7 @@ sources = [
     "dns_backend_group.cppm", "dns_routing.cppm", "dns_state.cppm",
     "session_quota.cppm", "principal_limits.cppm", "stream_relay.cppm",
     "types.cppm", "tunnel_facade.cppm", "route_interface.cppm", "traffic_interface.cppm", "relay_pool.cppm", "shadowsocks_users.cppm", "session_interface.cppm", "internal_decls.cppm", "server_interface.cppm", "relay.cppm",
-    "host.cppm", "relay.cpp", "listener_options.cppm", "tcp_listener_helpers.cppm", "tcp_listener.cpp", "tcp_handoff.cpp", "unix_listener.cpp", "fixed_udp_inbound.cpp", "server_runtime.cpp",
+    "host.cppm", "relay.cpp", "listener_options.cppm", "tcp_listener_helpers.cppm", "tcp_listener.cpp", "tcp_handoff.cpp", "fixed_udp_inbound.cpp", "server_runtime.cpp",
     "routing_context.cpp",
     "session_internal.cppm", "session_udp_types.cppm", "session_udp_alias_tunnel.cppm",
     "session_traffic.cpp", "session.cpp", "session_direct_relay.cpp", "session_http.cpp", "session_redirect.cpp",
@@ -114,6 +114,12 @@ sources = [
     "probe_h2_wire.cppm", "tcp_proxy_udp.cppm", "tcp_proxy_handshake.cppm", "tcp_proxy_impl.cppm",
     "probe_h2.cpp", "tcp_proxy.cpp", "http_forward.cpp", "trojan_api.cpp", "anytls_api.cpp", "hysteria2_outbound_api.cpp", "snell_api.cpp", "shadowtls_api.cpp", "tuic_api.cpp", "masque_outbound_api.cpp", "wireguard_api.cpp", "ssh_api.cpp", "naive_api.cpp", "openvpn_api.cpp", "openconnect_api.cpp", "tor_api.cpp", "outbound_context.cpp", "mux_outbound.cpp",
 ]
+
+[target.'cfg(not(os = "windows"))'.build]
+sources = ["unix_listener.cpp"]
+
+[target.'cfg(os = "windows")'.build]
+sources = ["unix_listener_stub.cpp"]
 
 [target.'cfg(os = "linux")'.build]
 sources = ["session_splice_linux.cpp", "socket_uid_linux.cpp", "process_owner_linux.cpp"]

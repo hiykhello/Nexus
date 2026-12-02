@@ -89,16 +89,22 @@ namespace relay {
             catch (...) { detour_target.reset(); detour_enabled = false; }
         } else { detour_target.reset(); detour_enabled = false; }
     }
-    auto Server::dispatch_accepted(io::tcp_socket&& accepted) -> void {
+    auto Server::dispatch_accepted(io::tcp_socket&& accepted, std::optional<SessionQuota::Lease> pre_lease) -> void {
         if (shedding_memory()) return;
         if (detour_enabled) {
             if (auto handle = detour_target.lock()) {
                 std::unique_lock lk(handle->mu);
                 if (!handle->active || !handle->server) return;
-                if (handle->io == &context) { auto* srv = handle->server; lk.unlock(); srv->dispatch_accepted(std::move(accepted)); return; }
+                if (handle->io == &context) {
+                    auto* srv = handle->server; lk.unlock();
+                    pre_lease.reset();
+                    srv->dispatch_accepted(std::move(accepted));
+                    return;
+                }
                 auto ep = handle->ep; lk.unlock();
                 if (!ep.port()) return;
-                auto lease = quota.try_acquire(); if (!lease) return;
+                auto lease = pre_lease ? std::move(pre_lease) : quota.try_acquire();
+                if (!lease) return;
                 auto session = std::make_unique<Session>(context); session->client = std::move(accepted);
                 attach_session(*session, std::move(*lease));
                 auto run = [](std::unique_ptr<Session> s, io::endpoint t) -> capy::task<> {
@@ -110,7 +116,7 @@ namespace relay {
             }
             return;
         }
-        auto lease = quota.try_acquire();
+        auto lease = pre_lease ? std::move(pre_lease) : quota.try_acquire();
         if (!lease) return;
         dispatched_sessions.fetch_add(1, std::memory_order_relaxed);
         auto session = std::make_unique<Session>(context); session->client = std::move(accepted);
@@ -161,18 +167,18 @@ namespace relay {
         if (admission) {
             while (accepting) {
                 auto published = admission->generation.load(std::memory_order_acquire);
-                if (published > listener_generation) { cleanup(); accepting = false; co_return; }
+                if (published > listener_generation) { accepting = false; break; }
                 if (published == listener_generation) break;
                 auto [delay_error] = co_await io::delay(1ms);
-                if (delay_error) { if (accepting) { record_failure({FailureKind::accept, delay_error}); running = false; publish_detour(false); } cleanup(); accepting = false; co_return; }
-            }
-            if (!accepting) { cleanup(); co_return; }
-            if (auto fd = staged_listener.release(); is_valid_native_socket(fd)) {
-                if (auto error = listener->assign(fd)) {
-                    close_native_socket(fd);
-                    if (accepting) { record_failure({FailureKind::accept, error}); running = false; publish_detour(false); }
-                    cleanup(); accepting = false; co_return;
+                if (delay_error) {
+                    if (accepting) { record_failure({FailureKind::accept, delay_error}); running = false; publish_detour(false); }
+                    accepting = false;
+                    break;
                 }
+            }
+            if (accepting && !adopt_staged_listener()) {
+                record_failure({FailureKind::accept, std::make_error_code(std::errc::invalid_argument)});
+                running = false; publish_detour(false); accepting = false;
             }
         }
         while (accepting) {
@@ -182,6 +188,7 @@ namespace relay {
                 if (!admission || admission->generation.load(std::memory_order_acquire) == listener_generation) route_accepted(std::move(accepted));
                 continue;
             }
+            if (std::exchange(accept_rearmed, false) && accepting) continue;
             if (!accepting) break;
             if (transient_accept_error(error)) {
                 auto [delay_error] = co_await io::delay(10ms);
@@ -192,8 +199,23 @@ namespace relay {
             if (error) { if (running) record_failure({FailureKind::accept, error}); break; }
         }
         cleanup();
+        if (retire_for_publish) { finish_retire_for_publish(); co_return; }
         if (accepting) { running = false; publish_detour(false); if (listener) listener->close(); }
         accepting = false;
+    }
+
+    auto Server::launch_accept_loop() -> void {
+        accepting = true; accept_task_active = true;
+        try {
+            capy::run_async(this->context.get_executor(), [state=this]() noexcept { state->accept_task_active=false; },
+                [state=this](std::exception_ptr) noexcept {
+                try { state->record_failure({FailureKind::accept_task,{}}); } catch (...) {}
+                state->running=false; state->publish_detour(false); state->accepting=false; state->accept_task_active=false; state->close_listener();
+                if (auto cb = std::exchange(state->retire_done, nullptr)) cb(false, kInvalidSocket);
+            })(this->accept_loop());
+        } catch (...) {
+            accepting=false; accept_task_active=false; throw;
+        }
     }
 
     auto Server::enable_transparent_udp() noexcept -> bool {
@@ -297,6 +319,10 @@ namespace relay {
                 if (!dup) return std::unexpected(dup.error());
                 socket.fd=*dup;
             } else {
+#if defined(_WIN32)
+                if (!dissociate_native_socket(listener->native_handle()))
+                    return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
+#endif
                 auto [error,fd]=listener->release();
                 if (error) return std::unexpected(error);
                 socket.fd=fd;
@@ -312,16 +338,12 @@ namespace relay {
         }
 #endif
         this->running = true; publish_detour(true);
-        sessions.reserve(64); accepting = true; accept_task_active = true;
+        sessions.reserve(64);
         try {
 #ifdef NEXUS_TEST_START_THROW
             nexus_test_start_throw();
 #endif
-            capy::run_async(this->context.get_executor(), [state=this]() noexcept { state->accept_task_active=false; },
-                [state=this](std::exception_ptr) noexcept {
-                try { state->record_failure({FailureKind::accept_task,{}}); } catch (...) {}
-                state->running=false; state->publish_detour(false); state->accepting=false; state->accept_task_active=false; state->close_listener();
-            })(this->accept_loop());
+            launch_accept_loop();
         } catch (...) {
             this->running=false; publish_detour(false); accepting=false; accept_task_active=false; close_listener(); throw;
         }
@@ -416,7 +438,8 @@ namespace relay {
             if (result && admission) {
                 auto dup=duplicate_native_socket(worker.staged_listener.fd);
                 if (!dup) return std::unexpected(dup.error());
-                retained_listeners.emplace_back(*dup);
+                RetainedListener retained(*dup);
+                retained_listeners.push_back(std::move(retained));
             }
             return result;
         };

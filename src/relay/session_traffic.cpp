@@ -1,8 +1,19 @@
 // Connection endpoint inspection, protocol naming, and TrafficRegistry implementation.
 module;
 #include <cstring>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <netinet/in.h>
 #include <sys/socket.h>
+#endif
 
 module relay;
 import std;
@@ -58,11 +69,24 @@ namespace relay {
             }
         }
 
-        auto accepted_endpoint(io::tcp_socket const& socket,
-            int (*lookup)(int, sockaddr*, socklen_t*)) noexcept -> io::endpoint {
+        auto accepted_endpoint(io::tcp_socket const& socket, bool peer_name) noexcept -> io::endpoint {
             sockaddr_storage storage{};
+#if defined(_WIN32)
+            auto const raw = static_cast<SOCKET>(socket.native_handle());
+            if (raw == INVALID_SOCKET) return {};
+            int size = static_cast<int>(sizeof(storage));
+            int const rc = peer_name
+                ? ::getpeername(raw, reinterpret_cast<sockaddr*>(&storage), &size)
+                : ::getsockname(raw, reinterpret_cast<sockaddr*>(&storage), &size);
+#else
+            auto const raw = socket.native_handle();
+            if (raw < 0) return {};
             socklen_t size = sizeof(storage);
-            if (lookup(socket.native_handle(), reinterpret_cast<sockaddr*>(&storage), &size) < 0) return {};
+            int const rc = peer_name
+                ? ::getpeername(raw, reinterpret_cast<sockaddr*>(&storage), &size)
+                : ::getsockname(raw, reinterpret_cast<sockaddr*>(&storage), &size);
+#endif
+            if (rc != 0) return {};
             if (storage.ss_family == AF_INET) {
                 auto const& peer = *reinterpret_cast<sockaddr_in const*>(&storage);
                 io::ipv4_address::bytes_type bytes;
@@ -98,13 +122,13 @@ namespace relay {
     }
 
     auto accepted_local(io::tcp_socket const& socket) noexcept -> io::endpoint {
-        return accepted_endpoint(socket, ::getsockname);
+        return accepted_endpoint(socket, false);
     }
 
     auto accepted_peer(io::tcp_socket const& socket) noexcept -> io::endpoint {
         // Linux multishot accept can overwrite its shared sockaddr before
         // the corresponding CQE is dispatched. Read the accepted fd instead.
-        return accepted_endpoint(socket, ::getpeername);
+        return accepted_endpoint(socket, true);
     }
 
     auto traffic_protocol_name(TrafficProtocol protocol) noexcept -> std::string_view {
@@ -223,6 +247,7 @@ namespace relay {
         std::lock_guard lock(mutex_);
         if (std::ranges::any_of(children_, [&](auto const& c) { return c.get() == child.get(); })) return;
         children_.push_back(std::move(child));
+        ++topology_epoch_;
     }
 
     auto TrafficRegistry::detach_child(TrafficRegistry const* child) noexcept -> void {
@@ -232,40 +257,46 @@ namespace relay {
             std::lock_guard lock(mutex_);
             auto it = std::ranges::find_if(children_, [child](auto const& c) { return c.get() == child; });
             if (it == children_.end()) return;
-            removed = std::move(*it);
+            removed = *it;
+            {
+                std::lock_guard child_lock(removed->mutex_);
+                auto folded = std::exchange(removed->finished_, {});
+                finished_.upload += folded.upload; finished_.download += folded.download;
+            }
             children_.erase(it);
-        }
-        TrafficBytes folded{};
-        { std::lock_guard child_lock(removed->mutex_); folded = std::exchange(removed->finished_, {}); }
-        if (folded.upload || folded.download) {
-            std::lock_guard lock(mutex_);
-            finished_.upload += folded.upload; finished_.download += folded.download;
+            ++topology_epoch_;
         }
     }
 
     auto TrafficRegistry::snapshot() const -> TrafficSnapshot {
-        TrafficSnapshot result;
-        std::vector<std::shared_ptr<TrafficRegistry>> children;
-        {
-            std::lock_guard lock(mutex_);
-            result.active.reserve(active_.size());
-            result.bytes = finished_;
-            for (auto const* slot : active_) {
-                auto row = slot->connection;
-                row.path = slot->path.load(std::memory_order_relaxed);
-                row.bytes = slot->bytes();
-                result.bytes.upload += row.bytes.upload; result.bytes.download += row.bytes.download;
-                result.active.push_back(std::move(row));
+        for (;;) {
+            TrafficSnapshot result;
+            std::vector<std::shared_ptr<TrafficRegistry>> children;
+            std::uint64_t epoch = 0;
+            {
+                std::lock_guard lock(mutex_);
+                epoch = topology_epoch_;
+                result.active.reserve(active_.size());
+                result.bytes = finished_;
+                for (auto const* slot : active_) {
+                    auto row = slot->connection;
+                    row.path = slot->path.load(std::memory_order_relaxed);
+                    row.bytes = slot->bytes();
+                    result.bytes.upload += row.bytes.upload; result.bytes.download += row.bytes.download;
+                    result.active.push_back(std::move(row));
+                }
+                children = children_;
             }
-            children = children_;
+            if (children.empty()) return result;
+            for (auto const& child : children) {
+                auto part = child->snapshot();
+                result.bytes.upload += part.bytes.upload; result.bytes.download += part.bytes.download;
+                result.active.insert(result.active.end(),
+                    std::make_move_iterator(part.active.begin()), std::make_move_iterator(part.active.end()));
+            }
+            std::lock_guard lock(mutex_);
+            if (topology_epoch_ == epoch) return result;
         }
-        for (auto const& child : children) {
-            auto part = child->snapshot();
-            result.bytes.upload += part.bytes.upload; result.bytes.download += part.bytes.download;
-            result.active.insert(result.active.end(),
-                std::make_move_iterator(part.active.begin()), std::make_move_iterator(part.active.end()));
-        }
-        return result;
     }
 
     auto TrafficRegistry::request_close(std::uint64_t id) -> TrafficCloseRequest {
@@ -444,43 +475,20 @@ namespace relay {
     }
 
     auto Server::close_group_sessions(std::string_view group_tag, std::optional<std::size_t> outbound) -> std::size_t {
-        std::size_t closed = 0;
-        if (traffic) closed += traffic->close_group_sessions(group_tag, outbound);
+        std::size_t closed = traffic ? traffic->close_group_sessions(group_tag, outbound) : 0;
         if (workers.empty()) {
             if (closed > 0) process_traffic_closes();
             return closed;
         }
-        for (auto const& worker : workers) {
-            if (worker->traffic && worker->traffic != traffic && worker->parent_traffic != traffic)
-                closed += worker->traffic->close_group_sessions(group_tag, outbound);
-            worker->context.stop();
-        }
+        for (auto const& worker : workers) worker->context.stop();
         return closed;
     }
 
     auto Server::request_traffic_close(std::uint64_t id) -> TrafficCloseRequest {
-        if (!traffic) return TrafficCloseRequest::missing;
-        auto status = traffic->request_close(id);
-        if (status != TrafficCloseRequest::missing || workers.empty()) return status;
-        for (auto const& worker : workers) {
-            if (!worker->traffic || worker->traffic == traffic || worker->parent_traffic == traffic) continue;
-            status = worker->traffic->request_close(id);
-            if (status != TrafficCloseRequest::missing) return status;
-        }
-        return TrafficCloseRequest::missing;
+        return traffic ? traffic->request_close(id) : TrafficCloseRequest::missing;
     }
 
     auto Server::traffic_snapshot() const -> TrafficSnapshot {
-        if (!traffic) return {};
-        auto result = traffic->snapshot();
-        for (auto const& worker : workers) {
-            if (!worker->traffic || worker->traffic == traffic || worker->parent_traffic == traffic) continue;
-            auto part = worker->traffic->snapshot();
-            result.bytes.upload += part.bytes.upload;
-            result.bytes.download += part.bytes.download;
-            result.active.insert(result.active.end(),
-                std::make_move_iterator(part.active.begin()), std::make_move_iterator(part.active.end()));
-        }
-        return result;
+        return traffic ? traffic->snapshot() : TrafficSnapshot{};
     }
 }
