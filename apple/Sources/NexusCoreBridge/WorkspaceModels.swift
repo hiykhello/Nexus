@@ -19,7 +19,7 @@ public enum WorkspaceOutboundKind: String, Codable, Sendable, Equatable, Hashabl
 
     public static func fromWire(_ raw: String) -> WorkspaceOutboundKind {
         let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return normalized == "custom_kdl" || normalized == "custom_outbound" ? .customKdl : .protocol
+        return normalized == "custom_kdl" ? .customKdl : .protocol
     }
 
     public var badgeTitle: String {
@@ -110,7 +110,6 @@ public struct WorkspaceDocument: Codable, Sendable, Equatable {
     public static let canonicalProxyGroupId = "grp_proxy"
     public static let canonicalProxyGroupTag = "proxy"
     public static let syncBlobNameV2 = "nexus-workspace-v2.enc"
-    public static let syncBlobNameV1 = "nexus-workspace-v1.enc"
 
     public var schemaVersion: Int
     public var revision: Int64
@@ -172,11 +171,6 @@ public struct WorkspaceDocument: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let probe = try decoder.container(keyedBy: CodingKeys.self)
         let ver = try probe.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
-        if ver == 1 {
-            let v1 = try LegacyV1WorkspaceDocument(from: decoder)
-            self = WorkspaceV1Upgrader.upgrade(v1: v1, activeProfileId: "").workspace
-            return
-        }
         guard ver == Self.currentSchemaVersion else {
             throw WorkspaceSchemaError.unsupportedSchemaVersion(ver)
         }

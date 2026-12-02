@@ -6,7 +6,7 @@
 
 - `NexusCoreBridge`（跨 macOS / iOS 共享，Swift 6 严格并发）：
   - **统一 SQLite 3 (WAL) 本地客户端存储**（直连系统 `libsqlite3` / `import SQLite3`，零外部依赖）：
-    - `NexusClientDatabase`、`NexusClientDatabaseModels`、`NexusClientDatabaseSQLite`：实现跨平台 Schema v1（`PRAGMA user_version = 1`、WAL + `BEGIN DEFERRED` 快照读、垂直拆分 `profiles` + `profile_payloads` 级联删除 `ON DELETE CASCADE`、`subscriptions`、`routing_profiles`、`workspace_meta`（`sync_revision` / `active_routing_id`）、`node_telemetry`、`traffic_ledger`、`host_kv`），默认强制 `0600` 文件与 `-wal`/`-shm` 权限，提供 `shrinkMemory()`（`PRAGMA shrink_memory; PRAGMA wal_checkpoint(PASSIVE);`）与前向版本拒绝保护；
+    - `NexusClientDatabase`、`NexusClientDatabaseModels`、`NexusClientDatabaseSQLite`：实现跨平台 Schema v2（`PRAGMA user_version = 2`、WAL + `BEGIN DEFERRED` 快照读、垂直拆分 `outbounds` + `outbound_payloads` 级联删除 `ON DELETE CASCADE`、`groups`、`subscriptions`、`routing_schemes`、`raw_configs`、`workspace_meta`（`sync_revision` / `active_routing_scheme_id`）、`node_telemetry`、`traffic_ledger`、`host_kv`），默认强制 `0600` 文件与 `-wal`/`-shm` 权限，提供 `shrinkMemory()`（`PRAGMA shrink_memory; PRAGMA wal_checkpoint(PASSIVE);`）与版本不兼容拒绝保护；
     - `WorkspaceStore`、`HostConfigStore`、`TelemetryStore`：基于 `NexusClientDatabase` 的 Swift 6 `actor` 持久化封装，支持单飞初始化与并发去重；Core 保持完全无数据库依赖（DB-free），仅在组合与同步时交换标准 JSON/KDL 负载。
   - **Keychain 凭据隔离**：
     - `KeychainTokenStore` & `WebDavKeychainCredentials`：App Group 共享 Keychain 独占保存控制面 Bearer Token、WebDAV 密码与 E2EE 同步口令，绝不写入 SQLite 或可移植 Workspace JSON。

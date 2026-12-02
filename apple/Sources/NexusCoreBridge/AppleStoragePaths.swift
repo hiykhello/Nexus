@@ -1,8 +1,4 @@
 import Foundation
-import SQLite3
-#if canImport(Darwin)
-import Darwin
-#endif
 
 public enum ApplePathValidationError: Error, LocalizedError, Equatable, Sendable {
     case overridesDisallowedInSandbox
@@ -137,7 +133,6 @@ public struct AppleResolvedPaths: Sendable, Equatable {
 public enum AppleStoragePaths {
     public static let appGroupIdentifier = "group.org.nexus.apple"
     public static let macOSDesktopFolderName = "NexusDesktop"
-    public static let macOSLegacyFolderName = "Nexus"
     public static let macOSPrivilegedBinaryPath = "/Library/Application Support/NexusDesktop/bin/nexus"
     public static let macOSControlSocketPath = "/var/run/nexus-desktop/c.sock"
     public static let bootstrapFileName = "paths.json"
@@ -372,67 +367,6 @@ public enum AppleStoragePaths {
         guard isDir.boolValue, fileManager.isReadableFile(atPath: directory.path) else { return .unreadable }
         let dbPath = directory.appendingPathComponent(NexusClientDatabase.defaultFileName).path
         return fileManager.fileExists(atPath: dbPath) ? .hasExistingDatabase : .empty
-    }
-
-    /// One-time safe migration from legacy macOS `~/Library/Application Support/Nexus/nexus-client.db`
-    /// into `NexusDesktop/`, leaving standalone `nexus` CLI files untouched.
-    @discardableResult
-    public static func migrateLegacyMacOSDatabaseIfNeeded(
-        targetDataDir: URL,
-        legacyDataDir: URL? = nil,
-        fileManager: FileManager = .default
-    ) throws -> Bool {
-        let targetDB = targetDataDir.appendingPathComponent(NexusClientDatabase.defaultFileName)
-        if fileManager.fileExists(atPath: targetDB.path) { return false }
-
-        let legacyDir = legacyDataDir ?? fileManager.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/\(macOSLegacyFolderName)", isDirectory: true)
-        let legacyDB = legacyDir.appendingPathComponent(NexusClientDatabase.defaultFileName)
-        guard fileManager.fileExists(atPath: legacyDB.path) else { return false }
-        if let vals = try? legacyDB.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey]),
-           vals.isSymbolicLink == true || vals.isRegularFile != true {
-            return false
-        }
-
-        // Best-effort WAL checkpoint on legacy DB so copied file includes latest WAL frames.
-        var rawDB: OpaquePointer?
-        if sqlite3_open_v2(legacyDB.path, &rawDB, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let opened = rawDB {
-            _ = sqlite3_exec(opened, "PRAGMA wal_checkpoint(TRUNCATE);", nil, nil, nil)
-            sqlite3_close_v2(opened)
-        } else if let rawDB {
-            sqlite3_close_v2(rawDB)
-        }
-
-        try fileManager.createDirectory(at: targetDataDir, withIntermediateDirectories: true)
-        let bytes = try Data(contentsOf: legacyDB)
-        try WorkspaceStore.atomicWrite0600(data: bytes, to: targetDB)
-
-        // Copy GUI-owned secrets/ (0700 dir, 0600 regular non-symlink files).
-        let legacySecrets = legacyDir.appendingPathComponent("secrets", isDirectory: true)
-        let targetSecrets = targetDataDir.appendingPathComponent("secrets", isDirectory: true)
-        if let entries = try? fileManager.contentsOfDirectory(
-            at: legacySecrets,
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
-            options: [.skipsSubdirectoryDescendants]
-        ) {
-            try fileManager.createDirectory(at: targetSecrets, withIntermediateDirectories: true)
-            #if canImport(Darwin)
-            _ = Darwin.chmod(targetSecrets.path, mode_t(0o700))
-            #endif
-            for item in entries {
-                guard let vals = try? item.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-                      vals.isRegularFile == true,
-                      vals.isSymbolicLink != true
-                else { continue }
-                if let secBytes = try? Data(contentsOf: item) {
-                    try? WorkspaceStore.atomicWrite0600(
-                        data: secBytes,
-                        to: targetSecrets.appendingPathComponent(item.lastPathComponent)
-                    )
-                }
-            }
-        }
-        return true
     }
 
     public static func computeStorageBreakdown(

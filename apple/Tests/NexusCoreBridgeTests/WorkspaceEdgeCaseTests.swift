@@ -132,7 +132,6 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
             requestStop: {},
             requestReload: {},
             isRunning: { false },
-            upgradeWorkspace: { _, _ in (-2, #"{"ok":true,"workspace_json":"{}"}"#, "upgrade rc=-2") },
             refreshSubscription: { _, _, _, _, _ in (-2, #"{"ok":true,"workspace_json":"{}"}"#, "refresh rc=-2") },
             composeRawKdlOverride: { _, _, _, _, _ in (-2, #"{"ok":true,"kdl":""}"#, "raw rc=-2") },
             exportShare: { _, _ in (-2, #"{"ok":true,"uri":"nexus://share/v1/abc","exported_count":1,"warnings":[],"errors":[]}"#, "forced failure") },
@@ -151,12 +150,6 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
         }
         do {
             _ = try await bridge.importShare(workspace: ws, uri: "nexus://share/v1/abc")
-            XCTFail("Expected coreRejected")
-        } catch WorkspaceBridgeError.coreRejected(let code, _) {
-            XCTAssertEqual(code, -2)
-        }
-        do {
-            _ = try await bridge.upgradeWorkspace(workspaceJSON: "{}")
             XCTFail("Expected coreRejected")
         } catch WorkspaceBridgeError.coreRejected(let code, _) {
             XCTAssertEqual(code, -2)
@@ -188,11 +181,11 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
     }
 
     func testHostAndTelemetryTolerantDecodeAndUrlSanitization() throws {
-        // Minimal iOS v1 & v2 host.json without "desktop" block must decode cleanly and clamp max_emitted_outbounds.
-        let minimalIOS = Data(#"{"schema_version":1,"platform":"ios","max_emitted_outbounds":4000}"#.utf8)
+        // Minimal iOS v2 host.json without "desktop" block must decode cleanly and clamp max_emitted_outbounds.
+        let minimalIOS = Data(#"{"schema_version":2,"platform":"ios","max_emitted_outbounds":4000}"#.utf8)
         let iosHost = try JSONDecoder().decode(AppleHostConfig.self, from: minimalIOS)
         XCTAssertEqual(iosHost.platform, .iOS)
-        XCTAssertEqual(iosHost.schemaVersion, 1)
+        XCTAssertEqual(iosHost.schemaVersion, 2)
         XCTAssertEqual(iosHost.workers, 1)
         XCTAssertEqual(iosHost.maxEmittedOutbounds, 1024)
 
@@ -203,12 +196,14 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
         XCTAssertTrue(macHost.findProcess)
         XCTAssertEqual(macHost.maxEmittedOutbounds, 2048)
 
-        // Unsupported host schema_version (> 2) must throw.
+        // Unsupported host schema_version (1 or > 2) must throw.
+        let v1Host = Data(#"{"schema_version":1,"platform":"ios"}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(AppleHostConfig.self, from: v1Host))
         let badHost = Data(#"{"schema_version":3,"platform":"desktop-macos"}"#.utf8)
         XCTAssertThrowsError(try JSONDecoder().decode(AppleHostConfig.self, from: badHost))
 
-        // Partial legacy telemetry.json using "profiles" decodes tolerantly into v2 outbounds map.
-        let partialTel = Data(#"{"active_profile_id":"ob_42","profiles":{"ob_42":{"latency_ms":28}}}"#.utf8)
+        // Partial v2 telemetry JSON decodes cleanly with sensible defaults.
+        let partialTel = Data(#"{"active_profile_id":"ob_42","outbounds":{"ob_42":{"latency_ms":28}}}"#.utf8)
         let tel = try JSONDecoder().decode(TelemetryDocument.self, from: partialTel)
         XCTAssertEqual(tel.activeProfileId, "ob_42")
         XCTAssertEqual(tel.outboundMode, "rule")

@@ -31,7 +31,6 @@ public enum WebDavSyncError: Error, LocalizedError, Equatable, Sendable {
 public struct WebDavSyncConfig: Codable, Sendable, Equatable {
     public var endpointURL: String
     public var remoteFileName: String
-    public var fallbackRemoteFileName: String
     public var username: String
     public var deviceLabel: String
     public var lastSyncedETag: String
@@ -41,7 +40,6 @@ public struct WebDavSyncConfig: Codable, Sendable, Equatable {
         case username
         case endpointURL = "endpoint_url"
         case remoteFileName = "remote_file_name"
-        case fallbackRemoteFileName = "fallback_remote_file_name"
         case deviceLabel = "device_label"
         case lastSyncedETag = "last_synced_etag"
         case lastSyncedRevision = "last_synced_revision"
@@ -50,7 +48,6 @@ public struct WebDavSyncConfig: Codable, Sendable, Equatable {
     public init(
         endpointURL: String = "",
         remoteFileName: String = WorkspaceDocument.syncBlobNameV2,
-        fallbackRemoteFileName: String = WorkspaceDocument.syncBlobNameV1,
         username: String = "",
         deviceLabel: String = "Apple",
         lastSyncedETag: String = "",
@@ -58,7 +55,6 @@ public struct WebDavSyncConfig: Codable, Sendable, Equatable {
     ) {
         self.endpointURL = endpointURL
         self.remoteFileName = remoteFileName
-        self.fallbackRemoteFileName = fallbackRemoteFileName
         self.username = username
         self.deviceLabel = deviceLabel
         self.lastSyncedETag = lastSyncedETag
@@ -68,9 +64,7 @@ public struct WebDavSyncConfig: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.endpointURL = try c.decodeIfPresent(String.self, forKey: .endpointURL) ?? ""
-        let rawName = try c.decodeIfPresent(String.self, forKey: .remoteFileName) ?? WorkspaceDocument.syncBlobNameV2
-        self.remoteFileName = rawName == WorkspaceDocument.syncBlobNameV1 ? WorkspaceDocument.syncBlobNameV2 : rawName
-        self.fallbackRemoteFileName = try c.decodeIfPresent(String.self, forKey: .fallbackRemoteFileName) ?? WorkspaceDocument.syncBlobNameV1
+        self.remoteFileName = try c.decodeIfPresent(String.self, forKey: .remoteFileName) ?? WorkspaceDocument.syncBlobNameV2
         self.username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
         self.deviceLabel = try c.decodeIfPresent(String.self, forKey: .deviceLabel) ?? "Apple"
         self.lastSyncedETag = try c.decodeIfPresent(String.self, forKey: .lastSyncedETag) ?? ""
@@ -121,8 +115,7 @@ public enum WebDavSyncOutcome: Sendable, Equatable {
         revision: Int64,
         deviceLabel: String,
         etag: String,
-        backupURL: URL?,
-        usedLegacyFallback: Bool
+        backupURL: URL?
     )
     case conflict(remoteRevision: Int64, remoteDevice: String, remoteETag: String)
     case noRemoteSnapshot
@@ -144,7 +137,7 @@ private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate,
 }
 
 /// Swift 6 actor implementing strict-HTTPS, ETag- and revision-conflict-aware WebDAV E2EE sync.
-/// Writes `nexus-workspace-v2.enc`; on 404 falls back one-time to read `nexus-workspace-v1.enc` (leaving `v1.enc` untouched).
+/// Strictly reads and writes `nexus-workspace-v2.enc`.
 public actor WebDavSyncClient {
     private let ownedSession: URLSession?
     private let transport: WebDavTransport
@@ -337,36 +330,22 @@ public actor WebDavSyncClient {
         let (_, primaryURL) = try Self.resolveRemoteFileURL(config: config)
 
         let getReq = try Self.buildRequest(method: "GET", url: primaryURL, username: config.username, password: webDavPassword)
-        var (data, http) = try await transport(getReq)
-        var usedLegacyFallback = false
-
+        let (data, http) = try await transport(getReq)
         if http.statusCode == 404 {
-            let fallbackName = config.fallbackRemoteFileName.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !fallbackName.isEmpty && fallbackName != config.remoteFileName {
-                let (_, fallbackURL) = try Self.resolveRemoteFileURL(endpointURL: config.endpointURL, fileName: fallbackName)
-                let fallbackReq = try Self.buildRequest(method: "GET", url: fallbackURL, username: config.username, password: webDavPassword)
-                (data, http) = try await transport(fallbackReq)
-                if http.statusCode == 404 {
-                    return .noRemoteSnapshot
-                }
-                usedLegacyFallback = true
-            } else {
-                return .noRemoteSnapshot
-            }
+            return .noRemoteSnapshot
         }
         guard (200..<300).contains(http.statusCode) else {
             throw WebDavSyncError.httpStatus(http.statusCode, String(decoding: data, as: UTF8.self))
         }
 
-        let remoteETag = usedLegacyFallback ? "" : Self.extractETag(from: http)
+        let remoteETag = Self.extractETag(from: http)
         let envelopeJSON = String(decoding: data, as: UTF8.self)
         let meta = try WorkspaceSyncEnvelope.decode(from: envelopeJSON)
 
         if !forceOverwrite, let local = localWorkspace {
             let localAhead = local.revision > meta.revision
             let localEdited = local.revision > config.lastSyncedRevision
-            let remoteChangedByETag = !usedLegacyFallback
-                && !config.lastSyncedETag.isEmpty
+            let remoteChangedByETag = !config.lastSyncedETag.isEmpty
                 && !remoteETag.isEmpty
                 && remoteETag != config.lastSyncedETag
             let remoteChangedByRevision = config.lastSyncedRevision > 0 && meta.revision != config.lastSyncedRevision
@@ -396,8 +375,7 @@ public actor WebDavSyncClient {
             revision: opened.revision,
             deviceLabel: opened.deviceLabel.isEmpty ? meta.deviceLabel : opened.deviceLabel,
             etag: remoteETag,
-            backupURL: backupURL,
-            usedLegacyFallback: usedLegacyFallback
+            backupURL: backupURL
         )
     }
 

@@ -6,7 +6,6 @@ public enum NexusDatabaseError: Error, LocalizedError, Equatable, Sendable {
     case unsupportedSchemaVersion(Int32)
     case invalidUTF8
     case encodingFailed(String)
-    case backupFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -18,8 +17,6 @@ public enum NexusDatabaseError: Error, LocalizedError, Equatable, Sendable {
             return "Failed to convert database payload to UTF-8"
         case .encodingFailed(let detail):
             return "Database payload encoding failed: \(detail)"
-        case .backupFailed(let detail):
-            return "Database backup failed: \(detail)"
         }
     }
 }

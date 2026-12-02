@@ -3,8 +3,8 @@ import XCTest
 @testable import NexusCoreBridge
 
 /// Verifies standardized macOS vs iOS path isolation, fail-closed path override validation,
-/// one-time legacy macOS DB migration, storage accounting, and iOS NE scale fuse.
-final class ApplePathsAndMigrationTests: XCTestCase {
+/// storage accounting, safe clear-cache, and iOS NE scale fuse.
+final class ApplePathsAndStorageTests: XCTestCase {
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("nexus-apple-paths-\(UUID().uuidString)", isDirectory: true)
@@ -150,41 +150,24 @@ final class ApplePathsAndMigrationTests: XCTestCase {
         XCTAssertEqual(reloaded, validOverrides)
     }
 
-    func testOneTimeLegacyMacOSDatabaseMigrationAndSafeClearCache() throws {
+    func testStorageAccountingAndSafeClearCache() throws {
         let home = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: home) }
 
-        let legacyDir = home.appendingPathComponent("Library/Application Support/Nexus", isDirectory: true)
-        let legacySecrets = legacyDir.appendingPathComponent("secrets", isDirectory: true)
-        try FileManager.default.createDirectory(at: legacySecrets, withIntermediateDirectories: true)
-        let legacyDB = legacyDir.appendingPathComponent("nexus-client.db")
-        try Data("legacy-db-bytes".utf8).write(to: legacyDB)
-        try Data("secret-material".utf8).write(to: legacySecrets.appendingPathComponent("a.secret"))
-
         let resolved = AppleStoragePaths.resolve(platform: .desktopMacOS, isSandboxed: false, homeDirectory: home)
-        let migratedFirst = try AppleStoragePaths.migrateLegacyMacOSDatabaseIfNeeded(
-            targetDataDir: resolved.dataDir,
-            legacyDataDir: legacyDir
-        )
-        XCTAssertTrue(migratedFirst)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: resolved.databaseURL.path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: resolved.secretsDir.appendingPathComponent("a.secret").path))
-        // Legacy DB must remain untouched as a safe backup.
-        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyDB.path))
-
-        // Second call is a no-op once target exists.
-        let migratedSecond = try AppleStoragePaths.migrateLegacyMacOSDatabaseIfNeeded(
-            targetDataDir: resolved.dataDir,
-            legacyDataDir: legacyDir
-        )
-        XCTAssertFalse(migratedSecond)
-
-        // Storage usage & safe cache clearing.
+        try FileManager.default.createDirectory(at: resolved.dataDir, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: resolved.cacheDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: resolved.logDir, withIntermediateDirectories: true)
+
+        try Data("v2-db-payload".utf8).write(to: resolved.databaseURL)
         try Data(repeating: 0xAA, count: 4096).write(to: resolved.cacheDir.appendingPathComponent("ruleset.cache"))
+        try Data(repeating: 0xBB, count: 512).write(to: resolved.coreLogFile)
+
+        XCTAssertEqual(AppleStoragePaths.checkDataDirectoryState(at: resolved.dataDir), .hasExistingDatabase)
         let usageBefore = AppleStoragePaths.computeStorageBreakdown(paths: resolved)
         XCTAssertGreaterThanOrEqual(usageBefore.cacheBytes, 4096)
         XCTAssertGreaterThan(usageBefore.dataBytes, 0)
+        XCTAssertGreaterThanOrEqual(usageBefore.logsBytes, 512)
 
         let freedBytes = try AppleStoragePaths.clearCacheDirectory(paths: resolved)
         XCTAssertGreaterThanOrEqual(freedBytes, 4096)

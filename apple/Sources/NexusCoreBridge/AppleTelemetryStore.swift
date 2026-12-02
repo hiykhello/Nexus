@@ -39,7 +39,7 @@ public struct TelemetryDocument: Codable, Sendable, Equatable {
     public var outbounds: [String: OutboundTelemetryEntry]
 
     enum CodingKeys: String, CodingKey {
-        case outbounds, profiles
+        case outbounds
         case activeProfileId = "active_profile_id"
         case outboundMode = "outbound_mode"
         case unreadUnexpectedCrash = "unread_unexpected_crash"
@@ -71,11 +71,7 @@ public struct TelemetryDocument: Codable, Sendable, Equatable {
         self.unreadUnexpectedCrash = try c.decodeIfPresent(Bool.self, forKey: .unreadUnexpectedCrash) ?? false
         self.lastCrashTimestampMs = try c.decodeIfPresent(Int64.self, forKey: .lastCrashTimestampMs) ?? 0
         self.lastCrashReason = try c.decodeIfPresent(String.self, forKey: .lastCrashReason) ?? ""
-        if let v2 = try c.decodeIfPresent([String: OutboundTelemetryEntry].self, forKey: .outbounds) {
-            self.outbounds = v2
-        } else {
-            self.outbounds = try c.decodeIfPresent([String: OutboundTelemetryEntry].self, forKey: .profiles) ?? [:]
-        }
+        self.outbounds = try c.decodeIfPresent([String: OutboundTelemetryEntry].self, forKey: .outbounds) ?? [:]
     }
 
     public func encode(to encoder: Encoder) throws {

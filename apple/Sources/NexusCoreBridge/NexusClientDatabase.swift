@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 /// Swift 6 native SQLite 3 (WAL) unified client database implementing cross-platform Schema v2
-/// (`user_version = 2`) with atomic `1 -> 2` migration and `.v1.bak` backup.
+/// (`user_version = 2`). Initializes fresh v2 schema directly and fails closed on unsupported versions.
 public actor NexusClientDatabase {
     public static let schemaVersion: Int32 = 2
     public static let defaultFileName = "nexus-client.db"
@@ -358,9 +358,6 @@ public actor NexusClientDatabase {
         do {
             try SQLiteCore.executeRaw(ptr, sql: SQLiteSchemaV2.pragmasSQL)
             let currentVersion = try SQLiteCore.readInt32Pragma(ptr, sql: "PRAGMA user_version;")
-            if currentVersion > Self.schemaVersion {
-                throw NexusDatabaseError.unsupportedSchemaVersion(currentVersion)
-            }
             if currentVersion == 0 {
                 try SQLiteCore.executeRaw(ptr, sql: "BEGIN IMMEDIATE;")
                 do {
@@ -370,8 +367,8 @@ public actor NexusClientDatabase {
                     _ = sqlite3_exec(ptr, "ROLLBACK;", nil, nil, nil)
                     throw error
                 }
-            } else if currentVersion == 1 {
-                try SQLiteV1ToV2Migrator.migrate(ptr, dbURL: dbURL)
+            } else if currentVersion != Self.schemaVersion {
+                throw NexusDatabaseError.unsupportedSchemaVersion(currentVersion)
             }
             SQLiteCore.enforceFilePermissions0600(at: dbURL)
         } catch {

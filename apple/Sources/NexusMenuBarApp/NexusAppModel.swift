@@ -165,9 +165,6 @@ final class NexusAppModel {
         let bootstrapDir = AppleStoragePaths.bootstrapConfigDirectory()
         let loadedOverrides = AppleStoragePaths.loadOverrides(from: bootstrapDir)
         let paths = AppleStoragePaths.resolve(overrides: loadedOverrides)
-        #if os(macOS)
-        _ = try? AppleStoragePaths.migrateLegacyMacOSDatabaseIfNeeded(targetDataDir: paths.dataDir)
-        #endif
         let defaultURL = URL(string: "http://127.0.0.1:9090")!
         self.bootstrapConfigDir = bootstrapDir
         self.pathOverrides = loadedOverrides

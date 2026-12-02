@@ -220,7 +220,7 @@ public struct AppleDesktopHostSection: Codable, Sendable, Equatable {
     }
 }
 
-/// Layer 3 Apple local host adapter configuration (v2, accepts v1 on decode; NEVER synced).
+/// Layer 3 Apple local host adapter configuration (`schema_version = 2`; NEVER synced).
 /// Enforces iOS NE 50 MiB scale fuse (`max_emitted_outbounds = 512`, max `1024`) vs macOS (`2048`).
 public struct AppleHostConfig: Codable, Sendable, Equatable {
     public static let currentSchemaVersion = 2
@@ -325,7 +325,7 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let ver = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
-        guard ver == 1 || ver == Self.currentSchemaVersion else {
+        guard ver == Self.currentSchemaVersion else {
             throw WorkspaceSchemaError.unsupportedSchemaVersion(ver)
         }
         let decodedPlatform = try c.decodeIfPresent(AppleHostPlatform.self, forKey: .platform) ?? .desktopMacOS
@@ -383,6 +383,61 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
         try c.encode(Self.clampMaxEmittedOutbounds(maxEmittedOutbounds, platform: platform), forKey: .maxEmittedOutbounds)
         if !inbounds.isEmpty { try c.encode(inbounds, forKey: .inbounds) }
         try c.encode(desktop, forKey: .desktop)
+    }
+
+    /// Resolves canonical `inbounds[]` for Core composer (matching `src/provider/workspace_host.cpp`).
+    public func canonicalInbounds() -> [AppleHostInboundConfig] {
+        if !inbounds.isEmpty { return inbounds }
+        if platform == .iOS {
+            return [AppleHostInboundConfig(
+                tag: "tun-in", type: "tun", enabled: true, deviceMode: "bridge",
+                mtu: AppleTunnelProfile.maxSafeMtu, endpointIndependentNat: false
+            )]
+        }
+        var out: [AppleHostInboundConfig] = []
+        if desktop.enableMixed && !desktop.mixedListen.isEmpty {
+            out.append(AppleHostInboundConfig(
+                tag: "mixed-in", type: "mixed", enabled: true, listen: desktop.mixedListen,
+                allowLan: desktop.allowLan, username: desktop.lanUsername, password: desktop.lanPassword
+            ))
+        }
+        if desktop.enableHttp && !desktop.httpListen.isEmpty {
+            out.append(AppleHostInboundConfig(
+                tag: "http-in", type: "http", enabled: true, listen: desktop.httpListen,
+                allowLan: desktop.allowLan, username: desktop.lanUsername, password: desktop.lanPassword
+            ))
+        }
+        if desktop.enableSocks && !desktop.socksListen.isEmpty {
+            out.append(AppleHostInboundConfig(
+                tag: "socks-in", type: "socks5", enabled: true, listen: desktop.socksListen,
+                allowLan: desktop.allowLan, username: desktop.lanUsername, password: desktop.lanPassword
+            ))
+        }
+        if !desktop.enableSocks && !desktop.secondLocalListen.isEmpty {
+            out.append(AppleHostInboundConfig(tag: "local-in-2", type: "mixed", enabled: true, listen: desktop.secondLocalListen))
+        }
+        if !desktop.lanListen.isEmpty {
+            out.append(AppleHostInboundConfig(
+                tag: "lan-in", type: "mixed", enabled: true, listen: desktop.lanListen,
+                username: desktop.lanUsername, password: desktop.lanPassword
+            ))
+        }
+        if desktop.enableTun {
+            out.append(AppleHostInboundConfig(
+                tag: "tun-in", type: "tun", enabled: true, interfaceName: desktop.tunInterfaceName,
+                mtu: desktop.tunMtu, inet4Address: desktop.tunInet4, inet6Address: desktop.tunInet6,
+                autoRoute: desktop.tunAutoRoute, strictRoute: desktop.tunStrictRoute,
+                routeExcludePrivate: desktop.tunRouteExcludePrivate, routeExclude: desktop.tunRouteExclude
+            ))
+        }
+        return out
+    }
+
+    public func encodeCoreCanonicalJSON(pretty: Bool = false) throws -> String {
+        var copy = self
+        copy.schemaVersion = Self.currentSchemaVersion
+        copy.inbounds = canonicalInbounds()
+        return try copy.encodeCanonicalJSON(pretty: pretty)
     }
 
     public func encodeCanonicalJSON(pretty: Bool = true) throws -> String {

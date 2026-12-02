@@ -190,7 +190,7 @@ final class WorkspaceAndSyncTests: XCTestCase {
         XCTAssertEqual(SubscriptionInfoParser.sanitizeSafeURL("file" + ":///etc/passwd"), "")
     }
 
-    func testWorkspaceBridgeV2HooksAndWebDavV2WithV1Fallback() async throws {
+    func testWorkspaceBridgeV2HooksAndWebDavV2Sync() async throws {
         let fakeEnvelope = """
         {"format":"nexus-sync-v1","kdf":"scrypt","kdf_n":32768,"kdf_r":8,"kdf_p":1,"aead":"xchacha20-poly1305","salt_b64":"AAAA","nonce_b64":"BBBB","revision":5,"updated_at_ms":1700000005000,"device_label":"MacBook","plaintext_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","ciphertext_b64":"CCCC"}
         """
@@ -223,7 +223,7 @@ final class WorkspaceAndSyncTests: XCTestCase {
             },
             sealSync: { _, _, _ in
                 let esc = fakeEnvelope.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-                return (0, #"{"ok":true,"revision":5,"updated_at_ms":1700000005000,"blob_name":"nexus-workspace-v2.enc","fallback_blob_name":"nexus-workspace-v1.enc","envelope_sha256":"abcd","warnings":[],"errors":[],"envelope_json":"\#(esc)"}"#, "")
+                return (0, #"{"ok":true,"revision":5,"updated_at_ms":1700000005000,"blob_name":"nexus-workspace-v2.enc","envelope_sha256":"abcd","warnings":[],"errors":[],"envelope_json":"\#(esc)"}"#, "")
             },
             openSync: { _, _ in
                 let esc = pulledJSON.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
@@ -250,13 +250,8 @@ final class WorkspaceAndSyncTests: XCTestCase {
         XCTAssertTrue(rawComposed.ok)
         XCTAssertEqual(rawComposed.warnings.first, "untrusted=true,dns=true")
 
-        // Swift fallback upgradeWorkspace (hook == nil) upgrades v1 JSON cleanly.
-        let upgraded = try await bridge.upgradeWorkspace(workspaceJSON: #"{"schema_version":1,"revision":9,"profiles":[{"id":"p1","remarks":"N1","kind":"node","node":{"server":"1.1.1.1"}}]}"#)
-        XCTAssertTrue(upgraded.ok)
-        XCTAssertEqual(upgraded.sourceSchemaVersion, 1)
-        let upgradedDoc = try WorkspaceDocument.decodeCanonicalJSON(upgraded.workspaceJSON)
-        XCTAssertEqual(upgradedDoc.schemaVersion, 2)
-        XCTAssertEqual(upgradedDoc.revision, 9)
+        // Legacy schema_version=1 JSON must be rejected fail-closed.
+        XCTAssertThrowsError(try WorkspaceDocument.decodeCanonicalJSON(#"{"schema_version":1,"revision":9,"profiles":[]}"#))
 
         // Canonical subscription refresh hook.
         let refreshed = try await bridge.refreshSubscription(workspace: ws, subscriptionID: "sub_1", payload: "vless://...", format: "auto")
@@ -272,18 +267,17 @@ final class WorkspaceAndSyncTests: XCTestCase {
             XCTAssertEqual(id, "raw_1")
         }
 
-        // WebDAV v2 one-time fallback read from v1.enc leaving v1.enc untouched, then push creates v2.enc.
+        // WebDAV v2 strictly targets nexus-workspace-v2.enc (returns .noRemoteSnapshot on 404).
         let mockServer = MockWebDavServer()
         let dav = WebDavSyncClient { req in await mockServer.handle(req) }
         await mockServer.seed(path: "/nexus/nexus-workspace-v1.enc", json: fakeEnvelope, etag: "\"v1-etag\"")
 
         var cfg = WebDavSyncConfig(endpointURL: "http://127.0.0.1:8080/nexus/", username: "alice", deviceLabel: "MacBook")
         XCTAssertEqual(cfg.remoteFileName, "nexus-workspace-v2.enc")
-        XCTAssertEqual(cfg.fallbackRemoteFileName, "nexus-workspace-v1.enc")
 
         let backupDir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: backupDir) }
-        let legacyPull = try await dav.pullEncryptedWorkspace(
+        let missingPull = try await dav.pullEncryptedWorkspace(
             localWorkspace: ws,
             config: cfg,
             webDavPassword: "secret",
@@ -291,22 +285,11 @@ final class WorkspaceAndSyncTests: XCTestCase {
             bridge: bridge,
             backupDirectory: backupDir
         )
-        guard case .pulled(let restored, let rev, _, let etag, let backupURL, let usedLegacyFallback) = legacyPull else {
-            return XCTFail("Expected pulled via v1 fallback, got \(legacyPull)")
-        }
-        XCTAssertTrue(usedLegacyFallback)
-        XCTAssertEqual(rev, 5)
-        XCTAssertEqual(etag, "")
-        XCTAssertEqual(restored.outbounds.first?.name, "Pulled")
-        XCTAssertNotNil(backupURL)
-        let v1StillPresent = await mockServer.containsFile(path: "/nexus/nexus-workspace-v1.enc")
-        XCTAssertTrue(v1StillPresent)
+        XCTAssertEqual(missingPull, .noRemoteSnapshot)
 
-        // Subsequent push writes to v2.enc without deleting v1.enc.
-        cfg.lastSyncedETag = etag
-        cfg.lastSyncedRevision = rev
+        // Push writes strictly to nexus-workspace-v2.enc.
         let pushV2 = try await dav.pushEncryptedWorkspace(
-            workspace: restored,
+            workspace: pulledWS,
             config: cfg,
             webDavPassword: "secret",
             syncPassphrase: "correct horse",
@@ -318,8 +301,25 @@ final class WorkspaceAndSyncTests: XCTestCase {
         XCTAssertEqual(pushedRev, 5)
         XCTAssertFalse(pushedEtag.isEmpty)
         let hasV2 = await mockServer.containsFile(path: "/nexus/nexus-workspace-v2.enc")
-        let hasV1 = await mockServer.containsFile(path: "/nexus/nexus-workspace-v1.enc")
         XCTAssertTrue(hasV2)
-        XCTAssertTrue(hasV1)
+
+        // Pull reads nexus-workspace-v2.enc cleanly and writes a 0600 backup.
+        cfg.lastSyncedETag = pushedEtag
+        cfg.lastSyncedRevision = pushedRev
+        let pulledOutcome = try await dav.pullEncryptedWorkspace(
+            localWorkspace: ws,
+            config: cfg,
+            webDavPassword: "secret",
+            syncPassphrase: "correct horse",
+            bridge: bridge,
+            backupDirectory: backupDir
+        )
+        guard case .pulled(let restored, let rev, _, let etag, let backupURL) = pulledOutcome else {
+            return XCTFail("Expected pulled v2, got \(pulledOutcome)")
+        }
+        XCTAssertEqual(rev, 5)
+        XCTAssertEqual(etag, pushedEtag)
+        XCTAssertEqual(restored.outbounds.first?.name, "Pulled")
+        XCTAssertNotNil(backupURL)
     }
 }

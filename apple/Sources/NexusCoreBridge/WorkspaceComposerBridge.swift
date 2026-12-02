@@ -1,6 +1,6 @@
 import Foundation
 
-/// Swift 6 actor bridging Core C-ABI Workspace v2 composition, v1->v2 upgrade, canonical 5-tier
+/// Swift 6 actor bridging Core C-ABI Workspace v2 composition, canonical 5-tier
 /// subscription refresh, sandboxed `raw_kdl` `--host-override`, `nexus://share/v1/`, and E2EE sync.
 public actor WorkspaceComposerBridge {
     public static let shareURIPrefix = "nexus://share/v1/"
@@ -31,7 +31,7 @@ public actor WorkspaceComposerBridge {
             throw WorkspaceBridgeError.hookUnavailable("composeWorkspace")
         }
         let wsJSON = try workspace.encodeCanonicalJSON(pretty: false)
-        let hostJSON = try host.encodeCanonicalJSON(pretty: false)
+        let hostJSON = try host.encodeCoreCanonicalJSON(pretty: false)
         let raw = hook(wsJSON, hostJSON, secretsDir, activeProfileID)
         guard !raw.resultJSON.isEmpty else {
             throw WorkspaceBridgeError.coreRejected(code: raw.code, message: raw.errorMessage)
@@ -39,33 +39,6 @@ public actor WorkspaceComposerBridge {
         let decoded = try Self.decodeResult(WorkspaceComposeResult.self, from: raw.resultJSON)
         try Self.ensureFailClosed(code: raw.code, ok: decoded.ok, errors: decoded.errors, errorMessage: raw.errorMessage)
         return decoded
-    }
-
-    /// Invokes `nexus_core_workspace_upgrade`, with clean Swift fallback when C library isn't linked.
-    public func upgradeWorkspace(
-        workspaceJSON: String,
-        activeProfileID: String = ""
-    ) throws -> WorkspaceUpgradeResult {
-        if let hook = hooks.upgradeWorkspace {
-            let raw = hook(workspaceJSON, activeProfileID)
-            guard !raw.resultJSON.isEmpty else {
-                throw WorkspaceBridgeError.coreRejected(code: raw.code, message: raw.errorMessage)
-            }
-            let decoded = try Self.decodeResult(WorkspaceUpgradeResult.self, from: raw.resultJSON)
-            try Self.ensureFailClosed(code: raw.code, ok: decoded.ok, errors: decoded.errors, errorMessage: raw.errorMessage)
-            return decoded
-        }
-        let upgraded = try WorkspaceV1Upgrader.upgradeJSON(workspaceJSON, activeProfileId: activeProfileID)
-        let encoded = try upgraded.workspace.encodeCanonicalJSON(pretty: false)
-        return WorkspaceUpgradeResult(
-            ok: true,
-            sourceSchemaVersion: upgraded.sourceSchemaVersion,
-            hostAutoDetectInterface: upgraded.hostAutoDetectInterface,
-            hostFindProcess: upgraded.hostFindProcess,
-            warnings: upgraded.warnings,
-            errors: [],
-            workspaceJSON: encoded
-        )
     }
 
     /// Invokes Core's canonical parser & 5-tier matcher via `nexus_core_workspace_refresh_subscription`.
@@ -100,7 +73,7 @@ public actor WorkspaceComposerBridge {
         guard let hook = hooks.composeRawKdlOverride else {
             throw WorkspaceBridgeError.hookUnavailable("composeRawKdlOverride")
         }
-        let hostJSON = try host.encodeCanonicalJSON(pretty: false)
+        let hostJSON = try host.encodeCoreCanonicalJSON(pretty: false)
         let wsJSON = try workspace?.encodeCanonicalJSON(pretty: false) ?? ""
         let raw = hook(rawKdl, hostJSON, wsJSON, untrusted, overrideDns)
         guard !raw.resultJSON.isEmpty else {

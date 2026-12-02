@@ -271,14 +271,16 @@ final class NexusClientDatabaseTests: XCTestCase {
         XCTAssertTrue(reloadedTel.unreadUnexpectedCrash)
         XCTAssertEqual(reloadedTel.outbounds["ob_hk"]?.latencyMs, 55)
 
-        // Forward schema version (> 2) must fail closed with unsupportedSchemaVersion.
-        let futureURL = dir.appendingPathComponent("future.db")
-        try Self.createDatabaseWithUserVersion(at: futureURL, version: 3)
-        do {
-            _ = try await NexusClientDatabase(dbURL: futureURL).loadWorkspace()
-            XCTFail("Expected unsupportedSchemaVersion(3)")
-        } catch let err as NexusDatabaseError {
-            XCTAssertEqual(err, .unsupportedSchemaVersion(3))
+        // Unsupported schema versions (both v1 and > 2) must fail closed with unsupportedSchemaVersion.
+        for badVersion in [Int32(1), Int32(3)] {
+            let badURL = dir.appendingPathComponent("unsupported-v\(badVersion).db")
+            try Self.createDatabaseWithUserVersion(at: badURL, version: badVersion)
+            do {
+                _ = try await NexusClientDatabase(dbURL: badURL).loadWorkspace()
+                XCTFail("Expected unsupportedSchemaVersion(\(badVersion))")
+            } catch let err as NexusDatabaseError {
+                XCTAssertEqual(err, .unsupportedSchemaVersion(badVersion))
+            }
         }
     }
 

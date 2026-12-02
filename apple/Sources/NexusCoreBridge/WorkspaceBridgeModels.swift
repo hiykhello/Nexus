@@ -111,53 +111,6 @@ public struct WorkspaceComposeResult: Codable, Sendable, Equatable {
     }
 }
 
-public struct WorkspaceUpgradeResult: Codable, Sendable, Equatable {
-    public let ok: Bool
-    public let sourceSchemaVersion: Int
-    public let hostAutoDetectInterface: Bool?
-    public let hostFindProcess: Bool?
-    public let warnings: [String]
-    public let errors: [String]
-    public let workspaceJSON: String
-
-    enum CodingKeys: String, CodingKey {
-        case ok, warnings, errors
-        case sourceSchemaVersion = "source_schema_version"
-        case hostAutoDetectInterface = "host_auto_detect_interface"
-        case hostFindProcess = "host_find_process"
-        case workspaceJSON = "workspace_json"
-    }
-
-    public init(
-        ok: Bool,
-        sourceSchemaVersion: Int = 2,
-        hostAutoDetectInterface: Bool? = nil,
-        hostFindProcess: Bool? = nil,
-        warnings: [String] = [],
-        errors: [String] = [],
-        workspaceJSON: String = ""
-    ) {
-        self.ok = ok
-        self.sourceSchemaVersion = sourceSchemaVersion
-        self.hostAutoDetectInterface = hostAutoDetectInterface
-        self.hostFindProcess = hostFindProcess
-        self.warnings = warnings
-        self.errors = errors
-        self.workspaceJSON = workspaceJSON
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
-        self.sourceSchemaVersion = try c.decodeIfPresent(Int.self, forKey: .sourceSchemaVersion) ?? 2
-        self.hostAutoDetectInterface = try c.decodeIfPresent(Bool.self, forKey: .hostAutoDetectInterface)
-        self.hostFindProcess = try c.decodeIfPresent(Bool.self, forKey: .hostFindProcess)
-        self.warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
-        self.errors = try c.decodeIfPresent([String].self, forKey: .errors) ?? []
-        self.workspaceJSON = try c.decodeIfPresent(String.self, forKey: .workspaceJSON) ?? ""
-    }
-}
-
 public struct WorkspaceRefreshResult: Codable, Sendable, Equatable {
     public let ok: Bool
     public let matchedNodes: Int
@@ -260,7 +213,6 @@ public struct WorkspaceSyncSealResult: Codable, Sendable, Equatable {
     public let revision: Int64
     public let updatedAtMs: Int64
     public let blobName: String
-    public let fallbackBlobName: String
     public let envelopeSha256: String
     public let warnings: [String]
     public let errors: [String]
@@ -270,7 +222,6 @@ public struct WorkspaceSyncSealResult: Codable, Sendable, Equatable {
         case ok, revision, warnings, errors
         case updatedAtMs = "updated_at_ms"
         case blobName = "blob_name"
-        case fallbackBlobName = "fallback_blob_name"
         case envelopeSha256 = "envelope_sha256"
         case envelopeJSON = "envelope_json"
     }
@@ -281,7 +232,6 @@ public struct WorkspaceSyncSealResult: Codable, Sendable, Equatable {
         self.revision = try c.decodeIfPresent(Int64.self, forKey: .revision) ?? 0
         self.updatedAtMs = try c.decodeIfPresent(Int64.self, forKey: .updatedAtMs) ?? 0
         self.blobName = try c.decodeIfPresent(String.self, forKey: .blobName) ?? WorkspaceDocument.syncBlobNameV2
-        self.fallbackBlobName = try c.decodeIfPresent(String.self, forKey: .fallbackBlobName) ?? WorkspaceDocument.syncBlobNameV1
         self.envelopeSha256 = try c.decodeIfPresent(String.self, forKey: .envelopeSha256) ?? ""
         self.warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
         self.errors = try c.decodeIfPresent([String].self, forKey: .errors) ?? []
@@ -320,7 +270,7 @@ public struct WorkspaceSyncOpenResult: Codable, Sendable, Equatable {
     }
 }
 
-/// Cleartext metadata header of a `nexus-sync-v1` E2EE envelope (`nexus-workspace-v2.enc` / legacy `v1.enc`).
+/// Cleartext metadata header of a `nexus-sync-v1` E2EE envelope (`nexus-workspace-v2.enc`).
 public struct WorkspaceSyncEnvelope: Codable, Sendable, Equatable {
     public static let expectedFormat = "nexus-sync-v1"
 

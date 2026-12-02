@@ -23,12 +23,6 @@ public typealias ComposeWorkspaceHook = @Sendable (
     _ activeProfileID: String
 ) -> (code: Int32, resultJSON: String, errorMessage: String)
 
-/// Maps to `nexus_core_workspace_upgrade`.
-public typealias UpgradeWorkspaceHook = @Sendable (
-    _ workspaceJSON: String,
-    _ activeProfileID: String
-) -> (code: Int32, resultJSON: String, errorMessage: String)
-
 /// Maps to `nexus_core_workspace_refresh_subscription`.
 public typealias RefreshSubscriptionHook = @Sendable (
     _ workspaceJSON: String,
@@ -143,7 +137,6 @@ public struct EmbeddedCoreHooks: Sendable {
     public let requestReload: @Sendable () -> Void
     public let isRunning: @Sendable () -> Bool
     public let composeWorkspace: ComposeWorkspaceHook?
-    public let upgradeWorkspace: UpgradeWorkspaceHook?
     public let refreshSubscription: RefreshSubscriptionHook?
     public let composeRawKdlOverride: ComposeRawKdlOverrideHook?
     public let exportShare: ExportShareHook?
@@ -160,7 +153,6 @@ public struct EmbeddedCoreHooks: Sendable {
         requestReload: @escaping @Sendable () -> Void,
         isRunning: @escaping @Sendable () -> Bool,
         composeWorkspace: ComposeWorkspaceHook? = nil,
-        upgradeWorkspace: UpgradeWorkspaceHook? = nil,
         refreshSubscription: RefreshSubscriptionHook? = nil,
         composeRawKdlOverride: ComposeRawKdlOverrideHook? = nil,
         exportShare: ExportShareHook? = nil,
@@ -176,7 +168,6 @@ public struct EmbeddedCoreHooks: Sendable {
         self.requestReload = requestReload
         self.isRunning = isRunning
         self.composeWorkspace = composeWorkspace
-        self.upgradeWorkspace = upgradeWorkspace
         self.refreshSubscription = refreshSubscription
         self.composeRawKdlOverride = composeRawKdlOverride
         self.exportShare = exportShare

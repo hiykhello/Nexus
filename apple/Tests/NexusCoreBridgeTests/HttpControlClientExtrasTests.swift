@@ -182,8 +182,6 @@ final class HttpControlClientExtrasTests: XCTestCase {
             let query = req.url?.query(percentEncoded: true) ?? ""
             switch (req.httpMethod ?? "GET", path) {
             case ("GET", "/v1/groups"):
-                return (404, [:], Data())
-            case ("GET", "/v1/outbounds"):
                 return (200, [:], Data(#"{"groups":[{"name":"proxy","display_name":"代理","mode":"selector","selected":"ob_1","selected_display_name":"香港 01","members":[{"name":"ob_1","display_name":"香港 01","state":"up","latency_ms":22}]}]}"#.utf8))
             case ("GET", "/v1/rules"):
                 return (200, [:], Data(#"{"rules":[{"index":1,"type":"domain","action":"outbound","target":"proxy","summary":"github.com"}]}"#.utf8))
@@ -399,10 +397,16 @@ final class HttpControlClientExtrasTests: XCTestCase {
         let decoded = try WorkspaceDocument.decodeCanonicalJSON(json)
         XCTAssertEqual(decoded, doc)
 
-        let hostJSON = try AppleHostConfig(platform: .desktopMacOS, autoDetectInterface: true, findProcess: true).encodeCanonicalJSON(pretty: false)
+        let hostJSON = try AppleHostConfig(platform: .desktopMacOS, autoDetectInterface: true, findProcess: true).encodeCoreCanonicalJSON(pretty: false)
+        XCTAssertTrue(hostJSON.contains("\"schema_version\":2"))
         XCTAssertTrue(hostJSON.contains("\"auto_detect_interface\":true"))
         XCTAssertTrue(hostJSON.contains("\"find_process\":true"))
         XCTAssertTrue(hostJSON.contains("\"max_emitted_outbounds\":2048"))
+        XCTAssertTrue(hostJSON.contains("\"inbounds\""))
+        XCTAssertTrue(hostJSON.contains("\"mixed-in\""))
+        let iosCoreHostJSON = try AppleHostConfig(platform: .iOS).encodeCoreCanonicalJSON(pretty: false)
+        XCTAssertTrue(iosCoreHostJSON.contains("\"tun-in\""))
+        XCTAssertTrue(iosCoreHostJSON.contains("\"device_mode\":\"bridge\""))
     }
 
     func testHealthStatusAndReloadRestartRequiredContract() async throws {
