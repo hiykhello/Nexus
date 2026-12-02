@@ -26,7 +26,9 @@ namespace openvpn {
                 if (++ctr[static_cast<std::size_t>(i)] != 0) break;
             }
         }
+    }
 
+    namespace tls_crypt_detail {
         // Pure BoringSSL libcrypto AES-256-CTR stream transform (NIST SP 800-38A / OpenVPN tls-crypt).
         auto aes256_ctr_xor(std::span<std::uint8_t const, 32> key,
                             std::span<std::uint8_t const, 16> iv,
@@ -177,7 +179,7 @@ namespace openvpn {
 
         // OpenVPN tls-auth computes HMAC over [pkt_id:4][timestamp:4][opcode_kid:1][sid:8][rest...].
         auto key_slice = std::span<std::uint8_t const>(tx_key_).first(tag_size());
-        auto tag = hmac_compute(use_sha1_, key_slice, pid_ts, plain_control);
+        auto tag = tls_crypt_detail::hmac_compute(use_sha1_, key_slice, pid_ts, plain_control);
         if (!tag) return std::unexpected(tag.error());
 
         // Wire order: [opcode_kid:1][sid:8][hmac:tag_size][pkt_id:4][timestamp:4][rest...].
@@ -208,7 +210,7 @@ namespace openvpn {
         plain.insert(plain.end(), rest.begin(), rest.end());
 
         auto key_slice = std::span<std::uint8_t const>(rx_key_).first(tlen);
-        auto expected = hmac_compute(use_sha1_, key_slice, pid_ts, plain);
+        auto expected = tls_crypt_detail::hmac_compute(use_sha1_, key_slice, pid_ts, plain);
         if (!expected) return std::unexpected(expected.error());
         if (!crypto::constant_time_equal(wire_tag, *expected))
             return std::unexpected("tls-auth HMAC verification failed");
@@ -261,23 +263,23 @@ namespace openvpn {
     }
 
     auto TlsCryptCodec::init(std::span<std::uint8_t const, 256> static_key, bool server_role) noexcept -> bool {
-        // OpenVPN tls-crypt key schedule from 256-byte Static Key V1:
-        // client->server: cipher = [0..31], hmac = [64..95]
-        // server->client: cipher = [128..159], hmac = [192..223]
-        auto c2s_cipher = static_key.subspan<0, 32>();
-        auto c2s_hmac = static_key.subspan<64, 32>();
-        auto s2c_cipher = static_key.subspan<128, 32>();
-        auto s2c_hmac = static_key.subspan<192, 32>();
-        if (!server_role) {
-            std::ranges::copy(c2s_cipher, tx_cipher_key_.begin());
-            std::ranges::copy(c2s_hmac, tx_hmac_key_.begin());
-            std::ranges::copy(s2c_cipher, rx_cipher_key_.begin());
-            std::ranges::copy(s2c_hmac, rx_hmac_key_.begin());
+        // OpenVPN tls-crypt / tls-crypt-v2 key schedule (tls_crypt_init_key):
+        // server uses KEY_DIRECTION_NORMAL  (tx = slot 0 [0..31]/[64..95], rx = slot 1 [128..159]/[192..223]).
+        // client uses KEY_DIRECTION_INVERSE (tx = slot 1 [128..159]/[192..223], rx = slot 0 [0..31]/[64..95]).
+        auto slot0_cipher = static_key.subspan<0, 32>();
+        auto slot0_hmac = static_key.subspan<64, 32>();
+        auto slot1_cipher = static_key.subspan<128, 32>();
+        auto slot1_hmac = static_key.subspan<192, 32>();
+        if (server_role) {
+            std::ranges::copy(slot0_cipher, tx_cipher_key_.begin());
+            std::ranges::copy(slot0_hmac, tx_hmac_key_.begin());
+            std::ranges::copy(slot1_cipher, rx_cipher_key_.begin());
+            std::ranges::copy(slot1_hmac, rx_hmac_key_.begin());
         } else {
-            std::ranges::copy(s2c_cipher, tx_cipher_key_.begin());
-            std::ranges::copy(s2c_hmac, tx_hmac_key_.begin());
-            std::ranges::copy(c2s_cipher, rx_cipher_key_.begin());
-            std::ranges::copy(c2s_hmac, rx_hmac_key_.begin());
+            std::ranges::copy(slot1_cipher, tx_cipher_key_.begin());
+            std::ranges::copy(slot1_hmac, tx_hmac_key_.begin());
+            std::ranges::copy(slot0_cipher, rx_cipher_key_.begin());
+            std::ranges::copy(slot0_hmac, rx_hmac_key_.begin());
         }
         tx_packet_id_ = 0;
         replay_.reset();
@@ -300,7 +302,7 @@ namespace openvpn {
         auto body = plain_control.subspan(9);
 
         // SIV-like MAC-then-CTR: Tag = HMAC-SHA256(hmac_key, header || body), IV = Tag[0..15].
-        auto tag = hmac_compute(false, tx_hmac_key_, header, body);
+        auto tag = tls_crypt_detail::hmac_compute(false, tx_hmac_key_, header, body);
         if (!tag || tag->size() != 32) return std::unexpected("tls-crypt HMAC failed");
 
         std::vector<std::uint8_t> out(17 + 32 + body.size());
@@ -308,7 +310,7 @@ namespace openvpn {
         std::ranges::copy(*tag, out.begin() + 17);
         auto iv = std::span<std::uint8_t const, 16>(tag->data(), 16);
         auto ct = std::span<std::uint8_t>(out).subspan(17 + 32);
-        if (!aes256_ctr_xor(tx_cipher_key_, iv, body, ct))
+        if (!tls_crypt_detail::aes256_ctr_xor(tx_cipher_key_, iv, body, ct))
             return std::unexpected("tls-crypt AES-256-CTR encrypt failed");
         return out;
     }
@@ -324,11 +326,11 @@ namespace openvpn {
 
         std::vector<std::uint8_t> body(ct.size());
         auto iv = std::span<std::uint8_t const, 16>(wire_tag.data(), 16);
-        if (!aes256_ctr_xor(rx_cipher_key_, iv, ct, body)) {
+        if (!tls_crypt_detail::aes256_ctr_xor(rx_cipher_key_, iv, ct, body)) {
             crypto::cleanse(body);
             return std::unexpected("tls-crypt AES-256-CTR decrypt failed");
         }
-        auto expected = hmac_compute(false, rx_hmac_key_, header, body);
+        auto expected = tls_crypt_detail::hmac_compute(false, rx_hmac_key_, header, body);
         if (!expected || !crypto::constant_time_equal(wire_tag, *expected)) {
             crypto::cleanse(body);
             return std::unexpected("tls-crypt authentication failed");

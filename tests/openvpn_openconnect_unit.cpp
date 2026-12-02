@@ -6,10 +6,15 @@ import openvpn.wire;
 import openvpn.control;
 import openvpn.session;
 import openvpn.tls_crypt;
+import openvpn.mssfix;
+import openvpn.ovpn_parser;
 import openconnect.types;
 import openconnect.auth;
 import openconnect.cstp;
 import openconnect.dtls;
+
+#include "openvpn_v2_crypto_tests.hpp"
+#include "openvpn_v2_proto_tests.hpp"
 
 namespace {
     auto require(bool cond, char const* msg) -> void {
@@ -383,6 +388,7 @@ namespace {
 int main() {
     test_openvpn_tls_auth_and_tls_crypt();
     test_openvpn_push_mtls_and_server();
+    ovpn_v2_tests::run_all();
     test_openconnect_dtls_and_fallback();
     test_kdl_openvpn_and_openconnect_config();
     std::cout << "openvpn_openconnect_unit: ALL PASSED\n";

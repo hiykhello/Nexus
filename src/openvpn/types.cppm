@@ -10,12 +10,37 @@ export namespace openvpn {
         control_hard_reset_client_v2 = 7,
         control_hard_reset_server_v2 = 8,
         data_v2 = 9,
+        control_hard_reset_client_v3 = 10,
+        control_wkc_v1 = 11,
     };
 
     enum class Cipher {
         aes_256_gcm,
+        aes_128_gcm,
         chacha20_poly1305,
     };
+
+    [[nodiscard]] constexpr auto cipher_name(Cipher c) noexcept -> std::string_view {
+        switch (c) {
+        case Cipher::aes_256_gcm: return "AES-256-GCM";
+        case Cipher::aes_128_gcm: return "AES-128-GCM";
+        case Cipher::chacha20_poly1305: return "CHACHA20-POLY1305";
+        }
+        return "AES-256-GCM";
+    }
+
+    [[nodiscard]] constexpr auto cipher_key_size(Cipher c) noexcept -> std::size_t {
+        return c == Cipher::aes_128_gcm ? 16u : 32u;
+    }
+
+    [[nodiscard]] constexpr auto cipher_key_bits(Cipher c) noexcept -> std::uint16_t {
+        return c == Cipher::aes_128_gcm ? 128u : 256u;
+    }
+
+    // OpenVPN P_KEY_ID_MASK wraps renegotiated key IDs through 1..7 (0 is initial hard reset).
+    [[nodiscard]] constexpr auto next_key_id(std::uint8_t current) noexcept -> std::uint8_t {
+        return (current >= 7u) ? 1u : static_cast<std::uint8_t>(current + 1u);
+    }
 
     enum class Transport : std::uint8_t { udp, tcp };
 
@@ -23,6 +48,53 @@ export namespace openvpn {
         bidirectional = -1,
         client_0 = 0,
         client_1 = 1,
+    };
+
+    enum class PullFilterAction : std::uint8_t {
+        accept,
+        ignore,
+        reject,
+    };
+
+    struct PullFilter {
+        PullFilterAction action = PullFilterAction::accept;
+        std::string prefix;
+        auto operator==(PullFilter const&) const -> bool = default;
+    };
+
+    struct PushedDnsServer {
+        std::uint8_t priority = 0;
+        std::vector<std::string> addresses;
+        std::vector<std::string> resolve_domains;
+        std::string dnssec;
+        std::string transport;
+        std::string sni;
+        auto operator==(PushedDnsServer const&) const -> bool = default;
+    };
+
+    enum class ControlMessageKind : std::uint8_t {
+        unknown,
+        push_request,
+        push_reply,
+        auth_failed,
+        auth_pending,
+        restart,
+        halt,
+        exit_notify,
+    };
+
+    struct AuthFailedInfo {
+        bool temporary = false;
+        std::uint32_t backoff_s = 0;
+        std::string advance;
+        std::string reason;
+        auto operator==(AuthFailedInfo const&) const -> bool = default;
+    };
+
+    struct AuthPendingInfo {
+        std::optional<std::uint32_t> timeout_s;
+        std::string raw_params;
+        auto operator==(AuthPendingInfo const&) const -> bool = default;
     };
 
     struct RouteV4 {
@@ -63,6 +135,7 @@ export namespace openvpn {
     struct KeyMethod2Server {
         std::array<std::uint8_t, 32> random1{}, random2{};
         std::string options;
+        std::string peer_info;
     };
 
     struct PushConfig {
@@ -84,6 +157,37 @@ export namespace openvpn {
         bool redirect_gateway = false;
         bool redirect_gateway_v6 = false;
         bool topology_subnet = false;
+        std::optional<std::string> auth_token;
+        std::optional<std::string> auth_token_user;
+        bool auth_nocache = false;
+        bool block_outside_dns = false;
+        std::vector<PushedDnsServer> dns_servers_v2;
+        std::vector<std::string> dns_search_domains_v2;
+        std::optional<std::uint16_t> explicit_exit_notify;
+        std::optional<std::uint8_t> push_continuation;
+
+        ~PushConfig() {
+            if (auth_token && !auth_token->empty()) {
+                crypto::cleanse(std::span<std::uint8_t>(
+                    reinterpret_cast<std::uint8_t*>(auth_token->data()), auth_token->size()));
+            }
+        }
+
+        [[nodiscard]] auto effective_dns_servers() const -> std::vector<std::string> {
+            if (!dns_servers_v2.empty()) {
+                std::vector<std::string> out;
+                for (auto const& srv : dns_servers_v2) {
+                    for (auto const& addr : srv.addresses) out.push_back(addr);
+                }
+                if (!out.empty()) return out;
+            }
+            return dns_servers;
+        }
+
+        [[nodiscard]] auto effective_search_domains() const -> std::vector<std::string> {
+            if (!dns_search_domains_v2.empty()) return dns_search_domains_v2;
+            return search_domains;
+        }
     };
 
     inline auto apply_push_keepalive(std::uint16_t& ping_s, std::uint16_t& ping_restart_s,

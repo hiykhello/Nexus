@@ -12,6 +12,26 @@ namespace openvpn {
         [[nodiscard]] auto read_be32(std::span<std::uint8_t const> s) noexcept -> std::uint32_t { return encoding::read_be32(s.first<4>()); }
         [[nodiscard]] auto read_be64(std::span<std::uint8_t const> s) noexcept -> std::uint64_t { return encoding::read_be64(s.first<8>()); }
 
+        [[nodiscard]] auto eq_icase_wire(std::string_view a, std::string_view b) noexcept -> bool {
+            if (a.size() != b.size()) return false;
+            for (std::size_t i = 0; i < a.size(); ++i) {
+                unsigned char ca = static_cast<unsigned char>(a[i]);
+                unsigned char cb = static_cast<unsigned char>(b[i]);
+                if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
+                if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
+                if (ca != cb) return false;
+            }
+            return true;
+        }
+
+        [[nodiscard]] auto trim_ascii_wire(std::string_view s) noexcept -> std::string_view {
+            while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n'))
+                s.remove_prefix(1);
+            while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n'))
+                s.remove_suffix(1);
+            return s;
+        }
+
         [[nodiscard]] auto valid_control_opcode(std::uint8_t raw) noexcept -> std::optional<Opcode> {
             switch (raw) {
             case 3: return Opcode::control_soft_reset_v1;
@@ -19,6 +39,8 @@ namespace openvpn {
             case 5: return Opcode::ack_v1;
             case 7: return Opcode::control_hard_reset_client_v2;
             case 8: return Opcode::control_hard_reset_server_v2;
+            case 10: return Opcode::control_hard_reset_client_v3;
+            case 11: return Opcode::control_wkc_v1;
             default: return std::nullopt;
             }
         }
@@ -131,6 +153,28 @@ namespace openvpn {
             crypto::cleanse(*sha1_part);
             return *md5_part;
         }
+
+        [[nodiscard]] auto extract_options_cipher(std::string_view opts) noexcept -> std::optional<Cipher> {
+            std::size_t pos = 0;
+            while (pos < opts.size()) {
+                auto comma = opts.find(',', pos);
+                auto item = trim_ascii_wire(comma == std::string_view::npos ? opts.substr(pos) : opts.substr(pos, comma - pos));
+                pos = comma == std::string_view::npos ? opts.size() : comma + 1;
+                if (item.starts_with("cipher ")) {
+                    return parse_cipher(trim_ascii_wire(item.substr(7)));
+                }
+            }
+            return std::nullopt;
+        }
+
+        [[nodiscard]] auto has_ncp_v2(std::span<Cipher const> ciphers) noexcept -> bool {
+            bool has128 = false, has256 = false;
+            for (auto c : ciphers) {
+                if (c == Cipher::aes_128_gcm) has128 = true;
+                if (c == Cipher::aes_256_gcm) has256 = true;
+            }
+            return has128 && has256;
+        }
     }
 
     auto ReplayWindow::check_and_accept(std::uint32_t packet_id) noexcept -> bool {
@@ -224,7 +268,7 @@ namespace openvpn {
 
     auto decode_key_method2_client(std::span<std::uint8_t const> wire) -> std::expected<KeyMethod2Client, std::string> {
         if (wire.size() < 5 + 48 + 32 + 32) return std::unexpected("truncated OpenVPN key-method2 client packet");
-        if (wire[4] != 2) return std::unexpected("unsupported OpenVPN key method");
+        if ((wire[4] & 0x0fu) != 2) return std::unexpected("unsupported OpenVPN key method");
         KeyMethod2Client km;
         std::size_t off = 5;
         std::copy_n(wire.begin() + off, 48, km.pre_master.begin()); off += 48;
@@ -245,12 +289,15 @@ namespace openvpn {
         if (auto ok = write_km_string(out, km.options); !ok) return std::unexpected(ok.error());
         write_be16(out, 0);
         write_be16(out, 0);
+        if (!km.peer_info.empty()) {
+            if (auto ok = write_km_string(out, km.peer_info); !ok) return std::unexpected(ok.error());
+        }
         return out;
     }
 
     auto decode_key_method2_server(std::span<std::uint8_t const> wire) -> std::expected<KeyMethod2Server, std::string> {
         if (wire.size() < 5 + 32 + 32) return std::unexpected("truncated OpenVPN key-method2 server packet");
-        if (wire[4] != 2) return std::unexpected("unsupported OpenVPN key method");
+        if ((wire[4] & 0x0fu) != 2) return std::unexpected("unsupported OpenVPN key method");
         KeyMethod2Server km;
         std::size_t off = 5;
         std::copy_n(wire.begin() + off, 32, km.random1.begin()); off += 32;
@@ -258,6 +305,13 @@ namespace openvpn {
         auto opts = read_km_string(wire, off);
         if (!opts) return std::unexpected(opts.error());
         km.options = std::move(*opts);
+        std::string unused_u, unused_p;
+        for (auto* dst : {&unused_u, &unused_p, &km.peer_info}) {
+            if (off == wire.size()) break;
+            auto s = read_km_string(wire, off);
+            if (!s) return std::unexpected(s.error());
+            *dst = std::move(*s);
+        }
         return km;
     }
 
@@ -293,5 +347,128 @@ namespace openvpn {
         std::copy_n(b.begin() + (server_role ? 192 : 64), 8, km.tx_iv.begin());
         std::copy_n(b.begin() + (server_role ? 64 : 192), 8, km.rx_iv.begin());
         return km;
+    }
+
+    auto parse_cipher(std::string_view name) noexcept -> std::optional<Cipher> {
+        auto trimmed = trim_ascii_wire(name);
+        if (eq_icase_wire(trimmed, "AES-256-GCM")) return Cipher::aes_256_gcm;
+        if (eq_icase_wire(trimmed, "AES-128-GCM")) return Cipher::aes_128_gcm;
+        if (eq_icase_wire(trimmed, "CHACHA20-POLY1305")) return Cipher::chacha20_poly1305;
+        return std::nullopt;
+    }
+
+    auto default_data_ciphers() -> std::vector<Cipher> {
+        return {Cipher::aes_256_gcm, Cipher::aes_128_gcm, Cipher::chacha20_poly1305};
+    }
+
+    auto format_iv_ciphers(std::span<Cipher const> ciphers) -> std::string {
+        auto defaults = default_data_ciphers();
+        auto list = ciphers.empty() ? std::span<Cipher const>(defaults) : ciphers;
+        std::string out;
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            if (i > 0) out.push_back(':');
+            out += cipher_name(list[i]);
+        }
+        return out;
+    }
+
+    auto parse_peer_info_ciphers(std::string_view peer_info) -> std::pair<std::vector<Cipher>, bool> {
+        std::vector<Cipher> out;
+        bool has_iv_ciphers = false;
+        int ncp_ver = 0;
+        std::size_t pos = 0;
+        while (pos < peer_info.size()) {
+            auto nl = peer_info.find('\n', pos);
+            auto line = trim_ascii_wire(nl == std::string_view::npos ? peer_info.substr(pos) : peer_info.substr(pos, nl - pos));
+            pos = nl == std::string_view::npos ? peer_info.size() : nl + 1;
+            if (line.starts_with("IV_CIPHERS=")) {
+                has_iv_ciphers = true;
+                auto val = line.substr(11);
+                std::size_t cpos = 0;
+                while (cpos < val.size()) {
+                    auto colon = val.find(':', cpos);
+                    auto tok = trim_ascii_wire(colon == std::string_view::npos ? val.substr(cpos) : val.substr(cpos, colon - cpos));
+                    cpos = colon == std::string_view::npos ? val.size() : colon + 1;
+                    if (auto c = parse_cipher(tok)) {
+                        if (!std::ranges::contains(out, *c)) out.push_back(*c);
+                    }
+                }
+            } else if (line.starts_with("IV_NCP=")) {
+                auto val = trim_ascii_wire(line.substr(7));
+                int v = 0;
+                auto [end, ec] = std::from_chars(val.data(), val.data() + val.size(), v);
+                if (ec == std::errc{} && end == val.data() + val.size()) ncp_ver = v;
+            }
+        }
+        if (has_iv_ciphers) return {std::move(out), true};
+        if (ncp_ver >= 2) return {{Cipher::aes_256_gcm, Cipher::aes_128_gcm}, true};
+        return {{}, false};
+    }
+
+    auto negotiate_cipher(std::span<Cipher const> local_ciphers,
+                          std::string_view peer_info,
+                          std::string_view peer_options) -> std::expected<Cipher, std::string> {
+        auto defaults = default_data_ciphers();
+        auto allowed = local_ciphers.empty() ? std::span<Cipher const>(defaults) : local_ciphers;
+        auto [peer_ciphers, peer_listed] = parse_peer_info_ciphers(peer_info);
+        if (peer_listed) {
+            for (auto lc : allowed) {
+                if (std::ranges::contains(peer_ciphers, lc)) return lc;
+            }
+            return std::unexpected("no shared AEAD data cipher in IV_CIPHERS");
+        }
+        if (auto opt_c = extract_options_cipher(peer_options)) {
+            if (std::ranges::contains(allowed, *opt_c)) return *opt_c;
+        }
+        return std::unexpected("peer does not advertise a supported AEAD cipher");
+    }
+
+    auto validate_pushed_cipher(std::span<Cipher const> allowed_ciphers, Cipher pushed) noexcept -> bool {
+        if (allowed_ciphers.empty()) return true;
+        return std::ranges::contains(allowed_ciphers, pushed);
+    }
+
+    auto build_client_peer_info(std::span<Cipher const> ciphers, std::uint16_t mtu, bool request_push) -> std::string {
+        auto defaults = default_data_ciphers();
+        auto list = ciphers.empty() ? std::span<Cipher const>(defaults) : ciphers;
+        // IV_PROTO bits: DATA_V2 (1<<1) | REQUEST_PUSH (1<<2) | AUTH_PENDING_KW (1<<4) | CC_EXIT_NOTIFY (1<<7) | AUTH_FAIL_TEMP (1<<8)
+        std::uint32_t iv_proto = (1u << 1) | (1u << 7);
+        if (request_push) iv_proto |= (1u << 2) | (1u << 4) | (1u << 8);
+        else iv_proto |= (1u << 5); // NCP_P2P
+        std::string out = "IV_VER=2.6.14\nIV_PLAT=linux\n";
+        if (has_ncp_v2(list)) out += "IV_NCP=2\n";
+        out += std::format("IV_CIPHERS={}\nIV_PROTO={}\n", format_iv_ciphers(list), iv_proto);
+        if (request_push && mtu > 0) out += std::format("IV_MTU={}\n", mtu);
+        out += "IV_TCPNL=1\n";
+        return out;
+    }
+
+    auto build_server_peer_info(std::span<Cipher const> ciphers) -> std::string {
+        auto defaults = default_data_ciphers();
+        auto list = ciphers.empty() ? std::span<Cipher const>(defaults) : ciphers;
+        std::uint32_t iv_proto = (1u << 1) | (1u << 7);
+        std::string out = std::format("IV_PROTO={}\n", iv_proto);
+        if (has_ncp_v2(list)) out += "IV_NCP=2\n";
+        out += std::format("IV_CIPHERS={}\n", format_iv_ciphers(list));
+        return out;
+    }
+
+    auto build_options_string(Transport transport, Cipher cipher, std::uint16_t tun_mtu,
+                              bool server_role, bool tls_auth_enabled) -> std::string {
+        std::uint16_t mtu = tun_mtu == 0 ? 1500u : tun_mtu;
+        std::string_view proto = transport == Transport::tcp
+            ? (server_role ? "TCPv4_SERVER" : "TCPv4_CLIENT")
+            : "UDPv4";
+        return std::format("V4,dev-type tun,link-mtu {},tun-mtu {},proto {},cipher {},keysize {}{},key-method 2,{}",
+            static_cast<unsigned>(mtu) + 50u, mtu, proto, cipher_name(cipher), cipher_key_bits(cipher),
+            tls_auth_enabled ? ",tls-auth" : "", server_role ? "tls-server" : "tls-client");
+    }
+
+    auto encode_control_message(std::string_view msg) -> std::vector<std::uint8_t> {
+        std::vector<std::uint8_t> out;
+        out.reserve(msg.size() + 1);
+        out.insert(out.end(), msg.begin(), msg.end());
+        out.push_back(0);
+        return out;
     }
 }
