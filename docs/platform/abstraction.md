@@ -1,16 +1,16 @@
 # 平台抽象与宿主集成
 
-状态：Nexus 平台层设计规范，核心原则见 [核心架构原则](../design-principles/core-architecture.md)，Linux 专项见 [Linux 网络集成](linux/networking.md)，四端 OS 原语边界见 [跨平台 OS 边界矩阵](cross-platform-os-boundaries.md)。
+本文定义 Nexus 平台抽象层与宿主嵌入的职责边界，核心原则见[核心架构原则](../design-principles/core-architecture.md)，Linux 专项见[Linux 网络集成](linux/networking.md)，四端 OS 原语边界见[跨平台 OS 边界矩阵](cross-platform-os-boundaries.md)。
 
 ## 三种不同边界
 
-Corosio 的运行时适配负责异步 I/O、执行器、取消和句柄登记；平台后端负责 OS 特有的资源操作与环境观测；宿主适配负责嵌入程序提供的设备、权限和事件。这三层可以组合，不能都堆进一个 Platform 对象。
+Corosio 的运行时适配负责异步 I/O、执行器、取消和句柄登记；平台后端负责 OS 特有的资源操作与环境观测；宿主适配负责嵌入程序提供的设备、权限和事件。这三层按需组合，不堆叠进单一庞大 `Platform` 对象。
 
-通用代理协议、自研 TCP/IP 和 TLS 状态机不 import Linux、Windows 或宿主 UI 类型。协议表达需要的能力，例如绑定出口或获取包设备，由装配选择原生后端或宿主提供者。首期优先研究 Linux，其他平台仅保留设计边界，不宣称支持。
+通用代理协议、自研 TCP/IP 与 TLS 状态机不依赖具体平台 API。协议层仅声明所需能力（例如物理 socket 绑定、保护回调或包设备），由装配层按目标平台（Linux、Windows、macOS、iOS、Android）经 `[target.'cfg(...)'.build] sources` 注入原生后端或宿主提供者。
 
 ## 按能力划分
 
-| 能力边界草案 | 输出及责任 | 不承担的职责 |
+| 能力边界 | 输出及责任 | 不承担的职责 |
 | --- | --- | --- |
 | socket 策略 | 出口绑定、保护/绕行、mark、原始目标/辅助数据与受控原生操作 | 业务域名路由与协议认证 |
 | 网络观测 | 接口、地址、默认路径、网络代次与订阅 | 自动给每个连接决定代理出口 |
@@ -21,7 +21,7 @@ Corosio 的运行时适配负责异步 I/O、执行器、取消和句柄登记�
 | 凭据与目录 | 信任根、系统秘密设施、状态/缓存目录位置 | 暴露操作系统对象给协议热路径 |
 | 服务与宿主通知 | 就绪、停止、权限交互及可选通知适配 | 在协议实现中弹 UI 或直接发送系统通知 |
 
-系统随机数由密码适配边界明确管理，不同时存在几个来源不清的随机服务。BoringSSL libcrypto 已按[决策 0007](../decisions/0007-boringssl-libcrypto-and-ktls.md)选为密码底座，具体平台构建与原语覆盖仍需验证。
+系统随机数统一收口于静态 BoringSSL `libcrypto`（见[决策 0007](../decisions/0007-boringssl-libcrypto-and-ktls.md)与[BoringSSL 底座](../architecture/boringssl-libcrypto.md)），不存在多套来源不明的随机服务。
 
 ## 能力、权限与失败
 
@@ -49,17 +49,17 @@ Corosio 的运行时适配负责异步 I/O、执行器、取消和句柄登记�
 
 ## 原生程序与宿主托管
 
-原生 Linux 模式可以由 Nexus 管理 TUN、路由、nftables 和 resolved 链路设置；宿主托管模式可以只提供包设备与网络信息，核心不再重复改宿主网络。谁负责什么必须可诊断，不能发现某个 FD 就推断剩余所有管理都由宿主完成。
+原生 Linux 模式由 Nexus 管理 TUN、路由、nftables 和 `systemd-resolved` 链路设置；宿主托管模式（Android `VpnService`、Apple `NEPacketTunnelProvider` 或外部 TUN FD 嵌入）由宿主提供包设备与网络事件，核心不再重复修改宿主网络。谁负责什么始终显式声明，绝不因传入某个 FD 就暗自推断剩余网络配置状态。
 
-若未来嵌入 UI、移动 VPN 或其他进程，边界使用显式、版本化的值类型和资源令牌；跨语言/进程不导出 proxy 对象、C++ 标准库对象或 Modules 内部类型。消息取消、事件线程、宿主断开与设备撤销另有协议；当前不提前创建 FFI 或特权管理进程。
+面向 Apple Extension、桌面端与跨语言宿主的嵌入边界统一通过 Thin C ABI（`include/nexus/core_c_api.h`）与受控控制面（HTTP `/v1/*` / 本地 IPC）交互，绝不跨语言导出 `ngcpp/proxy` 对象、C++ 标准库容器或 C++ Modules 内部符号。
 
-Linux 的 nftables、NFQUEUE、策略路由与 systemd 仍留在对应后端/服务层。是否分离特权进程待验证，不为普通代理模式要求宿主网络管理权限。其他平台以后分别确认原生和宿主路径，避免大量平台条件进入每种代理协议。
+Linux 的 nftables、策略路由与 `systemd` 集成隔离在对应平台与服务层，不为普通无特权代理模式申请宿主网络管理权限；各跨端原语映射见[跨平台 OS 边界矩阵](cross-platform-os-boundaries.md)。
 
-Linux、Windows 和 macOS 的 TUN 接管、防环回与恢复机制分别见[跨平台专题](tun-routing-and-loopback.md)；平台能力缺失不能静默降级成会自环的接管。
+Linux、Windows、macOS 与 Android 的 TUN 接管、防环回与恢复机制见[跨平台专题](tun-routing-and-loopback.md)；平台能力缺失时显式报错，绝不静默降级为会自环的接管。
 
 ## 模块与验证
 
-建议 `platform` 提供窄能力契约/公共值类型，`platform.linux` 等实现后端，由 app 选择并注入；运行时边界与 `runtime` 协作，禁止二者反向循环导入。契约使用最小基础异步类型或经验证的返回类型；具体放置在依赖图验证后决定。
+`platform`（`src/platform/`）提供窄能力契约与公共值类型（`platform.ip_address`、`platform.os_fs`、`platform.process_owner`、`platform.unix_socket`、`platform.netlink_abi`、`platform.dbus_wire`、`platform.resolved_bus` 等），各平台实现按 `cfg` 分拆编译并由装配层注入，禁止与上层协议循环依赖。
 
 先实现内存/假平台，验证无真实权限时协议、路由、DNS 与网络栈核心可独立运行；随后逐项替换真实后端。验收覆盖：
 

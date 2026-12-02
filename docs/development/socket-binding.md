@@ -1,10 +1,10 @@
 # 通用物理 socket 绑定
 
-状态：物理 socket 绑定与 UDP 分片字段已接入生产双后端；字段覆盖与支持范围见 [支持矩阵](../planning/proxy-kernel-support-matrix.md) 与 [配置规范](../configuration/spec.md)。
+物理 socket 绑定与 UDP 分片参数覆盖 Linux 及跨平台生产出站路径；字段定义与完整支持范围见 [支持矩阵](../planning/proxy-kernel-support-matrix.md) 与 [配置规范](../configuration/spec.md)。
 
 ## 参数与归属
 
-`direct`、SS-2022、VLESS、Trojan、AnyTLS 的现有拨号节点新增：
+物理拨号出站（`direct`、SS-2022、VLESS、Trojan、AnyTLS、Hysteria 2、TUIC、MASQUE、WireGuard 等，按承载协议区分 TCP/UDP 选项）支持以下绑定参数：
 
 | KDL 字段 | 执行行为 |
 | --- | --- |
@@ -16,9 +16,9 @@
 | `reuse-addr #true` | TCP 设置 `SO_REUSEADDR`；UDP 同时设置 `SO_REUSEADDR` 与 `SO_REUSEPORT`，明确 false 亦执行。 |
 | `udp-fragment #true` | 物理UDP准备时设置 IPv4/IPv6 PMTU discovery 为 `DONT`，允许内核分片；false 设置为 `DO`，超MTU发送返回 `EMSGSIZE`。省略保留内核默认值，TCP不设置该选项。 |
 
-所有字段重复或类型错误都拒绝。带 detour 的节点拒绝自己的物理 socket 参数；最低物理节点执行参数，显式 `detour "direct"` 借用 direct 的完整设置。连接期限、来源元数据和业务 DNS 条件沿用原契约，bootstrap 不继承业务条件；本切片不把业务 socket 参数偷偷应用到独立 DNS transport。
+所有字段重复或类型错误都拒绝。带 detour 的节点拒绝自己的物理 socket 参数；最低物理节点执行参数，显式 `detour "direct"` 借用 direct 的完整设置。连接期限、来源元数据和业务 DNS 条件沿用原契约，bootstrap 不继承业务条件；物理 socket 绑定参数不隐式应用于独立 DNS transport。
 
-当前 Linux x86-64/glibc 边界沿用已核验的 `setsockopt`/`getsockopt` C ABI。设置或 bind 失败会拒绝该次准备，返回真实系统错误并清理资源；不静默继续连接或发送。权限、接口存在与源地址是否配置由内核最终判定。后续新增字段的作用范围和验证见下文矩阵。
+Linux 边界通过 `setsockopt`/`getsockopt` 执行绑定选项。设置或 bind 失败会拒绝该次准备，返回真实系统错误并清理资源，不静默继续连接或发送。权限、接口存在与源地址是否配置由内核最终判定。各类承载的字段作用范围见下文矩阵。
 
 ## 共享实现与成本
 

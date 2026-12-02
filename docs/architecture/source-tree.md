@@ -12,17 +12,17 @@ Nexus/
 ├── include/nexus/core_c_api.h # 面向 Apple Extension / 嵌入式宿主 Thin C ABI 头文件
 ├── 3rdparty/
 │   ├── modules/              # 第三方 C++26 无前缀模块封装（capy/corosio/glaze/boringssl/blake3/nghttp2/ngtcp2/nghttp3）
-│   ├── patches/              # 固定上游补丁（如 corosio 精确补丁）
+│   ├── patches/              # 固定上游补丁（capy / corosio / boringssl / ngtcp2）
 │   └── mcpp-index/           # 本地 mcpp xpkg 包索引覆盖（Linux / macOS / Windows 多平台元数据与固定 SHA-256）
 ├── src/                      # 内核工作区源码与叶子基础包（均无 namespace = "nexus" 前缀）
-│   ├── containers/           # containers（containers.*：inplace_vector/byte_ring/ring_queue/cache_index）
+│   ├── containers/           # containers（containers.*：inplace_vector/byte_ring/ring_queue/flat_hash_map/flat_id_map/lru_slab/cache_index）
 │   ├── functional/           # functional（functional：function_ref/move_only_function/copyable_function）
-│   ├── utility/              # utility（utility：atomic_shared_ptr/scope_exit/secure_zero）
+│   ├── utility/              # utility（utility：atomic_shared_ptr/scope_exit/secure_zero/tls_fingerprint）
 │   ├── encoding/             # encoding（encoding.base64 / base64_key / endian / hex / json）
 │   ├── platform/             # platform（OS 文件、IP、进程归属、Unix Socket、Netlink/resolved 等）
 │   ├── crypto/               # crypto（BoringSSL libcrypto 原语封装）
-│   ├── rules/                # policy（配置映射与路由规则）
-│   ├── dns/                  # dns（DNS 视图、UDP/TCP/DoH 查询与 FakeIP 支持）
+│   ├── rules/                # policy（配置映射、规则集与 RouteProgram 路由引擎）
+│   ├── dns/                  # dns（DNS 视图、UDP/TCP/DoT/DoH/DoQ/DoH3 查询与 FakeIP 支持）
 │   ├── dns-shared/           # dns-group-core（共享 DNS 缓存核心与视图协调器）
 │   ├── tun/                  # tun（包栈、TCP/UDP 与 TUN 驱动）
 │   ├── relay/                # relay-runtime（入站/出站分发、会话接管与服务端运行时）
@@ -31,7 +31,7 @@ Nexus/
 │   ├── endpoint/             # wireguard-endpoint（WireGuard / Tailscale 等端点装配）
 │   └── ...                   # 各协议、传输、provider、service、状态、日志、TLS/QUIC 与 CLI/C ABI 工具子目录
 ├── tests/                    # 核心单元/夹具源码、test.* 测试模块、deps-tests（tests/deps/）及验证脚本
-├── mcpp/                     # 独立构建视图与多平台消费者包（epoll/linux-musl-mimalloc/host-consumer/android-arm64/darwin-arm64/ios-arm64/windows-x64）
+├── mcpp/                     # 独立构建视图与多平台消费者包（linux-musl-mimalloc/host-consumer/android-arm64/darwin-arm64/ios-arm64/windows-x64）
 ├── scripts/                  # 代码行数检查、QUIC/BoringSSL/nghttp2/Corosio 生成、Web 控制台嵌入、XCFramework 与构建打包脚本
 ├── desktop/                  # Linux/macOS/Windows 桌面端与 Slint UI、C++ 桥接及 Desktop CTest
 ├── android/                  # Android App 与 Kotlin CoreBridge

@@ -1,6 +1,6 @@
 # QUIC TLS 1.3 PSK_DHE 1-RTT 恢复接口
 
-本切片把既有 socket-free TLS 恢复材料接到原 QUIC 状态 owner 和原 ngtcp2 回调，不引入第二套 Hello、HRR、KDF、Finished 或 ticket 派生算法。`quic-resumption` feature 显式启用；默认 QUIC owner 仍没有恢复 runtime 字段。它不提供 0RTT、生产 Budget、异步 endpoint 或 CLI 配置。
+`quic-resumption`（客户端子特性 `quic-resumption-client`）将无 socket 的 TLS 1.3 恢复材料接入既有 QUIC 状态 owner 与 `ngtcp2` 回调，复用同一套 Hello、HRR、KDF、Finished 与票据派生算法。默认未开启该特性时 QUIC owner 不携带恢复运行时字段；当前仅支持 1-RTT 恢复，不启用 0-RTT early data。
 
 ## 材料与认证所有权
 
@@ -22,10 +22,6 @@ TLS 失败、异常和 Connection.stop 都清理 enabled 材料；stop 不依赖
 
 即使关闭 0RTT，[RFC9001 §4.6.1](https://www.rfc-editor.org/rfc/rfc9001.html#section-4.6.1) 仍要求 ticket 若含 early_data，其 max 值只能为 0xffffffff。共享 parser 的静态 QUIC 分支执行此检查；presence 布尔值填入原 ticket view 的 padding，view 仍48B。合法 sentinel 可接收并保存，但当前客户端仍不发送 early_data offer。非法0、1或0xfffffffe返回 QUIC PROTOCOL_VIOLATION，不入 cache。普通无恢复 QUIC 的 ticket discard 路径也执行同一规则；TCP parser 不施加这个 QUIC 专用限制。
 
-## 验证范围
+## 验证与隔离边界
 
-独立测试包含三证书、五 group、三 cipher、direct/真实 HRR、首次与连续两次恢复、真实 Go IPv4/6 UDP、拒票后的 PKI 回退与再恢复、fragment/coalesced tickets、renewal、stream FIN/ACK/credit、DATAGRAM、错误分类、取消和同 cache/store 新 owner 认证恢复，并在 Go QUIC 测试对端核验 VerifiedChains/DidResume。标准 Go client 的 hybrid4588 配置会直接发送目标 share，不能用 `hrr` 参数名字证明实际 HRR；Nexus client 的空 share 和 native fixture 中均已验证真实 hybrid HRR。
-
-校准 linker wrapper 先主动调用 TCP RecordLayer factory 证明拦截有效，再要求 QUIC 全路径 factory 次数0。分配故障使用真实 BoringSSL hook 与 C++ new，含 single-shot/persistent；每点验证 native/C++ live count/bytes 回基线并能用同 store/cache 新 owner 再次完成认证。先前收到但未在服务器发布的票据允许被拒后走完整 PKI 回退，cache 非空不意味着必须恢复。覆盖范围不等于所有随机执行路径或所有 group 每个分配的穷尽。
-
-普通 QUIC client9088/server288，既有13owner及TCP policy1752保持；cache-enabled policy1760，enabled QUIC client10912/server456。独立 `-O0 -freflection` 图的主 owner body 保持原指令，但 ticket 接收分支多了上述必须校验，不声称所有代码/CPU/栈或正式图都零成本。
+独立测试覆盖三类证书、五组密钥交换、三套密码套件、直接握手与真实 HRR、首次与连续恢复、真实 Go IPv4/IPv6 UDP 互操作、拒票后的完整 PKI 回退与再恢复、分片与合包票据、续期、流 FIN/ACK/credit、DATAGRAM、错误分类、取消以及 BoringSSL/C++ 分配失败后同缓存新 owner 恢复；同时通过链接期拦截校验确保 QUIC 路径零调用 TCP `RecordLayer` 工厂，默认无恢复路径保持既有对象布局。

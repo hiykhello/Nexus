@@ -1,18 +1,21 @@
-# 0005：自研 HTTP/1.1 与 HTTPS
+# 0005：自研 HTTP/1.1 与无 I/O HTTP/2·HTTP/3 核心
 
-日期：2026-10-27。状态：方向已确定；HTTP/2 接入优先级已提高，核心依赖实验已开始。来源：用户追加要求。
+状态：已采纳。
+
+## 背景
+
+HTTP 能力贯穿代理入站/出站、传输层（WebSocket、HTTPUpgrade、gRPC、XHTTP、H2Mux、Naive）、DoH/DoH3、远程规则集/订阅拉取与控制面 API，需要在可控代码体积下同时满足严格的消息边界与多协议复用。
 
 ## 决策
 
-- HTTP/1.1 的解析、编码及连接状态由 Nexus 自研。
-- HTTPS 使用自研 HTTP 与自研 TLS 的组合，client/server 共用分层能力。
-- 后续若支持 HTTP/2，允许采用 libnghttp2 核心作为无网络 I/O 的协议引擎，由 Nexus 管理连接、TLS、协程和应用策略。
-- HTTP/2 接入优先级提高，先验证固定 libnghttp2 的无 I/O 核心、模块边界和内存 client/server 驱动，再接 TLS ALPN、Corosio 和应用适配；在端到端验证前不通告 h2。
+- **HTTP/1.1 自研**：增量解析、编码、chunked 校验、连接复用与消息定界均由 Nexus 自行实现，不引入第三方 HTTP/1.1 解析或客户端库。
+- **HTTPS 分层组合**：由自研 HTTP 层叠加自研 TLS 状态机与异步流构成，client 与 server 共享核心分层。
+- **HTTP/2 基于无 I/O `libnghttp2` 核心**：静态链接锁定的 `libnghttp2` 核心作为纯内存协议帧引擎，由 Nexus 统一管理 Corosio I/O、自研 TLS ALPN、会话内存预算与协程生命周期；不引入其工具/示例程序或附带 TLS/事件循环栈。
+- **HTTP/3 基于无 I/O `ngtcp2` / `nghttp3` 核心**：配合自研 TLS 与共享 UDP 传输层支撑 DoH3、具名 HTTP 客户端 H3、Naive H3 与 MASQUE。
 
-## 边界
+## 影响
 
-HTTP/HTTPS 自研不自动包括通用 Web 服务器、缓存代理、透明 TLS 解密或 HTTP/3。通过 CONNECT 转发目标 HTTPS 与 Nexus 自己建立/终止 HTTPS 分别建模。密码原语来源继续独立决策，本记录不将 libcrypto 候选自动改为已采用。
+- 协议核心与 OS 套接字、Corosio 驱动及具体业务用途解耦，支持在内存对端直接做完整协议与故障测试。
+- 通过 CONNECT 隧道转发目标 HTTPS 与 Nexus 自身终止/发起 HTTPS 保持清晰区分，互不混淆语义。
 
-协议核心与 OS、Corosio 驱动、应用用途分开。nghttp2 仅核心库进入未来依赖候选，不把其工具/示例的 TLS 和事件循环栈一并引入。
-
-详细设计见 [HTTP 栈](../architecture/http.md)，验证见 [验证体系与实机基线](../planning/validation.md)。
+详细设计见[HTTP 栈](../architecture/http.md)、[HTTP 代理线规](../architecture/http-proxy-spec.md)与[QUIC 依赖边界](../build/quic-dependencies.md)。

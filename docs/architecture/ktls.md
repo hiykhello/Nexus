@@ -1,21 +1,22 @@
-# Linux kTLS 与数据路径设计
+# Linux kTLS 与内核记录层卸载
 
-状态：kTLS 为[决策 0007](../decisions/0007-boringssl-libcrypto-and-ktls.md)确定的 Linux 方向，**尚未实现或完成验证**。它接管 TLS 记录层的部分收发，不进行握手或证书验证；该机制与网卡硬件 TLS offload、`splice()` 是否减少用户态复制是不同选择。内核接口和限制以目标内核的 [kTLS 文档](https://docs.kernel.org/networking/tls.html)与头文件为准。
+Nexus 在 Linux 上通过 `tls.ktls`（`src/tls/ktls/`，由 `ktls` feature 控制）实现自研 TLS 1.3 握手后的内核 kTLS 记录层交接。kTLS 仅接管已认证 TLS 1.3 会话的记录加解密收发，不承担握手或证书验证；其是否结合网卡硬件卸载或 `splice(2)` 属于独立运行条件。内核接口规范以 [Linux kTLS 文档](https://docs.kernel.org/networking/tls.html)为准。
 
-## 交接条件
+## 交接前提与安全边界
 
-自研 TLS 状态机完成身份校验与握手，并保有每方向协商的版本、cipher、应用密钥、IV 和下一条记录的序列号；加密/派生调用所选 libcrypto。只有确定没有未处理的用户态记录、已写出数据及对应计数后才考虑交接。对已连接 TCP socket 设置 `TCP_ULP` 为 `tls`，再使用正确版本/cipher 的 `TLS_TX` 与 `TLS_RX` 配置；`crypto_info` 的 salt/IV/seq 布局、端序和方向按实际内核接口核对。不能把握手 transcript secret、TCP sequence 或网络包数量误作 TLS record sequence。
+1. **握手完成与状态纯净**：自研 TLS 1.3 状态机完成完整握手、证书身份认证及 `Finished` 核验后，持有双向协商密码套件（AES-128-GCM / AES-256-GCM / ChaCha20-Poly1305）、应用流量密钥、IV 与下一条记录的 64 位序列号。仅在确认不存在未消费的用户态密文/明文缓冲与挂起写记录时才执行交接。
+2. **ULP 安装与密钥装填**：在已连接 TCP socket 上先设置 `TCP_ULP` 为 `"tls"`，再将按内核 `tls12_crypto_info_*` 布局编码的 `KtlsCryptoBlob`（不可复制，移动与析构时经 `crypto::cleanse` 擦除）分别通过 `SOL_TLS` 的 `TLS_TX` 与 `TLS_RX` 写入内核。严格区分 TLS record sequence 与 TCP sequence，绝不混用。
+3. **分状态回退与失败关闭（`KtlsStatus`）**：
+   - `unavailable` / `invalid_state`：在尚未改变内核有效记录状态前（例如内核未加载 `tls` 模块、不支持目标 cipher 或存在未读预留字节），安全回退至用户态 TLS 记录层，不中断连接。
+   - `would_block`：非阻塞发送控制记录遇到 `EAGAIN`/`EWOULDBLOCK`，待可写后重试。
+   - `fatal_error`：一旦部分方向已交接成功后续步骤失败，或活跃 kTLS 会话发生不可恢复错误，**立即关闭套接字**，绝不试图用旧 key/nonce 退回用户态造成 nonce 重用。
 
-TX 与 RX 分开启用，处理其中一个成功、另一个失败的状态：每方向明确由谁负责，只有状态可安全追踪且平台语义经验证时才能保留混合模式或回退；不能假设套接字一定支持取消已经启用的 ULP。若无法安全继续，关闭连接并明确报告，不能用旧 key/nonce 重新启动而造成重用。未启用 kTLS、前置探测失败时可以在不改变记录状态的前提下使用用户态 TLS。
+## 控制消息与数据面协作
 
-## 控制消息与数据泵
+- **控制记录分类（`KtlsRecvKind`）**：RX 路径通过内核 `recvmsg` 控制消息（`TLS_GET_RECORD_TYPE`）精确区分应用数据、握手后控制记录与告警，映射为 `data`、`would_block`、`eof`、`close_notify`、`user_canceled`、`fatal_alert`、`key_update`、`key_update_requested`、`ticket_discarded`、`protocol_error` 与 `io_error`。
+- **KeyUpdate 协同**：收到对端 `KeyUpdate` 请求或达到本地密钥使用预算时，按内核 kTLS 语义同步更新对应方向密钥材料并重置序列号，禁止让纯 `splice(2)` 绕过控制消息处理。
+- **与 `splice(2)` 的关系**：仅在两端描述符类型、加密边界、协议封装状态（无待处理内层 framing）与统计契约同时满足条件时才进入 `splice(2)` 路径；遇到背压或控制消息时安全排空管内残留字节并切回常规异步读写，保证字节统计与半关闭语义完全一致。
 
-kTLS 需要应用继续处理 TLS 控制记录、关闭和密钥更新，收取记录类型等使用内核定义的控制消息；TLS 1.3 KeyUpdate 的先后、双方方向、序列重置与失败都需遵守所选内核语义。内核文档记载收到 KeyUpdate 后 RX 可暂停，直到用户态提供新密钥；不能让纯 splice 泵绕过处理。未能证明控制消息正确交付的路径不启用该优化。
+## 验证覆盖
 
-`splice()` 仅在 fd 类型、内核实现、方向、协议及加密边界允许时评估；通过 pipe 中转不等于保证所有内部操作或网卡路径无复制。记录 pipe 中未写出的字节：处理部分读写、EINTR/EAGAIN、背压、双向半关闭、取消和 FD 回收，不能在第二次 splice 只写出部分数据时直接覆盖/丢失剩余字节。关闭或切换时保证计数、限速与授权语义和普通转发一致。
-
-TLS/代理 framing 仍需处理时不得绕过其封装；HTTP CONNECT 的内层 TLS 由端点完成，Nexus 无须为了使用 splice 解密该内层流量。只读条件、设备支持及缓冲所有权另有内核限制；不把某个 opt-in 选项当通用安全设置。
-
-## 验收
-
-覆盖不同 Linux 内核、软件/硬件能力、TLS 版本与 cipher：用户态基线、仅 TX/RX 成功、两个方向成功、启用失败和记录交接边界。用真实 TLS peer 验证 KeyUpdate、alert、close_notify、record padding、乱序读取、取消及强制错误，确保无 nonce 重用、丢失或重复数据。分别测试普通复制与 splice 的部分写入、拥塞、慢读者、字节统计、资源上限及性能；记录可用组合，未满足条件时遵循安全的回退或关闭策略。
+kTLS 回归测试覆盖 Linux 内核支持探测、不支持时的无损用户态回退、双方向交接边界、AES-128/256-GCM 与 ChaCha20-Poly1305 加解密、双向 `close_notify` / alert / `KeyUpdate` / 票据丢弃、半关闭与取消清理，确保无 nonce 重用、数据丢失或密钥泄漏。

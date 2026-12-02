@@ -1,6 +1,6 @@
 # C++26 实用数据结构与容器规范
 
-状态：设计规范。针对 Nexus 代理平台高性能场景，提取 C++26（及 C++23 完善）的现代数据结构，规范其在内核各子系统中的选用原则。
+针对 Nexus 高性能网络代理场景，规范现代 C++26 词汇类型与工作区基础容器在内核各子系统中的选用原则。
 
 ---
 
@@ -145,11 +145,11 @@ auto inspect_and_forward(std::span<std::byte const> raw_frame, PacketHandler han
 
 ---
 
-## 四、工程接入建议与工作区模块对应
+## 四、工作区模块对应与工程约定
 
 1. **Clang `llvm@23.1.6` + 静态 `libc++` 与基础叶子包**：
    * `std::span`、`std::expected`、`std::optional` 等标准词汇类型直接经 `import std;` 使用；
-   * 固定容量就地容器与缓存索引统一由独立叶子包 `containers`（`src/containers/inplace_vector.cppm` 的 `containers::inplace_vector<T, N>` 与 `src/containers/cache_index.cppm`）提供；
+   * 固定容量就地容器与高性能专用容器统一由独立叶子包 `containers`（`src/containers/`）提供，包括 `containers::inplace_vector<T, N>`、`ring_queue`、`byte_ring`、`flat_hash_map`、`flat_id_map`、`lru_slab` 与 `cache_index`；
    * 函数包装统一由独立叶子包 `functional`（`src/functional/functional.cppm`，基于 `proxy.v4` 提供 `functional::function_ref` 与 32B SBO 的 `functional::move_only_function` / `functional::copyable_function`）提供，跨平台通用工具位于 `utility`（`src/utility/`）。
 2. **显式容量边界原则**：
-   * 使用 `containers::inplace_vector` 时，优先调用不抛异常的 `try_push_back()` / `try_emplace_back()` 显式处理容量上限。
+   * 使用 `containers::inplace_vector` 时，优先调用不抛异常的 `try_push_back()` / `try_emplace_back()` 显式处理容量上限；有界缓冲与队列使用 `ring_queue` / `byte_ring` 返回明确满队结果。

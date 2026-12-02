@@ -1,25 +1,25 @@
-# 0001：平台定位与初始技术基线
+# 0001：平台定位与基础技术栈
 
-日期：2026-10-27。状态：已确定。来源：项目初始要求。
+状态：已采纳。
+
+## 背景
+
+Nexus 定位为高性能通用代理平台，统一覆盖 `client` 与 `server` 角色，共享配置模型、协议实现、异步 I/O 与转发运行时。
 
 ## 决策
 
 | 范围 | 决定 |
 | --- | --- |
-| 项目定位 | 通用 proxy 平台 |
-| 角色 | 同时支持 client 与 server |
-| C++ 组织方式 | 全面采用 C++ Modules |
-| 构建 | mcpp 工作区（2026-10-30 修订） |
-| 配置格式 | KDL 2.0 |
-| 配置解析 | [hiykhello/glaze-kdl](https://github.com/hiykhello/glaze-kdl)（原 `glaze-kdl2.0-` 已更名） |
-| 抽象接口 | [ngcpp/proxy](https://github.com/ngcpp/proxy) |
-| 协程与 I/O | [cppalliance/corosio](https://github.com/cppalliance/corosio) |
-| 当前阶段 | 文档沉淀 |
+| 平台定位 | 通用代理平台，同时支持 `client` 与 `server` |
+| 语言与模块化 | C++26，全面采用 C++ Modules（`import std;`） |
+| 工具链 | Clang（`llvm@23.1.6`）+ 静态链接 `libc++` |
+| 构建系统 | `mcpp` 工作区，第三方依赖经 `3rdparty/mcpp-index` 与 `mcpp.lock` 离线锁定 |
+| 配置格式与解析 | KDL 2.0，由锁定的 [hiykhello/glaze-kdl](https://github.com/hiykhello/glaze-kdl) 提供解析与 BEVE 编码能力 |
+| 动态多态抽象 | [ngcpp/proxy](https://github.com/ngcpp/proxy)（`proxy.v4` facade） |
+| 协程与异步 I/O | [cppalliance/corosio](https://github.com/cppalliance/corosio) 与 [cppalliance/capy](https://github.com/cppalliance/capy) |
 
 ## 影响
 
-后续设计与实验围绕上述基线展开。第三方接入需要验证 Modules 兼容性，构建需要覆盖 Corosio 的 Capy 依赖，配置解析需要验证指定分支的实际接口与 KDL 2.0 覆盖。
-
-本记录不代表选型已通过集成验证。协议范围、模块名、程序拆分、工具链版本、配置字段和依赖锁定提交均未确定。
-
-未来如调整已确定的基线，应新增决策记录，说明变更原因及对既有设计的影响，并同步文档入口。
+- 所有核心协议、路由、DNS、TUN、控制面与工具命令均基于同一模块化工作区构建，并通过 feature 与三层发布 Profile（`profile-embedded` / `profile-sidecar` / `profile-linux-uring`，以及 `profile-client-only`）按部署场景裁剪。
+- 第三方库全部封装在独立模块边界后，通过固定归档校验和与精确补丁保证离线可复现构建。
+- 如需调整基础技术栈，须新增独立架构决策记录并同步更新文档索引。

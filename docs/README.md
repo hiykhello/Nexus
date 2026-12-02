@@ -59,7 +59,7 @@
 | 路由/DNS | [DNS 与乐观缓存](architecture/dns.md) · [Fake-IP 与嗅探](architecture/dns-fakeip-engine.md) | 解析视图、TTL、负缓存、乐观刷新与双向映射 |
 | 存储/运维 | [缓存与持久状态](architecture/state-and-cache.md) · [持久状态清单](architecture/persistence-inventory.md) · [四支柱配置边界](architecture/config-boundary.md) | Core 无数据库持久化（KDL/BEVE/原子快照/WAL）与客户端配置边界 |
 | 存储/运维 | [规则集二进制格式](architecture/rule-set-format.md) · [BEVE 状态模型](architecture/beve-schemas.md) | BEVE 封装、索引边界与逻辑结构 |
-| 存储/运维 | [控制面架构与安全边界](architecture/control-api.md) · [日志系统](architecture/logging.md) | 双通道信任边界、流量计数契约、BEVE IPC 草案与异步日志 |
+| 存储/运维 | [控制面架构与安全边界](architecture/control-api.md) · [日志系统](architecture/logging.md) | 双通道信任边界、流量计数契约、预留 BEVE IPC 边界与异步日志 |
 
 ---
 

@@ -42,7 +42,7 @@ Nexus 将指纹命名、浏览器线特征数据与握手编排彻底解耦为�
 审计脚本对 Nexus 实际编码出的 ClientHello 字节与参考样本做逐字段比对（含 JA4），并将所有差异明确归为两类：
 
 - **`[DATA DRIFT]`（数据漂移）**：参考浏览器调整了 Nexus **已支持**的能力（如套件/签名排序、扩展顺序、证书压缩算法列表、`P-521` 开关、`signature_algorithms` GREASE、RSL 数值、ALPS codepoint）。此类差异只需修改 [browser_profiles.cppm](../../src/tls/browser_profiles.cppm) 与 [tls_fingerprint.cppm](../../src/utility/tls_fingerprint.cppm) 即可零风险同步。
-- **`[CAPABILITY GAP]`（能力缺口）**：参考浏览器通告了 Nexus TLS 状态机**尚未实现**或有意不提供的协议项（如历史 CBC/3DES/RSA-kex 套件或 SHA-1 签名）。此类差异会被明确汇报但不触发数据漂移告警，严禁通过拼假字节掩盖。
+- **`[CAPABILITY GAP]`（能力缺口）**：参考浏览器通告了 Nexus TLS 引擎未提供或有意排除的协议项（如历史 CBC/3DES/RSA-kex 套件或 SHA-1 签名）。此类差异会被明确汇报但不触发数据漂移告警，严禁通过拼假字节掩盖。
 
 ### 3.2 标准升级步骤（Runbook）
 

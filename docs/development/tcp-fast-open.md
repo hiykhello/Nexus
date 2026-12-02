@@ -1,17 +1,24 @@
 # TCP Fast Open 接入边界
 
-目标是让各使用物理 TCP 的出站共享 Fast Open，同时保留一个连接期限、候选地址顺序、取消、半关闭和首写背压。当前 direct、SS-2022、Snell、Trojan、AnyTLS 与 VLESS 物理出站开放配置。
+各使用物理 TCP 的出站（`direct`、SS-2022、Snell、Trojan、AnyTLS、VLESS）共享延迟连接式 TCP Fast Open（TFO）机制，同时严格保留统一的连接期限、候选地址顺序、取消、半关闭和首写背压语义。完整配置与协议支持范围见[支持矩阵](../planning/proxy-kernel-support-matrix.md)与[配置规范](../configuration/spec.md)。
 
-Linux `TCP_FASTOPEN_CONNECT` 在没有 cookie 时立即发送 SYN；已有 cookie 时 `connect` 可以立即返回，直到首次写入才发送 SYN。直接在现有 `prepare_tcp_socket` 设置该选项会改变 `connect_until` 的成功含义：SOCKS/HTTP 可能在内核握手前报告成功，先读后写的服务也可能一直等待。直接设置 socket 选项不足以实现现有连接契约。
+## 设计约束
 
-延迟连接式 TCP Fast Open（启用后先返回流对象，首次写入才携首批数据拨号，空首写回退普通拨号）必须与既有绝对期限、候选重试和取消语义严格兼容，绝不因等待首写而丢失超时与取消控制。
+Linux `TCP_FASTOPEN_CONNECT` 在已有 cookie 时会让 `connect` 立即返回、直到首次写入才发出 SYN。若直接在普通 `prepare_tcp_socket` 中开启该选项，会破坏 `connect_until` 的成功语义：SOCKS/HTTP 入站可能在 TCP 握手实际完成前就报告成功，先读后写的对端也可能一直阻塞等待。
 
-现有内部 `tcp_fast_open` 为非空首写使用 `MSG_FASTOPEN`，等待可写并检查 `SO_ERROR`，返回已接受字节和错误；空首写普通连接，候选循环只在无字节接受时重试，内核不支持时同候选普通连接回退。双 backend、双族、首写/部分写、读先行、拒绝、候选重试、禁用 TFO 回退和隔离黑洞期限/取消已做真实 socket 验证；实际出现连接拒绝但内核先接受 32 KiB，证明错误时不能假设零提交。支持范围见 [支持矩阵](../planning/proxy-kernel-support-matrix.md)。
+因此 Nexus 采用显式延迟连接模型：启用 TFO 时先返回延迟流对象，首次非空写入携带首批载荷通过 `MSG_FASTOPEN` 拨号，空首写或读先行则回退至普通拨号；整个过程与绝对连接期限、候选地址重试和异步取消严格一致。
 
-内部 `FastOpenStream` 已持有候选与连接期限：首次写入可携带数据连接，读先行、空首写和半关闭走普通连接；单 executor 的一个读者和一个写者共享连接并保留首写偏移。双 backend、双族实际并发读写、半关闭、连接期限后继续读写及黑洞取消已窄验证；所有者仍须在销毁前取消并排空，单操作放弃和更多故障尚待。该流已被 TLS、SS、VLESS、AnyTLS、Snell 和 direct 物理路径复用；完整协议故障矩阵仍待。
+## 核心组件与行为
 
-`FastOpenPhysicalConnector` 已组合 TLS ClientHello、上述流及字节流适配器，TLS 失败后保守停止而不尝试另一个候选；握手、取消及期限的双 backend 窄检查见本日接手。Trojan、AnyTLS 和 VLESS 物理出站通过 `tcp-fast-open #true` 使用该连接器；SS-2022 和 Snell 使用同一延迟流首写加密请求，支持各自 TCP 和流承载数据报。VLESS 的 Vision 使用适配器执行直通读写，其新生产路径的实际直通状态仍待独立观察。direct 对 HTTP 已读/改写数据及有序嗅探前缀用 TFO 拨号并避免重放；无前缀时普通连接，以保持 SOCKS/HTTP 成功响应的既有语义。带 detour 时拒绝本节点配置；显式 direct detour 使用 direct 的物理选项，其他 detour 的物理连接属于下层。
+- **`tcp_fast_open` 原语**：对非空首写使用 `MSG_FASTOPEN`，等待可写并检查 `SO_ERROR`，返回内核已接受字节数及错误。空首写走普通连接；候选地址循环仅在未接受任何字节时重试下一候选；内核不支持或禁用 TFO 时自动对同一候选回退普通连接。由于连接被拒前内核可能已先缓冲首批载荷，错误路径不得假定零字节提交。
+- **`FastOpenStream`**：持有候选地址列表与绝对连接期限；首次非空写入携数据建连，读先行、空首写和半关闭自动走普通连接。支持单 executor 下一读一写并发访问并保留首写偏移；所有者销毁流前须完成取消与排空。
+- **`FastOpenPhysicalConnector`**：组合 TLS ClientHello 首发写入、`FastOpenStream` 与字节流适配器；TLS 失败后保守终止而不再尝试其余候选地址。
+- **出站接入规则**：
+  - Trojan、AnyTLS、VLESS 物理出站配置 `tcp-fast-open #true` 后经 `FastOpenPhysicalConnector` 发送首包 ClientHello（VLESS Vision 经适配器执行直通读写）。
+  - SS-2022 与 Snell 经 `FastOpenStream` 在首写携带加密请求头，覆盖 TCP 与流承载数据报路径。
+  - `direct` 仅在存在已读 HTTP 改写请求或有序嗅探前缀时使用 TFO 拨号并避免数据重放；无前缀时回退普通连接，保持 SOCKS/HTTP 成功应答的语义一致。
+  - 配置了 `detour` 的节点拒绝在自身声明 `tcp-fast-open`；显式 `detour "direct"` 沿用 `direct` 的物理选项，其他 detour 的物理连接选项归属底层出站。
 
-隔离网络命名空间的 IPv4 loopback 抓包已观察到首次无 cookie SYN 为空、获得 cookie 后的 SYN 携带 32768 字节。这不代表其他网络或协议的 SYN 必然带数据。
+## 验收要点
 
-验收仍需按各协议和路径覆盖有/无 cookie、服务端支持/拒绝、黑洞、读先行、空写、部分写、超时和取消；仅 `setsockopt` 成功或普通连接成功不是 Fast Open 证据。
+TFO 回归测试需在隔离网络命名空间中验证有/无 cookie 的实际 SYN 携包行为、服务端支持与拒绝、黑洞超时、读先行、空写、部分写与取消恢复；仅 `setsockopt` 成功或普通握手完成不构成 TFO 生效证据。

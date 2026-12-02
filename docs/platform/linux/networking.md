@@ -1,14 +1,14 @@
 # Linux 网络集成设计
 
-状态：Linux 宿主网络集成设计，核心原则见 [多平台集成与运维原则](../../design-principles/platform-and-operations.md)。
+本文说明 Nexus Linux 宿主网络集成（TUN、rtnetlink、nftables `auto-redirect`、策略路由与 `systemd-resolved` D-Bus）的边界与恢复约束，核心原则见[多平台集成与运维原则](../../design-principles/platform-and-operations.md)。
 
 ## 能力边界
 
-建议 Linux 适配层管理 TUN、rtnetlink 路由和规则、nftables、NFQUEUE、出口绑定、网络变化事件及可选 resolved D-Bus 集成。自研 TCP/IP 核心只依赖稳定的包与事件契约，Linux 服务实现不进入通用协议状态机。
+Linux 平台适配层（`src/platform/` 中的 `platform.netlink_abi`、`platform.dbus_wire`、`platform.resolved_bus` 与 TUN/socket 模块）直接通过原生内核接口管理 TUN、rtnetlink 路由与规则、nftables、出口绑定、网络变化事件及可选 `systemd-resolved` 集成，不引入重型第三方 Netlink/D-Bus 运行时库，也不将 Linux 系统实现渗入通用协议状态机。
 
 通用能力、原生/宿主提供者、句柄与回调生命周期遵循[平台抽象](../abstraction.md)。Linux 后端不反向依赖具体代理协议，托管设备模式按明确责任分配避免重复修改宿主网络。
 
-Corosio 负责异步协调，新增 Netlink/NFQUEUE/系统通知描述符的接入方式需实验确定。动态能力接口优先 ngcpp/proxy，可失败操作返回 `expected`。本轮没有选定 nftables/Netlink/D-Bus 第三方库，也没有更改自研 TLS 与密码依赖边界。
+Corosio 负责异步事件协调，动态能力接口使用 `ngcpp/proxy`，可失败操作统一返回 `std::expected`。
 
 ## 自动透明分流
 

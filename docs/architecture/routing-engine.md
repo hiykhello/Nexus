@@ -1,6 +1,6 @@
 # 路由匹配流水线与配置代次
 
-状态：有序路由（`rules::RouteProgram`）与编译索引（`rules::Matcher` / `NXMM`）均已接入生产数据面；v2 谓词支持 AND/OR/NOT、目标/来源/进程/协议/网络等全量条件，并为单条大型规则集、连续纯索引指令段及 `NXMM` 零拷贝规则集提供 $O(\log N)$ 零堆分配求值，详见[规则集互转](../configuration/rule-sets.md)。
+有序路由（`rules::RouteProgram`）与编译索引（`rules::Matcher` / `NXMM`）统一驱动 Nexus 生产数据面；`schema-version 2` 谓词支持 AND/OR/NOT 及目标/来源/进程/协议/网络等全量条件，并为单条大型规则集、连续纯索引指令段及 `NXMM` 零拷贝规则集提供 $O(\log N)$ 零堆分配求值，详见[规则集说明](../configuration/rule-sets.md)。
 
 ## 有序路由（`RouteProgram`）编译优化
 
@@ -12,7 +12,7 @@
 
 [反查、嗅探和动作时序](routing-metadata.md)记录元数据来源隔离、规则语义边界与验收步骤。
 
-[配置草案](../configuration/spec.md)展示有序主规则对具名谓词集合的引用；[控制面](control-api.md)负责显示已提交代次及 selector 操作，不改变本引擎的匹配顺序。
+[配置规范](../configuration/spec.md)定义了有序主规则对具名规则集的引用语法；[控制面](control-api.md)负责展示已提交代次与 selector 操作，不改变本引擎的匹配顺序。
 
 ## 字段流水线与顺序
 

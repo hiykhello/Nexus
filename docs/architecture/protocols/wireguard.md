@@ -1,49 +1,46 @@
-# WireGuard 与 WARP 接入设计
+# WireGuard、WARP 与 Tailscale 架构边界
 
-状态：**P1 设计草案，未实现**。Nexus 计划实现可独立测试的 WireGuard 协议核心，并以 endpoint 接入自研网络栈或平台设备。WARP 是有条件的互操作目标，不表示 Cloudflare 已公开稳定的第三方注册接口，也不承诺可用性。协议依据为 [WireGuard 官方协议](https://www.wireguard.com/protocol/)；本文字段长度包含认证标签，所有长度和行为应与锁定的互操作目标测试。
+WireGuard 协议核心、L3 TUN 端点、用户态 TCP/UDP 出站（含 Cloudflare WARP 兼容配置）及 Tailscale（含 Headscale / DERP 中继回退与独立 DERP 服务端）均已接入双后端生产运行时，完整构建特性与支持范围见[支持矩阵](../../planning/proxy-kernel-support-matrix.md)与[配置规范](../../configuration/spec.md)。协议依据为 [WireGuard 官方协议](https://www.wireguard.com/protocol/)。
 
-## 职责与报文
+## 职责、报文与加密路由
 
-每个 peer 持有静态公钥、可选 32 字节 PSK、允许的内部地址前缀、当前/上一代会话、接收端索引、计数器、认证后的外部 endpoint 和定时器。自身私钥来自受保护的密钥源；每次握手生成独立临时密钥。发送内部 IP 包时按目的地址的最长前缀选择 peer；接收解密后按该 peer 的 allowed IPs 检查**内部源地址**，不符合则丢弃。该映射是 WireGuard 的 cryptokey routing，不替代宿主路由或 Nexus 业务分流。
+每个 peer 持有静态公钥、可选 32 字节 PSK、允许的内部地址前缀（AllowedIPs）、当前/上一代会话密钥、接收端索引、单调发送计数器、已认证外部 endpoint 及协议定时器。发包按目的地址最长前缀匹配 peer；收包解密后强制校验内部源地址落在对应 peer 的 AllowedIPs 内，否则丢弃。该映射属于 WireGuard cryptokey routing，与宿主路由及 Nexus 业务分流清晰分层。
 
-所有报文均为 UDP 数据报，前 4 字节由 1 字节类型与 3 字节保留位组成。标准 WireGuard 保留位必须为零，索引和 transport counter 用小端整数；以下为标准 wire layout：
+所有外层 UDP 报文前 4 字节为 1 字节类型加 3 字节保留位（索引与计数器使用小端序）：
 
 | 类型 | 长度 | 字段顺序（不含首 4 字节） | 接收处理要点 |
 | --- | --- | --- | --- |
-| 1 Initiation | 148 字节 | sender index 4、ephemeral 32、encrypted static 48、encrypted timestamp 28、MAC1 16、MAC2 16 | 限长并检查 MAC，完成密钥协商与认证后按 peer 检查 TAI64N，才允许更新握手状态 |
-| 2 Response | 92 字节 | sender index 4、receiver index 4、ephemeral 32、encrypted empty 16、MAC1 16、MAC2 16 | 按 receiver index 找待处理握手；校验 MAC 和认证数据，派生双向会话密钥 |
-| 3 Cookie Reply | 64 字节 | receiver index 4、nonce 24、encrypted cookie 32 | 关联先前握手和 MAC1；用 XChaCha20-Poly1305 验证并缓存 cookie，随后重试 |
-| 4 Transport Data | 至少 32 字节 | receiver index 4、counter 8、密文及 16 字节 tag | 按索引找有效密钥，校验认证及滑动窗口后交付内部 IP；空明文用于 keepalive/密钥确认 |
+| 1 Initiation | 148 字节 | sender index 4、ephemeral 32、encrypted static 48、encrypted timestamp 28、MAC1 16、MAC2 16 | 校验长度与 MAC，完成认证后按 peer 严格检查 TAI64N 递增，再更新握手状态 |
+| 2 Response | 92 字节 | sender index 4、receiver index 4、ephemeral 32、encrypted empty 16、MAC1 16、MAC2 16 | 按 receiver index 定位挂起握手，校验 MAC 与认证空载后派生双向会话密钥 |
+| 3 Cookie Reply | 64 字节 | receiver index 4、nonce 24、encrypted cookie 32 | 关联原握手 MAC1，以 XChaCha20-Poly1305 解密缓存 cookie 并重试 |
+| 4 Transport Data | ≥ 32 字节 | receiver index 4、counter 8、密文及 16 字节认证标签 | 按索引检索有效会话，校验认证标签与防重放滑动窗口后交付内部 IP 包；空明文用于 keepalive / 密钥确认 |
 
-长度和字段不允许直接将网络字节解释成可能未对齐的 C++ 对象；用有界字节视图解析并验证溢出。发送端使用独立的单调递增 64 位 counter，绝不能同一密钥下重复 nonce；AEAD nonce 由 4 个零字节与小端 counter 组成。重放窗口是每个接收会话的状态，与握手时间戳分开；仅在认证成功后推进窗口，并对乱序、重复和计数耗尽测试。内部明文的填充及 IP 实际长度以协议和已验证实现为准，不能把填充当 IP 数据。
+解析统一使用有界字节视图，严禁直接将网络缓冲强转为 C++ 结构体；发送计数器严格单调递增，杜绝同密钥下 nonce 复用；滑动重放窗口仅在认证通过后推进。
 
-## Noise 与 peer 状态
+## Noise 握手与 Peer 状态机
 
-采用 `Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s`，没有配置 PSK 时按协议使用 32 字节全零 PSK。初始化 chaining key 与 transcript hash，参与双方的静态密钥；Initiation 依次混入发起方临时公钥、`es` DH、加密的发起方静态公钥、`ss` DH 和加密 TAI64N；Response 混入响应方临时公钥、`ee`、`se`、PSK 后认证空消息，分离发送/接收密钥。精确的 HKDF、MAC 输入、标签与状态更新顺序按官方协议实现，不能用 `std::hash` 或简单哈希替代。
+握手完整实现 `Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s`（未配置 PSK 时按规范使用 32 字节全零 PSK；密码原语由静态 BoringSSL `libcrypto` 与自研 `wireguard::blake2s` 模块提供）：
 
 ```text
 空闲 → 发送 Initiation → [Cookie Reply → 重发 Initiation] → 验证 Response
-     → 新密钥待确认/可发送 → Transport → 定时或阈值 rekey → 替换/过期
-响应方：认证 Initiation → 发送 Response → 等待发起方首个认证 Transport → 激活
+     → 新密钥待确认 / 可发送 → Transport → 定时或阈值 rekey → 轮换 / 过期
+响应方：认证 Initiation → 发送 Response → 收到发起方首个认证 Transport → 激活
 ```
 
-发起方收到有效 Response 后可发送新会话数据；响应方在收到发起方使用该密钥的首个有效 Transport 前不应主动用新会话发送。允许旧会话在规定有效期内继续接收，轮换时清除过期密钥；握手重试、速率限制、cookie 轮换、keepalive、重新握手及失效时钟采用 WireGuard 协议的具体门限并做兼容测试。高负载时先检查 MAC1，对需要地址证明的请求按规则发 Cookie Reply/验证 MAC2，避免未认证包分配大量 peer 状态。
+- **TAI64N 防重放**：Initiation 携带 12 字节网络序 TAI64N 时间戳；响应方串行比较并记录每个 peer 的最新认证时间戳，拒绝不大于历史最大值的握手，所有密钥与 endpoint 更新均须在完整认证后执行。
+- **高负载保护与漫游**：负载高时先验 MAC1 并按规范签发 Cookie Reply / 校验 MAC2，避免未认证流量耗尽状态。已认证报文允许触发合法 endpoint roaming；域名 endpoint 通过显式 bootstrap 路径解析并遵守防环回约束。
+- **双模式接入**：
+  - `wireguard-endpoint`：作为独立 L3 隧道端点（可结合 `wireguard-host-dns`）直接桥接系统或内存 TUN；
+  - `wireguard-outbound`：通过内置用户态 TCP/IP/UDP 栈作为普通代理出站，无需宿主特权或创建系统 TUN 设备；
+  - `tailscale-*` / `derp-server`：在 WireGuard 协议核心之上集成控制面快照、私域 DNS、直连穿透与 DERP 中继回退。
 
-Initiation 的 TAI64N 是 12 字节、网络序的秒与纳秒时间表示。响应方保存每个 peer 最后**成功认证**的最大值，拒绝不大于该值的握手；并发握手的比较和提交必须串行或原子化。它不是单调时钟，也不等同 transport counter：墙钟回拨可能使有效客户端握手暂时失败，需要报告时钟问题；重启后的防重放持久语义需单独决定，不宣称零代价跨重启保障。所有密钥、索引与 endpoint 更新都不得由未经认证的报文触发。
+## Cloudflare WARP 兼容边界
 
-认证后的包可改变 peer 的外部 IP/端口，实现 endpoint roaming。更新须受 peer 身份、会话及重放验证约束；路由变化、旧包乱序和 NAT 重绑定期间并发发送要可预测。域名 endpoint 解析走 bootstrap/防环回路径，DNS 变化与漫游地址竞争时须保留明确优先级。允许的内部前缀重叠、peer 删除和配置热更应在编译配置时诊断。
+WARP 以独立兼容参数叠加于标准 WireGuard peer 之上：本地私钥、对端公钥、分配的隧道 IPv4/IPv6、endpoint、AllowedIPs、MTU 与可选 3 字节 `reserved` 均来自外部显式配置，不硬编码静态凭据或伪造第三方注册协议。
 
-## Cloudflare WARP 兼容层
+- 标准 WireGuard peer 强制 `reserved = [0, 0, 0]`；
+- 仅在显式配置非零 3 字节 `reserved` 时，发包生成后写入报文偏移 `1..3` 字节，收包交给标准解码器前先清零对应字节（同时保留 MAC 校验语义一致），默认关闭。
 
-WARP 配置应作为普通 peer 参数之上的**独立 provider profile**：本地私钥、对端公钥、分配的隧道 IPv4/IPv6、endpoint/端口、allowed IPs、MTU、keepalive 以及可选 reserved 3 字节均由用户提供或来自经授权且验证过的配置源。不得把静态公网地址、账号注册、密钥或保留位硬编码成永久有效数据。Cloudflare 当前分别列出了客户端使用 WireGuard/MASQUE 及其入口信息，账号与客户端策略可能变化，见 [Cloudflare One 客户端防火墙说明](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/deployment/firewall/)；这些资料不保证第三方 WireGuard 配置、免费账号注册或本项目兼容。
+## 验证覆盖
 
-标准 profile 强制 `reserved = [0, 0, 0]`。非零值仅在显式选择、经特定服务端验证的 WARP 类兼容 profile 时允许，长度恰为 3、每项为 `0..255`；它不是 WireGuard 标准协商字段，也不能从公钥/地址推导。兼容做法是在报文完整生成后将字节 1..3 写入配置值，并在交给标准解码器前清零对应字节；接收侧必须校验来源及长度。由于这些字节也位于握手 MAC 覆盖范围内，远端必须支持并在验证 MAC 前正确还原，不能对普通 WireGuard peer 套用。非零模式默认关闭。
-
-允许轮换的 endpoint 应先解析和探测，再安全切换；新旧路径均要通过防环回与 MTU 验证。对于 WARP 的注册/凭据刷新，仅定义外部注入与过期诊断，不伪造自动注册协议或把消费者 WARP 与组织 Zero Trust 配置混为一谈。
-
-## 验收
-
-- 与 WireGuard 参考实现双向握手、IPv4/IPv6、allowed IPs、重放窗口、密钥确认、重试、重连和 NAT 漫游；验证标准包长度、字节序及解析边界。
-- 对握手 transcript、X25519、BLAKE2s/HMAC、ChaCha20-Poly1305、XChaCha20-Poly1305、cookie 和密钥清理使用已知答案/互操作向量；先核查所锁定的 BoringSSL libcrypto 对所需原语及 keyed BLAKE2s 的实际 API 覆盖，缺项未解决前不得宣称可用。
-- 模拟时钟回拨、乱序、索引冲突、包截断、并发重放、peer 改删、MTU 黑洞与防环回；WARP profile 单独验证账户授权、endpoint、reserved 和实际链路，不影响标准模式。
-
+回归与互通测试覆盖标准 WireGuard 已知答案向量（X25519 / BLAKE2s / ChaCha20-Poly1305 / XChaCha20-Poly1305 / TAI64N / Cookie）、与参考实现的双栈握手与数据转发、AllowedIPs 过滤、重放窗口、NAT 漫游、WARP `reserved` 字段、Tailscale DERP 回退及防环回边界。

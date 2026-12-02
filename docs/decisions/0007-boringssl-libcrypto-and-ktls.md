@@ -1,17 +1,23 @@
-# 0007：BoringSSL libcrypto 底座与 Linux kTLS 方向
+# 0007：BoringSSL libcrypto 密码底座与 Linux kTLS
 
-日期：2026-10-27。状态：密码底座和 kTLS 方向已确定；源码版本、集成及运行效果待验证。
+状态：已采纳。
 
-## 决定
+## 背景
 
-本记录修订[决策 0002](0002-self-developed-network-stack.md)中完全排除 BoringSSL 的约束：Nexus 自研 TLS 协议状态机与 ClientHello profile，采用**静态 BoringSSL libcrypto** 作为密码底座，不使用 BoringSSL/OpenSSL `libssl`、系统动态 OpenSSL 或其他第三方 TLS 实现。密码原语、证书处理和平台随机能力仍须核验；这项决策不声称选定提交覆盖项目需要的所有算法。
+自研 TLS 状态机与现代代理协议需要经过充分审查、具备跨平台硬件汇编加速的密码学原语，同时必须严格避免引入第三方 `libssl` 协议栈；在 Linux 数据面上，还需要能够在合适条件下利用内核 TLS 记录层卸载以降低用户态加解密与拷贝开销。
 
-Linux 计划在自研 TLS 握手后评估 kTLS 接管符合条件的记录收发，再有条件地使用 `splice()`；自研 TLS 不被内核握手取代。密码库、TLS 状态机和 kTLS 各自职责见[底座评估](../architecture/boringssl-libcrypto.md)、[TLS](../architecture/tls.md)及[kTLS 设计](../architecture/ktls.md)。
+## 决策
 
-## 接入与验证
+本决策修订[决策 0002](0002-self-developed-network-stack.md)中完全排除 BoringSSL 的条款：
 
-- 依赖构建固定完整提交，只构建并静态链接经确认的 crypto 目标；Linux 实验固定提交 `e651545da6e26e1f4420723a3b69a78ed1b9c51d`，Clang (llvm@23.1.6) 已构建静态 crypto 并验证 SHA-256、AES-GCM 已知答案；其他平台及能力仍待验证。依赖证据需检查构建参数、平台库、链接输入、符号和最终产物，不能仅依赖动态库列表。
-- 自研 TLS 状态机拥有并派生 traffic secret、key、IV 与记录序列号；libcrypto 提供相应密码运算，不自行保存或导出整个 TLS 会话。验证锁定提交的原语覆盖、证书校验、密钥清理和已知答案，包括 SS-2022 的 BLAKE3 等仍待确定能力。
-- kTLS 的 TLS ULP、TX/RX 密钥与记录序列需要正确交接；仅在安全可回退的状态下回到用户态处理。部分方向已接管、KeyUpdate 或记录状态无法恢复时可能必须关闭连接，不能承诺任何失败都能无缝降级。
-- `-fno-exceptions`、`-fno-rtti`、LTO 及汇编选项须按所选提交、目标平台和工具链验证，不假定所有依赖可全局使用相同开关。
-- 二进制体积、各密码算法支持、握手互操作、TLS 性能、CPU 开销及 kTLS/splice 收益均须针对 Nexus 实测；当前没有正式项目的体积数据或性能基准，也不能将 kTLS 等同于任意网卡硬件卸载。
+- **静态 BoringSSL `libcrypto` 底座**：通过 `3rdparty/mcpp-index` 与 `mcpp.lock` 固定上游提交与源码校验和，仅编译并静态链接 `crypto` 原语目标，供自研 TLS、证书校验、QUIC 加密与协议密码学复用；严格禁止链接 BoringSSL/OpenSSL `libssl`、系统动态 OpenSSL 或其他第三方 TLS 协议栈。
+- **补充独立原语**：BoringSSL 未内置的专项原语（如 SS-2022 所需 `BLAKE3`、口令派生 `argon2`）通过独立锁定的轻量源码包接入，不引入第二套完整密码库。
+- **Linux kTLS 记录层卸载**：由自研 TLS 状态机完成完整握手、证书校验并派生 traffic key、IV 与记录序列号后，在满足内核算法与条件时通过 `SOL_TLS`（`TLS_TX` / `TLS_RX`）将记录层收发交接给内核，为条件性 `splice()` 零拷贝数据面提供基础。
+
+## 影响
+
+- 自研 TLS 拥有完整握手状态与密钥生命周期，密码原语统一收口在 `libcrypto` 模块边界内；上游安全更新通过显式更新锁定提交与校验和跟进。
+- kTLS 接管与回退具备严格状态边界：尚未修改内核状态前安装失败可安全回退用户态记录层；一旦部分方向已接管或遭遇无法安全恢复的 `KeyUpdate`/状态错误，则直接关闭连接而不做静默降级。
+- 是否启用 kTLS 受 feature 开关（`ktls`）与运行时内核能力探测控制，不假定所有内核或网卡均支持硬件卸载。
+
+参见：[BoringSSL libcrypto 底座](../architecture/boringssl-libcrypto.md)、[自研 TLS](../architecture/tls.md)、[Linux kTLS 设计](../architecture/ktls.md)。

@@ -1,10 +1,10 @@
-# TLS 1.3 PSK_DHE 1-RTT 材料与接口
+# TLS 1.3 PSK_DHE 1-RTT 会话恢复接口
 
-本切片提供 socket-free 的双端票据恢复，以及客户端 external PSK。它复用原 TLS Hello、HRR、密钥派生、证书验证、记录和 Finished 算法。它不是完整 uTLS、浏览器身份或生产 endpoint 配置实现。
+`tls-resumption`（客户端侧独立子特性 `tls-resumption-client`）在既有无 socket 的 TLS 1.3 核心之上提供双端 1-RTT 票据恢复与客户端 external PSK，复用同一套 Hello、HRR、密钥调度、证书校验、记录层与 Finished 实现，不引入重复协议栈。
 
-`protocols` 的 `tls-resumption` feature 显式引入恢复材料模块；普通 `tls` feature 只需要空的编译期模式定义。默认调用没有恢复实参，普通具体 owner 不保存恢复指针、optional、callback 或额外字段。启用路径由外层 owner 直接持材料，并把一个具体 policy 引用传入同一算法。
+`tls-resumption` 特性显式启用恢复材料模块；普通 `tls` 特性仅保留空编译期模式标记，不向默认连接对象增加恢复指针、optional 或回调开销。启用路径由外层 owner 持有恢复材料，并将具体 policy 引用传入同一握手状态机。
 
-原 `obj.feed(bytes)` 一类默认调用源码保持。共享方法现在是默认空参数包的成员模板，其符号和方法地址取用方式会改变；不提供旧二进制 ABI 的兼容承诺。
+共享握手方法以默认空参数包成员模板承载，保持默认调用源码不变，不承诺跨编译特性的二进制 ABI 兼容。
 
 ## 客户端
 
@@ -27,8 +27,4 @@ Hello 最终 key share、扩展顺序和 padding 确定后才计算 binder；PSK
 
 ## 验证与成本边界
 
-独立证据覆盖两散列 binder/票据的 Python HMAC/HKDF oracle、真实标准 OpenSSL 双端和 Go 五组密钥交换的认证与恢复、direct/HRR、服务器拒绝后的完整认证回退、坏 binder 拒绝、索引/散列/身份/SNI/ALPN/credential/过期负控。全流程 X25519 的 single-shot/persistent C++ 与真实 native 分配失败扫描同时检查同 store/cache 的新 owner 认证恢复；不能外推为所有随机执行路径或所有组的每个分配都已穷尽。
-
-13 个普通 owner 布局保持。独立 `-O0 -freflection` 图的 29 个主要方法中，26 个在校准 callee 名称与重定位后指令相同；Exchange take_flight 的原局部 lambda 被内联，RawServer create 的证书局部生命周期和输出排列改变，Application open_event 的异常 cleanup 多一跳转。因此不声称所有 CPU、代码量、栈或异常路径都零成本。正式图仍须独立校准和验证。
-
-当前 API 切片未接入完整生产 Budget、异步 adapter、endpoint/CLI 配置，也未提供 QUIC 恢复、psk_ke 或 0-RTT。不会通告未完成的 early_data 能力。完整 TLS 1.2、证书压缩和现代/历史浏览器 profile 继续属于后续原范围。
+独立互操作与单元测试覆盖双散列 binder/票据参考核验、OpenSSL 双端与 Go 五组密钥交换的认证与 1-RTT 恢复、直接握手与 HRR、服务端拒票后的完整 PKI 回退、坏 binder/索引/散列/SNI/ALPN/凭据/过期负例，以及分配失败后同缓存新 owner 恢复。普通无恢复路径保持既有对象布局不变；当前协议层明确不启用 0-RTT early data，也不向对端通告未支持的 `early_data` 能力。QUIC 1-RTT 恢复接口见[QUIC 会话恢复](quic-resumption.md)。
