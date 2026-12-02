@@ -171,6 +171,37 @@ routing {{ final "tuic-out" }}
         return 0;
     }
 
+    struct CidStubSession {
+        using Failure = int;
+        auto request_stop() noexcept -> void {}
+        auto stop() noexcept -> void {}
+        auto drain() noexcept -> void {}
+        auto stopping() const noexcept -> bool { return false; }
+        auto receive(io::endpoint const&, std::span<std::uint8_t const>, net::DatagramClock::time_point) -> std::expected<void, int> { return {}; }
+        auto output(std::span<std::uint8_t>, net::DatagramClock::time_point) -> std::expected<std::optional<net::DatagramOutput>, int> { return std::nullopt; }
+        auto transmitted(std::uint64_t, net::DatagramClock::time_point) -> std::expected<void, int> { return {}; }
+        auto next_expiry() const noexcept -> net::DatagramDeadline { return {}; }
+        auto expire(net::DatagramClock::time_point) -> std::expected<void, int> { return {}; }
+    };
+
+    struct CidStubFactory {
+        using Session = CidStubSession;
+        auto admit(auto const&, io::endpoint const&, net::DatagramClock::time_point) noexcept -> bool { return false; }
+        auto create(auto, auto&, std::span<std::uint8_t const>, auto const&, io::endpoint const&, net::DatagramClock::time_point) noexcept -> std::expected<Session*, int> { return std::unexpected(-1); }
+        auto application_drained(auto, Session const&) const noexcept -> bool { return true; }
+        auto failed(auto, int) noexcept -> void {}
+        auto destroy(auto, Session&) noexcept -> void {}
+    };
+
+    auto test_cid_worker_count_256() -> int {
+        // Verify DatagramPort::set_cid_worker(255, 256) compiles with uint16_t count (R1A-M5).
+        CidStubFactory fac;
+        quic::DatagramPort<CidStubFactory, 2, 4, 8, false> port(fac);
+        port.set_cid_worker(255, 256);
+        static_assert(std::is_invocable_v<decltype(&decltype(port)::set_cid_worker), decltype(port)&, std::uint8_t, std::uint16_t>);
+        return 0;
+    }
+
     auto test_masquerade_unit(TempDir const& tmp) -> int {
         namespace m = relay::hysteria2_masquerade;
         config::Hysteria2Masquerade str_cfg{"string", "hello decoy", 418, {{"x-custom", "ok"}, {"hysteria-auth", "leak"}}, true};
@@ -266,6 +297,7 @@ auto main() -> int {
     if (!tmp) return 1;
     if (int r = test_kdl_configs(*tmp); r) { std::println("KDL config test failed: {}", r); return r; }
     if (int r = test_hop_jitter(); r) { std::println("Hop jitter test failed: {}", r); return r; }
+    if (int r = test_cid_worker_count_256(); r) { std::println("CID worker 256 test failed: {}", r); return r; }
     if (int r = test_masquerade_unit(*tmp); r) { std::println("Masquerade unit test failed: {}", r); return r; }
     std::println("Wave 31 Track 31D unit tests (KDL configs, hop-interval-max-ms jitter, masquerade string/file/proxy) passed");
     return 0;

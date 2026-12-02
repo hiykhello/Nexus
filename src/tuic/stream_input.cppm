@@ -58,6 +58,25 @@ export namespace tuic::detail {
     };
 
     struct UniInput {
+        template<class App>
+        static auto charge_pre_auth(App& app, std::uint64_t bytes) noexcept -> bool {
+            if (!app.server_ || app.authenticated_) return true;
+            if (bytes > kTuicPreAuthMaxBytes - app.pre_auth_rx_bytes_) { app.auth_failed_ = true; return false; }
+            app.pre_auth_rx_bytes_ += static_cast<std::size_t>(bytes);
+            return true;
+        }
+
+        template<class App, class StreamState>
+        static auto charge_pre_auth_offset(App& app, StreamState* s, std::uint64_t off, std::size_t len) noexcept -> bool {
+            if (!app.server_ || app.authenticated_) return true;
+            if (len > std::numeric_limits<std::uint64_t>::max() - off) { app.auth_failed_ = true; return false; }
+            std::uint64_t const end_off = off + len, prev = s ? s->pre_auth_max_offset : 0;
+            std::uint64_t const charge = std::max<std::uint64_t>(len, end_off > prev ? end_off - prev : 0);
+            if (!charge_pre_auth(app, charge)) return false;
+            if (s && end_off > s->pre_auth_max_offset) s->pre_auth_max_offset = end_off;
+            return true;
+        }
+
         template<class App, class StreamState>
         static auto expand_peer_stream_window(App& app, StreamState& s) noexcept -> void {
             if (!app.server_ || !app.authenticated_ || s.local || s.window_expanded || s.id < 0 ||
@@ -86,12 +105,6 @@ export namespace tuic::detail {
                 std::exchange(app.pre_auth_freed_uni_, 0);
             if (add_uni) ngtcp2::ngtcp2_conn_extend_max_streams_uni(conn, add_uni);
             for (auto& st : app.streams_) if (st) expand_peer_stream_window(app, *st);
-            if constexpr (requires { app.tls_.issue_early_ticket(*app.transport_, 86400u, 2u); }) {
-                if (app.issue_tickets_ && app.handshake_ && !app.tickets_issued_) {
-                    app.tickets_issued_ = true;
-                    (void)app.tls_.issue_early_ticket(*app.transport_, 86400u, 2u);
-                }
-            }
         }
 
         template<class App, class StreamState>
@@ -133,12 +146,25 @@ export namespace tuic::detail {
                     app.authenticated_ = true;
                     app.hooks_.authenticated(i);
                     expand_post_auth(app);
+                    if constexpr (requires { app.tls_.issue_early_ticket(*app.transport_, 86400u, 2u); }) {
+                        if (app.issue_tickets_ && app.handshake_ && !app.tickets_issued_ && app.transport_ && app.transport_->active()) {
+                            app.tickets_issued_ = true;
+                            (void)app.tls_.issue_early_ticket(*app.transport_, 86400u, 2u);
+                        }
+                    }
                     for (std::size_t idx = 0; idx < app.streams_.size(); ++idx) {
-                        if (auto& st = app.streams_[idx]; st && st->pending_connect) {
-                            st->pending_connect = false;
-                            if (st->reset_flag || st->phase == App::Phase::closed) continue;
-                            st->accepted_connect = true;
-                            app.hooks_.connect_stream({static_cast<std::uint16_t>(idx), st->generation}, st->target);
+                        if (auto& st = app.streams_[idx]; st && !st->local && !st->uni && !st->accepted_connect) {
+                            if (st->reset_flag || st->phase == App::Phase::closed) {
+                                st->pending_connect = false;
+                                if (st->phase != App::Phase::closed && st->id >= 0 && app.transport_ && app.transport_->active())
+                                    (void)ngtcp2::ngtcp2_conn_shutdown_stream(app.transport_->native(), 0, st->id, 0);
+                                continue;
+                            }
+                            if (st->pending_connect) {
+                                st->pending_connect = false;
+                                st->accepted_connect = true;
+                                app.hooks_.connect_stream({static_cast<std::uint16_t>(idx), st->generation}, st->target);
+                            }
                         }
                     }
                     while (!app.early_datagrams_.empty()) {

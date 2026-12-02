@@ -110,8 +110,8 @@ export namespace relay::tuic_detail {
             static constexpr std::size_t kMaxPendingUplinks = 64;
             struct PendingUplink { std::size_t fam = 0; net::UdpEndpoint dst{}; std::vector<std::uint8_t> payload; bool over_stream = false; };
             std::deque<PendingUplink> tx_queue;
-            capy::async_event tx_wake;
-            bool writer_started = false;
+            capy::async_event tx_wake, auth_wake;
+            bool writer_started = false, sent_any = false;
 #endif
             UdpEntry(quic::SessionHandle s, std::uint16_t assoc, SessionQuota::Lease lease,
                 TrafficRegistration reg, std::shared_ptr<RouteSnapshot const> snap,
@@ -140,7 +140,7 @@ export namespace relay::tuic_detail {
             auto close() noexcept -> void {
                 if (!std::exchange(closed, true)) {
 #if defined(_WIN32)
-                    tx_queue.clear(); tx_wake.set();
+                    tx_queue.clear(); tx_wake.set(); auth_wake.set();
 #endif
                     for (auto& s : sockets) if (s) s->close();
                 }
@@ -156,7 +156,12 @@ export namespace relay::tuic_detail {
         containers::FlatIdMap<std::uint64_t, std::shared_ptr<UdpEntry>> udp_sockets;
         std::array<std::size_t, kTuicMaxSessions> active_tasks{};
         std::array<std::optional<SessionQuota::Lease>, kTuicMaxSessions> principals{};
-        std::array<std::stop_source, kTuicMaxSessions> session_stops{};
+        static auto make_empty_stops() noexcept -> std::array<std::stop_source, kTuicMaxSessions> {
+            return []<std::size_t... I>(std::index_sequence<I...>) noexcept {
+                return std::array<std::stop_source, kTuicMaxSessions>{((void)I, std::stop_source{std::nostopstate})...};
+            }(std::make_index_sequence<kTuicMaxSessions>{});
+        }
+        std::array<std::stop_source, kTuicMaxSessions> session_stops = make_empty_stops();
         std::size_t total_active_tasks = 0;
         bool stopping = false;
 
@@ -172,8 +177,10 @@ export namespace relay::tuic_detail {
         auto authenticated(quic::SessionHandle, std::size_t) noexcept -> void {}
         auto connect_stream(quic::SessionHandle h, tuic::StreamHandle s, tuic::TargetAddress const& t) noexcept -> void {
             if (stopping) { if (auto* app = listener ? listener->app(h) : nullptr) app->release_stream(s); return; }
-            try { pending_streams.push_back({h, s, t}); ++active_tasks[h.slot]; ++total_active_tasks; if (wake_ev) wake_ev->set(); }
-            catch (...) { if (auto* app = listener ? listener->app(h) : nullptr) app->release_stream(s); }
+            try {
+                if (!session_stops[h.slot].stop_possible()) session_stops[h.slot] = std::stop_source{};
+                pending_streams.push_back({h, s, t}); ++active_tasks[h.slot]; ++total_active_tasks; if (wake_ev) wake_ev->set();
+            } catch (...) { if (auto* app = listener ? listener->app(h) : nullptr) app->release_stream(s); }
         }
         auto udp_packet(quic::SessionHandle h, tuic::IncomingUdpPacket pkt) noexcept -> void {
             if (stopping || !listener) return;
@@ -227,25 +234,37 @@ export namespace relay::tuic_detail {
                     credit->complete(pkt.payload.size()); entry.touched = now;
                     entry.over_stream = pkt.over_stream; entry.traffic.count(true, pkt.payload.size());
                     if (!entry.reader_started[fam]) {
-                        pending_udp_readers.push_back({entry_ptr, fam});
-                        entry.reader_started[fam] = true; ++active_tasks[h.slot]; ++total_active_tasks;
-                        if (wake_ev) wake_ev->set();
+                        try {
+                            pending_udp_readers.push_back({entry_ptr, fam});
+                            entry.reader_started[fam] = true; ++active_tasks[h.slot]; ++total_active_tasks;
+                            if (wake_ev) wake_ev->set();
+                        } catch (...) {
+                            if (created) { udp_sockets.erase(key); entry.close(); }
+                            throw;
+                        }
                     }
                 }
 #else
                 if (entry.tx_queue.size() >= UdpEntry::kMaxPendingUplinks) { if (created) entry.close(); return; }
-                entry.tx_queue.push_back({fam, dst, std::move(pkt.payload), pkt.over_stream});
-                if (created) udp_sockets.emplace(key, entry_ptr);
-                entry.tx_wake.set();
-                if (!entry.writer_started) {
-                    pending_udp_writers.push_back(entry_ptr);
-                    entry.writer_started = true; ++active_tasks[h.slot]; ++total_active_tasks;
-                    if (wake_ev) wake_ev->set();
-                }
-                if (!entry.reader_started[fam]) {
-                    pending_udp_readers.push_back({entry_ptr, fam});
-                    entry.reader_started[fam] = true; ++active_tasks[h.slot]; ++total_active_tasks;
-                    if (wake_ev) wake_ev->set();
+                bool inserted = false;
+                try {
+                    entry.tx_queue.push_back({fam, dst, std::move(pkt.payload), pkt.over_stream});
+                    if (created) { udp_sockets.emplace(key, entry_ptr); inserted = true; }
+                    entry.tx_wake.set();
+                    if (!entry.writer_started) {
+                        pending_udp_writers.push_back(entry_ptr);
+                        entry.writer_started = true; ++active_tasks[h.slot]; ++total_active_tasks;
+                        if (wake_ev) wake_ev->set();
+                    }
+                    if (!entry.reader_started[fam]) {
+                        pending_udp_readers.push_back({entry_ptr, fam});
+                        entry.reader_started[fam] = true; ++active_tasks[h.slot]; ++total_active_tasks;
+                        if (wake_ev) wake_ev->set();
+                    }
+                } catch (...) {
+                    if (inserted) udp_sockets.erase(key);
+                    if (created) entry.close();
+                    throw;
                 }
 #endif
             } catch (...) {}
@@ -260,7 +279,7 @@ export namespace relay::tuic_detail {
             if (wake_ev) wake_ev->set();
         }
         auto session_drained(quic::SessionHandle h) const noexcept -> bool { return active_tasks[h.slot] == 0; }
-        auto session_destroyed(quic::SessionHandle h) noexcept -> void { principals[h.slot].reset(); session_stops[h.slot] = {}; }
+        auto session_destroyed(quic::SessionHandle h) noexcept -> void { principals[h.slot].reset(); session_stops[h.slot] = std::stop_source{std::nostopstate}; }
         auto close_all_udp() noexcept -> void { for (auto& [k, e] : udp_sockets) e->close(); udp_sockets.clear(); }
         auto clear_pending() noexcept -> void {
             while (!pending_streams.empty()) {

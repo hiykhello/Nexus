@@ -4,12 +4,7 @@
 // - Multi-worker TUIC & Hysteria2 TrafficRegistry visibility and close-by-ID
 // - Non-throwing compact_reload_identity_equals & KDL Unicode-escaped proxy-providers guard
 #if !defined(_WIN32)
-#include <arpa/inet.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#include "support/quic_audit_fixtures.hpp"
 #endif
 
 import std;
@@ -76,103 +71,12 @@ namespace {
     };
 
 #if !defined(_WIN32)
-    auto open_nb_sock(int type) -> int {
-        int fd = ::socket(AF_INET, type, 0); if (fd < 0) return -1;
-        (void)::fcntl(fd, F_SETFD, FD_CLOEXEC);
-        if (int fl = ::fcntl(fd, F_GETFL, 0); fl >= 0) (void)::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-        return fd;
-    }
-    auto bind_loopback(int fd) -> std::uint16_t {
-        sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        require(::bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0, "loopback bind");
-        socklen_t l = sizeof(a); ::getsockname(fd, reinterpret_cast<sockaddr*>(&a), &l); return ntohs(a.sin_port);
-    }
-
-    struct UdpEcho {
-        int fd = -1; std::uint16_t port = 0; std::atomic_bool stop{false}; std::thread th;
-        UdpEcho() {
-            fd = open_nb_sock(SOCK_DGRAM); require(fd >= 0, "udp echo sock"); port = bind_loopback(fd);
-            th = std::thread([this] {
-                std::array<std::uint8_t, 4096> buf{};
-                while (!stop.load(std::memory_order_acquire)) {
-                    pollfd p{fd, POLLIN, 0}; if (::poll(&p, 1, 5) <= 0) continue;
-                    sockaddr_in peer{}; socklen_t pl = sizeof(peer);
-                    if (auto n = ::recvfrom(fd, buf.data(), buf.size(), 0, reinterpret_cast<sockaddr*>(&peer), &pl); n >= 0)
-                        (void)::sendto(fd, buf.data(), static_cast<std::size_t>(n), 0, reinterpret_cast<sockaddr const*>(&peer), pl);
-                }
-            });
-        }
-        ~UdpEcho() { stop.store(true, std::memory_order_release); if (th.joinable()) th.join(); if (fd >= 0) ::close(fd); }
-    };
-
-    struct TcpServer {
-        int fd = -1; std::uint16_t port = 0; bool stall = false; std::atomic_bool stop{false}; std::thread th;
-        explicit TcpServer(bool stall_mode) : stall(stall_mode) {
-            fd = open_nb_sock(SOCK_STREAM); require(fd >= 0, "tcp sock");
-            int one = 1; ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-            port = bind_loopback(fd); require(::listen(fd, 64) == 0, "tcp listen");
-            th = std::thread([this] {
-                std::vector<int> held;
-                while (!stop.load(std::memory_order_acquire)) {
-                    pollfd p{fd, POLLIN, 0}; if (::poll(&p, 1, 5) <= 0) continue;
-                    int c = ::accept(fd, nullptr, nullptr); if (c < 0) continue;
-                    (void)::fcntl(c, F_SETFD, FD_CLOEXEC);
-                    if (stall) { held.push_back(c); continue; }
-                    std::thread([c] {
-                        std::array<char, 4096> buf{};
-                        for (ssize_t n; (n = ::recv(c, buf.data(), buf.size(), 0)) > 0; )
-                            for (std::size_t off = 0; off < static_cast<std::size_t>(n); ) {
-                                auto w = ::send(c, buf.data() + off, static_cast<std::size_t>(n) - off, MSG_NOSIGNAL);
-                                if (w <= 0) { off = static_cast<std::size_t>(n); break; } off += static_cast<std::size_t>(w);
-                            }
-                        ::close(c);
-                    }).detach();
-                }
-                for (int c : held) ::close(c);
-            });
-        }
-        ~TcpServer() { stop.store(true, std::memory_order_release); if (th.joinable()) th.join(); if (fd >= 0) ::close(fd); }
-    };
-
-    // Local UDP proxy that rebinds its upstream source port on demand to simulate NAT rebinding.
-    struct NatRebindProxy {
-        int front_fd = -1, up_fd = -1; std::uint16_t front_port = 0; sockaddr_in server_addr{};
-        std::atomic_bool stop{false}, rebind_req{false}; std::atomic<std::uint64_t> rebind_gen{0}; std::thread th;
-        explicit NatRebindProxy(std::uint16_t server_port) {
-            front_fd = open_nb_sock(SOCK_DGRAM); up_fd = open_nb_sock(SOCK_DGRAM);
-            require(front_fd >= 0 && up_fd >= 0, "nat socks");
-            front_port = bind_loopback(front_fd); (void)bind_loopback(up_fd);
-            server_addr.sin_family = AF_INET; server_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); server_addr.sin_port = htons(server_port);
-            th = std::thread([this] {
-                std::array<std::uint8_t, 4096> buf{}; sockaddr_in client_addr{}; bool has_client = false;
-                while (!stop.load(std::memory_order_acquire)) {
-                    if (rebind_req.exchange(false, std::memory_order_acq_rel)) {
-                        int nfd = open_nb_sock(SOCK_DGRAM);
-                        if (nfd >= 0) { (void)bind_loopback(nfd); ::close(up_fd); up_fd = nfd; }
-                        rebind_gen.fetch_add(1, std::memory_order_release);
-                    }
-                    std::array<pollfd, 2> pfds{{{front_fd, POLLIN, 0}, {up_fd, POLLIN, 0}}};
-                    if (::poll(pfds.data(), pfds.size(), 2) <= 0) continue;
-                    if (pfds[0].revents & POLLIN) {
-                        sockaddr_in from{}; socklen_t fl = sizeof(from);
-                        if (auto n = ::recvfrom(front_fd, buf.data(), buf.size(), 0, reinterpret_cast<sockaddr*>(&from), &fl); n > 0) {
-                            client_addr = from; has_client = true;
-                            (void)::sendto(up_fd, buf.data(), static_cast<std::size_t>(n), 0, reinterpret_cast<sockaddr const*>(&server_addr), sizeof(server_addr));
-                        }
-                    }
-                    if (pfds[1].revents & POLLIN)
-                        if (auto n = ::recvfrom(up_fd, buf.data(), buf.size(), 0, nullptr, nullptr); n > 0 && has_client)
-                            (void)::sendto(front_fd, buf.data(), static_cast<std::size_t>(n), 0, reinterpret_cast<sockaddr const*>(&client_addr), sizeof(client_addr));
-                }
-            });
-        }
-        auto trigger_rebind() -> void {
-            auto const before = rebind_gen.load(std::memory_order_acquire); rebind_req.store(true, std::memory_order_release);
-            for (auto dl = Clock::now() + std::chrono::seconds(2); Clock::now() < dl && rebind_gen.load(std::memory_order_acquire) == before; )
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        ~NatRebindProxy() { stop.store(true, std::memory_order_release); if (th.joinable()) th.join(); if (front_fd >= 0) ::close(front_fd); if (up_fd >= 0) ::close(up_fd); }
-    };
+    using quic_audit_fixtures::open_nb_sock;
+    using quic_audit_fixtures::UdpEcho;
+    using quic_audit_fixtures::TcpServer;
+#if defined(__linux__)
+    using quic_audit_fixtures::NatRebindProxy;
+#endif
 
     // Minimal unauthenticated QUIC peer (completes TLS handshake with ALPN "h3" without TUIC Authenticate).
     struct RawQuicApp {
@@ -187,8 +91,7 @@ namespace {
         auto time(std::uint64_t t) noexcept -> void { now_ns = t; }
         auto request_stop() noexcept -> void { stopping_ = true; ev.set(); }
         auto stopping() const noexcept -> bool { return stopping_; }
-        auto joined() noexcept -> void {}
-        auto drain() noexcept -> void {}
+        auto joined() noexcept -> void {} auto drain() noexcept -> void {}
         auto add_connection_id(Transport&, ngtcp2::ngtcp2_cid const& id, ngtcp2::ngtcp2_stateless_reset_token const&) noexcept -> int { return reg.insert(owner, {id.data, id.datalen}) ? 0 : ngtcp2::err_callback_failure; }
         auto remove_connection_id(Transport&, ngtcp2::ngtcp2_cid const& id) noexcept -> int { (void)reg.remove(owner, {id.data, id.datalen}); return 0; }
         auto handshake_confirmed(Transport&) noexcept -> int { return 0; }
@@ -235,8 +138,7 @@ namespace {
             auto admit(ngtcp2::ngtcp2_pkt_hd const&, io::endpoint const&, Clock::time_point) const noexcept -> bool { return false; }
             auto create(quic::SessionHandle, quic::CidRegistry<1, 8>&, std::span<std::uint8_t const>, ngtcp2::ngtcp2_pkt_hd const&, io::endpoint const&, Clock::time_point) noexcept -> std::expected<Session*, int> { return std::unexpected(ngtcp2::err_callback_failure); }
             auto application_drained(quic::SessionHandle, Session const&) const noexcept -> bool { return true; }
-            auto failed(quic::SessionHandle, int) noexcept -> void {}
-            auto destroy(quic::SessionHandle, Session&) noexcept -> void {}
+            auto failed(quic::SessionHandle, int) noexcept -> void {} auto destroy(quic::SessionHandle, Session&) noexcept -> void {}
         };
         io::udp_socket sock; Fac fac; quic::DatagramPort<Fac, 1, 8, 8, false> port{fac};
         net::DatagramDriver<decltype(port), io::udp_socket> drv{sock, port};
@@ -246,18 +148,14 @@ namespace {
         explicit RawPeer(io::io_context& ctx) : sock(ctx) {}
         auto start(tuic::ClientProfile const& prof, io::endpoint peer, bool flood) -> void {
             require(!sock.open(io::family::v4) && !sock.bind({io::ipv4_address::loopback(), 0}), "raw peer bind");
-            local = sock.local_endpoint();
-            auto slot = port.registry().reserve(); require(slot.has_value(), "raw peer slot");
+            local = sock.local_endpoint(); auto slot = port.registry().reserve(); require(slot.has_value(), "raw peer slot");
             std::array<std::uint8_t, 8> sc{}; std::array<std::uint8_t, 16> dc{};
             require(crypto::random_bytes(sc) && crypto::random_bytes(dc) && port.registry().insert(*slot, sc).has_value(), "raw peer cid");
             auto t = prof.tls_client(peer); require(t.has_value(), "raw peer tls");
-            tls = std::move(*t); app = std::make_unique<RawQuicApp>(RawQuicApp{*tls, drv.changed(), port.registry(), *slot});
-            app->flood_bytes = flood;
+            tls = std::move(*t); app = std::make_unique<RawQuicApp>(RawQuicApp{*tls, drv.changed(), port.registry(), *slot}); app->flood_bytes = flood;
             sess = std::make_unique<quic::DatagramSession<tuic::ClientProfile::Tls, RawQuicApp>>(*tls, *app, local);
-            ngtcp2::ngtcp2_settings st{}; ngtcp2::ngtcp2_transport_params pm{};
-            tuic::apply_tuic_quic_config({}, 64, 65536, st, pm, false);
-            ngtcp2::ngtcp2_cid s_cid{}, d_cid{};
-            ngtcp2::ngtcp2_cid_init(&s_cid, sc.data(), sc.size()); ngtcp2::ngtcp2_cid_init(&d_cid, dc.data(), dc.size());
+            ngtcp2::ngtcp2_settings st{}; ngtcp2::ngtcp2_transport_params pm{}; tuic::apply_tuic_quic_config({}, 64, 65536, st, pm, false);
+            ngtcp2::ngtcp2_cid s_cid{}, d_cid{}; ngtcp2::ngtcp2_cid_init(&s_cid, sc.data(), sc.size()); ngtcp2::ngtcp2_cid_init(&d_cid, dc.data(), dc.size());
             require(sess->start(false, d_cid, s_cid, peer, st, pm, mem.transport(), Clock::now()) == 0 && port.attach(*slot, *sess), "raw peer start");
             drv.notify();
         }
@@ -283,7 +181,7 @@ namespace {
         require(prof.has_value(), "preauth prof");
 
         io::io_context ctx; NullHooks hooks;
-        tuic::ClientTransportOptions opts{}; opts.auth_timeout = std::chrono::milliseconds(250);
+        tuic::ClientTransportOptions opts{}; opts.auth_timeout = std::chrono::milliseconds(400);
         tuic::Listener<NullHooks, 16, 64, 262144> listener(ctx, cred, users, opts, hooks);
         auto ep = listener.prepare({io::ipv4_address::loopback(), 0}, false); require(ep.has_value(), "preauth prepare");
         listener.start();
@@ -294,21 +192,22 @@ namespace {
         bool verified_params = false, flood_evicted = false, cap_checked = false, deadline_evicted = false;
         auto driver = [&]() -> capy::task<capy::results<>> {
             auto run_one = [](RawPeer* rp) -> capy::task<> { (void)co_await rp->drv.run(); };
+            auto const flood_t0 = Clock::now();
             capy::run_async(ctx.get_executor())(run_one(&flooder));
-            for (auto dl = Clock::now() + std::chrono::seconds(3); Clock::now() < dl && (!flooder.app->handshake || !flooder.app->stopping()); ) {
-                (void)co_await io::delay(std::chrono::milliseconds(10)); listener.maintain();
+            for (auto dl = flood_t0 + std::chrono::milliseconds(250); Clock::now() < dl && !(flooder.app->handshake && flooder.app->flood_sent && listener.sessions() == 0); ) {
+                (void)co_await io::delay(std::chrono::milliseconds(5)); listener.maintain();
             }
             verified_params = flooder.app->handshake &&
                 flooder.app->r_max_data == tuic::kTuicPreAuthMaxData && flooder.app->r_bidi == tuic::kTuicPreAuthMaxStreamsBidi &&
                 flooder.app->r_uni == tuic::kTuicPreAuthMaxStreamsUni && flooder.app->r_bidi_win == tuic::kTuicPreAuthMaxStreamDataBidi &&
                 flooder.app->r_uni_win == tuic::kTuicPreAuthMaxStreamDataUni;
-            flood_evicted = flooder.app->stopping() || listener.sessions() == 0;
+            flood_evicted = flooder.app->flood_sent && listener.sessions() == 0 && (Clock::now() - flood_t0) < opts.auth_timeout;
             flooder.stop();
             for (int i = 0; i < 10; ++i) { (void)co_await io::delay(std::chrono::milliseconds(5)); listener.maintain(); }
             for (auto& p : idlers) { p = std::make_unique<RawPeer>(ctx); p->start(**prof, *ep, false); capy::run_async(ctx.get_executor())(run_one(p.get())); }
             for (int i = 0; i < 12; ++i) { (void)co_await io::delay(std::chrono::milliseconds(15)); listener.maintain(); max_unauth_seen = std::max(max_unauth_seen, listener.unauthenticated_sessions()); }
             cap_checked = max_unauth_seen > 0 && max_unauth_seen <= 4;
-            for (int i = 0; i < 40 && listener.sessions() > 0; ++i) { (void)co_await io::delay(std::chrono::milliseconds(20)); listener.maintain(); }
+            for (int i = 0; i < 60 && listener.sessions() > 0; ++i) { (void)co_await io::delay(std::chrono::milliseconds(20)); listener.maintain(); }
             deadline_evicted = listener.sessions() == 0 && listener.unauthenticated_sessions() == 0;
             for (auto& p : idlers) p->stop();
             listener.stop(); co_return capy::results<>{};
@@ -350,8 +249,28 @@ namespace {
         std::println("  [tuic-preauth] params + flood eviction + unauth cap + auth_timeout + post-auth 64K/8-streams PASSED");
     }
 
+#if defined(__linux__)
     auto test_tuic_nat_migration_and_bpf(Fixture const& fx, UdpEcho& udp_echo, TcpServer& tcp_echo) -> void {
         require(platform::attach_quic_reuseport_cid_bpf(-1, 4) == std::errc::invalid_argument, "bpf invalid fd");
+        // Verify Linux loopback (SKF_AD_RXHASH==0) spreads Long-Header Initials via DCID[0] at offset 6 & short headers at offset 1.
+        {
+            std::array<int, 4> fds{-1, -1, -1, -1}; int cli = open_nb_sock(SOCK_DGRAM); std::uint16_t port = 0;
+            for (std::size_t i = 0; i < 4; ++i) {
+                fds[i] = open_nb_sock(SOCK_DGRAM); int one = 1; require(fds[i] >= 0 && ::setsockopt(fds[i], SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one)) == 0, "bpf reuseport");
+                sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a.sin_port = htons(port);
+                require(::bind(fds[i], reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0, "bpf bind");
+                if (i == 0) { socklen_t l = sizeof(a); ::getsockname(fds[0], reinterpret_cast<sockaddr*>(&a), &l); port = ntohs(a.sin_port); }
+                require(!platform::attach_quic_reuseport_cid_bpf(fds[i], 4), "bpf attach");
+            }
+            sockaddr_in dst{}; dst.sin_family = AF_INET; dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK); dst.sin_port = htons(port);
+            for (int kind = 0; kind < 2; ++kind) for (std::uint8_t idx = 0; idx < 4; ++idx) {
+                std::array<std::uint8_t, 16> p{}; p[0] = kind ? 0x40 : 0xc0; p[4] = 1; p[5] = 8; p[kind ? 1 : 6] = idx;
+                require(::sendto(cli, p.data(), p.size(), 0, reinterpret_cast<sockaddr const*>(&dst), sizeof(dst)) == 16, "bpf send");
+                pollfd pf{fds[idx], POLLIN, 0}; std::array<std::uint8_t, 16> rx{};
+                require(::poll(&pf, 1, 200) > 0 && ::recv(fds[idx], rx.data(), rx.size(), 0) == 16 && rx[kind ? 1 : 6] == idx, "bpf loopback worker routing");
+            }
+            ::close(cli); for (int f : fds) ::close(f);
+        }
         auto uuid = tuic::parse_uuid("b7c2f3e8-1d44-4a5b-9e6c-0a1b2c3d4e5f"); require(uuid.has_value(), "uuid");
         auto cred = fx.credential(); relay::Server parent;
         relay::TuicHost host(parent, cred, {{*uuid, "audit-secret-pass", "u1"}}, tuic::ClientTransportOptions{});
@@ -385,8 +304,9 @@ namespace {
         capy::run_async(ctx.get_executor())(run_tuic_pair(client, ops()));
         ctx.run(); host.stop();
         require(ok && host.healthy() && !host.queue_outbound_probe(std::make_shared<relay::OutboundProbe>()), "4-worker TUIC NAT migration");
-        std::println("  [tuic-cid-bpf] 4-worker TUIC 6x NAT source-port migration PASSED");
+        std::println("  [tuic-cid-bpf] 4-worker loopback BPF spread + 6x NAT source-port migration PASSED");
     }
+#endif
 
     auto test_multiworker_traffic_visibility(Fixture const& fx, UdpEcho& udp_echo, TcpServer& tcp_stall) -> void {
         auto uuid = tuic::parse_uuid("b7c2f3e8-1d44-4a5b-9e6c-0a1b2c3d4e5f"); require(uuid.has_value(), "uuid");
@@ -394,7 +314,12 @@ namespace {
         {
             relay::Server parent; require(parent.enable_traffic_stats(64), "tuic enable traffic stats");
             relay::TuicHost host(parent, cred, {{*uuid, "audit-secret-pass", "u1"}}, tuic::ClientTransportOptions{});
-            auto bound = host.start({io::ipv4_address::loopback(), 0}, 4); require(bound.has_value(), "tuic mw traffic start");
+#if defined(__linux__)
+            constexpr unsigned kTuicWorkers = 4;
+#else
+            constexpr unsigned kTuicWorkers = 1;
+#endif
+            auto bound = host.start({io::ipv4_address::loopback(), 0}, kTuicWorkers); require(bound.has_value(), "tuic mw traffic start");
             auto prof = tuic::ClientProfile::load("localhost", fx.cert_file, fx.uuid_file, fx.pass_file, 0x001d, false, tuic::ClientTransportOptions{}, tls::Fingerprint::chrome);
             require(prof.has_value(), "tuic mw prof");
             io::io_context ctx; tuic::Client<> client(ctx, **prof);
@@ -489,7 +414,11 @@ int main() {
 #if !defined(_WIN32)
     Fixture fx; UdpEcho udp_echo; TcpServer tcp_echo(false), tcp_stall(true);
     test_tuic_preauth_hardening(fx, tcp_echo);
+#if defined(__linux__)
     test_tuic_nat_migration_and_bpf(fx, udp_echo, tcp_echo);
+#else
+    require(platform::attach_quic_reuseport_cid_bpf(-1, 4) == std::errc::operation_not_supported, "bpf non-linux");
+#endif
     test_multiworker_traffic_visibility(fx, udp_echo, tcp_stall);
 #endif
     std::println("quic_audit_regression_unit: ALL PASSED");

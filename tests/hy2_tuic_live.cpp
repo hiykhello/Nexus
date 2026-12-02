@@ -373,6 +373,51 @@ namespace {
             if (int r = co_await run_one("round1-1rtt-tcp", "round1-1rtt-udp", false, false, false); r) { rc = r; co_return; }
             if (listener.ticket_count() == 0) { rc = 97; co_return; }
             if (int r = co_await run_one("round2-0rtt-accepted-tcp", "round2-0rtt-accepted-udp", true, true, false); r) { rc = r + 100; co_return; }
+            // Verify 0-RTT UDP-over-stream reserves 1 pre-auth uni stream for Authenticate (R1A-M3).
+            {
+                auto uos_prof = tuic::ClientProfile::load("localhost", tmp.cert, tmp.uuid, tmp.pass, 0x001d, false,
+                    tuic::ClientTransportOptions{.udp_over_stream = true, .zero_rtt_handshake = true}, tls::Fingerprint::native);
+                if (!uos_prof) { rc = 301; co_return; }
+                auto dl = Clock::now() + std::chrono::seconds(5);
+                // Seed a ticket first on uos_prof
+                {
+                    tuic::Client<> seed(ctx, **uos_prof);
+                    if (!seed.start(*bound)) { rc = 302; co_return; }
+                    int s_rc = 0;
+                    auto s_ops = [&]() -> capy::task<capy::results<>> {
+                        struct F { tuic::Client<>& c; ~F() { c.finish(); } } f{seed};
+                        if (!co_await seed.ready(dl)) { s_rc = 303; co_return capy::results<>{}; }
+                        (void)co_await io::delay(std::chrono::milliseconds(80));
+                        co_return capy::results<>{};
+                    };
+                    (void)co_await capy::when_all(seed.run(), s_ops());
+                    if (s_rc) { rc = s_rc; co_return; }
+                }
+                tuic::Client<> cli(ctx, **uos_prof);
+                if (!cli.start(*bound)) { rc = 304; co_return; }
+                int u_rc = 0;
+                auto u_ops = [&]() -> capy::task<capy::results<>> {
+                    struct F { tuic::Client<>& c; ~F() { c.finish(); } } f{cli};
+                    if (!co_await cli.ready(dl)) { u_rc = 305; co_return capy::results<>{}; }
+                    if (!cli.early_offered() || cli.authenticated()) { u_rc = 306; co_return capy::results<>{}; }
+                    tuic::TargetAddress tgt{tuic::AddressType::domain, "echo.local", {}, 9001};
+                    int sent_early = 0;
+                    for (int i = 0; i < 10; ++i) {
+                        std::string m = "uos0-" + std::to_string(i);
+                        if (cli.send_udp(5, tgt, as_u8(m))) ++sent_early;
+                    }
+                    // Pre-auth uni stream limit is 8; 1 must remain reserved for Authenticate => at most 7 sent early.
+                    if (sent_early == 0 || sent_early >= static_cast<int>(tuic::kTuicPreAuthMaxStreamsUni)) { u_rc = 307; co_return capy::results<>{}; }
+                    for (int i = 0; i < 40 && !cli.authenticated(); ++i) (void)co_await io::delay(std::chrono::milliseconds(15));
+                    if (!cli.authenticated() || !cli.early_accepted()) { u_rc = 308; co_return capy::results<>{}; }
+                    if (!cli.send_udp(5, tgt, as_u8("uos-post-auth"))) { u_rc = 309; co_return capy::results<>{}; }
+                    auto pkt = co_await cli.wait_udp(dl, 5);
+                    if (!pkt) { u_rc = 310; co_return capy::results<>{}; }
+                    co_return capy::results<>{};
+                };
+                (void)co_await capy::when_all(cli.run(), u_ops());
+                if (u_rc) { rc = u_rc; co_return; }
+            }
             listener.clear_tickets();
             if (int r = co_await run_one("round3-0rtt-rejected-1rtt-tcp", "round3-0rtt-rejected-1rtt-udp", true, false, true); r) { rc = r + 200; co_return; }
         };

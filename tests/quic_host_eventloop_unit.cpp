@@ -278,7 +278,7 @@ namespace {
     auto test_tuic_high_rate_udp_and_features(TempFixture const& fx, UdpEchoServer& udp4, UdpEchoServer& udp6, TcpTestServer& tcp_echo) -> void {
         auto uuid = tuic::parse_uuid("b7c2f3e8-1d44-4a5b-9e6c-0a1b2c3d4e5f"); require(uuid.has_value(), "uuid");
         auto cred = fx.credential();
-        relay::Server parent;
+        relay::Server parent; require(parent.enable_traffic_stats(64), "tuic single traffic");
         relay::TuicHost host(parent, cred, {tuic::UserCredential{*uuid, "quic-evloop-pass", "u1"}}, tuic::ClientTransportOptions{});
         auto bound = host.start(io::endpoint(io::ipv4_address::loopback(), 0), 1);
         require(bound.has_value() && *bound != 0, "tuic single-worker start");
@@ -338,8 +338,11 @@ namespace {
                 std::string rx; std::array<std::uint8_t, 2048> buf{};
                 for (;;) { auto n = co_await (*ch)->read(buf); require(n.has_value(), "tuic tcp read"); if (*n == 0) break; rx.append(reinterpret_cast<char const*>(buf.data()), *n); }
                 require(rx == big, "tuic tcp echo exact");
+                auto has_udp = [&] { return std::ranges::any_of(parent.traffic_snapshot().active, [](auto const& r) { return r.protocol == relay::TrafficProtocol::tuic_udp; }); };
+                require(has_udp(), "tuic udp active before dissociate");
                 require(client.dissociate(1), "tuic dissociate");
-                (void)co_await io::delay(std::chrono::milliseconds(25));
+                for (int i = 0; i < 40 && has_udp(); ++i) (void)co_await io::delay(std::chrono::milliseconds(10));
+                require(!has_udp() && client.active(), "tuic dissociate closed server udp association");
                 ok = true; co_return capy::results<>{};
             };
             capy::run_async(ctx.get_executor())(run_client_pair(client, ops()));
@@ -378,10 +381,11 @@ namespace {
         std::println("  [tuic-udp] 200 native ping-pongs={}ms, 100 uos ping-pongs={}ms", native_ms, uos_ms);
     }
 
+#if defined(__linux__)
     auto test_tuic_multi_worker_lifecycle(TempFixture const& fx, UdpEchoServer& udp4, TcpTestServer& tcp_echo) -> void {
         auto uuid = tuic::parse_uuid("b7c2f3e8-1d44-4a5b-9e6c-0a1b2c3d4e5f"); require(uuid.has_value(), "uuid");
         auto cred = fx.credential();
-        relay::Server parent;
+        relay::Server parent; require(parent.enable_traffic_stats(64), "tuic single traffic");
         relay::TuicHost host(parent, cred, {tuic::UserCredential{*uuid, "quic-evloop-pass", "u1"}}, tuic::ClientTransportOptions{});
         require(!host.start(io::endpoint(io::ipv4_address::loopback(), 0), 0).has_value(), "workers=0 rejected");
 
@@ -436,6 +440,7 @@ namespace {
         require(host.healthy(), "tuic 2-worker restart stop");
         std::println("  [tuic-multi-worker] 4-worker 8-client relay + port release + 2-worker restart passed");
     }
+#endif
 
     auto test_all_host_wakeups(TempFixture const& fx, TcpTestServer& fast_srv, TcpTestServer& stall_srv) -> void {
         auto cred = fx.credential();
@@ -443,33 +448,34 @@ namespace {
             auto uuid = tuic::parse_uuid("b7c2f3e8-1d44-4a5b-9e6c-0a1b2c3d4e5f");
             relay::Server parent;
             relay::TuicHost host(parent, cred, {tuic::UserCredential{*uuid, "quic-evloop-pass", "u1"}}, tuic::ClientTransportOptions{});
+#if defined(__linux__)
+            constexpr unsigned kTuicWakeWorkers = 2;
+#else
+            constexpr unsigned kTuicWakeWorkers = 1;
+#endif
             verify_host_wakeups("tuic-host", fast_srv, stall_srv,
-                [&] { return host.start(io::endpoint(io::ipv4_address::loopback(), 0), 2).has_value(); },
+                [&] { return host.start(io::endpoint(io::ipv4_address::loopback(), 0), kTuicWakeWorkers).has_value(); },
                 [&](auto p) { return host.queue_outbound_probe(std::move(p)); },
                 [&] { host.stop(); }, [&] { return host.healthy(); });
         }
         {
             auto pass = hysteria2::Password::create(as_u8("quic-evloop-pass")); require(pass.has_value(), "hy2 pass");
             std::array<hysteria2::Password, 1> passes{std::move(*pass)}; std::array<std::string, 1> names{"u1"};
-            relay::Server parent;
-            relay::Hysteria2Host host(parent, cred, passes, names);
+            relay::Server parent; relay::Hysteria2Host host(parent, cred, passes, names);
             verify_host_wakeups("hy2-host", fast_srv, stall_srv,
-                [&] { return host.start(0, false, 2).has_value(); },
-                [&](auto p) { return host.queue_outbound_probe(std::move(p)); },
+                [&] { return host.start(0, false, 2).has_value(); }, [&](auto p) { return host.queue_outbound_probe(std::move(p)); },
                 [&] { host.stop(); }, [&] { return host.healthy() && !host.failure().has_value(); });
         }
         {
             cli::masque_enabled::Runtime rt(io::should_use_uring()); rt.resize(1);
-            config::InboundConfig entry{}; entry.listen_ipv6 = false;
-            auto& m = entry.masque.emplace();
+            config::InboundConfig entry{}; entry.listen_ipv6 = false; auto& m = entry.masque.emplace();
             m.listen_host = "127.0.0.1"; m.listen_address = {127, 0, 0, 1}; m.authority = "localhost";
             m.certificate_file = fx.cert_file; m.private_key_file = fx.key_file; m.bearer_file = fx.pass_file;
             m.destinations.push_back({{127, 0, 0, 1}, 4, 32, 1, 65535});
             require(rt.configure(0, entry).has_value(), "masque configure");
             relay::Server accounting;
             verify_host_wakeups("masque-host", fast_srv, stall_srv,
-                [&] { return rt.start(0, accounting, 0, 1).has_value(); },
-                [&](auto p) { return rt.queue_outbound_probe(0, std::move(p)); },
+                [&] { return rt.start(0, accounting, 0, 1).has_value(); }, [&](auto p) { return rt.queue_outbound_probe(0, std::move(p)); },
                 [&] { rt.stop(); accounting.stop(); }, [&] { return rt.healthy(); });
         }
     }
@@ -478,14 +484,12 @@ namespace {
 
 auto main() -> int {
 #if !defined(_WIN32)
-    TempFixture fx;
-    UdpEchoServer udp4(false); require(bool(udp4), "udp4 echo server");
-    UdpEchoServer udp6(true);
-    TcpTestServer tcp_echo(TcpTestServer::Mode::echo);
-    TcpTestServer fast_204(TcpTestServer::Mode::http_204);
-    TcpTestServer stall_srv(TcpTestServer::Mode::stall);
+    TempFixture fx; UdpEchoServer udp4(false); require(bool(udp4), "udp4 echo server"); UdpEchoServer udp6(true);
+    TcpTestServer tcp_echo(TcpTestServer::Mode::echo), fast_204(TcpTestServer::Mode::http_204), stall_srv(TcpTestServer::Mode::stall);
     test_tuic_high_rate_udp_and_features(fx, udp4, udp6, tcp_echo);
+#if defined(__linux__)
     test_tuic_multi_worker_lifecycle(fx, udp4, tcp_echo);
+#endif
     test_all_host_wakeups(fx, fast_204, stall_srv);
     std::println("quic_host_eventloop_unit: ALL PASSED");
 #endif

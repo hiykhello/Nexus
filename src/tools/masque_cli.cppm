@@ -28,7 +28,7 @@ export namespace cli::masque_enabled {
             relay::Server routing{relay::RoutingOnly{}};
             masque::Listener<> listener;
             std::shared_ptr<WakeState> wake=std::make_shared<WakeState>();
-            std::atomic_bool probe_pending{false};
+            std::atomic_bool probe_pending{false},exited{false};
             static auto inherit_context(relay::Server& routing,relay::Server& parent,std::size_t index,std::size_t count)
                 -> corosio::io_context& {
                 routing.inherit_routing(parent,index,count,std::nullopt,true);
@@ -43,6 +43,7 @@ export namespace cli::masque_enabled {
                 listener.set_wake(&wake->ev);
             }
             auto post_wake() noexcept -> void;
+            auto try_queue_probe(std::shared_ptr<relay::OutboundProbe> const&) -> bool;
             auto close_wake() noexcept -> void;
             ~Worker();
         };
@@ -55,6 +56,7 @@ export namespace cli::masque_enabled {
             std::array<std::uint8_t,16> address{};bool ipv6=false;
             std::vector<std::unique_ptr<Worker>> workers;
             std::vector<std::thread> threads;
+            std::mutex probe_mu;
             std::atomic_bool stopped{false},failed{false};
             Profile(std::optional<tls::ServerCredential> key,std::shared_ptr<tls::AtomicServerCredential> atomic_key,
                 std::shared_ptr<tls::EchServerKeys const> ech,masque::HostConfig value)

@@ -25,6 +25,21 @@ namespace cli::masque_enabled {
                 }(wake));
         } catch(...) {wake->pending.store(false,std::memory_order_release);}
     }
+    auto Runtime::Worker::try_queue_probe(std::shared_ptr<relay::OutboundProbe> const& probe) -> bool {
+        std::lock_guard lock(wake->mu);
+        if(!wake->open || exited.load(std::memory_order_acquire)) return false;
+        if(!routing.queue_outbound_probe(probe)) return false;
+        probe_pending.store(true,std::memory_order_release);
+        if(!wake->pending.exchange(true,std::memory_order_acq_rel)) {
+            try {
+                capy::run_async(routing.executor_context().get_executor(),[] {},[](std::exception_ptr) noexcept {})(
+                    [](std::shared_ptr<WakeState> st) -> capy::task<> {
+                        st->pending.exchange(false,std::memory_order_acq_rel);st->ev.set();co_return;
+                    }(wake));
+            } catch(...) {wake->pending.store(false,std::memory_order_release);}
+        }
+        return true;
+    }
     auto Runtime::Worker::close_wake() noexcept -> void {std::lock_guard lock(wake->mu);wake->open=false;}
     Runtime::Worker::~Worker() {close_wake();listener.set_wake(nullptr);}
     auto Runtime::configure(std::size_t index,config::InboundConfig const& entry,
@@ -112,6 +127,7 @@ namespace cli::masque_enabled {
                     : next_housekeeping;
                 (void)co_await corosio::timeout(worker.wake->ev.wait(),next_tick);
             }
+            worker.close_wake();
             if(profile.ip && !worker.listener.failed() && worker.listener.sessions()>0) {
                 worker.listener.withdraw_ip();
                 auto const deadline=Clock::now()+std::chrono::milliseconds(250);
@@ -160,6 +176,7 @@ namespace cli::masque_enabled {
         }
         if(!worker.listener.clean() || worker.listener.failed()) profile.failed.store(true,std::memory_order_release);
         try {worker.routing.stop();} catch(...) {std::terminate();}
+        worker.exited.store(true,std::memory_order_release);
     }
     auto Runtime::start(std::size_t index,relay::Server& accounting,std::uint16_t port,unsigned count) -> std::expected<std::uint16_t,std::string> {
         if(count!=1)return std::unexpected("MASQUE requires exactly one worker until connection ID steering is implemented");
@@ -193,18 +210,27 @@ namespace cli::masque_enabled {
         return bound;
     }
     auto Runtime::queue_outbound_probe(std::size_t index,std::shared_ptr<relay::OutboundProbe> probe) -> bool {
-        if(index>=profiles_.size() || !profiles_[index] || profiles_[index]->workers.empty()) return false;
-        auto& worker=*profiles_[index]->workers.front();
-        if(!worker.routing.queue_outbound_probe(std::move(probe))) return false;
-        worker.probe_pending.store(true,std::memory_order_release);
-        worker.post_wake();
-        return true;
+        if(index>=profiles_.size() || !profiles_[index]) return false;
+        auto& profile=*profiles_[index];
+        std::lock_guard lock(profile.probe_mu);
+        if(profile.workers.empty() || profile.stopped.load(std::memory_order_acquire) ||
+           profile.failed.load(std::memory_order_acquire)) return false;
+        for(auto& wp:profile.workers) {
+            if(wp->try_queue_probe(probe)) return true;
+        }
+        return false;
     }
     auto Runtime::stop_profile(Profile& profile) noexcept -> void {
         profile.stopped.store(true,std::memory_order_release);
-        for(auto& worker:profile.workers)worker->post_wake();
+        {
+            std::lock_guard lock(profile.probe_mu);
+            for(auto& worker:profile.workers)worker->post_wake();
+        }
         for(auto& thread:profile.threads)if(thread.joinable())thread.join();
         for(std::size_t i=profile.threads.size();i<profile.workers.size();++i)loop(profile,*profile.workers[i]);
-        profile.threads.clear();profile.workers.clear();
+        {
+            std::lock_guard lock(profile.probe_mu);
+            profile.threads.clear();profile.workers.clear();
+        }
     }
 }

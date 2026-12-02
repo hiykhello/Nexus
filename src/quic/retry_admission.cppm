@@ -45,6 +45,8 @@ export namespace quic {
         std::size_t burst_=Capacity;
         std::uint64_t rate_remainder_=0;
         std::uint32_t rate_per_second_=50;
+        std::uint8_t cid_worker_index_=0;
+        std::uint16_t cid_worker_count_=1;
         bool initialized_=false,rate_started_=false,stopped_=false,joined_=false;
         [[no_unique_address]] RetryStatisticsStorage<TrackStatistics> statistics_;
         static auto failure(RetryTokenError error) noexcept -> RetryFailure {return {RetryFailure::Stage::token,error,0};}
@@ -80,6 +82,7 @@ export namespace quic {
         RetryAdmission(RetryAdmission const&)=delete;
         auto operator=(RetryAdmission const&) -> RetryAdmission& = delete;
         ~RetryAdmission(){stop();}
+        auto set_cid_worker(std::uint8_t index,std::uint16_t count) noexcept -> void {cid_worker_index_=index;cid_worker_count_=count;}
         auto configure_rate_limit(RetryRateLimit limit) noexcept -> bool {
             if(initialized_ || stopped_)return false;
             if(limit.unlimited){
@@ -144,6 +147,7 @@ export namespace quic {
                 try{if(!Entropy(std::span(source)))return std::unexpected(RetryFailure{RetryFailure::Stage::entropy,RetryTokenError::entropy,0});}
                 catch(std::bad_alloc const&){return std::unexpected(RetryFailure{RetryFailure::Stage::entropy,RetryTokenError::allocation,0});}
                 catch(...){return std::unexpected(RetryFailure{RetryFailure::Stage::entropy,RetryTokenError::entropy,0});}
+                if(cid_worker_count_>1)source[0]=cid_worker_index_;
                 distinct=!crypto::constant_time_equal(source,entry.original.bytes());
             }
             if(!distinct)return std::unexpected(RetryFailure{RetryFailure::Stage::entropy,RetryTokenError::entropy,0});

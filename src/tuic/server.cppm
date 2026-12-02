@@ -129,12 +129,6 @@ export namespace tuic {
                     initial.dcid.datalen < 8 || initial.dcid.datalen > 20 || initial.scid.datalen > 20 || !peer.port())
                     return false;
                 if (listener.unauth_sessions_ >= kMaxUnauthenticatedSessions) return false;
-#ifdef NEXUS_QUIC_RESUMPTION
-                if (listener.options_.zero_rtt_handshake) {
-                    direct_admit = true;
-                    return true;
-                }
-#endif
                 if (initial.tokenlen == 0 && listener.unauth_sessions_ < kAutoRetryThreshold && !retry.pending()) {
                     direct_admit = true;
                     return true;
@@ -261,7 +255,8 @@ export namespace tuic {
         Port port_{factory_};
         Driver driver_{socket_, port_};
         capy::async_event* wake_ = nullptr;
-        std::uint8_t worker_index_ = 0, worker_count_ = 1;
+        std::uint8_t worker_index_ = 0;
+        std::uint16_t worker_count_ = 1;
         std::size_t unauth_sessions_ = 0;
         bool run_started_ = false, run_finished_ = false, stop_requested_ = false;
         auto signal_wake() noexcept -> void { if (wake_) wake_->set(); }
@@ -295,7 +290,8 @@ export namespace tuic {
                 return std::unexpected(std::make_error_code(std::errc::invalid_argument));
             if (!factory_.retry.initialize()) return std::unexpected(std::make_error_code(std::errc::io_error));
             worker_index_ = static_cast<std::uint8_t>(worker_index);
-            worker_count_ = static_cast<std::uint8_t>(worker_count);
+            worker_count_ = static_cast<std::uint16_t>(worker_count);
+            factory_.retry.set_cid_worker(worker_index_, worker_count_);
             port_.set_cid_worker(worker_index_, worker_count_);
             if (auto err = socket_.open(local.address().family())) return std::unexpected(err);
             platform::tune_udp_buffers_native(static_cast<std::uintptr_t>(socket_.native_handle()), 0);

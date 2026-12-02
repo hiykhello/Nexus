@@ -54,6 +54,21 @@ namespace relay {
                         }(wake));
                 } catch (...) { wake->pending.store(false, std::memory_order_release); }
             }
+            auto try_queue_probe(std::shared_ptr<OutboundProbe> const& probe) -> bool {
+                std::lock_guard lock(wake->mu);
+                if (!wake->open || exited.load(std::memory_order_acquire)) return false;
+                if (!routing.queue_outbound_probe(probe)) return false;
+                probe_pending.store(true, std::memory_order_release);
+                if (!wake->pending.exchange(true, std::memory_order_acq_rel)) {
+                    try {
+                        capy::run_async(routing.executor_context().get_executor(), [] {}, [](std::exception_ptr) noexcept {})(
+                            [](std::shared_ptr<WakeState> st) -> capy::task<> {
+                                st->pending.exchange(false, std::memory_order_acq_rel); st->ev.set(); co_return;
+                            }(wake));
+                    } catch (...) { wake->pending.store(false, std::memory_order_release); }
+                }
+                return true;
+            }
             auto close_wake() noexcept -> void { std::lock_guard lock(wake->mu); wake->open = false; }
             auto begin_stop() noexcept -> void {
                 hooks.stopping = true; hooks.close_all_udp(); hooks.clear_pending(); stop_tasks.request_stop(); listener.stop();
@@ -69,6 +84,7 @@ namespace relay {
         tuic::ClientTransportOptions options;
         std::vector<std::unique_ptr<Worker>> workers;
         std::vector<std::thread> threads;
+        std::mutex probe_mu;
         std::atomic_bool stop_flag{false}, failed_flag{false};
 
         static auto handle_stream(Worker& w, quic::SessionHandle h, tuic::StreamHandle s, tuic::TargetAddress target) -> capy::task<> {
@@ -131,8 +147,17 @@ namespace relay {
                 auto* sock = entry->sockets[item.fam] ? &*entry->sockets[item.fam] : nullptr;
                 if (!sock || entry->closed || w.hooks.stopping) continue;
                 auto const now = Clock::now();
-                auto credit = entry->reserve(true, item.payload.size(), now); if (!credit) continue;
-                auto auth = entry->sources.begin(item.dst); if (!auth) continue;
+                auto drop_uninitialized = [&]() noexcept {
+                    if (entry->sent_any || !entry->tx_queue.empty()) return false;
+                    if (auto it = w.hooks.udp_sockets.find(entry->key()); it != w.hooks.udp_sockets.end() && it->second == entry)
+                        w.hooks.udp_sockets.erase(it);
+                    entry->close();
+                    return true;
+                };
+                auto credit = entry->reserve(true, item.payload.size(), now);
+                if (!credit) { if (drop_uninitialized()) break; continue; }
+                auto auth = entry->sources.begin(item.dst);
+                if (!auth) { if (drop_uninitialized()) break; continue; }
                 static constexpr std::uint8_t kEmpty = 0;
                 auto [ec, sent] = co_await sock->send_to(
                     capy::const_buffer(item.payload.empty() ? &kEmpty : item.payload.data(), item.payload.size()),
@@ -140,9 +165,12 @@ namespace relay {
                 bool const ok = !ec && sent == item.payload.size();
                 (void)entry->sources.finish(*auth, ok);
                 if (ok) {
+                    entry->sent_any = true;
                     credit->complete(item.payload.size()); entry->touched = Clock::now();
                     entry->over_stream = item.over_stream; entry->traffic.count(true, item.payload.size());
                 }
+                entry->auth_wake.set();
+                if (!ok && drop_uninitialized()) break;
             }
         }
 #endif
@@ -195,7 +223,14 @@ namespace relay {
                 corosio::endpoint src_ep; auto [ec, n] = co_await sock.recv_from(capy::mutable_buffer(buf.get(), 65535), src_ep);
                 if (entry->closed || w.hooks.stopping) break;
                 if (ec) { if (ec == std::errc::connection_refused || ec == std::errc::connection_reset || ec == std::errc::message_size) continue; break; }
-                if (forward_downlink(w, *entry, udp_peer(src_ep), {buf.get(), n}, Clock::now())) w.listener.notify();
+                auto const peer = udp_peer(src_ep);
+                while (!entry->closed && !w.hooks.stopping && entry->sources.classify(peer) == net::UdpReplyAuthorization::pending) {
+                    entry->auth_wake.clear();
+                    if (entry->sources.classify(peer) != net::UdpReplyAuthorization::pending) break;
+                    (void)co_await entry->auth_wake.wait();
+                }
+                if (entry->closed || w.hooks.stopping) break;
+                if (forward_downlink(w, *entry, peer, {buf.get(), n}, Clock::now())) w.listener.notify();
             }
 #endif
         }
@@ -209,22 +244,29 @@ namespace relay {
                 try { capy::run_async(ex, [] {}, [](std::exception_ptr) noexcept {})(handle_stream(w, st.session, st.stream, std::move(st.target))); }
                 catch (...) { if (auto* a = w.listener.app(st.session)) a->release_stream(st.stream); w.hooks.finish_task(st.session); }
             }
+            auto erase_udp_entry = [&](std::shared_ptr<TuicHooks::UdpEntry> const& entry) noexcept {
+                if (auto it = w.hooks.udp_sockets.find(entry->key()); it != w.hooks.udp_sockets.end() && it->second == entry)
+                    w.hooks.udp_sockets.erase(it);
+            };
             while (!w.hooks.pending_udp_readers.empty()) {
                 auto r = std::move(w.hooks.pending_udp_readers.front()); w.hooks.pending_udp_readers.pop_front();
                 auto entry = std::move(r.entry);
                 if (!entry || entry->closed || w.hooks.stopping || !entry->sockets[r.fam]) {
-                    if (entry) w.hooks.finish_task(entry->session);
+                    if (entry) { erase_udp_entry(entry); entry->close(); w.hooks.finish_task(entry->session); }
                     continue;
                 }
                 try { capy::run_async(ex, [] {}, [](std::exception_ptr) noexcept {})(udp_reader(w, entry, r.fam)); }
-                catch (...) { entry->close(); w.hooks.finish_task(entry->session); }
+                catch (...) { erase_udp_entry(entry); entry->close(); w.hooks.finish_task(entry->session); }
             }
 #if defined(_WIN32)
             while (!w.hooks.pending_udp_writers.empty()) {
                 auto entry = std::move(w.hooks.pending_udp_writers.front()); w.hooks.pending_udp_writers.pop_front();
-                if (!entry || entry->closed || w.hooks.stopping) { if (entry) w.hooks.finish_task(entry->session); continue; }
+                if (!entry || entry->closed || w.hooks.stopping) {
+                    if (entry) { erase_udp_entry(entry); entry->close(); w.hooks.finish_task(entry->session); }
+                    continue;
+                }
                 try { capy::run_async(ex, [] {}, [](std::exception_ptr) noexcept {})(udp_writer(w, entry)); }
-                catch (...) { entry->close(); w.hooks.finish_task(entry->session); }
+                catch (...) { erase_udp_entry(entry); entry->close(); w.hooks.finish_task(entry->session); }
             }
 #endif
         }
@@ -252,6 +294,7 @@ namespace relay {
                 if (w.wake->ev.is_set() || !w.hooks.pending_empty() || w.probe_pending.load(std::memory_order_acquire)) continue;
                 (void)co_await corosio::timeout(w.wake->ev.wait(), next_housekeeping);
             }
+            w.close_wake();
             w.begin_stop();
             while (!w.listener.driver_drained() || (w.listener_launched && !w.listener_done) || w.hooks.total_active_tasks > 0) {
                 w.wake->ev.clear(); w.listener.maintain();
@@ -337,23 +380,27 @@ namespace relay {
 
     auto TuicHost::healthy() const noexcept -> bool { return !impl_->failed_flag.load(std::memory_order_acquire); }
     auto TuicHost::queue_outbound_probe(std::shared_ptr<OutboundProbe> probe) -> bool {
+        std::lock_guard lock(impl_->probe_mu);
         if (impl_->workers.empty() || impl_->stop_flag.load(std::memory_order_acquire) ||
             impl_->failed_flag.load(std::memory_order_acquire)) return false;
         for (auto& wp : impl_->workers) {
-            if (wp->exited.load(std::memory_order_acquire)) continue;
-            if (!wp->routing.queue_outbound_probe(std::move(probe))) return false;
-            wp->probe_pending.store(true, std::memory_order_release);
-            wp->post_wake();
-            return !wp->exited.load(std::memory_order_acquire);
+            if (wp->try_queue_probe(probe)) return true;
         }
         return false;
     }
     auto TuicHost::stop() noexcept -> void {
         if (!impl_) return;
         impl_->stop_flag.store(true, std::memory_order_release);
-        for (auto& w : impl_->workers) w->post_wake();
+        {
+            std::lock_guard lock(impl_->probe_mu);
+            for (auto& w : impl_->workers) w->post_wake();
+        }
         for (auto& t : impl_->threads) if (t.joinable()) t.join();
         for (std::size_t i = impl_->threads.size(); i < impl_->workers.size(); ++i) impl_->pump_worker(*impl_->workers[i]);
-        impl_->threads.clear(); impl_->workers.clear(); impl_->parent.stop();
+        {
+            std::lock_guard lock(impl_->probe_mu);
+            impl_->threads.clear(); impl_->workers.clear();
+        }
+        impl_->parent.stop();
     }
 }
