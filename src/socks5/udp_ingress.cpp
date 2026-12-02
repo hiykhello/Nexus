@@ -61,7 +61,7 @@ namespace socks5 {
     }
     UdpIngress::~UdpIngress() { close(); }
     auto UdpIngress::close() noexcept -> void {
-        closed_=true; backpressured_family_=0; wake(); pending_.reset(); tunnel_.reset(); input_pending_=false; domain_pending_=false; route_pending_=false; input_size_=0; direct_.close();
+        closed_=true; backpressured_family_=0; wake(); pending_.reset(); reply_bytes_.reset(); tunnel_.reset(); input_pending_=false; domain_pending_=false; route_pending_=false; input_size_=0; direct_.close();
         tunnel_alias_.reset();
         deferred_.clear(); deferred_bytes_=0;parked_=replaying_=collecting_=false;input_metadata_={};parked_metadata_={};std::vector<std::uint8_t>{}.swap(parked_bytes_);
         aliases_.clear();
@@ -116,13 +116,15 @@ namespace socks5 {
         if (fd_<0) return std::unexpected(UdpDirectError{std::make_error_code(std::errc::bad_file_descriptor)});
         work_.clear(); backpressured_family_=0;
         UdpIngressStep report;
-        auto now=std::chrono::steady_clock::now();
-        std::erase_if(aliases_,[&](auto const& relay) {
-            if (now-relay.touched<std::chrono::seconds(60)) return false;
-            auto descriptors=relay.socket->native_handles();
-            std::erase_if(watches_,[&](auto const& watch) {return std::ranges::find(descriptors,watch.fd)!=descriptors.end();});
-            return true;
-        });
+        if (!aliases_.empty()) {
+            auto now=std::chrono::steady_clock::now();
+            std::erase_if(aliases_,[&](auto const& relay) {
+                if (now-relay.touched<std::chrono::seconds(60)) return false;
+                auto descriptors=relay.socket->native_handles();
+                std::erase_if(watches_,[&](auto const& watch) {return std::ranges::find(descriptors,watch.fd)!=descriptors.end();});
+                return true;
+            });
+        }
         if(collecting_ && route_pending_) {
             auto received=read_lookahead(report);if(!received)return std::unexpected(received.error());
         }
@@ -142,14 +144,16 @@ namespace socks5 {
         if (input_pending_ && !domain_pending_ && !route_pending_ && !tunnel_) {
             report.input=true;
             auto packet=association_.admit(input_source_,std::span(input_bytes_).first(input_size_));
-            if(packet && input_metadata_.deadline==std::chrono::steady_clock::time_point{}) {
-                input_metadata_.started=std::chrono::steady_clock::now();
-                input_metadata_.deadline=input_metadata_.started+std::chrono::seconds(10);
+            bool expired=false;
+            if (packet) {
+                auto now=std::chrono::steady_clock::now();
+                if (input_metadata_.deadline==std::chrono::steady_clock::time_point{}) {
+                    input_metadata_.started=now; input_metadata_.deadline=now+std::chrono::seconds(10);
+                } else expired=now>=input_metadata_.deadline;
             }
             if (!packet) report.input_error=UdpDirectError{packet.error()};
-            else if(std::chrono::steady_clock::now()>=input_metadata_.deadline)
-                report.input_error=UdpDirectError{std::make_error_code(std::errc::timed_out)};
-            else if(external_route_) {
+            else if (expired) report.input_error=UdpDirectError{std::make_error_code(std::errc::timed_out)};
+            else if (external_route_ && (!inline_ip_route_ || packet->address_type==3 || replaying_ || collecting_)) {
                 route_pending_=true;report.route_pending=true;
             }
             else if (packet->address_type==3) {
@@ -194,40 +198,7 @@ namespace socks5 {
         if (domain_pending_) report.domain_pending=true;
         if (route_pending_) report.route_pending=true;
         if (tunnel_) report.tunnel_pending=true;
-        alias_turn_=!alias_turn_;
-        if (!pending_ && alias_turn_ && !aliases_.empty()) poll_aliases(report);
-        if (!pending_) {
-            bool consumed=false;
-            auto reply=direct_.poll(&consumed);
-            if (!reply) report.output_error=reply.error();
-            else if (*reply) pending_=std::move(**reply);
-            else if (consumed) report.output_dropped=true;
-        }
-        if (!pending_ && !alias_turn_ && !aliases_.empty()) poll_aliases(report);
-        if (pending_) {
-            auto credit=reserve_bytes(false,pending_->payload_size);
-            if (!credit) {
-                report.output_dropped=true;
-                pending_.reset();
-                changed_.set();
-                return report;
-            }
-            auto dest=address(pending_->client);
-            auto sent=::sendto(fd_,pending_->wire.data(),pending_->wire.size(),0,reinterpret_cast<sockaddr*>(&dest.data),dest.size);
-            if (sent<0 && (errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR)) report.backpressured=true;
-            else if (sent<0 && (errno==EMSGSIZE || errno==ENETUNREACH || errno==EHOSTUNREACH || errno==ECONNREFUSED)) {
-                report.output_dropped=true; pending_.reset();
-            }
-            else if (sent<0 || static_cast<std::size_t>(sent)!=pending_->wire.size()) {
-                report.output_error=UdpDirectError{sent<0 ? error() : std::make_error_code(std::errc::io_error)}; pending_.reset();
-            } else {
-                credit->complete(pending_->payload_size);
-                delivery_(false,pending_->payload_size);
-                report.delivered=true;
-                pending_.reset();
-            }
-        }
-        if (report.input || report.delivered || report.output_dropped) changed_.set();
+        step_replies(report);
         return report;
     }
 

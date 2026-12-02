@@ -9,6 +9,7 @@ import platform.socket_options;
 export namespace socks5 {
     using UdpDirectError = std::variant<UdpRouteError,Status,std::error_code>;
     struct UdpDirectReply { UdpPeer client; std::vector<std::uint8_t> wire; std::size_t payload_size; };
+    struct UdpDirectPacketView { UdpPeer client; std::span<std::uint8_t const> wire; std::size_t payload_size; };
     struct UdpSocketPacket { UdpPeer source; std::size_t size; bool valid; };
     // SOCKS address adapter for the protocol-independent datagram socket.
     // Peek does not consume, including on allocation failure.
@@ -31,6 +32,13 @@ export namespace socks5 {
             return std::optional{UdpSocketPacket{udp_peer(value.source),value.size,value.valid}};
         }
         [[nodiscard]] auto consume() -> std::expected<std::optional<std::size_t>,std::error_code> { return socket_.consume(); }
+        [[nodiscard]] auto receive(std::span<std::uint8_t> buffer) -> std::expected<std::optional<UdpSocketPacket>,std::error_code> {
+            auto packet=socket_.receive(buffer);
+            if (!packet) return std::unexpected(packet.error());
+            if (!*packet) return std::optional<UdpSocketPacket>{};
+            auto const& value=**packet;
+            return std::optional{UdpSocketPacket{udp_peer(value.source),value.size,value.valid}};
+        }
         [[nodiscard]] auto native_handles() const noexcept -> std::array<int,2> { return socket_.native_handles(); }
         auto close() noexcept -> void { socket_.close(); }
     };
@@ -58,6 +66,9 @@ export namespace socks5 {
         // One received datagram per call; unauthorized or oversized replies are discarded.
         // If supplied, consumed reports whether a datagram was removed from the socket.
         [[nodiscard]] auto poll(bool* consumed=nullptr) -> std::expected<std::optional<UdpDirectReply>,UdpDirectError>;
+        // Single-recvfrom zero-allocation reply receive into a caller buffer of at least 22 + 65536 bytes.
+        [[nodiscard]] auto poll_into(std::span<std::uint8_t> wire_buffer,bool* consumed=nullptr)
+            -> std::expected<std::optional<UdpDirectPacketView>,UdpDirectError>;
         auto close() noexcept -> void;
         [[nodiscard]] auto native_handles() const noexcept -> std::array<int,2> { return socket_.native_handles(); }
     };

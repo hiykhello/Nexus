@@ -1,9 +1,31 @@
-// Direct UDP alias relay implementation for the SOCKS datagram ingress module.
+// Direct UDP alias relay and reply delivery implementation for SOCKS datagram ingress.
+module;
+#include <cerrno>
+#include <cstring>
+#include <netinet/in.h>
+#include <sys/socket.h>
 module socks5.udp_ingress;
 import std;
 import net.principal_bytes;
+import platform.ip_address;
 
 namespace socks5 {
+    namespace {
+        struct ReplyAddr { sockaddr_storage data{}; socklen_t size=0; };
+        auto reply_address(UdpPeer const& peer) noexcept -> ReplyAddr {
+            ReplyAddr result;
+            if (peer.address_type==1) {
+                sockaddr_in addr{}; addr.sin_family=AF_INET; addr.sin_port=platform::host_to_net16(peer.port);
+                std::copy_n(peer.address.begin(),4,reinterpret_cast<std::uint8_t*>(&addr.sin_addr));
+                std::memcpy(&result.data,&addr,sizeof(addr)); result.size=sizeof(addr);
+            } else {
+                sockaddr_in6 addr{}; addr.sin6_family=AF_INET6; addr.sin6_port=platform::host_to_net16(peer.port);
+                std::ranges::copy(peer.address,addr.sin6_addr.s6_addr);
+                std::memcpy(&result.data,&addr,sizeof(addr)); result.size=sizeof(addr);
+            }
+            return result;
+        }
+    }
     auto UdpIngress::send_alias(UdpDatagram const& domain,UdpPeer candidate,std::shared_ptr<void> lease,
         std::optional<std::size_t> rule,std::optional<std::size_t> predicate,std::size_t outbound)
         -> std::expected<void,UdpDirectError> {
@@ -82,5 +104,60 @@ namespace socks5 {
             else report.output_dropped=true;
             return;
         }
+    }
+
+    auto UdpIngress::step_replies(UdpIngressStep& report) -> void {
+        bool const had_pending=pending_.has_value();
+        alias_turn_=!alias_turn_;
+        if (!pending_ && alias_turn_ && !aliases_.empty()) poll_aliases(report);
+        auto send_reply=[&](UdpPeer const& client,std::span<std::uint8_t const> wire,std::size_t payload_size,bool from_pending) -> bool {
+            auto credit=reserve_bytes(false,payload_size);
+            if (!credit) { report.output_dropped=true; if (from_pending) pending_.reset(); return false; }
+            auto dest=reply_address(client);
+            auto sent=::sendto(fd_,wire.data(),wire.size(),0,reinterpret_cast<sockaddr*>(&dest.data),dest.size);
+            if (sent<0 && (errno==EAGAIN || errno==EWOULDBLOCK || errno==EINTR)) {
+                if (!from_pending) pending_=UdpDirectReply{client,{wire.begin(),wire.end()},payload_size};
+                report.backpressured=true;
+            } else if (sent<0 && (errno==EMSGSIZE || errno==ENETUNREACH || errno==EHOSTUNREACH || errno==ECONNREFUSED)) {
+                report.output_dropped=true; if (from_pending) pending_.reset();
+            } else if (sent<0 || static_cast<std::size_t>(sent)!=wire.size()) {
+                report.output_error=UdpDirectError{sent<0 ? std::error_code{errno,std::generic_category()}
+                                                          : std::make_error_code(std::errc::io_error)};
+                if (from_pending) pending_.reset();
+            } else {
+                credit->complete(payload_size); delivery_(false,payload_size); report.delivered=true;
+                if (from_pending) pending_.reset();
+            }
+            return true;
+        };
+        if (!pending_) {
+            bool consumed=false;
+            if (!reply_bytes_) reply_bytes_.reset(new (std::nothrow) std::uint8_t[65568]);
+            if (reply_bytes_) {
+                auto reply=direct_.poll_into({reply_bytes_.get(),65568},&consumed);
+                if (!reply) report.output_error=reply.error();
+                else if (*reply) {
+                    if (!send_reply((*reply)->client,(*reply)->wire,(*reply)->payload_size,false)) {
+                        if (had_pending) changed_.set();
+                        return;
+                    }
+                } else if (consumed) report.output_dropped=true;
+            } else {
+                auto reply=direct_.poll(&consumed);
+                if (!reply) report.output_error=reply.error();
+                else if (*reply) pending_=std::move(**reply);
+                else if (consumed) report.output_dropped=true;
+            }
+        }
+        if (!pending_ && !report.delivered && !report.output_dropped && !report.output_error &&
+            !alias_turn_ && !aliases_.empty()) poll_aliases(report);
+        if (pending_ && !report.backpressured) {
+            if (!send_reply(pending_->client,pending_->wire,pending_->payload_size,true)) {
+                changed_.set();
+                return;
+            }
+        }
+        if (report.route_pending || report.domain_pending || report.tunnel_pending || collecting_ ||
+            (had_pending && (report.delivered || report.output_dropped))) changed_.set();
     }
 }

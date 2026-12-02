@@ -61,13 +61,14 @@ export namespace socks5 {
         int fd_=-1;
         bool closed_=false, waiting_=false;
         std::uint8_t backpressured_family_=0;
-        std::array<std::uint8_t,65536> input_bytes_{};
+        std::array<std::uint8_t,65536> input_bytes_;
         std::size_t input_size_=0;
         UdpPeer input_source_{};
         UdpRouteMetadata input_metadata_;
         bool input_pending_=false;
         bool allow_domains_=false, domain_pending_=false, allow_tunnels_=false;
-        bool external_route_=false,route_pending_=false;
+        bool external_route_=false,route_pending_=false,inline_ip_route_=false;
+        std::unique_ptr<std::uint8_t[]> reply_bytes_;
         struct AliasRelay {
             UdpPeer alias, target;
             std::shared_ptr<void> lease;
@@ -89,6 +90,7 @@ export namespace socks5 {
         UdpRouteMetadata parked_metadata_;
         bool parked_=false,replaying_=false,collecting_=false;
         auto poll_aliases(UdpIngressStep&) -> void;
+        auto step_replies(UdpIngressStep&) -> void;
         auto queue_reply(UdpDatagram) -> std::expected<UdpReplyStatus,UdpDirectError>;
         auto promote_parked() -> void;
         auto read_lookahead(UdpIngressStep&) -> std::expected<void,UdpDirectError>;
@@ -108,6 +110,7 @@ export namespace socks5 {
               external_route_(external_route),binding_(binding) {}
         ~UdpIngress();
         auto set_byte_budget(net::PrincipalBytes const& budget) noexcept -> void {byte_budget_=&budget;}
+        auto set_inline_ip_route(bool enabled) noexcept -> void {inline_ip_route_=enabled;}
         // The borrowed context must survive until the association drains.
         auto set_destination_filter(void const* context,
             bool (*allow)(void const*, UdpPeer const&) noexcept) noexcept -> void {

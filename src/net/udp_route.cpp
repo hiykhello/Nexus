@@ -80,6 +80,12 @@ namespace net {
         -> std::expected<UdpSelection,UdpRouteError> {
         auto checked=udp_validate_candidate(target,candidate);
         if(!checked)return std::unexpected(checked.error());
+        if (target.kind!=UdpTargetKind::domain) {
+            if (auto fast=policy.default_outbound_fast(); fast && (!source || valid(*source))) {
+                if (*fast==1) return std::unexpected(UdpRouteError::blocked);
+                return UdpSelection{*checked,*fast};
+            }
+        }
         UdpEndpoint literal{target.kind==UdpTargetKind::ipv4 ? std::uint8_t{4} : std::uint8_t{6},{},target.port};
         if (target.kind!=UdpTargetKind::domain) std::ranges::copy(target.address,literal.address.begin());
         auto preflight=udp_select_preflight(policy,target,source,auth_user,source_interface,ingress);

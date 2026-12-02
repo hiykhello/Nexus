@@ -389,6 +389,15 @@ namespace relay {
                     current.record_datagram_route(bool(current.ordered_tcp),
                         {socks5::udp_endpoint(route.target), route.outbound, route.rule, route.predicate});
                 }});
+            if (!session.ordered_tcp && !policy.has_dns_hijack() &&
+                !policy.uses_source_uid() && !policy.uses_process() &&
+#ifdef NEXUS_ENABLE_FAKEIP
+                !session.fakeip &&
+#endif
+                !session.find_process && !session.network_monitor && !session.extras &&
+                !session.source_uid && !session.source_gid && !session.source_interface &&
+                !session.reverse_cache)
+                ingress.set_inline_ip_route(true);
             if (session.principal) ingress.set_byte_budget(session.principal->bytes());
 #ifdef NEXUS_ENABLE_FAKEIP
             if (session.fakeip) {

@@ -55,8 +55,9 @@ namespace relay {
 #endif
     }
     auto Session::close() noexcept -> void {
+        bool const was_closed = closed;
         closed = true;
-        stop.request_stop();
+        if (!was_closed) stop.request_stop();
         if (cancel_dns) cancel_dns(dns_operation);
         if (tunnel) tunnel->cancel();
         client.close();
