@@ -124,7 +124,8 @@ internal enum SQLiteV1ToV2Migrator {
         let hasHostKVTable = try tableExists(db, name: "host_kv")
 
         let meta = hasMetaTable ? try SQLiteCore.readMetaMap(db) : [:]
-        let subsSQL = (hasSubsTable && (try columnExists(db, table: "subscriptions", column: "sort_order")))
+        let subsHasSort = hasSubsTable ? try columnExists(db, table: "subscriptions", column: "sort_order") : false
+        let subsSQL = subsHasSort
             ? "SELECT payload_json FROM subscriptions ORDER BY sort_order ASC, id ASC;"
             : "SELECT payload_json FROM subscriptions ORDER BY id ASC;"
         let subs: [LegacyV1Subscription] = hasSubsTable
@@ -133,7 +134,7 @@ internal enum SQLiteV1ToV2Migrator {
             }
             : []
 
-        let profilesHasSort = hasProfilesTable && (try columnExists(db, table: "profiles", column: "sort_order"))
+        let profilesHasSort = hasProfilesTable ? try columnExists(db, table: "profiles", column: "sort_order") : false
         let profilesOrder = profilesHasSort ? "ORDER BY p.sort_order ASC, p.id ASC" : "ORDER BY p.id ASC"
         let profiles: [LegacyV1Profile] = (hasProfilesTable && hasPayloadsTable)
             ? try SQLiteCore.readJSONRows(
@@ -145,7 +146,8 @@ internal enum SQLiteV1ToV2Migrator {
             : []
 
         var pinnedIds = Set<String>()
-        if hasProfilesTable && (try columnExists(db, table: "profiles", column: "pinned")) {
+        let profilesHasPinned = hasProfilesTable ? try columnExists(db, table: "profiles", column: "pinned") : false
+        if profilesHasPinned {
             let stmt = try SQLiteCore.prepare(db, sql: "SELECT id FROM profiles WHERE pinned != 0;")
             defer { sqlite3_finalize(stmt) }
             while true {
@@ -160,7 +162,8 @@ internal enum SQLiteV1ToV2Migrator {
             }
         }
 
-        let routingsSQL = (hasRoutingsTable && (try columnExists(db, table: "routing_profiles", column: "sort_order")))
+        let routingsHasSort = hasRoutingsTable ? try columnExists(db, table: "routing_profiles", column: "sort_order") : false
+        let routingsSQL = routingsHasSort
             ? "SELECT payload_json FROM routing_profiles ORDER BY sort_order ASC, id ASC;"
             : "SELECT payload_json FROM routing_profiles ORDER BY id ASC;"
         var routings: [LegacyV1RoutingProfile] = hasRoutingsTable
