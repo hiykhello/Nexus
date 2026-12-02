@@ -8,6 +8,10 @@ namespace desktop_ui_helpers {
     }
 
     inline auto persist_workspace_and_host(WorkspaceUiContext& ctx, bool en) -> std::vector<std::string> {
+        if (ctx.host_transition_busy.load(std::memory_order_acquire)) {
+            if (ctx.db) (void)persist_workspace_db(ctx);
+            return {};
+        }
         auto notices = desktop::normalize_desktop_host_config(ctx.host, en);
         if (ctx.db) {
             (void)persist_workspace_db(ctx);

@@ -30,15 +30,31 @@ namespace desktop_ui_helpers {
         return false;
     }
 
+    inline auto release_host_transition(WorkspaceUiContext& ctx) -> void {
+        ctx.host_transition_busy.store(false, std::memory_order_release);
+        auto pending = std::move(ctx.deferred_host_commits);
+        ctx.deferred_host_commits.clear();
+        for (auto& fn : pending) {
+            if (fn) fn();
+        }
+    }
+
     inline auto commit_host_mutation(
         WorkspaceUiContext& ctx, desktop::DesktopHostConfig candidate, std::string* err_out = nullptr) -> bool {
         std::string err;
-        if (try_commit_host_change(ctx.db, ctx.secrets_dir, ctx.host, std::move(candidate), &err)) return true;
-        auto msg = storage_error_text(ctx, ctx.db ? err : ctx.db_open_error);
+        if (try_commit_host_change(
+                ctx.db, ctx.secrets_dir, ctx.host, std::move(candidate), &err, &ctx.host_transition_busy)) {
+            return true;
+        }
+        bool const busy = ctx.host_transition_busy.load(std::memory_order_acquire);
+        bool const en = is_en_ui(ctx.ui);
+        auto msg = busy
+            ? tr(en, "TUN 切换进行中，请稍后再保存", "TUN transition in progress; retry shortly")
+            : storage_error_text(ctx, ctx.db ? err : ctx.db_open_error);
         if (err_out) *err_out = msg;
         ctx.ui.set_diagnostic_ok(false);
         ctx.ui.set_diagnostic_message(slint::SharedString(msg));
-        push_toast(ctx.ui, msg, "error");
+        push_toast(ctx.ui, msg, busy ? "warn" : "error");
         return false;
     }
 }

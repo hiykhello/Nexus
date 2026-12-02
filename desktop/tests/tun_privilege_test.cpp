@@ -1,7 +1,16 @@
+#include "sqlite3.h"
+
 import std;
+import desktop.client_db;
+import desktop.desktop_host_config;
+import desktop.telemetry_store;
 import desktop.tun_helper_protocol;
 import desktop.tun_privilege;
 import desktop.ui_prefs;
+import desktop.workspace_models;
+import desktop.workspace_store;
+
+#include "../src/workspace_persist_guard.hpp"
 
 namespace {
     auto expect(bool cond, std::string_view msg) -> void {
@@ -221,6 +230,129 @@ namespace {
         expect(!desktop::parse_tun_helper_config(*ser + "owner=0\n").has_value(), "duplicate owner key rejected");
         expect(!desktop::parse_tun_helper_config(*ser + "staged_binary=/tmp/x\n").has_value(), "duplicate staged_binary rejected");
     }
+
+    auto test_tun_rollback_host_save_order_and_transition_guard() -> void {
+        auto dir = std::filesystem::temp_directory_path() / "nexus-desktop-tun-rollback-test";
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        std::filesystem::create_directories(dir, ec);
+        auto sec_dir = dir / "secrets";
+        auto cfg_path = dir / "config.kdl";
+        auto db_path = dir / "nexus-client.db";
+
+        auto db = desktop::ClientDatabase::open(db_path);
+        expect(db.has_value(), "open db for F1-M2/F1-M3 tests");
+
+        // F1-M2 (part 1): save_host_config_to_db commits SQLite BEFORE sync-creds.json; SQLite failure preserves prior inbound passwords.
+        auto seeded = desktop::make_default_desktop_host_config(dir, "/run/nexus.sock");
+        seeded.enable_tun = true;
+        seeded.webdav_password = "orig-webdav-pw";
+        seeded.lan_password = "orig-lan-pw";
+        seeded.inbounds = {desktop::HostInboundConfig{
+            .tag = "lan-mixed", .type = "mixed", .enabled = true, .listen = "0.0.0.0:7891",
+            .allow_lan = true, .username = "lan-admin", .password = "explicit-inbound-pw"}};
+        expect(desktop::save_host_config_to_db(*db, sec_dir, seeded), "seed host with explicit inbound password");
+
+        {
+            sqlite3* raw = nullptr;
+            expect(::sqlite3_open_v2(db_path.string().c_str(), &raw, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK, "open raw db");
+            expect(::sqlite3_exec(raw, "CREATE TRIGGER fail_host_upd BEFORE UPDATE ON host_kv BEGIN SELECT RAISE(ABORT, 'injected_host_fail'); END;", nullptr, nullptr, nullptr) == SQLITE_OK, "install host fail trigger");
+            ::sqlite3_close_v2(raw);
+        }
+        auto mutated = seeded;
+        mutated.enable_tun = false;
+        mutated.inbounds.clear();
+        mutated.webdav_password = "new-pw-should-not-write";
+        expect(!desktop::save_host_config_to_db(*db, sec_dir, mutated), "save_host_config_to_db fails when SQLite host_kv fails");
+        auto after_sql_fail = desktop::load_host_config_from_db(*db, dir, sec_dir, "/run/nexus.sock");
+        expect(after_sql_fail.enable_tun && after_sql_fail.webdav_password == "orig-webdav-pw" &&
+               after_sql_fail.inbounds.size() == 1 && after_sql_fail.inbounds[0].password == "explicit-inbound-pw",
+            "SQLite host_kv failure leaves sync-creds.json and explicit inbound passwords untouched");
+        {
+            sqlite3* raw = nullptr;
+            expect(::sqlite3_open_v2(db_path.string().c_str(), &raw, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK, "open raw db to drop");
+            expect(::sqlite3_exec(raw, "DROP TRIGGER fail_host_upd;", nullptr, nullptr, nullptr) == SQLITE_OK, "drop host fail trigger");
+            ::sqlite3_close_v2(raw);
+        }
+
+        // F1-M2 (part 2): save_sync_secrets failure rolls back SQLite desktop_host row cleanly.
+        auto blocking_file = dir / "not-a-dir";
+        { std::ofstream(blocking_file) << "block"; }
+        auto bad_sec_host = seeded;
+        bad_sec_host.enable_tun = false;
+        expect(!desktop::save_host_config_to_db(*db, blocking_file, bad_sec_host), "save_host_config_to_db fails when secrets_dir is unwritable");
+        auto after_sec_fail = desktop::load_host_config_from_db(*db, dir, sec_dir, "/run/nexus.sock");
+        expect(after_sec_fail.enable_tun && after_sec_fail.inbounds.size() == 1 &&
+               after_sec_fail.inbounds[0].password == "explicit-inbound-pw",
+            "save_sync_secrets failure rolls back SQLite desktop_host to prior TUN-enabled row");
+
+        // F1-M2 (part 3): TUN disable failure rollback restores previous host config, credentials, and runtime KDL, and surfaces recovery failures.
+        std::string const prev_kdl = "schema-version 1\ninbound \"tun-in\" { type \"tun\" }\n";
+        std::string const disabled_kdl = "schema-version 1\ninbound \"mixed-in\" { type \"mixed\" }\n";
+        { std::ofstream(cfg_path) << disabled_kdl; }
+        auto disabled_host = seeded;
+        disabled_host.enable_tun = false;
+        disabled_host.inbounds.clear();
+        expect(desktop::save_host_config_to_db(*db, sec_dir, disabled_host), "commit disabled host before simulated restart failure");
+
+        auto write_file = [](std::filesystem::path const& p, std::string_view txt) {
+            std::ofstream out(p, std::ios::binary | std::ios::trunc);
+            if (!out) return false;
+            out.write(txt.data(), static_cast<std::streamsize>(txt.size()));
+            return static_cast<bool>(out);
+        };
+        auto rb_ok = desktop_ui_helpers::rollback_tun_host_and_config(&*db, sec_dir, seeded, cfg_path, prev_kdl, write_file);
+        expect(rb_ok.host_restored && rb_ok.config_restored, "TUN disable failure rollback succeeds");
+        auto restored_host = desktop::load_host_config_from_db(*db, dir, sec_dir, "/run/nexus.sock");
+        std::string restored_kdl;
+        { std::ifstream in(cfg_path); std::ostringstream ss; ss << in.rdbuf(); restored_kdl = ss.str(); }
+        expect(restored_host.enable_tun && restored_host.inbounds.size() == 1 &&
+               restored_host.inbounds[0].password == "explicit-inbound-pw" && restored_kdl == prev_kdl,
+            "TUN disable rollback restores previous TUN host, credentials, and KDL");
+
+        auto rb_fail = desktop_ui_helpers::rollback_tun_host_and_config(
+            nullptr, sec_dir, seeded, cfg_path, prev_kdl,
+            [](std::filesystem::path const&, std::string_view) { return false; });
+        expect(!rb_fail.host_restored && !rb_fail.config_restored, "failed rollback reported accurately");
+        std::string err_msg = "Restart failed";
+        desktop_ui_helpers::append_tun_rollback_notice(err_msg, rb_fail, true);
+        expect(err_msg.contains("rollback failed"), "failed rollback is surfaced in error message");
+
+        // F1-M3: Concurrent host/WebDAV saves and pull commits are refused while TUN transition is in flight.
+        std::atomic<bool> tun_in_flight{true};
+        auto ui_host = seeded;
+        ui_host.enable_tun = false; // UI thread still holds old flag while worker already committed enable_tun=true!
+        auto webdav_edit = ui_host;
+        webdav_edit.webdav_url = "https://dav.example.net/nexus/";
+        std::string busy_err;
+        expect(!desktop_ui_helpers::try_commit_host_change(&*db, sec_dir, ui_host, webdav_edit, &busy_err, &tun_in_flight) &&
+               busy_err.contains("TUN transition"),
+            "try_commit_host_change refuses concurrent WebDAV save while TUN transition is in flight");
+        auto db_during_tun = desktop::load_host_config_from_db(*db, dir, sec_dir, "/run/nexus.sock");
+        expect(db_during_tun.enable_tun && db_during_tun.webdav_url.empty(),
+            "SQLite TUN flag committed by worker is not overwritten by stale UI host snapshot");
+
+        auto doc = desktop::make_default_workspace();
+        auto next_doc = doc;
+        next_doc.revision = 2;
+        desktop::TelemetryStoreData tel{};
+        expect(!desktop_ui_helpers::try_commit_pull_state(&*db, sec_dir, doc, ui_host, tel, next_doc, webdav_edit, tel, &busy_err, &tun_in_flight) &&
+               busy_err.contains("TUN transition"),
+            "try_commit_pull_state refuses concurrent checkpoint write while TUN transition is in flight");
+
+        // After TUN UI callback publishes enable_tun=true and clears host_transition_busy, WebDAV save preserves enable_tun=true.
+        ui_host.enable_tun = true;
+        tun_in_flight.store(false, std::memory_order_release);
+        auto after_tun_webdav = ui_host;
+        after_tun_webdav.webdav_url = "https://dav.example.net/nexus/";
+        expect(desktop_ui_helpers::try_commit_host_change(&*db, sec_dir, ui_host, after_tun_webdav, &busy_err, &tun_in_flight),
+            "WebDAV host save succeeds once TUN transition finishes");
+        auto db_after = desktop::load_host_config_from_db(*db, dir, sec_dir, "/run/nexus.sock");
+        expect(db_after.enable_tun && db_after.webdav_url == "https://dav.example.net/nexus/",
+            "post-transition WebDAV save preserves committed enable_tun=true");
+
+        std::filesystem::remove_all(dir, ec);
+    }
 }
 
 auto main(int argc, char** argv) -> int {
@@ -233,6 +365,7 @@ auto main(int argc, char** argv) -> int {
         test_probe_host_binary(argc > 0 ? argv[0] : nullptr);
         test_sha256_and_file();
         test_helper_protocol_and_security_builders();
+        test_tun_rollback_host_save_order_and_transition_guard();
         std::println("nexus-desktop-tun-privilege-tests: ALL PASSED");
         return 0;
     } catch (std::exception const& e) {

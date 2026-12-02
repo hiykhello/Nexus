@@ -259,55 +259,67 @@ extension NexusAppModel {
             actionErrorMessage = ClientStorageGuard.formatBlockedWriteMessage(storageErrorMessage ?? "")
             return
         }
-        groupSelectionGeneration &+= 1
-        let gen = groupSelectionGeneration
+        let gen = groupSelectionGenerations[group, default: 0] &+ 1
+        groupSelectionGenerations[group] = gen
+        let previousTask = groupSelectionTasks[group]
+        let task = Task {
+            _ = await previousTask?.value
+            guard gen == groupSelectionGenerations[group] else { return }
 
-        // Gate UI update and Core hot-switch on SQLite persistence succeeding first (R2-M4).
-        let persisted = await persistGroupSelectedTarget(groupTag: group, memberTag: member)
-        guard persisted, gen == groupSelectionGeneration else { return }
+            // Gate UI update and Core hot-switch on confirmed SQLite persistence first.
+            let persisted = await persistGroupSelectedTarget(groupTag: group, memberTag: member)
+            guard persisted, gen == groupSelectionGenerations[group] else { return }
 
-        let previousGroups = groups
-        var onsetTitle = workspace.targetDisplayName(for: member)
-        if let idx = groups.firstIndex(where: { $0.tag == group }) {
-            let current = groups[idx]
-            let memberDisplay = current.members.first(where: { $0.name == member })?.displayTitle
-            if let memberDisplay, !memberDisplay.isEmpty { onsetTitle = memberDisplay }
-            groups[idx] = OutboundGroupSnapshot(
-                tag: current.tag,
-                displayName: current.displayName,
-                mode: current.mode,
-                active: member,
-                selectedDisplayName: memberDisplay,
-                manualOverride: true,
-                members: current.members
-            )
-        }
+            let previousGroup = groups.first(where: { $0.tag == group })
+            var onsetTitle = workspace.targetDisplayName(for: member)
+            if let idx = groups.firstIndex(where: { $0.tag == group }) {
+                let current = groups[idx]
+                let memberDisplay = current.members.first(where: { $0.name == member })?.displayTitle
+                if let memberDisplay, !memberDisplay.isEmpty { onsetTitle = memberDisplay }
+                groups[idx] = OutboundGroupSnapshot(
+                    tag: current.tag,
+                    displayName: current.displayName,
+                    mode: current.mode,
+                    active: member,
+                    selectedDisplayName: memberDisplay,
+                    manualOverride: true,
+                    members: current.members
+                )
+            }
 
-        guard isRunning else {
-            actionErrorMessage = nil
-            recordSparklineOnset(onsetTitle)
-            return
-        }
+            guard isRunning else {
+                actionErrorMessage = nil
+                recordSparklineOnset(onsetTitle)
+                return
+            }
 
-        do {
-            try await httpControl.selectGroup(tag: group, member: member)
-            guard gen == groupSelectionGeneration else { return }
-            actionErrorMessage = nil
-            recordSparklineOnset(onsetTitle)
-        } catch {
             do {
-                _ = try await session.selectOutbound(group: group, member: member)
-                guard gen == groupSelectionGeneration else { return }
+                try await httpControl.selectGroup(tag: group, member: member)
+                guard gen == groupSelectionGenerations[group] else { return }
                 actionErrorMessage = nil
                 recordSparklineOnset(onsetTitle)
             } catch {
-                guard gen == groupSelectionGeneration else { return }
-                groups = previousGroups
-                actionErrorMessage = "切换失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+                do {
+                    _ = try await session.selectOutbound(group: group, member: member)
+                    guard gen == groupSelectionGenerations[group] else { return }
+                    actionErrorMessage = nil
+                    recordSparklineOnset(onsetTitle)
+                } catch {
+                    guard gen == groupSelectionGenerations[group] else { return }
+                    if let previousGroup, let idx = groups.firstIndex(where: { $0.tag == group }) {
+                        groups[idx] = previousGroup
+                    }
+                    actionErrorMessage = "切换失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+                }
             }
+            guard gen == groupSelectionGenerations[group] else { return }
+            await refreshGroupsAndMetrics()
         }
-        guard gen == groupSelectionGeneration else { return }
-        await refreshGroupsAndMetrics()
+        groupSelectionTasks[group] = task
+        await task.value
+        if groupSelectionGenerations[group] == gen {
+            groupSelectionTasks[group] = nil
+        }
     }
 
     func mirrorExternalSelectorChange(groupTag: String, memberTag: String) {
@@ -324,7 +336,7 @@ extension NexusAppModel {
                 members: current.members
             )
         }
-        Task { await persistGroupSelectedTarget(groupTag: groupTag, memberTag: memberTag) }
+        Task { await persistGroupSelectedTarget(groupTag: groupTag, memberTag: memberTag, reportMissingGroupError: false) }
     }
 
     func resetGroupAuto(group: String) async {

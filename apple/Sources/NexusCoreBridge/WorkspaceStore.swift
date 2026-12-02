@@ -69,8 +69,18 @@ public actor WorkspaceStore {
         try await database.listOutboundSummaries(subscriptionId: subscriptionId, kind: kind)
     }
 
-    public func updateGroupSelectedTarget(groupIdOrTag: String, selectedTarget: String) async throws {
+    @discardableResult
+    public func updateGroupSelectedTarget(groupIdOrTag: String, selectedTarget: String) async throws -> Bool {
         try await database.updateGroupSelectedTarget(groupIdOrTag: groupIdOrTag, selectedTarget: selectedTarget)
+    }
+
+    @discardableResult
+    public func updateRawConfigGroupSelection(rawConfigId: String, groupTag: String, memberTag: String) async throws -> Bool {
+        try await database.updateRawConfigGroupSelection(
+            rawConfigId: rawConfigId,
+            groupTag: groupTag,
+            memberTag: memberTag
+        )
     }
 
     public func shrinkMemory() async throws {

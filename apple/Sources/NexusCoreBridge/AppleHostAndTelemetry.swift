@@ -418,6 +418,14 @@ public actor HostConfigStore {
         loadTask = nil
         var persisted = config
         persisted.schemaVersion = AppleHostConfig.currentSchemaVersion
+        persisted.desktop.tunMtu = AppleDesktopHostSection.normalizeTunMtu(persisted.desktop.tunMtu)
+        for idx in persisted.inbounds.indices {
+            persisted.inbounds[idx].type = persisted.inbounds[idx].type.trimmingCharacters(in: .whitespacesAndNewlines)
+            persisted.inbounds[idx].listen = persisted.inbounds[idx].listen.trimmingCharacters(in: .whitespacesAndNewlines)
+            if persisted.inbounds[idx].mtu == 0 {
+                persisted.inbounds[idx].mtu = AppleHostInboundConfig.defaultMtu
+            }
+        }
         let json = try persisted.encodeCanonicalJSON(pretty: false)
         try await database.setHostKV(Self.hostKVKey, value: json)
         return persisted

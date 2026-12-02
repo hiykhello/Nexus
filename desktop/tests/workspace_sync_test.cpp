@@ -55,7 +55,17 @@ namespace {
         expect(desktop::validate_webdav_url("http://[::1]:8080/dav/").has_value(), "loopback IPv6 HTTP accepted for tests");
         expect(desktop::validate_webdav_url("http://[0::1]:8080/dav/").has_value(), "non-canonical IPv6 loopback [0::1] accepted");
         expect(desktop::validate_webdav_url("http://[0000::0001]:8080/dav/").has_value(), "expanded IPv6 loopback [0000::0001] accepted");
+        expect(desktop::validate_webdav_url("http://[::0.0.0.1]:8080/dav/").has_value(), "mixed IPv6 loopback [::0.0.0.1] accepted");
+        expect(desktop::validate_webdav_url("http://[0::0.0.0.1]:8080/dav/").has_value(), "mixed IPv6 loopback [0::0.0.0.1] accepted");
+        expect(desktop::validate_webdav_url("http://[0:0:0:0:0:0:0.0.0.1]:8080/dav/").has_value(), "expanded mixed IPv6 loopback accepted");
         expect(!desktop::validate_webdav_url("http://[::]:8080/dav/").has_value(), "wildcard IPv6 [::] rejected for plaintext HTTP");
+        expect(!desktop::validate_webdav_url("http://[::0.0.0.0]:8080/dav/").has_value(), "mixed wildcard IPv6 [::0.0.0.0] rejected");
+        expect(!desktop::validate_webdav_url("http://[::0.0.0.2]:8080/dav/").has_value(), "mixed non-loopback IPv6 [::0.0.0.2] rejected");
+        expect(!desktop::validate_webdav_url("http://[::ffff:127.0.0.1]:8080/dav/").has_value(), "IPv4-mapped [::ffff:127.0.0.1] rejected");
+        expect(!desktop::validate_webdav_url("http://[0:0:0:0:0:0:0:0.0.0.1]:8080/dav/").has_value(), "9-group mixed IPv6 rejected");
+        expect(!desktop::validate_webdav_url("http://[0:0:0:0:0:0::0.0.0.1]:8080/dav/").has_value(), "zero-compression :: mixed IPv6 rejected");
+        expect(!desktop::validate_webdav_url("http://[::01.0.0.1]:8080/dav/").has_value(), "leading-zero IPv4 octet in mixed IPv6 rejected");
+        expect(!desktop::validate_webdav_url("http://[0.0.0.1::1]:8080/dav/").has_value(), "IPv4 tail before :: rejected");
         expect(!desktop::validate_webdav_url("http://dav.example.net/nexus/").has_value(), "non-loopback plaintext HTTP rejected");
         expect(!desktop::validate_webdav_url("https://user:pass@dav.example.net/").has_value(), "embedded URL credentials rejected");
         expect(!desktop::validate_webdav_url("ftp://dav.example.net/").has_value(), "non-HTTP scheme rejected");

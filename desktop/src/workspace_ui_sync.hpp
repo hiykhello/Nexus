@@ -33,6 +33,8 @@ namespace desktop_ui_helpers {
         std::unordered_set<std::string> picker_selected_ids;
         std::uint64_t last_control_generation = 0;
         std::string db_open_error;
+        std::atomic<bool> host_transition_busy{false};
+        std::vector<std::function<void()>> deferred_host_commits;
     };
 
     inline auto has_any_enabled_inbound(desktop::DesktopHostConfig const& h) -> bool {

@@ -144,7 +144,9 @@ public actor NexusClientDatabase {
     }
 
     /// Persists a 1ms `PUT /v1/groups/{tag}` selection directly into SQLite `groups` without full workspace rewrite.
-    public func updateGroupSelectedTarget(groupIdOrTag: String, selectedTarget: String) throws {
+    /// Returns `true` iff an existing group row was updated.
+    @discardableResult
+    public func updateGroupSelectedTarget(groupIdOrTag: String, selectedTarget: String) throws -> Bool {
         try withTransaction { db in
             let selectStmt = try SQLiteCore.prepare(
                 db,
@@ -154,7 +156,10 @@ public actor NexusClientDatabase {
             try SQLiteCore.bindText(selectStmt, index: 1, value: groupIdOrTag)
             try SQLiteCore.bindText(selectStmt, index: 2, value: groupIdOrTag)
             let rc = sqlite3_step(selectStmt)
-            guard rc == SQLITE_ROW else { return }
+            if rc == SQLITE_DONE { return false }
+            guard rc == SQLITE_ROW else {
+                throw NexusDatabaseError.sqlite(code: rc, message: SQLiteCore.lastErrorMessage(db))
+            }
             let rowId = SQLiteCore.columnText(selectStmt, index: 0)
             var group = try SQLiteCore.decodeJSON(WorkspaceGroup.self, from: SQLiteCore.columnText(selectStmt, index: 1))
             group.selectedTarget = selectedTarget
@@ -168,6 +173,31 @@ public actor NexusClientDatabase {
             try SQLiteCore.bindText(updateStmt, index: 2, value: updatedJSON)
             try SQLiteCore.bindText(updateStmt, index: 3, value: rowId)
             try SQLiteCore.stepDone(db, stmt: updateStmt)
+            return sqlite3_changes(db) > 0
+        }
+    }
+
+    /// Atomically persists a live selector choice for a raw KDL config under its `raw_configs.id`.
+    /// Returns `true` iff `rawConfigId` exists in `raw_configs` and the selection was written.
+    @discardableResult
+    public func updateRawConfigGroupSelection(rawConfigId: String, groupTag: String, memberTag: String) throws -> Bool {
+        try withTransaction { db in
+            let checkStmt = try SQLiteCore.prepare(db, sql: "SELECT 1 FROM raw_configs WHERE id = ? LIMIT 1;")
+            defer { sqlite3_finalize(checkStmt) }
+            try SQLiteCore.bindText(checkStmt, index: 1, value: rawConfigId)
+            let rc = sqlite3_step(checkStmt)
+            if rc == SQLITE_DONE { return false }
+            guard rc == SQLITE_ROW else {
+                throw NexusDatabaseError.sqlite(code: rc, message: SQLiteCore.lastErrorMessage(db))
+            }
+            let key = "raw_config_selections:\(rawConfigId)"
+            var selections: [String: String] = [:]
+            if let existing = try SQLiteCore.getHostKVLocked(db, key: key) {
+                selections = (try? SQLiteCore.decodeJSON([String: String].self, from: existing)) ?? [:]
+            }
+            selections[groupTag] = memberTag
+            try SQLiteCore.setHostKVLocked(db, key: key, value: try SQLiteCore.encodeJSON(selections))
+            return true
         }
     }
 

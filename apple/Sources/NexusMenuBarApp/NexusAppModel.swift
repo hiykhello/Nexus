@@ -165,7 +165,8 @@ final class NexusAppModel {
     var liveStreamGeneration: UInt64 = 0
     var outboundModeTransition = OptimisticTransition(initial: "rule")
     var logLevelGeneration: UInt64 = 0
-    var groupSelectionGeneration: UInt64 = 0
+    var groupSelectionGenerations: [String: UInt64] = [:]
+    var groupSelectionTasks: [String: Task<Void, Never>] = [:]
 
     init() {
         let bootstrapDir = AppleStoragePaths.bootstrapConfigDirectory()

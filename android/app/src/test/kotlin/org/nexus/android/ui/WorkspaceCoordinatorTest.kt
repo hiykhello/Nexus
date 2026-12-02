@@ -263,15 +263,33 @@ class WorkspaceCoordinatorTest {
                 storagePaths = storage,
             )
             val seededHost = org.nexus.android.bridge.workspace.AndroidHostConfig(
+                android = org.nexus.android.bridge.workspace.AndroidHostSection(allowLan = true),
                 inbounds = listOf(
                     org.nexus.android.bridge.workspace.HostInboundConfig(
-                        tag = "local-mixed",
+                        tag = "lan-mixed",
                         type = "mixed",
-                        listen = "127.0.0.1:10808",
+                        listen = "0.0.0.0:10808",
+                        allowLan = true,
+                        username = "lan-user",
+                        password = "lan-secret",
                     ),
                 ),
             )
             editCoord.hostStore.save(seededHost)
+            // F1-H1: Appearance/non-inbound edit preserves explicit authenticated inbounds[].
+            val (afterTheme, _) = editCoord.updateHost(
+                seededHost.copy(
+                    android = seededHost.android.copy(
+                        themePreset = org.nexus.android.bridge.workspace.AndroidThemePreset.OBSIDIAN,
+                        surfaceAlpha = 0.85f,
+                    ),
+                ),
+            )
+            assertEquals("Appearance edit must preserve explicit authenticated inbounds[]", 1, afterTheme.host.inbounds.size)
+            assertEquals("lan-user", afterTheme.host.inbounds.first().username)
+            assertEquals("lan-secret", afterTheme.host.inbounds.first().password)
+            assertEquals(org.nexus.android.bridge.workspace.AndroidThemePreset.OBSIDIAN, afterTheme.host.android.themePreset)
+
             val (afterEdit, _) = editCoord.mutateHost { cur ->
                 cur.copy(android = cur.android.copy(localListen = "127.0.0.1:19999"))
             }

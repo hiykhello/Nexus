@@ -134,10 +134,17 @@ namespace desktop_ui_helpers {
                 ws_ctx.ui.set_tun_enabled(!on);
                 return;
             }
+            if (ws_ctx.ui.global<nexus_ui::WorkspaceState>().get_sync_busy()) {
+                ws_ctx.ui.set_tun_enabled(!on);
+                bool const en_busy = is_en_ui(ws_ctx.ui);
+                push_toast(ws_ctx.ui, tr(en_busy, "同步进行中，请稍候", "Sync in progress; retry shortly"), "warn");
+                return;
+            }
             if (ws_ctx.lifecycle_busy.exchange(true, std::memory_order_acq_rel)) {
                 ws_ctx.ui.set_tun_enabled(!on);
                 return;
             }
+            ws_ctx.host_transition_busy.store(true, std::memory_order_release);
             bool const en = is_en_ui(ws_ctx.ui);
             bool const prefer_persistent = ws_ctx.ui.get_tun_elevate_persistent();
             if (ensure_workspace_ready(ws_ctx.doc, ws_ctx.telemetry)) (void)persist_workspace_db(ws_ctx);
@@ -163,6 +170,9 @@ namespace desktop_ui_helpers {
                                               next_host = std::move(next_host),
                                               prev_secrets = std::move(prev_secrets), notices = std::move(notices),
                                               active_id = std::move(active_id)]() mutable {
+                auto write_cfg_sv = [](std::filesystem::path const& p, std::string_view txt) {
+                    return write_file_atomic(p, std::string(txt));
+                };
                 auto finish_err = [&](std::string msg, std::string tone, std::optional<desktop::TunPrivilegeProbe> probe = std::nullopt,
                                       std::optional<bool> core_running_override = std::nullopt) {
                     on_ui_thread(ws_ctx.weak_ui, [&ws_ctx, on, msg = std::move(msg), tone = std::move(tone),
@@ -179,6 +189,7 @@ namespace desktop_ui_helpers {
                             } else {
                                 ws_ctx.core_started_at.reset();
                                 ws_ctx.rate_tracker.reset();
+                                clear_telemetry_ui(*s);
                             }
                         }
                         s->set_diagnostic_ok(tone == "warn" || tone == "info");
@@ -188,6 +199,7 @@ namespace desktop_ui_helpers {
                         push_toast(*s, msg, tone);
                         if (ws_ctx.sync_tray) ws_ctx.sync_tray();
                         ws_ctx.lifecycle_busy.store(false, std::memory_order_release);
+                        release_host_transition(ws_ctx);
                     });
                 };
 
@@ -213,8 +225,11 @@ namespace desktop_ui_helpers {
                         return;
                     }
                     if (!write_file_atomic(ws_ctx.config_path, composed.kdl)) {
-                        (void)desktop::save_host_config_to_db(*ws_ctx.db, ws_ctx.secrets_dir, prev_host);
-                        finish_err(tr(en, "保存配置失败", "Save failed"), "error", probe);
+                        auto msg = tr(en, "保存配置失败", "Save failed");
+                        TunRollbackResult rb{};
+                        rb.host_restored = desktop::save_host_config_to_db(*ws_ctx.db, ws_ctx.secrets_dir, prev_host);
+                        append_tun_rollback_notice(msg, rb, en);
+                        finish_err(std::move(msg), "error", probe);
                         return;
                     }
                     bool const was_running = ws_ctx.supervisor.running();
@@ -224,11 +239,16 @@ namespace desktop_ui_helpers {
                             bool const cancelled = ws_ctx.supervisor.last_start_cancelled();
                             auto reason = cancelled ? tr(en, "已取消提权", "Auth cancelled")
                                 : (tr(en, "TUN 启动失败: ", "TUN start failed: ") + ws_ctx.supervisor.last_error());
-                            (void)desktop::save_host_config_to_db(*ws_ctx.db, ws_ctx.secrets_dir, prev_host);
-                            if (!prev_cfg.empty()) (void)write_file_atomic(ws_ctx.config_path, prev_cfg);
+                            auto rb = rollback_tun_host_and_config(
+                                ws_ctx.db, ws_ctx.secrets_dir, prev_host, ws_ctx.config_path, prev_cfg, write_cfg_sv);
+                            append_tun_rollback_notice(reason, rb, en);
                             desktop::CoreStartOptions rec{.data_dir = data_dir, .log_dir = log_dir};
-                            bool recovered = ws_ctx.supervisor.start(ws_ctx.config_path, rec);
-                            finish_err(std::move(reason), cancelled ? "warn" : "error", probe, recovered);
+                            bool recovered = rb.config_restored && ws_ctx.supervisor.start(ws_ctx.config_path, rec);
+                            if (!recovered) {
+                                reason += tr(en, "（恢复启动失败）", " (failed to restart previous core)");
+                            }
+                            bool const rb_ok = recovered && rb.host_restored && rb.config_restored;
+                            finish_err(std::move(reason), (cancelled && rb_ok) ? "warn" : "error", probe, recovered);
                             return;
                         }
                         auto next_ctl = parse_control_config(composed.kdl, data_dir);
@@ -258,6 +278,7 @@ namespace desktop_ui_helpers {
                         s->set_tun_privilege_busy(false); s->set_core_toggling(false);
                         if (ws_ctx.sync_tray) ws_ctx.sync_tray();
                         ws_ctx.lifecycle_busy.store(false, std::memory_order_release);
+                        release_host_transition(ws_ctx);
                     });
                     return;
                 }
@@ -268,8 +289,11 @@ namespace desktop_ui_helpers {
                     return;
                 }
                 if (!write_file_atomic(ws_ctx.config_path, composed.kdl)) {
-                    (void)desktop::save_host_config_to_db(*ws_ctx.db, ws_ctx.secrets_dir, prev_host);
-                    finish_err(tr(en, "保存配置失败", "Save failed"), "error");
+                    auto msg = tr(en, "保存配置失败", "Save failed");
+                    TunRollbackResult rb{};
+                    rb.host_restored = desktop::save_host_config_to_db(*ws_ctx.db, ws_ctx.secrets_dir, prev_host);
+                    append_tun_rollback_notice(msg, rb, en);
+                    finish_err(std::move(msg), "error");
                     return;
                 }
                 bool running_after = ws_ctx.supervisor.running();
@@ -294,7 +318,20 @@ namespace desktop_ui_helpers {
                             : (tr(en, "重载失败: ", "Reload failed: ") + (rr.error.empty() ? hr.body : rr.error));
                         reload_res = std::move(rr);
                     }
-                    if (op_ok && (!reload_res || !reload_res->restart_required)) {
+                    if (!op_ok) {
+                        // F1-M2: Hard disable failure -> restore previous host config, credentials, and runtime KDL cleanly.
+                        auto rb = rollback_tun_host_and_config(
+                            ws_ctx.db, ws_ctx.secrets_dir, prev_host, ws_ctx.config_path, prev_cfg, write_cfg_sv);
+                        append_tun_rollback_notice(ok_msg, rb, en);
+                        auto probe = desktop::probe_tun_privilege(ws_ctx.supervisor.binary_path());
+                        if (restarted) {
+                            finish_err(std::move(ok_msg), "error", probe, false);
+                        } else {
+                            finish_err(std::move(ok_msg), "error", probe);
+                        }
+                        return;
+                    }
+                    if (!reload_res || !reload_res->restart_required) {
                         auto next_ctl = parse_control_config(composed.kdl, data_dir);
                         ws_ctx.http_ctrl.set_endpoint(next_ctl.http_host, next_ctl.http_port);
                         ws_ctx.http_ctrl.set_bearer_token(next_ctl.bearer_token);
@@ -335,6 +372,7 @@ namespace desktop_ui_helpers {
                     s->set_tun_privilege_busy(false); s->set_core_toggling(false);
                     if (ws_ctx.sync_tray) ws_ctx.sync_tray();
                     ws_ctx.lifecycle_busy.store(false, std::memory_order_release);
+                    release_host_transition(ws_ctx);
                 });
             });
             if (!posted) {
@@ -342,6 +380,7 @@ namespace desktop_ui_helpers {
                 ws_ctx.ui.set_tun_privilege_busy(false);
                 ws_ctx.ui.set_core_toggling(false);
                 ws_ctx.lifecycle_busy.store(false, std::memory_order_release);
+                release_host_transition(ws_ctx);
             }
         });
 

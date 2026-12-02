@@ -97,10 +97,10 @@ class AndroidHostPolishTest {
         assertEquals("127.0.0.1:18888", coreInbs.getJSONObject(1).getString("listen"))
         assertTrue(coreInbs.getJSONObject(1).getBoolean("allow_lan"))
 
-        // Non-inbound edits (e.g., WebDAV sync checkpoint) preserve explicit inbounds[].
+        // Non-inbound edits (e.g., WebDAV sync checkpoint, theme preset) preserve explicit inbounds[].
         val checkpointOnly = AndroidHostConfig.clearStaleInboundsOnEdit(
             upgraded,
-            upgraded.copy(android = upgraded.android.copy(lastSyncedEtag = "\"etag-9\"")),
+            upgraded.copy(android = upgraded.android.copy(lastSyncedEtag = "\"etag-9\"", themePreset = AndroidThemePreset.OBSIDIAN)),
         )
         assertEquals(2, checkpointOnly.inbounds.size)
     }
@@ -136,18 +136,44 @@ class AndroidHostPolishTest {
 
     @Test
     fun ipv6LoopbackNormalizationHandlesNonCanonicalFormsAcrossHostAndControl() {
-        listOf("[::1]:10808", "[0::1]:10808", "[0:0::0001]:10808", "[0000:0000:0000:0000:0000:0000:0000:0001]:10808", "127.0.0.2:10808", "localhost:10808")
+        listOf(
+            "[::1]:10808",
+            "[0::1]:10808",
+            "[0:0::0001]:10808",
+            "[0000:0000:0000:0000:0000:0000:0000:0001]:10808",
+            "[::0.0.0.1]:10808",
+            "[0::0.0.0.1]:10808",
+            "[0:0:0:0:0:0:0.0.0.1]:10808",
+            "127.0.0.2:10808",
+            "localhost:10808",
+        )
             .forEach { listen ->
                 assertTrue("Expected loopback: $listen", AndroidHostInbounds.isLoopbackListen(listen))
             }
-        listOf("[::]:10808", "[0::0]:10808", "[::2]:10808", "[0::0::1]:10808", "0.0.0.0:10808", "192.168.1.1:10808")
+        listOf(
+            "[::]:10808",
+            "[0::0]:10808",
+            "[::2]:10808",
+            "[0::0::1]:10808",
+            "[::0.0.0.0]:10808",
+            "[::0.0.0.2]:10808",
+            "[::ffff:127.0.0.1]:10808",
+            "[0:0:0:0:0:0:0:0.0.0.1]:10808",
+            "[0:0:0:0:0:0::0.0.0.1]:10808",
+            "[::01.0.0.1]:10808",
+            "[0.0.0.1::1]:10808",
+            "0.0.0.0:10808",
+            "192.168.1.1:10808",
+        )
             .forEach { listen ->
                 assertFalse("Expected non-loopback: $listen", AndroidHostInbounds.isLoopbackListen(listen))
             }
 
         assertTrue(NexusControlClient.isLoopbackHttpUrl("http://[0::1]:9090"))
         assertTrue(NexusControlClient.isLoopbackHttpUrl("http://[0:0::0001]:9090"))
+        assertTrue(NexusControlClient.isLoopbackHttpUrl("http://[::0.0.0.1]:9090"))
         assertFalse(NexusControlClient.isLoopbackHttpUrl("http://[::]:9090"))
+        assertFalse(NexusControlClient.isLoopbackHttpUrl("http://[::ffff:127.0.0.1]:9090"))
 
         val nonCanonLoopCfg = AndroidHostConfig(
             android = AndroidHostSection(

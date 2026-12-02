@@ -303,11 +303,9 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
         let roundTrippedHost = try JSONDecoder().decode(AppleHostConfig.self, from: Data(roundTrippedJSON.utf8))
         XCTAssertEqual(roundTrippedHost.inbounds, decodedHost.inbounds)
 
-        // Reject negative/out-of-range mtu (< 68 or > 65535), invalid listen ports, and missing type.
+        // Reject negative/out-of-range mtu (< 0 or > 65535), invalid listen ports, and missing type.
         let invalidPayloads = [
             #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","mtu":-1}]}"#,
-            #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","mtu":0}]}"#,
-            #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","mtu":67}]}"#,
             #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","mtu":70000}]}"#,
             #"{"schema_version":2,"inbounds":[{"tag":"a","type":"mixed","listen":"127.0.0.1:0"}]}"#,
             #"{"schema_version":2,"inbounds":[{"tag":"a","type":"mixed","listen":"127.0.0.1:65536"}]}"#,
@@ -322,6 +320,29 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
             )
         }
 
+        // F1-M1: Consistent MTU normalization across init, encode, and decode (0 / legacy <68 -> 1500; invalid encode rejected).
+        let zeroInitInbound = AppleHostInboundConfig(tag: "t", type: "tun", mtu: 0)
+        XCTAssertEqual(zeroInitInbound.mtu, AppleHostInboundConfig.defaultMtu)
+        let migratedLegacy = try JSONDecoder().decode(
+            AppleHostConfig.self,
+            from: Data(#"{"schema_version":2,"inbounds":[{"tag":"t0","type":"tun","mtu":0},{"tag":"t32","type":"tun","mtu":32}]}"#.utf8)
+        )
+        XCTAssertEqual(migratedLegacy.inbounds.map(\.mtu), [1500, 1500])
+
+        var mutatedZero = AppleHostInboundConfig(tag: "t", type: "tun", mtu: 1400)
+        mutatedZero.mtu = 0
+        let encodedZero = try AppleHostConfig(inbounds: [mutatedZero]).encodeCanonicalJSON(pretty: false)
+        let decodedZero = try JSONDecoder().decode(AppleHostConfig.self, from: Data(encodedZero.utf8))
+        XCTAssertEqual(decodedZero.inbounds.first?.mtu, 1500)
+
+        var mutatedInvalid = AppleHostInboundConfig(tag: "t", type: "tun", mtu: 1400)
+        mutatedInvalid.mtu = 67
+        XCTAssertThrowsError(try AppleHostConfig(inbounds: [mutatedInvalid]).encodeCanonicalJSON(pretty: false))
+        mutatedInvalid.mtu = -5
+        XCTAssertThrowsError(try AppleHostConfig(inbounds: [mutatedInvalid]).encodeCanonicalJSON(pretty: false))
+        mutatedInvalid.mtu = 70000
+        XCTAssertThrowsError(try AppleHostConfig(inbounds: [mutatedInvalid]).encodeCanonicalJSON(pretty: false))
+
         // Minimum valid RFC 791 MTU (68) decodes cleanly, and desktop tun_mtu < 68 normalizes safely.
         let minMtuHost = try JSONDecoder().decode(
             AppleHostConfig.self,
@@ -330,13 +351,23 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
         XCTAssertEqual(minMtuHost.inbounds.first?.mtu, 68)
         XCTAssertEqual(minMtuHost.desktop.tunMtu, AppleTunnelProfile.maxSafeMtu)
 
-        // Non-canonical IPv6 loopback forms ([0::1], [0:0::0001]) stay unauthenticated when allow_lan == false.
+        // Non-canonical & mixed IPv6 loopback forms ([0::1], [0:0::0001], [::0.0.0.1]) stay unauthenticated when allow_lan == false.
         XCTAssertTrue(AppleHostInboundValidation.isLoopbackListen("[0::1]:7890"))
         XCTAssertTrue(AppleHostInboundValidation.isLoopbackListen("[0:0::0001]:7890"))
+        XCTAssertTrue(AppleHostInboundValidation.isLoopbackListen("[::0.0.0.1]:7890"))
+        XCTAssertTrue(AppleHostInboundValidation.isLoopbackListen("[0::0.0.0.1]:7890"))
+        XCTAssertTrue(AppleHostInboundValidation.isLoopbackListen("[0:0:0:0:0:0:0.0.0.1]:7890"))
         XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::]:7890"))
         XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[0::0]:7890"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::0.0.0.0]:7890"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::0.0.0.2]:7890"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::ffff:127.0.0.1]:7890"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[0:0:0:0:0:0:0:0.0.0.1]:7890"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[0:0:0:0:0:0::0.0.0.1]:7890"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[::01.0.0.1]:7890"))
+        XCTAssertFalse(AppleHostInboundValidation.isLoopbackListen("[0.0.0.1::1]:7890"))
         var nonCanonLoop = loopbackHost
-        nonCanonLoop.desktop.mixedListen = "[0::1]:7890"
+        nonCanonLoop.desktop.mixedListen = "[::0.0.0.1]:7890"
         nonCanonLoop.desktop.httpListen = "[0:0::0001]:10809"
         for inbound in nonCanonLoop.canonicalInbounds() {
             XCTAssertEqual(inbound.username, "")
@@ -388,7 +419,9 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
             }
         }
         XCTAssertNoThrow(try WebDavSyncClient.validateEndpointURL("http://[0::1]:8080/nexus/"))
+        XCTAssertNoThrow(try WebDavSyncClient.validateEndpointURL("http://[::0.0.0.1]:8080/nexus/"))
         XCTAssertThrowsError(try WebDavSyncClient.validateEndpointURL("http://[::]:8080/nexus/"))
+        XCTAssertThrowsError(try WebDavSyncClient.validateEndpointURL("http://[::ffff:127.0.0.1]:8080/nexus/"))
 
         // Preserve ?query on directory and explicit v2 file URLs.
         let (dirCol, dirFile) = try WebDavSyncClient.resolveRemoteFileURL(

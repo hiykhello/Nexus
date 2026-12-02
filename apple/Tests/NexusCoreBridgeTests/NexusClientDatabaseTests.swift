@@ -129,10 +129,21 @@ final class NexusClientDatabaseTests: XCTestCase {
         let payloadBefore = try await db.loadOutboundPayload(id: "ob_jp_1")
         XCTAssertEqual(payloadBefore, obVless)
 
-        // Group hot-selection update without rewriting full workspace.
-        try await db.updateGroupSelectedTarget(groupIdOrTag: "grp_proxy", selectedTarget: "ob_us_exit")
+        // Group hot-selection update without rewriting full workspace confirms row update (and returns false if absent).
+        let updatedKnown = try await db.updateGroupSelectedTarget(groupIdOrTag: "grp_proxy", selectedTarget: "ob_us_exit")
+        XCTAssertTrue(updatedKnown)
+        let updatedMissing = try await db.updateGroupSelectedTarget(groupIdOrTag: "grp_nonexistent", selectedTarget: "ob_us_exit")
+        XCTAssertFalse(updatedMissing)
         let afterSelect = try await db.loadWorkspace()
         XCTAssertEqual(afterSelect?.canonicalProxyGroup?.selectedTarget, "ob_us_exit")
+
+        // Raw-config group selection persists under raw_configs.id and rejects missing raw config IDs.
+        let updatedRaw = try await db.updateRawConfigGroupSelection(rawConfigId: "raw_1", groupTag: "raw_proxy", memberTag: "hk-1")
+        XCTAssertTrue(updatedRaw)
+        let updatedMissingRaw = try await db.updateRawConfigGroupSelection(rawConfigId: "raw_missing", groupTag: "raw_proxy", memberTag: "hk-1")
+        XCTAssertFalse(updatedMissingRaw)
+        let storedRawSel = try await db.getHostKV("raw_config_selections:raw_1")
+        XCTAssertEqual(storedRawSel, #"{"raw_proxy":"hk-1"}"#)
 
         // Deleting an outbound cascades cleanly to outbound_payloads via ON DELETE CASCADE.
         try await db.deleteOutbound(id: "ob_jp_1")
@@ -380,6 +391,37 @@ final class NexusClientDatabaseTests: XCTestCase {
         )
         XCTAssertFalse(ready.isBlocked)
         XCTAssertNil(ready.storageErrorMessage)
+
+        // F1-M1: HostConfigStore.save normalizes mtu=0, rejects invalid mtu before DB write, and startup migrates legacy mtu=0.
+        let mtuDB = NexusClientDatabase(rootDirectory: freshDir)
+        let mtuStore = HostConfigStore(rootDirectory: freshDir, database: mtuDB)
+        var zeroInbound = AppleHostInboundConfig(tag: "tun-in", type: "tun", mtu: 1400)
+        zeroInbound.mtu = 0
+        let savedZero = try await mtuStore.save(AppleHostConfig(platform: .desktopMacOS, inbounds: [zeroInbound]))
+        XCTAssertEqual(savedZero.inbounds.first?.mtu, 1500)
+        let afterZero = await ClientStorageGuard.loadOrBlock(
+            rootDirectory: freshDir, database: mtuDB, defaultPlatform: .desktopMacOS
+        )
+        XCTAssertFalse(afterZero.isBlocked)
+        var badInbound = AppleHostInboundConfig(tag: "tun-in", type: "tun", mtu: 1400)
+        badInbound.mtu = 67
+        do {
+            _ = try await mtuStore.save(AppleHostConfig(platform: .desktopMacOS, inbounds: [badInbound]))
+            XCTFail("Expected invalid MTU save to throw")
+        } catch {}
+        // Simulate legacy stored mtu=0 written by older client; ClientStorageGuard must migrate, not lock out.
+        try await mtuDB.setHostKV(
+            HostConfigStore.hostKVKey,
+            value: #"{"schema_version":2,"platform":"desktop-macos","inbounds":[{"tag":"tun-in","type":"tun","mtu":0}]}"#
+        )
+        let afterLegacy = await ClientStorageGuard.loadOrBlock(
+            rootDirectory: freshDir, database: mtuDB, defaultPlatform: .desktopMacOS
+        )
+        if case .ready(let snap) = afterLegacy {
+            XCTAssertEqual(snap.hostConfig.inbounds.first?.mtu, 1500)
+        } else {
+            XCTFail("Expected legacy mtu=0 to migrate cleanly, got \(afterLegacy)")
+        }
     }
 
     private static func createDatabaseWithUserVersion(at url: URL, version: Int32) throws {

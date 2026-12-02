@@ -407,11 +407,12 @@ class MainActivity : ComponentActivity() {
                     onFlushFakeIp = { controlClient.flushFakeIp() },
                     onExplainRule = { target, routeMode ->
                         val inbound = AndroidHostConfig.selectActiveInboundTag(workspaceState.host)
-                        if (!socketPaths.composedConfigFile.isFile) {
-                            workspaceCoordinator.composeForLaunch()
-                        }
-                        val res = supervisor.explainRule(socketPaths.composedConfigFile, inbound, target, routeMode)
-                        if (res.ok) parseExplainOneline(res.output, running = running) else null
+                        val composedOk = if (!running || !socketPaths.composedConfigFile.isFile) {
+                            workspaceCoordinator.composeForLaunch().ok
+                        } else true
+                        if (!composedOk) null
+                        else supervisor.explainRule(socketPaths.composedConfigFile, inbound, target, routeMode)
+                            .takeIf { it.ok }?.let { parseExplainOneline(it.output, running = running) }
                     },
                     onSetCoreLogLevel = { level -> controlClient.setLogLevel(level).ok },
                     commandShortcutNonce = commandShortcutNonce,

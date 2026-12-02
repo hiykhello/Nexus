@@ -25,7 +25,12 @@ namespace desktop_ui_helpers {
         std::filesystem::path const& secrets_dir,
         desktop::DesktopHostConfig& host,
         desktop::DesktopHostConfig candidate,
-        std::string* error_out = nullptr) -> bool {
+        std::string* error_out = nullptr,
+        std::atomic<bool> const* host_transition_busy = nullptr) -> bool {
+        if (host_transition_busy && host_transition_busy->load(std::memory_order_acquire)) {
+            if (error_out) *error_out = "TUN transition in progress";
+            return false;
+        }
         if (!db) {
             if (error_out) *error_out = "database unavailable";
             return false;
@@ -58,7 +63,12 @@ namespace desktop_ui_helpers {
         desktop::WorkspaceDocument next_doc,
         desktop::DesktopHostConfig next_host,
         desktop::TelemetryStoreData next_telemetry,
-        std::string* error_out = nullptr) -> bool {
+        std::string* error_out = nullptr,
+        std::atomic<bool> const* host_transition_busy = nullptr) -> bool {
+        if (host_transition_busy && host_transition_busy->load(std::memory_order_acquire)) {
+            if (error_out) *error_out = "TUN transition in progress";
+            return false;
+        }
         if (!db) {
             if (error_out) *error_out = "database unavailable";
             return false;
@@ -80,5 +90,35 @@ namespace desktop_ui_helpers {
         host = std::move(next_host);
         telemetry = std::move(next_telemetry);
         return true;
+    }
+
+    struct TunRollbackResult {
+        bool host_restored = true;
+        bool config_restored = true;
+    };
+
+    inline auto rollback_tun_host_and_config(
+        desktop::ClientDatabase* db,
+        std::filesystem::path const& secrets_dir,
+        desktop::DesktopHostConfig const& prev_host,
+        std::filesystem::path const& config_path,
+        std::string_view prev_cfg,
+        std::function<bool(std::filesystem::path const&, std::string_view)> const& write_cfg) -> TunRollbackResult {
+        TunRollbackResult res{};
+        res.host_restored = db && desktop::save_host_config_to_db(*db, secrets_dir, prev_host);
+        if (!prev_cfg.empty()) {
+            res.config_restored = write_cfg && write_cfg(config_path, prev_cfg);
+        }
+        return res;
+    }
+
+    inline auto append_tun_rollback_notice(std::string& msg, TunRollbackResult const& rb, bool en) -> void {
+        if (!rb.host_restored && !rb.config_restored) {
+            msg += en ? " (rollback failed: host config & runtime KDL)" : "（回滚失败：宿主配置与运行配置）";
+        } else if (!rb.host_restored) {
+            msg += en ? " (rollback failed: host config)" : "（回滚失败：宿主配置）";
+        } else if (!rb.config_restored) {
+            msg += en ? " (rollback failed: runtime KDL)" : "（回滚失败：运行配置）";
+        }
     }
 }

@@ -47,6 +47,18 @@ namespace desktop {
         ClientDatabase& db,
         std::filesystem::path const& secrets_dir,
         DesktopHostConfig const& cfg) -> bool {
+        if (secrets_dir.empty()) {
+            return false;
+        }
+        auto prev_kv_exp = db.get_host_kv("desktop_host");
+        if (!prev_kv_exp) {
+            return false;
+        }
+        auto const prev_kv = std::move(*prev_kv_exp);
+        auto const nonsecret_json = desktop_host_to_nonsecret_json(cfg);
+        if (!db.set_host_kv("desktop_host", nonsecret_json)) {
+            return false;
+        }
         SyncSecrets secrets{cfg.webdav_password, cfg.sync_passphrase, cfg.lan_password, {}};
         for (std::size_t i = 0; i < cfg.inbounds.size(); ++i) {
             if (!cfg.inbounds[i].password.empty()) {
@@ -55,10 +67,14 @@ namespace desktop {
             }
         }
         if (!save_sync_secrets(secrets_dir, secrets)) {
+            if (prev_kv.has_value()) {
+                (void)db.set_host_kv("desktop_host", *prev_kv);
+            } else {
+                (void)db.delete_host_kv("desktop_host");
+            }
             return false;
         }
-        auto const nonsecret_json = desktop_host_to_nonsecret_json(cfg);
-        return db.set_host_kv("desktop_host", nonsecret_json).has_value();
+        return true;
     }
 
     auto load_ui_prefs_from_db(ClientDatabase& db) -> std::optional<UiPrefs> {

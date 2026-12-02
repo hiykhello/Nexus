@@ -193,30 +193,40 @@ namespace desktop_ui_helpers {
                     return;
                 }
                 auto pushed = desktop::webdav_push_envelope(dav, sealed.envelope_json, sealed.revision > 0 ? sealed.revision : rev, force_overwrite);
-                on_ui_thread(ctx.weak_ui, [&ctx, pushed = std::move(pushed), en](auto& s) {
-                    auto const& st = s->template global<nexus_ui::WorkspaceState>();
-                    st.set_sync_busy(false);
-                    if (pushed.status == desktop::WebDavSyncStatus::ok) {
-                        auto updated_host = ctx.host;
-                        updated_host.webdav_last_etag = pushed.remote_etag;
-                        updated_host.webdav_last_revision = pushed.remote_revision;
-                        std::string cerr;
-                        if (!commit_host_mutation(ctx, std::move(updated_host), &cerr)) {
-                            st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(cerr));
-                            return;
+                on_ui_thread(ctx.weak_ui, [&ctx, pushed = std::move(pushed), en](auto&) mutable {
+                    auto apply_push = [&ctx, weak = ctx.weak_ui, pushed = std::move(pushed), en]() mutable {
+                        auto strong = weak.lock();
+                        if (!strong) return;
+                        auto& s = **strong;
+                        auto const& st = s.template global<nexus_ui::WorkspaceState>();
+                        st.set_sync_busy(false);
+                        if (pushed.status == desktop::WebDavSyncStatus::ok) {
+                            auto updated_host = ctx.host;
+                            updated_host.webdav_last_etag = pushed.remote_etag;
+                            updated_host.webdav_last_revision = pushed.remote_revision;
+                            std::string cerr;
+                            if (!commit_host_mutation(ctx, std::move(updated_host), &cerr)) {
+                                st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(cerr));
+                                return;
+                            }
+                            auto msg = std::format("{} (v{})", tr(en, "已推送", "Pushed"), pushed.remote_revision);
+                            st.set_sync_status_ok(true); st.set_sync_status(slint::SharedString(msg));
+                            st.set_sync_conflict_active(false);
+                            push_toast(s, msg, "success");
+                        } else if (pushed.status == desktop::WebDavSyncStatus::conflict) {
+                            auto detail = std::format("{} (rev {})", tr(en, "远端版本冲突", "Remote conflict"), pushed.remote_revision);
+                            st.set_sync_conflict_active(true); st.set_sync_conflict_detail(slint::SharedString(detail));
+                            st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(pushed.message));
+                            push_toast(s, detail, "warn");
+                        } else {
+                            st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(pushed.message));
+                            push_toast(s, pushed.message, "error");
                         }
-                        auto msg = std::format("{} (v{})", tr(en, "已推送", "Pushed"), pushed.remote_revision);
-                        st.set_sync_status_ok(true); st.set_sync_status(slint::SharedString(msg));
-                        st.set_sync_conflict_active(false);
-                        push_toast(*s, msg, "success");
-                    } else if (pushed.status == desktop::WebDavSyncStatus::conflict) {
-                        auto detail = std::format("{} (rev {})", tr(en, "远端版本冲突", "Remote conflict"), pushed.remote_revision);
-                        st.set_sync_conflict_active(true); st.set_sync_conflict_detail(slint::SharedString(detail));
-                        st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(pushed.message));
-                        push_toast(*s, detail, "warn");
+                    };
+                    if (ctx.host_transition_busy.load(std::memory_order_acquire)) {
+                        ctx.deferred_host_commits.push_back(std::move(apply_push));
                     } else {
-                        st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(pushed.message));
-                        push_toast(*s, pushed.message, "error");
+                        apply_push();
                     }
                 });
             });
@@ -284,57 +294,69 @@ namespace desktop_ui_helpers {
                 for (volatile char& ch : pass) ch = '\0';
                 pass.clear();
                 on_ui_thread(ctx.weak_ui, [&ctx, pulled = std::move(pulled), opened = std::move(opened),
-                                           data_dir, backups_dir = std::move(backups_dir), en](auto& s) mutable {
-                    auto const& st = s->template global<nexus_ui::WorkspaceState>();
-                    st.set_sync_busy(false);
-                    if (!opened.ok || opened.workspace_json.empty()) {
-                        auto err = opened.errors.empty() ? tr(en, "解密失败", "Decrypt failed") : opened.errors.front();
-                        st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(err));
-                        push_toast(*s, err, "error");
-                        return;
-                    }
-                    auto parsed = desktop::workspace_from_json(opened.workspace_json);
-                    if (!parsed) {
-                        st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(parsed.error()));
-                        push_toast(*s, parsed.error(), "error");
-                        return;
-                    }
-                    if (!ctx.doc.outbounds.empty()) {
-                        auto ws_tmp = make_temp_compose_workspace(data_dir, ctx.doc);
-                        bool backed_up = ws_tmp.ok && !desktop::backup_workspace_file_0600(ws_tmp.path, backups_dir, 5).empty();
-                        ws_tmp.wipe_and_remove();
-                        if (!backed_up) {
-                            auto err = tr(en, "本地备份失败", "Backup failed");
+                                           data_dir, backups_dir = std::move(backups_dir), en](auto&) mutable {
+                    auto apply_pull = [&ctx, weak = ctx.weak_ui, pulled = std::move(pulled), opened = std::move(opened),
+                                       data_dir, backups_dir = std::move(backups_dir), en]() mutable {
+                        auto strong = weak.lock();
+                        if (!strong) return;
+                        auto& s = **strong;
+                        auto const& st = s.template global<nexus_ui::WorkspaceState>();
+                        st.set_sync_busy(false);
+                        if (!opened.ok || opened.workspace_json.empty()) {
+                            auto err = opened.errors.empty() ? tr(en, "解密失败", "Decrypt failed") : opened.errors.front();
                             st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(err));
-                            push_toast(*s, err, "error");
+                            push_toast(s, err, "error");
                             return;
                         }
+                        auto parsed = desktop::workspace_from_json(opened.workspace_json);
+                        if (!parsed) {
+                            st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(parsed.error()));
+                            push_toast(s, parsed.error(), "error");
+                            return;
+                        }
+                        if (!ctx.doc.outbounds.empty()) {
+                            auto ws_tmp = make_temp_compose_workspace(data_dir, ctx.doc);
+                            bool backed_up = ws_tmp.ok && !desktop::backup_workspace_file_0600(ws_tmp.path, backups_dir, 5).empty();
+                            ws_tmp.wipe_and_remove();
+                            if (!backed_up) {
+                                auto err = tr(en, "本地备份失败", "Backup failed");
+                                st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(err));
+                                push_toast(s, err, "error");
+                                return;
+                            }
+                        }
+                        auto next_doc = std::move(*parsed);
+                        desktop::ensure_workspace_v2_invariants(next_doc);
+                        auto next_tel = ctx.telemetry;
+                        std::unordered_set<std::string> live;
+                        for (auto const& o : next_doc.outbounds) live.insert(o.id);
+                        (void)desktop::prune_telemetry_entries(next_tel, live);
+                        auto next_host_after = ctx.host;
+                        next_host_after.webdav_last_etag = pulled.remote_etag;
+                        next_host_after.webdav_last_revision = next_doc.revision;
+                        std::string perr;
+                        if (!try_commit_pull_state(ctx.db, ctx.secrets_dir, ctx.doc, ctx.host, ctx.telemetry,
+                                                   std::move(next_doc), std::move(next_host_after), std::move(next_tel),
+                                                   &perr, &ctx.host_transition_busy)) {
+                            auto msg = storage_error_text(ctx, ctx.db ? perr : ctx.db_open_error);
+                            st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(msg));
+                            s.set_diagnostic_ok(false); s.set_diagnostic_message(slint::SharedString(msg));
+                            push_toast(s, msg, "error");
+                            return;
+                        }
+                        sync_workspace_to_ui(ctx);
+                        if (ctx.sync_tray) ctx.sync_tray();
+                        auto msg = std::format("{} (v{})", tr(en, "已拉取", "Pulled"), ctx.doc.revision);
+                        st.set_sync_status_ok(true); st.set_sync_status(slint::SharedString(msg));
+                        st.set_sync_conflict_active(false);
+                        push_toast(s, msg, "success");
+                        recompose_active_workspace(ctx);
+                    };
+                    if (ctx.host_transition_busy.load(std::memory_order_acquire)) {
+                        ctx.deferred_host_commits.push_back(std::move(apply_pull));
+                    } else {
+                        apply_pull();
                     }
-                    auto next_doc = std::move(*parsed);
-                    desktop::ensure_workspace_v2_invariants(next_doc);
-                    auto next_tel = ctx.telemetry;
-                    std::unordered_set<std::string> live;
-                    for (auto const& o : next_doc.outbounds) live.insert(o.id);
-                    (void)desktop::prune_telemetry_entries(next_tel, live);
-                    auto next_host_after = ctx.host;
-                    next_host_after.webdav_last_etag = pulled.remote_etag;
-                    next_host_after.webdav_last_revision = next_doc.revision;
-                    std::string perr;
-                    if (!try_commit_pull_state(ctx.db, ctx.secrets_dir, ctx.doc, ctx.host, ctx.telemetry,
-                                               std::move(next_doc), std::move(next_host_after), std::move(next_tel), &perr)) {
-                        auto msg = storage_error_text(ctx, ctx.db ? perr : ctx.db_open_error);
-                        st.set_sync_status_ok(false); st.set_sync_status(slint::SharedString(msg));
-                        s->set_diagnostic_ok(false); s->set_diagnostic_message(slint::SharedString(msg));
-                        push_toast(*s, msg, "error");
-                        return;
-                    }
-                    sync_workspace_to_ui(ctx);
-                    if (ctx.sync_tray) ctx.sync_tray();
-                    auto msg = std::format("{} (v{})", tr(en, "已拉取", "Pulled"), ctx.doc.revision);
-                    st.set_sync_status_ok(true); st.set_sync_status(slint::SharedString(msg));
-                    st.set_sync_conflict_active(false);
-                    push_toast(*s, msg, "success");
-                    recompose_active_workspace(ctx);
                 });
             });
             if (!posted) g.set_sync_busy(false);

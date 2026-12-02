@@ -30,29 +30,57 @@ extension NexusAppModel {
     }
 
     @discardableResult
-    func persistGroupSelectedTarget(groupTag: String, memberTag: String) async -> Bool {
+    func persistGroupSelectedTarget(
+        groupTag: String,
+        memberTag: String,
+        reportMissingGroupError: Bool = true
+    ) async -> Bool {
         guard ensureStorageWritable() else { return false }
-        let resolvedTargetId: String
-        if let ob = workspace.outbounds.first(where: { $0.tag == memberTag || $0.id == memberTag }) {
-            resolvedTargetId = ob.id
-        } else if let grp = workspace.groups.first(where: { $0.tag == memberTag || $0.id == memberTag }) {
-            resolvedTargetId = grp.id
-        } else {
-            resolvedTargetId = memberTag
-        }
-        guard let idx = workspace.groups.firstIndex(where: { $0.tag == groupTag || $0.id == groupTag }) else { return true }
-        let groupID = workspace.groups[idx].id
         let store = WorkspaceStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
-        do {
-            try await store.updateGroupSelectedTarget(groupIdOrTag: groupID, selectedTarget: resolvedTargetId)
-            if let currentIdx = workspace.groups.firstIndex(where: { $0.id == groupID }) {
-                workspace.groups[currentIdx].selectedTarget = resolvedTargetId
+        if let idx = workspace.groups.firstIndex(where: { $0.tag == groupTag || $0.id == groupTag }) {
+            let resolvedTargetId: String
+            if let ob = workspace.outbounds.first(where: { $0.tag == memberTag || $0.id == memberTag }) {
+                resolvedTargetId = ob.id
+            } else if let grp = workspace.groups.first(where: { $0.tag == memberTag || $0.id == memberTag }) {
+                resolvedTargetId = grp.id
+            } else {
+                resolvedTargetId = memberTag
             }
-            return true
-        } catch {
-            actionErrorMessage = "保存失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
-            return false
+            let groupID = workspace.groups[idx].id
+            do {
+                let updated = try await store.updateGroupSelectedTarget(groupIdOrTag: groupID, selectedTarget: resolvedTargetId)
+                guard updated else {
+                    if reportMissingGroupError { actionErrorMessage = "保存失败：未找到代理组 \(groupTag)" }
+                    return false
+                }
+                if let currentIdx = workspace.groups.firstIndex(where: { $0.id == groupID }) {
+                    workspace.groups[currentIdx].selectedTarget = resolvedTargetId
+                }
+                return true
+            } catch {
+                actionErrorMessage = "保存失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+                return false
+            }
         }
+        if let rawConfig = workspace.activeRawConfig {
+            do {
+                let updated = try await store.updateRawConfigGroupSelection(
+                    rawConfigId: rawConfig.id,
+                    groupTag: groupTag,
+                    memberTag: memberTag
+                )
+                guard updated else {
+                    if reportMissingGroupError { actionErrorMessage = "保存失败：未找到原始配置 \(rawConfig.id)" }
+                    return false
+                }
+                return true
+            } catch {
+                actionErrorMessage = "保存失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+                return false
+            }
+        }
+        if reportMissingGroupError { actionErrorMessage = "保存失败：未找到代理组 \(groupTag)" }
+        return false
     }
 
     // MARK: - Outbounds, Groups & Subscriptions
@@ -280,7 +308,9 @@ extension NexusAppModel {
         if next.activeConfigMode == "raw_config:\(id)" {
             next.activeConfigMode = "workspace"
         }
-        await saveWorkspaceDocument(next, successStatus: "原始配置已删除")
+        if await saveWorkspaceDocument(next, successStatus: "原始配置已删除") {
+            try? await clientDatabase.deleteHostKV("raw_config_selections:\(id)")
+        }
     }
 
     // MARK: - Storage & Standardized Paths

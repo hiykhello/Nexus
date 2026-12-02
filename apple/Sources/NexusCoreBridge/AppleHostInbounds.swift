@@ -24,25 +24,46 @@ public enum AppleHostInboundValidation {
         return (host, port)
     }
 
-    /// Returns `true` when `rawHost` parses as RFC 4291 IPv6 loopback (`::1`, `0::1`, `0:0::0001`, etc.).
+    /// Returns `true` when `rawHost` parses as RFC 4291 IPv6 loopback (`::1`, `0::1`, `0:0::0001`, `::0.0.0.1`, etc.).
     public static func isIPv6Loopback(_ rawHost: String) -> Bool {
         var host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
         if host.hasPrefix("[") && host.hasSuffix("]") && host.count >= 2 {
             host = String(host.dropFirst().dropLast())
         }
         guard !host.isEmpty, host.contains(":") else { return false }
-        func parseSide(_ side: Substring) -> [UInt16]? {
+        func parseIPv4Tail(_ tok: Substring) -> (UInt16, UInt16)? {
+            let parts = tok.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count == 4 else { return nil }
+            var oct: [UInt16] = []
+            oct.reserveCapacity(4)
+            for p in parts {
+                guard !p.isEmpty, p.count <= 3,
+                      !(p.count > 1 && p.first == "0"),
+                      p.allSatisfy({ $0.isASCII && $0.isNumber }),
+                      let v = UInt8(p)
+                else { return nil }
+                oct.append(UInt16(v))
+            }
+            return ((oct[0] << 8) | oct[1], (oct[2] << 8) | oct[3])
+        }
+        func parseSide(_ side: Substring, allowIPv4Tail: Bool) -> [UInt16]? {
             if side.isEmpty { return [] }
             let parts = side.split(separator: ":", omittingEmptySubsequences: false)
             guard parts.count <= 8 else { return nil }
             var out: [UInt16] = []
-            out.reserveCapacity(parts.count)
-            for tok in parts {
-                guard !tok.isEmpty, tok.count <= 4,
-                      tok.allSatisfy({ $0.isASCII && $0.isHexDigit }),
-                      let val = UInt16(tok, radix: 16)
-                else { return nil }
-                out.append(val)
+            out.reserveCapacity(parts.count + 1)
+            for (idx, tok) in parts.enumerated() {
+                if allowIPv4Tail, idx == parts.count - 1, tok.contains(".") {
+                    guard let (hi, lo) = parseIPv4Tail(tok), out.count + 2 <= 8 else { return nil }
+                    out.append(hi)
+                    out.append(lo)
+                } else {
+                    guard out.count < 8, !tok.isEmpty, tok.count <= 4,
+                          tok.allSatisfy({ $0.isASCII && $0.isHexDigit }),
+                          let val = UInt16(tok, radix: 16)
+                    else { return nil }
+                    out.append(val)
+                }
             }
             return out
         }
@@ -50,14 +71,14 @@ public enum AppleHostInboundValidation {
         if let dbl = host.range(of: "::") {
             let after = host[dbl.upperBound...]
             if after.range(of: "::") != nil { return false }
-            guard let left = parseSide(host[..<dbl.lowerBound]),
-                  let right = parseSide(after),
+            guard let left = parseSide(host[..<dbl.lowerBound], allowIPv4Tail: false),
+                  let right = parseSide(after, allowIPv4Tail: true),
                   left.count + right.count < 8
             else { return false }
             for i in left.indices { full[i] = left[i] }
             for i in right.indices { full[8 - right.count + i] = right[i] }
         } else {
-            guard let groups = parseSide(host[...]), groups.count == 8 else { return false }
+            guard let groups = parseSide(host[...], allowIPv4Tail: true), groups.count == 8 else { return false }
             full = groups
         }
         for i in 0..<7 where full[i] != 0 { return false }
@@ -155,6 +176,14 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
         case endpointIndependentNat = "endpoint_independent_nat"
     }
 
+    public static let defaultMtu = 1500
+    public static let validMtuRange = 68...65535
+
+    /// Normalizes MTU values (`0` and out-of-range values map to `defaultMtu` = `1500`).
+    public static func normalizeMtu(_ raw: Int) -> Int {
+        validMtuRange.contains(raw) ? raw : defaultMtu
+    }
+
     public init(
         tag: String,
         type: String,
@@ -165,7 +194,7 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
         password: String = "",
         interfaceName: String = "",
         deviceMode: String = "",
-        mtu: Int = 1500,
+        mtu: Int = AppleHostInboundConfig.defaultMtu,
         inet4Address: String = "",
         inet6Address: String = "",
         autoRoute: Bool = false,
@@ -183,7 +212,7 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
         self.password = password
         self.interfaceName = interfaceName
         self.deviceMode = deviceMode
-        self.mtu = mtu
+        self.mtu = Self.normalizeMtu(mtu)
         self.inet4Address = inet4Address
         self.inet6Address = inet6Address
         self.autoRoute = autoRoute
@@ -213,14 +242,16 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
                 debugDescription: "invalid host inbound listen endpoint: \(decodedListen)"
             )
         }
-        let decodedMtu = try c.decodeIfPresent(Int.self, forKey: .mtu) ?? 1500
-        guard (68...65535).contains(decodedMtu) else {
+        let rawMtu = try c.decodeIfPresent(Int.self, forKey: .mtu) ?? Self.defaultMtu
+        guard (0...65535).contains(rawMtu) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .mtu,
                 in: c,
-                debugDescription: "host inbound mtu out of range (68...65535): \(decodedMtu)"
+                debugDescription: "host inbound mtu out of range (0...65535): \(rawMtu)"
             )
         }
+        // Migrate previously accepted stored MTUs (0 or < 68) safely to default 1500 so startup never locks out.
+        let decodedMtu = Self.normalizeMtu(rawMtu)
 
         self.tag = try c.decodeIfPresent(String.self, forKey: .tag) ?? ""
         self.type = decodedType
@@ -242,17 +273,34 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
     }
 
     public func encode(to encoder: Encoder) throws {
+        func invalid(_ value: Any, key: CodingKeys, _ detail: String) -> EncodingError {
+            var path = encoder.codingPath
+            path.append(key)
+            return EncodingError.invalidValue(value, EncodingError.Context(codingPath: path, debugDescription: detail))
+        }
+        let trimmedType = type.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedType.isEmpty else {
+            throw invalid(type, key: .type, "host inbound missing required type")
+        }
+        let trimmedListen = listen.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedListen.isEmpty && AppleHostInboundValidation.parseListenEndpoint(trimmedListen) == nil {
+            throw invalid(listen, key: .listen, "invalid host inbound listen endpoint: \(trimmedListen)")
+        }
+        let effectiveMtu = mtu == 0 ? Self.defaultMtu : mtu
+        guard Self.validMtuRange.contains(effectiveMtu) else {
+            throw invalid(mtu, key: .mtu, "host inbound mtu out of range (0 or 68...65535): \(mtu)")
+        }
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(tag, forKey: .tag)
-        try c.encode(type, forKey: .type)
+        try c.encode(trimmedType, forKey: .type)
         try c.encode(enabled, forKey: .enabled)
-        if !listen.isEmpty { try c.encode(listen, forKey: .listen) }
+        if !trimmedListen.isEmpty { try c.encode(trimmedListen, forKey: .listen) }
         try c.encode(allowLan, forKey: .allowLan)
         if !username.isEmpty { try c.encode(username, forKey: .username) }
         if !password.isEmpty { try c.encode(password, forKey: .password) }
         if !interfaceName.isEmpty { try c.encode(interfaceName, forKey: .interfaceName) }
         if !deviceMode.isEmpty { try c.encode(deviceMode, forKey: .deviceMode) }
-        try c.encode(mtu, forKey: .mtu)
+        try c.encode(effectiveMtu, forKey: .mtu)
         if !inet4Address.isEmpty { try c.encode(inet4Address, forKey: .inet4Address) }
         if !inet6Address.isEmpty { try c.encode(inet6Address, forKey: .inet6Address) }
         try c.encode(autoRoute, forKey: .autoRoute)
