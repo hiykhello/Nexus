@@ -84,14 +84,17 @@ internal class NexusTelemetryState(
         val primary = loaded.firstOrNull { preferredTag.isNotEmpty() && it.tag == preferredTag } ?: loaded.firstOrNull()
         if (primary != null) {
             val sel = primary.members.firstOrNull { it.selected }
-            val nextMember = sel?.name ?: primary.active
+            val nextMemberTag = sel?.name ?: primary.active
+            val nextMemberLabel = sel?.label ?: primary.activeLabel
             val prevMember = activeExit.memberName
-            if (prevMember.isNotEmpty() && nextMember.isNotEmpty() && prevMember != nextMember) {
-                recordOnset(nextMember)
+            if (prevMember.isNotEmpty() && nextMemberTag.isNotEmpty() && prevMember != nextMemberTag) {
+                recordOnset(nextMemberLabel)
             }
             activeExit = ActiveExitSummary(
                 groupTag = primary.tag,
-                memberName = nextMember,
+                groupDisplayName = primary.label,
+                memberName = nextMemberTag,
+                memberDisplayName = nextMemberLabel,
                 latencyMs = sel?.latencyMs ?: -1L,
                 state = sel?.state ?: "unknown",
             )
@@ -113,6 +116,7 @@ internal fun rememberNexusTelemetryState(
     powerSave: Boolean,
     startedAtMs: Long,
     currentTab: NexusTab,
+    trafficSubTab: String = "connections",
     logLevel: String,
     logSearch: String,
     lifecycleOwner: LifecycleOwner,
@@ -165,8 +169,8 @@ internal fun rememberNexusTelemetryState(
     val latestLogLevel by rememberUpdatedState(logLevel)
     val latestLogSearch by rememberUpdatedState(logSearch)
 
-    val onLogsTab = currentTab == NexusTab.LOGS
-    val onConnectionsTab = currentTab == NexusTab.CONNECTIONS
+    val onLogsTab = currentTab == NexusTab.TRAFFIC && trafficSubTab == "logs"
+    val onConnectionsTab = currentTab == NexusTab.TRAFFIC && trafficSubTab != "logs"
     var wsFallbackToSse by remember(running, powerSave) { mutableStateOf(false) }
 
     // Primary lifecycle-aware telemetry loop:

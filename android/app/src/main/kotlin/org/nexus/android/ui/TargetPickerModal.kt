@@ -1,0 +1,335 @@
+package org.nexus.android.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import org.nexus.android.R
+import org.nexus.android.bridge.workspace.WorkspaceDocument
+import org.nexus.android.ui.theme.NexusNumericStyles
+import org.nexus.android.ui.theme.NexusTheme
+
+data class TargetPickerOption(
+    val id: String,
+    val label: String,
+    val badge: String = "",
+    val subtitle: String = "",
+)
+
+internal fun buildRoutingTargetOptions(doc: WorkspaceDocument): List<TargetPickerOption> = buildList {
+    add(TargetPickerOption("direct", "直连", "DIRECT"))
+    add(TargetPickerOption("block", "拦截", "BLOCK"))
+    doc.groups.forEach { g ->
+        add(TargetPickerOption(g.id, g.displayName, g.mode.uppercase()))
+    }
+    doc.outbounds.forEach { ob ->
+        add(
+            TargetPickerOption(
+                id = ob.id,
+                label = ob.displayName,
+                badge = shortOutboundBadge(ob),
+                subtitle = shortOutboundEndpoint(ob),
+            ),
+        )
+    }
+}
+
+internal fun buildLeafDetourOptions(
+    doc: WorkspaceDocument,
+    excludeOutboundId: String = "",
+): List<TargetPickerOption> = buildList {
+    add(TargetPickerOption("", "无前置", "NONE"))
+    doc.outbounds.forEach { ob ->
+        if (ob.id != excludeOutboundId && !doc.hasDetourCycle(excludeOutboundId, ob.id)) {
+            add(
+                TargetPickerOption(
+                    id = ob.id,
+                    label = ob.displayName,
+                    badge = shortOutboundBadge(ob),
+                    subtitle = shortOutboundEndpoint(ob),
+                ),
+            )
+        }
+    }
+}
+
+internal fun buildGroupMemberOptions(
+    doc: WorkspaceDocument,
+    excludeGroupId: String = "",
+): List<TargetPickerOption> = buildList {
+    doc.groups.filter { it.id != excludeGroupId }.forEach { g ->
+        add(TargetPickerOption(g.id, g.displayName, "组 · ${g.mode}"))
+    }
+    doc.outbounds.forEach { ob ->
+        add(
+            TargetPickerOption(
+                id = ob.id,
+                label = ob.displayName,
+                badge = shortOutboundBadge(ob),
+                subtitle = shortOutboundEndpoint(ob),
+            ),
+        )
+    }
+    add(TargetPickerOption("direct", "直连", "DIRECT"))
+    add(TargetPickerOption("block", "拦截", "BLOCK"))
+}
+
+@Composable
+internal fun PickerTriggerRow(
+    label: String,
+    valueText: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ext = NexusTheme.colors
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = ext.wellSurface,
+        border = BorderStroke(1.dp, ext.hairline),
+        modifier = modifier.fillMaxWidth().minimumInteractiveComponentSize().heightIn(min = 48.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(painterResource(R.drawable.ic_chevron_right), null, tint = ext.muted, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+/**
+ * Virtualized `LazyColumn` single-target picker modal (scales smoothly to 5,000+ nodes).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SingleTargetPickerModal(
+    title: String,
+    options: List<TargetPickerOption>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val ext = NexusTheme.colors
+    val primary = MaterialTheme.colorScheme.primary
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(options, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) options
+        else options.filter {
+            it.label.lowercase().contains(q) ||
+                it.badge.lowercase().contains(q) ||
+                it.subtitle.lowercase().contains(q)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp).padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) {
+                    Icon(painterResource(R.drawable.ic_close), "关闭", Modifier.size(20.dp))
+                }
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("搜索...") },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_search), null, Modifier.size(18.dp)) },
+                singleLine = true,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(items = filtered, key = { it.id.ifEmpty { "__none__" } }) { opt ->
+                    val active = opt.id == selectedId
+                    Surface(
+                        onClick = { onSelect(opt.id); onDismiss() },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (active) primary.copy(alpha = if (ext.isDark) 0.18f else 0.10f) else ext.wellSurface,
+                        border = BorderStroke(1.dp, if (active) primary else ext.hairline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(opt.label, style = MaterialTheme.typography.bodyMedium, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (opt.subtitle.isNotBlank()) {
+                                    Text(opt.subtitle, style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (opt.badge.isNotBlank()) {
+                                StatusPill(opt.badge, ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = true)
+                            }
+                            if (active) {
+                                Icon(painterResource(R.drawable.ic_check), null, tint = primary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Virtualized `LazyColumn` multi-target picker modal for policy group static members.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MultiTargetPickerModal(
+    title: String,
+    options: List<TargetPickerOption>,
+    selectedIds: List<String>,
+    onConfirm: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val ext = NexusTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+    var picked by remember(selectedIds) { mutableStateOf(selectedIds) }
+    val pickedSet = remember(picked) { picked.toSet() }
+    val filtered = remember(options, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) options
+        else options.filter {
+            it.label.lowercase().contains(q) ||
+                it.badge.lowercase().contains(q) ||
+                it.subtitle.lowercase().contains(q)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp).padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("$title (${picked.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) {
+                    Icon(painterResource(R.drawable.ic_close), "关闭", Modifier.size(20.dp))
+                }
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("搜索...") },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_search), null, Modifier.size(18.dp)) },
+                singleLine = true,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(items = filtered, key = { it.id }) { opt ->
+                    val checked = opt.id in pickedSet
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = ext.wellSurface,
+                        border = BorderStroke(1.dp, if (checked) MaterialTheme.colorScheme.primary else ext.hairline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                picked = if (checked) picked.filterNot { it == opt.id } else picked + opt.id
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { next ->
+                                    picked = if (next) (picked + opt.id).distinct() else picked.filterNot { it == opt.id }
+                                },
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(opt.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (opt.subtitle.isNotBlank()) {
+                                    Text(opt.subtitle, style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (opt.badge.isNotBlank()) {
+                                StatusPill(opt.badge, ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = true)
+                            }
+                        }
+                    }
+                }
+            }
+            Button(
+                onClick = { onConfirm(picked); onDismiss() },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("确认 (${picked.size})", fontWeight = FontWeight.Bold) }
+        }
+    }
+}

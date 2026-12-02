@@ -6,18 +6,20 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Pure-Kotlin transactional in-memory [SqlExecutor] for local JVM JUnit tests (zero Robolectric):
- * preserves exact relational semantics including `ON DELETE CASCADE` on `profile_payloads`,
- * atomic transaction rollback, forward schema version rejection, and read/shrink observability.
+ * preserves exact Workspace v2 relational semantics including `ON DELETE CASCADE` on
+ * `outbound_payloads`, atomic rollback, fail-closed `user_version > 2`, and `1 -> 2` upgrade.
  */
 internal class InMemorySqlExecutor(
     override val dbFile: File? = null,
     userVersion: Int = NexusClientSchema.SCHEMA_VERSION,
 ) : SqlExecutor {
     private val lock = Any()
+    private val outbounds = linkedMapOf<String, OutboundIndexRow>()
+    private val outboundPayloads = linkedMapOf<String, String>()
+    private val groups = linkedMapOf<String, GroupRow>()
     private val subscriptions = linkedMapOf<String, SubscriptionRow>()
-    private val profiles = linkedMapOf<String, ProfileIndexRow>()
-    private val profilePayloads = linkedMapOf<String, String>()
-    private val routingProfiles = linkedMapOf<String, RoutingProfileRow>()
+    private val routingSchemes = linkedMapOf<String, RoutingSchemeRow>()
+    private val rawConfigs = linkedMapOf<String, RawConfigRow>()
     private val workspaceMeta = linkedMapOf<String, String>()
     private val nodeTelemetry = linkedMapOf<String, NodeTelemetryRecord>()
     private val trafficLedger = linkedMapOf<Pair<Long, String>, TrafficLedgerEntry>()
@@ -43,10 +45,12 @@ internal class InMemorySqlExecutor(
     }
 
     override fun <T> inTransaction(block: () -> T): T = synchronized(lock) {
+        val snapOb = LinkedHashMap(outbounds)
+        val snapPayloads = LinkedHashMap(outboundPayloads)
+        val snapGroups = LinkedHashMap(groups)
         val snapSubs = LinkedHashMap(subscriptions)
-        val snapProfs = LinkedHashMap(profiles)
-        val snapPayloads = LinkedHashMap(profilePayloads)
-        val snapRoutings = LinkedHashMap(routingProfiles)
+        val snapSchemes = LinkedHashMap(routingSchemes)
+        val snapRaw = LinkedHashMap(rawConfigs)
         val snapMeta = LinkedHashMap(workspaceMeta)
         val snapTel = LinkedHashMap(nodeTelemetry)
         val snapTraffic = LinkedHashMap(trafficLedger)
@@ -56,10 +60,12 @@ internal class InMemorySqlExecutor(
             touchDbFile0600()
             res
         } catch (t: Throwable) {
+            outbounds.clear(); outbounds.putAll(snapOb)
+            outboundPayloads.clear(); outboundPayloads.putAll(snapPayloads)
+            groups.clear(); groups.putAll(snapGroups)
             subscriptions.clear(); subscriptions.putAll(snapSubs)
-            profiles.clear(); profiles.putAll(snapProfs)
-            profilePayloads.clear(); profilePayloads.putAll(snapPayloads)
-            routingProfiles.clear(); routingProfiles.putAll(snapRoutings)
+            routingSchemes.clear(); routingSchemes.putAll(snapSchemes)
+            rawConfigs.clear(); rawConfigs.putAll(snapRaw)
             workspaceMeta.clear(); workspaceMeta.putAll(snapMeta)
             nodeTelemetry.clear(); nodeTelemetry.putAll(snapTel)
             trafficLedger.clear(); trafficLedger.putAll(snapTraffic)
@@ -74,7 +80,70 @@ internal class InMemorySqlExecutor(
     }
 
     override fun hasWorkspaceData(): Boolean = synchronized(lock) {
-        workspaceMeta.isNotEmpty() || profiles.isNotEmpty() || subscriptions.isNotEmpty() || routingProfiles.isNotEmpty()
+        workspaceMeta.isNotEmpty() || outbounds.isNotEmpty() || groups.isNotEmpty() ||
+            subscriptions.isNotEmpty() || routingSchemes.isNotEmpty() || rawConfigs.isNotEmpty()
+    }
+
+    override fun listOutboundsSummaries(): List<OutboundSummary> = synchronized(lock) {
+        outbounds.values
+            .sortedWith(compareBy<OutboundIndexRow> { it.sortOrder }.thenBy { it.id })
+            .map { r ->
+                OutboundSummary(
+                    id = r.id, tag = r.tag, name = r.name, subscriptionId = r.subscriptionId,
+                    kind = OutboundKind.fromWire(r.kind), protocol = r.protocol, server = r.server,
+                    port = r.port, detourTarget = r.detourTarget, detourBroken = r.detourBroken,
+                    pinned = r.pinned, sortOrder = r.sortOrder, updatedAtMs = r.updatedAt,
+                )
+            }
+    }
+
+    override fun listOutboundsWithPayloads(): List<Pair<OutboundIndexRow, String>> = synchronized(lock) {
+        payloadReads.incrementAndGet()
+        outbounds.values
+            .sortedWith(compareBy<OutboundIndexRow> { it.sortOrder }.thenBy { it.id })
+            .mapNotNull { row -> outboundPayloads[row.id]?.let { row to it } }
+    }
+
+    override fun replaceOutbounds(indexRows: List<OutboundIndexRow>, payloads: Map<String, String>) = synchronized(lock) {
+        val keepIds = indexRows.mapTo(hashSetOf()) { it.id }
+        val removed = outbounds.keys.filter { it !in keepIds }
+        for (id in removed) {
+            outbounds.remove(id)
+            outboundPayloads.remove(id)
+        }
+        val usedTags = hashSetOf<String>()
+        for (r in indexRows) {
+            require(usedTags.add(r.tag)) { "Duplicate outbound tag: ${r.tag}" }
+            outbounds[r.id] = r
+            outboundPayloads[r.id] = payloads[r.id].orEmpty()
+        }
+    }
+
+    override fun setOutboundPinned(outboundId: String, pinned: Boolean) = synchronized(lock) {
+        outbounds[outboundId]?.let { outbounds[outboundId] = it.copy(pinned = pinned) }
+        Unit
+    }
+
+    internal fun hasPayloadRow(outboundId: String): Boolean = synchronized(lock) {
+        outboundPayloads.containsKey(outboundId)
+    }
+
+    override fun listGroups(): List<GroupRow> = synchronized(lock) {
+        groups.values.sortedWith(compareBy<GroupRow> { it.sortOrder }.thenBy { it.id })
+    }
+
+    override fun replaceGroups(rows: List<GroupRow>) = synchronized(lock) {
+        val usedTags = hashSetOf<String>()
+        rows.forEach { require(usedTags.add(it.tag)) { "Duplicate group tag: ${it.tag}" } }
+        groups.clear()
+        rows.forEach { groups[it.id] = it }
+    }
+
+    override fun updateGroupSelectedTarget(groupId: String, selectedTarget: String, payloadJson: String, updatedAt: Long) = synchronized(lock) {
+        groups[groupId]?.let {
+            groups[groupId] = it.copy(selectedTarget = selectedTarget, payloadJson = payloadJson, updatedAt = updatedAt)
+        }
+        Unit
     }
 
     override fun listSubscriptions(): List<SubscriptionRow> = synchronized(lock) {
@@ -86,52 +155,28 @@ internal class InMemorySqlExecutor(
         rows.forEach { subscriptions[it.id] = it }
     }
 
-    override fun listProfileSummaries(): List<ProfileIndexRow> = synchronized(lock) {
-        profiles.values.sortedWith(compareBy<ProfileIndexRow> { it.sortOrder }.thenBy { it.id })
+    override fun listRoutingSchemes(): List<RoutingSchemeRow> = synchronized(lock) {
+        routingSchemes.values.sortedWith(compareBy<RoutingSchemeRow> { it.sortOrder }.thenBy { it.id })
     }
 
-    override fun listProfilesWithPayloads(): List<Pair<ProfileIndexRow, String>> = synchronized(lock) {
-        payloadReads.incrementAndGet()
-        profiles.values
-            .sortedWith(compareBy<ProfileIndexRow> { it.sortOrder }.thenBy { it.id })
-            .mapNotNull { row -> profilePayloads[row.id]?.let { row to it } }
+    override fun replaceRoutingSchemes(rows: List<RoutingSchemeRow>) = synchronized(lock) {
+        routingSchemes.clear()
+        rows.forEach { routingSchemes[it.id] = it }
     }
 
-    override fun replaceProfiles(indexRows: List<ProfileIndexRow>, payloads: Map<String, String>) = synchronized(lock) {
-        val prevPinned = profiles.values.filter { it.pinned }.mapTo(hashSetOf()) { it.id }
-        val keepIds = indexRows.mapTo(hashSetOf()) { it.id }
-        val removed = profiles.keys.filter { it !in keepIds }
-        for (id in removed) {
-            profiles.remove(id)
-            profilePayloads.remove(id)
-        }
-        for (r in indexRows) {
-            profiles[r.id] = r.copy(pinned = r.pinned || r.id in prevPinned)
-            profilePayloads[r.id] = payloads[r.id].orEmpty()
-        }
+    override fun listRawConfigs(): List<RawConfigRow> = synchronized(lock) {
+        rawConfigs.values.sortedBy { it.id }
     }
 
-    override fun setProfilePinned(profileId: String, pinned: Boolean) = synchronized(lock) {
-        profiles[profileId]?.let { profiles[profileId] = it.copy(pinned = pinned) }
-        Unit
-    }
-
-    internal fun hasPayloadRow(profileId: String): Boolean = synchronized(lock) {
-        profilePayloads.containsKey(profileId)
-    }
-
-    override fun listRoutingProfiles(): List<RoutingProfileRow> = synchronized(lock) {
-        routingProfiles.values.sortedWith(compareBy<RoutingProfileRow> { it.sortOrder }.thenBy { it.id })
-    }
-
-    override fun replaceRoutingProfiles(rows: List<RoutingProfileRow>) = synchronized(lock) {
-        routingProfiles.clear()
-        rows.forEach { routingProfiles[it.id] = it }
+    override fun replaceRawConfigs(rows: List<RawConfigRow>) = synchronized(lock) {
+        rawConfigs.clear()
+        rows.forEach { rawConfigs[it.id] = it }
     }
 
     override fun getWorkspaceMeta(): Map<String, String> = synchronized(lock) { LinkedHashMap(workspaceMeta) }
 
-    override fun putWorkspaceMeta(entries: Map<String, String>) = synchronized(lock) {
+    override fun replaceWorkspaceMeta(entries: Map<String, String>) = synchronized(lock) {
+        workspaceMeta.clear()
         workspaceMeta.putAll(entries)
     }
 
@@ -141,20 +186,20 @@ internal class InMemorySqlExecutor(
 
     override fun replaceNodeTelemetry(rows: List<NodeTelemetryRecord>) = synchronized(lock) {
         nodeTelemetry.clear()
-        rows.forEach { nodeTelemetry[it.profileId] = it }
+        rows.forEach { nodeTelemetry[it.outboundId] = it }
     }
 
     override fun upsertNodeTelemetry(row: NodeTelemetryRecord) = synchronized(lock) {
-        nodeTelemetry[row.profileId] = row
+        nodeTelemetry[row.outboundId] = row
     }
 
-    override fun updateNodeLatency(profileId: String, latencyMs: Long, testedAtMs: Long) = synchronized(lock) {
-        val existing = nodeTelemetry[profileId]
+    override fun updateNodeLatency(outboundId: String, latencyMs: Long, testedAtMs: Long) = synchronized(lock) {
+        val existing = nodeTelemetry[outboundId]
         if (existing != null) {
-            nodeTelemetry[profileId] = existing.copy(latencyMs = latencyMs, testedAtMs = testedAtMs)
+            nodeTelemetry[outboundId] = existing.copy(latencyMs = latencyMs, testedAtMs = testedAtMs)
         } else {
-            nodeTelemetry[profileId] = NodeTelemetryRecord(
-                profileId = profileId,
+            nodeTelemetry[outboundId] = NodeTelemetryRecord(
+                outboundId = outboundId,
                 latencyMs = latencyMs,
                 ewmaMs = latencyMs,
                 statusCode = if (latencyMs >= 0L) 204 else 0,
@@ -164,12 +209,12 @@ internal class InMemorySqlExecutor(
         }
     }
 
-    override fun recordTrafficDelta(bucketHour: Long, profileId: String, uploadBytes: Long, downloadBytes: Long) = synchronized(lock) {
-        val k = bucketHour to profileId
+    override fun recordTrafficDelta(bucketHour: Long, outboundId: String, uploadBytes: Long, downloadBytes: Long) = synchronized(lock) {
+        val k = bucketHour to outboundId
         val cur = trafficLedger[k]
         trafficLedger[k] = TrafficLedgerEntry(
             bucketHour = bucketHour,
-            profileId = profileId,
+            outboundId = outboundId,
             uploadBytes = ((cur?.uploadBytes ?: 0L) + uploadBytes).coerceAtLeast(0L),
             downloadBytes = ((cur?.downloadBytes ?: 0L) + downloadBytes).coerceAtLeast(0L),
         )
@@ -178,7 +223,7 @@ internal class InMemorySqlExecutor(
     override fun queryTrafficLedger(sinceHour: Long): List<TrafficLedgerEntry> = synchronized(lock) {
         trafficLedger.values
             .filter { it.bucketHour >= sinceHour }
-            .sortedWith(compareBy<TrafficLedgerEntry> { it.bucketHour }.thenBy { it.profileId })
+            .sortedWith(compareBy<TrafficLedgerEntry> { it.bucketHour }.thenBy { it.outboundId })
     }
 
     override fun getHostKv(key: String): String? = synchronized(lock) { hostKv[key] }

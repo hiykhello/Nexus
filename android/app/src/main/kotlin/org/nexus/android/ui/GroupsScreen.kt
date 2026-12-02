@@ -6,12 +6,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +57,8 @@ import org.nexus.android.R
 import org.nexus.android.bridge.ipc.OutboundGroupSnapshot
 import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
 import org.nexus.android.bridge.ipc.OutboundProbeResult
+import org.nexus.android.bridge.workspace.WorkspaceDefaults
+import org.nexus.android.bridge.workspace.WorkspaceGroup
 import org.nexus.android.ui.theme.NexusTheme
 
 @Composable
@@ -67,12 +72,16 @@ fun GroupsScreen(
     contentPadding: PaddingValues,
     running: Boolean = true,
     onOpenOverview: (() -> Unit)? = null,
+    workspaceState: WorkspaceUiState? = null,
+    onAddGroup: (() -> Unit)? = null,
+    onEditGroup: ((WorkspaceGroup) -> Unit)? = null,
+    onDeleteGroup: ((String) -> Unit)? = null,
+    onSelectStandbyTarget: ((groupId: String, targetId: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val layoutDirection = LocalLayoutDirection.current
-    // Hoisted scroll states above conditional branches to preserve position across empty/filter toggles.
     val railListState = rememberLazyListState()
     val memberGridState = rememberLazyGridState()
 
@@ -93,9 +102,13 @@ fun GroupsScreen(
         }
     }
 
-    LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(running) { reload() }
 
     val activeGroup = groups.firstOrNull { it.tag == selectedTag }
+    val matchingWorkspaceGroup = remember(activeGroup, workspaceState?.document?.groups) {
+        val tag = activeGroup?.tag ?: return@remember null
+        workspaceState?.document?.groups?.firstOrNull { it.tag == tag || it.id == tag }
+    }
     val activeStats = remember(activeGroup) { computeGroupLatencyStats(activeGroup?.members.orEmpty()) }
     val filteredMembers = remember(activeGroup, searchQuery, sortMode, hideTimeout) {
         val raw = activeGroup?.members.orEmpty()
@@ -104,13 +117,14 @@ fun GroupsScreen(
             val isTimeout = m.state.equals("timeout", ignoreCase = true) ||
                 m.state.equals("unreachable", ignoreCase = true) ||
                 m.latencyMs == 0L
-            (!hideTimeout || !isTimeout) && (q.isEmpty() || m.name.lowercase().contains(q))
+            (!hideTimeout || !isTimeout) &&
+                (q.isEmpty() || m.label.lowercase().contains(q) || m.name.lowercase().contains(q))
         }
         when (sortMode) {
             GROUPS_SORT_LATENCY -> filtered.sortedWith(
                 compareBy<OutboundMemberSnapshot> {
                     if (it.latencyMs > 0L) it.latencyMs else Long.MAX_VALUE
-                }.thenBy { it.name.lowercase() },
+                }.thenBy { it.label.lowercase() },
             )
             else -> filtered
         }
@@ -123,6 +137,19 @@ fun GroupsScreen(
     val bottomPad = contentPadding.calculateBottomPadding()
 
     if (groups.isEmpty()) {
+        val docGroups = workspaceState?.document?.groups.orEmpty()
+        if (workspaceState != null && docGroups.isNotEmpty()) {
+            StandbyGroupsList(
+                workspaceState = workspaceState,
+                contentPadding = PaddingValues(start = startPad, end = endPad, top = topPad, bottom = bottomPad),
+                onAddGroup = onAddGroup,
+                onEditGroup = onEditGroup,
+                onDeleteGroup = onDeleteGroup,
+                onSelectTarget = onSelectStandbyTarget,
+                modifier = modifier,
+            )
+            return
+        }
         val openOverview = if (!running) onOpenOverview else null
         Box(
             modifier = modifier
@@ -131,12 +158,7 @@ fun GroupsScreen(
                 .padding(top = topPad, bottom = bottomPad, start = startPad, end = endPad),
         ) {
             EmptyStateCard(
-                title = if (openOverview != null) "尚未连接" else "暂无策略组",
-                subtitle = if (openOverview != null) {
-                    "开启代理连接后，即可在此搜索、测速并切换节点。"
-                } else {
-                    "连接后可在此搜索、测速并切换节点。"
-                },
+                title = if (openOverview != null) "未连接" else "暂无策略组",
                 iconRes = R.drawable.ic_nav_groups,
                 actionLabel = if (openOverview != null) "前往连接" else "刷新",
                 onAction = {
@@ -201,55 +223,42 @@ fun GroupsScreen(
                 }
 
                 if (activeGroup != null) {
-                    GroupSummaryStrip(
-                        group = activeGroup,
-                        isProbing = isProbing,
-                    )
+                    GroupSummaryStrip(group = activeGroup, isProbing = isProbing)
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = {
-                            Text(
-                                text = "搜索节点...",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
+                        placeholder = { Text("搜索节点", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         shape = RoundedCornerShape(999.dp),
-                        leadingIcon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_search),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_search), null, Modifier.size(18.dp)) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_close),
-                                        contentDescription = "清除",
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                    Icon(painterResource(R.drawable.ic_close), "清除", Modifier.size(18.dp))
                                 }
                             }
                         },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
+                    if (matchingWorkspaceGroup != null && onEditGroup != null) {
+                        FilledTonalIconButton(onClick = { onEditGroup(matchingWorkspaceGroup) }) {
+                            Icon(painterResource(R.drawable.ic_edit), "编辑组", Modifier.size(18.dp))
+                        }
+                    }
+                    if (onAddGroup != null) {
+                        FilledTonalIconButton(onClick = onAddGroup) {
+                            Icon(painterResource(R.drawable.ic_add), "新建组", Modifier.size(18.dp))
+                        }
+                    }
                     FilledTonalIconButton(onClick = { scope.launch { reload() } }) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_refresh),
-                            contentDescription = "刷新",
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Icon(painterResource(R.drawable.ic_refresh), "刷新", Modifier.size(18.dp))
                     }
                 }
 
@@ -263,7 +272,7 @@ fun GroupsScreen(
                         val tag = activeGroup?.tag ?: return@GroupFilterToolbar
                         scope.launch {
                             val ok = onResetAuto(tag)
-                            feedback = if (ok) "已恢复自动选优" else "恢复失败"
+                            feedback = if (ok) "已恢复自动" else "恢复失败"
                             reload()
                         }
                     },
@@ -288,19 +297,11 @@ fun GroupsScreen(
 
                 if (filteredMembers.isEmpty()) {
                     EmptyStateCard(
-                        title = "未匹配到节点",
-                        subtitle = if (searchQuery.isNotEmpty() || hideTimeout) {
-                            "尝试清空搜索词或关闭「隐藏超时」过滤。"
-                        } else {
-                            "当前策略组 ${activeGroup?.tag.orEmpty()} 尚无出站节点。"
-                        },
+                        title = "无匹配节点",
                         iconRes = R.drawable.ic_nav_groups,
                         actionLabel = if (searchQuery.isNotEmpty() || hideTimeout) "重置过滤" else null,
                         onAction = if (searchQuery.isNotEmpty() || hideTimeout) {
-                            {
-                                searchQuery = ""
-                                hideTimeout = false
-                            }
+                            { searchQuery = ""; hideTimeout = false }
                         } else null,
                     )
                 } else {
@@ -332,7 +333,7 @@ fun GroupsScreen(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     scope.launch {
                                         val ok = onSelectMember(g, member.name)
-                                        feedback = if (ok) "已切换至 ${member.name}" else "切换失败"
+                                        feedback = if (ok) "已切换 ${member.label}" else "切换失败"
                                         reload()
                                     }
                                 },
@@ -357,13 +358,9 @@ fun GroupsScreen(
                                                                 },
                                                             )
                                                         }
-                                                        feedback = if (res.latencyMs > 0L) {
-                                                            "${member.name}: ${res.latencyMs} ms (${res.state})"
-                                                        } else {
-                                                            "${member.name}: ${res.state}"
-                                                        }
+                                                        feedback = if (res.latencyMs > 0L) "${member.label} ${res.latencyMs} ms" else "${member.label} ${res.state}"
                                                     } else {
-                                                        feedback = "${member.name} 测速失败: ${res.errorMessage}"
+                                                        feedback = "${member.label} 测速失败"
                                                     }
                                                 } finally {
                                                     probingMembers = probingMembers - member.name
@@ -390,16 +387,92 @@ fun GroupsScreen(
                     scope.launch {
                         isProbing = true
                         val ok = onProbeGroup(activeGroup.tag)
-                        feedback = if (ok) "正在探测 ${activeGroup.tag} 节点延迟…" else "测速触发失败"
+                        feedback = if (ok) "测速中…" else "测速失败"
                         if (ok) {
                             delay(650L)
                             reload()
-                            feedback = "${activeGroup.tag} 测速已更新"
+                            feedback = "${activeGroup.label} 测速完成"
                         }
                         isProbing = false
                     }
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun StandbyGroupsList(
+    workspaceState: WorkspaceUiState,
+    contentPadding: PaddingValues,
+    onAddGroup: (() -> Unit)?,
+    onEditGroup: ((WorkspaceGroup) -> Unit)?,
+    onDeleteGroup: ((String) -> Unit)?,
+    onSelectTarget: ((groupId: String, targetId: String) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val ext = NexusTheme.colors
+    var pickingForGroup by remember { mutableStateOf<WorkspaceGroup?>(null) }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (onAddGroup != null) {
+            item(key = "standby_groups_bar") {
+                Button(
+                    onClick = onAddGroup,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                ) {
+                    Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("新建策略组", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        items(items = workspaceState.document.groups, key = { it.id }) { grp ->
+            val selectedLabel = grp.selectedTarget.takeIf { it.isNotBlank() }
+                ?.let { workspaceState.document.resolveTargetName(it) }
+                ?: "自动"
+            OpticalCard(cornerRadius = 12.dp) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(grp.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        StatusPill(grp.mode.uppercase(), ext.wellSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = true)
+                        if (onEditGroup != null) {
+                            IconButton(onClick = { onEditGroup(grp) }) {
+                                Icon(painterResource(R.drawable.ic_edit), "编辑", tint = ext.muted, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        if (onDeleteGroup != null && grp.id != WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID) {
+                            IconButton(onClick = { onDeleteGroup(grp.id) }) {
+                                Icon(painterResource(R.drawable.ic_delete), "删除", tint = ext.muted, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    if (onSelectTarget != null) {
+                        PickerTriggerRow(
+                            label = "当前出口",
+                            valueText = selectedLabel,
+                            onClick = { pickingForGroup = grp },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    pickingForGroup?.let { grp ->
+        SingleTargetPickerModal(
+            title = grp.displayName,
+            options = remember(workspaceState.document, grp.id) {
+                buildGroupMemberOptions(workspaceState.document, excludeGroupId = grp.id)
+            },
+            selectedId = grp.selectedTarget,
+            onSelect = { targetId -> onSelectTarget?.invoke(grp.id, targetId) },
+            onDismiss = { pickingForGroup = null },
+        )
     }
 }

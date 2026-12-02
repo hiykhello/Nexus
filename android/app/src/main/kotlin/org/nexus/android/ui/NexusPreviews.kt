@@ -24,45 +24,44 @@ import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
 import org.nexus.android.bridge.ipc.OutboundProbeResult
 import org.nexus.android.bridge.vpn.VpnTunnelState
 import org.nexus.android.bridge.workspace.AndroidThemePreset
+import org.nexus.android.bridge.workspace.GroupFilter
 import org.nexus.android.bridge.workspace.NodeConfig
-import org.nexus.android.bridge.workspace.PolicyGroupConfig
-import org.nexus.android.bridge.workspace.ProfileItem
-import org.nexus.android.bridge.workspace.ProfileKind
-import org.nexus.android.bridge.workspace.ProxyChainConfig
 import org.nexus.android.bridge.workspace.SubscriptionItem
 import org.nexus.android.bridge.workspace.SubscriptionUsage
+import org.nexus.android.bridge.workspace.WorkspaceDefaults
 import org.nexus.android.bridge.workspace.WorkspaceDocument
+import org.nexus.android.bridge.workspace.WorkspaceGroup
+import org.nexus.android.bridge.workspace.WorkspaceOutbound
 import org.nexus.android.ui.theme.NexusTheme
-
-internal const val PREVIEW_SAMPLE_CUSTOM_CONFIG = """schema-version 1
-role "client"
-outbound "direct" type="direct"
-routing { final "direct"; }"""
 
 internal val PREVIEW_SAMPLE_GROUPS = listOf(
     OutboundGroupSnapshot(
-        tag = "Auto",
+        tag = "proxy",
+        displayName = "Proxy",
         mode = "url-test",
-        active = "HK-01 香港 [示例]",
+        active = "ob_hk_01",
+        selectedDisplayName = "HK-01 香港",
         manualOverride = false,
         members = listOf(
-            OutboundMemberSnapshot("HK-01 香港 [示例]", "healthy", 42, selected = true, overridden = false),
-            OutboundMemberSnapshot("SG-02 狮城 [示例]", "healthy", 118, selected = false, overridden = false),
-            OutboundMemberSnapshot("JP-03 东京 [示例]", "healthy", 245, selected = false, overridden = false),
-            OutboundMemberSnapshot("UK-06 伦敦 [示例]", "degraded", 388, selected = false, overridden = false),
-            OutboundMemberSnapshot("US-04 硅谷 [示例]", "timeout", 0, selected = false, overridden = true),
-            OutboundMemberSnapshot("DE-05 德国 [示例]", "unknown", -1, selected = false, overridden = false),
+            OutboundMemberSnapshot(name = "ob_hk_01", displayName = "HK-01 香港", state = "healthy", latencyMs = 42, selected = true, overridden = false),
+            OutboundMemberSnapshot(name = "ob_sg_02", displayName = "SG-02 狮城", state = "healthy", latencyMs = 118, selected = false, overridden = false),
+            OutboundMemberSnapshot(name = "ob_jp_03", displayName = "JP-03 东京", state = "healthy", latencyMs = 245, selected = false, overridden = false),
+            OutboundMemberSnapshot(name = "ob_uk_06", displayName = "UK-06 伦敦", state = "degraded", latencyMs = 388, selected = false, overridden = false),
+            OutboundMemberSnapshot(name = "ob_us_04", displayName = "US-04 硅谷", state = "timeout", latencyMs = 0, selected = false, overridden = true),
+            OutboundMemberSnapshot(name = "ob_de_05", displayName = "DE-05 德国", state = "unknown", latencyMs = -1, selected = false, overridden = false),
         ),
     ),
     OutboundGroupSnapshot(
-        tag = "Streaming",
+        tag = "grp_stream",
+        displayName = "流媒体",
         mode = "selector",
-        active = "SG-02 [示例]",
+        active = "ob_sg_02",
+        selectedDisplayName = "SG-02 狮城",
         manualOverride = true,
         members = listOf(
-            OutboundMemberSnapshot("SG-02 [示例]", "healthy", 94, selected = true, overridden = true),
-            OutboundMemberSnapshot("JP-03 [示例]", "healthy", 162, selected = false, overridden = false),
-            OutboundMemberSnapshot("TW-07 [示例]", "healthy", 58, selected = false, overridden = false),
+            OutboundMemberSnapshot(name = "ob_sg_02", displayName = "SG-02 狮城", state = "healthy", latencyMs = 94, selected = true, overridden = true),
+            OutboundMemberSnapshot(name = "ob_jp_03", displayName = "JP-03 东京", state = "healthy", latencyMs = 162, selected = false, overridden = false),
+            OutboundMemberSnapshot(name = "ob_tw_07", displayName = "TW-07 台北", state = "healthy", latencyMs = 58, selected = false, overridden = false),
         ),
     ),
 )
@@ -76,9 +75,10 @@ internal val PREVIEW_SAMPLE_CONNECTIONS = listOf(
         path = "hk-01",
         source = "172.19.0.1:51842",
         target = "api.github.com:443",
-        outbound = "Auto/HK-01",
+        outbound = "ob_hk_01",
+        outboundDisplayName = "HK-01 香港",
         routeMode = "rule",
-        routeRule = "geosite-dev -> Auto",
+        routeRule = "geosite-dev -> Proxy",
         processPath = "com.android.chrome",
         destinationPort = 443,
         durationMs = 1840,
@@ -94,9 +94,10 @@ internal val PREVIEW_SAMPLE_CONNECTIONS = listOf(
         path = "sg-02",
         source = "172.19.0.1:49210",
         target = "cdn.jsdelivr.net:443",
-        outbound = "Auto/SG-02",
+        outbound = "ob_sg_02",
+        outboundDisplayName = "SG-02 狮城",
         routeMode = "rule",
-        routeRule = "domain-suffix -> Auto",
+        routeRule = "domain-suffix -> Proxy",
         processPath = "org.mozilla.firefox",
         destinationPort = 443,
         durationMs = 920,
@@ -113,6 +114,7 @@ internal val PREVIEW_SAMPLE_CONNECTIONS = listOf(
         source = "127.0.0.1:41008",
         target = "192.168.1.1:80",
         outbound = "direct",
+        outboundDisplayName = "直连",
         routeMode = "rule",
         routeRule = "ip-is-private -> direct",
         processPath = "termux",
@@ -132,12 +134,12 @@ internal val PREVIEW_SAMPLE_APPS = listOf(
 )
 
 internal val PREVIEW_SAMPLE_LOGS = listOf(
-    UiLogLine(1L, "09:41:02 [info] core: nexus engine ready (epoll + io_uring worker pool)"),
+    UiLogLine(1L, "09:41:02 [info] core: nexus engine ready"),
     UiLogLine(2L, "09:41:04 [debug] dns: cache hit api.github.com -> 140.82.114.6 (2 ms)"),
-    UiLogLine(3L, "09:41:07 [info] route: quic api.github.com:443 -> Auto/HK-01 (geosite-dev)"),
-    UiLogLine(4L, "09:41:09 [warn] probe: UK-06 latency elevated to 388 ms"),
-    UiLogLine(5L, "09:41:12 [error] quic: edge US-04 handshake timed out after 3000 ms"),
-    UiLogLine(6L, "09:41:15 [info] control: hot-reloaded profile Tokyo-Core (gen #12)"),
+    UiLogLine(3L, "09:41:07 [info] route: quic api.github.com:443 -> Proxy/HK-01"),
+    UiLogLine(4L, "09:41:09 [warn] probe: UK-06 latency 388 ms"),
+    UiLogLine(5L, "09:41:12 [error] quic: edge US-04 handshake timed out"),
+    UiLogLine(6L, "09:41:15 [info] control: hot-reloaded gen #12"),
 )
 
 internal val PREVIEW_SAMPLE_METRICS = MetricsSummary(
@@ -162,46 +164,40 @@ internal val PREVIEW_SAMPLE_UL = listOf(
 )
 
 internal val PREVIEW_SAMPLE_EXIT = ActiveExitSummary(
-    groupTag = "Auto",
-    memberName = "HK-01 [示例]",
+    groupTag = "proxy",
+    groupDisplayName = "Proxy",
+    memberName = "ob_hk_01",
+    memberDisplayName = "HK-01 香港",
     latencyMs = 42L,
     state = "healthy",
 )
 
-internal val PREVIEW_SAMPLE_LATENCIES = mapOf(
-    "hk-01" to 38L,
-    "sg-hy2" to 64L,
-    "jp-wg" to 52L,
-    "auto-grp" to 38L,
-    "chain-01" to 91L,
-)
-
 internal val PREVIEW_SAMPLE_WORKSPACE = WorkspaceUiState(
     document = WorkspaceDocument(
-        profiles = listOf(
-            ProfileItem(id = "hk-01", remarks = "HK-01 香港高速 [示例]", subscriptionId = "main-sub", kind = ProfileKind.NODE, node = NodeConfig(protocol = "vless", server = "hk.example.com", port = 443, flow = "xtls-rprx-vision")),
-            ProfileItem(id = "sg-hy2", remarks = "SG-02 狮城 Hysteria2 [示例]", subscriptionId = "main-sub", kind = ProfileKind.NODE, node = NodeConfig(protocol = "hysteria2", server = "sg.example.com", port = 8443)),
-            ProfileItem(id = "jp-wg", remarks = "JP-03 东京 WireGuard [示例]", kind = ProfileKind.NODE, node = NodeConfig(protocol = "wireguard", server = "jp.example.com", port = 51820)),
-            ProfileItem(id = "auto-grp", remarks = "Auto 测速策略组 [示例]", kind = ProfileKind.POLICY_GROUP, policyGroup = PolicyGroupConfig(strategy = "url-test", memberIds = listOf("hk-01", "sg-hy2"), interruptExistConnections = true)),
-            ProfileItem(id = "chain-01", remarks = "双跳中继链 [示例]", kind = ProfileKind.PROXY_CHAIN, proxyChain = ProxyChainConfig(hopIds = listOf("hk-01", "jp-wg"))),
-            ProfileItem(id = "custom-corp", remarks = "Corp-Split [示例]", kind = ProfileKind.FULL_CUSTOM_KDL, fullCustomKdl = PREVIEW_SAMPLE_CUSTOM_CONFIG),
+        outbounds = listOf(
+            WorkspaceOutbound(id = "hk-01", name = "HK-01 香港高速", subscriptionId = "main-sub", node = NodeConfig(protocol = "vless", server = "hk.example.com", port = 443, flow = "xtls-rprx-vision")),
+            WorkspaceOutbound(id = "sg-hy2", name = "SG-02 狮城 Hysteria2", subscriptionId = "main-sub", node = NodeConfig(protocol = "hysteria2", server = "sg.example.com", port = 8443)),
+            WorkspaceOutbound(id = "jp-wg", name = "JP-03 东京 WireGuard", detourTarget = "hk-01", node = NodeConfig(protocol = "wireguard", server = "jp.example.com", port = 51820)),
+        ),
+        groups = listOf(
+            WorkspaceDefaults.canonicalProxyGroup(selectedTarget = "hk-01"),
+            WorkspaceGroup(id = "grp_auto", name = "自动测速", mode = "url-test", filters = listOf(GroupFilter(subscriptionId = "*"))),
         ),
         subscriptions = listOf(
             SubscriptionItem(
                 id = "main-sub",
-                remarks = "Tokyo-Core [示例]",
+                name = "Tokyo-Core",
                 url = "https://sub.example.com/nexus",
                 usage = SubscriptionUsage(
                     uploadBytes = 12L * 1024 * 1024 * 1024,
                     downloadBytes = 68L * 1024 * 1024 * 1024,
                     totalBytes = 200L * 1024 * 1024 * 1024,
                     expireUnixSec = 1_800_000_000L,
-                    profileTitle = "Tokyo-Core 专线 [示例]",
+                    profileTitle = "Tokyo-Core",
                 ),
             ),
         ),
     ),
-    activeProfileId = "hk-01",
     outboundMode = "rule",
 )
 
@@ -239,12 +235,12 @@ internal fun SampleRootPreview(
             lastError = lastError,
             powerSave = false,
             localLogs = if (running) PREVIEW_SAMPLE_LOGS else emptyList(),
-            activeProfileName = "Tokyo-Core [示例]",
+            activeTargetTitle = "HK-01 香港高速",
             excludedPackages = setOf("com.android.chrome", "com.google.android.projection.gearhead"),
             workspaceState = PREVIEW_SAMPLE_WORKSPACE,
             onToggleExcluded = { _, _ -> },
             onStartStop = {},
-            onImportCustomConfig = { "已导入自定义配置" },
+            onImportRawConfig = { "已保存" },
             onImportShareLink = { "" },
             onImportSubscription = { _, _ -> "" },
             onRefreshMetrics = { if (running) PREVIEW_SAMPLE_METRICS else MetricsSummary() },
@@ -303,7 +299,7 @@ private fun QuickCommandDiagnosticPreview() {
                 dnsPolicy = "remote-doh",
                 routeRule = "geosite-dev",
                 action = "代理分流",
-                outbound = "Auto/HK-01",
+                outbound = "Proxy/HK-01",
             ),
             previewDns = DnsQueryResult(
                 ok = true,
@@ -331,94 +327,18 @@ private fun OverviewPhoneLightPreview() = SampleRootPreview(dark = false, runnin
 @Composable
 private fun OverviewPhoneLightStandbyPreview() = SampleRootPreview(dark = false, running = false)
 
-@Preview(name = "Phone Dark Standby", showBackground = true, widthDp = 412, heightDp = 915, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Settings Phone Dark", showBackground = true, widthDp = 412, heightDp = 915, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
-private fun OverviewPhoneDarkStandbyPreview() = SampleRootPreview(dark = true, running = false)
-
-@Preview(name = "Foldable Medium 674dp Rail", showBackground = true, widthDp = 674, heightDp = 841, uiMode = Configuration.UI_MODE_NIGHT_YES)
-@Composable
-private fun OverviewFoldablePreview() = SampleRootPreview(dark = true, running = true)
-
-@Preview(name = "Tablet Expanded Drawer", showBackground = true, widthDp = 960, heightDp = 720, uiMode = Configuration.UI_MODE_NIGHT_YES)
-@Composable
-private fun OverviewTabletExpandedPreview() = SampleRootPreview(dark = true, running = true)
-
-@Preview(name = "Groups Phone Dark", showBackground = true, widthDp = 412, heightDp = 915, uiMode = Configuration.UI_MODE_NIGHT_YES)
-@Composable
-private fun GroupsPhoneDarkPreview() {
-    PreviewFrame(dark = true) {
-        GroupsScreen(
-            onFetchGroups = { PREVIEW_SAMPLE_GROUPS },
-            onSelectMember = { _, _ -> true },
-            onResetAuto = { true },
-            onProbeGroup = { true },
-            onProbeOutbound = { tag -> OutboundProbeResult(ok = true, outbound = tag, state = "healthy", latencyMs = 45L) },
-            windowSizeClass = NexusWindowSizeClass.COMPACT,
-            contentPadding = PaddingValues(16.dp),
-        )
-    }
-}
-
-@Preview(name = "Connections Expanded Two-Pane", showBackground = true, widthDp = 1024, heightDp = 680, uiMode = Configuration.UI_MODE_NIGHT_YES)
-@Composable
-private fun ConnectionsExpandedPreview() {
-    PreviewFrame(dark = true) {
-        ConnectionsScreen(
-            running = true,
-            excludedPackages = setOf("com.android.chrome"),
-            onFetchConnections = { PREVIEW_SAMPLE_CONNECTIONS },
-            onInspectConnection = { PREVIEW_SAMPLE_CONNECTIONS.firstOrNull() },
-            onResolveOwnerPackage = { "com.android.chrome (UID 10214)" },
-            onCloseConnection = { true },
-            onCloseAllConnections = { true },
-            onCreateRuleFromConnection = { host, _, _ -> "已为 $host 创建规则" },
-            onBypassPackage = {},
-            onDiagnoseHost = {},
-            windowSizeClass = NexusWindowSizeClass.EXPANDED,
-            contentPadding = PaddingValues(16.dp),
-            initialSelectedConnection = PREVIEW_SAMPLE_CONNECTIONS.first(),
-            downloadRateBps = 5_557_452L,
-            uploadRateBps = 480_051L,
-        )
-    }
-}
-
-@Preview(name = "Config Phone Dark", showBackground = true, widthDp = 412, heightDp = 915, uiMode = Configuration.UI_MODE_NIGHT_YES)
-@Composable
-private fun ConfigPhoneDarkPreview() {
+private fun SettingsPhoneDarkPreview() {
     PreviewFrame(dark = true) {
         ConfigScreen(
-            diagnostic = "工作区已校验并生效",
+            diagnostic = "已生效",
             onDiagnosticChange = {},
-            onImportCustomConfig = { "已导入自定义配置" },
-            onImportShareLink = { "" },
-            onImportSubscription = { _, _ -> "" },
             windowSizeClass = NexusWindowSizeClass.COMPACT,
             contentPadding = PaddingValues(16.dp),
             onOpenSplitTunnel = {},
             onOpenDiagnostics = {},
-            profileLatencies = PREVIEW_SAMPLE_LATENCIES,
             workspaceState = PREVIEW_SAMPLE_WORKSPACE,
-        )
-    }
-}
-
-@Preview(name = "Logs Phone Dark", showBackground = true, widthDp = 412, heightDp = 915, uiMode = Configuration.UI_MODE_NIGHT_YES)
-@Composable
-private fun LogsDarkPreview() {
-    PreviewFrame(dark = true) {
-        LogsScreen(
-            logs = PREVIEW_SAMPLE_LOGS,
-            logSearch = "",
-            onLogSearchChange = {},
-            logLevel = "trace",
-            onLogLevelChange = {},
-            onRefreshLogs = {},
-            onShareLogs = {},
-            contentPadding = PaddingValues(16.dp),
-            running = true,
-            sseStreaming = true,
-            onSetCoreLogLevel = { true },
         )
     }
 }

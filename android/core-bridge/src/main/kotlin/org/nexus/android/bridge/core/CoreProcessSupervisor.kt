@@ -59,31 +59,102 @@ class CoreProcessSupervisor(private val context: Context) {
         workspaceFile: File,
         hostFile: File,
         secretsDir: File,
-        activeProfileId: String,
+        activeTargetId: String = "",
         emitKdlFile: File,
-    ): CoreValidationResult = withContext(Dispatchers.IO) {
-        val bin = binaryFile()
-        verifyCoreBinary(bin)?.let { return@withContext it }
-        val args = buildList {
-            add(bin.absolutePath)
-            add("workspace")
-            add("compose")
-            add("--workspace")
-            add(workspaceFile.absolutePath)
-            add("--host")
-            add(hostFile.absolutePath)
-            add("--secrets-dir")
-            add(secretsDir.absolutePath)
-            if (activeProfileId.isNotBlank()) {
-                add("--active")
-                add(activeProfileId)
+        previousSecretFiles: List<String> = emptyList(),
+        gcSecrets: Boolean = false,
+    ): CoreValidationResult = runCoreCommand(
+        args = buildList {
+            add("workspace"); add("compose")
+            add("--workspace"); add(workspaceFile.absolutePath)
+            add("--host"); add(hostFile.absolutePath)
+            add("--secrets-dir"); add(secretsDir.absolutePath)
+            if (activeTargetId.isNotBlank()) {
+                add("--active"); add(activeTargetId)
             }
-            add("--emit-kdl")
-            add(emitKdlFile.absolutePath)
+            if (gcSecrets) add("--gc-secrets")
+            previousSecretFiles.forEach { prev ->
+                if (prev.isNotBlank()) {
+                    add("--previous-secret"); add(prev)
+                }
+            }
+            add("--emit-kdl"); add(emitKdlFile.absolutePath)
             add("--json-result")
-        }
-        runBoundedCommand(args, timeoutSeconds = 10L, maxBytes = MAX_COMPOSE_OUTPUT_BYTES, emptyOkMsg = "")
-    }
+        },
+        timeoutSeconds = 12L,
+    )
+
+    suspend fun composeRawKdlOverride(
+        rawKdlFile: File,
+        hostFile: File,
+        secretsDir: File? = null,
+        workspaceDnsFile: File? = null,
+        untrusted: Boolean = false,
+        overrideDns: Boolean = false,
+        emitKdlFile: File,
+    ): CoreValidationResult = runCoreCommand(
+        args = buildList {
+            add("workspace"); add("compose")
+            add("--host-override")
+            add("--raw-kdl"); add(rawKdlFile.absolutePath)
+            add("--host"); add(hostFile.absolutePath)
+            if (secretsDir != null) {
+                add("--secrets-dir"); add(secretsDir.absolutePath)
+            }
+            if (workspaceDnsFile != null) {
+                add("--workspace"); add(workspaceDnsFile.absolutePath)
+            }
+            if (untrusted) add("--untrusted")
+            if (overrideDns) add("--override-dns")
+            add("--emit-kdl"); add(emitKdlFile.absolutePath)
+            add("--json-result")
+        },
+        timeoutSeconds = 12L,
+    )
+
+    suspend fun upgradeWorkspace(
+        workspaceFile: File,
+        activeProfileId: String = "",
+        outWorkspaceFile: File? = null,
+    ): CoreValidationResult = runCoreCommand(
+        args = buildList {
+            add("workspace"); add("upgrade")
+            add("--workspace"); add(workspaceFile.absolutePath)
+            if (activeProfileId.isNotBlank()) {
+                add("--active"); add(activeProfileId)
+            }
+            if (outWorkspaceFile != null) {
+                add("--out-workspace"); add(outWorkspaceFile.absolutePath)
+            }
+            add("--json-result")
+        },
+        timeoutSeconds = 12L,
+    )
+
+    suspend fun refreshSubscription(
+        workspaceFile: File,
+        subscriptionId: String,
+        payloadFile: File,
+        format: String = "auto",
+        nowMs: Long = System.currentTimeMillis(),
+        outWorkspaceFile: File? = null,
+    ): CoreValidationResult = runCoreCommand(
+        args = buildList {
+            add("workspace"); add("refresh-subscription")
+            add("--workspace"); add(workspaceFile.absolutePath)
+            add("--subscription-id"); add(subscriptionId)
+            add("--payload"); add(payloadFile.absolutePath)
+            add("--format"); add(format.ifBlank { "auto" })
+            if (nowMs > 0L) {
+                add("--now-ms"); add(nowMs.toString())
+            }
+            if (outWorkspaceFile != null) {
+                add("--out-workspace"); add(outWorkspaceFile.absolutePath)
+            }
+            add("--json-result")
+        },
+        timeoutSeconds = 15L,
+    )
 
     suspend fun explainRule(
         configFile: File,
@@ -92,13 +163,13 @@ class CoreProcessSupervisor(private val context: Context) {
         routeMode: String = "rule",
     ): CoreValidationResult = withContext(Dispatchers.IO) {
         if (!configFile.isFile) {
-            return@withContext CoreValidationResult(false, "配置尚未就绪")
+            return@withContext CoreValidationResult(false, "配置未就绪")
         }
         val bin = binaryFile()
         verifyCoreBinary(bin)?.let { return@withContext it }
         val normalizedTarget = normalizeExplainAuthority(target)
         if (normalizedTarget.isEmpty()) {
-            return@withContext CoreValidationResult(false, "无效的目标主机")
+            return@withContext CoreValidationResult(false, "目标主机无效")
         }
         val safeMode = when (routeMode.trim().lowercase()) {
             "global", "direct" -> routeMode.trim().lowercase()
@@ -190,6 +261,7 @@ class CoreProcessSupervisor(private val context: Context) {
         tunFdSocket: File? = null,
         isConfigDir: Boolean = false,
         hostOverrideFile: File? = null,
+        workingDir: File = context.filesDir,
         onLogLine: ((String) -> Unit)? = null,
         onExit: ((Int) -> Unit)? = null,
     ): Boolean {
@@ -211,8 +283,9 @@ class CoreProcessSupervisor(private val context: Context) {
                 add(hostOverrideFile.absolutePath)
             }
         }
+        workingDir.mkdirs()
         val builder = ProcessBuilder(cmd)
-            .directory(context.filesDir)
+            .directory(workingDir)
             .redirectErrorStream(true)
         if (tunFdSocket != null) {
             builder.environment()["NEXUS_TUN_FD_SOCK"] = tunFdSocket.absolutePath
@@ -220,7 +293,6 @@ class CoreProcessSupervisor(private val context: Context) {
         val proc = runCatching { builder.start() }.getOrNull() ?: return false
         process = proc
 
-        // Always drain stdout/stderr so the sidecar pipe never fills and deadlocks; also observe unexpected exit.
         Thread({
             runCatching {
                 proc.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
@@ -263,6 +335,6 @@ class CoreProcessSupervisor(private val context: Context) {
     companion object {
         private const val SHA256_ASSET_NAME = "nexus-core.sha256"
         private const val MAX_VALIDATION_OUTPUT_BYTES = 4096
-        private const val MAX_COMPOSE_OUTPUT_BYTES = 4 * 1024 * 1024
+        private const val MAX_COMPOSE_OUTPUT_BYTES = 8 * 1024 * 1024
     }
 }

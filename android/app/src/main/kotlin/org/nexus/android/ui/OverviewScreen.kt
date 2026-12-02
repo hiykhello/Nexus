@@ -36,22 +36,14 @@ import org.nexus.android.bridge.workspace.AndroidHostSection
 import org.nexus.android.bridge.workspace.AndroidPerAppMode
 import org.nexus.android.bridge.workspace.AndroidRunMode
 
-/**
- * Responsive Multi-Column Bento Console Overview (`仪表盘`):
- * - 4 Quick-Control Bento Tiles (`4-col` on Expanded, `2x2` on Phone & Foldable)
- * - Proportional Core & Mode Card (`FiveStateHeroCard`)
- * - Realtime Network Waveform (`ThroughputSparklineCard`)
- * - 2-Column Quick Node Matrix (`QuickNodesCarouselCard`)
- * - 2x2 Connectivity & Inbound Matrix (`TrafficSplitCard`)
- */
 @Composable
 fun OverviewScreen(
     heroState: HeroConnectionState,
     powerSave: Boolean,
     uptimeMs: Long,
-    activeProfileName: String,
+    activeTargetTitle: String,
     outboundMode: String,
-    hasRemoteOutbound: Boolean,
+    hasAnyOutbound: Boolean,
     activeExit: ActiveExitSummary,
     quickNodes: List<OutboundMemberSnapshot>,
     workspaceState: WorkspaceUiState = WorkspaceUiState(),
@@ -70,17 +62,18 @@ fun OverviewScreen(
     contentPadding: PaddingValues,
     onStartStop: () -> Unit,
     onSwitchOutboundMode: (String) -> Unit,
+    onSelectRoutingScheme: (String) -> Unit = {},
     onQuickPasteImport: (String) -> Unit,
     onSelectQuickNode: (OutboundMemberSnapshot) -> Unit,
-    onSelectWorkspaceProfile: (String) -> Unit = {},
+    onSelectWorkspaceOutbound: (String) -> Unit = {},
     onProbeActiveGroup: () -> Unit,
     onClearCache: () -> Unit,
-    onOpenGroups: () -> Unit,
-    onOpenConnections: () -> Unit,
-    onOpenConfig: () -> Unit,
+    onOpenProxies: () -> Unit,
+    onOpenRouting: () -> Unit = onOpenProxies,
+    onOpenTraffic: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenSplitTunnel: () -> Unit,
     onOpenDiagnostics: (() -> Unit)? = null,
-    routingProfileName: String = "",
     runMode: AndroidRunMode = AndroidRunMode.VPN,
     bypassLan: Boolean = true,
     fakeIpEnabled: Boolean = false,
@@ -94,7 +87,7 @@ fun OverviewScreen(
     val running = heroState == HeroConnectionState.CONNECTED || heroState == HeroConnectionState.DEGRADED
     val isTwoColumn = windowSizeClass != NexusWindowSizeClass.COMPACT
     val isExpanded = windowSizeClass == NexusWindowSizeClass.EXPANDED
-    val activeRouting = workspaceState.document.activeRoutingProfile()
+    val activeScheme = workspaceState.activeRoutingScheme
     val primarySub = workspaceState.document.subscriptions.firstOrNull()
     val derivedRtt = if (running && activeExit.latencyMs > 0L) {
         val base = activeExit.latencyMs
@@ -111,10 +104,11 @@ fun OverviewScreen(
             perAppMode = perAppMode,
             excludedCount = excludedCount,
             bypassLan = bypassLan,
-            routingProfileName = routingProfileName.ifBlank { activeRouting.name },
-            ruleCount = activeRouting.rules.size,
+            routingSchemeName = activeScheme.name,
+            ruleCount = activeScheme.rules.size,
             fakeIpEnabled = fakeIpEnabled,
-            onOpenConfig = onOpenConfig,
+            onOpenSettings = onOpenSettings,
+            onOpenRouting = onOpenRouting,
             onOpenSplitTunnel = onOpenSplitTunnel,
             onOpenDiagnostics = onOpenDiagnostics,
             hostSection = workspaceState.host.android,
@@ -127,17 +121,19 @@ fun OverviewScreen(
                 heroState = heroState,
                 powerSave = powerSave,
                 uptimeMs = uptimeMs,
-                activeProfileName = activeProfileName,
+                activeTargetTitle = activeTargetTitle,
                 activeExit = activeExit,
                 primarySub = primarySub,
-                profileCount = workspaceState.document.profiles.size,
+                outboundCount = workspaceState.document.outbounds.size,
+                routingSchemes = workspaceState.document.routingSchemes,
+                activeRoutingSchemeId = activeScheme.id,
                 errorDetail = errorDetail,
                 outboundMode = outboundMode,
                 runMode = runMode,
                 onStartStop = onStartStop,
                 onSwitchOutboundMode = onSwitchOutboundMode,
-                onOpenConfig = onOpenConfig,
-                onOpenGroups = onOpenGroups,
+                onSelectRoutingScheme = onSelectRoutingScheme,
+                onOpenProxies = onOpenProxies,
             )
         }
     }
@@ -153,7 +149,7 @@ fun OverviewScreen(
             uploadTotalBytes = metrics.uploadBytes,
             activeSessions = metrics.activeSessions,
             onsetMarkers = onsetMarkers,
-            onClick = onOpenConnections,
+            onClick = onOpenTraffic,
             modifier = mod,
         )
     }
@@ -162,17 +158,17 @@ fun OverviewScreen(
         QuickNodesCarouselCard(
             running = running,
             groupTag = activeExit.groupTag,
+            groupDisplayName = activeExit.groupLabel,
             nodes = quickNodes,
-            workspaceProfiles = workspaceState.document.profiles,
+            workspaceOutbounds = workspaceState.document.outbounds,
             subscriptions = workspaceState.document.subscriptions,
-            activeProfileId = workspaceState.activeProfileId,
+            activeSelectedTargetId = workspaceState.activeSelectedTargetId,
             isProbing = isProbing,
             onSelectNode = onSelectQuickNode,
-            onSelectWorkspaceProfile = onSelectWorkspaceProfile,
+            onSelectWorkspaceOutbound = onSelectWorkspaceOutbound,
             onQuickPasteImport = onQuickPasteImport,
             onProbeGroup = onProbeActiveGroup,
-            onOpenGroups = onOpenGroups,
-            onOpenConfig = onOpenConfig,
+            onOpenProxies = onOpenProxies,
             maxVisibleNodes = if (windowSizeClass == NexusWindowSizeClass.MEDIUM) 4 else 6,
             nodeColumns = if (windowSizeClass == NexusWindowSizeClass.MEDIUM) 1 else 2,
             showP50Badge = windowSizeClass != NexusWindowSizeClass.MEDIUM,
@@ -197,9 +193,9 @@ fun OverviewScreen(
             onProbeGroup = onProbeActiveGroup,
             onClearCache = onClearCache,
             onOpenSplitTunnel = onOpenSplitTunnel,
-            onOpenConfig = onOpenConfig,
+            onOpenConfig = onOpenSettings,
             onOpenDiagnostics = onOpenDiagnostics,
-            onOpenConnections = onOpenConnections,
+            onOpenConnections = onOpenTraffic,
             hostSection = workspaceState.host.android,
             onUpdateHostSection = onUpdateHostSection,
             modifier = mod,
@@ -208,47 +204,34 @@ fun OverviewScreen(
 
     LazyColumn(
         state = listState,
-        modifier = modifier
-            .fillMaxSize()
-            .consumeWindowInsets(contentPadding),
+        modifier = modifier.fillMaxSize().consumeWindowInsets(contentPadding),
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (!hasRemoteOutbound) {
+        if (!hasAnyOutbound) {
             item(key = "onboarding", contentType = "onboarding") {
                 QuickOnboardingCard(
                     onPasteClipboard = onQuickPasteImport,
-                    onOpenConfig = onOpenConfig,
+                    onOpenProxies = onOpenProxies,
                 )
             }
         }
         if (running && runtimeHealth.needsAttention) {
             item(key = "runtime_health", contentType = "runtime_health") {
-                RuntimeHealthNoticeCard(
-                    health = runtimeHealth,
-                    onRestartCore = onRestartCore,
-                )
+                RuntimeHealthNoticeCard(health = runtimeHealth, onRestartCore = onRestartCore)
             }
         }
 
         if (isTwoColumn) {
             item(key = "bento_tiles", contentType = "bento_tiles") { bentoStrip() }
             item(key = "grid_top_row", contentType = "grid_row") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
                     tunnelCard(Modifier.weight(1f))
                     trafficCard(Modifier.weight(1f))
                 }
             }
             item(key = "grid_bottom_row", contentType = "grid_row") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
                     serversCard(Modifier.weight(1f))
                     inboundCard(Modifier.weight(1f))
                 }
@@ -266,25 +249,13 @@ fun OverviewScreen(
 @Composable
 internal fun QuickOnboardingCard(
     onPasteClipboard: (String) -> Unit,
-    onOpenConfig: () -> Unit,
+    onOpenProxies: () -> Unit,
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     OpticalCard(cornerRadius = 12.dp) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = "添加首个代理配置",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = "粘贴分享链接或订阅 URL 即可一键完成解析与导入。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("添加节点", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(
                     onClick = {
@@ -298,14 +269,14 @@ internal fun QuickOnboardingCard(
                 ) {
                     Icon(painterResource(R.drawable.ic_paste), null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("从剪贴板导入", maxLines = 1)
+                    Text("剪贴板导入", maxLines = 1)
                 }
                 OutlinedButton(
-                    onClick = onOpenConfig,
+                    onClick = onOpenProxies,
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("管理配置与订阅", maxLines = 1)
+                    Text("代理管理", maxLines = 1)
                 }
             }
         }

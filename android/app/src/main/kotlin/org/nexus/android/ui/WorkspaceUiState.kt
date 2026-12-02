@@ -2,17 +2,20 @@ package org.nexus.android.ui
 
 import org.nexus.android.bridge.ipc.LiveStatusSnapshot
 import org.nexus.android.bridge.ipc.RuntimeComponentsSnapshot
+import org.nexus.android.bridge.model.StorageUsageBreakdown
 import org.nexus.android.bridge.workspace.AndroidHostConfig
 import org.nexus.android.bridge.workspace.DnsConfig
-import org.nexus.android.bridge.workspace.FullTemplateConfig
-import org.nexus.android.bridge.workspace.ProfileItem
+import org.nexus.android.bridge.workspace.RawConfigItem
 import org.nexus.android.bridge.workspace.RoutingRuleItem
+import org.nexus.android.bridge.workspace.RoutingSchemeItem
 import org.nexus.android.bridge.workspace.RuleSetAsset
 import org.nexus.android.bridge.workspace.SubscriptionItem
+import org.nexus.android.bridge.workspace.SubscriptionKind
 import org.nexus.android.bridge.workspace.UdpProbeKind
 import org.nexus.android.bridge.workspace.UdpProbeResult
-import org.nexus.android.bridge.workspace.WorkspaceDefaults
 import org.nexus.android.bridge.workspace.WorkspaceDocument
+import org.nexus.android.bridge.workspace.WorkspaceGroup
+import org.nexus.android.bridge.workspace.WorkspaceOutbound
 
 data class RuntimeHealthUi(
     val restartRequired: Boolean = false,
@@ -59,17 +62,24 @@ data class SyncConflictUi(
     val message: String,
 )
 
+data class StorageInfoUi(
+    val dataPath: String = "",
+    val cachePath: String = "",
+    val logsPath: String = "",
+    val usage: StorageUsageBreakdown = StorageUsageBreakdown(0L, 0L, 0L),
+)
+
 /**
- * Unannotated container holding `WorkspaceDocument` (which contains unbounded `List<ProfileItem>`)
- * so Compose Strong Skipping uses O(1) reference equality (`===`) instead of O(N) deep `.equals()`.
+ * Unannotated container holding Workspace v2 `WorkspaceDocument` so Compose Strong Skipping
+ * uses O(1) reference equality (`===`) instead of O(N) deep `.equals()`.
  */
 data class WorkspaceUiState(
     val document: WorkspaceDocument = WorkspaceDocument(),
     val host: AndroidHostConfig = AndroidHostConfig(),
-    val activeProfileId: String = "",
     val outboundMode: String = "rule",
     val selectorTag: String = "proxy",
     val selectorMembers: List<String> = emptyList(),
+    val storageInfo: StorageInfoUi = StorageInfoUi(),
     val isRefreshingSub: Boolean = false,
     val isSyncing: Boolean = false,
     val syncConflict: SyncConflictUi? = null,
@@ -77,46 +87,57 @@ data class WorkspaceUiState(
     val udpProbeResult: UdpProbeResult? = null,
     val runtimeHealth: RuntimeHealthUi = RuntimeHealthUi(),
 ) {
-    val activeProfile: ProfileItem?
-        get() = document.profiles.firstOrNull { it.id == activeProfileId }
-            ?: document.profiles.firstOrNull()
+    val activeSelectedTargetId: String
+        get() = document.canonicalProxyGroup().selectedTarget
+            .ifBlank { document.outbounds.firstOrNull()?.id.orEmpty() }
 
-    val activeProfileTitle: String
-        get() = activeProfile?.remarks?.ifBlank { activeProfile?.id.orEmpty() }
-            ?.ifBlank { "默认配置" }
-            ?: "默认配置"
+    val activeTargetTitle: String
+        get() = document.activeRawConfig()?.displayName
+            ?: activeSelectedTargetId.takeIf { it.isNotBlank() }?.let { document.resolveTargetName(it) }
+            ?: "未选择"
 
-    val hasAnyRemoteProfile: Boolean
-        get() = document.profiles.any { it.id != WorkspaceDefaults.DEFAULT_DIRECT_PROFILE_ID }
+    val activeRoutingScheme: RoutingSchemeItem
+        get() = document.activeRoutingScheme()
+
+    val hasAnyOutbound: Boolean
+        get() = document.outbounds.isNotEmpty() || document.isRawConfigActive
 }
 
 data class WorkspaceUiActions(
-    val onSelectProfile: suspend (String) -> String = { "" },
-    val onSaveProfile: suspend (profile: ProfileItem, isEdit: Boolean) -> String = { _, _ -> "" },
-    val onDeleteProfile: suspend (String) -> String = { "" },
-    val onAddSubscription: suspend (name: String, url: String) -> String = { _, _ -> "" },
+    // Proxies: Groups / Nodes / Subscriptions
+    val onSelectGroupTarget: suspend (groupId: String, targetId: String) -> String = { _, _ -> "" },
+    val onSaveOutbound: suspend (outbound: WorkspaceOutbound, isEdit: Boolean) -> String = { _, _ -> "" },
+    val onDeleteOutbound: suspend (outboundId: String) -> String = { "" },
+    val onToggleOutboundPin: suspend (outboundId: String) -> String = { "" },
+    val onSaveGroup: suspend (group: WorkspaceGroup, isEdit: Boolean) -> String = { _, _ -> "" },
+    val onDeleteGroup: suspend (groupId: String) -> String = { "" },
+    val onAddSubscription: suspend (name: String, url: String, kind: SubscriptionKind) -> String = { _, _, _ -> "" },
     val onSaveSubscription: suspend (sub: SubscriptionItem, fetchNow: Boolean) -> String = { _, _ -> "" },
     val onDeleteSubscription: suspend (subId: String) -> String = { "" },
     val onRefreshSubscription: suspend (subId: String) -> String = { "" },
     val onRefreshAllSubscriptions: suspend () -> String = { "" },
-    val onUpdateSubscriptionChain: suspend (subId: String, prevId: String, nextId: String) -> String = { _, _, _ -> "" },
-    val onSelectRoutingProfile: suspend (routingId: String) -> String = { "" },
-    val onSaveRoutingStrategy: suspend (
-        newPresetName: String,
-        domainStrategy: String,
-        defaultOutbound: String,
-        autoDetectInterface: Boolean,
-        findProcess: Boolean,
-    ) -> String = { _, _, _, _, _ -> "" },
+    // Routing: Schemes / Rules / RuleSets / DNS
+    val onSelectRoutingScheme: suspend (schemeId: String) -> String = { "" },
+    val onCreateRoutingScheme: suspend (name: String, domainStrategy: String, defaultTarget: String) -> String = { _, _, _ -> "" },
+    val onDuplicateRoutingScheme: suspend (schemeId: String) -> String = { "" },
+    val onDeleteRoutingScheme: suspend (schemeId: String) -> String = { "" },
+    val onUpdateRoutingScheme: suspend (schemeId: String, domainStrategy: String, defaultTarget: String) -> String = { _, _, _ -> "" },
     val onAddRoutingRule: suspend (RoutingRuleItem) -> String = { "" },
     val onToggleRoutingRule: suspend (ruleId: String, enabled: Boolean) -> String = { _, _ -> "" },
     val onDeleteRoutingRule: suspend (ruleId: String) -> String = { "" },
-    val onUpdateRoutingFlags: suspend (autoDetectInterface: Boolean, findProcess: Boolean) -> String = { _, _ -> "" },
     val onSaveRuleSetAsset: suspend (RuleSetAsset) -> String = { "" },
     val onDeleteRuleSetAsset: suspend (tag: String) -> String = { "" },
     val onUpdateDns: suspend (DnsConfig) -> String = { "" },
-    val onUpdateFullTemplate: suspend (FullTemplateConfig) -> String = { "" },
+    // Settings -> Advanced -> Raw Configs (NEVER exposed in normal tabs)
+    val onSaveRawConfig: suspend (rawConfig: RawConfigItem, isEdit: Boolean) -> String = { _, _ -> "" },
+    val onDeleteRawConfig: suspend (rawId: String) -> String = { "" },
+    val onActivateRawConfig: suspend (rawId: String) -> String = { "" },
+    val onExitRawConfig: suspend () -> String = { "" },
+    // Settings -> Host / Storage / Sync / Share / Diagnostics
     val onUpdateHost: suspend (AndroidHostConfig) -> String = { "" },
+    val onClearCache: suspend () -> String = { "" },
+    val onRequestExportBackup: () -> Unit = {},
+    val onRequestImportBackup: () -> Unit = {},
     val onUpdateSyncSettings: suspend (
         url: String,
         username: String,
@@ -125,7 +146,7 @@ data class WorkspaceUiActions(
         deviceLabel: String,
     ) -> String = { _, _, _, _, _ -> "" },
     val onImportWorkspaceJson: suspend (String) -> String = { "" },
-    val onExportShareUri: suspend (profileId: String) -> Pair<String?, String> = { null to "" },
+    val onExportShareUri: suspend (targetId: String) -> Pair<String?, String> = { null to "" },
     val onImportShareUri: suspend (uri: String) -> String = { "" },
     val onPushWebDav: suspend (forceOverwrite: Boolean) -> String = { "" },
     val onPullWebDav: suspend (forceOverwrite: Boolean) -> String = { "" },

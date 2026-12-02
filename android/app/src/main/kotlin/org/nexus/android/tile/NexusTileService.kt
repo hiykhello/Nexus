@@ -13,7 +13,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.nexus.android.bridge.model.RuntimeSocketPaths
+import org.nexus.android.bridge.model.AndroidStoragePaths
 import org.nexus.android.bridge.vpn.NexusVpnService
 import org.nexus.android.bridge.vpn.VpnTunnelState
 import org.nexus.android.bridge.workspace.AndroidHostConfigStore
@@ -22,12 +22,11 @@ import org.nexus.android.bridge.workspace.NexusClientDatabase
 import org.nexus.android.bridge.workspace.TelemetryStore
 import org.nexus.android.bridge.workspace.WorkspaceStore
 import org.nexus.android.ui.MainActivity
-import java.io.File
 import java.util.concurrent.Executors
 
 private data class TileDiskMeta(
     val configExists: Boolean,
-    val profile: String,
+    val targetLabel: String,
     val runMode: AndroidRunMode,
     val outboundMode: String,
 )
@@ -35,7 +34,7 @@ private data class TileDiskMeta(
 class NexusTileService : TileService() {
     private var listenScope: CoroutineScope? = null
     @Volatile private var cachedConfigReady: Boolean = false
-    @Volatile private var cachedProfileName: String = "默认配置"
+    @Volatile private var cachedTargetLabel: String = "Proxy"
     @Volatile private var cachedRunMode: AndroidRunMode = AndroidRunMode.VPN
     @Volatile private var cachedOutboundMode: String = "rule"
 
@@ -52,10 +51,10 @@ class NexusTileService : TileService() {
                 .collect { (tunnelState, powerSave) ->
                     val meta = withContext(Dispatchers.IO) { readTileDiskMeta() }
                     cachedConfigReady = meta.configExists
-                    cachedProfileName = meta.profile
+                    cachedTargetLabel = meta.targetLabel
                     cachedRunMode = meta.runMode
                     cachedOutboundMode = meta.outboundMode
-                    applyTileState(tunnelState, powerSave, meta.configExists, meta.profile, meta.outboundMode)
+                    applyTileState(tunnelState, powerSave, meta.configExists, meta.targetLabel, meta.outboundMode)
                 }
         }
     }
@@ -74,7 +73,7 @@ class NexusTileService : TileService() {
             NexusVpnService.runningState.value
         if (activeOrStarting) {
             startService(Intent(this, NexusVpnService::class.java).setAction(NexusVpnService.ACTION_STOP))
-            applyTileState(VpnTunnelState.STOPPED, false, cachedConfigReady, cachedProfileName, cachedOutboundMode)
+            applyTileState(VpnTunnelState.STOPPED, false, cachedConfigReady, cachedTargetLabel, cachedOutboundMode)
             return
         }
 
@@ -95,9 +94,7 @@ class NexusTileService : TileService() {
                 startActivityAndCollapse(launch)
             }
         } else {
-            applyTileState(VpnTunnelState.STARTING, false, true, cachedProfileName, cachedOutboundMode)
-            // Dispatch onto an independent daemon executor so collapsing the QS shade right after tap
-            // (which cancels `listenScope` in `onStopListening`) can never cancel VPN startup.
+            applyTileState(VpnTunnelState.STARTING, false, true, cachedTargetLabel, cachedOutboundMode)
             val appContext = applicationContext
             clickExecutor.execute {
                 runCatching {
@@ -114,26 +111,29 @@ class NexusTileService : TileService() {
     }
 
     private fun readTileDiskMeta(): TileDiskMeta {
-        val paths = RuntimeSocketPaths(noBackupFilesDir)
+        val storage = AndroidStoragePaths.fromContext(this)
         val db = NexusClientDatabase.open(this)
-        val summaries = runCatching { WorkspaceStore(filesDir, db).listProfileSummaries() }.getOrDefault(emptyList())
+        val paths = storage.runtimeSockets()
         val configExists = paths.composedConfigFile.isFile
         val runMode = runCatching {
-            AndroidHostConfigStore(File(filesDir, "host.json"), db).load().android.runMode
+            AndroidHostConfigStore(storage.hostConfigFile, db, storage.syncSecretsFile).load().android.runMode
         }.getOrDefault(AndroidRunMode.VPN)
-        val telemetry = runCatching { TelemetryStore(db).load() }.getOrNull()
-        val activeId = telemetry?.activeProfileId.orEmpty()
-        val outboundMode = telemetry?.outboundMode.orEmpty().ifBlank { "rule" }
-        val matched = summaries.firstOrNull { it.id == activeId } ?: summaries.firstOrNull()
-        val profile = matched?.name?.ifBlank { matched.id } ?: activeId.ifBlank { "默认直连" }
-        return TileDiskMeta(configExists, profile, runMode, outboundMode)
+        val outboundMode = runCatching { TelemetryStore(db).load().outboundMode }.getOrDefault("rule").ifBlank { "rule" }
+        val targetLabel = runCatching {
+            val doc = WorkspaceStore(storage.dataDir, db).loadOrInit()
+            doc.activeRawConfig()?.displayName
+                ?: doc.canonicalProxyGroup().selectedTarget.takeIf { it.isNotBlank() }?.let { doc.resolveTargetName(it) }
+                ?: doc.outbounds.firstOrNull()?.displayName
+                ?: "Proxy"
+        }.getOrDefault("Proxy")
+        return TileDiskMeta(configExists, targetLabel, runMode, outboundMode)
     }
 
     private fun applyTileState(
         state: VpnTunnelState,
         powerSave: Boolean,
         configExists: Boolean,
-        profile: String,
+        label: String,
         outboundMode: String,
     ) {
         val modeTag = when (outboundMode) {
@@ -150,11 +150,11 @@ class NexusTileService : TileService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 subtitle = when {
                     !configExists && state == VpnTunnelState.STOPPED -> "待配置"
-                    state == VpnTunnelState.STARTING -> "正在启动…"
-                    state == VpnTunnelState.RUNNING && powerSave -> "省电 · $profile"
-                    state == VpnTunnelState.RUNNING -> "$modeTag · $profile"
+                    state == VpnTunnelState.STARTING -> "启动中…"
+                    state == VpnTunnelState.RUNNING && powerSave -> "省电 · $label"
+                    state == VpnTunnelState.RUNNING -> "$modeTag · $label"
                     state == VpnTunnelState.ERROR -> "启动异常"
-                    else -> "已断开 · $profile"
+                    else -> "已断开 · $label"
                 }
             }
             updateTile()

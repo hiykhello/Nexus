@@ -2,6 +2,7 @@ package org.nexus.android.bridge.workspace
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.nexus.android.bridge.model.ShareLinkParser
@@ -11,18 +12,20 @@ import java.nio.file.attribute.PosixFilePermissions
 
 class WorkspaceStoreTest {
     @Test
-    fun fullWorkspaceJsonRoundTripCoversAllFiveProfileKindsAndPortableBoundary() {
+    fun fullWorkspaceV2JsonRoundTripAndPortableBoundary() {
         val doc = WorkspaceDocument(
-            schemaVersion = 1,
+            schemaVersion = 2,
             revision = 7L,
             updatedAtMs = 1_700_000_000_000L,
-            profiles = listOf(
-                ProfileItem(
+            activeConfigMode = WorkspaceDocument.CONFIG_MODE_WORKSPACE,
+            activeRoutingSchemeId = "rs1",
+            outbounds = listOf(
+                WorkspaceOutbound(
                     id = "n1",
-                    remarks = "HK-Edge",
+                    tag = WorkspaceTags.makeCollisionFreeTag("ob_", "n1"),
+                    name = "HK-Edge",
                     subscriptionId = "sub1",
-                    isFromSub = true,
-                    kind = ProfileKind.NODE,
+                    kind = OutboundKind.PROTOCOL,
                     node = NodeConfig(
                         protocol = "vless",
                         server = "hk.example.com",
@@ -37,6 +40,9 @@ class WorkspaceStoreTest {
                             realityPublicKey = "pubKey123",
                             realityShortId = "0102",
                             echMode = "auto",
+                            echQueryServerName = "cloudflare-ech.com",
+                            fragment = true,
+                            recordFragment = true,
                         ),
                         transport = NodeTransportConfig(
                             type = "xhttp",
@@ -45,45 +51,52 @@ class WorkspaceStoreTest {
                             xhttpMode = "auto",
                             xhttpProtocol = "h2",
                             headers = mapOf("X-Test" to "1"),
+                            maxEarlyData = 2048,
+                            earlyDataHeaderName = "Sec-WebSocket-Protocol",
+                            grpcIdleTimeoutMs = 30_000,
+                            grpcPingTimeoutMs = 15_000,
+                            grpcPermitWithoutStream = true,
                         ),
-                        multiplex = NodeMultiplexConfig(enabled = true, protocol = "smux", maxConnections = 4, padding = true),
+                        multiplex = NodeMultiplexConfig(enabled = true, protocol = "h2mux", maxConnections = 4, padding = true),
                         extra = NodeExtraConfig(hy2Ports = "20000-20100", hy2UpMbps = 100, tuicUdpOverStream = true),
                     ),
+                    pinned = true,
+                    sortOrder = 0,
                 ),
-                ProfileItem(
+                WorkspaceOutbound(
                     id = "c1",
-                    remarks = "Custom-Out",
-                    kind = ProfileKind.CUSTOM_OUTBOUND,
-                    customOutboundKdl = """outbound "{{tag}}" type="direct"""",
+                    tag = WorkspaceTags.makeCollisionFreeTag("ob_", "c1"),
+                    name = "Relay-Exit",
+                    kind = OutboundKind.CUSTOM_KDL,
+                    customKdl = """outbound "{{tag}}" type="direct"""",
+                    detourTarget = "n1",
+                    sortOrder = 1,
                 ),
-                ProfileItem(
+            ),
+            groups = listOf(
+                WorkspaceDefaults.canonicalProxyGroup(selectedTarget = "n1"),
+                WorkspaceGroup(
                     id = "g1",
-                    remarks = "Auto-Group",
-                    kind = ProfileKind.POLICY_GROUP,
-                    policyGroup = PolicyGroupConfig(strategy = "url-test", memberIds = listOf("n1"), toleranceMs = 45),
-                ),
-                ProfileItem(
-                    id = "ch1",
-                    remarks = "Two-Hop",
-                    kind = ProfileKind.PROXY_CHAIN,
-                    proxyChain = ProxyChainConfig(hopIds = listOf("n1", "c1")),
-                ),
-                ProfileItem(
-                    id = "fk1",
-                    remarks = "Legacy-Full",
-                    kind = ProfileKind.FULL_CUSTOM_KDL,
-                    fullCustomKdl = "schema-version 1\nrole \"client\"\n",
+                    tag = WorkspaceTags.makeCollisionFreeTag("grp_", "g1"),
+                    name = "Auto-Group",
+                    mode = "url-test",
+                    staticMembers = listOf("n1", "c1"),
+                    filters = listOf(GroupFilter(subscriptionId = "sub1", includeRegex = "^HK", excludeRegex = "Exp")),
+                    probe = GroupProbeConfig(toleranceMs = 45),
+                    interruptExistConnections = true,
+                    sortOrder = 1,
                 ),
             ),
             subscriptions = listOf(
                 SubscriptionItem(
                     id = "sub1",
-                    remarks = "MainSub",
+                    name = "MainSub",
+                    kind = SubscriptionKind.NODE_LIST,
+                    fullConfigMode = FullConfigMode.IMPORTED_GRAPH,
+                    defaultDetourTarget = "n1",
                     url = "https://sub.example.com/feed",
                     moreUrls = listOf("https://backup.example.com/feed"),
                     autoUpdateMinutes = 60,
-                    prevProfileId = "c1",
-                    nextProfileId = "g1",
                     usage = SubscriptionUsage(
                         uploadBytes = 1024L,
                         downloadBytes = 4096L,
@@ -95,19 +108,17 @@ class WorkspaceStoreTest {
                     ),
                 ),
             ),
-            routingProfiles = listOf(
-                RoutingProfileItem(
-                    id = "rp1",
+            routingSchemes = listOf(
+                RoutingSchemeItem(
+                    id = "rs1",
                     name = "Split",
-                    isActive = true,
                     domainStrategy = "ip-if-non-match",
-                    defaultOutbound = "proxy",
+                    defaultTarget = WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID,
                     rules = listOf(
                         RoutingRuleItem(
                             id = "r1",
                             scope = "both",
-                            targetType = "profile_id",
-                            targetProfileId = "ch1",
+                            target = "g1",
                             domains = listOf("domain:openai.com"),
                             desktopProcess = listOf("curl"),
                             androidPackages = listOf("com.android.chrome"),
@@ -119,27 +130,27 @@ class WorkspaceStoreTest {
             dns = DnsConfig(
                 mode = "simple",
                 simple = SimpleDnsConfig(
+                    remoteDetourTarget = "g1",
                     fakeIpEnabled = true,
                     fakeIpV4Pool = "198.18.0.0/16",
                     fakeIpV6Pool = "fc00::/18",
                     strategy = "prefer_ipv4",
                     hosts = mapOf("router.lan" to "192.168.1.1"),
                 ),
-                rawKdl = "",
             ),
-            ruleSetAssets = listOf(RuleSetAsset(tag = "cn", sourceType = "local", format = "nxmm", path = "cn.nxmm")),
-            fullTemplate = FullTemplateConfig(enabled = false, templateKdl = "", appendProxiesOnly = true, proxyDetour = "proxy"),
+            ruleSets = listOf(RuleSetAsset(tag = "cn", sourceType = "local", format = "nxmm", path = "cn.nxmm")),
+            rawConfigs = listOf(RawConfigItem(id = "raw_1", name = "Corp", untrusted = true, overrideDns = true, kdl = "schema-version 1\n")),
         )
 
         val encoded = WorkspaceJsonCodec.encode(doc)
-        // Strict Layer 1 portability: zero host/per-app/telemetry/allowInsecure fields
         assertFalse(encoded.contains("per_app_mode"))
         assertFalse(encoded.contains("mixed_listen"))
         assertFalse(encoded.contains("allowInsecure"))
         assertFalse(encoded.contains("unread_unexpected_crash"))
-        assertTrue(encoded.contains("\"strategy\": \"prefer_ipv4\""))
-        assertTrue(encoded.contains("\"fake_ip_v4_pool\": \"198.18.0.0/16\""))
-        assertTrue(encoded.contains("\"fake_ip_v6_pool\": \"fc00::/18\""))
+        assertTrue(encoded.contains("\"schema_version\": 2"))
+        assertTrue(encoded.contains("\"interrupt_exist_connections\": true"))
+        assertTrue(encoded.contains("\"ech_query_server_name\": \"cloudflare-ech.com\""))
+        assertTrue(encoded.contains("\"max_early_data\": 2048"))
         assertTrue(encoded.contains("\"router.lan\": \"192.168.1.1\""))
 
         val decoded = WorkspaceJsonCodec.decode(encoded)
@@ -147,19 +158,14 @@ class WorkspaceStoreTest {
     }
 
     @Test
-    fun vlessRealityVisionTransportNormalizesTcpToEmptyAndStringHostsDecodes() {
-        val uri = "vless://11111111-1111-1111-1111-111111111111@edge.example.com:443?type=tcp&security=reality&sni=www.microsoft.com&fp=chrome&pbk=abc123&sid=0102&flow=xtls-rprx-vision#VLESS-Reality"
-        val parsed = ShareLinkParser.parse(uri).getOrThrow()
-        val item = WorkspaceDefaults.fromParsedOutbound("n-reality", parsed)
-        assertEquals("", item.node?.transport?.type)
-        assertEquals("xtls-rprx-vision", item.node?.flow)
-        assertEquals("abc123", item.node?.tls?.realityPublicKey)
-
-        val canonicalJson = """
+    fun transparentV1JsonUpgradePreservesRevisionAndRejectsFutureSchemaVersion() {
+        val v1Json = """
             {
               "schema_version": 1,
+              "revision": 11,
               "profiles": [{
                 "id": "p1",
+                "remarks": "HK-Reality",
                 "kind": "node",
                 "node": {
                   "protocol": "vless",
@@ -174,119 +180,62 @@ class WorkspaceStoreTest {
               }
             }
         """.trimIndent()
-        val decoded = WorkspaceJsonCodec.decode(canonicalJson)
-        assertEquals("", decoded.profiles.first().node?.transport?.type)
+        val decoded = WorkspaceJsonCodec.decode(v1Json)
+        assertEquals(2, decoded.schemaVersion)
+        assertEquals(11L, decoded.revision)
+        assertEquals(1, decoded.outbounds.size)
+        assertEquals("", decoded.outbounds.first().node.transport.type)
         assertEquals("192.168.1.50", decoded.dns.simple.hosts["nas.lan"])
+        assertTrue(decoded.groups.any { it.id == WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID && it.tag == "proxy" })
+
+        val uri = "vless://11111111-1111-1111-1111-111111111111@edge.example.com:443?type=tcp&security=reality&sni=www.microsoft.com&fp=chrome&pbk=abc123&sid=0102&flow=xtls-rprx-vision#VLESS-Reality"
+        val item = WorkspaceDefaults.fromParsedOutbound("n-reality", ShareLinkParser.parse(uri).getOrThrow())
+        assertEquals("", item.node.transport.type)
+        assertEquals("xtls-rprx-vision", item.node.flow)
+        assertEquals("abc123", item.node.tls.realityPublicKey)
+
+        // Fail-closed on unsupported schema_version > 2 or <= 0
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceJsonCodec.decode("""{"schema_version": 3}""")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceJsonCodec.decode("""{"schema_version": 0}""")
+        }
     }
 
     @Test
-    fun storeInitializesDefaultInSqliteAndWrites0600CoreInput() {
+    fun storeInitializesV2InSqliteAndWrites0600CoreInput() {
         val dir = Files.createTempDirectory("nexus-ws-test").toFile()
         try {
             val db = NexusClientDatabase.inMemory(File(dir, NexusClientSchema.DEFAULT_DB_NAME))
             val store = WorkspaceStore(dir, db)
             val initial = store.loadOrInit()
+            assertEquals(2, initial.schemaVersion)
             assertEquals(1L, initial.revision)
-            assertTrue(initial.profiles.isEmpty())
-            assertTrue(initial.routingProfiles.isNotEmpty())
+            assertTrue(initial.outbounds.isEmpty())
+            assertTrue(initial.groups.any { it.id == WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID })
+            assertTrue(initial.routingSchemes.isNotEmpty())
 
             val withNodes = store.save(
                 initial.copy(
-                    profiles = listOf(
-                        ProfileItem(id = "n-tokyo", remarks = "Tokyo-Core", kind = ProfileKind.NODE, node = NodeConfig(protocol = "vless", server = "jp.example.com", port = 443)),
-                        ProfileItem(id = "fk-hk", remarks = "HK-Gaming", kind = ProfileKind.FULL_CUSTOM_KDL, fullCustomKdl = "schema-version 1\nrole \"client\"\n"),
+                    outbounds = listOf(
+                        WorkspaceOutbound(id = "n-tokyo", name = "Tokyo-Core", node = NodeConfig(protocol = "vless", server = "jp.example.com", port = 443)),
+                        WorkspaceOutbound(id = "n-hk", name = "HK-Gaming", node = NodeConfig(protocol = "trojan", server = "hk.example.com", port = 443)),
                     ),
                 ),
             )
             assertEquals(2L, withNodes.revision)
-            assertEquals(2, store.loadOrInit().profiles.size)
+            assertEquals(2, store.loadOrInit().outbounds.size)
 
-            val trimmed = store.save(withNodes.copy(profiles = withNodes.profiles.take(1)))
+            val trimmed = store.save(withNodes.copy(outbounds = withNodes.outbounds.take(1)))
             assertEquals(3L, trimmed.revision)
-            assertEquals(1, store.loadOrInit().profiles.size)
+            assertEquals(1, store.loadOrInit().outbounds.size)
 
-            // On-demand Core input file is written 0600
             val coreInput = store.writeCoreInputFile(File(dir, "compose-ws.json"))
             val perms = Files.getPosixFilePermissions(coreInput.toPath())
             assertEquals(PosixFilePermissions.fromString("rw-------"), perms)
         } finally {
             dir.deleteRecursively()
         }
-    }
-
-    @Test
-    fun advancedWorkspaceFieldsRoundTripWithCanonicalSnakeCaseKeys() {
-        val doc = WorkspaceDocument(
-            profiles = listOf(
-                ProfileItem(
-                    id = "n-adv",
-                    remarks = "Edge-Node",
-                    kind = ProfileKind.NODE,
-                    node = NodeConfig(
-                        protocol = "vless",
-                        server = "edge.example.com",
-                        port = 443,
-                        tls = NodeTlsConfig(
-                            enabled = true,
-                            sni = "cdn.example.com",
-                            echMode = "dns",
-                            echQueryServerName = "cloudflare-ech.com",
-                            fragment = true,
-                            recordFragment = true,
-                        ),
-                        transport = NodeTransportConfig(
-                            type = "ws",
-                            path = "/ws",
-                            maxEarlyData = 2048,
-                            earlyDataHeaderName = "Sec-WebSocket-Protocol",
-                            grpcIdleTimeoutMs = 30_000,
-                            grpcPingTimeoutMs = 15_000,
-                            grpcPermitWithoutStream = true,
-                        ),
-                        multiplex = NodeMultiplexConfig(
-                            enabled = true,
-                            protocol = "h2mux",
-                            maxConnections = 4,
-                            padding = true,
-                        ),
-                    ),
-                ),
-                ProfileItem(
-                    id = "g-adv",
-                    remarks = "Group-Cut",
-                    kind = ProfileKind.POLICY_GROUP,
-                    policyGroup = PolicyGroupConfig(
-                        strategy = "url-test",
-                        memberIds = listOf("n-adv"),
-                        interruptExistConnections = true,
-                    ),
-                ),
-            ),
-            routingProfiles = listOf(
-                RoutingProfileItem(
-                    id = "rp-adv",
-                    name = "Smart",
-                    isActive = true,
-                    autoDetectInterface = true,
-                    findProcess = true,
-                ),
-            ),
-        )
-        val encoded = WorkspaceJsonCodec.encode(doc)
-        assertTrue(encoded.contains("\"interrupt_exist_connections\": true"))
-        assertTrue(encoded.contains("\"auto_detect_interface\": true"))
-        assertTrue(encoded.contains("\"find_process\": true"))
-        assertTrue(encoded.contains("\"fragment\": true"))
-        assertTrue(encoded.contains("\"record_fragment\": true"))
-        assertTrue(encoded.contains("\"ech_query_server_name\": \"cloudflare-ech.com\""))
-        assertTrue(encoded.contains("\"max_early_data\": 2048"))
-        assertTrue(encoded.contains("\"early_data_header_name\": \"Sec-WebSocket-Protocol\""))
-        assertTrue(encoded.contains("\"grpc_idle_timeout_ms\": 30000"))
-        assertTrue(encoded.contains("\"grpc_ping_timeout_ms\": 15000"))
-        assertTrue(encoded.contains("\"grpc_permit_without_stream\": true"))
-        assertTrue(encoded.contains("\"protocol\": \"h2mux\""))
-
-        val decoded = WorkspaceJsonCodec.decode(encoded)
-        assertEquals(doc, decoded)
     }
 }

@@ -15,6 +15,7 @@ data class RuleExplainSummary(
 data class QuickNodeMatch(
     val groupTag: String,
     val member: OutboundMemberSnapshot,
+    val groupLabel: String = groupTag,
 )
 
 private val IPV4_REGEX = Regex("^(\\d{1,3}\\.){3}\\d{1,3}$")
@@ -176,14 +177,14 @@ fun filterCommandNodes(
     val out = ArrayList<QuickNodeMatch>(limit)
     if (q.isEmpty()) {
         val primary = groups.first()
-        primary.members.take(6).forEach { out.add(QuickNodeMatch(primary.tag, it)) }
+        primary.members.take(6).forEach { out.add(QuickNodeMatch(primary.tag, it, primary.label)) }
         return out
     }
     for (group in groups) {
-        val groupHit = group.tag.lowercase().contains(q)
+        val groupHit = group.tag.lowercase().contains(q) || group.label.lowercase().contains(q)
         for (member in group.members) {
-            if (groupHit || member.name.lowercase().contains(q)) {
-                out.add(QuickNodeMatch(group.tag, member))
+            if (groupHit || member.name.lowercase().contains(q) || member.label.lowercase().contains(q)) {
+                out.add(QuickNodeMatch(group.tag, member, group.label))
                 if (out.size >= limit) return out
             }
         }

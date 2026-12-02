@@ -8,8 +8,11 @@ data class LiveRuleSnapshot(
     val type: String,
     val action: String,
     val target: String,
+    val targetDisplayName: String = "",
     val summary: String,
-)
+) {
+    val targetLabel: String get() = targetDisplayName.ifBlank { target }
+}
 
 data class DnsAnswerRecord(
     val name: String,
@@ -131,6 +134,7 @@ object ControlToolsJsonParser {
                         type = obj.optString("type", ""),
                         action = obj.optString("action", ""),
                         target = obj.optString("target", ""),
+                        targetDisplayName = obj.optString("target_display_name", ""),
                         summary = obj.optString("summary", ""),
                     ),
                 )

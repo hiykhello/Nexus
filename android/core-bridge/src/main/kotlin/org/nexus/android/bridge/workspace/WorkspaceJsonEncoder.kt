@@ -4,8 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Layer 1 portable `workspace.json` JSON encoder.
- * Emits ONLY portable Layer 1 keys (zero host ports, zero per-app OS keys, zero telemetry).
+ * Layer 1 portable Workspace v2 `workspace.json` encoder (1:1 with Core `workspace_types.cppm`).
+ * Emits ONLY portable Layer 1 keys (zero host ports, zero per-app OS keys, zero sync secrets).
  */
 internal object WorkspaceJsonEncoder {
     fun encode(doc: WorkspaceDocument, indentSpaces: Int = 2): String {
@@ -13,30 +13,75 @@ internal object WorkspaceJsonEncoder {
         root.put("schema_version", WorkspaceDocument.SCHEMA_VERSION)
         root.put("revision", doc.revision)
         root.put("updated_at_ms", doc.updatedAtMs)
-        root.put("profiles", JSONArray().apply { doc.profiles.forEach { put(encodeProfile(it)) } })
+        root.put("active_config_mode", doc.activeConfigMode.ifBlank { WorkspaceDocument.CONFIG_MODE_WORKSPACE })
+        root.put("active_routing_scheme_id", doc.activeRoutingSchemeId.ifBlank { doc.activeRoutingScheme().id })
+        root.put("outbounds", JSONArray().apply { doc.outbounds.forEach { put(encodeOutbound(it)) } })
+        root.put("groups", JSONArray().apply { doc.groups.forEach { put(encodeGroup(it)) } })
         root.put("subscriptions", JSONArray().apply { doc.subscriptions.forEach { put(encodeSubscription(it)) } })
-        root.put("routing_profiles", JSONArray().apply { doc.routingProfiles.forEach { put(encodeRoutingProfile(it)) } })
+        root.put("routing_schemes", JSONArray().apply { doc.routingSchemes.forEach { put(encodeRoutingScheme(it)) } })
         root.put("dns", encodeDns(doc.dns))
-        root.put("rule_set_assets", JSONArray().apply { doc.ruleSetAssets.forEach { put(encodeRuleSetAsset(it)) } })
-        root.put("full_template", encodeFullTemplate(doc.fullTemplate))
+        root.put("rule_sets", JSONArray().apply { doc.ruleSets.forEach { put(encodeRuleSetAsset(it)) } })
+        root.put("raw_configs", JSONArray().apply { doc.rawConfigs.forEach { put(encodeRawConfig(it)) } })
         return if (indentSpaces > 0) root.toString(indentSpaces) + "\n" else root.toString()
     }
 
-    fun encodeProfile(p: ProfileItem): JSONObject = JSONObject().apply {
-        put("id", p.id)
-        put("remarks", p.remarks)
-        put("subscription_id", p.subscriptionId)
-        put("is_from_sub", p.isFromSub)
-        put("kind", p.kind.wire)
-        p.node?.let { put("node", encodeNode(it)) }
-        if (p.customOutboundKdl.isNotEmpty() || p.kind == ProfileKind.CUSTOM_OUTBOUND) {
-            put("custom_outbound_kdl", p.customOutboundKdl)
-        }
-        p.policyGroup?.let { put("policy_group", encodePolicyGroup(it)) }
-        p.proxyChain?.let { put("proxy_chain", JSONObject().put("hop_ids", toJsonStringArray(it.hopIds))) }
-        if (p.fullCustomKdl.isNotEmpty() || p.kind == ProfileKind.FULL_CUSTOM_KDL) {
-            put("full_custom_kdl", p.fullCustomKdl)
-        }
+    fun encodeOutbound(ob: WorkspaceOutbound): JSONObject = JSONObject().apply {
+        put("id", ob.id)
+        put("tag", ob.tag.ifBlank { WorkspaceTags.makeCollisionFreeTag("ob_", ob.id) })
+        put("name", ob.name)
+        put("subscription_id", ob.subscriptionId)
+        put("kind", ob.kind.wire)
+        put("node", encodeNode(ob.node))
+        put("custom_kdl", ob.customKdl)
+        put("detour_target", ob.detourTarget)
+        put("detour_broken", ob.detourBroken)
+        put("pinned", ob.pinned)
+        put("sort_order", ob.sortOrder)
+    }
+
+    fun encodeGroup(g: WorkspaceGroup): JSONObject = JSONObject().apply {
+        put("id", g.id)
+        put(
+            "tag",
+            if (g.id == WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID) {
+                WorkspaceDefaults.CANONICAL_PROXY_GROUP_TAG
+            } else {
+                g.tag.ifBlank { WorkspaceTags.makeCollisionFreeTag("grp_", g.id) }
+            },
+        )
+        put("name", g.name)
+        put("source_name", g.sourceName)
+        put("mode", g.mode)
+        put("subscription_id", g.subscriptionId)
+        put("static_members", toJsonStringArray(g.staticMembers))
+        put(
+            "filters",
+            JSONArray().apply {
+                g.filters.forEach { f ->
+                    put(
+                        JSONObject().apply {
+                            put("subscription_id", f.subscriptionId)
+                            put("include_regex", f.includeRegex)
+                            put("exclude_regex", f.excludeRegex)
+                        },
+                    )
+                }
+            },
+        )
+        put(
+            "probe",
+            JSONObject().apply {
+                put("url", g.probe.url)
+                put("interval_ms", g.probe.intervalMs)
+                put("timeout_ms", g.probe.timeoutMs)
+                put("tolerance_ms", g.probe.toleranceMs)
+                put("concurrency", g.probe.concurrency)
+                put("idle_timeout_ms", g.probe.idleTimeoutMs)
+            },
+        )
+        put("interrupt_exist_connections", g.interruptExistConnections)
+        put("selected_target", g.selectedTarget)
+        put("sort_order", g.sortOrder)
     }
 
     private fun encodeNode(n: NodeConfig): JSONObject = JSONObject().apply {
@@ -110,32 +155,21 @@ internal object WorkspaceJsonEncoder {
         put("ssh_host_key_sha256", toJsonStringArray(e.sshHostKeySha256))
     }
 
-    private fun encodePolicyGroup(g: PolicyGroupConfig): JSONObject = JSONObject().apply {
-        put("strategy", g.strategy)
-        put("member_ids", toJsonStringArray(g.memberIds))
-        put("dynamic_sub_id", g.dynamicSubId)
-        put("include_regex", g.includeRegex)
-        put("exclude_regex", g.excludeRegex)
-        put("probe_url", g.probeUrl)
-        put("probe_interval_ms", g.probeIntervalMs)
-        put("tolerance_ms", g.toleranceMs)
-        if (g.interruptExistConnections) put("interrupt_exist_connections", true)
-    }
-
     fun encodeSubscription(s: SubscriptionItem): JSONObject = JSONObject().apply {
         put("id", s.id)
-        put("remarks", s.remarks)
+        put("name", s.name)
+        put("kind", s.kind.wire)
+        put("full_config_mode", s.fullConfigMode.wire)
+        put("default_detour_target", s.defaultDetourTarget)
+        put("default_detour_broken", s.defaultDetourBroken)
+        put("include_regex", s.includeRegex)
+        put("exclude_regex", s.excludeRegex)
         put("url", s.url)
         put("more_urls", toJsonStringArray(s.moreUrls))
         put("enabled", s.enabled)
         put("auto_update_minutes", s.autoUpdateMinutes)
         put("user_agent", s.userAgent)
         put("request_headers", toJsonStringMap(s.requestHeaders))
-        put("include_regex", s.includeRegex)
-        put("exclude_regex", s.excludeRegex)
-        put("prev_profile_id", s.prevProfileId)
-        put("next_profile_id", s.nextProfileId)
-        put("updated_at_ms", s.updatedAtMs)
         put("usage", JSONObject().apply {
             put("upload_bytes", s.usage.uploadBytes)
             put("download_bytes", s.usage.downloadBytes)
@@ -145,17 +179,16 @@ internal object WorkspaceJsonEncoder {
             put("web_page_url", s.usage.webPageUrl)
             put("support_url", s.usage.supportUrl)
         })
+        put("updated_at_ms", s.updatedAtMs)
     }
 
-    fun encodeRoutingProfile(rp: RoutingProfileItem): JSONObject = JSONObject().apply {
-        put("id", rp.id)
-        put("name", rp.name)
-        put("is_active", rp.isActive)
-        put("domain_strategy", rp.domainStrategy)
-        put("default_outbound", rp.defaultOutbound)
-        if (rp.autoDetectInterface) put("auto_detect_interface", true)
-        if (rp.findProcess) put("find_process", true)
-        put("rules", JSONArray().apply { rp.rules.forEach { put(encodeRoutingRule(it)) } })
+    fun encodeRoutingScheme(sc: RoutingSchemeItem): JSONObject = JSONObject().apply {
+        put("id", sc.id)
+        put("name", sc.name)
+        put("source_subscription_id", sc.sourceSubscriptionId)
+        put("domain_strategy", sc.domainStrategy)
+        put("default_target", sc.defaultTarget)
+        put("rules", JSONArray().apply { sc.rules.forEach { put(encodeRoutingRule(it)) } })
     }
 
     private fun encodeRoutingRule(r: RoutingRuleItem): JSONObject = JSONObject().apply {
@@ -163,12 +196,15 @@ internal object WorkspaceJsonEncoder {
         put("enabled", r.enabled)
         put("locked", r.locked)
         put("scope", r.scope)
-        put("target_type", r.targetType)
-        put("target_profile_id", r.targetProfileId)
+        put("target", r.target)
+        put("target_missing", r.targetMissing)
+        put("invert", r.invert)
         put("domains", toJsonStringArray(r.domains))
         put("ips", toJsonStringArray(r.ips))
         put("rule_sets", toJsonStringArray(r.ruleSets))
         put("ports", toJsonStringArray(r.ports))
+        put("source_ips", toJsonStringArray(r.sourceIps))
+        put("source_ports", toJsonStringArray(r.sourcePorts))
         put("networks", toJsonStringArray(r.networks))
         put("protocols", toJsonStringArray(r.protocols))
         put("desktop_process", toJsonStringArray(r.desktopProcess))
@@ -183,12 +219,26 @@ internal object WorkspaceJsonEncoder {
             put("bootstrap_dns", s.bootstrapDns)
             put("direct_dns", toJsonStringArray(s.directDns))
             put("remote_dns", toJsonStringArray(s.remoteDns))
-            put("parallel_query", s.parallelQuery)
-            put("direct_expected_rule_sets", toJsonStringArray(s.directExpectedRuleSets))
+            put("remote_detour_target", s.remoteDetourTarget)
+            put(
+                "custom_servers",
+                JSONArray().apply {
+                    s.customServers.forEach { cs ->
+                        put(
+                            JSONObject().apply {
+                                put("tag", cs.tag)
+                                put("address", cs.address)
+                                put("detour_target", cs.detourTarget)
+                                put("domains", toJsonStringArray(cs.domains))
+                                put("rule_sets", toJsonStringArray(cs.ruleSets))
+                            },
+                        )
+                    }
+                },
+            )
             put("fake_ip_enabled", s.fakeIpEnabled)
             put("fake_ip_v4_pool", s.fakeIpV4Pool)
             put("fake_ip_v6_pool", s.fakeIpV6Pool)
-            put("fake_ip_global", s.fakeIpGlobal)
             put("block_aaaa", s.blockAaaa)
             put("block_svcb_https", s.blockSvcbHttps)
             put("serve_stale_seconds", s.serveStaleSeconds)
@@ -206,14 +256,18 @@ internal object WorkspaceJsonEncoder {
         put("path", a.path)
         put("url", a.url)
         put("sha256", a.sha256)
+        put("download_detour", a.downloadDetour)
+        put("source_subscription_id", a.sourceSubscriptionId)
         put("update_interval_ms", a.updateIntervalMs)
     }
 
-    fun encodeFullTemplate(ft: FullTemplateConfig): JSONObject = JSONObject().apply {
-        put("enabled", ft.enabled)
-        put("template_kdl", ft.templateKdl)
-        put("append_proxies_only", ft.appendProxiesOnly)
-        put("proxy_detour", ft.proxyDetour)
+    fun encodeRawConfig(rc: RawConfigItem): JSONObject = JSONObject().apply {
+        put("id", rc.id)
+        put("name", rc.name)
+        put("subscription_id", rc.subscriptionId)
+        put("untrusted", rc.untrusted)
+        put("override_dns", rc.overrideDns)
+        put("kdl", rc.kdl)
     }
 
     fun toJsonStringArray(items: List<String>): JSONArray = JSONArray().apply { items.forEach { put(it) } }

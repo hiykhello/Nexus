@@ -43,6 +43,7 @@ sealed interface SyncOutcome {
         val deviceLabel: String = "",
         val envelopeJson: String = "",
         val backupFile: File? = null,
+        val usedLegacyV1Fallback: Boolean = false,
     ) : SyncOutcome
 
     data class Conflict(
@@ -58,9 +59,12 @@ sealed interface SyncOutcome {
 }
 
 /**
- * E2EE WebDAV Sync HTTP client (`MKCOL`/`HEAD`/`GET`/`PUT`, Basic Auth, strict HTTPS except
+ * E2EE WebDAV v2 Sync HTTP client (`MKCOL`/`HEAD`/`GET`/`PUT`, Basic Auth, strict HTTPS except
  * loopback HTTP for tests, ETag + revision conflict detection, `If-Match` conditional upload,
- * and pre-pull `0600` timestamped local backup).
+ * pre-pull `0600` backup):
+ * - Writes `nexus-workspace-v2.enc`
+ * - Reads `nexus-workspace-v2.enc`, falling back once to `nexus-workspace-v1.enc` on 404
+ *   (leaving `nexus-workspace-v1.enc` untouched on the server).
  */
 class WebDavSyncClient {
     suspend fun pushEnvelope(
@@ -71,14 +75,13 @@ class WebDavSyncClient {
         forceOverwrite: Boolean = false,
     ): SyncOutcome = withContext(Dispatchers.IO) {
         val target = resolveEnvelopeUrl(config.baseUrl)
-            ?: return@withContext SyncOutcome.Error("仅支持 HTTPS WebDAV 地址（或本机回环调试地址）")
+            ?: return@withContext SyncOutcome.Error("需使用 HTTPS 地址")
         val auth = buildBasicAuth(config.username, config.password)
 
-        // Ensure parent collection exists before upload; abort fast on TLS errors.
         resolveCollectionUrl(config.baseUrl)?.let { colUrl ->
             val mkErr = runCatching { sendMkcol(colUrl, auth, config.timeoutMs) }.exceptionOrNull()
             if (mkErr is SSLException) {
-                return@withContext SyncOutcome.Error("WebDAV TLS 校验失败: ${mkErr.message ?: mkErr.javaClass.simpleName}")
+                return@withContext SyncOutcome.Error("TLS 校验失败: ${mkErr.message ?: mkErr.javaClass.simpleName}")
             }
         }
 
@@ -95,7 +98,7 @@ class WebDavSyncClient {
                             remoteDevice = m.deviceLabel,
                             remoteEtag = m.etag,
                             remoteUpdatedAtMs = m.updatedAtMs,
-                            message = "远端快照已更新（rev ${m.revision}，设备 ${m.deviceLabel.ifBlank { "未知" }}）",
+                            message = "远端冲突 · rev ${m.revision}",
                         )
                     }
                 }
@@ -143,17 +146,17 @@ class WebDavSyncClient {
                             remoteDevice = latest?.deviceLabel.orEmpty(),
                             remoteEtag = latest?.etag.orEmpty(),
                             remoteUpdatedAtMs = latest?.updatedAtMs ?: 0L,
-                            message = "远端快照发生并发修改 (HTTP 412)",
+                            message = "远端并发冲突 (412)",
                         )
                     }
-                    code == 401 || code == 403 -> SyncOutcome.Error("WebDAV 认证失败 (HTTP $code)")
-                    else -> SyncOutcome.Error("WebDAV 上传失败 (HTTP $code)")
+                    code == 401 || code == 403 -> SyncOutcome.Error("认证失败 ($code)")
+                    else -> SyncOutcome.Error("上传失败 ($code)")
                 }
             } finally {
                 conn.disconnect()
             }
         }.getOrElse { err ->
-            SyncOutcome.Error("WebDAV 上传异常: ${err.message ?: err.javaClass.simpleName}")
+            SyncOutcome.Error("上传异常: ${err.message ?: err.javaClass.simpleName}")
         }
     }
 
@@ -166,17 +169,32 @@ class WebDavSyncClient {
         backupDir: File? = null,
         forceOverwrite: Boolean = false,
     ): SyncOutcome = withContext(Dispatchers.IO) {
-        val target = resolveEnvelopeUrl(config.baseUrl)
-            ?: return@withContext SyncOutcome.Error("仅支持 HTTPS WebDAV 地址（或本机回环调试地址）")
+        val targetV2 = resolveEnvelopeUrl(config.baseUrl)
+            ?: return@withContext SyncOutcome.Error("需使用 HTTPS 地址")
         val auth = buildBasicAuth(config.username, config.password)
 
-        when (val probe = fetchRemoteMeta(target, auth, config.timeoutMs, fetchBody = true)) {
-            is ProbeResult.NotFound -> SyncOutcome.NotFound("远端尚无加密同步快照")
-            is ProbeResult.Failed -> SyncOutcome.Error(probe.message)
+        var usedFallback = false
+        var probe = fetchRemoteMeta(targetV2, auth, config.timeoutMs, fetchBody = true)
+        if (probe is ProbeResult.NotFound) {
+            val fallbackV1 = resolveLegacyV1FallbackUrl(config.baseUrl)
+            if (fallbackV1 != null) {
+                val v1Probe = fetchRemoteMeta(fallbackV1, auth, config.timeoutMs, fetchBody = true)
+                if (v1Probe is ProbeResult.Found) {
+                    probe = v1Probe
+                    usedFallback = true
+                } else if (v1Probe is ProbeResult.Failed) {
+                    probe = v1Probe
+                }
+            }
+        }
+
+        when (val result = probe) {
+            is ProbeResult.NotFound -> SyncOutcome.NotFound("远端无快照")
+            is ProbeResult.Failed -> SyncOutcome.Error(result.message)
             is ProbeResult.Found -> {
-                val m = probe.meta
+                val m = result.meta
                 if (m.format != ENVELOPE_FORMAT) {
-                    return@withContext SyncOutcome.Error("远端快照格式无效: ${m.format.ifBlank { "unknown" }}")
+                    return@withContext SyncOutcome.Error("快照格式无效: ${m.format.ifBlank { "unknown" }}")
                 }
                 val localAhead = localRevision > m.revision && localRevision > 0L
                 val divergedAfterSync = lastSyncedRevision > 0L &&
@@ -185,9 +203,9 @@ class WebDavSyncClient {
                 val unsyncedEqualConflict = lastSyncedRevision == 0L && localRevision > 1L && localRevision == m.revision
                 if (!forceOverwrite && (localAhead || divergedAfterSync || unsyncedEqualConflict)) {
                     val conflictMsg = when {
-                        divergedAfterSync -> "本地 (rev $localRevision) 与远端 (rev ${m.revision}) 均已修改，发生分叉冲突"
-                        unsyncedEqualConflict -> "本地与远端均存在独立修改 (rev ${m.revision})"
-                        else -> "本地版本 (rev $localRevision) 新于远端版本 (rev ${m.revision})"
+                        divergedAfterSync -> "分叉冲突 · rev $localRevision / ${m.revision}"
+                        unsyncedEqualConflict -> "版本冲突 · rev ${m.revision}"
+                        else -> "本地较新 · rev $localRevision > ${m.revision}"
                     }
                     return@withContext SyncOutcome.Conflict(
                         remoteRevision = m.revision,
@@ -201,10 +219,11 @@ class WebDavSyncClient {
                 SyncOutcome.Success(
                     revision = m.revision,
                     updatedAtMs = m.updatedAtMs,
-                    etag = m.etag,
+                    etag = if (usedFallback) "" else m.etag,
                     deviceLabel = m.deviceLabel,
                     envelopeJson = m.body,
                     backupFile = backup,
+                    usedLegacyV1Fallback = usedFallback,
                 )
             }
         }
@@ -224,20 +243,20 @@ class WebDavSyncClient {
                 val etag = conn.getHeaderField("ETag")?.trim().orEmpty()
                 when {
                     code == 404 -> ProbeResult.NotFound
-                    code == 401 || code == 403 -> ProbeResult.Failed("WebDAV 认证失败 (HTTP $code)")
+                    code == 401 || code == 403 -> ProbeResult.Failed("认证失败 ($code)")
                     code in 200..299 -> {
                         val body = if (fetchBody) {
                             conn.inputStream.use { String(SecretFileIO.readBoundedBytes(it, MAX_ENVELOPE_BYTES), Charsets.UTF_8) }
                         } else ""
                         ProbeResult.Found(parseEnvelopeMeta(body, etag))
                     }
-                    else -> ProbeResult.Failed("WebDAV 读取失败 (HTTP $code)")
+                    else -> ProbeResult.Failed("读取失败 ($code)")
                 }
             } finally {
                 conn.disconnect()
             }
         }.getOrElse { err ->
-            ProbeResult.Failed("WebDAV 连接失败: ${err.message ?: err.javaClass.simpleName}")
+            ProbeResult.Failed("连接失败: ${err.message ?: err.javaClass.simpleName}")
         }
 
     private fun openConn(url: URL, method: String, auth: String?, timeoutMs: Int): HttpURLConnection =
@@ -247,7 +266,7 @@ class WebDavSyncClient {
             readTimeout = timeoutMs
             instanceFollowRedirects = false
             useCaches = false
-            setRequestProperty("User-Agent", "Nexus-Android/1.0")
+            setRequestProperty("User-Agent", "Nexus-Android/2.0")
             if (!auth.isNullOrEmpty()) setRequestProperty("Authorization", auth)
         }
 
@@ -285,7 +304,7 @@ class WebDavSyncClient {
             val req = buildString {
                 append("MKCOL ").append(path).append(" HTTP/1.1\r\n")
                 append("Host: ").append(hostHeader).append("\r\n")
-                append("User-Agent: Nexus-Android/1.0\r\n")
+                append("User-Agent: Nexus-Android/2.0\r\n")
                 if (!auth.isNullOrEmpty()) append("Authorization: ").append(auth).append("\r\n")
                 append("Content-Length: 0\r\n")
                 append("Connection: close\r\n\r\n")
@@ -298,10 +317,12 @@ class WebDavSyncClient {
     }
 
     companion object {
-        const val ENVELOPE_FILENAME = "nexus-workspace-v1.enc"
+        const val ENVELOPE_FILENAME_V2 = "nexus-workspace-v2.enc"
+        const val ENVELOPE_FILENAME_V1 = "nexus-workspace-v1.enc"
+        const val ENVELOPE_FILENAME = ENVELOPE_FILENAME_V2
         const val ENVELOPE_FORMAT = "nexus-sync-v1"
         const val MAX_PRE_PULL_BACKUPS = 5
-        private const val MAX_ENVELOPE_BYTES = 4 * 1024 * 1024
+        private const val MAX_ENVELOPE_BYTES = 16 * 1024 * 1024
         private val backupSeq = AtomicLong(0L)
 
         fun validateWebDavUrl(raw: String): URL? {
@@ -314,14 +335,21 @@ class WebDavSyncClient {
             return if (proto == "https" || (proto == "http" && loopback)) parsed else null
         }
 
-        fun resolveEnvelopeUrl(rawBase: String): URL? {
+        fun resolveEnvelopeUrl(rawBase: String, filename: String = ENVELOPE_FILENAME_V2): URL? {
             val base = validateWebDavUrl(rawBase) ?: return null
             val path = base.path.orEmpty()
             if (path.endsWith(".enc", ignoreCase = true)) return base
-            val nextPath = path.trimEnd('/') + "/$ENVELOPE_FILENAME"
+            val nextPath = path.trimEnd('/') + "/$filename"
             val filePart = if (base.query.isNullOrEmpty()) nextPath else "$nextPath?${base.query}"
             val resolved = runCatching { URL(base.protocol, base.host, base.port, filePart) }.getOrNull() ?: return null
             return validateWebDavUrl(resolved.toExternalForm())
+        }
+
+        fun resolveLegacyV1FallbackUrl(rawBase: String): URL? {
+            val base = validateWebDavUrl(rawBase) ?: return null
+            val path = base.path.orEmpty()
+            if (path.endsWith(".enc", ignoreCase = true)) return null
+            return resolveEnvelopeUrl(rawBase, ENVELOPE_FILENAME_V1)
         }
 
         fun resolveCollectionUrl(rawBase: String): URL? {

@@ -4,149 +4,165 @@ import java.io.File
 
 data class ReplacementResult(
     val workspace: WorkspaceDocument,
-    val activeProfileId: String,
     val matchedCount: Int,
     val addedCount: Int,
     val removedIds: List<String>,
-    val orphanedChainRefs: List<String>,
+    val brokenDetourIds: List<String>,
     val abortedEmpty: Boolean = false,
 )
 
 /**
- * 5-tier identity-preserving subscription replacement + fail-closed orphan GC:
- * - Never wipes existing subscription nodes when incoming list is empty (fail-closed).
- * - Preserves all manual profiles, other subscriptions' nodes, user PolicyGroups, and ProxyChains.
- * - Reuses matched profile IDs across refreshes so active selection, routing targets, chains, and
- *   telemetry remain stable.
- * - Reports broken ProxyChain hop references without silently mutating/shortening chains.
+ * Fallback 5-tier identity-preserving subscription replacement (used when Core CLI
+ * `workspace refresh-subscription` is unavailable in unit tests) + prev-gen-safe orphan secret GC.
  */
 object ProfileReplacement {
-    fun replaceSubscriptionNodes(
+    fun replaceSubscriptionOutbounds(
         workspace: WorkspaceDocument,
         subscriptionId: String,
-        incomingNodes: List<ProfileItem>,
-        activeProfileId: String = "",
+        incomingOutbounds: List<WorkspaceOutbound>,
     ): ReplacementResult {
-        if (incomingNodes.isEmpty()) {
+        if (incomingOutbounds.isEmpty()) {
             return ReplacementResult(
                 workspace = workspace,
-                activeProfileId = activeProfileId,
                 matchedCount = 0,
                 addedCount = 0,
                 removedIds = emptyList(),
-                orphanedChainRefs = findOrphanedChainRefs(workspace),
+                brokenDetourIds = findBrokenDetourRefs(workspace),
                 abortedEmpty = true,
             )
         }
 
-        val existingForSub = workspace.profiles.filter {
-            it.isFromSub && it.subscriptionId == subscriptionId && it.kind == ProfileKind.NODE
+        val sub = workspace.subscriptions.firstOrNull { it.id == subscriptionId }
+        val existingForSub = workspace.outbounds.filter {
+            it.subscriptionId == subscriptionId && it.kind == OutboundKind.PROTOCOL
         }
-        val preservedOthers = workspace.profiles.filterNot {
-            it.isFromSub && it.subscriptionId == subscriptionId && it.kind == ProfileKind.NODE
+        val preservedOthers = workspace.outbounds.filterNot {
+            it.subscriptionId == subscriptionId && it.kind == OutboundKind.PROTOCOL
         }
 
         val remainingExisting = existingForSub.toMutableList()
         val usedIds = preservedOthers.map { it.id }.toMutableSet()
-        val candidates = incomingNodes.map {
-            it.copy(subscriptionId = subscriptionId, isFromSub = true, kind = ProfileKind.NODE)
+        val usedTags = preservedOthers.map { it.tag }.toMutableSet().apply {
+            add("direct"); add("block"); add(WorkspaceDefaults.CANONICAL_PROXY_GROUP_TAG)
         }
-        val matchedIds = arrayOfNulls<String>(candidates.size)
+        val defaultDetour = sub?.defaultDetourTarget.orEmpty()
+        val candidates = incomingOutbounds.map {
+            it.copy(
+                subscriptionId = subscriptionId,
+                kind = OutboundKind.PROTOCOL,
+                detourTarget = it.detourTarget.ifBlank { defaultDetour },
+            )
+        }
+        val matched = arrayOfNulls<WorkspaceOutbound>(candidates.size)
         var matchedCount = 0
 
-        // Multi-pass Tier 1 -> Tier 5 so an earlier weak match never steals an ID from a later exact match.
         for (tier in 1..5) {
             for (i in candidates.indices) {
-                if (matchedIds[i] != null) continue
-                val match = findMatchAtTier(tier, candidates[i], remainingExisting)
-                if (match != null) {
-                    remainingExisting.remove(match)
-                    usedIds.add(match.id)
-                    matchedIds[i] = match.id
+                if (matched[i] != null) continue
+                val m = findMatchAtTier(tier, candidates[i], remainingExisting)
+                if (m != null) {
+                    remainingExisting.remove(m)
+                    usedIds.add(m.id)
+                    usedTags.add(m.tag)
+                    matched[i] = m
                     matchedCount++
                 }
             }
         }
 
-        val replaced = mutableListOf<ProfileItem>()
+        val replaced = mutableListOf<WorkspaceOutbound>()
         var addedCount = 0
         for (i in candidates.indices) {
             val candidate = candidates[i]
-            val existingId = matchedIds[i]
-            if (existingId != null) {
-                replaced.add(candidate.copy(id = existingId))
+            val prev = matched[i]
+            if (prev != null) {
+                replaced.add(
+                    candidate.copy(
+                        id = prev.id,
+                        tag = prev.tag,
+                        pinned = prev.pinned,
+                        detourTarget = prev.detourTarget.ifBlank { candidate.detourTarget },
+                    ),
+                )
             } else {
-                val baseId = candidate.id.ifBlank {
-                    WorkspaceStore.newProfileId("sub-${subscriptionId.take(12)}")
-                }
+                val baseId = candidate.id.ifBlank { WorkspaceStore.newOutboundId("sub") }
                 val uniqueId = WorkspaceStore.makeUniqueId(baseId, usedIds)
                 usedIds.add(uniqueId)
-                replaced.add(candidate.copy(id = uniqueId))
+                var tag = WorkspaceTags.makeCollisionFreeTag("ob_", uniqueId)
+                var suffix = 2
+                while (!usedTags.add(tag)) {
+                    tag = WorkspaceTags.makeCollisionFreeTag("ob_", "$uniqueId#$suffix")
+                    suffix++
+                }
+                replaced.add(candidate.copy(id = uniqueId, tag = tag))
                 addedCount++
             }
         }
 
         val removedIds = remainingExisting.map { it.id }
-        val nextProfiles = preservedOthers + replaced
-        val nextWorkspace = workspace.copy(profiles = nextProfiles)
-
-        val survivingIds = nextProfiles.map { it.id }.toSet()
-        val nextActive = when {
-            activeProfileId.isNotEmpty() && activeProfileId in survivingIds -> activeProfileId
-            activeProfileId in removedIds -> replaced.firstOrNull()?.id ?: ""
-            else -> activeProfileId
+        val nextOutbounds = (preservedOthers + replaced).mapIndexed { idx, ob -> ob.copy(sortOrder = idx) }
+        val validIds = nextOutbounds.mapTo(hashSetOf()) { it.id }
+        val reconciledOutbounds = nextOutbounds.map { ob ->
+            if (ob.detourTarget.isNotEmpty() && ob.detourTarget !in validIds) ob.copy(detourBroken = true) else ob
         }
-
+        val reconciledSubs = workspace.subscriptions.map { s ->
+            if (s.defaultDetourTarget.isNotEmpty() && s.defaultDetourTarget !in validIds) s.copy(defaultDetourBroken = true) else s
+        }
+        val reconciledGroups = workspace.groups.map { g ->
+            val nextSel = if (g.selectedTarget in removedIds) replaced.firstOrNull()?.id.orEmpty() else g.selectedTarget
+            g.copy(selectedTarget = nextSel)
+        }
+        val nextWorkspace = workspace.copy(
+            outbounds = reconciledOutbounds,
+            subscriptions = reconciledSubs,
+            groups = reconciledGroups,
+        )
         return ReplacementResult(
             workspace = nextWorkspace,
-            activeProfileId = nextActive,
             matchedCount = matchedCount,
             addedCount = addedCount,
             removedIds = removedIds,
-            orphanedChainRefs = findOrphanedChainRefs(nextWorkspace),
+            brokenDetourIds = findBrokenDetourRefs(nextWorkspace),
             abortedEmpty = false,
         )
     }
 
-    /**
-     * Applies optional subscription `includeRegex` and `excludeRegex` filters safely.
-     * Malformed regex patterns are ignored fail-safe rather than throwing.
-     */
-    fun filterNodesByRegex(
-        nodes: List<ProfileItem>,
+    fun filterOutboundsByRegex(
+        outbounds: List<WorkspaceOutbound>,
         includeRegex: String,
         excludeRegex: String,
-    ): List<ProfileItem> {
+    ): List<WorkspaceOutbound> {
         val inc = includeRegex.trim().takeIf { it.isNotEmpty() }?.let { runCatching { Regex(it) }.getOrNull() }
         val exc = excludeRegex.trim().takeIf { it.isNotEmpty() }?.let { runCatching { Regex(it) }.getOrNull() }
-        if (inc == null && exc == null) return nodes
-        return nodes.filter { item ->
-            val label = item.remarks.ifBlank { item.id }
+        if (inc == null && exc == null) return outbounds
+        return outbounds.filter { item ->
+            val label = item.displayName
             (inc == null || inc.containsMatchIn(label)) && (exc == null || !exc.containsMatchIn(label))
         }
     }
 
     /**
-     * Fail-closed orphan secret file GC:
+     * Prev-gen-safe fail-closed orphan secret file GC:
      * Only deletes `*.secret`, `*.pem`, and `*.ech` files inside [secretsDir] when [composeOk]
-     * is true and the file is not listed in [activeSecretFiles].
+     * is true and the file is in NEITHER [activeSecretFiles] NOR [previousSecretFiles].
      */
     fun gcOrphanSecretFiles(
         secretsDir: File,
         activeSecretFiles: Collection<String>,
+        previousSecretFiles: Collection<String> = emptyList(),
         composeOk: Boolean,
     ): List<File> {
         if (!composeOk || !secretsDir.isDirectory) return emptyList()
-        val activeCanonical = activeSecretFiles.mapNotNull { path ->
+        val keep = (activeSecretFiles + previousSecretFiles).flatMap { path ->
             val f = File(path)
-            runCatching { f.canonicalPath }.getOrElse { f.absolutePath }
+            listOf(runCatching { f.canonicalPath }.getOrElse { f.absolutePath }, f.name)
         }.toSet()
         val deleted = mutableListOf<File>()
         val managedExts = setOf("secret", "pem", "ech")
         val candidates = secretsDir.listFiles { f -> f.isFile && f.extension.lowercase() in managedExts }.orEmpty()
         for (file in candidates) {
             val canonical = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
-            if (canonical !in activeCanonical) {
+            if (canonical !in keep && file.name !in keep) {
                 if (runCatching { file.delete() }.getOrDefault(false)) {
                     deleted.add(file)
                 }
@@ -155,59 +171,35 @@ object ProfileReplacement {
         return deleted
     }
 
-    fun findOrphanedChainRefs(workspace: WorkspaceDocument): List<String> {
-        val validIds = workspace.profiles.map { it.id }.toSet()
+    fun findBrokenDetourRefs(workspace: WorkspaceDocument): List<String> {
+        val validIds = workspace.outbounds.map { it.id }.toSet()
         val broken = mutableListOf<String>()
-        for (profile in workspace.profiles) {
-            if (profile.kind == ProfileKind.PROXY_CHAIN) {
-                profile.proxyChain?.hopIds.orEmpty().forEach { hopId ->
-                    if (hopId.isNotEmpty() && hopId !in validIds) {
-                        broken.add("${profile.id}->$hopId")
-                    }
-                }
+        for (ob in workspace.outbounds) {
+            if (ob.detourBroken || (ob.detourTarget.isNotEmpty() && ob.detourTarget !in validIds)) {
+                broken.add("${ob.id}->${ob.detourTarget}")
             }
         }
         for (sub in workspace.subscriptions) {
-            if (sub.prevProfileId.isNotEmpty() && sub.prevProfileId !in validIds) {
-                broken.add("sub:${sub.id}:prev->${sub.prevProfileId}")
-            }
-            if (sub.nextProfileId.isNotEmpty() && sub.nextProfileId !in validIds) {
-                broken.add("sub:${sub.id}:next->${sub.nextProfileId}")
+            if (sub.defaultDetourBroken || (sub.defaultDetourTarget.isNotEmpty() && sub.defaultDetourTarget !in validIds)) {
+                broken.add("sub:${sub.id}->${sub.defaultDetourTarget}")
             }
         }
         return broken
     }
 
-    private fun findMatchAtTier(tier: Int, incoming: ProfileItem, pool: List<ProfileItem>): ProfileItem? {
-        val inc = incoming.node ?: return null
+    private fun findMatchAtTier(tier: Int, incoming: WorkspaceOutbound, pool: List<WorkspaceOutbound>): WorkspaceOutbound? {
+        val inc = incoming.node
         return when (tier) {
-            1 -> pool.firstOrNull { existing ->
-                val ex = existing.node ?: return@firstOrNull false
-                fullTransportCredentialMatch(inc, ex) && existing.remarks == incoming.remarks
+            1 -> pool.firstOrNull { ex -> fullTransportCredentialMatch(inc, ex.node) && ex.name == incoming.name }
+            2 -> pool.firstOrNull { ex -> fullTransportCredentialMatch(inc, ex.node) }
+            3 -> pool.firstOrNull { ex ->
+                endpointMatch(inc, ex.node) &&
+                    inc.transport.type.equals(ex.node.transport.type, ignoreCase = true) &&
+                    ex.name == incoming.name
             }
-            2 -> pool.firstOrNull { existing ->
-                val ex = existing.node ?: return@firstOrNull false
-                fullTransportCredentialMatch(inc, ex)
-            }
-            3 -> pool.firstOrNull { existing ->
-                val ex = existing.node ?: return@firstOrNull false
-                endpointMatch(inc, ex) &&
-                    inc.transport.type.equals(ex.transport.type, ignoreCase = true) &&
-                    existing.remarks == incoming.remarks
-            }
-            4 -> {
-                val matches = pool.filter { existing ->
-                    val ex = existing.node ?: return@filter false
-                    endpointMatch(inc, ex)
-                }
-                matches.singleOrNull()
-            }
-            5 -> if (incoming.remarks.isNotBlank()) {
-                val matches = pool.filter { existing ->
-                    val ex = existing.node ?: return@filter false
-                    existing.remarks == incoming.remarks && inc.protocol.equals(ex.protocol, ignoreCase = true)
-                }
-                matches.singleOrNull()
+            4 -> pool.filter { ex -> endpointMatch(inc, ex.node) }.singleOrNull()
+            5 -> if (incoming.name.isNotBlank()) {
+                pool.filter { ex -> ex.name == incoming.name && inc.protocol.equals(ex.node.protocol, ignoreCase = true) }.singleOrNull()
             } else null
             else -> null
         }

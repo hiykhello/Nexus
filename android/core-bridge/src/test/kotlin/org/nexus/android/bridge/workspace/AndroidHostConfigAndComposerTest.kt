@@ -12,13 +12,22 @@ import java.nio.file.Files
 
 class AndroidHostConfigAndComposerTest {
     @Test
-    fun hostConfigJsonRoundTripStaysIsolatedFromWorkspace() {
+    fun hostConfigV2JsonRoundTripStaysIsolatedFromWorkspace() {
         val dir = Files.createTempDirectory("nexus-host-test").toFile()
         try {
             val db = NexusClientDatabase.inMemory(File(dir, NexusClientSchema.DEFAULT_DB_NAME))
             val store = AndroidHostConfigStore(File(dir, "host.json"), db)
             val cfg = AndroidHostConfig(
-                common = HostCommonConfig(workers = 20, workersSpec = "max-2", workersMax = 12, logLevel = "debug", maxSelectorMembers = 64),
+                common = HostCommonConfig(
+                    workers = 20,
+                    workersSpec = "max-2",
+                    workersMax = 12,
+                    logLevel = "debug",
+                    autoDetectInterface = false,
+                    findProcess = true,
+                    maxEmittedOutbounds = 4096,
+                    dnsListen = "127.0.0.1:1053",
+                ),
                 android = AndroidHostSection(
                     runMode = AndroidRunMode.PROXY_ONLY,
                     localListen = "127.0.0.1:10809",
@@ -38,26 +47,29 @@ class AndroidHostConfigAndComposerTest {
             store.save(cfg)
             val loaded = store.load()
             assertEquals(cfg, loaded)
+            assertEquals(2, HostCommonConfig.SCHEMA_VERSION)
+            assertTrue(loaded.toJson().contains("\"schema_version\": 2"))
             assertEquals(20, loaded.common.workers)
             assertEquals("max-2", loaded.common.workersSpec)
             assertEquals(12, loaded.common.workersMax)
+            assertFalse(loaded.common.autoDetectInterface)
+            assertTrue(loaded.common.findProcess)
+            assertEquals(4096, loaded.common.maxEmittedOutbounds)
             val raw = db.getHostKv(NexusClientDatabase.KV_ANDROID_HOST_CONFIG) ?: ""
             assertTrue(raw.contains("\"workers\":20") || raw.contains("\"workers\": 20"))
-            assertTrue(raw.contains("\"workers_spec\":\"max-2\"") || raw.contains("\"workers_spec\": \"max-2\""))
-            assertTrue(raw.contains("\"workers_max\":12") || raw.contains("\"workers_max\": 12"))
-            assertTrue(raw.contains("\"run_mode\":\"proxy_only\"") || raw.contains("\"run_mode\": \"proxy_only\""))
-            assertTrue(raw.contains("\"exclude_self_from_vpn\":false") || raw.contains("\"exclude_self_from_vpn\": false"))
-            assertFalse(raw.contains("\"profiles\""))
+            assertTrue(raw.contains("\"auto_detect_interface\":false") || raw.contains("\"auto_detect_interface\": false"))
+            assertTrue(raw.contains("\"find_process\":true") || raw.contains("\"find_process\": true"))
+            assertTrue(raw.contains("\"max_emitted_outbounds\":4096") || raw.contains("\"max_emitted_outbounds\": 4096"))
+            assertFalse(raw.contains("\"outbounds\""))
 
-            // Default workers == 1 and compact JSON omits empty workers_spec / zero workers_max
             val defaultCfg = AndroidHostConfig()
             assertEquals(1, defaultCfg.common.workers)
+            assertEquals(2048, defaultCfg.common.maxEmittedOutbounds)
             assertEquals(1, AndroidHostConfig.fromJson("{}").common.workers)
             val defaultJson = defaultCfg.toJson()
             assertFalse(defaultJson.contains("workers_spec"))
             assertFalse(defaultJson.contains("workers_max"))
 
-            // Strict workers_spec validation parity with Core
             listOf("", "auto", "max", "max-0", "max-2", "auto-4").forEach { spec ->
                 assertTrue("Expected valid spec: '$spec'", HostCommonConfig.isValidWorkersSpec(spec))
             }
@@ -76,7 +88,6 @@ class AndroidHostConfigAndComposerTest {
         val self = "org.nexus.android"
         val userPkgs = listOf("com.android.chrome", "org.mozilla.firefox")
 
-        // OFF + default excludeSelfFromVpn=false: self stays INSIDE VPN; captive portals excluded
         val offDefault = AndroidHostConfig.computePerAppPlan(
             self,
             AndroidHostSection(perAppMode = AndroidPerAppMode.OFF, excludeSelfFromVpn = false),
@@ -85,7 +96,6 @@ class AndroidHostConfigAndComposerTest {
         assertFalse(self in offDefault.disallowedPackages)
         assertTrue("com.android.captiveportallogin" in offDefault.disallowedPackages)
 
-        // EXCLUDE + default excludeSelfFromVpn=false: even if userPkgs contained self, self stays inside VPN
         val excludeDefault = AndroidHostConfig.computePerAppPlan(
             self,
             AndroidHostSection(perAppMode = AndroidPerAppMode.EXCLUDE, perAppPackages = userPkgs + self, excludeSelfFromVpn = false),
@@ -95,14 +105,12 @@ class AndroidHostConfigAndComposerTest {
         assertTrue("com.android.chrome" in excludeDefault.disallowedPackages)
         assertTrue("com.android.captiveportallogin" in excludeDefault.disallowedPackages)
 
-        // EXCLUDE + excludeSelfFromVpn=true: self is explicitly disallowed
         val excludeSelf = AndroidHostConfig.computePerAppPlan(
             self,
             AndroidHostSection(perAppMode = AndroidPerAppMode.EXCLUDE, perAppPackages = userPkgs, excludeSelfFromVpn = true),
         )
         assertTrue(self in excludeSelf.disallowedPackages)
 
-        // INCLUDE + default excludeSelfFromVpn=false: self IS included in allowed list; disallowed empty
         val includeDefault = AndroidHostConfig.computePerAppPlan(
             self,
             AndroidHostSection(perAppMode = AndroidPerAppMode.INCLUDE, perAppPackages = userPkgs, excludeSelfFromVpn = false),
@@ -111,7 +119,6 @@ class AndroidHostConfigAndComposerTest {
         assertTrue(self in includeDefault.allowedPackages)
         assertTrue("com.android.chrome" in includeDefault.allowedPackages)
 
-        // INCLUDE + excludeSelfFromVpn=true: self omitted from allowed list
         val includeNoSelf = AndroidHostConfig.computePerAppPlan(
             self,
             AndroidHostSection(perAppMode = AndroidPerAppMode.INCLUDE, perAppPackages = userPkgs + self, excludeSelfFromVpn = true),
@@ -119,7 +126,6 @@ class AndroidHostConfigAndComposerTest {
         assertFalse(self in includeNoSelf.allowedPackages)
         assertTrue("com.android.chrome" in includeNoSelf.allowedPackages)
 
-        // INCLUDE + empty perAppPackages + excludeSelfFromVpn=true: fallback disallows self & captive portals
         val includeEmptyNoSelf = AndroidHostConfig.computePerAppPlan(
             self,
             AndroidHostSection(perAppMode = AndroidPerAppMode.INCLUDE, perAppPackages = emptyList(), excludeSelfFromVpn = true),
@@ -142,7 +148,6 @@ class AndroidHostConfigAndComposerTest {
         )
         assertTrue(AndroidHostConfig.needsFakeIpv6Route(discardWs, AndroidHostSection(enableIpv6 = true)))
 
-        // FakeIP IPv6 pool CIDR validation parity with Core (fc00::/7 /7../96 & RFC 6666 100::/64 /64../96)
         listOf("fc00::/18", "fc00::/7", "fd00::/16", "fd12:3456::/96", "100::/64", "0100::/80", "100::/96").forEach { cidr ->
             assertTrue("Expected valid FakeIP IPv6 pool: $cidr", EndpointParser.isValidFakeIpv6Pool(cidr))
         }
@@ -157,13 +162,13 @@ class AndroidHostConfigAndComposerTest {
     }
 
     @Test
-    fun workspaceComposerParsesJsonAndEvaluatesLiveTunHotSwitch() {
+    fun workspaceComposerV2ParsersAndImmutableTagResolutionWork() {
         val sampleJson = """
             {
               "ok": true,
-              "active_tag": "hk-01",
+              "active_tag": "ob_hk-01_a1b2c3d4",
               "selector_tag": "proxy",
-              "selector_members": ["hk-01", "sg-02", "jp-03"],
+              "selector_members": ["ob_hk-01_a1b2c3d4", "ob_sg-02_e5f60708"],
               "warnings": ["fake-ip coerced"],
               "errors": [],
               "secret_files": ["/data/secrets/hk-01.secret"],
@@ -172,75 +177,50 @@ class AndroidHostConfigAndComposerTest {
         """.trimIndent()
         val parsed = WorkspaceComposer.parseComposeResultJson(sampleJson)
         assertTrue(parsed.ok)
-        assertEquals("hk-01", parsed.activeTag)
+        assertEquals("ob_hk-01_a1b2c3d4", parsed.activeTag)
         assertEquals("proxy", parsed.selectorTag)
-        assertEquals(listOf("hk-01", "sg-02", "jp-03"), parsed.selectorMembers)
+        assertEquals(listOf("ob_hk-01_a1b2c3d4", "ob_sg-02_e5f60708"), parsed.selectorMembers)
         assertEquals(listOf("fake-ip coerced"), parsed.warnings)
         assertEquals(listOf("/data/secrets/hk-01.secret"), parsed.secretFiles)
 
-        assertTrue(WorkspaceComposer.canHotSwitchViaSelector(running = true, targetTag = "sg-02", selectorTag = parsed.selectorTag, selectorMembers = parsed.selectorMembers))
-        assertFalse(WorkspaceComposer.canHotSwitchViaSelector(running = true, targetTag = "us-99", selectorTag = parsed.selectorTag, selectorMembers = parsed.selectorMembers))
-        assertFalse(WorkspaceComposer.canHotSwitchViaSelector(running = false, targetTag = "sg-02", selectorTag = parsed.selectorTag, selectorMembers = parsed.selectorMembers))
+        assertTrue(WorkspaceComposer.canHotSwitchViaSelector(running = true, targetTag = "ob_sg-02_e5f60708", selectorTag = parsed.selectorTag, selectorMembers = parsed.selectorMembers))
+        assertFalse(WorkspaceComposer.canHotSwitchViaSelector(running = true, targetTag = "ob_us-99_00000000", selectorTag = parsed.selectorTag, selectorMembers = parsed.selectorMembers))
+        assertFalse(WorkspaceComposer.canHotSwitchViaSelector(running = false, targetTag = "ob_sg-02_e5f60708", selectorTag = parsed.selectorTag, selectorMembers = parsed.selectorMembers))
 
-        val bad = WorkspaceComposer.parseComposeResultJson("fatal: invalid KDL")
-        assertFalse(bad.ok)
-        assertEquals(1, bad.errors.size)
+        val upgradeRes = WorkspaceComposer.parseUpgradeResultJson(
+            """{"ok":true,"workspace_json":"{\"schema_version\":2}","warnings":["hoisted"],"errors":[]}""",
+        )
+        assertTrue(upgradeRes.ok)
+        assertEquals(listOf("hoisted"), upgradeRes.warnings)
 
-        // Core sanitizeTag parity & unambiguous tag resolution
-        assertEquals("HK-01", WorkspaceComposer.sanitizeTag("HK-01 香港高速"))
-        assertEquals("direct-node", WorkspaceComposer.sanitizeTag("direct"))
-        assertEquals("edge-a-b-c", WorkspaceComposer.sanitizeTag("edge.a/b+c"))
-        val p1 = ProfileItem(id = "id1", remarks = "HK-01 香港")
-        val p2 = ProfileItem(id = "id2", remarks = "SG-02 狮城")
-        val p3 = ProfileItem(id = "id3", remarks = "HK-01 备用")
-        assertEquals("HK-01", WorkspaceComposer.resolveUnambiguousTag(p1, listOf(p1, p2)))
-        assertEquals("", WorkspaceComposer.resolveUnambiguousTag(p1, listOf(p1, p3)))
+        val refreshRes = WorkspaceComposer.parseRefreshSubscriptionJson(
+            """{"ok":true,"matched_nodes":4,"added_nodes":2,"removed_nodes":1,"workspace_json":"{\"schema_version\":2}","warnings":[],"errors":[]}""",
+        )
+        assertTrue(refreshRes.ok)
+        assertEquals(4, refreshRes.matchedNodes)
+        assertEquals(2, refreshRes.addedNodes)
+        assertEquals(1, refreshRes.removedNodes)
 
-        // Control API mode payload uses "outbound" (Core contract) + UDS tokens preserve outbound
-        val modeJson = NexusControlClient.buildSetModeHttpJson("global", "Auto")
-        assertTrue(modeJson.contains("\"outbound\":\"Auto\""))
+        // Immutable tag <-> ID bidirectional resolution
+        val ob1 = WorkspaceOutbound(id = "id1", name = "HK-01 香港")
+        val ob2 = WorkspaceOutbound(id = "id2", name = "HK-01 香港")
+        val doc = WorkspaceDocument(outbounds = listOf(ob1, ob2))
+        assertFalse("Duplicate display names still have distinct immutable tags", ob1.tag == ob2.tag)
+        assertEquals(ob1.tag, WorkspaceComposer.resolveImmutableTag("id1", doc))
+        assertEquals("id1", WorkspaceComposer.resolveIdFromTag(ob1.tag, doc))
+        assertEquals("proxy", WorkspaceComposer.resolveImmutableTag(WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID, doc))
+        assertEquals(WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID, WorkspaceComposer.resolveIdFromTag("proxy", doc))
+        assertEquals("direct", WorkspaceComposer.resolveImmutableTag("direct", doc))
+
+        val modeJson = NexusControlClient.buildSetModeHttpJson("global", "proxy")
+        assertTrue(modeJson.contains("\"outbound\":\"proxy\""))
         assertFalse(modeJson.contains("proxy_group"))
-        assertEquals(listOf("mode", "global", "Auto"), NexusControlClient.buildSetModeUnixTokens("global", "Auto"))
+        assertEquals(listOf("mode", "global", "proxy"), NexusControlClient.buildSetModeUnixTokens("global", "proxy"))
         assertEquals(listOf("mode", "rule"), NexusControlClient.buildSetModeUnixTokens("rule", ""))
     }
 
     @Test
-    fun telemetryStoreTracksCrashSentinelAndActiveProfile() {
-        val store = TelemetryStore(NexusClientDatabase.inMemory())
-        assertFalse(store.hasUnreadUnexpectedCrash())
-        store.setActiveProfileId("hk-01")
-        store.setOutboundMode("global")
-        store.recordUnexpectedCrash("exit=139")
-        val loaded = store.load()
-        assertEquals("hk-01", loaded.activeProfileId)
-        assertEquals("global", loaded.outboundMode)
-        assertTrue(loaded.unreadUnexpectedCrash)
-        assertEquals("exit=139", loaded.lastCrashReason)
-
-        store.clearUnexpectedCrash()
-        assertFalse(store.hasUnreadUnexpectedCrash())
-    }
-
-    @Test
-    fun arbitraryInboundCombinationsAndHttpProxySelectionWorkEndToEnd() {
-        val baseComposed = """
-            schema-version 1
-            inbounds {
-              inbound "tun-in" type="tun" {
-                mtu 1400
-                endpoint-independent-nat #false
-              }
-              inbound "local-mixed" type="mixed" {
-                listen host="127.0.0.1" port=10808
-                authentication "none"
-              }
-            }
-            outbounds {
-              outbound "direct" type="direct"
-            }
-        """.trimIndent() + "\n"
-
-        // Combination 1: HTTP + SOCKS5 enabled, Mixed OFF, Allow LAN ON (0.0.0.0 bind) in PROXY_ONLY mode
+    fun inboundProxySelectionNormalizationAndRuntimeActionClassificationWork() {
         val httpAndSocksLan = AndroidHostSection(
             runMode = AndroidRunMode.PROXY_ONLY,
             enableLocalProxy = false,
@@ -251,17 +231,10 @@ class AndroidHostConfigAndComposerTest {
             socksListen = "127.0.0.1:10806",
             allowLan = true,
         )
-        val overlaid1 = WorkspaceComposer.applyAndroidInboundsOverlay(baseComposed, httpAndSocksLan)
-        assertFalse(overlaid1.contains("type=\"tun\""))
-        assertFalse(overlaid1.contains("type=\"mixed\""))
-        assertTrue(overlaid1.contains("inbound \"local-http\" type=\"http\""))
-        assertTrue(overlaid1.contains("listen host=\"0.0.0.0\" port=10809"))
-        assertTrue(overlaid1.contains("inbound \"local-socks\" type=\"socks5\""))
-        assertTrue(overlaid1.contains("listen host=\"0.0.0.0\" port=10806"))
         assertEquals("127.0.0.1" to 10809, AndroidHostConfig.selectHttpProxyEndpoint(httpAndSocksLan))
         assertEquals("HTTP :10809 · SOCKS :10806", AndroidHostConfig.formatActiveInboundsSummary(httpAndSocksLan))
+        assertEquals("local-http", AndroidHostConfig.selectActiveInboundTag(httpAndSocksLan))
 
-        // Combination 2: All three (Mixed + HTTP + SOCKS5) simultaneously in VPN mode
         val allThreeVpn = AndroidHostSection(
             runMode = AndroidRunMode.VPN,
             enableLocalProxy = true,
@@ -273,48 +246,25 @@ class AndroidHostConfigAndComposerTest {
             allowLan = false,
             tunMtu = 1500,
         )
-        val overlaid2 = WorkspaceComposer.applyAndroidInboundsOverlay(baseComposed, allThreeVpn)
-        assertTrue(overlaid2.contains("inbound \"tun-in\" type=\"tun\""))
-        assertTrue(overlaid2.contains("inbound \"local-mixed\" type=\"mixed\""))
-        assertTrue(overlaid2.contains("inbound \"local-http\" type=\"http\""))
-        assertTrue(overlaid2.contains("inbound \"local-socks\" type=\"socks5\""))
-        // Dedicated HTTP takes precedence over Mixed for VpnService.Builder.setHttpProxy
         assertEquals("127.0.0.1" to 10809, AndroidHostConfig.selectHttpProxyEndpoint(allThreeVpn))
         assertEquals("127.0.0.1" to 10808, AndroidHostConfig.selectHttpProxyEndpoint(allThreeVpn.copy(enableHttp = false)))
 
-        // Combination 3: VPN mode with all local proxies OFF (pure TUN)
         val pureVpn = allThreeVpn.copy(enableLocalProxy = false, enableHttp = false, enableSocks = false)
-        val overlaid3 = WorkspaceComposer.applyAndroidInboundsOverlay(baseComposed, pureVpn)
-        assertTrue(overlaid3.contains("inbound \"tun-in\" type=\"tun\""))
-        assertFalse(overlaid3.contains("local-mixed"))
-        assertFalse(overlaid3.contains("local-http"))
-        assertFalse(overlaid3.contains("local-socks"))
         assertEquals(null, AndroidHostConfig.selectHttpProxyEndpoint(pureVpn))
         assertEquals("本地监听关", AndroidHostConfig.formatActiveInboundsSummary(pureVpn))
         assertEquals("tun-in", AndroidHostConfig.selectActiveInboundTag(pureVpn))
-        assertEquals("local-http", AndroidHostConfig.selectActiveInboundTag(httpAndSocksLan))
 
-        // PROXY_ONLY normalization prevents disabling all local proxy ports simultaneously
         val (normEmptyProxy, warn) = AndroidHostConfig.normalizeForSave(
             AndroidHostConfig(android = httpAndSocksLan.copy(enableHttp = false, enableSocks = false)),
         )
         assertTrue(normEmptyProxy.android.enableLocalProxy)
         assertTrue(!warn.isNullOrBlank())
 
-        // Runtime action classification: UI-only -> NONE, Inbound/LAN -> RELOAD_CORE, VPN/MTU/PerApp -> RESTART_VPN
         val base = AndroidHostConfig(android = allThreeVpn)
-        assertEquals(
-            HostRuntimeAction.NONE,
-            AndroidHostConfig.classifyRuntimeAction(base, base.copy(android = base.android.copy(surfaceAlpha = 0.72f))),
-        )
-        assertEquals(
-            HostRuntimeAction.RELOAD_CORE,
-            AndroidHostConfig.classifyRuntimeAction(base, base.copy(android = base.android.copy(enableSocks = false, allowLan = true))),
-        )
-        assertEquals(
-            HostRuntimeAction.RESTART_VPN,
-            AndroidHostConfig.classifyRuntimeAction(base, base.copy(android = base.android.copy(tunMtu = 1420))),
-        )
+        assertEquals(HostRuntimeAction.NONE, AndroidHostConfig.classifyRuntimeAction(base, base.copy(android = base.android.copy(surfaceAlpha = 0.72f))))
+        assertEquals(HostRuntimeAction.RELOAD_CORE, AndroidHostConfig.classifyRuntimeAction(base, base.copy(android = base.android.copy(enableSocks = false, allowLan = true))))
+        assertEquals(HostRuntimeAction.RELOAD_CORE, AndroidHostConfig.classifyRuntimeAction(base, base.copy(common = base.common.copy(findProcess = true))))
+        assertEquals(HostRuntimeAction.RESTART_VPN, AndroidHostConfig.classifyRuntimeAction(base, base.copy(android = base.android.copy(tunMtu = 1420))))
         assertEquals(
             HostRuntimeAction.RESTART_VPN,
             AndroidHostConfig.classifyRuntimeAction(

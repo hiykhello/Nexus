@@ -8,6 +8,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,6 +43,7 @@ import org.nexus.android.bridge.workspace.AndroidHostConfig
 import org.nexus.android.bridge.workspace.AndroidHostSection
 import org.nexus.android.bridge.workspace.AndroidPerAppMode
 import org.nexus.android.bridge.workspace.AndroidRunMode
+import org.nexus.android.bridge.workspace.RoutingSchemeItem
 import org.nexus.android.bridge.workspace.SubscriptionItem
 import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
@@ -55,14 +58,16 @@ enum class HeroConnectionState {
 
 data class ActiveExitSummary(
     val groupTag: String = "",
+    val groupDisplayName: String = "",
     val memberName: String = "",
+    val memberDisplayName: String = "",
     val latencyMs: Long = -1L,
     val state: String = "unknown",
-)
+) {
+    val displayLabel: String get() = memberDisplayName.ifBlank { memberName }
+    val groupLabel: String get() = groupDisplayName.ifBlank { groupTag }
+}
 
-/**
- * Responsive 4-Tile Bento Strip (`4-col` on Expanded, `2x2` Grid on Phone & Foldable — never horizontal strips).
- */
 @Composable
 internal fun OverviewBentoTileStrip(
     fourColumns: Boolean,
@@ -73,10 +78,11 @@ internal fun OverviewBentoTileStrip(
     perAppMode: AndroidPerAppMode,
     excludedCount: Int,
     bypassLan: Boolean,
-    routingProfileName: String,
+    routingSchemeName: String,
     ruleCount: Int,
     fakeIpEnabled: Boolean,
-    onOpenConfig: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenRouting: () -> Unit,
     onOpenSplitTunnel: () -> Unit,
     onOpenDiagnostics: (() -> Unit)? = null,
     hostSection: AndroidHostSection? = null,
@@ -87,22 +93,22 @@ internal fun OverviewBentoTileStrip(
         if (h.allowLan) "$summary · LAN" else summary
     } ?: localListen.removePrefix("127.0.0.1")
     val splitSub = when (perAppMode) {
-        AndroidPerAppMode.OFF -> if (bypassLan) "全局 · 绕局域网" else "全局应用接管"
-        AndroidPerAppMode.EXCLUDE -> if (excludedCount > 0) "绕过 $excludedCount 个应用" else "未排除 · 绕局域网"
-        AndroidPerAppMode.INCLUDE -> "仅代理 $excludedCount 个应用"
+        AndroidPerAppMode.OFF -> if (bypassLan) "全局 · 绕局域网" else "全局"
+        AndroidPerAppMode.EXCLUDE -> if (excludedCount > 0) "绕过 $excludedCount 项" else "绕局域网"
+        AndroidPerAppMode.INCLUDE -> "仅代理 $excludedCount 项"
     }
 
     @Composable
-    fun Tile1(mod: Modifier) = BentoQuickTile(R.drawable.ic_speed, if (runMode == AndroidRunMode.VPN) "VPN" else "PROXY", running, if (runMode == AndroidRunMode.VPN) "VPN 模式" else "本地代理", inbSub, true, onOpenConfig, mod)
+    fun Tile1(mod: Modifier) = BentoQuickTile(R.drawable.ic_speed, if (runMode == AndroidRunMode.VPN) "VPN" else "PROXY", running, if (runMode == AndroidRunMode.VPN) "VPN" else "本地代理", inbSub, true, onOpenSettings, mod)
 
     @Composable
     fun Tile2(mod: Modifier) = BentoQuickTile(R.drawable.ic_apps, if (perAppMode == AndroidPerAppMode.OFF) "ALL" else "$excludedCount", perAppMode != AndroidPerAppMode.OFF && excludedCount > 0, "分应用", splitSub, false, onOpenSplitTunnel, mod)
 
     @Composable
-    fun Tile3(mod: Modifier) = BentoQuickTile(R.drawable.ic_rule, "${ruleCount}条", false, "分流规则", routingProfileName.ifBlank { "默认分流" }, false, onOpenConfig, mod)
+    fun Tile3(mod: Modifier) = BentoQuickTile(R.drawable.ic_rule, "${ruleCount}条", false, "路由方案", routingSchemeName.ifBlank { "默认分流" }, false, onOpenRouting, mod)
 
     @Composable
-    fun Tile4(mod: Modifier) = BentoQuickTile(R.drawable.ic_search, if (fakeIpEnabled) "FakeIP" else "DoH", fakeIpEnabled, "DNS", if (fakeIpEnabled) "FakeIP 映射" else "加密上游", false, { onOpenDiagnostics?.invoke() ?: onOpenConfig() }, mod)
+    fun Tile4(mod: Modifier) = BentoQuickTile(R.drawable.ic_search, if (fakeIpEnabled) "FakeIP" else "DoH", fakeIpEnabled, "DNS", if (fakeIpEnabled) "FakeIP" else "DoH", false, { onOpenDiagnostics?.invoke() ?: onOpenRouting() }, mod)
 
     if (fourColumns) {
         Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -163,10 +169,7 @@ private fun BentoQuickTile(
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(wellBg),
+                    modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(wellBg),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -184,49 +187,32 @@ private fun BentoQuickTile(
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = if (monoSub) NexusNumericStyles.monoBadge else MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = if (monoSub) NexusNumericStyles.monoBadge else MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
-/**
- * Proportional Core & Mode Bento Card (`12dp` single-level Card Console container):
- * - Status indicator + tabular uptime
- * - `52dp` Electric Cobalt (Standby) / Signal Emerald (Connected) primary button
- * - Recessed 3-way `规则分流 / 全局代理 / 全局直连` segmented bar
- * - 2-Column Mini Bento Wells (Active Exit + Subscription Quota)
- */
 @Composable
 internal fun FiveStateHeroCard(
     heroState: HeroConnectionState,
     powerSave: Boolean,
     uptimeMs: Long,
-    activeProfileName: String,
+    activeTargetTitle: String,
     activeExit: ActiveExitSummary,
     primarySub: SubscriptionItem? = null,
-    profileCount: Int = 0,
+    outboundCount: Int = 0,
+    routingSchemes: List<RoutingSchemeItem> = emptyList(),
+    activeRoutingSchemeId: String = "",
     errorDetail: String,
     outboundMode: String = "rule",
     runMode: AndroidRunMode = AndroidRunMode.VPN,
     onStartStop: () -> Unit,
     onSwitchOutboundMode: (String) -> Unit = {},
-    onOpenConfig: () -> Unit,
-    onOpenGroups: () -> Unit,
+    onSelectRoutingScheme: (String) -> Unit = {},
+    onOpenProxies: () -> Unit,
+    onOpenSubs: () -> Unit = onOpenProxies,
 ) {
     val ext = NexusTheme.colors
     val haptic = LocalHapticFeedback.current
@@ -241,18 +227,18 @@ internal fun FiveStateHeroCard(
     }
 
     val statusTitle = when (heroState) {
-        HeroConnectionState.STANDBY -> "核心待命"
-        HeroConnectionState.STARTING -> "正在建立连接"
-        HeroConnectionState.CONNECTED -> if (powerSave) "已连接 · 省电" else "隧道运行中"
+        HeroConnectionState.STANDBY -> "未连接"
+        HeroConnectionState.STARTING -> "连接中"
+        HeroConnectionState.CONNECTED -> if (powerSave) "已连接 · 省电" else "已连接"
         HeroConnectionState.DEGRADED -> "线路波动"
         HeroConnectionState.ERROR -> "连接异常"
     }
 
     val buttonTitle = when (heroState) {
-        HeroConnectionState.STARTING -> "正在连接…"
-        HeroConnectionState.ERROR -> errorDetail.ifEmpty { "启动失败 · 重试" }
+        HeroConnectionState.STARTING -> "连接中…"
+        HeroConnectionState.ERROR -> errorDetail.ifEmpty { "连接失败" }
         HeroConnectionState.CONNECTED, HeroConnectionState.DEGRADED ->
-            if (runMode == AndroidRunMode.VPN) "已连接 · VPN" else "已连接 · 代理"
+            if (runMode == AndroidRunMode.VPN) "VPN 运行中" else "代理运行中"
         HeroConnectionState.STANDBY -> "启动连接"
     }
 
@@ -265,10 +251,10 @@ internal fun FiveStateHeroCard(
 
     val isDirect = isLive && outboundMode == "direct"
     val exitName = when {
-        isDirect -> "全局直连"
-        isLive && activeExit.memberName.isNotEmpty() -> activeExit.memberName
-        activeProfileName.isNotEmpty() -> activeProfileName
-        else -> "选择配置"
+        isDirect -> "直连"
+        isLive && activeExit.displayLabel.isNotEmpty() -> activeExit.displayLabel
+        activeTargetTitle.isNotEmpty() -> activeTargetTitle
+        else -> "未选择"
     }
 
     val reducedMotion = isReducedMotionEnabled()
@@ -296,23 +282,11 @@ internal fun FiveStateHeroCard(
                             animationSpec = infiniteRepeatable(tween(2200, easing = NexusStrongEaseOut), RepeatMode.Restart),
                             label = "haloFrac",
                         ).value
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp + 9.dp * pulse)
-                                .background(dotColor.copy(alpha = 0.36f * (1f - pulse)), CircleShape),
-                        )
+                        Box(modifier = Modifier.size(9.dp + 9.dp * pulse).background(dotColor.copy(alpha = 0.36f * (1f - pulse)), CircleShape))
                     }
                     Box(modifier = Modifier.size(9.dp).background(dotColor, CircleShape))
                 }
-                Text(
-                    text = statusTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                Text(statusTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Text(
                     text = if (isLive && uptimeMs > 0L) formatDurationClock(uptimeMs) else "00:00:00",
                     style = NexusNumericStyles.monoBadge,
@@ -335,10 +309,7 @@ internal fun FiveStateHeroCard(
                 shape = RoundedCornerShape(10.dp),
                 color = animatedButtonBg,
                 contentColor = Color.White,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .tactilePress(pwrInteraction, pressedScale = 0.98f),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).tactilePress(pwrInteraction, pressedScale = 0.98f),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
@@ -361,15 +332,7 @@ internal fun FiveStateHeroCard(
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                    Text(
-                        text = buttonTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Text(buttonTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Text(
                         text = when {
                             isStarting -> "连接中"
@@ -387,24 +350,37 @@ internal fun FiveStateHeroCard(
             }
 
             OpticalSegmentedControl(
-                options = listOf("rule" to "规则分流", "global" to "全局代理", "direct" to "全局直连"),
+                options = listOf("rule" to "规则", "global" to "全局", "direct" to "直连"),
                 selectedKey = outboundMode,
                 onSelect = onSwitchOutboundMode,
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            // 2-Column Mini Bento Wells (Active Exit + Subscription Quota)
+            if (routingSchemes.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("路由方案", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    routingSchemes.forEach { sc ->
+                        EditorChoiceChip(
+                            label = sc.name,
+                            selected = sc.id == activeRoutingSchemeId,
+                            onClick = { onSelectRoutingScheme(sc.id) },
+                        )
+                    }
+                }
+            }
+
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
-                    onClick = if (isLive) onOpenGroups else onOpenConfig,
+                    onClick = onOpenProxies,
                     shape = RoundedCornerShape(8.dp),
                     color = ext.wellSurface,
                     modifier = Modifier.weight(1f).heightIn(min = 60.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                    ) {
+                    Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp), verticalArrangement = Arrangement.SpaceBetween) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("当前出口", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (!isDirect && activeExit.latencyMs > 0L) {
@@ -413,53 +389,25 @@ internal fun FiveStateHeroCard(
                                 Icon(painterResource(R.drawable.ic_chevron_right), null, tint = ext.muted, modifier = Modifier.size(13.dp))
                             }
                         }
-                        Text(
-                            text = exitName,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Text(exitName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
                 Surface(
-                    onClick = onOpenConfig,
+                    onClick = onOpenSubs,
                     shape = RoundedCornerShape(8.dp),
                     color = ext.wellSurface,
                     modifier = Modifier.weight(1f).heightIn(min = 60.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = primarySub?.remarks?.ifBlank { primarySub.id } ?: "本地配置库",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                        Text(primarySub?.displayName ?: "节点库", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (primarySub != null && primarySub.usage.hasQuota) {
                             val used = primarySub.usage.usedBytes
                             val rem = (primarySub.usage.totalBytes - used).coerceAtLeast(0L)
                             NexusProportionBar(used, rem, MaterialTheme.colorScheme.primary, ext.insetSurface)
-                            Text(
-                                text = "${formatCompactQuotaBytes(used)} / ${formatCompactQuotaBytes(primarySub.usage.totalBytes)}",
-                                style = NexusNumericStyles.monoBadge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Text("${formatCompactQuotaBytes(used)} / ${formatCompactQuotaBytes(primarySub.usage.totalBytes)}", style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         } else {
-                            Text(
-                                text = "共 $profileCount 个配置项",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                            )
+                            Text("$outboundCount 节点", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                         }
                     }
                 }

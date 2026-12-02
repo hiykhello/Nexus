@@ -175,8 +175,8 @@ internal fun DiagnosticsSheet(
                     OutlinedTextField(
                         value = dnsServer,
                         onValueChange = { dnsServer = it },
-                        label = { Text("指定 DNS 服务器（可选）") },
-                        placeholder = { Text("留空走默认路由，或填 remote-dns-0 / direct-dns-0") },
+                        label = { Text("DNS 服务器") },
+                        placeholder = { Text("留空默认") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -197,9 +197,9 @@ internal fun DiagnosticsSheet(
                         if (queryingDns) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("正在解析…")
+                            Text("查询中…")
                         } else {
-                            Text(if (running) "执行实时 DNS 查询" else "请先启动隧道后再查询")
+                            Text(if (running) "查询 DNS" else "未连接")
                         }
                     }
                     dnsResult?.let { res ->
@@ -215,12 +215,7 @@ internal fun DiagnosticsSheet(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("FakeIP 与精细缓存清理", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = "按需清理内核 DNS 缓存、规则集缓存或未固定 FakeIP 映射。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Text("缓存清理", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             FilledTonalButton(
                                 enabled = running && !cacheBusy,
                                 onClick = {
@@ -236,7 +231,7 @@ internal fun DiagnosticsSheet(
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("刷新 FakeIP 池")
+                                Text("刷新 FakeIP")
                             }
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
@@ -244,10 +239,10 @@ internal fun DiagnosticsSheet(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 listOf(
-                                    "dns" to "清 DNS 缓存",
-                                    "rulesets" to "清规则集缓存",
-                                    "fakeip" to "清 FakeIP",
-                                    "all" to "清空全部缓存",
+                                    "dns" to "DNS",
+                                    "rulesets" to "规则集",
+                                    "fakeip" to "FakeIP",
+                                    "all" to "全部",
                                 ).forEach { (target, label) ->
                                     OutlinedButton(
                                         enabled = running && !cacheBusy,
@@ -257,7 +252,7 @@ internal fun DiagnosticsSheet(
                                             scope.launch {
                                                 cacheBusy = true
                                                 val ok = onClearCacheTarget(target)
-                                                cacheNote = if (ok) "已执行: $label" else "$label 失败"
+                                                cacheNote = if (ok) "已清理 $label" else "清理失败"
                                                 onFeedback(cacheNote)
                                                 cacheBusy = false
                                             }
@@ -280,13 +275,15 @@ internal fun DiagnosticsSheet(
                 }
 
                 else -> {
-                    val activeRules = workspaceState.document.activeRoutingProfile().rules
+                    val doc = workspaceState.document
+                    val activeRules = doc.activeRoutingScheme().rules
                     if (activeRules.isNotEmpty()) {
                         Text("工作区规则 (${activeRules.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             activeRules.take(20).forEach { rule ->
                                 WorkspaceRuleManageRow(
                                     rule = rule,
+                                    targetLabel = doc.resolveTargetName(rule.target),
                                     onToggle = { next ->
                                         scope.launch { onFeedback(workspaceActions.onToggleRoutingRule(rule.id, next)) }
                                     },
@@ -303,7 +300,7 @@ internal fun DiagnosticsSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("内核已生效规则 (${liveRules.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text("实时规则 (${liveRules.size})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         IconButton(
                             enabled = running && !loadingRules,
                             onClick = {
@@ -314,13 +311,13 @@ internal fun DiagnosticsSheet(
                                 }
                             },
                         ) {
-                            Icon(painterResource(R.drawable.ic_refresh), "刷新规则", Modifier.size(18.dp))
+                            Icon(painterResource(R.drawable.ic_refresh), "刷新", Modifier.size(18.dp))
                         }
                     }
                     OutlinedTextField(
                         value = ruleFilter,
                         onValueChange = { ruleFilter = it },
-                        placeholder = { Text("筛选已编译规则…") },
+                        placeholder = { Text("搜索规则") },
                         singleLine = true,
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -332,18 +329,19 @@ internal fun DiagnosticsSheet(
                             it.type.lowercase().contains(q) ||
                                 it.action.lowercase().contains(q) ||
                                 it.target.lowercase().contains(q) ||
+                                it.targetLabel.lowercase().contains(q) ||
                                 it.summary.lowercase().contains(q)
                         }.take(60)
                     }
                     if (!running) {
-                        Text("隧道未运行时无法读取实时生效规则。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("未连接", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else if (loadingRules) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Text("正在读取实时规则…", style = MaterialTheme.typography.bodySmall)
+                            Text("加载中…", style = MaterialTheme.typography.bodySmall)
                         }
                     } else if (matched.isEmpty()) {
-                        Text("未匹配到内核规则。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("无匹配规则", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             matched.forEach { r ->
@@ -357,7 +355,7 @@ internal fun DiagnosticsSheet(
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                             StatusPill("#${r.index}", ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = true)
                                             StatusPill(r.type.ifBlank { "rule" }, ext.telemetryDownloadContainer, ext.telemetryDownload, mono = true)
-                                            StatusPill("${r.action}→${r.target}", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                                            StatusPill("${r.action}→${r.targetLabel}", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
                                         }
                                         if (r.summary.isNotBlank()) {
                                             Text(r.summary, style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -376,6 +374,7 @@ internal fun DiagnosticsSheet(
 @Composable
 private fun WorkspaceRuleManageRow(
     rule: RoutingRuleItem,
+    targetLabel: String,
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -409,7 +408,11 @@ private fun WorkspaceRuleManageRow(
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    StatusPill(rule.targetType.uppercase(), MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                    StatusPill(
+                        text = if (rule.targetMissing) "目标缺失" else targetLabel,
+                        containerColor = if (rule.targetMissing) ext.dangerContainer else MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = if (rule.targetMissing) ext.danger else MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
                     if (rule.tlsFragment) {
                         StatusPill("分片", ext.warningContainer, ext.warning)
                     }
@@ -422,7 +425,7 @@ private fun WorkspaceRuleManageRow(
             if (!rule.locked) {
                 Switch(checked = rule.enabled, onCheckedChange = onToggle)
                 IconButton(onClick = onDelete) {
-                    Icon(painterResource(R.drawable.ic_delete), "删除规则", tint = ext.muted, modifier = Modifier.size(18.dp))
+                    Icon(painterResource(R.drawable.ic_delete), "删除", tint = ext.muted, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -448,7 +451,7 @@ private fun DnsResultCard(res: DnsQueryResult) {
                     StatusPill("TTL ${res.ttl}s", ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = true)
                 }
                 if (res.answers.isEmpty()) {
-                    Text("无应答记录（空 Answer 段）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("无记录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     res.answers.forEach { a ->
                         Text("${a.type}  ${a.data}  (TTL ${a.ttl}s)", style = NexusNumericStyles.codeBlock, color = MaterialTheme.colorScheme.onSurface)

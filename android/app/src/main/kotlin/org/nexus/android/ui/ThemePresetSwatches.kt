@@ -201,24 +201,21 @@ internal fun ThemePresetSwatches(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Material You 动态取色",
+                            text = "动态取色",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            text = if (supportsDynamic) {
-                                "跟随系统壁纸主色，保留延迟与吞吐语义信号色"
-                            } else {
-                                "仅 Android 12+ 可用"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        if (!supportsDynamic) {
+                            Text(
+                                text = "仅 Android 12+",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
                     }
                     Switch(
                         checked = dynamicColor && supportsDynamic,

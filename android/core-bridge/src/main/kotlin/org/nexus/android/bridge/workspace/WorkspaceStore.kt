@@ -5,7 +5,7 @@ import java.io.File
 import java.util.UUID
 
 /**
- * Unified SQLite 3 (WAL)-backed store for Layer 1 portable workspace documents,
+ * Unified SQLite 3 (WAL)-backed store for Layer 1 portable Workspace v2 documents,
  * with race-free first-launch default initialization and on-demand `0600` JSON
  * materialization for Core CLI invocations and E2EE sync.
  */
@@ -19,7 +19,8 @@ class WorkspaceStore(
             schemaVersion = WorkspaceDocument.SCHEMA_VERSION,
             revision = 1L,
             updatedAtMs = System.currentTimeMillis(),
-            routingProfiles = WorkspaceDefaults.defaultRoutingProfiles(),
+            groups = listOf(WorkspaceDefaults.canonicalProxyGroup()),
+            routingSchemes = WorkspaceDefaults.defaultRoutingSchemes(),
         )
         db.saveWorkspaceIfEmpty(initial)
         return db.loadWorkspace() ?: initial
@@ -35,9 +36,13 @@ class WorkspaceStore(
         return persisted
     }
 
-    fun listProfileSummaries(): List<ProfileSummary> {
+    fun listOutboundSummaries(): List<OutboundSummary> {
         if (!db.hasWorkspaceData()) loadOrInit()
-        return db.listProfileSummaries()
+        return db.listOutboundSummaries()
+    }
+
+    fun updateGroupSelectedTarget(groupId: String, selectedTarget: String) {
+        db.updateGroupSelectedTarget(groupId, selectedTarget)
     }
 
     fun writeCoreInputFile(targetFile: File, doc: WorkspaceDocument = loadOrInit()): File {
@@ -55,8 +60,20 @@ class WorkspaceStore(
     }
 
     companion object {
-        fun newProfileId(prefix: String = "prof"): String =
-            "${SecretFileIO.sanitizeId(prefix)}-${UUID.randomUUID().toString().take(8)}"
+        fun newOutboundId(prefix: String = "ob"): String =
+            "${SecretFileIO.sanitizeId(prefix)}_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+
+        fun newGroupId(prefix: String = "grp"): String =
+            "${SecretFileIO.sanitizeId(prefix)}_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+
+        fun newSchemeId(prefix: String = "rs"): String =
+            "${SecretFileIO.sanitizeId(prefix)}_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+
+        fun newRawConfigId(prefix: String = "raw"): String =
+            "${SecretFileIO.sanitizeId(prefix)}_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+
+        fun newRuleId(prefix: String = "rule"): String =
+            "${SecretFileIO.sanitizeId(prefix)}_${UUID.randomUUID().toString().replace("-", "").take(10)}"
 
         fun makeUniqueId(base: String, existing: Set<String>): String {
             var candidate = SecretFileIO.sanitizeId(base)

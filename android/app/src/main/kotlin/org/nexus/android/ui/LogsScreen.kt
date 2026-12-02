@@ -201,8 +201,7 @@ fun LogsScreen(
         if (visibleLogs.isEmpty()) {
             val hasFilter = logLevel != "trace" || selectedDomain != "all" || logSearch.isNotEmpty()
             EmptyStateCard(
-                title = "暂无日志",
-                subtitle = if (!hasFilter) "连接后将在此显示实时运行日志。" else "当前筛选条件下暂无日志。",
+                title = if (!hasFilter) "暂无日志" else "无匹配日志",
                 iconRes = R.drawable.ic_nav_logs,
                 actionLabel = if (!hasFilter) "刷新" else "重置筛选",
                 onAction = {
@@ -261,9 +260,9 @@ fun LogsScreen(
                                         val ok = onSetCoreLogLevel(lvl)
                                         if (ok) {
                                             activeCoreLevel = lvl
-                                            coreLevelNote = "已动态切换内核日志级别为 ${lvl.uppercase()}"
+                                            coreLevelNote = "日志级别: ${lvl.uppercase()}"
                                         } else {
-                                            coreLevelNote = "内核日志级别切换失败"
+                                            coreLevelNote = "级别切换失败"
                                         }
                                     }
                                 },

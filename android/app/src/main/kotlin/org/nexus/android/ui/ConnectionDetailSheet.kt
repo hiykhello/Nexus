@@ -82,7 +82,7 @@ fun ConnectionDetailContent(
     val perAppAction = resolvedPkg?.let { computePerAppConnectionAction(perAppMode, it, excludedPackages) }
     val shortApp = formatShortAppLabel(resolvedPkg, detail.processPath)
     val shortRule = detail.routeRule.substringBefore("->").trim().ifEmpty { "默认" }
-    val shortExit = detail.outbound.ifEmpty { detail.path }.substringAfterLast('/').ifEmpty { "-" }
+    val shortExit = detail.outboundLabel.ifEmpty { detail.path }.substringAfterLast('/').ifEmpty { "-" }
 
     Column(
         modifier = modifier

@@ -4,19 +4,38 @@ import org.json.JSONObject
 
 data class OutboundMemberSnapshot(
     val name: String,
+    val displayName: String = "",
     val state: String,
     val latencyMs: Long,
     val selected: Boolean,
     val overridden: Boolean,
-)
+) {
+    val label: String get() = displayName.ifBlank { name }
+}
 
 data class OutboundGroupSnapshot(
     val tag: String,
+    val displayName: String = "",
     val mode: String,
     val active: String,
+    val selectedDisplayName: String = "",
     val manualOverride: Boolean,
     val members: List<OutboundMemberSnapshot>,
-)
+) {
+    val label: String get() = displayName.ifBlank { tag }
+    val activeLabel: String
+        get() = selectedDisplayName.ifBlank {
+            members.firstOrNull { it.name == active }?.label ?: active
+        }
+}
+
+data class LiveModeSnapshot(
+    val mode: String = "rule",
+    val outbound: String = "",
+    val outboundDisplayName: String = "",
+) {
+    val outboundLabel: String get() = outboundDisplayName.ifBlank { outbound }
+}
 
 data class ActiveConnectionSnapshot(
     val id: Long,
@@ -30,12 +49,15 @@ data class ActiveConnectionSnapshot(
     val source: String = "",
     val target: String = "",
     val outbound: String = "",
+    val outboundDisplayName: String = "",
     val routeMode: String = "",
     val routeRule: String = "",
     val processPath: String = "",
     val durationMs: Long = 0L,
     val canClose: Boolean = false,
-)
+) {
+    val outboundLabel: String get() = outboundDisplayName.ifBlank { outbound.ifEmpty { path } }
+}
 
 data class LogRingEntry(
     val seq: Long,
@@ -64,6 +86,7 @@ object OutboundJsonParser {
         source = c.optString("source", ""),
         target = c.optString("target", ""),
         outbound = c.optString("outbound", ""),
+        outboundDisplayName = c.optString("outbound_display_name", ""),
         routeMode = c.optString("route_mode", ""),
         routeRule = c.optString("route_rule", ""),
         processPath = c.optString("process_path", ""),
@@ -86,6 +109,15 @@ object OutboundJsonParser {
         val obj = JSONObject(jsonText)
         val parsed = parseConnectionObject(obj)
         if (parsed.id > 0L) parsed else null
+    }.getOrNull()
+
+    fun parseMode(jsonText: String): LiveModeSnapshot? = runCatching {
+        val root = JSONObject(jsonText)
+        LiveModeSnapshot(
+            mode = root.optString("mode", "rule").ifBlank { "rule" },
+            outbound = root.optString("outbound", ""),
+            outboundDisplayName = root.optString("outbound_display_name", ""),
+        )
     }.getOrNull()
 
     fun parseLogs(jsonText: String): LogsSnapshot = runCatching {
@@ -120,8 +152,10 @@ object OutboundJsonParser {
                 val obj = arr.optJSONObject(i) ?: continue
                 val tag = obj.optString("name").ifEmpty { obj.optString("tag") }
                 if (tag.isEmpty()) continue
+                val displayName = obj.optString("display_name", "")
                 val mode = obj.optString("mode")
                 val active = obj.optString("selected").ifEmpty { obj.optString("active") }
+                val selectedDisplayName = obj.optString("selected_display_name", "")
                 val manualOverride = obj.optBoolean("override", false)
                 val memArr = obj.optJSONArray("members")
                 val members = buildList {
@@ -134,6 +168,7 @@ object OutboundJsonParser {
                             add(
                                 OutboundMemberSnapshot(
                                     name = name,
+                                    displayName = m.optString("display_name", ""),
                                     state = m.optString("state", "unknown"),
                                     latencyMs = m.optLong("latency_ms", -1L),
                                     selected = isSelected,
@@ -143,7 +178,17 @@ object OutboundJsonParser {
                         }
                     }
                 }
-                add(OutboundGroupSnapshot(tag, mode, active, manualOverride, members))
+                add(
+                    OutboundGroupSnapshot(
+                        tag = tag,
+                        displayName = displayName,
+                        mode = mode,
+                        active = active,
+                        selectedDisplayName = selectedDisplayName,
+                        manualOverride = manualOverride,
+                        members = members,
+                    ),
+                )
             }
         }
     }.getOrDefault(emptyList())

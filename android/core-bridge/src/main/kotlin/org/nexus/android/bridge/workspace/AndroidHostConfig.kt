@@ -63,11 +63,13 @@ data class HostCommonConfig(
     val controlHttpListen: String = "127.0.0.1:9090",
     val controlBearerFile: String = "",
     val caFile: String = "",
-    val includeSiblingNodesInSelector: Boolean = true,
-    val maxSelectorMembers: Int = 128,
+    val dnsListen: String = "",
+    val autoDetectInterface: Boolean = false,
+    val findProcess: Boolean = false,
+    val maxEmittedOutbounds: Int = 2048,
 ) {
     companion object {
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
 
         fun isValidWorkersSpec(spec: String): Boolean {
             if (spec.isEmpty() || spec == "auto" || spec == "max") return true
@@ -92,6 +94,8 @@ data class AndroidHostSection(
     val enableSocks: Boolean = false,
     val socksListen: String = "127.0.0.1:10806",
     val allowLan: Boolean = false,
+    val lanUsername: String = "",
+    val lanPassword: String = "",
     val dynamicLocalPort: Boolean = false,
     val tunMtu: Int = 1400,
     val tunFdFromEnv: Boolean = true,
@@ -113,7 +117,7 @@ data class AndroidHostSection(
     val themePreset: AndroidThemePreset = AndroidThemePreset.SYSTEM,
     val dynamicColor: Boolean = false,
     val surfaceAlpha: Float = 1.0f,
-    // E2EE WebDAV Sync settings (strictly local Layer 3 0600 host.json; NEVER in workspace.json)
+    // E2EE WebDAV Sync settings (strictly local Layer 3 0600 host secrets; NEVER in workspace.json)
     val webdavUrl: String = "",
     val webdavUsername: String = "",
     val webdavPassword: String = "",
@@ -131,6 +135,7 @@ data class AndroidHostConfig(
         common = common.copy(
             schemaVersion = HostCommonConfig.SCHEMA_VERSION,
             platform = "android",
+            logFile = paths.coreLogFile.absolutePath,
             stateDir = paths.stateDir.absolutePath,
             cacheDir = paths.cacheDir.absolutePath,
             controlSocket = paths.controlSocket.absolutePath,
@@ -159,8 +164,10 @@ data class AndroidHostConfig(
             put("control_http_listen", common.controlHttpListen)
             put("control_bearer_file", common.controlBearerFile)
             put("ca_file", common.caFile)
-            put("include_sibling_nodes_in_selector", common.includeSiblingNodesInSelector)
-            put("max_selector_members", common.maxSelectorMembers)
+            if (common.dnsListen.isNotBlank()) put("dns_listen", common.dnsListen)
+            put("auto_detect_interface", common.autoDetectInterface)
+            put("find_process", common.findProcess)
+            put("max_emitted_outbounds", common.maxEmittedOutbounds.coerceIn(1, 8192))
             put("android", JSONObject().apply {
                 put("run_mode", android.runMode.wire)
                 put("enable_local_proxy", android.enableLocalProxy)
@@ -170,6 +177,8 @@ data class AndroidHostConfig(
                 put("enable_socks", android.enableSocks)
                 put("socks_listen", android.socksListen)
                 put("allow_lan", android.allowLan)
+                if (android.lanUsername.isNotEmpty()) put("lan_username", android.lanUsername)
+                if (includeSecrets && android.lanPassword.isNotEmpty()) put("lan_password", android.lanPassword)
                 put("dynamic_local_port", android.dynamicLocalPort)
                 put("tun_mtu", android.tunMtu.coerceIn(1280, 9000))
                 put("tun_fd_from_env", android.tunFdFromEnv)
@@ -215,7 +224,7 @@ data class AndroidHostConfig(
             val a = root.optJSONObject("android") ?: JSONObject()
             return AndroidHostConfig(
                 common = HostCommonConfig(
-                    schemaVersion = root.optInt("schema_version", HostCommonConfig.SCHEMA_VERSION),
+                    schemaVersion = HostCommonConfig.SCHEMA_VERSION,
                     platform = root.optString("platform", "android").ifBlank { "android" },
                     logLevel = root.optString("log_level", "info"),
                     logFile = root.optString("log_file", ""),
@@ -228,8 +237,10 @@ data class AndroidHostConfig(
                     controlHttpListen = root.optString("control_http_listen", "127.0.0.1:9090"),
                     controlBearerFile = root.optString("control_bearer_file", ""),
                     caFile = root.optString("ca_file", ""),
-                    includeSiblingNodesInSelector = root.optBoolean("include_sibling_nodes_in_selector", true),
-                    maxSelectorMembers = root.optInt("max_selector_members", 128).coerceIn(1, 1024),
+                    dnsListen = root.optString("dns_listen", ""),
+                    autoDetectInterface = root.optBoolean("auto_detect_interface", false),
+                    findProcess = root.optBoolean("find_process", false),
+                    maxEmittedOutbounds = root.optInt("max_emitted_outbounds", 2048).coerceIn(1, 8192),
                 ),
                 android = AndroidHostSection(
                     runMode = AndroidRunMode.fromWire(a.optString("run_mode", AndroidRunMode.VPN.wire)),
@@ -240,6 +251,8 @@ data class AndroidHostConfig(
                     enableSocks = a.optBoolean("enable_socks", false),
                     socksListen = a.optString("socks_listen", "127.0.0.1:10806"),
                     allowLan = a.optBoolean("allow_lan", false),
+                    lanUsername = a.optString("lan_username", ""),
+                    lanPassword = a.optString("lan_password", ""),
                     dynamicLocalPort = a.optBoolean("dynamic_local_port", false),
                     tunMtu = a.optInt("tun_mtu", 1400).coerceIn(1280, 9000),
                     tunFdFromEnv = a.optBoolean("tun_fd_from_env", true),
@@ -271,13 +284,6 @@ data class AndroidHostConfig(
             )
         }
 
-        /**
-         * Computes Android VpnService per-app allow/disallow sets honoring Self-Inside-VPN default:
-         * - `excludeSelfFromVpn == false` (default): self stays INSIDE VPN (outbound sockets rely on Protect-FD).
-         * - `OFF`: captive portal apps disallowed (+ self only if `excludeSelfFromVpn == true`).
-         * - `EXCLUDE`: captive portal apps + `perAppPackages` disallowed (+ self only if `excludeSelfFromVpn == true`).
-         * - `INCLUDE`: `perAppPackages` allowed (+ self unless `excludeSelfFromVpn == true`); disallowed is empty.
-         */
         fun computePerAppPlan(
             selfPackage: String,
             host: AndroidHostSection,
@@ -379,7 +385,7 @@ data class AndroidHostConfig(
                         httpListen = cleanHttp,
                         socksListen = cleanSocks,
                     ),
-                ) to "仅本地代理模式需至少开启一个监听协议，已自动保留 Mixed 端口"
+                ) to "已保留 Mixed 监听"
             }
             return cfg.copy(android = a.copy(localListen = cleanMixed, httpListen = cleanHttp, socksListen = cleanSocks)) to null
         }
@@ -414,9 +420,12 @@ data class AndroidHostConfig(
                 pa.enableSocks != na.enableSocks ||
                 pa.socksListen != na.socksListen ||
                 pa.allowLan != na.allowLan ||
+                pa.lanUsername != na.lanUsername ||
+                pa.lanPassword != na.lanPassword ||
                 pc.logLevel != nc.logLevel ||
-                pc.includeSiblingNodesInSelector != nc.includeSiblingNodesInSelector ||
-                pc.maxSelectorMembers != nc.maxSelectorMembers
+                pc.autoDetectInterface != nc.autoDetectInterface ||
+                pc.findProcess != nc.findProcess ||
+                pc.maxEmittedOutbounds != nc.maxEmittedOutbounds
             ) {
                 return HostRuntimeAction.RELOAD_CORE
             }

@@ -149,15 +149,15 @@ fun SplitTunnelScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         if (onBack != null) {
                             Text(
-                                text = "分应用分流控制",
+                                text = "分应用",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
                         val modeDesc = when (perAppMode) {
-                            AndroidPerAppMode.OFF -> "当前已关闭分应用，全部应用经 VPN 隧道"
-                            AndroidPerAppMode.EXCLUDE -> "已选择 ${excludedPackages.size} 个应用直连绕过 VPN 隧道"
-                            AndroidPerAppMode.INCLUDE -> "仅 ${excludedPackages.size} 个所选应用经 VPN 隧道代理"
+                            AndroidPerAppMode.OFF -> "全部应用"
+                            AndroidPerAppMode.EXCLUDE -> "已排除 ${excludedPackages.size}"
+                            AndroidPerAppMode.INCLUDE -> "仅代理 ${excludedPackages.size}"
                         }
                         Text(
                             text = modeDesc,
@@ -236,7 +236,7 @@ fun SplitTunnelScreen(
                 border = BorderStroke(1.dp, ext.warning.copy(alpha = 0.45f)),
             ) {
                 Text(
-                    text = "当前「仅代理」未勾选任何应用，第三方应用均不会经过 VPN；请在下方勾选需要代理的应用。",
+                    text = "未选择应用",
                     style = MaterialTheme.typography.bodySmall,
                     color = ext.warning,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -245,11 +245,6 @@ fun SplitTunnelScreen(
         }
 
         if (running && needsRestartBanner) {
-            val bannerText = when (perAppMode) {
-                AndroidPerAppMode.INCLUDE -> "代理应用列表已变更，重启隧道后立即生效"
-                AndroidPerAppMode.EXCLUDE -> "绕过应用列表已变更，重启隧道后立即生效"
-                AndroidPerAppMode.OFF -> "分应用模式已关闭，重启隧道后立即生效"
-            }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
@@ -262,7 +257,7 @@ fun SplitTunnelScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = bannerText,
+                        text = "需重启生效",
                         style = MaterialTheme.typography.bodySmall,
                         color = ext.warning,
                         modifier = Modifier.weight(1f),
@@ -273,7 +268,7 @@ fun SplitTunnelScreen(
                             onRestartVpn()
                         },
                     ) {
-                        Text("立即重启")
+                        Text("重启")
                     }
                 }
             }
@@ -282,7 +277,7 @@ fun SplitTunnelScreen(
         OutlinedTextField(
             value = filter,
             onValueChange = { filter = it },
-            placeholder = { Text("搜索应用名称或包名…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = { Text("搜索应用", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             shape = RoundedCornerShape(999.dp),
             leadingIcon = {
                 Icon(
@@ -308,8 +303,7 @@ fun SplitTunnelScreen(
 
         if (visible.isEmpty()) {
             EmptyStateCard(
-                title = "未找到匹配应用",
-                subtitle = "请尝试更换搜索关键字或开启「系统应用」。",
+                title = "无匹配应用",
                 iconRes = R.drawable.ic_apps,
             )
         } else {

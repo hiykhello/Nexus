@@ -15,9 +15,6 @@ import org.nexus.android.bridge.ipc.OutboundProbeResult
 import org.nexus.android.bridge.workspace.AndroidPerAppMode
 import org.nexus.android.bridge.workspace.AndroidThemePreset
 
-/**
- * Light-mode & `@PreviewFontScale` accessibility verification previews across all subpages.
- */
 @PreviewFontScale
 @Composable
 private fun OverviewFontScalePreview() = SampleRootPreview(dark = true, running = true)
@@ -59,7 +56,7 @@ private fun ConnectionsPhoneLightPreview() {
             onResolveOwnerPackage = { "com.android.chrome (UID 10214)" },
             onCloseConnection = { true },
             onCloseAllConnections = { true },
-            onCreateRuleFromConnection = { host, _, _ -> "已为 $host 创建规则" },
+            onCreateRuleFromConnection = { host, _, _ -> "已添加 $host" },
             onBypassPackage = {},
             windowSizeClass = NexusWindowSizeClass.COMPACT,
             contentPadding = PaddingValues(16.dp),
@@ -69,21 +66,17 @@ private fun ConnectionsPhoneLightPreview() {
     }
 }
 
-@Preview(name = "Config Phone Light", showBackground = true, widthDp = 412, heightDp = 915)
+@Preview(name = "Settings Phone Light", showBackground = true, widthDp = 412, heightDp = 915)
 @Composable
-private fun ConfigPhoneLightPreview() {
+private fun SettingsPhoneLightPreview() {
     PreviewFrame(dark = false) {
         ConfigScreen(
-            diagnostic = "工作区已校验并生效",
+            diagnostic = "已生效",
             onDiagnosticChange = {},
-            onImportCustomConfig = { "已导入自定义配置" },
-            onImportShareLink = { "" },
-            onImportSubscription = { _, _ -> "" },
             windowSizeClass = NexusWindowSizeClass.COMPACT,
             contentPadding = PaddingValues(16.dp),
             onOpenSplitTunnel = {},
             onOpenDiagnostics = {},
-            profileLatencies = PREVIEW_SAMPLE_LATENCIES,
             workspaceState = PREVIEW_SAMPLE_WORKSPACE,
         )
     }
@@ -99,10 +92,15 @@ private fun HostAndRoutingLightPreview() {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            RoutingDnsPillarPane(
+            RoutingSchemesPane(
                 state = PREVIEW_SAMPLE_WORKSPACE,
                 actions = WorkspaceUiActions(),
-                onOpenRuleDnsModal = {},
+                onFeedback = {},
+            )
+            RoutingRulesPane(
+                state = PREVIEW_SAMPLE_WORKSPACE,
+                actions = WorkspaceUiActions(),
+                onOpenAddRuleModal = {},
                 onOpenDiagnostics = {},
                 onFeedback = {},
             )

@@ -47,12 +47,12 @@ class InstrumentUiTest {
     @Test
     fun groupLatencySpectrumComputesMedianTiersAndRelativeMeter() {
         val members = listOf(
-            OutboundMemberSnapshot("HK-01", "healthy", 40L, selected = true, overridden = false),
-            OutboundMemberSnapshot("SG-02", "healthy", 120L, selected = false, overridden = false),
-            OutboundMemberSnapshot("JP-03", "healthy", 240L, selected = false, overridden = false),
-            OutboundMemberSnapshot("UK-06", "degraded", 400L, selected = false, overridden = false),
-            OutboundMemberSnapshot("US-04", "timeout", 0L, selected = false, overridden = false),
-            OutboundMemberSnapshot("DE-05", "unknown", -1L, selected = false, overridden = false),
+            OutboundMemberSnapshot(name = "ob_hk", displayName = "HK-01", state = "healthy", latencyMs = 40L, selected = true, overridden = false),
+            OutboundMemberSnapshot(name = "ob_sg", displayName = "SG-02", state = "healthy", latencyMs = 120L, selected = false, overridden = false),
+            OutboundMemberSnapshot(name = "ob_jp", displayName = "JP-03", state = "healthy", latencyMs = 240L, selected = false, overridden = false),
+            OutboundMemberSnapshot(name = "ob_uk", displayName = "UK-06", state = "degraded", latencyMs = 400L, selected = false, overridden = false),
+            OutboundMemberSnapshot(name = "ob_us", displayName = "US-04", state = "timeout", latencyMs = 0L, selected = false, overridden = false),
+            OutboundMemberSnapshot(name = "ob_de", displayName = "DE-05", state = "unknown", latencyMs = -1L, selected = false, overridden = false),
         )
         val stats = computeGroupLatencyStats(members)
         assertEquals(6, stats.total)
@@ -140,13 +140,15 @@ class InstrumentUiTest {
     fun quickCommandNodeSearchAndLogDomainParsing() {
         val groups = listOf(
             OutboundGroupSnapshot(
-                tag = "Auto",
+                tag = "grp_auto",
+                displayName = "Auto",
                 mode = "url-test",
-                active = "HK-01",
+                active = "ob_hk_01",
+                selectedDisplayName = "HK-01 香港",
                 manualOverride = false,
                 members = listOf(
-                    OutboundMemberSnapshot("HK-01 香港", "healthy", 42L, selected = true, overridden = false),
-                    OutboundMemberSnapshot("JP-03 东京", "healthy", 110L, selected = false, overridden = false),
+                    OutboundMemberSnapshot(name = "ob_hk_01", displayName = "HK-01 香港", state = "healthy", latencyMs = 42L, selected = true, overridden = false),
+                    OutboundMemberSnapshot(name = "ob_jp_03", displayName = "JP-03 东京", state = "healthy", latencyMs = 110L, selected = false, overridden = false),
                 ),
             ),
         )
@@ -154,7 +156,9 @@ class InstrumentUiTest {
         assertEquals(0, filterCommandNodes(groups, "> mode").size)
         val jp = filterCommandNodes(groups, "东京")
         assertEquals(1, jp.size)
-        assertEquals("JP-03 东京", jp.first().member.name)
+        assertEquals("ob_jp_03", jp.first().member.name)
+        assertEquals("JP-03 东京", jp.first().member.label)
+        assertEquals("Auto", jp.first().groupLabel)
 
         assertEquals("dns", parseLogDomain("09:41:04 [debug] dns: cache hit api.github.com"))
         assertEquals("route", parseLogDomain("[info] route: quic api.github.com:443 -> Auto/HK-01"))
@@ -185,12 +189,12 @@ class InstrumentUiTest {
 
         // Probeable group selection skips selector/select groups (prevents HTTP 409)
         val selectorOnly = listOf(
-            OutboundGroupSnapshot("Manual", "selector", "HK-01", manualOverride = false, members = emptyList()),
-            OutboundGroupSnapshot("Select2", "select", "SG-02", manualOverride = false, members = emptyList()),
+            OutboundGroupSnapshot(tag = "Manual", mode = "selector", active = "HK-01", manualOverride = false, members = emptyList()),
+            OutboundGroupSnapshot(tag = "Select2", mode = "select", active = "SG-02", manualOverride = false, members = emptyList()),
         )
         assertNull(findProbeableGroupTag(selectorOnly, preferredTag = "Manual"))
 
-        val mixedGroups = selectorOnly + OutboundGroupSnapshot("Auto", "url-test", "HK-01", manualOverride = false, members = emptyList())
+        val mixedGroups = selectorOnly + OutboundGroupSnapshot(tag = "Auto", mode = "url-test", active = "HK-01", manualOverride = false, members = emptyList())
         assertEquals("Auto", findProbeableGroupTag(mixedGroups, preferredTag = "Manual"))
         assertEquals("Auto", findProbeableGroupTag(mixedGroups, preferredTag = "Auto"))
     }

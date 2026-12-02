@@ -3,24 +3,29 @@ package org.nexus.android.bridge.model
 import java.io.File
 
 /**
- * Runtime paths inside context.noBackupFilesDir.
- * Short filenames keep sockaddr_un.sun_path comfortably below the 108-byte Linux limit.
+ * Runtime paths inside context.noBackupFilesDir (for UDS sockets strictly below Linux's
+ * 108-byte `sun_path` ceiling) paired with standardized `nexus-app/{data,logs,cache}` directories.
  */
 data class RuntimeSocketPaths(
     val rootDir: File,
+    val dataDir: File = rootDir,
+    val logsDir: File = File(rootDir, "logs"),
+    val cacheDir: File = File(rootDir, "cache"),
 ) {
     val protectSocket: File = File(rootDir, "p.sock")
     val controlSocket: File = File(rootDir, "c.sock")
     val dnsBridgeSocket: File = File(rootDir, "d.sock")
     val tunFdSocket: File = File(rootDir, "t.sock")
     val controlTokenFile: File = File(rootDir, "control.token")
-    val runtimeConfigFile: File = File(rootDir, "runtime.kdl")
-    val composedConfigFile: File = File(rootDir, "composed.kdl")
-    val composeWorkspaceFile: File = File(rootDir, "compose-workspace.json")
-    val composeHostFile: File = File(rootDir, "compose-host.json")
-    val secretsDir: File = File(rootDir, "secrets")
-    val stateDir: File = File(rootDir, "state")
-    val cacheDir: File = File(rootDir, "cache")
+    val runtimeDir: File = if (dataDir == rootDir) rootDir else File(dataDir, "runtime")
+    val runtimeConfigFile: File = File(runtimeDir, "runtime.kdl")
+    val composedConfigFile: File = File(runtimeDir, "composed.kdl")
+    val rawOverrideConfigFile: File = File(runtimeDir, "raw-override.kdl")
+    val composeWorkspaceFile: File = File(runtimeDir, "compose-workspace.json")
+    val composeHostFile: File = File(runtimeDir, "compose-host.json")
+    val secretsDir: File = File(dataDir, "secrets")
+    val stateDir: File = File(dataDir, "state")
+    val coreLogFile: File = File(logsDir, "core.log")
 
     fun validatePaths() {
         listOf(protectSocket, controlSocket, dnsBridgeSocket, tunFdSocket).forEach { file ->

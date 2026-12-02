@@ -78,13 +78,13 @@ internal fun WebDavSyncCard(
     OpticalCard(cornerRadius = 16.dp, modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("端到端加密 WebDAV 同步", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                StatusPill("端到端加密", ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("WebDAV 同步", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                StatusPill("E2EE", ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant, mono = true)
             }
             OutlinedTextField(
                 value = url,
                 onValueChange = { url = it },
-                label = { Text("WebDAV 服务器地址 (HTTPS)") },
+                label = { Text("服务器地址") },
                 placeholder = { Text("https://dav.example.com/nexus/", maxLines = 1) },
                 shape = RoundedCornerShape(14.dp),
                 singleLine = true,
@@ -112,7 +112,7 @@ internal fun WebDavSyncCard(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("WebDAV 密码") },
+                    label = { Text("密码") },
                     visualTransformation = PasswordVisualTransformation(),
                     shape = RoundedCornerShape(14.dp),
                     singleLine = true,
@@ -121,7 +121,7 @@ internal fun WebDavSyncCard(
                 OutlinedTextField(
                     value = passphrase,
                     onValueChange = { passphrase = it },
-                    label = { Text("端到端同步口令") },
+                    label = { Text("加密口令") },
                     visualTransformation = PasswordVisualTransformation(),
                     shape = RoundedCornerShape(14.dp),
                     singleLine = true,
@@ -130,7 +130,7 @@ internal fun WebDavSyncCard(
             }
             if (a.lastSyncedRevision > 0L) {
                 Text(
-                    text = "上次同步: rev ${a.lastSyncedRevision}${if (a.lastSyncedEtag.isNotBlank()) " · ETag ${a.lastSyncedEtag.take(12)}" else ""}",
+                    text = "rev ${a.lastSyncedRevision}${if (a.lastSyncedEtag.isNotBlank()) " · ${a.lastSyncedEtag.take(12)}" else ""}",
                     style = NexusNumericStyles.monoBadge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -144,14 +144,14 @@ internal fun WebDavSyncCard(
                     shape = RoundedCornerShape(999.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
                     modifier = Modifier.weight(1f),
-                ) { Text(if (state.isSyncing) "同步中..." else "上传加密快照", maxLines = 1) }
+                ) { Text(if (state.isSyncing) "同步中…" else "上传", maxLines = 1) }
                 OutlinedButton(
                     enabled = !state.isSyncing && url.isNotBlank() && passphrase.isNotBlank(),
                     onClick = { persistDraftIfChanged { onFeedback(actions.onPullWebDav(false)) } },
                     shape = RoundedCornerShape(999.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
                     modifier = Modifier.weight(1f),
-                ) { Text("拉取远端快照", maxLines = 1) }
+                ) { Text("拉取", maxLines = 1) }
             }
 
             state.syncConflict?.let { conflict ->
@@ -164,7 +164,7 @@ internal fun WebDavSyncCard(
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "检测到远端版本冲突",
+                                text = "同步冲突",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = ext.warning,
@@ -174,10 +174,10 @@ internal fun WebDavSyncCard(
                                 enabled = !state.isSyncing,
                                 onClick = actions.onDismissSyncConflict,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            ) { Text("暂不处理", style = MaterialTheme.typography.labelSmall) }
+                            ) { Text("忽略", style = MaterialTheme.typography.labelSmall) }
                         }
                         Text(
-                            text = "${conflict.message}（远端 rev ${conflict.remoteRevision} · 设备 ${conflict.remoteDevice.ifBlank { "未知" }}）",
+                            text = "远端 rev ${conflict.remoteRevision} · ${conflict.remoteDevice.ifBlank { "未知" }}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -193,7 +193,7 @@ internal fun WebDavSyncCard(
                                 onClick = { persistDraftIfChanged { onFeedback(actions.onPushWebDav(true)) } },
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier.weight(1f),
-                            ) { Text("强制覆盖远端", maxLines = 1) }
+                            ) { Text("覆盖远端", maxLines = 1) }
                         }
                     }
                 }

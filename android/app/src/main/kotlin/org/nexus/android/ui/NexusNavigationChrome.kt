@@ -59,11 +59,11 @@ import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
 internal enum class NexusTab(val label: String, @param:DrawableRes val iconRes: Int) {
-    OVERVIEW("仪表盘", R.drawable.ic_nav_overview),
-    GROUPS("代理组", R.drawable.ic_nav_groups),
-    CONNECTIONS("连接", R.drawable.ic_nav_connections),
-    CONFIG("配置文件", R.drawable.ic_nav_config),
-    LOGS("日志", R.drawable.ic_nav_logs),
+    OVERVIEW("概览", R.drawable.ic_nav_overview),
+    PROXIES("代理", R.drawable.ic_nav_groups),
+    ROUTING("路由", R.drawable.ic_rule),
+    TRAFFIC("流量", R.drawable.ic_nav_connections),
+    SETTINGS("设置", R.drawable.ic_nav_config),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -159,13 +159,13 @@ internal fun NexusTopAppBar(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    Icon(painterResource(R.drawable.ic_search), "快速命令与域名诊断", Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Icon(painterResource(R.drawable.ic_search), "快捷搜索", Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text("Ctrl+K", style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
                                 }
                             }
                         } else {
                             IconButton(onClick = onOpenQuickCommand) {
-                                Icon(painterResource(R.drawable.ic_search), "快速命令与域名诊断", Modifier.size(20.dp))
+                                Icon(painterResource(R.drawable.ic_search), "快捷搜索", Modifier.size(20.dp))
                             }
                         }
                     }
@@ -385,7 +385,7 @@ internal fun ExpandedDrawerContent(
                                     .background(if (running) ext.success else ext.muted, CircleShape),
                             )
                             Text(
-                                text = if (running) "已连接 · 点击断开" else "未连接 · 点击连接",
+                                text = if (running) "已连接" else "未连接",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,

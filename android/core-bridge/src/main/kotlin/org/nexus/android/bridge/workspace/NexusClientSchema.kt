@@ -3,10 +3,11 @@ package org.nexus.android.bridge.workspace
 import java.io.File
 
 /**
- * Shared cross-platform SQLite 3 (WAL) Schema v1 constants matching Desktop & Apple verbatim.
+ * Shared cross-platform SQLite 3 (WAL) Schema v2 constants (`PRAGMA user_version = 2`),
+ * matching Core / Desktop / Apple Workspace v2 relational tables identically.
  */
 object NexusClientSchema {
-    const val SCHEMA_VERSION = 1
+    const val SCHEMA_VERSION = 2
     const val DEFAULT_DB_NAME = "nexus-client.db"
 
     val PRAGMA_STATEMENTS: List<String> = listOf(
@@ -21,10 +22,54 @@ object NexusClientSchema {
 
     val DDL_STATEMENTS: List<String> = listOf(
         """
+        CREATE TABLE IF NOT EXISTS outbounds (
+            id TEXT PRIMARY KEY,
+            tag TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            subscription_id TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL,
+            protocol TEXT NOT NULL DEFAULT '',
+            server TEXT NOT NULL DEFAULT '',
+            port INTEGER NOT NULL DEFAULT 0,
+            detour_target TEXT NOT NULL DEFAULT '',
+            detour_broken INTEGER NOT NULL DEFAULT 0,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        )
+        """.trimIndent(),
+        "CREATE INDEX IF NOT EXISTS idx_outbounds_sub_order ON outbounds(subscription_id, sort_order)",
+        "CREATE INDEX IF NOT EXISTS idx_outbounds_protocol ON outbounds(protocol)",
+        "CREATE INDEX IF NOT EXISTS idx_outbounds_pinned ON outbounds(pinned)",
+        """
+        CREATE TABLE IF NOT EXISTS outbound_payloads (
+            outbound_id TEXT PRIMARY KEY REFERENCES outbounds(id) ON DELETE CASCADE,
+            payload_json TEXT NOT NULL
+        )
+        """.trimIndent(),
+        """
+        CREATE TABLE IF NOT EXISTS groups (
+            id TEXT PRIMARY KEY,
+            tag TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            source_name TEXT NOT NULL DEFAULT '',
+            mode TEXT NOT NULL DEFAULT 'selector',
+            subscription_id TEXT NOT NULL DEFAULT '',
+            selected_target TEXT NOT NULL DEFAULT '',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            payload_json TEXT NOT NULL,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        )
+        """.trimIndent(),
+        "CREATE INDEX IF NOT EXISTS idx_groups_sub_order ON groups(subscription_id, sort_order)",
+        """
         CREATE TABLE IF NOT EXISTS subscriptions (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
-            url TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'node_list',
+            full_config_mode TEXT NOT NULL DEFAULT 'imported_graph',
+            default_detour_target TEXT NOT NULL DEFAULT '',
+            url TEXT NOT NULL DEFAULT '',
             enabled INTEGER NOT NULL DEFAULT 1,
             sort_order INTEGER NOT NULL DEFAULT 0,
             payload_json TEXT NOT NULL,
@@ -32,35 +77,23 @@ object NexusClientSchema {
         )
         """.trimIndent(),
         """
-        CREATE TABLE IF NOT EXISTS profiles (
+        CREATE TABLE IF NOT EXISTS routing_schemes (
             id TEXT PRIMARY KEY,
-            kind TEXT NOT NULL,
-            subscription_id TEXT NOT NULL DEFAULT '',
             name TEXT NOT NULL,
-            protocol TEXT NOT NULL DEFAULT '',
-            server TEXT NOT NULL DEFAULT '',
-            port INTEGER NOT NULL DEFAULT 0,
+            source_subscription_id TEXT NOT NULL DEFAULT '',
             sort_order INTEGER NOT NULL DEFAULT 0,
-            pinned INTEGER NOT NULL DEFAULT 0,
+            payload_json TEXT NOT NULL,
             updated_at INTEGER NOT NULL DEFAULT 0
         )
         """.trimIndent(),
-        "CREATE INDEX IF NOT EXISTS idx_profiles_sub_order ON profiles(subscription_id, sort_order)",
-        "CREATE INDEX IF NOT EXISTS idx_profiles_kind ON profiles(kind)",
-        "CREATE INDEX IF NOT EXISTS idx_profiles_protocol ON profiles(protocol)",
-        "CREATE INDEX IF NOT EXISTS idx_profiles_pinned ON profiles(pinned)",
         """
-        CREATE TABLE IF NOT EXISTS profile_payloads (
-            profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
-            payload_json TEXT NOT NULL
-        )
-        """.trimIndent(),
-        """
-        CREATE TABLE IF NOT EXISTS routing_profiles (
+        CREATE TABLE IF NOT EXISTS raw_configs (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            payload_json TEXT NOT NULL,
+            subscription_id TEXT NOT NULL DEFAULT '',
+            untrusted INTEGER NOT NULL DEFAULT 0,
+            override_dns INTEGER NOT NULL DEFAULT 0,
+            kdl TEXT NOT NULL,
             updated_at INTEGER NOT NULL DEFAULT 0
         )
         """.trimIndent(),
@@ -72,7 +105,7 @@ object NexusClientSchema {
         """.trimIndent(),
         """
         CREATE TABLE IF NOT EXISTS node_telemetry (
-            profile_id TEXT PRIMARY KEY,
+            outbound_id TEXT PRIMARY KEY,
             latency_ms INTEGER NOT NULL DEFAULT -1,
             ewma_ms INTEGER NOT NULL DEFAULT -1,
             status_code INTEGER NOT NULL DEFAULT 0,
@@ -83,10 +116,10 @@ object NexusClientSchema {
         """
         CREATE TABLE IF NOT EXISTS traffic_ledger (
             bucket_hour INTEGER NOT NULL,
-            profile_id TEXT NOT NULL,
+            outbound_id TEXT NOT NULL,
             upload_bytes INTEGER NOT NULL DEFAULT 0,
             download_bytes INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY (bucket_hour, profile_id)
+            PRIMARY KEY (bucket_hour, outbound_id)
         )
         """.trimIndent(),
         """
@@ -103,9 +136,41 @@ object NexusClientSchema {
     )
 }
 
+internal data class OutboundIndexRow(
+    val id: String,
+    val tag: String,
+    val name: String,
+    val subscriptionId: String,
+    val kind: String,
+    val protocol: String,
+    val server: String,
+    val port: Int,
+    val detourTarget: String,
+    val detourBroken: Boolean,
+    val pinned: Boolean,
+    val sortOrder: Int,
+    val updatedAt: Long,
+)
+
+internal data class GroupRow(
+    val id: String,
+    val tag: String,
+    val name: String,
+    val sourceName: String,
+    val mode: String,
+    val subscriptionId: String,
+    val selectedTarget: String,
+    val sortOrder: Int,
+    val payloadJson: String,
+    val updatedAt: Long,
+)
+
 internal data class SubscriptionRow(
     val id: String,
     val name: String,
+    val kind: String,
+    val fullConfigMode: String,
+    val defaultDetourTarget: String,
     val url: String,
     val enabled: Boolean,
     val sortOrder: Int,
@@ -113,42 +178,43 @@ internal data class SubscriptionRow(
     val updatedAt: Long,
 )
 
-internal data class ProfileIndexRow(
-    val id: String,
-    val kind: String,
-    val subscriptionId: String,
-    val name: String,
-    val protocol: String,
-    val server: String,
-    val port: Int,
-    val sortOrder: Int,
-    val pinned: Boolean,
-    val updatedAt: Long,
-)
-
-internal data class RoutingProfileRow(
+internal data class RoutingSchemeRow(
     val id: String,
     val name: String,
+    val sourceSubscriptionId: String,
     val sortOrder: Int,
     val payloadJson: String,
     val updatedAt: Long,
 )
 
-data class ProfileSummary(
+internal data class RawConfigRow(
     val id: String,
-    val kind: ProfileKind,
-    val subscriptionId: String,
     val name: String,
+    val subscriptionId: String,
+    val untrusted: Boolean,
+    val overrideDns: Boolean,
+    val kdl: String,
+    val updatedAt: Long,
+)
+
+data class OutboundSummary(
+    val id: String,
+    val tag: String,
+    val name: String,
+    val subscriptionId: String,
+    val kind: OutboundKind,
     val protocol: String,
     val server: String,
     val port: Int,
-    val sortOrder: Int,
+    val detourTarget: String,
+    val detourBroken: Boolean,
     val pinned: Boolean,
+    val sortOrder: Int,
     val updatedAtMs: Long,
 )
 
 data class NodeTelemetryRecord(
-    val profileId: String,
+    val outboundId: String,
     val latencyMs: Long = -1L,
     val ewmaMs: Long = -1L,
     val statusCode: Int = 0,
@@ -158,7 +224,7 @@ data class NodeTelemetryRecord(
 
 data class TrafficLedgerEntry(
     val bucketHour: Long,
-    val profileId: String,
+    val outboundId: String,
     val uploadBytes: Long,
     val downloadBytes: Long,
 )
@@ -168,21 +234,26 @@ internal interface SqlExecutor : AutoCloseable {
     fun <T> inTransaction(block: () -> T): T
     fun <T> inReadTransaction(block: () -> T): T
     fun hasWorkspaceData(): Boolean
+    fun listOutboundsSummaries(): List<OutboundSummary>
+    fun listOutboundsWithPayloads(): List<Pair<OutboundIndexRow, String>>
+    fun replaceOutbounds(indexRows: List<OutboundIndexRow>, payloads: Map<String, String>)
+    fun setOutboundPinned(outboundId: String, pinned: Boolean)
+    fun listGroups(): List<GroupRow>
+    fun replaceGroups(rows: List<GroupRow>)
+    fun updateGroupSelectedTarget(groupId: String, selectedTarget: String, payloadJson: String, updatedAt: Long)
     fun listSubscriptions(): List<SubscriptionRow>
     fun replaceSubscriptions(rows: List<SubscriptionRow>)
-    fun listProfileSummaries(): List<ProfileIndexRow>
-    fun listProfilesWithPayloads(): List<Pair<ProfileIndexRow, String>>
-    fun replaceProfiles(indexRows: List<ProfileIndexRow>, payloads: Map<String, String>)
-    fun setProfilePinned(profileId: String, pinned: Boolean)
-    fun listRoutingProfiles(): List<RoutingProfileRow>
-    fun replaceRoutingProfiles(rows: List<RoutingProfileRow>)
+    fun listRoutingSchemes(): List<RoutingSchemeRow>
+    fun replaceRoutingSchemes(rows: List<RoutingSchemeRow>)
+    fun listRawConfigs(): List<RawConfigRow>
+    fun replaceRawConfigs(rows: List<RawConfigRow>)
     fun getWorkspaceMeta(): Map<String, String>
-    fun putWorkspaceMeta(entries: Map<String, String>)
+    fun replaceWorkspaceMeta(entries: Map<String, String>)
     fun listNodeTelemetry(): List<NodeTelemetryRecord>
     fun replaceNodeTelemetry(rows: List<NodeTelemetryRecord>)
     fun upsertNodeTelemetry(row: NodeTelemetryRecord)
-    fun updateNodeLatency(profileId: String, latencyMs: Long, testedAtMs: Long)
-    fun recordTrafficDelta(bucketHour: Long, profileId: String, uploadBytes: Long, downloadBytes: Long)
+    fun updateNodeLatency(outboundId: String, latencyMs: Long, testedAtMs: Long)
+    fun recordTrafficDelta(bucketHour: Long, outboundId: String, uploadBytes: Long, downloadBytes: Long)
     fun queryTrafficLedger(sinceHour: Long): List<TrafficLedgerEntry>
     fun getHostKv(key: String): String?
     fun setHostKv(key: String, valueJson: String)

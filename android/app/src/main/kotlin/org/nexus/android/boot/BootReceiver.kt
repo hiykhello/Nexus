@@ -7,6 +7,7 @@ import android.net.VpnService
 import android.os.UserManager
 import kotlinx.coroutines.runBlocking
 import org.nexus.android.bridge.core.CoreProcessSupervisor
+import org.nexus.android.bridge.model.AndroidStoragePaths
 import org.nexus.android.bridge.model.RuntimeSocketPaths
 import org.nexus.android.bridge.vpn.NexusVpnService
 import org.nexus.android.bridge.workspace.AndroidHostConfig
@@ -15,7 +16,6 @@ import org.nexus.android.bridge.workspace.AndroidRunMode
 import org.nexus.android.bridge.workspace.NexusClientDatabase
 import org.nexus.android.bridge.workspace.TelemetryStore
 import org.nexus.android.bridge.workspace.WorkspaceComposer
-import org.nexus.android.bridge.workspace.WorkspaceDefaults
 import org.nexus.android.bridge.workspace.WorkspaceStore
 import org.nexus.android.bridge.workspace.WorkspaceSyncBridge
 import java.io.File
@@ -31,14 +31,6 @@ enum class BootLaunchDecision {
 }
 
 object BootLaunchPolicy {
-    /**
-     * Crash-loop-safe boot decision backed by SQLite 3 (WAL) `NexusClientDatabase`:
-     * 1. Requires unlocked credential storage (`isUserUnlocked == true`).
-     * 2. Requires `autoStartOnBoot` enabled in `AndroidHostConfigStore`.
-     * 3. If an unread unexpected-crash sentinel exists in `TelemetryStore`, aborts boot launch,
-     *    clears `autoStartOnBoot = false`, and clears the sentinel to prevent boot crash loops.
-     * 4. In VPN mode requires prior VPN user consent (`vpnPrepared == true`); Proxy-Only skips consent.
-     */
     fun evaluate(
         userUnlocked: Boolean,
         hostStore: AndroidHostConfigStore,
@@ -75,10 +67,6 @@ object BootLaunchPolicy {
         return BootLaunchDecision.LAUNCH
     }
 
-    /**
-     * Resolves boot target strictly from the Workspace-composed runtime config
-     * (composing on demand if missing; zero legacy single-file fallback).
-     */
     fun resolveBootConfigTarget(
         composedConfigFile: File,
         composeOnDemand: () -> Boolean = { false },
@@ -99,9 +87,10 @@ class BootReceiver : BroadcastReceiver() {
                 val userManager = appContext.getSystemService(UserManager::class.java)
                 val unlocked = userManager?.isUserUnlocked ?: true
                 if (!unlocked) return@execute
-                val paths = RuntimeSocketPaths(appContext.noBackupFilesDir)
+                val storage = AndroidStoragePaths.fromContext(appContext)
                 val db = NexusClientDatabase.open(appContext)
-                val hostStore = AndroidHostConfigStore(File(appContext.filesDir, "host.json"), db)
+                val paths = storage.runtimeSockets()
+                val hostStore = AndroidHostConfigStore(storage.hostConfigFile, db, storage.syncSecretsFile)
                 val telemetryStore = TelemetryStore(db)
                 var workspaceStoreRef: WorkspaceStore? = null
                 var resolvedTarget: File? = null
@@ -112,10 +101,10 @@ class BootReceiver : BroadcastReceiver() {
                     telemetryStore = telemetryStore,
                     vpnPrepared = VpnService.prepare(appContext) == null,
                     resolveConfigReady = {
-                        val wsStore = WorkspaceStore(appContext.filesDir, db).also { workspaceStoreRef = it }
+                        val wsStore = WorkspaceStore(storage.dataDir, db).also { workspaceStoreRef = it }
                         resolvedTarget = BootLaunchPolicy.resolveBootConfigTarget(
                             composedConfigFile = paths.composedConfigFile,
-                            composeOnDemand = { composeWorkspaceOnBoot(appContext, paths, wsStore, hostStore, telemetryStore) },
+                            composeOnDemand = { composeWorkspaceOnBoot(appContext, paths, wsStore, hostStore) },
                         )
                         resolvedTarget?.isFile == true
                     },
@@ -123,7 +112,7 @@ class BootReceiver : BroadcastReceiver() {
                 val targetFile = resolvedTarget
                 if (decision == BootLaunchDecision.LAUNCH && targetFile != null) {
                     val host = hostStore.load(paths)
-                    val wsStore = workspaceStoreRef ?: WorkspaceStore(appContext.filesDir, db)
+                    val wsStore = workspaceStoreRef ?: WorkspaceStore(storage.dataDir, db)
                     val fakeIpv6 = runCatching {
                         val doc = wsStore.loadOrInit()
                         if (AndroidHostConfig.needsFakeIpv6Route(doc, host.android)) doc.dns.simple.fakeIpV6Pool else ""
@@ -146,31 +135,35 @@ class BootReceiver : BroadcastReceiver() {
         paths: RuntimeSocketPaths,
         workspaceStore: WorkspaceStore,
         hostStore: AndroidHostConfigStore,
-        telemetryStore: TelemetryStore,
     ): Boolean = runCatching {
-        val loaded = workspaceStore.loadOrInit()
-        val doc = if (loaded.profiles.isEmpty()) {
-            val seed = WorkspaceDefaults.defaultDirectProfile()
-            workspaceStore.save(loaded.copy(profiles = listOf(seed)), bumpRevision = false)
-        } else {
-            loaded
-        }
-        val activeId = telemetryStore.load().activeProfileId
-            .takeIf { id -> doc.profiles.any { it.id == id } }
-            ?: doc.profiles.firstOrNull()?.id.orEmpty()
-        if (activeId.isEmpty()) return false
+        val doc = workspaceStore.loadOrInit()
+        val composer = WorkspaceComposer(CoreProcessSupervisor(context))
         try {
-            workspaceStore.writeCoreInputFile(paths.composeWorkspaceFile, doc)
             hostStore.writeCoreHostFile(paths.composeHostFile, paths)
-            val composer = WorkspaceComposer(CoreProcessSupervisor(context))
-            val res = runBlocking {
-                composer.composeWorkspace(
-                    workspaceFile = paths.composeWorkspaceFile,
-                    hostFile = paths.composeHostFile,
-                    secretsDir = paths.secretsDir,
-                    activeProfileId = activeId,
-                    emitKdlFile = paths.composedConfigFile,
-                )
+            val activeRaw = doc.activeRawConfig()
+            val res = if (activeRaw != null) {
+                if (activeRaw.overrideDns) workspaceStore.writeCoreInputFile(paths.composeWorkspaceFile, doc)
+                runBlocking {
+                    composer.composeRawKdlOverride(
+                        rawKdlContent = activeRaw.kdl,
+                        hostFile = paths.composeHostFile,
+                        secretsDir = paths.secretsDir,
+                        workspaceDnsFile = if (activeRaw.overrideDns) paths.composeWorkspaceFile else null,
+                        untrusted = activeRaw.untrusted,
+                        overrideDns = activeRaw.overrideDns,
+                        emitKdlFile = paths.composedConfigFile,
+                    )
+                }
+            } else {
+                workspaceStore.writeCoreInputFile(paths.composeWorkspaceFile, doc)
+                runBlocking {
+                    composer.composeWorkspace(
+                        workspaceFile = paths.composeWorkspaceFile,
+                        hostFile = paths.composeHostFile,
+                        secretsDir = paths.secretsDir,
+                        emitKdlFile = paths.composedConfigFile,
+                    )
+                }
             }
             res.ok && paths.composedConfigFile.isFile
         } finally {

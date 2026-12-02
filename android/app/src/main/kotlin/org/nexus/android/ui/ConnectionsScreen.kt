@@ -170,6 +170,7 @@ fun ConnectionsScreen(
             it.protocol.lowercase().contains(q) ||
                 it.path.lowercase().contains(q) ||
                 it.outbound.lowercase().contains(q) ||
+                it.outboundLabel.lowercase().contains(q) ||
                 it.inbound.lowercase().contains(q) ||
                 it.target.lowercase().contains(q) ||
                 it.routeRule.lowercase().contains(q) ||
@@ -358,8 +359,7 @@ fun ConnectionsScreen(
             if (filtered.isEmpty()) {
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     EmptyStateCard(
-                        title = "暂无活跃连接",
-                        subtitle = if (query.isNotEmpty()) "未匹配到 \"$query\"" else "产生流量后将在此实时显示连接与路由。",
+                        title = if (query.isNotEmpty()) "无匹配连接" else "暂无连接",
                         iconRes = R.drawable.ic_nav_connections,
                         actionLabel = if (query.isNotEmpty()) "清除搜索" else "刷新",
                         onAction = { if (query.isNotEmpty()) query = "" else scope.launch { connections = latestFetch() } },

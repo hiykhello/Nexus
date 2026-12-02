@@ -46,6 +46,7 @@ import org.nexus.android.bridge.workspace.AndroidHostConfig
 import org.nexus.android.bridge.workspace.AndroidHostSection
 import org.nexus.android.bridge.workspace.AndroidPerAppMode
 import org.nexus.android.bridge.workspace.AndroidRunMode
+import org.nexus.android.bridge.workspace.HostCommonConfig
 import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
@@ -53,6 +54,8 @@ private val MTU_PRESETS = listOf(1280, 1400, 1500, 9000)
 
 /**
  * Layer 3 Android Host Adapter Settings card (local-only, never synced with workspace).
+ * Hosts Appearance, Run Mode, Split-Tunnel, Local Inbounds, MTU, and host flags
+ * (including `autoDetectInterface` & `findProcess` hoisted from v1 routing).
  */
 @Composable
 internal fun HostSettingsCard(
@@ -65,6 +68,7 @@ internal fun HostSettingsCard(
     val haptic = LocalHapticFeedback.current
     val reducedMotion = isReducedMotionEnabled()
     val a = host.android
+    val c = host.common
     var mixedDraft by rememberSaveable(a.localListen) { mutableStateOf(a.localListen) }
     var httpDraft by rememberSaveable(a.httpListen) { mutableStateOf(a.httpListen) }
     var socksDraft by rememberSaveable(a.socksListen) { mutableStateOf(a.socksListen) }
@@ -74,9 +78,14 @@ internal fun HostSettingsCard(
         onUpdateHost(host.copy(android = transform(host.android)))
     }
 
+    fun updateCommon(transform: (HostCommonConfig) -> HostCommonConfig) {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onUpdateHost(host.copy(common = transform(host.common)))
+    }
+
     OpticalCard(cornerRadius = 12.dp, modifier = modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.padding(15.dp),
+            modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -85,13 +94,13 @@ internal fun HostSettingsCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "本机运行与 VPN 设置",
+                    text = "外观与网络",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                 )
                 StatusPill(
-                    text = "仅本机生效",
+                    text = "仅本机",
                     containerColor = ext.insetSurface,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -111,7 +120,7 @@ internal fun HostSettingsCard(
                 OpticalSegmentedControl(
                     options = listOf(
                         AndroidRunMode.VPN.wire to "VPN 隧道",
-                        AndroidRunMode.PROXY_ONLY.wire to "仅本地代理",
+                        AndroidRunMode.PROXY_ONLY.wire to "本地代理",
                     ),
                     selectedKey = a.runMode.wire,
                     onSelect = { key -> updateAndroid { it.copy(runMode = AndroidRunMode.fromWire(key)) } },
@@ -120,7 +129,7 @@ internal fun HostSettingsCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("分应用模式", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("分应用", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OpticalSegmentedControl(
                     options = listOf(
                         AndroidPerAppMode.OFF.wire to "关闭",
@@ -136,25 +145,24 @@ internal fun HostSettingsCard(
                         onClick = onOpenSplitTunnel,
                         shape = RoundedCornerShape(999.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                     ) {
                         Icon(painterResource(R.drawable.ic_apps), null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         val modeText = when (a.perAppMode) {
-                            AndroidPerAppMode.OFF -> "管理分应用列表"
-                            AndroidPerAppMode.EXCLUDE -> "排除应用列表 (${a.perAppPackages.size})"
-                            AndroidPerAppMode.INCLUDE -> "仅代理应用列表 (${a.perAppPackages.size})"
+                            AndroidPerAppMode.OFF -> "应用列表"
+                            AndroidPerAppMode.EXCLUDE -> "排除应用 (${a.perAppPackages.size})"
+                            AndroidPerAppMode.INCLUDE -> "代理应用 (${a.perAppPackages.size})"
                         }
                         Text(modeText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
 
-            // Arbitrary-Combination Local Inbound Protocols (Mixed / HTTP / SOCKS5 + Allow LAN)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "本地代理入站组合（可自由多选）",
+                        text = "本地入站",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -166,7 +174,7 @@ internal fun HostSettingsCard(
                         border = BorderStroke(1.dp, if (a.allowLan) MaterialTheme.colorScheme.primary.copy(alpha = 0.72f) else ext.hairline),
                     ) {
                         Text(
-                            text = if (a.allowLan) "局域网 0.0.0.0 开" else "仅本机 127.0.0.1",
+                            text = if (a.allowLan) "允许局域网" else "仅本机",
                             style = NexusNumericStyles.monoBadge,
                             fontWeight = FontWeight.Bold,
                             color = if (a.allowLan) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -203,47 +211,26 @@ internal fun HostSettingsCard(
                 val shrinkSpec = shrinkVertically(tween(if (reducedMotion) 0 else 130, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 110))
 
                 AnimatedVisibility(visible = a.enableLocalProxy, enter = expandSpec, exit = shrinkSpec) {
-                    InboundListenEditRow(
-                        label = "Mixed 监听地址 (HTTP + SOCKS5)",
-                        draft = mixedDraft,
-                        saved = a.localListen,
-                        onDraftChange = { mixedDraft = it },
-                        onApply = { updateAndroid { it.copy(localListen = mixedDraft.trim()) } },
-                    )
+                    InboundListenEditRow("Mixed 地址", mixedDraft, a.localListen, { mixedDraft = it }) {
+                        updateAndroid { it.copy(localListen = mixedDraft.trim()) }
+                    }
                 }
                 AnimatedVisibility(visible = a.enableHttp, enter = expandSpec, exit = shrinkSpec) {
-                    InboundListenEditRow(
-                        label = "HTTP 代理监听地址",
-                        draft = httpDraft,
-                        saved = a.httpListen,
-                        onDraftChange = { httpDraft = it },
-                        onApply = { updateAndroid { it.copy(httpListen = httpDraft.trim()) } },
-                    )
+                    InboundListenEditRow("HTTP 地址", httpDraft, a.httpListen, { httpDraft = it }) {
+                        updateAndroid { it.copy(httpListen = httpDraft.trim()) }
+                    }
                 }
                 AnimatedVisibility(visible = a.enableSocks, enter = expandSpec, exit = shrinkSpec) {
-                    InboundListenEditRow(
-                        label = "SOCKS5 代理监听地址",
-                        draft = socksDraft,
-                        saved = a.socksListen,
-                        onDraftChange = { socksDraft = it },
-                        onApply = { updateAndroid { it.copy(socksListen = socksDraft.trim()) } },
-                    )
+                    InboundListenEditRow("SOCKS5 地址", socksDraft, a.socksListen, { socksDraft = it }) {
+                        updateAndroid { it.copy(socksListen = socksDraft.trim()) }
+                    }
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "TUN MTU",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = AndroidHostConfig.formatActiveInboundsSummary(a),
-                        style = NexusNumericStyles.monoBadge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Text("TUN MTU", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(AndroidHostConfig.formatActiveInboundsSummary(a), style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     MTU_PRESETS.forEach { preset ->
@@ -254,10 +241,10 @@ internal fun HostSettingsCard(
                             shape = RoundedCornerShape(999.dp),
                             color = if (active) accent.copy(alpha = if (ext.isDark) 0.24f else 0.14f) else ext.wellSurface,
                             border = BorderStroke(1.dp, if (active) accent.copy(alpha = 0.72f) else ext.hairline),
-                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().heightIn(min = 48.dp),
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().heightIn(min = 44.dp),
                         ) {
                             Row(
-                                modifier = Modifier.padding(vertical = 10.dp),
+                                modifier = Modifier.padding(vertical = 9.dp),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -279,56 +266,25 @@ internal fun HostSettingsCard(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    HostToggleItem(
-                        title = "排除本应用出 VPN",
-                        subtitle = "默认关闭：本应用经隧道更新订阅与测速",
-                        checked = a.excludeSelfFromVpn,
-                        onCheckedChange = { v -> updateAndroid { it.copy(excludeSelfFromVpn = v) } },
-                    )
+                    HostToggleItem("自动探测网卡", c.autoDetectInterface) { v -> updateCommon { it.copy(autoDetectInterface = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem(
-                        title = "允许应用绕过 VPN",
-                        subtitle = "允许系统应用在需要时直连物理网络",
-                        checked = a.allowBypass,
-                        onCheckedChange = { v -> updateAndroid { it.copy(allowBypass = v) } },
-                    )
+                    HostToggleItem("进程识别", c.findProcess) { v -> updateCommon { it.copy(findProcess = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem(
-                        title = "绕过局域网地址",
-                        subtitle = "私有网段直连（保留 DNS 与 FakeIPv6 路由）",
-                        checked = a.bypassLan,
-                        onCheckedChange = { v -> updateAndroid { it.copy(bypassLan = v) } },
-                    )
+                    HostToggleItem("排除本应用", a.excludeSelfFromVpn) { v -> updateAndroid { it.copy(excludeSelfFromVpn = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem(
-                        title = "启用 IPv6 隧道",
-                        subtitle = "支持双栈流量与 FakeIPv6 (fc00::/18, 100::/64)",
-                        checked = a.enableIpv6,
-                        onCheckedChange = { v -> updateAndroid { it.copy(enableIpv6 = v) } },
-                    )
+                    HostToggleItem("允许绕过 VPN", a.allowBypass) { v -> updateAndroid { it.copy(allowBypass = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem(
-                        title = "附加 HTTP 代理到 VPN",
-                        subtitle = AndroidHostConfig.selectHttpProxyEndpoint(a)
-                            ?.let { "Android 10+ 为应用自动声明本地代理 (${it.first}:${it.second})" }
-                            ?: "Android 10+ 声明本地代理（需开启 HTTP 或 Mixed 入站）",
-                        checked = a.appendHttpProxy,
-                        onCheckedChange = { v -> updateAndroid { it.copy(appendHttpProxy = v) } },
-                    )
+                    HostToggleItem("绕过局域网", a.bypassLan) { v -> updateAndroid { it.copy(bypassLan = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem(
-                        title = "开机自动启动",
-                        subtitle = "检测到异常崩溃时下次开机自动中止防循环",
-                        checked = a.autoStartOnBoot,
-                        onCheckedChange = { v -> updateAndroid { it.copy(autoStartOnBoot = v) } },
-                    )
+                    HostToggleItem("IPv6 隧道", a.enableIpv6) { v -> updateAndroid { it.copy(enableIpv6 = v) } }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
-                    HostToggleItem(
-                        title = "低电耗与息屏省电",
-                        subtitle = "低电耗或息屏时暂停高频流量统计以降低功耗",
-                        checked = a.dozePauseEnabled && a.screenOffPauseStats,
-                        onCheckedChange = { v -> updateAndroid { it.copy(dozePauseEnabled = v, screenOffPauseStats = v) } },
-                    )
+                    HostToggleItem("附加 HTTP 代理", a.appendHttpProxy) { v -> updateAndroid { it.copy(appendHttpProxy = v) } }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
+                    HostToggleItem("开机自启", a.autoStartOnBoot) { v -> updateAndroid { it.copy(autoStartOnBoot = v) } }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 12.dp), color = ext.hairline)
+                    HostToggleItem("息屏省电", a.dozePauseEnabled && a.screenOffPauseStats) { v ->
+                        updateAndroid { it.copy(dozePauseEnabled = v, screenOffPauseStats = v) }
+                    }
                 }
             }
         }
@@ -338,32 +294,23 @@ internal fun HostSettingsCard(
 @Composable
 private fun HostToggleItem(
     title: String,
-    subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

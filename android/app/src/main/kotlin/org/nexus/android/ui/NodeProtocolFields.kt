@@ -72,7 +72,7 @@ internal fun NodeProtocolFields(
     val usesTransport = proto in setOf("vless", "trojan", "shadowsocks", "socks5", "http-connect", "anytls")
     val usesMux = proto in setOf("vless", "trojan", "shadowsocks", "anytls", "socks5", "http-connect")
 
-    Text("出站协议 (13 种 Nexus 原生协议)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("出站协议", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ALL_NEXUS_PROTOCOLS.forEach { (key, label) ->
             EditorChoiceChip(label, selected = proto == key) {
@@ -207,7 +207,7 @@ internal fun NodeProtocolFields(
     }
 
     if (usesTransport) {
-        Text("传输层协议 (Transport)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("传输层", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             TRANSPORTS.forEach { (k, l) ->
                 EditorChoiceChip(l, node.transport.type == k) { onChange(node.copy(transport = node.transport.copy(type = k))) }
@@ -239,9 +239,9 @@ internal fun NodeProtocolFields(
     if (usesTls) {
         Surface(shape = RoundedCornerShape(8.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                EditorSwitchRow("启用 TLS / REALITY 安全传输", node.tls.enabled) { onChange(node.copy(tls = node.tls.copy(enabled = it))) }
+                EditorSwitchRow("TLS / REALITY", node.tls.enabled) { onChange(node.copy(tls = node.tls.copy(enabled = it))) }
                 if (node.tls.enabled) {
-                    OutlinedTextField(node.tls.sni, { onChange(node.copy(tls = node.tls.copy(sni = it))) }, label = { Text("SNI 域名") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(node.tls.sni, { onChange(node.copy(tls = node.tls.copy(sni = it))) }, label = { Text("SNI") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         UTLS_FINGERPRINTS.forEach { (k, l) -> EditorChoiceChip("uTLS: $l", node.tls.fingerprint == k) { onChange(node.copy(tls = node.tls.copy(fingerprint = k))) } }
                     }
@@ -249,16 +249,16 @@ internal fun NodeProtocolFields(
                         PQ_KEMS.forEach { (k, l) -> EditorChoiceChip(l, node.tls.keyExchange == k) { onChange(node.copy(tls = node.tls.copy(keyExchange = k))) } }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(node.tls.realityPublicKey, { onChange(node.copy(tls = node.tls.copy(realityPublicKey = it))) }, label = { Text("REALITY PublicKey (可选)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.65f))
+                        OutlinedTextField(node.tls.realityPublicKey, { onChange(node.copy(tls = node.tls.copy(realityPublicKey = it))) }, label = { Text("REALITY PublicKey") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.65f))
                         OutlinedTextField(node.tls.realityShortId, { onChange(node.copy(tls = node.tls.copy(realityShortId = it))) }, label = { Text("ShortId") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.35f))
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(node.tls.echQueryServerName, { onChange(node.copy(tls = node.tls.copy(echMode = if (it.isNotBlank() || node.tls.echConfig.isNotBlank()) "dns" else "", echQueryServerName = it))) }, label = { Text("ECH 查询域名 (可选)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.5f))
-                        OutlinedTextField(node.tls.certSha256.joinToString(","), { raw -> onChange(node.copy(tls = node.tls.copy(certSha256 = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }))) }, label = { Text("证书 SHA256 固定") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.5f))
+                        OutlinedTextField(node.tls.echQueryServerName, { onChange(node.copy(tls = node.tls.copy(echMode = if (it.isNotBlank() || node.tls.echConfig.isNotBlank()) "dns" else "", echQueryServerName = it))) }, label = { Text("ECH 查询域名") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.5f))
+                        OutlinedTextField(node.tls.certSha256.joinToString(","), { raw -> onChange(node.copy(tls = node.tls.copy(certSha256 = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }))) }, label = { Text("证书 SHA256") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.5f))
                     }
                     HorizontalDivider(color = ext.hairline)
-                    EditorSwitchRow("TLS ClientHello 分片 (防 SNI 阻断)", node.tls.fragment) { onChange(node.copy(tls = node.tls.copy(fragment = it))) }
-                    EditorSwitchRow("TLS Record 分片", node.tls.recordFragment) { onChange(node.copy(tls = node.tls.copy(recordFragment = it))) }
+                    EditorSwitchRow("ClientHello 分片", node.tls.fragment) { onChange(node.copy(tls = node.tls.copy(fragment = it))) }
+                    EditorSwitchRow("Record 分片", node.tls.recordFragment) { onChange(node.copy(tls = node.tls.copy(recordFragment = it))) }
                 }
             }
         }
@@ -267,11 +267,11 @@ internal fun NodeProtocolFields(
     if (usesMux) {
         Surface(shape = RoundedCornerShape(8.dp), color = ext.wellSurface, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                EditorSwitchRow("启用多路复用 (Multiplex)", node.multiplex.enabled) { onChange(node.copy(multiplex = node.multiplex.copy(enabled = it, protocol = node.multiplex.protocol.ifBlank { "h2mux" }))) }
+                EditorSwitchRow("多路复用", node.multiplex.enabled) { onChange(node.copy(multiplex = node.multiplex.copy(enabled = it, protocol = node.multiplex.protocol.ifBlank { "h2mux" }))) }
                 if (node.multiplex.enabled) {
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         MUX_PROTOS.forEach { mp -> EditorChoiceChip(mp, node.multiplex.protocol.ifBlank { "h2mux" } == mp) { onChange(node.copy(multiplex = node.multiplex.copy(protocol = mp))) } }
-                        EditorChoiceChip("Padding 填充", node.multiplex.padding) { onChange(node.copy(multiplex = node.multiplex.copy(padding = !node.multiplex.padding))) }
+                        EditorChoiceChip("Padding", node.multiplex.padding) { onChange(node.copy(multiplex = node.multiplex.copy(padding = !node.multiplex.padding))) }
                     }
                 }
             }

@@ -16,28 +16,28 @@ import org.nexus.android.bridge.workspace.WorkspaceSyncBridge
 import java.io.File
 
 /**
- * Coordinates `nexus://share/v1/...` portable sharing, E2EE WebDAV sync (scrypt +
- * XChaCha20-Poly1305 via Core CLI with transient 0600 passphrase files), and UDP protocol probes.
+ * Coordinates `nexus://share/v1/...` Workspace v2 DAG sharing, E2EE WebDAV v2 sync
+ * (`nexus-workspace-v2.enc` + one-time `v1.enc` fallback), and UDP protocol probes.
  */
 class WorkspaceSyncCoordinator(
     private val coordinator: WorkspaceCoordinator,
     private val socketPaths: RuntimeSocketPaths,
     supervisor: CoreProcessSupervisor,
 ) {
-    private val syncBridge = WorkspaceSyncBridge(supervisor, socketPaths.rootDir)
+    private val syncBridge = WorkspaceSyncBridge(supervisor, socketPaths.runtimeDir)
     private val webDavClient = WebDavSyncClient()
     private val udpProbeClient = UdpProbeClient(supervisor)
-    private val backupDir = File(socketPaths.rootDir, "backups")
+    private val backupDir = File(socketPaths.dataDir, "backups")
 
-    suspend fun exportShareUri(profileId: String): Pair<String?, String> {
-        val tmpWs = File(socketPaths.rootDir, ".export-ws-${System.nanoTime()}.json")
+    suspend fun exportShareUri(targetId: String): Pair<String?, String> {
+        val tmpWs = File(socketPaths.runtimeDir, ".export-ws-${System.nanoTime()}.json")
         return try {
             withContext(Dispatchers.IO) { coordinator.workspaceStore.writeCoreInputFile(tmpWs) }
-            val res = syncBridge.exportShare(tmpWs, listOf(profileId))
+            val res = syncBridge.exportShare(tmpWs, listOf(targetId))
             if (res.ok && res.uri.isNotBlank()) {
-                res.uri to "已生成便携分享链接（含 ${res.exportedCount} 个关联档案）"
+                res.uri to "已复制分享链接 (${res.exportedCount})"
             } else {
-                null to "分享导出失败: ${res.errors.firstOrNull() ?: "不支持完整自定义档案"}"
+                null to "导出失败: ${res.errors.firstOrNull() ?: "不支持"}"
             }
         } finally {
             WorkspaceSyncBridge.wipeAndDelete(tmpWs)
@@ -45,40 +45,29 @@ class WorkspaceSyncCoordinator(
     }
 
     suspend fun importShareUri(uri: String, running: Boolean): Pair<WorkspaceUiState, String> {
-        val tmpWs = File(socketPaths.rootDir, ".import-in-${System.nanoTime()}.json")
-        val tmpOut = File(socketPaths.rootDir, ".import-share-${System.nanoTime()}.json")
+        val tmpWs = File(socketPaths.runtimeDir, ".import-in-${System.nanoTime()}.json")
+        val tmpOut = File(socketPaths.runtimeDir, ".import-share-${System.nanoTime()}.json")
         return try {
             withContext(Dispatchers.IO) { coordinator.workspaceStore.writeCoreInputFile(tmpWs) }
             val res = syncBridge.importShare(tmpWs, uri, outWorkspaceFile = tmpOut)
             if (!res.ok) {
-                return coordinator.loadInitialState() to "导入 nexus:// 失败: ${res.errors.firstOrNull() ?: "格式无效"}"
+                return coordinator.loadInitialState() to "导入失败: ${res.errors.firstOrNull() ?: "格式无效"}"
             }
             val importedJson = withContext(Dispatchers.IO) {
                 if (tmpOut.isFile) tmpOut.readText(Charsets.UTF_8) else res.workspaceJson
             }
             if (importedJson.isBlank()) {
-                return coordinator.loadInitialState() to "导入 nexus:// 返回内容为空"
+                return coordinator.loadInitialState() to "导入内容为空"
             }
             runCatching {
                 withContext(Dispatchers.IO) {
                     coordinator.workspaceStore.importPortableJson(importedJson)
-                    res.importedIds.firstOrNull()?.let { coordinator.telemetryStore.setActiveProfileId(it) }
                 }
             }.getOrElse { err ->
-                return coordinator.loadInitialState() to "导入 nexus:// 工作区解析失败: ${err.message ?: err.javaClass.simpleName}"
+                return coordinator.loadInitialState() to "解析失败: ${err.message ?: err.javaClass.simpleName}"
             }
-            var reloadWarn = ""
-            if (running) {
-                val activeId = withContext(Dispatchers.IO) { coordinator.telemetryStore.load().activeProfileId }
-                val composed = coordinator.composeForLaunch(activeId)
-                if (composed.ok) {
-                    val reload = coordinator.performReload()
-                    if (reload.restartRequired) reloadWarn = "（配置已保存，需重启核心生效）"
-                } else {
-                    reloadWarn = "（热重载校验失败: ${composed.errors.firstOrNull() ?: "未知错误"}）"
-                }
-            }
-            coordinator.loadInitialState() to "已导入 ${res.importedIds.size} 个 nexus:// 档案$reloadWarn"
+            if (running) coordinator.reloadCurrentRunning()
+            coordinator.loadInitialState() to "已导入 ${res.importedIds.size} 项"
         } finally {
             WorkspaceSyncBridge.wipeAndDelete(tmpWs)
             WorkspaceSyncBridge.wipeAndDelete(tmpOut)
@@ -88,11 +77,11 @@ class WorkspaceSyncCoordinator(
     suspend fun pushWebDav(forceOverwrite: Boolean): Triple<WorkspaceUiState, SyncConflictUi?, String> {
         val state = coordinator.loadInitialState()
         val a = state.host.android
-        if (a.webdavUrl.isBlank()) return Triple(state, null, "请先填写 HTTPS WebDAV 地址")
-        if (a.syncPassphrase.isBlank()) return Triple(state, null, "请先填写端到端同步口令")
+        if (a.webdavUrl.isBlank()) return Triple(state, null, "未填 WebDAV 地址")
+        if (a.syncPassphrase.isBlank()) return Triple(state, null, "未设同步口令")
 
-        val tmpWs = File(socketPaths.rootDir, ".seal-ws-${System.nanoTime()}.json")
-        val envFile = File(socketPaths.rootDir, ".seal-env-${System.nanoTime()}.enc")
+        val tmpWs = File(socketPaths.runtimeDir, ".seal-ws-${System.nanoTime()}.json")
+        val envFile = File(socketPaths.runtimeDir, ".seal-env-${System.nanoTime()}.enc")
         return try {
             withContext(Dispatchers.IO) { coordinator.workspaceStore.writeCoreInputFile(tmpWs, state.document) }
             val sealed = syncBridge.sealSync(
@@ -102,7 +91,7 @@ class WorkspaceSyncCoordinator(
                 outEnvelopeFile = envFile,
             )
             if (!sealed.ok) {
-                return Triple(state, null, "加密工作区失败: ${sealed.errors.firstOrNull() ?: "未知错误"}")
+                return Triple(state, null, "加密失败: ${sealed.errors.firstOrNull() ?: "未知错误"}")
             }
             val envelopeJson = withContext(Dispatchers.IO) {
                 if (envFile.isFile) envFile.readText(Charsets.UTF_8) else sealed.envelopeJson
@@ -124,7 +113,7 @@ class WorkspaceSyncCoordinator(
                             ),
                         )
                     }
-                    Triple(nextState, null, "已上传端到端加密快照 (rev ${outcome.revision})")
+                    Triple(nextState, null, "已上传 · rev ${outcome.revision}")
                 }
                 is SyncOutcome.Conflict -> {
                     val conflict = SyncConflictUi(
@@ -134,7 +123,7 @@ class WorkspaceSyncCoordinator(
                         remoteEtag = outcome.remoteEtag,
                         message = outcome.message,
                     )
-                    Triple(state, conflict, "同步冲突：${outcome.message}")
+                    Triple(state, conflict, outcome.message)
                 }
                 is SyncOutcome.NotFound -> Triple(state, null, outcome.message)
                 is SyncOutcome.Error -> Triple(state, null, outcome.message)
@@ -151,8 +140,8 @@ class WorkspaceSyncCoordinator(
     ): Triple<WorkspaceUiState, SyncConflictUi?, String> {
         val state = coordinator.loadInitialState()
         val a = state.host.android
-        if (a.webdavUrl.isBlank()) return Triple(state, null, "请先填写 HTTPS WebDAV 地址")
-        if (a.syncPassphrase.isBlank()) return Triple(state, null, "请先填写端到端同步口令")
+        if (a.webdavUrl.isBlank()) return Triple(state, null, "未填 WebDAV 地址")
+        if (a.syncPassphrase.isBlank()) return Triple(state, null, "未设同步口令")
 
         val outcome = webDavClient.pullEnvelope(
             config = WebDavConfig(a.webdavUrl, a.webdavUsername, a.webdavPassword),
@@ -172,37 +161,36 @@ class WorkspaceSyncCoordinator(
                     remoteEtag = outcome.remoteEtag,
                     message = outcome.message,
                 )
-                return Triple(state, conflict, "同步冲突：${outcome.message}")
+                return Triple(state, conflict, outcome.message)
             }
             is SyncOutcome.Success -> {
-                val envFile = File(socketPaths.rootDir, ".pull-env-${System.nanoTime()}.enc")
-                val wsOut = File(socketPaths.rootDir, ".pull-ws-${System.nanoTime()}.json")
+                val envFile = File(socketPaths.runtimeDir, ".pull-env-${System.nanoTime()}.enc")
+                val wsOut = File(socketPaths.runtimeDir, ".pull-ws-${System.nanoTime()}.json")
                 try {
                     withContext(Dispatchers.IO) {
                         SecretFileIO.atomicWriteSecret0600(envFile, outcome.envelopeJson)
                     }
-                    val opened = syncBridge.openSync(envFile, a.syncPassphrase, wsOut)
+                    val opened = syncBridge.openSync(envFile, a.syncPassphrase, outWorkspaceFile = wsOut)
                     if (!opened.ok) {
-                        return Triple(state, null, "解密远端快照失败: ${opened.errors.firstOrNull() ?: "口令错误或数据损坏"}")
+                        return Triple(state, null, "解密失败: ${opened.errors.firstOrNull() ?: "口令错误"}")
                     }
                     val decryptedJson = withContext(Dispatchers.IO) {
                         if (wsOut.isFile) wsOut.readText(Charsets.UTF_8) else opened.workspaceJson
                     }
                     if (decryptedJson.isBlank()) {
-                        return Triple(state, null, "解密远端快照失败：工作区内容为空")
+                        return Triple(state, null, "快照为空")
                     }
-                    val (backupFile, imported) = runCatching {
+                    val imported = runCatching {
                         withContext(Dispatchers.IO) {
                             WorkspaceJsonCodec.decode(decryptedJson)
-                            val backup = WebDavSyncClient.createPrePullBackupJson(
+                            WebDavSyncClient.createPrePullBackupJson(
                                 coordinator.workspaceStore.exportPortableJson(),
                                 backupDir,
                             )
-                            val saved = coordinator.workspaceStore.importPortableJson(decryptedJson, bumpRevision = false)
-                            backup to saved
+                            coordinator.workspaceStore.importPortableJson(decryptedJson, bumpRevision = false)
                         }
                     }.getOrElse { err ->
-                        return Triple(state, null, "远端工作区数据格式无效: ${err.message ?: err.javaClass.simpleName}")
+                        return Triple(state, null, "格式无效: ${err.message ?: err.javaClass.simpleName}")
                     }
                     val syncedRev = outcome.revision.takeIf { it > 0L } ?: imported.revision
                     val (nextState, _) = coordinator.mutateHost { cur ->
@@ -213,23 +201,11 @@ class WorkspaceSyncCoordinator(
                             ),
                         )
                     }
-                    var reloadWarn = ""
-                    if (running && imported.profiles.isNotEmpty()) {
-                        val activeId = withContext(Dispatchers.IO) {
-                            coordinator.telemetryStore.load().activeProfileId
-                                .takeIf { id -> imported.profiles.any { it.id == id } }
-                                ?: imported.profiles.first().id.also { coordinator.telemetryStore.setActiveProfileId(it) }
-                        }
-                        val composed = coordinator.composeForLaunch(activeId)
-                        if (composed.ok) {
-                            val reload = coordinator.performReload()
-                            if (reload.restartRequired) reloadWarn = "（配置已保存，需重启核心生效）"
-                        } else {
-                            reloadWarn = "（热重载校验失败: ${composed.errors.firstOrNull() ?: "未知错误"}）"
-                        }
+                    if (running && imported.outbounds.isNotEmpty()) {
+                        coordinator.reloadCurrentRunning()
                     }
-                    val backupNote = if (backupFile != null) "，已自动备份本地工作区" else ""
-                    return Triple(nextState, null, "已拉取远端快照 (rev $syncedRev · ${imported.profiles.size} 档案$backupNote)$reloadWarn")
+                    val legacyTag = if (outcome.usedLegacyV1Fallback) " · v1升级" else ""
+                    return Triple(nextState, null, "已拉取 · rev $syncedRev$legacyTag")
                 } finally {
                     WorkspaceSyncBridge.wipeAndDelete(envFile)
                     WorkspaceSyncBridge.wipeAndDelete(wsOut)
@@ -243,9 +219,9 @@ class WorkspaceSyncCoordinator(
         val socks = if (running && host.enableLocalProxy) host.localListen else ""
         val res = udpProbeClient.probe(kind = kind, socks5Listen = socks)
         val msg = if (res.ok) {
-            "${kind.label} 探测成功 (${res.rttMs} ms${if (res.viaSocks5) " · SOCKS5" else ""})"
+            "${kind.label} · ${res.rttMs} ms"
         } else {
-            "${kind.label} 探测失败: ${res.error}"
+            "${kind.label} 失败: ${res.error}"
         }
         return res to msg
     }

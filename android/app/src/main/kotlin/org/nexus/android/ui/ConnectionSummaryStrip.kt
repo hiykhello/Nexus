@@ -228,7 +228,7 @@ internal fun ConnectionItemCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = conn.outbound.ifEmpty { conn.path },
+                        text = conn.outboundLabel.ifEmpty { conn.path },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isDirect) ext.success else MaterialTheme.colorScheme.primary,
                         maxLines = 1,

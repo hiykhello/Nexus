@@ -1,0 +1,117 @@
+package org.nexus.android.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.Flow
+import org.nexus.android.bridge.ipc.ActiveConnectionSnapshot
+import org.nexus.android.bridge.workspace.AndroidPerAppMode
+
+private val TRAFFIC_SUB_TABS = listOf("连接", "日志")
+
+/**
+ * Tab 4 — Traffic (`流量`): segmented switcher hosting `连接 | 日志`.
+ */
+@Composable
+fun TrafficScreen(
+    subTab: Int,
+    onSelectSubTab: (Int) -> Unit,
+    running: Boolean,
+    powerSave: Boolean,
+    excludedPackages: Set<String>,
+    perAppMode: AndroidPerAppMode,
+    onFetchConnections: suspend () -> List<ActiveConnectionSnapshot>,
+    wsActive: Boolean,
+    wsConnections: List<ActiveConnectionSnapshot>?,
+    connectionsStream: (() -> Flow<List<ActiveConnectionSnapshot>>)?,
+    onInspectConnection: suspend (Long) -> ActiveConnectionSnapshot?,
+    onResolveOwnerPackage: suspend (ActiveConnectionSnapshot) -> String?,
+    onCloseConnection: suspend (Long) -> Boolean,
+    onCloseAllConnections: suspend () -> Boolean,
+    onCreateRuleFromConnection: suspend (targetHost: String, action: String, outbound: String) -> String,
+    onBypassPackage: (packageName: String) -> Unit,
+    onDiagnoseHost: ((host: String) -> Unit)?,
+    downloadRateBps: Long,
+    uploadRateBps: Long,
+    logs: List<UiLogLine>,
+    logSearch: String,
+    onLogSearchChange: (String) -> Unit,
+    logLevel: String,
+    onLogLevelChange: (String) -> Unit,
+    onRefreshLogs: () -> Unit,
+    onShareLogs: (String) -> Unit,
+    sseStreaming: Boolean,
+    coreLogLevel: String,
+    onSetCoreLogLevel: (suspend (String) -> Boolean)?,
+    windowSizeClass: NexusWindowSizeClass,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    val layoutDirection = LocalLayoutDirection.current
+    val startPad = contentPadding.calculateStartPadding(layoutDirection) + 16.dp
+    val endPad = contentPadding.calculateEndPadding(layoutDirection) + 16.dp
+    val topPad = contentPadding.calculateTopPadding() + 8.dp
+    val bottomPad = contentPadding.calculateBottomPadding()
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .consumeWindowInsets(contentPadding),
+    ) {
+        SegmentedSubTabBar(
+            tabs = TRAFFIC_SUB_TABS,
+            selectedIndex = subTab,
+            onSelect = onSelectSubTab,
+            modifier = Modifier.padding(start = startPad, end = endPad, top = topPad, bottom = 6.dp),
+        )
+
+        if (subTab == 0) {
+            ConnectionsScreen(
+                running = running,
+                powerSave = powerSave,
+                excludedPackages = excludedPackages,
+                perAppMode = perAppMode,
+                onFetchConnections = onFetchConnections,
+                wsActive = wsActive,
+                wsConnections = wsConnections,
+                connectionsStream = connectionsStream,
+                onInspectConnection = onInspectConnection,
+                onResolveOwnerPackage = onResolveOwnerPackage,
+                onCloseConnection = onCloseConnection,
+                onCloseAllConnections = onCloseAllConnections,
+                onCreateRuleFromConnection = onCreateRuleFromConnection,
+                onBypassPackage = onBypassPackage,
+                onDiagnoseHost = onDiagnoseHost,
+                windowSizeClass = windowSizeClass,
+                contentPadding = PaddingValues(top = 4.dp, bottom = bottomPad),
+                downloadRateBps = downloadRateBps,
+                uploadRateBps = uploadRateBps,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            LogsScreen(
+                logs = logs,
+                logSearch = logSearch,
+                onLogSearchChange = onLogSearchChange,
+                logLevel = logLevel,
+                onLogLevelChange = onLogLevelChange,
+                onRefreshLogs = onRefreshLogs,
+                onShareLogs = onShareLogs,
+                contentPadding = PaddingValues(top = 4.dp, bottom = bottomPad),
+                running = running,
+                sseStreaming = sseStreaming,
+                coreLogLevel = coreLogLevel,
+                onSetCoreLogLevel = onSetCoreLogLevel,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}

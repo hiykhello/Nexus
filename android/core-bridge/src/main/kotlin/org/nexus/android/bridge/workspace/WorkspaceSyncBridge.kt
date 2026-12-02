@@ -27,6 +27,8 @@ data class SealSyncResult(
     val ok: Boolean,
     val revision: Long = 0L,
     val updatedAtMs: Long = 0L,
+    val blobName: String = WebDavSyncClient.ENVELOPE_FILENAME_V2,
+    val fallbackBlobName: String = WebDavSyncClient.ENVELOPE_FILENAME_V1,
     val envelopeSha256: String = "",
     val warnings: List<String> = emptyList(),
     val errors: List<String> = emptyList(),
@@ -35,6 +37,7 @@ data class SealSyncResult(
 
 data class OpenSyncResult(
     val ok: Boolean,
+    val sourceSchemaVersion: Int = 2,
     val revision: Long = 0L,
     val updatedAtMs: Long = 0L,
     val deviceLabel: String = "",
@@ -44,9 +47,9 @@ data class OpenSyncResult(
 )
 
 /**
- * Core CLI bridge for `nexus://share/v1/...` portable share bundles and `nexus-sync-v1` E2EE
- * sync envelope sealing/opening. Never passes passphrases on argv — always uses transient `0600`
- * files under [tempDir] (`noBackupFilesDir`) zeroed and deleted in `finally`.
+ * Core CLI bridge for `nexus://share/v1/...` portable Workspace v2 DAG share bundles and
+ * `nexus-sync-v1` E2EE sync envelope sealing/opening (`nexus-workspace-v2.enc` + v1 fallback).
+ * Never passes passphrases on argv — uses transient `0600` files zeroed and deleted in `finally`.
  */
 class WorkspaceSyncBridge(
     private val supervisor: CoreProcessSupervisor,
@@ -54,21 +57,16 @@ class WorkspaceSyncBridge(
 ) {
     suspend fun exportShare(
         workspaceFile: File,
-        profileIds: List<String>,
+        targetIds: List<String>,
     ): ExportShareResult {
-        val cleanIds = profileIds.map { it.trim() }.filter { it.isNotEmpty() }
+        val cleanIds = targetIds.map { it.trim() }.filter { it.isNotEmpty() }
         if (cleanIds.isEmpty()) {
-            return ExportShareResult(ok = false, errors = listOf("请选择至少一个要分享的档案"))
+            return ExportShareResult(ok = false, errors = listOf("未选择分享项"))
         }
         val args = buildList {
-            add("workspace")
-            add("export-share")
-            add("--workspace")
-            add(workspaceFile.absolutePath)
-            cleanIds.forEach { id ->
-                add("--id")
-                add(id)
-            }
+            add("workspace"); add("export-share")
+            add("--workspace"); add(workspaceFile.absolutePath)
+            cleanIds.forEach { id -> add("--id"); add(id) }
             add("--json-result")
         }
         val raw = supervisor.runCoreCommand(args, timeoutSeconds = 10L)
@@ -83,22 +81,17 @@ class WorkspaceSyncBridge(
     ): ImportShareResult {
         val cleanUri = uri.trim()
         if (!cleanUri.startsWith(SHARE_URI_PREFIX)) {
-            return ImportShareResult(ok = false, errors = listOf("无效的 nexus:// 分享链接"))
+            return ImportShareResult(ok = false, errors = listOf("分享链接无效"))
         }
         val args = buildList {
-            add("workspace")
-            add("import-share")
-            add("--workspace")
-            add(workspaceFile.absolutePath)
-            add("--uri")
-            add(cleanUri)
+            add("workspace"); add("import-share")
+            add("--workspace"); add(workspaceFile.absolutePath)
+            add("--uri"); add(cleanUri)
             if (subscriptionId.isNotBlank()) {
-                add("--subscription-id")
-                add(subscriptionId.trim())
+                add("--subscription-id"); add(subscriptionId.trim())
             }
             if (outWorkspaceFile != null) {
-                add("--out-workspace")
-                add(outWorkspaceFile.absolutePath)
+                add("--out-workspace"); add(outWorkspaceFile.absolutePath)
             }
             add("--json-result")
         }
@@ -113,24 +106,19 @@ class WorkspaceSyncBridge(
         outEnvelopeFile: File? = null,
     ): SealSyncResult {
         if (passphrase.isEmpty()) {
-            return SealSyncResult(ok = false, errors = listOf("请先设置端到端同步口令"))
+            return SealSyncResult(ok = false, errors = listOf("未设置同步口令"))
         }
         return withTransientPassphraseFile(tempDir, passphrase) { passFile ->
             val args = buildList {
-                add("workspace")
-                add("seal-sync")
-                add("--workspace")
-                add(workspaceFile.absolutePath)
-                add("--passphrase-file")
-                add(passFile.absolutePath)
+                add("workspace"); add("seal-sync")
+                add("--workspace"); add(workspaceFile.absolutePath)
+                add("--passphrase-file"); add(passFile.absolutePath)
                 if (deviceLabel.isNotBlank()) {
-                    add("--device-label")
-                    add(deviceLabel.trim().take(64))
+                    add("--device-label"); add(deviceLabel.trim().take(64))
                 }
                 if (outEnvelopeFile != null) {
                     outEnvelopeFile.parentFile?.mkdirs()
-                    add("--out")
-                    add(outEnvelopeFile.absolutePath)
+                    add("--out"); add(outEnvelopeFile.absolutePath)
                 }
                 add("--json-result")
             }
@@ -142,23 +130,23 @@ class WorkspaceSyncBridge(
     suspend fun openSync(
         envelopeFile: File,
         passphrase: String,
+        fallbackEnvelopeFile: File? = null,
         outWorkspaceFile: File? = null,
     ): OpenSyncResult {
         if (passphrase.isEmpty()) {
-            return OpenSyncResult(ok = false, errors = listOf("请输入端到端同步口令"))
+            return OpenSyncResult(ok = false, errors = listOf("未设置同步口令"))
         }
         return withTransientPassphraseFile(tempDir, passphrase) { passFile ->
             val args = buildList {
-                add("workspace")
-                add("open-sync")
-                add("--envelope")
-                add(envelopeFile.absolutePath)
-                add("--passphrase-file")
-                add(passFile.absolutePath)
+                add("workspace"); add("open-sync")
+                add("--envelope"); add(envelopeFile.absolutePath)
+                if (fallbackEnvelopeFile != null) {
+                    add("--fallback-envelope"); add(fallbackEnvelopeFile.absolutePath)
+                }
+                add("--passphrase-file"); add(passFile.absolutePath)
                 if (outWorkspaceFile != null) {
                     outWorkspaceFile.parentFile?.mkdirs()
-                    add("--out-workspace")
-                    add(outWorkspaceFile.absolutePath)
+                    add("--out-workspace"); add(outWorkspaceFile.absolutePath)
                 }
                 add("--json-result")
             }
@@ -211,7 +199,7 @@ class WorkspaceSyncBridge(
                 uri = obj.optString("uri", ""),
                 exportedCount = obj.optInt("exported_count", 0),
                 warnings = WorkspaceJsonCodec.readStringList(obj.optJSONArray("warnings")),
-                errors = if (!ok && errors.isEmpty()) listOf("导出分享链接失败") else errors,
+                errors = if (!ok && errors.isEmpty()) listOf("导出失败") else errors,
             )
         }
 
@@ -224,7 +212,7 @@ class WorkspaceSyncBridge(
                 ok = ok && errors.isEmpty(),
                 importedIds = WorkspaceJsonCodec.readStringList(obj.optJSONArray("imported_ids")),
                 warnings = WorkspaceJsonCodec.readStringList(obj.optJSONArray("warnings")),
-                errors = if (!ok && errors.isEmpty()) listOf("导入分享链接失败") else errors,
+                errors = if (!ok && errors.isEmpty()) listOf("导入失败") else errors,
                 workspaceJson = obj.optString("workspace_json", ""),
             )
         }
@@ -238,9 +226,13 @@ class WorkspaceSyncBridge(
                 ok = ok && errors.isEmpty(),
                 revision = obj.optLong("revision", 0L),
                 updatedAtMs = obj.optLong("updated_at_ms", 0L),
+                blobName = obj.optString("blob_name", WebDavSyncClient.ENVELOPE_FILENAME_V2)
+                    .ifBlank { WebDavSyncClient.ENVELOPE_FILENAME_V2 },
+                fallbackBlobName = obj.optString("fallback_blob_name", WebDavSyncClient.ENVELOPE_FILENAME_V1)
+                    .ifBlank { WebDavSyncClient.ENVELOPE_FILENAME_V1 },
                 envelopeSha256 = obj.optString("envelope_sha256", ""),
                 warnings = WorkspaceJsonCodec.readStringList(obj.optJSONArray("warnings")),
-                errors = if (!ok && errors.isEmpty()) listOf("加密同步快照失败") else errors,
+                errors = if (!ok && errors.isEmpty()) listOf("加密快照失败") else errors,
                 envelopeJson = obj.optString("envelope_json", ""),
             )
         }
@@ -252,11 +244,12 @@ class WorkspaceSyncBridge(
             val errors = WorkspaceJsonCodec.readStringList(obj.optJSONArray("errors"))
             return OpenSyncResult(
                 ok = ok && errors.isEmpty(),
+                sourceSchemaVersion = obj.optInt("source_schema_version", 2),
                 revision = obj.optLong("revision", 0L),
                 updatedAtMs = obj.optLong("updated_at_ms", 0L),
                 deviceLabel = obj.optString("device_label", ""),
                 warnings = WorkspaceJsonCodec.readStringList(obj.optJSONArray("warnings")),
-                errors = if (!ok && errors.isEmpty()) listOf("解密同步快照失败（请检查同步口令）") else errors,
+                errors = if (!ok && errors.isEmpty()) listOf("解密失败") else errors,
                 workspaceJson = obj.optString("workspace_json", ""),
             )
         }

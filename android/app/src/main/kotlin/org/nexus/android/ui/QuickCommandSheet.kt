@@ -304,7 +304,7 @@ internal fun QuickCommandContent(
                     }
                 } else {
                     Text(
-                        text = "未匹配到命令；试试 > 规则、> 全局、> 直连、> 测速、> FakeIP、> 缓存 或 > 分应用",
+                        text = "无匹配命令",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -344,7 +344,7 @@ internal fun QuickCommandContent(
                         ) {
                             Box(Modifier.size(7.dp).background(if (sel) ext.success else ext.muted.copy(alpha = 0.45f), CircleShape))
                             Text(
-                                text = match.member.name,
+                                text = match.member.label,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                 color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
@@ -352,7 +352,7 @@ internal fun QuickCommandContent(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            StatusPill(match.groupTag, ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant)
+                            StatusPill(match.groupLabel, ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant)
                             SignalBarsIndicator(match.member.latencyMs, match.member.state)
                             LatencyBadge(match.member.latencyMs, match.member.state)
                         }
@@ -361,7 +361,7 @@ internal fun QuickCommandContent(
             }
         } else if (!isDomain && !commandMode) {
             Text(
-                text = "未匹配到节点；输入完整域名（如 github.com）可实时诊断路由与 DNS。",
+                text = "无匹配节点",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp),
@@ -418,7 +418,7 @@ private fun DomainDiagnosticCard(
                 }
             } else if (!loading && dns == null) {
                 Text(
-                    text = if (running) "暂未返回规则/DNS 诊断，可直接创建分流规则" else "核心未运行，可先创建分流规则或启动后实时查询 DNS",
+                    text = if (running) "暂无诊断结果" else "核心未运行",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -332,7 +332,7 @@ fun SignalBarsIndicator(
 @Composable
 fun EmptyStateCard(
     title: String,
-    subtitle: String,
+    subtitle: String = "",
     @DrawableRes iconRes: Int,
     modifier: Modifier = Modifier,
     actionLabel: String? = null,
@@ -366,11 +366,13 @@ fun EmptyStateCard(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.height(4.dp))
                 FilledTonalButton(onClick = onAction) {

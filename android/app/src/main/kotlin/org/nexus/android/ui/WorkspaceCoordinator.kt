@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import org.nexus.android.bridge.core.CoreProcessSupervisor
 import org.nexus.android.bridge.ipc.NexusControlClient
 import org.nexus.android.bridge.ipc.ReloadResult
+import org.nexus.android.bridge.model.AndroidStoragePaths
 import org.nexus.android.bridge.model.EndpointParser
 import org.nexus.android.bridge.model.RuntimeSocketPaths
 import org.nexus.android.bridge.model.ShareLinkParser
@@ -16,34 +17,42 @@ import org.nexus.android.bridge.workspace.AndroidHostConfigStore
 import org.nexus.android.bridge.workspace.ComposeResult
 import org.nexus.android.bridge.workspace.HostRuntimeAction
 import org.nexus.android.bridge.workspace.NexusClientDatabase
-import org.nexus.android.bridge.workspace.ProfileItem
-import org.nexus.android.bridge.workspace.ProfileKind
 import org.nexus.android.bridge.workspace.ProfileReplacement
 import org.nexus.android.bridge.workspace.RoutingRuleItem
 import org.nexus.android.bridge.workspace.SubscriptionInfoParser
 import org.nexus.android.bridge.workspace.SubscriptionItem
+import org.nexus.android.bridge.workspace.SubscriptionKind
 import org.nexus.android.bridge.workspace.TelemetryStore
 import org.nexus.android.bridge.workspace.WorkspaceComposer
 import org.nexus.android.bridge.workspace.WorkspaceDefaults
 import org.nexus.android.bridge.workspace.WorkspaceDocument
+import org.nexus.android.bridge.workspace.WorkspaceJsonCodec
+import org.nexus.android.bridge.workspace.WorkspaceOutbound
 import org.nexus.android.bridge.workspace.WorkspaceStore
 import org.nexus.android.bridge.workspace.WorkspaceSyncBridge
+import org.nexus.android.bridge.workspace.WorkspaceTags
 import java.io.File
 import java.net.URL
 
 /**
- * Coordinates unified SQLite 3 (WAL) client storage (`NexusClientDatabase`), Core
- * `nexus workspace compose`, TUN zero-restart live switching, and subscription refresh.
+ * Coordinates unified SQLite 3 (WAL) Workspace v2 storage (`NexusClientDatabase`), Core
+ * `nexus workspace compose` & `refresh-subscription`, 1ms `PUT /v1/groups/{tag}` hot-switching
+ * across both VPN/TUN and Proxy-Only modes, and standardized Android storage operations.
  */
 class WorkspaceCoordinator(
-    private val filesDir: File,
+    private val dataDir: File,
     private val socketPaths: RuntimeSocketPaths,
     val db: NexusClientDatabase,
     private val supervisor: CoreProcessSupervisor,
     internal val controlClient: NexusControlClient,
+    val storagePaths: AndroidStoragePaths? = null,
 ) {
-    val workspaceStore = WorkspaceStore(filesDir, db)
-    val hostStore = AndroidHostConfigStore(File(filesDir, "host.json"), db)
+    val workspaceStore = WorkspaceStore(dataDir, db)
+    val hostStore = AndroidHostConfigStore(
+        file = storagePaths?.hostConfigFile ?: File(dataDir, "host.json"),
+        db = db,
+        secretFile = storagePaths?.syncSecretsFile ?: File(dataDir, ".sync-secrets.json"),
+    )
     val telemetryStore = TelemetryStore(db)
     val composer = WorkspaceComposer(supervisor)
     private val hostMutex = Mutex()
@@ -75,41 +84,36 @@ class WorkspaceCoordinator(
         return res
     }
 
-    private fun loadOrSeedWorkspaceLocked(): WorkspaceDocument {
-        val loaded = workspaceStore.loadOrInit()
-        if (loaded.profiles.isNotEmpty()) return loaded
-        val seed = WorkspaceDefaults.defaultDirectProfile()
-        val seeded = workspaceStore.save(loaded.copy(profiles = listOf(seed)), bumpRevision = false)
-        if (telemetryStore.load().activeProfileId.isBlank()) {
-            telemetryStore.setActiveProfileId(seed.id)
-        }
-        return seeded
-    }
-
-    internal suspend fun reloadActiveIfRunning(activeId: String): ReloadResult? {
-        if (activeId.isEmpty()) return null
-        val compose = composeForLaunch(activeId)
+    internal suspend fun reloadCurrentRunning(): ReloadResult? {
+        val compose = composeForLaunch()
         return if (compose.ok) performReload() else null
     }
 
-    internal suspend fun reloadCurrentRunning(): ReloadResult? {
-        val activeId = withContext(Dispatchers.IO) { telemetryStore.load().activeProfileId }
-        return reloadActiveIfRunning(activeId)
-    }
-
     suspend fun loadInitialState(): WorkspaceUiState = withContext(Dispatchers.IO) {
-        val doc = loadOrSeedWorkspaceLocked()
+        val doc = workspaceStore.loadOrInit()
         val host = hostMutex.withLock { hostStore.load(socketPaths) }
         val telemetry = telemetryStore.load()
-        val activeId = telemetry.activeProfileId.takeIf { id -> doc.profiles.any { it.id == id } }
-            ?: doc.profiles.firstOrNull()?.id.orEmpty()
+        val storageInfo = if (storagePaths != null) {
+            StorageInfoUi(
+                dataPath = storagePaths.dataDir.absolutePath,
+                cachePath = storagePaths.cacheDir.absolutePath,
+                logsPath = storagePaths.logsDir.absolutePath,
+                usage = storagePaths.computeUsage(),
+            )
+        } else {
+            StorageInfoUi(
+                dataPath = dataDir.absolutePath,
+                cachePath = socketPaths.cacheDir.absolutePath,
+                logsPath = socketPaths.logsDir.absolutePath,
+            )
+        }
         WorkspaceUiState(
             document = doc,
             host = host,
-            activeProfileId = activeId,
             outboundMode = telemetry.outboundMode,
             selectorTag = lastCompose.selectorTag,
             selectorMembers = lastCompose.selectorMembers,
+            storageInfo = storageInfo,
             runtimeHealth = RuntimeHealthUi(
                 restartRequired = lastReloadRestartRequired,
                 restartReasons = lastReloadRestartReasons,
@@ -117,17 +121,36 @@ class WorkspaceCoordinator(
         )
     }
 
-    suspend fun composeForLaunch(activeProfileId: String): ComposeResult = withContext(Dispatchers.IO) {
+    suspend fun composeForLaunch(): ComposeResult = withContext(Dispatchers.IO) {
         composeMutex.withLock {
-            val doc = loadOrSeedWorkspaceLocked()
-            val resolvedId = activeProfileId.takeIf { id -> doc.profiles.any { it.id == id } } ?: doc.profiles.firstOrNull()?.id.orEmpty()
+            val doc = workspaceStore.loadOrInit()
             val composeWsFile = socketPaths.composeWorkspaceFile
             val composeHostFile = socketPaths.composeHostFile
             try {
-                workspaceStore.writeCoreInputFile(composeWsFile, doc)
                 hostMutex.withLock { hostStore.writeCoreHostFile(composeHostFile, socketPaths) }
-                composer.composeWorkspace(composeWsFile, composeHostFile, socketPaths.secretsDir, resolvedId, socketPaths.composedConfigFile)
-                    .also { if (it.ok) lastCompose = it }
+                val activeRaw = doc.activeRawConfig()
+                if (activeRaw != null) {
+                    if (activeRaw.overrideDns) {
+                        workspaceStore.writeCoreInputFile(composeWsFile, doc)
+                    }
+                    composer.composeRawKdlOverride(
+                        rawKdlContent = activeRaw.kdl,
+                        hostFile = composeHostFile,
+                        secretsDir = socketPaths.secretsDir,
+                        workspaceDnsFile = if (activeRaw.overrideDns) composeWsFile else null,
+                        untrusted = activeRaw.untrusted,
+                        overrideDns = activeRaw.overrideDns,
+                        emitKdlFile = socketPaths.composedConfigFile,
+                    ).also { if (it.ok) lastCompose = it }
+                } else {
+                    workspaceStore.writeCoreInputFile(composeWsFile, doc)
+                    composer.composeWorkspace(
+                        workspaceFile = composeWsFile,
+                        hostFile = composeHostFile,
+                        secretsDir = socketPaths.secretsDir,
+                        emitKdlFile = socketPaths.composedConfigFile,
+                    ).also { if (it.ok) lastCompose = it }
+                }
             } finally {
                 WorkspaceSyncBridge.wipeAndDelete(composeWsFile)
                 WorkspaceSyncBridge.wipeAndDelete(composeHostFile)
@@ -135,144 +158,174 @@ class WorkspaceCoordinator(
         }
     }
 
-    suspend fun selectProfile(
-        profileId: String,
+    /**
+     * 1ms hot-select via `PUT /v1/groups/{tag}` on BOTH VPN/TUN and Proxy-Only modes,
+     * persisting `selected_target` to SQLite `groups` immediately.
+     */
+    suspend fun selectGroupTarget(
+        groupId: String,
+        targetId: String,
         running: Boolean,
-        onRestartNeeded: () -> Unit,
+        onRestartNeeded: () -> Unit = {},
     ): Pair<WorkspaceUiState, String> {
         val doc = withContext(Dispatchers.IO) { workspaceStore.loadOrInit() }
-        val target = doc.profiles.firstOrNull { it.id == profileId }
-            ?: return loadInitialState() to "未找到节点档案"
-        withContext(Dispatchers.IO) { telemetryStore.setActiveProfileId(target.id) }
+        val group = doc.groups.firstOrNull { it.id == groupId || it.tag == groupId }
+            ?: doc.canonicalProxyGroup()
+        val resolvedTargetId = WorkspaceComposer.resolveIdFromTag(targetId, doc)
+        val targetTag = WorkspaceComposer.resolveImmutableTag(resolvedTargetId, doc)
+            .ifBlank { targetId }
+        val targetLabel = doc.resolveTargetName(resolvedTargetId)
 
-        val sanitizedTag = WorkspaceComposer.resolveUnambiguousTag(target, doc.profiles)
-        val liveTag = when {
-            sanitizedTag.isNotEmpty() && sanitizedTag in lastCompose.selectorMembers -> sanitizedTag
-            target.id in lastCompose.selectorMembers -> target.id
-            else -> ""
+        withContext(Dispatchers.IO) {
+            workspaceStore.updateGroupSelectedTarget(group.id, resolvedTargetId)
         }
-        if (WorkspaceComposer.canHotSwitchViaSelector(running, liveTag, lastCompose.selectorTag, lastCompose.selectorMembers)) {
-            val reply = controlClient.selectOutbound(lastCompose.selectorTag, liveTag)
+        if (running && targetTag.isNotBlank()) {
+            val reply = controlClient.selectOutbound(group.tag, targetTag)
             if (reply.ok) {
-                return loadInitialState() to "已热切换至 ${target.remarks.ifBlank { target.id }}（免重启 TUN）"
+                return loadInitialState() to "已切换 · $targetLabel"
             }
-        }
-        val compose = composeForLaunch(target.id)
-        if (running) {
+            val compose = composeForLaunch()
             if (compose.ok) {
                 val reload = performReload()
                 if (!reload.ok) onRestartNeeded()
-                return loadInitialState() to "已切换至 ${target.remarks.ifBlank { target.id }}"
+                return loadInitialState() to "已切换 · $targetLabel"
             }
-            return loadInitialState() to "配置生成失败: ${compose.errors.firstOrNull() ?: "未知错误"}"
+            return loadInitialState() to "切换失败: ${compose.errors.firstOrNull() ?: "校验未通过"}"
         }
-        return loadInitialState() to "已选中 ${target.remarks.ifBlank { target.id }}"
+        return loadInitialState() to "已选中 · $targetLabel"
     }
 
-    suspend fun importCustomConfig(rawConfig: String, running: Boolean): Pair<WorkspaceUiState, String> {
-        val trimmed = rawConfig.trim()
-        if (trimmed.isEmpty()) return loadInitialState() to "配置内容为空"
-        val (savedItem, prevActiveId) = withContext(Dispatchers.IO) {
-            val doc = loadOrSeedWorkspaceLocked()
-            val prevActive = telemetryStore.load().activeProfileId
-            val item = ProfileItem(id = WorkspaceStore.newProfileId("custom"), remarks = "自定义配置", kind = ProfileKind.FULL_CUSTOM_KDL, fullCustomKdl = trimmed)
-            workspaceStore.save(doc.copy(profiles = doc.profiles + item))
-            telemetryStore.setActiveProfileId(item.id)
-            item to prevActive
+    /**
+     * Persists a live selection triggered from `/v1/groups` cards (where group & member are Core tags).
+     */
+    suspend fun persistLiveGroupSelection(groupTag: String, memberTag: String): WorkspaceUiState {
+        withContext(Dispatchers.IO) {
+            val doc = workspaceStore.loadOrInit()
+            val group = doc.groups.firstOrNull { it.tag == groupTag || it.id == groupTag } ?: return@withContext
+            val targetId = if (memberTag == "--auto") "" else WorkspaceComposer.resolveIdFromTag(memberTag, doc)
+            workspaceStore.updateGroupSelectedTarget(group.id, targetId)
         }
-        val compose = composeForLaunch(savedItem.id)
-        if (!compose.ok) {
-            withContext(Dispatchers.IO) {
-                val cur = workspaceStore.loadOrInit()
-                workspaceStore.save(cur.copy(profiles = cur.profiles.filterNot { it.id == savedItem.id }), bumpRevision = false)
-                telemetryStore.setActiveProfileId(prevActiveId)
-            }
-            return loadInitialState() to "拒绝导入无效配置: ${compose.errors.firstOrNull() ?: "格式校验未通过"}"
-        }
-        if (running) performReload()
-        return loadInitialState() to "已导入并启用自定义配置"
+        return loadInitialState()
     }
 
     suspend fun importShareUri(uri: String, running: Boolean): Pair<WorkspaceUiState, String> {
         val lines = SecretFileIO.decodeSubscriptionLines(uri).ifEmpty { listOf(uri.trim()) }
         val parsedList = lines.mapNotNull { ShareLinkParser.parse(it).getOrNull() }
         if (parsedList.isEmpty()) {
-            val singleErr = ShareLinkParser.parse(uri).exceptionOrNull()?.message ?: "无有效节点链接"
+            val singleErr = ShareLinkParser.parse(uri).exceptionOrNull()?.message ?: "链接无效"
             return loadInitialState() to "解析失败: $singleErr"
         }
-        val (lastItem, addedCount, totalCount) = withContext(Dispatchers.IO) {
+        val (lastItem, addedCount) = withContext(Dispatchers.IO) {
             val doc = workspaceStore.loadOrInit()
-            val ids = doc.profiles.map { it.id }.toMutableSet()
-            val added = parsedList.map { parsed ->
-                val id = WorkspaceStore.makeUniqueId(parsed.tag, ids)
+            val ids = doc.outbounds.map { it.id }.toMutableSet()
+            val baseOrder = doc.outbounds.size
+            val added = parsedList.mapIndexed { idx, parsed ->
+                val id = WorkspaceStore.makeUniqueId(WorkspaceStore.newOutboundId("ob"), ids)
                 ids.add(id)
-                WorkspaceDefaults.fromParsedOutbound(id = id, parsed = parsed, isFromSub = false)
+                WorkspaceDefaults.fromParsedOutbound(id = id, parsed = parsed, sortOrder = baseOrder + idx)
             }
-            val saved = workspaceStore.save(doc.copy(profiles = doc.profiles + added))
             val last = added.last()
-            telemetryStore.setActiveProfileId(last.id)
-            Triple(last, added.size, saved.profiles.size)
+            val nextGroups = doc.groups.map { g ->
+                if (g.id == WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID && g.selectedTarget.isBlank()) {
+                    g.copy(selectedTarget = last.id)
+                } else g
+            }
+            workspaceStore.save(doc.copy(outbounds = doc.outbounds + added, groups = nextGroups))
+            last to added.size
         }
-        val compose = composeForLaunch(lastItem.id)
-        if (running && compose.ok) performReload()
-        val msg = if (addedCount > 1) "已批量导入 $addedCount 个节点（共 $totalCount 个）"
-        else "已导入节点 ${lastItem.remarks}（共 $totalCount 个）"
+        if (running) reloadCurrentRunning()
+        val msg = if (addedCount > 1) "已导入 $addedCount 个节点" else "已导入 · ${lastItem.displayName}"
         return loadInitialState() to msg
     }
 
-    suspend fun addProfile(profile: ProfileItem, running: Boolean): Pair<WorkspaceUiState, String> {
-        val (savedItem, activeId) = withContext(Dispatchers.IO) {
+    suspend fun saveOutbound(
+        outbound: WorkspaceOutbound,
+        isEdit: Boolean,
+        running: Boolean,
+    ): Pair<WorkspaceUiState, String> {
+        val savedItem = withContext(Dispatchers.IO) {
             val doc = workspaceStore.loadOrInit()
-            val uniqueId = WorkspaceStore.makeUniqueId(
-                profile.id.ifBlank { WorkspaceStore.newProfileId(profile.kind.wire) },
-                doc.profiles.map { it.id }.toSet(),
-            )
-            val item = profile.copy(id = uniqueId)
-            val saved = workspaceStore.save(doc.copy(profiles = doc.profiles + item))
-            val curActive = telemetryStore.load().activeProfileId
-                .takeIf { id -> saved.profiles.any { it.id == id } }
-                ?: item.id.also { telemetryStore.setActiveProfileId(it) }
-            item to curActive
-        }
-        if (running) {
-            val compose = composeForLaunch(activeId)
-            if (compose.ok) {
-                performReload()
-            } else {
-                val err = compose.errors.firstOrNull().orEmpty()
-                return loadInitialState() to "已添加 ${savedItem.remarks.ifBlank { savedItem.id }}，但配置校验失败: $err"
+            if (outbound.detourTarget.isNotBlank() && doc.hasDetourCycle(outbound.id, outbound.detourTarget)) {
+                return@withContext null
             }
-        }
-        return loadInitialState() to "已添加 ${savedItem.remarks.ifBlank { savedItem.id }}"
+            val exists = isEdit && doc.outbounds.any { it.id == outbound.id }
+            val resolved = if (exists) {
+                outbound.copy(detourBroken = false)
+            } else {
+                val uid = WorkspaceStore.makeUniqueId(
+                    outbound.id.ifBlank { WorkspaceStore.newOutboundId("ob") },
+                    doc.outbounds.map { it.id }.toSet(),
+                )
+                outbound.copy(
+                    id = uid,
+                    tag = WorkspaceTags.makeCollisionFreeTag("ob_", uid),
+                    detourBroken = false,
+                    sortOrder = doc.outbounds.size,
+                )
+            }
+            val nextList = if (exists) {
+                doc.outbounds.map { if (it.id == resolved.id) resolved else it }
+            } else {
+                doc.outbounds + resolved
+            }
+            val nextGroups = doc.groups.map { g ->
+                if (g.id == WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID && g.selectedTarget.isBlank()) {
+                    g.copy(selectedTarget = resolved.id)
+                } else g
+            }
+            workspaceStore.save(doc.copy(outbounds = nextList, groups = nextGroups))
+            resolved
+        } ?: return loadInitialState() to "前置代理存在环路"
+        if (running) reloadCurrentRunning()
+        return loadInitialState() to "已保存 · ${savedItem.displayName}"
     }
 
-    suspend fun deleteProfile(profileId: String, running: Boolean): Pair<WorkspaceUiState, String> {
-        val (nextActive, switched) = withContext(Dispatchers.IO) {
+    suspend fun deleteOutbound(outboundId: String, running: Boolean): Pair<WorkspaceUiState, String> {
+        withContext(Dispatchers.IO) {
             val doc = workspaceStore.loadOrInit()
-            val cur = telemetryStore.load().activeProfileId
-            val filtered = doc.profiles.filterNot { it.id == profileId }
-            val savedDoc = if (filtered.isEmpty()) {
-                workspaceStore.save(doc.copy(profiles = emptyList()))
-                loadOrSeedWorkspaceLocked()
-            } else {
-                workspaceStore.save(doc.copy(profiles = filtered))
+            val nextOutbounds = doc.outbounds.filterNot { it.id == outboundId }.map { ob ->
+                if (ob.detourTarget == outboundId) ob.copy(detourBroken = true) else ob
             }
-            val wasActive = (cur == profileId)
-            val resolved = if (wasActive || savedDoc.profiles.none { it.id == cur }) {
-                savedDoc.profiles.firstOrNull()?.id.orEmpty()
-            } else cur
-            telemetryStore.setActiveProfileId(resolved)
-            resolved to wasActive
+            val fallbackId = nextOutbounds.firstOrNull()?.id.orEmpty()
+            val nextGroups = doc.groups.map { g ->
+                g.copy(
+                    staticMembers = g.staticMembers.filterNot { it == outboundId },
+                    selectedTarget = if (g.selectedTarget == outboundId) fallbackId else g.selectedTarget,
+                )
+            }
+            workspaceStore.save(doc.copy(outbounds = nextOutbounds, groups = nextGroups))
         }
-        if (running && switched && nextActive.isNotEmpty()) reloadActiveIfRunning(nextActive)
-        return loadInitialState() to if (switched) "已删除原活动配置并自动切换" else "已删除配置"
+        if (running) reloadCurrentRunning()
+        return loadInitialState() to "已删除节点"
     }
 
-    suspend fun addAndRefreshSubscription(name: String, url: String, running: Boolean): Pair<WorkspaceUiState, String> {
+    suspend fun toggleOutboundPin(outboundId: String): Pair<WorkspaceUiState, String> {
+        val nextPin = withContext(Dispatchers.IO) {
+            val doc = workspaceStore.loadOrInit()
+            val target = doc.outbounds.firstOrNull { it.id == outboundId } ?: return@withContext false
+            val pinned = !target.pinned
+            db.setOutboundPinned(outboundId, pinned)
+            pinned
+        }
+        return loadInitialState() to if (nextPin) "已置顶" else "已取消置顶"
+    }
+
+    suspend fun addAndRefreshSubscription(
+        name: String,
+        url: String,
+        kind: SubscriptionKind = SubscriptionKind.NODE_LIST,
+        running: Boolean,
+    ): Pair<WorkspaceUiState, String> {
         val sub = withContext(Dispatchers.IO) {
             val doc = workspaceStore.loadOrInit()
             val id = WorkspaceStore.makeUniqueId(name.ifBlank { "sub" }, doc.subscriptions.map { it.id }.toSet())
-            val created = SubscriptionItem(id = id, remarks = name.ifBlank { id }, url = url.trim(), enabled = true)
+            val created = SubscriptionItem(
+                id = id,
+                name = name.ifBlank { id },
+                kind = kind,
+                url = url.trim(),
+                enabled = true,
+            )
             workspaceStore.save(doc.copy(subscriptions = doc.subscriptions + created))
             created
         }
@@ -280,71 +333,82 @@ class WorkspaceCoordinator(
     }
 
     suspend fun refreshSubscription(subId: String, running: Boolean): Pair<WorkspaceUiState, String> {
-        val result = withContext(Dispatchers.IO) {
+        val (changed, msg) = withContext(Dispatchers.IO) {
             val doc = workspaceStore.loadOrInit()
             val sub = doc.subscriptions.firstOrNull { it.id == subId }
-                ?: return@withContext null to "未找到订阅 $subId"
+                ?: return@withContext false to "未找到订阅"
             runCatching {
                 val (payload, headers) = SubscriptionHttpFetcher.fetchPayload(sub)
                 val parsedHeaders = SubscriptionInfoParser.parseHeaders(headers)
-                val lines = SecretFileIO.decodeSubscriptionLines(payload)
-                val parsedNodes = lines.mapNotNull { ShareLinkParser.parse(it).getOrNull() }
-                    .mapIndexed { idx, p ->
-                        WorkspaceDefaults.fromParsedOutbound(
-                            id = "${sub.id}-${idx + 1}-${SecretFileIO.sanitizeId(p.tag)}",
-                            parsed = p,
-                            subscriptionId = sub.id,
-                            isFromSub = true,
-                        )
-                    }
-                val filteredNodes = ProfileReplacement.filterNodesByRegex(
-                    nodes = parsedNodes,
-                    includeRegex = sub.includeRegex,
-                    excludeRegex = sub.excludeRegex,
-                )
-                val curActive = telemetryStore.load().activeProfileId
-                val replaced = ProfileReplacement.replaceSubscriptionNodes(doc, sub.id, filteredNodes, curActive)
-                if (replaced.abortedEmpty) {
-                    return@runCatching null to "订阅未包含匹配的有效节点，已保留现有节点"
+                val now = System.currentTimeMillis()
+                // Primary path: single canonical Core parser & 5-tier matcher (URI/Base64/SIP008/Clash/Sing-Box).
+                val tmpWs = File(socketPaths.runtimeDir, ".refresh-in-${System.nanoTime()}.json")
+                val tmpOut = File(socketPaths.runtimeDir, ".refresh-out-${System.nanoTime()}.json")
+                val coreRes = try {
+                    workspaceStore.writeCoreInputFile(tmpWs, doc)
+                    composer.refreshSubscription(
+                        workspaceFile = tmpWs,
+                        subscriptionId = sub.id,
+                        payloadContent = payload,
+                        format = "auto",
+                        nowMs = now,
+                        outWorkspaceFile = tmpOut,
+                    )
+                } finally {
+                    WorkspaceSyncBridge.wipeAndDelete(tmpWs)
                 }
-                val updatedSub = sub.copy(
-                    remarks = parsedHeaders.usage.profileTitle.ifBlank { sub.remarks },
-                    autoUpdateMinutes = if (parsedHeaders.updateIntervalMinutes > 0) parsedHeaders.updateIntervalMinutes else sub.autoUpdateMinutes,
-                    updatedAtMs = System.currentTimeMillis(),
-                    usage = parsedHeaders.usage,
-                )
-                val nextSubs = replaced.workspace.subscriptions.map { if (it.id == sub.id) updatedSub else it }
-                workspaceStore.save(replaced.workspace.copy(subscriptions = nextSubs))
-                telemetryStore.setActiveProfileId(replaced.activeProfileId)
-                val warnSuffix = if (replaced.orphanedChainRefs.isNotEmpty()) {
-                    "（注意：${replaced.orphanedChainRefs.size} 处代理链引用已失效）"
-                } else ""
-                replaced.activeProfileId to "已更新订阅 ${updatedSub.remarks}：保留 ${replaced.matchedCount}、新增 ${replaced.addedCount} 节点$warnSuffix"
-            }.getOrElse { err -> null to "订阅拉取失败: ${err.message}" }
+                if (coreRes.ok) {
+                    val outJson = try {
+                        if (tmpOut.isFile) tmpOut.readText(Charsets.UTF_8) else coreRes.workspaceJson
+                    } finally {
+                        WorkspaceSyncBridge.wipeAndDelete(tmpOut)
+                    }
+                    val refreshedDoc = WorkspaceJsonCodec.decode(outJson)
+                    val mergedSubs = refreshedDoc.subscriptions.map { s ->
+                        if (s.id == sub.id) {
+                            s.copy(
+                                name = parsedHeaders.usage.profileTitle.ifBlank { s.name },
+                                autoUpdateMinutes = if (parsedHeaders.updateIntervalMinutes > 0) parsedHeaders.updateIntervalMinutes else s.autoUpdateMinutes,
+                                usage = parsedHeaders.usage,
+                                updatedAtMs = now,
+                            )
+                        } else s
+                    }
+                    workspaceStore.save(refreshedDoc.copy(subscriptions = mergedSubs), bumpRevision = false)
+                    val warn = if (coreRes.brokenDetourIds.isNotEmpty()) " · ${coreRes.brokenDetourIds.size} 前置失效" else ""
+                    true to "已更新 · 保留 ${coreRes.matchedNodes} 新增 ${coreRes.addedNodes}$warn"
+                } else {
+                    WorkspaceSyncBridge.wipeAndDelete(tmpOut)
+                    // Fallback for JVM test environments where arm64 `libnexus.so` cannot execute.
+                    val lines = SecretFileIO.decodeSubscriptionLines(payload)
+                    val parsedNodes = lines.mapNotNull { ShareLinkParser.parse(it).getOrNull() }
+                        .mapIndexed { idx, p ->
+                            WorkspaceDefaults.fromParsedOutbound(
+                                id = "${sub.id}_${idx + 1}_${SecretFileIO.sanitizeId(p.tag)}",
+                                parsed = p,
+                                subscriptionId = sub.id,
+                            )
+                        }
+                    val filtered = ProfileReplacement.filterOutboundsByRegex(parsedNodes, sub.includeRegex, sub.excludeRegex)
+                    val replaced = ProfileReplacement.replaceSubscriptionOutbounds(doc, sub.id, filtered)
+                    if (replaced.abortedEmpty) {
+                        val coreErr = coreRes.errors.firstOrNull().orEmpty()
+                        return@runCatching false to if (coreErr.isNotBlank()) "更新失败: $coreErr" else "订阅无有效节点"
+                    }
+                    val updatedSub = sub.copy(
+                        name = parsedHeaders.usage.profileTitle.ifBlank { sub.name },
+                        autoUpdateMinutes = if (parsedHeaders.updateIntervalMinutes > 0) parsedHeaders.updateIntervalMinutes else sub.autoUpdateMinutes,
+                        updatedAtMs = now,
+                        usage = parsedHeaders.usage,
+                    )
+                    val nextSubs = replaced.workspace.subscriptions.map { if (it.id == sub.id) updatedSub else it }
+                    workspaceStore.save(replaced.workspace.copy(subscriptions = nextSubs))
+                    true to "已更新 · 保留 ${replaced.matchedCount} 新增 ${replaced.addedCount}"
+                }
+            }.getOrElse { err -> false to "订阅拉取失败: ${err.message}" }
         }
-        val activeId = result.first
-        if (running && activeId != null) reloadActiveIfRunning(activeId)
-        return loadInitialState() to result.second
-    }
-
-    suspend fun updateSubscriptionChain(
-        subId: String,
-        prevId: String,
-        nextId: String,
-        running: Boolean = false,
-    ): Pair<WorkspaceUiState, String> {
-        val activeForSub = withContext(Dispatchers.IO) {
-            val doc = workspaceStore.loadOrInit()
-            val nextSubs = doc.subscriptions.map {
-                if (it.id == subId) it.copy(prevProfileId = prevId, nextProfileId = nextId) else it
-            }
-            val saved = workspaceStore.save(doc.copy(subscriptions = nextSubs))
-            val curActiveId = telemetryStore.load().activeProfileId
-            val activeItem = saved.profiles.firstOrNull { it.id == curActiveId }
-            if (activeItem?.subscriptionId == subId) curActiveId else ""
-        }
-        if (running && activeForSub.isNotEmpty()) reloadActiveIfRunning(activeForSub)
-        return loadInitialState() to "已更新订阅链式前置/落地配置"
+        if (running && changed) reloadCurrentRunning()
+        return loadInitialState() to msg
     }
 
     suspend fun mutateHost(
@@ -352,39 +416,31 @@ class WorkspaceCoordinator(
         onRestartNeeded: (() -> Unit)? = null,
         transform: (AndroidHostConfig) -> AndroidHostConfig,
     ): Pair<WorkspaceUiState, String> {
-        val (action, notice, activeId) = withContext(Dispatchers.IO) {
+        val (action, notice) = withContext(Dispatchers.IO) {
             hostMutex.withLock {
                 val prev = hostStore.load(socketPaths)
                 val (normalized, warn) = AndroidHostConfig.normalizeForSave(transform(prev))
                 val bound = normalized.boundToPaths(socketPaths)
                 hostStore.save(bound)
-                val act = AndroidHostConfig.classifyRuntimeAction(prev, bound)
-                val curActive = telemetryStore.load().activeProfileId
-                Triple(act, warn, curActive)
+                AndroidHostConfig.classifyRuntimeAction(prev, bound) to warn
             }
         }
-        if (!running) {
-            val msg = notice ?: when (action) {
-                HostRuntimeAction.NONE -> "已更新界面与本机偏好"
-                else -> "已保存入站与网络设置（连接时生效）"
-            }
-            return loadInitialState() to msg
-        }
+        if (!running) return loadInitialState() to (notice ?: "设置已保存")
         return when (action) {
-            HostRuntimeAction.NONE -> loadInitialState() to (notice ?: "设置已实时生效")
+            HostRuntimeAction.NONE -> loadInitialState() to (notice ?: "已生效")
             HostRuntimeAction.RELOAD_CORE -> {
-                val compose = composeForLaunch(activeId)
+                val compose = composeForLaunch()
                 val reload = if (compose.ok) performReload() else null
                 if (reload?.ok == true) {
-                    loadInitialState() to (notice ?: "已热重载本地入站配置（零断流生效）")
+                    loadInitialState() to (notice ?: "已热重载")
                 } else {
                     onRestartNeeded?.invoke()
-                    loadInitialState() to (notice ?: "已保存入站配置并平滑重连隧道")
+                    loadInitialState() to (notice ?: "正在重连")
                 }
             }
             HostRuntimeAction.RESTART_VPN -> {
                 onRestartNeeded?.invoke()
-                loadInitialState() to (notice ?: "已应用网络参数并平滑重连隧道")
+                loadInitialState() to (notice ?: "正在重连")
             }
         }
     }
@@ -395,34 +451,6 @@ class WorkspaceCoordinator(
         onRestartNeeded: (() -> Unit)? = null,
     ): Pair<WorkspaceUiState, String> = mutateHost(running = running, onRestartNeeded = onRestartNeeded) { nextHost }
 
-    suspend fun switchOutboundMode(mode: String, running: Boolean): Pair<WorkspaceUiState, String> {
-        withContext(Dispatchers.IO) { telemetryStore.setOutboundMode(mode) }
-        val label = when (mode) {
-            "global" -> "全局代理"
-            "direct" -> "直连放行"
-            else -> "规则分流"
-        }
-        if (running) {
-            val reply = controlClient.setOutboundMode(mode, lastCompose.selectorTag.ifBlank { "proxy" })
-            val suffix = if (reply.ok) "（实时生效）" else "（已记录模式）"
-            return loadInitialState() to "已切换至$label$suffix"
-        }
-        return loadInitialState() to "已切换至$label"
-    }
-
-    suspend fun importPortableWorkspaceJson(raw: String, running: Boolean): Pair<WorkspaceUiState, String> {
-        val result = withContext(Dispatchers.IO) {
-            runCatching {
-                val imported = workspaceStore.importPortableJson(raw)
-                val firstId = imported.profiles.firstOrNull()?.id.orEmpty()
-                if (firstId.isNotEmpty()) telemetryStore.setActiveProfileId(firstId)
-                firstId to "已导入便携工作区（${imported.profiles.size} 个档案）"
-            }.getOrElse { err -> null to "工作区数据格式无效: ${err.message}" }
-        }
-        if (running && result.first != null) reloadActiveIfRunning(result.first!!)
-        return loadInitialState() to result.second
-    }
-
     companion object {
         fun buildRuleFromConnection(
             targetHost: String,
@@ -430,24 +458,20 @@ class WorkspaceCoordinator(
             outbound: String,
         ): RoutingRuleItem {
             val clean = EndpointParser.stripPortAndBrackets(targetHost)
-            val targetType = when {
+            val target = when {
                 action == "reject" -> "block"
                 action == "bypass" || outbound.equals("direct", ignoreCase = true) -> "direct"
-                else -> "proxy"
+                else -> WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID
             }
             val isV4 = EndpointParser.isIpv4Literal(clean)
             val isV6 = EndpointParser.isIpv6Literal(clean)
             val isIp = isV4 || isV6
-            val cidr = when {
-                isV4 -> "$clean/32"
-                isV6 -> "$clean/128"
-                else -> ""
-            }
+            val cidr = if (isV4) "$clean/32" else if (isV6) "$clean/128" else ""
             return RoutingRuleItem(
-                id = WorkspaceStore.newProfileId("conn"),
+                id = WorkspaceStore.newRuleId("conn"),
                 enabled = true,
                 scope = if (isIp) "routing_only" else "both",
-                targetType = targetType,
+                target = target,
                 domains = if (!isIp && clean.isNotEmpty()) listOf("domain:$clean") else emptyList(),
                 ips = if (cidr.isNotEmpty()) listOf(cidr) else emptyList(),
             )

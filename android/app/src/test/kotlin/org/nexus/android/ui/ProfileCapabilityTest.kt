@@ -4,8 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.nexus.android.bridge.workspace.NodeConfig
-import org.nexus.android.bridge.workspace.ProfileItem
-import org.nexus.android.bridge.workspace.ProfileKind
+import org.nexus.android.bridge.workspace.WorkspaceOutbound
 
 class ProfileCapabilityTest {
 
@@ -15,25 +14,25 @@ class ProfileCapabilityTest {
         val keys = ALL_NEXUS_PROTOCOLS.map { it.first }.toSet()
         assertTrue(keys.containsAll(setOf("vless", "trojan", "hysteria2", "tuic", "wireguard", "masque", "shadowsocks", "anytls", "naive", "snell", "ssh", "socks5", "http-connect")))
 
-        val wg = ProfileItem("wg-1", "Tokyo WG", kind = ProfileKind.NODE, node = NodeConfig(protocol = "wireguard", server = "jp.example.com", port = 51820))
-        val hy2 = ProfileItem("hy2-1", "SG HY2", kind = ProfileKind.NODE, node = NodeConfig(protocol = "hysteria2", server = "sg.example.com", port = 443))
-        assertEquals("WG", shortProtocolBadge(wg))
-        assertEquals("HY2", shortProtocolBadge(hy2))
+        val wg = WorkspaceOutbound(id = "wg-1", name = "Tokyo WG", node = NodeConfig(protocol = "wireguard", server = "jp.example.com", port = 51820))
+        val hy2 = WorkspaceOutbound(id = "hy2-1", name = "SG HY2", node = NodeConfig(protocol = "hysteria2", server = "sg.example.com", port = 443))
+        assertEquals("WG", shortOutboundBadge(wg))
+        assertEquals("HY2", shortOutboundBadge(hy2))
     }
 
     @Test
-    fun subscriptionFilterAndSortWorkAcrossManualAndSubGroups() {
+    fun subscriptionFilterAndSortWorkAcrossManualAndSubscriptionsWithPinPriority() {
         val items = listOf(
-            ProfileItem("p1", "Beta VLESS", subscriptionId = "sub-a", kind = ProfileKind.NODE, node = NodeConfig(protocol = "vless", server = "b.example.com", port = 443)),
-            ProfileItem("p2", "Alpha WireGuard", subscriptionId = "", kind = ProfileKind.NODE, node = NodeConfig(protocol = "wireguard", server = "a.example.com", port = 51820)),
-            ProfileItem("p3", "Gamma Trojan", subscriptionId = "sub-a", kind = ProfileKind.NODE, node = NodeConfig(protocol = "trojan", server = "c.example.com", port = 443)),
+            WorkspaceOutbound(id = "p1", name = "Beta VLESS", subscriptionId = "sub-a", node = NodeConfig(protocol = "vless", server = "b.example.com", port = 443), sortOrder = 0),
+            WorkspaceOutbound(id = "p2", name = "Alpha WireGuard", subscriptionId = "", node = NodeConfig(protocol = "wireguard", server = "a.example.com", port = 51820), sortOrder = 1),
+            WorkspaceOutbound(id = "p3", name = "Gamma Trojan", subscriptionId = "sub-a", node = NodeConfig(protocol = "trojan", server = "c.example.com", port = 443), pinned = true, sortOrder = 2),
         )
         val known = setOf("sub-a")
-        assertEquals(3, filterAndSortProfiles(items, "all", known, "", "default").size)
-        assertEquals(listOf("p2"), filterAndSortProfiles(items, "manual", known, "", "default").map { it.id })
-        assertEquals(listOf("p1", "p3"), filterAndSortProfiles(items, "sub-a", known, "", "default").map { it.id })
-        assertEquals(listOf("p2", "p1", "p3"), filterAndSortProfiles(items, "all", known, "", "name").map { it.id })
-        assertEquals(listOf("p2"), filterAndSortProfiles(items, "all", known, "51820", "default").map { it.id })
+        assertEquals(3, filterAndSortOutbounds(items, "all", known, "", "default").size)
+        assertEquals(listOf("p2"), filterAndSortOutbounds(items, "manual", known, "", "default").map { it.id })
+        assertEquals(listOf("p3", "p1"), filterAndSortOutbounds(items, "sub-a", known, "", "default").map { it.id })
+        assertEquals(listOf("p3", "p2", "p1"), filterAndSortOutbounds(items, "all", known, "", "name").map { it.id })
+        assertEquals(listOf("p2"), filterAndSortOutbounds(items, "all", known, "51820", "default").map { it.id })
     }
 
     @Test

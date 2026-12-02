@@ -28,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.nexus.android.bridge.core.CoreProcessSupervisor
@@ -36,18 +37,22 @@ import org.nexus.android.bridge.ipc.NexusControlClient
 import org.nexus.android.bridge.ipc.NexusSseClient
 import org.nexus.android.bridge.ipc.NexusWsClient
 import org.nexus.android.bridge.ipc.OutboundJsonParser
+import org.nexus.android.bridge.model.AndroidStoragePaths
 import org.nexus.android.bridge.model.RuntimeSocketPaths
 import org.nexus.android.bridge.owner.ConnectionOwnerResolver
+import org.nexus.android.bridge.profile.SecretFileIO
 import org.nexus.android.bridge.vpn.NexusVpnService
 import org.nexus.android.bridge.vpn.VpnTunnelState
 import org.nexus.android.bridge.workspace.AndroidHostConfig
 import org.nexus.android.bridge.workspace.AndroidRunMode
 import org.nexus.android.bridge.workspace.NexusClientDatabase
+import org.nexus.android.bridge.workspace.RawConfigItem
 import org.nexus.android.ui.theme.NexusTheme
 import org.nexus.android.ui.theme.resolveEffectiveDarkTheme
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
+    private lateinit var storagePaths: AndroidStoragePaths
     private lateinit var socketPaths: RuntimeSocketPaths
     private lateinit var db: NexusClientDatabase
     private lateinit var supervisor: CoreProcessSupervisor
@@ -59,6 +64,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var syncCoordinator: WorkspaceSyncCoordinator
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val trimInFlight = AtomicBoolean(false)
+    private val backupFeedback = MutableSharedFlow<Pair<WorkspaceUiState?, String>>(extraBufferCapacity = 4)
     @Volatile private var controlHttpBaseUrl: String = "http://127.0.0.1:9090"
     private var ownerResolver: ConnectionOwnerResolver? = null
     private var askedNotificationPermission = false
@@ -87,13 +93,43 @@ class MainActivity : ComponentActivity() {
             launchVpnConsentOrStart()
         }
 
+    private val exportBackupLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri == null) return@registerForActivityResult
+            ioScope.launch {
+                val msg = runCatching {
+                    val json = workspaceCoordinator.workspaceStore.exportPortableJson()
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: error("无法写入文件")
+                    "备份已导出"
+                }.getOrElse { err -> "导出失败: ${err.message}" }
+                backupFeedback.tryEmit(null to msg)
+            }
+        }
+
+    private val importBackupLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            ioScope.launch {
+                val res = runCatching {
+                    val raw = contentResolver.openInputStream(uri)?.use { input ->
+                        String(SecretFileIO.readBoundedBytes(input, 8 * 1024 * 1024), Charsets.UTF_8)
+                    } ?: error("无法读取文件")
+                    workspaceCoordinator.importPortableWorkspaceJson(raw, running = NexusVpnService.runningState.value)
+                }.getOrElse { err -> null to "导入失败: ${err.message}" }
+                backupFeedback.tryEmit(res)
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         window.isNavigationBarContrastEnforced = false
         super.onCreate(savedInstanceState)
 
-        socketPaths = RuntimeSocketPaths(noBackupFilesDir)
+        storagePaths = AndroidStoragePaths.fromContext(this)
         db = NexusClientDatabase.open(this)
+        socketPaths = storagePaths.runtimeSockets()
         supervisor = CoreProcessSupervisor(this)
         val tokenReader = CachedTokenReader(socketPaths.controlTokenFile)
         controlClient = NexusControlClient(
@@ -106,13 +142,21 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ownerResolver = ConnectionOwnerResolver(applicationContext).apply { start() }
         }
-        workspaceCoordinator = WorkspaceCoordinator(filesDir, socketPaths, db, supervisor, controlClient)
+        workspaceCoordinator = WorkspaceCoordinator(
+            dataDir = storagePaths.dataDir,
+            socketPaths = socketPaths,
+            db = db,
+            supervisor = supervisor,
+            controlClient = controlClient,
+            storagePaths = storagePaths,
+        )
         syncCoordinator = WorkspaceSyncCoordinator(workspaceCoordinator, socketPaths, supervisor)
 
         setContent {
             val scope = rememberCoroutineScope()
             var workspaceState by remember { mutableStateOf(WorkspaceUiState()) }
             var composeLaunchError by remember { mutableStateOf("") }
+            var externalToast by remember { mutableStateOf("") }
 
             fun applyWorkspace(
                 next: WorkspaceUiState,
@@ -131,8 +175,15 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 val initial = workspaceCoordinator.loadInitialState()
                 applyWorkspace(initial)
-                if (!socketPaths.composedConfigFile.isFile && initial.activeProfileId.isNotEmpty()) {
-                    workspaceCoordinator.composeForLaunch(initial.activeProfileId)
+                if (!socketPaths.composedConfigFile.isFile && initial.hasAnyOutbound) {
+                    workspaceCoordinator.composeForLaunch()
+                }
+            }
+
+            LaunchedEffect(Unit) {
+                backupFeedback.collect { (nextState, msg) ->
+                    if (nextState != null) applyWorkspace(nextState)
+                    if (msg.isNotBlank()) externalToast = msg
                 }
             }
 
@@ -172,9 +223,9 @@ class MainActivity : ComponentActivity() {
                         workspaceCoordinator.clearPendingRestart()
                         val state = workspaceCoordinator.loadInitialState()
                         applyWorkspace(state)
-                        val composed = workspaceCoordinator.composeForLaunch(state.activeProfileId)
+                        val composed = workspaceCoordinator.composeForLaunch()
                         if (!composed.ok || !socketPaths.composedConfigFile.isFile) {
-                            composeLaunchError = composed.errors.firstOrNull() ?: "配置生成失败，已取消重启"
+                            composeLaunchError = composed.errors.firstOrNull() ?: "配置生成失败"
                             return@launch
                         }
                         pendingStartConfigPath = socketPaths.composedConfigFile.absolutePath
@@ -186,76 +237,18 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val workspaceActions = remember(running) {
-                    WorkspaceUiActions(
-                        onSelectProfile = { id ->
-                            composeLaunchError = ""
-                            workspaceCoordinator.selectProfile(id, running) { launchRestartAsync() }.let { (n, m) -> applyWorkspace(n); m }
+                    buildMainWorkspaceActions(
+                        running = running,
+                        workspaceCoordinator = workspaceCoordinator,
+                        syncCoordinator = syncCoordinator,
+                        applyWorkspace = { next, conflict ->
+                            applyWorkspace(next, syncConflict = conflict ?: workspaceState.syncConflict)
                         },
-                        onSaveProfile = { item, isEdit -> workspaceCoordinator.saveProfile(item, isEdit, running).let { (n, m) -> applyWorkspace(n); m } },
-                        onDeleteProfile = { id -> workspaceCoordinator.deleteProfile(id, running).let { (n, m) -> applyWorkspace(n); m } },
-                        onAddSubscription = { name, url ->
-                            workspaceState = workspaceState.copy(isRefreshingSub = true)
-                            try { workspaceCoordinator.addAndRefreshSubscription(name, url, running).let { (n, m) -> applyWorkspace(n); m } }
-                            finally { workspaceState = workspaceState.copy(isRefreshingSub = false) }
-                        },
-                        onSaveSubscription = { sub, fetchNow ->
-                            workspaceState = workspaceState.copy(isRefreshingSub = fetchNow)
-                            try { workspaceCoordinator.saveSubscription(sub, fetchNow, running).let { (n, m) -> applyWorkspace(n); m } }
-                            finally { workspaceState = workspaceState.copy(isRefreshingSub = false) }
-                        },
-                        onDeleteSubscription = { subId -> workspaceCoordinator.deleteSubscription(subId, running).let { (n, m) -> applyWorkspace(n); m } },
-                        onRefreshSubscription = { subId ->
-                            workspaceState = workspaceState.copy(isRefreshingSub = true)
-                            try { workspaceCoordinator.refreshSubscription(subId, running).let { (n, m) -> applyWorkspace(n); m } }
-                            finally { workspaceState = workspaceState.copy(isRefreshingSub = false) }
-                        },
-                        onRefreshAllSubscriptions = {
-                            workspaceState = workspaceState.copy(isRefreshingSub = true)
-                            try { workspaceCoordinator.refreshAllSubscriptions(running).let { (n, m) -> applyWorkspace(n); m } }
-                            finally { workspaceState = workspaceState.copy(isRefreshingSub = false) }
-                        },
-                        onUpdateSubscriptionChain = { subId, prevId, nextId ->
-                            workspaceCoordinator.updateSubscriptionChain(subId, prevId, nextId, running).let { (n, m) -> applyWorkspace(n); m }
-                        },
-                        onSelectRoutingProfile = { routingId -> workspaceCoordinator.selectRoutingProfile(routingId, running).let { (n, m) -> applyWorkspace(n); m } },
-                        onSaveRoutingStrategy = { newName, domStrat, defOut, autoIf, findProc ->
-                            workspaceCoordinator.saveRoutingStrategy(newName, domStrat, defOut, autoIf, findProc, running).let { (n, m) -> applyWorkspace(n); m }
-                        },
-                        onAddRoutingRule = { rule -> workspaceCoordinator.addRoutingRule(rule, running).let { (n, m) -> applyWorkspace(n); m } },
-                        onToggleRoutingRule = { ruleId, en -> workspaceCoordinator.toggleRoutingRule(ruleId, en, running).let { (n, m) -> applyWorkspace(n); m } },
-                        onDeleteRoutingRule = { ruleId -> workspaceCoordinator.deleteRoutingRule(ruleId, running).let { (n, m) -> applyWorkspace(n); m } },
-                        onUpdateRoutingFlags = { autoIf, findProc ->
-                            workspaceCoordinator.updateRoutingProfileFlags(autoIf, findProc, running).let { (n, m) -> applyWorkspace(n); m }
-                        },
-                        onSaveRuleSetAsset = { asset -> workspaceCoordinator.saveRuleSetAsset(asset, running).let { (n, m) -> applyWorkspace(n); m } },
-                        onDeleteRuleSetAsset = { tag -> workspaceCoordinator.deleteRuleSetAsset(tag, running).let { (n, m) -> applyWorkspace(n); m } },
-                        onUpdateDns = { dns -> workspaceCoordinator.updateDns(dns, running).let { (n, m) -> applyWorkspace(n); m } },
-                        onUpdateFullTemplate = { tpl -> workspaceCoordinator.updateFullTemplate(tpl, running).let { (n, m) -> applyWorkspace(n); m } },
-                        onUpdateHost = { host -> workspaceCoordinator.updateHost(host, running) { launchRestartAsync() }.let { (n, m) -> applyWorkspace(n); m } },
-                        onUpdateSyncSettings = { u, user, pw, pass, dev ->
-                            workspaceCoordinator.mutateHost { cur ->
-                                cur.copy(android = cur.android.copy(webdavUrl = u, webdavUsername = user, webdavPassword = pw, syncPassphrase = pass, syncDeviceLabel = dev))
-                            }.let { (n, m) -> applyWorkspace(n); m }
-                        },
-                        onImportWorkspaceJson = { raw -> workspaceCoordinator.importPortableWorkspaceJson(raw, running).let { (n, m) -> applyWorkspace(n); m } },
-                        onExportShareUri = { id -> syncCoordinator.exportShareUri(id) },
-                        onImportShareUri = { uri -> syncCoordinator.importShareUri(uri, running).let { (n, m) -> applyWorkspace(n); m } },
-                        onPushWebDav = { force ->
-                            workspaceState = workspaceState.copy(isSyncing = true)
-                            try { syncCoordinator.pushWebDav(force).let { (n, c, m) -> applyWorkspace(n, syncConflict = c); m } }
-                            finally { workspaceState = workspaceState.copy(isSyncing = false) }
-                        },
-                        onPullWebDav = { force ->
-                            workspaceState = workspaceState.copy(isSyncing = true)
-                            try { syncCoordinator.pullWebDav(force, running).let { (n, c, m) -> applyWorkspace(n, syncConflict = c); m } }
-                            finally { workspaceState = workspaceState.copy(isSyncing = false) }
-                        },
-                        onDismissSyncConflict = { workspaceState = workspaceState.copy(syncConflict = null) },
-                        onRunUdpProbe = { kind ->
-                            workspaceState = workspaceState.copy(isProbingUdp = true)
-                            try { syncCoordinator.runUdpProbe(kind, running).let { (r, m) -> workspaceState = workspaceState.copy(udpProbeResult = r); m } }
-                            finally { workspaceState = workspaceState.copy(isProbingUdp = false) }
-                        },
+                        updateState = { transform -> workspaceState = transform(workspaceState) },
+                        clearLaunchError = { composeLaunchError = "" },
+                        onRestartNeeded = { launchRestartAsync() },
+                        onRequestExportBackup = { exportBackupLauncher.launch("nexus-workspace-v2.json") },
+                        onRequestImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                     )
                 }
 
@@ -266,14 +259,16 @@ class MainActivity : ComponentActivity() {
                     lastError = effectiveError,
                     powerSave = powerSave,
                     localLogs = localLogs,
-                    activeProfileName = workspaceState.activeProfileTitle,
+                    activeTargetTitle = workspaceState.activeTargetTitle,
                     excludedPackages = perAppPackages,
                     workspaceState = workspaceState,
                     workspaceActions = workspaceActions,
+                    externalToast = externalToast,
+                    onConsumeExternalToast = { externalToast = "" },
                     onShareLogs = { text ->
                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "Nexus 运行日志")
+                            putExtra(Intent.EXTRA_SUBJECT, "Nexus 日志")
                             putExtra(Intent.EXTRA_TEXT, text)
                         }
                         startActivity(Intent.createChooser(shareIntent, "导出日志"))
@@ -313,9 +308,9 @@ class MainActivity : ComponentActivity() {
                                 withContext(Dispatchers.IO) { workspaceCoordinator.telemetryStore.clearUnexpectedCrash() }
                                 val latest = workspaceCoordinator.loadInitialState()
                                 applyWorkspace(latest)
-                                val composed = workspaceCoordinator.composeForLaunch(latest.activeProfileId)
+                                val composed = workspaceCoordinator.composeForLaunch()
                                 if (!composed.ok || !socketPaths.composedConfigFile.isFile) {
-                                    composeLaunchError = composed.errors.firstOrNull() ?: "配置生成失败，已阻止启动"
+                                    composeLaunchError = composed.errors.firstOrNull() ?: "配置生成失败"
                                     return@launch
                                 }
                                 pendingStartConfigPath = socketPaths.composedConfigFile.absolutePath
@@ -339,18 +334,22 @@ class MainActivity : ComponentActivity() {
                         applyWorkspace(next)
                         msg
                     },
-                    onImportCustomConfig = { raw ->
-                        val (next, msg) = workspaceCoordinator.importCustomConfig(raw, running)
+                    onImportRawConfig = { raw ->
+                        val (next, msg) = workspaceCoordinator.saveRawConfig(
+                            RawConfigItem(id = "", name = "原始配置", kdl = raw),
+                            isEdit = false,
+                            running = running,
+                        )
                         applyWorkspace(next)
                         msg
                     },
                     onImportShareLink = { uri ->
-                        val (next, msg) = workspaceCoordinator.importShareUri(uri, running)
+                        val (next, msg) = syncCoordinator.importShareUri(uri, running)
                         applyWorkspace(next)
                         msg
                     },
                     onImportSubscription = { name, url ->
-                        val (next, msg) = workspaceCoordinator.addAndRefreshSubscription(name, url, running)
+                        val (next, msg) = workspaceCoordinator.addAndRefreshSubscription(name, url, running = running)
                         applyWorkspace(next)
                         msg
                     },
@@ -373,8 +372,16 @@ class MainActivity : ComponentActivity() {
                     onResolveOwnerPackage = { conn -> tunnelCoordinator.resolveOwnerPackage(ownerResolver, conn) },
                     onCloseConnection = { id -> controlClient.closeConnection(id).ok },
                     onCloseAllConnections = { controlClient.closeAllConnections().ok },
-                    onSelectMember = { g, m -> controlClient.selectOutbound(g, m).ok },
-                    onResetAuto = { g -> controlClient.resetGroupAuto(g).ok },
+                    onSelectMember = { g, m ->
+                        val ok = controlClient.selectOutbound(g, m).ok
+                        if (ok) applyWorkspace(workspaceCoordinator.persistLiveGroupSelection(g, m))
+                        ok
+                    },
+                    onResetAuto = { g ->
+                        val ok = controlClient.resetGroupAuto(g).ok
+                        if (ok) applyWorkspace(workspaceCoordinator.persistLiveGroupSelection(g, "--auto"))
+                        ok
+                    },
                     onProbeGroup = { g -> controlClient.probeGroup(g).ok },
                     onProbeOutbound = { tag -> controlClient.probeOutbound(tag) },
                     onFetchLiveRules = { controlClient.fetchRules() },
@@ -382,8 +389,8 @@ class MainActivity : ComponentActivity() {
                     onFlushFakeIp = { controlClient.flushFakeIp() },
                     onExplainRule = { target, routeMode ->
                         val inbound = AndroidHostConfig.selectActiveInboundTag(workspaceState.host.android)
-                        if (!socketPaths.composedConfigFile.isFile && workspaceState.activeProfileId.isNotEmpty()) {
-                            workspaceCoordinator.composeForLaunch(workspaceState.activeProfileId)
+                        if (!socketPaths.composedConfigFile.isFile) {
+                            workspaceCoordinator.composeForLaunch()
                         }
                         val res = supervisor.explainRule(socketPaths.composedConfigFile, inbound, target, routeMode)
                         if (res.ok) parseExplainOneline(res.output, running = running) else null

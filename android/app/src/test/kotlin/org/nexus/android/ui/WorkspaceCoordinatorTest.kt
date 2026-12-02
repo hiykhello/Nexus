@@ -8,10 +8,10 @@ import org.nexus.android.bridge.ipc.ComponentHealthSnapshot
 import org.nexus.android.bridge.ipc.LiveStatusSnapshot
 import org.nexus.android.bridge.ipc.RuntimeComponentsSnapshot
 import org.nexus.android.bridge.workspace.NodeConfig
-import org.nexus.android.bridge.workspace.ProfileItem
-import org.nexus.android.bridge.workspace.ProfileKind
+import org.nexus.android.bridge.workspace.RawConfigItem
 import org.nexus.android.bridge.workspace.WorkspaceDefaults
 import org.nexus.android.bridge.workspace.WorkspaceDocument
+import org.nexus.android.bridge.workspace.WorkspaceOutbound
 import java.net.URL
 
 class WorkspaceCoordinatorTest {
@@ -22,7 +22,7 @@ class WorkspaceCoordinatorTest {
             action = "route",
             outbound = "direct",
         )
-        assertEquals("direct", directDomain.targetType)
+        assertEquals("direct", directDomain.target)
         assertEquals("both", directDomain.scope)
         assertEquals(listOf("domain:api.github.com"), directDomain.domains)
         assertTrue(directDomain.ips.isEmpty())
@@ -32,7 +32,7 @@ class WorkspaceCoordinatorTest {
             action = "reject",
             outbound = "",
         )
-        assertEquals("block", rejectIpv4.targetType)
+        assertEquals("block", rejectIpv4.target)
         assertEquals("routing_only", rejectIpv4.scope)
         assertEquals(listOf("1.1.1.1/32"), rejectIpv4.ips)
         assertTrue(rejectIpv4.domains.isEmpty())
@@ -42,7 +42,7 @@ class WorkspaceCoordinatorTest {
             action = "route",
             outbound = "proxy",
         )
-        assertEquals("proxy", proxyIpv6.targetType)
+        assertEquals(WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID, proxyIpv6.target)
         assertEquals("routing_only", proxyIpv6.scope)
         assertEquals(listOf("2001:db8::1/128"), proxyIpv6.ips)
         assertTrue(proxyIpv6.domains.isEmpty())
@@ -69,30 +69,37 @@ class WorkspaceCoordinatorTest {
     }
 
     @Test
-    fun defaultDirectSeedAllowsWorkspaceLaunchWhileShowingOnboardingUntilRemoteNodeAdded() {
-        val seed = WorkspaceDefaults.defaultDirectProfile()
-        assertEquals(WorkspaceDefaults.DEFAULT_DIRECT_PROFILE_ID, seed.id)
-        assertEquals(ProfileKind.CUSTOM_OUTBOUND, seed.kind)
+    fun workspaceUiStateResolvesSelectedTargetRawConfigAndFiveTabIa() {
+        assertEquals(5, NexusTab.entries.size)
+        assertEquals(listOf("概览", "代理", "路由", "流量", "设置"), NexusTab.entries.map { it.label })
 
-        val seededState = WorkspaceUiState(
-            document = WorkspaceDocument(profiles = listOf(seed)),
-            activeProfileId = seed.id,
-        )
-        assertEquals("默认直连", seededState.activeProfileTitle)
-        assertFalse(seededState.hasAnyRemoteProfile)
+        val emptyState = WorkspaceUiState(document = WorkspaceDocument())
+        assertEquals("未选择", emptyState.activeTargetTitle)
+        assertFalse(emptyState.hasAnyOutbound)
 
-        val remote = ProfileItem(
+        val remote = WorkspaceOutbound(
             id = "hk-1",
-            remarks = "HK-01",
-            kind = ProfileKind.NODE,
+            name = "HK-01",
             node = NodeConfig(protocol = "vless", server = "hk.example.com", port = 443),
         )
-        val withRemote = seededState.copy(
-            document = WorkspaceDocument(profiles = listOf(seed, remote)),
-            activeProfileId = remote.id,
+        val withNode = WorkspaceUiState(
+            document = WorkspaceDocument(
+                outbounds = listOf(remote),
+                groups = listOf(WorkspaceDefaults.canonicalProxyGroup(selectedTarget = remote.id)),
+            ),
         )
-        assertEquals("HK-01", withRemote.activeProfileTitle)
-        assertTrue(withRemote.hasAnyRemoteProfile)
+        assertEquals("HK-01", withNode.activeTargetTitle)
+        assertTrue(withNode.hasAnyOutbound)
+
+        val withRaw = WorkspaceUiState(
+            document = WorkspaceDocument(
+                activeConfigMode = WorkspaceDocument.rawConfigMode("raw_1"),
+                rawConfigs = listOf(RawConfigItem(id = "raw_1", name = "Corp Raw", kdl = "schema-version 1\n")),
+            ),
+        )
+        assertTrue(withRaw.document.isRawConfigActive)
+        assertEquals("Corp Raw", withRaw.activeTargetTitle)
+        assertTrue(withRaw.hasAnyOutbound)
     }
 
     @Test

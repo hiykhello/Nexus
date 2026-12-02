@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import org.nexus.android.bridge.core.CoreProcessSupervisor
 import org.nexus.android.bridge.dns.AndroidDnsBridge
 import org.nexus.android.bridge.ipc.NexusControlClient
+import org.nexus.android.bridge.model.AndroidStoragePaths
 import org.nexus.android.bridge.model.RuntimeSocketPaths
 import org.nexus.android.bridge.net.CidrRouteCalculator
 import org.nexus.android.bridge.net.DefaultNetworkMonitor
@@ -68,6 +69,7 @@ private data class LaunchRequest(
  */
 class NexusVpnService : VpnService() {
     private lateinit var supervisor: CoreProcessSupervisor
+    private lateinit var storagePaths: AndroidStoragePaths
     private lateinit var paths: RuntimeSocketPaths
     private lateinit var db: NexusClientDatabase
     private lateinit var workspaceStore: WorkspaceStore
@@ -89,10 +91,11 @@ class NexusVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         supervisor = CoreProcessSupervisor(this)
-        paths = RuntimeSocketPaths(noBackupFilesDir)
+        storagePaths = AndroidStoragePaths.fromContext(this)
         db = NexusClientDatabase.open(this)
-        workspaceStore = WorkspaceStore(filesDir, db)
-        hostStore = AndroidHostConfigStore(File(filesDir, "host.json"), db)
+        paths = storagePaths.runtimeSockets()
+        workspaceStore = WorkspaceStore(storagePaths.dataDir, db)
+        hostStore = AndroidHostConfigStore(storagePaths.hostConfigFile, db, storagePaths.syncSecretsFile)
         telemetryStore = TelemetryStore(db)
         notifications = VpnNotificationController(this)
         lifecycleExecutor = Executors.newSingleThreadExecutor { r ->
@@ -181,7 +184,7 @@ class NexusVpnService : VpnService() {
         val ok = if (req.isConfigDir) req.configTarget.isDirectory else req.configTarget.isFile
         if (ok) return true
         appendLog("[error] vpn: runtime config is not ready")
-        _lastError.value = "运行时配置尚未就绪，请在应用内启动连接"
+        _lastError.value = "配置未就绪"
         _tunnelState.value = VpnTunnelState.ERROR
         requestTileSync()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -195,10 +198,11 @@ class NexusVpnService : VpnService() {
     }
 
     private fun readActiveProfileName(): String = runCatching {
-        val activeId = telemetryStore.load().activeProfileId
-        val summaries = workspaceStore.listProfileSummaries()
-        val matched = summaries.firstOrNull { it.id == activeId } ?: summaries.firstOrNull()
-        matched?.name?.ifBlank { matched.id } ?: activeId
+        val doc = workspaceStore.loadOrInit()
+        doc.activeRawConfig()?.let { return@runCatching it.displayName }
+        val selected = doc.canonicalProxyGroup().selectedTarget
+        if (selected.isNotBlank()) return@runCatching doc.resolveTargetName(selected)
+        doc.outbounds.firstOrNull()?.displayName.orEmpty()
     }.getOrDefault("")
 
     private fun writeSessionBearerToken(): String {
@@ -327,6 +331,7 @@ class NexusVpnService : VpnService() {
                 tunFdSocket = tunSockForCore,
                 isConfigDir = req.isConfigDir,
                 hostOverrideFile = req.hostOverrideFile,
+                workingDir = storagePaths.dataDir,
                 onLogLine = { line -> appendLog(line) },
                 onExit = { code ->
                     appendLog("[error] core: sidecar exited unexpectedly (code=$code)")

@@ -38,6 +38,8 @@ fun formatTrafficBytes(bytes: Long): String {
     }
 }
 
+fun formatCompactBytes(bytes: Long): String = formatTrafficBytes(bytes)
+
 fun formatCompactQuotaBytes(bytes: Long): String {
     val safe = bytes.coerceAtLeast(0L)
     return when {
@@ -81,18 +83,18 @@ internal suspend fun importClipboardPayload(
     raw: String,
     onImportWorkspaceShare: suspend (String) -> String,
     onImportWorkspaceBackup: suspend (String) -> String,
-    onImportCustomConfig: suspend (String) -> String,
+    onImportRawConfig: suspend (String) -> String,
     onImportSubscription: suspend (String, String) -> String,
     onImportShareLink: suspend (String) -> String,
 ): String {
     val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return "剪贴板为空，请先复制节点链接、订阅地址或工作区备份"
+    if (trimmed.isEmpty()) return "剪贴板为空"
     val lower = trimmed.lowercase()
     return when {
         trimmed.startsWith(WorkspaceSyncBridge.SHARE_URI_PREFIX) -> onImportWorkspaceShare(trimmed)
         trimmed.startsWith("{") && trimmed.contains("\"schema_version\"") -> onImportWorkspaceBackup(trimmed)
         trimmed.contains("schema-version") || (trimmed.contains("routing {") && trimmed.contains("outbound ")) ->
-            onImportCustomConfig(trimmed)
+            onImportRawConfig(trimmed)
         (lower.startsWith("https://") || lower.startsWith("http://127.0.0.1")) && !lower.contains("@") ->
             onImportSubscription("订阅", trimmed)
         else -> onImportShareLink(trimmed)

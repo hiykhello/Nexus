@@ -53,44 +53,46 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.nexus.android.R
 import org.nexus.android.bridge.ipc.OutboundGroupSnapshot
-import org.nexus.android.bridge.workspace.ProfileItem
-import org.nexus.android.bridge.workspace.ProfileKind
+import org.nexus.android.bridge.workspace.OutboundKind
 import org.nexus.android.bridge.workspace.WorkspaceDefaults
+import org.nexus.android.bridge.workspace.WorkspaceOutbound
 import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
 internal fun deriveLiveLatencies(groups: List<OutboundGroupSnapshot>): Map<String, Long> =
     buildMap {
         groups.forEach { g ->
-            g.members.forEach { m -> if (m.latencyMs > 0L) put(m.name, m.latencyMs) }
+            g.members.forEach { m ->
+                if (m.latencyMs > 0L) {
+                    put(m.name, m.latencyMs)
+                    if (m.displayName.isNotBlank()) put(m.displayName, m.latencyMs)
+                }
+            }
         }
     }
 
 @Composable
-internal fun ProfileKindBadge(profile: ProfileItem, modifier: Modifier = Modifier) {
+internal fun OutboundKindBadge(outbound: WorkspaceOutbound, modifier: Modifier = Modifier) {
     val ext = NexusTheme.colors
-    val badge = shortProtocolBadge(profile)
-    val (bg, fg) = when (profile.kind) {
-        ProfileKind.NODE -> ext.telemetryDownloadContainer to ext.telemetryDownload
-        ProfileKind.POLICY_GROUP -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
-        ProfileKind.PROXY_CHAIN -> ext.telemetryUploadContainer to ext.telemetryUpload
-        ProfileKind.CUSTOM_OUTBOUND -> ext.warningContainer to ext.warning
-        ProfileKind.FULL_CUSTOM_KDL -> ext.successContainer to ext.success
+    val badge = shortOutboundBadge(outbound)
+    val (bg, fg) = when (outbound.kind) {
+        OutboundKind.PROTOCOL -> ext.telemetryDownloadContainer to ext.telemetryDownload
+        OutboundKind.CUSTOM_KDL -> ext.warningContainer to ext.warning
     }
     StatusPill(text = badge, containerColor = bg, contentColor = fg, mono = true, modifier = modifier)
 }
 
-internal fun filterAndSortProfiles(
-    profiles: List<ProfileItem>,
+internal fun filterAndSortOutbounds(
+    outbounds: List<WorkspaceOutbound>,
     selectedSubTab: String,
     knownSubIds: Set<String>,
     searchQuery: String,
     sortMode: String,
     latencies: Map<String, Long> = emptyMap(),
-): List<ProfileItem> {
+): List<WorkspaceOutbound> {
     val q = searchQuery.trim().lowercase()
-    val filtered = profiles.filter { p ->
-        val effSub = p.subscriptionId.ifBlank { "manual" }
+    val filtered = outbounds.filter { ob ->
+        val effSub = ob.subscriptionId.ifBlank { "manual" }
         val subOk = when (selectedSubTab) {
             "", "all" -> true
             "manual" -> effSub == "manual" || effSub !in knownSubIds
@@ -99,26 +101,33 @@ internal fun filterAndSortProfiles(
         if (!subOk) return@filter false
         if (q.isEmpty()) return@filter true
         val hay = buildString {
-            append(p.remarks).append(' ').append(p.id).append(' ').append(shortProtocolBadge(p))
-            p.node?.let { append(' ').append(it.server).append(':').append(it.port) }
+            append(ob.name).append(' ').append(shortOutboundBadge(ob))
+            if (ob.kind == OutboundKind.PROTOCOL) {
+                append(' ').append(ob.node.server).append(':').append(ob.node.port)
+            }
         }.lowercase()
         hay.contains(q)
     }
+    val pinnedFirst = compareByDescending<WorkspaceOutbound> { it.pinned }
     return when (sortMode) {
-        "latency" -> filtered.sortedBy { latencies[it.id]?.takeIf { ms -> ms > 0L } ?: Long.MAX_VALUE }
-        "name" -> filtered.sortedBy { it.remarks.ifBlank { it.id }.lowercase() }
-        "protocol" -> filtered.sortedBy { shortProtocolBadge(it) }
-        else -> filtered
+        "latency" -> filtered.sortedWith(
+            pinnedFirst.thenBy { ob ->
+                latencies[ob.tag]?.takeIf { it > 0L }
+                    ?: latencies[ob.id]?.takeIf { it > 0L }
+                    ?: latencies[ob.name]?.takeIf { it > 0L }
+                    ?: Long.MAX_VALUE
+            },
+        )
+        "name" -> filtered.sortedWith(pinnedFirst.thenBy { it.displayName.lowercase() })
+        "protocol" -> filtered.sortedWith(pinnedFirst.thenBy { shortOutboundBadge(it) })
+        else -> filtered.sortedWith(pinnedFirst.thenBy { it.sortOrder })
     }
 }
 
 /**
- * Flattened `LazyListScope` emitter for the Server & Subscription Console:
- * - Subscription Group Filter Tab Bar (`[全部] [手动配置] [<Sub>...]`)
- * - Search + Latency/Name Sort + Probe All + 1-click Update Subscription + Clipboard Import + `+ 新建`
- * - Two-tier virtualized `ProfileListRow` cards with full remarks, RTT, endpoint & true edit pencil icon
+ * Virtualized `LazyListScope` emitter for the Nodes sub-tab (Workspace v2 leaf outbounds).
  */
-internal fun LazyListScope.profilesPillarItems(
+internal fun LazyListScope.outboundsPillarItems(
     state: WorkspaceUiState,
     actions: WorkspaceUiActions,
     scope: CoroutineScope,
@@ -129,22 +138,22 @@ internal fun LazyListScope.profilesPillarItems(
     onSearchChange: (String) -> Unit,
     sortMode: String,
     onCycleSort: () -> Unit,
-    profileLatencies: Map<String, Long> = emptyMap(),
-    isProbingProfiles: Boolean = false,
-    onProbeProfiles: () -> Unit = {},
-    showSubDrawer: Boolean,
-    onToggleSubDrawer: () -> Unit,
-    onCreateProfile: () -> Unit,
-    onEditProfile: (ProfileItem) -> Unit,
+    outboundLatencies: Map<String, Long> = emptyMap(),
+    isProbing: Boolean = false,
+    onProbeAll: () -> Unit = {},
+    onCreateOutbound: () -> Unit,
+    onEditOutbound: (WorkspaceOutbound) -> Unit,
     onImportClipboard: () -> Unit,
     onFeedback: (String) -> Unit,
 ) {
-    val knownSubIds = state.document.subscriptions.map { it.id }.toSet()
-    val subNames = state.document.subscriptions.associate { it.id to it.remarks.ifBlank { it.id } }
-    val filtered = filterAndSortProfiles(state.document.profiles, selectedSubTab, knownSubIds, searchQuery, sortMode, profileLatencies)
+    val doc = state.document
+    val knownSubIds = doc.subscriptions.map { it.id }.toSet()
+    val subNames = doc.subscriptions.associate { it.id to it.displayName }
+    val filtered = filterAndSortOutbounds(doc.outbounds, selectedSubTab, knownSubIds, searchQuery, sortMode, outboundLatencies)
+    val activeTargetId = state.activeSelectedTargetId
 
-    item(key = "server_console_toolbar", contentType = "profiles_header") {
-        ServerConsoleToolbarCard(
+    item(key = "nodes_console_toolbar", contentType = "nodes_header") {
+        NodesToolbarCard(
             state = state,
             selectedSubTab = selectedSubTab,
             onSelectSubTab = onSelectSubTab,
@@ -152,11 +161,9 @@ internal fun LazyListScope.profilesPillarItems(
             onSearchChange = onSearchChange,
             sortMode = sortMode,
             onCycleSort = onCycleSort,
-            isProbing = isProbingProfiles,
-            onProbeProfiles = onProbeProfiles,
-            showSubDrawer = showSubDrawer,
-            onToggleSubDrawer = onToggleSubDrawer,
-            onCreateProfile = onCreateProfile,
+            isProbing = isProbing,
+            onProbeAll = onProbeAll,
+            onCreateOutbound = onCreateOutbound,
             onImportClipboard = onImportClipboard,
             onRefreshSubs = {
                 scope.launch {
@@ -171,48 +178,44 @@ internal fun LazyListScope.profilesPillarItems(
         )
     }
 
-    if (showSubDrawer) {
-        item(key = "sub_drawer", contentType = "subs_drawer") {
-            SubscriptionsPillarPane(
-                state = state,
-                actions = actions,
-                onFeedback = onFeedback,
-            )
-        }
-    }
-
     if (filtered.isEmpty()) {
-        item(key = "profiles_empty", contentType = "empty") {
-            OpticalCard(cornerRadius = 12.dp) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("暂无节点", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = "点击「新建配置」或「剪贴板导入」添加节点。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+        item(key = "nodes_empty", contentType = "empty") {
+            EmptyStateCard(
+                title = "暂无节点",
+                iconRes = R.drawable.ic_nav_groups,
+                actionLabel = "新建节点",
+                onAction = onCreateOutbound,
+            )
         }
     } else {
         items(
             items = filtered,
             key = { it.id },
-            contentType = { "profile_item" },
-        ) { profile ->
-            val rtt = profileLatencies[profile.id]
-                ?: profileLatencies[profile.remarks]
+            contentType = { "outbound_item" },
+        ) { outbound ->
+            val rtt = outboundLatencies[outbound.tag]
+                ?: outboundLatencies[outbound.id]
+                ?: outboundLatencies[outbound.name]
                 ?: -1L
-            ProfileListRow(
-                profile = profile,
-                subLabel = subNames[profile.subscriptionId].orEmpty(),
+            val detourName = outbound.detourTarget.takeIf { it.isNotBlank() }
+                ?.let { doc.resolveTargetName(it) }
+                .orEmpty()
+            OutboundListRow(
+                outbound = outbound,
+                subLabel = subNames[outbound.subscriptionId].orEmpty(),
+                detourLabel = detourName,
                 latencyMs = rtt,
-                active = profile.id == state.activeProfileId,
-                onSelect = { scope.launch { onFeedback(actions.onSelectProfile(profile.id)) } },
-                onEdit = { onEditProfile(profile) },
+                active = outbound.id == activeTargetId || outbound.tag == activeTargetId,
+                onSelect = {
+                    scope.launch {
+                        onFeedback(actions.onSelectGroupTarget(WorkspaceDefaults.CANONICAL_PROXY_GROUP_ID, outbound.id))
+                    }
+                },
+                onEdit = { onEditOutbound(outbound) },
+                onTogglePin = { scope.launch { onFeedback(actions.onToggleOutboundPin(outbound.id)) } },
                 onExportShare = {
                     scope.launch {
-                        val (uri, note) = actions.onExportShareUri(profile.id)
+                        val (uri, note) = actions.onExportShareUri(outbound.id)
                         if (!uri.isNullOrBlank()) {
                             context.getSystemService(ClipboardManager::class.java)
                                 ?.setPrimaryClip(ClipData.newPlainText("nexus-share", uri))
@@ -220,14 +223,14 @@ internal fun LazyListScope.profilesPillarItems(
                         onFeedback(note)
                     }
                 },
-                onDelete = { scope.launch { onFeedback(actions.onDeleteProfile(profile.id)) } },
+                onDelete = { scope.launch { onFeedback(actions.onDeleteOutbound(outbound.id)) } },
             )
         }
     }
 }
 
 @Composable
-private fun ServerConsoleToolbarCard(
+private fun NodesToolbarCard(
     state: WorkspaceUiState,
     selectedSubTab: String,
     onSelectSubTab: (String) -> Unit,
@@ -236,15 +239,14 @@ private fun ServerConsoleToolbarCard(
     sortMode: String,
     onCycleSort: () -> Unit,
     isProbing: Boolean,
-    onProbeProfiles: () -> Unit,
-    showSubDrawer: Boolean,
-    onToggleSubDrawer: () -> Unit,
-    onCreateProfile: () -> Unit,
+    onProbeAll: () -> Unit,
+    onCreateOutbound: () -> Unit,
     onImportClipboard: () -> Unit,
     onRefreshSubs: () -> Unit,
 ) {
-    val knownSubIds = state.document.subscriptions.map { it.id }.toSet()
-    val manualCount = state.document.profiles.count { it.subscriptionId.isBlank() || it.subscriptionId !in knownSubIds }
+    val doc = state.document
+    val knownSubIds = doc.subscriptions.map { it.id }.toSet()
+    val manualCount = doc.outbounds.count { it.subscriptionId.isBlank() || it.subscriptionId !in knownSubIds }
     val sortLabel = when (sortMode) {
         "latency" -> "按延迟"
         "name" -> "按名称"
@@ -258,63 +260,71 @@ private fun ServerConsoleToolbarCard(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
-                    placeholder = { Text("搜索别名、域名或协议…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    placeholder = { Text("搜索节点", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     shape = RoundedCornerShape(8.dp),
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
-                EditorChoiceChip(if (isProbing) "测速中" else "测速", selected = isProbing, onClick = onProbeProfiles)
+                EditorChoiceChip(if (isProbing) "测速中" else "测速", selected = isProbing, onClick = onProbeAll)
                 EditorChoiceChip(sortLabel, selected = sortMode != "default", onClick = onCycleSort)
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onCreateProfile, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Button(
+                    onClick = onCreateOutbound,
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                ) {
                     Icon(painterResource(R.drawable.ic_add), null, Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("新建配置", fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text("新建节点", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
-                FilledTonalButton(onClick = onImportClipboard, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                FilledTonalButton(
+                    onClick = onImportClipboard,
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                ) {
                     Icon(painterResource(R.drawable.ic_paste), null, Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("剪贴板导入", maxLines = 1)
                 }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !state.isRefreshingSub, onClick = onRefreshSubs, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Icon(painterResource(R.drawable.ic_refresh), null, Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (state.isRefreshingSub) "更新中…" else "更新订阅", maxLines = 1)
-                }
-                OutlinedButton(onClick = onToggleSubDrawer, shape = RoundedCornerShape(8.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Text(if (showSubDrawer) "收起分组" else "订阅分组 (${state.document.subscriptions.size})", maxLines = 1)
+                if (doc.subscriptions.isNotEmpty()) {
+                    OutlinedButton(
+                        enabled = !state.isRefreshingSub,
+                        onClick = onRefreshSubs,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier.heightIn(min = 46.dp),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_refresh), "更新订阅", Modifier.size(16.dp))
+                    }
                 }
             }
 
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                EditorChoiceChip("全部 (${state.document.profiles.size})", selected = selectedSubTab == "all" || selectedSubTab.isEmpty()) { onSelectSubTab("all") }
-                EditorChoiceChip("手动配置 ($manualCount)", selected = selectedSubTab == "manual") { onSelectSubTab("manual") }
-                state.document.subscriptions.forEach { sub ->
-                    val cnt = state.document.profiles.count { it.subscriptionId == sub.id }
-                    EditorChoiceChip("${sub.remarks.ifBlank { sub.id }} ($cnt)", selected = selectedSubTab == sub.id) { onSelectSubTab(sub.id) }
+                EditorChoiceChip("全部 (${doc.outbounds.size})", selected = selectedSubTab == "all" || selectedSubTab.isEmpty()) { onSelectSubTab("all") }
+                EditorChoiceChip("手动 ($manualCount)", selected = selectedSubTab == "manual") { onSelectSubTab("manual") }
+                doc.subscriptions.forEach { sub ->
+                    val cnt = doc.outbounds.count { it.subscriptionId == sub.id }
+                    EditorChoiceChip("${sub.displayName} ($cnt)", selected = selectedSubTab == sub.id) { onSelectSubTab(sub.id) }
                 }
             }
         }
     }
 }
 
-/**
- * Two-tier Server Card:
- * - Row 1: Active dot + Full Remarks + Right-aligned semantic RTT badge
- * - Row 2: Protocol badge + Full `server:port · transport+tls` + 48dp-accessible Edit & Overflow actions
- */
 @Composable
-private fun ProfileListRow(
-    profile: ProfileItem,
+private fun OutboundListRow(
+    outbound: WorkspaceOutbound,
     subLabel: String,
+    detourLabel: String,
     latencyMs: Long,
     active: Boolean,
     onSelect: () -> Unit,
     onEdit: () -> Unit,
+    onTogglePin: () -> Unit,
     onExportShare: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -322,8 +332,6 @@ private fun ProfileListRow(
     val primary = MaterialTheme.colorScheme.primary
     val haptic = LocalHapticFeedback.current
     var menuOpen by remember { mutableStateOf(false) }
-    val canShare = profile.kind != ProfileKind.FULL_CUSTOM_KDL
-    val canDelete = profile.id != WorkspaceDefaults.DEFAULT_DIRECT_PROFILE_ID
 
     Surface(
         onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect() },
@@ -343,13 +351,16 @@ private fun ProfileListRow(
             ) {
                 Box(Modifier.size(8.dp).background(if (active) ext.success else ext.muted.copy(alpha = 0.45f), CircleShape))
                 Text(
-                    text = profile.remarks.ifBlank { profile.id },
+                    text = outbound.displayName,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (outbound.pinned) {
+                    StatusPill("置顶", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                }
                 if (subLabel.isNotEmpty()) {
                     StatusPill(subLabel, ext.wellSurface, MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -359,52 +370,47 @@ private fun ProfileListRow(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                ProfileKindBadge(profile)
-                val meta = when (profile.kind) {
-                    ProfileKind.NODE -> profile.node?.let { n ->
-                        "${n.server}:${n.port} · ${formatNodeTransportSummary(n)}"
-                    }.orEmpty()
-                    ProfileKind.POLICY_GROUP -> profile.policyGroup?.let { g ->
-                        val dyn = if (g.dynamicSubId.isNotEmpty()) " · 动态正则" else ""
-                        val cut = if (g.interruptExistConnections) " · 切线断旧" else ""
-                        "${g.strategy} · ${g.memberIds.size} 成员$dyn$cut"
-                    }.orEmpty()
-                    ProfileKind.PROXY_CHAIN -> "${profile.proxyChain?.hopIds?.size ?: 0} 跳链式代理"
-                    ProfileKind.CUSTOM_OUTBOUND -> if (profile.id == WorkspaceDefaults.DEFAULT_DIRECT_PROFILE_ID) "内置直连出站" else "自定义出站配置"
-                    ProfileKind.FULL_CUSTOM_KDL -> "完整自定义配置"
+                OutboundKindBadge(outbound)
+                val meta = if (outbound.kind == OutboundKind.PROTOCOL) {
+                    "${shortOutboundEndpoint(outbound)} · ${formatNodeTransportSummary(outbound.node)}"
+                } else {
+                    "自定义出站"
                 }
                 Text(
                     text = meta,
                     style = NexusNumericStyles.monoBadge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (profile.id != WorkspaceDefaults.DEFAULT_DIRECT_PROFILE_ID) {
-                    CompactRowIconBtn(R.drawable.ic_edit, "编辑配置", MaterialTheme.colorScheme.onSurfaceVariant, onEdit)
+                if (outbound.detourBroken) {
+                    StatusPill("前置失效", ext.dangerContainer, ext.danger)
+                } else if (detourLabel.isNotEmpty()) {
+                    StatusPill("前置:$detourLabel", ext.insetSurface, MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (canShare || canDelete) {
-                    Box {
-                        CompactRowIconBtn(R.drawable.ic_more_vert, "更多操作", MaterialTheme.colorScheme.onSurfaceVariant) { menuOpen = true }
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            if (canShare) {
-                                DropdownMenuItem(
-                                    text = { Text("复制分享链接") },
-                                    leadingIcon = { Icon(painterResource(R.drawable.ic_share), null, Modifier.size(16.dp)) },
-                                    onClick = { menuOpen = false; onExportShare() },
-                                )
-                            }
-                            if (canDelete) {
-                                DropdownMenuItem(
-                                    text = { Text("删除配置") },
-                                    leadingIcon = { Icon(painterResource(R.drawable.ic_delete), null, Modifier.size(16.dp)) },
-                                    onClick = { menuOpen = false; onDelete() },
-                                )
-                            }
-                        }
+                if (outbound.kind == OutboundKind.PROTOCOL) {
+                    CompactRowIconBtn(R.drawable.ic_edit, "编辑", MaterialTheme.colorScheme.onSurfaceVariant, onEdit)
+                }
+                Box {
+                    CompactRowIconBtn(R.drawable.ic_more_vert, "更多", MaterialTheme.colorScheme.onSurfaceVariant) { menuOpen = true }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (outbound.pinned) "取消置顶" else "置顶") },
+                            onClick = { menuOpen = false; onTogglePin() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("复制分享") },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_share), null, Modifier.size(16.dp)) },
+                            onClick = { menuOpen = false; onExportShare() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("删除") },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_delete), null, Modifier.size(16.dp)) },
+                            onClick = { menuOpen = false; onDelete() },
+                        )
                     }
                 }
             }

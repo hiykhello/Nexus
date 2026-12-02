@@ -1,155 +1,290 @@
 package org.nexus.android.bridge.workspace
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.nexus.android.bridge.core.CoreProcessSupervisor
 import org.nexus.android.bridge.profile.SecretFileIO
 import java.io.File
+import java.util.UUID
+
+data class WorkspaceDiagnostic(
+    val code: String = "",
+    val entityId: String = "",
+    val message: String = "",
+)
 
 data class ComposeResult(
     val ok: Boolean,
     val activeTag: String = "",
-    val selectorTag: String = "proxy",
+    val selectorTag: String = WorkspaceDefaults.CANONICAL_PROXY_GROUP_TAG,
     val selectorMembers: List<String> = emptyList(),
+    val emittedOutboundTags: List<String> = emptyList(),
+    val omittedGroupIds: List<String> = emptyList(),
+    val quarantinedRuleIds: List<String> = emptyList(),
+    val diagnostics: List<WorkspaceDiagnostic> = emptyList(),
     val warnings: List<String> = emptyList(),
     val errors: List<String> = emptyList(),
     val secretFiles: List<String> = emptyList(),
     val kdl: String = "",
 )
 
+data class CoreUpgradeResult(
+    val ok: Boolean,
+    val sourceSchemaVersion: Int = 2,
+    val hostAutoDetectInterface: Boolean? = null,
+    val hostFindProcess: Boolean? = null,
+    val warnings: List<String> = emptyList(),
+    val errors: List<String> = emptyList(),
+    val workspaceJson: String = "",
+)
+
+data class CoreRefreshSubscriptionResult(
+    val ok: Boolean,
+    val matchedNodes: Int = 0,
+    val addedNodes: Int = 0,
+    val removedNodes: Int = 0,
+    val matchedGroups: Int = 0,
+    val addedGroups: Int = 0,
+    val removedGroups: Int = 0,
+    val removedOutboundIds: List<String> = emptyList(),
+    val emptyGroupIds: List<String> = emptyList(),
+    val brokenDetourIds: List<String> = emptyList(),
+    val quarantinedRuleIds: List<String> = emptyList(),
+    val diagnostics: List<WorkspaceDiagnostic> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val errors: List<String> = emptyList(),
+    val workspaceJson: String = "",
+)
+
 /**
- * Single-source Core workspace composer bridge + TUN zero-restart live-switch decision logic.
+ * Single-source Core Workspace v2 bridge:
+ * - `workspace compose` (native Core Android inbounds — zero KDL brace-scanning!)
+ * - `workspace compose --host-override --raw-kdl` (for Settings -> Advanced Raw Configs)
+ * - `workspace upgrade` (Core canonical v1 -> v2 up-converter)
+ * - `workspace refresh-subscription` (Core canonical URI/Base64/SIP008/Clash/Sing-Box parser & 5-tier matcher)
+ * - 1ms `PUT /v1/groups/{tag}` hot-switch resolution using immutable `ob_...` / `grp_...` tags.
  */
 class WorkspaceComposer(
     private val supervisor: CoreProcessSupervisor,
 ) {
+    @Volatile
+    private var previousSecretFiles: List<String> = emptyList()
+
     suspend fun composeWorkspace(
         workspaceFile: File,
         hostFile: File,
         secretsDir: File,
-        activeProfileId: String,
+        activeTargetId: String = "",
         emitKdlFile: File,
     ): ComposeResult {
         secretsDir.mkdirs()
         emitKdlFile.parentFile?.mkdirs()
-        val hostCfg = runCatching { AndroidHostConfig.fromJson(hostFile.readText(Charsets.UTF_8)) }.getOrNull()
-        var tempHostFile: File? = null
-        val effectiveHostFile = if (
-            hostCfg != null &&
-            hostCfg.android.runMode == AndroidRunMode.PROXY_ONLY &&
-            !hostCfg.android.enableLocalProxy &&
-            (hostCfg.android.enableHttp || hostCfg.android.enableSocks)
-        ) {
-            val tmp = File(hostFile.parentFile ?: secretsDir, ".compose-host-shim.json")
-            val shim = hostCfg.copy(android = hostCfg.android.copy(enableLocalProxy = true))
-            SecretFileIO.atomicWriteSecret0600(tmp, shim.toJson(indentSpaces = 2, includeSecrets = false))
-            tempHostFile = tmp
-            tmp
-        } else {
-            hostFile
-        }
-        val raw = try {
-            supervisor.composeWorkspace(
-                workspaceFile = workspaceFile,
-                hostFile = effectiveHostFile,
-                secretsDir = secretsDir,
-                activeProfileId = activeProfileId,
-                emitKdlFile = emitKdlFile,
-            )
-        } finally {
-            tempHostFile?.let { WorkspaceSyncBridge.wipeAndDelete(it) }
-        }
-        var parsed = parseComposeResultJson(raw.output, fallbackOk = raw.ok)
-        if (parsed.ok && hostCfg != null && parsed.kdl.isNotBlank()) {
-            val overlaid = applyAndroidInboundsOverlay(parsed.kdl, hostCfg.android)
-            if (overlaid != parsed.kdl) {
-                SecretFileIO.atomicWriteSecret0600(emitKdlFile, overlaid)
-                parsed = parsed.copy(kdl = overlaid)
-            }
-        }
+        val prevSecrets = previousSecretFiles
+        val raw = supervisor.composeWorkspace(
+            workspaceFile = workspaceFile,
+            hostFile = hostFile,
+            secretsDir = secretsDir,
+            activeTargetId = activeTargetId,
+            emitKdlFile = emitKdlFile,
+            previousSecretFiles = prevSecrets,
+            gcSecrets = true,
+        )
+        val parsed = parseComposeResultJson(raw.output, fallbackOk = raw.ok)
         if (parsed.ok) {
             ProfileReplacement.gcOrphanSecretFiles(
                 secretsDir = secretsDir,
                 activeSecretFiles = parsed.secretFiles,
+                previousSecretFiles = prevSecrets,
                 composeOk = true,
             )
+            previousSecretFiles = parsed.secretFiles
         }
         return parsed
     }
 
+    suspend fun composeRawKdlOverride(
+        rawKdlContent: String,
+        hostFile: File,
+        secretsDir: File,
+        workspaceDnsFile: File? = null,
+        untrusted: Boolean = false,
+        overrideDns: Boolean = false,
+        emitKdlFile: File,
+    ): ComposeResult {
+        secretsDir.mkdirs()
+        emitKdlFile.parentFile?.mkdirs()
+        val tmpRaw = File(emitKdlFile.parentFile ?: secretsDir, ".raw-input-${UUID.randomUUID()}.kdl")
+        return try {
+            SecretFileIO.atomicWriteSecret0600(tmpRaw, rawKdlContent)
+            val raw = supervisor.composeRawKdlOverride(
+                rawKdlFile = tmpRaw,
+                hostFile = hostFile,
+                secretsDir = secretsDir,
+                workspaceDnsFile = workspaceDnsFile,
+                untrusted = untrusted,
+                overrideDns = overrideDns,
+                emitKdlFile = emitKdlFile,
+            )
+            parseComposeResultJson(raw.output, fallbackOk = raw.ok)
+        } finally {
+            WorkspaceSyncBridge.wipeAndDelete(tmpRaw)
+        }
+    }
+
+    suspend fun upgradeWorkspace(
+        workspaceFile: File,
+        activeProfileId: String = "",
+        outWorkspaceFile: File? = null,
+    ): CoreUpgradeResult {
+        val raw = supervisor.upgradeWorkspace(
+            workspaceFile = workspaceFile,
+            activeProfileId = activeProfileId,
+            outWorkspaceFile = outWorkspaceFile,
+        )
+        return parseUpgradeResultJson(raw.output, fallbackOk = raw.ok)
+    }
+
+    suspend fun refreshSubscription(
+        workspaceFile: File,
+        subscriptionId: String,
+        payloadContent: String,
+        format: String = "auto",
+        nowMs: Long = System.currentTimeMillis(),
+        outWorkspaceFile: File? = null,
+    ): CoreRefreshSubscriptionResult {
+        val workDir = workspaceFile.parentFile ?: File(".")
+        workDir.mkdirs()
+        val payloadFile = File(workDir, ".sub-payload-${UUID.randomUUID()}.tmp")
+        return try {
+            SecretFileIO.atomicWriteSecret0600(payloadFile, payloadContent)
+            val raw = supervisor.refreshSubscription(
+                workspaceFile = workspaceFile,
+                subscriptionId = subscriptionId,
+                payloadFile = payloadFile,
+                format = format,
+                nowMs = nowMs,
+                outWorkspaceFile = outWorkspaceFile,
+            )
+            parseRefreshSubscriptionJson(raw.output, fallbackOk = raw.ok)
+        } finally {
+            WorkspaceSyncBridge.wipeAndDelete(payloadFile)
+        }
+    }
+
     companion object {
         fun parseComposeResultJson(rawOutput: String, fallbackOk: Boolean = false): ComposeResult {
-            val trimmed = rawOutput.trim()
-            if (trimmed.isEmpty()) {
-                return ComposeResult(
+            val obj = WorkspaceSyncBridge.extractJsonObject(rawOutput)
+                ?: return ComposeResult(
                     ok = false,
-                    errors = listOf("Empty response from nexus workspace compose"),
+                    errors = listOf(rawOutput.trim().take(512).ifEmpty { "Empty response from nexus workspace compose" }),
                 )
-            }
-            val jsonStart = trimmed.indexOf('{')
-            val jsonEnd = trimmed.lastIndexOf('}')
-            if (jsonStart < 0 || jsonEnd <= jsonStart) {
-                return ComposeResult(
-                    ok = false,
-                    errors = listOf(trimmed.take(512)),
-                )
-            }
-            val slice = trimmed.substring(jsonStart, jsonEnd + 1)
-            return runCatching {
-                val obj = JSONObject(slice)
-                val ok = obj.optBoolean("ok", fallbackOk)
-                val errors = WorkspaceJsonCodec.readStringList(obj.optJSONArray("errors"))
-                ComposeResult(
-                    ok = ok && errors.isEmpty(),
-                    activeTag = obj.optString("active_tag", ""),
-                    selectorTag = obj.optString("selector_tag", "proxy").ifBlank { "proxy" },
-                    selectorMembers = WorkspaceJsonCodec.readStringList(obj.optJSONArray("selector_members")),
-                    warnings = WorkspaceJsonCodec.readStringList(obj.optJSONArray("warnings")),
-                    errors = if (!ok && errors.isEmpty()) listOf("Workspace compose failed") else errors,
-                    secretFiles = WorkspaceJsonCodec.readStringList(obj.optJSONArray("secret_files")),
-                    kdl = obj.optString("kdl", ""),
-                )
-            }.getOrElse { err ->
-                ComposeResult(
-                    ok = false,
-                    errors = listOf("Invalid composer JSON: ${err.message ?: trimmed.take(256)}"),
-                )
-            }
+            val ok = obj.optBoolean("ok", fallbackOk)
+            val errors = WorkspaceJsonCodec.readStringList(obj.optJSONArray("errors"))
+            return ComposeResult(
+                ok = ok && errors.isEmpty(),
+                activeTag = obj.optString("active_tag", ""),
+                selectorTag = obj.optString("selector_tag", WorkspaceDefaults.CANONICAL_PROXY_GROUP_TAG)
+                    .ifBlank { WorkspaceDefaults.CANONICAL_PROXY_GROUP_TAG },
+                selectorMembers = WorkspaceJsonCodec.readStringList(obj.optJSONArray("selector_members")),
+                emittedOutboundTags = WorkspaceJsonCodec.readStringList(obj.optJSONArray("emitted_outbound_tags")),
+                omittedGroupIds = WorkspaceJsonCodec.readStringList(obj.optJSONArray("omitted_group_ids")),
+                quarantinedRuleIds = WorkspaceJsonCodec.readStringList(obj.optJSONArray("quarantined_rule_ids")),
+                diagnostics = parseDiagnostics(obj.optJSONArray("diagnostics")),
+                warnings = WorkspaceJsonCodec.readStringList(obj.optJSONArray("warnings")),
+                errors = if (!ok && errors.isEmpty()) listOf("Workspace compose failed") else errors,
+                secretFiles = WorkspaceJsonCodec.readStringList(obj.optJSONArray("secret_files")),
+                kdl = obj.optString("kdl", ""),
+            )
         }
 
-        /**
-         * Mirrors Core `src/provider/workspace_detail.cppm:sanitize_tag` verbatim so Android
-         * can match non-ASCII / spaced profile remarks against `selector_members` cleanly.
-         */
-        fun sanitizeTag(raw: String, fallback: String = "node"): String {
-            val sb = StringBuilder(raw.length)
-            for (ch in raw) {
-                when {
-                    ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || ch == '-' || ch == '_' -> sb.append(ch)
-                    ch == ' ' || ch == '.' || ch == '+' || ch == '/' -> sb.append('-')
+        fun parseUpgradeResultJson(rawOutput: String, fallbackOk: Boolean = false): CoreUpgradeResult {
+            val obj = WorkspaceSyncBridge.extractJsonObject(rawOutput)
+                ?: return CoreUpgradeResult(
+                    ok = false,
+                    errors = listOf(rawOutput.trim().take(512).ifEmpty { "Empty response from nexus workspace upgrade" }),
+                )
+            val ok = obj.optBoolean("ok", fallbackOk)
+            val errors = WorkspaceJsonCodec.readStringList(obj.optJSONArray("errors"))
+            return CoreUpgradeResult(
+                ok = ok && errors.isEmpty(),
+                sourceSchemaVersion = obj.optInt("source_schema_version", 2),
+                hostAutoDetectInterface = if (obj.has("host_auto_detect_interface")) obj.optBoolean("host_auto_detect_interface") else null,
+                hostFindProcess = if (obj.has("host_find_process")) obj.optBoolean("host_find_process") else null,
+                warnings = WorkspaceJsonCodec.readStringList(obj.optJSONArray("warnings")),
+                errors = if (!ok && errors.isEmpty()) listOf("Workspace upgrade failed") else errors,
+                workspaceJson = obj.optString("workspace_json", ""),
+            )
+        }
+
+        fun parseRefreshSubscriptionJson(rawOutput: String, fallbackOk: Boolean = false): CoreRefreshSubscriptionResult {
+            val obj = WorkspaceSyncBridge.extractJsonObject(rawOutput)
+                ?: return CoreRefreshSubscriptionResult(
+                    ok = false,
+                    errors = listOf(rawOutput.trim().take(512).ifEmpty { "Empty response from nexus workspace refresh-subscription" }),
+                )
+            val ok = obj.optBoolean("ok", fallbackOk)
+            val errors = WorkspaceJsonCodec.readStringList(obj.optJSONArray("errors"))
+            return CoreRefreshSubscriptionResult(
+                ok = ok && errors.isEmpty(),
+                matchedNodes = obj.optInt("matched_nodes", 0),
+                addedNodes = obj.optInt("added_nodes", 0),
+                removedNodes = obj.optInt("removed_nodes", 0),
+                matchedGroups = obj.optInt("matched_groups", 0),
+                addedGroups = obj.optInt("added_groups", 0),
+                removedGroups = obj.optInt("removed_groups", 0),
+                removedOutboundIds = WorkspaceJsonCodec.readStringList(obj.optJSONArray("removed_outbound_ids")),
+                emptyGroupIds = WorkspaceJsonCodec.readStringList(obj.optJSONArray("empty_group_ids")),
+                brokenDetourIds = WorkspaceJsonCodec.readStringList(obj.optJSONArray("broken_detour_ids")),
+                quarantinedRuleIds = WorkspaceJsonCodec.readStringList(obj.optJSONArray("quarantined_rule_ids")),
+                diagnostics = parseDiagnostics(obj.optJSONArray("diagnostics")),
+                warnings = WorkspaceJsonCodec.readStringList(obj.optJSONArray("warnings")),
+                errors = if (!ok && errors.isEmpty()) listOf("Subscription refresh failed") else errors,
+                workspaceJson = obj.optString("workspace_json", ""),
+            )
+        }
+
+        private fun parseDiagnostics(arr: JSONArray?): List<WorkspaceDiagnostic> {
+            if (arr == null) return emptyList()
+            return buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        WorkspaceDiagnostic(
+                            code = o.optString("code", ""),
+                            entityId = o.optString("entity_id", ""),
+                            message = o.optString("message", ""),
+                        ),
+                    )
                 }
             }
-            var out = sb.toString().trim('-')
-            if (out.isEmpty()) out = fallback
-            if (out.length > 56) out = out.substring(0, 56)
-            if (out == "direct" || out == "block" || out == "proxy") out += "-node"
-            return out
         }
 
         /**
-         * Resolves the Core-emitted tag for [target] when its sanitized base tag is unambiguous
-         * across [allProfiles]; returns empty string when a collision would require `-2` suffixes.
+         * Resolves the immutable Core tag (`ob_...`, `grp_...`, `"proxy"`, `"direct"`, `"block"`)
+         * for any Workspace v2 target ID or tag so 1ms `PUT /v1/groups/{tag}` never breaks on renames.
          */
-        fun resolveUnambiguousTag(target: ProfileItem, allProfiles: List<ProfileItem>): String {
-            val base = sanitizeTag(target.remarks.ifEmpty { target.id }, "node")
-            val sameCount = allProfiles.count { p ->
-                sanitizeTag(p.remarks.ifEmpty { p.id }, "node") == base
-            }
-            return if (sameCount <= 1) base else ""
+        fun resolveImmutableTag(targetRef: String, doc: WorkspaceDocument): String {
+            val norm = WorkspaceTags.normalizeTargetRef(targetRef)
+            if (norm == "direct" || norm == "block") return norm
+            doc.groups.firstOrNull { it.id == norm || it.tag == norm }?.let { return it.tag }
+            doc.outbounds.firstOrNull { it.id == norm || it.tag == norm }?.let { return it.tag }
+            return ""
         }
 
         /**
-         * Returns true when switching active profile can happen live via Control API
-         * (`PUT /v1/groups/<selectorTag>`) without tearing down VPN TUN or restarting core.
+         * Resolves a Core-emitted immutable tag back to its canonical Workspace v2 ID (`ob_...` / `grp_...`).
+         */
+        fun resolveIdFromTag(tag: String, doc: WorkspaceDocument): String {
+            val t = tag.trim()
+            if (t == "direct" || t == "block") return t
+            doc.groups.firstOrNull { it.tag == t || it.id == t }?.let { return it.id }
+            doc.outbounds.firstOrNull { it.tag == t || it.id == t }?.let { return it.id }
+            return t
+        }
+
+        /**
+         * Returns true when switching selection in [selectorTag] can happen live via
+         * `PUT /v1/groups/{tag}` in ~1ms on BOTH VPN/TUN and Proxy-Only modes.
          */
         fun canHotSwitchViaSelector(
             running: Boolean,
@@ -159,94 +294,7 @@ class WorkspaceComposer(
         ): Boolean {
             if (!running) return false
             if (targetTag.isBlank() || selectorTag.isBlank()) return false
-            return targetTag in selectorMembers
-        }
-
-        private fun quoteKdl(s: String): String = buildString(s.length + 2) {
-            append('"')
-            for (ch in s) {
-                if (ch == '\\' || ch == '"') append('\\')
-                append(ch)
-            }
-            append('"')
-        }
-
-        /**
-         * Synthesizes/overlays the `inbounds { ... }` section for Android so any combination of
-         * `Mixed`, `HTTP`, and `SOCKS5` local listeners (plus `allowLan` `0.0.0.0` binding) works
-         * deterministically across both VPN and Proxy-Only modes.
-         */
-        fun applyAndroidInboundsOverlay(kdl: String, host: AndroidHostSection): String {
-            val nlPos = kdl.indexOf("\ninbounds {\n")
-            val blkStart = when {
-                nlPos >= 0 -> nlPos + 1
-                kdl.startsWith("inbounds {\n") -> 0
-                else -> return kdl
-            }
-            var depth = 0
-            var inStr = false
-            var blkEnd = -1
-            for (i in blkStart until kdl.length) {
-                val c = kdl[i]
-                if (c == '"' && (i == 0 || kdl[i - 1] != '\\')) inStr = !inStr
-                if (inStr) continue
-                if (c == '{') depth++
-                else if (c == '}') {
-                    depth--
-                    if (depth == 0) {
-                        blkEnd = if (i + 1 < kdl.length && kdl[i + 1] == '\n') i + 2 else i + 1
-                        break
-                    }
-                }
-            }
-            if (blkEnd <= blkStart) return kdl
-
-            val body = StringBuilder()
-            var count = 0
-            if (host.runMode == AndroidRunMode.VPN) {
-                val mtu = host.tunMtu.coerceIn(1280, 9000)
-                body.append("  inbound \"tun-in\" type=\"tun\" {\n    mtu ")
-                    .append(mtu)
-                    .append("\n    endpoint-independent-nat #false\n  }\n")
-                count++
-            }
-
-            fun appendProxyInbound(name: String, proto: String, listenSpec: String) {
-                val hp = AndroidHostConfig.parseHostPort(listenSpec) ?: return
-                val effHost = if (host.allowLan) {
-                    when (hp.first) {
-                        "127.0.0.1" -> "0.0.0.0"
-                        "::1" -> "::"
-                        else -> hp.first
-                    }
-                } else {
-                    hp.first
-                }
-                body.append("  inbound ").append(quoteKdl(name)).append(" type=").append(quoteKdl(proto))
-                    .append(" {\n    listen host=").append(quoteKdl(effHost)).append(" port=").append(hp.second)
-                    .append("\n    authentication \"none\"\n  }\n")
-                count++
-            }
-
-            val anyLocal = host.enableLocalProxy || host.enableHttp || host.enableSocks
-            if (host.enableLocalProxy || (host.runMode == AndroidRunMode.PROXY_ONLY && !anyLocal)) {
-                appendProxyInbound("local-mixed", "mixed", host.localListen.ifBlank { "127.0.0.1:10808" })
-            }
-            if (host.enableHttp && host.httpListen.isNotBlank()) {
-                appendProxyInbound("local-http", "http", host.httpListen)
-            }
-            if (host.enableSocks && host.socksListen.isNotBlank()) {
-                appendProxyInbound("local-socks", "socks5", host.socksListen)
-            }
-            if (count == 0) return kdl
-
-            return buildString(kdl.length + 192) {
-                append(kdl, 0, blkStart)
-                append("inbounds {\n")
-                append(body)
-                append("}\n")
-                append(kdl, blkEnd, kdl.length)
-            }
+            return selectorMembers.isEmpty() || targetTag in selectorMembers
         }
     }
 }

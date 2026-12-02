@@ -222,4 +222,63 @@ class ControlToolsAndSseTest {
         assertEquals("status", events[0].event)
         assertEquals("{\"state\":\"running\"}", events[0].data)
     }
+
+    @Test
+    fun displayNameFieldsParseWithTagFallbackAcrossGroupsConnectionsModeAndRules() {
+        val groupsJson = """
+            {
+              "groups": [
+                {
+                  "tag": "proxy",
+                  "display_name": "默认代理",
+                  "mode": "selector",
+                  "selected": "ob_hk_a1b2c3d4",
+                  "selected_display_name": "香港 IEPL 01",
+                  "manual_override": true,
+                  "members": [
+                    {"name": "ob_hk_a1b2c3d4", "display_name": "香港 IEPL 01", "state": "healthy", "latency_ms": 38, "selected": true},
+                    {"name": "ob_sg_e5f60708", "state": "healthy", "latency_ms": 92, "selected": false}
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val groups = OutboundJsonParser.parse(groupsJson)
+        assertEquals(1, groups.size)
+        assertEquals("proxy", groups[0].tag)
+        assertEquals("默认代理", groups[0].label)
+        assertEquals("香港 IEPL 01", groups[0].activeLabel)
+        assertEquals("ob_hk_a1b2c3d4", groups[0].members[0].name)
+        assertEquals("香港 IEPL 01", groups[0].members[0].label)
+        assertEquals("ob_sg_e5f60708", groups[0].members[1].label)
+
+        val connsJson = """
+            {
+              "connections": [
+                {"id": 1, "protocol": "tcp", "target": "example.com:443", "outbound": "ob_hk_a1b2c3d4", "outbound_display_name": "香港 IEPL 01"},
+                {"id": 2, "protocol": "tcp", "target": "10.0.0.1:80", "outbound": "direct"}
+              ]
+            }
+        """.trimIndent()
+        val conns = OutboundJsonParser.parseConnections(connsJson)
+        assertEquals(2, conns.size)
+        assertEquals("香港 IEPL 01", conns[0].outboundLabel)
+        assertEquals("direct", conns[1].outboundLabel)
+
+        val modeWithLabel = OutboundJsonParser.parseMode("""{"mode":"global","outbound":"ob_hk_a1b2c3d4","outbound_display_name":"香港 IEPL 01"}""")
+        assertNotNull(modeWithLabel)
+        assertEquals("香港 IEPL 01", modeWithLabel!!.outboundLabel)
+        val modeFallback = OutboundJsonParser.parseMode("""{"mode":"global","outbound":"proxy"}""")
+        assertEquals("proxy", modeFallback!!.outboundLabel)
+
+        val rules = ControlToolsJsonParser.parseRules(
+            """{"rules":[
+                {"index":0,"type":"domain-suffix","action":"route","target":"grp_ai_12345678","target_display_name":"AI 分流","summary":"openai.com"},
+                {"index":1,"type":"ip-cidr","action":"route","target":"direct","summary":"10.0.0.0/8"}
+            ]}""",
+        )
+        assertEquals(2, rules.size)
+        assertEquals("AI 分流", rules[0].targetLabel)
+        assertEquals("direct", rules[1].targetLabel)
+    }
 }

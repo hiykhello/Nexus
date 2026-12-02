@@ -46,15 +46,12 @@ import androidx.compose.ui.unit.dp
 import org.nexus.android.R
 import org.nexus.android.bridge.ipc.OutboundMemberSnapshot
 import org.nexus.android.bridge.workspace.NodeConfig
-import org.nexus.android.bridge.workspace.ProfileItem
-import org.nexus.android.bridge.workspace.ProfileKind
+import org.nexus.android.bridge.workspace.OutboundKind
 import org.nexus.android.bridge.workspace.SubscriptionItem
+import org.nexus.android.bridge.workspace.WorkspaceOutbound
 import org.nexus.android.ui.theme.NexusNumericStyles
 import org.nexus.android.ui.theme.NexusTheme
 
-/**
- * Right-aligned semantic tabular RTT readout (`42 ms` / `超时` / `--`).
- */
 @Composable
 internal fun LatencyReadoutText(
     latencyMs: Long,
@@ -87,12 +84,9 @@ internal fun LatencyReadoutText(
     )
 }
 
-internal fun shortProtocolBadge(profile: ProfileItem): String = when (profile.kind) {
-    ProfileKind.POLICY_GROUP -> "GROUP"
-    ProfileKind.PROXY_CHAIN -> "CHAIN"
-    ProfileKind.CUSTOM_OUTBOUND -> "OUT"
-    ProfileKind.FULL_CUSTOM_KDL -> "RAW"
-    ProfileKind.NODE -> when (val p = profile.node?.protocol?.lowercase().orEmpty()) {
+internal fun shortOutboundBadge(ob: WorkspaceOutbound): String = when (ob.kind) {
+    OutboundKind.CUSTOM_KDL -> "OUT"
+    OutboundKind.PROTOCOL -> when (val p = ob.node.protocol.lowercase()) {
         "hysteria2" -> "HY2"
         "shadowsocks" -> "SS"
         "wireguard" -> "WG"
@@ -136,35 +130,26 @@ internal fun formatNodeTransportSummary(n: NodeConfig): String = when (n.protoco
     }
 }
 
-internal fun shortProfileEndpoint(profile: ProfileItem): String = when (profile.kind) {
-    ProfileKind.NODE -> profile.node?.let { n ->
-        "${n.server}:${n.port} · ${formatNodeTransportSummary(n)}"
-    }.orEmpty()
-    ProfileKind.POLICY_GROUP -> profile.policyGroup?.let { "${it.strategy} · ${it.memberIds.size} 成员" }.orEmpty()
-    ProfileKind.PROXY_CHAIN -> "${profile.proxyChain?.hopIds?.size ?: 0} 跳代理链"
-    ProfileKind.CUSTOM_OUTBOUND -> "自定义出站配置"
-    ProfileKind.FULL_CUSTOM_KDL -> "完整自定义配置"
+internal fun shortOutboundEndpoint(ob: WorkspaceOutbound): String = when (ob.kind) {
+    OutboundKind.PROTOCOL -> "${ob.node.server}:${ob.node.port} · ${formatNodeTransportSummary(ob.node)}"
+    OutboundKind.CUSTOM_KDL -> "自定义出站"
 }
 
-/**
- * Multi-Column Quick Node Matrix Card (`2-column` Bento node tiles — never full-width horizontal strips):
- * - Displays live group members when running, OR SQLite `workspaceProfiles` in Standby so it is NEVER hollow.
- */
 @Composable
 internal fun QuickNodesCarouselCard(
     running: Boolean,
     groupTag: String,
+    groupDisplayName: String = "",
     nodes: List<OutboundMemberSnapshot>,
-    workspaceProfiles: List<ProfileItem> = emptyList(),
+    workspaceOutbounds: List<WorkspaceOutbound> = emptyList(),
     subscriptions: List<SubscriptionItem> = emptyList(),
-    activeProfileId: String = "",
+    activeSelectedTargetId: String = "",
     isProbing: Boolean,
     onSelectNode: (OutboundMemberSnapshot) -> Unit,
-    onSelectWorkspaceProfile: (String) -> Unit = {},
+    onSelectWorkspaceOutbound: (String) -> Unit = {},
     onQuickPasteImport: (String) -> Unit = {},
     onProbeGroup: () -> Unit,
-    onOpenGroups: () -> Unit,
-    onOpenConfig: () -> Unit = onOpenGroups,
+    onOpenProxies: () -> Unit,
     maxVisibleNodes: Int = 6,
     nodeColumns: Int = 2,
     showP50Badge: Boolean = true,
@@ -177,26 +162,24 @@ internal fun QuickNodesCarouselCard(
     val knownSubIds = remember(subscriptions) { subscriptions.map { it.id }.toSet() }
     var selectedSubTab by rememberSaveable { mutableStateOf("all") }
     val effSubTab = if (selectedSubTab == "all" || selectedSubTab == "manual" || selectedSubTab in knownSubIds) selectedSubTab else "all"
-    val manualCount = remember(workspaceProfiles, knownSubIds) {
-        workspaceProfiles.count { it.subscriptionId.isBlank() || it.subscriptionId !in knownSubIds }
+    val manualCount = remember(workspaceOutbounds, knownSubIds) {
+        workspaceOutbounds.count { it.subscriptionId.isBlank() || it.subscriptionId !in knownSubIds }
     }
-    val filteredProfiles = remember(workspaceProfiles, effSubTab, knownSubIds) {
-        filterAndSortProfiles(workspaceProfiles, effSubTab, knownSubIds, "", "default")
+    val filteredOutbounds = remember(workspaceOutbounds, effSubTab, knownSubIds) {
+        filterAndSortOutbounds(workspaceOutbounds, effSubTab, knownSubIds, "", "default")
     }
-    val filteredNodes = remember(nodes, filteredProfiles, effSubTab) {
-        if (effSubTab == "all" || filteredProfiles.isEmpty()) {
-            if (effSubTab == "all") nodes else emptyList()
+    val filteredNodes = remember(nodes, filteredOutbounds, effSubTab) {
+        if (effSubTab == "all") {
+            nodes
+        } else if (filteredOutbounds.isEmpty()) {
+            emptyList()
         } else {
-            val allowed = buildSet {
-                filteredProfiles.forEach { p ->
-                    add(p.id)
-                    if (p.remarks.isNotBlank()) add(p.remarks)
-                }
-            }
-            nodes.filter { it.name in allowed }
+            val allowedTags = filteredOutbounds.flatMap { listOf(it.tag, it.id, it.name) }.toSet()
+            nodes.filter { it.name in allowedTags || it.label in allowedTags }
         }
     }
     val stats = remember(filteredNodes) { computeGroupLatencyStats(filteredNodes) }
+    val groupBadge = groupDisplayName.ifBlank { groupTag.ifEmpty { "LIVE" } }
 
     OpticalCard(cornerRadius = 12.dp, modifier = modifier.fillMaxWidth()) {
         Column(
@@ -208,15 +191,7 @@ internal fun QuickNodesCarouselCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = "快速选点",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.weight(1f),
-                )
+                Text("快速选点", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
                 Surface(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -228,15 +203,9 @@ internal fun QuickNodesCarouselCard(
                     shape = RoundedCornerShape(8.dp),
                     color = ext.wellSurface,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = if (compactHeader) 7.dp else 9.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(painterResource(R.drawable.ic_paste), "剪贴板导入", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                        if (!compactHeader) {
-                            Text("导入", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
-                        }
+                    Row(modifier = Modifier.padding(horizontal = if (compactHeader) 7.dp else 9.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(painterResource(R.drawable.ic_paste), "导入", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                        if (!compactHeader) Text("导入", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
                     }
                 }
                 if (running && groupTag.isNotEmpty()) {
@@ -246,28 +215,15 @@ internal fun QuickNodesCarouselCard(
                         shape = RoundedCornerShape(8.dp),
                         color = ext.wellSurface,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = if (compactHeader) 7.dp else 9.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            if (isProbing) {
-                                CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.8.dp, color = MaterialTheme.colorScheme.primary)
-                            } else {
-                                Icon(painterResource(R.drawable.ic_speed), "测速", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
-                            }
-                            if (!compactHeader) {
-                                Text(if (isProbing) "测速中" else "测速", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                            }
+                        Row(modifier = Modifier.padding(horizontal = if (compactHeader) 7.dp else 9.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (isProbing) CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.8.dp, color = MaterialTheme.colorScheme.primary)
+                            else Icon(painterResource(R.drawable.ic_speed), "测速", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                            if (!compactHeader) Text(if (isProbing) "测速中" else "测速", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
                 }
                 Row(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = if (running && nodes.isNotEmpty()) onOpenGroups else onOpenConfig)
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpenProxies).padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("全部", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, maxLines = 1, softWrap = false)
@@ -276,15 +232,12 @@ internal fun QuickNodesCarouselCard(
             }
 
             if (subscriptions.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    EditorChoiceChip("全部 (${workspaceProfiles.size})", selected = effSubTab == "all") { selectedSubTab = "all" }
+                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EditorChoiceChip("全部 (${workspaceOutbounds.size})", selected = effSubTab == "all") { selectedSubTab = "all" }
                     EditorChoiceChip("手动 ($manualCount)", selected = effSubTab == "manual") { selectedSubTab = "manual" }
                     subscriptions.forEach { sub ->
-                        val cnt = workspaceProfiles.count { it.subscriptionId == sub.id }
-                        EditorChoiceChip("${sub.remarks.ifBlank { sub.id }} ($cnt)", selected = effSubTab == sub.id) { selectedSubTab = sub.id }
+                        val cnt = workspaceOutbounds.count { it.subscriptionId == sub.id }
+                        EditorChoiceChip("${sub.displayName} ($cnt)", selected = effSubTab == sub.id) { selectedSubTab = sub.id }
                     }
                 }
             }
@@ -293,20 +246,16 @@ internal fun QuickNodesCarouselCard(
             if (running && nodes.isNotEmpty()) {
                 LatencySpectrumBar(stats = stats, height = 4.dp)
                 if (filteredNodes.isEmpty()) {
-                    Text(
-                        text = "当前分组暂无运行态出站节点，点击「全部」前往配置管理。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Text("暂无节点", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         filteredNodes.take(maxVisibleNodes).chunked(cols).forEach { rowItems ->
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 rowItems.forEach { node ->
                                     BentoQuickNodeTile(
-                                        name = node.name,
-                                        badge = groupTag.ifEmpty { "LIVE" },
-                                        subtitle = if (node.overridden) "手动锁定" else if (node.selected) "当前活动" else "点击切换",
+                                        name = node.label,
+                                        badge = groupBadge,
+                                        subtitle = if (node.overridden) "手动" else if (node.selected) "活动" else "",
                                         latencyMs = node.latencyMs,
                                         state = node.state,
                                         active = node.selected,
@@ -324,23 +273,23 @@ internal fun QuickNodesCarouselCard(
                         }
                     }
                 }
-            } else if (filteredProfiles.isNotEmpty()) {
+            } else if (filteredOutbounds.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    filteredProfiles.take(maxVisibleNodes).chunked(cols).forEach { rowItems ->
+                    filteredOutbounds.take(maxVisibleNodes).chunked(cols).forEach { rowItems ->
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            rowItems.forEach { p ->
-                                val active = p.id == activeProfileId
+                            rowItems.forEach { ob ->
+                                val active = ob.id == activeSelectedTargetId
                                 BentoQuickNodeTile(
-                                    name = p.remarks.ifBlank { p.id },
-                                    badge = shortProtocolBadge(p),
-                                    subtitle = shortProfileEndpoint(p),
+                                    name = ob.displayName,
+                                    badge = shortOutboundBadge(ob),
+                                    subtitle = shortOutboundEndpoint(ob),
                                     latencyMs = -1L,
                                     state = "unknown",
                                     active = active,
                                     onClick = {
                                         if (!active) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSelectWorkspaceProfile(p.id)
+                                            onSelectWorkspaceOutbound(ob.id)
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
@@ -350,12 +299,8 @@ internal fun QuickNodesCarouselCard(
                         }
                     }
                 }
-            } else if (workspaceProfiles.isNotEmpty()) {
-                Text(
-                    text = "当前分组暂无出站节点，点击「导入」或「全部」添加。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            } else if (workspaceOutbounds.isNotEmpty()) {
+                Text("暂无节点", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -394,53 +339,17 @@ private fun BentoQuickNodeTile(
         border = if (active) BorderStroke(1.2.dp, borderCol) else null,
         modifier = modifier.heightIn(min = 58.dp).tactilePress(interaction, pressedScale = 0.97f),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .background(if (active) ext.success else ext.muted.copy(alpha = 0.55f), CircleShape),
-                )
-                Text(
-                    text = name,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                    color = if (active) primary else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (latencyMs >= 0L || state == "timeout") {
-                    LatencyReadoutText(latencyMs = latencyMs, state = state)
-                }
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(modifier = Modifier.size(7.dp).background(if (active) ext.success else ext.muted.copy(alpha = 0.55f), CircleShape))
+                Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold, color = if (active) primary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (latencyMs >= 0L || state == "timeout") LatencyReadoutText(latencyMs = latencyMs, state = state)
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = badge,
-                    style = NexusNumericStyles.monoBadge,
-                    fontWeight = FontWeight.Bold,
-                    color = if (active) primary else ext.muted,
-                    maxLines = 1,
-                )
-                Text(
-                    text = subtitle,
-                    style = NexusNumericStyles.monoBadge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(badge, style = NexusNumericStyles.monoBadge, fontWeight = FontWeight.Bold, color = if (active) primary else ext.muted, maxLines = 1)
+                if (subtitle.isNotBlank()) {
+                    Text(subtitle, style = NexusNumericStyles.monoBadge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                }
             }
         }
     }

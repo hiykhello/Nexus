@@ -72,7 +72,7 @@ internal fun GroupSummaryStrip(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Text(
-                            text = group.tag,
+                            text = group.label,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -87,7 +87,7 @@ internal fun GroupSummaryStrip(
                         )
                     }
                     Text(
-                        text = if (isProbing) "正在探测节点延迟…" else "当前出口 ${group.active.ifEmpty { "-" }}",
+                        text = if (isProbing) "测速中…" else group.activeLabel.ifEmpty { "-" },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -162,7 +162,7 @@ internal fun GroupRailCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = group.tag,
+                    text = group.label,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
@@ -186,7 +186,7 @@ internal fun GroupRailCard(
             }
             val p50Suffix = stats.p50Ms?.let { " · P50 ${it}ms" }.orEmpty()
             Text(
-                text = "${group.active.ifEmpty { "-" }} · ${stats.healthyCount}/${stats.total}$p50Suffix",
+                text = "${group.activeLabel.ifEmpty { "-" }} · ${stats.healthyCount}/${stats.total}$p50Suffix",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -267,7 +267,7 @@ internal fun GroupMemberCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = member.name,
+                    text = member.label,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
