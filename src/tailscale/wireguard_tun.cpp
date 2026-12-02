@@ -257,10 +257,11 @@ namespace tailscale::wireguard_tun {
             if (netlink_.failed()) return fail_locked();
             relay_dirty_ = false;
             if (!paths_only) paths_.install(state);
-            std::function<std::optional<net::UdpEndpoint>(control::NodePublic const&)> verified;
-            if (options_.discover_paths) verified = [this](auto const& node) {
+            auto lookup_verified = [this](control::NodePublic const& node) -> std::optional<net::UdpEndpoint> {
                 discovery::Key key; std::ranges::copy(node.view(), key.begin()); return paths_.verified(key);
             };
+            std::optional<wireguard_routes::DiscoveryLookup> verified;
+            if (options_.discover_paths) verified.emplace(lookup_verified);
             wireguard_routes::Policy policy{
                 .accept_routes = options_.accept_routes,
                 .exit_node = options_.exit_node,
@@ -269,7 +270,7 @@ namespace tailscale::wireguard_tun {
                 .advertise_routes = advertise_routes_owned_,
             };
             auto next = wireguard_routes::plan(state, policy, options_.mtu, options_.protected_endpoints,
-                                               Wall::now(), options_.relay_region, std::move(verified));
+                                               Wall::now(), options_.relay_region, verified);
             if (!next) return fail_locked();
             state_ = nullptr;
             ++relay_revision_;

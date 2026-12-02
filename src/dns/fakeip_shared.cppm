@@ -1,5 +1,6 @@
 export module dns.fakeip_shared;
 import std;
+import functional;
 import dns.fakeip;
 import dns.fakeip_response;
 import dns.fakeip_target;
@@ -11,7 +12,8 @@ export namespace dns {
         struct State {
             // Destroyed after the registry, including while handles retain State.
             std::shared_ptr<void> lifetime;
-            std::function<void()> on_flush, on_stop;
+            functional::copyable_function<void()> on_flush;
+            functional::move_only_function<void()> on_stop;
             std::mutex mutex;
             FakeIpRegistry registry;
             std::optional<FakeIpIpv6Range> ipv6;
@@ -139,18 +141,18 @@ export namespace dns {
         [[nodiscard]] auto sealed() const -> bool {
             std::lock_guard guard(state_->mutex); return state_->sealed;
         }
-        auto set_store_hooks(std::function<void()> flush_fn, std::function<void()> stop_fn) -> void {
+        auto set_store_hooks(functional::copyable_function<void()> flush_fn, functional::move_only_function<void()> stop_fn) -> void {
             std::lock_guard guard(state_->mutex);
             state_->on_flush = std::move(flush_fn);
             state_->on_stop = std::move(stop_fn);
         }
         auto flush_store() noexcept -> void {
-            std::function<void()> fn;
+            functional::copyable_function<void()> fn;
             { std::lock_guard guard(state_->mutex); fn = state_->on_flush; }
             if (fn) try { fn(); } catch (...) {}
         }
         auto stop_store() noexcept -> void {
-            std::function<void()> fn;
+            functional::move_only_function<void()> fn;
             { std::lock_guard guard(state_->mutex); fn = std::exchange(state_->on_stop, {}); }
             if (fn) try { fn(); } catch (...) {}
         }

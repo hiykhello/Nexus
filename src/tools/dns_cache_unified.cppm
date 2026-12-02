@@ -1,6 +1,7 @@
 // Bridges executor-owned DNS message rows to "NXDN03" policy shards.
 export module cli.dns_cache_unified;
 import std;
+import functional;
 import cli.dns_transports;
 import config;
 import corosio;
@@ -212,7 +213,7 @@ export namespace cli {
     class AsyncDnsCheckpointer {
         std::mutex mutex_;
         std::condition_variable cv_;
-        std::function<void()> pending_;
+        functional::move_only_function<void()> pending_;
         bool busy_ = false, stopping_ = false;
         std::thread worker_;
 
@@ -233,7 +234,7 @@ export namespace cli {
     public:
         ~AsyncDnsCheckpointer() { stop(); }
 
-        auto submit(std::function<void()> job) -> void {
+        auto submit(functional::move_only_function<void()> job) -> void {
             std::lock_guard lock(mutex_);
             if (stopping_) return;
             if (!worker_.joinable()) worker_ = std::thread([this] { run(); });

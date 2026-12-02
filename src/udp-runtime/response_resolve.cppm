@@ -1,6 +1,7 @@
 // Response-stage resolution types & helpers for SS UDP resolve operations.
 export module ss_udp.response_resolve;
 import std;
+import functional;
 import corosio;
 import capy;
 import dns.address_race_program;
@@ -55,7 +56,7 @@ export namespace shadowsocks::detail {
     // performs another lookup under the same owner budget. The handler may
     // shorten the deadline for subsequent I/O.
     // On failure or exception the operation cancels the token.
-    using UdpResolvedHandler = std::function<std::expected<UdpResolvedAction, UdpResolveError>(
+    using UdpResolvedHandler = functional::move_only_function<std::expected<UdpResolvedAction, UdpResolveError>(
         std::uint64_t, std::span<UdpPeer const>, std::chrono::steady_clock::time_point&)>;
 
 #ifdef NEXUS_DNS_RESPONSE

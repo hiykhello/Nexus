@@ -1,6 +1,7 @@
 // Live async DNS query runner, RDATA JSON formatter, and active DNS/FakeIP flush hooks.
 export module cli.dns_live_query;
 import std;
+import functional;
 import capy;
 import corosio;
 import config;
@@ -141,9 +142,9 @@ export namespace cli {
 
     struct LiveDnsCompletion {
         struct State {
-            std::function<void(std::expected<std::string, std::string>)> fn;
+            functional::move_only_function<void(std::expected<std::string, std::string>)> fn;
             std::atomic<bool> done{false};
-            explicit State(std::function<void(std::expected<std::string, std::string>)> f) noexcept : fn(std::move(f)) {}
+            explicit State(functional::move_only_function<void(std::expected<std::string, std::string>)> f) noexcept : fn(std::move(f)) {}
             ~State() { if (!done.exchange(true, std::memory_order_acq_rel) && fn) try { fn(std::unexpected("dns-canceled")); } catch (...) {} }
         };
         std::shared_ptr<State> state;
@@ -220,9 +221,9 @@ export namespace cli {
     struct LiveDnsHooks {
         void* owner = nullptr;
         std::shared_ptr<LiveDnsHookGate> gate{};
-        std::function<void()> clear_cache;
-        std::function<std::optional<std::size_t>()> flush_fakeip;
-        std::function<bool(std::uint64_t id, std::string name, std::uint16_t qtype, std::string server,
+        functional::copyable_function<void()> clear_cache;
+        functional::copyable_function<std::optional<std::size_t>()> flush_fakeip;
+        functional::copyable_function<bool(std::uint64_t id, std::string name, std::uint16_t qtype, std::string server,
             std::uint32_t timeout_ms, LiveDnsCompletion finish)> submit_query;
     };
 
@@ -370,7 +371,7 @@ export namespace cli {
             std::erase_if(hooks_, [&](auto const& h) { return h.owner == owner; });
         }
         auto clear_active_dns_caches() noexcept -> void {
-            std::vector<std::pair<std::shared_ptr<LiveDnsHookGate>, std::function<void()>>> fns;
+            std::vector<std::pair<std::shared_ptr<LiveDnsHookGate>, functional::copyable_function<void()>>> fns;
             { std::lock_guard lk(mu_); for (auto const& h : hooks_) if (h.clear_cache) fns.emplace_back(h.gate, h.clear_cache); }
             for (auto& [gate, fn] : fns) {
                 LiveDnsHookGate::Guard g;
@@ -379,7 +380,7 @@ export namespace cli {
             }
         }
         auto flush_active_fakeip() noexcept -> std::optional<std::size_t> {
-            std::vector<std::pair<std::shared_ptr<LiveDnsHookGate>, std::function<std::optional<std::size_t>()>>> fns;
+            std::vector<std::pair<std::shared_ptr<LiveDnsHookGate>, functional::copyable_function<std::optional<std::size_t>()>>> fns;
             { std::lock_guard lk(mu_); for (auto const& h : hooks_) if (h.flush_fakeip) fns.emplace_back(h.gate, h.flush_fakeip); }
             std::optional<std::size_t> total;
             for (auto& [gate, fn] : fns) {
@@ -405,7 +406,7 @@ export namespace cli {
             }
             std::uint64_t id = 0;
             std::shared_ptr<LiveDnsHookGate> submit_gate;
-            std::function<bool(std::uint64_t, std::string, std::uint16_t, std::string, std::uint32_t, LiveDnsCompletion)> submit_fn;
+            functional::copyable_function<bool(std::uint64_t, std::string, std::uint16_t, std::string, std::uint32_t, LiveDnsCompletion)> submit_fn;
             {
                 std::lock_guard lk(mu_);
                 if (stopping_) return std::unexpected("dns-unavailable");

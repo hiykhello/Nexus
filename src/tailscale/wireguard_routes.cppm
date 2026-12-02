@@ -1,5 +1,6 @@
 export module tailscale.wireguard_routes;
 import std;
+import functional;
 import tailscale.control_messages;
 import tailscale.control;
 import tailscale.map_session;
@@ -149,10 +150,12 @@ export namespace tailscale::wireguard_routes {
         }
     }
 
+    using DiscoveryLookup = functional::function_ref<std::optional<net::UdpEndpoint>(control::NodePublic const&) const>;
+
     [[nodiscard]] inline auto plan(map_session::State const& state, Policy const& policy, std::uint16_t mtu,
                                    std::span<const net::UdpEndpoint> protected_endpoints, Wall::time_point now,
                                    std::uint16_t relay_region = 0,
-                                   std::function<std::optional<net::UdpEndpoint>(control::NodePublic const&)> discovery = {})
+                                   std::optional<DiscoveryLookup> discovery = std::nullopt)
         -> std::expected<Plan, Error> {
         auto self = state.self();
         if (!self || !usable(*self, now)) return std::unexpected(Error::unauthorized);
@@ -198,7 +201,7 @@ export namespace tailscale::wireguard_routes {
         for (auto const& remote : state.peers()) {
             if (!usable(remote, now)) continue;
             std::optional<net::UdpEndpoint> direct;
-            if (discovery) direct = discovery(remote.key);
+            if (discovery) direct = (*discovery)(remote.key);
             else if (!remote.endpoints.empty()) {
                 auto const& endpoint = remote.endpoints.front();
                 direct = net::UdpEndpoint{endpoint.family, endpoint.address, endpoint.port};
@@ -249,8 +252,8 @@ export namespace tailscale::wireguard_routes {
     [[nodiscard]] inline auto plan(map_session::State const& state, bool accept_routes, std::uint16_t mtu,
                                    std::span<const net::UdpEndpoint> protected_endpoints, Wall::time_point now,
                                    std::uint16_t relay_region = 0,
-                                   std::function<std::optional<net::UdpEndpoint>(control::NodePublic const&)> discovery = {})
+                                   std::optional<DiscoveryLookup> discovery = std::nullopt)
         -> std::expected<Plan, Error> {
-        return plan(state, Policy{.accept_routes = accept_routes}, mtu, protected_endpoints, now, relay_region, std::move(discovery));
+        return plan(state, Policy{.accept_routes = accept_routes}, mtu, protected_endpoints, now, relay_region, discovery);
     }
 }

@@ -1,5 +1,6 @@
 export module tls.connector;
 import std;
+import functional;
 import tls.corosio_client;
 import tls.corosio_application;
 import tls.encrypted_extensions;
@@ -271,7 +272,7 @@ export namespace tls::detail {
         auto application() noexcept -> ApplicationConnection<Socket>* { return owner_ ? owner_->application() : nullptr; }
         auto negotiated() const noexcept -> EncryptedExtensions const* { return owner_ ? owner_->negotiated() : nullptr; }
         auto start(ConnectClock::time_point deadline,quic::EchConfig const* ech=nullptr,
-                   std::function<std::optional<quic::EchConfig>(std::span<std::uint8_t const>)> on_ech_retry={}) -> capy::task<ConnectResult> {
+                   functional::move_only_function<std::optional<quic::EchConfig>(std::span<std::uint8_t const>)> on_ech_retry={}) -> capy::task<ConnectResult> {
             if (starting_ || owner_ || canceled_) co_return ConnectResult::failed;
             if (ConnectClock::now()>=deadline) co_return ConnectResult::timeout;
             starting_=true;

@@ -1,9 +1,10 @@
 export module provider;
 import std;
+import functional;
 export import provider.types;
 
 export namespace provider {
-    using SecretWriter = std::function<std::expected<std::string, std::string>(
+    using SecretWriter = functional::copyable_function<std::expected<std::string, std::string>(
         std::string_view key_hint, std::string_view content)>;
 
     [[nodiscard]] auto parse_subscription_userinfo(std::string_view header)
