@@ -103,10 +103,12 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         if (!input) { std::cerr << "configuration: " << input.error() << '\n'; return 1; }
         auto staged_init = proxy_providers.prepare_candidate(*input, run_args.config_path, true);
         if (!staged_init) { std::cerr << "configuration: " << staged_init.error() << '\n'; return 1; }
-        initial_providers.emplace(std::move(*staged_init)); input = initial_providers->expanded_kdl;
-        reload_source = *input;
-        auto config = config::parse_kdl(*input);
+        initial_providers.emplace(std::move(*staged_init));
+        reload_source = std::move(initial_providers->expanded_kdl);
+        std::string{}.swap(*input);
+        auto config = config::parse_kdl(reload_source);
         if (!config) { std::cerr << "configuration: " << config.error() << '\n'; return 1; }
+        ::platform::reclaim_allocator_memory(true);
         if (auto ok = validate_client_only_config(*config); !ok) { std::cerr << "configuration: " << ok.error() << '\n'; return 1; }
         if (auto ok = protect_host_override_path(config->log_protected_paths, run_args.host_override_path); !ok) { std::cerr << "configuration: " << ok.error() << '\n'; return 1; }
         if (auto log_start=logs.start(config->log.value_or(logging::Config{}),run_args.config_path,config->log_protected_paths); !log_start) { std::cerr << "configuration: " << log_start.error() << '\n'; return 1; }
@@ -139,7 +141,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         }
         shutdown_grace=std::chrono::milliseconds(config->shutdown_grace_ms.value_or(0));
         cli::RuleFileInput rule_input(run_args.config_path);
-        if (auto fetched=remote_rulesets.fetch_initial(*config,*input,rule_input); !fetched) return log_failure(logs,logging::Domain::route,"remote rule-set failed",fetched.error());
+        if (auto fetched=remote_rulesets.fetch_initial(*config,reload_source,rule_input); !fetched) return log_failure(logs,logging::Domain::route,"remote rule-set failed",fetched.error());
         if (config->dns) {
             if (auto loaded=load_dns_rules(*config->dns,rule_input); !loaded) return log_failure(logs,logging::Domain::core,"proxy configuration failed",loaded.error());
             if (config->dns->reverse_mapping) reverse_cache=make_reverse_cache();
@@ -308,6 +310,12 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     }
     if (initial_providers) { proxy_providers.commit_candidate(std::move(*initial_providers)); initial_providers.reset(); }
     report_ready(logs,listeners,workers,traffic_stats,workers_clamped_from,host_parallelism);
+    if (!remote_rulesets.has_remote() && !reload_source.empty()) {
+        if (listener_reload.ensure_identities(reload_source, reload_identity,
+                &tun_live_reload.tun_live_identity, &tun_live_reload.identity_initialized))
+            std::string{}.swap(reload_source);
+    }
+    ::platform::reclaim_allocator_memory(true);
     utility::scope_exit clear_health([]() noexcept { clear_runtime_health(); });
     auto sync_health = [&] { return sync_runtime_health(listeners, reload_config, dns_messages, *udp, hy2, masque, tuic, tun, control_operations); };
     (void)sync_health();
@@ -353,7 +361,8 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             return preflight_reload_outcome(logs, run_args.config_path, config_is_dir, run_args.host_override_path, *reload_config, reload_source,
                 bool(listener_reload.tcp_admission), has_rtun, proxy_providers.has_providers(), outbound_secrets_id,
                 [&](std::string_view raw) { return proxy_providers.expand_kdl(raw); },
-                [](config::Config const& c) { return cli::outbound_secrets_fingerprint(c); });
+                [](config::Config const& c) { return cli::outbound_secrets_fingerprint(c); },
+                reload_identity, tun_live_reload.tun_live_identity);
         };
         std::optional<CoreComponentHealthState> cur_health;
         if (command.front() == "status") { (void)sync_health(); cur_health = read_runtime_health(); }
@@ -397,6 +406,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                 if (reload_config) { remote_rulesets.start_background(*reload_config, reload_source, logs); if (route_snapshots) local_rulesets.start(*reload_config, run_args.config_path, &logs); }
             }
             staged_providers.reset();
+            ::platform::reclaim_allocator_memory(true);
         }
         if(group_health) {
             try {

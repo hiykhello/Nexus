@@ -8,8 +8,23 @@ import config;
 import logging;
 import logging.cli;
 import relay;
+import state.core;
 
 export namespace cli::run_detail {
+    inline auto compact_reload_identity(std::string_view raw) -> std::string {
+        if (raw.size() <= 4096) return std::string(raw);
+        auto digest = ::state::fingerprint(std::as_bytes(std::span(raw)));
+        std::string out;
+        out.reserve(1 + digest.size());
+        out.push_back('\x01');
+        out.append(reinterpret_cast<char const*>(digest.data()), digest.size());
+        return out;
+    }
+
+    inline auto compact_reload_identities(config::ReloadIdentities ids) -> config::ReloadIdentities {
+        return {compact_reload_identity(ids.full), compact_reload_identity(ids.dns_policy),
+                compact_reload_identity(ids.process), compact_reload_identity(ids.tun_live)};
+    }
     inline auto print_traffic(relay::TrafficSnapshot const& snapshot, std::size_t listener, std::uint16_t port) -> void {
         using relay::ConnectPath;
         std::cerr << std::format("traffic listener={} listen-port={} active={} upload={} download={}\n",
@@ -154,7 +169,9 @@ export namespace cli::run_detail {
         bool has_providers,
         std::string_view outbound_secrets_id,
         auto&& expand_source,
-        auto&& fingerprint_secrets) -> ReloadOutcome {
+        auto&& fingerprint_secrets,
+        std::string_view running_full_id = {},
+        std::string_view running_tun_live_id = {}) -> ReloadOutcome {
         try {
             auto raw = cli::read_config_source(path, config_is_dir, host_override_path);
             if (!raw) return {.ok = false, .error = std::move(raw.error())};
@@ -174,9 +191,20 @@ export namespace cli::run_detail {
                     tcp_admission_reloadable, has_routed_tun, secrets_changed, log_ok.error()) : std::vector<std::string>{};
                 return {.ok = false, .restart_required = rr, .restart_reasons = std::move(reasons), .error = log_ok.error()};
             }
-            auto cur_ids = config::reload_identities(running_source);
-            auto nxt_ids = config::reload_identities(*input);
-            if (!cur_ids || !nxt_ids) return {.ok = false};
+            auto nxt_ids_raw = config::reload_identities(*input);
+            if (!nxt_ids_raw) return {.ok = false};
+            auto nxt_ids = compact_reload_identities(std::move(*nxt_ids_raw));
+            std::string cur_full, cur_tun_live;
+            if (!running_full_id.empty()) {
+                cur_full = compact_reload_identity(running_full_id);
+                cur_tun_live = compact_reload_identity(running_tun_live_id);
+            } else {
+                auto cur_ids_raw = config::reload_identities(running_source);
+                if (!cur_ids_raw) return {.ok = false};
+                auto cur_ids = compact_reload_identities(std::move(*cur_ids_raw));
+                cur_full = std::move(cur_ids.full);
+                cur_tun_live = std::move(cur_ids.tun_live);
+            }
             (void)has_providers;
             std::string_view hint;
             if (tcp_admission_reloadable) {
@@ -194,7 +222,7 @@ export namespace cli::run_detail {
                 bool dl_changed = (had_dl != want_dl) || (had_dl && (running.dns->listen->address != candidate->dns->listen->address ||
                     running.dns->listen->ipv6 != candidate->dns->listen->ipv6 || running.dns->listen->port != candidate->dns->listen->port));
                 if (secrets_changed) hint = "changing outbound credentials requires restart";
-                else if (nxt_ids->tun_live != cur_ids->tun_live || running.inbounds.size() != candidate->inbounds.size())
+                else if (nxt_ids.tun_live != cur_tun_live || running.inbounds.size() != candidate->inbounds.size())
                     hint = "configuration change requires restart";
                 else if (!running.dns && candidate->dns)
                     hint = "adding DNS configuration requires restart";
@@ -206,7 +234,7 @@ export namespace cli::run_detail {
                 else if (dl_changed) hint = "changing DNS listen endpoint requires restart";
             } else {
                 if (secrets_changed) hint = "changing outbound credentials requires restart";
-                else if (nxt_ids->full != cur_ids->full) hint = "configuration change requires restart";
+                else if (nxt_ids.full != cur_full) hint = "configuration change requires restart";
             }
             if (!hint.empty()) {
                 auto reasons = classify_reload_restart_reasons(running, *candidate,

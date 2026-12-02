@@ -211,6 +211,7 @@ namespace relay {
             return std::unexpected("stop the server before sharing outbounds");
         if (shared_outbounds) return shared_outbounds;
         if (borrowed_outbounds) return std::unexpected("cannot share borrowed outbounds");
+        outbounds.shrink_to_fit();
         shared_outbounds = SharedOutboundsHandle(new SharedOutbounds(
             std::move(outbounds), max_bootstrap_index, tor_outbound_index, tor_config));
         outbounds.clear();
@@ -366,10 +367,10 @@ namespace relay {
             auto pin=leaf.pinned_egress;
             if (!pin.pinned() && leaf.detour_direct) pin=PinnedEgress::from(direct_tcp_options.binding);
             if (!pin.pinned()) return true;
-            if (pin.network_namespace || pin.routing_mark_only) return false;
+            if (pin.network_namespace() || pin.routing_mark_only()) return false;
             platform::network::EgressResetScope scope{};
-            scope.bind_interface=pin.bind_interface;
-            scope.interface_index=pin.interface_index;
+            scope.bind_interface=std::string(pin.interface_name());
+            scope.interface_index=pin.interface_index();
             try { return platform::network::egress_scope_changed(*prev,*curr,scope); }
             catch (...) { return false; }
         };

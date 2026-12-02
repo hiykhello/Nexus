@@ -63,6 +63,8 @@ namespace cli {
     auto configure_outbounds(relay::Server& server,config::Config const& config,std::span<DnsProtection const> protection) -> std::expected<void,std::string> {
         using ::encoding::decode_key;
         if (auto base = configure_server_base(server, config, protection); !base) return base;
+        server.reserve_outbounds(config.tunnel_count());
+        relay::ScopedOutboundLoadCache load_cache;
         auto to_kx=[](config::TlsKeyExchange k) {
             return k==config::TlsKeyExchange::x25519 ? relay::TlsKeyExchange::x25519 :
                 k==config::TlsKeyExchange::x25519_mlkem768 ? relay::TlsKeyExchange::x25519_mlkem768 :
@@ -72,7 +74,7 @@ namespace cli {
             auto const& outbound=named.config;
             std::optional<relay::Reality> reality;
             if (outbound.reality) reality=relay::Reality{outbound.reality->public_key,outbound.reality->short_id};
-            auto prepared=server.add_vless(outbound.host,outbound.port,outbound.uuid_file,outbound.server_name,outbound.ca_file,to_kx(outbound.key_exchange),outbound.bootstrap_index,reality,outbound.vision,outbound.connect_timeout_ms,outbound.tcp_options,outbound.transport,outbound.grpc,outbound.tcp_fast_open.value_or(false),outbound.fingerprint,outbound.record_size_limit,outbound.packetaddr,outbound.fixed_udp,outbound.xhttp,outbound.certificate_sha256,outbound.ech,outbound.tls_fragment,outbound.alpn);
+            auto prepared=server.add_vless(outbound.host,outbound.port,outbound.uuid_file,outbound.server_name,outbound.ca_file,to_kx(outbound.key_exchange),outbound.bootstrap_index,reality,outbound.vision,outbound.connect_timeout_ms,outbound.effective_tcp_options(),outbound.transport,outbound.grpc,outbound.tcp_fast_open.value_or(false),outbound.fingerprint,outbound.record_size_limit,outbound.packetaddr,outbound.fixed_udp,outbound.xhttp,outbound.effective_certificate_sha256(),outbound.effective_ech(),outbound.effective_tls_fragment(),outbound.effective_alpn());
             if (!prepared) { return std::unexpected("configuration: "+prepared.error()); }
             if (outbound.multiplex && outbound.multiplex->enabled) {
                 if (auto wrapped=server.wrap_outbound_multiplex(*prepared,*outbound.multiplex); !wrapped)
@@ -241,10 +243,10 @@ namespace cli {
 
     auto outbound_secrets_fingerprint(config::Config const& cfg) -> std::expected<std::string,std::string> {
         std::vector<std::string> paths;
-        auto add = [&](std::string const& p) { if (!p.empty()) paths.push_back(p); };
+        auto add = [&](std::string_view p) { if (!p.empty()) paths.emplace_back(p); };
         auto add_opt = [&](std::optional<std::string> const& p) { if (p && !p->empty()) paths.push_back(*p); };
         if (cfg.certificate) add(cfg.certificate->ca_file);
-        for (auto const& n : cfg.vless_outbounds) { add(n.config.uuid_file); add(n.config.ca_file); add(n.config.ech.config_file); }
+        for (auto const& n : cfg.vless_outbounds) { add(n.config.uuid_file); add(n.config.ca_file); add(n.config.effective_ech().config_file); }
         for (auto const& n : cfg.shadowsocks_outbounds) {
             add(n.config.key_file);
             for (auto const& id : n.config.identity_key_files) add(id);

@@ -226,4 +226,138 @@ export namespace utility {
         [[nodiscard]] auto operator()(std::string const& s) const noexcept -> std::size_t { return hash_bytes(s); }
         [[nodiscard]] auto operator()(char const* s) const noexcept -> std::size_t { return hash_bytes(s); }
     };
+
+    // Value-semantic optional that stores cold objects on the heap (8 bytes when empty).
+    template<class T>
+    class IndirectOptional {
+        std::unique_ptr<T> value_{};
+    public:
+        using value_type = T;
+        constexpr IndirectOptional() noexcept = default;
+        constexpr IndirectOptional(std::nullopt_t) noexcept {}
+        IndirectOptional(T const& value) requires std::copy_constructible<T>
+            : value_(std::make_unique<T>(value)) {}
+        IndirectOptional(T&& value)
+            : value_(std::make_unique<T>(std::move(value))) {}
+        IndirectOptional(std::optional<T> const& value) requires std::copy_constructible<T> {
+            if (value) value_ = std::make_unique<T>(*value);
+        }
+        IndirectOptional(std::optional<T>&& value) {
+            if (value) value_ = std::make_unique<T>(std::move(*value));
+        }
+        IndirectOptional(IndirectOptional const& other) requires std::copy_constructible<T> {
+            if (other.value_) value_ = std::make_unique<T>(*other.value_);
+        }
+        IndirectOptional(IndirectOptional&&) noexcept = default;
+        auto operator=(IndirectOptional const& other) -> IndirectOptional& requires std::copy_constructible<T> {
+            if (this != &other) {
+                if (other.value_) {
+                    if (value_) *value_ = *other.value_;
+                    else value_ = std::make_unique<T>(*other.value_);
+                } else {
+                    value_.reset();
+                }
+            }
+            return *this;
+        }
+        auto operator=(IndirectOptional&&) noexcept -> IndirectOptional& = default;
+        auto operator=(std::nullopt_t) noexcept -> IndirectOptional& { value_.reset(); return *this; }
+        auto operator=(T const& value) -> IndirectOptional& requires std::copy_constructible<T> {
+            if (value_) *value_ = value;
+            else value_ = std::make_unique<T>(value);
+            return *this;
+        }
+        auto operator=(T&& value) -> IndirectOptional& {
+            if (value_) *value_ = std::move(value);
+            else value_ = std::make_unique<T>(std::move(value));
+            return *this;
+        }
+        auto operator=(std::optional<T> const& value) -> IndirectOptional& requires std::copy_constructible<T> {
+            if (value) *this = *value;
+            else value_.reset();
+            return *this;
+        }
+        auto operator=(std::optional<T>&& value) -> IndirectOptional& {
+            if (value) *this = std::move(*value);
+            else value_.reset();
+            return *this;
+        }
+        template<class... Args>
+        auto emplace(Args&&... args) -> T& {
+            value_ = std::make_unique<T>(std::forward<Args>(args)...);
+            return *value_;
+        }
+        auto reset() noexcept -> void { value_.reset(); }
+        [[nodiscard]] auto has_value() const noexcept -> bool { return static_cast<bool>(value_); }
+        [[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(value_); }
+        [[nodiscard]] auto operator*() & noexcept -> T& { return *value_; }
+        [[nodiscard]] auto operator*() const& noexcept -> T const& { return *value_; }
+        [[nodiscard]] auto operator*() && noexcept -> T&& { return std::move(*value_); }
+        [[nodiscard]] auto operator->() noexcept -> T* { return value_.get(); }
+        [[nodiscard]] auto operator->() const noexcept -> T const* { return value_.get(); }
+        [[nodiscard]] auto value() & -> T& { if (!value_) throw std::bad_optional_access(); return *value_; }
+        [[nodiscard]] auto value() const& -> T const& { if (!value_) throw std::bad_optional_access(); return *value_; }
+        template<class U>
+        [[nodiscard]] auto value_or(U&& fallback) const& -> T requires std::copy_constructible<T> {
+            return value_ ? *value_ : static_cast<T>(std::forward<U>(fallback));
+        }
+        [[nodiscard]] auto to_optional() const -> std::optional<T> requires std::copy_constructible<T> {
+            return value_ ? std::optional<T>(*value_) : std::nullopt;
+        }
+        operator std::optional<T>() const requires std::copy_constructible<T> { return to_optional(); }
+        [[nodiscard]] friend auto operator==(IndirectOptional const& a, IndirectOptional const& b) -> bool
+            requires requires(T const& x, T const& y) { x == y; } {
+            if (static_cast<bool>(a.value_) != static_cast<bool>(b.value_)) return false;
+            return !a.value_ || (*a.value_ == *b.value_);
+        }
+        [[nodiscard]] friend auto operator==(IndirectOptional const& a, std::nullopt_t) noexcept -> bool {
+            return !a.value_;
+        }
+        [[nodiscard]] friend auto operator==(IndirectOptional const& a, T const& b) -> bool
+            requires requires(T const& x, T const& y) { x == y; } {
+            return a.value_ && (*a.value_ == b);
+        }
+    };
+
+    // Compact 16-byte immutable shared string for deduplicating repeated config
+    // paths (e.g. ca-file, uuid-file) across large multi-node outbound tables.
+    class SharedString {
+        std::shared_ptr<std::string const> ptr_{};
+    public:
+        SharedString() noexcept = default;
+        SharedString(std::string_view sv) {
+            if (!sv.empty()) ptr_ = std::make_shared<std::string const>(sv);
+        }
+        SharedString(std::string const& s) : SharedString(std::string_view(s)) {}
+        SharedString(std::string&& s) {
+            if (!s.empty()) ptr_ = std::make_shared<std::string const>(std::move(s));
+        }
+        SharedString(char const* s) : SharedString(s ? std::string_view(s) : std::string_view{}) {}
+        [[nodiscard]] static auto from_shared(std::shared_ptr<std::string const> p) noexcept -> SharedString {
+            SharedString out;
+            out.ptr_ = std::move(p);
+            return out;
+        }
+        [[nodiscard]] auto view() const noexcept -> std::string_view {
+            return ptr_ ? std::string_view(*ptr_) : std::string_view{};
+        }
+        operator std::string_view() const noexcept { return view(); }
+        [[nodiscard]] auto str() const -> std::string { return std::string(view()); }
+        [[nodiscard]] auto empty() const noexcept -> bool { return !ptr_ || ptr_->empty(); }
+        [[nodiscard]] auto size() const noexcept -> std::size_t { return ptr_ ? ptr_->size() : 0; }
+        [[nodiscard]] auto data() const noexcept -> char const* { return ptr_ ? ptr_->data() : ""; }
+        [[nodiscard]] auto c_str() const noexcept -> char const* { return data(); }
+        [[nodiscard]] auto front() const noexcept -> char { return (*ptr_)[0]; }
+        [[nodiscard]] auto find(char c, std::size_t pos = 0) const noexcept -> std::size_t { return view().find(c, pos); }
+        [[nodiscard]] auto shared_ptr() const noexcept -> std::shared_ptr<std::string const> const& { return ptr_; }
+        [[nodiscard]] friend auto operator==(SharedString const& a, SharedString const& b) noexcept -> bool {
+            return a.ptr_ == b.ptr_ || a.view() == b.view();
+        }
+        [[nodiscard]] friend auto operator==(SharedString const& a, std::string_view b) noexcept -> bool {
+            return a.view() == b;
+        }
+        [[nodiscard]] friend auto operator==(SharedString const& a, char const* b) noexcept -> bool {
+            return a.view() == (b ? std::string_view(b) : std::string_view{});
+        }
+    };
 }

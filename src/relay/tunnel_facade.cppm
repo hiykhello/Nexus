@@ -9,6 +9,7 @@ import corosio;
 import config;
 import functional;
 import proxy.v4;
+import utility;
 import net.datagram_frame;
 import platform.socket_options;
 import :types;
@@ -74,21 +75,68 @@ namespace relay {
         ::add_convention<TunnelCloseOutput, capy::task<bool>()>
         ::add_convention<TunnelCancel, void() noexcept>::build {};
     struct PinnedEgress {
-        std::string bind_interface;
-        std::uint32_t interface_index = 0;
-        bool network_namespace = false;
-        bool routing_mark_only = false;
-        [[nodiscard]] auto pinned() const noexcept -> bool {
-            return !bind_interface.empty() || interface_index != 0 || network_namespace || routing_mark_only;
+        struct State {
+            std::string bind_interface;
+            std::uint32_t interface_index = 0;
+            bool network_namespace = false;
+            bool routing_mark_only = false;
+        };
+        utility::IndirectOptional<State> state;
+        [[nodiscard]] auto pinned() const noexcept -> bool { return static_cast<bool>(state); }
+        [[nodiscard]] auto interface_name() const noexcept -> std::string_view {
+            return state ? std::string_view(state->bind_interface) : std::string_view{};
+        }
+        [[nodiscard]] auto interface_index() const noexcept -> std::uint32_t {
+            return state ? state->interface_index : 0;
+        }
+        [[nodiscard]] auto network_namespace() const noexcept -> bool {
+            return state && state->network_namespace;
+        }
+        [[nodiscard]] auto routing_mark_only() const noexcept -> bool {
+            return state && state->routing_mark_only;
         }
         [[nodiscard]] static auto from(platform::SocketBinding const& b) -> PinnedEgress {
             auto name = b.interface_name();
-            return {
-                std::string(name),
-                b.interface_index,
-                !b.network_namespace.empty(),
-                !b.auto_detect_interface && b.routing_mark.value_or(0) != 0 && name.empty() && b.interface_index == 0
-            };
+            bool ns = !b.network_namespace.empty();
+            bool mark_only = !b.auto_detect_interface && b.routing_mark.value_or(0) != 0 && name.empty() && b.interface_index == 0;
+            if (name.empty() && b.interface_index == 0 && !ns && !mark_only) return {};
+            PinnedEgress out;
+            out.state.emplace(State{std::string(name), b.interface_index, ns, mark_only});
+            return out;
+        }
+    };
+    // Heap-boxed optional move-only callable (8 bytes when unassigned) so
+    // cold lifecycle/probe hooks do not inflate stateless outbound factories.
+    template<class Sig>
+    class IndirectMoveOnlyFunction {
+        using Fn = functional::move_only_function<Sig>;
+        std::unique_ptr<Fn> fn_{};
+    public:
+        constexpr IndirectMoveOnlyFunction() noexcept = default;
+        constexpr IndirectMoveOnlyFunction(std::nullptr_t) noexcept {}
+        IndirectMoveOnlyFunction(IndirectMoveOnlyFunction&&) noexcept = default;
+        auto operator=(IndirectMoveOnlyFunction&&) noexcept -> IndirectMoveOnlyFunction& = default;
+        auto operator=(std::nullptr_t) noexcept -> IndirectMoveOnlyFunction& { fn_.reset(); return *this; }
+        template<class F>
+            requires (!std::same_as<std::remove_cvref_t<F>, IndirectMoveOnlyFunction>) && std::constructible_from<Fn, F>
+        IndirectMoveOnlyFunction(F&& f) {
+            Fn wrapped(std::forward<F>(f));
+            if (wrapped) fn_ = std::make_unique<Fn>(std::move(wrapped));
+        }
+        template<class F>
+            requires (!std::same_as<std::remove_cvref_t<F>, IndirectMoveOnlyFunction>) && std::constructible_from<Fn, F>
+        auto operator=(F&& f) -> IndirectMoveOnlyFunction& {
+            Fn wrapped(std::forward<F>(f));
+            if (wrapped) fn_ = std::make_unique<Fn>(std::move(wrapped));
+            else fn_.reset();
+            return *this;
+        }
+        [[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(fn_); }
+        auto reset() noexcept -> void { fn_.reset(); }
+        template<class... Args>
+            requires std::invocable<Fn const&, Args...>
+        auto operator()(Args&&... args) const noexcept(std::is_nothrow_invocable_v<Fn const&, Args...>) -> decltype(auto) {
+            return (*fn_)(std::forward<Args>(args)...);
         }
     };
     struct TunnelFactory {
@@ -99,20 +147,18 @@ namespace relay {
         std::optional<std::size_t> detour;
         bool requires_direct_socket = false;
         bool detour_direct = false;
-        functional::move_only_function<bool(OutboundContext const&, TunnelFactory const*, bool) const> start_context;
-        functional::move_only_function<void(io::io_context&) const noexcept> stop_context, finish_context, reap_context;
-        // Optional shutdown barrier for a consumer whose final packets use
-        // a lower factory. Evaluated only while stopping, on this executor.
-        functional::move_only_function<bool(io::io_context&) const noexcept> quiesced_context;
-        // This packet carrier accepts targets from both address families on
-        // the same association.
         bool packet_dual_family = false;
         bool packet_fixed_peer = false;
         bool remote_domain_dial = false;
+        IndirectMoveOnlyFunction<bool(OutboundContext const&, TunnelFactory const*, bool) const> start_context;
+        IndirectMoveOnlyFunction<void(io::io_context&) const noexcept> stop_context, finish_context, reap_context;
+        // Optional shutdown barrier for a consumer whose final packets use
+        // a lower factory. Evaluated only while stopping, on this executor.
+        IndirectMoveOnlyFunction<bool(io::io_context&) const noexcept> quiesced_context;
         // Optional explicit NIC pin for isolating this outbound from unrelated default-NIC resets.
         PinnedEgress pinned_egress{};
         // Optional native HTTP/transport probe hook for datagram-only tunnels (e.g. MASQUE CONNECT-UDP).
-        functional::move_only_function<capy::task<std::optional<std::uint16_t>>(
+        IndirectMoveOnlyFunction<capy::task<std::optional<std::uint16_t>>(
             Session&, io::io_context&, OutboundProbe const&, TunnelFactory const*) const> probe_outbound;
         // Only the terminal relay owns cancellation of the inbound socket.
         auto operator()(Session& session, io::io_context& context, bool relay_local = true) const -> pro::proxy<TunnelFacade>;

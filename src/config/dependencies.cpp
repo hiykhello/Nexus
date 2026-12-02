@@ -240,7 +240,11 @@ namespace config {
                 if (group && (group->uses_probe || group->uses_balance)) return false;
                 auto target=outbound_index(config,direct,block,*outbound.detour);
                 if (!target || *target==1) return false;
-                if (outbound.tcp_options.configured()) return false;
+                auto const& tcp_opts = [&]() -> TcpSocketOptions const& {
+                    if constexpr (requires { outbound.effective_tcp_options(); }) return outbound.effective_tcp_options();
+                    else return outbound.tcp_options;
+                }();
+                if (tcp_opts.configured()) return false;
                 outbound.detour_index=*target;
                 dependencies.push_back({index,*declared(*outbound.detour)});
             }

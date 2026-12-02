@@ -14,6 +14,7 @@ import cli.proxy_dns_reload;
 import cli.proxy_group_health;
 import cli.proxy_host;
 import cli.proxy_listener;
+import cli.proxy_log;
 import cli.proxy_mode;
 import cli.proxy_run_state;
 import cli.proxy_selector_state;
@@ -92,16 +93,20 @@ export namespace cli::run_detail {
         std::vector<std::unique_ptr<RetiredTcpGeneration>> retired_tcp;
         std::chrono::milliseconds listener_grace{};
 
-        auto ensure_identities(std::string_view source, std::string& full_identity)
+        auto ensure_identities(std::string_view source, std::string& full_identity,
+            std::string* tun_live_out = nullptr, bool* tun_init_out = nullptr)
             -> std::expected<void, std::string> {
-            if (identities_initialized) return {};
-            auto ids = config::reload_identities(source);
-            if (!ids) return std::unexpected(std::move(ids.error()));
+            if (identities_initialized && (!tun_init_out || *tun_init_out)) return {};
+            auto raw_ids = config::reload_identities(source);
+            if (!raw_ids) return std::unexpected(std::move(raw_ids.error()));
+            auto ids = compact_reload_identities(std::move(*raw_ids));
             if (tcp_admission) {
-                process_identity = std::move(ids->process);
-                dns_policy_identity = std::move(ids->dns_policy);
+                process_identity = std::move(ids.process);
+                dns_policy_identity = std::move(ids.dns_policy);
             }
-            full_identity = std::move(ids->full);
+            full_identity = std::move(ids.full);
+            if (tun_live_out) *tun_live_out = std::move(ids.tun_live);
+            if (tun_init_out) *tun_init_out = true;
             identities_initialized = true;
             return {};
         }
@@ -121,8 +126,11 @@ export namespace cli::run_detail {
             if (!precomputed) {
                 auto parsed_ids = config::reload_identities(input);
                 if (!parsed_ids) return std::unexpected(std::move(parsed_ids.error()));
-                precomputed = std::move(*parsed_ids);
+                precomputed = compact_reload_identities(std::move(*parsed_ids));
+            } else {
+                precomputed = compact_reload_identities(std::move(*precomputed));
             }
+            identity = compact_reload_identity(identity);
             auto& key = precomputed->process;
             auto& dns_key = precomputed->dns_policy;
             auto config = config::parse_kdl(input);
@@ -340,17 +348,23 @@ export namespace cli::run_detail {
         bool traffic_stats, bool provider_refresh, bool update_outbound_names,
         std::vector<std::string>& route_outbound_names, RuntimeRouteModeController& route_mode,
         cli::SelectorState& selector_state, std::shared_ptr<UdpRuntime>& udp) -> std::expected<void, std::string> {
-        if (auto init = listener_reload.ensure_identities(reload_source, running.identity); !init) return init;
-        auto ids = config::reload_identities(input);
-        if (!ids) return std::unexpected(std::move(ids.error()));
-        auto const& key = ids->full;
+        if (auto init = listener_reload.ensure_identities(reload_source, running.identity,
+                &tun_live_reload.tun_live_identity, &tun_live_reload.identity_initialized); !init) return init;
+        auto raw_ids = config::reload_identities(input);
+        if (!raw_ids) return std::unexpected(std::move(raw_ids.error()));
+        auto ids = compact_reload_identities(std::move(*raw_ids));
+        auto const& key = ids.full;
+        auto sync_reload_source = [&] {
+            if (running.remote_rulesets.has_remote()) reload_source.assign(input);
+            else std::string{}.swap(reload_source);
+        };
         auto next_secrets = cli::outbound_secrets_fingerprint(requested);
         if (!next_secrets) return std::unexpected(std::move(next_secrets.error()));
         bool secrets_changed = (*next_secrets != outbound_secrets_id);
         if (!running.config || (!running.routes && !listener_reload.tcp_admission)) {
             if (key != running.identity || secrets_changed) return std::unexpected(std::string(reload_unavailable));
             if (running.config) running.config->outbound_display_names = std::move(requested.outbound_display_names);
-            reload_source.assign(input);
+            sync_reload_source();
             return {};
         }
         std::vector<cli::SelectorChoice> pruned;
@@ -374,24 +388,24 @@ export namespace cli::run_detail {
                     auto pub = tun_live_reload.apply_same_config(make_tun_rt(), config_path, std::move(requested),
                         selector_state.choices(), input, &pruned);
                     if (!pub) return std::unexpected(std::move(pub.error()));
-                    commit_pruned(); reload_source.assign(input); if (*pub) sync_meta();
+                    commit_pruned(); sync_reload_source(); if (*pub) sync_meta();
                     return {};
                 }
                 running.config->outbound_display_names = std::move(requested.outbound_display_names);
-                reload_source.assign(input);
+                sync_reload_source();
                 return {};
             }
             if (running.routes && !secrets_changed && !udp->has_listeners()) {
                 if (auto init = tun_live_reload.ensure_identity(reload_source); !init) return init;
-                if (can_live_swap_non_tun(*running.config, requested, *ids,
+                if (can_live_swap_non_tun(*running.config, requested, ids,
                         tun_live_reload.tun_live_identity, running.messages.has_listeners())) {
-                    auto r = tun_live_reload.apply(make_tun_rt(), config_path, std::move(requested), *ids,
+                    auto r = tun_live_reload.apply(make_tun_rt(), config_path, std::move(requested), ids,
                         selector_state.choices(), input, &pruned);
                     if (r) {
                         commit_pruned();
-                        listener_reload.dns_policy_identity = ids->dns_policy;
-                        listener_reload.process_identity = ids->process;
-                        reload_source.assign(input);
+                        listener_reload.dns_policy_identity = ids.dns_policy;
+                        listener_reload.process_identity = ids.process;
+                        sync_reload_source();
                         sync_meta();
                         return {};
                     }
@@ -399,14 +413,14 @@ export namespace cli::run_detail {
                 }
             }
             pruned.clear();
-            auto next_tun_live = ids->tun_live;
+            auto next_tun_live = ids.tun_live;
             auto r = listener_reload.apply(running, config_path, input, std::string(key), traffic_stats,
-                running.group_health.has_value(), udp, selector_state.choices(), provider_refresh, std::move(*ids), &pruned);
+                running.group_health.has_value(), udp, selector_state.choices(), provider_refresh, std::move(ids), &pruned);
             if (r) {
                 commit_pruned();
                 tun_live_reload.tun_live_identity = std::move(next_tun_live);
                 tun_live_reload.identity_initialized = true;
-                reload_source.assign(input);
+                sync_reload_source();
                 outbound_secrets_id = std::move(*next_secrets);
                 sync_meta();
             }
@@ -416,9 +430,9 @@ export namespace cli::run_detail {
         if (key != running.identity) {
             if (running.routes && std::ranges::any_of(running.listeners, [](auto const& item) { return item.routed_tun; })) {
                 if (auto init = tun_live_reload.ensure_identity(reload_source); !init) return init;
-                auto r = tun_live_reload.apply(make_tun_rt(), config_path, std::move(requested), std::move(*ids),
+                auto r = tun_live_reload.apply(make_tun_rt(), config_path, std::move(requested), std::move(ids),
                     selector_state.choices(), input, &pruned);
-                if (r) { commit_pruned(); reload_source.assign(input); sync_meta(); }
+                if (r) { commit_pruned(); sync_reload_source(); sync_meta(); }
                 return r;
             }
             return std::unexpected("configuration change requires restart");
@@ -426,7 +440,7 @@ export namespace cli::run_detail {
         auto pub = tun_live_reload.apply_same_config(make_tun_rt(), config_path, std::move(requested),
             selector_state.choices(), input, &pruned);
         if (!pub) return std::unexpected(std::move(pub.error()));
-        commit_pruned(); reload_source.assign(input); if (*pub) sync_meta();
+        commit_pruned(); sync_reload_source(); if (*pub) sync_meta();
         return {};
     }
 }

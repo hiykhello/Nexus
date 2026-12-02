@@ -81,14 +81,25 @@ namespace relay {
             return std::nullopt;
         }
         struct OwnedProfile {
+            static constexpr std::uint32_t kNoBootstrap = ~std::uint32_t{0};
             Profile value;
-            quic_ech::Profile ech;
-            std::optional<std::size_t> bootstrap; std::uint32_t timeout_ms;
-            TcpSocketOptions tcp_options;
-            std::optional<io::endpoint> static_endpoint;
+            std::unique_ptr<quic_ech::Profile> ech;
+            std::unique_ptr<TcpSocketOptions> tcp_options;
+            std::uint32_t bootstrap_idx = kNoBootstrap;
+            std::uint32_t timeout_ms = 0;
+            [[nodiscard]] auto bootstrap() const noexcept -> std::optional<std::size_t> {
+                return bootstrap_idx == kNoBootstrap ? std::nullopt : std::optional<std::size_t>{bootstrap_idx};
+            }
+            [[nodiscard]] auto effective_tcp_options() const noexcept -> TcpSocketOptions const& {
+                static TcpSocketOptions const kDefault{};
+                return tcp_options ? *tcp_options : kDefault;
+            }
             OwnedProfile(Profile&& profile, std::optional<std::size_t> bootstrap_, std::uint32_t timeout, TcpSocketOptions options = {}, quic_ech::Profile ech_ = {})
-                : value(std::move(profile)), ech(std::move(ech_)), bootstrap(bootstrap_), timeout_ms(timeout), tcp_options(options),
-                  static_endpoint(bootstrap_ ? std::nullopt : parse_static_endpoint(value.host, value.port)) {
+                : value(std::move(profile)),
+                  ech((!ech_.dns_name.empty() || ech_.config.has_value()) ? std::make_unique<quic_ech::Profile>(std::move(ech_)) : nullptr),
+                  tcp_options(options.configured() ? std::make_unique<TcpSocketOptions>(std::move(options)) : nullptr),
+                  bootstrap_idx(bootstrap_ ? static_cast<std::uint32_t>(*bootstrap_) : kNoBootstrap),
+                  timeout_ms(timeout) {
 #ifdef NEXUS_TEST_TUNNEL_PROFILE
                 nexus_test_tunnel_profile_created();
 #endif
@@ -417,7 +428,8 @@ namespace relay {
             return std::unexpected("invalid TLS key exchange");
         auto group = key_exchange == TlsKeyExchange::x25519 ? config::TlsKeyExchange::x25519 :
             key_exchange == TlsKeyExchange::x25519_mlkem768 ? config::TlsKeyExchange::x25519_mlkem768 : config::TlsKeyExchange::x25519_mlkem768_only;
-        config::VlessOutbound config{"layer", 1, std::string(uuid_file), std::string(server_name), std::string(ca_file), {}, group};
+        config::VlessOutbound config{"layer", 1, uuid_file, std::string(server_name), ca_file};
+        config.key_exchange = group;
         config.vision = vision; config.transport = std::move(transport); config.fingerprint = fingerprint; config.record_size_limit = record_size_limit;
         if (reality) config.reality = config::VlessOutbound::Reality{reality->public_key, reality->short_id};
         auto profile = Profile::load(config); if (!profile) return std::unexpected(profile.error());
@@ -453,11 +465,17 @@ namespace relay {
             return std::unexpected("invalid TLS key exchange");
         auto group = key_exchange == TlsKeyExchange::x25519 ? config::TlsKeyExchange::x25519 :
             key_exchange == TlsKeyExchange::x25519_mlkem768 ? config::TlsKeyExchange::x25519_mlkem768 : config::TlsKeyExchange::x25519_mlkem768_only;
-        config::VlessOutbound config{std::string(host), port, std::string(uuid_file), std::string(server_name), std::string(ca_file), {pins.begin(), pins.end()}, group};
+        config::VlessOutbound config{std::string(host), port, uuid_file, std::string(server_name), ca_file};
+        config.key_exchange = group;
         config.vision = vision; config.transport = std::move(transport); config.fingerprint = fingerprint; config.record_size_limit = record_size_limit;
         if (reality) config.reality = config::VlessOutbound::Reality{reality->public_key, reality->short_id};
         config.packetaddr = packetaddr; config.fixed_udp = fixed_udp;
-        config.tls_fragment = tls_fragment; config.alpn.assign(alpn.begin(), alpn.end());
+        if (!pins.empty() || !alpn.empty() || tls_fragment.enabled || tls_fragment.record_fragment) {
+            auto& ex = config.mutable_tls_extras();
+            ex.certificate_sha256.assign(pins.begin(), pins.end());
+            ex.tls_fragment = tls_fragment;
+            ex.alpn.assign(alpn.begin(), alpn.end());
+        }
         auto profile = Profile::load(config);
         if (!profile) return std::unexpected(profile.error());
         auto shared = std::make_unique<OwnedProfile>(std::move(*profile), bootstrap, timeout_ms, tcp_options, std::move(*ech_profile));
@@ -466,15 +484,17 @@ namespace relay {
             if (profile->timeout_ms > 10000)
                 session.handshake_deadline = std::max(session.handshake_deadline, session.started + std::chrono::milliseconds(profile->timeout_ms) + std::chrono::seconds(1));
             bool tfo = inherited ? inherited->tcp_fast_open.value_or(false) : fast_open;
-            return pro::make_proxy<TunnelFacade, VlessTunnel>(session, context, profile->value, profile->bootstrap,
-                profile->timeout_ms, relay_local, inherited ? *inherited : profile->tcp_options, tfo, profile->static_endpoint, &profile->ech);
+            auto boot = profile->bootstrap();
+            return pro::make_proxy<TunnelFacade, VlessTunnel>(session, context, profile->value, boot,
+                profile->timeout_ms, relay_local, inherited ? *inherited : profile->effective_tcp_options(), tfo,
+                boot ? std::nullopt : parse_static_endpoint(profile->value.host, profile->value.port), profile->ech.get());
         }, timeout_ms, [layer_profile](Session& session, io::io_context& context, TunnelFactory const& detour, bool relay_local) {
             return pro::make_proxy<TunnelFacade, VlessTunnel>(session, context, detour, layer_profile->value,
-                layer_profile->bootstrap, layer_profile->timeout_ms, relay_local, &layer_profile->ech);
+                layer_profile->bootstrap(), layer_profile->timeout_ms, relay_local, layer_profile->ech.get());
         }, std::nullopt, tcp_options.configured() || fast_open};
-        factory.packet_dual_family = packetaddr;
-        factory.packet_fixed_peer = fixed_udp;
-        factory.pinned_egress = PinnedEgress::from(tcp_options.binding);
-        return factory;
+        factory.packet_dual_family = packetaddr; factory.packet_fixed_peer = fixed_udp;
+        factory.pinned_egress = PinnedEgress::from(tcp_options.binding); return factory;
     }
+    auto begin_vless_load_cache() noexcept -> void* { return new (std::nothrow) Profile::LoadScope(); }
+    auto end_vless_load_cache(void* p) noexcept -> void { delete static_cast<Profile::LoadScope*>(p); }
 }

@@ -1,5 +1,6 @@
 export module vless.client_profile;
 import std;
+import utility;
 import config;
 import rulefile;
 import vless;
@@ -20,21 +21,35 @@ export namespace vless::detail {
     // Prepared once before accepting clients. The CA bundle is a shared immutable snapshot; every
     // handshake gets fresh random values, current verification time and its own deadline.
     struct ClientProfile {
+        struct Extras {
+            std::vector<std::array<std::uint8_t,32>> certificate_pins;
+            tls::OutboundFragmentOptions tls_fragment{};
+            std::vector<std::string> custom_alpn;
+        };
         std::string host;
         std::uint16_t port;
         std::array<std::uint8_t,16> user;
         std::string server_name;
         tls::SharedTrustAnchors anchors;
         config::TlsKeyExchange key_exchange;
-        std::optional<config::VlessOutbound::Reality> reality;
+        utility::IndirectOptional<config::VlessOutbound::Reality> reality;
         bool vision=false;
-        std::optional<httpupgrade::Profile> transport;
+        utility::IndirectOptional<httpupgrade::Profile> transport;
         config::TlsFingerprint fingerprint=config::TlsFingerprint::native;
         std::optional<std::uint16_t> record_size_limit;
-        std::vector<std::array<std::uint8_t,32>> certificate_pins;
         bool packetaddr=false,fixed_udp=false;
-        tls::OutboundFragmentOptions tls_fragment{};
-        std::vector<std::string> custom_alpn;
+        utility::IndirectOptional<Extras> extras;
+
+        [[nodiscard]] auto certificate_pins_view() const noexcept -> std::span<std::array<std::uint8_t,32> const> {
+            return extras ? std::span<std::array<std::uint8_t,32> const>{extras->certificate_pins}
+                          : std::span<std::array<std::uint8_t,32> const>{};
+        }
+        [[nodiscard]] auto tls_fragment_options() const noexcept -> tls::OutboundFragmentOptions {
+            return extras ? extras->tls_fragment : tls::OutboundFragmentOptions{};
+        }
+        [[nodiscard]] auto custom_alpn_view() const noexcept -> std::span<std::string const> {
+            return extras ? std::span<std::string const>{extras->custom_alpn} : std::span<std::string const>{};
+        }
 
         [[nodiscard]] static auto is_low_order_x25519(std::array<std::uint8_t,32> const& key) noexcept -> bool {
             std::array<std::uint8_t,32> u = key;
@@ -68,6 +83,7 @@ export namespace vless::detail {
                 use_hybrid ? std::span<std::uint16_t const>{hybrid} : std::span<std::uint16_t const>{classical};
             constexpr std::array<std::string_view,1> h1{"http/1.1"};
             std::array<std::string_view,16> custom_alpn_views{};
+            auto custom_alpn=custom_alpn_view();
             std::size_t custom_alpn_count=std::min(custom_alpn.size(),custom_alpn_views.size());
             for (std::size_t i=0;i<custom_alpn_count;++i) custom_alpn_views[i]=custom_alpn[i];
             auto alpn=!application_protocols.empty() ? application_protocols :
@@ -141,6 +157,7 @@ export namespace vless::detail {
                 use_hybrid ? std::span<std::uint16_t const>{hybrid} : std::span<std::uint16_t const>{classical};
             constexpr std::array<std::string_view,1> h1{"http/1.1"};
             std::array<std::string_view,16> custom_alpn_views{};
+            auto custom_alpn=custom_alpn_view();
             std::size_t custom_alpn_count=std::min(custom_alpn.size(),custom_alpn_views.size());
             for (std::size_t i=0;i<custom_alpn_count;++i) custom_alpn_views[i]=custom_alpn[i];
             auto alpn=!application_protocols.empty() ? application_protocols :
@@ -159,10 +176,11 @@ export namespace vless::detail {
                 auto session=tls::Tls12Client::create(sni,alpn,anchors,std::move(identity),
                     ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns,verification_time);
                 if (!session) return std::unexpected("invalid VLESS TLS 1.2 configuration");
-                session->set_certificate_pins(certificate_pins);
+                auto pins=certificate_pins_view();
+                session->set_certificate_pins(pins);
                 auto io=tls::ClientHandshakeIo::create(std::move(*session),now,deadline);
                 if (!io) return std::unexpected("invalid TLS handshake deadline");
-                io->set_fragment_options(tls_fragment);
+                io->set_fragment_options(tls_fragment_options());
                 return std::move(*io);
             }
             if (fingerprint!=config::TlsFingerprint::native || record_size_limit) {
@@ -190,7 +208,7 @@ export namespace vless::detail {
                     if (!session) return std::unexpected("invalid Reality client configuration");
                     auto io=tls::ClientHandshakeIo::create(std::move(*session),now,deadline);
                     if (!io) return std::unexpected("invalid TLS handshake deadline");
-                    io->set_fragment_options(tls_fragment);
+                    io->set_fragment_options(tls_fragment_options());
                     return std::move(*io);
                 }
                 auto name=ip ? ip->view() : std::span(reinterpret_cast<std::uint8_t const*>(server_name.data()),server_name.size());
@@ -198,9 +216,9 @@ export namespace vless::detail {
                 auto target=std::span(reinterpret_cast<std::uint8_t const*>(scope.data()),scope.size());
                 auto io=tls::ClientHandshakeIo::create(std::move(shape->hello),shape->initial_groups(),anchors,
                     ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns,name,verification_time,now,deadline,
-                    vision || !verification_time ? std::span<std::uint8_t const>{} : target,certificate_pins,ech);
+                    vision || !verification_time ? std::span<std::uint8_t const>{} : target,certificate_pins_view(),ech);
                 if (!io) return std::unexpected("invalid TLS handshake deadline");
-                io->set_fragment_options(tls_fragment);
+                io->set_fragment_options(tls_fragment_options());
                 return std::move(*io);
             }
             auto hello=tls::make_client_hello(sni,alpn,groups);
@@ -212,7 +230,7 @@ export namespace vless::detail {
                 if (!session) return std::unexpected("invalid Reality client configuration");
                 auto io=tls::ClientHandshakeIo::create(std::move(*session),now,deadline);
                 if (!io) return std::unexpected("invalid TLS handshake deadline");
-                io->set_fragment_options(tls_fragment);
+                io->set_fragment_options(tls_fragment_options());
                 return std::move(*io);
             }
             auto identity=ip ? crypto::Bytes(ip->view().begin(),ip->view().end()) : crypto::Bytes(server_name.begin(),server_name.end());
@@ -220,11 +238,31 @@ export namespace vless::detail {
             auto target=std::span(reinterpret_cast<std::uint8_t const*>(scope.data()),scope.size());
             auto io=tls::ClientHandshakeIo::create(std::move(*hello),groups,anchors,
                 ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns,identity,verification_time,now,deadline,
-                vision || !verification_time ? std::span<std::uint8_t const>{} : target,certificate_pins,ech);
+                vision || !verification_time ? std::span<std::uint8_t const>{} : target,certificate_pins_view(),ech);
             if (!io) return std::unexpected("invalid TLS handshake deadline");
-            io->set_fragment_options(tls_fragment);
+            io->set_fragment_options(tls_fragment_options());
             return std::move(*io);
         }
+
+        struct LoadCache {
+            std::unordered_map<std::string, std::array<std::uint8_t, 16>> uuids;
+            std::unordered_map<std::string, tls::SharedTrustAnchors> anchors;
+            ~LoadCache() {
+                for (auto& [_, u] : uuids) utility::secure_zero(u.data(), u.size());
+            }
+        };
+        static auto active_load_cache() noexcept -> LoadCache*& {
+            thread_local LoadCache* ptr = nullptr;
+            return ptr;
+        }
+        struct LoadScope {
+            LoadCache cache;
+            LoadCache* prev;
+            LoadScope() noexcept : prev(active_load_cache()) { active_load_cache() = &cache; }
+            ~LoadScope() noexcept { active_load_cache() = prev; }
+            LoadScope(LoadScope const&) = delete;
+            auto operator=(LoadScope const&) -> LoadScope& = delete;
+        };
 
         [[nodiscard]] static auto load(config::VlessOutbound const& config)
             -> std::expected<ClientProfile, std::string> {
@@ -235,26 +273,56 @@ export namespace vless::detail {
                 (!config.reality && (config.ca_file.empty() || config.ca_file.front()!='/' || config.ca_file.find('\0')!=std::string::npos)) ||
                 (config.reality && !config.ca_file.empty()))
                 return std::unexpected("invalid VLESS server or CA path");
-            auto secret=rulefile::read_password_file(config.uuid_file);
-            if (!secret) return std::unexpected("UUID file: " + secret.error());
-            auto user=parse_user_id(*secret);
-            std::fill(secret->begin(),secret->end(),'\0');
-            if (!user) return std::unexpected("UUID file must contain a canonical UUID");
+            auto* batch = active_load_cache();
+            std::array<std::uint8_t,16> user_bytes{};
+            bool user_loaded = false;
+            if (batch) {
+                if (auto it = batch->uuids.find(config.uuid_file.str()); it != batch->uuids.end()) {
+                    user_bytes = it->second;
+                    user_loaded = true;
+                }
+            }
+            if (!user_loaded) {
+                auto secret=rulefile::read_password_file(config.uuid_file);
+                if (!secret) return std::unexpected("UUID file: " + secret.error());
+                auto parsed=parse_user_id(*secret);
+                std::fill(secret->begin(),secret->end(),'\0');
+                if (!parsed) return std::unexpected("UUID file must contain a canonical UUID");
+                user_bytes = *parsed;
+                if (batch) batch->uuids.emplace(config.uuid_file.str(), user_bytes);
+            }
             tls::SharedTrustAnchors anchors;
-            if (!config.reality) { auto loaded=tls::load_shared_trust_bundle(config.ca_file); if (!loaded) return std::unexpected("cannot load TLS CA bundle"); anchors=std::move(*loaded); }
-            ClientProfile profile{config.host,config.port,*user,config.server_name,std::move(anchors),config.key_exchange,config.reality,config.vision};
+            if (!config.reality) {
+                if (batch) {
+                    if (auto it = batch->anchors.find(config.ca_file.str()); it != batch->anchors.end()) anchors = it->second;
+                }
+                if (!anchors) {
+                    auto loaded=tls::load_shared_trust_bundle(config.ca_file);
+                    if (!loaded) return std::unexpected("cannot load TLS CA bundle");
+                    anchors=std::move(*loaded);
+                    if (batch) batch->anchors.emplace(config.ca_file.str(), anchors);
+                }
+            }
+            ClientProfile profile{config.host,config.port,user_bytes,config.server_name,std::move(anchors),config.key_exchange,config.reality,config.vision};
             profile.fingerprint=config.fingerprint;profile.record_size_limit=config.record_size_limit;
-            profile.certificate_pins=config.certificate_sha256;
             profile.packetaddr=config.packetaddr;
             profile.fixed_udp=config.fixed_udp;
-            profile.tls_fragment={
-                .enabled=config.tls_fragment.enabled,
-                .record_fragment=config.tls_fragment.record_fragment,
-                .min_bytes=config.tls_fragment.min_bytes,
-                .max_bytes=config.tls_fragment.max_bytes,
-                .fallback_delay_ms=config.tls_fragment.fallback_delay_ms,
-            };
-            profile.custom_alpn=config.alpn;
+            auto const pins = config.effective_certificate_sha256();
+            auto const alpn = config.effective_alpn();
+            auto const& frag = config.effective_tls_fragment();
+            if (!pins.empty() || !alpn.empty() || frag.enabled || frag.record_fragment) {
+                profile.extras.emplace(Extras{
+                    .certificate_pins={pins.begin(), pins.end()},
+                    .tls_fragment={
+                        .enabled=frag.enabled,
+                        .record_fragment=frag.record_fragment,
+                        .min_bytes=frag.min_bytes,
+                        .max_bytes=frag.max_bytes,
+                        .fallback_delay_ms=frag.fallback_delay_ms,
+                    },
+                    .custom_alpn={alpn.begin(), alpn.end()},
+                });
+            }
             if (config.transport) {
                 if (config.vision || config.reality) return std::unexpected("HTTPUpgrade requires ordinary VLESS TLS");
                 auto const& options=*config.transport;

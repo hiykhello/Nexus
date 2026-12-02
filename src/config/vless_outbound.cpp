@@ -16,6 +16,8 @@ namespace config {
 
     auto parse_vless_outbound(Node const& node) -> std::expected<VlessOutbound, std::string> {
         VlessOutbound result;
+        TcpSocketOptions parsed_tcp{};
+        OutboundTlsExtras parsed_tls_extras{};
         bool server_seen=false, auth_seen=false, tls_seen=false, flow_seen=false, timeout_seen=false, encoding_seen=false;
         std::optional<bool> fast_open;
         for (auto const& child : node.children) {
@@ -86,7 +88,7 @@ namespace config {
                         if (ca_seen || !value || !absolute_path(*value)) return error("invalid vless tls ca-file");
                         result.ca_file=*value; ca_seen=true;
                     } else if (field.name=="certificate-sha256") {
-                        if (auto ok=parse_certificate_sha256(field,result.certificate_sha256); !ok) return std::unexpected(ok.error());
+                        if (auto ok=parse_certificate_sha256(field,parsed_tls_extras.certificate_sha256); !ok) return std::unexpected(ok.error());
                     } else if (field.name=="reality") {
                         if (reality_seen || field.tag || !field.arguments.empty() || !field.properties.empty()) return error("invalid vless reality");
                         VlessOutbound::Reality reality;
@@ -125,23 +127,23 @@ namespace config {
                         result.record_size_limit=static_cast<std::uint16_t>(*value);record_size_seen=true;
                     } else if (field.name=="tls-fragment") {
                         if (std::exchange(frag_seen,true)) return error("duplicate vless tls-fragment");
-                        if (auto ok=parse_outbound_tls_fragment(field,result.tls_fragment); !ok) return std::unexpected(ok.error());
+                        if (auto ok=parse_outbound_tls_fragment(field,parsed_tls_extras.tls_fragment); !ok) return std::unexpected(ok.error());
                     } else if (field.name=="alpn") {
-                        if (auto ok=parse_alpn_list(field,result.alpn); !ok) return std::unexpected(ok.error());
+                        if (auto ok=parse_alpn_list(field,parsed_tls_extras.alpn); !ok) return std::unexpected(ok.error());
                     } else if (field.name=="verify") {
                         if (verify_seen || field.tag || !field.properties.empty() || !field.children.empty() || field.arguments.size()!=1 ||
                             field.arguments[0].tag || !std::holds_alternative<bool>(field.arguments[0].data) || !std::get<bool>(field.arguments[0].data))
                             return error("vless tls requires verify #true");
                         verify_seen=true;
-                    } else if (!parse_quic_ech_field(field,result.ech)) return error("unsupported vless tls node: " + field.name);
+                    } else if (!parse_quic_ech_field(field,parsed_tls_extras.ech)) return error("unsupported vless tls node: " + field.name);
                 }
-                if (!name_seen || (reality_seen ? (ca_seen || verify_seen || !result.certificate_sha256.empty()) : !verify_seen))
+                if (!name_seen || (reality_seen ? (ca_seen || verify_seen || !parsed_tls_extras.certificate_sha256.empty()) : !verify_seen))
                     return error("invalid vless tls authentication configuration");
-                if (reality_seen && (result.ech.dns || !result.ech.config_file.empty()))
+                if (reality_seen && (parsed_tls_extras.ech.dns || !parsed_tls_extras.ech.config_file.empty()))
                     return error("VLESS ECH cannot be combined with Reality");
                 tls_seen=true;
             } else {
-                auto option=parse_tcp_dial_option(child,result.tcp_options);
+                auto option=parse_tcp_dial_option(child,parsed_tcp);
                 if (!option) return std::unexpected(option.error());
                 if (!*option) return error("unsupported vless node: " + child.name);
             }
@@ -152,9 +154,9 @@ namespace config {
             (result.xhttp->endpoint.version==xhttp::HttpVersion::http3 && (!tls_seen || result.reality))))
             return error("invalid VLESS XHTTP TLS, flow or socket options");
         if (result.xhttp && result.xhttp->endpoint.version==xhttp::HttpVersion::http3 &&
-            (result.tls_fragment.enabled || result.tls_fragment.record_fragment))
+            (parsed_tls_extras.tls_fragment.enabled || parsed_tls_extras.tls_fragment.record_fragment))
             return error("VLESS XHTTP HTTP/3 cannot use TCP TLS fragmentation");
-        if ((result.ech.dns || !result.ech.config_file.empty()) && result.fingerprint==TlsFingerprint::tls12)
+        if ((parsed_tls_extras.ech.dns || !parsed_tls_extras.ech.config_file.empty()) && result.fingerprint==TlsFingerprint::tls12)
             return error("VLESS ECH requires TLS 1.3");
         if (result.fingerprint==TlsFingerprint::tls12 &&
             (result.reality || result.vision || result.record_size_limit || result.key_exchange!=TlsKeyExchange::x25519))
@@ -169,6 +171,8 @@ namespace config {
             result.tcp_fast_open=*fast_open;
             if (result.grpc) result.grpc->tcp_fast_open=*fast_open;
         }
+        if (parsed_tcp.configured()) result.tcp_options.emplace(std::move(parsed_tcp));
+        if (!parsed_tls_extras.empty()) result.tls_extras.emplace(std::move(parsed_tls_extras));
         return result;
     }
 }

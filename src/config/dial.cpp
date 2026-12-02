@@ -312,7 +312,18 @@ namespace config {
                     if constexpr (requires { entry.config.connection; }) return entry.config.connection;
                     else return entry.config;
                 }();
-                if (!ob.detour) inherit_binding(ob.tcp_options.binding, false);
+                if (!ob.detour) {
+                    if constexpr (requires { ob.mutable_tcp_options(); }) {
+                        if (ob.tcp_options) inherit_binding(ob.tcp_options->binding, false);
+                        else {
+                            TcpSocketOptions tmp{};
+                            inherit_binding(tmp.binding, false);
+                            if (tmp.configured()) ob.tcp_options.emplace(std::move(tmp));
+                        }
+                    } else {
+                        inherit_binding(ob.tcp_options.binding, false);
+                    }
+                }
                 if (d.default_domain_resolver && d.default_domain_resolver_index && !ob.bootstrap_resolver &&
                     dns_hostname(ob.host) && !platform::parse_ip_address(ob.host)) {
                     ob.bootstrap_resolver = *d.default_domain_resolver;

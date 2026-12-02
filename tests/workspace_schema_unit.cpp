@@ -223,8 +223,8 @@ namespace {
         auto [res, cfg] = compose_ok(ws, "n-frag");
         require(res.kdl.contains("tls-fragment #true"), "vless fragment-only must emit tls-fragment #true");
         require(has_warning(res, "tls.fragment ignored on non-TCP outbound"), "QUIC outbound must warn & skip tls-fragment");
-        require(cfg.vless_outbounds.size() == 1 && cfg.vless_outbounds[0].config.tls_fragment.enabled &&
-                !cfg.vless_outbounds[0].config.tls_fragment.record_fragment, "vless tls_fragment parsed");
+        require(cfg.vless_outbounds.size() == 1 && cfg.vless_outbounds[0].config.effective_tls_fragment().enabled &&
+                !cfg.vless_outbounds[0].config.effective_tls_fragment().record_fragment, "vless tls_fragment parsed");
         require(cfg.trojan_outbounds.size() == 1 && cfg.trojan_outbounds[0].config.tls_fragment.enabled &&
                 cfg.trojan_outbounds[0].config.tls_fragment.record_fragment, "trojan tls_fragment + record_fragment parsed");
         require(cfg.anytls_outbounds.size() == 1 && !cfg.anytls_outbounds[0].config.connection.tls_fragment.enabled &&
@@ -261,8 +261,8 @@ namespace {
         auto [ech_res, ech_cfg] = compose_ok(ws_ech, "n-ech");
         require(ech_res.kdl.contains("ech-query-server-name \"public.example.net\""), "missing ech-query-server-name");
         require(has_warning(ech_res, "ignored invalid ech_query_server_name"), "IP ech_query_server_name must warn");
-        require(ech_cfg.vless_outbounds.size() == 1 && ech_cfg.vless_outbounds[0].config.ech.dns &&
-                ech_cfg.vless_outbounds[0].config.ech.query_server_name == "public.example.net",
+        require(ech_cfg.vless_outbounds.size() == 1 && ech_cfg.vless_outbounds[0].config.effective_ech().dns &&
+                ech_cfg.vless_outbounds[0].config.effective_ech().query_server_name == "public.example.net",
                 "parsed ech.query_server_name mismatch");
         require(ech_cfg.trojan_outbounds.size() == 1 && ech_cfg.trojan_outbounds[0].config.ech.query_server_name.empty(),
                 "invalid IP ech_query_server_name must not be emitted");

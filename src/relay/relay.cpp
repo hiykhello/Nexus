@@ -30,6 +30,20 @@ import relay.dns_state;
 
 namespace relay {
     using namespace std::chrono_literals;
+#ifdef NEXUS_ENABLE_VLESS
+    auto begin_vless_load_cache() noexcept -> void*;
+    auto end_vless_load_cache(void*) noexcept -> void;
+#endif
+    ScopedOutboundLoadCache::ScopedOutboundLoadCache() noexcept {
+#ifdef NEXUS_ENABLE_VLESS
+        state_ = begin_vless_load_cache();
+#endif
+    }
+    ScopedOutboundLoadCache::~ScopedOutboundLoadCache() noexcept {
+#ifdef NEXUS_ENABLE_VLESS
+        if (state_) end_vless_load_cache(state_);
+#endif
+    }
 
     auto Server::set_fixed_tcp_target(std::string_view host,std::uint16_t port) -> bool {
         if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty() ||

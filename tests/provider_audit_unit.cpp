@@ -117,7 +117,7 @@ routing {{ final "proxy"; }}
         check(bool(parsed_exp) && parsed_exp->vless_outbounds.size() == 1,
               parsed_exp ? "provider expanded VLESS outbound parsed" : parsed_exp.error());
         std::filesystem::path prov_sec = parsed_exp && !parsed_exp->vless_outbounds.empty()
-            ? std::filesystem::path(parsed_exp->vless_outbounds[0].config.uuid_file) : std::filesystem::path{};
+            ? std::filesystem::path(parsed_exp->vless_outbounds[0].config.uuid_file.view()) : std::filesystem::path{};
         auto prov_before = rulefile::read_regular_file(prov_sec.string());
         check(prov_before && *prov_before == "11111111-1111-1111-1111-111111111111", "provider secret created");
 
@@ -421,7 +421,7 @@ routing {{ final "g"; }}
             check(conv->first.contains(expected), "Base64 rotation pins emitted as canonical hex in order");
             auto parsed = config::parse_kdl(conv->first);
             check(parsed.has_value() && parsed->vless_outbounds.size() == 1 &&
-                  parsed->vless_outbounds[0].config.certificate_sha256.size() == 2,
+                  parsed->vless_outbounds[0].config.effective_certificate_sha256().size() == 2,
                   "emitted multi-pin KDL parses cleanly into 2 certificate pins");
         }
         for (auto [label, bad_pin] : std::array<std::pair<std::string_view, std::string_view>, 3>{{

@@ -333,6 +333,7 @@ export namespace relay {
         [[nodiscard]] static auto create_routing_only() -> std::expected<std::unique_ptr<Server>, std::error_code>;
         [[nodiscard]] static auto create_shared(io::io_context& external_context) -> std::expected<std::unique_ptr<Server>, std::error_code>;
         [[nodiscard]] auto share_outbounds() -> std::expected<SharedOutboundsHandle, std::string>;
+        auto reserve_outbounds(std::size_t count) -> void { if (can_mutate_outbounds()) outbounds.reserve(count); }
         [[nodiscard]] auto use_shared_outbounds(SharedOutboundsHandle shared) -> std::expected<void, std::string>;
         [[nodiscard]] auto shared_outbounds_handle() const noexcept -> SharedOutboundsHandle const& { return shared_outbounds; }
         [[nodiscard]] auto uses_shared_context() const noexcept -> bool { return shared_context; }
@@ -481,4 +482,14 @@ export namespace relay {
     [[nodiscard]] auto make_shared_io_context() -> std::expected<std::unique_ptr<io::io_context>, std::error_code>;
     auto register_context_server(io::io_context& io, Server* srv, bool has_proxy_dns) -> void;
     auto unregister_context_server(io::io_context& io, Server* srv) noexcept -> std::size_t;
+
+    // RAII scope that deduplicates repeated UUID/CA file loads within one outbound-build batch.
+    class ScopedOutboundLoadCache {
+        void* state_ = nullptr;
+    public:
+        ScopedOutboundLoadCache() noexcept;
+        ~ScopedOutboundLoadCache() noexcept;
+        ScopedOutboundLoadCache(ScopedOutboundLoadCache const&) = delete;
+        auto operator=(ScopedOutboundLoadCache const&) -> ScopedOutboundLoadCache& = delete;
+    };
 }

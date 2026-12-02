@@ -333,11 +333,16 @@ namespace cli {
 
     auto ProxyProviderManager::prepare_candidate(std::string_view raw_kdl, std::string_view config_path,
         bool offline_fallback, bool persist) const -> std::expected<StagedReload, std::string> {
+        if (!raw_kdl.contains("proxy-providers") && !raw_kdl.contains("use")) {
+            StagedReload staged{};
+            staged.expanded_kdl.assign(raw_kdl);
+            return staged;
+        }
         auto manifest = config::parse_provider_manifest(raw_kdl);
         if (!manifest) return std::unexpected(manifest.error());
         StagedReload staged{};
+        if (manifest->proxy_providers.empty()) { staged.expanded_kdl.assign(raw_kdl); return staged; }
         staged.manifest_ = std::move(*manifest);
-        if (staged.manifest_.proxy_providers.empty()) { staged.expanded_kdl.assign(raw_kdl); return staged; }
         std::vector<Entry> prior;
         { std::lock_guard lock(mutex_); prior = entries_; }
         auto bdir = base_directory_for(config_path);

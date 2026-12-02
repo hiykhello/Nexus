@@ -21,7 +21,7 @@ routing {{final "direct";}}
 auto main() -> int {
     auto out=parse(R"(bind-interface "lo"; inet4-bind-address "127.0.0.2"; tcp-keepalive #false; transport "grpc" {service-name "nexus.Service"; authority "localhost"; response-policy "sing-box-lite"; input-window 4096; message-bytes 2052; hunk-bytes 2048; output-bytes 8192; output-messages 4; library-bytes 1048576; max-sessions 2;};)");
     if (!out || !out->vless_outbounds.front().config.grpc) {if (!out) std::println("{}",out.error());return 1;}
-    auto const& options=out->vless_outbounds.front().config.tcp_options;
+    auto const& options=out->vless_outbounds.front().config.effective_tcp_options();
     if (options.binding.interface_name()!="lo" || !options.binding.inet4_bind_address || (*options.binding.inet4_bind_address)[3]!=2 || options.keepalive!=false) return 4;
     auto const& g=*out->vless_outbounds.front().config.grpc;
     if (g.service_name!="nexus.Service" || g.authority!="localhost" || g.max_sessions!=2 || g.hunk_bytes!=2048 ||

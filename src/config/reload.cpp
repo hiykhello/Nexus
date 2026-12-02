@@ -212,10 +212,28 @@ namespace config {
         strip_reload_base(*document);
         auto full = g::write_kdl(*document);
         if (!full) return error("cannot compare reload configuration");
-        auto tun_doc = *document;
-        strip_tun_live_scope(tun_doc);
-        auto tun_live = g::write_kdl(tun_doc);
+        // Snapshot only the tiny dns nodes before in-place tun_live stripping so large
+        // outbound tables are never deep-copied just to compute tun_live.
+        std::vector<std::pair<std::size_t, Node>> saved_dns;
+        for (std::size_t i = 0; i < document->size(); ++i)
+            if ((*document)[i].name == "dns") saved_dns.emplace_back(i, (*document)[i]);
+        std::vector<std::pair<std::size_t, Node>> saved_routing;
+        for (std::size_t i = 0; i < document->size(); ++i)
+            if ((*document)[i].name == "routing") saved_routing.emplace_back(i, (*document)[i]);
+        strip_tun_live_scope(*document);
+        auto tun_live = g::write_kdl(*document);
         if (!tun_live) return error("cannot compare reload configuration");
+        // Restore dns and routing nodes in reverse order for dns_policy/process scopes.
+        std::erase_if(*document, [](auto const& node) { return node.name == "dns"; });
+        std::vector<std::pair<std::size_t, Node>> restore;
+        restore.reserve(saved_dns.size() + saved_routing.size());
+        for (auto& item : saved_dns) restore.push_back(std::move(item));
+        for (auto& item : saved_routing) restore.push_back(std::move(item));
+        std::ranges::sort(restore, {}, &std::pair<std::size_t, Node>::first);
+        for (auto& [idx, node] : restore) {
+            auto pos = std::min(idx, document->size());
+            document->insert(document->begin() + static_cast<std::ptrdiff_t>(pos), std::move(node));
+        }
         strip_dns_policy_scope(*document);
         auto dns_policy = g::write_kdl(*document);
         if (!dns_policy) return error("cannot compare reload configuration");

@@ -63,9 +63,9 @@ namespace config {
     using routing_detail::NamedRouteFile;
     using routing_detail::valid_fakeip_routing;
     using routing_detail::routing;
-    using routing_detail::referenced_outbound;
+    using routing_detail::referenced_outbound_set;
     auto shadowsocks_outbound(kdl::Node const&) -> std::expected<ShadowsocksOutbound, std::string>;
-    auto validate_shadowsocks(Config&, std::string const&, std::optional<std::string> const&, Route const&) -> std::expected<void, std::string>;
+    auto validate_shadowsocks(Config&, std::string const&, std::optional<std::string> const&, std::unordered_set<std::string_view> const&) -> std::expected<void, std::string>;
     auto inbound(kdl::Node const&, Config&) -> std::expected<std::uint16_t, std::string>;
     auto fixed_tcp_inbound(kdl::Node const&, Config&) -> std::expected<std::uint16_t, std::string>;
     auto fixed_udp_inbound(kdl::Node const&, Config&) -> std::expected<std::uint16_t, std::string>;
@@ -373,46 +373,54 @@ namespace config {
             reality.fallback_resolver_index=static_cast<std::size_t>(found-result.dns->servers.begin());
         }
         if (result.tunnel_count()>max_tunnel_outbounds) return error("too many tunnel outbounds");
-        for (std::size_t i=0;i<result.vless_outbounds.size();++i) {
-            auto& outbound_config=result.vless_outbounds[i].config;
-            if (outbound_config.bootstrap_resolver) {
-                if (!result.dns || !dns_hostname(outbound_config.host) || dns_ipv4(outbound_config.host))
-                    return error("vless bootstrap-resolver requires DNS configuration and a domain server host");
-                outbound_config.bootstrap_index=result.dns->resolver_index(*outbound_config.bootstrap_resolver);
-                if (!outbound_config.bootstrap_index) return error("vless domain-resolver references unknown DNS server or view: "+*outbound_config.bootstrap_resolver);
+        auto referenced = referenced_outbound_set(result, *route);
+        {
+            std::unordered_set<std::string_view> seen_vless;
+            seen_vless.reserve(result.vless_outbounds.size());
+            std::unordered_map<std::string_view, utility::SharedString> interned_paths;
+            auto intern_path = [&](utility::SharedString& s) {
+                if (s.empty()) return;
+                if (auto it = interned_paths.find(s.view()); it != interned_paths.end()) s = it->second;
+                else interned_paths.emplace(s.view(), s);
+            };
+            for (auto& entry : result.vless_outbounds) {
+                auto& outbound_config=entry.config;
+                intern_path(outbound_config.uuid_file);
+                intern_path(outbound_config.ca_file);
+                if (outbound_config.bootstrap_resolver) {
+                    if (!result.dns || !dns_hostname(outbound_config.host) || dns_ipv4(outbound_config.host))
+                        return error("vless bootstrap-resolver requires DNS configuration and a domain server host");
+                    outbound_config.bootstrap_index=result.dns->resolver_index(*outbound_config.bootstrap_resolver);
+                    if (!outbound_config.bootstrap_index) return error("vless domain-resolver references unknown DNS server or view: "+*outbound_config.bootstrap_resolver);
+                }
+                if (auto ok=validate_quic_ech(outbound_config.effective_ech(),outbound_config.server_name,result.dns.has_value()); !ok) return std::unexpected(ok.error());
+                if (entry.name==*direct || (block && entry.name==*block) || !seen_vless.insert(entry.name).second)
+                    return error("outbound names must be unique");
+                if (!referenced.contains(entry.name)) return error("vless must be referenced by routing or a detour");
             }
-            if (auto ok=validate_quic_ech(outbound_config.ech,outbound_config.server_name,result.dns.has_value()); !ok) return std::unexpected(ok.error());
-            auto const& name=result.vless_outbounds[i].name;
-            if (name==*direct || (block && name==*block) ||
-                std::ranges::any_of(std::span(result.vless_outbounds).first(i),[&](auto const& other) { return other.name==name; }))
-                return error("outbound names must be unique");
-            if (!referenced_outbound(result,*route,name)) return error("vless must be referenced by routing or a detour");
         }
-        if (auto valid=validate_shadowsocks(result,*direct,block,*route); !valid) return std::unexpected(valid.error());
+        if (auto valid=validate_shadowsocks(result,*direct,block,referenced); !valid) return std::unexpected(valid.error());
         if (auto valid=validate_trojan(result,*direct,block); !valid) return std::unexpected(valid.error());
         for (auto const& named:result.trojan_outbounds)
-            if (!referenced_outbound(result,*route,named.name)) return error("Trojan must be referenced by routing or a detour");
+            if (!referenced.contains(named.name)) return error("Trojan must be referenced by routing or a detour");
         if (auto valid=validate_anytls(result,*direct,block); !valid) return std::unexpected(valid.error());
         for (auto const& named:result.anytls_outbounds)
-            if (!referenced_outbound(result,*route,named.name)) return error("AnyTLS must be referenced by routing or a detour");
+            if (!referenced.contains(named.name)) return error("AnyTLS must be referenced by routing or a detour");
         if(auto valid=validate_hysteria2(result,*direct,block);!valid)return std::unexpected(valid.error());
         for(auto const& named:result.hysteria2_outbounds)
-            if(!referenced_outbound(result,*route,named.name))return error("Hysteria2 must be referenced by routing or a detour");
+            if(!referenced.contains(named.name))return error("Hysteria2 must be referenced by routing or a detour");
         for(std::size_t i=0;i<result.snell_outbounds.size();++i){auto& entry=result.snell_outbounds[i];auto& c=entry.config;
             if(entry.name==*direct||(block&&entry.name==*block)||std::ranges::any_of(result.vless_outbounds,[&](auto const& x){return x.name==entry.name;})||
                std::ranges::any_of(result.shadowsocks_outbounds,[&](auto const& x){return x.name==entry.name;})||std::ranges::any_of(result.trojan_outbounds,[&](auto const& x){return x.name==entry.name;})||
                std::ranges::any_of(result.anytls_outbounds,[&](auto const& x){return x.name==entry.name;})||std::ranges::any_of(result.hysteria2_outbounds,[&](auto const& x){return x.name==entry.name;})||std::ranges::any_of(std::span(result.snell_outbounds).first(i),[&](auto const& x){return x.name==entry.name;}))return error("outbound names must be unique");
-            if(!referenced_outbound(result,*route,entry.name))return error("Snell must be referenced by routing or a detour");
+            if(!referenced.contains(entry.name))return error("Snell must be referenced by routing or a detour");
             if(c.bootstrap_resolver){if(!result.dns||!dns_hostname(c.host)||dns_ipv4(c.host))return error("Snell bootstrap-resolver requires DNS and domain server");
                 c.bootstrap_index=result.dns->resolver_index(*c.bootstrap_resolver);
                 if (!c.bootstrap_index) return error("Snell domain-resolver references unknown DNS server or view: "+*c.bootstrap_resolver);}
         }
-        struct RefCheck { Config const& cfg; Route const& r; };
-        RefCheck ref_ctx{result,*route};
         if (auto valid=validate_extra_outbounds(result,*direct,block,[](void const* p,std::string_view n) {
-            auto const& ctx=*static_cast<RefCheck const*>(p);
-            return referenced_outbound(ctx.cfg,ctx.r,n);
-        },&ref_ctx); !valid) return std::unexpected(valid.error());
+            return static_cast<std::unordered_set<std::string_view> const*>(p)->contains(n);
+        },&referenced); !valid) return std::unexpected(valid.error());
         result.defaults=std::move(route->defaults);
         if (auto applied=apply_routing_defaults(result); !applied) return std::unexpected(applied.error());
         auto outbound=[&](std::string const& name) -> std::optional<std::size_t> {
@@ -478,6 +486,9 @@ namespace config {
         if(std::ranges::any_of(result.inbounds,[](auto const& entry){return entry.masque.has_value();}) &&
            (result.inbounds.size()!=1 || result.dns || result.ordered_tcp || result.default_outbound!=0 || result.tunnel_count() || block || result.direct_network || result.direct_tcp_options.configured() || result.direct_connect_timeout_ms!=10000))
             return error("MASQUE currently requires a single inbound, direct default, local DNS and no global routing options");
+        result.vless_outbounds.shrink_to_fit(); result.shadowsocks_outbounds.shrink_to_fit(); result.trojan_outbounds.shrink_to_fit();
+        result.anytls_outbounds.shrink_to_fit(); result.hysteria2_outbounds.shrink_to_fit(); result.tuic_outbounds.shrink_to_fit();
+        result.selectors.shrink_to_fit();
         return result;
     }
 }

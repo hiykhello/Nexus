@@ -444,8 +444,12 @@ namespace config {
                     else return entry.config;
                 }();
                 if (outbound.detour_index && *outbound.detour_index >= 2) continue;
+                auto& binding = [&]() -> platform::SocketBinding& {
+                    if constexpr (requires { outbound.mutable_tcp_options(); }) return outbound.mutable_tcp_options().binding;
+                    else return outbound.tcp_options.binding;
+                }();
                 if ((!dns_ipv4(outbound.host) && !dns_ipv6(outbound.host)) ||
-                    (!outbound.detour_index && !apply_mark(outbound.tcp_options.binding)))
+                    (!outbound.detour_index && !apply_mark(binding)))
                     return std::unexpected("TUN strict-route requires a numeric server and matching routing mark for " + entry.name);
             }
             return {};

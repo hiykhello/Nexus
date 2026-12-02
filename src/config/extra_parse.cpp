@@ -78,8 +78,12 @@ namespace config {
 
     auto apply_certificate_defaults(Config& config) -> std::expected<void, std::string> {
         std::string_view fallback = config.certificate ? std::string_view(config.certificate->ca_file) : std::string_view{};
-        auto fill = [&](std::string& ca, std::string_view label) -> std::expected<void, std::string> {
-            if (ca.empty() && !fallback.empty()) ca = std::string(fallback);
+        utility::SharedString shared_fallback(fallback);
+        auto fill = [&](auto& ca, std::string_view label) -> std::expected<void, std::string> {
+            if (ca.empty() && !fallback.empty()) {
+                if constexpr (std::same_as<std::remove_cvref_t<decltype(ca)>, utility::SharedString>) ca = shared_fallback;
+                else ca = std::string(fallback);
+            }
             if (ca.empty()) return error(std::string(label) + " requires authenticated TLS ca-file");
             return {};
         };

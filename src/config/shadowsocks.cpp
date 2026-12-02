@@ -91,7 +91,10 @@ namespace config {
     }
 
     auto validate_shadowsocks(Config& result, std::string const& direct,
-        std::optional<std::string> const& block, routing_detail::Route const& route) -> std::expected<void, std::string> {
+        std::optional<std::string> const& block, std::unordered_set<std::string_view> const& referenced) -> std::expected<void, std::string> {
+        std::unordered_set<std::string_view> seen;
+        seen.reserve(result.vless_outbounds.size() + result.shadowsocks_outbounds.size());
+        for (auto const& v : result.vless_outbounds) seen.insert(v.name);
         for (std::size_t i = 0; i < result.shadowsocks_outbounds.size(); ++i) {
             auto& outbound = result.shadowsocks_outbounds[i].config;
             if (outbound.bootstrap_resolver) {
@@ -102,11 +105,9 @@ namespace config {
                     return error("shadowsocks domain-resolver references unknown DNS server or view: " + *outbound.bootstrap_resolver);
             }
             auto const& name = result.shadowsocks_outbounds[i].name;
-            if (name == direct || (block && name == *block) ||
-                std::ranges::any_of(result.vless_outbounds, [&](auto const& other) { return other.name == name; }) ||
-                std::ranges::any_of(std::span(result.shadowsocks_outbounds).first(i), [&](auto const& other) { return other.name == name; }))
+            if (name == direct || (block && name == *block) || !seen.insert(name).second)
                 return error("outbound names must be unique");
-            if (!routing_detail::referenced_outbound(result, route, name))
+            if (!referenced.contains(name))
                 return error("shadowsocks must be referenced by routing or a detour");
         }
         return {};

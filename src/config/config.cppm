@@ -1,5 +1,6 @@
 export module config;
 import std;
+export import utility;
 import logging.options;
 import platform.socket_options;
 import platform.ip_address;
@@ -39,29 +40,68 @@ export namespace config {
     enum class OrderedTcpDomain { explicit_target,fakeip,reverse_dns,sniffed };
     struct OrderedTcpRule { std::optional<BlockRules> file; OrderedTcpAction action; OrderedTcpDomain domain; std::size_t outbound=0; std::uint32_t connect_timeout_ms=0; std::optional<std::string> outbound_name{}; bool route_only=false; rules::RuleSet predicates{}; std::optional<std::string> set_tag{}; rules::RejectMethod reject_method=rules::RejectMethod::default_rst; bool reject_no_drop=false, tls_record_fragment=false; std::uint16_t tls_fragment_min=0, tls_fragment_max=0; std::array<std::uint8_t,64> tcp_prefix{}; std::uint8_t tcp_prefix_len=0; std::uint32_t udp_timeout_ms=0; bool udp_adaptive_timeout=false; std::optional<std::string> override_address{}; std::uint16_t override_port=0; std::uint32_t tls_fragment_fallback_delay_ms=0; OrderedTcpActionExtra extra{}; };
     struct OrderedTcpConfig { std::uint32_t sniff_timeout_ms; bool skip_unknown; bool udp; std::vector<OrderedTcpRule> rules; std::vector<std::pair<std::string,BlockRules>> sets; };
+    struct OutboundTlsExtras {
+        std::vector<std::array<std::uint8_t,32>> certificate_sha256;
+        QuicEchOptions ech;
+        OutboundTlsFragment tls_fragment{};
+        std::vector<std::string> alpn;
+        [[nodiscard]] auto empty() const noexcept -> bool {
+            return certificate_sha256.empty() && !ech.dns && ech.config_file.empty() && ech.query_server_name.empty() &&
+                !tls_fragment.enabled && !tls_fragment.record_fragment && alpn.empty();
+        }
+    };
     struct VlessOutbound {
         struct Reality { std::array<std::uint8_t,32> public_key{}; std::array<std::uint8_t,8> short_id{}; };
         std::string host;
         std::uint16_t port = 0;
-        std::string uuid_file;
+        utility::SharedString uuid_file;
         std::string server_name;
-        std::string ca_file; std::vector<std::array<std::uint8_t,32>> certificate_sha256;
+        utility::SharedString ca_file;
         TlsKeyExchange key_exchange = TlsKeyExchange::x25519;
-        std::optional<Reality> reality;
-        bool vision = false;
-        std::uint32_t connect_timeout_ms = 10000;
-        std::optional<std::string> bootstrap_resolver;
-        std::optional<std::size_t> bootstrap_index;
-        std::optional<std::string> detour;
-        std::optional<std::size_t> detour_index;
-        TcpSocketOptions tcp_options;
-        std::optional<HttpUpgradeTransport> transport;
-        std::optional<GrpcTransport> grpc; std::optional<xhttp::Profile> xhttp;
+        TlsFingerprint fingerprint = TlsFingerprint::native;
+        bool vision = false, packetaddr = false, fixed_udp = false;
         std::optional<bool> tcp_fast_open;
-        TlsFingerprint fingerprint=TlsFingerprint::native;
         std::optional<std::uint16_t> record_size_limit;
-        bool packetaddr=false,fixed_udp=false; std::optional<MultiplexConfig> multiplex; QuicEchOptions ech;
-        OutboundTlsFragment tls_fragment{}; std::vector<std::string> alpn;
+        std::uint32_t connect_timeout_ms = 10000;
+        utility::IndirectOptional<Reality> reality;
+        utility::IndirectOptional<std::string> bootstrap_resolver;
+        std::optional<std::size_t> bootstrap_index;
+        utility::IndirectOptional<std::string> detour;
+        std::optional<std::size_t> detour_index;
+        utility::IndirectOptional<TcpSocketOptions> tcp_options;
+        utility::IndirectOptional<OutboundTlsExtras> tls_extras;
+        utility::IndirectOptional<HttpUpgradeTransport> transport;
+        utility::IndirectOptional<GrpcTransport> grpc;
+        utility::IndirectOptional<xhttp::Profile> xhttp;
+        utility::IndirectOptional<MultiplexConfig> multiplex;
+
+        [[nodiscard]] auto effective_tcp_options() const noexcept -> TcpSocketOptions const& {
+            static TcpSocketOptions const kDefault{};
+            return tcp_options ? *tcp_options : kDefault;
+        }
+        [[nodiscard]] auto mutable_tcp_options() -> TcpSocketOptions& {
+            if (!tcp_options) tcp_options.emplace();
+            return *tcp_options;
+        }
+        [[nodiscard]] auto effective_ech() const noexcept -> QuicEchOptions const& {
+            static QuicEchOptions const kDefault{};
+            return tls_extras ? tls_extras->ech : kDefault;
+        }
+        [[nodiscard]] auto effective_tls_fragment() const noexcept -> OutboundTlsFragment const& {
+            static OutboundTlsFragment const kDefault{};
+            return tls_extras ? tls_extras->tls_fragment : kDefault;
+        }
+        [[nodiscard]] auto effective_certificate_sha256() const noexcept -> std::span<std::array<std::uint8_t,32> const> {
+            return tls_extras ? std::span<std::array<std::uint8_t,32> const>{tls_extras->certificate_sha256}
+                              : std::span<std::array<std::uint8_t,32> const>{};
+        }
+        [[nodiscard]] auto effective_alpn() const noexcept -> std::span<std::string const> {
+            return tls_extras ? std::span<std::string const>{tls_extras->alpn} : std::span<std::string const>{};
+        }
+        [[nodiscard]] auto mutable_tls_extras() -> OutboundTlsExtras& {
+            if (!tls_extras) tls_extras.emplace();
+            return *tls_extras;
+        }
     };
     struct NamedVlessOutbound { std::string name; VlessOutbound config; };
     struct ShadowsocksOutbound {
@@ -84,14 +124,14 @@ export namespace config {
         TlsFingerprint fingerprint=TlsFingerprint::native;
         std::optional<std::uint16_t> record_size_limit;
         std::uint32_t connect_timeout_ms=10000;
-        std::optional<std::string> bootstrap_resolver;
+        utility::IndirectOptional<std::string> bootstrap_resolver;
         std::optional<std::size_t> bootstrap_index;
-        std::optional<std::string> detour;
+        utility::IndirectOptional<std::string> detour;
         std::optional<std::size_t> detour_index;
         TcpSocketOptions tcp_options;
         std::optional<bool> tcp_fast_open;
         QuicEchOptions ech;
-        std::optional<HttpUpgradeTransport> transport; std::optional<GrpcTransport> grpc; std::optional<MultiplexConfig> multiplex;
+        utility::IndirectOptional<HttpUpgradeTransport> transport; utility::IndirectOptional<GrpcTransport> grpc; utility::IndirectOptional<MultiplexConfig> multiplex;
         OutboundTlsFragment tls_fragment{}; std::vector<std::string> alpn;
     };
     using TrojanOutbound=PasswordTlsOutbound;

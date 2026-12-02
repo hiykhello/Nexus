@@ -229,16 +229,11 @@ namespace config {
         Config out;
         std::optional<std::string> direct, block, default_resolver;
         std::vector<std::pair<std::string, std::string>> group_provider_refs;
-        auto parse_manifest_outbound = [&](Node const& ob) -> std::expected<void, std::string> {
+        auto parse_manifest_outbound = [&](Node const& ob, bool parse_physical) -> std::expected<void, std::string> {
             auto t = text_property(ob, "type");
             auto n = argument(ob);
             if (!t || !n || !valid_name(*n)) return {};
-            if (*t == "direct" && !direct) {
-                if (auto d = parse_direct_dial(ob, out); !d) return std::unexpected(d.error());
-                direct = *n;
-            } else if (*t == "block" && !block && ob.children.empty()) {
-                block = *n;
-            } else if (*t == "selector" || *t == "fallback" || *t == "url-test" || *t == "load-balance") {
+            if (*t == "selector" || *t == "fallback" || *t == "url-test" || *t == "load-balance") {
                 bool has_use = false;
                 std::unordered_set<std::string_view> seen_group_uses;
                 for (auto const& c : ob.children) {
@@ -251,9 +246,17 @@ namespace config {
                         return error("duplicate or excessive outbound group provider");
                     group_provider_refs.emplace_back(*n, *pv);
                 }
-                if (!has_use && out.selectors.size() < max_tunnel_outbounds) {
+                if (parse_physical && !has_use && out.selectors.size() < max_tunnel_outbounds) {
                     if (auto s = parse_outbound_selector(ob, *n, *t)) out.selectors.push_back(std::move(*s));
                 }
+                return {};
+            }
+            if (!parse_physical) return {};
+            if (*t == "direct" && !direct) {
+                if (auto d = parse_direct_dial(ob, out); !d) return std::unexpected(d.error());
+                direct = *n;
+            } else if (*t == "block" && !block && ob.children.empty()) {
+                block = *n;
             } else if (*t == "vless" && out.vless_outbounds.size() < max_tunnel_outbounds) {
                 auto p = parse_vless_outbound(ob); if (!p) return std::unexpected(p.error());
                 out.vless_outbounds.push_back({*n, std::move(*p)});
@@ -308,6 +311,7 @@ namespace config {
             }
             return {};
         };
+        std::vector<Node const*> outbound_blocks;
         for (auto const& node : *doc) {
             if (node.name == "proxy-providers") {
                 if (auto ok = parse_extra_top_level(node, out); !ok) return std::unexpected(ok.error());
@@ -332,8 +336,7 @@ namespace config {
                 if (!cert) return std::unexpected(cert.error());
                 out.certificate = std::move(*cert);
             } else if (node.name == "outbounds") {
-                for (auto const& c : node.children)
-                    if (auto ok = parse_manifest_outbound(c); !ok) return std::unexpected(ok.error());
+                outbound_blocks.push_back(&node);
             } else if (node.name == "routing") {
                 for (auto const& child : node.children) {
                     if (child.name == "default-http-client") {
@@ -350,6 +353,10 @@ namespace config {
                 }
             }
         }
+        bool const parse_physical = !out.proxy_providers.empty();
+        for (auto const* block_node : outbound_blocks)
+            for (auto const& c : block_node->children)
+                if (auto ok = parse_manifest_outbound(c, parse_physical); !ok) return std::unexpected(ok.error());
         out.direct_outbound_name = direct.value_or("direct");
         out.block_outbound_name = block;
         if (auto ok = apply_state_options(out); !ok) return std::unexpected(ok.error());

@@ -45,41 +45,29 @@ export namespace config::routing_detail {
         RoutingDefaults defaults{};
     };
 
-    inline auto referenced_outbound(Config const& config, Route const& route, std::string_view name) -> bool {
-        auto through = [&](auto const& entry) { return entry.config.detour && *entry.config.detour == name; };
-        return std::ranges::find(config.http_clients, name, &NamedHttpClient::outbound) != config.http_clients.end() ||
-            (config.dns && std::ranges::any_of(config.dns->servers, [&](auto const& server) {
-                return server.upstream && server.upstream->detour == name;
-            })) ||
-            route.default_outbound == name ||
-            route.global_outbound == name ||
-            (route.ordered_tcp && std::ranges::any_of(route.ordered_tcp->rules, [&](auto const& rule) {
-                return rule.outbound && *rule.outbound == name;
-            })) ||
-            std::ranges::any_of(config.selectors, [&](auto const& selector) {
-                return std::ranges::find(selector.members, name) != selector.members.end();
-            }) ||
-            std::ranges::any_of(config.vless_outbounds, through) ||
-            std::ranges::any_of(config.shadowsocks_outbounds, through) ||
-            std::ranges::any_of(config.trojan_outbounds, through) ||
-            std::ranges::any_of(config.anytls_outbounds, [&](auto const& entry) {
-                return entry.config.connection.detour && *entry.config.connection.detour == name;
-            }) ||
-            std::ranges::any_of(config.hysteria2_outbounds, [&](auto const& entry) {
-                return entry.config.connection.detour && *entry.config.connection.detour == name;
-            }) ||
-            std::ranges::any_of(config.snell_outbounds, through) ||
-            std::ranges::any_of(config.shadowtls_outbounds, [&](auto const& entry) {
-                return entry.config.connection.detour && *entry.config.connection.detour == name;
-            }) ||
-            std::ranges::any_of(config.tuic_outbounds, through) ||
-            std::ranges::any_of(config.masque_outbounds, through) ||
-            std::ranges::any_of(config.wireguard_outbounds, through) ||
-            std::ranges::any_of(config.ssh_outbounds, through) ||
-            std::ranges::any_of(config.naive_outbounds, through) ||
-            std::ranges::any_of(config.openvpn_outbounds, through) ||
-            std::ranges::any_of(config.openconnect_outbounds, through) ||
-            std::ranges::any_of(config.tcp_proxy_outbounds, through);
+    inline auto referenced_outbound_set(Config const& config, Route const& route) -> std::unordered_set<std::string_view> {
+        std::unordered_set<std::string_view> refs;
+        std::size_t est = config.http_clients.size() + 2;
+        for (auto const& sel : config.selectors) est += sel.members.size();
+        refs.reserve(est);
+        auto add_detour = [&](auto const& list) {
+            for (auto const& e : list) if (e.config.detour) refs.insert(*e.config.detour);
+        };
+        auto add_conn_detour = [&](auto const& list) {
+            for (auto const& e : list) if (e.config.connection.detour) refs.insert(*e.config.connection.detour);
+        };
+        for (auto const& hc : config.http_clients) refs.insert(hc.outbound);
+        if (config.dns) for (auto const& s : config.dns->servers) if (s.upstream && s.upstream->detour) refs.insert(*s.upstream->detour);
+        if (route.default_outbound) refs.insert(*route.default_outbound);
+        if (route.global_outbound) refs.insert(*route.global_outbound);
+        if (route.ordered_tcp) for (auto const& r : route.ordered_tcp->rules) if (r.outbound) refs.insert(*r.outbound);
+        for (auto const& sel : config.selectors) for (auto const& m : sel.members) refs.insert(m);
+        add_detour(config.vless_outbounds); add_detour(config.shadowsocks_outbounds); add_detour(config.trojan_outbounds);
+        add_conn_detour(config.anytls_outbounds); add_conn_detour(config.hysteria2_outbounds); add_detour(config.snell_outbounds);
+        add_conn_detour(config.shadowtls_outbounds); add_detour(config.tuic_outbounds); add_detour(config.masque_outbounds);
+        add_detour(config.wireguard_outbounds); add_detour(config.ssh_outbounds); add_detour(config.naive_outbounds);
+        add_detour(config.openvpn_outbounds); add_detour(config.openconnect_outbounds); add_detour(config.tcp_proxy_outbounds);
+        return refs;
     }
 
     inline auto valid_fakeip_routing(Config const& config, Route const& route) -> std::expected<void, std::string> {

@@ -22,7 +22,7 @@ routing {{ final "{}"; }}
     }
     auto options(config::Config const& config,std::string_view protocol) -> config::TcpSocketOptions const& {
         if (protocol=="direct") return config.direct_tcp_options;
-        if (protocol=="vless") return config.vless_outbounds[0].config.tcp_options;
+        if (protocol=="vless") return config.vless_outbounds[0].config.effective_tcp_options();
         if (protocol=="shadowsocks") return config.shadowsocks_outbounds[0].config.tcp_options;
         if (protocol=="trojan") return config.trojan_outbounds[0].config.tcp_options;
         return config.anytls_outbounds[0].config.connection.tcp_options;
@@ -171,7 +171,7 @@ routing {
             custom_ob.bootstrap_resolver != "alt" || custom_ob.bootstrap_index != 1) return 44;
         if (ip_ob.tcp_options.binding.interface_name() != "lo" || ip_ob.bootstrap_resolver.has_value() ||
             ip_ob.bootstrap_index.has_value()) return 45;
-        if (layered_ob.tcp_options.configured() || layered_ob.bootstrap_resolver != "boot" ||
+        if (layered_ob.effective_tcp_options().configured() || layered_ob.bootstrap_resolver != "boot" ||
             layered_ob.bootstrap_index != 0 || layered_ob.detour_index != 3) return 46;
 
         auto auto_hybrid = config::parse_kdl(R"(schema-version 1
