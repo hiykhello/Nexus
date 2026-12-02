@@ -29,7 +29,7 @@ extension NexusAppModel {
         guard let idx = workspace.groups.firstIndex(where: { $0.tag == groupTag || $0.id == groupTag }) else { return }
         workspace.groups[idx].selectedTarget = resolvedTargetId
         let store = WorkspaceStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
-        try? await store.updateGroupSelectedTarget(groupId: workspace.groups[idx].id, selectedTarget: resolvedTargetId)
+        try? await store.updateGroupSelectedTarget(groupIdOrTag: workspace.groups[idx].id, selectedTarget: resolvedTargetId)
     }
 
     // MARK: - Outbounds, Groups & Subscriptions

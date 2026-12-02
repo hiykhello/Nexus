@@ -130,7 +130,7 @@ final class NexusClientDatabaseTests: XCTestCase {
         XCTAssertEqual(payloadBefore, obVless)
 
         // Group hot-selection update without rewriting full workspace.
-        try await db.updateGroupSelectedTarget(groupId: "grp_proxy", selectedTarget: "ob_us_exit")
+        try await db.updateGroupSelectedTarget(groupIdOrTag: "grp_proxy", selectedTarget: "ob_us_exit")
         let afterSelect = try await db.loadWorkspace()
         XCTAssertEqual(afterSelect?.canonicalProxyGroup?.selectedTarget, "ob_us_exit")
 

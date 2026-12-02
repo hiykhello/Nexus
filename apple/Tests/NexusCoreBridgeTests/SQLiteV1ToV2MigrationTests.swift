@@ -243,7 +243,8 @@ final class SQLiteV1ToV2MigrationTests: XCTestCase {
         // 10. Idempotent reopen does not alter data or bump revision.
         await db.close()
         let reopened = NexusClientDatabase(dbURL: dbURL)
-        let secondLoad = try XCTUnwrap(try await reopened.loadWorkspace())
+        let secondLoaded = try await reopened.loadWorkspace()
+        let secondLoad = try XCTUnwrap(secondLoaded)
         XCTAssertEqual(secondLoad, ws)
         XCTAssertEqual(secondLoad.revision, 11)
     }
