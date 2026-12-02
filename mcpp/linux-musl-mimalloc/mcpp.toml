@@ -1,6 +1,6 @@
 # Fully static Linux musl + mimalloc build profile (x86_64-linux-musl / aarch64-linux-musl).
 # Builds with LLVM 23.1.6 against an Alpine musl sysroot (libc++, libunwind, compiler-rt, zlib,
-# optional liburing) and links mimalloc 3.7.1 globally via MI_MALLOC_OVERRIDE=1 + MI_LIBC_MUSL=1
+# optional liburing) and links mimalloc 3.7.2 globally via MI_MALLOC_OVERRIDE=1 + MI_LIBC_MUSL=1
 # with a 2 MiB default musl thread stack (-Wl,-z,stack-size=2097152).
 [package]
 name = "nexus-linux-musl-mimalloc"

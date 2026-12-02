@@ -186,7 +186,7 @@ crypto = { path = "crypto" }
 crypto = { path = "crypto" }
 
 [feature-deps.blake3]
-nexus.blake3-source = { version = "=1.8.7", embed = true }
+nexus.blake3-source = { version = "=1.8.9", embed = true }
 
 [build]
 c_standard = "gnu23"

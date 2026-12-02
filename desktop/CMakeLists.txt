@@ -22,9 +22,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 
-option(NEXUS_DESKTOP_BUILD_UI "Build Slint v1.19.0 GUI executable" ON)
+option(NEXUS_DESKTOP_BUILD_UI "Build Slint v1.19.1 GUI executable" ON)
 option(NEXUS_DESKTOP_BUILD_TESTS "Build C++26 desktop bridge unit tests" ON)
-option(NEXUS_SLINT_FETCH "Fetch Slint v1.19.0 from source if no prebuilt Slint C++ SDK is found" OFF)
+option(NEXUS_SLINT_FETCH "Fetch Slint v1.19.1 from source if no prebuilt Slint C++ SDK is found" OFF)
 
 # Vendored public-domain SQLite 3 amalgamation (compiled as pure C static library)
 add_library(nexus-sqlite3 STATIC ../3rdparty/vendor/sqlite3/sqlite3.c)
@@ -144,13 +144,13 @@ if(NEXUS_DESKTOP_BUILD_UI)
             FetchContent_Declare(
                 Slint
                 GIT_REPOSITORY https://github.com/slint-ui/slint.git
-                GIT_TAG v1.19.0
+                GIT_TAG v1.19.1
                 SOURCE_SUBDIR api/cpp
             )
             FetchContent_MakeAvailable(Slint)
         else()
             message(FATAL_ERROR
-                "Slint v1.19.0 C++ SDK not found. Pass -DSlint_DIR=<path-to-Slint-cpp-1.19.0>, "
+                "Slint v1.19.1 C++ SDK not found. Pass -DSlint_DIR=<path-to-Slint-cpp-1.19.1>, "
                 "enable -DNEXUS_SLINT_FETCH=ON, or pass -DNEXUS_DESKTOP_BUILD_UI=OFF to build bridge/tests only.")
         endif()
     endif()

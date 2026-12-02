@@ -6,9 +6,9 @@ package = {
   description = "Pinned mimalloc static global-override allocator", licenses = { "MIT" },
   repo = "https://github.com/microsoft/mimalloc", type = "package",
   archs = { "x86_64", "arm64", "aarch64" },
-  xpm = { linux = { ["3.7.1"] = {
-    url = "https://github.com/microsoft/mimalloc/archive/refs/tags/v3.7.1.tar.gz",
-    sha256 = "8bc9f820eaf3dad3509d7930d80c40512bc51e04989641f892ee64c46b7ab0d8",
+  xpm = { linux = { ["3.7.2"] = {
+    url = "https://github.com/microsoft/mimalloc/archive/refs/tags/v3.7.2.tar.gz",
+    sha256 = "17dc88504eeb6afd06608fb3ee9ded73e1b482a8a606fbccf195a0fd3200b7eb",
   } } },
   mcpp = { language = "c++26", import_std = false,
     include_dirs = { "*/include", "*/src" }, private_include_dirs = { "*/src" },

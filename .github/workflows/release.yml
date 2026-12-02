@@ -31,7 +31,7 @@ concurrency:
 env:
   MCPP_VER: "2026.11.24.1"
   MCPP_LINUX_X64_SHA256: "fb4ef3b15cf99f284d6362d5232b13f633fa1aedbf99858f8592af28541b81ee"
-  SLINT_VER: "1.19.0"
+  SLINT_VER: "1.19.1"
 
 jobs:
   resolve-version:
@@ -93,18 +93,18 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ninja-build dpkg-dev rpm patchelf pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libgbm-dev libinput-dev libudev-dev
-      - name: Cache Slint v1.19.0 C++ SDK
+      - name: Cache Slint v1.19.1 C++ SDK
         id: slint-cache
         uses: actions/cache@v6
         with:
-          path: ~/.local/opt/slint-cpp-1.19.0
+          path: ~/.local/opt/slint-cpp-1.19.1
           key: slint-cpp-${{ env.SLINT_VER }}-linux-x86_64
-      - name: Download Slint v1.19.0 C++ SDK if not cached
+      - name: Download Slint v1.19.1 C++ SDK if not cached
         if: steps.slint-cache.outputs.cache-hit != 'true'
         run: |
-          mkdir -p ~/.local/opt/slint-cpp-1.19.0
+          mkdir -p ~/.local/opt/slint-cpp-1.19.1
           curl -fsSL -o /tmp/slint-cpp.tar.gz "https://github.com/slint-ui/slint/releases/download/v${SLINT_VER}/Slint-cpp-${SLINT_VER}-Linux-x86_64.tar.gz"
-          tar -xzf /tmp/slint-cpp.tar.gz --strip-components=1 -C ~/.local/opt/slint-cpp-1.19.0 && rm -f /tmp/slint-cpp.tar.gz
+          tar -xzf /tmp/slint-cpp.tar.gz --strip-components=1 -C ~/.local/opt/slint-cpp-1.19.1 && rm -f /tmp/slint-cpp.tar.gz
       - name: Ensure CMake >= 4.5 & build Linux Slint nexus-desktop
         run: |
           if ! python3 -c 'import re,subprocess,sys; m=re.search(r"(\d+)\.(\d+)",subprocess.check_output(["cmake","--version"],text=True)); sys.exit(0 if m and (int(m[1]),int(m[2]))>=(4,5) else 1)'; then
@@ -114,12 +114,12 @@ jobs:
           fi
           cmake -S desktop -B target/desktop-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DNEXUS_DESKTOP_BUILD_UI=ON -DNEXUS_DESKTOP_BUILD_TESTS=ON \
-            -DSlint_DIR="$HOME/.local/opt/slint-cpp-1.19.0/lib/cmake/Slint" \
+            -DSlint_DIR="$HOME/.local/opt/slint-cpp-1.19.1/lib/cmake/Slint" \
             -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib/nexus-desktop' -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
           cmake --build target/desktop-release --parallel
           NEXUS_CORE_BIN="$PWD/dist-linux-bins/nexus" ctest --test-dir target/desktop-release --output-on-failure
           install -m 0755 target/desktop-release/nexus-desktop dist-linux-bins/nexus-desktop
-          [ -f "$HOME/.local/opt/slint-cpp-1.19.0/lib/libslint_cpp.so" ] && install -m 0755 "$HOME/.local/opt/slint-cpp-1.19.0/lib/libslint_cpp.so" dist-linux-bins/libslint_cpp.so
+          [ -f "$HOME/.local/opt/slint-cpp-1.19.1/lib/libslint_cpp.so" ] && install -m 0755 "$HOME/.local/opt/slint-cpp-1.19.1/lib/libslint_cpp.so" dist-linux-bins/libslint_cpp.so
       - name: Package dual .deb, .rpm, and .tar.gz Linux release artifacts
         run: |
           VER="${{ needs.resolve-version.outputs.version }}"
@@ -230,7 +230,7 @@ jobs:
           call "%VCVARS%" x64 || exit /b 1
           pwsh -NoProfile -File scripts\build-core-pgo.ps1 -Profile release -Out "dist-win\nexus.exe" || exit /b 1
           pwsh -NoProfile -File scripts\build-core-pgo.ps1 -Profile release -ClientOnly -Out "dist-win\nexus-client.exe" || exit /b 1
-      - name: Install Slint v1.19.0 MSVC SDK & build nexus-desktop.exe
+      - name: Install Slint v1.19.1 MSVC SDK & build nexus-desktop.exe
         shell: cmd
         run: |
           set "VSWHERE_DIR=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"

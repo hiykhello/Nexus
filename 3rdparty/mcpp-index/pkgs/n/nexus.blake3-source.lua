@@ -5,9 +5,9 @@ package = {
   description = "Pinned portable BLAKE3 C sources", licenses = { "Apache-2.0", "CC0-1.0" },
   repo = "https://github.com/BLAKE3-team/BLAKE3", type = "package",
   archs = { "x86_64", "arm64", "aarch64" },
-  xpm = { linux = { ["1.8.7"] = {
-    url = "https://github.com/BLAKE3-team/BLAKE3/archive/f3149ec5bb5449af877ba20377a11008ff499fa2.tar.gz",
-    sha256 = "92acc8eaef2623ee54bf527454fcc56255cd0a9bfe153ca3e722d367c74b1c4a",
+  xpm = { linux = { ["1.8.9"] = {
+    url = "https://github.com/BLAKE3-team/BLAKE3/archive/3d2992d47ca48a023da9f20dd458d1dadc3ab895.tar.gz",
+    sha256 = "969b47fbfc84810c94626107b503327f2cb7a8c287cc8155947f47185a18a1f6",
   } } },
   mcpp = { language = "c++23", import_std = false,
     include_dirs = { "*/c" },

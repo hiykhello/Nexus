@@ -5,8 +5,8 @@ BUILD_DIR="${NEXUS_DESKTOP_BUILD_DIR:-$ROOT/target/desktop-build}"
 BUILD_UI="${NEXUS_DESKTOP_BUILD_UI:-OFF}"
 SLINT_CMAKE_DIR="${SLINT_DIR:-}"
 
-if [ "$BUILD_UI" = "ON" ] && [ -z "$SLINT_CMAKE_DIR" ] && [ -d "${HOME:-}/.local/opt/slint-cpp-1.19.0/lib/cmake/Slint" ]; then
-    SLINT_CMAKE_DIR="${HOME}/.local/opt/slint-cpp-1.19.0/lib/cmake/Slint"
+if [ "$BUILD_UI" = "ON" ] && [ -z "$SLINT_CMAKE_DIR" ] && [ -d "${HOME:-}/.local/opt/slint-cpp-1.19.1/lib/cmake/Slint" ]; then
+    SLINT_CMAKE_DIR="${HOME}/.local/opt/slint-cpp-1.19.1/lib/cmake/Slint"
 fi
 
 CMAKE_ARGS=(

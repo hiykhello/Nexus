@@ -1,6 +1,6 @@
-# Nexus Desktop 外壳（Slint v1.19.0 · C++26/C++23 + SQLite 3 WAL）
+# Nexus Desktop 外壳（Slint v1.19.1 · C++26/C++23 + SQLite 3 WAL）
 
-本目录是 Nexus 面向 **Linux + macOS + Windows 桌面端**的原生轻量 GUI 外壳独立工程（与主仓 `mcpp` 构建完全解耦），基于 **Slint v1.19.0 C++ SDK**（Skia 渲染 + 原生系统托盘）、**CMake 4.5+ 官方原生 `import std;` 模块**与内置公共领域 **SQLite 3 (WAL)** 统一客户端存储，统一通过本机 HTTP `/v1` + 多路复用 RFC 6455 WebSocket `/v1/ws`（透明回退 SSE）控制面（`127.0.0.1` + 0600 Bearer Token 请求头）和 `nexus` 核心进程通信。
+本目录是 Nexus 面向 **Linux + macOS + Windows 桌面端**的原生轻量 GUI 外壳独立工程（与主仓 `mcpp` 构建完全解耦），基于 **Slint v1.19.1 C++ SDK**（Skia 渲染 + 原生系统托盘）、**CMake 4.5+ 官方原生 `import std;` 模块**与内置公共领域 **SQLite 3 (WAL)** 统一客户端存储，统一通过本机 HTTP `/v1` + 多路复用 RFC 6455 WebSocket `/v1/ws`（透明回退 SSE）控制面（`127.0.0.1` + 0600 Bearer Token 请求头）和 `nexus` 核心进程通信。
 
 ## 设计原则
 
@@ -17,9 +17,9 @@
 # 1. 无 Slint SDK 时即可离线编测 C++26 桥接库与实机联调单测（import std;）
 NEXUS_CORE_BIN=/path/to/nexus ./scripts/build-desktop.sh
 
-# 2. 接入官方 Slint v1.19.0 预编译 C++ SDK 构建完整桌面端
+# 2. 接入官方 Slint v1.19.1 预编译 C++ SDK 构建完整桌面端
 cmake -S desktop -B target/desktop-ui -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DSlint_DIR=/path/to/Slint-cpp-1.19.0-Linux-x86_64/lib/cmake/Slint
+  -DSlint_DIR=/path/to/Slint-cpp-1.19.1-Linux-x86_64/lib/cmake/Slint
 cmake --build target/desktop-ui
 
 # 运行时推荐启用 Skia 后端以获得最佳 CJK 中文字体与抗锯齿体验

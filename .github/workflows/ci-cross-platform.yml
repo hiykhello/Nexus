@@ -257,19 +257,19 @@ jobs:
             ninja-build dpkg-dev rpm patchelf pkg-config \
             libfontconfig1-dev libfreetype6-dev libxkbcommon-dev \
             libgbm-dev libinput-dev libudev-dev
-      - name: Cache & install Slint v1.19.0 C++ SDK
+      - name: Cache & install Slint v1.19.1 C++ SDK
         id: slint-cache
         uses: actions/cache@v6
         with:
-          path: ~/.local/opt/slint-cpp-1.19.0
-          key: slint-cpp-1.19.0-linux-x86_64
-      - name: Download Slint v1.19.0 C++ SDK if not cached
+          path: ~/.local/opt/slint-cpp-1.19.1
+          key: slint-cpp-1.19.1-linux-x86_64
+      - name: Download Slint v1.19.1 C++ SDK if not cached
         if: steps.slint-cache.outputs.cache-hit != 'true'
         run: |
-          mkdir -p ~/.local/opt/slint-cpp-1.19.0
+          mkdir -p ~/.local/opt/slint-cpp-1.19.1
           curl -fsSL -o /tmp/slint-cpp.tar.gz \
-            "https://github.com/slint-ui/slint/releases/download/v1.19.0/Slint-cpp-1.19.0-Linux-x86_64.tar.gz"
-          tar -xzf /tmp/slint-cpp.tar.gz --strip-components=1 -C ~/.local/opt/slint-cpp-1.19.0
+            "https://github.com/slint-ui/slint/releases/download/v1.19.1/Slint-cpp-1.19.1-Linux-x86_64.tar.gz"
+          tar -xzf /tmp/slint-cpp.tar.gz --strip-components=1 -C ~/.local/opt/slint-cpp-1.19.1
           rm -f /tmp/slint-cpp.tar.gz
       - name: Ensure CMake >= 4.5 for C++26 modules
         run: |
@@ -293,15 +293,15 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DNEXUS_DESKTOP_BUILD_UI=ON \
             -DNEXUS_DESKTOP_BUILD_TESTS=ON \
-            -DSlint_DIR="$HOME/.local/opt/slint-cpp-1.19.0/lib/cmake/Slint" \
+            -DSlint_DIR="$HOME/.local/opt/slint-cpp-1.19.1/lib/cmake/Slint" \
             -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib/nexus-desktop' \
             -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
           cmake --build target/desktop-linux --parallel
           NEXUS_CORE_BIN="$PWD/dist-musl/nexus" ctest --test-dir target/desktop-linux --output-on-failure
           mkdir -p dist-desktop
           install -m 0755 target/desktop-linux/nexus-desktop dist-desktop/nexus-desktop
-          if [ -f "$HOME/.local/opt/slint-cpp-1.19.0/lib/libslint_cpp.so" ]; then
-            install -m 0755 "$HOME/.local/opt/slint-cpp-1.19.0/lib/libslint_cpp.so" dist-desktop/libslint_cpp.so
+          if [ -f "$HOME/.local/opt/slint-cpp-1.19.1/lib/libslint_cpp.so" ]; then
+            install -m 0755 "$HOME/.local/opt/slint-cpp-1.19.1/lib/libslint_cpp.so" dist-desktop/libslint_cpp.so
           fi
       - name: Build & verify dual .deb packages (nexus WITH systemd vs nexus-desktop WITHOUT systemd)
         run: |
