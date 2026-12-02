@@ -116,7 +116,8 @@ export namespace cli::run_detail {
             std::string identity, bool traffic_stats, bool automatic_groups, std::shared_ptr<UdpRuntime>& udp,
             std::span<SelectorChoice const> choices, bool provider_refresh = false,
             std::optional<config::ReloadIdentities> precomputed = {},
-            std::vector<SelectorChoice>* pruned_out = nullptr)
+            std::vector<SelectorChoice>* pruned_out = nullptr,
+            RuntimeRouteModeController* route_mode = nullptr)
             -> std::expected<void, std::string> {
             (void)provider_refresh;
             auto [listeners, reload_config, dns_generation, dns_messages, route_snapshots, group_route_files,
@@ -144,6 +145,12 @@ export namespace cli::run_detail {
                     automatic_groups ? &*reload_config : nullptr);
             }
             if (auto ok = validate_client_only_config(*config); !ok) return std::unexpected(std::move(ok.error()));
+            std::optional<RuntimeRouteModeController::PreparedSync> staged_mode;
+            auto candidate_mode = runtime_mode;
+            if (route_mode) {
+                staged_mode.emplace(route_mode->prepare(*config, true));
+                candidate_mode = staged_mode->next_shared;
+            }
             bool next_active_groups = std::ranges::any_of(config->selectors, [](auto const& g) {
                 return g.mode == config::OutboundGroupMode::fallback || g.mode == config::OutboundGroupMode::url_test ||
                     !g.probe.url.empty();
@@ -250,7 +257,7 @@ export namespace cli::run_detail {
                     return std::unexpected("cannot enable traffic statistics");
                 if (auto bound = (*server)->bind_shared_dns(*candidate.dns, index, index * workers); !bound)
                     return std::unexpected("DNS shared setup: " + bound.error().message());
-                if (runtime_mode) (*server)->set_runtime_mode(runtime_mode);
+                if (candidate_mode) (*server)->set_runtime_mode(candidate_mode);
                 if (candidate.routes && !(*server)->set_route_snapshots(candidate.routes, index))
                     return std::unexpected("cannot initialize traffic route snapshots");
 #ifdef NEXUS_ENABLE_FAKEIP
@@ -272,7 +279,7 @@ export namespace cli::run_detail {
             if (candidate.routes) {
                 auto compiled = publish_group_routes(candidate.listeners, *candidate.routes, *config, *files,
                     dns_key != dns_policy_identity || (config->dns && !config->dns->rule_files.empty()), {},
-                    candidate_health ? &*candidate_health : nullptr);
+                    candidate_health ? &*candidate_health : nullptr, candidate_mode);
                 if (!compiled) return compiled;
             }
             for (auto& listener : candidate.listeners) {
@@ -333,6 +340,7 @@ export namespace cli::run_detail {
             snell_replay = std::move(candidate_replay);
             reverse_cache = std::move(candidate_reverse);
             reload_config = std::move(*config);
+            if (route_mode && staged_mode) route_mode->commit(std::move(*staged_mode));
             group_health = std::move(candidate_health);
             remote_rulesets.commit_reload(std::move(*staged_remote));
             if (group_route_files || group_health || !reload_config->selectors.empty()) group_route_files = std::move(*files);
@@ -379,7 +387,6 @@ export namespace cli::run_detail {
         };
         auto next_outbound_names = update_outbound_names ? cli::outbound_names(requested) : std::vector<std::string>{};
         auto sync_meta = [&]() noexcept {
-            try { route_mode.sync(running.config); } catch (...) {}
             if (update_outbound_names && running.config) route_outbound_names.swap(next_outbound_names);
         };
         auto make_tun_rt = [&]() -> TunReloadRuntime {
@@ -390,7 +397,7 @@ export namespace cli::run_detail {
             if (key == running.identity && !secrets_changed && !udp->has_listeners()) {
                 if (running.routes) {
                     auto pub = tun_live_reload.apply_same_config(make_tun_rt(), config_path, std::move(requested),
-                        selector_state.choices(), input, &pruned);
+                        selector_state.choices(), input, &pruned, &route_mode);
                     if (!pub) return std::unexpected(std::move(pub.error()));
                     commit_pruned(); sync_reload_source(); if (*pub) sync_meta();
                     return {};
@@ -406,7 +413,7 @@ export namespace cli::run_detail {
                     auto next_dns_policy = ids.dns_policy;
                     auto next_process = ids.process;
                     auto r = tun_live_reload.apply(make_tun_rt(), config_path, std::move(requested), ids,
-                        selector_state.choices(), input, &pruned);
+                        selector_state.choices(), input, &pruned, &route_mode);
                     if (r) {
                         commit_pruned();
                         listener_reload.dns_policy_identity = std::move(next_dns_policy);
@@ -421,7 +428,7 @@ export namespace cli::run_detail {
             pruned.clear();
             auto next_tun_live = ids.tun_live;
             auto r = listener_reload.apply(running, config_path, input, std::string(key), traffic_stats,
-                running.group_health.has_value(), udp, selector_state.choices(), provider_refresh, std::move(ids), &pruned);
+                running.group_health.has_value(), udp, selector_state.choices(), provider_refresh, std::move(ids), &pruned, &route_mode);
             if (r) {
                 commit_pruned();
                 tun_live_reload.tun_live_identity = std::move(next_tun_live);
@@ -437,14 +444,14 @@ export namespace cli::run_detail {
             if (running.routes && std::ranges::any_of(running.listeners, [](auto const& item) { return item.routed_tun; })) {
                 if (auto init = tun_live_reload.ensure_identity(reload_source); !init) return init;
                 auto r = tun_live_reload.apply(make_tun_rt(), config_path, std::move(requested), std::move(ids),
-                    selector_state.choices(), input, &pruned);
+                    selector_state.choices(), input, &pruned, &route_mode);
                 if (r) { commit_pruned(); sync_reload_source(); sync_meta(); }
                 return r;
             }
             return std::unexpected("configuration change requires restart");
         }
         auto pub = tun_live_reload.apply_same_config(make_tun_rt(), config_path, std::move(requested),
-            selector_state.choices(), input, &pruned);
+            selector_state.choices(), input, &pruned, &route_mode);
         if (!pub) return std::unexpected(std::move(pub.error()));
         commit_pruned(); sync_reload_source(); if (*pub) sync_meta();
         return {};

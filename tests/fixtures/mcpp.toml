@@ -1773,3 +1773,8 @@ required_features = ["dns-response", "http-client", "ss2022", "srs", "test-bins"
 kind = "bin"
 main = "../route_program_perf_unit.cpp"
 required_features = ["test-bins"]
+
+[targets.f3-reload-udp-audit-unit]
+kind = "bin"
+main = "../f3_reload_udp_audit_unit.cpp"
+required_features = ["ss2022", "tun-inbound", "dns-fakeip", "test-bins"]

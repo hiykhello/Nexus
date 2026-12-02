@@ -190,7 +190,7 @@ export namespace packet {
             return table;
         }
         auto mutate_route_table_batch(std::span<Entry<Route>* const> batch,bool add,Clock::time_point deadline,
-            std::unordered_set<tun_policy_detail::RouteKey,tun_policy_detail::RouteKeyHash>* touched=nullptr) -> std::expected<void,TunPolicyFailure> {
+            std::vector<tun_policy_detail::RouteKey>* touched=nullptr) -> std::expected<void,TunPolicyFailure> {
             namespace d=tun_policy_detail;
             if (batch.empty()) return {};
             auto obs=observe(); if (!obs) return obs;
@@ -205,12 +205,13 @@ export namespace packet {
             for (auto* e : batch) {
                 if (add ? drift_ : !e->owned) return fail(TunPolicyError::ownership);
                 auto cmd=tun_network_detail::route_record_request(e->value,add);
+                struct ClearPending { Pending& p; ~ClearPending() noexcept { p={}; } } clear_p{pending_};
                 pending_={cmd.header().nlmsg_type,socket_.sequence()+1,false}; e->attempted=true;
                 auto ack=socket_.acknowledge(std::move(cmd),deadline);
                 bool const no_op=!ack && (ack.error().rejected || !ack.error().may_have_changed);
                 if (add && no_op) { e->attempted=false; e->owned=false; }
-                if (touched && !no_op) touched->insert(d::route_key(e->value));
-                obs=observe(); if (!obs) { pending_={}; return obs; }
+                if (touched && !no_op) touched->push_back(d::route_key(e->value));
+                obs=observe(); if (!obs) return obs;
                 bool confirmed=pending_.seen; pending_={};
                 if (!ack) { if (!confirmed) { e->owned=false; uncertain_=true; } return failure(ack.error()); }
                 if (!confirmed) { e->owned=false; uncertain_=true; return fail(TunPolicyError::ownership); }
@@ -461,18 +462,17 @@ export namespace packet {
                 routes_.erase_if([&](auto const& e){return e.value.table==options_.route_table && !pre_table.contains(d::route_key(e.value));});
                 routes_.for_each([&](auto& e){if(e.value.table==options_.route_table){e.owned=true;e.attempted=true;}}); uncertain_=false; rebuild_route_index(); return true;
             };
-            bool const prev_drift=drift_; for (auto const& [k,r] : desired) if (!pre_table.contains(k)) { (r.type==d::kRtnThrow ? (pre_captured(r.destination) ? add_thr_carve : add_thr_safe) : add_uni).insert(k); routes_.push_back({r}); } rebuild_route_index();
-            auto run_add=[&](auto const& keys) -> std::expected<void,TunPolicyFailure> {
-                auto batch=resolve(keys,false); auto res=mutate_route_table_batch(batch,true,deadline);
-                for (auto* e : batch) if (e->owned || e->attempted) attempted_adds.emplace(d::route_key(e->value),e->value); return res;
-            };
-            auto run_rem=[&](auto const& keys) -> std::expected<void,TunPolicyFailure> { auto batch=resolve(keys,true); return mutate_route_table_batch(batch,false,deadline,&attempted_rems); };
-            if (auto ok=run_add(add_thr_safe); !ok) return rollback(prev_drift) ? ok : fail(TunPolicyError::drift);
-            if (auto ok=run_add(add_uni); !ok) return rollback(prev_drift) ? ok : fail(TunPolicyError::drift);
-            if (auto ok=run_add(add_thr_carve); !ok) return rollback(prev_drift) ? ok : fail(TunPolicyError::drift);
-            if (auto rm=run_rem(rem_uni); !rm) return rollback(prev_drift) ? rm : fail(TunPolicyError::drift);
-            if (auto rm=run_rem(rem_thr); !rm) return rollback(prev_drift) ? rm : fail(TunPolicyError::drift);
-            if (auto obs=observe(); !obs || drift_) { (void)rollback(prev_drift); return !obs ? obs : fail(TunPolicyError::drift); } sweep_clean(); return {};
+            bool const prev_drift=drift_; std::vector<d::RouteKey> touched_rems; touched_rems.reserve(rem_uni.size()+rem_thr.size()); attempted_adds.reserve(desired.size()); attempted_rems.reserve(pre_table.size());
+            auto sync_attempted=[&]{ for (auto const& k : touched_rems) attempted_rems.insert(k); routes_.for_each([&](auto const& e){ if (e.value.table==options_.route_table && (e.owned || e.attempted)) if (auto k=d::route_key(e.value); !pre_table.contains(k)) attempted_adds.emplace(k,e.value); }); };
+            std::expected<void,TunPolicyFailure> res;
+            try {
+                for (auto const& [k,r] : desired) if (!pre_table.contains(k)) { (r.type==d::kRtnThrow ? (pre_captured(r.destination) ? add_thr_carve : add_thr_safe) : add_uni).insert(k); routes_.push_back({r}); }
+                rebuild_route_index();
+                auto run_add=[&](auto const& keys){ auto batch=resolve(keys,false); return mutate_route_table_batch(batch,true,deadline); };
+                auto run_rem=[&](auto const& keys){ auto batch=resolve(keys,true); return mutate_route_table_batch(batch,false,deadline,&touched_rems); };
+                if (res=run_add(add_thr_safe); res) if (res=run_add(add_uni); res) if (res=run_add(add_thr_carve); res) if (res=run_rem(rem_uni); res) if (res=run_rem(rem_thr); res) { if (auto obs=observe(); !obs || drift_) res=!obs ? obs : fail(TunPolicyError::drift); else { sweep_clean(); return {}; } }
+            } catch (...) { pending_={}; try { sync_attempted(); if (!attempted_adds.empty() || !attempted_rems.empty()) (void)rollback(prev_drift); else sweep_clean(); } catch (...) { invalidate_route_table(); } throw; }
+            try { sync_attempted(); return rollback(prev_drift) ? res : fail(TunPolicyError::drift); } catch (...) { invalidate_route_table(); throw; }
         }
         [[nodiscard]] auto check() -> std::expected<void,TunPolicyFailure> { if(!started_ || stopped_) return fail(TunPolicyError::state); auto o=observe(); return !o ? o : (drift_ || uncertain_) ? std::expected<void,TunPolicyFailure>(fail(TunPolicyError::drift)) : std::expected<void,TunPolicyFailure>{}; }
         [[nodiscard]] auto stop(Clock::time_point deadline) noexcept -> TunPolicyCleanup {

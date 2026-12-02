@@ -343,10 +343,12 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             if (!persisted) return std::unexpected(std::move(persisted.error()));
             durable=*persisted; return {};
         };
+        auto staged_mode = route_mode.prepare(candidate, true);
         auto published=persist ? publish_group_routes(listeners,*route_snapshots,candidate,*group_route_files,false,
-            functional::function_ref<std::expected<void,std::string>()>{save},group_health ? &*group_health : nullptr) :
-            publish_group_routes(listeners,*route_snapshots,candidate,*group_route_files,false,{},group_health ? &*group_health : nullptr);
+            functional::function_ref<std::expected<void,std::string>()>{save},group_health ? &*group_health : nullptr,staged_mode.next_shared) :
+            publish_group_routes(listeners,*route_snapshots,candidate,*group_route_files,false,{},group_health ? &*group_health : nullptr,staged_mode.next_shared);
         if (!published) return std::unexpected(std::move(published.error()));
+        route_mode.commit(std::move(staged_mode));
         if (reload_config) (void)interrupt_group_sessions(listeners, *reload_config, candidate);
         return persist ? durable : true;
     };
@@ -414,8 +416,8 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                 auto snapshot = network ? network->get() : nullptr;
                 auto net_gen = snapshot ? std::optional(snapshot->generation) : std::nullopt;
                 auto publish_sel = [&](OutboundGroupHealth::Selection const& sel) {
-                    auto ok = apply_group_health_selection(listeners, *route_snapshots, *reload_config, *group_route_files, *group_health, sel);
-                    if (ok) { control_operations.published(); control_operations.record(ControlOperations::EventKind::selector_changed); route_mode.sync(reload_config); }
+                    auto ok = apply_group_health_selection(listeners, *route_snapshots, *reload_config, *group_route_files, *group_health, sel, &route_mode);
+                    if (ok) { control_operations.published(); control_operations.record(ControlOperations::EventKind::selector_changed); }
                     else log_failure(logs,logging::Domain::route,"outbound probe selection failed",ok.error());
                 };
                 if (group_hooks) {

@@ -239,15 +239,22 @@ namespace relay {
         // The policy referenced by inbound and ordered_tcp stays alive through the session.
         std::shared_ptr<RouteSnapshot const> route_snapshot;
         rules::RuntimeRouteMode const* runtime_mode = nullptr;
+        [[nodiscard]] auto effective_runtime_mode() const noexcept -> rules::RuntimeRouteMode const* {
+            if (route_snapshot && route_snapshot->matcher.runtime_mode())
+                return route_snapshot->matcher.runtime_mode().get();
+            return runtime_mode;
+        }
         [[nodiscard]] auto active_route_mode() const noexcept -> rules::RouteMode {
-            return runtime_mode ? runtime_mode->mode.load(std::memory_order_acquire) : rules::RouteMode::rule;
+            auto const* rm = effective_runtime_mode();
+            return rm ? rm->mode.load(std::memory_order_acquire) : rules::RouteMode::rule;
         }
         [[nodiscard]] auto mode_override_outbound(std::string_view host) const noexcept -> std::optional<std::size_t> {
-            if (!runtime_mode) return {};
-            auto mode = runtime_mode->mode.load(std::memory_order_acquire);
+            auto const* rm = effective_runtime_mode();
+            if (!rm) return {};
+            auto mode = rm->mode.load(std::memory_order_acquire);
             if (mode == rules::RouteMode::direct) return std::size_t{0};
             if (mode == rules::RouteMode::global) {
-                auto target = runtime_mode->global_outbound.load(std::memory_order_acquire);
+                auto target = rm->global_outbound.load(std::memory_order_acquire);
                 return route_snapshot ? route_snapshot->matcher.choose_outbound(target, host) : target;
             }
             return {};

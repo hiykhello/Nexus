@@ -8,6 +8,7 @@ import cli.proxy_dns_reload;
 import cli.proxy_group_health;
 import cli.proxy_listener;
 import cli.proxy_log;
+import cli.proxy_mode;
 import cli.proxy_selector_state;
 import cli.route_files;
 import cli.tun_enabled;
@@ -17,6 +18,7 @@ import dns.reverse;
 import functional;
 import logging.cli;
 import relay;
+import rules;
 
 export namespace cli::run_detail {
     struct TunReloadRuntime {
@@ -196,7 +198,9 @@ export namespace cli::run_detail {
             if (applied_route_sets.size() < inbound_count) applied_route_sets.resize(inbound_count);
             std::vector<std::size_t> applied_indices;
             applied_indices.reserve(pending.size());
+            bool rolled_back = false;
             auto rollback_applied = [&](std::string* rb_err_out) noexcept -> void {
+                if (std::exchange(rolled_back, true)) return;
                 for (auto it = applied_indices.rbegin(); it != applied_indices.rend(); ++it) {
                     auto& prev = pending[*it];
                     bool ok = false;
@@ -222,23 +226,31 @@ export namespace cli::run_detail {
                     }
                 }
             };
-            auto rollback = [&](std::string err) -> std::expected<void, std::string> {
-                std::string rb_err;
-                rollback_applied(&rb_err);
-                if (!rb_err.empty()) err += " (" + rb_err + ")";
-                return std::unexpected(std::move(err));
-            };
+            std::optional<std::size_t> in_flight;
+            bool failed = false, inactive = false;
+            std::string fail_detail;
             try {
                 for (std::size_t k = 0; k < pending.size(); ++k) {
-                    auto const& upd = pending[k];
-                    auto applied = apply_fn(upd.index, upd.tun);
-                    if (!applied) return rollback("TUN live route-set update failed: " + applied.error());
-                    if (!*applied) return rollback("changing TUN kernel route address sets requires restart");
+                    in_flight = k;
+                    auto applied = apply_fn(pending[k].index, pending[k].tun);
+                    in_flight.reset();
+                    if (!applied) { failed = true; fail_detail = std::move(applied.error()); break; }
+                    if (!*applied) { failed = true; inactive = true; break; }
                     applied_indices.push_back(k);
                 }
             } catch (...) {
+                if (in_flight) applied_indices.push_back(*in_flight);
                 rollback_applied(nullptr);
                 throw;
+            }
+            if (failed) {
+                std::string rb_err;
+                rollback_applied(&rb_err);
+                std::string err = inactive
+                    ? std::string("changing TUN kernel route address sets requires restart")
+                    : ("TUN live route-set update failed: " + fail_detail);
+                if (!rb_err.empty()) err += " (" + rb_err + ")";
+                return std::unexpected(std::move(err));
             }
             for (auto& upd : pending) applied_route_sets[upd.index] = std::move(upd.sets);
             return {};
@@ -246,7 +258,8 @@ export namespace cli::run_detail {
 
         auto publish_same_config_routes_with(auto const& listeners, relay::RouteSnapshots& snapshots,
             config::Config const& cfg, RouteFiles const& files, bool replace_dns_policy,
-            OutboundGroupHealth const* health, auto&& apply_fn) -> std::expected<void, std::string> {
+            OutboundGroupHealth const* health, auto&& apply_fn,
+            std::shared_ptr<rules::RuntimeRouteMode const> runtime_mode = {}) -> std::expected<void, std::string> {
             auto pending = plan_route_set_updates(cfg, files);
             if (!pending) return std::unexpected(std::move(pending.error()));
             auto apply_tun = [&]() -> std::expected<void, std::string> {
@@ -254,21 +267,23 @@ export namespace cli::run_detail {
             };
             using Hook = functional::function_ref<std::expected<void, std::string>()>;
             return publish_group_routes(listeners, snapshots, cfg, files, replace_dns_policy,
-                pending->empty() ? std::optional<Hook>{} : std::optional<Hook>{apply_tun}, health);
+                pending->empty() ? std::optional<Hook>{} : std::optional<Hook>{apply_tun}, health, std::move(runtime_mode));
         }
 
         auto publish_same_config_routes(auto const& listeners, relay::RouteSnapshots& snapshots,
             config::Config const& cfg, RouteFiles const& files, bool replace_dns_policy,
-            OutboundGroupHealth const* health) -> std::expected<void, std::string> {
+            OutboundGroupHealth const* health,
+            std::shared_ptr<rules::RuntimeRouteMode const> runtime_mode = {}) -> std::expected<void, std::string> {
             return publish_same_config_routes_with(listeners, snapshots, cfg, files, replace_dns_policy, health,
                 [&](std::size_t idx, config::TunInbound const& tun) {
                     return cli::tun_enabled::update_active_tun_route_sets(listeners[idx].server.get(), tun);
-                });
+                }, std::move(runtime_mode));
         }
 
         auto apply_same_config(TunReloadRuntime rt, std::string_view config_path, config::Config requested,
             std::span<SelectorChoice const> choices, std::string_view input,
-            std::vector<SelectorChoice>* pruned_out = nullptr) -> std::expected<bool, std::string> {
+            std::vector<SelectorChoice>* pruned_out = nullptr,
+            RuntimeRouteModeController* route_mode = nullptr) -> std::expected<bool, std::string> {
             cli::RuleFileInput rule_input(config_path);
             auto staged_remote = rt.remote_rulesets.prepare_reload(requested, input, rule_input);
             if (!staged_remote) return std::unexpected(std::move(staged_remote.error()));
@@ -288,10 +303,17 @@ export namespace cli::run_detail {
             auto const& cfg = selection ? *selection : *rt.reload_config;
             auto files = cli::load_route_files(cfg, rule_input);
             if (!files) return std::unexpected(std::move(files.error()));
+            std::optional<RuntimeRouteModeController::PreparedSync> staged_mode;
+            std::shared_ptr<rules::RuntimeRouteMode const> pub_mode;
+            if (route_mode) {
+                if (selection) { staged_mode.emplace(route_mode->prepare(cfg, true)); pub_mode = staged_mode->next_shared; }
+                else pub_mode = route_mode->shared;
+            }
             auto replacing_dns = selection && selection->dns && !selection->dns->rule_files.empty();
             auto published = publish_same_config_routes(rt.listeners, *rt.route_snapshots, cfg, *files,
-                replacing_dns, rt.group_health ? &*rt.group_health : nullptr);
+                replacing_dns, rt.group_health ? &*rt.group_health : nullptr, std::move(pub_mode));
             if (!published) return std::unexpected(std::move(published.error()));
+            if (route_mode && staged_mode) route_mode->commit(std::move(*staged_mode));
             rt.remote_rulesets.commit_reload(std::move(*staged_remote));
             bool selection_changed = selection.has_value();
             if (selection) rt.reload_config = std::move(selection);
@@ -311,7 +333,8 @@ export namespace cli::run_detail {
 
         auto apply(TunReloadRuntime rt, std::string_view config_path, config::Config requested,
             config::ReloadIdentities ids, std::span<SelectorChoice const> choices, std::string_view input = {},
-            std::vector<SelectorChoice>* pruned_out = nullptr)
+            std::vector<SelectorChoice>* pruned_out = nullptr,
+            RuntimeRouteModeController* route_mode = nullptr)
             -> std::expected<void, std::string> {
             if (!rt.reload_config || !rt.route_snapshots)
                 return std::unexpected("configuration change requires restart");
@@ -401,27 +424,26 @@ export namespace cli::run_detail {
             auto routes = cli::project_routes(next_cfg, *files);
             if (rt.group_health) routes.distribution = rt.group_health->filter_distribution(next_cfg, std::move(routes.distribution));
             auto group_tags = build_group_tag_map(next_cfg);
+            std::optional<RuntimeRouteModeController::PreparedSync> staged_mode;
+            if (route_mode) staged_mode.emplace(route_mode->prepare(next_cfg, true));
             auto next = std::make_shared<std::vector<relay::RouteSnapshot>>();
             next->reserve(rt.listeners.size());
             for (std::size_t i = 0; i < rt.listeners.size(); ++i) {
                 auto candidate = rt.listeners[i].server->compile_route_snapshot({}, routes.default_outbound,
                     next_cfg.inbounds[i].name, routes.program(next_cfg), routes.distribution);
                 if (!candidate) return std::unexpected(std::move(candidate.error()));
-                candidate->dns = dns_rule_snap;
-                candidate->dns_transports = *transports;
-                candidate->dns_runtime = dns_runtime;
-                candidate->dns_disabled = !next_cfg.dns.has_value();
-                candidate->group_tags = group_tags;
-                candidate->generation = generation;
+                if (staged_mode) candidate->matcher.set_runtime_mode(staged_mode->next_shared);
+                candidate->dns = dns_rule_snap; candidate->dns_transports = *transports; candidate->dns_runtime = dns_runtime;
+                candidate->dns_disabled = !next_cfg.dns.has_value(); candidate->group_tags = group_tags; candidate->generation = generation;
                 next->push_back(std::move(*candidate));
             }
-
             auto next_full_identity = compact_reload_identity(ids.full);
             if (auto committed = commit_route_set_updates(*pending_tun, next_cfg.inbounds.size(),
                     [&](std::size_t idx, config::TunInbound const& tun) {
                         return cli::tun_enabled::update_active_tun_route_sets(rt.listeners[idx].server.get(), tun);
                     }); !committed) return committed;
             rt.route_snapshots->store(std::move(next), std::memory_order_release);
+            if (route_mode && staged_mode) route_mode->commit(std::move(*staged_mode));
             if (candidate_messages) rt.dns_messages.replace_program(*candidate_messages);
             rt.reload_identity = std::move(next_full_identity);
             rt.reload_config = std::move(next_cfg);

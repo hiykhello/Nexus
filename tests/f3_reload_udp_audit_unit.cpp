@@ -1,0 +1,447 @@
+// Focused regression tests for Codex Pass F3 findings F3-M5, F3-M6, and F3-M7:
+// - F3-M5: Exception-safe TUN route-set rollback (in-flight throwing inbound rolled back + single outer rollback)
+// - F3-M6: Atomic RuntimeRouteMode prepare/commit & per-generation publication on live and staged TCP reload
+// - F3-M7: Borrowed UDP shutdown scheduler exception retry & safe listener retention without std::terminate
+#include <boost/capy/ex/run_async.hpp>
+#include <boost/capy/task.hpp>
+#include <boost/corosio/io_context.hpp>
+#if !defined(_WIN32)
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
+import std;
+import capy;
+import corosio;
+import cli.control;
+import cli.dns_message_runtime;
+import cli.outbounds;
+import cli.proxy_control_operations;
+import cli.proxy_dns_reload;
+import cli.proxy_group_health;
+import cli.proxy_listener;
+import cli.proxy_listener_reload;
+import cli.proxy_mode;
+import cli.proxy_run_state;
+import cli.proxy_selector_state;
+import cli.proxy_tun_reload;
+import cli.route_files;
+import cli.udp_enabled;
+import config;
+import dns.reverse;
+import functional;
+import logging;
+import logging.cli;
+import packet.tun_default_policy;
+import platform.netlink_socket;
+import platform.network_state;
+import relay;
+import rules;
+import ss_udp.inbounds;
+
+namespace {
+    int g_failures = 0;
+    auto check(bool ok, std::string_view msg) -> void {
+        if (!ok) { ++g_failures; std::cerr << "FAIL [f3-reload-udp]: " << msg << '\n'; }
+    }
+
+    struct TempDir {
+        std::filesystem::path path;
+        explicit TempDir(std::string_view stem) {
+            auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+            path = std::filesystem::temp_directory_path() / std::format("{}-{}", stem, stamp);
+            std::filesystem::remove_all(path);
+            std::filesystem::create_directories(path);
+        }
+        ~TempDir() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+    };
+
+    auto write_file(std::filesystem::path const& p, std::string_view data) -> void {
+        std::ofstream f(p, std::ios::binary | std::ios::trunc);
+        f.write(data.data(), static_cast<std::streamsize>(data.size()));
+    }
+
+    auto alloc_loopback_port(int type) -> std::uint16_t {
+        int fd = ::socket(AF_INET, type, 0);
+        if (fd < 0) return 0;
+        sockaddr_in sa{.sin_family = AF_INET, .sin_port = 0, .sin_addr = {htonl(INADDR_LOOPBACK)}};
+        socklen_t len = sizeof(sa);
+        std::uint16_t port = 0;
+        if (::bind(fd, reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) == 0 &&
+            ::getsockname(fd, reinterpret_cast<sockaddr*>(&sa), &len) == 0)
+            port = ntohs(sa.sin_port);
+        ::close(fd);
+        return port;
+    }
+
+    // F3-M5: TunLiveReload rolls back the throwing in-flight inbound AND earlier inbounds exactly once.
+    auto test_f3_m5_tun_throw_rollback(TempDir const& tmp) -> void {
+        // Verify TunDefaultPolicy compiles cleanly with custom netlink hooks.
+        struct DummyHooks : platform::netlink::NoHooks {};
+        packet::TunDefaultPolicy<DummyHooks> policy_check;
+        auto idle_stop = policy_check.stop(std::chrono::steady_clock::now() + std::chrono::seconds(1));
+        check(!idle_stop.uncertain && policy_check.drained(), "F3-M5: idle TunDefaultPolicy<Hooks> stops drained");
+
+        auto inc = tmp.path / "inc.kdl", cfg_p = tmp.path / "tun.kdl";
+        write_file(inc, "schema-version 2\nkind \"predicate\"\nrule type=\"ip-cidr\" value=\"10.10.0.0/16\"\n");
+        auto kdl = std::format(R"kdl(schema-version 1
+role "client"
+inbounds {{
+    tun "tun0" {{ interface-name "utun20"; inet4-address "198.18.20.1/24"; auto-route #true; route-address-set "inc"; }}
+    tun "tun1" {{ interface-name "utun21"; inet4-address "198.18.21.1/24"; auto-route #true; route-address-set "inc"; }}
+}}
+outbounds {{ direct; block; }}
+routing {{
+    rulesets {{ "inc" path="{}" format="kdl"; }}
+    rules udp=#true {{ - final "direct"; }}
+}})kdl", inc.string());
+        write_file(cfg_p, kdl);
+        auto cfg = config::parse_kdl(kdl);
+        check(bool(cfg), "F3-M5 parse multi-TUN config");
+        if (!cfg) return;
+
+        std::vector<cli::run_detail::Listener> listeners;
+        for (int i = 0; i < 2; ++i) {
+            auto s = relay::Server::create();
+            check(bool(s), "F3-M5 create server");
+            listeners.push_back({std::move(*s), 0, relay::Inbound::socks5});
+        }
+        relay::RouteSnapshots snapshots;
+        cli::RuleFileInput ri1(cfg_p.string());
+        auto files1 = cli::load_route_files(*cfg, ri1);
+        check(bool(files1), "F3-M5 load gen 1 files");
+        cli::run_detail::TunLiveReload tun_reload;
+        check(tun_reload.record_initial_route_sets(*cfg, *files1).has_value(), "F3-M5 record initial");
+        check(cli::run_detail::publish_group_routes(listeners, snapshots, *cfg, *files1).has_value(), "F3-M5 publish gen 1");
+
+        write_file(inc, "schema-version 2\nkind \"predicate\"\nrule type=\"ip-cidr\" value=\"10.10.0.0/16\"\nrule type=\"ip-cidr\" value=\"172.24.0.0/16\"\n");
+        cli::RuleFileInput ri2(cfg_p.string());
+        auto files2 = cli::load_route_files(*cfg, ri2);
+        check(bool(files2), "F3-M5 load gen 2 files");
+
+        // 1. Throwing AFTER partially mutating tun1 must roll back BOTH tun1 and tun0 in reverse order, then rethrow.
+        std::array<std::vector<std::string>, 2> kernel_inc{
+            std::vector<std::string>{"10.10.0.0/16"}, std::vector<std::string>{"10.10.0.0/16"}};
+        std::vector<std::string> trace;
+        bool threw = false;
+        try {
+            (void)tun_reload.publish_same_config_routes_with(listeners, snapshots, *cfg, *files2, false, nullptr,
+                [&](std::size_t idx, config::TunInbound const& tun) -> std::expected<bool, std::string> {
+                    bool const is_rollback = (tun.route_includes.size() == 1);
+                    trace.push_back(std::format("{}-{}", is_rollback ? "rb" : "ap", idx));
+                    kernel_inc[idx] = tun.route_includes;
+                    if (idx == 1 && !is_rollback) throw std::runtime_error("alloc-boom-after-kernel-mutate");
+                    return true;
+                });
+        } catch (std::runtime_error const& e) {
+            threw = std::string_view(e.what()) == "alloc-boom-after-kernel-mutate";
+        }
+        check(threw, "F3-M5: exception from apply_fn propagates cleanly");
+        check(trace == std::vector<std::string>{"ap-0", "ap-1", "rb-1", "rb-0"},
+            "F3-M5: throwing inbound tun1 AND earlier tun0 both rolled back in reverse order once");
+        check(kernel_inc[0] == std::vector<std::string>{"10.10.0.0/16"} &&
+              kernel_inc[1] == std::vector<std::string>{"10.10.0.0/16"},
+            "F3-M5: kernel routes restored on both tun0 and tun1 after throw");
+        check(snapshots.load()->front().generation == 1 &&
+              tun_reload.applied_route_sets[0].includes == std::vector<std::string>{"10.10.0.0/16"} &&
+              tun_reload.applied_route_sets[1].includes == std::vector<std::string>{"10.10.0.0/16"},
+            "F3-M5: snapshot & applied_route_sets untouched after throw rollback");
+
+        // 2. Clean unexpected error on tun1 rolls back ONLY tun0 once (never double-rolls back).
+        trace.clear();
+        auto clean_err = tun_reload.publish_same_config_routes_with(listeners, snapshots, *cfg, *files2, false, nullptr,
+            [&](std::size_t idx, config::TunInbound const& tun) -> std::expected<bool, std::string> {
+                bool const is_rollback = (tun.route_includes.size() == 1);
+                trace.push_back(std::format("{}-{}", is_rollback ? "rb" : "ap", idx));
+                if (idx == 0) { kernel_inc[0] = tun.route_includes; return true; }
+                return std::unexpected("clean-netlink-err");
+            });
+        check(!clean_err.has_value() && trace == std::vector<std::string>{"ap-0", "ap-1", "rb-0"} &&
+              kernel_inc[0] == std::vector<std::string>{"10.10.0.0/16"},
+            "F3-M5: clean unexpected on tun1 rolls back tun0 strictly once");
+    }
+
+    // F3-M6: Atomic RuntimeRouteMode prepare/commit & per-generation index isolation on live + staged TCP reload.
+    auto test_f3_m6_atomic_route_mode_reload(TempDir const& tmp) -> void {
+        auto port = alloc_loopback_port(SOCK_STREAM);
+        check(port != 0, "F3-M6 alloc loopback TCP port");
+        if (!port) return;
+
+        auto kdl1 = std::format(R"kdl(schema-version 1
+role "client"
+inbounds {{ socks5 "in0" {{ listen "127.0.0.1:{}"; authentication "none"; }}; }}
+outbounds {{
+    direct; block
+    socks5 "alpha" {{ server "127.0.0.1:19001"; }}
+    socks5 "beta" {{ server "127.0.0.1:19002"; }}
+    selector "g" {{ member "alpha"; member "beta"; selected "alpha"; }}
+}}
+routing {{ final "g"; }})kdl", port);
+
+        // Insert "gamma" before "beta" so "beta" shifts from outbound index 3 -> 4!
+        auto kdl2 = std::format(R"kdl(schema-version 1
+role "client"
+inbounds {{ socks5 "in0" {{ listen "127.0.0.1:{}"; authentication "none"; }}; }}
+outbounds {{
+    direct; block
+    socks5 "alpha" {{ server "127.0.0.1:19001"; }}
+    socks5 "gamma" {{ server "127.0.0.1:19003"; }}
+    socks5 "beta" {{ server "127.0.0.1:19002"; }}
+    selector "g" {{ member "alpha"; member "gamma"; member "beta"; selected "alpha"; }}
+}}
+routing {{ final "g"; }})kdl", port);
+
+        auto cfg1 = config::parse_kdl(kdl1);
+        auto cfg2 = config::parse_kdl(kdl2);
+        check(cfg1.has_value() && cfg2.has_value(),
+            cfg1 ? (cfg2 ? "F3-M6 parse configs" : ("F3-M6 cfg2 err: " + cfg2.error())) : ("F3-M6 cfg1 err: " + cfg1.error()));
+        if (!cfg1 || !cfg2) return;
+
+        auto idx_b1 = config::distributed_outbound_index(*cfg1, "beta");
+        auto idx_b2 = config::distributed_outbound_index(*cfg2, "beta");
+        check(idx_b1 == 3 && idx_b2 == 4, "F3-M6 outbound 'beta' shifts from index 3 -> 4");
+
+        // Part A: prepare() + publish_group_routes() + commit() keeps gen-1 and gen-2 isolated atomically.
+        {
+            cli::run_detail::RuntimeRouteModeController rm;
+            rm.sync(*cfg1);
+            cli::run_detail::ControlOperations ops;
+            std::optional<config::Config> opt_cfg1 = *cfg1;
+            std::array<std::string_view, 3> cmd{"mode", "global", "beta"};
+            auto sw = rm.handle_command(opt_cfg1, cli::ControlRole::administrator, cmd, ops);
+            check(sw.has_value() && rm.shared->mode.load() == rules::RouteMode::global &&
+                  rm.shared->global_outbound.load() == 3, "F3-M6A initial global mode -> beta (3)");
+
+            auto srv = relay::Server::create();
+            check(bool(srv) && cli::configure_outbounds(**srv, *cfg2, {}).has_value(), "F3-M6A setup server");
+            (*srv)->set_runtime_mode(rm.shared);
+            std::vector<cli::run_detail::Listener> listeners;
+            listeners.push_back(cli::run_detail::make_listener(std::move(*srv), cfg1->inbounds[0]));
+            relay::RouteSnapshots snapshots;
+            cli::RouteFiles files{};
+            check(cli::run_detail::publish_group_routes(listeners, snapshots, *cfg1, files, false, {}, nullptr, rm.shared).has_value(),
+                "F3-M6A publish gen1 snapshot");
+            auto snap1 = snapshots.load();
+            auto m1 = snap1->front().matcher.match_with_rule({.domain = "example.com", .port = 443, .network = rules::Network::tcp});
+            check(m1 && m1->outbound == 3, "F3-M6A gen1 snapshot routes global -> 3");
+
+            auto staged = rm.prepare(*cfg2, true);
+            check(staged.global_outbound == 4 && staged.next_shared->global_outbound.load() == 4 &&
+                  rm.shared->global_outbound.load() == 3, "F3-M6A prepare builds gen2 mode (4) without mutating gen1 (3)");
+            bool gen1_intact_at_publish = false;
+            auto hook = [&]() -> std::expected<void, std::string> {
+                gen1_intact_at_publish = (snapshots.load()->front().matcher.runtime_mode()->global_outbound.load() == 3);
+                return {};
+            };
+            using Hook = functional::function_ref<std::expected<void, std::string>()>;
+            check(cli::run_detail::publish_group_routes(listeners, snapshots, *cfg2, files, false, Hook{hook}, nullptr, staged.next_shared).has_value(),
+                "F3-M6A publish gen2 snapshot with staged mode");
+            rm.commit(std::move(staged));
+            auto snap2 = snapshots.load();
+            auto m2 = snap2->front().matcher.match_with_rule({.domain = "example.com", .port = 443, .network = rules::Network::tcp});
+            auto m1_after = snap1->front().matcher.match_with_rule({.domain = "example.com", .port = 443, .network = rules::Network::tcp});
+            check(gen1_intact_at_publish && m2 && m2->outbound == 4 && m1_after && m1_after->outbound == 3,
+                "F3-M6A gen2 snapshot immediately routes -> 4 while retained gen1 stays at -> 3");
+        }
+
+        // Part B: Full dispatch_reload_routes staged TCP generation swap with shifting global outbound index.
+        {
+            auto cfg_path = (tmp.path / "reload_mode.kdl").string();
+            write_file(cfg_path, kdl1);
+            logging::Runtime logs; (void)logs.start({});
+            cli::run_detail::RuntimeRouteModeController rm;
+            rm.sync(*cfg1);
+            cli::run_detail::ControlOperations ops;
+            std::optional<config::Config> running_cfg = *cfg1;
+            std::array<std::string_view, 3> cmd{"mode", "global", "beta"};
+            check(rm.handle_command(running_cfg, cli::ControlRole::administrator, cmd, ops).has_value(), "F3-M6B set global=beta");
+            auto gen1_mode = rm.shared;
+
+            auto srv = relay::Server::create();
+            check(bool(srv) && cli::configure_outbounds(**srv, *cfg1, {}).has_value(), "F3-M6B configure gen1 server");
+            auto dns_gen = std::make_unique<relay::SharedDnsGeneration>(1, 1, 0);
+            check((*srv)->bind_shared_dns(*dns_gen, 0, 0).has_value(), "F3-M6B bind dns");
+            dns_gen->seal();
+            auto snapshots = std::make_shared<relay::RouteSnapshots>();
+            (*srv)->set_runtime_mode(gen1_mode);
+            check((*srv)->set_route_snapshots(snapshots, 0), "F3-M6B set_route_snapshots");
+            auto tcp_adm = std::make_shared<relay::TcpAdmission>();
+            auto staged_p = (*srv)->stage_tcp(tcp_adm, 1, port, relay::Inbound::socks5, 1, false, std::nullopt, nullptr);
+            check(staged_p.has_value() && *staged_p == port, "F3-M6B stage gen1 TCP listener");
+            check(tcp_adm->publish(1, []() noexcept {}), "F3-M6B publish gen1 TCP admission");
+
+            std::vector<cli::run_detail::Listener> listeners;
+            listeners.push_back(cli::run_detail::make_listener(std::move(*srv), cfg1->inbounds[0]));
+            cli::RouteFiles files{};
+            check(cli::run_detail::publish_group_routes(listeners, *snapshots, *cfg1, files, false, {}, nullptr, gen1_mode).has_value(),
+                "F3-M6B publish gen1 routes");
+
+            cli::run_detail::ListenerReload lr;
+            lr.tcp_admission = tcp_adm;
+            lr.listener_grace = std::chrono::milliseconds(500);
+            cli::run_detail::TunLiveReload tlr;
+            cli::DnsMessageRuntime dns_msgs(logs);
+            std::optional<cli::RouteFiles> group_files = files;
+            std::optional<cli::run_detail::OutboundGroupHealth> group_health;
+            std::shared_ptr<relay::SnellReplayRegistry> snell_replay;
+            std::shared_ptr<platform::network::Monitor> network;
+            std::string identity, reload_source(kdl1);
+            auto sec1 = cli::outbound_secrets_fingerprint(*cfg1);
+            std::string secrets_id = sec1 ? *sec1 : std::string{};
+            std::shared_ptr<dns::ReverseCache> reverse_cache;
+            cli::run_detail::RemoteRulesetManager remote_rs;
+            cli::SelectorState sel_state;
+            std::vector<std::string> ob_names;
+            auto udp = std::make_shared<cli::ShadowsocksUdpRuntime>();
+            udp->stage_admission(nullptr, 1);
+
+            write_file(cfg_path, kdl2);
+            auto res = cli::run_detail::dispatch_reload_routes(lr, tlr,
+                {listeners, running_cfg, dns_gen, dns_msgs, snapshots, group_files, group_health,
+                 snell_replay, network, identity, logs, reverse_cache, remote_rs, rm.shared},
+                cfg_path, kdl2, *cfg2, reload_source, secrets_id, "reload-unavailable",
+                false, false, true, ob_names, rm, sel_state, udp);
+            check(res.has_value(), res ? "F3-M6B dispatch_reload_routes succeeded" : ("F3-M6B reload err: " + res.error()));
+            if (res) {
+                auto new_srv_mode = listeners[0].server->get_runtime_mode();
+                auto new_snap_mode = snapshots->load()->front().matcher.runtime_mode();
+                auto old_srv_mode = lr.retired_tcp.empty() ? nullptr : lr.retired_tcp.back()->listeners[0].server->get_runtime_mode();
+                check(new_srv_mode && new_srv_mode->global_outbound.load() == 4 && new_srv_mode->mode.load() == rules::RouteMode::global,
+                    "F3-M6B new active TCP listener carries gen2 global_outbound == 4 immediately");
+                check(new_snap_mode && new_snap_mode->global_outbound.load() == 4,
+                    "F3-M6B new RouteSnapshot carries gen2 global_outbound == 4 immediately");
+                check(old_srv_mode && old_srv_mode.get() == gen1_mode.get() && old_srv_mode->global_outbound.load() == 3,
+                    "F3-M6B retired gen1 listener retains old RuntimeRouteMode with index 3");
+                check(rm.shared.get() == new_srv_mode.get() && rm.global_outbound_name == "beta",
+                    "F3-M6B controller committed gen2 RuntimeRouteMode");
+            }
+            for (auto& l : listeners) l.server->stop();
+            for (auto& r : lr.retired_tcp) for (auto& l : r->listeners) l.server->stop();
+            logs.shutdown();
+        }
+    }
+
+    // F3-M7: Borrowed UDP shutdown retries recoverable scheduler exceptions and never terminates.
+    auto test_f3_m7_borrowed_udp_stop_exceptions() -> void {
+        // Part A: Mock scheduler throwing transient & permanent system_error on borrowed and owned drain.
+        struct MockCtx {
+            int poll_throws = 0, run_until_throws = 0, run_throws = 0;
+            int poll_calls = 0, run_until_calls = 0, run_calls = 0, drain_at = 1, ticks = 0;
+            bool poll_returns_zero = false;
+            auto restart() -> void {}
+            auto poll_one() -> std::size_t {
+                ++poll_calls;
+                if (poll_throws > 0) { --poll_throws; throw std::system_error(std::make_error_code(std::errc::io_error), "iocp-poll"); }
+                if (poll_returns_zero) return 0;
+                ++ticks; return 1;
+            }
+            auto run_one_until(std::chrono::steady_clock::time_point) -> std::size_t {
+                ++run_until_calls;
+                if (run_until_throws > 0) { --run_until_throws; throw std::system_error(std::make_error_code(std::errc::io_error), "iocp-wait"); }
+                ++ticks; return 1;
+            }
+            auto run() -> std::size_t {
+                ++run_calls;
+                if (run_throws > 0) { --run_throws; throw std::system_error(std::make_error_code(std::errc::io_error), "owned-run"); }
+                ++ticks; return 1;
+            }
+            auto run_for(std::chrono::milliseconds) -> std::size_t { ++ticks; return 1; }
+        };
+        {
+            MockCtx m{.poll_throws = 3, .drain_at = 2};
+            bool ok = relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return m.ticks >= m.drain_at; }, 16);
+            check(ok && m.poll_throws == 0 && m.ticks >= 2, "F3-M7A borrowed poll_one retries transient throws until drained");
+        }
+        {
+            MockCtx m{.run_until_throws = 3, .drain_at = 1, .poll_returns_zero = true};
+            bool ok = relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return m.ticks >= m.drain_at; }, 16);
+            check(ok && m.run_until_throws == 0 && m.ticks >= 1, "F3-M7A borrowed run_one_until retries transient throws until drained");
+        }
+        {
+            MockCtx m{.poll_throws = 100, .drain_at = 999};
+            bool ok = relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return m.ticks >= m.drain_at; }, 5);
+            check(!ok && m.poll_calls == 5, "F3-M7A permanent scheduler throws stop cleanly after max_consecutive_errors");
+        }
+        {
+            MockCtx m{.run_throws = 2, .drain_at = 1};
+            bool ok = relay::udp_runtime::drain_udp_stop_context(m, true, [&]() noexcept { return m.ticks >= m.drain_at; }, 8);
+            check(ok && m.run_throws == 0 && m.ticks >= 1, "F3-M7A owned context retries transient throws until drained");
+        }
+
+        // Part B: Real UdpInbounds on a BORROWED corosio::io_context with throwing tasks queued ahead of stop().
+        auto udp_port = alloc_loopback_port(SOCK_DGRAM);
+        check(udp_port != 0, "F3-M7B alloc loopback UDP port");
+        if (!udp_port) return;
+        ::corosio::io_context borrowed_ctx;
+        auto policy = rules::RouteProgram::compile_policy({}, 0, 2);
+        check(bool(policy), "F3-M7B compile policy");
+        if (!policy) return;
+        std::array<std::uint8_t, 16> psk{};
+        psk.fill(0x2a);
+        relay::udp_runtime::UdpInbounds inbounds(borrowed_ctx);
+        auto added = inbounds.add(psk, udp_port, *policy);
+        check(added.has_value(), added ? "F3-M7B add listener" : added.error());
+        relay::DnsRouting dns_cfg;
+        dns_cfg.servers.push_back({});
+        auto started = inbounds.start(dns_cfg);
+        check(!started, started ? ("F3-M7B start failed: " + started.message()) : "F3-M7B start on borrowed io_context");
+        if (!started) {
+            // Drive the borrowed context briefly so the UDP listener's recv & timer coroutines suspend in the kernel.
+            inbounds.poll(std::chrono::milliseconds(5));
+            struct ThrowingCoro {
+                struct promise_type {
+                    auto get_return_object() noexcept -> ThrowingCoro { return {std::coroutine_handle<promise_type>::from_promise(*this)}; }
+                    auto initial_suspend() noexcept -> std::suspend_always { return {}; }
+                    auto final_suspend() noexcept -> std::suspend_always { return {}; }
+                    auto return_void() noexcept -> void {}
+                    auto unhandled_exception() -> void { throw; }
+                };
+                std::coroutine_handle<promise_type> h;
+                ThrowingCoro(std::coroutine_handle<promise_type> handle) noexcept : h(handle) {}
+                ThrowingCoro(ThrowingCoro&& o) noexcept : h(std::exchange(o.h, {})) {}
+                ThrowingCoro& operator=(ThrowingCoro&&) = delete;
+                ~ThrowingCoro() { if (h) h.destroy(); }
+            };
+            auto make_thrower = [](int& count) -> ThrowingCoro {
+                ++count;
+                throw std::system_error(std::make_error_code(std::errc::io_error), "injected-borrowed-ctx-error");
+                co_return;
+            };
+            int thrown_count = 0;
+            std::vector<ThrowingCoro> throwers;
+            for (int i = 0; i < 4; ++i) {
+                throwers.push_back(make_thrower(thrown_count));
+                borrowed_ctx.get_executor().post(throwers.back().h);
+            }
+            // Before F3-M7, the first thrown system_error out of poll_one() broke stop()'s drain loop
+            // and destroyed the undrained BasicUdpListener, triggering std::terminate().
+            inbounds.stop();
+            check(inbounds.drained() && thrown_count == 4,
+                "F3-M7B borrowed-context stop() survived 4 scheduler throws and fully drained UDP listener");
+            // Prove the same UdpInbounds cleanly restarts and stops again afterward.
+            auto restarted = inbounds.start(dns_cfg);
+            check(!restarted, "F3-M7B clean restart after throw-resilient stop()");
+            inbounds.stop();
+            check(inbounds.drained(), "F3-M7B clean second stop()");
+        }
+    }
+}
+
+auto main() -> int {
+    try {
+        TempDir tmp("nexus-f3-reload-udp");
+        test_f3_m5_tun_throw_rollback(tmp);
+        test_f3_m6_atomic_route_mode_reload(tmp);
+        test_f3_m7_borrowed_udp_stop_exceptions();
+    } catch (std::exception const& e) {
+        std::cerr << "UNCAUGHT EXCEPTION: " << e.what() << '\n';
+        return 1;
+    }
+    if (g_failures != 0) {
+        std::cerr << "f3_reload_udp_audit_unit: FAIL (" << g_failures << " failures)\n";
+        return 1;
+    }
+    std::println("f3_reload_udp_audit_unit: ALL PASSED (F3-M5 + F3-M6 + F3-M7)");
+    return 0;
+}

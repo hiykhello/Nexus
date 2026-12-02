@@ -107,7 +107,8 @@ namespace relay {
                 if (active_routing && std::ranges::any_of(active_routing->servers, &DnsServer::proxy_detour))
                     return true;
             }
-            if (auto const& runtime=srv->get_runtime_mode()) {
+            auto const& runtime=snapshot->matcher.runtime_mode() ? snapshot->matcher.runtime_mode() : srv->get_runtime_mode();
+            if (runtime) {
                 auto mode=runtime->mode.load(std::memory_order_acquire);
                 if (mode==rules::RouteMode::global)
                     return matches_outbound(runtime->global_outbound.load(std::memory_order_acquire));

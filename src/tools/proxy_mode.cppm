@@ -67,13 +67,37 @@ export namespace cli::run_detail {
             return {0, cfg.direct_outbound_name};
         }
 
-        auto sync(config::Config const& cfg) -> void {
+        struct PreparedSync {
+            std::shared_ptr<rules::RuntimeRouteMode> next_shared;
+            std::size_t global_outbound = 0;
+            std::string global_outbound_name;
+            bool clear_explicit = false;
+        };
+
+        [[nodiscard]] auto prepare(config::Config const& cfg, bool new_generation = true) const -> PreparedSync {
             auto [idx, name] = resolve_global(cfg, explicit_global_outbound_);
-            if (!explicit_global_outbound_.empty() && name != explicit_global_outbound_)
-                explicit_global_outbound_.clear();
-            shared->global_outbound.store(idx, std::memory_order_release);
-            global_outbound_name = std::move(name);
+            bool const clear_exp = !explicit_global_outbound_.empty() && name != explicit_global_outbound_;
+            std::shared_ptr<rules::RuntimeRouteMode> next_shared;
+            if (new_generation) {
+                next_shared = std::make_shared<rules::RuntimeRouteMode>();
+                next_shared->mode.store(shared->mode.load(std::memory_order_acquire), std::memory_order_relaxed);
+                next_shared->global_outbound.store(idx, std::memory_order_relaxed);
+            }
+            return {std::move(next_shared), idx, std::move(name), clear_exp};
         }
+
+        auto commit(PreparedSync&& staged) noexcept -> void {
+            if (staged.clear_explicit) explicit_global_outbound_.clear();
+            global_outbound_name = std::move(staged.global_outbound_name);
+            if (staged.next_shared) {
+                staged.next_shared->mode.store(shared->mode.load(std::memory_order_acquire), std::memory_order_release);
+                shared = std::move(staged.next_shared);
+            } else {
+                shared->global_outbound.store(staged.global_outbound, std::memory_order_release);
+            }
+        }
+
+        auto sync(config::Config const& cfg) -> void { commit(prepare(cfg, false)); }
         auto sync(std::optional<config::Config> const& running) -> void { if (running) sync(*running); }
 
         auto attach(auto const& listeners) const -> void {

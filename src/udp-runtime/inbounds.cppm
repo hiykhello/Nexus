@@ -107,6 +107,67 @@ export namespace relay::udp_runtime {
         return udp_io::endpoint(udp_io::ipv4_address(bytes), port);
     }
 
+    // Drain a context until all_drained() holds, retrying recoverable scheduler
+    // exceptions (e.g., Windows IOCP system_error or borrowed-context handler
+    // throws) while bounding consecutive zero-progress failures.
+    template<class Context, class Pred>
+    inline auto drain_udp_stop_context(Context& context, bool owned, Pred&& all_drained,
+        std::size_t max_consecutive_errors = 64) noexcept -> bool {
+        std::size_t consecutive_errors = 0;
+        auto backoff = [&]() noexcept {
+            if (++consecutive_errors >= max_consecutive_errors) return false;
+            try { std::this_thread::sleep_for(std::chrono::milliseconds(1)); } catch (...) {}
+            return true;
+        };
+        while (!all_drained()) {
+            if (owned) {
+                try {
+                    context.restart();
+                    auto ran = context.run();
+                    if (ran) consecutive_errors = 0;
+                    if (!all_drained() && !ran) {
+                        context.restart();
+                        if (context.run_for(std::chrono::milliseconds(5))) consecutive_errors = 0;
+                    }
+                } catch (...) {
+                    if (!backoff()) return false;
+                }
+            } else {
+                std::size_t polled = 0;
+                bool threw = false;
+                try { context.restart(); } catch (...) {
+                    if (!backoff()) return false;
+                    continue;
+                }
+                auto const poll_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
+                while (!all_drained() && polled < 64 && std::chrono::steady_clock::now() < poll_until) {
+                    try {
+                        if (!context.poll_one()) break;
+                        ++polled;
+                        consecutive_errors = 0;
+                    } catch (...) {
+                        threw = true;
+                        if (++consecutive_errors >= max_consecutive_errors) return false;
+                        try { context.restart(); } catch (...) {}
+                    }
+                }
+                if (!all_drained() && polled == 0) {
+                    if (threw) {
+                        try { std::this_thread::sleep_for(std::chrono::milliseconds(1)); } catch (...) {}
+                        continue;
+                    }
+                    try {
+                        if (context.run_one_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(5)))
+                            consecutive_errors = 0;
+                    } catch (...) {
+                        if (!backoff()) return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
     // Setup selects the cache and query owner at compile time. It must retain
     // all borrowed objects until stop_end(), after listeners and tasks drain.
     template<class Setup>
@@ -323,7 +384,8 @@ export namespace relay::udp_runtime {
             return add_dynamic_base(primary, udp_io::endpoint(udp_io::ipv4_address::loopback(), port), policy, traffic, std::move(users));
         }
         [[nodiscard]] auto start(DnsRouting const& routing) -> std::error_code {
-            if (setup_.active()) return std::make_error_code(std::errc::operation_in_progress);
+            if (setup_.active() || !listeners_.empty() || !dynamic_active_.empty() || !retired_dynamic_.empty())
+                return std::make_error_code(std::errc::operation_in_progress);
             auto config=detail::udp_dns_config(routing);
             if (!config) return config.error();
             auto unused=udp_io::endpoint(udp_io::ipv4_address::loopback(),0);
@@ -360,6 +422,12 @@ export namespace relay::udp_runtime {
                 std::ranges::all_of(dynamic_active_,[](auto const& item) {return item.listener->idle();});
         }
         [[nodiscard]] auto empty() const noexcept -> bool { return groups_.empty() && dynamic_bases_.empty(); }
+        [[nodiscard]] auto drained() const noexcept -> bool {
+            return setup_.drained() &&
+                std::ranges::all_of(listeners_,[](auto const& l){return l->drained();}) &&
+                std::ranges::all_of(dynamic_active_,[](auto const& a){return a.listener->drained();}) &&
+                std::ranges::all_of(retired_dynamic_,[](auto const& r){return r.first->drained();});
+        }
         auto stop() noexcept -> void {
             started_dns_config_.reset();
             for (auto& listener:listeners_) listener->stop();
@@ -371,36 +439,18 @@ export namespace relay::udp_runtime {
                 dns::stop_https_queries(context_);
                 dns::stop_quic_queries(context_);
             }
-            auto all_drained = [&] {
-                return setup_.drained() &&
-                    std::ranges::all_of(listeners_,[](auto const& l){return l->drained();}) &&
-                    std::ranges::all_of(dynamic_active_,[](auto const& a){return a.listener->drained();}) &&
-                    std::ranges::all_of(retired_dynamic_,[](auto const& r){return r.first->drained();});
-            };
             if (!listeners_.empty() || !dynamic_active_.empty() || !retired_dynamic_.empty() || !setup_.drained()) {
-                while (!all_drained()) {
-                    try {
-                        if (owned_context_) {
-                            context_.restart();
-                            if (!context_.run() && !all_drained()) (void)context_.run_for(std::chrono::milliseconds(5));
-                        } else {
-                            context_.restart();
-                            std::size_t polled = 0;
-                            auto const poll_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
-                            while (!all_drained() && polled < 64 && std::chrono::steady_clock::now() < poll_until) {
-                                if (!context_.poll_one()) break;
-                                ++polled;
-                            }
-                            if (!all_drained() && polled == 0) (void)context_.run_one_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(5));
-                        }
-                    } catch (...) { break; }
+                (void)drain_udp_stop_context(context_, bool(owned_context_), [&]() noexcept { return drained(); });
+            }
+            std::erase_if(dynamic_active_, [](auto const& item) noexcept { return item.listener->drained(); });
+            std::erase_if(retired_dynamic_, [](auto const& item) noexcept { return item.first->drained(); });
+            std::erase_if(listeners_, [](auto const& l) noexcept { return l->drained(); });
+            if (listeners_.empty() && dynamic_active_.empty() && retired_dynamic_.empty() && setup_.drained()) {
+                setup_.stop_end();
+                if (owned_context_) {
+                    try { context_.restart(); (void)context_.run(); } catch (...) {}
                 }
             }
-            dynamic_active_.clear();
-            retired_dynamic_.clear();
-            listeners_.clear();
-            setup_.stop_end();
-            if (owned_context_) {context_.restart(); (void)context_.run();}
         }
     };
     using UdpInbounds=BasicUdpInbounds<DefaultCacheSetup>;

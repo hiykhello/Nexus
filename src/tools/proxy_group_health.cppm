@@ -2,6 +2,7 @@
 export module cli.proxy_group_health;
 import std;
 import cli.dns_transports;
+import cli.proxy_mode;
 export import cli.proxy_selector_state;
 import cli.route_files;
 import config;
@@ -437,7 +438,8 @@ export namespace cli::run_detail {
     inline auto publish_group_routes(auto const& listeners, relay::RouteSnapshots& snapshots,
         config::Config const& config, RouteFiles const& files, bool replace_dns_policy = false,
         std::optional<functional::function_ref<std::expected<void, std::string>()>> before_publish = {},
-        OutboundGroupHealth const* health = nullptr)
+        OutboundGroupHealth const* health = nullptr,
+        std::shared_ptr<rules::RuntimeRouteMode const> runtime_mode = {})
         -> std::expected<void, std::string> {
         auto routes = project_routes(config, files);
         if (health) routes.distribution = health->filter_distribution(config, std::move(routes.distribution));
@@ -460,6 +462,7 @@ export namespace cli::run_detail {
             auto candidate = listeners[index].server->compile_route_snapshot({}, routes.default_outbound,
                 config.inbounds[index].name, routes.program(config), routes.distribution);
             if (!candidate) return std::unexpected(std::move(candidate.error()));
+            if (runtime_mode) candidate->matcher.set_runtime_mode(runtime_mode);
             candidate->dns = dns; candidate->dns_transports = *transports; candidate->dns_runtime = dns_runtime;
             candidate->dns_disabled = dns_disabled; candidate->group_tags = group_tags; candidate->generation = generation;
             next->push_back(std::move(*candidate));
@@ -471,19 +474,23 @@ export namespace cli::run_detail {
 
     inline auto apply_group_health_selection(auto const& listeners, relay::RouteSnapshots& snapshots,
         config::Config& running, RouteFiles const& files, OutboundGroupHealth const& health,
-        OutboundGroupHealth::Selection const& picked) -> std::expected<void, std::string> {
+        OutboundGroupHealth::Selection const& picked, RuntimeRouteModeController* route_mode = nullptr)
+        -> std::expected<void, std::string> {
         if (picked.balance_changed) {
-            auto ok = publish_group_routes(listeners, snapshots, running, files, false, {}, &health);
+            auto rm = route_mode ? std::shared_ptr<rules::RuntimeRouteMode const>(route_mode->shared) : std::shared_ptr<rules::RuntimeRouteMode const>{};
+            auto ok = publish_group_routes(listeners, snapshots, running, files, false, {}, &health, std::move(rm));
             if (ok) (void)interrupt_balance_demoted(listeners, running, picked.group, picked.demoted_members);
             return ok;
         }
-        auto prev = running;
-        auto requested = running;
+        auto prev = running, requested = running;
         requested.selectors[picked.group].selected = picked.member;
         auto next = config::reselect_outbounds(running, requested);
         if (!next) return std::unexpected(std::move(next.error()));
-        auto ok = publish_group_routes(listeners, snapshots, *next, files, false, {}, &health);
-        if (ok) { running = std::move(*next); (void)interrupt_group_sessions(listeners, prev, running, picked.group); }
+        std::optional<RuntimeRouteModeController::PreparedSync> staged_mode;
+        if (route_mode) staged_mode.emplace(route_mode->prepare(*next, true));
+        auto rm = staged_mode ? std::shared_ptr<rules::RuntimeRouteMode const>(staged_mode->next_shared) : std::shared_ptr<rules::RuntimeRouteMode const>{};
+        auto ok = publish_group_routes(listeners, snapshots, *next, files, false, {}, &health, std::move(rm));
+        if (ok) { if (route_mode && staged_mode) route_mode->commit(std::move(*staged_mode)); running = std::move(*next); (void)interrupt_group_sessions(listeners, prev, running, picked.group); }
         return ok;
     }
 }

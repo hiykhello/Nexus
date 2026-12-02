@@ -282,7 +282,9 @@ namespace relay {
         session.splice_pipe_pool=splice_pipes ? &splice_pipe_pool : nullptr;
         session.splice_max_idle_pipes=splice_max_idle_pipes;
         session.traffic.registry_=traffic.get();
-        session.route_snapshot=snapshot ? std::move(snapshot) : current_route_snapshot(); session.runtime_mode=runtime_mode.get();
+        session.route_snapshot=snapshot ? std::move(snapshot) : current_route_snapshot();
+        session.runtime_mode=(session.route_snapshot && session.route_snapshot->matcher.runtime_mode())
+            ? session.route_snapshot->matcher.runtime_mode().get() : runtime_mode.get();
         if(session.route_snapshot) {
             auto const& snap=*session.route_snapshot;
 #ifdef NEXUS_ENABLE_FAKEIP
