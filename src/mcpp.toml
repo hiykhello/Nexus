@@ -69,12 +69,18 @@ stream-framing = { sources = ["net/framed_stream.cppm"] }
 datagram-driver = { sources = ["net/datagram_driver.cppm"] }
 packet-stream-socket = { sources = ["net/packet_stream_socket.cppm", "net/unified_datagram.cppm"] }
 tailscale-policy = { sources = ["tailscale/packet_filter.cppm", "tailscale/packet_filter.cpp"] }
-tailscale-map-projection = { implies = ["tailscale-control", "tailscale-policy"], sources = ["tailscale/snapshot.cppm", "tailscale/magic_dns.cppm", "tailscale/magic_dns.cpp", "tailscale/map_session.cppm", "tailscale/control_application.cppm"] }
+tailscale-map-projection = { implies = ["tailscale-control", "tailscale-policy"], sources = [
+    "tailscale/snapshot.cppm", "tailscale/magic_dns.cppm", "tailscale/magic_dns.cpp",
+    "tailscale/derp_selector.cppm", "tailscale/derp_map_parse.cpp", "tailscale/derp_selector.cpp",
+    "tailscale/map_session.cppm", "tailscale/dns_transport.cppm", "tailscale/dns_transport.cpp",
+    "tailscale/cert_client.cppm", "tailscale/cert_client.cpp", "tailscale/control_application.cppm",
+] }
 tailscale-wireguard-tun = { implies = ["tailscale-map-projection", "wireguard-tun"], sources = ["tailscale/discovery.cppm", "tailscale/wireguard_routes.cppm", "tailscale/netlink_worker.cppm", "tailscale/multi_worker.cppm", "tailscale/wireguard_tun.cppm", "tailscale/wireguard_tun.cpp", "tailscale/derp_connection.cppm"] }
 tailscale-control = { implies = ["tailscale", "tls", "http2", "stream-framing"], sources = [
     "tailscale/control_http.cppm", "tailscale/control_messages.cppm", "tailscale/control_messages.cpp",
     "tailscale/control_record_codec.cppm", "tailscale/control_stream.cppm",
     "tailscale/control_early.cppm", "tailscale/control_early.cpp", "tailscale/control_connection.cppm",
+    "tailscale/control_key_fetch.cppm", "tailscale/control_key_fetch.cpp",
 ] }
 quic-core = { sources = ["quic/varint.cppm"] }
 quic-crypto = { implies = ["quic-core"], sources = ["quic/packet_keys.cppm", "quic/packet_keys.cpp"] }

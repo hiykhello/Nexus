@@ -8,6 +8,7 @@ export namespace tailscale::magic_dns {
 
     enum class QueryType : std::uint16_t {
         a = 1,
+        ptr = 12,
         aaaa = 28,
         any = 255,
     };
@@ -20,6 +21,13 @@ export namespace tailscale::magic_dns {
         auto operator==(ResolverEndpoint const&) const -> bool = default;
     };
 
+    struct ExtraRecord {
+        std::string name;
+        std::string type;
+        std::string value;
+        auto operator==(ExtraRecord const&) const -> bool = default;
+    };
+
     struct DnsConfig {
         bool proxied = false;
         std::string magic_dns_suffix;
@@ -27,6 +35,8 @@ export namespace tailscale::magic_dns {
         std::vector<ResolverEndpoint> resolvers;
         std::vector<ResolverEndpoint> fallback_resolvers;
         std::unordered_map<std::string, std::vector<ResolverEndpoint>> split_routes;
+        std::vector<std::string> cert_domains;
+        std::vector<ExtraRecord> extra_records;
     };
 
     struct HostRecord {
@@ -60,6 +70,10 @@ export namespace tailscale::magic_dns {
 
     // Normalize a DNS name to lowercase without trailing dot.
     [[nodiscard]] auto normalize_name(std::string_view name) -> std::string;
+
+    // Resolve Tailscale 4via6 MagicDNS host (<a-b-c-d>-via-<siteID>) to its IPv6 address.
+    [[nodiscard]] auto lookup_via_host(std::string_view norm, std::string_view suffix) noexcept
+        -> std::optional<std::array<std::uint8_t, 16>>;
 
     // Thread-safe MagicDNS resolver and split-DNS router suitable for concurrent
     // multi-worker DNS queries while Tailscale control updates Map snapshots.

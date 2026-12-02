@@ -1,0 +1,182 @@
+export module tailscale.derp_selector;
+import std;
+import tailscale.control_messages;
+import tailscale.snapshot;
+
+export namespace tailscale::derp_selector {
+    using Clock = std::chrono::steady_clock;
+
+    inline constexpr std::uint16_t default_derp_port = 443;
+    inline constexpr std::int32_t default_stun_port = 3478;
+    inline constexpr std::size_t max_regions = 64;
+    inline constexpr std::size_t max_nodes_per_region = 16;
+    inline constexpr std::size_t max_total_nodes = 256;
+
+    struct DerpNodeSpec {
+        std::string name;
+        std::uint16_t region_id = 0;
+        std::string host_name;
+        std::string cert_name;
+        std::string ipv4;
+        std::string ipv6;
+        std::uint16_t derp_port = default_derp_port;
+        std::int32_t stun_port = default_stun_port; // -1 disables STUN
+        bool stun_only = false;
+        bool insecure_for_tests = false;
+        bool can_port_80 = false;
+        std::string stun_test_ip;
+
+        [[nodiscard]] auto can_derp() const noexcept -> bool { return !stun_only; }
+        [[nodiscard]] auto stun_enabled() const noexcept -> bool { return stun_port > 0 && stun_port <= 65535; }
+        [[nodiscard]] auto pinned_cert_sha256() const noexcept -> std::optional<std::string_view>;
+        [[nodiscard]] auto effective_tls_server_name() const noexcept -> std::string_view;
+        auto operator==(DerpNodeSpec const&) const -> bool = default;
+    };
+
+    struct DerpRegionSpec {
+        std::uint16_t region_id = 0;
+        std::string region_code;
+        std::string region_name;
+        bool avoid = false;
+        bool no_measure_no_home = false;
+        std::vector<DerpNodeSpec> nodes;
+
+        [[nodiscard]] auto can_serve_derp(bool allow_insecure_for_tests = false) const noexcept -> bool;
+        [[nodiscard]] auto can_serve_home(bool allow_insecure_for_tests = false) const noexcept -> bool;
+        auto operator==(DerpRegionSpec const&) const -> bool = default;
+    };
+
+    struct DerpMap {
+        bool omit_default_regions = false;
+        std::unordered_map<std::uint16_t, double> region_scores;
+        std::map<std::uint16_t, DerpRegionSpec> regions;
+
+        [[nodiscard]] auto score_for(std::uint16_t region_id) const noexcept -> double;
+        auto operator==(DerpMap const&) const -> bool = default;
+    };
+
+    struct DerpTarget {
+        std::uint16_t region_id = 0;
+        std::string region_code;
+        std::string node_name;
+        std::string host_name;
+        std::string authority;
+        std::string tls_server_name;
+        std::optional<std::string> tls_cert_sha256;
+        std::uint16_t port = default_derp_port;
+        std::optional<std::string> ipv4;
+        std::optional<std::string> ipv6;
+        bool ipv4_disabled = false;
+        bool ipv6_disabled = false;
+        bool insecure_for_tests = false;
+        std::optional<std::chrono::microseconds> measured_rtt;
+        double effective_score_us = 0.0;
+
+        auto operator==(DerpTarget const&) const -> bool = default;
+    };
+
+    struct StunProbeTarget {
+        std::uint16_t region_id = 0;
+        std::string node_name;
+        std::string host_name;
+        std::optional<std::string> ipv4;
+        std::optional<std::string> ipv6;
+        std::uint16_t stun_port = static_cast<std::uint16_t>(default_stun_port);
+
+        auto operator==(StunProbeTarget const&) const -> bool = default;
+    };
+
+    struct SelectorOptions {
+        std::uint16_t preferred_home_region = 0;
+        double home_hysteresis_ratio = 0.85;
+        std::chrono::seconds failure_cooldown = std::chrono::seconds(30);
+        std::chrono::seconds probe_ttl = std::chrono::seconds(120);
+        bool allow_insecure_for_tests = false;
+    };
+
+    // Incrementally applies a MapResponse DERPMap JSON field onto target:
+    // - Missing / null DERPMap leaves target unchanged (returns false).
+    // - Present HomeParams updates region_scores (empty RegionScore resets all to 1.0).
+    // - Missing / null Regions preserves existing regions; present Regions replaces them.
+    // Returns true when target was modified.
+    [[nodiscard]] auto apply_derp_map_delta(DerpMap& target, control_messages::JsonField field) noexcept
+        -> std::expected<bool, control_messages::Failure>;
+
+    // Parses a standalone DERPMap JSON field into a fresh DerpMap (std::nullopt if missing/null).
+    [[nodiscard]] auto parse_derp_map(control_messages::JsonField field) noexcept
+        -> std::expected<std::optional<DerpMap>, control_messages::Failure>;
+
+    // Thread-safe dynamic DERPMap relay selector supporting RTT ranking, home_derp
+    // hysteresis, hot MapResponse delta updates, and automatic failover without static pins.
+    class DerpMapSelector {
+        struct NodeHealth {
+            std::optional<std::chrono::microseconds> rtt;
+            Clock::time_point rtt_updated{};
+            Clock::time_point failed_until{};
+            std::uint32_t consecutive_failures = 0;
+        };
+
+        mutable std::mutex mutex_;
+        SelectorOptions options_;
+        DerpMap map_;
+        std::map<std::pair<std::uint16_t, std::string>, NodeHealth> health_;
+        std::uint16_t current_home_ = 0;
+        std::uint64_t generation_ = 0;
+
+        [[nodiscard]] auto node_key(DerpNodeSpec const& node) const -> std::pair<std::uint16_t, std::string>;
+        [[nodiscard]] auto node_usable(DerpNodeSpec const& node) const noexcept -> bool;
+        [[nodiscard]] auto build_target(DerpRegionSpec const& region, DerpNodeSpec const& node,
+                                        Clock::time_point now) const -> std::optional<DerpTarget>;
+        [[nodiscard]] auto best_node_in_region(DerpRegionSpec const& region, Clock::time_point now,
+                                               bool& healthy_out) const -> std::optional<DerpTarget>;
+        [[nodiscard]] auto rank_locked(Clock::time_point now) const -> std::vector<DerpTarget>;
+        auto reconcile_health_locked(DerpMap const& previous) -> void;
+
+    public:
+        explicit DerpMapSelector(SelectorOptions options = {}) : options_(options) {
+            current_home_ = options_.preferred_home_region;
+        }
+
+        auto set_options(SelectorOptions options) -> void;
+        [[nodiscard]] auto options() const -> SelectorOptions;
+        auto set_preferred_home(std::uint16_t region_id) -> void;
+
+        // Apply a MapResponse DERPMap JSON delta; optionally pass Self.HomeDERP hint.
+        [[nodiscard]] auto apply_map_json(control_messages::JsonField derp_map_field,
+                                          std::uint16_t self_home_derp = 0) noexcept
+            -> std::expected<bool, control_messages::Failure>;
+
+        // Replace current DERPMap snapshot directly (e.g. synced from map_session::State).
+        auto apply_map(DerpMap map, std::uint16_t self_home_derp = 0) -> bool;
+
+        auto clear() noexcept -> void;
+
+        auto record_probe_rtt(std::uint16_t region_id, std::string_view node_name,
+                              std::chrono::microseconds rtt, Clock::time_point now = Clock::now()) -> void;
+        auto record_region_rtt(std::uint16_t region_id, std::chrono::microseconds rtt,
+                               Clock::time_point now = Clock::now()) -> void;
+        auto record_failure(std::uint16_t region_id, std::string_view node_name,
+                            Clock::time_point now = Clock::now()) -> void;
+        auto record_success(std::uint16_t region_id, std::string_view node_name,
+                            Clock::time_point now = Clock::now()) -> void;
+
+        // Returns STUN probe targets across measurable regions (first 2 STUN nodes/region).
+        [[nodiscard]] auto probe_targets() const -> std::vector<StunProbeTarget>;
+
+        // Returns ranked live DERP targets for home selection and failover.
+        [[nodiscard]] auto ranked_targets(Clock::time_point now = Clock::now()) const -> std::vector<DerpTarget>;
+
+        // Selects the best live home DERP connection target (updating hysteresis anchor).
+        [[nodiscard]] auto select_home(Clock::time_point now = Clock::now()) -> std::optional<DerpTarget>;
+
+        // Selects the best live connection target for a specific peer's HomeDERP region
+        // (permits Avoid / NoMeasureNoHome regions per Tailscale peer relay semantics).
+        [[nodiscard]] auto select_for_region(std::uint16_t region_id,
+                                             Clock::time_point now = Clock::now()) const -> std::optional<DerpTarget>;
+
+        [[nodiscard]] auto home_region(Clock::time_point now = Clock::now()) const -> std::uint16_t;
+        [[nodiscard]] auto generation() const noexcept -> std::uint64_t;
+        [[nodiscard]] auto empty() const noexcept -> bool;
+        [[nodiscard]] auto snapshot() const -> DerpMap;
+    };
+}

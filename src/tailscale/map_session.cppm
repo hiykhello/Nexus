@@ -5,9 +5,10 @@ import tailscale.control_http;
 import tailscale.snapshot;
 import tailscale.packet_filter;
 import tailscale.magic_dns;
+import tailscale.derp_selector;
 
 export namespace tailscale::map_session {
-    namespace cm=control_messages;namespace ch=control_http;namespace sn=snapshot;namespace pf=packet_filter;namespace md=magic_dns;
+    namespace cm=control_messages;namespace ch=control_http;namespace sn=snapshot;namespace pf=packet_filter;namespace md=magic_dns;namespace ds=derp_selector;
     enum class Error { state,frame,parse,snapshot,policy,exhausted };
     struct Result {std::size_t consumed=0;std::optional<Error> error;};
 
@@ -20,14 +21,25 @@ export namespace tailscale::map_session {
         sn::Snapshot snapshot_;
         pf::Filter filter_;
         cm::DerpNodes derp_;
+        std::optional<ds::DerpMap> derp_map_;
         std::optional<md::DnsConfig> dns_;
+        std::vector<std::string> cert_domains_;
         std::uint64_t revision_=0;
         friend class Session;
+        auto rebuild_cert_domains() -> void {
+            cert_domains_.clear();
+            auto add = [&](std::string const& d) {
+                if (!d.empty() && std::ranges::find(cert_domains_, d) == cert_domains_.end())
+                    cert_domains_.push_back(d);
+            };
+            if (dns_) for (auto const& d : dns_->cert_domains) add(d);
+            if (auto const* s = snapshot_.self()) for (auto const& d : s->cert_domains) add(d);
+        }
         auto begin(cm::DecodeOrigin const& origin) noexcept -> bool {
             if(!snapshot_.begin(origin))return false;
-            filter_.clear();derp_.clear();dns_.reset();revision_=0;return true;
+            filter_.clear();derp_.clear();derp_map_.reset();dns_.reset();cert_domains_.clear();revision_=0;return true;
         }
-        auto revoke() noexcept -> void {snapshot_.stop();filter_.clear();derp_.clear();dns_.reset();revision_=0;}
+        auto revoke() noexcept -> void {snapshot_.stop();filter_.clear();derp_.clear();derp_map_.reset();dns_.reset();cert_domains_.clear();revision_=0;}
     public:
         State()=default;
         State(State const&)=delete;
@@ -38,6 +50,19 @@ export namespace tailscale::map_session {
         auto revision() const noexcept -> std::uint64_t {return ready() ? revision_ : 0;}
         auto derp_nodes() const noexcept -> std::span<cm::DerpNode const> {
             return ready() ? std::span<cm::DerpNode const>(derp_) : std::span<cm::DerpNode const>{};
+        }
+        auto derp_map() const noexcept -> ds::DerpMap const* {
+            return ready() && derp_map_ ? &*derp_map_ : nullptr;
+        }
+        auto sync_derp_selector(ds::DerpMapSelector& selector) const -> bool {
+            if (!ready() || !derp_map_) { selector.clear(); return false; }
+            std::uint16_t home = 0;
+            if (auto const* s = self(); s && s->home_derp > 0 && s->home_derp <= 65535)
+                home = static_cast<std::uint16_t>(s->home_derp);
+            return selector.apply_map(*derp_map_, home);
+        }
+        auto cert_domains() const noexcept -> std::span<std::string const> {
+            return ready() ? std::span<std::string const>(cert_domains_) : std::span<std::string const>{};
         }
         auto dns_config() const noexcept -> md::DnsConfig const* {
             return ready() && dns_ ? &*dns_ : nullptr;
@@ -100,7 +125,14 @@ export namespace tailscale::map_session {
                     auto relays=cm::derp_nodes(view->derp_map);
                     if(!relays)return fail(Error::parse,total);
                     if(*relays)state_.derp_=std::move(**relays);
+                    if(view->derp_map.presence==cm::Presence::value) {
+                        ds::DerpMap next_map = state_.derp_map_.value_or(ds::DerpMap{});
+                        auto applied_map = ds::apply_derp_map_delta(next_map, view->derp_map);
+                        if(!applied_map)return fail(Error::parse,total);
+                        state_.derp_map_ = std::move(next_map);
+                    }
                     if(!md::apply_dns_delta(state_.dns_,view->dns_config,view->domain))return fail(Error::parse,total);
+                    state_.rebuild_cert_domains();
                     if (!view->keep_alive) state_.revision_=ordinal_;
                     candidate_.clear();if(!decoder_.consume())return fail(Error::frame,total);
                 } else if(!part.consumed)return fail(Error::frame,total);

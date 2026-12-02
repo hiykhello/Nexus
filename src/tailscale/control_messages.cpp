@@ -12,7 +12,7 @@ namespace tailscale::control_messages {
         struct RegisterJson {Raw User,Login,NodeKeyExpired,MachineAuthorized,AuthURL,NodeKeySignature,Error;};
         struct NodeJson {
             Raw ID,StableID,Name,User,Key,KeyExpiry,Machine,DiscoKey,Addresses,AllowedIPs,Endpoints,HomeDERP;
-            Raw Hostinfo,Created,Cap,Tags,PrimaryRoutes,LastSeen,Online,MachineAuthorized,Expired;
+            Raw Hostinfo,Created,Cap,Tags,PrimaryRoutes,LastSeen,Online,MachineAuthorized,Expired,CertDomains;
             Raw KeySignature,Capabilities,CapMap,UnsignedPeerAPIOnly,SelfNodeV4MasqAddrForThisPeer,SelfNodeV6MasqAddrForThisPeer;
         };
         struct MapJson {
@@ -183,7 +183,15 @@ namespace tailscale::control_messages {
             result.not_after = *expiration;
             if (field(wire.Machine).presence==Presence::value) {auto machine=public_key<control::MachinePublic>(wire.Machine,"mkey:");if (!machine) return std::unexpected(machine.error());}
             if (field(wire.HomeDERP).presence==Presence::value && (!read(result.home_derp,wire.HomeDERP.str) || result.home_derp<0 || result.home_derp>65535)) return failure(Error::schema);
-            result.original_node=field(raw);result.name=field(wire.Name);result.stable_id=field(wire.StableID);result.key_expiry=field(wire.KeyExpiry);result.disco_key=field(wire.DiscoKey);result.tags=field(wire.Tags);
+            if (field(wire.CertDomains).presence==Presence::value) {
+                containers::inplace_vector<Raw,16> certs;
+                if (!read(certs,wire.CertDomains.str)) return failure(Error::schema);
+                for (std::size_t i=0;i<certs.size();++i) {
+                    auto d=string(certs[i],253);if (!d || d->empty()) return failure(Error::schema);
+                    for (std::size_t j=0;j<i;++j) if (certs[i].str==certs[j].str) return failure(Error::duplicate);
+                }
+            }
+            result.original_node=field(raw);result.name=field(wire.Name);result.stable_id=field(wire.StableID);result.key_expiry=field(wire.KeyExpiry);result.disco_key=field(wire.DiscoKey);result.tags=field(wire.Tags);result.cert_domains=field(wire.CertDomains);
             if (auto parsed=list(wire.Addresses,result.addresses,prefix);!parsed) return std::unexpected(parsed.error());
             result.allowed_ips_presence=field(wire.AllowedIPs).presence;
             if (result.allowed_ips_presence==Presence::value) {if (auto parsed=list(wire.AllowedIPs,result.allowed_ips,prefix);!parsed) return std::unexpected(parsed.error());}

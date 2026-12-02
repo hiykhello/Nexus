@@ -1309,6 +1309,16 @@ kind = "bin"
 main = "../tailscale_map_policy_network.cpp"
 required_features = ["tailscale-map-projection"]
 
+[targets.tailscale-bootstrap-unit]
+kind = "bin"
+main = "../tailscale_bootstrap_unit.cpp"
+required_features = ["tailscale-map-projection"]
+
+[targets.tailscale-dns-cert-unit]
+kind = "bin"
+main = "../tailscale_dns_cert_unit.cpp"
+required_features = ["tailscale-map-projection"]
+
 [targets.snell-client-reuse-fixture]
 kind = "bin"
 main = "../snell_client_reuse_fixture.cpp"

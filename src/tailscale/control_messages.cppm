@@ -62,7 +62,7 @@ export namespace tailscale::control_messages {
     struct PeerCandidate {
         std::int64_t id=0,home_derp=0;
         control::NodePublic key;
-        JsonField original_node,name,stable_id,key_expiry,disco_key,tags;
+        JsonField original_node,name,stable_id,key_expiry,disco_key,tags,cert_domains;
         containers::inplace_vector<Prefix,max_prefixes> addresses,allowed_ips;
         containers::inplace_vector<Endpoint,max_endpoints> endpoints;
         Presence allowed_ips_presence=Presence::missing;

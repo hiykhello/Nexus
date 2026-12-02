@@ -21,12 +21,13 @@ export namespace tailscale::derp {
 
         Connector connector_;
         std::optional<TlsStream> stream_;
-        std::optional<PinnedClientHandshake> handshake_;
+        std::optional<ClientHandshake> handshake_;
         std::vector<std::uint8_t> input_;
         std::optional<ServerSettings> settings_;
+        std::optional<Key> server_key_;
         std::string authority_;
         crypto::X25519Private const& identity_;
-        Key pin_;
+        std::optional<Key> pin_;
         capy::async_mutex write_lock_;
         std::deque<std::array<std::uint8_t, 8>> pending_pongs_;
         bool ready_ = false, stopped_ = false, write_active_ = false;
@@ -117,7 +118,7 @@ export namespace tailscale::derp {
 
     public:
         template<class... Args>
-        Connection(std::string authority, crypto::X25519Private const& identity, Key pin, Args&&... args)
+        Connection(std::string authority, crypto::X25519Private const& identity, std::optional<Key> pin, Args&&... args)
             : connector_(std::forward<Args>(args)...), authority_(std::move(authority)), identity_(identity), pin_(pin) {}
         Connection(Connection const&) = delete;
         auto operator=(Connection const&) -> Connection& = delete;
@@ -155,6 +156,7 @@ export namespace tailscale::derp {
             auto confirmed = handshake_->finish(*server_info,Clock::now());
             if (!confirmed || stopped_) co_return false;
             settings_ = *confirmed;
+            server_key_ = handshake_->server_key();
             handshake_.reset();
             ready_ = true;
             guard.ok = true;
@@ -163,6 +165,10 @@ export namespace tailscale::derp {
 
         [[nodiscard]] auto settings() const noexcept -> std::optional<ServerSettings> {
             return ready_ ? settings_ : std::nullopt;
+        }
+
+        [[nodiscard]] auto server_key() const noexcept -> std::optional<Key> {
+            return ready_ ? server_key_ : std::nullopt;
         }
 
         // Each task sees stable frame bytes until the next receive call.

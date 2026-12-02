@@ -16,6 +16,7 @@ export namespace tailscale::snapshot {
         std::optional<std::chrono::sys_seconds> not_after;
         std::optional<cm::DiscoKey> discovery;
         std::string dns_name;
+        std::vector<std::string> cert_domains;
 
         [[nodiscard]] auto offers_exit_node() const noexcept -> bool {
             return std::ranges::any_of(allowed_ips, [](cm::Prefix const& p) {
@@ -47,8 +48,32 @@ export namespace tailscale::snapshot {
             }
             return out;
         }
+        static auto decode_cert_domains(cm::JsonField field) -> std::vector<std::string> {
+            std::vector<std::string> out;
+            if (field.presence != cm::Presence::value) return out;
+            auto s = field.json;
+            std::size_t pos = 0;
+            while (pos < s.size()) {
+                auto q1 = s.find('"', pos);
+                if (q1 == std::string_view::npos) break;
+                auto q2 = s.find('"', q1 + 1);
+                if (q2 == std::string_view::npos) break;
+                auto item = s.substr(q1 + 1, q2 - q1 - 1);
+                while (!item.empty() && item.back() == '.') item.remove_suffix(1);
+                if (!item.empty()) {
+                    std::string norm(item.size(), '\0');
+                    for (std::size_t i = 0; i < item.size(); ++i) {
+                        unsigned char c = static_cast<unsigned char>(item[i]);
+                        norm[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : static_cast<char>(c);
+                    }
+                    if (std::ranges::find(out, norm) == out.end()) out.push_back(std::move(norm));
+                }
+                pos = q2 + 1;
+            }
+            return out;
+        }
         static auto own(cm::PeerCandidate const& p) -> Peer {
-            return {p.id,p.home_derp,p.key,p.addresses,p.allowed_ips,p.endpoints,p.machine_authorized,p.expired,p.not_after,p.discovery,decode_name(p.name)};
+            return {p.id,p.home_derp,p.key,p.addresses,p.allowed_ips,p.endpoints,p.machine_authorized,p.expired,p.not_after,p.discovery,decode_name(p.name),decode_cert_domains(p.cert_domains)};
         }
         static auto valid(containers::inplace_vector<Peer,cm::max_peers> const& peers,control::NodePublic const& self,std::int64_t self_id) noexcept -> bool {
             for (std::size_t i=0;i<peers.size();++i) {
