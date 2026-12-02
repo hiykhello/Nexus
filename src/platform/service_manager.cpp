@@ -240,14 +240,6 @@ namespace platform {
             return {};
         }
 
-        auto read_verified_launchd_plist(std::filesystem::path const& path, std::string_view expected_label)
-            -> std::expected<std::string, std::string> {
-            auto bytes = read_text_file(path, true);
-            if (!bytes) return std::unexpected(bytes.error());
-            if (auto ok = verify_launchd_plist_label_bytes(*bytes, expected_label, path.string()); !ok) return std::unexpected(ok.error());
-            return bytes;
-        }
-
         auto launchd_job_absent(CmdResult const& res) noexcept -> bool {
             return res.spawned && res.exit_code != 127 &&
                 (res.exit_code == 3 || res.exit_code == 113 ||
@@ -291,24 +283,6 @@ namespace platform {
             if (res.exit_code != 0)
                 return std::unexpected(std::format("failed to bootstrap launchd plist '{}' (exit {}): {}",
                     pstr, res.exit_code, res.output.empty() ? "launchctl bootstrap failed" : res.output));
-            return {};
-        }
-
-        auto retire_legacy_launchd_jobs(std::string_view name, bool user_scope,
-            std::string_view dir_override, bool call_launchctl) -> std::expected<void, std::string> {
-            for (auto const& legacy : legacy_launchd_labels(name)) {
-                if (call_launchctl) {
-                    if (auto stopped = bootout_launchd_job(legacy, user_scope); !stopped) return std::unexpected(stopped.error());
-                }
-                auto lpath = std::filesystem::path(launchd_plist_path(legacy, user_scope, dir_override));
-                std::error_code ec; bool const exists = std::filesystem::exists(lpath, ec);
-                if (ec) return std::unexpected(std::format("failed inspecting legacy launchd plist '{}': {}", lpath.string(), ec.message()));
-                if (!exists) continue;
-                if (auto ok = read_verified_launchd_plist(lpath, legacy); !ok)
-                    return std::unexpected(std::format("refusing to remove legacy plist '{}': {}", lpath.string(), ok.error()));
-                (void)std::filesystem::remove(lpath, ec);
-                if (ec) return std::unexpected(std::format("failed removing legacy launchd plist '{}': {}", lpath.string(), ec.message()));
-            }
             return {};
         }
 #else
@@ -367,35 +341,14 @@ namespace platform {
             if (auto ok = verify_launchd_plist_label_bytes(prev_dest, label, dest.string()); !ok)
                 return std::unexpected(std::format("loaded launchd job {} restore plist invalid: {}", label, ok.error()));
         }
-        struct ActiveLegacy { std::string label; std::filesystem::path plist; };
-        std::vector<ActiveLegacy> active_legacy;
-        for (auto const& legacy : legacy_launchd_labels(spec.name)) {
-            auto loaded = probe_launchd_job(legacy, spec.user_scope);
-            if (!loaded) return std::unexpected(loaded.error());
-            auto lp = std::filesystem::path(launchd_plist_path(legacy, spec.user_scope));
-            std::error_code lec; bool const lexists = std::filesystem::exists(lp, lec);
-            if (lec) return std::unexpected(std::format("failed inspecting legacy launchd plist '{}': {}", lp.string(), lec.message()));
-            if (*loaded && !lexists) return std::unexpected(std::format("loaded legacy launchd job {} has no readable plist at '{}'", legacy, lp.string()));
-            if (lexists) if (auto ok = read_verified_launchd_plist(lp, legacy); !ok)
-                return std::unexpected(std::format("legacy launchd plist '{}': {}", lp.string(), ok.error()));
-            if (*loaded) active_legacy.push_back({legacy, std::move(lp)});
-        }
         auto domain = spec.user_scope ? std::format("gui/{}", ::getuid()) : std::string("system");
-        std::vector<std::filesystem::path> booted_legacy_plists;
         auto fail_with = [&](std::string err, bool undo_dest, bool restore_canonical) -> std::expected<std::string, std::string> {
             bool dest_ok = true;
             if (undo_dest) if (auto rb = rollback_dest(); !rb.empty()) { err += "; " + rb; dest_ok = false; }
             if (dest_ok && restore_canonical && had_dest)
                 if (auto ok = bootstrap_launchd_job(domain, dest); !ok) err += "; rollback canonical: " + ok.error();
-            for (auto const& lp : booted_legacy_plists)
-                if (auto ok = bootstrap_launchd_job(domain, lp); !ok) err += "; rollback legacy: " + ok.error();
             return std::unexpected(std::move(err));
         };
-        for (auto const& job : active_legacy) {
-            auto stopped = bootout_launchd_job(job.label, spec.user_scope);
-            if (!stopped) return fail_with(stopped.error(), false, false);
-            if (*stopped) booted_legacy_plists.push_back(job.plist);
-        }
         bool canonical_was_loaded = false;
         if (*canonical_loaded) {
             auto stopped = bootout_launchd_job(label, spec.user_scope);
@@ -404,7 +357,6 @@ namespace platform {
         }
         if (auto ok = write_text_file(dest, *rendered); !ok) return fail_with(ok.error(), true, canonical_was_loaded);
         if (auto booted = bootstrap_launchd_job(domain, dest); !booted) return fail_with(booted.error(), true, canonical_was_loaded);
-        if (auto cleaned = retire_legacy_launchd_jobs(spec.name, spec.user_scope, {}, false); !cleaned) return std::unexpected(cleaned.error());
 #else
         if (auto ok = write_text_file(dest, *rendered); !ok) return std::unexpected(ok.error());
         if (output_dir_override.empty()) (void)run_systemctl(spec.user_scope, "daemon-reload");
@@ -422,9 +374,7 @@ namespace platform {
         if (output_dir_override.empty())
             if (auto stopped = bootout_launchd_job(label, user_scope); !stopped) return std::unexpected(stopped.error());
         std::error_code ec; (void)std::filesystem::remove(path, ec);
-        auto retired = retire_legacy_launchd_jobs(name, user_scope, output_dir_override, output_dir_override.empty());
         if (ec) return std::unexpected(std::format("failed removing launchd plist '{}': {}", path.string(), ec.message()));
-        if (!retired) return retired;
 #else
         auto path = output_dir_override.empty()
             ? std::filesystem::path(default_unit_path({.name = name, .user_scope = user_scope}))
@@ -449,11 +399,8 @@ namespace platform {
         if (action == "start")
             return run_cmd((char const* const[]){"launchctl", "bootstrap", dom.c_str(), unit.plist_path.c_str(), nullptr})
                 ? std::expected<void, std::string>{} : std::unexpected("launchctl operation failed");
-        bool ok = run_cmd((char const* const[]){"launchctl", "bootout", svc.c_str(), nullptr});
-        if (!unit.is_legacy)
-            for (auto const& legacy : legacy_launchd_labels(name))
-                if (auto lt = std::format("{}/{}", dom, legacy); run_cmd((char const* const[]){"launchctl", "bootout", lt.c_str(), nullptr})) ok = true;
-        return ok ? std::expected<void, std::string>{} : std::unexpected("launchctl operation failed");
+        return run_cmd((char const* const[]){"launchctl", "bootout", svc.c_str(), nullptr})
+            ? std::expected<void, std::string>{} : std::unexpected("launchctl operation failed");
 #else
         std::string act(action);
         return run_systemctl(user_scope, act.c_str(), name.c_str())
@@ -471,13 +418,6 @@ namespace platform {
         if (!st.installed) return st;
         auto target = launchd_target(unit.label, user_scope); std::string out;
         st.state = run_cmd((char const* const[]){"launchctl", "print", target.c_str(), nullptr}, &out) ? ServiceState::running : ServiceState::stopped;
-        if (unit.is_legacy) st.detail = std::format("legacy launchd job ({}); reinstall to migrate to {}", unit.label, launchd_service_label(name));
-        else for (auto const& legacy : legacy_launchd_labels(name)) {
-            std::error_code ec;
-            if (std::filesystem::exists(launchd_plist_path(legacy, user_scope), ec)) {
-                st.detail = std::format("legacy launchd plist also present ({}); run install or uninstall to clean up", legacy); break;
-            }
-        }
 #else
         st.backend = "systemd";
         if (validate_service_spec({.name = name, .user_scope = user_scope}, false)) { std::error_code ec; st.installed = std::filesystem::exists(st.unit_path, ec); }

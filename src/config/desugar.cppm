@@ -434,8 +434,6 @@ export namespace config::desugar_detail {
             rules_seen = true;
             for (auto const& r : child.children) {
                 if (r.name != "-") return error("rules accepts only - nodes");
-                if (property(r, "kind"))
-                    return error("legacy kind=\"rule-set\" routing rule is removed; use - rule-set=\"<name>\" to=\"<outbound>\"");
             }
             Value const* p_timeout = property(child, "sniff-timeout-ms");
             Value const* p_unknown = property(child, "unknown");

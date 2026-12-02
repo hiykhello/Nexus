@@ -31,12 +31,6 @@ export namespace platform {
         return std::format("{}.{}", default_launchd_label, name);
     }
 
-    [[nodiscard]] inline auto legacy_launchd_labels(std::string_view name) -> std::vector<std::string> {
-        if (name.empty() || name == "nexus" || name == default_launchd_label)
-            return {"io.nexus.nexus"};
-        return {std::format("io.nexus.{}", name)};
-    }
-
     [[nodiscard]] inline auto launchd_plist_path(std::string_view label, bool user_scope,
         std::string_view dir_override = {}) -> std::string {
         if (!dir_override.empty())
@@ -53,7 +47,6 @@ export namespace platform {
         std::string label;
         std::string plist_path;
         bool installed = false;
-        bool is_legacy = false;
     };
 
     [[nodiscard]] inline auto resolve_launchd_unit(std::string_view name, bool user_scope,
@@ -61,15 +54,8 @@ export namespace platform {
         auto canonical = launchd_service_label(name);
         auto canonical_path = launchd_plist_path(canonical, user_scope, dir_override);
         std::error_code ec;
-        if (std::filesystem::exists(canonical_path, ec))
-            return {std::move(canonical), std::move(canonical_path), true, false};
-        for (auto& legacy : legacy_launchd_labels(name)) {
-            auto lpath = launchd_plist_path(legacy, user_scope, dir_override);
-            ec.clear();
-            if (std::filesystem::exists(lpath, ec))
-                return {std::move(legacy), std::move(lpath), true, true};
-        }
-        return {std::move(canonical), std::move(canonical_path), false, false};
+        bool installed = std::filesystem::exists(canonical_path, ec);
+        return {std::move(canonical), std::move(canonical_path), installed};
     }
 
     [[nodiscard]] inline auto validate_service_spec(ServiceSpec const& spec, bool require_paths = true)

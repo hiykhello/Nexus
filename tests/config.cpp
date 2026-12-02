@@ -399,7 +399,6 @@ routing { final "lb"; })")) return 1;
         {replace(complete, "rules {\n        - rule-set=\"blocked\" to=\"reject\"\n    }", ""), "unreferenced rule-set without rules"},
         {replace(complete, "routing {", "routing {\n    sniff #true"), "unknown routing node"},
         {replace(complete, "rules {\n        - rule-set=\"blocked\" to=\"reject\"\n    }", "rule kind=\"rule-set\" value=\"blocked\" outbound=\"reject\""), "legacy bare routing rule"},
-        {replace(complete, "- rule-set=\"blocked\" to=\"reject\"", "- kind=\"rule-set\" value=\"blocked\" outbound=\"reject\""), "legacy kind=rule-set routing rule"},
         {complete + "dns {}\n", "unsupported top-level node"},
         {replace(complete, "role \"client\"", "role (x)\"client\""), "tagged role"},
         {std::string(config::max_config_bytes + 1, ' '), "oversized input"},
