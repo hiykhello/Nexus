@@ -64,16 +64,11 @@ namespace desktop_ui_helpers {
     }
 
     inline auto persist_workspace_db(WorkspaceUiContext& ctx) -> bool {
-        return ctx.db ? ctx.db->save_workspace(ctx.doc).has_value()
-                      : desktop::save_workspace_atomic(ctx.paths.data_dir / "workspace.json", ctx.doc);
+        return ctx.db && ctx.db->save_workspace(ctx.doc).has_value();
     }
 
     inline auto persist_host_db(WorkspaceUiContext& ctx) -> bool {
-        if (ctx.db) return desktop::save_host_config_to_db(*ctx.db, ctx.secrets_dir, ctx.host);
-        if (!desktop::save_sync_secrets(ctx.secrets_dir, {ctx.host.webdav_password, ctx.host.sync_passphrase, ctx.host.lan_password})) return false;
-        desktop::DesktopHostConfig stripped = ctx.host;
-        stripped.webdav_password.clear(); stripped.sync_passphrase.clear(); stripped.lan_password.clear();
-        return desktop::save_desktop_host_config(ctx.paths.data_dir / "host.json", stripped);
+        return ctx.db && desktop::save_host_config_to_db(*ctx.db, ctx.secrets_dir, ctx.host);
     }
 
     inline auto persist_telemetry_db(WorkspaceUiContext& ctx) -> bool {

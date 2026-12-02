@@ -21,7 +21,8 @@ import std;
 import desktop.mini_json;
 import desktop.workspace_models;
 
-#include "workspace_v1_upgrade.hpp"
+#include "sha256_util.hpp"
+#include "workspace_json_codec.hpp"
 
 namespace desktop {
     namespace {
@@ -182,21 +183,16 @@ namespace desktop {
         return json_stringify(ws_codec::workspace_v2_to_json_value(doc), true);
     }
 
-    auto workspace_from_json(std::string_view text, std::string_view active_profile_id)
+    auto workspace_from_json(std::string_view text)
         -> std::expected<WorkspaceDocument, std::string> {
         auto parsed = json_parse(text);
         if (!parsed) return std::unexpected(parsed.error());
         if (!parsed->is_object()) return std::unexpected("workspace.json root must be an object");
         auto const& root = std::get<JsonObject>(parsed->data);
         auto const ver = json_get_i64(root, "schema_version", 2);
-        if (ver != 1 && ver != 2) return std::unexpected("unsupported workspace schema_version");
+        if (ver != 2) return std::unexpected("unsupported workspace schema_version");
 
-        WorkspaceDocument doc{};
-        if (ver == 1) {
-            doc = ws_upgrade::upgrade_v1_json_object_to_v2(root, active_profile_id).doc;
-        } else {
-            doc = ws_codec::workspace_v2_from_json_object(root);
-        }
+        WorkspaceDocument doc = ws_codec::workspace_v2_from_json_object(root);
         ensure_workspace_v2_invariants(doc);
         return doc;
     }

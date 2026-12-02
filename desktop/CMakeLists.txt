@@ -50,7 +50,6 @@ endif()
 set(NEXUS_BRIDGE_IMPLS
     src/async_worker.cpp
     src/client_db.cpp
-    src/client_db_migrate.cpp
     src/client_db_ops.cpp
     src/client_db_stores.cpp
     src/core_supervisor.cpp
@@ -244,15 +243,6 @@ if(NEXUS_DESKTOP_BUILD_TESTS)
     endif()
     target_link_libraries(nexus-desktop-client-db-tests PRIVATE nexus-desktop-bridge)
     add_test(NAME nexus-desktop-client-db-tests COMMAND nexus-desktop-client-db-tests)
-
-    add_executable(nexus-desktop-client-db-migrate-tests tests/client_db_migrate_test.cpp)
-    if(MSVC)
-        target_compile_features(nexus-desktop-client-db-migrate-tests PRIVATE cxx_std_23)
-    else()
-        target_compile_features(nexus-desktop-client-db-migrate-tests PRIVATE cxx_std_26)
-    endif()
-    target_link_libraries(nexus-desktop-client-db-migrate-tests PRIVATE nexus-desktop-bridge nexus-sqlite3)
-    add_test(NAME nexus-desktop-client-db-migrate-tests COMMAND nexus-desktop-client-db-migrate-tests)
 
     add_executable(nexus-desktop-paths-live-tests tests/paths_and_live_v2_test.cpp)
     if(MSVC)

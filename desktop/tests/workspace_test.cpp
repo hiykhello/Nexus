@@ -128,12 +128,12 @@ namespace {
         expect(!raw_ws.contains("parallel_query") && !raw_ws.contains("direct_expected_rule_sets") && !raw_ws.contains("fake_ip_global"),
             "3 dead SimpleDNS toggles completely removed from Workspace v2 JSON");
 
-        // Transparent v1 JSON up-conversion without bumping revision
-        std::string v1_json = R"({"schema_version":1,"revision":19,"profiles":[{"id":"p1","remarks":"HK Node","subscription_id":"manual","kind":"node","node":{"protocol":"vless","server":"hk.example.net","port":443,"password":"u1"}}],"routing_profiles":[{"id":"global","name":"Global","default_action":"proxy","rules":[]}]})";
-        auto up = desktop::workspace_from_json(v1_json, "p1");
-        expect(up.has_value() && up->schema_version == 2 && up->revision == 19 && up->outbounds.size() == 1 &&
-               desktop::canonical_proxy_group(*up) && desktop::canonical_proxy_group(*up)->selected_target == "p1",
-            "workspace_from_json transparently upgrades schema_version=1 to v2 without bumping revision");
+        // Unsupported v1 JSON rejected cleanly
+        std::string v1_json = R"({"schema_version":1,"revision":19,"profiles":[{"id":"p1","remarks":"HK Node","subscription_id":"manual","kind":"node","node":{"protocol":"vless","server":"hk.example.net","port":443,"password":"u1"}}]})";
+        expect(!desktop::workspace_from_json(v1_json).has_value(),
+            "workspace_from_json rejects schema_version=1 cleanly");
+        expect(!desktop::desktop_host_from_json(R"({"schema_version":1,"platform":"desktop-linux"})").has_value(),
+            "desktop_host_from_json rejects schema_version=1 cleanly");
 
         auto parsed_big = desktop::json_parse(R"({"big": 1e300, "ok": 42.0})");
         expect(parsed_big.has_value() && parsed_big->is_object(), "json_parse big double");
@@ -254,12 +254,12 @@ namespace {
             hk.tag, hk.tag, sg.tag);
         auto res = desktop::parse_workspace_compose_json(sample);
 
-        // CRITICAL Wave 2 Requirement: 1ms PUT /v1/groups/{tag} hot-switch MUST be enabled on BOTH TUN AND Non-TUN!
-        auto live_tun = desktop::decide_tun_live_switch(true, /*tun_enabled=*/true, res.selector_tag, res.selector_members, hk.tag);
-        auto live_nontun = desktop::decide_tun_live_switch(true, /*tun_enabled=*/false, res.selector_tag, res.selector_members, sg.tag);
+        // CRITICAL Wave 2 Requirement: 1ms PUT /v1/groups/{tag} hot-switch MUST be enabled whenever Core is running!
+        auto live_hk = desktop::decide_live_group_switch(true, res.selector_tag, res.selector_members, hk.tag);
+        auto live_sg = desktop::decide_live_group_switch(true, res.selector_tag, res.selector_members, sg.tag);
         auto live_stopped = desktop::decide_live_group_switch(false, res.selector_tag, res.selector_members, hk.tag);
-        expect(live_tun.can_live_switch && live_tun.target_tag == hk.tag, "1ms live switch enabled on TUN");
-        expect(live_nontun.can_live_switch && live_nontun.target_tag == sg.tag, "1ms live switch enabled on Non-TUN");
+        expect(live_hk.can_live_switch && live_hk.target_tag == hk.tag, "1ms live switch enabled for HK member");
+        expect(live_sg.can_live_switch && live_sg.target_tag == sg.tag, "1ms live switch enabled for SG member");
         expect(!live_stopped.can_live_switch, "live switch disabled when Core is stopped");
 
         // Verify compose & refresh argvs

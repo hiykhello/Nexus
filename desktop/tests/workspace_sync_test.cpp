@@ -252,7 +252,7 @@ namespace {
         auto dir = make_temp_dir("webdav");
         auto ws_path = dir / "workspace.json";
         auto backups = dir / "backups";
-        { std::ofstream(ws_path) << R"({"schema_version":1,"revision":3})"; }
+        { std::ofstream(ws_path) << R"({"schema_version":2,"revision":3})"; }
 
         desktop::WebDavConfig cfg{srv.base_url(), "davuser", "davpass", "", 0};
         // 1. Initial push (404 -> MKCOL + PUT w/ If-None-Match: *) targets nexus-workspace-v2.enc!
@@ -343,15 +343,12 @@ namespace {
         expect(desktop::webdav_pull_envelope(cfg, ws_path, backups, 6, false).status == desktop::WebDavSyncStatus::conflict,
             "remote rollback (meta.rev 4 < local 6) prompts conflict");
 
-        // 9. One-time read-only fallback from nexus-workspace-v1.enc when v2.enc is 404 (leaves v1.enc untouched!)
+        // 9. Missing nexus-workspace-v2.enc returns not_found cleanly (never falls back to v1.enc)
         srv.erase_remote("/dav/nexus-workspace-v2.enc");
-        auto env_legacy_v1 = make_fake_envelope(5, "Legacy-v1-Host");
-        srv.set_remote_state("\"etag-v1\"", env_legacy_v1, "/dav/nexus-workspace-v1.enc");
-        auto pull_fb = desktop::webdav_pull_envelope(fresh_cfg, ws_path, backups, 1, false);
-        expect(pull_fb.status == desktop::WebDavSyncStatus::ok && pull_fb.used_v1_fallback &&
-               pull_fb.remote_device_label == "Legacy-v1-Host" &&
-               srv.current_body("/dav/nexus-workspace-v1.enc") == env_legacy_v1,
-            "WebDAV pull falls back read-only to nexus-workspace-v1.enc when v2.enc returns 404");
+        srv.set_remote_state("\"etag-v1\"", make_fake_envelope(5, "Old-Host"), "/dav/nexus-workspace-v1.enc");
+        auto pull_missing = desktop::webdav_pull_envelope(fresh_cfg, ws_path, backups, 1, false);
+        expect(pull_missing.status == desktop::WebDavSyncStatus::not_found,
+            "WebDAV pull strictly reads nexus-workspace-v2.enc and returns not_found on 404");
 
         // 10. Wrong credentials fail with HTTP 401
         desktop::WebDavConfig bad_cfg{srv.base_url(), "davuser", "wrongpass", "", 0};
@@ -413,7 +410,7 @@ namespace {
         expect(seal.ok && seal.revision == 9 && !seal.envelope_json.empty(), "seal-sync JSON parsed");
 
         auto open = desktop::parse_sync_open_json(
-            R"({"ok":true,"revision":9,"updated_at_ms":1764000001000,"device_label":"Phone","warnings":[],"errors":[],"workspace_json":"{\"schema_version\":1}"})");
+            R"({"ok":true,"revision":9,"updated_at_ms":1764000001000,"device_label":"Phone","warnings":[],"errors":[],"workspace_json":"{\"schema_version\":2}"})");
         expect(open.ok && open.revision == 9 && open.device_label == "Phone", "open-sync JSON parsed");
 
         auto stun = desktop::parse_udp_probe_json(

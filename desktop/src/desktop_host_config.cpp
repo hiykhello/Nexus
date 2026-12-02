@@ -406,10 +406,9 @@ namespace desktop {
         auto const& root = std::get<JsonObject>(parsed->data);
         DesktopHostConfig cfg{};
         cfg.schema_version = json_get_i64(root, "schema_version", 2);
-        if (cfg.schema_version != 1 && cfg.schema_version != 2) {
+        if (cfg.schema_version != 2) {
             return std::unexpected("unsupported host.json schema_version");
         }
-        cfg.schema_version = 2;
         cfg.platform = json_get_string(root, "platform", current_desktop_platform_id());
         cfg.log_level = json_get_string(root, "log_level", "info");
         cfg.log_file = json_get_string(root, "log_file", "");

@@ -286,9 +286,9 @@ namespace {
                !db->set_host_kv("bad_deep", R"({"a":[{"b":{"lan_password":"deep-leak"}}]})").has_value(),
             "set_host_kv refuses direct secret keys and arbitrarily nested secrets");
 
-        // Forward schema guard: PRAGMA user_version > 2 fails closed on open().
-        {
-            auto fdir = make_temp_dir("fwd-schema");
+        // Unsupported schema guard: PRAGMA user_version != 2 (both v1 and > 2) fails closed on open().
+        for (std::uint8_t bad_ver : {std::uint8_t{1}, std::uint8_t{99}}) {
+            auto fdir = make_temp_dir(std::format("bad-schema-{}", bad_ver));
             auto fdb_path = fdir / "nexus-client.db";
             {
                 auto fdb = desktop::ClientDatabase::open(fdb_path);
@@ -298,12 +298,12 @@ namespace {
                 std::fstream io(fdb_path, std::ios::in | std::ios::out | std::ios::binary);
                 expect(static_cast<bool>(io), "open db file to patch SQLite user_version header");
                 io.seekp(60);
-                unsigned char v99[4] = {0, 0, 0, 99};
-                io.write(reinterpret_cast<char const*>(v99), 4);
+                unsigned char vbytes[4] = {0, 0, 0, bad_ver};
+                io.write(reinterpret_cast<char const*>(vbytes), 4);
                 io.flush();
             }
             auto reopened = desktop::ClientDatabase::open(fdb_path);
-            expect(!reopened.has_value(), "open() fails closed on future SQLite schema user_version > 2");
+            expect(!reopened.has_value(), "open() fails closed on unsupported SQLite schema user_version");
             std::error_code fec;
             std::filesystem::remove_all(fdir, fec);
         }

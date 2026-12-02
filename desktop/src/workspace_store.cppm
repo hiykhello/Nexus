@@ -10,8 +10,8 @@ export namespace desktop {
     auto ensure_workspace_v2_invariants(WorkspaceDocument& doc) -> void;
 
     [[nodiscard]] auto workspace_to_json(WorkspaceDocument const& doc) -> std::string;
-    // Parses both schema_version=2 and legacy schema_version=1 (transparently up-converting without bumping revision).
-    [[nodiscard]] auto workspace_from_json(std::string_view text, std::string_view active_profile_id = {})
+    // Strictly parses Workspace v2 JSON (`schema_version = 2`).
+    [[nodiscard]] auto workspace_from_json(std::string_view text)
         -> std::expected<WorkspaceDocument, std::string>;
 
     [[nodiscard]] auto load_workspace(std::filesystem::path const& path) -> std::expected<WorkspaceDocument, std::string>;

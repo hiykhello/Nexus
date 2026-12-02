@@ -46,8 +46,8 @@ namespace {
 #endif
 
     // 1. Standardized GUI-isolated paths (Linux XDG, Windows APPDATA, portable mode, Core lookup priority,
-    //    cache_dir == data_dir fail-closed guard, paths.json overrides, one-time legacy DB migration).
-    auto test_standardized_gui_paths_and_migration() -> void {
+    //    cache_dir == data_dir fail-closed guard, paths.json overrides).
+    auto test_standardized_gui_paths() -> void {
         // Linux XDG defaults (strictly isolated from standalone CLI ~/.config/nexus & ~/.local/share/nexus!)
         {
             desktop::PathResolveEnv env{};
@@ -162,40 +162,6 @@ namespace {
             auto reset_ov = desktop::load_path_overrides(pj);
             expect(reset_ov.core_binary_path.empty() && reset_ov.data_dir.empty() && reset_ov.log_dir.empty(),
                 "reset path overrides returns empty");
-
-            std::error_code ec;
-            std::filesystem::remove_all(dir, ec);
-        }
-
-        // One-time seamless legacy DB migration (~/.local/share/nexus/nexus-client.db -> new GUI data_dir)
-        // leaving legacy standalone CLI config.kdl completely untouched!
-        {
-            auto dir = make_temp_dir("legacy-mig");
-            auto legacy = dir / "legacy-share-nexus";
-            std::filesystem::create_directories(legacy / "secrets");
-            { std::ofstream(legacy / "nexus-client.db") << "SQLITE-MOCK-DB-V1"; }
-            { std::ofstream(legacy / "config.kdl") << "// standalone CLI config untouched"; }
-            { std::ofstream(legacy / "secrets" / "sync-creds.json") << R"({"webdav_password":"x"})"; }
-
-            desktop::DesktopPaths p{};
-            p.config_dir = dir / "new-cfg";
-            p.data_dir = dir / "new-data";
-            p.cache_dir = dir / "new-cache";
-            p.log_dir = dir / "new-logs";
-            p.runtime_dir = dir / "new-run";
-            expect(desktop::ensure_desktop_directories(p).has_value(), "ensure_desktop_directories succeeds");
-
-            auto res1 = desktop::migrate_legacy_desktop_data(p, {legacy});
-            expect(res1.migrated && std::filesystem::is_regular_file(p.db_path()) &&
-                   std::filesystem::is_regular_file(p.secrets_dir() / "sync-creds.json"),
-                "one-time legacy DB + secrets migration succeeded");
-            expect(std::filesystem::is_regular_file(legacy / "config.kdl") &&
-                   !std::filesystem::exists(p.data_dir / "config.kdl"),
-                "legacy standalone CLI config.kdl left completely untouched and never copied");
-
-            // Re-running migration is a no-op once new DB exists
-            auto res2 = desktop::migrate_legacy_desktop_data(p, {legacy});
-            expect(!res2.migrated, "legacy migration runs strictly once");
 
             std::error_code ec;
             std::filesystem::remove_all(dir, ec);
@@ -378,7 +344,7 @@ namespace {
 
 auto main() -> int {
     try {
-        test_standardized_gui_paths_and_migration();
+        test_standardized_gui_paths();
         test_live_core_v2_compose_refresh_and_hot_reload();
         std::println("nexus-desktop-paths-live-tests: ALL PASSED");
         return 0;

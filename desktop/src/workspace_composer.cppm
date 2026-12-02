@@ -41,7 +41,6 @@ export namespace desktop {
         std::string selector_tag;
         std::string target_tag;
     };
-    using TunLiveSwitchDecision = LiveSwitchDecision;
 
     [[nodiscard]] auto sanitize_core_tag(std::string_view raw, std::string_view fallback = "node") -> std::string;
 
@@ -58,14 +57,6 @@ export namespace desktop {
         std::string_view running_selector_tag,
         std::span<std::string const> running_selector_members,
         std::string_view target_tag) -> LiveSwitchDecision;
-
-    // Backward-compatible wrapper: allows live switch on BOTH TUN and Non-TUN!
-    [[nodiscard]] auto decide_tun_live_switch(
-        bool core_running,
-        bool tun_enabled,
-        std::string_view running_selector_tag,
-        std::span<std::string const> running_selector_members,
-        std::string_view target_tag) -> TunLiveSwitchDecision;
 
     [[nodiscard]] auto build_workspace_compose_argv(
         std::filesystem::path const& core_binary,

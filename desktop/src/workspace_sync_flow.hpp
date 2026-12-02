@@ -1,4 +1,4 @@
-// UI callback wiring: v2 nexus:// portable share, E2EE WebDAV v2 (with v1 fallback), and UDP probes.
+// UI callback wiring: v2 nexus:// portable share, E2EE WebDAV v2 sync, and UDP probes.
 #pragma once
 
 namespace desktop_ui_helpers {

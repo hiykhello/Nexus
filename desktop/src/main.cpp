@@ -63,7 +63,6 @@ auto main(int argc, char** argv) -> int {
     if (exe_dir.empty() && argv && argv[0]) exe_dir = std::filesystem::path(argv[0]).parent_path();
     auto paths = desktop::resolve_runtime_desktop_paths(exe_dir);
     (void)desktop::ensure_desktop_directories(paths);
-    (void)desktop::migrate_legacy_desktop_data(paths);
     auto config_path = paths.runtime_config_path();
     slint::set_xdg_app_id("nexus-desktop");
 

@@ -86,7 +86,6 @@ export namespace desktop {
         std::string envelope_json;
         std::string backup_path;
         std::string message;
-        bool used_v1_fallback = false;
     };
 
     // Pure JSON parsers & argv builders (unit-tested independently)

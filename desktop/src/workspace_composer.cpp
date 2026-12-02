@@ -318,16 +318,6 @@ namespace desktop {
         return d;
     }
 
-    auto decide_tun_live_switch(
-        bool core_running,
-        bool tun_enabled,
-        std::string_view running_selector_tag,
-        std::span<std::string const> running_selector_members,
-        std::string_view target_tag) -> TunLiveSwitchDecision {
-        (void)tun_enabled; // 1ms PUT /v1/groups/{tag} works identically on BOTH TUN and Non-TUN!
-        return decide_live_group_switch(core_running, running_selector_tag, running_selector_members, target_tag);
-    }
-
     auto build_workspace_compose_argv(
         std::filesystem::path const& core_binary,
         std::filesystem::path const& workspace_file,

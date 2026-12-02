@@ -40,8 +40,7 @@ export namespace desktop {
     };
 
     // Unified cross-platform SQLite 3 (WAL) Client Database (Schema v2, nexus-client.db).
-    // Performs atomic WAL-checkpointed 0600 `.v1.bak` + transactional `user_version 1 -> 2` upgrade;
-    // fails closed on `user_version > 2`.
+    // Directly initializes fresh v2 schema (`user_version = 2`) and fails closed on unsupported versions.
     class ClientDatabase {
         struct Impl;
         std::unique_ptr<Impl> impl_;

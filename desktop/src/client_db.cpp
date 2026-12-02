@@ -231,16 +231,13 @@ namespace desktop {
         } else {
             return std::unexpected(st.error());
         }
-        if (cur_ver > kClientDbSchemaVersion) {
-            return std::unexpected(std::format("unsupported client db user_version {}", cur_ver));
-        }
-        if (cur_ver == 1) {
-            if (auto m = migrate_sqlite_v1_to_v2(impl->db, db_path); !m) return std::unexpected(m.error());
-        } else if (cur_ver == 0) {
+        if (cur_ver == 0) {
             TxGuard tx(impl->db);
             if (auto b = tx.begin(); !b) return std::unexpected(b.error());
             if (auto s = exec_sql(impl->db, kSchemaV2Sql); !s) return std::unexpected(s.error());
             if (auto c = tx.commit(); !c) return std::unexpected(c.error());
+        } else if (cur_ver != kClientDbSchemaVersion) {
+            return std::unexpected(std::format("unsupported client db user_version {}", cur_ver));
         }
         ensure_private_db_perms(db_path);
         return ClientDatabase(std::move(impl));

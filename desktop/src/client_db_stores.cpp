@@ -24,18 +24,6 @@ namespace desktop {
                 if (cfg.control_socket.empty()) cfg.control_socket = fallback.control_socket;
                 if (cfg.control_bearer_file.empty()) cfg.control_bearer_file = fallback.control_bearer_file;
             }
-        } else {
-            // Apply v1->v2 hoisted routing flags if desktop_host was not saved yet
-            if (auto adi = db.get_host_kv("auto_detect_interface"); adi && *adi) {
-                if (auto p = json_parse(**adi); p && std::holds_alternative<bool>(p->data)) {
-                    cfg.auto_detect_interface = std::get<bool>(p->data);
-                }
-            }
-            if (auto fp = db.get_host_kv("find_process"); fp && *fp) {
-                if (auto p = json_parse(**fp); p && std::holds_alternative<bool>(p->data)) {
-                    cfg.find_process = std::get<bool>(p->data);
-                }
-            }
         }
         // WebDAV password, E2EE sync passphrase, and LAN password ALWAYS come from 0600 secret files, NEVER SQLite!
         auto secrets = load_sync_secrets(secrets_dir);

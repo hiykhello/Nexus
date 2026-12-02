@@ -1,12 +1,7 @@
-// Gaussian-blurred clamped Catmull-Rom Bezier single & dual-track (dashed TX) SVG wave path generator.
+// Gaussian-blurred clamped Catmull-Rom Bezier dual-track (dashed TX) SVG wave path generator.
 #pragma once
 
 namespace desktop_ui_helpers {
-    struct WavePathPair {
-        std::string area_cmd;
-        std::string line_cmd;
-    };
-
     struct DualWavePaths {
         std::string rx_area;
         std::string rx_line;

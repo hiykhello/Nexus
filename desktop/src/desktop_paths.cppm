@@ -88,12 +88,6 @@ export namespace desktop {
         }
     };
 
-    struct LegacyMigrationResult {
-        bool migrated = false;
-        std::filesystem::path source_db;
-        std::string detail;
-    };
-
     [[nodiscard]] auto current_desktop_platform() noexcept -> DesktopPlatform;
     [[nodiscard]] auto current_executable_dir() -> std::filesystem::path;
     [[nodiscard]] auto detect_path_resolve_env(std::filesystem::path const& exe_dir = {}) -> PathResolveEnv;
@@ -116,12 +110,6 @@ export namespace desktop {
         bool check_core_exec = false) -> std::expected<void, std::string>;
 
     [[nodiscard]] auto ensure_desktop_directories(DesktopPaths const& paths) -> std::expected<void, std::string>;
-
-    // One-time seamless migration from legacy standalone GUI DB locations (~/.local/share/nexus, ~/.config/nexus,
-    // %APPDATA%\Nexus) when new GUI-isolated data_dir has no DB yet. Leaves legacy CLI configs completely untouched.
-    [[nodiscard]] auto migrate_legacy_desktop_data(
-        DesktopPaths const& paths,
-        std::vector<std::filesystem::path> const& extra_legacy_dirs = {}) -> LegacyMigrationResult;
 
     [[nodiscard]] auto open_folder_in_os(std::filesystem::path const& dir) -> std::expected<void, std::string>;
     [[nodiscard]] auto core_binary_source_label(CoreBinarySource src, bool is_en = true) noexcept -> std::string_view;

@@ -1,4 +1,4 @@
-// SQLite 3 WAL Schema v2 DDL, RAII wrappers, and POSIX 0600 backup helpers for desktop/src/client_db*.
+// SQLite 3 WAL Schema v2 DDL, RAII wrappers, and POSIX 0600 permission helpers for desktop/src/client_db*.
 #pragma once
 
 namespace desktop::db_detail {
@@ -169,59 +169,6 @@ PRAGMA user_version = 2;
 #endif
     }
 
-    inline auto backup_db_file_atomic_0600(
-        std::filesystem::path const& src, std::filesystem::path const& dst) -> std::expected<void, std::string> {
-        std::error_code ec;
-#ifndef _WIN32
-        struct stat dst_st{};
-        if (::lstat(dst.c_str(), &dst_st) == 0 && S_ISLNK(dst_st.st_mode)) {
-            return std::unexpected("refusing to overwrite symlink backup path");
-        }
-        int sfd = ::open(src.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        if (sfd < 0) return std::unexpected("cannot open v1 db for backup");
-        static std::atomic<std::uint64_t> seq{0};
-        auto tmp = dst.parent_path() /
-            std::format(".{}.tmp.{}.{}", dst.filename().string(), ::getpid(),
-                        seq.fetch_add(1, std::memory_order_relaxed));
-        int dfd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (dfd < 0) { ::close(sfd); return std::unexpected("cannot create backup temp file"); }
-        if (::fchmod(dfd, 0600) != 0) { ::close(sfd); ::close(dfd); ::unlink(tmp.c_str()); return std::unexpected("fchmod failed"); }
-        char buf[16384];
-        for (;;) {
-            auto r = ::read(sfd, buf, sizeof(buf));
-            if (r < 0 && errno == EINTR) continue;
-            if (r < 0) { ::close(sfd); ::close(dfd); ::unlink(tmp.c_str()); return std::unexpected("backup read failed"); }
-            if (r == 0) break;
-            std::size_t off = 0;
-            while (off < static_cast<std::size_t>(r)) {
-                auto w = ::write(dfd, buf + off, static_cast<std::size_t>(r) - off);
-                if (w < 0 && errno == EINTR) continue;
-                if (w <= 0) { ::close(sfd); ::close(dfd); ::unlink(tmp.c_str()); return std::unexpected("backup write failed"); }
-                off += static_cast<std::size_t>(w);
-            }
-        }
-        ::close(sfd);
-        (void)::fsync(dfd);
-        if (::close(dfd) != 0 || std::rename(tmp.c_str(), dst.c_str()) != 0) {
-            ::unlink(tmp.c_str());
-            return std::unexpected("atomic backup rename failed");
-        }
-        return {};
-#else
-        static std::atomic<std::uint64_t> seq{0};
-        auto tmp = dst;
-        tmp += std::format(".tmp.{}.{}", ::GetCurrentProcessId(), seq.fetch_add(1, std::memory_order_relaxed));
-        if (!std::filesystem::copy_file(src, tmp, std::filesystem::copy_options::overwrite_existing, ec) || ec) {
-            return std::unexpected("failed to copy v1 db backup");
-        }
-        if (!::MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            std::filesystem::remove(tmp, ec);
-            return std::unexpected("failed to install v1 db backup");
-        }
-        return {};
-#endif
-    }
-
     inline auto sqlite_err_msg(sqlite3* db, std::string_view ctx) -> std::string {
         char const* msg = db ? ::sqlite3_errmsg(db) : "null sqlite3 handle";
         return std::format("{}: {}", ctx, msg ? msg : "unknown error");
@@ -285,8 +232,6 @@ PRAGMA user_version = 2;
     };
     }
 
-    auto migrate_sqlite_v1_to_v2(sqlite3* db, std::filesystem::path const& db_path)
-        -> std::expected<void, std::string>;
     auto write_workspace_v2_rows(sqlite3* db, WorkspaceDocument const& doc, bool preserve_existing_pins)
         -> std::expected<void, std::string>;
 }
