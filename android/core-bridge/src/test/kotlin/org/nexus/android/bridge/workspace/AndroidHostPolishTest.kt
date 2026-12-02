@@ -66,7 +66,7 @@ class AndroidHostPolishTest {
     }
 
     @Test
-    fun uiHostEditsClearPreexistingInboundsWhileNonInboundEditsPreserveExplicitInbounds() {
+    fun uiHostEditsReconcileOnlyAffectedInboundsAndPreserveExplicitAuthenticatedLan() {
         val upgraded = AndroidHostConfig.fromJson(
             """
             {
@@ -74,35 +74,75 @@ class AndroidHostPolishTest {
               "platform": "android",
               "inbounds": [
                 {"tag": "tun-in", "type": "tun", "mtu": 1400},
-                {"tag": "local-mixed", "type": "mixed", "listen": "127.0.0.1:10808", "allow_lan": false}
+                {"tag": "local-mixed", "type": "mixed", "listen": "127.0.0.1:10808", "allow_lan": false},
+                {"tag": "lan-mixed", "type": "mixed", "listen": "0.0.0.0:10888", "allow_lan": true, "username": "lan-user", "password": "lan-secret"}
               ],
               "android": {
                 "run_mode": "vpn",
                 "enable_local_proxy": true,
                 "local_listen": "127.0.0.1:10808",
+                "allow_lan": true,
                 "tun_mtu": 1400
               }
             }
             """.trimIndent(),
         )
-        assertEquals(2, upgraded.inbounds.size)
+        assertEquals(3, upgraded.inbounds.size)
 
-        // Editing port, VPN mode, LAN flag, or MTU clears stale saved inbounds[] so edits take effect.
+        // P4A-H1: Changing ONLY tunMtu updates tun-in MTU without wiping or unauthenticating lan-mixed.
+        val editedMtu = AndroidHostConfig.clearStaleInboundsOnEdit(
+            upgraded,
+            upgraded.copy(android = upgraded.android.copy(tunMtu = 1500)),
+        )
+        assertEquals(3, editedMtu.inbounds.size)
+        assertEquals(1500, editedMtu.inbounds.first { it.tag == "tun-in" }.mtu)
+        val preservedLan = editedMtu.inbounds.first { it.tag == "lan-mixed" }
+        assertTrue(preservedLan.allowLan)
+        assertEquals("lan-user", preservedLan.username)
+        assertEquals("lan-secret", preservedLan.password)
+
+        // Editing localListen & allowLan updates only local-mixed while preserving tun-in and lan-mixed.
         val editedPort = AndroidHostConfig.clearStaleInboundsOnEdit(
             upgraded,
-            upgraded.copy(android = upgraded.android.copy(localListen = "127.0.0.1:18888", allowLan = true)),
+            upgraded.copy(android = upgraded.android.copy(localListen = "127.0.0.1:18888", allowLan = false)),
         )
-        assertTrue(editedPort.inbounds.isEmpty())
+        assertEquals(3, editedPort.inbounds.size)
         val coreInbs = JSONObject(editedPort.toCoreJson()).getJSONArray("inbounds")
+        assertEquals(3, coreInbs.length())
         assertEquals("127.0.0.1:18888", coreInbs.getJSONObject(1).getString("listen"))
-        assertTrue(coreInbs.getJSONObject(1).getBoolean("allow_lan"))
+        assertFalse(coreInbs.getJSONObject(1).getBoolean("allow_lan"))
+        assertEquals("lan-mixed", coreInbs.getJSONObject(2).getString("tag"))
+        assertTrue(coreInbs.getJSONObject(2).getBoolean("allow_lan"))
+        assertEquals("lan-user", coreInbs.getJSONObject(2).getString("username"))
+        assertEquals("lan-secret", coreInbs.getJSONObject(2).getString("password"))
+
+        // Enabling SOCKS5 adds local-socks without touching lan-mixed or exposing unauthenticated LAN.
+        val editedSocks = AndroidHostConfig.clearStaleInboundsOnEdit(
+            upgraded,
+            upgraded.copy(android = upgraded.android.copy(enableSocks = true, socksListen = "127.0.0.1:10806")),
+        )
+        assertEquals(4, editedSocks.inbounds.size)
+        val addedSocks = editedSocks.inbounds.first { it.tag == "local-socks" }
+        assertEquals("socks5", addedSocks.type)
+        assertEquals("127.0.0.1:10806", addedSocks.listen)
+        assertFalse("New managed inbound must not expose unauthenticated LAN when explicit auth LAN exists", addedSocks.allowLan)
+        assertEquals("lan-secret", editedSocks.inbounds.first { it.tag == "lan-mixed" }.password)
+
+        // Switching to PROXY_ONLY disables tun-in without touching lan-mixed.
+        val proxyOnly = AndroidHostConfig.clearStaleInboundsOnEdit(
+            upgraded,
+            upgraded.copy(android = upgraded.android.copy(runMode = AndroidRunMode.PROXY_ONLY)),
+        )
+        assertFalse(proxyOnly.inbounds.first { it.tag == "tun-in" }.enabled)
+        assertTrue(proxyOnly.inbounds.first { it.tag == "lan-mixed" }.enabled)
+        assertEquals("lan-secret", proxyOnly.inbounds.first { it.tag == "lan-mixed" }.password)
 
         // Non-inbound edits (e.g., WebDAV sync checkpoint, theme preset) preserve explicit inbounds[].
         val checkpointOnly = AndroidHostConfig.clearStaleInboundsOnEdit(
             upgraded,
             upgraded.copy(android = upgraded.android.copy(lastSyncedEtag = "\"etag-9\"", themePreset = AndroidThemePreset.OBSIDIAN)),
         )
-        assertEquals(2, checkpointOnly.inbounds.size)
+        assertEquals(upgraded.inbounds, checkpointOnly.inbounds)
     }
 
     @Test
@@ -162,6 +202,20 @@ class AndroidHostPolishTest {
             "[0:0:0:0:0:0::0.0.0.1]:10808",
             "[::01.0.0.1]:10808",
             "[0.0.0.1::1]:10808",
+            "[::0.0.0.1]:bad",
+            "[::1]:bad",
+            "[::1]:0",
+            "[::1]:65536",
+            "[::1]:080",
+            "[::1]",
+            "[::1]trailing",
+            "[127.0.0.1]:10808",
+            "[localhost]:10808",
+            "127.0.0.1:bad",
+            "127.0.0.1:0",
+            "127.0.0.1:65536",
+            "localhost:bad",
+            "127.0.0.1",
             "0.0.0.0:10808",
             "192.168.1.1:10808",
         )

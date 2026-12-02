@@ -41,9 +41,9 @@ import java.net.URL
  */
 class WorkspaceCoordinator(
     private val dataDir: File,
-    private val socketPaths: RuntimeSocketPaths,
+    internal val socketPaths: RuntimeSocketPaths,
     val db: NexusClientDatabase,
-    private val supervisor: CoreProcessSupervisor,
+    internal val supervisor: CoreProcessSupervisor,
     internal val controlClient: NexusControlClient,
     val storagePaths: AndroidStoragePaths? = null,
 ) {
@@ -56,10 +56,10 @@ class WorkspaceCoordinator(
     val telemetryStore = TelemetryStore(db)
     val composer = WorkspaceComposer(supervisor)
     private val hostMutex = Mutex()
-    private val composeMutex = Mutex()
+    internal val composeMutex = Mutex()
 
     @Volatile
-    private var lastCompose: ComposeResult = ComposeResult(ok = false)
+    internal var lastCompose: ComposeResult = ComposeResult(ok = false)
 
     @Volatile
     private var lastReloadRestartRequired: Boolean = false
@@ -131,41 +131,45 @@ class WorkspaceCoordinator(
 
     suspend fun composeForLaunch(): ComposeResult = withContext(Dispatchers.IO) {
         if (isStorageBlocked) return@withContext ComposeResult(ok = false, errors = listOf(storageBlockReason))
-        composeMutex.withLock {
-            val composeWsFile = socketPaths.composeWorkspaceFile
-            val composeHostFile = socketPaths.composeHostFile
-            try {
-                runStorageGuarded(onBlocked = { ComposeResult(ok = false, errors = listOf(it)) }) {
-                    val doc = workspaceStore.loadOrInit()
-                    hostMutex.withLock { hostStore.writeCoreHostFile(composeHostFile, socketPaths) }
-                    val activeRaw = doc.activeRawConfig()
-                    if (activeRaw != null) {
-                        if (activeRaw.overrideDns) {
-                            workspaceStore.writeCoreInputFile(composeWsFile, doc)
-                        }
-                        composer.composeRawKdlOverride(
-                            rawKdlContent = activeRaw.kdl,
-                            hostFile = composeHostFile,
-                            secretsDir = socketPaths.secretsDir,
-                            workspaceDnsFile = if (activeRaw.overrideDns) composeWsFile else null,
-                            untrusted = activeRaw.untrusted,
-                            overrideDns = activeRaw.overrideDns,
-                            emitKdlFile = socketPaths.composedConfigFile,
-                        ).also { if (it.ok) lastCompose = it }
-                    } else {
+        composeMutex.withLock { composeForLaunchLocked() }
+    }
+
+    internal suspend fun composeForLaunchLocked(): ComposeResult {
+        val composeWsFile = socketPaths.composeWorkspaceFile
+        val composeHostFile = socketPaths.composeHostFile
+        return try {
+            runStorageGuarded(onBlocked = { ComposeResult(ok = false, errors = listOf(it)) }) {
+                val doc = workspaceStore.loadOrInit()
+                val host = hostMutex.withLock { hostStore.writeCoreHostFileWithConfig(composeHostFile, socketPaths) }
+                val inboundTag = AndroidHostConfig.selectActiveInboundTag(host)
+                val activeRaw = doc.activeRawConfig()
+                val rawResult = if (activeRaw != null) {
+                    if (activeRaw.overrideDns) {
                         workspaceStore.writeCoreInputFile(composeWsFile, doc)
-                        composer.composeWorkspace(
-                            workspaceFile = composeWsFile,
-                            hostFile = composeHostFile,
-                            secretsDir = socketPaths.secretsDir,
-                            emitKdlFile = socketPaths.composedConfigFile,
-                        ).also { if (it.ok) lastCompose = it }
                     }
+                    composer.composeRawKdlOverride(
+                        rawKdlContent = activeRaw.kdl,
+                        hostFile = composeHostFile,
+                        secretsDir = socketPaths.secretsDir,
+                        workspaceDnsFile = if (activeRaw.overrideDns) composeWsFile else null,
+                        untrusted = activeRaw.untrusted,
+                        overrideDns = activeRaw.overrideDns,
+                        emitKdlFile = socketPaths.composedConfigFile,
+                    )
+                } else {
+                    workspaceStore.writeCoreInputFile(composeWsFile, doc)
+                    composer.composeWorkspace(
+                        workspaceFile = composeWsFile,
+                        hostFile = composeHostFile,
+                        secretsDir = socketPaths.secretsDir,
+                        emitKdlFile = socketPaths.composedConfigFile,
+                    )
                 }
-            } finally {
-                WorkspaceSyncBridge.wipeAndDelete(composeWsFile)
-                WorkspaceSyncBridge.wipeAndDelete(composeHostFile)
+                rawResult.copy(activeInboundTag = inboundTag).also { if (it.ok) lastCompose = it }
             }
+        } finally {
+            WorkspaceSyncBridge.wipeAndDelete(composeWsFile)
+            WorkspaceSyncBridge.wipeAndDelete(composeHostFile)
         }
     }
 
@@ -423,9 +427,9 @@ class WorkspaceCoordinator(
         val (action, notice) = withContext(Dispatchers.IO) {
             hostMutex.withLock {
                 val prev = hostStore.load(socketPaths)
-                val cleared = AndroidHostConfig.clearStaleInboundsOnEdit(prev, transform(prev))
-                val (normalized, warn) = AndroidHostConfig.normalizeForSave(cleared)
-                val bound = normalized.boundToPaths(socketPaths)
+                val (normalized, warn) = AndroidHostConfig.normalizeForSave(transform(prev))
+                val reconciled = AndroidHostConfig.clearStaleInboundsOnEdit(prev, normalized)
+                val bound = reconciled.boundToPaths(socketPaths)
                 hostStore.save(bound)
                 AndroidHostConfig.classifyRuntimeAction(prev, bound) to warn
             }

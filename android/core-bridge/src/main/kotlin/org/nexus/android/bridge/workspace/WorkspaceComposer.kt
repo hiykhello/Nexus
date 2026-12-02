@@ -16,6 +16,7 @@ data class WorkspaceDiagnostic(
 data class ComposeResult(
     val ok: Boolean,
     val activeTag: String = "",
+    val activeInboundTag: String = "",
     val selectorTag: String = WorkspaceDefaults.CANONICAL_PROXY_GROUP_TAG,
     val selectorMembers: List<String> = emptyList(),
     val emittedOutboundTags: List<String> = emptyList(),

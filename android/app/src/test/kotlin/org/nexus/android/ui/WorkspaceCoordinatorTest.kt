@@ -258,7 +258,7 @@ class WorkspaceCoordinatorTest {
                 dataDir = storage.dataDir,
                 socketPaths = sockets,
                 db = editDb,
-                supervisor = org.nexus.android.bridge.core.CoreProcessSupervisor(stubCtx),
+                supervisor = org.nexus.android.bridge.core.CoreProcessSupervisor(stubCtx, nativeLibDirOverride = dir),
                 controlClient = org.nexus.android.bridge.ipc.NexusControlClient(sockets.controlSocket.absolutePath),
                 storagePaths = storage,
             )
@@ -290,11 +290,49 @@ class WorkspaceCoordinatorTest {
             assertEquals("lan-secret", afterTheme.host.inbounds.first().password)
             assertEquals(org.nexus.android.bridge.workspace.AndroidThemePreset.OBSIDIAN, afterTheme.host.android.themePreset)
 
+            val (afterMtu, _) = editCoord.mutateHost { cur ->
+                cur.copy(android = cur.android.copy(tunMtu = 1500))
+            }
+            assertEquals("MTU edit must keep explicit authenticated lan-mixed intact", "lan-secret", afterMtu.host.inbounds.first { it.tag == "lan-mixed" }.password)
+            assertEquals(1500, afterMtu.host.inbounds.first { it.tag == "tun-in" }.mtu)
+
             val (afterEdit, _) = editCoord.mutateHost { cur ->
                 cur.copy(android = cur.android.copy(localListen = "127.0.0.1:19999"))
             }
-            assertTrue("UI port edit must clear stale inbounds[]", afterEdit.host.inbounds.isEmpty())
+            assertEquals("Port edit must preserve explicit lan-mixed auth", "lan-secret", afterEdit.host.inbounds.first { it.tag == "lan-mixed" }.password)
+            val reconciledLocal = afterEdit.host.inbounds.first { it.tag == "local-mixed" }
+            assertEquals("127.0.0.1:19999", reconciledLocal.listen)
+            assertFalse("New local-mixed must not expose unauthenticated LAN", reconciledLocal.allowLan)
             assertEquals("127.0.0.1:19999", afterEdit.host.android.localListen)
+
+            // P4A-M8: composeForLaunch records activeInboundTag from freshly loaded host & explain snapshot isolates KDL.
+            editCoord.hostStore.save(
+                org.nexus.android.bridge.workspace.AndroidHostConfig(
+                    android = org.nexus.android.bridge.workspace.AndroidHostSection(runMode = org.nexus.android.bridge.workspace.AndroidRunMode.PROXY_ONLY),
+                    inbounds = listOf(
+                        org.nexus.android.bridge.workspace.HostInboundConfig(
+                            tag = "corp-mixed",
+                            type = "mixed",
+                            listen = "127.0.0.1:8888",
+                        ),
+                    ),
+                ),
+            )
+            val composedAttempt = editCoord.composeForLaunch()
+            assertEquals("corp-mixed", composedAttempt.activeInboundTag)
+            sockets.composedConfigFile.parentFile?.mkdirs()
+            sockets.composedConfigFile.writeText("schema-version 1\n// rev-1\n", Charsets.UTF_8)
+            editCoord.lastCompose = org.nexus.android.bridge.workspace.ComposeResult(ok = true, activeInboundTag = "corp-mixed")
+            val snap = editCoord.prepareExplainSnapshot(running = true)
+            assertTrue("Explain snapshot must be created", snap != null)
+            val (snapFile, snapInbound) = snap!!
+            try {
+                assertEquals("corp-mixed", snapInbound)
+                sockets.composedConfigFile.writeText("schema-version 1\n// rev-2-overwritten\n", Charsets.UTF_8)
+                assertTrue("Snapshot KDL must remain immutable after concurrent overwrite", snapFile.readText(Charsets.UTF_8).contains("rev-1"))
+            } finally {
+                snapFile.delete()
+            }
         } finally {
             dir.deleteRecursively()
         }

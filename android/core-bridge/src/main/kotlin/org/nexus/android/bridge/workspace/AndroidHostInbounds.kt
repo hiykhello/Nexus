@@ -109,21 +109,34 @@ internal object AndroidHostInbounds {
         return octets[0] == 127
     }
 
+    private const val TAG_TUN = "tun-in"
+    private const val TAG_MIXED = "local-mixed"
+    private const val TAG_HTTP = "local-http"
+    private const val TAG_SOCKS = "local-socks"
+    private val MANAGED_PROXY_TAGS = setOf(TAG_MIXED, TAG_HTTP, TAG_SOCKS)
+
+    private fun isValidPort(raw: String): Boolean {
+        if (raw.isEmpty() || raw.length > 5 || raw[0] == '0' || !raw.all { it in '0'..'9' }) return false
+        val port = raw.toIntOrNull() ?: return false
+        return port in 1..65535
+    }
+
     fun isLoopbackListen(listen: String): Boolean {
         val trimmed = listen.trim()
         if (trimmed.isEmpty()) return false
-        val host = if (trimmed.startsWith("[")) {
+        if (trimmed.startsWith("[")) {
             val close = trimmed.indexOf(']')
-            if (close <= 1) return false
-            if (close + 1 < trimmed.length && trimmed[close + 1] != ':') return false
-            trimmed.substring(1, close)
-        } else {
-            val colon = trimmed.lastIndexOf(':')
-            if (colon <= 0) return false
-            val h = trimmed.substring(0, colon)
-            if (h.contains(':')) return false
-            h
+            if (close <= 1 || close + 1 >= trimmed.length || trimmed[close + 1] != ':') return false
+            if (!isValidPort(trimmed.substring(close + 2))) return false
+            val host = trimmed.substring(1, close)
+            if (host.contains('[') || host.contains(']')) return false
+            return isIpv6Loopback(host)
         }
+        val colon = trimmed.lastIndexOf(':')
+        if (colon <= 0 || trimmed.indexOf(':') != colon) return false
+        if (!isValidPort(trimmed.substring(colon + 1))) return false
+        val host = trimmed.substring(0, colon)
+        if (host.contains('[') || host.contains(']')) return false
         return isLoopbackHost(host)
     }
 
@@ -141,22 +154,141 @@ internal object AndroidHostInbounds {
         return isLanExposed(tag, listen, allowLan)
     }
 
+    private fun buildManagedProxyConfig(
+        tag: String,
+        type: String,
+        listen: String,
+        allowLan: Boolean,
+        android: AndroidHostSection,
+    ): HostInboundConfig {
+        val attachAuth = shouldAttachLanAuth(tag, listen, allowLan, android.lanUsername, android.lanPassword)
+        return HostInboundConfig(
+            tag = tag,
+            type = type,
+            enabled = true,
+            listen = listen,
+            allowLan = allowLan,
+            username = if (attachAuth) android.lanUsername else "",
+            password = if (attachAuth) android.lanPassword else "",
+        )
+    }
+
     fun clearStaleInboundsOnEdit(prev: AndroidHostConfig, next: AndroidHostConfig): AndroidHostConfig {
         if (next.inbounds.isEmpty() || next.inbounds != prev.inbounds) return next
         val pa = prev.android
         val na = next.android
-        val inboundChanged = pa.runMode != na.runMode ||
-            pa.enableLocalProxy != na.enableLocalProxy ||
-            pa.localListen != na.localListen ||
-            pa.enableHttp != na.enableHttp ||
-            pa.httpListen != na.httpListen ||
-            pa.enableSocks != na.enableSocks ||
-            pa.socksListen != na.socksListen ||
-            pa.allowLan != na.allowLan ||
-            pa.lanUsername != na.lanUsername ||
-            pa.lanPassword != na.lanPassword ||
-            pa.tunMtu != na.tunMtu
-        return if (inboundChanged) next.copy(inbounds = emptyList()) else next
+        val runModeChanged = pa.runMode != na.runMode
+        val tunMtuChanged = pa.tunMtu != na.tunMtu
+        val mixedChanged = pa.enableLocalProxy != na.enableLocalProxy || pa.localListen != na.localListen
+        val httpChanged = pa.enableHttp != na.enableHttp || pa.httpListen != na.httpListen
+        val socksChanged = pa.enableSocks != na.enableSocks || pa.socksListen != na.socksListen
+        val allowLanChanged = pa.allowLan != na.allowLan
+        val lanAuthChanged = pa.lanUsername != na.lanUsername || pa.lanPassword != na.lanPassword
+        if (!runModeChanged && !tunMtuChanged && !mixedChanged && !httpChanged && !socksChanged && !allowLanChanged && !lanAuthChanged) {
+            return next
+        }
+
+        val updated = next.inbounds.toMutableList()
+        val hasExplicitAuthLan = prev.inbounds.any { inb ->
+            !inb.type.equals("tun", ignoreCase = true) &&
+                isLanExposed(inb.tag, inb.listen, inb.allowLan) &&
+                (inb.username.isNotEmpty() || inb.password.isNotEmpty())
+        }
+        val newProxyAllowLan = na.allowLan && (
+            allowLanChanged || na.lanUsername.isNotEmpty() || na.lanPassword.isNotEmpty() || !hasExplicitAuthLan
+        )
+
+        if (runModeChanged || tunMtuChanged) {
+            val tunIndices = updated.indices.filter { updated[it].type.equals("tun", ignoreCase = true) }
+            val clampedMtu = na.tunMtu.coerceIn(1280, 9000)
+            if (tunIndices.isNotEmpty()) {
+                for (idx in tunIndices) {
+                    var cur = updated[idx]
+                    if (tunMtuChanged) cur = cur.copy(mtu = clampedMtu)
+                    if (runModeChanged) cur = cur.copy(enabled = na.runMode == AndroidRunMode.VPN)
+                    updated[idx] = cur
+                }
+            } else if (na.runMode == AndroidRunMode.VPN) {
+                updated.add(
+                    0,
+                    HostInboundConfig(
+                        tag = TAG_TUN,
+                        type = "tun",
+                        enabled = true,
+                        mtu = clampedMtu,
+                        endpointIndependentNat = false,
+                    ),
+                )
+            }
+        }
+
+        fun reconcileManagedProxy(tag: String, type: String, enabled: Boolean, listen: String, defaultListen: String) {
+            val idx = updated.indexOfFirst { it.tag == tag }
+            val effectiveListen = listen.trim().ifBlank { if (idx >= 0) updated[idx].listen.ifBlank { defaultListen } else defaultListen }
+            if (idx >= 0) {
+                val cur = updated[idx]
+                val attachLegacy = cur.username.isEmpty() && cur.password.isEmpty() &&
+                    shouldAttachLanAuth(cur.tag, effectiveListen, cur.allowLan, na.lanUsername, na.lanPassword)
+                updated[idx] = cur.copy(
+                    enabled = enabled,
+                    listen = effectiveListen,
+                    username = if (attachLegacy) na.lanUsername else cur.username,
+                    password = if (attachLegacy) na.lanPassword else cur.password,
+                )
+            } else if (enabled && effectiveListen.isNotBlank()) {
+                updated.add(buildManagedProxyConfig(tag, type, effectiveListen, newProxyAllowLan, na))
+            }
+        }
+
+        if (mixedChanged) reconcileManagedProxy(TAG_MIXED, "mixed", na.enableLocalProxy, na.localListen, "127.0.0.1:10808")
+        if (httpChanged) reconcileManagedProxy(TAG_HTTP, "http", na.enableHttp, na.httpListen, "")
+        if (socksChanged) reconcileManagedProxy(TAG_SOCKS, "socks5", na.enableSocks, na.socksListen, "")
+
+        if (allowLanChanged || lanAuthChanged) {
+            for (idx in updated.indices) {
+                val cur = updated[idx]
+                if (cur.tag !in MANAGED_PROXY_TAGS) continue
+                val nextAllow = if (allowLanChanged) na.allowLan else cur.allowLan
+                val matchedPrevLegacy = cur.username == pa.lanUsername && cur.password == pa.lanPassword
+                val (nextUser, nextPass) = when {
+                    lanAuthChanged -> {
+                        if (shouldAttachLanAuth(cur.tag, cur.listen, nextAllow, na.lanUsername, na.lanPassword)) {
+                            na.lanUsername to na.lanPassword
+                        } else if (matchedPrevLegacy) {
+                            "" to ""
+                        } else {
+                            cur.username to cur.password
+                        }
+                    }
+                    nextAllow -> {
+                        if (cur.username.isEmpty() && cur.password.isEmpty() &&
+                            shouldAttachLanAuth(cur.tag, cur.listen, true, na.lanUsername, na.lanPassword)
+                        ) {
+                            na.lanUsername to na.lanPassword
+                        } else {
+                            cur.username to cur.password
+                        }
+                    }
+                    else -> {
+                        if (!isLanExposed(cur.tag, cur.listen, false) && matchedPrevLegacy) {
+                            "" to ""
+                        } else {
+                            cur.username to cur.password
+                        }
+                    }
+                }
+                updated[idx] = cur.copy(allowLan = nextAllow, username = nextUser, password = nextPass)
+            }
+        }
+
+        if ((runModeChanged || mixedChanged || httpChanged || socksChanged) &&
+            na.runMode == AndroidRunMode.PROXY_ONLY &&
+            updated.none { it.enabled }
+        ) {
+            reconcileManagedProxy(TAG_MIXED, "mixed", true, na.localListen, "127.0.0.1:10808")
+        }
+
+        return next.copy(inbounds = updated)
     }
 
     fun selectActiveInboundTag(android: AndroidHostSection, explicitInbounds: List<HostInboundConfig>): String {

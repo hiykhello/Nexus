@@ -14,10 +14,13 @@ data class CoreValidationResult(val ok: Boolean, val output: String)
  * Manages the native aarch64-linux-musl Nexus sidecar binary packaged in nativeLibraryDir/libnexus.so.
  * Android 10+ W^X requires execution directly from nativeLibraryDir with useLegacyPackaging = true.
  */
-class CoreProcessSupervisor(private val context: Context) {
+class CoreProcessSupervisor(
+    private val context: Context,
+    private val nativeLibDirOverride: File? = null,
+) {
     @Volatile private var process: Process? = null
 
-    fun binaryFile(): File = File(context.applicationInfo.nativeLibraryDir, "libnexus.so")
+    fun binaryFile(): File = File(nativeLibDirOverride?.absolutePath ?: context.applicationInfo.nativeLibraryDir, "libnexus.so")
 
     fun isRunning(): Boolean = process?.isAlive == true
 

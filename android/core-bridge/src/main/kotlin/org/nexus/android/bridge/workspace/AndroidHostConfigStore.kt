@@ -60,9 +60,14 @@ class AndroidHostConfigStore(
     }
 
     fun writeCoreHostFile(targetFile: File, paths: RuntimeSocketPaths): File {
+        writeCoreHostFileWithConfig(targetFile, paths)
+        return targetFile
+    }
+
+    fun writeCoreHostFileWithConfig(targetFile: File, paths: RuntimeSocketPaths): AndroidHostConfig {
         val cfg = load(paths)
         SecretFileIO.atomicWriteSecret0600(targetFile, cfg.toCoreJson(indentSpaces = 2))
-        return targetFile
+        return cfg
     }
 
     private fun readSyncSecrets(): StoredHostSecrets {

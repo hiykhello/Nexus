@@ -1,7 +1,10 @@
 package org.nexus.android.ui
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.nexus.android.bridge.core.CoreValidationResult
+import org.nexus.android.bridge.profile.SecretFileIO
 import org.nexus.android.bridge.workspace.DnsConfig
 import org.nexus.android.bridge.workspace.RawConfigItem
 import org.nexus.android.bridge.workspace.RoutingRuleItem
@@ -12,7 +15,10 @@ import org.nexus.android.bridge.workspace.WorkspaceDefaults
 import org.nexus.android.bridge.workspace.WorkspaceDocument
 import org.nexus.android.bridge.workspace.WorkspaceGroup
 import org.nexus.android.bridge.workspace.WorkspaceStore
+import org.nexus.android.bridge.workspace.WorkspaceSyncBridge
 import org.nexus.android.bridge.workspace.WorkspaceTags
+import java.io.File
+import java.util.UUID
 
 /**
  * Extended Workspace v2 mutations for [WorkspaceCoordinator]:
@@ -452,4 +458,39 @@ internal suspend fun WorkspaceCoordinator.importPortableWorkspaceJson(
     }
     if (running && ok) reloadCurrentRunning()
     loadInitialState() to msg
+}
+
+internal suspend fun WorkspaceCoordinator.prepareExplainSnapshot(
+    running: Boolean,
+): Pair<File, String>? = withContext(Dispatchers.IO) {
+    if (isStorageBlocked) return@withContext null
+    composeMutex.withLock {
+        val needsCompose = !running || !socketPaths.composedConfigFile.isFile || lastCompose.activeInboundTag.isBlank()
+        val inbound = if (needsCompose) {
+            val composed = composeForLaunchLocked()
+            if (!composed.ok || !socketPaths.composedConfigFile.isFile) return@withLock null
+            composed.activeInboundTag
+        } else {
+            lastCompose.activeInboundTag
+        }
+        val kdl = runCatching { socketPaths.composedConfigFile.readText(Charsets.UTF_8) }.getOrNull()
+            ?: return@withLock null
+        val snapshot = File(socketPaths.runtimeDir, ".explain-${UUID.randomUUID()}.kdl")
+        snapshot.parentFile?.mkdirs()
+        SecretFileIO.atomicWriteSecret0600(snapshot, kdl)
+        snapshot to inbound
+    }
+}
+
+suspend fun WorkspaceCoordinator.explainRule(
+    target: String,
+    routeMode: String,
+    running: Boolean,
+): CoreValidationResult? {
+    val (snapshot, inbound) = prepareExplainSnapshot(running) ?: return null
+    return try {
+        supervisor.explainRule(snapshot, inbound, target, routeMode)
+    } finally {
+        WorkspaceSyncBridge.wipeAndDelete(snapshot)
+    }
 }
