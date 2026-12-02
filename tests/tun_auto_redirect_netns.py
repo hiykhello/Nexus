@@ -9,9 +9,9 @@ import sys
 import tempfile
 import time
 
-from dns_batch93c_network import query
+from dns_views_compression_network import query
 from dns_rule_support import DnsPeer, Echo, dns_request, exact
-from routing_batch93b_network import peer_link, snapshot
+from routing_ingress_strict_netns import peer_link, snapshot
 from tailscale_endpoint_network import eventually, ip, line, process
 from tun_nftables_probe import tables
 

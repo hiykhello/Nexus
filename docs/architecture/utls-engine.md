@@ -48,7 +48,7 @@ Nexus 将指纹命名、浏览器线特征数据与握手编排彻底解耦为�
 
 1. **构建导出器**：
    ```bash
-   mcpp run --features profile-linux-uring,test-bins batch94c-utls-unit
+   mcpp run --features profile-linux-uring,test-bins utls-profiles-unit
    ```
 2. **运行上游对照或实机浏览器抓包审计**：
    ```bash
@@ -65,7 +65,7 @@ Nexus 将指纹命名、浏览器线特征数据与握手编排彻底解耦为�
 3. **收敛同步**：
    - 若仅出现 `DATA DRIFT`：更新 [browser_profiles.cppm](../../src/tls/browser_profiles.cppm) 的对应规格项，并在 [tls_fingerprint.cppm](../../src/utility/tls_fingerprint.cppm) 推进基线标签同时保留旧版本别名；
    - 若评估需要补齐某项 `CAPABILITY GAP`：先在 `src/tls/` 实现完整状态机与握手校验，再在 `audit-utls.py` 能力集合与 `browser_profiles.cppm` 中开启。
-4. **回归验证**：运行 `batch94c-utls-unit`、`tls-fingerprint`、`config-protocols-ext-test` 与 `audit-utls.py --fail-on-data-drift`，确认全部通过且 0 数据漂移。
+4. **回归验证**：运行 `utls-profiles-unit`、`tls-fingerprint`、`config-protocols-ext-test` 与 `audit-utls.py --fail-on-data-drift`，确认全部通过且 0 数据漂移。
 
 ---
 

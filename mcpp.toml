@@ -274,9 +274,9 @@ main = "src/tools/main.cpp"
 kind = "bin"
 main = "src/tools/main.cpp"
 
-[targets.routing-batch93a-unit]
+[targets.routing-ordered-compile-unit]
 kind = "bin"
-main = "tests/routing_batch93a_unit.cpp"
+main = "tests/routing_ordered_compile_unit.cpp"
 required_features = ["test-bins"]
 
 [targets.state-ruleset-cache-unit]
@@ -1191,15 +1191,15 @@ discover = [
     "tests/config_trojan.cpp", "tests/config_anytls.cpp", "tests/config_httpupgrade.cpp", "tests/config_grpc.cpp",
     "tests/vless.cpp", "tests/vless_mux.cpp", "tests/xudp.cpp", "tests/http_connect.cpp",
     "tests/http_forward.cpp", "tests/http_response.cpp", "tests/http_request_state.cpp", "tests/http_header.cpp",
-    "tests/dns_batch93c_unit.cpp",
+    "tests/dns_views_local_search_unit.cpp",
     "tests/dns_message.cpp", "tests/dns_message_records.cpp", "tests/dns_cache.cpp", "tests/dns_shared_cache.cpp", "tests/dns_local_config.cpp", "tests/dns_question_rules.cpp",
     "tests/dns_refresh_budget.cpp", "tests/dns_refresh_owner.cpp",
     "tests/dns_refresh_allocation.cpp", "tests/dns_refresh_multiexecutor.cpp",
     "tests/socks5_udp_route.cpp", "tests/socks5_udp_tunnel_authorization.cpp", "tests/udp_socket.cpp", "tests/net_udp_route.cpp",
     "tests/proxy.cpp", "tests/proxy_limits.cpp", "tests/proxy_single_worker.cpp", "tests/proxy_feature_api.cpp", "tests/udp_cli_disabled.cpp",
     "tests/session_quota.cpp", "tests/session_registry.cpp",
-    "tests/wave32_workspace_schema_unit.cpp",
-    "tests/wave34_provider_audit_unit.cpp",
+    "tests/workspace_schema_unit.cpp",
+    "tests/provider_audit_unit.cpp",
     "tests/workspace_v2_parser_matcher_unit.cpp",
     "tests/workspace_v2_compiler_unit.cpp",
     "tests/containers_swiss_unit.cpp",
@@ -1557,19 +1557,19 @@ kind = "bin"
 main = "tests/masque_outbound_loopback.cpp"
 required_features = ["masque-host", "masque-outbound", "test-bins"]
 
-[targets.batch94a-unit]
+[targets.hy2-reality-config-unit]
 kind = "bin"
-main = "tests/batch94a_unit.cpp"
+main = "tests/hy2_reality_config_unit.cpp"
 required_features = ["vless", "hy2-cli", "test-bins"]
 
-[targets.batch94b-xhttp-unit]
+[targets.xhttp-wire-client-unit]
 kind = "bin"
-main = "tests/batch94b_xhttp_unit.cpp"
+main = "tests/xhttp_wire_client_unit.cpp"
 required_features = ["vless", "http2", "test-bins"]
 
-[targets.batch94c-utls-unit]
+[targets.utls-profiles-unit]
 kind = "bin"
-main = "tests/batch94c_utls.cpp"
+main = "tests/utls_profiles_unit.cpp"
 required_features = ["tls", "test-bins"]
 
 [targets.utls-dump]
@@ -1577,49 +1577,49 @@ kind = "bin"
 main = "tests/utls_dump.cpp"
 required_features = ["tls", "test-bins"]
 
-[targets.batch96b-ktls-unit]
+[targets.ktls-offload-unit]
 kind = "bin"
-main = "tests/batch96b_ktls.cpp"
+main = "tests/ktls_offload_unit.cpp"
 required_features = ["ktls", "test-bins"]
 
-[targets.batch135-138-unit]
+[targets.cross-platform-edge-cases-unit]
 kind = "bin"
-main = "tests/batch135_138_cross_platform_edge_cases_unit.cpp"
+main = "tests/cross_platform_edge_cases_unit.cpp"
 required_features = ["ktls", "quic-sniff", "test-bins"]
 
-[targets.batch147-unit]
+[targets.config-reverse-rulesets-unit]
 kind = "bin"
-main = "tests/batch147_config_reverse_rulesets_unit.cpp"
+main = "tests/config_reverse_rulesets_unit.cpp"
 required_features = ["dns-response", "test-bins"]
 
-[targets.batch148-unit]
+[targets.log-ring-ntp-netlink-unit]
 kind = "bin"
-main = "tests/batch148_unit.cpp"
+main = "tests/log_ring_ntp_netlink_unit.cpp"
 required_features = ["ntp", "tun-inbound", "test-bins"]
 
-[targets.batch149-unit]
+[targets.hopping-adaptive-udp-dashboard-kdl-unit]
 kind = "bin"
-main = "tests/batch149_unit.cpp"
+main = "tests/hopping_adaptive_udp_dashboard_kdl_unit.cpp"
 required_features = ["hy2-cli", "trojan", "anytls", "snell", "tun-inbound", "test-bins"]
 
-[targets.batch150-unit]
+[targets.ssh-wire-crypto-fs-unit]
 kind = "bin"
-main = "tests/batch150_unit.cpp"
+main = "tests/ssh_wire_crypto_fs_unit.cpp"
 required_features = ["ssh", "control-http", "test-bins"]
 
-[targets.batch151-unit]
+[targets.naive-padding-alpn-unit]
 kind = "bin"
-main = "tests/batch151_unit.cpp"
+main = "tests/naive_padding_alpn_unit.cpp"
 required_features = ["naive", "http-connect-tls", "test-bins"]
 
-[targets.batch123-tcp-udp-datapath-unit]
+[targets.tcp-udp-datapath-unit]
 kind = "bin"
-main = "tests/batch123_tcp_udp_datapath_unit.cpp"
+main = "tests/tcp_udp_datapath_unit.cpp"
 required_features = ["test-bins"]
 
-[targets.batch153-phase-b-unit]
+[targets.containers-utility-process-owner-unit]
 kind = "bin"
-main = "tests/batch153_phase_b_unit.cpp"
+main = "tests/containers_utility_process_owner_unit.cpp"
 required_features = ["test-bins"]
 
 [targets.core-c-api-unit]
@@ -1642,79 +1642,79 @@ kind = "bin"
 main = "tests/lan_dns_unit.cpp"
 required_features = ["dns-dhcp", "dns-mdns", "test-bins"]
 
-[targets.batch155-unit]
+[targets.derp-ssmapi-memory-watchdog-unit]
 kind = "bin"
-main = "tests/batch155_unit.cpp"
+main = "tests/derp_ssmapi_memory_watchdog_unit.cpp"
 required_features = ["derp-server", "ssmapi", "memory-budget", "test-bins"]
 
-[targets.batch157-unit]
+[targets.vpn-reverse-tunnel-bridge-unit]
 kind = "bin"
-main = "tests/batch157_unit.cpp"
+main = "tests/vpn_reverse_tunnel_bridge_unit.cpp"
 required_features = ["openvpn", "openconnect", "reverse-tunnel", "bridge", "test-bins"]
 
-[targets.batch158-unit]
+[targets.tor-outbound-unit]
 kind = "bin"
-main = "tests/batch158_unit.cpp"
+main = "tests/tor_outbound_unit.cpp"
 required_features = ["tor", "test-bins"]
 
-[targets.batch163-ruleset-unit]
+[targets.ruleset-scale-convert-unit]
 kind = "bin"
-main = "tests/batch163_ruleset_scale_convert_unit.cpp"
+main = "tests/ruleset_scale_convert_unit.cpp"
 required_features = ["srs", "test-bins"]
 
-[targets.batch165-mode-unit]
+[targets.route-mode-control-unit]
 kind = "bin"
-main = "tests/batch165_mode_unit.cpp"
+main = "tests/route_mode_control_unit.cpp"
 required_features = ["test-bins"]
 
-[targets.batch167-169-unit]
+[targets.platform-entropy-tun-pump-unit]
 kind = "bin"
-main = "tests/batch167_169_unit.cpp"
+main = "tests/platform_entropy_tun_pump_unit.cpp"
 required_features = ["masque-outbound", "test-bins"]
 
-[targets.batch166-dns-unit]
+[targets.dns-hosts-dhcp-unit]
 kind = "bin"
-main = "tests/batch166_dns_unit.cpp"
+main = "tests/dns_hosts_dhcp_unit.cpp"
 required_features = ["dns-tls", "dns-https", "dns-quic", "dns-dhcp", "dns-mdns", "test-bins"]
 
-[targets.batch167-sniff-actions-unit]
+[targets.sniff-actions-unit]
 kind = "bin"
-main = "tests/batch167_sniff_actions_unit.cpp"
+main = "tests/sniff_actions_unit.cpp"
 required_features = ["dns-response", "test-bins"]
 
-[targets.batch168-services-cli-unit]
+[targets.services-cli-control-unit]
 kind = "bin"
-main = "tests/batch168_services_cli_unit.cpp"
+main = "tests/services_cli_control_unit.cpp"
 required_features = ["control-http", "quic-tls", "memory-budget", "acme", "sni-demux", "reverse-tunnel", "bridge", "tor", "derp-server", "ssmapi", "test-bins"]
 
-[targets.batch170-services-unit]
+[targets.services-ssmapi-runtime-unit]
 kind = "bin"
-main = "tests/batch170_services_unit.cpp"
+main = "tests/services_ssmapi_runtime_unit.cpp"
 required_features = ["control-http", "memory-budget", "ntp", "ssmapi", "ss2022", "vless", "acme", "sni-demux", "reverse-tunnel", "bridge", "tor", "derp-server", "test-bins"]
 
-[targets.batch171-event-loop-unit]
+[targets.control-event-loop-unit]
 kind = "bin"
-main = "tests/batch171_event_loop_unit.cpp"
+main = "tests/control_event_loop_unit.cpp"
 required_features = ["control-http", "tun-inbound", "dns-fakeip", "ss2022", "vless", "openconnect", "test-bins"]
 
-[targets.batch172-fastpath-unit]
+[targets.udp-fastpath-unit]
 kind = "bin"
-main = "tests/batch172_fastpath_unit.cpp"
+main = "tests/udp_fastpath_unit.cpp"
 required_features = ["tun-inbound", "dns-fakeip", "vless", "test-bins"]
 
-[targets.batch173-kdl-ergonomics-unit]
+[targets.kdl-ergonomics-unit]
 kind = "bin"
-main = "tests/batch173_kdl_ergonomics_unit.cpp"
+main = "tests/kdl_ergonomics_unit.cpp"
 required_features = ["test-bins"]
 
-[targets.batch173-services-e2e-unit]
+[targets.services-e2e-unit]
 kind = "bin"
-main = "tests/batch173_services_e2e_unit.cpp"
+main = "tests/services_e2e_unit.cpp"
 required_features = ["memory-budget", "sni-demux", "reverse-tunnel", "bridge", "tor", "test-bins"]
 
-[targets.batch173-acme-derp-e2e-unit]
+[targets.acme-derp-e2e-unit]
 kind = "bin"
-main = "tests/batch173_acme_derp_e2e_unit.cpp"
+main = "tests/acme_derp_e2e_unit.cpp"
 required_features = ["acme", "derp-server", "test-bins"]
 
 [targets.mux-unit]
@@ -1727,184 +1727,184 @@ kind = "bin"
 main = "tests/vpn_runtime_unit.cpp"
 required_features = ["openvpn", "openconnect", "test-bins"]
 
-[targets.batch187-provider-mmap-unit]
+[targets.provider-mmap-unit]
 kind = "bin"
-main = "tests/batch187_provider_mmap_unit.cpp"
+main = "tests/provider_mmap_unit.cpp"
 required_features = ["http-client", "srs", "test-bins"]
 
-[targets.batch188-rules-dns-unit]
+[targets.rules-dns-explain-unit]
 kind = "bin"
-main = "tests/batch188_rules_dns_unit.cpp"
+main = "tests/rules_dns_explain_unit.cpp"
 required_features = ["dns-response", "dns-tls", "quic-sniff", "test-bins"]
 
-[targets.batch189-tun-cross-platform-unit]
+[targets.tun-cross-platform-unit]
 kind = "bin"
-main = "tests/batch189_tun_cross_platform_unit.cpp"
+main = "tests/tun_cross_platform_unit.cpp"
 required_features = ["tun-inbound", "dns-fakeip", "test-bins"]
 
-[targets.batch190-system-integration-unit]
+[targets.system-integration-unit]
 kind = "bin"
-main = "tests/batch190_system_integration_unit.cpp"
+main = "tests/system_integration_unit.cpp"
 required_features = ["test-bins"]
 
-[targets.wave30-control-cli-unit]
+[targets.control-cli-cors-stun-unit]
 kind = "bin"
-main = "tests/wave30_control_cli_unit.cpp"
+main = "tests/control_cli_cors_stun_unit.cpp"
 required_features = ["control-http", "http-client", "dns-fakeip", "test-bins"]
 
-[targets.batch191-srs-nxmm-sniff-unit]
+[targets.srs-nxmm-sniff-unit]
 kind = "bin"
-main = "tests/batch191_srs_nxmm_sniff_unit.cpp"
+main = "tests/srs_nxmm_sniff_unit.cpp"
 required_features = ["srs", "test-bins"]
 
-[targets.wave31-trojan-shadowtls-live]
+[targets.trojan-shadowtls-live]
 kind = "bin"
-main = "tests/wave31_trojan_shadowtls_live.cpp"
+main = "tests/trojan_shadowtls_live.cpp"
 required_features = ["trojan", "shadowtls-proxy", "test-bins"]
 
-[targets.wave31-hy2-tuic-unit]
+[targets.hy2-tuic-unit]
 kind = "bin"
-main = "tests/wave31_hy2_tuic_unit.cpp"
+main = "tests/hy2_tuic_unit.cpp"
 required_features = ["hy2-cli", "tuic", "quic-resumption", "test-bins"]
 
-[targets.wave31-hy2-tuic-live]
+[targets.hy2-tuic-live]
 kind = "bin"
-main = "tests/wave31_hy2_tuic_live.cpp"
+main = "tests/hy2_tuic_live.cpp"
 required_features = ["hy2-cli", "tuic", "quic-resumption", "test-bins"]
 
-[targets.wave31-tls-ech-fragment-unit]
+[targets.tls-ech-fragment-unit]
 kind = "bin"
-main = "tests/wave31_tls_ech_fragment_unit.cpp"
+main = "tests/tls_ech_fragment_unit.cpp"
 required_features = ["http-connect-tls", "dns-response", "memory-budget", "test-bins"]
 
-[targets.wave31b-transport-mux-unit]
+[targets.transport-ws-grpc-h2mux-unit]
 kind = "bin"
-main = "tests/wave31b_transport_mux_unit.cpp"
+main = "tests/transport_ws_grpc_h2mux_unit.cpp"
 required_features = ["grpc", "h2mux", "vless", "test-bins"]
 
-[targets.wave31-acme-tls-reload-unit]
+[targets.acme-tls-reload-unit]
 kind = "bin"
-main = "tests/wave31_acme_tls_reload_unit.cpp"
+main = "tests/acme_tls_reload_unit.cpp"
 required_features = ["acme", "vless", "trojan", "anytls", "test-bins"]
 
-[targets.wave33-quic-cert-ech-unit]
+[targets.quic-cert-ech-unit]
 kind = "bin"
-main = "tests/wave33_quic_cert_ech_unit.cpp"
+main = "tests/quic_cert_ech_unit.cpp"
 required_features = ["hy2-cli", "tuic", "masque-cli", "quic-resumption", "test-bins"]
 
-[targets.wave33-embedded-dashboard-unit]
+[targets.embedded-dashboard-unit]
 kind = "bin"
-main = "tests/wave33_embedded_dashboard_unit.cpp"
+main = "tests/embedded_dashboard_unit.cpp"
 required_features = ["control-http", "test-bins"]
 
-[targets.wave33-control-ws-unit]
+[targets.control-ws-unit]
 kind = "bin"
-main = "tests/wave33_control_ws_unit.cpp"
+main = "tests/control_ws_unit.cpp"
 required_features = ["control-http", "test-bins"]
 
-[targets.wave33-routing-dns-watch-unit]
+[targets.routing-dns-watch-unit]
 kind = "bin"
-main = "tests/wave33_routing_dns_watch_unit.cpp"
+main = "tests/routing_dns_watch_unit.cpp"
 required_features = ["dns-response", "tun-inbound", "test-bins"]
 
-[targets.wave33-tailscale-wg-unit]
+[targets.tailscale-wg-unit]
 kind = "bin"
-main = "tests/wave33_tailscale_wg_unit.cpp"
+main = "tests/tailscale_wg_unit.cpp"
 required_features = ["tailscale-endpoint", "wireguard-endpoint", "test-bins"]
 
-[targets.wave33-openvpn-openconnect-unit]
+[targets.openvpn-openconnect-unit]
 kind = "bin"
-main = "tests/wave33_openvpn_openconnect_unit.cpp"
+main = "tests/openvpn_openconnect_unit.cpp"
 required_features = ["openvpn", "openconnect", "test-bins"]
 
-[targets.wave36-core-audit-dns-udp-unit]
+[targets.dns-udp-audit-unit]
 kind = "bin"
-main = "tests/wave36_core_audit_dns_udp_unit.cpp"
+main = "tests/dns_udp_audit_unit.cpp"
 required_features = ["dns-tls", "dns-mdns", "test-bins"]
 
-[targets.wave36-core-audit-r4-unit]
+[targets.control-state-audit-unit]
 kind = "bin"
-main = "tests/wave36_core_audit_r4_unit.cpp"
+main = "tests/control_state_audit_unit.cpp"
 required_features = ["control-http", "test-bins"]
 
-[targets.wave36-core-audit-r6-cache-unit]
+[targets.ruleset-cache-audit-unit]
 kind = "bin"
-main = "tests/wave36_core_audit_r6_cache_unit.cpp"
+main = "tests/ruleset_cache_audit_unit.cpp"
 required_features = ["http-client", "srs", "test-bins"]
 
-[targets.wave36-r6-udp-audit-unit]
+[targets.ss2022-udp-audit-unit]
 kind = "bin"
-main = "tests/wave36_r6_udp_audit_unit.cpp"
+main = "tests/ss2022_udp_audit_unit.cpp"
 required_features = ["ss2022", "test-bins"]
 
-[targets.wave36-r8-bridge-mdns-watchdog-unit]
+[targets.bridge-mdns-watchdog-audit-unit]
 kind = "bin"
-main = "tests/wave36_r8_bridge_mdns_watchdog_unit.cpp"
+main = "tests/bridge_mdns_watchdog_audit_unit.cpp"
 required_features = ["bridge", "dns-mdns", "memory-budget", "test-bins"]
 
-[targets.wave36-core-audit-r7-unit]
+[targets.tun-route-pipe-audit-unit]
 kind = "bin"
-main = "tests/wave36_core_audit_r7_unit.cpp"
+main = "tests/tun_route_pipe_audit_unit.cpp"
 required_features = ["tun-inbound", "test-bins"]
 
-[targets.wave36-core-audit-r8-track-a-unit]
+[targets.ssh-rekey-xhttp-log-audit-unit]
 kind = "bin"
-main = "tests/wave36_core_audit_r8_track_a_unit.cpp"
+main = "tests/ssh_rekey_xhttp_log_audit_unit.cpp"
 required_features = ["ssh", "xhttp-vless", "logging", "test-bins"]
 
-[targets.wave36-core-audit-r7-async-unit]
+[targets.dhcp-tcp-ntp-async-audit-unit]
 kind = "bin"
-main = "tests/wave36_core_audit_r7_async_unit.cpp"
+main = "tests/dhcp_tcp_ntp_async_audit_unit.cpp"
 required_features = ["ntp", "dns-dhcp", "tun-inbound", "dns-fakeip", "test-bins"]
 
-[targets.wave37-limits-track3-unit]
+[targets.scale-datagram-lru-unit]
 kind = "bin"
-main = "tests/wave37_limits_track3_unit.cpp"
+main = "tests/scale_datagram_lru_unit.cpp"
 required_features = ["ss2022", "tproxy-udp", "test-bins"]
 
-[targets.wave37-limits-track4-unit]
+[targets.scale-dns-fakeip-wal-unit]
 kind = "bin"
-main = "tests/wave37_limits_track4_unit.cpp"
+main = "tests/scale_dns_fakeip_wal_unit.cpp"
 required_features = ["dns-quic", "tailscale-endpoint", "test-bins"]
 
-[targets.wave37-limits-track2-unit]
+[targets.scale-rules-nxmm-unit]
 kind = "bin"
-main = "tests/wave37_limits_track2_unit.cpp"
+main = "tests/scale_rules_nxmm_unit.cpp"
 required_features = ["srs", "test-bins"]
 
-[targets.wave37-limits-track1-unit]
+[targets.scale-outbounds-auth-unit]
 kind = "bin"
-main = "tests/wave37_limits_track1_unit.cpp"
+main = "tests/scale_outbounds_auth_unit.cpp"
 required_features = ["control-http", "vless", "trojan", "anytls", "ss2022", "hy2-cli", "naive", "tuic", "shadowtls-proxy", "tailscale-endpoint", "test-bins"]
 
-[targets.wave37-persisted-refresh-unit]
+[targets.persisted-ruleset-refresh-unit]
 kind = "bin"
-main = "tests/wave37_persisted_refresh_unit.cpp"
+main = "tests/persisted_ruleset_refresh_unit.cpp"
 required_features = ["http-client", "srs", "test-bins"]
 
-[targets.wave38-canonical-kdl-unit]
+[targets.canonical-kdl-audit-unit]
 kind = "bin"
-main = "tests/wave38_canonical_kdl_unit.cpp"
+main = "tests/canonical_kdl_audit_unit.cpp"
 required_features = ["dns-response", "http-client", "srs", "test-bins"]
 
-[targets.wave38-runtime-audit-unit]
+[targets.runtime-state-audit-unit]
 kind = "bin"
-main = "tests/wave38_runtime_audit_unit.cpp"
+main = "tests/runtime_state_audit_unit.cpp"
 required_features = ["http-client", "srs", "test-bins"]
 
-[targets.wave38-dns-audit-unit]
+[targets.dns-resolver-audit-unit]
 kind = "bin"
-main = "tests/wave38_dns_audit_unit.cpp"
+main = "tests/dns_resolver_audit_unit.cpp"
 required_features = ["dns-response", "ss2022", "test-bins"]
 
-[targets.wave38-audit-r5-unit]
+[targets.dns-cache-provider-audit-unit]
 kind = "bin"
-main = "tests/wave38_audit_r5_unit.cpp"
+main = "tests/dns_cache_provider_audit_unit.cpp"
 required_features = ["dns-response", "http-client", "ss2022", "srs", "test-bins"]
 
-[targets.wave38-audit-r6-unit]
+[targets.proxy-dualstack-secrets-audit-unit]
 kind = "bin"
-main = "tests/wave38_audit_r6_unit.cpp"
+main = "tests/proxy_dualstack_secrets_audit_unit.cpp"
 required_features = ["dns-response", "http-client", "ss2022", "srs", "test-bins"]
 
 
