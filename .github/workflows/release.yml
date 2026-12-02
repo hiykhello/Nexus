@@ -79,7 +79,7 @@ jobs:
             ~/.mcpp/cache
             ~/.mcpp/indices
             ~/.mcpp/musl-xpkgs
-          key: release-musl-mcpp-${{ env.MCPP_VER }}-${{ hashFiles('mcpp.lock', 'mcpp/linux-musl-mimalloc/mcpp.lock', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**', 'mcpp/linux-musl-mimalloc/mcpp.toml') }}
+          key: release-musl-mcpp-${{ env.MCPP_VER }}-${{ hashFiles('mcpp.lock', 'mcpp/linux-musl-mimalloc/mcpp.lock', 'desktop/mcpp.lock', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**', 'mcpp/linux-musl-mimalloc/mcpp.toml', 'desktop/mcpp.toml') }}
           restore-keys: release-musl-mcpp-${{ env.MCPP_VER }}-
       - name: Build 2-stage LLVM PGO static full & client-only cores (musl + mimalloc + io_uring)
         run: |
@@ -92,34 +92,23 @@ jobs:
       - name: Install Linux desktop & packaging dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ninja-build dpkg-dev rpm patchelf pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libgbm-dev libinput-dev libudev-dev
-      - name: Cache Slint v1.19.1 C++ SDK
-        id: slint-cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.local/opt/slint-cpp-1.19.1
-          key: slint-cpp-${{ env.SLINT_VER }}-linux-x86_64
-      - name: Download Slint v1.19.1 C++ SDK if not cached
-        if: steps.slint-cache.outputs.cache-hit != 'true'
+          sudo apt-get install -y -qq dpkg-dev rpm patchelf pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libgbm-dev libinput-dev libudev-dev
+      - name: Build Linux Slint nexus-desktop & run live tests (mcpp)
         run: |
-          mkdir -p ~/.local/opt/slint-cpp-1.19.1
-          curl -fsSL -o /tmp/slint-cpp.tar.gz "https://github.com/slint-ui/slint/releases/download/v${SLINT_VER}/Slint-cpp-${SLINT_VER}-Linux-x86_64.tar.gz"
-          tar -xzf /tmp/slint-cpp.tar.gz --strip-components=1 -C ~/.local/opt/slint-cpp-1.19.1 && rm -f /tmp/slint-cpp.tar.gz
-      - name: Ensure CMake >= 4.5 & build Linux Slint nexus-desktop
-        run: |
-          if ! python3 -c 'import re,subprocess,sys; m=re.search(r"(\d+)\.(\d+)",subprocess.check_output(["cmake","--version"],text=True)); sys.exit(0 if m and (int(m[1]),int(m[2]))>=(4,5) else 1)'; then
-            curl -fsSL -o /tmp/cmake.tar.gz "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-x86_64.tar.gz"
-            mkdir -p "$HOME/.local/opt/cmake-4.5.1" && tar -xzf /tmp/cmake.tar.gz --strip-components=1 -C "$HOME/.local/opt/cmake-4.5.1" && rm -f /tmp/cmake.tar.gz
-            export PATH="$HOME/.local/opt/cmake-4.5.1/bin:$PATH"
-          fi
-          cmake -S desktop -B target/desktop-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DNEXUS_DESKTOP_BUILD_UI=ON -DNEXUS_DESKTOP_BUILD_TESTS=ON \
-            -DSlint_DIR="$HOME/.local/opt/slint-cpp-1.19.1/lib/cmake/Slint" \
-            -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib/nexus-desktop' -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
-          cmake --build target/desktop-release --parallel
-          NEXUS_CORE_BIN="$PWD/dist-linux-bins/nexus" ctest --test-dir target/desktop-release --output-on-failure
-          install -m 0755 target/desktop-release/nexus-desktop dist-linux-bins/nexus-desktop
-          [ -f "$HOME/.local/opt/slint-cpp-1.19.1/lib/libslint_cpp.so" ] && install -m 0755 "$HOME/.local/opt/slint-cpp-1.19.1/lib/libslint_cpp.so" dist-linux-bins/libslint_cpp.so
+          mkdir -p target
+          (
+            set -o pipefail
+            cd desktop
+            NEXUS_DISABLE_NATIVE_TRAY=1 NEXUS_CORE_BIN="$PWD/../dist-linux-bins/nexus" \
+              mcpp --locked test --strict
+            mcpp --locked build --profile release --strict --print-fingerprint --features gui nexus-desktop \
+              2>&1 | tee ../target/desktop-release-mcpp.log
+          )
+          LINEAGE="$(awk '/^Lineage:[[:space:]]+/ { print $2; exit }' target/desktop-release-mcpp.log)"
+          BIN_DIR="$(find desktop/target -path "*/$LINEAGE/bin" -type d | head -n 1)"
+          test -x "$BIN_DIR/nexus-desktop"
+          install -m 0755 "$BIN_DIR/nexus-desktop" dist-linux-bins/nexus-desktop
+          [ -f "$BIN_DIR/libslint_cpp.so" ] && install -m 0755 "$BIN_DIR/libslint_cpp.so" dist-linux-bins/libslint_cpp.so
       - name: Package dual .deb, .rpm, and .tar.gz Linux release artifacts
         run: |
           VER="${{ needs.resolve-version.outputs.version }}"
@@ -201,17 +190,26 @@ jobs:
         run: |
           $url = "https://github.com/mcpp-community/mcpp/releases/download/v$env:MCPP_VER/mcpp-$env:MCPP_VER-windows-x86_64.zip"
           $dst = "C:\opt\mcpp"
-          try {
-            Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\mcpp.zip" -UseBasicParsing
-            New-Item -ItemType Directory -Force -Path $dst | Out-Null
-            Expand-Archive -Path "$env:TEMP\mcpp.zip" -DestinationPath $dst -Force
-            $binDir = (Get-ChildItem -Path $dst -Recurse -Filter "mcpp.exe" | Select-Object -First 1).DirectoryName
-            Add-Content -Path $env:GITHUB_PATH -Value $binDir
-          } catch {
-            Write-Host "Direct mcpp archive unavailable; installing via xlings..."
-            irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 | iex
-            xlings install mcpp -y
+          Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\mcpp.zip" -UseBasicParsing
+          if ($env:MCPP_VER -eq "2026.11.24.1") {
+            $sha = (Get-FileHash -Path "$env:TEMP\mcpp.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($sha -ne "d8daa68cb4aca10ab5468711b6ea159e2c2761d766c18d8daed82eaeecae1bac") {
+              throw "mcpp zip SHA-256 mismatch: $sha"
+            }
           }
+          if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          Expand-Archive -Path "$env:TEMP\mcpp.zip" -DestinationPath $dst -Force
+          Remove-Item -Force "$env:TEMP\mcpp.zip"
+          $mcppExe = Get-ChildItem -Path $dst -Recurse -Filter "mcpp.exe" | Select-Object -First 1
+          if (-not $mcppExe) { throw "mcpp.exe not found under $dst" }
+          Add-Content -Path $env:GITHUB_PATH -Value $mcppExe.DirectoryName
+          Add-Content -Path $env:GITHUB_ENV -Value "MCPP_HOME=$env:USERPROFILE\.mcpp"
+          $xlingsExe = Get-ChildItem -Path $dst -Recurse -Filter "xlings.exe" | Select-Object -First 1
+          if ($xlingsExe) {
+            Add-Content -Path $env:GITHUB_ENV -Value "MCPP_VENDORED_XLINGS=$($xlingsExe.FullName)"
+          }
+          & $mcppExe.FullName --version
       - name: Cache mcpp registry & upstream sources
         uses: actions/cache@v6
         with:
@@ -230,38 +228,56 @@ jobs:
           call "%VCVARS%" x64 || exit /b 1
           pwsh -NoProfile -File scripts\build-core-pgo.ps1 -Profile release -Out "dist-win\nexus.exe" || exit /b 1
           pwsh -NoProfile -File scripts\build-core-pgo.ps1 -Profile release -ClientOnly -Out "dist-win\nexus-client.exe" || exit /b 1
-      - name: Install Slint v1.19.1 MSVC SDK & build nexus-desktop.exe
-        shell: cmd
+      - name: Install Slint v1.19.1 MSVC SDK & build nexus-desktop.exe (mcpp)
+        shell: pwsh
         run: |
-          set "VSWHERE_DIR=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"
-          for /f "usebackq delims=" %%i in (`"%VSWHERE_DIR%\vswhere.exe" -latest -prerelease -products * -find VC\Auxiliary\Build\vcvarsall.bat`) do set "VCVARS=%%i"
-          call "%VCVARS%" x64 || exit /b 1
-          set "SLINT_ROOT=C:\slint-cpp-%SLINT_VER%"
-          if not exist "%SLINT_ROOT%\lib\cmake\Slint\SlintConfig.cmake" (
-            curl -fsSL -o "%TEMP%\Slint-cpp.exe" "https://github.com/slint-ui/slint/releases/download/v%SLINT_VER%/Slint-cpp-%SLINT_VER%-win64-MSVC-AMD64.exe"
-            "%TEMP%\Slint-cpp.exe" /S /D=%SLINT_ROOT%
-          )
-          set "SLINT_CMAKE_ARGS=-DSlint_DIR=%SLINT_ROOT%\lib\cmake\Slint"
-          if not exist "%SLINT_ROOT%\lib\cmake\Slint\SlintConfig.cmake" (
-            set "SLINT_CMAKE_ARGS=-DNEXUS_SLINT_FETCH=ON"
-          )
-          cmake -S desktop -B target/desktop-win-rel -G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=Release -DNEXUS_DESKTOP_BUILD_UI=ON -DNEXUS_DESKTOP_BUILD_TESTS=ON %SLINT_CMAKE_ARGS% || exit /b 1
-          cmake --build target/desktop-win-rel --parallel || exit /b 1
-          ctest --test-dir target/desktop-win-rel --output-on-failure || exit /b 1
+          $slintRoot = "C:\slint-cpp-$env:SLINT_VER"
+          if (-not (Test-Path "$slintRoot\include\slint\slint.h")) {
+            $installer = "$env:TEMP\Slint-cpp-$env:SLINT_VER.exe"
+            Invoke-WebRequest -Uri "https://github.com/slint-ui/slint/releases/download/v$env:SLINT_VER/Slint-cpp-$env:SLINT_VER-win64-MSVC-AMD64.exe" -OutFile $installer -UseBasicParsing
+            if ($env:SLINT_VER -eq "1.19.1") {
+              $sha = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($sha -ne "0f859dad80517120094cce5acace65c4cace24bd25329f29806ad1d8c561a4be") {
+                throw "Slint installer SHA-256 mismatch: $sha"
+              }
+            }
+            Start-Process -FilePath $installer -ArgumentList "/S", "/D=$slintRoot" -Wait
+            Remove-Item -Force $installer
+          }
+          if (-not (Test-Path "$slintRoot\include\slint\slint.h")) {
+            throw "Slint SDK installation missing $slintRoot\include\slint\slint.h"
+          }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vcvars = & $vswhere -latest -prerelease -products * -find VC\Auxiliary\Build\vcvarsall.bat | Select-Object -First 1
+          if (-not $vcvars) { throw "vcvarsall.bat not found" }
+          New-Item -ItemType Directory -Force -Path "target" | Out-Null
+          $cmd = "call `"$vcvars`" x64 && set NEXUS_SLINT_DIR=$slintRoot && set NEXUS_DISABLE_NATIVE_TRAY=1 && cd /d desktop && mcpp --locked test --strict && mcpp --locked build --profile release --strict --print-fingerprint --features gui,tun-helper-win nexus-desktop nexus-tun-helper"
+          cmd /c $cmd 2>&1 | Tee-Object -FilePath "target\desktop-win-mcpp.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package Windows Core & Desktop zip bundles
         shell: pwsh
         run: |
           $ver = "${{ needs.resolve-version.outputs.version }}"
-          $slintDll = "C:\slint-cpp-$env:SLINT_VER\bin\slint_cpp.dll"
+          $lineageMatch = Select-String -Path "target\desktop-win-mcpp.log" -Pattern '^Lineage:\s+(\S+)' | Select-Object -First 1
+          if (-not $lineageMatch) { throw "Failed to extract desktop mcpp lineage from target\desktop-win-mcpp.log" }
+          $lineage = $lineageMatch.Matches[0].Groups[1].Value
+          $binDir = (Get-ChildItem -Path "desktop\target" -Directory -Recurse | Where-Object { $_.FullName -like "*\$lineage\bin" } | Select-Object -First 1).FullName
+          if (-not $binDir -or -not (Test-Path "$binDir\nexus-desktop.exe")) {
+            throw "Built nexus-desktop.exe not found for lineage $lineage"
+          }
+          $slintDll = "$binDir\slint_cpp.dll"
           if (-not (Test-Path $slintDll)) {
-            $found = Get-ChildItem -Path "target\desktop-win-rel", "C:\slint-cpp-$env:SLINT_VER" -Recurse -Filter "slint_cpp.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+            $slintDll = "C:\slint-cpp-$env:SLINT_VER\bin\slint_cpp.dll"
+          }
+          if (-not (Test-Path $slintDll)) {
+            $found = Get-ChildItem -Path "$binDir", "C:\slint-cpp-$env:SLINT_VER" -Recurse -Filter "slint_cpp.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
             $slintDll = if ($found) { $found.FullName } else { "" }
           }
-          $tunHelper = if (Test-Path "target\desktop-win-rel\nexus-tun-helper.exe") { "target\desktop-win-rel\nexus-tun-helper.exe" } else { "" }
+          $tunHelper = if (Test-Path "$binDir\nexus-tun-helper.exe") { "$binDir\nexus-tun-helper.exe" } else { "" }
           pwsh -NoProfile -File scripts/package-windows-release.ps1 `
             -CoreBinary "dist-win\nexus.exe" `
             -ClientBinary "dist-win\nexus-client.exe" `
-            -DesktopBinary "target\desktop-win-rel\nexus-desktop.exe" `
+            -DesktopBinary "$binDir\nexus-desktop.exe" `
             -TunHelperBinary $tunHelper `
             -SlintDll $slintDll `
             -Version $ver `

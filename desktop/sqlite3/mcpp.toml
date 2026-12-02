@@ -1,0 +1,27 @@
+[package]
+name = "nexus-sqlite3"
+version = "3.0.0"
+standard = "c++26"
+c_standard = "c11"
+import_std = false
+mcpp = ">=2026.11.21.1"
+
+[build]
+include_dirs = ["../../3rdparty/vendor/sqlite3"]
+defines = [
+    "SQLITE_THREADSAFE=1",
+    "SQLITE_ENABLE_FTS5",
+    "SQLITE_ENABLE_JSON1",
+    "SQLITE_DEFAULT_WAL_SYNCHRONOUS=1",
+]
+cflags = ["-w"]
+sources = ["src/sqlite3_amalgamation.c"]
+
+[target.'cfg(os = "linux")'.build]
+ldflags = ["-lpthread", "-ldl", "-lm"]
+
+[target.'cfg(os = "macos")'.build]
+ldflags = ["-lpthread"]
+
+[targets.nexus-sqlite3]
+kind = "lib"

@@ -1,0 +1,142 @@
+[package]
+name = "nexus-desktop"
+version = "0.1.0"
+standard = "c++26"
+mcpp = ">=2026.11.21.1"
+
+[toolchain]
+default = "llvm@23.1.6"
+
+[target.x86_64-linux-gnu]
+sysroot = "glibc@system"
+
+[target.aarch64-linux-gnu]
+sysroot = "glibc@system"
+
+[target.x86_64-windows-msvc]
+sysroot = "msvc@system"
+
+[target.aarch64-macos]
+sysroot = "darwin@system"
+
+[indices]
+nexus = { path = "../3rdparty/mcpp-index" }
+
+[dependencies]
+nexus-sqlite3 = { path = "sqlite3" }
+
+[build-dependencies]
+nexus-slint-plugin = { path = "slint-plugin", host-module = true }
+
+[features]
+default = []
+# `gui-local` builds the Slint 1.19.1 GUI using NEXUS_SLINT_DIR / SLINT_DIR / ~/.local/opt/slint-cpp-1.19.1.
+# `gui` additionally auto-fetches & SHA-256-verifies nexus.slint-cpp-sdk =1.19.1 on Linux & macOS.
+gui-local = []
+gui = ["gui-local"]
+tun-helper-win = []
+tun-helper-macos = []
+
+[target.'cfg(not(os = "windows"))'.feature-deps.gui]
+nexus.slint-cpp-sdk = "=1.19.1"
+
+[profile.release]
+opt = 3
+strip = true
+
+[build]
+include_dirs = ["src"]
+sources = [
+    "src/async_worker.cppm",
+    "src/client_db.cppm",
+    "src/core_supervisor.cppm",
+    "src/desktop_host_config.cppm",
+    "src/desktop_paths.cppm",
+    "src/http_control.cppm",
+    "src/mini_json.cppm",
+    "src/service_installer.cppm",
+    "src/share_link.cppm",
+    "src/single_instance.cppm",
+    "src/system_proxy.cppm",
+    "src/telemetry_store.cppm",
+    "src/tray_controller.cppm",
+    "src/tun_helper_protocol.cppm",
+    "src/tun_privilege.cppm",
+    "src/ui_actions.cppm",
+    "src/ui_prefs.cppm",
+    "src/window_blur.cppm",
+    "src/workspace_composer.cppm",
+    "src/workspace_models.cppm",
+    "src/workspace_store.cppm",
+    "src/workspace_sync.cppm",
+    "src/async_worker.cpp",
+    "src/client_db.cpp",
+    "src/client_db_ops.cpp",
+    "src/client_db_stores.cpp",
+    "src/core_supervisor.cpp",
+    "src/desktop_host_config.cpp",
+    "src/desktop_paths.cpp",
+    "src/desktop_paths_ops.cpp",
+    "src/http_control.cpp",
+    "src/http_control_extra.cpp",
+    "src/http_sse.cpp",
+    "src/http_ws.cpp",
+    "src/mini_json.cpp",
+    "src/regex_filter.cpp",
+    "src/service_installer.cpp",
+    "src/share_link.cpp",
+    "src/single_instance.cpp",
+    "src/system_proxy.cpp",
+    "src/telemetry_store.cpp",
+    "src/tray_controller.cpp",
+    "src/tray_linux_sni.cpp",
+    "src/tray_notify_linux.cpp",
+    "src/tray_win32.cpp",
+    "src/tun_helper_protocol.cpp",
+    "src/tun_privilege.cpp",
+    "src/ui_actions.cpp",
+    "src/ui_prefs.cpp",
+    "src/webdav_client.cpp",
+    "src/window_blur.cpp",
+    "src/workspace_composer.cpp",
+    "src/workspace_store.cpp",
+    "src/workspace_sync.cpp",
+]
+
+[target.'cfg(os = "linux")'.build]
+ldflags = ["-Wl,-z,noexecstack", "-Wl,-z,relro,-z,now"]
+
+[target.'cfg(os = "windows")'.build]
+defines = ["NOMINMAX", "WIN32_LEAN_AND_MEAN"]
+
+[test]
+discover = [
+    "tests/bridge_test.cpp",
+    "tests/ui_ops_test.cpp",
+    "tests/tray_test.cpp",
+    "tests/tun_privilege_test.cpp",
+    "tests/workspace_test.cpp",
+    "tests/workspace_sync_test.cpp",
+    "tests/client_db_test.cpp",
+    "tests/paths_and_live_v2_test.cpp",
+    "tests/http_control_extra_test.cpp",
+    "tests/http_ws_test.cpp",
+]
+
+[targets.nexus-desktop-bridge]
+kind = "lib"
+
+[targets.nexus-desktop]
+kind = "bin"
+main = "src/main.cpp"
+required_features = ["gui-local"]
+
+[targets.nexus-tun-helper]
+kind = "bin"
+main = "src/tun_helper_win.cpp"
+required_features = ["tun-helper-win"]
+
+[targets.nexus-tun-helper-macos]
+kind = "bin"
+main = "src/tun_helper_macos.cpp"
+required_features = ["tun-helper-macos"]

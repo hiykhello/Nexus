@@ -1,27 +1,40 @@
-# Nexus Desktop 外壳（Slint v1.19.1 · C++26/C++23 + SQLite 3 WAL）
+# Nexus Desktop 外壳（Slint v1.19.1 · C++26 Modules + `mcpp` + SQLite 3 WAL）
 
-本目录是 Nexus 面向 **Linux + macOS + Windows 桌面端**的原生轻量 GUI 外壳独立工程（与主仓 `mcpp` 构建完全解耦），基于 **Slint v1.19.1 C++ SDK**（Skia 渲染 + 原生系统托盘）、**CMake 4.5+ 官方原生 `import std;` 模块**与内置公共领域 **SQLite 3 (WAL)** 统一客户端存储，统一通过本机 HTTP `/v1` + 多路复用 RFC 6455 WebSocket `/v1/ws`（透明回退 SSE）控制面（`127.0.0.1` + 0600 Bearer Token 请求头）和 `nexus` 核心进程通信。
+本目录是 Nexus 面向 **Linux + macOS + Windows 桌面端**的原生轻量 GUI 外壳工程，统一采用 **`mcpp` + 仓内 Slint `build.mcpp` 插件（`desktop/slint-plugin/`）+ `llvm@23.1.6`（`libc++`）+ C++26 `import std;` 标准模块**构建，并内置公共领域 **SQLite 3 (WAL)** 统一客户端存储，通过本机 HTTP `/v1` + 多路复用 RFC 6455 WebSocket `/v1/ws`（透明回退 SSE）控制面（`127.0.0.1` + 0600 Bearer Token 请求头）与 `nexus` 核心进程通信。
 
 ## 设计原则
 
-- **全栈统一 C++26 / MSVC C++23 + `import std;`**：桥接库 `nexus-desktop-bridge` 采用标准模块（`desktop.client_db`、`desktop.workspace_store`、`desktop.workspace_composer`、`desktop.workspace_sync`、`desktop.desktop_host_config`、`desktop.telemetry_store`、`desktop.http_control`、`desktop.share_link`、`desktop.single_instance`、`desktop.system_proxy`、`desktop.core_supervisor`、`desktop.async_worker`、`desktop.ui_actions`）并链接内置静态 C 库 `nexus-sqlite3`（`3rdparty/vendor/sqlite3/sqlite3.c`）；
+- **全栈统一 `mcpp` + C++26 Modules (`llvm@23.1.6` / `libc++`)**：
+  - 桥接库 `nexus-desktop-bridge` 采用 22 个 C++26 标准模块与 32 个实现单元，链接独立子包 `nexus-sqlite3`（`desktop/sqlite3/`，直接编译 `3rdparty/vendor/sqlite3/sqlite3.c`）；
+  - 仓内可复用 Slint 构建插件 `desktop/slint-plugin/`（`host-module` `nexus.mplugin.slint`）在 `desktop/build.mcpp` 中声明 `mcpp::action`（`role = source` + `--depfile` + `16` 个并行 `.cpp` 编译单元 + `mcpp::deploy` 自动部署 `libslint_cpp` + `$ORIGIN` / `@executable_path` RPATH + Windows `windows` 子系统）；
+  - 官方预编译 `libslint_cpp` 仅导出纯 `extern "C"` Rust FFI 符号（零 C++ mangled 符号），因此 `llvm@23.1.6` + `libc++` 可直接链接零 ABI 冲突；
+  - Linux (`x86_64`/`aarch64`) 与 macOS (`arm64`) 通过 `3rdparty/mcpp-index/pkgs/n/nexus.slint-cpp-sdk.lua` 原生 SHA-256 校验自动拉取并缓存官方 Slint 1.19.1 C++ SDK；Windows 或离线环境支持通过 `NEXUS_SLINT_DIR` / `SLINT_DIR` 或 `~/.local/opt/slint-cpp-1.19.1` 覆盖。
 - **统一 SQLite 3 (WAL) 存储与零凭据落库**：工作区节点（`profiles` + `profile_payloads` 垂直分表）、订阅、路由预设、节点遥测、小时流量账本与本机选项统一持久化在私有 SQLite 数据库中，经由 `nexus workspace compose` 单一真源编译下发；WebDAV 密码与 E2EE 同步口令仅隔离存于 `0600` 凭据文件，绝不写入数据库或便携备份；
-- **零 C#/.NET、零 Electron 常驻，精确私有内存指标与低内存回收**：窗口收进托盘、启动稳定或清理缓存时执行 `PRAGMA shrink_memory` / `wal_checkpoint(PASSIVE)` 与平台堆内存回收（Linux `malloc_trim(0)` / Windows `_heapmin` + `SetProcessWorkingSetSize` / macOS `malloc_zone_pressure_relief`），实时采样与系统监视器对齐的私有内存（Linux `smaps_rollup` `Private_Dirty` + `SwapPss`、Windows `PROCESS_MEMORY_COUNTERS_EX::PrivateUsage`、macOS `proc_pid_rusage` `ri_phys_footprint`）；
-- **并行编译与克制哑光界面**：Slint 界面使用 `COMPILATION_UNITS 16` 分片并行编译并保持完整 Release 优化（GCC/Clang `-O3`、MSVC `/O2`），配合精简零滚动 4 行哑光 Bento 控制台（禁用 `drop-shadow-blur` / `animate drop-shadow-blur` / `backdrop-blur`），消除 Skia GPU 模糊纹理缓存膨胀并保持快速编译；
+- **零 C#/.NET、零 Electron 常驻，精确私有内存指标与低内存回收**：窗口收进托盘、启动稳定或清理缓存时执行 `PRAGMA shrink_memory` / `wal_checkpoint(PASSIVE)` 与平台堆内存回收，实时采样与系统监视器对齐的私有内存；
+- **并行编译与克制哑光界面**：Slint 界面使用 `compilation_units = 16` 分片并行编译并保持完整 Release `-O3` 优化与自动剥离，配合精简零滚动 4 行哑光 Bento 控制台；
 - **许可合规**：界面“关于”页内置 `AboutSlint` 署名，桌面分发兼容 GPLv3 及 Slint 免费 **Royalty-Free Desktop License**；
 - **架构规范**：详见 [配置边界与统一 SQLite 存储](../docs/architecture/config-boundary.md) 与 [多平台集成与运维原则](../docs/design-principles/platform-and-operations.md)。
 
-## 构建与自测（CMake 4.5+ & Ninja）
+## 构建与自测（`mcpp`）
 
 ```bash
-# 1. 无 Slint SDK 时即可离线编测 C++26 桥接库与实机联调单测（import std;）
+# 1. 无 Slint SDK 即可离线编测 C++26 桥接库与全部 10 组单测（可选接入实机 nexus 核心）
 NEXUS_CORE_BIN=/path/to/nexus ./scripts/build-desktop.sh
+# 或直接调用 mcpp：
+(cd desktop && NEXUS_DISABLE_NATIVE_TRAY=1 mcpp --locked test --strict)
 
-# 2. 接入官方 Slint v1.19.1 预编译 C++ SDK 构建完整桌面端
-cmake -S desktop -B target/desktop-ui -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DSlint_DIR=/path/to/Slint-cpp-1.19.1-Linux-x86_64/lib/cmake/Slint
-cmake --build target/desktop-ui
+# 2. 自动 SHA-256 拉取官方 Slint 1.19.1 SDK 并构建完整桌面端（Linux x86_64/arm64, macOS arm64）
+NEXUS_DESKTOP_BUILD_UI=ON ./scripts/build-desktop.sh
+# 或直接调用 mcpp：
+(cd desktop && mcpp --locked build --profile release --strict --features gui nexus-desktop)
+
+# 3. 使用本地/Windows 预装 Slint 1.19.1 SDK（零网络下载）
+NEXUS_SLINT_DIR=/path/to/slint-cpp-1.19.1 \
+  mcpp --offline --locked build --profile release --strict --features gui-local nexus-desktop
+# Windows 还可一并构建特权 TUN 助手：
+# set NEXUS_SLINT_DIR=C:\slint-cpp-1.19.1
+# mcpp --locked build --profile release --strict --features gui,tun-helper-win nexus-desktop nexus-tun-helper
 
 # 运行时推荐启用 Skia 后端以获得最佳 CJK 中文字体与抗锯齿体验
-SLINT_BACKEND=winit-skia target/desktop-ui/nexus-desktop
+SLINT_BACKEND=winit-skia target/desktop-build/nexus-desktop
 ```

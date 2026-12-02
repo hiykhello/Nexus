@@ -1,0 +1,37 @@
+import std;
+import mcpp;
+import nexus.mplugin.slint;
+
+auto main() -> int {
+    std::string_view const os = mcpp::target_os();
+
+    if (os == "windows") {
+        mcpp::link_lib("wininet");
+        mcpp::link_lib("ws2_32");
+        mcpp::link_lib("advapi32");
+        mcpp::link_lib("shell32");
+        mcpp::link_lib("user32");
+    } else if (os == "macos" || os == "macosx" || os == "darwin") {
+        mcpp::link_lib("pthread");
+    } else {
+        mcpp::link_lib("dl");
+        mcpp::link_lib("pthread");
+        mcpp::link_lib("m");
+    }
+
+    if (!mcpp::has_feature("gui-local") && !mcpp::has_feature("gui")) {
+        return 0;
+    }
+
+    nexus::mplugin::slint::Options opts;
+    opts.target_name = "nexus-desktop";
+    opts.sources = {"ui/app_window.slint"};
+    opts.edition = "1.19";
+    opts.cpp_namespace = "nexus_ui";
+    opts.style = "fluent";
+    opts.embed_resources = "as-absolute-path";
+    opts.compilation_units = 16;
+    opts.include_paths = {"ui"};
+    opts.windows_gui_subsystem = true;
+    return nexus::mplugin::slint::compile(opts);
+}

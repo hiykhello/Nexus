@@ -95,26 +95,31 @@ build() {
             [[ -x "$NEXUS_DESKTOP_BIN" ]] || { echo "ERROR: NEXUS_DESKTOP_BIN is not executable: $NEXUS_DESKTOP_BIN" >&2; return 1; }
             install -Dm755 "$NEXUS_DESKTOP_BIN" "$srcdir/nexus-desktop"
         else
-            command -v cmake >/dev/null 2>&1 || { echo "ERROR: cmake required to build nexus-desktop (or set NEXUS_DESKTOP_BIN)" >&2; return 1; }
-            local cmake_args=(
-                -S "$src_dir/desktop"
-                -B "$srcdir/desktop-build"
-                -G Ninja
-                -DCMAKE_BUILD_TYPE=Release
-                -DNEXUS_DESKTOP_BUILD_UI=ON
-                -DNEXUS_DESKTOP_BUILD_TESTS=OFF
-                -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib/nexus-desktop'
-                -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+            command -v mcpp >/dev/null 2>&1 || { echo "ERROR: mcpp required to build nexus-desktop (or set NEXUS_DESKTOP_BIN)" >&2; return 1; }
+            local desktop_feat="gui"
+            [[ -n "${NEXUS_SLINT_DIR:-}${SLINT_DIR:-}" ]] && desktop_feat="gui-local"
+            local d_log="$srcdir/mcpp-desktop.log" d_lineage d_bin_dir
+            (
+                set -o pipefail
+                cd "$src_dir/desktop"
+                mcpp --locked build --release --strict --print-fingerprint --features "$desktop_feat" nexus-desktop 2>&1 \
+                    | tee "$d_log"
             )
-            [[ -n "${SLINT_DIR:-}" ]] && cmake_args+=(-DSlint_DIR="$SLINT_DIR")
-            cmake "${cmake_args[@]}"
-            cmake --build "$srcdir/desktop-build" --parallel
-            install -Dm755 "$srcdir/desktop-build/nexus-desktop" "$srcdir/nexus-desktop"
+            d_lineage="$(awk '/^Lineage:[[:space:]]+/ { print $2; exit }' "$d_log")"
+            [[ -n "$d_lineage" ]] || { echo "ERROR: failed to extract desktop mcpp lineage from $d_log" >&2; return 1; }
+            d_bin_dir="$(find "$src_dir/desktop/target" -path "*/$d_lineage/bin" -type d | head -n 1)"
+            [[ -x "$d_bin_dir/nexus-desktop" ]] || { echo "ERROR: built nexus-desktop not found in $d_bin_dir" >&2; return 1; }
+            install -Dm755 "$d_bin_dir/nexus-desktop" "$srcdir/nexus-desktop"
+            if [[ -f "$d_bin_dir/libslint_cpp.so" ]]; then
+                install -Dm755 "$d_bin_dir/libslint_cpp.so" "$srcdir/libslint_cpp.so"
+            fi
         fi
 
-        slint_lib="$(_detect_slint_lib "${NEXUS_DESKTOP_BIN:-$srcdir/nexus-desktop}")"
-        if [[ -n "$slint_lib" ]]; then
-            install -Dm755 "$slint_lib" "$srcdir/libslint_cpp.so"
+        if [[ ! -f "$srcdir/libslint_cpp.so" ]]; then
+            slint_lib="$(_detect_slint_lib "${NEXUS_DESKTOP_BIN:-$srcdir/nexus-desktop}")"
+            if [[ -n "$slint_lib" ]]; then
+                install -Dm755 "$slint_lib" "$srcdir/libslint_cpp.so"
+            fi
         fi
     fi
 }

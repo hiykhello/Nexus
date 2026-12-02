@@ -8,7 +8,7 @@ namespace desktop {
 
     AsyncWorker::~AsyncWorker() { stop(); }
 
-    auto AsyncWorker::post(this AsyncWorker& self, std::move_only_function<void()> task) -> bool {
+    auto AsyncWorker::post(this AsyncWorker& self, AsyncTask task) -> bool {
         if (!task) return false;
         {
             std::scoped_lock lock(self.mutex_);
@@ -33,7 +33,7 @@ namespace desktop {
 
     auto AsyncWorker::run(this AsyncWorker& self, std::stop_token st) -> void {
         for (;;) {
-            std::move_only_function<void()> task;
+            AsyncTask task;
             {
                 std::unique_lock lock(self.mutex_);
                 self.cv_.wait(lock, st, [&self] { return self.stopping_ || !self.queue_.empty(); });
