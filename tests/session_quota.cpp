@@ -2,6 +2,193 @@ import std;
 import relay.session_quota;
 using relay::SessionQuota;
 
+namespace {
+    auto test_sharded_stress() -> bool {
+        // 8 threads x 50k ops on sharded fast-path (limit = 128 >= 64).
+        constexpr std::size_t kLimit = 128;
+        constexpr int kThreads = 8;
+        constexpr int kIters = 50000;
+        SessionQuota quota(kLimit);
+        std::atomic<std::size_t> inside{0}, peak{0}, acquired{0};
+        std::barrier sync(kThreads);
+        std::vector<std::thread> threads;
+        for (int t = 0; t < kThreads; ++t) {
+            threads.emplace_back([&] {
+                sync.arrive_and_wait();
+                for (int i = 0; i < kIters; ++i) {
+                    auto lease = quota.try_acquire();
+                    if (!lease) continue;
+                    acquired.fetch_add(1, std::memory_order_relaxed);
+                    auto cur = inside.fetch_add(1, std::memory_order_relaxed) + 1;
+                    auto old = peak.load(std::memory_order_relaxed);
+                    while (old < cur && !peak.compare_exchange_weak(old, cur, std::memory_order_relaxed)) {}
+                    inside.fetch_sub(1, std::memory_order_relaxed);
+                }
+            });
+        }
+        for (auto& th : threads) th.join();
+        if (acquired.load() != static_cast<std::size_t>(kThreads * kIters)) return false;
+        if (peak.load() > kLimit || inside.load() != 0 || quota.used() != 0) return false;
+        return true;
+    }
+
+    auto test_exact_limit_steal() -> bool {
+        constexpr std::size_t kLimit = 128;
+        constexpr int kThreads = 8;
+        SessionQuota quota(kLimit);
+
+        // Warm shards across all 8 threads so tokens sit in per-shard local_free caches.
+        {
+            std::barrier sync(kThreads);
+            std::vector<std::thread> warmers;
+            for (int t = 0; t < kThreads; ++t) {
+                warmers.emplace_back([&] {
+                    sync.arrive_and_wait();
+                    std::vector<SessionQuota::Lease> held;
+                    for (int i = 0; i < 16; ++i) {
+                        if (auto l = quota.try_acquire()) held.push_back(std::move(*l));
+                    }
+                });
+            }
+            for (auto& th : warmers) th.join();
+        }
+        if (quota.used() != 0) return false;
+
+        // Now saturate exact limit from a SINGLE thread (must steal cached tokens from other shards!).
+        std::vector<SessionQuota::Lease> single;
+        single.reserve(kLimit);
+        for (std::size_t i = 0; i < kLimit; ++i) {
+            auto l = quota.try_acquire();
+            if (!l) return false;
+            single.push_back(std::move(*l));
+        }
+        if (quota.try_acquire() || quota.used() != kLimit) return false;
+        single.erase(single.begin() + static_cast<std::ptrdiff_t>(kLimit / 2), single.end());
+        if (quota.used() != kLimit / 2) return false;
+        for (std::size_t i = 0; i < kLimit / 2; ++i) {
+            auto l = quota.try_acquire();
+            if (!l) return false;
+            single.push_back(std::move(*l));
+        }
+        if (quota.try_acquire() || quota.used() != kLimit) return false;
+        single.clear();
+        if (quota.used() != 0) return false;
+
+        // Concurrent saturation across 8 threads racing to grab kLimit + 64 total leases.
+        std::atomic<std::size_t> total_held{0};
+        std::vector<std::vector<SessionQuota::Lease>> per_thread(kThreads);
+        std::barrier sync(kThreads);
+        std::vector<std::thread> threads;
+        for (int t = 0; t < kThreads; ++t) {
+            threads.emplace_back([&, t] {
+                sync.arrive_and_wait();
+                for (int i = 0; i < 32; ++i) {
+                    if (auto l = quota.try_acquire()) {
+                        per_thread[t].push_back(std::move(*l));
+                        total_held.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+            });
+        }
+        for (auto& th : threads) th.join();
+        if (total_held.load() != kLimit || quota.used() != kLimit || quota.try_acquire()) return false;
+        per_thread.clear();
+        return quota.used() == 0;
+    }
+
+    auto test_with_limit_transitions() -> bool {
+        // 1. Shrink from sharded limit (256) to smaller limit (60 < 64) and (80 >= 64) with warm shards.
+        SessionQuota big(256);
+        std::vector<SessionQuota::Lease> held;
+        for (int i = 0; i < 100; ++i) {
+            auto l = big.try_acquire();
+            if (!l) return false;
+            held.push_back(std::move(*l));
+        }
+        held.erase(held.begin() + 50, held.end()); // leaves 50 cached in shard local_free, actual used == 50
+        if (big.used() != 50) return false;
+
+        auto shrunk = big.with_limit(60);
+        if (shrunk.used() != 50) return false;
+        std::vector<SessionQuota::Lease> extra;
+        for (int i = 0; i < 10; ++i) {
+            auto l = shrunk.try_acquire();
+            if (!l) return false;
+            extra.push_back(std::move(*l));
+        }
+        if (shrunk.try_acquire() || shrunk.used() != 60) return false;
+
+        // Tiny limit below current used() must fail until used drops below 20.
+        auto tiny = big.with_limit(20);
+        if (tiny.try_acquire()) return false;
+        held.clear();
+        extra.clear();
+        if (big.used() != 0 || tiny.used() != 0) return false;
+        for (int i = 0; i < 20; ++i) {
+            auto l = tiny.try_acquire();
+            if (!l) return false;
+            extra.push_back(std::move(*l));
+        }
+        if (tiny.try_acquire() || tiny.used() != 20) return false;
+        extra.clear();
+
+        // 2. PrincipalBudget pattern: SessionQuota(0).with_limit(128) keeps sharding active.
+        SessionQuota zero_base(0);
+        auto promoted = zero_base.with_limit(128);
+        auto same_reload = zero_base.with_limit(128);
+        if (zero_base.try_acquire()) return false;
+        std::vector<SessionQuota::Lease> pheld;
+        for (int i = 0; i < 128; ++i) {
+            auto l = (i & 1) ? promoted.try_acquire() : same_reload.try_acquire();
+            if (!l) return false;
+            pheld.push_back(std::move(*l));
+        }
+        if (promoted.try_acquire() || same_reload.try_acquire() || promoted.used() != 128) return false;
+        pheld.clear();
+        return promoted.used() == 0;
+    }
+
+    auto test_owner_destroyed_while_leases_live() -> bool {
+        // Hammer the exact race between final owner destruction (closing + draining shards)
+        // and concurrent Lease::release() / Lease::try_acquire() across 8 threads.
+        constexpr int kRounds = 400;
+        constexpr int kThreads = 8;
+        for (int r = 0; r < kRounds; ++r) {
+            auto owner = std::make_optional<SessionQuota>(128);
+            std::vector<std::vector<SessionQuota::Lease>> leases(kThreads);
+            std::barrier acquired_barrier(kThreads + 1);
+            std::barrier release_barrier(kThreads + 1);
+            std::atomic<bool> ok{true};
+            std::vector<std::thread> threads;
+            for (int t = 0; t < kThreads; ++t) {
+                threads.emplace_back([&, t] {
+                    // Acquire 8 and release 4 to warm shard caches, keeping 4 live leases per thread.
+                    for (int i = 0; i < 8; ++i) {
+                        if (auto l = owner->try_acquire()) leases[t].push_back(std::move(*l));
+                        else ok.store(false, std::memory_order_relaxed);
+                    }
+                    if (leases[t].size() > 4) leases[t].erase(leases[t].begin() + 4, leases[t].end());
+                    acquired_barrier.arrive_and_wait();
+                    release_barrier.arrive_and_wait();
+                    // Race against owner.reset() on main thread: acquire a child from a surviving lease,
+                    // then release all leases!
+                    if (!leases[t].empty()) {
+                        auto child = leases[t].front().try_acquire();
+                        child.reset();
+                    }
+                    leases[t].clear();
+                });
+            }
+            acquired_barrier.arrive_and_wait();
+            release_barrier.arrive_and_wait();
+            owner.reset(); // Destroys the final SessionQuota owner concurrently with worker Lease ops!
+            for (auto& th : threads) th.join();
+            if (!ok.load()) return false;
+        }
+        return true;
+    }
+}
+
 auto main() -> int {
     SessionQuota quota(7);
     std::atomic<unsigned> inside=0, peak=0, acquired=0;
@@ -45,5 +232,9 @@ auto main() -> int {
     if (!sibling || shared.used()!=3 || grandchild->try_acquire()) return 8;
     child.reset(); grandchild.reset(); sibling.reset();
     if (shared.used()) return 9;
-    std::println("concurrent session quota and lease lifetime passed");
+    if (!test_sharded_stress()) return 10;
+    if (!test_exact_limit_steal()) return 11;
+    if (!test_with_limit_transitions()) return 12;
+    if (!test_owner_destroyed_while_leases_live()) return 13;
+    std::println("concurrent session quota, sharded fast-path, with_limit, and lease lifetime passed");
 }

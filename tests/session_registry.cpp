@@ -87,9 +87,91 @@ auto reentrant_close(bool stopping) -> bool {
     return true;
 }
 
+auto test_traffic_registry_children_and_ids() -> bool {
+    auto parent = std::make_shared<p::TrafficRegistry>(8);
+    auto child_a = std::make_shared<p::TrafficRegistry>(8);
+    auto child_b = std::make_shared<p::TrafficRegistry>(8);
+
+    // Self-attach and null-attach must be ignored; duplicate attach must be idempotent.
+    parent->attach_child(nullptr);
+    parent->attach_child(parent);
+    parent->attach_child(child_a);
+    parent->attach_child(child_a);
+    parent->attach_child(child_b);
+
+    auto* p_slot = parent->add({.destination_port = 80, .protocol = p::TrafficProtocol::socks5, .can_close = true, .group_tag = "grp"});
+    auto* a_slot = child_a->add({.destination_port = 443, .protocol = p::TrafficProtocol::hysteria2, .can_close = true, .group_tag = "grp"});
+    auto* b_slot = child_b->add({.destination_port = 8443, .protocol = p::TrafficProtocol::tuic, .can_close = false, .group_tag = "other"});
+    if (!p_slot || !a_slot || !b_slot) return false;
+    p_slot->upload.store(100, std::memory_order_relaxed);
+    a_slot->upload.store(200, std::memory_order_relaxed);
+    a_slot->download.store(300, std::memory_order_relaxed);
+    b_slot->download.store(400, std::memory_order_relaxed);
+
+    auto snap = parent->snapshot();
+    if (snap.active.size() != 3 || snap.bytes.upload != 300 || snap.bytes.download != 700) return false;
+
+    // Close by ID propagates to attached children and respects can_close.
+    if (parent->request_close(a_slot->connection.id) != p::TrafficCloseRequest::queued) return false;
+    if (!a_slot->close_requested.load(std::memory_order_relaxed)) return false;
+    if (parent->request_close(b_slot->connection.id) != p::TrafficCloseRequest::unavailable) return false;
+    if (parent->request_close(999999999ull) != p::TrafficCloseRequest::missing) return false;
+
+    // Group close propagates to parent + children.
+    if (parent->close_group_sessions("grp") != 2) return false;
+    if (!p_slot->close_requested.load(std::memory_order_relaxed)) return false;
+
+    // Finish child_a session, then detach child_a: its finished bytes must fold into parent cleanly!
+    child_a->remove(*a_slot);
+    parent->detach_child(child_a.get());
+    parent->detach_child(child_a.get()); // idempotent detach
+    auto snap2 = parent->snapshot();
+    if (snap2.active.size() != 2 || snap2.bytes.upload != 300 || snap2.bytes.download != 700) return false;
+
+    // Batched thread-local traffic ID allocator: 8 threads x 600 adds (>2 blocks each) must produce
+    // strictly unique, nonzero, monotonic-per-thread IDs.
+    constexpr int kThreads = 8;
+    constexpr int kPerThread = 600;
+    std::vector<std::vector<std::uint64_t>> thread_ids(kThreads);
+    std::barrier gate(kThreads);
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t] {
+            p::TrafficRegistry local(1);
+            thread_ids[t].reserve(kPerThread);
+            gate.arrive_and_wait();
+            for (int i = 0; i < kPerThread; ++i) {
+                auto* s = local.add({.destination_port = 443, .protocol = p::TrafficProtocol::socks5});
+                if (!s) return;
+                thread_ids[t].push_back(s->connection.id);
+                local.remove(*s);
+            }
+        });
+    }
+    for (auto& th : threads) th.join();
+    std::vector<std::uint64_t> all;
+    all.reserve(kThreads * kPerThread);
+    for (auto const& vec : thread_ids) {
+        if (vec.size() != kPerThread) return false;
+        for (std::size_t i = 0; i < vec.size(); ++i) {
+            if (vec[i] == 0) return false;
+            if (i > 0 && vec[i] <= vec[i - 1]) return false;
+            all.push_back(vec[i]);
+        }
+    }
+    std::ranges::sort(all);
+    if (std::adjacent_find(all.begin(), all.end()) != all.end()) return false;
+
+    child_b->remove(*b_slot);
+    parent->detach_child(child_b.get());
+    parent->remove(*p_slot);
+    return true;
+}
+
 auto main() -> int {
     if (!removals()) return 1;
     if (!reentrant_close(false)) return 2;
     if (!reentrant_close(true)) return 3;
-    std::println("session registry: arbitrary removal, quota recovery and reentrant timeout/stop traversal passed");
+    if (!test_traffic_registry_children_and_ids()) return 4;
+    std::println("session registry: arbitrary removal, quota recovery, reentrant traversal, and TrafficRegistry children/IDs passed");
 }

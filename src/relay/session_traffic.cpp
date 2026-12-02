@@ -83,6 +83,18 @@ namespace relay {
             }
             return {};
         }
+
+        auto next_traffic_id() noexcept -> std::uint64_t {
+            static constexpr std::uint64_t kBlockSize = 256;
+            static std::atomic<std::uint64_t> global_traffic_id{1};
+            thread_local std::uint64_t tl_next_id = 0;
+            thread_local std::uint64_t tl_end_id = 0;
+            if (tl_next_id == tl_end_id) {
+                tl_next_id = global_traffic_id.fetch_add(kBlockSize, std::memory_order_relaxed);
+                tl_end_id = tl_next_id + kBlockSize;
+            }
+            return tl_next_id++;
+        }
     }
 
     auto accepted_local(io::tcp_socket const& socket) noexcept -> io::endpoint {
@@ -97,38 +109,22 @@ namespace relay {
 
     auto traffic_protocol_name(TrafficProtocol protocol) noexcept -> std::string_view {
         switch (protocol) {
-        case TrafficProtocol::socks5: return "socks5";
-        case TrafficProtocol::http_connect: return "http-connect";
-        case TrafficProtocol::http_forward: return "http-forward";
-        case TrafficProtocol::socks_udp: return "socks5-udp";
-        case TrafficProtocol::trojan: return "trojan";
-        case TrafficProtocol::shadowsocks: return "ss2022";
-        case TrafficProtocol::vless: return "vless";
-        case TrafficProtocol::grpc_vless: return "grpc-vless";
-        case TrafficProtocol::anytls: return "anytls";
-        case TrafficProtocol::snell: return "snell";
-        case TrafficProtocol::shadowtls: return "shadowtls";
-        case TrafficProtocol::hysteria2: return "hysteria2";
-        case TrafficProtocol::tuic: return "tuic";
-        case TrafficProtocol::trojan_udp: return "trojan-udp";
-        case TrafficProtocol::shadowsocks_uot: return "ss2022-uot";
-        case TrafficProtocol::anytls_uot: return "anytls-uot";
-        case TrafficProtocol::snell_udp: return "snell-udp";
-        case TrafficProtocol::hysteria2_udp: return "hysteria2-udp";
-        case TrafficProtocol::tun_tcp: return "tun-tcp";
-        case TrafficProtocol::tun_udp: return "tun-udp";
-        case TrafficProtocol::tuic_udp: return "tuic-udp";
-        case TrafficProtocol::shadowsocks_udp: return "ss2022-udp";
-        case TrafficProtocol::xudp: return "xudp";
-        case TrafficProtocol::masque_udp: return "masque-udp";
-        case TrafficProtocol::masque_ip: return "masque-ip";
-        case TrafficProtocol::redirect: return "redirect";
-        case TrafficProtocol::tproxy: return "tproxy";
-        case TrafficProtocol::tproxy_udp: return "tproxy-udp";
-        case TrafficProtocol::fixed_tcp: return "fixed-tcp";
-        case TrafficProtocol::naive: return "naive";
-        case TrafficProtocol::http3_connect: return "http3-connect";
-        case TrafficProtocol::http3_udp: return "http3-udp";
+        case TrafficProtocol::socks5: return "socks5"; case TrafficProtocol::http_connect: return "http-connect";
+        case TrafficProtocol::http_forward: return "http-forward"; case TrafficProtocol::socks_udp: return "socks5-udp";
+        case TrafficProtocol::trojan: return "trojan"; case TrafficProtocol::shadowsocks: return "ss2022";
+        case TrafficProtocol::vless: return "vless"; case TrafficProtocol::grpc_vless: return "grpc-vless";
+        case TrafficProtocol::anytls: return "anytls"; case TrafficProtocol::snell: return "snell";
+        case TrafficProtocol::shadowtls: return "shadowtls"; case TrafficProtocol::hysteria2: return "hysteria2";
+        case TrafficProtocol::tuic: return "tuic"; case TrafficProtocol::trojan_udp: return "trojan-udp";
+        case TrafficProtocol::shadowsocks_uot: return "ss2022-uot"; case TrafficProtocol::anytls_uot: return "anytls-uot";
+        case TrafficProtocol::snell_udp: return "snell-udp"; case TrafficProtocol::hysteria2_udp: return "hysteria2-udp";
+        case TrafficProtocol::tun_tcp: return "tun-tcp"; case TrafficProtocol::tun_udp: return "tun-udp";
+        case TrafficProtocol::tuic_udp: return "tuic-udp"; case TrafficProtocol::shadowsocks_udp: return "ss2022-udp";
+        case TrafficProtocol::xudp: return "xudp"; case TrafficProtocol::masque_udp: return "masque-udp";
+        case TrafficProtocol::masque_ip: return "masque-ip"; case TrafficProtocol::redirect: return "redirect";
+        case TrafficProtocol::tproxy: return "tproxy"; case TrafficProtocol::tproxy_udp: return "tproxy-udp";
+        case TrafficProtocol::fixed_tcp: return "fixed-tcp"; case TrafficProtocol::naive: return "naive";
+        case TrafficProtocol::http3_connect: return "http3-connect"; case TrafficProtocol::http3_udp: return "http3-udp";
         }
         return {};
     }
@@ -150,8 +146,7 @@ namespace relay {
         free_.pop_back();
         slot->active_index = active_.size();
         active_.push_back(slot);
-        static std::atomic<std::uint64_t> global_traffic_id{1};
-        connection.id = global_traffic_id.fetch_add(1, std::memory_order_relaxed);
+        connection.id = next_traffic_id();
         next_id_ = connection.id + 1;
         slot->connection = std::move(connection);
         slot->path.store(ConnectPath::dialing, std::memory_order_relaxed);
@@ -223,49 +218,91 @@ namespace relay {
         try { slot.connection.group_tag.assign(group_tag); } catch (...) {}
     }
 
+    auto TrafficRegistry::attach_child(std::shared_ptr<TrafficRegistry> child) -> void {
+        if (!child || child.get() == this) return;
+        std::lock_guard lock(mutex_);
+        if (std::ranges::any_of(children_, [&](auto const& c) { return c.get() == child.get(); })) return;
+        children_.push_back(std::move(child));
+    }
+
+    auto TrafficRegistry::detach_child(TrafficRegistry const* child) noexcept -> void {
+        if (!child || child == this) return;
+        std::shared_ptr<TrafficRegistry> removed;
+        {
+            std::lock_guard lock(mutex_);
+            auto it = std::ranges::find_if(children_, [child](auto const& c) { return c.get() == child; });
+            if (it == children_.end()) return;
+            removed = std::move(*it);
+            children_.erase(it);
+        }
+        TrafficBytes folded{};
+        { std::lock_guard child_lock(removed->mutex_); folded = std::exchange(removed->finished_, {}); }
+        if (folded.upload || folded.download) {
+            std::lock_guard lock(mutex_);
+            finished_.upload += folded.upload; finished_.download += folded.download;
+        }
+    }
+
     auto TrafficRegistry::snapshot() const -> TrafficSnapshot {
         TrafficSnapshot result;
-        std::lock_guard lock(mutex_);
-        result.active.reserve(active_.size());
-        result.bytes = finished_;
-        for (auto const* slot : active_) {
-            auto row = slot->connection;
-            row.path = slot->path.load(std::memory_order_relaxed);
-            row.bytes = slot->bytes();
-            result.bytes.upload += row.bytes.upload;
-            result.bytes.download += row.bytes.download;
-            result.active.push_back(row);
+        std::vector<std::shared_ptr<TrafficRegistry>> children;
+        {
+            std::lock_guard lock(mutex_);
+            result.active.reserve(active_.size());
+            result.bytes = finished_;
+            for (auto const* slot : active_) {
+                auto row = slot->connection;
+                row.path = slot->path.load(std::memory_order_relaxed);
+                row.bytes = slot->bytes();
+                result.bytes.upload += row.bytes.upload; result.bytes.download += row.bytes.download;
+                result.active.push_back(std::move(row));
+            }
+            children = children_;
+        }
+        for (auto const& child : children) {
+            auto part = child->snapshot();
+            result.bytes.upload += part.bytes.upload; result.bytes.download += part.bytes.download;
+            result.active.insert(result.active.end(),
+                std::make_move_iterator(part.active.begin()), std::make_move_iterator(part.active.end()));
         }
         return result;
     }
 
     auto TrafficRegistry::request_close(std::uint64_t id) -> TrafficCloseRequest {
-        std::lock_guard lock(mutex_);
-        auto slot = std::ranges::find(active_, id, [](auto const* row) { return row->connection.id; });
-        if (slot == active_.end()) return TrafficCloseRequest::missing;
-        if (!(*slot)->connection.can_close) return TrafficCloseRequest::unavailable;
-        (*slot)->close_requested.store(true, std::memory_order_relaxed);
-        return TrafficCloseRequest::queued;
+        std::vector<std::shared_ptr<TrafficRegistry>> children;
+        {
+            std::lock_guard lock(mutex_);
+            if (auto slot = std::ranges::find(active_, id, [](auto const* row) { return row->connection.id; });
+                slot != active_.end()) {
+                if (!(*slot)->connection.can_close) return TrafficCloseRequest::unavailable;
+                (*slot)->close_requested.store(true, std::memory_order_relaxed);
+                return TrafficCloseRequest::queued;
+            }
+            children = children_;
+        }
+        for (auto const& child : children) {
+            if (auto status = child->request_close(id); status != TrafficCloseRequest::missing) return status;
+        }
+        return TrafficCloseRequest::missing;
     }
 
     auto TrafficRegistry::close_group_sessions(std::string_view group_tag, std::optional<std::size_t> outbound)
         -> std::size_t {
-        std::lock_guard lock(mutex_);
         std::size_t closed = 0;
-        for (auto* slot : active_) {
-            if (!slot->connection.can_close) continue;
-            bool match = false;
-            if (!group_tag.empty()) {
-                match = slot->connection.group_tag == group_tag &&
-                    (!outbound || (slot->connection.route && slot->connection.route->outbound == *outbound));
-            } else if (outbound && slot->connection.route && slot->connection.route->outbound == *outbound) {
-                match = true;
+        std::vector<std::shared_ptr<TrafficRegistry>> children;
+        {
+            std::lock_guard lock(mutex_);
+            for (auto* slot : active_) {
+                if (!slot->connection.can_close) continue;
+                bool match = !group_tag.empty()
+                    ? (slot->connection.group_tag == group_tag &&
+                       (!outbound || (slot->connection.route && slot->connection.route->outbound == *outbound)))
+                    : (outbound && slot->connection.route && slot->connection.route->outbound == *outbound);
+                if (match) { slot->close_requested.store(true, std::memory_order_relaxed); ++closed; }
             }
-            if (match) {
-                slot->close_requested.store(true, std::memory_order_relaxed);
-                ++closed;
-            }
+            children = children_;
         }
+        for (auto const& child : children) closed += child->close_group_sessions(group_tag, outbound);
         return closed;
     }
 

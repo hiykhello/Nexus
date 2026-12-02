@@ -70,7 +70,7 @@ namespace relay {
         TrafficBytes bytes;
         std::vector<ActiveConnection> active;
     };
-    class TrafficRegistry {
+    export class TrafficRegistry {
     public:
         struct Slot {
             ActiveConnection connection;
@@ -85,6 +85,8 @@ namespace relay {
         auto remove(Slot&) noexcept -> void;
         auto record_route(Slot&, TrafficRoute, ConnectPath, std::string_view group_tag = {}) noexcept -> void;
         auto record_group(Slot&, std::string_view group_tag) noexcept -> void;
+        auto attach_child(std::shared_ptr<TrafficRegistry> child) -> void;
+        auto detach_child(TrafficRegistry const* child) noexcept -> void;
         auto snapshot() const -> TrafficSnapshot;
         auto request_close(std::uint64_t id) -> TrafficCloseRequest;
         auto close_group_sessions(std::string_view group_tag, std::optional<std::size_t> outbound = {}) -> std::size_t;
@@ -92,6 +94,7 @@ namespace relay {
         mutable std::mutex mutex_;
         std::vector<Slot> slots_;
         std::vector<Slot*> free_, active_;
+        std::vector<std::shared_ptr<TrafficRegistry>> children_;
         TrafficBytes finished_;
         std::uint64_t next_id_ = 1;
     };

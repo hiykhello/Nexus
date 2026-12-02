@@ -456,8 +456,7 @@ namespace relay {
 #endif
             }
             auto const active_sessions = session.registry ? session.registry->size() : std::size_t{1};
-            auto const yield_limit = active_sessions <= 1 ? (kYieldBurst * 8) :
-                                     active_sessions <= 32 ? (kYieldBurst * 4) : kYieldBurst;
+            auto const yield_limit = active_sessions <= 32 ? (kYieldBurst * 8) : kYieldBurst;
             if (!session.closed && sent_since_yield >= yield_limit) {
                 flush_accounting();
                 sent_since_yield = 0;

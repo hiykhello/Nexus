@@ -32,6 +32,7 @@ import functional;
 import relay.dns_backend;
 import relay.dns_state;
 import relay.listener_options;
+import platform.worker_affinity;
 import corosio;
 import :tcp_listener_helpers;
 
@@ -474,7 +475,12 @@ namespace relay {
                 state.workers.push_back(std::move(worker));
             }
             state.bound_listener=endpoint; state.inbound_type=inbound; state.running=true; state.publish_detour(true);
-            for (auto& worker : state.workers) state.threads.emplace_back([&state,ptr=worker.get()] { state.run_worker_thread(ptr); });
+            for (std::size_t i = 0; i < state.workers.size(); ++i) {
+                state.threads.emplace_back([&state, ptr = state.workers[i].get(), i, n = state.workers.size()] {
+                    platform::apply_worker_affinity(i, n);
+                    state.run_worker_thread(ptr);
+                });
+            }
         } catch (std::system_error const& error) { stop(); return std::unexpected(error.code()); }
         catch (...) { stop(); throw; }
         return bound;
