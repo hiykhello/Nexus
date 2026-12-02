@@ -98,6 +98,21 @@ internal enum SQLiteV1ToV2Migrator {
         return sqlite3_column_int64(stmt, 0) > 0
     }
 
+    private static func columnExists(_ db: OpaquePointer, table: String, column: String) throws -> Bool {
+        let stmt = try SQLiteCore.prepare(db, sql: "PRAGMA table_info(\(table));")
+        defer { sqlite3_finalize(stmt) }
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                if SQLiteCore.columnText(stmt, index: 1) == column { return true }
+            } else if rc == SQLITE_DONE {
+                return false
+            } else {
+                throw NexusDatabaseError.sqlite(code: rc, message: SQLiteCore.lastErrorMessage(db))
+            }
+        }
+    }
+
     private static func readV1SnapshotLocked(_ db: OpaquePointer) throws -> V1Snapshot {
         let hasMetaTable = try tableExists(db, name: "workspace_meta")
         let hasProfilesTable = try tableExists(db, name: "profiles")
@@ -109,23 +124,28 @@ internal enum SQLiteV1ToV2Migrator {
         let hasHostKVTable = try tableExists(db, name: "host_kv")
 
         let meta = hasMetaTable ? try SQLiteCore.readMetaMap(db) : [:]
+        let subsSQL = (hasSubsTable && (try columnExists(db, table: "subscriptions", column: "sort_order")))
+            ? "SELECT payload_json FROM subscriptions ORDER BY sort_order ASC, id ASC;"
+            : "SELECT payload_json FROM subscriptions ORDER BY id ASC;"
         let subs: [LegacyV1Subscription] = hasSubsTable
-            ? try SQLiteCore.readJSONRows(db, sql: "SELECT payload_json FROM subscriptions ORDER BY sort_order ASC, id ASC;") {
+            ? try SQLiteCore.readJSONRows(db, sql: subsSQL) {
                 try SQLiteCore.decodeJSON(LegacyV1Subscription.self, from: $0)
             }
             : []
 
+        let profilesHasSort = hasProfilesTable && (try columnExists(db, table: "profiles", column: "sort_order"))
+        let profilesOrder = profilesHasSort ? "ORDER BY p.sort_order ASC, p.id ASC" : "ORDER BY p.id ASC"
         let profiles: [LegacyV1Profile] = (hasProfilesTable && hasPayloadsTable)
             ? try SQLiteCore.readJSONRows(
                 db,
-                sql: "SELECT pp.payload_json FROM profiles p JOIN profile_payloads pp ON p.id = pp.profile_id ORDER BY p.sort_order ASC, p.id ASC;"
+                sql: "SELECT pp.payload_json FROM profiles p JOIN profile_payloads pp ON p.id = pp.profile_id \(profilesOrder);"
             ) {
                 try SQLiteCore.decodeJSON(LegacyV1Profile.self, from: $0)
             }
             : []
 
         var pinnedIds = Set<String>()
-        if hasProfilesTable {
+        if hasProfilesTable && (try columnExists(db, table: "profiles", column: "pinned")) {
             let stmt = try SQLiteCore.prepare(db, sql: "SELECT id FROM profiles WHERE pinned != 0;")
             defer { sqlite3_finalize(stmt) }
             while true {
@@ -140,8 +160,11 @@ internal enum SQLiteV1ToV2Migrator {
             }
         }
 
+        let routingsSQL = (hasRoutingsTable && (try columnExists(db, table: "routing_profiles", column: "sort_order")))
+            ? "SELECT payload_json FROM routing_profiles ORDER BY sort_order ASC, id ASC;"
+            : "SELECT payload_json FROM routing_profiles ORDER BY id ASC;"
         var routings: [LegacyV1RoutingProfile] = hasRoutingsTable
-            ? try SQLiteCore.readJSONRows(db, sql: "SELECT payload_json FROM routing_profiles ORDER BY sort_order ASC, id ASC;") {
+            ? try SQLiteCore.readJSONRows(db, sql: routingsSQL) {
                 try SQLiteCore.decodeJSON(LegacyV1RoutingProfile.self, from: $0)
             }
             : []
@@ -161,9 +184,11 @@ internal enum SQLiteV1ToV2Migrator {
                 activeProfileId = ((try? SQLiteCore.decodeJSON(String.self, from: direct)) ?? direct)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            if activeProfileId.isEmpty, let telRaw = try SQLiteCore.getHostKVLocked(db, key: "telemetry_state"),
-               let telMeta = try? SQLiteCore.decodeJSON(TelemetryMetaState.self, from: telRaw) {
-                activeProfileId = telMeta.activeProfileId.trimmingCharacters(in: .whitespacesAndNewlines)
+            for telKey in ["telemetry_state", "telemetry_meta"] where activeProfileId.isEmpty {
+                if let telRaw = try SQLiteCore.getHostKVLocked(db, key: telKey),
+                   let telMeta = try? SQLiteCore.decodeJSON(TelemetryMetaState.self, from: telRaw) {
+                    activeProfileId = telMeta.activeProfileId.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
             }
         }
 

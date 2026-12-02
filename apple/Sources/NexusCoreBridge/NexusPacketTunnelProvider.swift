@@ -74,10 +74,9 @@ public struct PacketTunnelLaunchConfig: Sendable, Codable, Equatable {
         self.logsDirectoryRelativePath = logsDirectoryRelativePath
         self.httpControlPort = httpControlPort
         self.memoryBudgetMiB = memoryBudgetMiB
-        let defaultPlat = AppleStoragePaths.defaultPlatform()
         self.maxEmittedOutbounds = AppleHostConfig.clampMaxEmittedOutbounds(
             maxEmittedOutbounds,
-            platform: defaultPlat
+            platform: .iOS
         )
         self.httpProxy = httpProxy
     }

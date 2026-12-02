@@ -328,11 +328,19 @@ public enum WorkspaceV1Upgrader {
                     tlsFragment: r.tlsFragment
                 )
             }
+            let rawDefault = rp.defaultOutbound.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normDefault: String
+            switch rawDefault.lowercased() {
+            case "", "proxy": normDefault = WorkspaceDocument.canonicalProxyGroupId
+            case "direct": normDefault = "direct"
+            case "block": normDefault = "block"
+            default: normDefault = rawDefault
+            }
             schemes.append(WorkspaceRoutingScheme(
                 id: schemeId,
                 name: rp.name.isEmpty ? schemeId : rp.name,
                 domainStrategy: rp.domainStrategy.isEmpty ? "as-is" : rp.domainStrategy,
-                defaultTarget: rp.defaultOutbound.isEmpty ? WorkspaceDocument.canonicalProxyGroupId : rp.defaultOutbound,
+                defaultTarget: normDefault,
                 rules: schemeRules
             ))
         }

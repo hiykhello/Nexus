@@ -194,7 +194,7 @@ final class SQLiteV1ToV2MigrationTests: XCTestCase {
         // 2. Collision-free tag format: "ob_" + slug(id, 44) + "_" + sha256(id)[:8]
         let entryOb = try XCTUnwrap(ws.outbounds.first(where: { $0.id == "p-entry" }))
         XCTAssertEqual(entryOb.tag, WorkspaceTagGenerator.makeCollisionFreeTag(prefix: "ob_", id: "p-entry"))
-        XCTAssertTrue(entryOb.tag.hasPrefix("ob_p_entry_"))
+        XCTAssertTrue(entryOb.tag.hasPrefix("ob_p-entry_"))
 
         // 3. Shared proxy_chain hops cloned with chain ID preserved on exit leaf + leaf-only detour_target.
         let chainA = try XCTUnwrap(ws.outbounds.first(where: { $0.id == "chain-a" }))
@@ -207,13 +207,16 @@ final class SQLiteV1ToV2MigrationTests: XCTestCase {
         // 4. Subscription prev_profile_id -> default_detour_target, next_profile_id -> chained exit outbound.
         let sub = try XCTUnwrap(ws.subscriptions.first(where: { $0.id == "sub-1" }))
         XCTAssertEqual(sub.defaultDetourTarget, "p-entry")
-        let chainedSubNode = ws.outbounds.first(where: { $0.detourTarget == "p-sub-node" && $0.node.server == "land.example.com" })
-        XCTAssertNotNil(chainedSubNode)
+        let chainedSubNode = try XCTUnwrap(ws.outbounds.first(where: { $0.id == "p-sub-node" }))
+        XCTAssertEqual(chainedSubNode.node.server, "land.example.com")
+        let midHop = try XCTUnwrap(ws.outbounds.first(where: { $0.id == chainedSubNode.detourTarget }))
+        XCTAssertEqual(midHop.node.server, "sub.example.com")
+        XCTAssertEqual(midHop.detourTarget, "p-entry")
 
         // 5. full_custom_kdl + full_template -> raw_configs.
         XCTAssertEqual(ws.rawConfigs.count, 2)
         XCTAssertTrue(ws.rawConfigs.contains(where: { $0.id == "raw-custom" }))
-        XCTAssertTrue(ws.rawConfigs.contains(where: { $0.id == "raw_legacy_template" }))
+        XCTAssertTrue(ws.rawConfigs.contains(where: { $0.id == "raw_full_template" }))
 
         // 6. Canonical grp_proxy seeded with active_profile_id ("chain-a") + user group preserved.
         let canonical = try XCTUnwrap(ws.groups.first(where: { $0.id == "grp_proxy" }))
