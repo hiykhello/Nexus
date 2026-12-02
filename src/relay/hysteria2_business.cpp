@@ -100,7 +100,9 @@ namespace relay {
                 auto slot=std::make_unique<Slot>(*this,handle,id,std::move(*lease));
                 if (user<parent.names.size() && !slot->session.admit_principal(parent.names[user],PrincipalResource::stream)) return false;
                 auto* ptr=slot.get();slots[handle.slot]=std::move(slot);
-                capy::run_async(parent.server.executor_context().get_executor(),[ptr]() noexcept {ptr->active=false;},[ptr](std::exception_ptr error) noexcept {if(!ptr->owner.failure)ptr->owner.failure=std::move(error);ptr->stop();ptr->active=false;})(run(*ptr));return true;
+                capy::run_async(parent.server.executor_context().get_executor(),
+                    [ptr]() noexcept {ptr->active=false;if(ptr->owner.parent.listener)ptr->owner.parent.listener->wake();},
+                    [ptr](std::exception_ptr error) noexcept {if(!ptr->owner.failure)ptr->owner.failure=std::move(error);ptr->stop();ptr->active=false;if(ptr->owner.parent.listener)ptr->owner.parent.listener->wake();})(run(*ptr));return true;
             }catch(...){if(!failure)failure=std::current_exception();slots[handle.slot].reset();return false;}
         }
         static auto run(Slot& slot)->capy::task<> {

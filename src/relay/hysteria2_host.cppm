@@ -11,6 +11,7 @@ import tls.server_credential;
 import quic.retry_admission;
 import quic.datagram_port;
 import net.datagram_driver;
+import capy;
 import corosio;
 
 export namespace relay {
@@ -27,12 +28,22 @@ export namespace relay {
         int native=0;
     };
     class Hysteria2Host {
+        struct WakeState {
+            capy::async_event ev;
+            std::mutex mu;
+            std::atomic_bool pending{false};
+            bool open=true;
+        };
         struct Worker {
             Server routing{RoutingOnly{}};
             Hysteria2Business hooks;
             Hysteria2Business::Listener listener;
+            std::shared_ptr<WakeState> wake=std::make_shared<WakeState>();
+            std::atomic_bool probe_pending{false};
             static auto inherit(Server&,Server&,std::size_t,std::size_t,std::span<hysteria2::Password const>,std::span<std::string const>,config::Hysteria2Masquerade const&) -> Hysteria2Business;
             Worker(Server&,std::size_t,std::size_t,std::span<hysteria2::Password const>,std::span<std::string const>,tls::ServerCredential const*,std::shared_ptr<tls::AtomicServerCredential>,hysteria2::TransportOptions,config::Hysteria2Masquerade const&,std::shared_ptr<tls::EchServerKeys const>);
+            auto post_wake() noexcept -> void;
+            auto close_wake() noexcept -> void;
             ~Worker();
         };
         Server& parent_;tls::ServerCredential const* credential_=nullptr;
@@ -53,9 +64,7 @@ export namespace relay {
         ~Hysteria2Host();
         auto start(std::uint16_t,bool,unsigned) -> std::expected<std::uint16_t,Hysteria2HostFailure>;
         auto start(corosio::endpoint,unsigned) -> std::expected<std::uint16_t,Hysteria2HostFailure>;
-        [[nodiscard]] auto queue_outbound_probe(std::shared_ptr<OutboundProbe> probe) -> bool {
-            return !workers_.empty() && workers_.front()->routing.queue_outbound_probe(std::move(probe));
-        }
+        [[nodiscard]] auto queue_outbound_probe(std::shared_ptr<OutboundProbe> probe) -> bool;
         auto healthy() const noexcept -> bool {return !failed_.load(std::memory_order_acquire);}
         auto failure() const -> std::optional<Hysteria2RuntimeFailure>;
         auto stop() noexcept -> void;

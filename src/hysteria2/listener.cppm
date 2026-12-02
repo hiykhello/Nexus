@@ -165,9 +165,9 @@ export namespace hysteria2 {
                     if(code){entry->session.request_stop();entry->session.stop();entry->session.drain();listener.clean_&=!entry->memory.used() && entry->app.clean();if((code==n::err_nomem || code==n::err_callback_failure) && !listener.initialization_failure_)listener.initialization_failure_=InitializationFailure{owner,code};entry.reset();return std::unexpected(code);}
                     activate_bundle(owner.slot);
                     if constexpr(requires{listener.hooks_.opened(owner,peer,entry->connection);})listener.hooks_.opened(owner,peer,entry->connection);
-                    listener.work_.set();return &entry->session;
-                }catch(std::bad_alloc const&){if(!listener.initialization_failure_)listener.initialization_failure_=InitializationFailure{owner,n::err_nomem};release_bundle(owner.slot);return std::unexpected(n::err_nomem);}
-                catch(...){if(!listener.initialization_failure_)listener.initialization_failure_=InitializationFailure{owner,n::err_callback_failure};release_bundle(owner.slot);return std::unexpected(n::err_callback_failure);}
+                    listener.work_.set();listener.signal_wake();return &entry->session;
+                }catch(std::bad_alloc const&){if(!listener.initialization_failure_)listener.initialization_failure_=InitializationFailure{owner,n::err_nomem};release_bundle(owner.slot);listener.signal_wake();return std::unexpected(n::err_nomem);}
+                catch(...){if(!listener.initialization_failure_)listener.initialization_failure_=InitializationFailure{owner,n::err_callback_failure};release_bundle(owner.slot);listener.signal_wake();return std::unexpected(n::err_callback_failure);}
             }
             auto application_drained(quic::SessionHandle owner,Session const&) const noexcept -> bool {
                 if(!bundles[owner.slot] || bundles[owner.slot]->business)return false;
@@ -176,11 +176,11 @@ export namespace hysteria2 {
             }
             // Native callbacks only close a gate and wake maintenance. Business
             // cancellation and native destruction happen after callbacks return.
-            auto failed(quic::SessionHandle owner,int code) noexcept -> void {auto& entry=bundles[owner.slot];if(entry && !entry->failure)entry->failure=code;listener.work_.set();}
+            auto failed(quic::SessionHandle owner,int code) noexcept -> void {auto& entry=bundles[owner.slot];if(entry && !entry->failure)entry->failure=code;listener.work_.set();listener.signal_wake();}
             auto destroy(quic::SessionHandle owner,Session&) noexcept -> void {
                 auto& entry=bundles[owner.slot];listener.clean_&=entry && !entry->business && !entry->memory.used() && entry->app.clean() && !entry->session.transport().key_slots();
                 if constexpr(requires{listener.hooks_.closed(owner,entry->failure);}){static_assert(noexcept(listener.hooks_.closed(owner,entry->failure)));listener.hooks_.closed(owner,entry->failure);}
-                release_bundle(owner.slot);listener.work_.set();
+                release_bundle(owner.slot);listener.work_.set();listener.signal_wake();
             }
         };
         using Port=quic::DatagramPort<Factory,Sessions,8,8,true>;
@@ -220,10 +220,11 @@ export namespace hysteria2 {
         std::shared_ptr<tls::AtomicServerCredential> atomic_credential_{};
         std::shared_ptr<tls::EchServerKeys const> ech_keys_{};
         TransportOptions options_;
-        corosio::udp_socket socket_;corosio::endpoint local_;capy::async_event work_;
+        corosio::udp_socket socket_;corosio::endpoint local_;capy::async_event work_;capy::async_event* wake_=nullptr;
         Factory factory_;Port port_;SalamanderPort<Port> wire_;Driver driver_;std::stop_source stop_;
         std::optional<InitializationFailure> initialization_failure_;std::optional<RuntimeFailure> runtime_failure_;
         std::size_t business_=0;bool prepared_=false,started_=false,driver_root_=false,stopped_=false,monitor_=false,clean_=true;
+        auto signal_wake() noexcept -> void {if(wake_)wake_->set();}
         // This guard lives in the existing completion handler's closure.
         // Its destructor also runs when a scheduled root is canceled before
         // the generic driver first resumes. The awaited driver is already
@@ -233,20 +234,20 @@ export namespace hysteria2 {
             explicit DriverRoot(Listener& listener) noexcept:listener(&listener){listener.driver_root_=true;}
             DriverRoot(DriverRoot const&)=delete;
             DriverRoot(DriverRoot&& other) noexcept:listener(std::exchange(other.listener,nullptr)){}
-            ~DriverRoot(){if(listener){listener->stop();listener->driver_root_=false;listener->port_.stop();listener->port_.drain();listener->work_.set();}}
+            ~DriverRoot(){if(listener){listener->stop();listener->driver_root_=false;listener->port_.stop();listener->port_.drain();listener->work_.set();listener->signal_wake();}}
         };
         struct Business {
             Listener* listener;Bundle* bundle;StreamHandle stream;
             Business(Listener& listener,Bundle& bundle,StreamHandle stream) noexcept:listener(&listener),bundle(&bundle),stream(stream){++bundle.business;++listener.business_;}
             Business(Business const&)=delete;
             Business(Business&& other) noexcept:listener(std::exchange(other.listener,nullptr)),bundle(other.bundle),stream(other.stream){}
-            ~Business(){if(listener){--bundle->business;--listener->business_;listener->work_.set();}}
+            ~Business(){if(listener){--bundle->business;--listener->business_;listener->work_.set();listener->signal_wake();}}
         };
         struct Monitor {
             Listener* listener;
             explicit Monitor(Listener& listener) noexcept:listener(&listener){}
             Monitor(Monitor const&)=delete;Monitor(Monitor&& other) noexcept:listener(std::exchange(other.listener,nullptr)){}
-            ~Monitor(){if(listener){listener->stop();listener->monitor_=false;listener->port_.drain();}}
+            ~Monitor(){if(listener){listener->stop();listener->monitor_=false;listener->port_.drain();listener->signal_wake();}}
         };
         auto failed(std::exception_ptr exception) noexcept -> void {
             if(!runtime_failure_){
@@ -254,7 +255,7 @@ export namespace hysteria2 {
                 try{std::rethrow_exception(exception);}catch(std::bad_alloc const&){kind=RuntimeFailure::Kind::allocation;}catch(...){}
                 runtime_failure_=RuntimeFailure{kind,std::move(exception)};
             }
-            clean_=false;stop();
+            clean_=false;stop();signal_wake();
         }
         static auto serve(Business lifetime) -> capy::task<> {
             auto& owner=*lifetime.listener;Request request(owner,*lifetime.bundle,lifetime.stream);
@@ -358,9 +359,11 @@ export namespace hysteria2 {
         auto stop() noexcept -> void {
             if(!std::exchange(stopped_,true)){
                 for(std::size_t i=0;i<factory_.active_bundle_count;++i){auto& entry=factory_.bundles[factory_.active_bundles[i]];if(entry && !entry->canceled){entry->canceled=true;entry->stop.request_stop();if constexpr(requires{hooks_.stopping(entry->owner);})hooks_.stopping(entry->owner);}}
-                driver_.finish();if(!started_)port_.stop();stop_.request_stop();work_.set();
+                driver_.finish();if(!started_)port_.stop();stop_.request_stop();work_.set();signal_wake();
             }
         }
+        auto set_wake(capy::async_event* ev) noexcept -> void {wake_=ev;}
+        auto wake() noexcept -> void {signal_wake();}
         auto maintain() noexcept -> void {port_.maintain();}
         auto notify() noexcept -> void {driver_.notify();}
         auto physical_live(quic::SessionHandle owner) noexcept -> bool {return port_.active(owner);}
