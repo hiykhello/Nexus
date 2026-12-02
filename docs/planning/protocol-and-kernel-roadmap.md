@@ -9,7 +9,7 @@
 ### 1.1 已完成生产覆盖
 
 - **核心与透明入口**：`direct`、`block`、`dns`、`socks`（SOCKS5 TCP/UDP）、`http`（HTTP/1.1 CONNECT + 正向代理 + 上游 TLS + 现代 H2/H3 代理）、`mixed`、`fixed-tcp`、`fixed-udp`、`redirect`（Linux TCP）、`tproxy`（Linux TCP/UDP）、`tun`（routed + 外部 FD + 严格路由 + `auto-redirect` + `exclude-mptcp` + `multi-queue`）。
-- **现代代理与隧道协议**：`shadowsocks`（SS-2022 TCP/UDP/UoT）、`vless`（TLS / REALITY / Vision / XUDP / WS / gRPC / HTTPUpgrade / XHTTP H1/H2/H3）、`trojan`（含 WS / HTTPUpgrade / gRPC）、`anytls`（含 WS / HTTPUpgrade / gRPC）、`hysteria2`（Salamander / Brutal / 端口跳跃）、`tuic`（v5）、`masque`（CONNECT-UDP + CONNECT-IP L3 双向）、`naive`（双向 H2/H3 `CONNECT`、HTTP/3 `CONNECT-UDP` 与双向 padding）、`ssh`（SSHv2 `direct-tcpip` 多路复用出站）、`wireguard`（+WARP / 多 peer / `on-demand`）、`tailscale`（+DERP）、`snell`（出站 v4 / 入站 v5）、`shadowtls`（v3）、`openvpn`、`openconnect`、`reverse-tunnel`、`bridge`、`tor`、`group`（selector / url-test / fallback）。
+- **现代代理与隧道协议**：`shadowsocks`（SS-2022 TCP/UDP/UoT）、`vless`（TLS / REALITY / Vision / XUDP / WS / gRPC / HTTPUpgrade / XHTTP H1/H2/H3）、`trojan`（含 WS / HTTPUpgrade / gRPC）、`anytls`（含 WS / HTTPUpgrade / gRPC）、`hysteria2`（Salamander / Brutal / 端口跳跃）、`tuic`（v5）、`masque`（CONNECT-UDP + CONNECT-IP L3 双向）、`naive`（双向 H2/H3 `CONNECT`、HTTP/3 `CONNECT-UDP` 与双向 padding）、`ssh`（SSHv2 `direct-tcpip` 多路复用出站）、`wireguard`（+WARP / 多 peer / `on-demand`）、`tailscale`（+DERP）、`snell`（出站 v4 / 入站 v5）、`shadowtls`（v3）、`openvpn`、`openconnect`、`reverse-tunnel`、`bridge`、`tor`、`group`（selector / url-test / fallback / load-balance）。
 - **DNS、运维服务与规则引擎**：`local`、`udp`、`tcp`、`tls`（DoT）、`https`（DoH H1/H2）、`h3`（DoH3）、`quic`（DoQ）、`dhcp`、`mdns`、`fakeip`、`predefined`、`resolved`、乐观缓存、被动 `dns.reverse-mapping`、并发竞速（`evaluate`/`race`/`speculative`）、超大规则集 $O(\log N)$ 索引，以及 `acme`、L4 `sni-demux`、独立 `derp-server`、`ssmapi`、`ntp`、`memory.watchdog`、HTTP 控制面 `/v1/*` 与 OpenMetrics `/metrics`。
 
 ### 1.2 明确排除范围（保持架构克制）
@@ -76,4 +76,4 @@
 ## 5. 演进阶段总览
 
 - **第一至四阶段（核心内核增强 + P1–P4 全协议矩阵 + 全端工具链统一，已完成）**：落地 **K1–K12**、**P1–P4 全部协议与服务**（`fixed-udp`、`ssh`、`naive`、`acme`、`sni-demux`、`dns-dhcp`/`dns-mdns`、`derp-server`、`ssmapi`、`memory.watchdog`、`openvpn`、`openconnect`、`reverse-tunnel`、`bridge`、`tor`），全端统一为 **Clang (`llvm@23.1.6`) + C++26 Modules（`libc++` 静态链接）** 与 `mcpp >= 2026.11.21.1` 多平台工程化。
-- **第五阶段（去前缀收拢、遗产清理与全端存储/边界硬化，已完成）**：拆除过渡模块与历史前缀，淘汰 `SOCKS4`/`SOCKS4a` 与 `smux-v1` 等弱安全/历史兼容路径，统一全静态 `musl + mimalloc` 发行构建与 Apple 守护进程打包清单，确立 **Core 无数据库 + 客户端统一 SQLite 3（WAL）Schema v1** 与 [四支柱配置边界](../architecture/config-boundary.md)。
+- **第五阶段（去前缀收拢、遗产清理与全端存储/边界硬化，已完成）**：拆除过渡模块与历史前缀，淘汰 `SOCKS4`/`SOCKS4a` 与 `smux-v1` 等弱安全/历史兼容路径，统一全静态 `musl + mimalloc` 发行构建与 Apple 守护进程打包清单，确立 **Core 无数据库 + 客户端统一 SQLite 3（WAL）与 Workspace v2** 及 [四支柱配置边界](../architecture/config-boundary.md)。

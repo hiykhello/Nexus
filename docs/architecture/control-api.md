@@ -1,144 +1,77 @@
-# Nexus 原生控制面与 BEVE IPC
+# Nexus 控制面架构与安全边界
 
-Linux CLI 提供本机控制 socket（Windows 提供 Named Pipe），HTTP/JSON 控制面（`/v1/*`、`/v1/ws`、`/metrics` 与内置 Web 控制台）均已实装；本文末尾的跨平台 BEVE IPC 为设计草案。
+本文档阐述 Nexus 控制面（本地 IPC、HTTP/JSON、多路复用 WebSocket、嵌入式 Web 控制台与 OpenMetrics）的架构设计、信任边界、流量计数语义以及未来跨平台 BEVE IPC 草案。
 
-## Linux 本机控制
+> **权威协议与端点参考已独立拆分，不再在此重复维护**：
+> - **HTTP 控制面（`/v1/*`、`/v1/ws`、`/metrics`、`/ssmapi/*`、`dashboard-root`）**：见 [HTTP 控制面与 `/metrics` 参考](../reference/control-api.md)
+> - **本地 IPC（`NEXUS/1` 线规、24 条命令、`SO_PEERCRED` / `csops` / Named Pipe DACL 安全模型）**：见 [本地 IPC (`NEXUS/1`) 参考](../reference/ipc.md)
+> - **CLI 运维命令（`nexus control`）**：见 [CLI 参考 §7](../reference/cli.md#7-本地控制面客户端-control)
 
-在配置中加入顶层 `control socket="/run/user/1000/nexus/control.sock"`。默认要求运行账户拥有私有父目录，服务使用 Unix `SOCK_SEQPACKET`、`0600` 权限和 `SO_PEERCRED`，同 UID 的客户端拥有管理权限。路径被占用时启动失败，正常退出时删除自己绑定的 socket。
+---
 
-可在同一配置节点增加 `read-uid=1001`，授权一个独立 Linux UID 查询聚合状态、重载结果、事件和传输计数。共享 socket 以 `0666` 发布，以内核认证的 UID 限定访问。socket 的父目录须为运行账户所有，写权限限于目录 owner。给只读账户提供目录遍历权限，例如使用 `0711` 的专用目录。该账户通过 `nexus control SOCKET --server-uid 1000 status` 显式验证服务端 UID。只读状态省略组成员选择，事件不包含规则、用户名、地址、会话、凭据或原始配置错误。
+## 1. 双通道架构与统一核心状态机
 
-| 命令 | 结果 |
-| --- | --- |
-| `nexus control SOCKET status` | 监听序号、端口、活动连接、上下行累计和手动选择。支持监听器换代时，`listener-generation` 给出最近一次成功发布的代次。Linux 的 `network-generation` 随链路、地址和路由快照更新，附双栈默认路由计数。快照暂不可用时报告 `unknown`。 |
-| `nexus control SOCKET connections LISTENER [AFTER_ID]` | 列出 ID 大于游标的活动连接，每页最多 96 条并受回包字节上限约束，有下一页时返回 `next`。已取得的可执行文件路径以 `process-path` 返回 |
-| `nexus control SOCKET close LISTENER ID [GENERATION [INSTANCE]]` | 向会话所在的 executor 排队取消，处理完成后该条目退出活动表 |
-| `nexus control SOCKET select GROUP MEMBER [GENERATION [INSTANCE]]` | 原子发布手动选择，新会话使用新代，已建立会话沿用旧代 |
-| `nexus control SOCKET group-health GROUP` | 返回组类型和当前成员，以及每个成员的实际出站、最近探测和探测进行状态 |
-| `nexus control SOCKET reload` | 将既有主配置的重载排入宿主循环，返回操作 ID 和 `pending`。有操作待处理时返回 `reload-busy` |
-| `nexus control SOCKET operation ID` | 查询 `pending`、`succeeded` 或 `failed` 及对应 `control-generation`。最近 64 个操作有效。失败时，服务日志保留详细原因 |
-| `nexus control SOCKET events [AFTER_ID [INSTANCE]]` | 从最近 128 条操作及选择事件中按序读取至多 32 条。使用首行的 `next` 和 `instance` 拉取下一页，`gap=1` 表示已有部分历史被覆盖 |
-| `nexus control SOCKET diagnostics` | 返回已授权接入、未知 UID 拒绝、读请求超时和回包失败计数 |
+Nexus 独立内核对外同时暴露 **本地 IPC（`NEXUS/1`）** 与 **HTTP/1.1 控制面（`/v1/*` + `/v1/ws` + `/metrics`）**，二者共享同一个运行期状态快照器与命令调度器，确保任何一侧触发的模式切换、策略组选择、连接终止与配置热重载均具备一致的原子性与代次语义：
 
-每个连接交换一条请求和一条响应，请求上限 1024 字节，响应上限 65536 字节。最多保留 32 个已接受连接，请求等候期为两秒。服务器尝试一次非阻塞回包后关闭连接，事件客户端可从游标重新拉取。请求以 `NEXUS/1 ` 开头，后接子命令。每个参数前加一个 NUL 字节，参数可以包含空格或 Unicode。响应首行为 `NEXUS/1 OK` 或 `NEXUS/1 ERROR`，后跟换行和结果。含特殊字符的组名和成员名用双引号包裹并转义。列表游标基于活动 ID，跨页期间会话可变化。监听序号、会话 ID、事件序号、操作 ID 和控制代次的作用域为当前进程实例。成功重载或发布组选择后递增控制代次。新进程发布新 `instance`，客户端用它识别重启。
+```mermaid
+flowchart LR
+    CLI["CLI / systemd / 运维脚本"] -->|NEXUS/1 UDS / Named Pipe| IPC["本地 IPC 网关\n(OS 内核凭据认证)"]
+    GUI["Desktop / Android / Apple / Web UI"] -->|HTTP/1.1 + SSE + /v1/ws| HTTP["HTTP 控制面\n(Bearer + Origin/CORS)"]
+    Prom["Prometheus / 监控"] -->|GET /metrics| HTTP
+    IPC --> Core["统一控制调度器 & 只读快照器\n(control-generation / 串行发布)"]
+    HTTP --> Core
+    Core --> Runtime["路由引擎 / 策略组 / 监听器 / 日志环"]
+```
 
-在 `select` 或 `close` 中带上状态返回的 `control-generation` 和 `instance` 可防止旧操作作用于换代或重启后的目标。传入的代次或实例不匹配时返回 `stale-generation`。
+- **本地 IPC（`NEXUS/1`）**：面向本机 CLI、Linux `systemd` 与低权限只读监控账户（`read-uid`），依赖操作系统内核身份认证（Linux `SO_PEERCRED`、macOS `getpeereid` + `PeerCodeSignVerifier`、Windows Owner-Only SDDL DACL），零令牌传递。
+- **HTTP 控制面**：面向原生四端 GUI（Desktop / Android / Apple）、内置嵌入式 Web 控制台及 OpenMetrics 采集器，提供结构化 JSON、SSE、RFC 6455 单连接多路复用 WebSocket 与低基数 `/metrics`。
 
-自动探测组的成员状态为 `unknown`、`up`、`down` 或 `stale`。`stale` 表示成员的实际出站已变化，旧测量不再参与选择。正在重测时，`probing=1` 与最近有效结果同时显示。成功样本报告 `latency-ms`，成功或失败样本均报告 `sample-age-ms`。手动选择和负载均衡组显示 `not-probed`。读取状态不会触发探测。
+---
 
-在 `control` 上设置 `selector-state-directory="/var/lib/nexus/selectors"` 后，手动选择写入该私有目录的 `selectors.state`。宿主持有目录独占锁，先编译候选路由，再同步临时文件和原子替换，最后发布新选择。写入或替换失败保留当前选择。替换成功但目录同步失败时，新选择生效，命令返回 `selector-active-persistence-uncertain`。
+## 2. 信任边界、认证与防跨站保护
 
-启动和重载先应用配置，再用已保存的手动选择覆盖对应组。错误版本、截断或不再合法的组和成员会阻止候选启动或发布，保留状态文件供恢复。自动探测结果和活动会话只存在于当前进程。
+- **默认关闭**：控制服务默认不启动；仅在配置中显式声明 `control socket="..."` 或 `control http-listen="..."` 时启用。
+- **零 URL 令牌原则**：HTTP 路由严禁通过 `?token=` 传递凭据（直接返回 `401`）；`/v1/ws` 握手禁止 `?token=` / `?secret=`（直接返回 `400`），浏览器客户端在 `101` 升级后通过首条 WebSocket 文本帧在 5 秒窗口内完成常量时间 Bearer 鉴权（失败/超时回复 Close `4401`）。
+- **防跨站 WebSocket 劫持（CSWSH）与 CORS 白名单**：HTTP 跨源访问与 `/v1/ws` 升级均执行严格的 `Origin` 校验，仅放行空 `Origin`（原生客户端）、回环来源或显式配置的 `cors-allow-origin` 精确白名单；非回环 `http-listen` 绑定强制要求配置 `bearer-token-file`（`16..512` 字节）。
+- **只读嵌入式 Web 控制台沙箱**：内置 `#embed` gzip 资源或自定义 `dashboard-root` 严格限定仅允许 `GET`/`HEAD`，附带零内联脚本 CSP 与 `X-Frame-Options: DENY`，且绝不绕过 `/v1/*`、`/metrics`、`/ssmapi/*` 的鉴权分发。
+- **持久化与跨代防误操作**：
+  - `control-generation` 随每次成功重载或策略组发布递增，进程重启生成全新 `instance` ID。本地 IPC 的 `select` / `close` 可携带 `control-generation` 与 `instance`，不匹配即返回 `stale-generation`。
+  - 配置 `selector-state-directory` 时，策略组手动选择经目录独占锁 → 编译候选路由 → 临时文件同步 → 原子替换 `selectors.state` → 发布内存选择，确保异常中断不会留下半写状态。
+  - `POST /v1/reload` / IPC `reload` 仅重载启动时锚定的主配置，绝不接受外部传入任意路径或远程 URL；涉及不可热重载边界的变更返回结构化 `restart_required` 与 `restart_reasons[]` 并完整保留旧运行时。
 
-Linux UDP TPROXY 的活动条目额外返回 `transport-source`、`original-destination` 及可用的 `ingress-ifindex`。前两项是内核交付的端点，IPv6 地址用方括号。入接口索引属于代理的网络命名空间。透明 UDP 的 `source-uid` 和 `process-path` 保持未知，因而省略。相同源端口可以由多个发送 socket 共享，内核的 IP 辅助数据只提供包的网络元数据。
+---
 
-普通 Server 的会话保留建立时的 `route-generation`，初始代次为 1，每次成功发布递增。已成功拨号的 TCP 和已转交数据报的 UDP 条目返回 `route-mode`、`route-rule`、`route-target` 和实际物理 `outbound`。规则与 indexed 谓词编号从 1 开始，与 `rule explain` 一致，后备出口显示 `route-rule=default`。UDP 关联可能访问多个目的，这些路由字段描述最近成功转交的数据报。透明 TPROXY 的原目的始终保存在独立字段。
+## 3. 流量计数与快照契约
 
-## 本机流量快照
+### 公共转发边界计数
 
-用 `nexus run --traffic-stats --config config.kdl` 启动。向运行中的进程发送 `SIGUSR1`，从标准错误读取快照。每条 `traffic` 给出监听器序号、端口、活动会话数和双向累计。其后的 `connection` 行显示该监听器内的会话 ID、协议、源和目标端口、转发类型、双向字节以及 `can-close`。最后一行 `traffic-total` 汇总各监听器。按代次隔离的活动会话由各自的 executor 管理。多个 worker 共用监听器的统计表，会话退出后保留已提交字节。
+- 每个逻辑会话在公共转发边界记录上行（客户端 → 目标）与下行（目标 → 客户端）的有效载荷字节；同一字节绝不因多层代理链（`detour`）重复计数。
+- 外层协议封装（SOCKS5 协商、CONNECT 响应、TLS/QUIC framing、TCP 重传、链路层头）不混入用户流量计数；`splice(2)`、批处理与零拷贝路径遵循同一统计契约，取消、半关闭或丢弃的数据不计入成功转交。
+- **分协议交付边界**：
+  - **TCP**：直连按成功部分写入计数；代理出站按完整写操作计数；预读与 TFO 前缀只计一次；普通 HTTP 正向代理计实际转发的 HTTP 应用消息。
+  - **UDP**：计完整转交的 payload，按逻辑关联汇总（覆盖单关联多目标）。
+  - **CONNECT-IP / TUN**：CONNECT-IP 计完整承载 IP 包；MASQUE 服务端下行在 Capsule 确认后累加；TUN 转发按入队与 socket 写入交付边界计数，不重复计算重传 TCP payload。
 
-TCP 记录交给目标 socket 或出站协议的应用字节，以及交给客户端的字节。直连按成功的部分写入计数，代理出站通常按完整写操作计数。预读和 TCP Fast Open 的前缀只计一次。普通 HTTP 正向代理计实际转发的 HTTP 消息，包括 HTTP 应用头。SOCKS5 协商、CONNECT 响应和外层代理帧排除。
+### 快照一致性与 `SIGUSR1` 本机快照
 
-UDP 记录完整转交的 payload。统计按所有者的逻辑关联划分，关联可以覆盖多个目标。CONNECT-IP 连接记录承载的完整 IP 包，包括 IP 头。MASQUE 服务端的下行字节在对应 Capsule 完成确认时累加。由 TUN 设备转发的 TCP/UDP 则按入队和 socket 写入等对应的交付边界计数，对重传的包不重复计算 TCP payload。
+- 进程累计与会话字节使用无符号 64 位计数（JSON 接口序列化为十进制字符串防精度丢失）；重启后从零开始，不把持久化流量历史当作核心职责。
+- 快照按监听器无锁采样，允许并发写入下存在单个写入时点的极微时间偏差，不追求全局停顿强一致；OpenMetrics 汇总指标严格维持低基数，禁止使用域名、源 IP 或会话 ID 作为标签。
+- 使用 `nexus run --traffic-stats` 启动后，向进程发送 `SIGUSR1` 可直接向 `stderr` 打印各监听器、活动连接（含 `can-close` 标记）与全局汇总统计。
 
-嵌入式调用方可用 `Server::request_traffic_close(id)` 请求关闭标记为 `can-close=1` 的会话。接受请求后由该流的 executor 执行关闭，活动记录在其转发任务清理后退出。原生 SS-2022 UDP 保留由其认证会话决定的撤回和过期规则。
+---
 
-快照按监听器采样。并发写入时各流的读数可能相差一个写入时点，累计字节按无符号 64 位回绕。
+## 4. 未来扩展草案：BEVE 二进制原生 IPC
 
-## HTTP/JSON API
+当前生产已稳定运行 `NEXUS/1` 文本线规与 HTTP/JSON + `/v1/ws` 双通道。以下为面向未来高吞吐内部桥接保留的 **BEVE 二进制 IPC 设计草案**（尚未替代 `NEXUS/1`）：
 
-采用自研 HTTP/1.1 控制面服务（`control-http` 特性启用），根路径为 `/v1`；响应 `Content-Type: application/json`，错误形态为 `{"error":{"code":"...","message":"..."}}`，不包含凭据或内部栈。所有变更类请求与读取路由均受常量时间 `Authorization: Bearer <token>` 鉴权与可选 `cors-allow-origin` 保护，禁止 URL query 传参携带 `token=`。
+- **帧封装草案**：4 字节无符号大端 payload 长度 + 恰好一条 BEVE 消息，拒绝零长与超过上限（建议 `1 MiB`）的帧，在分配内存前先校验长度，按流完整处理半帧、粘包与超时。
+- **握手与信封**：连接建立后先以 `version=0` 执行 `hello` 协商版本、实例 ID、能力位与限额；后续信封包含 `version`、`kind`（request / response / event）、连接内唯一非零 `request_id`、`operation` 与有界 payload。
+- **共享语义约束**：与 `NEXUS/1` 及 HTTP 共享同一核心调度器与授权策略；不传递原始指针或依赖未锁定 C++ 内存布局；断线后禁止盲目重试可变操作，须通过状态查询或显式幂等键确认结果。
 
-| 方法与路径 | 实装语义 |
-| --- | --- |
-| `GET /v1/health` | 返回 `{"status":"ok","instance":"..."}` 轻量健康探活 |
-| `GET /v1/status` | 返回进程实例 ID、监听器、上下行累计字节与活动连接数汇总；支持 `?stream=1` SSE 实时流 |
-| `GET /v1/mode` / `PUT /v1/mode` | 读取或切换全局出站模式（`rule` / `global` / `direct` 及可选 `outbound`） |
-| `GET /v1/outbounds` | 列出策略组及成员类型、选中项、健康状态与探活延迟，不返回节点凭据 |
-| `PUT /v1/groups/{tag}` | JSON `{"member":"edge"}` 或 `{"auto":true}` 切换策略组选择（自动组支持临时覆盖与恢复自动优选）；已建立会话保持原决策 |
-| `POST /v1/groups/{tag}/probe` | 异步触发指定策略组的成员探活，返回 `202 Accepted` |
-| `POST /v1/outbounds/{tag}/probe` | 对指定具名出站执行实时延迟探活 |
-| `GET /v1/connections` | 返回活动连接快照（支持 `?stream=1` SSE 实时流） |
-| `GET /v1/connections/{id}` | 查询指定数值 ID 的活动连接详情 |
-| `DELETE /v1/connections` / `DELETE /v1/connections/{id}` | 关闭全部或单个活动连接 |
-| `GET /v1/rules` | 按配置顺序返回当前路由规则的公开摘要（`index`/`type`/`action`/`target`/`summary`） |
-| `GET /v1/dns/query` | 执行实时 DNS 查询（`?name=...&type=A&server=...`） |
-| `GET /v1/logs` | 读取增量/筛选日志缓冲，支持 `?stream=1` SSE 实时流 |
-| `GET /v1/events` | 按游标（`?cursor=0`）拉取控制面操作与选择事件 |
-| `GET /v1/diagnostics` | 返回控制面鉴权/拒绝/超时与监听器诊断统计 |
-| `POST /v1/log-level` | 动态调整全局或单域日志级别（`{"domain":"global","level":"debug"}`） |
-| `POST /v1/reload` | 异步触发主配置重载，返回 `202 Accepted`；不接收任意路径或远程 URL |
-| `POST /v1/cache/fakeip/flush` | 清空运行中 FakeIP 映射表 |
-| `POST /v1/state/clear-cache` | 清理指定范围缓存（`all` / `dns` / `rulesets` / `fakeip`） |
-| `POST /v1/network-change` | 通知宿主网络切换并触发相关探活/刷新 |
-| `GET /v1/ws` | 多路复用 RFC 6455 WebSocket 实时流（`logs` / `connections` / `metrics`），与既有 SSE 路由 100% 共存 |
-| `GET /metrics` | OpenMetrics 低基数指标端点（需同时启用 `metrics-openmetrics` 特性与 `metrics=#true`） |
+---
 
-策略组变更串行化发布；重载先解析、校验和编译候选，再按[路由引擎](routing-engine.md)原子发布，失败保留旧规则。路径参数仅做一次严格 URL 解码并限定长度，绝不作为文件路径使用。
+## 5. 验收基线
 
-SSE 客户端通过支持自定义请求头的 `fetch` 流发送 Bearer token，禁止把秘密放入 URL；多通道订阅优先走下文 `GET /v1/ws` 多路复用 WebSocket，并与既有 SSE 路由保持完全兼容。
-
-### 多路复用 RFC 6455 WebSocket（`GET /v1/ws`）
-
-为桌面端、移动端与 Web 控制台提供单连接低开销实时流（日志、活动连接与实时指标复用同一 TCP 连接）：
-
-- **握手升级**：要求 `GET /v1/ws` 并携带 `Upgrade: websocket`、`Connection: Upgrade`、`Sec-WebSocket-Version: 13` 与 `Sec-WebSocket-Key`（16 字节 Base64）；服务端以 `SHA-1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")` 的 Base64 值返回 `Sec-WebSocket-Accept` 并完成 `101 Switching Protocols`。
-- **零 URL 令牌双路径鉴权与 CSWSH 防护**：
-  - **禁止 URL 传参**：任何携带 `?token=` 或 `?secret=` 查询参数的升级请求直接以 `400 Bad Request` 拒绝。
-  - **CSWSH Origin 校验**：校验浏览器 `Origin` 请求头——仅放行空 `Origin`（原生客户端）、回环来源（`http(s)://127.0.0.1*`、`localhost`、`[::1]`）或已显式配置的 `cors-allow-origin`；跨站浏览器升级一律拒绝（`403 Forbidden`）。
-  - **原生客户端（Desktop / Android / Apple）**：在 HTTP Upgrade 请求头中携带 `Authorization: Bearer <token>`，服务端执行抗时序比较；令牌错误在升级前即返回 `401 Unauthorized`（服务端未配置 Bearer 令牌时升级即直接视为已认证）。
-  - **浏览器客户端（`web/`）**：当服务端启用 Bearer 鉴权且升级请求未携带 `Authorization` 头时，允许完成 `101` 升级并进入 `pending_auth` 状态（**5 秒超时**）；客户端首条文本帧**必须**发送 `{"type":"auth","token":"<token>"}`（抗时序校验），通过后回复 `{"type":"auth_ok"}`，校验失败、超时或收到非 `auth` 帧一律发送 RFC 6455 Close `4401` 并断开连接。
-- **RFC 6455 帧约束**：强制校验客户端上行掩码位（`MASK = 1`，RFC 6455 §5.1）；单帧最大入站载荷上限 **`64 KiB`**（超限返回 Close `1009`）；完整处理 Text（`0x1`）、分片帧、Close（`0x8`）、Ping（`0x9` → 自动回 Pong `0xA`）与 Pong（`0xA`）。
-- **多通道 JSON 线规**：
-
-| 方向 | 消息结构 | 说明 |
-| --- | --- | --- |
-| Client → Server | `{"type":"auth","token":"<token>"}` | 浏览器首帧鉴权（仅 `pending_auth` 阶段） |
-| Client → Server | `{"type":"subscribe","channels":["logs","connections","metrics"],"since":0,"interval_ms":1000}` | 订阅一个或多个频道并指定日志起始序号与推送间隔 |
-| Client → Server | `{"type":"unsubscribe","channels":["logs"]}` | 动态退订指定频道，更新活跃频道位掩码 |
-| Client → Server | `{"type":"ping"}` | 应用层保活探测 |
-| Server → Client | `{"type":"auth_ok"}` / `{"type":"subscribed","channels":[...]}` / `{"type":"pong"}` | 鉴权通过、当前生效频道确认与应用层心跳回复 |
-| Server → Client | `{"type":"log","data":{...}}` | 日志增量事件（与 SSE 日志 JSON 结构一致，推进 `since`） |
-| Server → Client | `{"type":"connections","data":{...}}` | 活动连接快照（与 `GET /v1/connections` 结构一致） |
-| Server → Client | `{"type":"metrics","data":{...}}` | 实时状态与流量指标（与 `GET /v1/status` 聚合结构一致） |
-| Server → Client | `{"type":"error","code":"...","message":"..."}` | 结构化错误回报，不含凭据或内部栈 |
-
-- **共存与优雅回退**：`/v1/ws` 与既有 SSE 流（`/v1/logs?stream=1`、`/v1/connections?stream=1`、`/v1/status?stream=1`、`/v1/events`）100% 共存；四端客户端优先使用单连接 `/v1/ws`，握手失败或服务端不支持时自动无缝回退至 SSE / 轮询。
-
-### 内置嵌入式 Web 控制台（`dashboard-root`）
-
-- **默认内置与目录覆盖优先级**：启用 `control http-listen` 且未设置 `dashboard-root`（`""`）或显式设为 `dashboard-root="embedded"` 时，直接从核心二进制内置的 C++26 `#embed` 预压缩（gzip）静态资源托管 Web 控制台（零运行时 Node 与 `zlib` 依赖）；配置自定义目录路径时优先服务该目录（启动期校验目录可读与路径规范化，拒绝目录穿越、符号链接逃逸与隐藏文件）。
-- **只读沙箱与安全响应头**：仅允许 `GET` / `HEAD`（其他方法返回 `405 Method Not Allowed` + `Allow: GET, HEAD`），非法路径/点文件返回 `400`/`403`，缺失带扩展名静态资源返回 `404`，无扩展名 SPA 路由回退至 `/index.html`；统一附带 `Content-Security-Policy: default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'; object-src 'none'; frame-ancestors 'none'`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 `Referrer-Policy: no-referrer`（HTML `no-cache`，带内容哈希的 `/assets/*` 设为 `public, max-age=31536000, immutable`）。
-- **压缩协商与 API 边界**：预压缩内置资源返回 `Content-Encoding: gzip` 与 `Vary: Accept-Encoding`；若客户端通过 `Accept-Encoding` 明确禁止 gzip（例如 `Accept-Encoding: identity` 或 `gzip;q=0`），返回 `406 Not Acceptable`。所有 API 路由（`/v1/*`、`/metrics`、`/ssmapi/*`）优先于控制台路由分发，不受静态放行影响并继续严格执行 CORS 与 Bearer 鉴权。
-
-## 认证、浏览器与暴露范围
-
-默认控制服务关闭；启用 HTTP 时示例绑定回环并要求独立强随机 token 文件。每个请求用 `Authorization: Bearer <token>`，验证后映射到配置的只读或控制权限；token 比较使用抗时序泄漏机制。校验失败 401，权限不足 403。控制 selector、终止会话和重载配置分开授权；默认只读。禁止 query token，不返回或记录认证头、密钥和完整配置。
-
-对带 Origin 的请求使用显式精确的 scheme/host/port 白名单，处理预检并只开放必需方法/头；拒绝未允许的跨源请求。无 Origin 的本地 CLI 是否允许由配置单独规定，不能据此放宽浏览器 Origin；CORS 不是认证。绑定非回环地址须显式启用 TLS、认证、网络 ACL 与受控 Origin；明文 token 不应跨不可信网络传输。反向代理头、浏览器混合内容、证书验证和本地网页的信任均需实际验证。
-
-对请求头/体、连接数、每来源速率、分页快照、订阅、发送队列及空闲时间设上限；连接元数据、进程路径、目标域名可能敏感。控制操作记录审计事件与结果，不输出密钥。浏览器客户端只在用户明确选择后获得 token；面板本身能读取该 token，因此必须纳入信任评估。
-
-## 计数与快照
-
-每个逻辑会话在公共转发边界记录上行（客户端发往目标）和下行的有效载荷字节，TCP、数据报都须定义实际成功转交的计数时点；同一字节不得因代理链多层重复计数。内部 TLS/QUIC framing、重传和链路层字节单列，不混入用户流量。为 splice、批处理和零拷贝路径规定同一统计契约，异步取消、半关闭、丢弃/截断不会计为成功转交。
-
-进程累计与会话计数使用有界无符号计数并定义溢出；重启后进程累计从零开始，不把持久流量历史当作已有能力。速率由两次单调时钟采样的差值除以实际间隔计算，单位 B/s；快照同时含进程实例 ID、采样时间与间隔，允许多个原子计数略有时间偏差，不声称全局强一致。会话关闭/删除时不重复计总量；汇总指标标签不使用任意域名/会话 ID。
-
-## BEVE 原生 IPC
-
-Linux/macOS 首选 Unix domain stream socket，Windows 使用仅本机的 byte-mode named pipe。由受限目录权限及 socket 权限或 named pipe DACL 控制连接，再验证 OS 提供的 peer UID/GID 或进程令牌/SID 与配置授权；组权限、身份获取和远程拒绝按平台逐项验证。不要只凭可预测路径名授权，也不能用未经校验的报文自称 UID。读、控制 selector、终止会话、重载配置分开授权；没有可用身份验证的后端默认拒绝。创建、重启和清理时防止跟随符号链接、覆盖别人的 socket 或误删其他实例的文件。
-
-帧格式草案：**4 字节无符号大端 payload 长度 + 恰好一条 BEVE 消息**。长度不含前缀，拒绝零值和超过配置上限（建议 1 MiB）的长度，在分配前检查；按流读精确长度，处理半帧、合并帧、截断和超时。每连接限制未完成请求数、解码嵌套、字符串/数组大小和总字节；malformed/不支持版本返回有限错误或关闭连接。BEVE 是消息编码，不提供边界、版本、授权或机密性。
-
-建立连接后先完成 `hello`：握手消息 envelope 的 `version=0` 表示版本协商，客户端提供可接受版本和能力，服务端以版本 0 响应选中的版本、实例 ID、能力与限额；不兼容即关闭。随后消息只使用已选版本。每个 envelope 至少包含 `version`、`kind`（request/response/event）、`request_id`、`operation` 和有界 payload；请求 ID 在连接内非零且不复用在途 ID，响应关联该 ID，事件用 0 并包含订阅 ID/序号。可用操作草案为 `stats.snapshot`、`sessions.list`、`selector.set`、`session.close`、`config.reload` 与 `events.subscribe`；只有授权且启用的能力可调用。响应包括成功值或稳定错误码及可公开诊断，不能传原始指针或 C++ 布局；操作 schema、Glaze 选项和版本兼容策略需锁定并保存样本。
-
-IPC 和 HTTP 共同调用同一服务及授权决策，不默认具有相同 wire 格式。断线后客户端无法仅凭 request ID 判断可变操作是否生效，须查询状态或使用后续定义的幂等键；不得盲目重试造成重复副作用。订阅有最大数量/频率、队列字节和丢弃策略；慢消费者丢弃中间快照并报告序号缺口或断开。
-
-## 验收
-
-- 用固定版本的自有 API 客户端验证身份、跨源、只读与各控制权限、分页、订阅断线、selector 修改及重载成功/失败/恢复；保存兼容性样本。
-- 以直接流、代理链、UDP 和加速路径注入已知字节量，对比双向计数、速度、失败和重启；并发关闭/selector 切换/路由发布保持一致的生命周期语义。
-- 模拟慢消费者、错误 Origin、凭据泄漏路径、URL/JSON 边界、帧拆分、超长/截断、重复 ID、非法 BEVE、未授权账户、重载失败和网络配置失败；覆盖 Unix socket 和 Windows named pipe 各自身份与清理行为。
-- 验证 `GET /v1/ws` 握手 `Sec-WebSocket-Accept`、CSWSH `Origin` 拦截（`403`）、`?token=` 拒绝（`400`）、请求头 Bearer 与浏览器首帧 `auth`（`4401` 超时/失败关闭）、掩码校验、`64 KiB` 超限关闭（`1009`）、Ping/Pong、多频道 `subscribe`/`unsubscribe` 与 SSE 回退；验证内置嵌入式控制台（`dashboard-root=""`/`"embedded"`）、自定义目录优先覆盖、严格 CSP 与 `Accept-Encoding` 禁止 gzip 时的 `406` 响应。
+- 验证本地 IPC（Linux `SOCK_SEQPACKET` / `SO_PEERCRED`、macOS `SOCK_STREAM` / `getpeereid` + `PeerCodeSignVerifier`、Windows Named Pipe SDDL DACL）的同 UID 管理权限、`read-uid` 脱敏只读权限、`stale-generation` 保护与异常退出清理。
+- 验证 HTTP `/v1/*` 常量时间 Bearer 鉴权、CORS 白名单预检、组件级 `/v1/health`、`POST /v1/reload` 的 `409 Conflict` + `restart_required` 契约、`/v1/groups` 的 `display_name` 透传、`/v1/ws` 握手与 5s 首帧鉴权（`4401` / `1009` / `403` / `400`），以及内置控制台 CSP 与 gzip `406` 协商。
+- 在直连、代理链、UDP、`splice` 与 TUN 路径注入已知字节流，核验双向计数精度、会话并发关闭与换代排空无计数重复或悬空泄漏。
