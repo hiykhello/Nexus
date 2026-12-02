@@ -28,7 +28,7 @@ export namespace tuic {
         static_assert(Streams && Streams <= 65535 && Window >= 4096);
     public:
         using Transport = quic::Connection<Tls, Application>;
-        static constexpr std::size_t max_datagram_queue = 64;
+        static constexpr std::size_t max_datagram_queue = 256;
 
         enum class Phase : std::uint8_t { header, ready, closed };
 
@@ -382,13 +382,13 @@ export namespace tuic {
                 s->target = std::move(parsed->first);
                 s->rx.consume(parsed->second);
                 s->phase = Phase::ready;
+                if (fin) s->peer_fin = true;
                 if (!authenticated_) s->pending_connect = true;
                 else if (!s->accepted_connect) {
                     s->accepted_connect = true;
                     hooks_.connect_stream(StreamHandle{s->slot, s->generation}, s->target);
                 }
-            }
-            if (fin) s->peer_fin = true;
+            } else if (fin) s->peer_fin = true;
             signal();
             return 0;
         }

@@ -110,7 +110,7 @@ export namespace tuic {
             }
             auto udp_packet(IncomingUdpPacket pkt) -> void {
                 if (udp_rx.size()>=256 || !has_udp(pkt.assoc_id)) return;
-                if (std::ranges::count(udp_rx,pkt.assoc_id,&IncomingUdpPacket::assoc_id)<16)
+                if (std::ranges::count(udp_rx,pkt.assoc_id,&IncomingUdpPacket::assoc_id)<64)
                     udp_rx.push_back(std::move(pkt));
             }
             auto udp_dissociate(std::uint16_t) noexcept -> void {}
@@ -125,7 +125,7 @@ export namespace tuic {
         };
 
     public:
-        using App = Application<ClientProfile::Tls, Hooks, 64, 32768>;
+        using App = Application<ClientProfile::Tls, Hooks, 64, 262144>;
         using Session = quic::DatagramSession<ClientProfile::Tls, App>;
 
     private:
@@ -224,7 +224,7 @@ export namespace tuic {
             }
             ngtcp2::ngtcp2_settings settings{};
             ngtcp2::ngtcp2_transport_params params{};
-            apply_tuic_quic_config(profile_.transport(), 64, 32768, settings, params);
+            apply_tuic_quic_config(profile_.transport(), 64, 262144, settings, params);
             if (deadline!=Clock::time_point::max()) {
                 auto remaining=std::chrono::duration_cast<std::chrono::nanoseconds>(deadline-now).count();
                 settings.handshake_timeout=std::min(settings.handshake_timeout,static_cast<std::uint64_t>(remaining));
