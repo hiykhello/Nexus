@@ -15,4 +15,9 @@ export namespace tls {
         crypto::Hash transcript_algorithm, std::span<std::uint8_t const> transcript_hash,
         std::span<std::uint16_t const> offered_schemes, std::span<std::uint8_t const> handshake_message)
         -> std::expected<void,CertificateVerifyError>;
+    // Checks only the TLS 1.3 client CertificateVerify signature ("TLS 1.3, client CertificateVerify").
+    [[nodiscard]] auto verify_client_certificate_signature(std::span<std::uint8_t const> certificate_der,
+        crypto::Hash transcript_algorithm, std::span<std::uint8_t const> transcript_hash,
+        std::span<std::uint16_t const> offered_schemes, std::span<std::uint8_t const> handshake_message)
+        -> std::expected<void,CertificateVerifyError>;
 }

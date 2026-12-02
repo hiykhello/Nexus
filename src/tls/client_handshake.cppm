@@ -29,6 +29,7 @@ export namespace tls {
         std::vector<std::array<std::uint8_t,32>> pins_;
         std::optional<EncryptedExtensions> negotiated_;
         CertificateVerifier verifier_;
+        bool cert_request_seen_=false;
         ClientHandshake(ClientFlight&& flight, HandshakeDecoder&& decoder, SharedTrustAnchors anchors,
             crypto::Bytes&& name, PeerNameKind kind, std::int64_t time) noexcept;
         static auto setup(ClientFlight&& flight, std::span<std::span<std::uint8_t const> const> anchors,
@@ -38,6 +39,7 @@ export namespace tls {
         static auto setup_verifier(ClientFlight&& flight, CertificateVerifier verifier) -> std::expected<ClientHandshake,ClientHandshakeError>;
     public:
         auto set_certificate_pins(std::span<std::array<std::uint8_t,32> const> pins) -> void { pins_.assign(pins.begin(),pins.end()); }
+        auto set_client_credential(SharedClientCredential credential) noexcept -> void { flight_.set_client_credential(std::move(credential)); }
         ClientHandshake(ClientHandshake const&)=delete;
         auto operator=(ClientHandshake const&) -> ClientHandshake& = delete;
         ClientHandshake(ClientHandshake&& other) noexcept;
@@ -121,6 +123,15 @@ export namespace tls {
                 negotiated_=std::move(*ext);
                 if constexpr(Policy::enabled)state_=recovery_policy(recovery...).selected() ? State::finished : State::certificate;
                 else state_=State::certificate;
+            } else if (state_==State::certificate && msg.type==13 && !cert_request_seen_) {
+                auto requested=flight_.certificate_request(*wire);
+                if (!requested) {
+                    state_=State::failed;
+                    if (requested.error()==ClientFlightError::crypto_error) return std::unexpected(ClientHandshakeError::crypto_error);
+                    if (requested.error()==ClientFlightError::illegal_parameter) return std::unexpected(ClientHandshakeError::illegal_parameter);
+                    return std::unexpected(ClientHandshakeError::invalid_message);
+                }
+                cert_request_seen_=true;
             } else if (state_==State::certificate && (msg.type==11 || msg.type==compressed_certificate_message)) {
                 auto anchors=trust_anchor_views(anchors_);
                 if (!pins_.empty()) verifier_=[&](std::span<std::span<std::uint8_t const> const> chain) {

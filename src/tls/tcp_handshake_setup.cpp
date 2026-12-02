@@ -29,7 +29,7 @@ namespace tls {
 
     auto ClientHandshakeIo::create(ClientHello hello,std::span<std::uint16_t const> groups,
         SharedTrustAnchors anchors,PeerNameKind kind,std::span<std::uint8_t const> peer_name,
-        std::int64_t verification_time,std::uint64_t now,std::uint64_t deadline,std::span<std::uint8_t const> target,std::span<std::array<std::uint8_t,32> const> pins,quic::EchConfig const* ech)
+        std::int64_t verification_time,std::uint64_t now,std::uint64_t deadline,std::span<std::uint8_t const> target,std::span<std::array<std::uint8_t,32> const> pins,quic::EchConfig const* ech,SharedClientCredential client_credential)
         -> std::expected<ClientHandshakeIo,ClientHandshakeIoError> {
         using Error=ClientHandshakeIoError;
         if (!anchors || !anchors->valid_limits) return std::unexpected(Error::invalid_argument);
@@ -37,7 +37,7 @@ namespace tls {
         auto legacy=offers_legacy(hello);
         if (ech && (legacy || kind!=PeerNameKind::dns)) return std::unexpected(Error::invalid_argument);
         std::unique_ptr<PskClientPolicy<>> recovery;
-        if (!ech && !target.empty() && pins.empty()) {
+        if (!ech && !target.empty() && pins.empty() && !client_credential) {
             crypto::Bytes scope{target.begin(),target.end()};
             if (auto* alpn=hello.extension(16)) scope.append_range(alpn->data);
             auto binding=make_ticket_binding(hello,trust,kind,peer_name,{},scope);
@@ -70,6 +70,7 @@ namespace tls {
             ClientSessionHandshake::create(std::move(hello),groups,anchors,kind,peer_name,verification_time);
         if (!session) return std::unexpected(session.error()==ClientSessionHandshakeError::crypto_error ? Error::crypto_error : Error::invalid_argument);
         session->set_certificate_pins(pins);
+        if (client_credential) session->set_client_credential(client_credential);
         auto adapter=create(std::move(*session),now,deadline);
         if (!adapter) return std::unexpected(adapter.error());
         adapter->recovery_=std::move(recovery);
@@ -82,6 +83,7 @@ namespace tls {
                 {peer_name.begin(),peer_name.end()},kind,verification_time);
             if (!fallback) return std::unexpected(Error::invalid_argument);
             fallback->set_certificate_pins(pins);
+            if (client_credential) fallback->set_client_credential(std::move(client_credential));
             adapter->legacy_=std::make_unique<Tls12Client>(std::move(*fallback));
             adapter->probe_=std::make_unique<VersionProbe>();
         }
@@ -90,7 +92,7 @@ namespace tls {
 
     auto ClientHandshakeIo::create(ClientHello hello,std::span<std::uint16_t const> groups,
         std::span<crypto::Bytes const> anchors,PeerNameKind kind,std::span<std::uint8_t const> peer_name,
-        std::int64_t verification_time,std::uint64_t now,std::uint64_t deadline,std::span<std::uint8_t const> target,std::span<std::array<std::uint8_t,32> const> pins,quic::EchConfig const* ech)
+        std::int64_t verification_time,std::uint64_t now,std::uint64_t deadline,std::span<std::uint8_t const> target,std::span<std::array<std::uint8_t,32> const> pins,quic::EchConfig const* ech,SharedClientCredential client_credential)
         -> std::expected<ClientHandshakeIo,ClientHandshakeIoError> {
         if (anchors.empty() || anchors.size()>1024) return std::unexpected(ClientHandshakeIoError::invalid_argument);
         std::size_t total=0; std::vector<crypto::Bytes> copies;
@@ -101,7 +103,7 @@ namespace tls {
             total+=cert.size(); copies.push_back(cert);
         }
         return create(std::move(hello),groups,make_shared_trust_anchors(std::move(copies)),
-            kind,peer_name,verification_time,now,deadline,target,pins,ech);
+            kind,peer_name,verification_time,now,deadline,target,pins,ech,std::move(client_credential));
     }
 
     auto ClientHandshakeIo::feed_probe(std::span<std::uint8_t const> input)

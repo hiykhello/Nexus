@@ -4,6 +4,8 @@ import tls.tls12_client;
 import rulefile;
 import crypto;
 export import tls.certificate_trust;
+export import tls.client_credential;
+export import tls.mtls;
 import tls.client_handshake_io;
 import tls.fingerprint;
 import tls.server_handshake_io;
@@ -21,6 +23,7 @@ export namespace tls {
         std::vector<std::string> alpn;
         std::vector<std::array<std::uint8_t,32>> certificate_pins;
         OutboundFragmentOptions tls_fragment{};
+        SharedClientCredential client_credential{};
 
         [[nodiscard]] auto anchor_views() const noexcept -> std::span<std::span<std::uint8_t const> const> {
             return trust_anchor_views(anchors);
@@ -50,8 +53,11 @@ export namespace tls {
         ShapedClientProfile(ClientProfile profile,Fingerprint selected,std::optional<std::uint16_t> limit)
             :profile_(std::move(profile)),selected_(selected),record_size_limit_(limit) {}
     public:
-        static auto create(ClientProfile profile,Fingerprint selected,std::optional<std::uint16_t> limit={})
+        static auto create(ClientProfile profile,Fingerprint selected,std::optional<std::uint16_t> limit={},
+            std::optional<SharedClientCredential> client_credential=std::nullopt)
             -> std::expected<ShapedClientProfile,std::string>;
+        auto set_client_credential(SharedClientCredential credential) noexcept -> void { profile_.client_credential=std::move(credential); }
+        [[nodiscard]] auto client_credential() const noexcept -> SharedClientCredential const& { return profile_.client_credential; }
         [[nodiscard]] auto profile() const noexcept -> ClientProfile const& { return profile_; }
         [[nodiscard]] auto fingerprint() const noexcept -> Fingerprint { return selected_; }
         [[nodiscard]] auto make_quic_hello(std::span<std::string_view const> alpn) const
@@ -62,14 +68,18 @@ export namespace tls {
 
     auto make_server_handshake(ServerCredential const& credential,std::uint64_t now,std::uint64_t deadline,
         std::shared_ptr<memory::Budget> budget={},std::string_view required_alpn={},
-        std::shared_ptr<EchServerKeys const> ech_keys={})
+        std::shared_ptr<EchServerKeys const> ech_keys={},ServerClientAuthConfig client_auth={})
         -> std::expected<ServerHandshakeIo,std::string>;
     auto make_server_handshake(ServerCredential const& credential,std::uint64_t now,std::uint64_t deadline,
         std::shared_ptr<memory::Budget> budget,std::span<std::string_view const> alpn_preferences,bool allow_no_alpn=true,
-        std::shared_ptr<EchServerKeys const> ech_keys={})
+        std::shared_ptr<EchServerKeys const> ech_keys={},ServerClientAuthConfig client_auth={})
         -> std::expected<ServerHandshakeIo,std::string>;
     auto load_server_credential(std::string_view certificate_path,std::string_view private_key_path)
         -> std::expected<ServerCredential,std::string>;
+    auto load_client_credential(std::string_view certificate_path,std::string_view private_key_path)
+        -> std::expected<ClientCredential,std::string>;
+    auto load_client_credential_pem(std::string_view certificate_pem,std::string_view private_key_pem)
+        -> std::expected<ClientCredential,std::string>;
 }
 
 module :private;
@@ -94,7 +104,7 @@ namespace tls {
         if (!hello) return std::unexpected("invalid TLS server name or ClientHello");
         auto identity=ip ? crypto::Bytes(ip->view().begin(),ip->view().end()) : crypto::Bytes(server_name.begin(),server_name.end());
         auto io=ClientHandshakeIo::create(std::move(*hello),groups,anchors,ip ? PeerNameKind::ip : PeerNameKind::dns,
-            identity,verification_time,now,deadline,target,certificate_pins,ech);
+            identity,verification_time,now,deadline,target,certificate_pins,ech,client_credential);
         if (!io) return std::unexpected("invalid TLS handshake deadline");
         io->set_fragment_options(tls_fragment);
         return std::move(*io);
@@ -118,6 +128,7 @@ namespace tls {
                 ip ? PeerNameKind::ip : PeerNameKind::dns,verification_time);
             if (!session) return std::unexpected("invalid TLS 1.2 configuration");
             session->set_certificate_pins(certificate_pins);
+            if (client_credential) session->set_client_credential(client_credential);
             auto io=ClientHandshakeIo::create(std::move(*session),now,deadline);
             if (!io) return std::unexpected("invalid TLS handshake deadline");
             io->set_fragment_options(tls_fragment);
@@ -129,7 +140,7 @@ namespace tls {
         if (!shape) return std::unexpected("invalid TLS fingerprint configuration");
         auto name=ip ? ip->view() : std::span(reinterpret_cast<std::uint8_t const*>(server_name.data()),server_name.size());
         auto io=ClientHandshakeIo::create(std::move(shape->hello),shape->initial_groups(),anchors,
-            ip ? PeerNameKind::ip : PeerNameKind::dns,name,verification_time,now,deadline,target,certificate_pins,ech);
+            ip ? PeerNameKind::ip : PeerNameKind::dns,name,verification_time,now,deadline,target,certificate_pins,ech,client_credential);
         if (!io) return std::unexpected("invalid TLS handshake deadline");
         io->set_fragment_options(tls_fragment);
         return std::move(*io);
@@ -196,10 +207,12 @@ namespace tls {
         return profile;
     }
 
-    auto ShapedClientProfile::create(ClientProfile profile,Fingerprint selected,std::optional<std::uint16_t> limit)
+    auto ShapedClientProfile::create(ClientProfile profile,Fingerprint selected,std::optional<std::uint16_t> limit,
+        std::optional<SharedClientCredential> client_credential)
         -> std::expected<ShapedClientProfile,std::string> {
         if(static_cast<std::uint8_t>(selected)>static_cast<std::uint8_t>(Fingerprint::tls12))
             return std::unexpected("invalid TLS fingerprint configuration");
+        if (client_credential && *client_credential) profile.client_credential=std::move(*client_credential);
         ShapedClientProfile result(std::move(profile),selected,limit);
         if(selected!=Fingerprint::native || limit) {
             auto config=make_profile_fingerprint_config(selected,result.profile_.key_share,
@@ -230,7 +243,8 @@ namespace tls {
     }
 
     auto make_server_handshake(ServerCredential const& credential,std::uint64_t now,std::uint64_t deadline,
-        std::shared_ptr<memory::Budget> budget,std::string_view required_alpn,std::shared_ptr<EchServerKeys const> ech_keys)
+        std::shared_ptr<memory::Budget> budget,std::string_view required_alpn,std::shared_ptr<EchServerKeys const> ech_keys,
+        ServerClientAuthConfig client_auth)
         -> std::expected<ServerHandshakeIo,std::string> {
         std::optional<memory::Budget::Reservation> reservation;
         if (budget) {
@@ -246,12 +260,16 @@ namespace tls {
         if (!handshake) return std::unexpected(handshake.error()==ServerHandshakeIoError::budget_exceeded ?
             "TLS handshake budget exceeded" : "invalid TLS handshake options");
         if (ech_keys) handshake->set_ech_keys(std::move(ech_keys));
+        if (client_auth.enabled()) {
+            if (auto set=handshake->set_client_auth(std::move(client_auth)); !set)
+                return std::unexpected("invalid TLS client authentication policy");
+        }
         return std::move(*handshake);
     }
 
     auto make_server_handshake(ServerCredential const& credential,std::uint64_t now,std::uint64_t deadline,
         std::shared_ptr<memory::Budget> budget,std::span<std::string_view const> alpn_preferences,bool allow_no_alpn,
-        std::shared_ptr<EchServerKeys const> ech_keys)
+        std::shared_ptr<EchServerKeys const> ech_keys,ServerClientAuthConfig client_auth)
         -> std::expected<ServerHandshakeIo,std::string> {
         std::optional<memory::Budget::Reservation> reservation;
         if (budget) {
@@ -267,6 +285,10 @@ namespace tls {
         if (!handshake) return std::unexpected(handshake.error()==ServerHandshakeIoError::budget_exceeded ?
             "TLS handshake budget exceeded" : "invalid TLS handshake options");
         if (ech_keys) handshake->set_ech_keys(std::move(ech_keys));
+        if (client_auth.enabled()) {
+            if (auto set=handshake->set_client_auth(std::move(client_auth)); !set)
+                return std::unexpected("invalid TLS client authentication policy");
+        }
         return std::move(*handshake);
     }
 
@@ -280,6 +302,26 @@ namespace tls {
         auto key_bytes=key->bytes();
         auto loaded=ServerCredential::create_file_contents(cert_bytes,{reinterpret_cast<std::uint8_t const*>(key_bytes.data()),key_bytes.size()});
         if (!loaded) return std::unexpected("invalid or mismatched TLS credential");
+        return std::move(*loaded);
+    }
+
+    auto load_client_credential(std::string_view certificate_path,std::string_view private_key_path)
+        -> std::expected<ClientCredential,std::string> {
+        auto certificate=rulefile::read_regular_file(certificate_path);
+        if (!certificate) return std::unexpected("client certificate file: "+certificate.error());
+        auto key=rulefile::read_private_file(private_key_path);
+        if (!key) return std::unexpected("client private key file: "+key.error());
+        auto cert_bytes=std::span(reinterpret_cast<std::uint8_t const*>(certificate->data()),certificate->size());
+        auto key_bytes=key->bytes();
+        auto loaded=ClientCredential::create_file_contents(cert_bytes,{reinterpret_cast<std::uint8_t const*>(key_bytes.data()),key_bytes.size()});
+        if (!loaded) return std::unexpected("invalid or mismatched TLS client credential");
+        return std::move(*loaded);
+    }
+
+    auto load_client_credential_pem(std::string_view certificate_pem,std::string_view private_key_pem)
+        -> std::expected<ClientCredential,std::string> {
+        auto loaded=ClientCredential::create_pem(certificate_pem,private_key_pem);
+        if (!loaded) return std::unexpected("invalid or mismatched TLS client credential PEM");
         return std::move(*loaded);
     }
 }

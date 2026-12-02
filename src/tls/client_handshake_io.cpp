@@ -86,6 +86,10 @@ namespace tls {
         auto time=check_time(now); if (!time) return std::unexpected(time.error());
         if (state_!=State::active) return std::unexpected(ClientHandshakeIoError::invalid_state); return fail(ClientHandshakeIoError::protocol_error);
     }
+    auto ClientHandshakeIo::set_client_credential(SharedClientCredential credential) noexcept -> void {
+        if (handshake_) handshake_->set_client_credential(credential);
+        if (legacy_) legacy_->set_client_credential(std::move(credential));
+    }
     auto ClientHandshakeIo::negotiated() const noexcept -> EncryptedExtensions const* { return state_==State::complete ? (legacy_ ? &legacy_->negotiated() : handshake_->negotiated()) : nullptr; }
     auto ClientHandshakeIo::take_application_records() -> std::expected<ApplicationRecords,ClientHandshakeIoError> {
         if (state_!=State::complete) return std::unexpected(ClientHandshakeIoError::invalid_state);

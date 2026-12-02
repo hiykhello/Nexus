@@ -3,14 +3,16 @@ import std;
 namespace tls {
     ClientSessionHandshake::ClientSessionHandshake(ClientHelloDriver&& hello, SharedTrustAnchors anchors, crypto::Bytes&& name, PeerNameKind kind, std::int64_t time) noexcept
         : hello_(std::move(hello)), anchors_(std::move(anchors)), name_(std::move(name)), kind_(kind), time_(time) {}
-    ClientSessionHandshake::ClientSessionHandshake(ClientSessionHandshake&& o) noexcept : state_(o.state_), hello_(std::move(o.hello_)), handshake_(std::move(o.handshake_)), anchors_(std::move(o.anchors_)), name_(std::move(o.name_)), kind_(o.kind_), time_(o.time_), pins_(std::move(o.pins_)), ech_rejected_(o.ech_rejected_), ech_retry_configs_(std::move(o.ech_retry_configs_)) { o.state_=State::failed; o.ech_rejected_=false; }
+    ClientSessionHandshake::ClientSessionHandshake(ClientSessionHandshake&& o) noexcept : state_(o.state_), hello_(std::move(o.hello_)), handshake_(std::move(o.handshake_)), anchors_(std::move(o.anchors_)), name_(std::move(o.name_)), kind_(o.kind_), time_(o.time_), pins_(std::move(o.pins_)), client_credential_(std::move(o.client_credential_)), ech_rejected_(o.ech_rejected_), ech_retry_configs_(std::move(o.ech_retry_configs_)) { o.state_=State::failed; o.ech_rejected_=false; }
     auto ClientSessionHandshake::operator=(ClientSessionHandshake&& o) noexcept -> ClientSessionHandshake& {
-        if (this!=&o) { state_=o.state_; hello_=std::move(o.hello_); handshake_=std::move(o.handshake_); anchors_=std::move(o.anchors_); name_=std::move(o.name_); kind_=o.kind_; time_=o.time_; pins_=std::move(o.pins_); ech_rejected_=o.ech_rejected_; ech_retry_configs_=std::move(o.ech_retry_configs_); o.state_=State::failed; o.ech_rejected_=false; } return *this;
+        if (this!=&o) { state_=o.state_; hello_=std::move(o.hello_); handshake_=std::move(o.handshake_); anchors_=std::move(o.anchors_); name_=std::move(o.name_); kind_=o.kind_; time_=o.time_; pins_=std::move(o.pins_); client_credential_=std::move(o.client_credential_); ech_rejected_=o.ech_rejected_; ech_retry_configs_=std::move(o.ech_retry_configs_); o.state_=State::failed; o.ech_rejected_=false; } return *this;
     }
     auto ClientSessionHandshake::create(ClientTlsConfig config) -> std::expected<ClientSessionHandshake,ClientSessionHandshakeError> {
         if (config.trust_anchors.empty()) return std::unexpected(ClientSessionHandshakeError::invalid_configuration);
         std::vector<std::span<std::uint8_t const>> views; for (auto const& anchor:config.trust_anchors) views.emplace_back(anchor);
-        return create(std::move(config.hello),config.initial_group,views,config.peer_name_kind,config.peer_name,config.verification_time);
+        auto session=create(std::move(config.hello),config.initial_group,views,config.peer_name_kind,config.peer_name,config.verification_time);
+        if (session && config.client_credential && *config.client_credential) session->set_client_credential(std::move(*config.client_credential));
+        return session;
     }
     auto ClientSessionHandshake::create_authenticated(ClientHelloDriver&& driver)
         -> std::expected<ClientSessionHandshake,ClientSessionHandshakeError> {

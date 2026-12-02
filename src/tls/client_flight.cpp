@@ -185,6 +185,14 @@ namespace tls {
         return std::move(*result);
     }
 
+    auto ClientFlight::certificate_request(std::span<std::uint8_t const> message) -> std::expected<void,ClientFlightError> {
+        auto result=raw_.certificate_request(message);
+        if (!result) {
+            if (result.error().kind==ClientFlightError::illegal_parameter) handshake_terminal_alert_=result.error().alert;
+            return std::unexpected(result.error().kind);
+        }
+        return {};
+    }
     auto ClientFlight::certificate(std::span<std::uint8_t const> message,std::span<std::span<std::uint8_t const> const> anchors,PeerNameKind kind,std::span<std::uint8_t const> name,std::int64_t time) -> std::expected<void,ClientFlightError> {
         auto result=raw_.certificate(message,anchors,kind,name,time);
         if (!result) {

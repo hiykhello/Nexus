@@ -51,12 +51,19 @@ namespace tls {
     }
     ClientAuth::ClientAuth(ClientAuth&& o) noexcept
         : state_(o.state_), hash_(o.hash_), transcript_(std::move(o.transcript_)), client_traffic_(std::move(o.client_traffic_)),
-          server_traffic_(std::move(o.server_traffic_)), leaf_(std::move(o.leaf_)),status_requested_(o.status_requested_),sct_requested_(o.sct_requested_),finished_(std::move(o.finished_)) { o.state_=State::failed; }
+          server_traffic_(std::move(o.server_traffic_)), leaf_(std::move(o.leaf_)),status_requested_(o.status_requested_),sct_requested_(o.sct_requested_),certificate_request_seen_(o.certificate_request_seen_),finished_(std::move(o.finished_)) { o.state_=State::failed; }
     auto ClientAuth::operator=(ClientAuth&& o) noexcept -> ClientAuth& {
         if (this!=&o) { state_=o.state_; hash_=o.hash_; transcript_=std::move(o.transcript_); client_traffic_=std::move(o.client_traffic_);
             server_traffic_=std::move(o.server_traffic_); leaf_=std::move(o.leaf_);
-            status_requested_=o.status_requested_;sct_requested_=o.sct_requested_; finished_=std::move(o.finished_); o.state_=State::failed; }
+            status_requested_=o.status_requested_;sct_requested_=o.sct_requested_; certificate_request_seen_=o.certificate_request_seen_; finished_=std::move(o.finished_); o.state_=State::failed; }
         return *this;
+    }
+    auto ClientAuth::certificate_request(std::span<std::uint8_t const> m) -> std::expected<void,ClientAuthError> {
+        if (state_!=State::certificate || certificate_request_seen_) return std::unexpected(ClientAuthError::invalid_state);
+        if (m.size()<7 || m[0]!=13) { state_=State::failed; return std::unexpected(ClientAuthError::malformed_certificate); }
+        if (!transcript_.append(m)) { state_=State::failed; return std::unexpected(ClientAuthError::crypto_error); }
+        certificate_request_seen_=true;
+        return {};
     }
     auto ClientAuth::certificate(std::span<std::uint8_t const> m, std::span<std::span<std::uint8_t const> const> anchors,
         PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t time) -> std::expected<void,ClientAuthError> {
@@ -119,6 +126,15 @@ namespace tls {
         if (state_!=State::client_finished) return std::unexpected(ClientAuthError::invalid_state);
         auto hash=finished_->transcript_hash(); if (!hash) return std::unexpected(ClientAuthError::crypto_error);
         return std::move(*hash);
+    }
+    auto ClientAuth::transcript_hash() const -> std::expected<crypto::Bytes,ClientAuthError> {
+        return server_finished_hash();
+    }
+    auto ClientAuth::append_client_message(std::span<std::uint8_t const> message) -> std::expected<void,ClientAuthError> {
+        if (state_!=State::client_finished) return std::unexpected(ClientAuthError::invalid_state);
+        auto appended=finished_->append_client_message(message);
+        if (!appended) { state_=State::failed; return std::unexpected(ClientAuthError::crypto_error); }
+        return {};
     }
     auto ClientAuth::client_finished(std::span<std::uint8_t const> preceding) -> std::expected<crypto::Bytes,ClientAuthError> {
         if (state_!=State::client_finished) return std::unexpected(ClientAuthError::invalid_state);

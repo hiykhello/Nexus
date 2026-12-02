@@ -233,6 +233,8 @@ export namespace tls {
         auto signal_handshake_overflow() noexcept -> void { handshake_terminal_alert_=22; }
         [[nodiscard]] auto take_handshake_overflow_alert() -> std::expected<crypto::Bytes,ClientFlightError>;
 
+        auto set_client_credential(SharedClientCredential credential) noexcept -> void { raw_.set_client_credential(std::move(credential)); }
+        [[nodiscard]] auto certificate_request(std::span<std::uint8_t const> message) -> std::expected<void,ClientFlightError>;
         [[nodiscard]] auto certificate(std::span<std::uint8_t const> message, std::span<std::span<std::uint8_t const> const> anchors,
             PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t time) -> std::expected<void,ClientFlightError>;
         [[nodiscard]] auto certificate(std::span<std::uint8_t const> message, CertificateVerifier const& verifier) -> std::expected<void,ClientFlightError>;
@@ -275,9 +277,22 @@ export namespace tls {
         using Policy=RecoveryPolicy<Recovery...>;
         try {
             auto message=raw_.client_finished(recovery...); if (!message) return std::unexpected(message.error().kind);
-            auto record=write_.seal(ContentType::handshake,*message);
-            if (!record) { raw_.cancel();if constexpr(Policy::enabled)recovery_policy(recovery...).cancel(); return std::unexpected(ClientFlightError::crypto_error); }
-            return std::move(*record);
+            auto max_plain=std::min<std::size_t>(16384,write_limit_>1 ? write_limit_-1 : 16384);
+            if (message->size()<=max_plain) {
+                auto record=write_.seal(ContentType::handshake,*message);
+                if (!record) { raw_.cancel();if constexpr(Policy::enabled)recovery_policy(recovery...).cancel(); return std::unexpected(ClientFlightError::crypto_error); }
+                return std::move(*record);
+            }
+            crypto::Bytes out;
+            out.reserve(message->size()+((message->size()+max_plain-1)/max_plain)*22);
+            for (auto remaining=std::span<std::uint8_t const>(*message);!remaining.empty();) {
+                auto chunk=remaining.first(std::min(max_plain,remaining.size()));
+                auto record=write_.seal(ContentType::handshake,chunk);
+                if (!record) { raw_.cancel();if constexpr(Policy::enabled)recovery_policy(recovery...).cancel(); return std::unexpected(ClientFlightError::crypto_error); }
+                out.insert(out.end(),record->begin(),record->end());
+                remaining=remaining.subspan(chunk.size());
+            }
+            return out;
         } catch (...) { raw_.cancel();if constexpr(Policy::enabled)recovery_policy(recovery...).cancel(); application_.reset(); throw; }
         }
     };

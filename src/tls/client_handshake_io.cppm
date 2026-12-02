@@ -42,11 +42,11 @@ export namespace tls {
             -> std::expected<ClientHandshakeIo,ClientHandshakeIoError>;
         [[nodiscard]] static auto create(ClientHello hello,std::span<std::uint16_t const> groups,
             SharedTrustAnchors anchors,PeerNameKind kind,std::span<std::uint8_t const> peer_name,
-            std::int64_t verification_time,std::uint64_t now,std::uint64_t deadline,std::span<std::uint8_t const> target={},std::span<std::array<std::uint8_t,32> const> pins={},quic::EchConfig const* ech=nullptr)
+            std::int64_t verification_time,std::uint64_t now,std::uint64_t deadline,std::span<std::uint8_t const> target={},std::span<std::array<std::uint8_t,32> const> pins={},quic::EchConfig const* ech=nullptr,SharedClientCredential client_credential={})
             -> std::expected<ClientHandshakeIo,ClientHandshakeIoError>;
         [[nodiscard]] static auto create(ClientHello hello,std::span<std::uint16_t const> groups,
             std::span<crypto::Bytes const> anchors,PeerNameKind kind,std::span<std::uint8_t const> peer_name,
-            std::int64_t verification_time,std::uint64_t now,std::uint64_t deadline,std::span<std::uint8_t const> target={},std::span<std::array<std::uint8_t,32> const> pins={},quic::EchConfig const* ech=nullptr)
+            std::int64_t verification_time,std::uint64_t now,std::uint64_t deadline,std::span<std::uint8_t const> target={},std::span<std::array<std::uint8_t,32> const> pins={},quic::EchConfig const* ech=nullptr,SharedClientCredential client_credential={})
             -> std::expected<ClientHandshakeIo,ClientHandshakeIoError>;
         // Borrowed until the next non-const operation. Writes may complete in arbitrary pieces.
         [[nodiscard]] auto pending_output() const noexcept -> std::span<std::uint8_t const>;
@@ -61,6 +61,7 @@ export namespace tls {
         [[nodiscard]] auto deadline() const noexcept -> std::uint64_t { return deadline_; }
         auto set_fragment_options(OutboundFragmentOptions opts) noexcept -> void { fragment_ = opts; }
         [[nodiscard]] auto fragment_options() const noexcept -> OutboundFragmentOptions const& { return fragment_; }
+        auto set_client_credential(SharedClientCredential credential) noexcept -> void;
         [[nodiscard]] auto negotiated() const noexcept -> EncryptedExtensions const*;
         [[nodiscard]] auto ech_retry_configs() const noexcept -> std::span<std::uint8_t const> { return ech_retry_configs_; }
         [[nodiscard]] auto take_application_records() -> std::expected<ApplicationRecords,ClientHandshakeIoError>;

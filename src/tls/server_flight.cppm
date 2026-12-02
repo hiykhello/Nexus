@@ -15,6 +15,7 @@ export namespace tls {
         std::optional<ApplicationRecords> application_;
         std::vector<crypto::Bytes> records_;
         std::optional<HandshakeDecoder> decoder_;
+        bool client_auth_enabled_=false;
         ServerFlight(RawServerFlight&& raw,RecordLayer&& read,ApplicationRecords&& application,std::vector<crypto::Bytes>&& records) noexcept;
     public:
         [[nodiscard]] auto retain_application_key_reservation(memory::Budget::Reservation&& reservation) noexcept -> bool {
@@ -38,13 +39,19 @@ export namespace tls {
         auto release_records() noexcept -> void;
         // One authenticated handshake record; true only after the complete client Finished.
         // An exception while processing input invalidates the flight.
+        [[nodiscard]] auto peer_certificate() const noexcept -> VerifiedPeerCertificate const* { return raw_.peer_certificate(); }
+        [[nodiscard]] auto take_peer_certificate() noexcept -> std::optional<VerifiedPeerCertificate> { return raw_.take_peer_certificate(); }
         [[nodiscard]] auto take_application_records() -> std::expected<ApplicationRecords,ServerFlightError>;
         template<class... Recovery>
         static inline auto create(ServerHandshakeKeys&& input,ServerCredential const& credential,std::span<std::uint8_t const> selected_alpn={},Recovery&... recovery) -> std::expected<ServerFlight,ServerFlightError>{
-            return create_with_ech_retry(std::move(input),credential,selected_alpn,{},recovery...);
+            return create_with_client_auth(std::move(input),credential,selected_alpn,{},nullptr,recovery...);
         }
         template<class... Recovery>
         static inline auto create_with_ech_retry(ServerHandshakeKeys&& input,ServerCredential const& credential,std::span<std::uint8_t const> selected_alpn,std::span<std::uint8_t const> ech_retry_configs,Recovery&... recovery) -> std::expected<ServerFlight,ServerFlightError>{
+            return create_with_client_auth(std::move(input),credential,selected_alpn,ech_retry_configs,nullptr,recovery...);
+        }
+        template<class... Recovery>
+        static inline auto create_with_client_auth(ServerHandshakeKeys&& input,ServerCredential const& credential,std::span<std::uint8_t const> selected_alpn,std::span<std::uint8_t const> ech_retry_configs,ServerClientAuthConfig const* client_auth,Recovery&... recovery) -> std::expected<ServerFlight,ServerFlightError>{
         using Policy=RecoveryPolicy<Recovery...>;
         auto keys=std::move(input);
         if (keys.server_hello.size()<4) return std::unexpected(ServerFlightError::crypto_error);
@@ -54,10 +61,10 @@ export namespace tls {
             if (!hello) return std::unexpected(ServerFlightError::crypto_error);
             suite=hello->cipher_suite;
         }
-        std::array<crypto::Bytes,4> messages;
+        std::array<crypto::Bytes,5> messages;
         std::optional<TrafficSecrets> secrets;
-        auto raw=RawServerFlight::create_with_ech_retry(ServerHandshakeSecrets{std::move(keys.server_hello),keys.signature_scheme,
-            HandshakeSecrets{suite,keys.hash,std::move(keys.transcript),std::move(keys.handshake_secret),std::move(keys.client_traffic),std::move(keys.server_traffic)}},credential,messages,secrets,selected_alpn,{},ech_retry_configs,recovery...);
+        auto raw=RawServerFlight::create_with_client_auth(ServerHandshakeSecrets{std::move(keys.server_hello),keys.signature_scheme,
+            HandshakeSecrets{suite,keys.hash,std::move(keys.transcript),std::move(keys.handshake_secret),std::move(keys.client_traffic),std::move(keys.server_traffic)}},credential,messages,secrets,selected_alpn,{},ech_retry_configs,client_auth,recovery...);
         if (!raw) return std::unexpected(raw.error().kind);
         auto spec=cipher_spec(secrets->cipher_suite);
         auto layers=traffic_records(secrets->cipher_suite,secrets->client.view(),secrets->server.view(),true);
@@ -86,14 +93,18 @@ export namespace tls {
             if (!record) return std::unexpected(ServerFlightError::crypto_error);
             records.push_back(std::move(*record));
         }
-        auto decoder=HandshakeDecoder::create(48); if (!decoder) return std::unexpected(ServerFlightError::crypto_error);
+        bool const mtls_active=raw->awaiting_client_flight() && !raw->awaiting_finished();
+        auto decoder=HandshakeDecoder::create(mtls_active ? ServerCredential::max_certificate_list_size+4 : 48);
+        if (!decoder) return std::unexpected(ServerFlightError::crypto_error);
         ServerFlight flight(std::move(*raw),std::move(keys.read),std::move(application),std::move(records));
-        flight.decoder_.emplace(std::move(*decoder)); return flight;
+        flight.decoder_.emplace(std::move(*decoder));
+        flight.client_auth_enabled_=mtls_active;
+        return flight;
         }
         template<class... Recovery>
         inline auto client_finished(std::span<std::uint8_t const> record,Recovery&... recovery) -> std::expected<bool,ServerFlightError>{
         using Policy=RecoveryPolicy<Recovery...>;
-        if (!raw_.awaiting_finished()) return std::unexpected(ServerFlightError::invalid_state);
+        if (!raw_.awaiting_client_flight()) return std::unexpected(ServerFlightError::invalid_state);
         auto fail=[this](ServerFlightError error) -> std::unexpected<ServerFlightError> {
             raw_.cancel(); read_.reset(); decoder_.reset(); application_.reset(); return std::unexpected(error);
         };
@@ -101,13 +112,20 @@ export namespace tls {
             auto plain=read_->open(record);
             if (!plain) return fail(plain.error()==RecordError::crypto_error ? ServerFlightError::crypto_error : ServerFlightError::invalid_finished);
             if (plain->type!=ContentType::handshake || plain->content.empty()) return fail(ServerFlightError::invalid_finished);
-            auto messages=decoder_->feed(plain->content,1);
-            if (!messages || messages->size()>1 || (!messages->empty() && decoder_->pending_bytes())) return fail(ServerFlightError::invalid_finished);
+            std::size_t const max_msgs=client_auth_enabled_ ? 3u : 1u;
+            auto messages=decoder_->feed(plain->content,max_msgs);
+            if (!messages || messages->size()>max_msgs) return fail(ServerFlightError::invalid_finished);
             if (messages->empty()) return false;
-            auto const& message=messages->front();
-            auto result=raw_.client_finished(message.type,message.body,recovery...);
-            if (!result) return fail(result.error().kind);
-            read_.reset(); decoder_.reset(); return true;
+            for (std::size_t i=0;i<messages->size();++i) {
+                auto const& message=(*messages)[i];
+                auto result=raw_.client_message(message.type,message.body,recovery...);
+                if (!result) return fail(result.error().kind);
+                if (raw_.complete()) {
+                    if (i+1!=messages->size() || decoder_->pending_bytes()) return fail(ServerFlightError::invalid_finished);
+                    read_.reset(); decoder_.reset(); return true;
+                }
+            }
+            return false;
         } catch (...) { (void)fail(ServerFlightError::crypto_error); throw; }
         }
     };

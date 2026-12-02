@@ -40,6 +40,8 @@ export namespace tls {
         [[nodiscard]] auto clone() const -> std::expected<ServerCredential,ServerCredentialError>;
         [[nodiscard]] auto scheme() const noexcept -> std::optional<std::uint16_t>;
         [[nodiscard]] auto signature_schemes() const noexcept -> std::span<std::uint16_t const>;
+        [[nodiscard]] auto tls12_signature_schemes() const noexcept -> std::span<std::uint16_t const>;
+        [[nodiscard]] auto tls12_certificate_type() const noexcept -> std::uint8_t;
         [[nodiscard]] auto max_signature_size() const noexcept -> std::optional<std::size_t>;
         // Borrowed DER leaf certificate; valid only while the credential remains alive and unmoved.
         [[nodiscard]] auto certificate() const noexcept -> std::span<std::uint8_t const>;
@@ -49,6 +51,12 @@ export namespace tls {
         [[nodiscard]] auto sign(crypto::Hash hash, std::span<std::uint8_t const> transcript_hash) const
             -> std::expected<crypto::Bytes,ServerCredentialError>;
         [[nodiscard]] auto sign(std::uint16_t signature_scheme,crypto::Hash hash, std::span<std::uint8_t const> transcript_hash) const
+            -> std::expected<crypto::Bytes,ServerCredentialError>;
+        // Returns a complete TLS 1.3 client CertificateVerify handshake message.
+        [[nodiscard]] auto sign_client(std::uint16_t signature_scheme,crypto::Hash hash, std::span<std::uint8_t const> transcript_hash) const
+            -> std::expected<crypto::Bytes,ServerCredentialError>;
+        // Returns a complete TLS 1.2 client CertificateVerify handshake message over raw handshake messages.
+        [[nodiscard]] auto sign_tls12_client(std::uint16_t signature_scheme, std::span<std::uint8_t const> handshake_messages) const
             -> std::expected<crypto::Bytes,ServerCredentialError>;
     };
 

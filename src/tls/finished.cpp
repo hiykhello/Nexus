@@ -23,6 +23,11 @@ namespace tls {
         if (!transcript_.append(message)) return std::unexpected(FinishedError::crypto_error);
         state_=State::await_client; return {};
     }
+    auto ClientFinished::append_client_message(std::span<std::uint8_t const> message) -> std::expected<void,FinishedError> {
+        if (state_!=State::await_client) return std::unexpected(FinishedError::invalid_state);
+        if (!message.empty() && !transcript_.append(message)) { state_=State::failed; return std::unexpected(FinishedError::crypto_error); }
+        return {};
+    }
     auto ClientFinished::make_client(std::span<std::uint8_t const> preceding) -> std::expected<crypto::Bytes,FinishedError> {
         if (state_!=State::await_client) return std::unexpected(FinishedError::invalid_state);
         state_=State::failed;

@@ -22,7 +22,9 @@ export namespace tls {
         auto operator=(ClientFinished&& other) noexcept -> ClientFinished&;
         // Full handshake message, including header; consumes the state on any failure.
         [[nodiscard]] auto verify_server(std::span<std::uint8_t const> message) -> std::expected<void,FinishedError>;
-        // For a handshake without client authentication; returns a complete message and appends it to transcript.
+        // Appends a client handshake message (e.g. Certificate, CertificateVerify, ALPS) before client Finished.
+        [[nodiscard]] auto append_client_message(std::span<std::uint8_t const> message) -> std::expected<void,FinishedError>;
+        // Produces complete client Finished message and appends it to transcript.
         [[nodiscard]] auto make_client(std::span<std::uint8_t const> preceding={}) -> std::expected<crypto::Bytes,FinishedError>;
         [[nodiscard]] auto transcript_hash() const -> std::expected<crypto::Bytes,FinishedError>;
     };

@@ -16,7 +16,7 @@ export namespace tls {
         Transcript transcript_;
         Secret client_traffic_, server_traffic_;
         crypto::Bytes leaf_;
-        bool status_requested_=false,sct_requested_=false;
+        bool status_requested_=false,sct_requested_=false,certificate_request_seen_=false;
         std::optional<ClientFinished> finished_;
         auto certificate_chain(std::span<std::uint8_t const> message)
             -> std::expected<std::vector<std::span<std::uint8_t const>>,ClientAuthError>;
@@ -32,6 +32,7 @@ export namespace tls {
         auto operator=(ClientAuth const&) -> ClientAuth& = delete;
         ClientAuth(ClientAuth&& other) noexcept;
         auto operator=(ClientAuth&& other) noexcept -> ClientAuth&;
+        [[nodiscard]] auto certificate_request(std::span<std::uint8_t const> message) -> std::expected<void,ClientAuthError>;
         [[nodiscard]] auto certificate(std::span<std::uint8_t const> message,
             std::span<std::span<std::uint8_t const> const> anchors, PeerNameKind kind,
             std::span<std::uint8_t const> name, std::int64_t time) -> std::expected<void,ClientAuthError>;
@@ -59,6 +60,9 @@ export namespace tls {
             std::span<std::uint16_t const> offered_schemes) -> std::expected<void,ClientAuthError>;
         [[nodiscard]] auto server_finished(std::span<std::uint8_t const> message) -> std::expected<void,ClientAuthError>;
         [[nodiscard]] auto server_finished_hash() const -> std::expected<crypto::Bytes,ClientAuthError>;
+        [[nodiscard]] auto transcript_hash() const -> std::expected<crypto::Bytes,ClientAuthError>;
+        [[nodiscard]] auto hash() const noexcept -> crypto::Hash { return hash_; }
+        [[nodiscard]] auto append_client_message(std::span<std::uint8_t const> message) -> std::expected<void,ClientAuthError>;
         [[nodiscard]] auto client_finished(std::span<std::uint8_t const> preceding={}) -> std::expected<crypto::Bytes,ClientAuthError>;
         [[nodiscard]] auto completed_transcript_hash() const -> std::expected<crypto::Bytes,ClientAuthError>;
     };

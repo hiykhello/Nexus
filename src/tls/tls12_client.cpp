@@ -33,6 +33,13 @@ namespace tls {
         : offer_(std::move(offer)),anchors_(std::move(anchors)),name_(std::move(name)),kind_(kind),
           verification_time_(time),messages_(std::move(messages)) {}
 
+    auto Tls12Client::create(Tls12ClientConfig config) -> std::expected<Tls12Client,Tls12ClientError> {
+        auto client=create(config.server_name,config.alpn,std::move(config.anchors),std::move(config.name),config.kind,config.verification_time);
+        if (client && config.client_credential && *config.client_credential)
+            client->set_client_credential(std::move(*config.client_credential));
+        return client;
+    }
+
     auto Tls12Client::create(std::optional<std::string_view> server_name,std::span<std::string_view const> alpn,
         SharedTrustAnchors anchors,crypto::Bytes name,PeerNameKind kind,std::int64_t time)
         -> std::expected<Tls12Client,Tls12ClientError> {
@@ -82,6 +89,22 @@ namespace tls {
     }
 
     auto Tls12Client::client_flight() -> std::expected<crypto::Bytes,Tls12ClientError> {
+        constexpr std::size_t max_transcript_bytes=6u*1024u*1024u;
+        crypto::Bytes handshake_stream;
+        std::optional<std::uint16_t> selected_scheme;
+        if (cert_request_) {
+            if (client_credential_ && client_credential_->valid())
+                selected_scheme=client_credential_->select_tls12_scheme(cert_request_->certificate_types,cert_request_->signature_algorithms);
+            auto cert_msg=selected_scheme
+                ? client_credential_->encode_tls12_certificate()
+                : std::expected<crypto::Bytes,ClientCredentialError>(encode_empty_tls12_certificate());
+            if (!cert_msg || !transcript_->append(*cert_msg)) return std::unexpected(Error::crypto);
+            if (selected_scheme) {
+                if (cert_msg->size()>max_transcript_bytes-handshake_transcript_bytes_.size()) return std::unexpected(Error::protocol);
+                handshake_transcript_bytes_.insert(handshake_transcript_bytes_.end(),cert_msg->begin(),cert_msg->end());
+            }
+            handshake_stream.insert(handshake_stream.end(),cert_msg->begin(),cert_msg->end());
+        }
         std::optional<crypto::Secret32> x25519;
         std::optional<crypto::EcSecret> ec;
         std::array<std::uint8_t,134> key_body;
@@ -106,6 +129,11 @@ namespace tls {
         if (!generated) return std::unexpected(generated.error());
         auto exchange=HandshakeDecoder::encode(16,std::span(key_body).first(1+key_body[0]),key_body.size());
         if (!exchange || !transcript_->append(*exchange)) return std::unexpected(Error::crypto);
+        if (selected_scheme) {
+            if (exchange->size()>max_transcript_bytes-handshake_transcript_bytes_.size()) return std::unexpected(Error::protocol);
+            handshake_transcript_bytes_.insert(handshake_transcript_bytes_.end(),exchange->begin(),exchange->end());
+        }
+        handshake_stream.insert(handshake_stream.end(),exchange->begin(),exchange->end());
         auto session_hash=transcript_->snapshot();
         if (!session_hash) return std::unexpected(Error::crypto);
         std::size_t key_size=cipher_==crypto::Aead::aes_128_gcm ? 16 : 32;
@@ -116,15 +144,28 @@ namespace tls {
         auto block=keys->key_block.view();
         auto write=RecordLayer::create_tls12(RecordDirection::send,cipher_,block.first(key_size),block.subspan(2*key_size,iv_size));
         auto read=RecordLayer::create_tls12(RecordDirection::receive,cipher_,block.subspan(key_size,key_size),block.last(iv_size));
-        auto verify=tls12_finished(hash_,keys->master,false,*session_hash);
-        if (!write || !read || !verify) return std::unexpected(Error::crypto);
+        if (!write || !read) return std::unexpected(Error::crypto);
+        if (selected_scheme) {
+            auto cv=client_credential_->sign_tls12(*selected_scheme,handshake_transcript_bytes_);
+            crypto::Bytes{}.swap(handshake_transcript_bytes_);
+            if (!cv || !transcript_->append(*cv)) return std::unexpected(Error::crypto);
+            handshake_stream.insert(handshake_stream.end(),cv->begin(),cv->end());
+        } else {
+            crypto::Bytes{}.swap(handshake_transcript_bytes_);
+        }
+        cert_request_.reset();
+        client_credential_.reset();
+        auto finished_hash=transcript_->snapshot();
+        if (!finished_hash) return std::unexpected(Error::crypto);
+        auto verify=tls12_finished(hash_,keys->master,false,*finished_hash);
+        if (!verify) return std::unexpected(Error::crypto);
         auto finished=HandshakeDecoder::encode(20,verify->view(),12);
         if (!finished || !transcript_->append(*finished)) return std::unexpected(Error::crypto);
         auto sealed=write->seal(ContentType::handshake,*finished);
         if (!sealed) return std::unexpected(Error::crypto);
         auto peer_limit=std::min<std::size_t>(16384,negotiated_.peer_record_size_limit.value_or(16384));
         crypto::Bytes flight;
-        for (auto bytes=std::span(*exchange);!bytes.empty();) {
+        for (auto bytes=std::span<std::uint8_t const>(handshake_stream);!bytes.empty();) {
             auto part=bytes.first(std::min(peer_limit,bytes.size()));
             flight.append_range(plain_record(22,part));
             bytes=bytes.subspan(part.size());
@@ -163,6 +204,7 @@ namespace tls {
                 return std::unexpected(Error::protocol);
             ticket_expected_=false;
         } else if (state_==State::key_exchange && message.type==12) accepted=key_exchange(message.body);
+        else if (state_==State::hello_done && message.type==13 && !cert_request_) accepted=certificate_request(message.body);
         else if (state_==State::finished && message.type==20) {
             auto finished=server_finished(message.body);
             return finished ? std::expected<crypto::Bytes,Error>{} : std::unexpected(finished.error());
@@ -172,6 +214,12 @@ namespace tls {
         if (!accepted) return std::unexpected(accepted.error());
         auto wire=HandshakeDecoder::encode(message.type,message.body,handshake_limit);
         if (!wire || !transcript_->append(*wire)) return std::unexpected(Error::crypto);
+        if (!handshake_transcript_bytes_.empty()) {
+            constexpr std::size_t max_transcript_bytes=6u*1024u*1024u;
+            if (wire->size()>max_transcript_bytes-handshake_transcript_bytes_.size())
+                return std::unexpected(Error::protocol);
+            handshake_transcript_bytes_.insert(handshake_transcript_bytes_.end(),wire->begin(),wire->end());
+        }
         return state_==State::hello_done && message.type==14 ? client_flight() : std::expected<crypto::Bytes,Error>{};
     }
 

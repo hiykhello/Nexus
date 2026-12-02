@@ -6,10 +6,10 @@ namespace tls {
         : flight_(std::move(f)), decoder_(std::move(d)), anchors_(std::move(a)), name_(std::move(n)), kind_(k), time_(time) {}
     ClientHandshake::ClientHandshake(ClientHandshake&& o) noexcept
         : state_(o.state_), flight_(std::move(o.flight_)), records_(std::move(o.records_)), decoder_(std::move(o.decoder_)), pre_extensions_record_max_(std::exchange(o.pre_extensions_record_max_,0)),
-          anchors_(std::move(o.anchors_)), name_(std::move(o.name_)), kind_(o.kind_), time_(o.time_), pins_(std::move(o.pins_)), negotiated_(std::move(o.negotiated_)), verifier_(std::move(o.verifier_)) { o.state_=State::failed; }
+          anchors_(std::move(o.anchors_)), name_(std::move(o.name_)), kind_(o.kind_), time_(o.time_), pins_(std::move(o.pins_)), negotiated_(std::move(o.negotiated_)), verifier_(std::move(o.verifier_)), cert_request_seen_(std::exchange(o.cert_request_seen_,false)) { o.state_=State::failed; }
     auto ClientHandshake::operator=(ClientHandshake&& o) noexcept -> ClientHandshake& {
         if (this!=&o) { state_=o.state_; flight_=std::move(o.flight_); records_=std::move(o.records_); decoder_=std::move(o.decoder_); pre_extensions_record_max_=std::exchange(o.pre_extensions_record_max_,0);
-            anchors_=std::move(o.anchors_); name_=std::move(o.name_); kind_=o.kind_; time_=o.time_;pins_=std::move(o.pins_); negotiated_=std::move(o.negotiated_); verifier_=std::move(o.verifier_); o.state_=State::failed; }
+            anchors_=std::move(o.anchors_); name_=std::move(o.name_); kind_=o.kind_; time_=o.time_;pins_=std::move(o.pins_); negotiated_=std::move(o.negotiated_); verifier_=std::move(o.verifier_); cert_request_seen_=std::exchange(o.cert_request_seen_,false); o.state_=State::failed; }
         return *this;
     }
     auto ClientHandshake::setup(ClientFlight&& flight, SharedTrustAnchors anchors,

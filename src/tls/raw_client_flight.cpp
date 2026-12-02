@@ -6,12 +6,12 @@ namespace tls {
     RawClientFlight::RawClientFlight(ClientHello&& hello,std::vector<std::uint16_t>&& offered,HandshakeSecrets&& keys) noexcept
         : hello_(std::move(hello)),offered_(std::move(offered)),keys_(std::move(keys)) {}
     RawClientFlight::RawClientFlight(RawClientFlight&& other) noexcept
-        : state_(other.state_),hello_(std::move(other.hello_)),offered_(std::move(other.offered_)),keys_(std::move(other.keys_)),auth_(std::move(other.auth_)),alps_(other.alps_) { other.state_=State::failed; }
+        : state_(other.state_),hello_(std::move(other.hello_)),offered_(std::move(other.offered_)),keys_(std::move(other.keys_)),auth_(std::move(other.auth_)),alps_(other.alps_),client_credential_(std::move(other.client_credential_)),cert_request_(std::move(other.cert_request_)) { other.state_=State::failed; }
     auto RawClientFlight::operator=(RawClientFlight&& other) noexcept -> RawClientFlight& {
-        if (this!=&other) { state_=other.state_; hello_=std::move(other.hello_); offered_=std::move(other.offered_); keys_=std::move(other.keys_); auth_=std::move(other.auth_); alps_=other.alps_; other.state_=State::failed; }
+        if (this!=&other) { state_=other.state_; hello_=std::move(other.hello_); offered_=std::move(other.offered_); keys_=std::move(other.keys_); auth_=std::move(other.auth_); alps_=other.alps_; client_credential_=std::move(other.client_credential_); cert_request_=std::move(other.cert_request_); other.state_=State::failed; }
         return *this;
     }
-    auto RawClientFlight::cancel() noexcept -> void { state_=State::failed; keys_.reset(); auth_.reset(); }
+    auto RawClientFlight::cancel() noexcept -> void { state_=State::failed; keys_.reset(); auth_.reset(); cert_request_.reset(); client_credential_.reset(); }
     auto RawClientFlight::fail(RawClientError error) noexcept -> std::unexpected<RawClientError> { cancel(); return std::unexpected(error); }
     auto RawClientFlight::client_hello() const noexcept -> ClientHello const& { return hello_; }
     auto RawClientFlight::can_read_handshake() const noexcept -> bool { return state_==State::extensions || state_==State::certificate || state_==State::signature || state_==State::finished; }
@@ -89,6 +89,23 @@ namespace tls {
         return std::move(*decoded);
     }
 
+    auto RawClientFlight::certificate_request(std::span<std::uint8_t const> message) -> std::expected<void,RawClientError> {
+        if (state_!=State::certificate || cert_request_) return fail({ClientFlightError::invalid_state,10});
+        try {
+            auto parsed=parse_tls13_certificate_request(message);
+            if (!parsed) {
+                if (parsed.error()==CertificateRequestError::missing_signature_algorithms)
+                    return fail({ClientFlightError::invalid_extensions,109});
+                if (parsed.error()==CertificateRequestError::duplicate_extension)
+                    return fail({ClientFlightError::illegal_parameter,47});
+                return fail({ClientFlightError::invalid_extensions,50});
+            }
+            auto accepted=auth_->certificate_request(message);
+            if (!accepted) return fail({accepted.error()==ClientAuthError::crypto_error ? ClientFlightError::crypto_error : ClientFlightError::invalid_extensions,80});
+            cert_request_.emplace(std::move(*parsed));
+            return {};
+        } catch (...) { cancel(); throw; }
+    }
     auto RawClientFlight::certificate(std::span<std::uint8_t const> message,std::span<std::span<std::uint8_t const> const> anchors,PeerNameKind kind,std::span<std::uint8_t const> name,std::int64_t time) -> std::expected<void,RawClientError> {
         return certificate_with(message,[&](std::span<std::span<std::uint8_t const> const> chain) { return verify_server_certificate_chain(chain,anchors,kind,name,time); });
     }

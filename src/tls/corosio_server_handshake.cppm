@@ -1,17 +1,19 @@
 export module tls.corosio_server_handshake;
 export import memory.budget;
+export import tls.mtls;
 import std;
 import tls.server_handshake_io;
 import capy;
 import corosio;
 export namespace tls::detail {
-    enum class ServerAsyncError { transport, protocol, timeout, budget_exceeded, crypto };
+    enum class ServerAsyncError { transport, protocol, authentication, timeout, budget_exceeded, crypto };
     struct ServerAsyncResult {
         ApplicationRecords records;
         std::optional<memory::Budget::Reservation> unread_reservation;
         crypto::Bytes unread;
-        ServerAsyncResult(ApplicationRecords&& records_, std::optional<memory::Budget::Reservation>&& reservation_, crypto::Bytes&& unread_) noexcept
-            : records(std::move(records_)), unread_reservation(std::move(reservation_)), unread(std::move(unread_)) {}
+        std::optional<VerifiedPeerCertificate> peer_certificate;
+        ServerAsyncResult(ApplicationRecords&& records_, std::optional<memory::Budget::Reservation>&& reservation_, crypto::Bytes&& unread_, std::optional<VerifiedPeerCertificate>&& peer_certificate_ = std::nullopt) noexcept
+            : records(std::move(records_)), unread_reservation(std::move(reservation_)), unread(std::move(unread_)), peer_certificate(std::move(peer_certificate_)) {}
         ServerAsyncResult(ServerAsyncResult&&) noexcept = default;
         auto operator=(ServerAsyncResult&& other) noexcept -> ServerAsyncResult& {
             if (this!=&other) {
@@ -19,6 +21,7 @@ export namespace tls::detail {
                 unread_reservation=std::move(other.unread_reservation);
                 unread=std::move(other.unread);
                 records=std::move(other.records);
+                peer_certificate=std::move(other.peer_certificate);
             }
             return *this;
         }
@@ -41,6 +44,7 @@ export namespace tls::detail {
         if (!budget) budget=std::move(handshake_budget);
         auto io_error=[](ServerHandshakeIoError error) {
             return error==ServerHandshakeIoError::crypto_error ? ServerAsyncError::crypto : error==ServerHandshakeIoError::timeout ? ServerAsyncError::timeout :
+                   error==ServerHandshakeIoError::authentication_failed ? ServerAsyncError::authentication :
                    error==ServerHandshakeIoError::budget_exceeded ? ServerAsyncError::budget_exceeded : ServerAsyncError::protocol;
         };
         auto now=[] { return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); };
@@ -91,6 +95,7 @@ export namespace tls::detail {
             if (initial.empty()) begin+=result->consumed;
             else initial=initial.subspan(result->consumed);
         }
+        auto peer_cert=handshake.take_peer_certificate();
         auto app=handshake.take_application_records(); if (!app) co_return std::unexpected(ServerAsyncError::protocol);
         std::optional<memory::Budget::Reservation> unread_reservation;
         auto unread_size=initial.size()+end-begin;
@@ -100,7 +105,7 @@ export namespace tls::detail {
         }
         crypto::Bytes unread; unread.reserve(unread_size); unread.insert(unread.end(),initial.begin(),initial.end());
         unread.insert(unread.end(),buffer.begin()+static_cast<std::ptrdiff_t>(begin),buffer.begin()+static_cast<std::ptrdiff_t>(end));
-        co_return ServerAsyncResult{std::move(*app),std::move(unread_reservation),std::move(unread)};
+        co_return ServerAsyncResult{std::move(*app),std::move(unread_reservation),std::move(unread),std::move(peer_cert)};
         } catch (...) { (void)handshake.cancel(); throw; }
     }
 }

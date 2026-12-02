@@ -1,8 +1,10 @@
 export module tls.raw_client_flight;
 export import tls.client_auth;
+export import tls.client_credential;
 export import tls.encrypted_extensions;
 export import tls.hybrid_client_keys;
 export import tls.flight_types;
+export import tls.mtls;
 import std;
 
 export namespace tls {
@@ -13,6 +15,8 @@ export namespace tls {
         std::optional<HandshakeSecrets> keys_;
         std::optional<ClientAuth> auth_;
         std::optional<std::uint16_t> alps_;
+        SharedClientCredential client_credential_{};
+        std::optional<Tls13CertificateRequest> cert_request_{};
         RawClientFlight(ClientHello&& hello,std::vector<std::uint16_t>&& offered,HandshakeSecrets&& keys) noexcept;
         auto fail(RawClientError error) noexcept -> std::unexpected<RawClientError>;
         static auto extension_error(EncryptedExtensionsError error) noexcept -> RawClientError;
@@ -69,6 +73,8 @@ export namespace tls {
         [[nodiscard]] auto can_read_handshake() const noexcept -> bool;
         [[nodiscard]] auto complete() const noexcept -> bool;
         auto cancel() noexcept -> void;
+        auto set_client_credential(SharedClientCredential credential) noexcept -> void { client_credential_=std::move(credential); }
+        [[nodiscard]] auto certificate_request(std::span<std::uint8_t const> message) -> std::expected<void,RawClientError>;
         [[nodiscard]] auto certificate(std::span<std::uint8_t const> message,std::span<std::span<std::uint8_t const> const> anchors,
             PeerNameKind kind,std::span<std::uint8_t const> name,std::int64_t time) -> std::expected<void,RawClientError>;
         [[nodiscard]] auto certificate(std::span<std::uint8_t const> message,CertificateVerifier const& verifier) -> std::expected<void,RawClientError>;
@@ -140,17 +146,40 @@ export namespace tls {
         if (state_!=State::client_finished) return std::unexpected(RawClientError{ClientFlightError::invalid_state});
         state_=State::failed;
         try {
-            std::array<std::uint8_t,10> settings{8,0,0,6,0,4,0,0,0,0};
+            crypto::Bytes flight_bytes;
             if (alps_) {
+                std::array<std::uint8_t,10> settings{8,0,0,6,0,4,0,0,0,0};
                 settings[6]=static_cast<std::uint8_t>(*alps_>>8);
                 settings[7]=static_cast<std::uint8_t>(*alps_);
+                if (!auth_->append_client_message(settings)) return fail({ClientFlightError::crypto_error});
+                flight_bytes.insert(flight_bytes.end(),settings.begin(),settings.end());
             }
-            auto result=auth_->client_finished(alps_ ? std::span<std::uint8_t const>(settings) : std::span<std::uint8_t const>{}); if (!result) return fail({ClientFlightError::crypto_error});
+            if (cert_request_) {
+                std::optional<std::uint16_t> matched;
+                if (client_credential_ && client_credential_->valid())
+                    matched=client_credential_->select_tls13_scheme(cert_request_->signature_algorithms);
+                auto cert_msg=matched
+                    ? client_credential_->encode_tls13_certificate(cert_request_->context)
+                    : encode_empty_tls13_certificate(cert_request_->context);
+                if (!cert_msg || !auth_->append_client_message(*cert_msg)) return fail({ClientFlightError::crypto_error});
+                flight_bytes.insert(flight_bytes.end(),cert_msg->begin(),cert_msg->end());
+                if (matched) {
+                    auto cv_hash=auth_->transcript_hash();
+                    if (!cv_hash) return fail({ClientFlightError::crypto_error});
+                    auto cv_msg=client_credential_->sign_tls13(*matched,auth_->hash(),*cv_hash);
+                    if (!cv_msg || !auth_->append_client_message(*cv_msg)) return fail({ClientFlightError::crypto_error});
+                    flight_bytes.insert(flight_bytes.end(),cv_msg->begin(),cv_msg->end());
+                }
+            }
+            auto result=auth_->client_finished(); if (!result) return fail({ClientFlightError::crypto_error});
             if constexpr(Policy::enabled) {
                 auto hash=auth_->completed_transcript_hash();if (!hash)return fail({ClientFlightError::crypto_error});
                 auto retained=recovery_policy(recovery...).client_finished(*hash);if (!retained)return fail({ClientFlightError::crypto_error});
             }
-            auth_.reset(); state_=State::complete; return std::move(*result);
+            auth_.reset(); cert_request_.reset(); client_credential_.reset(); state_=State::complete;
+            if (flight_bytes.empty()) return std::move(*result);
+            flight_bytes.insert(flight_bytes.end(),result->begin(),result->end());
+            return flight_bytes;
         } catch (...) { cancel(); throw; }
         }
     };

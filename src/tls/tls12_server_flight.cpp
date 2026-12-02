@@ -113,6 +113,8 @@ namespace tls {
         auto client=initial_record();
         if (!transcript || !client || !transcript->append(std::span(*client).subspan(5)))
             return std::unexpected(Error::crypto);
+        if (client_credential_ && client_credential_->valid())
+            handshake_transcript_bytes_.assign(client->begin()+5,client->end());
         transcript_.emplace(std::move(*transcript));
         server_random_=hello->random;
         state_=State::certificate;
@@ -170,6 +172,13 @@ namespace tls {
         std::ranges::copy(body.subspan(4,public_size),server_public_.begin());
         leaf_.clear();
         state_=State::hello_done;
+        return {};
+    }
+
+    auto Tls12Client::certificate_request(std::span<std::uint8_t const> body) -> std::expected<void,Tls12ClientError> {
+        auto parsed=parse_tls12_certificate_request(body);
+        if (!parsed) return std::unexpected(Error::protocol);
+        cert_request_.emplace(std::move(*parsed));
         return {};
     }
 

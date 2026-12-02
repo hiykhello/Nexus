@@ -11,7 +11,9 @@ export namespace tls {
         PeerNameKind peer_name_kind=PeerNameKind::dns;
         std::int64_t verification_time=0;
         std::uint16_t initial_group=0;
+        std::optional<SharedClientCredential> client_credential=std::nullopt;
     };
+    using ClientHandshakeConfig = ClientTlsConfig;
     struct ClientSessionHandshakeFeed { std::size_t consumed=0; std::optional<crypto::Bytes> outbound; };
     // Socket-free handshake. The caller writes each outbound record in full and acknowledges it.
     class ClientSessionHandshake {
@@ -23,11 +25,16 @@ export namespace tls {
         PeerNameKind kind_;
         std::int64_t time_;
         std::vector<std::array<std::uint8_t,32>> pins_;
+        SharedClientCredential client_credential_{};
         bool ech_rejected_=false;
         crypto::Bytes ech_retry_configs_;
         ClientSessionHandshake(ClientHelloDriver&& hello, SharedTrustAnchors anchors, crypto::Bytes&& name, PeerNameKind kind, std::int64_t time) noexcept;
     public:
         auto set_certificate_pins(std::span<std::array<std::uint8_t,32> const> pins) -> void { pins_.assign(pins.begin(),pins.end()); }
+        auto set_client_credential(SharedClientCredential credential) noexcept -> void {
+            client_credential_=std::move(credential);
+            if (handshake_ && !ech_rejected_) handshake_->set_client_credential(client_credential_);
+        }
         [[nodiscard]] auto ech_retry_configs() const noexcept -> std::span<std::uint8_t const> { return ech_retry_configs_; }
         ClientSessionHandshake(ClientSessionHandshake const&)=delete;
         auto operator=(ClientSessionHandshake const&) -> ClientSessionHandshake& = delete;
@@ -106,6 +113,7 @@ export namespace tls {
                 } else {
                     auto handshake=hello_.uses_authentication() ? hello_.take_authenticated_handshake() : hello_.take_handshake(std::move(anchors_),kind_,name_,time_,recovery...); if (!handshake) { state_=State::failed; return std::unexpected(handshake.error()==ClientHelloDriverError::crypto_error ? ClientSessionHandshakeError::crypto_error : ClientSessionHandshakeError::protocol_error); }
                     handshake->set_certificate_pins(pins_);
+                    if (client_credential_) handshake->set_client_credential(client_credential_);
                     handshake_=std::move(*handshake); state_=State::encrypted;
                 }
             }
@@ -130,6 +138,6 @@ export namespace tls {
             if (!record) return std::unexpected(ClientSessionHandshakeError::crypto_error);
             return std::move(*record);
         }
-        auto abort() noexcept -> void {state_=State::failed;hello_.cancel();handshake_.reset();}
+        auto abort() noexcept -> void {state_=State::failed;hello_.cancel();handshake_.reset();client_credential_.reset();}
     };
 }
