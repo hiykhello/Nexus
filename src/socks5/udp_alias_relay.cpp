@@ -8,9 +8,39 @@ module socks5.udp_ingress;
 import std;
 import net.principal_bytes;
 import platform.ip_address;
+import platform.socket_options;
 
 namespace socks5 {
     namespace {
+        struct ReplyScratch {
+            std::unique_ptr<std::uint8_t[]> data;
+            bool in_use = false;
+            static auto reclaim(void* p) noexcept -> void {
+                if (auto* s = static_cast<ReplyScratch*>(p); !s->in_use) s->data.reset();
+            }
+            ReplyScratch() noexcept { platform::register_thread_reclaim_hook(&reclaim, this); }
+            ~ReplyScratch() { platform::unregister_thread_reclaim_hook(&reclaim, this); }
+        };
+        struct ScratchLease {
+            std::uint8_t* data = nullptr;
+            bool* flag = nullptr;
+            ScratchLease(std::uint8_t* d = nullptr, bool* f = nullptr) noexcept : data(d), flag(f) {}
+            ~ScratchLease() { if (flag) *flag = false; }
+            ScratchLease(ScratchLease const&) = delete;
+            auto operator=(ScratchLease const&) -> ScratchLease& = delete;
+            explicit operator bool() const noexcept { return data != nullptr; }
+        };
+        auto acquire_reply_scratch() noexcept -> ScratchLease {
+            thread_local ReplyScratch scratch;
+            if (scratch.in_use) return {};
+            if (!scratch.data) {
+                auto* fresh = new (std::nothrow) std::uint8_t[65568];
+                if (!fresh) return {};
+                scratch.data.reset(fresh);
+            }
+            scratch.in_use = true;
+            return {scratch.data.get(), &scratch.in_use};
+        }
         struct ReplyAddr { sockaddr_storage data{}; socklen_t size=0; };
         auto reply_address(UdpPeer const& peer) noexcept -> ReplyAddr {
             ReplyAddr result;
@@ -132,9 +162,9 @@ namespace socks5 {
         };
         if (!pending_) {
             bool consumed=false;
-            if (!reply_bytes_) reply_bytes_.reset(new (std::nothrow) std::uint8_t[65568]);
-            if (reply_bytes_) {
-                auto reply=direct_.poll_into({reply_bytes_.get(),65568},&consumed);
+            auto scratch = acquire_reply_scratch();
+            if (scratch) {
+                auto reply=direct_.poll_into({scratch.data,65568},&consumed);
                 if (!reply) report.output_error=reply.error();
                 else if (*reply) {
                     if (!send_reply((*reply)->client,(*reply)->wire,(*reply)->payload_size,false)) {

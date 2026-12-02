@@ -293,7 +293,7 @@ export namespace cli::run_detail {
             -> std::expected<void, std::string> {
             if (!rt.reload_config || !rt.route_snapshots)
                 return std::unexpected("configuration change requires restart");
-            if (compact_reload_identity(ids.tun_live) != tun_live_identity)
+            if (!compact_reload_identity_equals(ids.tun_live, tun_live_identity))
                 return std::unexpected("configuration change requires restart");
             auto const& running = *rt.reload_config;
             if (running.inbounds.size() != requested.inbounds.size() || rt.listeners.size() != requested.inbounds.size())
@@ -394,13 +394,14 @@ export namespace cli::run_detail {
                 next->push_back(std::move(*candidate));
             }
 
+            auto next_full_identity = compact_reload_identity(ids.full);
             if (auto committed = commit_route_set_updates(*pending_tun, next_cfg.inbounds.size(),
                     [&](std::size_t idx, config::TunInbound const& tun) {
                         return cli::tun_enabled::update_active_tun_route_sets(rt.listeners[idx].server.get(), tun);
                     }); !committed) return committed;
             rt.route_snapshots->store(std::move(next), std::memory_order_release);
             if (candidate_messages) rt.dns_messages.replace_program(*candidate_messages);
-            rt.reload_identity = compact_reload_identity(ids.full);
+            rt.reload_identity = std::move(next_full_identity);
             rt.reload_config = std::move(next_cfg);
             rt.remote_rulesets.commit_reload(std::move(*staged_remote));
             if (rt.group_route_files || !rt.reload_config->selectors.empty()) rt.group_route_files = std::move(*files);
@@ -414,7 +415,7 @@ export namespace cli::run_detail {
         config::ReloadIdentities const& ids,
         std::string_view tun_live_identity,
         bool dns_messages_has_listeners) noexcept -> bool {
-        if (compact_reload_identity(ids.tun_live) != tun_live_identity) return false;
+        if (!compact_reload_identity_equals(ids.tun_live, tun_live_identity)) return false;
         if (running.inbounds.size() != requested.inbounds.size()) return false;
         if (running.defaults != requested.defaults) return false;
         if (running.default_http_client != requested.default_http_client) return false;

@@ -21,6 +21,13 @@ export namespace cli::run_detail {
         return out;
     }
 
+    [[nodiscard]] inline auto compact_reload_identity_equals(std::string_view raw, std::string_view compacted) noexcept -> bool {
+        if (raw.size() <= 4096) return raw == compacted;
+        auto digest = ::state::fingerprint(std::as_bytes(std::span(raw)));
+        return compacted.size() == 1 + digest.size() && compacted[0] == '\x01' &&
+            std::ranges::equal(std::as_bytes(std::span(compacted).subspan(1)), digest);
+    }
+
     inline auto compact_reload_identities(config::ReloadIdentities ids) -> config::ReloadIdentities {
         return {compact_reload_identity(ids.full), compact_reload_identity(ids.dns_policy),
                 compact_reload_identity(ids.process), compact_reload_identity(ids.tun_live)};

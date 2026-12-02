@@ -15,6 +15,7 @@ namespace rules {
                 .source_ip_bytes = in.source_ip_bytes,
                 .inbound = in.inbound,
                 .auth_user = in.auth_user,
+                .domain_absent = {in.domain_absent, false, false, false},
                 .protocol = in.protocol,
                 .source_uid = in.source_uid,
                 .process_path = in.process_path,

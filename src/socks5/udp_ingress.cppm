@@ -68,7 +68,6 @@ export namespace socks5 {
         bool input_pending_=false;
         bool allow_domains_=false, domain_pending_=false, allow_tunnels_=false;
         bool external_route_=false,route_pending_=false,inline_ip_route_=false;
-        std::unique_ptr<std::uint8_t[]> reply_bytes_;
         struct AliasRelay {
             UdpPeer alias, target;
             std::shared_ptr<void> lease;

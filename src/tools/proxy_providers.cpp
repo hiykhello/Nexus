@@ -333,10 +333,15 @@ namespace cli {
 
     auto ProxyProviderManager::prepare_candidate(std::string_view raw_kdl, std::string_view config_path,
         bool offline_fallback, bool persist) const -> std::expected<StagedReload, std::string> {
-        if (!raw_kdl.contains("proxy-providers") && !raw_kdl.contains("use")) {
-            StagedReload staged{};
-            staged.expanded_kdl.assign(raw_kdl);
-            return staged;
+        auto has_kdl_escape = [](std::string_view s) noexcept {
+            for (std::size_t i = s.find('\\'); i != std::string_view::npos && i + 1 < s.size(); i = s.find('\\', i + 1)) {
+                auto c = static_cast<unsigned char>(s[i + 1]);
+                if ((c == 'u' && i + 2 < s.size() && s[i + 2] == '{') || c <= ' ' || c >= 0x80) return true;
+            }
+            return false;
+        };
+        if (!raw_kdl.contains("proxy-providers") && !raw_kdl.contains("use") && !has_kdl_escape(raw_kdl)) {
+            StagedReload staged{}; staged.expanded_kdl.assign(raw_kdl); return staged;
         }
         auto manifest = config::parse_provider_manifest(raw_kdl);
         if (!manifest) return std::unexpected(manifest.error());

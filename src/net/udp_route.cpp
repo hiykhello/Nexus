@@ -1,5 +1,6 @@
 module net.udp_route;
 import std;
+import platform.ip_address;
 import rules;
 
 namespace net {
@@ -31,10 +32,8 @@ namespace net {
             return {reinterpret_cast<char const*>(target.address.data()),target.address.size()};
         }
         auto text(UdpEndpoint const& peer) -> std::string {
-            auto const& a=peer.address;
-            if (peer.family==4) return std::format("{}.{}.{}.{}",a[0],a[1],a[2],a[3]);
-            auto word=[&](std::size_t i) { return (static_cast<unsigned>(a[i])<<8)|a[i+1]; };
-            return std::format("{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}",word(0),word(2),word(4),word(6),word(8),word(10),word(12),word(14));
+            if (peer.family==4) return platform::format_ipv4(std::span(peer.address).first<4>());
+            return platform::format_ipv6(peer.address);
         }
         auto action(std::size_t selected) -> std::expected<void,UdpRouteError> {
             if (selected==0) return {};
@@ -93,7 +92,7 @@ namespace net {
         auto ip=text(target.kind!=UdpTargetKind::domain && mapped(literal) ? literal : candidate);
         std::optional<std::string_view> name;
         if (target.kind==UdpTargetKind::domain) name=domain(target);
-        rules::MatchInput input{.domain=name,.ip=ip,.port=target.port,.network=rules::Network::udp,.auth_user=auth_user,.source_interface=source_interface};
+        rules::MatchInput input{.domain=name,.ip=ip,.port=target.port,.network=rules::Network::udp,.auth_user=auth_user,.source_interface=source_interface,.domain_absent=(target.kind!=UdpTargetKind::domain)};
         if (!add_source(input,source)) return std::unexpected(UdpRouteError::invalid_target);
         auto selected=policy.match_with_rule(ingress.apply(input));
         if (!selected) return std::unexpected(UdpRouteError::policy_error);

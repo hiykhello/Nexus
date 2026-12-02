@@ -365,5 +365,21 @@ int main() {
     if(ordered.replay_deferred() || ordered.deferred_count() || ordered.deferred_bytes())return 99;
     ordered.close();
     if(auto error=lookahead_test(client.fd,*policy,wire))return error;
+    // Regression (HIGH #2): inline IP fast path must enforce negated-domain block rules on numeric IPs!
+    {
+        r::RuleSet not_ok{{{"not","",{{"domain-suffix","ok.test",{}}}}},2};
+        auto neg_policy=r::RouteProgram::compile_policy(std::array{r::ProgramRule{not_ok,{r::ProgramActionKind::route,1}}},0,2);
+        auto neg_assoc=s::UdpAssociation::create({1,{127,0,0,1},1234},{1,{},0});
+        if(!neg_policy || !neg_assoc) return 130;
+        s::UdpIngress neg_in(*neg_assoc,*neg_policy,true,true,{},nullptr,true);
+        neg_in.set_inline_ip_route(true);
+        auto neg_ep=neg_in.open({1,{127,0,0,1},0}); if(!neg_ep) return 131;
+        relay.sin_port=htons(neg_ep->port);
+        if(::sendto(client.fd,wire.data(),wire.size(),0,reinterpret_cast<sockaddr*>(&relay),sizeof(relay))!=static_cast<ssize_t>(wire.size())) return 132;
+        auto neg_step=neg_in.step();
+        if(!neg_step || !neg_step->input_error || *neg_step->input_error!=s::UdpDirectError{s::UdpRouteError::blocked} ||
+            neg_step->forwarded || ::recv(target.fd,bytes,sizeof(bytes),0)>=0) return 133;
+        neg_in.close();
+    }
     std::println("SOCKS UDP ingress forwards and filters real datagrams");
 }

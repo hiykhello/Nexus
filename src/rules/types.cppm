@@ -148,6 +148,8 @@ export namespace rules {
         std::optional<std::span<std::uint8_t const>> ip_bytes;
         // Multi-holder candidate executable paths (borrowed); matched if any path matches.
         std::optional<std::span<std::string const>> process_paths;
+        // True when the caller verified there is no explicit target domain (e.g., numeric IP).
+        bool domain_absent = false;
     };
 
     // Continued actions are returned to an I/O owner, which updates the input

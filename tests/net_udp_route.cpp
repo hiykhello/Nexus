@@ -54,4 +54,32 @@ int main() {
     if (!token || !auth.finish(*token,true) || !auth.accepts(allowed)) return 7;
     auth.close();
     if (auth.accepts(allowed) || auth.begin(allowed).error()!=n::UdpAuthorizationError::closed) return 8;
+    // Regression (HIGH #2): negated-domain block rule MUST block numeric IPv4/IPv6 UDP targets
+    // while still allowing matching domains.
+    r::RuleSet not_ok{{{"not","",{{"domain-suffix","ok.test",{}}}}},2};
+    auto neg_policy=r::RouteProgram::compile_policy(std::array{r::ProgramRule{not_ok,{r::ProgramActionKind::route,1}}},0,2);
+    if (!neg_policy) return 16;
+    n::UdpTarget num_v4{n::UdpTargetKind::ipv4,std::span(allowed.address).first(4),53};
+    n::UdpEndpoint v6_ep{6,{0x20,0x01,0x0d,0xb8,0,0,0,0,0,0,0,0,0,0,0,2},53};
+    n::UdpTarget num_v6{n::UdpTargetKind::ipv6,v6_ep.address,53};
+    if (n::udp_select(*neg_policy,num_v4,allowed).error()!=n::UdpRouteError::blocked ||
+        n::udp_select(*neg_policy,num_v6,v6_ep).error()!=n::UdpRouteError::blocked ||
+        !n::udp_select(*neg_policy,domain,allowed)) return 17;
+    // Regression (P2-M1): IPv6 load-balance distribution hashes canonical RFC 5952 compressed form
+    // (matching udp_ordered / corosio::ipv6_address::to_string).
+    auto lb_policy=r::RouteProgram::compile_policy(std::span<r::ProgramRule const>{},8,9);
+    if (!lb_policy) return 18;
+    auto dist=std::make_shared<r::OutboundDistribution>();
+    dist->physical_count=8;
+    dist->groups={{2,3,4,5,6,7}};
+    lb_policy->set_distribution(dist);
+    auto v6_sel=n::udp_select(*lb_policy,num_v6,v6_ep);
+    if (!v6_sel || v6_sel->outbound!=dist->choose(8,"2001:db8::2")) return 19;
+    n::UdpEndpoint v6_alt{6,{0x20,0x01,0x0d,0xb8,0,0,0,1,0,0,0,0,0,0,0,1},443};
+    n::UdpTarget num_v6_alt{n::UdpTargetKind::ipv6,v6_alt.address,443};
+    auto v6_alt_sel=n::udp_select(*lb_policy,num_v6_alt,v6_alt);
+    if (!v6_alt_sel || v6_alt_sel->outbound!=dist->choose(8,"2001:db8:0:1::1")) return 20;
+    n::UdpTarget mapped_t{n::UdpTargetKind::ipv6,mapped.address,53};
+    auto mapped_sel=n::udp_select(*lb_policy,mapped_t,mapped);
+    if (!mapped_sel || mapped_sel->outbound!=dist->choose(8,"::ffff:192.0.2.1")) return 21;
 }

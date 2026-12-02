@@ -71,5 +71,16 @@ int main() {
         !association->finish_send(prepared->token,true) || !association->accepts_reply(denied)) return 12;
     packet.address_length=3;
     if (s::udp_route(*direct,packet,denied).error()!=s::UdpRouteError::invalid_target) return 8;
+    // Negated-domain block rule must block numeric SOCKS5 IPv4/IPv6 targets while permitting ok.test.
+    r::RuleSet not_ok{{{"not","",{{"domain-suffix","ok.test",{}}}}},2};
+    auto neg_policy=r::RouteProgram::compile_policy(std::array{r::ProgramRule{not_ok,{r::ProgramActionKind::route,1}}},0,2);
+    if (!neg_policy) return 24;
+    s::UdpDatagram v4_pkt{}; v4_pkt.address_type=1; v4_pkt.address_length=4; v4_pkt.address={127,0,0,1}; v4_pkt.port=53;
+    s::UdpDatagram v6_pkt{}; v6_pkt.address_type=4; v6_pkt.address_length=16; v6_pkt.port=53;
+    std::array<std::uint8_t,16> v6_addr{0x20,0x01,0x0d,0xb8,0,0,0,0,0,0,0,0,0,0,0,2};
+    std::ranges::copy(v6_addr,v6_pkt.address.begin());
+    s::UdpPeer v6_peer{4,v6_addr,53};
+    if (s::udp_select(*neg_policy,v4_pkt,allowed).error()!=s::UdpRouteError::blocked ||
+        s::udp_select(*neg_policy,v6_pkt,v6_peer).error()!=s::UdpRouteError::blocked) return 25;
     std::println("SOCKS UDP domain and candidate routing passed");
 }
