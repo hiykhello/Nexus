@@ -57,7 +57,7 @@ export namespace relay {
         // The registry outlives context shutdown, which can destroy task frames.
         std::vector<Session*> sessions;
         std::shared_ptr<platform::network::Monitor const> network_monitor;
-        std::shared_ptr<TrafficRegistry> traffic;
+        std::shared_ptr<TrafficRegistry> traffic, parent_traffic;
         std::size_t traffic_slot_limit = 0;
         // A standalone server owns its generation; CLI listeners may borrow one.
         std::unique_ptr<SharedDnsGeneration> owned_dns_generation;

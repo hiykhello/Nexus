@@ -462,9 +462,18 @@ namespace relay {
 #endif
                 this->quota=parent.quota;
                 this->splice_pipes=parent.splice_pipes;
+                if (this->parent_traffic) {
+                    if (this->traffic) this->parent_traffic->detach_child(this->traffic.get());
+                    this->parent_traffic.reset();
+                }
                 this->traffic_slot_limit=parent.traffic_slot_limit;
-                this->traffic=(!share_parent_traffic && parent.traffic && count>1 && parent.traffic_slot_limit>0 && parent.traffic_slot_limit<=4096)
-                    ? std::make_shared<TrafficRegistry>(parent.traffic_slot_limit) : parent.traffic;
+                if (!share_parent_traffic && parent.traffic && count>1 && parent.traffic_slot_limit>0 && parent.traffic_slot_limit<=4096) {
+                    this->traffic=std::make_shared<TrafficRegistry>(parent.traffic_slot_limit);
+                    this->parent_traffic=parent.traffic;
+                    parent.traffic->attach_child(this->traffic);
+                } else {
+                    this->traffic=parent.traffic;
+                }
                 this->cached_route_version=0;
                 this->cached_route_snapshot.reset();
     }

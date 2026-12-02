@@ -17,6 +17,7 @@ import tls.ech_server;
 import tls.server_credential;
 import quic.cid_registry;
 import platform.udp_batch;
+import platform.worker_affinity;
 import socks5;
 import capy;
 import corosio;
@@ -49,7 +50,7 @@ namespace relay {
                            , std::move(shared_tickets)
 #endif
                            ) {
-                routing.inherit_routing(parent, idx, count, std::nullopt, true);
+                routing.inherit_routing(parent, idx, count);
                 hooks.listener = &listener; hooks.wake_ev = &wake->ev; listener.set_wake(&wake->ev);
             }
             auto post_wake() noexcept -> void {
@@ -390,7 +391,12 @@ namespace relay {
                 bound = res->port(); impl_->workers.push_back(std::move(w));
             }
             for (auto& w : impl_->workers) w->listener.start();
-            for (auto& w : impl_->workers) impl_->threads.emplace_back([this, ptr = w.get()] { impl_->pump_worker(*ptr); });
+            for (std::size_t i = 0; i < impl_->workers.size(); ++i) {
+                impl_->threads.emplace_back([this, ptr = impl_->workers[i].get(), i, n = impl_->workers.size()] {
+                    platform::apply_worker_affinity(i, n);
+                    impl_->pump_worker(*ptr);
+                });
+            }
         } catch (std::exception const& e) { stop(); return std::unexpected(e.what()); }
         catch (...) { stop(); return std::unexpected("TUIC worker startup failed"); }
         return bound;

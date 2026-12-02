@@ -4,10 +4,11 @@ import capy;
 import corosio;
 import tls.ech_server;
 import tls.server_credential;
+import platform.worker_affinity;
 import ngtcp2;
 namespace relay {
 auto Hysteria2Host::Worker::inherit(Server& routing,Server& parent,std::size_t index,std::size_t count,std::span<hysteria2::Password const> passwords,std::span<std::string const> names,config::Hysteria2Masquerade const& masquerade) -> Hysteria2Business {
-    routing.inherit_routing(parent,index,count,std::nullopt,true);return Hysteria2Business{routing,passwords,names,masquerade};
+    routing.inherit_routing(parent,index,count);return Hysteria2Business{routing,passwords,names,masquerade};
 }
 Hysteria2Host::Worker::Worker(Server& parent,std::size_t index,std::size_t count,std::span<hysteria2::Password const> passwords,std::span<std::string const> names,tls::ServerCredential const* credential,std::shared_ptr<tls::AtomicServerCredential> atomic_credential,hysteria2::TransportOptions options,config::Hysteria2Masquerade const& masquerade,std::shared_ptr<tls::EchServerKeys const> ech_keys)
     :hooks(inherit(routing,parent,index,count,passwords,names,masquerade)),listener(routing.executor_context(),hooks,credential,std::move(atomic_credential),options,std::move(ech_keys)) {
@@ -152,7 +153,8 @@ auto Hysteria2Host::start(corosio::endpoint local,unsigned count) -> std::expect
             bound=result->port();workers_.push_back(std::move(worker));
         }
         for(auto& worker:workers_)worker->listener.start();
-        for(auto& worker:workers_)threads_.emplace_back([this,ptr=worker.get()]{loop(*ptr);});
+        for(std::size_t i=0;i<workers_.size();++i)
+            threads_.emplace_back([this,ptr=workers_[i].get(),i,n=workers_.size()]{platform::apply_worker_affinity(i,n);loop(*ptr);});
     } catch(...) {auto error=std::current_exception();stop();return std::unexpected(Hysteria2HostFailure{error});}
     return bound;
 }

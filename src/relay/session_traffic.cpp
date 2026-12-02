@@ -451,7 +451,7 @@ namespace relay {
             return closed;
         }
         for (auto const& worker : workers) {
-            if (worker->traffic && worker->traffic != traffic)
+            if (worker->traffic && worker->traffic != traffic && worker->parent_traffic != traffic)
                 closed += worker->traffic->close_group_sessions(group_tag, outbound);
             worker->context.stop();
         }
@@ -463,7 +463,7 @@ namespace relay {
         auto status = traffic->request_close(id);
         if (status != TrafficCloseRequest::missing || workers.empty()) return status;
         for (auto const& worker : workers) {
-            if (!worker->traffic || worker->traffic == traffic) continue;
+            if (!worker->traffic || worker->traffic == traffic || worker->parent_traffic == traffic) continue;
             status = worker->traffic->request_close(id);
             if (status != TrafficCloseRequest::missing) return status;
         }
@@ -474,7 +474,7 @@ namespace relay {
         if (!traffic) return {};
         auto result = traffic->snapshot();
         for (auto const& worker : workers) {
-            if (!worker->traffic || worker->traffic == traffic) continue;
+            if (!worker->traffic || worker->traffic == traffic || worker->parent_traffic == traffic) continue;
             auto part = worker->traffic->snapshot();
             result.bytes.upload += part.bytes.upload;
             result.bytes.download += part.bytes.download;

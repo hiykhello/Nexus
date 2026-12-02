@@ -81,7 +81,10 @@ namespace relay {
     Server::Server(io::io_context& external_context) : owned_context(std::nullopt), context(external_context), shared_context(true), listener(std::in_place, external_context) {}
     Server::~Server() {
         publish_detour(false); detour_target.reset(); detour_enabled = false;
-        if(!listener || worker_stopped)return;
+        if(!listener || worker_stopped) {
+            if (parent_traffic) { if (traffic) parent_traffic->detach_child(traffic.get()); parent_traffic.reset(); }
+            return;
+        }
 #if defined(NEXUS_TEST_VLESS_ABANDON) || defined(NEXUS_TEST_SS_ABANDON) || defined(NEXUS_TEST_TUNNEL_PROFILE) || defined(NEXUS_TEST_DNS_OWNER) || defined(NEXUS_TEST_FAKEIP_ABANDON)
         // Exercise member destruction with suspended tasks in the test target.
         if (nexus_test_skip_server_stop()) return;
@@ -473,6 +476,7 @@ namespace relay {
 #endif
             state.dns->local_views.reset();
         }
+        if (state.parent_traffic) { if (state.traffic) state.parent_traffic->detach_child(state.traffic.get()); state.parent_traffic.reset(); }
         if (state.worker_context) state.worker_stopped = true;
     }
 
