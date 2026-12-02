@@ -2,6 +2,9 @@
 name = "protocols"
 version = "0.1.0"
 
+[build-dependencies]
+nexus-pgo-plugin = { path = "../mcpp/pgo-plugin", host-module = true }
+
 # Protocol codecs and transport adapters used by the proxy. The optional
 # encrypted transport is selected by its actual consumers.
 [dependencies]

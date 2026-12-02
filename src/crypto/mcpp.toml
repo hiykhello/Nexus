@@ -2,6 +2,9 @@
 name = "crypto"
 version = "0.1.0"
 
+[build-dependencies]
+nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+
 [dependencies]
 nexus.boringssl-crypto-source = { version = "=0.1.4", patches = ["../../3rdparty/patches/boringssl/mcpp-exact.patch"], embed = true }
 

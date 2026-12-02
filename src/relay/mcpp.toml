@@ -2,6 +2,9 @@
 name = "relay-runtime"
 version = "0.1.0"
 
+[build-dependencies]
+nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+
 # The proxy owns session and server lifetimes; codecs, policy and DNS models
 # belong to separate members and are shared with non-proxy consumers.
 [dependencies]

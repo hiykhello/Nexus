@@ -2,6 +2,9 @@
 name = "capy-corosio"
 version = "0.1.0"
 
+[build-dependencies]
+nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+
 [dependencies]
 # Single declaration of the patched Capy + Corosio pair for the entire repository.
 # Build both together with embed = true: Corosio consumes Capy's headers, and

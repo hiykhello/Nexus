@@ -2,6 +2,9 @@
 name = "dns-group-udp"
 version = "0.1.0"
 
+[build-dependencies]
+nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+
 # Compile-time adapters connect the shared cache to the SS UDP runtime.
 [dependencies]
 dns-group-core = { path = "../dns-shared" }

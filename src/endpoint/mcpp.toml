@@ -2,6 +2,9 @@
 name = "wireguard-endpoint"
 version = "0.1.0"
 
+[build-dependencies]
+nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+
 # Control-plane construction is separate from reusable protocol/packet cores.
 [dependencies]
 protocols = { path = "..", features = ["wireguard-tun"] }

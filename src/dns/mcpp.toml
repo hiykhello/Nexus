@@ -2,6 +2,9 @@
 name = "dns"
 version = "0.1.0"
 
+[build-dependencies]
+nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+
 # DNS models and query transport are independent of the proxy and can be
 # consumed by other network components.
 [dependencies]

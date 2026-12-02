@@ -2,6 +2,9 @@
 name = "tun"
 version = "0.1.0"
 
+[build-dependencies]
+nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+
 # Packet codecs, the userspace TCP/UDP stacks, and their TUN device adapters
 # share one transport lifecycle.
 [dependencies]

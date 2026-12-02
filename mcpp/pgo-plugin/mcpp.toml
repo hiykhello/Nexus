@@ -1,0 +1,11 @@
+[package]
+name = "nexus-pgo-plugin"
+version = "0.1.0"
+standard = "c++23"
+mcpp = ">=2026.11.21.1"
+
+[build]
+sources = ["src/pgo_plugin.cppm"]
+
+[targets.nexus-pgo-plugin]
+kind = "lib"

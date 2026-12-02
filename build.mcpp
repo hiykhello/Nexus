@@ -1,17 +1,10 @@
 import mcpp;
+import nexus.mplugin.pgo;
 import std;
 
 namespace fs = std::filesystem;
 
 namespace {
-
-auto normalize_slashes(std::string_view raw) -> std::string {
-    std::string out(raw);
-    for (char& c : out) {
-        if (c == '\\') c = '/';
-    }
-    return out;
-}
 
 auto strip_leading_v(std::string_view ver) -> std::string {
     if (!ver.empty() && (ver.front() == 'v' || ver.front() == 'V')) {
@@ -25,46 +18,6 @@ auto sanitize_rpm_or_arch_ver(std::string ver) -> std::string {
         if (c == '-') c = '.';
     }
     return ver;
-}
-
-auto configure_pgo() -> int {
-    mcpp::rerun_if_env_changed("NEXUS_PGO_GENERATE");
-    mcpp::rerun_if_env_changed("NEXUS_PGO_USE");
-
-    std::string_view gen = mcpp::env_or("NEXUS_PGO_GENERATE");
-    std::string_view use = mcpp::env_or("NEXUS_PGO_USE");
-    if (gen.empty() && use.empty()) return 0;
-
-    if (!gen.empty() && !use.empty()) {
-        std::println("nexus build.mcpp: NEXUS_PGO_GENERATE and NEXUS_PGO_USE are mutually exclusive");
-        return 1;
-    }
-
-    std::string_view cc = mcpp::compiler();
-    if (!cc.empty() && cc != "clang") {
-        mcpp::warning("NEXUS_PGO_* flags require a clang toolchain; skipping PGO instrumentation");
-        return 0;
-    }
-
-    if (!gen.empty()) {
-        std::string flag = "-fprofile-generate=" + normalize_slashes(gen);
-        mcpp::cxxflag(flag.c_str());
-        mcpp::cxxflag("-fprofile-update=atomic");
-        mcpp::cflag(flag.c_str());
-        mcpp::cflag("-fprofile-update=atomic");
-        mcpp::link_flag(flag.c_str());
-        return 0;
-    }
-
-    std::string flag = "-fprofile-use=" + normalize_slashes(use);
-    mcpp::cxxflag(flag.c_str());
-    mcpp::cxxflag("-Wno-profile-instr-out-of-date");
-    mcpp::cxxflag("-Wno-profile-instr-unprofiled");
-    mcpp::cflag(flag.c_str());
-    mcpp::cflag("-Wno-profile-instr-out-of-date");
-    mcpp::cflag("-Wno-profile-instr-unprofiled");
-    mcpp::link_flag(flag.c_str());
-    return 0;
 }
 
 void configure_linux_pack_formats() {
@@ -193,12 +146,42 @@ void configure_opt_in_checks() {
     a.submit();
 }
 
+void configure_named_runners() {
+    std::string_view host = mcpp::host();
+    if (host.find("windows") != std::string_view::npos) return;
+
+    std::string const root = mcpp::manifest_dir();
+    std::error_code ec;
+    fs::path const check_script = fs::path(root) / "scripts/check-source-lines.sh";
+    if (fs::is_regular_file(check_script, ec)) {
+        std::string const script_str = check_script.string();
+        mcpp::runner_spec lines;
+        lines.name = "check-lines";
+        lines.arg("bash").arg("-c").arg("cd \"$1\" && exec bash \"$2\"").arg("_")
+            .arg(root.c_str()).arg(script_str.c_str()).arg("{}");
+        lines.submit();
+    }
+
+    mcpp::runner_spec smoke;
+    smoke.name = "smoke";
+    smoke.arg("env").arg("{}").arg("version").arg("--json");
+    smoke.submit();
+
+    if (std::string_view(mcpp::target_os()) == "linux" && host.find("linux") != std::string_view::npos) {
+        mcpp::runner_spec ldd;
+        ldd.name = "ldd";
+        ldd.arg("ldd").arg("{}");
+        ldd.submit();
+    }
+}
+
 }  // namespace
 
 int main() {
-    if (int rc = configure_pgo(); rc != 0) return rc;
+    if (int rc = nexus::mplugin::pgo::apply({.link = true, .warn_non_clang = true}); rc != 0) return rc;
     configure_linux_pack_formats();
     check_embedded_dashboard_freshness();
     configure_opt_in_checks();
+    configure_named_runners();
     return 0;
 }

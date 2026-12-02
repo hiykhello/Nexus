@@ -2,5 +2,8 @@
 name = "utility"
 version = "0.1.0"
 
+[build-dependencies]
+nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+
 [build]
 sources = ["utility.cppm", "tls_fingerprint.cppm"]

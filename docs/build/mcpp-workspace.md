@@ -9,7 +9,7 @@ Nexus 使用 `mcpp`（`>= 2026.11.21.1`）多包工作区统一组织所有 C++2
   - `[profile.release]` / `[profile.size]`（默认发布档）：`opt = "z"`（`-Oz`）、`lto = true`、`strip = true`；官方发行构建进一步叠加两阶段 LLVM PGO（`scripts/build-core-pgo.sh` / `scripts/build-core-pgo.ps1` + `scripts/pgo-train-loopback.py`），同步兼顾极致二进制体积与热路径吞吐。
   - `[profile.speed]`：可选吞吐档（`opt = 3`, `lto = true`, `strip = true`）。
   - `[profile.ci]`：CI 回归构建档。
-- **工作区工程配置**：启用 `[build] target_budget = "24GiB"`、`[target.'cfg(...)'.build] sources` 跨平台源码路由、`[target.'cfg(not(os = "linux"))'.test]` 平台测试裁剪、`module :private;` 高频模块私有分片、`test-bins` 门控与 `[pack]` 发行资产打包。
+- **工作区工程配置**：启用 `[build] target_budget = "24GiB"`、`[workspace.profile.dev] bmi_cutoff = "ignore-locations"`、共享 PGO 构建插件 `mcpp/pgo-plugin/`（`nexus.mplugin.pgo`，`host-module = true`）、`[target.'cfg(...)'.build] sources` 跨平台源码路由、`[target.'cfg(not(os = "linux"))'.test]` 平台测试裁剪、`module :private;` 高频模块私有分片、隔离测试夹具包 `tests/fixtures/`（`nexus-fixtures`）与 `[pack]` 发行资产打包。
 
 ## 2. 发布 Profile 与跨平台构建入口
 
@@ -41,8 +41,9 @@ Nexus 使用 `mcpp`（`>= 2026.11.21.1`）多包工作区统一组织所有 C++2
 # 最小基础图构建与模块图校验
 MCPP_VERIFY_MODGRAPH=1 mcpp --offline --locked build --target x86_64-linux-gnu --strict
 
-# Linux 旗舰全功能构建（含单测二进制）
-mcpp --offline --locked build --target x86_64-linux-gnu --features profile-linux-uring,test-bins
+# Linux 旗舰全功能构建（生产产物与测试夹具二进制）
+mcpp --offline --locked build --target x86_64-linux-gnu --features profile-linux-uring nexus
+mcpp --offline --locked build --target x86_64-linux-gnu -p nexus-fixtures --features profile-linux-uring,test-bins
 
 # 运行核心单元与子包测试
 mcpp --offline --locked test --target x86_64-linux-gnu --strict
@@ -66,7 +67,7 @@ mcpp --offline --locked test -p tun-tests --target x86_64-linux-gnu --strict
 | 根包 `nexus`（`src/tools/`） | CLI（`nexus`）、Thin C ABI（`include/nexus/core_c_api.h`）与 HTTP/UDS 控制面 |
 | 基础叶子包（`containers` / `functional` / `utility` / `encoding`） | 固定容量容器、SBO 函数包装、安全擦除与编解码 |
 | 核心子包（`platform` / `crypto` / `protocols` / `policy` / `dns` / `dns-shared` / `tun` / `relay-runtime` / `udp-runtime` / `udp-shared` / `endpoint`） | 平台抽象、密码原语、各代理协议、路由程序、多视图 DNS 与 FakeIP、用户态 TUN、转发调度与 L3 端点 |
-| 常规测试包（`deps-tests` / `protocol-tests` / `dns-tests` / `tls-tests` / `http2-tests` / `tun-tests` / `ss-udp-tests` / `fakeip-tests`） | CPO/帧对齐/密码向量、协议编解码、DNS/FakeIP、TLS 1.3/1.2 与 OpenSSL/Go 互通、HTTP/2 预算、双栈 TUN 与 SS UDP |
+| 常规测试包（`nexus-fixtures` / `deps-tests` / `protocol-tests` / `dns-tests` / `tls-tests` / `http2-tests` / `tun-tests` / `ss-udp-tests` / `fakeip-tests`） | 独立测试夹具二进制、CPO/帧对齐/密码向量、协议编解码、DNS/FakeIP、TLS 1.3/1.2 与 OpenSSL/Go 互通、HTTP/2 预算、双栈 TUN 与 SS UDP |
 | 隔离故障注入图（`proxy-fault-tests` / `proxy-preload-tests` / `ss-udp-owner-fault-tests` / `uot-client-tests` / `chain-client-tests`） | 独立 feature 门控的启动异常回滚、会话抛异常、allocator 边界、`LD_PRELOAD` 系统调用故障、连接放弃析构顺序与 `--wrap` 链接期故障注入（`scripts/mcpp-link-faults.py`） |
 
 **测试图隔离纪律**：所有故障注入回调、`LD_PRELOAD` shim 与测试夹具单元均严格隔离在专用测试包或测试 feature 下，绝不编入生产构建图；网络测试驱动通过命令行参数、`NEXUS_TEST_BINARY` / `NEXUS_TEST_FIXTURE_DIR` 或 `MCPP_BIN_<NAME>` 显式接收匹配产物路径。增量模块重建由 `python3 tests/mcpp_module_incremental.py` 持续回归。

@@ -105,9 +105,9 @@ def compare_profile(family: str, nexus: dict, ref: dict, cert_comp_enabled: bool
 def find_dumper(explicit: Path | None) -> Path:
     if explicit:
         return explicit.resolve(strict=True)
-    candidates = sorted(REPO_ROOT.glob("target/**/bin/utls-dump"), key=lambda p: p.stat().st_mtime, reverse=True)
+    candidates = sorted(REPO_ROOT.glob("target/**/bin/**/utls-dump"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not candidates:
-        raise SystemExit("utls-dump not found under target/; run: mcpp run --features profile-linux-uring,test-bins utls-dump")
+        raise SystemExit("utls-dump not found under target/; run: mcpp run -p nexus-fixtures --features profile-linux-uring,test-bins utls-dump")
     return candidates[0]
 
 

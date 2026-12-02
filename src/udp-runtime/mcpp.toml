@@ -2,6 +2,9 @@
 name = "ss-udp-runtime"
 version = "0.1.0"
 
+[build-dependencies]
+nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+
 # The SS UDP listener owns its executor, DNS operations and cache lifetime.
 # Protocol codecs and the proxy's routing model remain in their own members.
 [dependencies]

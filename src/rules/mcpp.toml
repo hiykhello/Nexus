@@ -2,6 +2,9 @@
 name = "policy"
 version = "0.1.0"
 
+[build-dependencies]
+nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+
 # Configuration and rule-file parsing share the rule model and its Glaze
 # adapter; this member owns those modules independently of the proxy runtime.
 [dependencies]
