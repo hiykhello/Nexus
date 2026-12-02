@@ -27,11 +27,21 @@ export namespace cli::run_detail {
 
     inline std::atomic<int> wake_write_fd{-1};
     inline std::atomic<std::uint32_t> wake_write_inflight{0};
+    inline std::atomic<std::uint64_t> wake_seq{0};
     inline auto wake_pipe_mutex() noexcept -> std::mutex& {
         static std::mutex mu;
         return mu;
     }
+    inline auto wake_cv_mutex() noexcept -> std::mutex& {
+        static std::mutex mu;
+        return mu;
+    }
+    inline auto wake_cv() noexcept -> std::condition_variable& {
+        static std::condition_variable cv;
+        return cv;
+    }
     inline auto notify_proxy_wakeup() noexcept -> void {
+        wake_seq.fetch_add(1, std::memory_order_release);
 #if !defined(_WIN32)
         int const saved_errno = errno;
         wake_write_inflight.fetch_add(1, std::memory_order_seq_cst);
@@ -40,6 +50,13 @@ export namespace cli::run_detail {
         wake_write_inflight.fetch_sub(1, std::memory_order_seq_cst);
         errno = saved_errno;
 #endif
+    }
+    inline auto notify_proxy_control_wakeup() noexcept -> void {
+        notify_proxy_wakeup();
+        {
+            std::lock_guard lock(wake_cv_mutex());
+        }
+        wake_cv().notify_all();
     }
 
     inline std::atomic<bool> stopped{false};
@@ -50,6 +67,20 @@ export namespace cli::run_detail {
 
     inline std::atomic<bool> traffic_requested{false};
     extern "C" inline auto handle_traffic(int) -> void { traffic_requested.store(true, std::memory_order_relaxed); notify_proxy_wakeup(); }
+
+    inline auto wait_proxy_wakeup(std::chrono::milliseconds wait) noexcept -> void {
+        if (wait <= std::chrono::milliseconds::zero()) return;
+        auto const observed = wake_seq.load(std::memory_order_acquire);
+        auto has_event = [&]() noexcept {
+            return stopped.load(std::memory_order_relaxed) ||
+                   reload_requested.load(std::memory_order_relaxed) ||
+                   traffic_requested.load(std::memory_order_relaxed) ||
+                   wake_seq.load(std::memory_order_acquire) != observed;
+        };
+        if (has_event()) return;
+        std::unique_lock lock(wake_cv_mutex());
+        (void)wake_cv().wait_for(lock, wait, has_event);
+    }
 
     class SignalGuard {
         using Handler = void (*)(int);

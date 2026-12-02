@@ -55,7 +55,11 @@ export namespace cli::run_detail {
             auto st = state_;
             auto finish = [st, idx]() noexcept {
                 st->watchers[idx].in_flight = false;
-                if (st->detached.load(std::memory_order_acquire)) st->watchers[idx].desc.reset();
+                if (st->detached.load(std::memory_order_acquire)) {
+                    st->watchers[idx].desc.reset();
+                    if (st->io && std::ranges::none_of(st->watchers, [](auto const& x) { return x.in_flight; }))
+                        st->io->stop();
+                }
             };
             try {
                 capy::run_async(io_->get_executor(),
@@ -142,7 +146,7 @@ export namespace cli::run_detail {
                 return;
             }
 #endif
-            std::this_thread::sleep_for(std::min(wait, std::chrono::milliseconds(20)));
+            wait_proxy_wakeup(wait);
         }
 
         auto detach() noexcept -> void {
@@ -165,11 +169,32 @@ export namespace cli::run_detail {
             if (st) {
                 for (auto& w : st->watchers) if (w.desc) w.desc->close();
                 if (io_) {
-                    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
-                    while (std::ranges::any_of(st->watchers, [](auto const& w) { return w.in_flight; }) &&
-                           std::chrono::steady_clock::now() < deadline) {
-                        io_->restart();
-                        if (!io_->poll()) (void)io_->run_for(std::chrono::milliseconds(5));
+                    auto any_in_flight = [&] {
+                        return std::ranges::any_of(st->watchers, [](auto const& w) { return w.in_flight; });
+                    };
+                    io_->restart();
+                    (void)io_->poll();
+                    if (any_in_flight()) {
+                        try {
+                            auto timed_out = std::make_shared<std::atomic_bool>(false);
+                            std::weak_ptr<SharedState> weak_st = st;
+                            std::stop_source timer_stop;
+                            auto guard = [](std::weak_ptr<SharedState> wst, std::shared_ptr<std::atomic_bool> to) -> capy::task<> {
+                                auto [ec] = co_await corosio::delay(std::chrono::milliseconds(200));
+                                if (!ec) {
+                                    to->store(true, std::memory_order_release);
+                                    if (auto locked = wst.lock(); locked && locked->io) locked->io->stop();
+                                }
+                            };
+                            capy::run_async(io_->get_executor(), timer_stop.get_token())(guard(weak_st, timed_out));
+                            while (any_in_flight() && !timed_out->load(std::memory_order_acquire)) {
+                                io_->restart();
+                                if (!io_->run()) break;
+                            }
+                            timer_stop.request_stop();
+                            io_->restart();
+                            (void)io_->poll();
+                        } catch (...) {}
                     }
                 }
                 for (auto& w : st->watchers) {

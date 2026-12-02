@@ -59,8 +59,8 @@ export import cli.proxy_control;
 export import cli.proxy_http_control;
 
 export namespace cli {
-    inline auto request_proxy_stop() noexcept -> void { run_detail::stopped.store(true, std::memory_order_relaxed); run_detail::notify_proxy_wakeup(); }
-    inline auto request_proxy_reload() noexcept -> void { run_detail::reload_requested.store(true, std::memory_order_relaxed); run_detail::notify_proxy_wakeup(); }
+    inline auto request_proxy_stop() noexcept -> void { run_detail::stopped.store(true, std::memory_order_relaxed); run_detail::notify_proxy_control_wakeup(); }
+    inline auto request_proxy_reload() noexcept -> void { run_detail::reload_requested.store(true, std::memory_order_relaxed); run_detail::notify_proxy_control_wakeup(); }
     inline auto reset_proxy_signals() noexcept -> void { run_detail::stopped.store(false, std::memory_order_relaxed); run_detail::reload_requested.store(false, std::memory_order_relaxed); run_detail::traffic_requested.store(false, std::memory_order_relaxed); }
 }
 
@@ -83,7 +83,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     std::optional<config::Config> reload_config; std::string reload_identity, reload_source, outbound_secrets_id;
     ListenerReload listener_reload; TunLiveReload tun_live_reload; AdHocOutboundProber outbound_prober;
     std::shared_ptr<relay::RouteSnapshots> route_snapshots;
-    std::shared_ptr<dns::ReverseCache> reverse_cache; RemoteRulesetManager remote_rulesets; LocalRulesetWatcher local_rulesets{std::chrono::milliseconds(200), std::chrono::milliseconds(1000), &notify_proxy_wakeup}; cli::ProxyProviderManager proxy_providers; std::optional<cli::ProxyProviderManager::StagedReload> initial_providers;
+    std::shared_ptr<dns::ReverseCache> reverse_cache; RemoteRulesetManager remote_rulesets; LocalRulesetWatcher local_rulesets{std::chrono::milliseconds(200), std::chrono::milliseconds(1000), &notify_proxy_control_wakeup}; cli::ProxyProviderManager proxy_providers; std::optional<cli::ProxyProviderManager::StagedReload> initial_providers;
     std::optional<OutboundGroupHealth> group_health; std::optional<cli::RouteFiles> group_route_files;
     std::string_view reload_unavailable="no traffic rule files configured"; cli::DnsMessageRuntime dns_messages(logs);
     cli::LocalControl control; control_api::HttpControlServer http_control;
@@ -129,7 +129,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             !control_socket.empty() || control_http_config || observe_neighbors ||
             config->ordered_tcp.has_value() || config->dns.has_value() || !config->selectors.empty())
             network=std::make_shared<::platform::network::Monitor>(observe_neighbors);
-        if (!config->selectors.empty() || listener_reload.tcp_admission) group_hooks=std::make_shared<relay::GroupRuntimeHooks>(&notify_proxy_wakeup);
+        if (!config->selectors.empty() || listener_reload.tcp_admission) group_hooks=std::make_shared<relay::GroupRuntimeHooks>(&notify_proxy_control_wakeup);
         need_interrupt_traffic = config->defaults.find_process || std::ranges::any_of(config->selectors,
             [](auto const& g) { return g.interrupt_exist_connections; });
         if (config->direct_network) {

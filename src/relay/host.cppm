@@ -39,6 +39,9 @@ export namespace relay {
         std::vector<HostService> services_;
         std::size_t started_=0;
         bool sealed_=false,active_=false;
+        std::mutex drain_mu_;
+        std::condition_variable drain_cv_;
+        std::uint64_t drain_seq_=0;
     public:
         Host()=default;
         Host(Host const&)=delete;
@@ -103,16 +106,33 @@ export namespace relay {
             for (auto& service : services_) if (service.poll) service.poll(wait_per_service);
         }
 
+        auto notify_drain() noexcept -> void {
+            {
+                std::lock_guard lock(drain_mu_);
+                ++drain_seq_;
+            }
+            drain_cv_.notify_all();
+        }
+
         auto drain(std::chrono::milliseconds grace) -> void {
             if (!active_ || grace<=std::chrono::milliseconds::zero()) return;
             for (auto& service : services_) if (service.begin_drain) service.begin_drain();
             auto deadline=std::chrono::steady_clock::now()+grace;
+            auto step=std::chrono::milliseconds(1);
             for (;;) {
+                std::uint64_t seq=0;
+                {
+                    std::lock_guard lock(drain_mu_);
+                    seq=drain_seq_;
+                }
                 bool complete=true;
                 for (auto& service : services_)
                     if (service.poll_drain) complete&=service.poll_drain();
-                if (complete || std::chrono::steady_clock::now()>=deadline) return;
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                auto now=std::chrono::steady_clock::now();
+                if (complete || now>=deadline) return;
+                std::unique_lock lock(drain_mu_);
+                (void)drain_cv_.wait_until(lock,std::min(deadline,now+step),[&] { return drain_seq_!=seq; });
+                step=std::min(step*2,std::chrono::milliseconds(5));
             }
         }
 

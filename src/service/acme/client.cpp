@@ -170,7 +170,8 @@ namespace acme {
     }
 
     auto ensure_certificate(AcmeConfig const& cfg, CertificateStore& store, EcAccountKey const& key,
-                            HttpExchangeFn http, ChallengeHooks const& hooks, std::int64_t now_epoch)
+                            HttpExchangeFn http, ChallengeHooks const& hooks, std::int64_t now_epoch,
+                            std::stop_token stop)
         -> std::expected<bool, std::string> {
         if (cfg.domains.empty() || cfg.directory_url.empty()) return std::unexpected("invalid ACME config");
         if (!store.needs_renewal(now_epoch, cfg.renew_before_seconds)) return false;
@@ -230,7 +231,11 @@ namespace acme {
         std::uint32_t backoff_ms = cfg.poll_initial_backoff_ms;
         std::uint32_t const max_attempts = std::max<std::uint32_t>(cfg.max_poll_attempts, 1u);
 
+        std::mutex backoff_mu;
+        std::condition_variable_any backoff_cv;
+
         for (std::uint32_t attempt = 0; attempt < max_attempts; ++attempt) {
+            if (stop.stop_requested()) return std::unexpected("ACME order poll canceled");
             auto poll = post_jws(key, order->url, {}, *kid, *dir, nonce, http);
             if (!poll || poll->status >= 300) return std::unexpected("ACME order poll failed");
             auto parsed = parse_json<OrderWire>(poll->body);
@@ -265,7 +270,11 @@ namespace acme {
             if (backoff_ms > 0) {
                 auto rem_ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now_tp).count();
                 auto wait_ms = static_cast<std::uint32_t>(std::min<std::int64_t>(backoff_ms, std::max<std::int64_t>(rem_ms, 0)));
-                if (wait_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
+                if (wait_ms > 0) {
+                    std::unique_lock lk(backoff_mu);
+                    if (backoff_cv.wait_for(lk, stop, std::chrono::milliseconds(wait_ms), [&] { return stop.stop_requested(); }))
+                        return std::unexpected("ACME order poll canceled");
+                }
                 if (cfg.poll_max_backoff_ms > 0) {
                     backoff_ms = (backoff_ms <= cfg.poll_max_backoff_ms / 2u)
                         ? backoff_ms * 2u : cfg.poll_max_backoff_ms;

@@ -17,6 +17,7 @@ export namespace acme {
                                     std::span<std::string const> domains, std::string& nonce, HttpExchangeFn http)
         -> std::expected<AcmeOrder, std::string>;
     [[nodiscard]] auto ensure_certificate(AcmeConfig const& cfg, CertificateStore& store, EcAccountKey const& key,
-                                          HttpExchangeFn http, ChallengeHooks const& hooks, std::int64_t now_epoch)
+                                          HttpExchangeFn http, ChallengeHooks const& hooks, std::int64_t now_epoch,
+                                          std::stop_token stop = {})
         -> std::expected<bool, std::string>;
 }

@@ -51,6 +51,7 @@ export namespace relay::detail {
 
 export namespace relay::udp_runtime {
     namespace udp_io=shadowsocks::detail::udp_io;
+    namespace udp_capy=shadowsocks::detail::udp_capy;
     auto udp_dns_config(config::Config const& config) -> relay::DnsRouting {
         relay::DnsRouting result;
         if (config.dns) {
@@ -215,6 +216,30 @@ export namespace relay::udp_runtime {
                 }
             }
         }
+        auto run_timed(std::chrono::milliseconds wait) -> void {
+            context_.restart();
+            if (wait <= std::chrono::milliseconds::zero()) { (void)context_.poll(); return; }
+            auto deadline = std::chrono::steady_clock::now() + wait;
+            udp_capy::async_event wake_ev;
+            bool armed = true, done = false;
+            auto timer = [](udp_io::io_context& ctx, udp_capy::async_event& ev,
+                            std::chrono::steady_clock::time_point dl, bool const& armed_ref) -> udp_capy::task<> {
+                (void)co_await udp_io::timeout(ev.wait(), dl);
+                if (armed_ref) ctx.stop();
+            };
+            udp_capy::run_async(context_.get_executor(),
+                [&]() noexcept { done = true; },
+                [&](std::exception_ptr) noexcept { done = true; })(timer(context_, wake_ev, deadline, armed));
+            (void)context_.run();
+            armed = false;
+            if (!done) {
+                wake_ev.set();
+                context_.restart();
+                while (!done) {
+                    if (!context_.poll()) (void)context_.run_one();
+                }
+            }
+        }
     public:
         BasicUdpInbounds() : owned_context_(new udp_io::io_context(udp_io::make_io_context(udp_io::should_use_uring()))),context_(*owned_context_) {}
         // The borrowed context and its owners must outlive stop() and this
@@ -323,9 +348,7 @@ export namespace relay::udp_runtime {
         }
         auto poll(std::chrono::milliseconds wait) -> void {
             if (listeners_.empty() && dynamic_active_.empty() && dynamic_bases_.empty()) return;
-            context_.restart();
-            if (wait <= std::chrono::milliseconds::zero()) (void)context_.poll();
-            else (void)context_.run_for(wait);
+            run_timed(wait);
             sync_dynamic_users();
             dns_tls_maintenance_.poll(context_);
         }
@@ -356,7 +379,14 @@ export namespace relay::udp_runtime {
             };
             if (!listeners_.empty() || !dynamic_active_.empty() || !retired_dynamic_.empty() || !setup_.drained()) {
                 while (!all_drained()) {
-                    context_.restart(); (void)context_.run_for(std::chrono::milliseconds(20));
+                    try {
+                        if (owned_context_) {
+                            context_.restart();
+                            if (!context_.run() && !all_drained()) run_timed(std::chrono::milliseconds(5));
+                        } else {
+                            run_timed(std::chrono::milliseconds(20));
+                        }
+                    } catch (...) { break; }
                 }
             }
             dynamic_active_.clear();

@@ -138,15 +138,19 @@ static auto fetch_once(int argc,char** argv,WatchState* watch=nullptr) -> int {
         std::stop_source stop;
         context.restart();
         result=std::unexpected("HTTPS operation did not complete");
+        WatchSignalArm sig_arm(context, stop, watch ? watch->wake_fd : -1);
         capy::run_async(context.get_executor(),stop.get_token(),[&](auto value) noexcept {
             if (value) result=fetch::Response{*value,std::move(data)};
             else result=std::unexpected(std::move(value.error()));
             done=true;
-        },[&](std::exception_ptr) noexcept {done=true;})(std::move(operation));
+            sig_arm.disarm();
+            context.stop();
+        },[&](std::exception_ptr) noexcept {done=true; sig_arm.disarm(); context.stop();})(std::move(operation));
+        if(watch && interrupted) stop.request_stop();
         while(!done) {
             if(watch && interrupted) stop.request_stop();
             if(context.stopped()) context.restart();
-            context.run_for(std::chrono::milliseconds(10));
+            if(!context.run() && !context.stopped()) break;
         }
     };
     bool used_alternative=false;
@@ -290,17 +294,10 @@ auto nexus_rule_watch(int argc,char** argv) -> int {
     Signals signals;
     if(!signals.installed()) {std::cerr << "cannot install rule watch signal handlers\n";return 1;}
     WatchState watch;
+    watch.wake_fd = signals.wake_fd();
     while(!interrupted) {
         if(fetch_once(argc-1,argv+1,&watch)==2)return 2;
-        auto next=Clock::now()+std::chrono::milliseconds(ms);
-        while(!interrupted && Clock::now()<next) {
-            auto slice=std::min(next,Clock::now()+50ms);
-            if (watch.client) {
-                auto& context=watch.client->executor();
-                if (!context.stopped()) (void)context.run_until(slice);
-            }
-            if (!interrupted) std::this_thread::sleep_until(slice);
-        }
+        wait_watch_interval(watch, Clock::now()+std::chrono::milliseconds(ms));
     }
     return 0;
 }
@@ -313,7 +310,7 @@ namespace {
         while (!done) {
             if (external_stop.stop_requested()) stop.request_stop();
             if (context.stopped()) context.restart();
-            context.run_for(std::chrono::milliseconds(10));
+            if (!context.run() && !context.stopped()) break;
         }
     }
 
@@ -374,7 +371,8 @@ namespace {
             if (value) result=fetch::Response{*value,std::move(body)};
             else result=std::unexpected(std::move(value.error()));
             done=true;
-        },[&](std::exception_ptr) noexcept { done=true; })(std::move(op));
+            context.stop();
+        },[&](std::exception_ptr) noexcept { done=true; context.stop(); })(std::move(op));
         run_with_stop(context, stop, external_stop, done);
         if (external_stop.stop_requested()) return std::unexpected("HTTPS remote rule-set fetch canceled");
         if (!result) {
@@ -462,7 +460,8 @@ namespace {
             if (value) result = fetch::Response{*value, std::move(body)};
             else result = std::unexpected(std::move(value.error()));
             done = true;
-        }, [&](std::exception_ptr) noexcept { done = true; })(std::move(op));
+            context.stop();
+        }, [&](std::exception_ptr) noexcept { done = true; context.stop(); })(std::move(op));
         run_with_stop(context, stop, external_stop, done);
         if (external_stop.stop_requested()) return std::unexpected("HTTPS proxy-provider fetch canceled");
         if (!result) {

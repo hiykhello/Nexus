@@ -122,17 +122,28 @@ namespace cli {
                 corosio::io_context io;
                 std::expected<relay::tor::ControlReply, std::string> out =
                     std::unexpected("tor control: exchange did not complete");
-                bool done = false;
                 std::stop_source cancel;
+                auto timed_exchange = [&]() -> capy::task<std::expected<relay::tor::ControlReply, std::string>> {
+                    capy::async_event done_ev;
+                    std::expected<relay::tor::ControlReply, std::string> res =
+                        std::unexpected("tor control: exchange timed out");
+                    auto watchdog = [&]() -> capy::task<capy::results<>> {
+                        auto [ec] = co_await corosio::timeout(done_ev.wait(), Clock::now() + std::chrono::seconds(3));
+                        if (ec && capy::is_timeout(ec)) cancel.request_stop();
+                        co_return capy::results<>{};
+                    };
+                    auto work = [&]() -> capy::task<capy::results<>> {
+                        struct Signal { capy::async_event& ev; ~Signal() { ev.set(); } } sig{done_ev};
+                        res = co_await control_exchange_coro(io, config, command);
+                        co_return capy::results<>{};
+                    };
+                    (void)co_await capy::when_all(watchdog(), work());
+                    co_return res;
+                };
                 capy::run_async(io.get_executor(), cancel.get_token(),
-                    [&](auto res) noexcept { out = std::move(res); done = true; },
-                    [&](std::exception_ptr) noexcept { done = true; })(control_exchange_coro(io, config, command));
-                io.run_for(std::chrono::seconds(3));
-                if (!done) {
-                    cancel.request_stop();
-                    io.restart();
-                    io.run_for(std::chrono::seconds(1));
-                }
+                    [&](auto res) noexcept { out = std::move(res); },
+                    [](std::exception_ptr) noexcept {})(timed_exchange());
+                io.run();
                 return out;
             }
         };

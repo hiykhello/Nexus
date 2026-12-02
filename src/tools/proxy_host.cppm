@@ -244,7 +244,7 @@ export namespace cli::run_detail {
             }
             if (!polled) {
                 if (control_wake) control_wake->wait_idle(wait);
-                else std::this_thread::sleep_for(wait);
+                else wait_proxy_wakeup(wait);
             }
         }
 

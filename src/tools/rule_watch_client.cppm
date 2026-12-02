@@ -2,9 +2,16 @@
 module;
 #include <csignal>
 #include <sys/stat.h>
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
+#endif
 
 export module cli.rule_watch_client;
 import std;
+import capy;
+import corosio;
 import cli.dns_transports;
 import cli.route_files;
 import cli.rule_fetch_alternative;
@@ -14,17 +21,52 @@ import state.core;
 
 export namespace cli::rule_fetch_detail {
     inline volatile std::sig_atomic_t interrupted = 0;
-    extern "C" inline void stop_rule_watch(int) { interrupted = 1; }
+    inline std::atomic<int> watch_wake_wr{-1};
+    extern "C" inline void stop_rule_watch(int) {
+        interrupted = 1;
+#if !defined(_WIN32)
+        int fd = watch_wake_wr.load(std::memory_order_relaxed);
+        if (fd >= 0) { char b = 1; (void)::write(fd, &b, 1); }
+#endif
+    }
 
     struct Signals {
         using Handler = void (*)(int);
-        Handler interrupt = std::signal(SIGINT, stop_rule_watch);
-        Handler terminate = std::signal(SIGTERM, stop_rule_watch);
+        int rd_ = -1, wr_ = -1;
+        Handler interrupt = SIG_ERR;
+        Handler terminate = SIG_ERR;
+        Signals() noexcept {
+#if !defined(_WIN32)
+            int fds[2]{-1, -1};
+#if defined(__linux__)
+            if (::pipe2(fds, O_NONBLOCK | O_CLOEXEC) == 0) {
+#else
+            if (::pipe(fds) == 0) {
+                for (int fd : fds) {
+                    int fl = ::fcntl(fd, F_GETFL, 0);
+                    if (fl >= 0) (void)::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+                    (void)::fcntl(fd, F_SETFD, FD_CLOEXEC);
+                }
+#endif
+                rd_ = fds[0];
+                wr_ = fds[1];
+                watch_wake_wr.store(wr_, std::memory_order_release);
+            }
+#endif
+            interrupt = std::signal(SIGINT, stop_rule_watch);
+            terminate = std::signal(SIGTERM, stop_rule_watch);
+        }
         ~Signals() {
             if (interrupt != SIG_ERR) std::signal(SIGINT, interrupt);
             if (terminate != SIG_ERR) std::signal(SIGTERM, terminate);
+            watch_wake_wr.store(-1, std::memory_order_release);
+#if !defined(_WIN32)
+            if (wr_ >= 0) ::close(wr_);
+            if (rd_ >= 0) ::close(rd_);
+#endif
         }
         auto installed() const noexcept -> bool { return interrupt != SIG_ERR && terminate != SIG_ERR; }
+        auto wake_fd() const noexcept -> int { return rd_; }
     };
 
     using FileIdentity = std::tuple<dev_t, ino_t, off_t, time_t, long, time_t, long>;
@@ -36,7 +78,115 @@ export namespace cli::rule_fetch_detail {
         std::optional<PublishedValidator> validator;
         std::optional<WatchDependencies> dependencies;
         std::unique_ptr<http::NamedHttpClient> client;
+        int wake_fd = -1;
     };
+
+    struct WatchSignalArm {
+#if !defined(_WIN32)
+        corosio::io_context* ctx_ = nullptr;
+        std::optional<corosio::posix_stream_descriptor> desc_;
+        bool active_ = false;
+        WatchSignalArm(corosio::io_context& ctx, std::stop_source& stop, int wake_fd) : ctx_(&ctx) {
+            if (wake_fd < 0) return;
+            int dup_fd = ::fcntl(wake_fd, F_DUPFD_CLOEXEC, 0);
+            if (dup_fd < 0) return;
+            int fl = ::fcntl(dup_fd, F_GETFL, 0);
+            if (fl >= 0) (void)::fcntl(dup_fd, F_SETFL, fl | O_NONBLOCK);
+            desc_.emplace(ctx);
+            if (desc_->assign(dup_fd)) { ::close(dup_fd); desc_.reset(); return; }
+            active_ = true;
+            auto waiter = [](corosio::posix_stream_descriptor& d, std::stop_source& s) -> capy::task<> {
+                (void)co_await d.wait(corosio::wait_type::read);
+                if (interrupted) s.request_stop();
+            };
+            capy::run_async(ctx.get_executor(),
+                [this]() noexcept { active_ = false; },
+                [this](std::exception_ptr) noexcept { active_ = false; })(waiter(*desc_, stop));
+        }
+        auto disarm() noexcept -> void {
+            if (desc_) desc_->close();
+        }
+        ~WatchSignalArm() {
+            disarm();
+            while (active_ && ctx_) {
+                if (ctx_->stopped()) ctx_->restart();
+                if (!ctx_->poll() && !ctx_->run_one()) break;
+            }
+            desc_.reset();
+        }
+#else
+        WatchSignalArm(corosio::io_context&, std::stop_source&, int) noexcept {}
+        auto disarm() noexcept -> void {}
+#endif
+    };
+
+    inline auto wait_watch_interval(WatchState& watch, std::chrono::steady_clock::time_point next) -> void {
+        if (interrupted || std::chrono::steady_clock::now() >= next) return;
+#if !defined(_WIN32)
+        if (watch.client && watch.wake_fd >= 0) {
+            int dup_fd = ::fcntl(watch.wake_fd, F_DUPFD_CLOEXEC, 0);
+            if (dup_fd >= 0) {
+                int fl = ::fcntl(dup_fd, F_GETFL, 0);
+                if (fl >= 0) (void)::fcntl(dup_fd, F_SETFL, fl | O_NONBLOCK);
+                auto& ctx = watch.client->executor();
+                corosio::posix_stream_descriptor desc(ctx);
+                if (!desc.assign(dup_fd)) {
+                    bool done = false;
+                    auto waiter = [](corosio::posix_stream_descriptor& d,
+                                     std::chrono::steady_clock::time_point dl) -> capy::task<> {
+                        (void)co_await corosio::timeout(d.wait(corosio::wait_type::read), dl);
+                    };
+                    ctx.restart();
+                    capy::run_async(ctx.get_executor(),
+                        [&]() noexcept { done = true; ctx.stop(); },
+                        [&](std::exception_ptr) noexcept { done = true; ctx.stop(); })(waiter(desc, next));
+                    while (!done) {
+                        if (ctx.stopped()) ctx.restart();
+                        if (!ctx.run() && !ctx.stopped()) break;
+                    }
+                    return;
+                }
+                ::close(dup_fd);
+            }
+        }
+        while (!interrupted) {
+            auto now = std::chrono::steady_clock::now();
+            if (now >= next) break;
+            auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(next - now).count();
+            int ms = static_cast<int>(std::clamp<long long>(rem, 1, 60000));
+            if (watch.wake_fd >= 0) {
+                pollfd pfd{watch.wake_fd, POLLIN, 0};
+                (void)::poll(&pfd, 1, ms);
+            } else {
+                std::mutex mu;
+                std::condition_variable cv;
+                std::unique_lock lk(mu);
+                (void)cv.wait_until(lk, next, [] { return interrupted != 0; });
+            }
+        }
+#else
+        if (watch.client) {
+            auto& ctx = watch.client->executor();
+            bool done = false;
+            auto waiter = [](std::chrono::steady_clock::time_point dl) -> capy::task<> {
+                (void)co_await corosio::delay(dl);
+            };
+            ctx.restart();
+            capy::run_async(ctx.get_executor(),
+                [&]() noexcept { done = true; ctx.stop(); },
+                [&](std::exception_ptr) noexcept { done = true; ctx.stop(); })(waiter(next));
+            while (!done) {
+                if (ctx.stopped()) ctx.restart();
+                if (!ctx.run() && !ctx.stopped()) break;
+            }
+            return;
+        }
+        std::mutex mu;
+        std::condition_variable cv;
+        std::unique_lock lk(mu);
+        (void)cv.wait_until(lk, next, [] { return interrupted != 0; });
+#endif
+    }
 
     inline auto watch_dependencies(config::Config const& config, std::string_view name)
         -> std::optional<WatchDependencies> {
