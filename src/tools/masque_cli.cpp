@@ -12,8 +12,21 @@ import tls.profiles;
 import cli.cert_reloader;
 import logging.cli;
 import dns.local_config;
+import capy;
 import corosio;
 namespace cli::masque_enabled {
+    auto Runtime::Worker::post_wake() noexcept -> void {
+        std::lock_guard lock(wake->mu);
+        if(!wake->open || wake->pending.exchange(true,std::memory_order_acq_rel)) return;
+        try {
+            capy::run_async(routing.executor_context().get_executor(),[] {},[](std::exception_ptr) noexcept {})(
+                [](std::shared_ptr<WakeState> st) -> capy::task<> {
+                    st->pending.exchange(false,std::memory_order_acq_rel);st->ev.set();co_return;
+                }(wake));
+        } catch(...) {wake->pending.store(false,std::memory_order_release);}
+    }
+    auto Runtime::Worker::close_wake() noexcept -> void {std::lock_guard lock(wake->mu);wake->open=false;}
+    Runtime::Worker::~Worker() {close_wake();listener.set_wake(nullptr);}
     auto Runtime::configure(std::size_t index,config::InboundConfig const& entry,
         std::shared_ptr<void> const& acme_credential,cli::CertReloaderHub* cert_reloaders,logging::Runtime const* logs) -> std::expected<void,std::string> {
         if(!entry.masque)return {};
@@ -63,39 +76,81 @@ namespace cli::masque_enabled {
     }
     auto Runtime::loop(Profile& profile,Worker& worker) noexcept -> void {
         auto& context=worker.routing.executor_context();
-        try {
+        bool maint_done=false;
+        auto maintain=[&]() -> capy::task<> {
+            using Clock=std::chrono::steady_clock;
+            auto next_housekeeping=Clock::now();
             while(!profile.stopped.load(std::memory_order_acquire)) {
-                worker.accounting.transfer_pending_probes(worker.routing);
-                worker.routing.start_pending_probe();
-                worker.listener.poll_ip();
-                if (!worker.listener.process_traffic_closes()) {
+                worker.wake->ev.clear();
+                if(profile.stopped.load(std::memory_order_acquire)) break;
+                if(worker.probe_pending.exchange(false,std::memory_order_acq_rel)) {
+                    worker.accounting.transfer_pending_probes(worker.routing);
+                    worker.routing.start_pending_probe();
+                }
+                auto const now=Clock::now();
+                bool const has_sessions=worker.listener.sessions()>0;
+                if(profile.ip && has_sessions) worker.listener.poll_ip();
+                if(now>=next_housekeeping) {
+                    worker.accounting.transfer_pending_probes(worker.routing);
+                    worker.routing.start_pending_probe();
+                    if(!worker.listener.process_traffic_closes()) {
+                        profile.failed.store(true,std::memory_order_release);
+                        break;
+                    }
+                    worker.routing.maintain_dns_transports();
+                    next_housekeeping=now+(has_sessions ? std::chrono::milliseconds(50) : std::chrono::milliseconds(2000));
+                }
+                if(worker.listener.failed()) {
                     profile.failed.store(true,std::memory_order_release);
                     break;
                 }
-                context.run_for(profile.ip ? std::chrono::milliseconds(5) : std::chrono::milliseconds(20));
-                worker.routing.maintain_dns_transports();
-                if(worker.listener.failed()) {profile.failed.store(true,std::memory_order_release);break;}
+                if(worker.wake->ev.is_set() || worker.probe_pending.load(std::memory_order_acquire)) continue;
+                auto const next_tick=(profile.ip && has_sessions)
+                    ? std::min(next_housekeeping,now+std::chrono::milliseconds(5))
+                    : next_housekeeping;
+                (void)co_await corosio::timeout(worker.wake->ev.wait(),next_tick);
             }
-            if(profile.ip && !worker.listener.failed()) {
+            if(profile.ip && !worker.listener.failed() && worker.listener.sessions()>0) {
                 worker.listener.withdraw_ip();
-                auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
-                while(std::chrono::steady_clock::now()<deadline) {
+                auto const deadline=Clock::now()+std::chrono::milliseconds(250);
+                while(Clock::now()<deadline && worker.listener.sessions()>0 && !worker.listener.failed()) {
+                    worker.wake->ev.clear();
                     worker.listener.poll_ip();
-                    context.run_for(std::chrono::milliseconds(5));
+                    auto const now=Clock::now();
+                    if(now>=deadline || worker.listener.sessions()==0 || worker.listener.failed()) break;
+                    (void)co_await corosio::timeout(worker.wake->ev.wait(),std::min(deadline,now+std::chrono::milliseconds(5)));
                 }
             }
             worker.listener.stop();
-            while(!worker.listener.drained()) {context.restart();context.run_for(std::chrono::milliseconds(20));}
-            if(!worker.listener.clean() || worker.listener.failed())profile.failed.store(true,std::memory_order_release);
-            worker.routing.stop();
-        }catch(...) {
-            profile.failed.store(true,std::memory_order_release);worker.listener.stop();
-            try {
-                while(!worker.listener.drained()){context.restart();context.run_for(std::chrono::milliseconds(20));}
-                worker.routing.stop();
+            while(!worker.listener.drained()) {
+                worker.wake->ev.clear();
+                worker.listener.maintain();
+                if(worker.listener.drained()) break;
+                (void)co_await corosio::timeout(worker.wake->ev.wait(),Clock::now()+std::chrono::milliseconds(10));
             }
-            catch(...) {std::terminate();}
+        };
+        try {
+            context.restart();
+            capy::run_async(context.get_executor(),
+                [&maint_done,&context]() noexcept {maint_done=true;context.stop();},
+                [&profile,&maint_done,&context,&worker](std::exception_ptr) noexcept {
+                    profile.failed.store(true,std::memory_order_release);
+                    worker.listener.stop();maint_done=true;context.stop();
+                })(maintain());
+            if(!maint_done) (void)context.run();
+        } catch(...) {
+            profile.failed.store(true,std::memory_order_release);
         }
+        worker.close_wake();
+        worker.listener.set_wake(nullptr);
+        if(!worker.listener.drained()) {
+            worker.listener.stop();
+            try {
+                while(!worker.listener.drained()) {context.restart();(void)context.run_for(std::chrono::milliseconds(10));worker.listener.maintain();}
+            } catch(...) {std::terminate();}
+        }
+        if(!worker.listener.clean() || worker.listener.failed()) profile.failed.store(true,std::memory_order_release);
+        try {worker.routing.stop();} catch(...) {std::terminate();}
     }
     auto Runtime::start(std::size_t index,relay::Server& accounting,std::uint16_t port,unsigned count) -> std::expected<std::uint16_t,std::string> {
         if(count!=1)return std::unexpected("MASQUE requires exactly one worker until connection ID steering is implemented");
@@ -107,7 +162,7 @@ namespace cli::masque_enabled {
             for(unsigned i=0;i<count;++i) {
                 auto worker=std::make_unique<Worker>(accounting,i,count,profile.config,profile.credential ? &*profile.credential : nullptr,profile.atomic_credential,profile.ip ? &profile.ip : nullptr,profile.ech_keys);
                 auto activated=worker->routing.activate_context();
-                if(!activated) {stop_profile(profile);return std::unexpected(activated.error().message());}
+                if(!activated) {worker.reset();stop_profile(profile);return std::unexpected(activated.error().message());}
                 corosio::endpoint local;
                 if(profile.ipv6)local={corosio::ipv6_address(profile.address),bound};
                 else {corosio::ipv4_address::bytes_type bytes{};std::ranges::copy(std::span(profile.address).first<4>(),bytes.begin());local={corosio::ipv4_address(bytes),bound};}
@@ -115,9 +170,10 @@ namespace cli::masque_enabled {
                 if(!prepared) {
                     auto error=prepared.error().message();
                     auto& context=worker->routing.executor_context();
+                    worker->close_wake();worker->listener.set_wake(nullptr);
                     worker->listener.stop();context.restart();
-                    while(!worker->listener.drained())context.run_for(std::chrono::milliseconds(20));
-                    worker->routing.stop();stop_profile(profile);return std::unexpected(error);
+                    while(!worker->listener.drained())(void)context.run_for(std::chrono::milliseconds(10));
+                    worker->routing.stop();worker.reset();stop_profile(profile);return std::unexpected(error);
                 }
                 bound=prepared->port();profile.workers.push_back(std::move(worker));
             }
@@ -128,11 +184,16 @@ namespace cli::masque_enabled {
         return bound;
     }
     auto Runtime::queue_outbound_probe(std::size_t index,std::shared_ptr<relay::OutboundProbe> probe) -> bool {
-        return index<profiles_.size() && profiles_[index] && !profiles_[index]->workers.empty() &&
-            profiles_[index]->workers.front()->routing.queue_outbound_probe(std::move(probe));
+        if(index>=profiles_.size() || !profiles_[index] || profiles_[index]->workers.empty()) return false;
+        auto& worker=*profiles_[index]->workers.front();
+        if(!worker.routing.queue_outbound_probe(std::move(probe))) return false;
+        worker.probe_pending.store(true,std::memory_order_release);
+        worker.post_wake();
+        return true;
     }
     auto Runtime::stop_profile(Profile& profile) noexcept -> void {
         profile.stopped.store(true,std::memory_order_release);
+        for(auto& worker:profile.workers)worker->post_wake();
         for(auto& thread:profile.threads)if(thread.joinable())thread.join();
         for(std::size_t i=profile.threads.size();i<profile.workers.size();++i)loop(profile,*profile.workers[i]);
         profile.threads.clear();profile.workers.clear();

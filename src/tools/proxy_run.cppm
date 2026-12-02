@@ -413,11 +413,11 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                     for (auto const& f : dial_failures)
                         if (auto sel = group_health->record_dial_failure_by_index(*reload_config, f.group_tag, f.outbound, net_gen)) publish_sel(*sel);
                 }
-                if (auto picked = group_health->poll([&](std::shared_ptr<relay::OutboundProbe> probe) { return queue_probe_on_listeners(listeners, tun, hy2, tuic, std::move(probe)); }, *reload_config, net_gen)) publish_sel(*picked);
+                if (auto picked = group_health->poll([&](std::shared_ptr<relay::OutboundProbe> probe) { return queue_probe_on_listeners(listeners, tun, hy2, tuic, masque, std::move(probe)); }, *reload_config, net_gen)) publish_sel(*picked);
             } catch(std::bad_alloc const&) { logs.emit(logging::Level::error,logging::Domain::route,108,{},"outbound probe selection: out of memory"); }
         }
         if (outbound_prober.has_pending()) outbound_prober.poll([&](std::shared_ptr<relay::OutboundProbe> probe) {
-            return queue_probe_on_listeners(listeners, tun, hy2, tuic, std::move(probe));
+            return queue_probe_on_listeners(listeners, tun, hy2, tuic, masque, std::move(probe));
         });
         auto wait = compute_host_poll_wait(shared_io != nullptr, control_wake.has_events(), !shared_io && workers == 1,
             listeners.size(), control.next_poll_delay(), http_control.next_poll_delay(),

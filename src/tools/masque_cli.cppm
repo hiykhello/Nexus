@@ -10,16 +10,25 @@ import tls.server_credential;
 import cli.cert_reloader;
 import logging.cli;
 import dns.local_config;
+import capy;
 import corosio;
 
 export namespace cli::masque_enabled {
     // A listener worker owns its io_context; immutable credentials and target
     // policy outlive every worker and are erased only after all joins.
     class Runtime {
+        struct WakeState {
+            capy::async_event ev;
+            std::mutex mu;
+            std::atomic_bool pending{false};
+            bool open=true;
+        };
         struct Worker {
             relay::Server& accounting;
             relay::Server routing{relay::RoutingOnly{}};
             masque::Listener<> listener;
+            std::shared_ptr<WakeState> wake=std::make_shared<WakeState>();
+            std::atomic_bool probe_pending{false};
             static auto inherit_context(relay::Server& routing,relay::Server& parent,std::size_t index,std::size_t count)
                 -> corosio::io_context& {
                 routing.inherit_routing(parent,index,count);
@@ -30,7 +39,12 @@ export namespace cli::masque_enabled {
                 masque::IpServerPort* ip,std::shared_ptr<tls::EchServerKeys const> ech_keys)
                 :accounting(parent),
                  listener(inherit_context(routing,parent,index,count),config,credential,std::move(atomic_credential),
-                     dns::system_local_snapshots(),ip,&parent,std::move(ech_keys)) {}
+                     dns::system_local_snapshots(),ip,&parent,std::move(ech_keys)) {
+                listener.set_wake(&wake->ev);
+            }
+            auto post_wake() noexcept -> void;
+            auto close_wake() noexcept -> void;
+            ~Worker();
         };
         struct Profile {
             std::optional<tls::ServerCredential> credential;

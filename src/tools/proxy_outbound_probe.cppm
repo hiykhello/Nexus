@@ -191,9 +191,9 @@ export namespace cli::run_detail {
         });
     }
 
-    template<class Listeners, class TunRuntime, class Hy2Runtime, class TuicRuntime>
+    template<class Listeners, class TunRuntime, class Hy2Runtime, class TuicRuntime, class MasqueRuntime>
     inline auto queue_probe_on_listeners(Listeners const& listeners, TunRuntime& tun, Hy2Runtime& hy2,
-        TuicRuntime& tuic, std::shared_ptr<relay::OutboundProbe> probe) -> bool {
+        TuicRuntime& tuic, MasqueRuntime& masque, std::shared_ptr<relay::OutboundProbe> probe) -> bool {
         for (std::size_t i = 0; i < listeners.size(); ++i) {
             auto const& l = listeners[i];
             if (l.tun && !l.routed_tun) continue;
@@ -201,6 +201,7 @@ export namespace cli::run_detail {
             if (l.routed_tun) ok = tun.queue_outbound_probe(i, probe);
             else if (l.hy2) ok = hy2.queue_outbound_probe(i, probe);
             else if (l.tuic) ok = tuic.queue_outbound_probe(i, probe);
+            else if (l.masque) ok = masque.queue_outbound_probe(i, probe);
             else if (l.server) ok = l.server->queue_outbound_probe(probe);
             if (ok) return true;
         }

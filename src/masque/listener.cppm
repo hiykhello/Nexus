@@ -134,23 +134,24 @@ export namespace masque {
                     auto code=entry->session.start(true,initial.scid,cid,peer,*settings,*params,entry->memory.transport(),now);
                     if(code){entry->host.stop();entry->session.stop();entry->session.drain();entry.reset();return std::unexpected(code);}
                     if(listener.ip_withdrawing_)entry->host.server().withdraw_ip();
-                    entry->host.start();listener.notify();return &entry->session;
+                    entry->host.start();listener.notify();listener.signal_wake();return &entry->session;
                 }catch(...) {
                     listener.failed_=true;auto& entry=bundles[owner.slot];
                     if(entry){entry->host.stop();orphan[owner.slot]=true;listener.changed_.set();}
+                    listener.signal_wake();
                     return std::unexpected(n::err_callback_failure);
                 }
             }
             auto maintain_orphans() noexcept -> void {
                 for(std::size_t i=0;i<Sessions;++i)if(orphan[i] && bundles[i] && bundles[i]->host.drained()) {
                     auto& entry=*bundles[i];entry.session.stop();entry.session.drain();
-                    listener.clean_&=entry.host.clean() && !entry.memory.used();bundles[i].reset();orphan[i]=false;
+                    listener.clean_&=entry.host.clean() && !entry.memory.used();bundles[i].reset();orphan[i]=false;listener.signal_wake();
                 }
             }
             auto has_orphans() const noexcept -> bool {return std::ranges::any_of(orphan,[](bool value){return value;});}
             auto application_drained(quic::SessionHandle owner,Session const&) const noexcept -> bool {auto const& e=bundles[owner.slot];return e && e->host.drained();}
-            auto failed(quic::SessionHandle owner,int) noexcept -> void {auto& e=bundles[owner.slot];if(e)e->host.stop();listener.notify();}
-            auto destroy(quic::SessionHandle owner,Session&) noexcept -> void {auto& e=bundles[owner.slot];listener.clean_&=e && e->host.clean() && !e->memory.used();e.reset();listener.notify();}
+            auto failed(quic::SessionHandle owner,int) noexcept -> void {auto& e=bundles[owner.slot];if(e)e->host.stop();listener.notify();listener.signal_wake();}
+            auto destroy(quic::SessionHandle owner,Session&) noexcept -> void {auto& e=bundles[owner.slot];listener.clean_&=e && e->host.clean() && !e->memory.used();e.reset();listener.notify();listener.signal_wake();}
         };
         using Port=quic::DatagramPort<Factory,Sessions,8,8,true>;
         using Driver=net::DatagramDriver<Port>;
@@ -161,8 +162,9 @@ export namespace masque {
         IpServerPort* ip_port_;
         relay::Server* accounting_;
         bool ip_withdrawing_=false;
-        corosio::udp_socket socket_;corosio::endpoint local_;Factory factory_;Port port_;Driver driver_;capy::async_event changed_;
+        corosio::udp_socket socket_;corosio::endpoint local_;Factory factory_;Port port_;Driver driver_;capy::async_event changed_;capy::async_event* wake_=nullptr;
         std::stop_source stop_;bool prepared_=false,started_=false,stopped_=false,root_=false,monitor_=false,failed_=false,clean_=true;
+        auto signal_wake() noexcept -> void {if(wake_)wake_->set();}
         auto monitor() -> capy::task<> {
             while(true) {
                 changed_.clear();
@@ -175,7 +177,7 @@ export namespace masque {
         struct Root {
             Listener* owner;explicit Root(Listener& value) noexcept:owner(&value){owner->root_=true;}
             Root(Root const&)=delete;Root(Root&& other) noexcept:owner(std::exchange(other.owner,nullptr)){}
-            ~Root(){if(owner){owner->stop();owner->root_=false;owner->port_.stop();owner->port_.drain();owner->changed_.set();}}
+            ~Root(){if(owner){owner->stop();owner->root_=false;owner->port_.stop();owner->port_.drain();owner->changed_.set();owner->signal_wake();}}
         };
     public:
         Listener(corosio::io_context& context,HostConfig const& config,tls::ServerCredential const* credential,
@@ -216,6 +218,7 @@ export namespace masque {
             if(reuse)if(auto error=socket_.set_option(corosio::socket_option::reuse_port(true)))return std::unexpected(error);
             if(auto error=socket_.bind(local))return std::unexpected(error);local_=socket_.local_endpoint();prepared_=true;return local_;
         }
+        auto set_wake(capy::async_event* ev) noexcept -> void {wake_=ev;}
         auto notify() noexcept -> void {driver_.notify();changed_.set();}
         auto start() -> void {
             if(!prepared_ || started_ || stopped_)throw std::logic_error("MASQUE listener cannot start");started_=true;
@@ -225,20 +228,20 @@ export namespace masque {
 #ifdef NEXUS_TEST_MASQUE_LISTENER_START
                 nexus_test_masque_listener_start(0);
 #endif
-                capy::run_async(context_.get_executor(),[this]() noexcept {monitor_=false;changed_.set();},
-                    [this](std::exception_ptr) noexcept {monitor_=false;failed_=true;stop();})(monitor());
+                capy::run_async(context_.get_executor(),[this]() noexcept {monitor_=false;changed_.set();signal_wake();},
+                    [this](std::exception_ptr) noexcept {monitor_=false;failed_=true;stop();signal_wake();})(monitor());
                 monitor_launched=true;
 #ifdef NEXUS_TEST_MASQUE_LISTENER_START
                 nexus_test_masque_listener_start(1);
 #endif
                 capy::run_async(context_.get_executor(),stop_.get_token(),[guard=Root(*this)](auto) noexcept {},
                     [this](std::exception_ptr) noexcept {failed_=true;stop();})(driver_.run());
-            }catch(...) {if(!monitor_launched)monitor_=false;stop();if(!root_)port_.stop();changed_.set();throw;}
+            }catch(...) {if(!monitor_launched)monitor_=false;stop();if(!root_)port_.stop();changed_.set();signal_wake();throw;}
         }
         auto stop() noexcept -> void {
             if(std::exchange(stopped_,true))return;
             for(auto& entry:factory_.bundles)if(entry)entry->host.stop();
-            driver_.finish();if(!started_)port_.stop();stop_.request_stop();changed_.set();
+            driver_.finish();if(!started_)port_.stop();stop_.request_stop();changed_.set();signal_wake();
         }
         auto maintain() noexcept -> void {port_.maintain();}
         auto poll_ip() -> void {
