@@ -4,6 +4,9 @@
 # for all isolated profiles and workspace members.
 /mcpp/**/.mcpp
 /mcpp/**/target/
+/src/target/
+/src/**/target/
+/3rdparty/**/target/
 /tests/**/target/
 /compile_commands.json
 

@@ -1,6 +1,10 @@
 # Maintainer: Nexus Contributors
 pkgbase=nexus
-pkgname=('nexus' 'nexus-desktop')
+case "${NEXUS_PKG_ONLY:-both}" in
+    core) pkgname=('nexus') ;;
+    desktop) pkgname=('nexus-desktop') ;;
+    *) pkgname=('nexus' 'nexus-desktop') ;;
+esac
 pkgver="${NEXUS_PKGVER:-0.1.0}"
 pkgrel="${NEXUS_PKGREL:-1}"
 arch=('x86_64' 'aarch64')
@@ -60,54 +64,58 @@ _mcpp_build_nexus() {
 }
 
 build() {
-    local src_dir slint_lib=""
+    local src_dir slint_lib="" only="${NEXUS_PKG_ONLY:-both}"
     src_dir="$(_nexus_src_dir)"
 
-    # 1. Standalone full core binary
-    if [[ -n "${NEXUS_PREBUILT_BIN:-}" ]]; then
-        [[ -x "$NEXUS_PREBUILT_BIN" ]] || { echo "ERROR: NEXUS_PREBUILT_BIN is not executable: $NEXUS_PREBUILT_BIN" >&2; return 1; }
-        install -Dm755 "$NEXUS_PREBUILT_BIN" "$srcdir/nexus"
-    else
-        [[ -f "$src_dir/mcpp.toml" ]] || { echo "ERROR: Nexus checkout not found at $src_dir" >&2; return 1; }
-        command -v mcpp >/dev/null 2>&1 || { echo "ERROR: mcpp required (or set NEXUS_PREBUILT_BIN)" >&2; return 1; }
-        _mcpp_build_nexus "$src_dir" "${NEXUS_FEATURES:-profile-linux-uring}" "$srcdir/nexus"
+    if [[ "$only" == "both" || "$only" == "core" ]]; then
+        # 1. Standalone full core binary
+        if [[ -n "${NEXUS_PREBUILT_BIN:-}" ]]; then
+            [[ -x "$NEXUS_PREBUILT_BIN" ]] || { echo "ERROR: NEXUS_PREBUILT_BIN is not executable: $NEXUS_PREBUILT_BIN" >&2; return 1; }
+            install -Dm755 "$NEXUS_PREBUILT_BIN" "$srcdir/nexus"
+        else
+            [[ -f "$src_dir/mcpp.toml" ]] || { echo "ERROR: Nexus checkout not found at $src_dir" >&2; return 1; }
+            command -v mcpp >/dev/null 2>&1 || { echo "ERROR: mcpp required (or set NEXUS_PREBUILT_BIN)" >&2; return 1; }
+            _mcpp_build_nexus "$src_dir" "${NEXUS_FEATURES:-profile-linux-uring}" "$srcdir/nexus"
+        fi
     fi
 
-    # 2. Private client-only core binary for nexus-desktop
-    if [[ -n "${NEXUS_CLIENT_BIN:-}" ]]; then
-        [[ -x "$NEXUS_CLIENT_BIN" ]] || { echo "ERROR: NEXUS_CLIENT_BIN is not executable: $NEXUS_CLIENT_BIN" >&2; return 1; }
-        install -Dm755 "$NEXUS_CLIENT_BIN" "$srcdir/nexus-client"
-    else
-        [[ -f "$src_dir/mcpp.toml" ]] || { echo "ERROR: set NEXUS_CLIENT_BIN or provide full source checkout" >&2; return 1; }
-        command -v mcpp >/dev/null 2>&1 || { echo "ERROR: mcpp required to build client-only core (or set NEXUS_CLIENT_BIN)" >&2; return 1; }
-        _mcpp_build_nexus "$src_dir" "${NEXUS_CLIENT_FEATURES:-profile-client-only,io-uring}" "$srcdir/nexus-client"
-    fi
+    if [[ "$only" == "both" || "$only" == "desktop" ]]; then
+        # 2. Private client-only core binary for nexus-desktop
+        if [[ -n "${NEXUS_CLIENT_BIN:-}" ]]; then
+            [[ -x "$NEXUS_CLIENT_BIN" ]] || { echo "ERROR: NEXUS_CLIENT_BIN is not executable: $NEXUS_CLIENT_BIN" >&2; return 1; }
+            install -Dm755 "$NEXUS_CLIENT_BIN" "$srcdir/nexus-client"
+        else
+            [[ -f "$src_dir/mcpp.toml" ]] || { echo "ERROR: set NEXUS_CLIENT_BIN or provide full source checkout" >&2; return 1; }
+            command -v mcpp >/dev/null 2>&1 || { echo "ERROR: mcpp required to build client-only core (or set NEXUS_CLIENT_BIN)" >&2; return 1; }
+            _mcpp_build_nexus "$src_dir" "${NEXUS_CLIENT_FEATURES:-profile-client-only,io-uring}" "$srcdir/nexus-client"
+        fi
 
-    # 3. Slint desktop GUI binary
-    if [[ -n "${NEXUS_DESKTOP_BIN:-}" ]]; then
-        [[ -x "$NEXUS_DESKTOP_BIN" ]] || { echo "ERROR: NEXUS_DESKTOP_BIN is not executable: $NEXUS_DESKTOP_BIN" >&2; return 1; }
-        install -Dm755 "$NEXUS_DESKTOP_BIN" "$srcdir/nexus-desktop"
-    else
-        command -v cmake >/dev/null 2>&1 || { echo "ERROR: cmake required to build nexus-desktop (or set NEXUS_DESKTOP_BIN)" >&2; return 1; }
-        local cmake_args=(
-            -S "$src_dir/desktop"
-            -B "$srcdir/desktop-build"
-            -G Ninja
-            -DCMAKE_BUILD_TYPE=Release
-            -DNEXUS_DESKTOP_BUILD_UI=ON
-            -DNEXUS_DESKTOP_BUILD_TESTS=OFF
-            -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib/nexus-desktop'
-            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
-        )
-        [[ -n "${SLINT_DIR:-}" ]] && cmake_args+=(-DSlint_DIR="$SLINT_DIR")
-        cmake "${cmake_args[@]}"
-        cmake --build "$srcdir/desktop-build" --parallel
-        install -Dm755 "$srcdir/desktop-build/nexus-desktop" "$srcdir/nexus-desktop"
-    fi
+        # 3. Slint desktop GUI binary
+        if [[ -n "${NEXUS_DESKTOP_BIN:-}" ]]; then
+            [[ -x "$NEXUS_DESKTOP_BIN" ]] || { echo "ERROR: NEXUS_DESKTOP_BIN is not executable: $NEXUS_DESKTOP_BIN" >&2; return 1; }
+            install -Dm755 "$NEXUS_DESKTOP_BIN" "$srcdir/nexus-desktop"
+        else
+            command -v cmake >/dev/null 2>&1 || { echo "ERROR: cmake required to build nexus-desktop (or set NEXUS_DESKTOP_BIN)" >&2; return 1; }
+            local cmake_args=(
+                -S "$src_dir/desktop"
+                -B "$srcdir/desktop-build"
+                -G Ninja
+                -DCMAKE_BUILD_TYPE=Release
+                -DNEXUS_DESKTOP_BUILD_UI=ON
+                -DNEXUS_DESKTOP_BUILD_TESTS=OFF
+                -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib/nexus-desktop'
+                -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+            )
+            [[ -n "${SLINT_DIR:-}" ]] && cmake_args+=(-DSlint_DIR="$SLINT_DIR")
+            cmake "${cmake_args[@]}"
+            cmake --build "$srcdir/desktop-build" --parallel
+            install -Dm755 "$srcdir/desktop-build/nexus-desktop" "$srcdir/nexus-desktop"
+        fi
 
-    slint_lib="$(_detect_slint_lib "${NEXUS_DESKTOP_BIN:-$srcdir/nexus-desktop}")"
-    if [[ -n "$slint_lib" ]]; then
-        install -Dm755 "$slint_lib" "$srcdir/libslint_cpp.so"
+        slint_lib="$(_detect_slint_lib "${NEXUS_DESKTOP_BIN:-$srcdir/nexus-desktop}")"
+        if [[ -n "$slint_lib" ]]; then
+            install -Dm755 "$slint_lib" "$srcdir/libslint_cpp.so"
+        fi
     fi
 }
 
@@ -149,14 +157,19 @@ _verify_core_elf() {
 }
 
 check() {
-    _verify_core_elf "$srcdir/nexus"
-    _verify_core_elf "$srcdir/nexus-client"
+    local only="${NEXUS_PKG_ONLY:-both}"
+    if [[ "$only" == "both" || "$only" == "core" ]]; then
+        _verify_core_elf "$srcdir/nexus"
+    fi
+    if [[ "$only" == "both" || "$only" == "desktop" ]]; then
+        _verify_core_elf "$srcdir/nexus-client"
 
-    local d_phdr
-    d_phdr="$(LC_ALL=C readelf -lW "$srcdir/nexus-desktop")"
-    if grep -Eq 'GNU_STACK[[:space:]].*RWE' <<< "$d_phdr"; then
-        echo "ERROR: executable GNU_STACK detected in $srcdir/nexus-desktop" >&2
-        return 1
+        local d_phdr
+        d_phdr="$(LC_ALL=C readelf -lW "$srcdir/nexus-desktop")"
+        if grep -Eq 'GNU_STACK[[:space:]].*RWE' <<< "$d_phdr"; then
+            echo "ERROR: executable GNU_STACK detected in $srcdir/nexus-desktop" >&2
+            return 1
+        fi
     fi
 }
 

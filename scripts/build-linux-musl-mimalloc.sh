@@ -9,7 +9,7 @@ set -euo pipefail
 #
 # Options:
 #   --arch <x86_64|aarch64>        Target architecture (must match host in --container mode)
-#   --profile <release|size|speed> Build profile (default: release)
+#   --profile <dev|release|size|speed> Build profile (default: release)
 #   --features <list>              Optional extra features (e.g. io-uring)
 #   --client-only                  Build minimal client-only profile (profile-client-only)
 #   --pgo                          2-stage PGO build (generate -> loopback train -> merge -> use)
@@ -109,8 +109,8 @@ case "$ARCH" in
     aarch64) DOCKER_PLATFORM="linux/arm64" ;;
 esac
 case "$PROFILE" in
-    release|size|speed) ;;
-    *) echo "error: unsupported --profile '$PROFILE' (expected release, size, or speed)" >&2; exit 2 ;;
+    dev|release|size|speed) ;;
+    *) echo "error: unsupported --profile '$PROFILE' (expected dev, release, size, or speed)" >&2; exit 2 ;;
 esac
 OUT_BIN="$(resolve_abs_path "$OUT_BIN")"
 if [ "$PGO_MODE" = "generate" ] || [ "$PGO_MODE" = "use" ]; then
@@ -168,11 +168,16 @@ if [ "$PGO_MODE" = "auto" ]; then
 fi
 
 if [ "$MODE" = "native" ]; then
-    ORIG_REG="${MCPP_HOME:-$HOME/.mcpp}/registry"
-    SHADOW_HOME="$(mktemp -d "${TMPDIR:-/tmp}/nexus-musl-mcpp.XXXXXX")"
-    _cleanup_dirs+=("$SHADOW_HOME")
-    BUILD_LOG="$SHADOW_HOME/mcpp-build.log"
-    prepare_alpine_shadow_mcpp_home "$ORIG_REG" "$SHADOW_HOME" "$PGO_MODE" "$PGO_PATH"
+    WORK_TMP="$(mktemp -d "${TMPDIR:-/tmp}/nexus-musl-build.XXXXXX")"
+    _cleanup_dirs+=("$WORK_TMP")
+    BUILD_LOG="$WORK_TMP/mcpp-build.log"
+
+    ACTIVE_MCPP_HOME="${MCPP_HOME:-$HOME/.mcpp}"
+    if [ ! -w "$ACTIVE_MCPP_HOME" ] && [ -d "$ACTIVE_MCPP_HOME/registry" ]; then
+        mkdir -p "$WORK_TMP/mcpp-home"
+        ln -s "$ACTIVE_MCPP_HOME/registry" "$WORK_TMP/mcpp-home/registry"
+        ACTIVE_MCPP_HOME="$WORK_TMP/mcpp-home"
+    fi
 
     MCPP_FLAGS=(--locked)
     if [ "$OFFLINE" -eq 1 ]; then
@@ -184,15 +189,22 @@ if [ "$MODE" = "native" ]; then
     fi
     BUILD_ARGS+=(nexus)
 
-    if [ "$CLIENT_ONLY" -eq 1 ] || [ "$PGO_MODE" != "none" ]; then
-        prepare_staged_musl_pkg "$ROOT" "$SHADOW_HOME" "$CLIENT_ONLY"
-        PKG_DIR="$SHADOW_HOME/work/mcpp/linux-musl-mimalloc"
+    if [ "$CLIENT_ONLY" -eq 1 ]; then
+        prepare_client_only_musl_pkg "$ROOT" "$WORK_TMP"
+        PKG_DIR="$WORK_TMP/work/mcpp/linux-musl-mimalloc"
     else
         PKG_DIR="$ROOT/mcpp/linux-musl-mimalloc"
     fi
+
+    PGO_ENV=(NEXUS_PGO_GENERATE= NEXUS_PGO_USE=)
+    if [ "$PGO_MODE" = "generate" ]; then
+        PGO_ENV=(NEXUS_PGO_GENERATE="$PGO_PATH" NEXUS_PGO_USE=)
+    elif [ "$PGO_MODE" = "use" ]; then
+        PGO_ENV=(NEXUS_PGO_GENERATE= NEXUS_PGO_USE="$PGO_PATH")
+    fi
     (
         cd "$PKG_DIR"
-        MCPP_HOME="$SHADOW_HOME" mcpp "${MCPP_FLAGS[@]}" "${BUILD_ARGS[@]}" 2>&1 | tee "$BUILD_LOG"
+        env MCPP_HOME="$ACTIVE_MCPP_HOME" "${PGO_ENV[@]}" mcpp "${MCPP_FLAGS[@]}" "${BUILD_ARGS[@]}" 2>&1 | tee "$BUILD_LOG"
     )
     LINEAGE="$(awk '/^Lineage:[[:space:]]+/ { print $2; exit }' "$BUILD_LOG")"
     if [ -z "$LINEAGE" ]; then
@@ -278,6 +290,9 @@ mkdir -p /tmp/nexus-src
 tar -C /work \
     --exclude="./target" \
     --exclude="./mcpp/linux-musl-mimalloc/target" \
+    --exclude="./src/target" \
+    --exclude="./src/*/target" \
+    --exclude="./3rdparty/*/target" \
     --exclude="./.git" \
     --exclude="./android" \
     --exclude="./apple" \

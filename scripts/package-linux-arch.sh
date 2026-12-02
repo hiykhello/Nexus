@@ -11,7 +11,7 @@ set -euo pipefail
 #     --client-bin <static-client-only-nexus> \
 #     --desktop-bin <nexus-desktop> \
 #     [--slint-lib <libslint_cpp.so>] \
-#     [--version 0.1.0] [--release 1] [--out-dir dist/arch]
+#     [--version 0.1.0] [--release 1] [--out-dir dist/arch] [--only both|core|desktop]
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE_BIN=""
@@ -21,6 +21,7 @@ SLINT_LIB="${NEXUS_SLINT_LIB:-}"
 VERSION="${NEXUS_PKGVER:-0.1.0}"
 RELEASE="${NEXUS_PKGREL:-1}"
 OUT_DIR="$ROOT/target/release-packages/arch"
+ONLY="both"
 
 resolve_abs() {
     case "$1" in
@@ -45,22 +46,32 @@ while [ "$#" -gt 0 ]; do
         --release=*) RELEASE="${1#*=}"; shift ;;
         --out-dir) OUT_DIR="${2:?--out-dir requires a path}"; shift 2 ;;
         --out-dir=*) OUT_DIR="${1#*=}"; shift ;;
+        --only) ONLY="${2:?--only requires both|core|desktop}"; shift 2 ;;
+        --only=*) ONLY="${1#*=}"; shift ;;
         -h|--help)
-            sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '4,14p' "$0" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *) echo "error: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 
-command -v makepkg >/dev/null 2>&1 || { echo "error: makepkg not found (run on Arch Linux or archlinux:base-devel)" >&2; exit 1; }
-[ -n "$CORE_BIN" ] && [ -x "$CORE_BIN" ] || { echo "error: executable --core-bin required" >&2; exit 1; }
-[ -n "$CLIENT_BIN" ] && [ -x "$CLIENT_BIN" ] || { echo "error: executable --client-bin required" >&2; exit 1; }
-[ -n "$DESKTOP_BIN" ] && [ -x "$DESKTOP_BIN" ] || { echo "error: executable --desktop-bin required" >&2; exit 1; }
+case "$ONLY" in
+    both|core|desktop) ;;
+    *) echo "error: --only must be both, core, or desktop" >&2; exit 2 ;;
+esac
 
-CORE_BIN="$(resolve_abs "$CORE_BIN")"
-CLIENT_BIN="$(resolve_abs "$CLIENT_BIN")"
-DESKTOP_BIN="$(resolve_abs "$DESKTOP_BIN")"
+command -v makepkg >/dev/null 2>&1 || { echo "error: makepkg not found (run on Arch Linux or archlinux:base-devel)" >&2; exit 1; }
+if [ "$ONLY" = "both" ] || [ "$ONLY" = "core" ]; then
+    [ -n "$CORE_BIN" ] && [ -x "$CORE_BIN" ] || { echo "error: executable --core-bin required" >&2; exit 1; }
+    CORE_BIN="$(resolve_abs "$CORE_BIN")"
+fi
+if [ "$ONLY" = "both" ] || [ "$ONLY" = "desktop" ]; then
+    [ -n "$CLIENT_BIN" ] && [ -x "$CLIENT_BIN" ] || { echo "error: executable --client-bin required" >&2; exit 1; }
+    [ -n "$DESKTOP_BIN" ] && [ -x "$DESKTOP_BIN" ] || { echo "error: executable --desktop-bin required" >&2; exit 1; }
+    CLIENT_BIN="$(resolve_abs "$CLIENT_BIN")"
+    DESKTOP_BIN="$(resolve_abs "$DESKTOP_BIN")"
+fi
 [ -n "$SLINT_LIB" ] && SLINT_LIB="$(resolve_abs "$SLINT_LIB")"
 OUT_DIR="$(resolve_abs "$OUT_DIR")"
 
@@ -76,9 +87,10 @@ cp "$ROOT/packaging/arch/PKGBUILD" "$WORK/pkg/PKGBUILD"
 (
     cd "$WORK/pkg"
     export NEXUS_SRC_DIR="$ROOT"
-    export NEXUS_PREBUILT_BIN="$CORE_BIN"
-    export NEXUS_CLIENT_BIN="$CLIENT_BIN"
-    export NEXUS_DESKTOP_BIN="$DESKTOP_BIN"
+    export NEXUS_PKG_ONLY="$ONLY"
+    [ -n "$CORE_BIN" ] && export NEXUS_PREBUILT_BIN="$CORE_BIN"
+    [ -n "$CLIENT_BIN" ] && export NEXUS_CLIENT_BIN="$CLIENT_BIN"
+    [ -n "$DESKTOP_BIN" ] && export NEXUS_DESKTOP_BIN="$DESKTOP_BIN"
     [ -n "$SLINT_LIB" ] && export NEXUS_SLINT_LIB="$SLINT_LIB"
     export NEXUS_PKGVER="$VERSION"
     export NEXUS_PKGREL="$RELEASE"
@@ -90,6 +102,7 @@ cp "$ROOT/packaging/arch/PKGBUILD" "$WORK/pkg/PKGBUILD"
 CORE_PKG=""
 DESKTOP_PKG=""
 for f in "$WORK/out"/*.pkg.tar.zst; do
+    [ -f "$f" ] || continue
     bn="$(basename "$f")"
     cp "$f" "$OUT_DIR/$bn"
     case "$bn" in
@@ -98,54 +111,63 @@ for f in "$WORK/out"/*.pkg.tar.zst; do
     esac
 done
 
-[ -n "$CORE_PKG" ] || { echo "FAIL: nexus .pkg.tar.zst not produced" >&2; exit 1; }
-[ -n "$DESKTOP_PKG" ] || { echo "FAIL: nexus-desktop .pkg.tar.zst not produced" >&2; exit 1; }
-
 list_pkg_files() {
     tar --zstd -tf "$1" | awk '!/^\./ && !/\/$/ { print "/" $0 }' | sort
 }
 
-CORE_FILES="$(list_pkg_files "$CORE_PKG")"
-DESKTOP_FILES="$(list_pkg_files "$DESKTOP_PKG")"
+CORE_FILES=""
+DESKTOP_FILES=""
+SUM_FILES=()
 
-echo "==> Verified $(basename "$CORE_PKG"):"
-echo "$CORE_FILES" | sed 's/^/  /'
-for req in \
-    /usr/bin/nexus \
-    /usr/include/nexus/core_c_api.h \
-    /usr/lib/systemd/system/nexus.service \
-    /usr/lib/systemd/system/nexus@.service \
-    /usr/share/bash-completion/completions/nexus \
-    /usr/share/zsh/site-functions/_nexus \
-    /usr/share/fish/vendor_completions.d/nexus.fish; do
-    grep -qxF "$req" <<< "$CORE_FILES" || { echo "FAIL: $(basename "$CORE_PKG") missing $req" >&2; exit 1; }
-done
-
-echo "==> Verified $(basename "$DESKTOP_PKG"):"
-echo "$DESKTOP_FILES" | sed 's/^/  /'
-for req in \
-    /usr/bin/nexus-desktop \
-    /usr/lib/nexus-desktop/nexus \
-    /usr/share/applications/nexus-desktop.desktop \
-    /usr/share/icons/hicolor/scalable/apps/nexus-desktop.svg; do
-    grep -qxF "$req" <<< "$DESKTOP_FILES" || { echo "FAIL: $(basename "$DESKTOP_PKG") missing $req" >&2; exit 1; }
-done
-
-if grep -Eq 'systemd|\.service$|^/usr/bin/nexus$' <<< "$DESKTOP_FILES"; then
-    echo "FAIL: $(basename "$DESKTOP_PKG") contains forbidden systemd or /usr/bin/nexus paths!" >&2
-    exit 1
+if [ "$ONLY" = "both" ] || [ "$ONLY" = "core" ]; then
+    [ -n "$CORE_PKG" ] || { echo "FAIL: nexus .pkg.tar.zst not produced" >&2; exit 1; }
+    CORE_FILES="$(list_pkg_files "$CORE_PKG")"
+    echo "==> Verified $(basename "$CORE_PKG"):"
+    echo "$CORE_FILES" | sed 's/^/  /'
+    for req in \
+        /usr/bin/nexus \
+        /usr/include/nexus/core_c_api.h \
+        /usr/lib/systemd/system/nexus.service \
+        /usr/lib/systemd/system/nexus@.service \
+        /usr/share/bash-completion/completions/nexus \
+        /usr/share/zsh/site-functions/_nexus \
+        /usr/share/fish/vendor_completions.d/nexus.fish; do
+        grep -qxF "$req" <<< "$CORE_FILES" || { echo "FAIL: $(basename "$CORE_PKG") missing $req" >&2; exit 1; }
+    done
+    SUM_FILES+=("$(basename "$CORE_PKG")")
 fi
 
-OVERLAP="$(comm -12 <(printf '%s\n' "$CORE_FILES") <(printf '%s\n' "$DESKTOP_FILES"))"
-if [ -n "$OVERLAP" ]; then
-    echo "FAIL: file overlap between nexus and nexus-desktop Arch packages:" >&2
-    echo "$OVERLAP" >&2
-    exit 1
+if [ "$ONLY" = "both" ] || [ "$ONLY" = "desktop" ]; then
+    [ -n "$DESKTOP_PKG" ] || { echo "FAIL: nexus-desktop .pkg.tar.zst not produced" >&2; exit 1; }
+    DESKTOP_FILES="$(list_pkg_files "$DESKTOP_PKG")"
+    echo "==> Verified $(basename "$DESKTOP_PKG"):"
+    echo "$DESKTOP_FILES" | sed 's/^/  /'
+    for req in \
+        /usr/bin/nexus-desktop \
+        /usr/lib/nexus-desktop/nexus \
+        /usr/share/applications/nexus-desktop.desktop \
+        /usr/share/icons/hicolor/scalable/apps/nexus-desktop.svg; do
+        grep -qxF "$req" <<< "$DESKTOP_FILES" || { echo "FAIL: $(basename "$DESKTOP_PKG") missing $req" >&2; exit 1; }
+    done
+    if grep -Eq 'systemd|\.service$|^/usr/bin/nexus$' <<< "$DESKTOP_FILES"; then
+        echo "FAIL: $(basename "$DESKTOP_PKG") contains forbidden systemd or /usr/bin/nexus paths!" >&2
+        exit 1
+    fi
+    SUM_FILES+=("$(basename "$DESKTOP_PKG")")
 fi
-echo "==> Dual .pkg.tar.zst isolation check PASS: ZERO file overlap, ZERO systemd units in nexus-desktop."
+
+if [ -n "$CORE_PKG" ] && [ -n "$DESKTOP_PKG" ]; then
+    OVERLAP="$(comm -12 <(printf '%s\n' "$CORE_FILES") <(printf '%s\n' "$DESKTOP_FILES"))"
+    if [ -n "$OVERLAP" ]; then
+        echo "FAIL: file overlap between nexus and nexus-desktop Arch packages:" >&2
+        echo "$OVERLAP" >&2
+        exit 1
+    fi
+    echo "==> Dual .pkg.tar.zst isolation check PASS: ZERO file overlap, ZERO systemd units in nexus-desktop."
+fi
 
 (
     cd "$OUT_DIR"
-    sha256sum "$(basename "$CORE_PKG")" "$(basename "$DESKTOP_PKG")" > SHA256SUMS
+    sha256sum "${SUM_FILES[@]}" > SHA256SUMS
 )
-ls -lh "$CORE_PKG" "$DESKTOP_PKG" "$OUT_DIR/SHA256SUMS"
+ls -lh "$OUT_DIR"/*.pkg.tar.zst "$OUT_DIR/SHA256SUMS"

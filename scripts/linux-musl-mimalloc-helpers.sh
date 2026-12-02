@@ -16,19 +16,6 @@ resolve_abs_path() {
     esac
 }
 
-clang_cfg_quote() {
-    local s="$1"
-    case "$s" in
-        *$'\n'*|*$'\r'*)
-            echo "error: clang config path must not contain newline characters" >&2
-            return 1
-            ;;
-    esac
-    s="${s//\\/\\\\}"
-    s="${s//\"/\\\"}"
-    printf '"%s"' "$s"
-}
-
 verify_binary() {
     local bin="$1"
     echo "==> Verifying static Linux musl + mimalloc binary: $bin"
@@ -101,160 +88,10 @@ verify_binary() {
     fi
 }
 
-prepare_alpine_shadow_mcpp_home() {
-    local orig_reg="$1"
-    local shadow_home="$2"
-    local pgo_mode="${3:-none}"
-    local pgo_path="${4:-}"
-    local sreg="$shadow_home/registry"
-    local llvm_ver="23.1.6"
-    local triple="${ARCH}-alpine-linux-musl"
-    local gnu_triple="${ARCH}-unknown-linux-gnu"
-    local ollvm="$orig_reg/data/xpkgs/xim-x-llvm/$llvm_ver"
-    local sllvm="$sreg/data/xpkgs/xim-x-llvm/$llvm_ver"
-
-    [ -d "$ollvm" ] || {
-        echo "error: mcpp llvm@$llvm_ver payload not found at $ollvm" >&2
-        return 1
-    }
-
-    rm -rf "$shadow_home"
-    mkdir -p "$sllvm/bin" "$sllvm/include/c++" "$sllvm/lib/$gnu_triple" \
-             "$sreg/data/runtimedir" "$sreg/data/roots" "$sreg/logs"
-
-    local f bn p lib
-    for f in abi abi.gen abi.json bin; do
-        [ -e "$orig_reg/$f" ] && ln -s "$orig_reg/$f" "$sreg/$f"
-    done
-    for f in config subos .xlings .xlings-home .xlings.json; do
-        [ -e "$orig_reg/$f" ] && cp -a "$orig_reg/$f" "$sreg/$f"
-    done
-    rm -f "$sreg/subos/.mcpp-state.lock" "$sreg/subos/.mcpp-state.lock.owner"
-    for f in local-indexrepo xim-index-repos xim-pkgindex versions.json; do
-        [ -e "$orig_reg/data/$f" ] && cp -a "$orig_reg/data/$f" "$sreg/data/$f"
-    done
-    [ -e "$orig_reg/data/roots/mcpp" ] && cp -a "$orig_reg/data/roots/mcpp" "$sreg/data/roots/mcpp"
-
-    for p in "$orig_reg/data/xpkgs"/*; do
-        [ -e "$p" ] || continue
-        bn="$(basename "$p")"
-        [ "$bn" = "xim-x-llvm" ] && continue
-        ln -s "$p" "$sreg/data/xpkgs/$bn"
-    done
-    for f in "$ollvm"/* "$ollvm"/.x*; do
-        [ -e "$f" ] || continue
-        bn="$(basename "$f")"
-        case "$bn" in bin|include|lib) continue ;; esac
-        ln -s "$f" "$sllvm/$bn"
-    done
-    for f in "$ollvm/include"/*; do
-        [ -e "$f" ] || continue
-        bn="$(basename "$f")"
-        [ "$bn" = "c++" ] && continue
-        ln -s "$f" "$sllvm/include/$bn"
-    done
-    ln -s /usr/include/c++/v1 "$sllvm/include/c++/v1"
-    for f in "$ollvm/lib"/*; do
-        [ -e "$f" ] || continue
-        bn="$(basename "$f")"
-        case "$bn" in "$gnu_triple"|clang) continue ;; esac
-        ln -s "$f" "$sllvm/lib/$bn"
-    done
-    for f in "$ollvm/lib/$gnu_triple"/*; do
-        [ -e "$f" ] || continue
-        bn="$(basename "$f")"
-        case "$bn" in libc++.a|libc++abi.a|libunwind.a) continue ;; esac
-        ln -s "$f" "$sllvm/lib/$gnu_triple/$bn"
-    done
-    for lib in libc++.a libc++abi.a libunwind.a; do
-        ln -s "/usr/lib/$lib" "$sllvm/lib/$gnu_triple/$lib"
-    done
-
-    local builtin_lib resdir prof_lib="" clang_major musl_triple="${ARCH}-unknown-linux-musl" tdir
-    builtin_lib="$(find /usr \( -name "libclang_rt.builtins-${ARCH}.a" -o -name 'libclang_rt.builtins.a' \) | awk 'NR==1{print}')"
-    [ -n "$builtin_lib" ] || { echo "error: libclang_rt.builtins-${ARCH}.a not found under /usr (install Alpine compiler-rt)" >&2; return 1; }
-    resdir="$(dirname "$builtin_lib")/../.."
-    prof_lib="$(find "$resdir" \( -name "libclang_rt.profile-${ARCH}.a" -o -name 'libclang_rt.profile.a' \) | awk 'NR==1{print}')"
-    if [ "$pgo_mode" = "generate" ] && [ -z "$prof_lib" ]; then
-        echo "error: libclang_rt.profile-${ARCH}.a not found under $resdir (install Alpine compiler-rt)" >&2
-        return 1
-    fi
-
-    clang_major="$(find "$ollvm/lib/clang" -mindepth 1 -maxdepth 1 -type d | awk 'NR==1{print}')"
-    [ -n "$clang_major" ] || { echo "error: clang resource dir missing under $ollvm/lib/clang" >&2; return 1; }
-    clang_major="$(basename "$clang_major")"
-    mkdir -p "$sllvm/lib/clang/$clang_major/lib/$gnu_triple" \
-             "$sllvm/lib/clang/$clang_major/lib/$musl_triple" \
-             "$sllvm/lib/clang/$clang_major/lib/$triple"
-    for f in "$ollvm/lib/clang/$clang_major"/*; do
-        [ -e "$f" ] || continue
-        bn="$(basename "$f")"
-        [ "$bn" = "lib" ] && continue
-        ln -s "$f" "$sllvm/lib/clang/$clang_major/$bn"
-    done
-    for f in "$ollvm/lib/clang/$clang_major/lib"/*; do
-        [ -e "$f" ] || continue
-        bn="$(basename "$f")"
-        case "$bn" in "$gnu_triple"|"$musl_triple"|"$triple") continue ;; esac
-        ln -s "$f" "$sllvm/lib/clang/$clang_major/lib/$bn"
-    done
-    for f in "$ollvm/lib/clang/$clang_major/lib/$gnu_triple"/*; do
-        [ -e "$f" ] || continue
-        bn="$(basename "$f")"
-        case "$bn" in libclang_rt.builtins*.a|libclang_rt.profile*.a) continue ;; esac
-        ln -s "$f" "$sllvm/lib/clang/$clang_major/lib/$gnu_triple/$bn"
-    done
-    for tdir in "$gnu_triple" "$musl_triple" "$triple"; do
-        ln -sf "$builtin_lib" "$sllvm/lib/clang/$clang_major/lib/$tdir/libclang_rt.builtins.a"
-        [ -n "$prof_lib" ] && ln -sf "$prof_lib" "$sllvm/lib/clang/$clang_major/lib/$tdir/libclang_rt.profile.a"
-    done
-
-    for f in "$ollvm/bin"/*; do
-        [ -e "$f" ] || continue
-        bn="$(basename "$f")"
-        case "$bn" in clang|clang++|clang-23|clang.cfg|clang++.cfg|clang-23.cfg|pgo.cfg) continue ;; esac
-        ln -s "$f" "$sllvm/bin/$bn"
-    done
-    cp -a "$ollvm/bin/clang-23" "$sllvm/bin/clang-23"
-    printf '%s\n' "--target=$triple" "--sysroot=/" "-fuse-ld=lld" "--rtlib=compiler-rt" "--unwindlib=libunwind" > "$sllvm/bin/clang.cfg"
-    cp "$sllvm/bin/clang.cfg" "$sllvm/bin/clang-23.cfg"
-    { cat "$sllvm/bin/clang.cfg"; printf '%s\n' "-stdlib=libc++"; } > "$sllvm/bin/clang++.cfg"
-
-    if [ "$pgo_mode" = "none" ]; then
-        ln -s clang-23 "$sllvm/bin/clang"
-        ln -s clang-23 "$sllvm/bin/clang++"
-        return 0
-    fi
-    local pgo_flag
-    if [ "$pgo_mode" = "generate" ]; then
-        pgo_flag="$(clang_cfg_quote "-fprofile-generate=$pgo_path")" || return 1
-        printf '%s\n%s\n%s\n' "$pgo_flag" "-fprofile-update=atomic" "-Qunused-arguments" > "$sllvm/bin/pgo.cfg"
-    elif [ "$pgo_mode" = "use" ]; then
-        [ -f "$pgo_path" ] && [ -s "$pgo_path" ] || { echo "error: --pgo-use profile data missing or empty: $pgo_path" >&2; return 1; }
-        pgo_flag="$(clang_cfg_quote "-fprofile-use=$pgo_path")" || return 1
-        printf '%s\n%s\n%s\n%s\n' "$pgo_flag" "-Wno-profile-instr-out-of-date" "-Wno-profile-instr-unprofiled" "-Qunused-arguments" > "$sllvm/bin/pgo.cfg"
-    fi
-    local tool drv cfg
-    for tool in clang clang++; do
-        drv=""; cfg="clang.cfg"
-        [ "$tool" = "clang++" ] && { drv="--driver-mode=g++ "; cfg="clang++.cfg"; }
-        cat > "$sllvm/bin/$tool" <<EOF
-#!/bin/sh
-dir="\$(CDPATH= cd -- "\$(dirname -- "\$0")" && pwd)"
-for arg in "\$@"; do
-    [ "\$arg" = "--no-default-config" ] && exec "\$dir/clang-23" ${drv}--config="\$dir/pgo.cfg" "\$@"
-done
-exec "\$dir/clang-23" ${drv}--no-default-config --config="\$dir/$cfg" --config="\$dir/pgo.cfg" "\$@"
-EOF
-        chmod +x "$sllvm/bin/$tool"
-    done
-}
-
-prepare_staged_musl_pkg() {
+prepare_client_only_musl_pkg() {
     local root_dir="$1"
-    local shadow_home="$2"
-    local client_only="$3"
-    local stage_root="$shadow_home/work"
+    local stage_base="$2"
+    local stage_root="$stage_base/work"
     local stage_pkg="$stage_root/mcpp/linux-musl-mimalloc"
     local src_pkg="$root_dir/mcpp/linux-musl-mimalloc"
 
@@ -268,60 +105,56 @@ prepare_staged_musl_pkg() {
     done
     cp -a "$src_pkg/mimalloc-dep" "$stage_pkg/mimalloc-dep" || return 1
     rm -rf "$stage_pkg/mimalloc-dep/target" || return 1
+    cp "$src_pkg/build.mcpp" "$stage_pkg/build.mcpp" || return 1
     if [ -d "$src_pkg/.mcpp" ]; then
         cp -a "$src_pkg/.mcpp" "$stage_pkg/.mcpp" || return 1
     fi
 
-    if [ "$client_only" -eq 1 ]; then
-        awk '
-            BEGIN { sec = ""; in_nexus = 0; replaced = 0 }
-            /^\[/ {
-                if (in_nexus) exit 43
-                sec = $0
-            }
-            sec == "[dependencies]" && /^nexus = \{/ {
-                print "nexus = { path = \"../..\", default-features = false, features = [\"profile-client-only\"] }"
-                replaced++
-                if ($0 !~ /\] \}[[:space:]]*$/) in_nexus = 1
-                next
-            }
-            in_nexus {
-                if (/^\] \}[[:space:]]*$/) in_nexus = 0
-                next
-            }
-            { print }
-            END {
-                if (in_nexus) exit 43
-                if (replaced != 1) exit 42
-            }
-        ' "$src_pkg/mcpp.toml" > "$stage_pkg/mcpp.toml" || {
-            echo "error: failed to rewrite [dependencies].nexus in $src_pkg/mcpp.toml (expected exactly 1 well-formed stanza)" >&2
-            return 1
+    awk '
+        BEGIN { sec = ""; in_nexus = 0; replaced = 0 }
+        /^\[/ {
+            if (in_nexus) exit 43
+            sec = $0
         }
-        awk '
-            BEGIN { skip = 0; removed = 0; skipped_lines = 0 }
-            /^\[package\."nexus\.argon2-source"\]$/ {
-                skip = 1
-                removed++
-                next
-            }
-            /^\[/ { skip = 0 }
-            skip {
-                if ($0 !~ /^[[:space:]]*$/) skipped_lines++
-                next
-            }
-            { print }
-            END {
-                if (removed != 1 || skipped_lines == 0) exit 44
-            }
-        ' "$src_pkg/mcpp.lock" > "$stage_pkg/mcpp.lock" || {
-            echo "error: failed to filter [package.\"nexus.argon2-source\"] from $src_pkg/mcpp.lock (expected exactly 1 non-empty stanza)" >&2
-            return 1
+        sec == "[dependencies]" && /^nexus = \{/ {
+            print "nexus = { path = \"../..\", default-features = false, features = [\"profile-client-only\"] }"
+            replaced++
+            if ($0 !~ /\] \}[[:space:]]*$/) in_nexus = 1
+            next
         }
-    else
-        cp "$src_pkg/mcpp.toml" "$stage_pkg/mcpp.toml" || return 1
-        cp "$src_pkg/mcpp.lock" "$stage_pkg/mcpp.lock" || return 1
-    fi
+        in_nexus {
+            if (/^\] \}[[:space:]]*$/) in_nexus = 0
+            next
+        }
+        { print }
+        END {
+            if (in_nexus) exit 43
+            if (replaced != 1) exit 42
+        }
+    ' "$src_pkg/mcpp.toml" > "$stage_pkg/mcpp.toml" || {
+        echo "error: failed to rewrite [dependencies].nexus in $src_pkg/mcpp.toml" >&2
+        return 1
+    }
+    awk '
+        BEGIN { skip = 0; removed = 0; skipped_lines = 0 }
+        /^\[package\."nexus\.argon2-source"\]$/ {
+            skip = 1
+            removed++
+            next
+        }
+        /^\[/ { skip = 0 }
+        skip {
+            if ($0 !~ /^[[:space:]]*$/) skipped_lines++
+            next
+        }
+        { print }
+        END {
+            if (removed != 1 || skipped_lines == 0) exit 44
+        }
+    ' "$src_pkg/mcpp.lock" > "$stage_pkg/mcpp.lock" || {
+        echo "error: failed to filter [package.\"nexus.argon2-source\"] from $src_pkg/mcpp.lock" >&2
+        return 1
+    }
 }
 
 bootstrap_host_mcpp_cache() {
@@ -380,7 +213,8 @@ EOF
         _cleanup_dirs+=("$stage_dir")
         tar -C "$ROOT" \
             --exclude='./target' \
-            --exclude='./mcpp/linux-musl-mimalloc/target' --exclude='./.git' \
+            --exclude='./mcpp/linux-musl-mimalloc/target' \
+            --exclude='./src/target' --exclude='./src/*/target' --exclude='./3rdparty/*/target' --exclude='./.git' \
             --exclude='./android' --exclude='./apple' --exclude='./desktop' \
             --exclude='./web' --exclude='./.mcpp' --exclude='./mcpp/linux-musl-mimalloc/.mcpp' \
             -cf - . | tar -C "$stage_dir" -xf -
@@ -459,7 +293,7 @@ run_pgo_pipeline() {
     [ "$CLIENT_ONLY" -eq 1 ] && common_args+=(--client-only)
     [ "$OFFLINE" -eq 1 ] && common_args+=(--offline)
 
-    echo "==> [PGO 1/3] Building instrumented Stage 1 binary..."
+    echo "==> [PGO 1/3] Building instrumented Stage 1 binary via build.mcpp..."
     bash "$script_path" "${common_args[@]}" \
         --pgo-generate "$profraw_dir" --no-verify --out "$stage1_bin"
 

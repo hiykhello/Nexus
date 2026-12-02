@@ -9,13 +9,8 @@ standard = "c++26"
 mcpp = ">=2026.11.21.1"
 
 [toolchain]
-default = "llvm@23.1.6"
-
-[target.x86_64-linux-musl]
-sysroot = { path = "/" }
-
-[target.aarch64-linux-musl]
-sysroot = { path = "/" }
+bootstrap = "llvm@23.1.6"
+default = { configure = "build.mcpp" }
 
 [indices]
 nexus = { path = "../../3rdparty/mcpp-index" }

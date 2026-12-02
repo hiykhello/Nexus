@@ -1,0 +1,204 @@
+import mcpp;
+import std;
+
+namespace fs = std::filesystem;
+
+namespace {
+
+auto normalize_slashes(std::string_view raw) -> std::string {
+    std::string out(raw);
+    for (char& c : out) {
+        if (c == '\\') c = '/';
+    }
+    return out;
+}
+
+auto strip_leading_v(std::string_view ver) -> std::string {
+    if (!ver.empty() && (ver.front() == 'v' || ver.front() == 'V')) {
+        ver.remove_prefix(1);
+    }
+    return std::string(ver);
+}
+
+auto sanitize_rpm_or_arch_ver(std::string ver) -> std::string {
+    for (char& c : ver) {
+        if (c == '-') c = '.';
+    }
+    return ver;
+}
+
+auto configure_pgo() -> int {
+    mcpp::rerun_if_env_changed("NEXUS_PGO_GENERATE");
+    mcpp::rerun_if_env_changed("NEXUS_PGO_USE");
+
+    std::string_view gen = mcpp::env_or("NEXUS_PGO_GENERATE");
+    std::string_view use = mcpp::env_or("NEXUS_PGO_USE");
+    if (gen.empty() && use.empty()) return 0;
+
+    if (!gen.empty() && !use.empty()) {
+        std::println("nexus build.mcpp: NEXUS_PGO_GENERATE and NEXUS_PGO_USE are mutually exclusive");
+        return 1;
+    }
+
+    std::string_view cc = mcpp::compiler();
+    if (!cc.empty() && cc != "clang") {
+        mcpp::warning("NEXUS_PGO_* flags require a clang toolchain; skipping PGO instrumentation");
+        return 0;
+    }
+
+    if (!gen.empty()) {
+        std::string flag = "-fprofile-generate=" + normalize_slashes(gen);
+        mcpp::cxxflag(flag.c_str());
+        mcpp::cxxflag("-fprofile-update=atomic");
+        mcpp::cflag(flag.c_str());
+        mcpp::cflag("-fprofile-update=atomic");
+        mcpp::link_flag(flag.c_str());
+        return 0;
+    }
+
+    std::string flag = "-fprofile-use=" + normalize_slashes(use);
+    mcpp::cxxflag(flag.c_str());
+    mcpp::cxxflag("-Wno-profile-instr-out-of-date");
+    mcpp::cxxflag("-Wno-profile-instr-unprofiled");
+    mcpp::cflag(flag.c_str());
+    mcpp::cflag("-Wno-profile-instr-out-of-date");
+    mcpp::cflag("-Wno-profile-instr-unprofiled");
+    mcpp::link_flag(flag.c_str());
+    return 0;
+}
+
+void configure_linux_pack_formats() {
+    if (std::string_view(mcpp::target_os()) != "linux") return;
+
+    mcpp::provides_pack_format("deb");
+    mcpp::provides_pack_format("rpm");
+    mcpp::provides_pack_format("arch");
+    mcpp::pack_program("nexus");
+
+    std::string_view fmt = mcpp::pack_format();
+    if (fmt != "deb" && fmt != "rpm" && fmt != "arch") return;
+
+    mcpp::rerun_if_env_changed("NEXUS_PKGVER");
+    mcpp::rerun_if_env_changed("NEXUS_PKGREL");
+
+    std::string_view env_ver = mcpp::env_or("NEXUS_PKGVER");
+    std::string_view pkg_ver = mcpp::package_version();
+    std::string ver = strip_leading_v(!env_ver.empty() ? env_ver : (!pkg_ver.empty() ? pkg_ver : "0.1.0"));
+    std::string_view env_rel = mcpp::env_or("NEXUS_PKGREL");
+    std::string rel = !env_rel.empty() ? std::string(env_rel) : "1";
+
+    std::string_view arch = mcpp::target_arch();
+    bool is_arm64 = (arch == "aarch64" || arch == "arm64");
+    std::string manifest = mcpp::manifest_dir();
+    std::string out_base = std::string(mcpp::out_dir()) + "/" + std::string(fmt);
+
+    mcpp::action a;
+    a.role = mcpp::roles::artifact;
+
+    if (fmt == "deb") {
+        std::string deb_arch = is_arm64 ? "arm64" : "amd64";
+        std::string script = manifest + "/scripts/package-linux-deb.sh";
+        std::string artifact = out_base + "/nexus_" + ver + "-" + rel + "_" + deb_arch + ".deb";
+        a.id = "pack-deb";
+        a.description = "Package standalone Nexus Debian archive (.deb)";
+        a.arg("bash").arg(script.c_str())
+            .arg("--only").arg("core")
+            .arg("--core-bin").arg("${mcpp.stage_dir}/bin/nexus")
+            .arg("--version").arg(ver.c_str())
+            .arg("--release").arg(rel.c_str())
+            .arg("--arch").arg(deb_arch.c_str())
+            .arg("--out-dir").arg(out_base.c_str());
+        a.output(artifact.c_str());
+        a.submit();
+        return;
+    }
+
+    std::string clean_ver = sanitize_rpm_or_arch_ver(ver);
+    std::string linux_arch = is_arm64 ? "aarch64" : "x86_64";
+
+    if (fmt == "rpm") {
+        std::string script = manifest + "/scripts/package-linux-rpm.sh";
+        std::string artifact = out_base + "/nexus-" + clean_ver + "-" + rel + "." + linux_arch + ".rpm";
+        a.id = "pack-rpm";
+        a.description = "Package standalone Nexus RPM archive (.rpm)";
+        a.arg("bash").arg(script.c_str())
+            .arg("--only").arg("core")
+            .arg("--core-bin").arg("${mcpp.stage_dir}/bin/nexus")
+            .arg("--version").arg(clean_ver.c_str())
+            .arg("--release").arg(rel.c_str())
+            .arg("--arch").arg(linux_arch.c_str())
+            .arg("--out-dir").arg(out_base.c_str());
+        a.output(artifact.c_str());
+        a.submit();
+        return;
+    }
+
+    std::string script = manifest + "/scripts/package-linux-arch.sh";
+    std::string artifact = out_base + "/nexus-" + clean_ver + "-" + rel + "-" + linux_arch + ".pkg.tar.zst";
+    a.id = "pack-arch";
+    a.description = "Package standalone Nexus Arch Linux archive (.pkg.tar.zst)";
+    a.arg("bash").arg(script.c_str())
+        .arg("--only").arg("core")
+        .arg("--core-bin").arg("${mcpp.stage_dir}/bin/nexus")
+        .arg("--version").arg(clean_ver.c_str())
+        .arg("--release").arg(rel.c_str())
+        .arg("--out-dir").arg(out_base.c_str());
+    a.output(artifact.c_str());
+    a.submit();
+}
+
+void check_embedded_dashboard_freshness() {
+    if (!mcpp::has_feature("control-http")) return;
+
+    mcpp::rerun_if_changed_glob("web/dist/index.html");
+    std::error_code ec;
+    fs::path root = mcpp::manifest_dir();
+    fs::path dist_index = root / "web/dist/index.html";
+    fs::path inc_file = root / "src/control_api/embedded_dashboard_assets.inc";
+    if (!fs::is_regular_file(dist_index, ec) || !fs::is_regular_file(inc_file, ec)) return;
+
+    auto dist_mtime = fs::last_write_time(dist_index, ec);
+    if (ec) return;
+    auto inc_mtime = fs::last_write_time(inc_file, ec);
+    if (ec) return;
+    if (dist_mtime > inc_mtime) {
+        mcpp::diagnostic d;
+        d.severity = "warning";
+        d.message = "web/dist/index.html is newer than src/control_api/embedded_dashboard_assets.inc";
+        d.impact = "compiled binary will embed stale web dashboard assets";
+        d.hint = "run: python3 scripts/embed-web-dashboard.py";
+        mcpp::report(d);
+    }
+}
+
+void configure_opt_in_checks() {
+    mcpp::rerun_if_env_changed("NEXUS_CHECK_LINES");
+    if (std::string_view(mcpp::env_or("NEXUS_CHECK_LINES")) != "1") return;
+    if (std::string_view(mcpp::host()).find("windows") != std::string_view::npos) return;
+
+    std::error_code ec;
+    fs::path script = fs::path(mcpp::manifest_dir()) / "scripts/check-source-lines.sh";
+    if (!fs::is_regular_file(script, ec)) return;
+
+    std::string script_str = script.string();
+    std::string stamp = std::string(mcpp::out_dir()) + "/check-source-lines.stamp";
+    mcpp::action a;
+    a.id = "check-source-lines";
+    a.role = mcpp::roles::check;
+    a.description = "Verify <=500 line ceiling across hand-written sources";
+    a.blocking = false;
+    a.arg("bash").arg("-c").arg("\"$1\" && : > \"$2\"").arg("_").arg(script_str.c_str()).arg(stamp.c_str());
+    a.output(stamp.c_str());
+    a.cwd(mcpp::manifest_dir());
+    a.submit();
+}
+
+}  // namespace
+
+int main() {
+    if (int rc = configure_pgo(); rc != 0) return rc;
+    configure_linux_pack_formats();
+    check_embedded_dashboard_freshness();
+    configure_opt_in_checks();
+    return 0;
+}
