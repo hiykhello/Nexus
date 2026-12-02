@@ -12,17 +12,28 @@ concurrency:
 
 jobs:
   audit:
-    name: Repo Audits (Lock, Lines, Style)
+    name: Repo Audits (Lock, Lines, Style, Packaging)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - name: Install ripgrep
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep && rg --version
-      - name: Line limits & hygiene audit
+      - name: Install ripgrep & PyYAML
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ripgrep python3-yaml && rg --version
+      - name: Line limits, shell/YAML syntax & hygiene audit
         run: |
           ./scripts/check-source-lines.sh
           git diff --check
+          for f in scripts/*.sh packaging/arch/PKGBUILD; do
+            bash -n "$f"
+          done
+          python3 -c '
+          import glob, yaml
+          for p in sorted(glob.glob(".github/workflows/*.yml")):
+              with open(p, encoding="utf-8") as fh:
+                  yaml.safe_load(fh)
+              print("YAML OK:", p)
+          '
+          python3 -m py_compile scripts/pgo-train-loopback.py packaging/deb/build_deb.py
           forbid_rg() {
             local rc=0
             rg "$@" || rc=$?
@@ -121,6 +132,7 @@ jobs:
           )
           echo Using MSVC environment: %VCVARS%
           call "%VCVARS%" x64 || exit /b 1
+          cmake --version || exit /b 1
           cmake -S desktop -B target/desktop-win -G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=Release -DNEXUS_DESKTOP_BUILD_UI=OFF -DNEXUS_DESKTOP_BUILD_TESTS=ON || exit /b 1
           cmake --build target/desktop-win --parallel || exit /b 1
           ctest --test-dir target/desktop-win --output-on-failure || exit /b 1
@@ -140,6 +152,7 @@ jobs:
       - name: Validate Apple XCFramework packaging plan & optional C++26 kernel build
         run: |
           bash scripts/build-apple-xcframework.sh --dry-run
+          bash scripts/package-macos-release.sh --dry-run
           if command -v mcpp >/dev/null 2>&1; then
             (cd mcpp/darwin-arm64 && mcpp --offline build --strict)
             (cd mcpp/ios-arm64 && mcpp --offline build --strict)
@@ -147,100 +160,10 @@ jobs:
             echo "mcpp not preinstalled on runner; skipping native Apple C++26 core compile"
           fi
 
-  arch-pkg:
-    name: Arch Linux Package (x86_64 io_uring)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    container:
-      image: archlinux:base-devel
-    steps:
-      - name: Install Arch build dependencies & create builder user
-        run: |
-          pacman -Syu --noconfirm --needed \
-            base-devel git patch pkgconf curl ca-certificates tar xz \
-            binutils liburing zlib brotli zstd python
-          id -u builder >/dev/null 2>&1 || useradd -m builder
-          git config --system --add safe.directory '*'
-      - uses: actions/checkout@v7
-      - name: Install pinned mcpp v2026.11.24.1
-        run: |
-          MCPP_VER="2026.11.24.1"
-          MCPP_SHA256="fb4ef3b15cf99f284d6362d5232b13f633fa1aedbf99858f8592af28541b81ee"
-          MCPP_URL="https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-linux-x86_64.tar.gz"
-          TMP_TGZ="/tmp/mcpp-${MCPP_VER}.tar.gz"
-          curl -fsSL -o "$TMP_TGZ" "$MCPP_URL"
-          echo "${MCPP_SHA256}  ${TMP_TGZ}" | sha256sum -c -
-          rm -rf /opt/mcpp
-          mkdir -p /opt/mcpp
-          tar -xzf "$TMP_TGZ" --strip-components=1 -C /opt/mcpp
-          rm -f "$TMP_TGZ"
-          cat <<'EOF' > /usr/bin/mcpp
-          #!/bin/sh
-          set -eu
-          MCPP_OPT="/opt/mcpp"
-          export MCPP_HOME="${MCPP_HOME:-$HOME/.mcpp}"
-          export MCPP_VENDORED_XLINGS="${MCPP_VENDORED_XLINGS:-$MCPP_OPT/registry/bin/xlings}"
-          exec "$MCPP_OPT/bin/mcpp" "$@"
-          EOF
-          chmod 0755 /usr/bin/mcpp
-          su - builder -c 'mcpp --version'
-      - name: Cache mcpp toolchain & upstream archives
-        uses: actions/cache@v6
-        with:
-          path: |
-            /home/builder/.mcpp/registry
-            /home/builder/.mcpp/cache
-            /home/builder/.mcpp/indices
-          key: arch-mcpp-v2026.11.24.1-${{ hashFiles('mcpp.lock', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**') }}
-          restore-keys: |
-            arch-mcpp-v2026.11.24.1-
-      - name: Build io_uring binary & package Arch .pkg.tar.zst as builder
-        run: |
-          rm -rf /tmp/nexus-arch-src /tmp/nexus-arch-pkg /tmp/nexus-arch-out "$GITHUB_WORKSPACE/dist-arch"
-          mkdir -p /home/builder/.mcpp /tmp/nexus-arch-src /tmp/nexus-arch-pkg /tmp/nexus-arch-out "$GITHUB_WORKSPACE/dist-arch"
-          tar -C "$GITHUB_WORKSPACE" --exclude='./dist-arch' -cf - . | tar -C /tmp/nexus-arch-src -xf -
-          cp /tmp/nexus-arch-src/packaging/arch/PKGBUILD /tmp/nexus-arch-pkg/PKGBUILD
-          chown -R builder:builder /home/builder/.mcpp /tmp/nexus-arch-src /tmp/nexus-arch-pkg /tmp/nexus-arch-out
-          su - builder -c '
-            set -euo pipefail
-            export NEXUS_SRC_DIR=/tmp/nexus-arch-src
-            export NEXUS_FEATURES=profile-linux-uring
-            export PKGDEST=/tmp/nexus-arch-out
-            export PKGEXT=.pkg.tar.zst
-            cd /tmp/nexus-arch-pkg
-            makepkg -f --noconfirm
-          '
-          cp /tmp/nexus-arch-out/*.pkg.tar.zst "$GITHUB_WORKSPACE/dist-arch/"
-          (cd "$GITHUB_WORKSPACE/dist-arch" && sha256sum *.pkg.tar.zst > SHA256SUMS)
-          ls -la "$GITHUB_WORKSPACE/dist-arch"
-          cat "$GITHUB_WORKSPACE/dist-arch/SHA256SUMS"
-      - name: Inspect & smoke-test Arch package installation
-        run: |
-          PKG_FILE="$(ls "$GITHUB_WORKSPACE"/dist-arch/nexus-*.pkg.tar.zst | head -n 1)"
-          test -f "$PKG_FILE"
-          pacman -Qip "$PKG_FILE"
-          pacman -Qlp "$PKG_FILE"
-          pacman -U --noconfirm "$PKG_FILE"
-          /usr/bin/nexus --help | grep -q 'usage: nexus'
-          ldd /usr/bin/nexus | grep -q 'liburing\.so\.2'
-          test -f /usr/lib/systemd/system/nexus.service
-          test -f /usr/lib/systemd/system/nexus@.service
-          test -f /usr/include/nexus/core_c_api.h
-          test -f /usr/share/bash-completion/completions/nexus
-          test -f /usr/share/zsh/site-functions/_nexus
-          test -f /usr/share/fish/vendor_completions.d/nexus.fish
-      - name: Upload Arch Linux x86_64 package artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: nexus-arch-x86_64-pkg
-          path: |
-            dist-arch/*.pkg.tar.zst
-            dist-arch/SHA256SUMS
-
   linux-musl-static:
-    name: Linux Static Binary (x86_64 musl + mimalloc)
+    name: Linux Static Core (x86_64 musl + mimalloc + io_uring/epoll)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned mcpp v2026.11.24.1
@@ -276,21 +199,222 @@ jobs:
           key: musl-mcpp-v2026.11.24.1-${{ hashFiles('mcpp.lock', 'mcpp/linux-musl-mimalloc/mcpp.lock', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**', 'mcpp/linux-musl-mimalloc/mcpp.toml') }}
           restore-keys: |
             musl-mcpp-v2026.11.24.1-
-      - name: Build & verify 100% static musl + mimalloc binary
+      - name: Build static musl + mimalloc + io_uring full & client-only binaries
         run: |
           mkdir -p dist-musl
           bash scripts/build-linux-musl-mimalloc.sh \
             --engine docker \
             --arch x86_64 \
             --profile release \
+            --features io-uring \
             --out dist-musl/nexus
-          (cd dist-musl && sha256sum nexus > SHA256SUMS)
-          ls -lh dist-musl/nexus
+          bash scripts/build-linux-musl-mimalloc.sh \
+            --engine docker \
+            --arch x86_64 \
+            --profile release \
+            --features io-uring \
+            --client-only \
+            --out dist-musl/nexus-client
+      - name: Verify runtime io_uring -> epoll fallback (NEXUS_IO_BACKEND=epoll)
+        run: |
+          dist-musl/nexus --version --json | grep -q '"io-uring"'
+          NEXUS_IO_BACKEND=epoll dist-musl/nexus --version --json | tee /dev/stderr | grep -q '"backend":"epoll"'
+          NEXUS_IO_BACKEND=epoll dist-musl/nexus-client --version --json | tee /dev/stderr | grep -q '"backend":"epoll"'
+          NEXUS_IO_BACKEND=epoll dist-musl/nexus-client --version --json | grep -q '"client-only"'
+          TMP_SMOKE="$(mktemp -d)"
+          NEXUS_IO_BACKEND=epoll python3 scripts/pgo-train-loopback.py dist-musl/nexus-client \
+            --profraw-dir "$TMP_SMOKE" --client-only --allow-empty-profraw
+          rm -rf "$TMP_SMOKE"
+          (cd dist-musl && sha256sum nexus nexus-client > SHA256SUMS)
+          ls -lh dist-musl/nexus dist-musl/nexus-client
           cat dist-musl/SHA256SUMS
-      - name: Upload Linux x86_64 static musl + mimalloc artifact
+      - name: Upload Linux x86_64 static musl + mimalloc artifacts
         uses: actions/upload-artifact@v7
         with:
           name: nexus-linux-x86_64-musl-mimalloc
           path: |
             dist-musl/nexus
+            dist-musl/nexus-client
             dist-musl/SHA256SUMS
+
+  linux-desktop-pkg:
+    name: Linux Desktop GUI & Dual .deb / .rpm Verification
+    needs: [linux-musl-static]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download static musl core binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: nexus-linux-x86_64-musl-mimalloc
+          path: dist-musl
+      - name: Install Linux desktop, packaging & verification tools
+        run: |
+          chmod +x dist-musl/nexus dist-musl/nexus-client
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            ninja-build dpkg-dev rpm patchelf pkg-config \
+            libfontconfig1-dev libfreetype6-dev libxkbcommon-dev \
+            libgbm-dev libinput-dev libudev-dev
+      - name: Cache & install Slint v1.19.0 C++ SDK
+        id: slint-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/opt/slint-cpp-1.19.0
+          key: slint-cpp-1.19.0-linux-x86_64
+      - name: Download Slint v1.19.0 C++ SDK if not cached
+        if: steps.slint-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.local/opt/slint-cpp-1.19.0
+          curl -fsSL -o /tmp/slint-cpp.tar.gz \
+            "https://github.com/slint-ui/slint/releases/download/v1.19.0/Slint-cpp-1.19.0-Linux-x86_64.tar.gz"
+          tar -xzf /tmp/slint-cpp.tar.gz --strip-components=1 -C ~/.local/opt/slint-cpp-1.19.0
+          rm -f /tmp/slint-cpp.tar.gz
+      - name: Ensure CMake >= 4.5 for C++26 modules
+        run: |
+          if ! python3 -c '
+          import re, subprocess, sys
+          out = subprocess.check_output(["cmake", "--version"], text=True)
+          m = re.search(r"(\d+)\.(\d+)", out)
+          sys.exit(0 if m and (int(m.group(1)), int(m.group(2))) >= (4, 5) else 1)
+          '; then
+            curl -fsSL -o /tmp/cmake.tar.gz \
+              "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-x86_64.tar.gz"
+            mkdir -p "$HOME/.local/opt/cmake-4.5.1"
+            tar -xzf /tmp/cmake.tar.gz --strip-components=1 -C "$HOME/.local/opt/cmake-4.5.1"
+            rm -f /tmp/cmake.tar.gz
+            echo "$HOME/.local/opt/cmake-4.5.1/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Build Linux nexus-desktop GUI & run live Workspace v2 CTest
+        run: |
+          cmake --version
+          cmake -S desktop -B target/desktop-linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DNEXUS_DESKTOP_BUILD_UI=ON \
+            -DNEXUS_DESKTOP_BUILD_TESTS=ON \
+            -DSlint_DIR="$HOME/.local/opt/slint-cpp-1.19.0/lib/cmake/Slint" \
+            -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib/nexus-desktop' \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+          cmake --build target/desktop-linux --parallel
+          NEXUS_CORE_BIN="$PWD/dist-musl/nexus" ctest --test-dir target/desktop-linux --output-on-failure
+          mkdir -p dist-desktop
+          install -m 0755 target/desktop-linux/nexus-desktop dist-desktop/nexus-desktop
+          if [ -f "$HOME/.local/opt/slint-cpp-1.19.0/lib/libslint_cpp.so" ]; then
+            install -m 0755 "$HOME/.local/opt/slint-cpp-1.19.0/lib/libslint_cpp.so" dist-desktop/libslint_cpp.so
+          fi
+      - name: Build & verify dual .deb packages (nexus WITH systemd vs nexus-desktop WITHOUT systemd)
+        run: |
+          SLINT_ARG=()
+          [ -f dist-desktop/libslint_cpp.so ] && SLINT_ARG=(--slint-lib dist-desktop/libslint_cpp.so)
+          bash scripts/package-linux-deb.sh \
+            --core-bin dist-musl/nexus \
+            --client-bin dist-musl/nexus-client \
+            --desktop-bin dist-desktop/nexus-desktop \
+            "${SLINT_ARG[@]}" \
+            --version 0.1.0 \
+            --arch amd64 \
+            --out-dir dist-deb
+      - name: Build & verify dual .rpm packages (nexus WITH systemd vs nexus-desktop WITHOUT systemd)
+        run: |
+          SLINT_ARG=()
+          [ -f dist-desktop/libslint_cpp.so ] && SLINT_ARG=(--slint-lib dist-desktop/libslint_cpp.so)
+          bash scripts/package-linux-rpm.sh \
+            --core-bin dist-musl/nexus \
+            --client-bin dist-musl/nexus-client \
+            --desktop-bin dist-desktop/nexus-desktop \
+            "${SLINT_ARG[@]}" \
+            --version 0.1.0 \
+            --arch x86_64 \
+            --out-dir dist-rpm
+      - name: Upload Linux desktop binary for Arch split packaging
+        uses: actions/upload-artifact@v7
+        with:
+          name: nexus-linux-desktop-bin
+          path: dist-desktop/*
+      - name: Upload verified dual .deb and .rpm artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: nexus-linux-x86_64-deb-rpm
+          path: |
+            dist-deb/*.deb
+            dist-deb/SHA256SUMS
+            dist-rpm/*.rpm
+            dist-rpm/SHA256SUMS
+
+  arch-pkg:
+    name: Arch Linux Split Packages (nexus + nexus-desktop)
+    needs: [linux-musl-static, linux-desktop-pkg]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Install Arch packaging & runtime check dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel git binutils patchelf tar zstd python \
+            fontconfig freetype2 libxkbcommon
+          id -u builder >/dev/null 2>&1 || useradd -m builder
+          git config --system --add safe.directory '*'
+      - uses: actions/checkout@v7
+      - name: Download static musl cores & Linux desktop binary
+        uses: actions/download-artifact@v7
+        with:
+          name: nexus-linux-x86_64-musl-mimalloc
+          path: dist-musl
+      - uses: actions/download-artifact@v7
+        with:
+          name: nexus-linux-desktop-bin
+          path: dist-desktop
+      - name: Package split nexus & nexus-desktop .pkg.tar.zst as builder
+        run: |
+          chmod +x dist-musl/nexus dist-musl/nexus-client dist-desktop/nexus-desktop
+          rm -rf /tmp/nexus-arch-work "$GITHUB_WORKSPACE/dist-arch"
+          mkdir -p /tmp/nexus-arch-work/out "$GITHUB_WORKSPACE/dist-arch"
+          chown -R builder:builder /tmp/nexus-arch-work "$GITHUB_WORKSPACE/dist-musl" "$GITHUB_WORKSPACE/dist-desktop"
+          su - builder -c "
+            set -euo pipefail
+            SLINT_ARG=()
+            if [ -f '$GITHUB_WORKSPACE/dist-desktop/libslint_cpp.so' ]; then
+              SLINT_ARG=(--slint-lib '$GITHUB_WORKSPACE/dist-desktop/libslint_cpp.so')
+            fi
+            bash '$GITHUB_WORKSPACE/scripts/package-linux-arch.sh' \
+              --core-bin '$GITHUB_WORKSPACE/dist-musl/nexus' \
+              --client-bin '$GITHUB_WORKSPACE/dist-musl/nexus-client' \
+              --desktop-bin '$GITHUB_WORKSPACE/dist-desktop/nexus-desktop' \
+              \"\${SLINT_ARG[@]}\" \
+              --version 0.1.0 \
+              --out-dir /tmp/nexus-arch-work/out
+          "
+          cp /tmp/nexus-arch-work/out/*.pkg.tar.zst /tmp/nexus-arch-work/out/SHA256SUMS "$GITHUB_WORKSPACE/dist-arch/"
+          ls -lh "$GITHUB_WORKSPACE/dist-arch"
+          cat "$GITHUB_WORKSPACE/dist-arch/SHA256SUMS"
+      - name: Install BOTH Arch packages side-by-side & verify zero conflicts
+        run: |
+          CORE_PKG="$(ls "$GITHUB_WORKSPACE"/dist-arch/nexus-[0-9]*.pkg.tar.zst | head -n 1)"
+          DESKTOP_PKG="$(ls "$GITHUB_WORKSPACE"/dist-arch/nexus-desktop-[0-9]*.pkg.tar.zst | head -n 1)"
+          test -f "$CORE_PKG" && test -f "$DESKTOP_PKG"
+          pacman -Qip "$CORE_PKG"
+          pacman -Qip "$DESKTOP_PKG"
+          pacman -U --noconfirm "$CORE_PKG" "$DESKTOP_PKG"
+          /usr/bin/nexus --help | grep -q 'usage: nexus'
+          NEXUS_IO_BACKEND=epoll /usr/bin/nexus --version --json | grep -q '"backend":"epoll"'
+          /usr/lib/nexus-desktop/nexus --version --json | grep -q '"client-only"'
+          test -x /usr/bin/nexus-desktop
+          test -f /usr/lib/systemd/system/nexus.service
+          test -f /usr/lib/systemd/system/nexus@.service
+          test -f /usr/include/nexus/core_c_api.h
+          test -f /usr/share/applications/nexus-desktop.desktop
+          test -f /usr/share/icons/hicolor/scalable/apps/nexus-desktop.svg
+          if pacman -Ql nexus-desktop | grep -Eq 'systemd|\.service$|/usr/bin/nexus$'; then
+            echo "FAIL: nexus-desktop Arch package owns forbidden systemd or /usr/bin/nexus path!" >&2
+            exit 1
+          fi
+      - name: Upload Arch Linux split package artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: nexus-arch-x86_64-pkg
+          path: |
+            dist-arch/*.pkg.tar.zst
+            dist-arch/SHA256SUMS

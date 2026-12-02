@@ -1,0 +1,488 @@
+name: Nexus Release (Cross-Platform PGO Core + All GUIs)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 0.1.0; defaults to tag name without leading v)"
+        required: false
+        default: "0.1.0"
+      publish_release:
+        description: "Create/update GitHub Release (automatic on tag push)"
+        type: boolean
+        required: false
+        default: false
+      draft:
+        description: "Mark GitHub Release as draft"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MCPP_VER: "2026.11.24.1"
+  MCPP_LINUX_X64_SHA256: "fb4ef3b15cf99f284d6362d5232b13f633fa1aedbf99858f8592af28541b81ee"
+  SLINT_VER: "1.19.0"
+
+jobs:
+  resolve-version:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            VER="${TAG#v}"
+          else
+            VER="${{ inputs.version || '0.1.0' }}"
+            VER="${VER#v}"
+            TAG="v${VER}"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version=${VER} tag=${TAG}"
+
+  linux-x86_64-pgo-and-gui:
+    name: Linux x86_64 (PGO Static Cores + Slint GUI + .deb / .rpm / .tar.gz)
+    needs: [resolve-version]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned mcpp v2026.11.24.1
+        run: |
+          TMP_TGZ="/tmp/mcpp-${MCPP_VER}.tar.gz"
+          curl -fsSL -o "$TMP_TGZ" "https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-linux-x86_64.tar.gz"
+          echo "${MCPP_LINUX_X64_SHA256}  ${TMP_TGZ}" | sha256sum -c -
+          sudo rm -rf /opt/mcpp && sudo mkdir -p /opt/mcpp
+          sudo tar -xzf "$TMP_TGZ" --strip-components=1 -C /opt/mcpp && rm -f "$TMP_TGZ"
+          printf '#!/bin/sh\nset -eu\nexport MCPP_HOME="${MCPP_HOME:-$HOME/.mcpp}"\nexport MCPP_VENDORED_XLINGS="${MCPP_VENDORED_XLINGS:-/opt/mcpp/registry/bin/xlings}"\nexec /opt/mcpp/bin/mcpp "$@"\n' | sudo tee /usr/local/bin/mcpp >/dev/null
+          sudo chmod 0755 /usr/local/bin/mcpp && mcpp --version
+      - name: Cache mcpp toolchain & upstream archives
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.mcpp/registry
+            ~/.mcpp/cache
+            ~/.mcpp/indices
+            ~/.mcpp/musl-xpkgs
+          key: release-musl-mcpp-${{ env.MCPP_VER }}-${{ hashFiles('mcpp.lock', 'mcpp/linux-musl-mimalloc/mcpp.lock', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**', 'mcpp/linux-musl-mimalloc/mcpp.toml') }}
+          restore-keys: release-musl-mcpp-${{ env.MCPP_VER }}-
+      - name: Build 2-stage LLVM PGO static full & client-only cores (musl + mimalloc + io_uring)
+        run: |
+          mkdir -p dist-linux-bins
+          bash scripts/build-core-pgo.sh --target linux-musl --engine docker --arch x86_64 --profile release --out dist-linux-bins/nexus
+          bash scripts/build-core-pgo.sh --target linux-musl --engine docker --arch x86_64 --profile release --client-only --out dist-linux-bins/nexus-client
+          NEXUS_IO_BACKEND=epoll dist-linux-bins/nexus --version --json | grep -q '"backend":"epoll"'
+          NEXUS_IO_BACKEND=epoll dist-linux-bins/nexus-client --version --json | grep -q '"backend":"epoll"'
+          NEXUS_IO_BACKEND=epoll dist-linux-bins/nexus-client --version --json | grep -q '"client-only"'
+      - name: Install Linux desktop & packaging dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build dpkg-dev rpm patchelf pkg-config libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libgbm-dev libinput-dev libudev-dev
+      - name: Cache Slint v1.19.0 C++ SDK
+        id: slint-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/opt/slint-cpp-1.19.0
+          key: slint-cpp-${{ env.SLINT_VER }}-linux-x86_64
+      - name: Download Slint v1.19.0 C++ SDK if not cached
+        if: steps.slint-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.local/opt/slint-cpp-1.19.0
+          curl -fsSL -o /tmp/slint-cpp.tar.gz "https://github.com/slint-ui/slint/releases/download/v${SLINT_VER}/Slint-cpp-${SLINT_VER}-Linux-x86_64.tar.gz"
+          tar -xzf /tmp/slint-cpp.tar.gz --strip-components=1 -C ~/.local/opt/slint-cpp-1.19.0 && rm -f /tmp/slint-cpp.tar.gz
+      - name: Ensure CMake >= 4.5 & build Linux Slint nexus-desktop
+        run: |
+          if ! python3 -c 'import re,subprocess,sys; m=re.search(r"(\d+)\.(\d+)",subprocess.check_output(["cmake","--version"],text=True)); sys.exit(0 if m and (int(m[1]),int(m[2]))>=(4,5) else 1)'; then
+            curl -fsSL -o /tmp/cmake.tar.gz "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-x86_64.tar.gz"
+            mkdir -p "$HOME/.local/opt/cmake-4.5.1" && tar -xzf /tmp/cmake.tar.gz --strip-components=1 -C "$HOME/.local/opt/cmake-4.5.1" && rm -f /tmp/cmake.tar.gz
+            export PATH="$HOME/.local/opt/cmake-4.5.1/bin:$PATH"
+          fi
+          cmake -S desktop -B target/desktop-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DNEXUS_DESKTOP_BUILD_UI=ON -DNEXUS_DESKTOP_BUILD_TESTS=ON \
+            -DSlint_DIR="$HOME/.local/opt/slint-cpp-1.19.0/lib/cmake/Slint" \
+            -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib/nexus-desktop' -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+          cmake --build target/desktop-release --parallel
+          NEXUS_CORE_BIN="$PWD/dist-linux-bins/nexus" ctest --test-dir target/desktop-release --output-on-failure
+          install -m 0755 target/desktop-release/nexus-desktop dist-linux-bins/nexus-desktop
+          [ -f "$HOME/.local/opt/slint-cpp-1.19.0/lib/libslint_cpp.so" ] && install -m 0755 "$HOME/.local/opt/slint-cpp-1.19.0/lib/libslint_cpp.so" dist-linux-bins/libslint_cpp.so
+      - name: Package dual .deb, .rpm, and .tar.gz Linux release artifacts
+        run: |
+          VER="${{ needs.resolve-version.outputs.version }}"
+          SLINT_ARG=(); [ -f dist-linux-bins/libslint_cpp.so ] && SLINT_ARG=(--slint-lib dist-linux-bins/libslint_cpp.so)
+          mkdir -p release-linux
+          bash scripts/package-linux-deb.sh --core-bin dist-linux-bins/nexus --client-bin dist-linux-bins/nexus-client --desktop-bin dist-linux-bins/nexus-desktop "${SLINT_ARG[@]}" --version "$VER" --arch amd64 --out-dir release-linux/deb
+          bash scripts/package-linux-rpm.sh --core-bin dist-linux-bins/nexus --client-bin dist-linux-bins/nexus-client --desktop-bin dist-linux-bins/nexus-desktop "${SLINT_ARG[@]}" --version "$VER" --arch x86_64 --out-dir release-linux/rpm
+          bash scripts/package-linux-release.sh --core-bin dist-linux-bins/nexus --client-bin dist-linux-bins/nexus-client --desktop-bin dist-linux-bins/nexus-desktop "${SLINT_ARG[@]}" --version "$VER" --arch x86_64 --out-dir release-linux/tar
+      - name: Upload intermediate Linux binaries for Arch packaging
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-linux-bins
+          path: dist-linux-bins/*
+      - name: Upload Linux .deb, .rpm, and .tar.gz release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-linux-deb-rpm-tar
+          path: |
+            release-linux/deb/*.deb
+            release-linux/rpm/*.rpm
+            release-linux/tar/*.tar.gz
+
+  linux-arch-pkg:
+    name: Linux Arch Split Packages (.pkg.tar.zst)
+    needs: [resolve-version, linux-x86_64-pgo-and-gui]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Install Arch packaging dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git binutils patchelf tar zstd python fontconfig freetype2 libxkbcommon
+          id -u builder >/dev/null 2>&1 || useradd -m builder
+          git config --system --add safe.directory '*'
+      - uses: actions/checkout@v7
+      - name: Download PGO Linux binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: release-linux-bins
+          path: dist-linux-bins
+      - name: Build & verify dual Arch .pkg.tar.zst packages
+        run: |
+          VER="${{ needs.resolve-version.outputs.version }}"
+          chmod +x dist-linux-bins/nexus dist-linux-bins/nexus-client dist-linux-bins/nexus-desktop
+          rm -rf /tmp/nexus-arch-rel "$GITHUB_WORKSPACE/release-arch"
+          mkdir -p /tmp/nexus-arch-rel/out "$GITHUB_WORKSPACE/release-arch"
+          chown -R builder:builder /tmp/nexus-arch-rel "$GITHUB_WORKSPACE/dist-linux-bins"
+          su - builder -c "
+            set -euo pipefail
+            SLINT_ARG=()
+            [ -f '$GITHUB_WORKSPACE/dist-linux-bins/libslint_cpp.so' ] && SLINT_ARG=(--slint-lib '$GITHUB_WORKSPACE/dist-linux-bins/libslint_cpp.so')
+            bash '$GITHUB_WORKSPACE/scripts/package-linux-arch.sh' \
+              --core-bin '$GITHUB_WORKSPACE/dist-linux-bins/nexus' \
+              --client-bin '$GITHUB_WORKSPACE/dist-linux-bins/nexus-client' \
+              --desktop-bin '$GITHUB_WORKSPACE/dist-linux-bins/nexus-desktop' \
+              \"\${SLINT_ARG[@]}\" \
+              --version '$VER' --out-dir /tmp/nexus-arch-rel/out
+          "
+          cp /tmp/nexus-arch-rel/out/*.pkg.tar.zst "$GITHUB_WORKSPACE/release-arch/"
+          pacman -U --noconfirm "$GITHUB_WORKSPACE"/release-arch/*.pkg.tar.zst
+          NEXUS_IO_BACKEND=epoll /usr/bin/nexus --version --json | grep -q '"backend":"epoll"'
+          /usr/lib/nexus-desktop/nexus --version --json | grep -q '"client-only"'
+      - name: Upload Arch .pkg.tar.zst release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-linux-arch
+          path: release-arch/*.pkg.tar.zst
+
+  windows-x64-pgo-and-gui:
+    name: Windows x64 (PGO Cores + Slint GUI Bundles)
+    needs: [resolve-version]
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install mcpp toolchain on Windows
+        shell: pwsh
+        run: |
+          $url = "https://github.com/mcpp-community/mcpp/releases/download/v$env:MCPP_VER/mcpp-$env:MCPP_VER-windows-x86_64.zip"
+          $dst = "C:\opt\mcpp"
+          try {
+            Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\mcpp.zip" -UseBasicParsing
+            New-Item -ItemType Directory -Force -Path $dst | Out-Null
+            Expand-Archive -Path "$env:TEMP\mcpp.zip" -DestinationPath $dst -Force
+            $binDir = (Get-ChildItem -Path $dst -Recurse -Filter "mcpp.exe" | Select-Object -First 1).DirectoryName
+            Add-Content -Path $env:GITHUB_PATH -Value $binDir
+          } catch {
+            Write-Host "Direct mcpp archive unavailable; installing via xlings..."
+            irm https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.ps1 | iex
+            xlings install mcpp -y
+          }
+      - name: Cache mcpp registry & upstream sources
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.mcpp/registry
+            ~/.mcpp/cache
+            ~/.mcpp/indices
+          key: release-win-mcpp-${{ env.MCPP_VER }}-${{ hashFiles('mcpp.lock', 'mcpp/windows-x64/mcpp.toml', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**') }}
+          restore-keys: |
+            release-win-mcpp-${{ env.MCPP_VER }}-
+      - name: Build 2-stage LLVM PGO full & client-only nexus.exe
+        shell: cmd
+        run: |
+          set "VSWHERE_DIR=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"
+          for /f "usebackq delims=" %%i in (`"%VSWHERE_DIR%\vswhere.exe" -latest -prerelease -products * -find VC\Auxiliary\Build\vcvarsall.bat`) do set "VCVARS=%%i"
+          call "%VCVARS%" x64 || exit /b 1
+          pwsh -NoProfile -File scripts\build-core-pgo.ps1 -Profile release -Out "dist-win\nexus.exe" || exit /b 1
+          pwsh -NoProfile -File scripts\build-core-pgo.ps1 -Profile release -ClientOnly -Out "dist-win\nexus-client.exe" || exit /b 1
+      - name: Install Slint v1.19.0 MSVC SDK & build nexus-desktop.exe
+        shell: cmd
+        run: |
+          set "VSWHERE_DIR=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"
+          for /f "usebackq delims=" %%i in (`"%VSWHERE_DIR%\vswhere.exe" -latest -prerelease -products * -find VC\Auxiliary\Build\vcvarsall.bat`) do set "VCVARS=%%i"
+          call "%VCVARS%" x64 || exit /b 1
+          set "SLINT_ROOT=C:\slint-cpp-%SLINT_VER%"
+          if not exist "%SLINT_ROOT%\lib\cmake\Slint\SlintConfig.cmake" (
+            curl -fsSL -o "%TEMP%\Slint-cpp.exe" "https://github.com/slint-ui/slint/releases/download/v%SLINT_VER%/Slint-cpp-%SLINT_VER%-win64-MSVC-AMD64.exe"
+            "%TEMP%\Slint-cpp.exe" /S /D=%SLINT_ROOT%
+          )
+          set "SLINT_CMAKE_ARGS=-DSlint_DIR=%SLINT_ROOT%\lib\cmake\Slint"
+          if not exist "%SLINT_ROOT%\lib\cmake\Slint\SlintConfig.cmake" (
+            set "SLINT_CMAKE_ARGS=-DNEXUS_SLINT_FETCH=ON"
+          )
+          cmake -S desktop -B target/desktop-win-rel -G Ninja -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=Release -DNEXUS_DESKTOP_BUILD_UI=ON -DNEXUS_DESKTOP_BUILD_TESTS=ON %SLINT_CMAKE_ARGS% || exit /b 1
+          cmake --build target/desktop-win-rel --parallel || exit /b 1
+          ctest --test-dir target/desktop-win-rel --output-on-failure || exit /b 1
+      - name: Package Windows Core & Desktop zip bundles
+        shell: pwsh
+        run: |
+          $ver = "${{ needs.resolve-version.outputs.version }}"
+          $slintDll = "C:\slint-cpp-$env:SLINT_VER\bin\slint_cpp.dll"
+          if (-not (Test-Path $slintDll)) {
+            $found = Get-ChildItem -Path "target\desktop-win-rel", "C:\slint-cpp-$env:SLINT_VER" -Recurse -Filter "slint_cpp.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+            $slintDll = if ($found) { $found.FullName } else { "" }
+          }
+          $tunHelper = if (Test-Path "target\desktop-win-rel\nexus-tun-helper.exe") { "target\desktop-win-rel\nexus-tun-helper.exe" } else { "" }
+          pwsh -NoProfile -File scripts/package-windows-release.ps1 `
+            -CoreBinary "dist-win\nexus.exe" `
+            -ClientBinary "dist-win\nexus-client.exe" `
+            -DesktopBinary "target\desktop-win-rel\nexus-desktop.exe" `
+            -TunHelperBinary $tunHelper `
+            -SlintDll $slintDll `
+            -Version $ver `
+            -OutputDir "release-win"
+      - name: Upload Windows release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-windows
+          path: release-win/*.zip
+
+  macos-arm64-pgo-and-gui:
+    name: macOS arm64 (PGO Cores + Nexus.app Bundle)
+    needs: [resolve-version]
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install mcpp toolchain on macOS arm64
+        run: |
+          if ! command -v mcpp >/dev/null 2>&1; then
+            TMP_TGZ="/tmp/mcpp-${MCPP_VER}-macos.tar.gz"
+            if curl -fsSL -o "$TMP_TGZ" "https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-darwin-arm64.tar.gz" \
+              || curl -fsSL -o "$TMP_TGZ" "https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-macos-arm64.tar.gz"; then
+              mkdir -p "$HOME/.local/opt/mcpp"
+              tar -xzf "$TMP_TGZ" --strip-components=1 -C "$HOME/.local/opt/mcpp"
+              rm -f "$TMP_TGZ"
+              echo "$HOME/.local/opt/mcpp/bin" >> "$GITHUB_PATH"
+            else
+              curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
+              export PATH="$HOME/.xlings_data/bin:$HOME/.local/bin:$PATH"
+              xlings install mcpp -y
+              echo "$HOME/.xlings_data/bin" >> "$GITHUB_PATH"
+            fi
+          fi
+      - name: Cache mcpp toolchain & upstream sources
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.mcpp/registry
+            ~/.mcpp/cache
+            ~/.mcpp/indices
+          key: release-macos-mcpp-${{ env.MCPP_VER }}-${{ hashFiles('mcpp.lock', 'mcpp/darwin-arm64/mcpp.toml', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**') }}
+          restore-keys: |
+            release-macos-mcpp-${{ env.MCPP_VER }}-
+      - name: Build 2-stage LLVM PGO macOS arm64 full & client-only cores
+        run: |
+          mkdir -p dist-macos
+          bash scripts/build-core-pgo.sh \
+            --target darwin-arm64 --profile release --out dist-macos/nexus
+          bash scripts/build-core-pgo.sh \
+            --target darwin-arm64 --profile release --client-only --out dist-macos/nexus-client
+      - name: Build & test SwiftUI macOS GUI (NexusMenuBarApp)
+        working-directory: apple
+        run: |
+          swift --version
+          swift test --parallel
+          swift build -c release --product NexusMenuBarApp
+      - name: Package macOS Core tar.gz, Nexus.app.zip & DMG
+        run: |
+          VER="${{ needs.resolve-version.outputs.version }}"
+          APP_BIN="$(cd apple && swift build -c release --show-bin-path)/NexusMenuBarApp"
+          bash scripts/package-macos-release.sh \
+            --app-bin "$APP_BIN" \
+            --client-bin dist-macos/nexus-client \
+            --dmg \
+            dist-macos/nexus "$VER" arm64 release-macos
+      - name: Upload macOS release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-macos
+          path: |
+            release-macos/*.tar.gz
+            release-macos/*.app.zip
+            release-macos/*.dmg
+
+  android-arm64-core:
+    name: Android arm64-v8a Static Client-Only Core (aarch64-linux-musl)
+    needs: [resolve-version]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install mcpp on Linux arm64
+        run: |
+          TMP_TGZ="/tmp/mcpp-${MCPP_VER}-arm64.tar.gz"
+          if curl -fsSL -o "$TMP_TGZ" "https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-linux-aarch64.tar.gz" \
+            || curl -fsSL -o "$TMP_TGZ" "https://github.com/mcpp-community/mcpp/releases/download/v${MCPP_VER}/mcpp-${MCPP_VER}-linux-arm64.tar.gz"; then
+            sudo rm -rf /opt/mcpp && sudo mkdir -p /opt/mcpp && sudo tar -xzf "$TMP_TGZ" --strip-components=1 -C /opt/mcpp && rm -f "$TMP_TGZ"
+            printf '#!/bin/sh\nset -eu\nexport MCPP_HOME="${MCPP_HOME:-$HOME/.mcpp}"\nexport MCPP_VENDORED_XLINGS="${MCPP_VENDORED_XLINGS:-/opt/mcpp/registry/bin/xlings}"\nexec /opt/mcpp/bin/mcpp "$@"\n' | sudo tee /usr/local/bin/mcpp >/dev/null
+            sudo chmod 0755 /usr/local/bin/mcpp
+          else
+            curl -fsSL https://raw.githubusercontent.com/openxlings/xlings/main/tools/other/quick_install.sh | bash
+            export PATH="$HOME/.xlings_data/bin:$HOME/.local/bin:$PATH"
+            xlings install mcpp -y
+            echo "$HOME/.xlings_data/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Build static aarch64-linux-musl client-only PGO core (epoll locked for Android seccomp)
+        run: |
+          mkdir -p dist-android-core
+          bash scripts/build-core-pgo.sh \
+            --target linux-musl --engine docker --arch aarch64 --profile release \
+            --client-only --no-io-uring --out dist-android-core/nexus-arm64
+      - name: Upload Android arm64 core binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-android-arm64-core
+          path: dist-android-core/nexus-arm64
+
+  android-arm64-apk:
+    name: Android arm64-v8a Release APK
+    needs: [resolve-version, android-arm64-core]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-android-arm64-core
+          path: dist-android-core
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.9.2"
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Bundle arm64-v8a core, test & assemble release APK
+        working-directory: android
+        env:
+          NEXUS_CORE_BIN: ${{ github.workspace }}/dist-android-core/nexus-arm64
+        run: |
+          chmod +x "$NEXUS_CORE_BIN"
+          gradle :core-bridge:testDebugUnitTest :app:testDebugUnitTest :app:assembleRelease --no-daemon
+          mkdir -p ../release-android
+          APK="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
+          test -f "$APK"
+          cp "$APK" ../release-android/nexus-android-arm64-v8a.apk
+          ls -lh ../release-android/nexus-android-arm64-v8a.apk
+      - name: Upload Android release APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-android
+          path: release-android/nexus-android-arm64-v8a.apk
+
+  web-dashboard:
+    name: Web Dashboard Release Archive
+    needs: [resolve-version]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: "web/pnpm-lock.yaml"
+      - name: Build & archive Web Dashboard
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web exec tsc --noEmit
+          pnpm --dir web build
+          mkdir -p release-web
+          tar -C web/dist -czf release-web/nexus-web-dashboard.tar.gz .
+          ls -lh release-web/nexus-web-dashboard.tar.gz
+      - name: Upload Web Dashboard archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-web
+          path: release-web/nexus-web-dashboard.tar.gz
+
+  publish-release:
+    name: Generate SHA256SUMS & Publish Release
+    needs:
+      - resolve-version
+      - linux-x86_64-pgo-and-gui
+      - linux-arch-pkg
+      - windows-x64-pgo-and-gui
+      - macos-arm64-pgo-and-gui
+      - android-arm64-apk
+      - web-dashboard
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download all platform release artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: release-assets-*
+          merge-multiple: true
+          path: release-assets
+      - name: Flatten release assets & compute unified SHA256SUMS
+        run: |
+          mkdir -p release-final
+          find release-assets -type f -exec mv -t release-final {} +
+          (cd release-final && LC_ALL=C sha256sum * | sort -k2 > SHA256SUMS)
+          ls -lh release-final
+          cat release-final/SHA256SUMS
+      - name: Upload consolidated release bundle artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nexus-release-${{ needs.resolve-version.outputs.tag }}
+          path: release-final/*
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ needs.resolve-version.outputs.tag }}"
+          DRAFT_FLAG=""
+          if [ "${{ inputs.draft }}" = "true" ]; then
+            DRAFT_FLAG="--draft"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-final/* --clobber
+          else
+            gh release create "$TAG" release-final/* \
+              --title "Nexus ${TAG}" \
+              --generate-notes \
+              $DRAFT_FLAG
+          fi

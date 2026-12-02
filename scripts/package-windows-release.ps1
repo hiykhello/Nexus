@@ -1,56 +1,90 @@
 <#
 .SYNOPSIS
-Packages Windows release archive (nexus.exe, optional nexus-desktop.exe, sample config, SHA-256).
+Packages Windows release archives with strict Standalone Core vs Desktop GUI separation:
+  1. nexus-<ver>-windows-amd64.zip         (PGO full nexus.exe + install-service.ps1 + C ABI header)
+  2. nexus-desktop-<ver>-windows-amd64.zip (nexus-desktop.exe + private client-only nexus.exe + optional slint_cpp.dll / nexus-tun-helper.exe)
 #>
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$CoreBinary,
+    [string]$CoreBinary = "",
+    [string]$ClientBinary = "",
     [string]$DesktopBinary = "",
-    [string]$Version = "dev",
+    [string]$TunHelperBinary = "",
+    [string]$SlintDll = "",
+    [string]$Version = "0.1.0",
     [string]$OutputDir = "dist"
 )
 
 $ErrorActionPreference = "Stop"
-$RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-
-if (-not (Test-Path $CoreBinary -PathType Leaf)) {
-    throw "nexus.exe not found at $CoreBinary"
-}
-
-$PkgName = "nexus-$Version-windows-amd64"
-$StageRoot = Join-Path $RepoRoot "target/pkg-win/$PkgName"
-if (Test-Path $StageRoot) { Remove-Item -Recurse -Force $StageRoot }
-New-Item -ItemType Directory -Force -Path $StageRoot | Out-Null
-
-Copy-Item $CoreBinary (Join-Path $StageRoot "nexus.exe")
-if ($DesktopBinary -and (Test-Path $DesktopBinary -PathType Leaf)) {
-    Copy-Item $DesktopBinary (Join-Path $StageRoot "nexus-desktop.exe")
-}
-$HeaderFile = Join-Path $RepoRoot "include/nexus/core_c_api.h"
-if (Test-Path $HeaderFile) {
-    $IncDir = Join-Path $StageRoot "include/nexus"
-    New-Item -ItemType Directory -Force -Path $IncDir | Out-Null
-    Copy-Item $HeaderFile (Join-Path $IncDir "core_c_api.h")
-}
-$SvcHelper = Join-Path $RepoRoot "packaging/windows/install-service.ps1"
-if (Test-Path $SvcHelper) {
-    Copy-Item $SvcHelper (Join-Path $StageRoot "install-service.ps1")
-}
-
-$SampleCfg = Join-Path $RepoRoot "docs/configuration/examples/paired/client.kdl"
-if (Test-Path $SampleCfg) {
-    Copy-Item $SampleCfg (Join-Path $StageRoot "client.example.kdl")
-}
-$Readme = Join-Path $RepoRoot "packaging/README.md"
-if (Test-Path $Readme) {
-    Copy-Item $Readme (Join-Path $StageRoot "README.md")
-}
-
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$CleanVer = $Version.TrimStart('v')
 $OutFull = if ([System.IO.Path]::IsPathRooted($OutputDir)) { $OutputDir } else { Join-Path $RepoRoot $OutputDir }
 New-Item -ItemType Directory -Force -Path $OutFull | Out-Null
-$ZipPath = Join-Path $OutFull "$PkgName.zip"
-if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
-Compress-Archive -Path "$StageRoot/*" -DestinationPath $ZipPath
-$Hash = (Get-FileHash $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-Set-Content -Path "$ZipPath.sha256" -Value "$Hash  $PkgName.zip" -Encoding Ascii
-Write-Host "Packaged $ZipPath (sha256=$Hash)"
+
+if (-not $CoreBinary -and -not $DesktopBinary) {
+    throw "Provide -CoreBinary and/or -DesktopBinary"
+}
+
+function Write-ZipAndSha([string]$StageDir, [string]$ArchiveBaseName) {
+    $ZipPath = Join-Path $OutFull "$ArchiveBaseName.zip"
+    if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+    Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $ZipPath
+    $Hash = (Get-FileHash $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    Set-Content -Path "$ZipPath.sha256" -Value "$Hash  $ArchiveBaseName.zip" -Encoding Ascii
+    Write-Host "Packaged $ZipPath (sha256=$Hash)"
+}
+
+if ($CoreBinary) {
+    if (-not (Test-Path $CoreBinary -PathType Leaf)) { throw "nexus.exe not found at $CoreBinary" }
+    $PkgName = "nexus-$CleanVer-windows-amd64"
+    $StageRoot = Join-Path $RepoRoot "target/pkg-win/$PkgName"
+    if (Test-Path $StageRoot) { Remove-Item -Recurse -Force $StageRoot }
+    New-Item -ItemType Directory -Force -Path $StageRoot | Out-Null
+
+    Copy-Item $CoreBinary (Join-Path $StageRoot "nexus.exe")
+    $HeaderFile = Join-Path $RepoRoot "include/nexus/core_c_api.h"
+    if (Test-Path $HeaderFile) {
+        $IncDir = Join-Path $StageRoot "include/nexus"
+        New-Item -ItemType Directory -Force -Path $IncDir | Out-Null
+        Copy-Item $HeaderFile (Join-Path $IncDir "core_c_api.h")
+    }
+    $SvcHelper = Join-Path $RepoRoot "packaging/windows/install-service.ps1"
+    if (Test-Path $SvcHelper) { Copy-Item $SvcHelper (Join-Path $StageRoot "install-service.ps1") }
+    $SampleCfg = Join-Path $RepoRoot "docs/configuration/examples/paired/client.kdl"
+    if (Test-Path $SampleCfg) { Copy-Item $SampleCfg (Join-Path $StageRoot "client.example.kdl") }
+    $Readme = Join-Path $RepoRoot "packaging/README.md"
+    if (Test-Path $Readme) { Copy-Item $Readme (Join-Path $StageRoot "README.md") }
+
+    Write-ZipAndSha $StageRoot $PkgName
+    Remove-Item -Recurse -Force $StageRoot
+}
+
+if ($DesktopBinary) {
+    if (-not (Test-Path $DesktopBinary -PathType Leaf)) { throw "nexus-desktop.exe not found at $DesktopBinary" }
+    $BundledCore = if ($ClientBinary) { $ClientBinary } else { $CoreBinary }
+    if (-not $BundledCore -or -not (Test-Path $BundledCore -PathType Leaf)) {
+        throw "Desktop bundle requires -ClientBinary (or -CoreBinary)"
+    }
+
+    $DPkgName = "nexus-desktop-$CleanVer-windows-amd64"
+    $DStageRoot = Join-Path $RepoRoot "target/pkg-win/$DPkgName"
+    if (Test-Path $DStageRoot) { Remove-Item -Recurse -Force $DStageRoot }
+    New-Item -ItemType Directory -Force -Path $DStageRoot | Out-Null
+
+    Copy-Item $DesktopBinary (Join-Path $DStageRoot "nexus-desktop.exe")
+    Copy-Item $BundledCore (Join-Path $DStageRoot "nexus.exe")
+
+    $DesktopDir = Split-Path -Parent (Resolve-Path $DesktopBinary).Path
+    $ResolvedHelper = if ($TunHelperBinary) { $TunHelperBinary } else { Join-Path $DesktopDir "nexus-tun-helper.exe" }
+    if ($ResolvedHelper -and (Test-Path $ResolvedHelper -PathType Leaf)) {
+        Copy-Item $ResolvedHelper (Join-Path $DStageRoot "nexus-tun-helper.exe")
+    }
+    $ResolvedSlint = if ($SlintDll) { $SlintDll } else { Join-Path $DesktopDir "slint_cpp.dll" }
+    if ($ResolvedSlint -and (Test-Path $ResolvedSlint -PathType Leaf)) {
+        Copy-Item $ResolvedSlint (Join-Path $DStageRoot "slint_cpp.dll")
+    }
+    $Readme = Join-Path $RepoRoot "packaging/README.md"
+    if (Test-Path $Readme) { Copy-Item $Readme (Join-Path $DStageRoot "README.md") }
+
+    Write-ZipAndSha $DStageRoot $DPkgName
+    Remove-Item -Recurse -Force $DStageRoot
+}

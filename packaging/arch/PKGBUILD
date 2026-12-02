@@ -1,14 +1,12 @@
 # Maintainer: Nexus Contributors
-pkgname=nexus
+pkgbase=nexus
+pkgname=('nexus' 'nexus-desktop')
 pkgver="${NEXUS_PKGVER:-0.1.0}"
 pkgrel="${NEXUS_PKGREL:-1}"
-pkgdesc='Nexus C++26 modular network proxy platform (io_uring default)'
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url='https://github.com/hiykhello/Nexus'
 license=('Apache-2.0')
-depends=('glibc' 'liburing' 'zlib' 'brotli' 'zstd')
-makedepends=('git' 'patch' 'pkgconf')
-optdepends=('systemd: systemd service integration')
+makedepends=('git' 'patch' 'pkgconf' 'binutils')
 options=('!debug' '!strip' '!lto')
 source=()
 
@@ -20,86 +18,156 @@ _nexus_src_dir() {
     fi
 }
 
-build() {
-    if [[ -n "${NEXUS_PREBUILT_BIN:-}" ]]; then
-        if [[ ! -x "$NEXUS_PREBUILT_BIN" ]]; then
-            echo "ERROR: NEXUS_PREBUILT_BIN is not executable: $NEXUS_PREBUILT_BIN" >&2
-            return 1
-        fi
-        install -Dm755 "$NEXUS_PREBUILT_BIN" "$srcdir/nexus"
+_detect_slint_lib() {
+    local desktop_bin="$1"
+    if [[ -n "${NEXUS_SLINT_LIB:-}" ]]; then
+        [[ -f "$NEXUS_SLINT_LIB" ]] || { echo "ERROR: NEXUS_SLINT_LIB not found: $NEXUS_SLINT_LIB" >&2; return 1; }
+        printf '%s\n' "$NEXUS_SLINT_LIB"
         return 0
     fi
-
-    local src_dir features build_log lineage built_bin
-    src_dir="$(_nexus_src_dir)"
-    features="${NEXUS_FEATURES:-profile-linux-uring}"
-
-    if [[ ! -f "$src_dir/mcpp.toml" ]]; then
-        echo "ERROR: Nexus source checkout not found at NEXUS_SRC_DIR=$src_dir" >&2
-        return 1
+    if readelf -d "$desktop_bin" 2>/dev/null | grep -q 'libslint_cpp\.so'; then
+        local adj
+        adj="$(dirname "$desktop_bin")/libslint_cpp.so"
+        if [[ -f "$adj" ]]; then
+            printf '%s\n' "$adj"
+            return 0
+        fi
+        local resolved=""
+        resolved="$(ldd "$desktop_bin" 2>/dev/null | awk '/libslint_cpp\.so/ { print $3; exit }')" || true
+        if [[ -n "$resolved" && -f "$resolved" ]]; then
+            printf '%s\n' "$resolved"
+            return 0
+        fi
     fi
-    if ! command -v mcpp >/dev/null 2>&1; then
-        echo "ERROR: mcpp is required to build Nexus (or set NEXUS_PREBUILT_BIN)" >&2
-        return 1
-    fi
+    return 0
+}
 
-    build_log="$srcdir/mcpp-build.log"
+_mcpp_build_nexus() {
+    local src_dir="$1" features="$2" out_path="$3"
+    local build_log="$srcdir/mcpp-$(echo "$features" | tr ',/' '--').log"
+    local lineage built_bin
     (
         set -o pipefail
         cd "$src_dir"
         mcpp --locked build --release --strict --print-fingerprint --features "$features" nexus 2>&1 \
             | tee "$build_log"
     )
-
     lineage="$(awk '/^Lineage:[[:space:]]+/ { print $2; exit }' "$build_log")"
-    if [[ -z "$lineage" ]]; then
-        echo "ERROR: failed to extract mcpp build lineage from $build_log" >&2
-        return 1
-    fi
-
-    built_bin="$src_dir/target/x86_64-linux-gnu/$lineage/bin/nexus"
-    if [[ ! -x "$built_bin" ]]; then
-        built_bin="$(find "$src_dir/target" -path "*/$lineage/bin/nexus" -type f -executable | head -n 1)"
-    fi
-    if [[ ! -x "$built_bin" ]]; then
-        echo "ERROR: built nexus binary not found for lineage $lineage under $src_dir/target" >&2
-        return 1
-    fi
-
-    install -Dm755 "$built_bin" "$srcdir/nexus"
+    [[ -n "$lineage" ]] || { echo "ERROR: failed to extract mcpp lineage from $build_log" >&2; return 1; }
+    built_bin="$(find "$src_dir/target" -path "*/$lineage/bin/nexus" -type f -executable | head -n 1)"
+    [[ -x "$built_bin" ]] || { echo "ERROR: built nexus binary not found for lineage $lineage" >&2; return 1; }
+    install -Dm755 "$built_bin" "$out_path"
 }
 
-check() {
-    local bin="$srcdir/nexus"
-    local features="${NEXUS_FEATURES:-profile-linux-uring}"
-    local help_out ldd_out elf_hdr elf_phdr elf_dyn elf_syms
+build() {
+    local src_dir slint_lib=""
+    src_dir="$(_nexus_src_dir)"
 
-    help_out="$("$bin" --help)"
-    grep -q 'usage: nexus' <<< "$help_out"
-
-    if [[ "$features" == *uring* ]]; then
-        ldd_out="$(LC_ALL=C ldd "$bin")"
-        grep -q 'liburing\.so\.2' <<< "$ldd_out"
+    # 1. Standalone full core binary
+    if [[ -n "${NEXUS_PREBUILT_BIN:-}" ]]; then
+        [[ -x "$NEXUS_PREBUILT_BIN" ]] || { echo "ERROR: NEXUS_PREBUILT_BIN is not executable: $NEXUS_PREBUILT_BIN" >&2; return 1; }
+        install -Dm755 "$NEXUS_PREBUILT_BIN" "$srcdir/nexus"
+    else
+        [[ -f "$src_dir/mcpp.toml" ]] || { echo "ERROR: Nexus checkout not found at $src_dir" >&2; return 1; }
+        command -v mcpp >/dev/null 2>&1 || { echo "ERROR: mcpp required (or set NEXUS_PREBUILT_BIN)" >&2; return 1; }
+        _mcpp_build_nexus "$src_dir" "${NEXUS_FEATURES:-profile-linux-uring}" "$srcdir/nexus"
     fi
+
+    # 2. Private client-only core binary for nexus-desktop
+    if [[ -n "${NEXUS_CLIENT_BIN:-}" ]]; then
+        [[ -x "$NEXUS_CLIENT_BIN" ]] || { echo "ERROR: NEXUS_CLIENT_BIN is not executable: $NEXUS_CLIENT_BIN" >&2; return 1; }
+        install -Dm755 "$NEXUS_CLIENT_BIN" "$srcdir/nexus-client"
+    else
+        [[ -f "$src_dir/mcpp.toml" ]] || { echo "ERROR: set NEXUS_CLIENT_BIN or provide full source checkout" >&2; return 1; }
+        command -v mcpp >/dev/null 2>&1 || { echo "ERROR: mcpp required to build client-only core (or set NEXUS_CLIENT_BIN)" >&2; return 1; }
+        _mcpp_build_nexus "$src_dir" "${NEXUS_CLIENT_FEATURES:-profile-client-only,io-uring}" "$srcdir/nexus-client"
+    fi
+
+    # 3. Slint desktop GUI binary
+    if [[ -n "${NEXUS_DESKTOP_BIN:-}" ]]; then
+        [[ -x "$NEXUS_DESKTOP_BIN" ]] || { echo "ERROR: NEXUS_DESKTOP_BIN is not executable: $NEXUS_DESKTOP_BIN" >&2; return 1; }
+        install -Dm755 "$NEXUS_DESKTOP_BIN" "$srcdir/nexus-desktop"
+    else
+        command -v cmake >/dev/null 2>&1 || { echo "ERROR: cmake required to build nexus-desktop (or set NEXUS_DESKTOP_BIN)" >&2; return 1; }
+        local cmake_args=(
+            -S "$src_dir/desktop"
+            -B "$srcdir/desktop-build"
+            -G Ninja
+            -DCMAKE_BUILD_TYPE=Release
+            -DNEXUS_DESKTOP_BUILD_UI=ON
+            -DNEXUS_DESKTOP_BUILD_TESTS=OFF
+            -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib/nexus-desktop'
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
+        )
+        [[ -n "${SLINT_DIR:-}" ]] && cmake_args+=(-DSlint_DIR="$SLINT_DIR")
+        cmake "${cmake_args[@]}"
+        cmake --build "$srcdir/desktop-build" --parallel
+        install -Dm755 "$srcdir/desktop-build/nexus-desktop" "$srcdir/nexus-desktop"
+    fi
+
+    slint_lib="$(_detect_slint_lib "${NEXUS_DESKTOP_BIN:-$srcdir/nexus-desktop}")"
+    if [[ -n "$slint_lib" ]]; then
+        install -Dm755 "$slint_lib" "$srcdir/libslint_cpp.so"
+    fi
+}
+
+_verify_core_elf() {
+    local bin="$1"
+    local help_out elf_hdr elf_phdr elf_dyn elf_syms stack_line stack_memsiz stack_flg
+
+    help_out="$(LLVM_PROFILE_FILE=/dev/null "$bin" --help)"
+    grep -q 'usage: nexus' <<< "$help_out"
+    LLVM_PROFILE_FILE=/dev/null "$bin" --version --json >/dev/null
 
     elf_hdr="$(LC_ALL=C readelf -h "$bin")"
     elf_phdr="$(LC_ALL=C readelf -lW "$bin")"
-    elf_dyn="$(LC_ALL=C readelf -dW "$bin")"
-    elf_syms="$(LC_ALL=C readelf -W --dyn-syms "$bin")"
-
-    grep -Eq 'Type:[[:space:]]+DYN ' <<< "$elf_hdr"
-    grep -Eq 'FLAGS_1.*PIE' <<< "$elf_dyn"
     grep -q 'GNU_RELRO' <<< "$elf_phdr"
-    grep -Eq '\(FLAGS\).*BIND_NOW|FLAGS_1.*NOW' <<< "$elf_dyn"
-    grep -Eq 'GNU_STACK[[:space:]].*[[:space:]]RW[[:space:]]' <<< "$elf_phdr"
-    if grep -Eq 'GNU_STACK[[:space:]].*RWE' <<< "$elf_phdr"; then
-        echo "ERROR: executable GNU_STACK detected in $bin" >&2
+    stack_line="$(awk '$1 == "GNU_STACK" { print; exit }' <<< "$elf_phdr")"
+    [[ -n "$stack_line" ]] || { echo "ERROR: missing GNU_STACK in $bin" >&2; return 1; }
+    stack_flg="$(awk '{ print $7 }' <<< "$stack_line")"
+    if [[ "$stack_flg" != "RW" ]]; then
+        echo "ERROR: GNU_STACK must be RW (non-executable) in $bin, got '$stack_flg'" >&2
         return 1
     fi
-    grep -q '__stack_chk_fail' <<< "$elf_syms"
+
+    if ! grep -q 'INTERP' <<< "$elf_phdr"; then
+        # Static musl + mimalloc binary: verify >= 2 MiB thread stack (no false DYN/liburing.so.2 check!)
+        stack_memsiz="$(awk '{ print $6 }' <<< "$stack_line")"
+        if (( stack_memsiz < 2097152 )); then
+            echo "ERROR: static musl GNU_STACK MemSiz ($stack_memsiz) < 2 MiB in $bin" >&2
+            return 1
+        fi
+    else
+        # Dynamic ELF fallback: verify PIE + Full RELRO + stack protector
+        elf_dyn="$(LC_ALL=C readelf -dW "$bin")"
+        elf_syms="$(LC_ALL=C readelf -W --dyn-syms "$bin")"
+        grep -Eq 'Type:[[:space:]]+DYN ' <<< "$elf_hdr"
+        grep -Eq 'FLAGS_1.*PIE' <<< "$elf_dyn"
+        grep -Eq '\(FLAGS\).*BIND_NOW|FLAGS_1.*NOW' <<< "$elf_dyn"
+        grep -q '__stack_chk_fail' <<< "$elf_syms"
+    fi
 }
 
-package() {
+check() {
+    _verify_core_elf "$srcdir/nexus"
+    _verify_core_elf "$srcdir/nexus-client"
+
+    local d_phdr
+    d_phdr="$(LC_ALL=C readelf -lW "$srcdir/nexus-desktop")"
+    if grep -Eq 'GNU_STACK[[:space:]].*RWE' <<< "$d_phdr"; then
+        echo "ERROR: executable GNU_STACK detected in $srcdir/nexus-desktop" >&2
+        return 1
+    fi
+}
+
+package_nexus() {
+    pkgdesc='Nexus C++26 modular network proxy core (static musl + mimalloc + io_uring/epoll)'
+    depends=()
+    optdepends=(
+        'systemd: systemd service integration'
+        'ca-certificates: TLS root certificate store'
+    )
+
     local src_dir
     src_dir="$(_nexus_src_dir)"
 
@@ -111,4 +179,29 @@ package() {
     install -Dm644 "$src_dir/packaging/completions/_nexus" "$pkgdir/usr/share/zsh/site-functions/_nexus"
     install -Dm644 "$src_dir/packaging/completions/nexus.fish" "$pkgdir/usr/share/fish/vendor_completions.d/nexus.fish"
     install -Dm644 "$src_dir/packaging/README.md" "$pkgdir/usr/share/doc/nexus/README.md"
+}
+
+package_nexus-desktop() {
+    pkgdesc='Nexus Desktop GUI client with bundled private client-only core (no systemd units)'
+    depends=('glibc' 'gcc-libs' 'fontconfig' 'freetype2' 'libxkbcommon')
+    optdepends=(
+        'ca-certificates: TLS root certificate store'
+        'libinput: Linux KMS/Wayland input support'
+        'mesa: GPU-accelerated rendering'
+    )
+
+    local src_dir
+    src_dir="$(_nexus_src_dir)"
+
+    install -Dm755 "$srcdir/nexus-desktop" "$pkgdir/usr/bin/nexus-desktop"
+    install -Dm755 "$srcdir/nexus-client" "$pkgdir/usr/lib/nexus-desktop/nexus"
+    if [[ -f "$srcdir/libslint_cpp.so" ]]; then
+        install -Dm755 "$srcdir/libslint_cpp.so" "$pkgdir/usr/lib/nexus-desktop/libslint_cpp.so"
+        if command -v patchelf >/dev/null 2>&1; then
+            patchelf --set-rpath '$ORIGIN/../lib/nexus-desktop' "$pkgdir/usr/bin/nexus-desktop"
+        fi
+    fi
+    install -Dm644 "$src_dir/packaging/desktop/nexus-desktop.desktop" "$pkgdir/usr/share/applications/nexus-desktop.desktop"
+    install -Dm644 "$src_dir/packaging/desktop/nexus-desktop.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/nexus-desktop.svg"
+    install -Dm644 "$src_dir/packaging/README.md" "$pkgdir/usr/share/doc/nexus-desktop/README.md"
 }

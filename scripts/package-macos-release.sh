@@ -1,47 +1,74 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Packages a macOS release tarball bundling nexus CLI, optional libnexus-core-apple.a,
-# C-API header, launchd plist template, shell completions, and SHA-256 manifest.
+# Packages macOS release artifacts:
+#   1. Standalone Core tarball: nexus-<ver>-darwin-<arch>.tar.gz (CLI + C header + launchd + completions)
+#   2. Nexus.app bundle zip (+ optional dmg on macOS): Nexus-<ver>-darwin-<arch>.app.zip
+#      with SwiftUI app at Contents/MacOS/Nexus and bundled PGO core at Contents/Helpers/nexus.
 #
 # Usage:
-#   ./scripts/package-macos-release.sh [--dry-run] [--lib <lib-path>] [--desktop <app-bin>] <binary-path> [version] [arch] [output-dir]
+#   ./scripts/package-macos-release.sh [--dry-run] [--lib <lib-path>] [--app-bin <NexusMenuBarApp>] \
+#     [--client-bin <client-core-bin>] [--dmg] <core-binary-path> [version] [arch] [output-dir]
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DRY_RUN=0
 LIB_PATH=""
-DESKTOP_BIN=""
+APP_BIN=""
+CLIENT_BIN=""
+MAKE_DMG=0
 POS=()
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --dry-run) DRY_RUN=1; shift ;;
         --lib) LIB_PATH="${2:?--lib requires path}"; shift 2 ;;
-        --desktop) DESKTOP_BIN="${2:?--desktop requires path}"; shift 2 ;;
+        --lib=*) LIB_PATH="${1#*=}"; shift ;;
+        --desktop|--app-bin) APP_BIN="${2:?--app-bin requires path}"; shift 2 ;;
+        --desktop=*|--app-bin=*) APP_BIN="${1#*=}"; shift ;;
+        --client-bin) CLIENT_BIN="${2:?--client-bin requires path}"; shift 2 ;;
+        --client-bin=*) CLIENT_BIN="${1#*=}"; shift ;;
+        --dmg) MAKE_DMG=1; shift ;;
+        -h|--help)
+            sed -n '4,11p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
         *) POS+=("$1"); shift ;;
     esac
 done
 
 VERSION="${POS[1]:-0.1.0}"
+VERSION="${VERSION#v}"
 ARCH="${POS[2]:-arm64}"
 OUT_DIR="${POS[3]:-$ROOT/target/release-packages}"
 PKG_NAME="nexus-${VERSION}-darwin-${ARCH}"
 
+write_sha256() {
+    local dir="$1" file="$2"
+    if command -v sha256sum >/dev/null 2>&1; then
+        (cd "$dir" && sha256sum "$file" > "${file}.sha256")
+    else
+        (cd "$dir" && shasum -a 256 "$file" > "${file}.sha256")
+    fi
+}
+
 if [ "$DRY_RUN" -eq 1 ]; then
     echo "[dry-run] stage $PKG_NAME in $OUT_DIR/${PKG_NAME}.tar.gz"
     echo "[dry-run] include: bin/nexus, include/nexus/core_c_api.h, launchd/org.nexus.apple.daemon.plist, completions/*"
+    if [ -n "$APP_BIN" ]; then
+        echo "[dry-run] stage Nexus.app bundle -> $OUT_DIR/Nexus-${VERSION}-darwin-${ARCH}.app.zip (Contents/Helpers/nexus)"
+        [ "$MAKE_DMG" -eq 1 ] && echo "[dry-run] stage DMG -> $OUT_DIR/Nexus-${VERSION}-darwin-${ARCH}.dmg"
+    fi
     exit 0
 fi
 
-BIN="${POS[0]:?usage: $0 [--dry-run] [--lib <lib-path>] [--desktop <app-bin>] <binary-path> [version] [arch] [output-dir]}"
-if [ ! -x "$BIN" ]; then
-    echo "error: executable binary not found: $BIN" >&2
-    exit 1
-fi
+BIN="${POS[0]:?usage: $0 [--dry-run] [--lib <lib-path>] [--app-bin <app-bin>] [--client-bin <core>] [--dmg] <binary-path> [version] [arch] [output-dir]}"
+[ -x "$BIN" ] || { echo "error: executable binary not found: $BIN" >&2; exit 1; }
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/${PKG_NAME}.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
+mkdir -p "$OUT_DIR"
 
+# 1. Standalone Core tarball
 mkdir -p \
     "$STAGE/$PKG_NAME/bin" \
     "$STAGE/$PKG_NAME/include/nexus" \
@@ -49,9 +76,6 @@ mkdir -p \
     "$STAGE/$PKG_NAME/completions"
 
 install -m 0755 "$BIN" "$STAGE/$PKG_NAME/bin/nexus"
-if [ -n "$DESKTOP_BIN" ] && [ -x "$DESKTOP_BIN" ]; then
-    install -m 0755 "$DESKTOP_BIN" "$STAGE/$PKG_NAME/bin/nexus-desktop"
-fi
 if [ -n "$LIB_PATH" ] && [ -f "$LIB_PATH" ]; then
     mkdir -p "$STAGE/$PKG_NAME/lib"
     install -m 0644 "$LIB_PATH" "$STAGE/$PKG_NAME/lib/"
@@ -63,12 +87,84 @@ install -m 0644 "$ROOT/packaging/completions/_nexus" "$STAGE/$PKG_NAME/completio
 install -m 0644 "$ROOT/packaging/completions/nexus.fish" "$STAGE/$PKG_NAME/completions/nexus.fish"
 install -m 0644 "$ROOT/packaging/README.md" "$STAGE/$PKG_NAME/README.md"
 
-mkdir -p "$OUT_DIR"
 TARBALL="$OUT_DIR/${PKG_NAME}.tar.gz"
 tar -C "$STAGE" -czf "$TARBALL" "$PKG_NAME"
-if command -v sha256sum >/dev/null 2>&1; then
-    (cd "$OUT_DIR" && sha256sum "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256")
-else
-    (cd "$OUT_DIR" && shasum -a 256 "${PKG_NAME}.tar.gz" > "${PKG_NAME}.tar.gz.sha256")
-fi
+write_sha256 "$OUT_DIR" "${PKG_NAME}.tar.gz"
 echo "Packaged: $TARBALL"
+
+# 2. Nexus.app macOS GUI bundle (Contents/MacOS/Nexus + Contents/Helpers/nexus)
+if [ -n "$APP_BIN" ]; then
+    [ -x "$APP_BIN" ] || { echo "error: executable macOS app binary not found: $APP_BIN" >&2; exit 1; }
+    HELPER_CORE="${CLIENT_BIN:-$BIN}"
+    [ -x "$HELPER_CORE" ] || { echo "error: executable helper core not found: $HELPER_CORE" >&2; exit 1; }
+
+    APP_ROOT="$STAGE/app-stage/Nexus.app"
+    mkdir -p "$APP_ROOT/Contents/MacOS" "$APP_ROOT/Contents/Helpers" "$APP_ROOT/Contents/Resources"
+    install -m 0755 "$APP_BIN" "$APP_ROOT/Contents/MacOS/Nexus"
+    install -m 0755 "$HELPER_CORE" "$APP_ROOT/Contents/Helpers/nexus"
+    install -m 0644 "$ROOT/packaging/desktop/nexus-desktop.svg" "$APP_ROOT/Contents/Resources/nexus-desktop.svg"
+
+    cat > "$APP_ROOT/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>Nexus</string>
+    <key>CFBundleExecutable</key>
+    <string>Nexus</string>
+    <key>CFBundleIdentifier</key>
+    <string>org.nexus.apple</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Nexus</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${VERSION}</string>
+    <key>CFBundleVersion</key>
+    <string>${VERSION}</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+EOF
+
+    if [ "$(uname -s)" = "Darwin" ] && command -v codesign >/dev/null 2>&1; then
+        codesign --force --deep --sign - "$APP_ROOT"
+    fi
+
+    APP_ZIP_NAME="Nexus-${VERSION}-darwin-${ARCH}.app.zip"
+    APP_ZIP="$OUT_DIR/$APP_ZIP_NAME"
+    rm -f "$APP_ZIP"
+    if [ "$(uname -s)" = "Darwin" ] && command -v ditto >/dev/null 2>&1; then
+        ditto -c -k --sequesterRsrc --keepParent "$APP_ROOT" "$APP_ZIP"
+    else
+        (cd "$STAGE/app-stage" && python3 -c '
+import os, sys, zipfile
+root, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+    for dp, _, fns in os.walk(root):
+        for fn in sorted(fns):
+            p = os.path.join(dp, fn)
+            zf.write(p, os.path.relpath(p, "."))
+' "Nexus.app" "$APP_ZIP")
+    fi
+    write_sha256 "$OUT_DIR" "$APP_ZIP_NAME"
+    echo "Packaged: $APP_ZIP"
+
+    if [ "$MAKE_DMG" -eq 1 ] && [ "$(uname -s)" = "Darwin" ] && command -v hdiutil >/dev/null 2>&1; then
+        DMG_NAME="Nexus-${VERSION}-darwin-${ARCH}.dmg"
+        DMG_PATH="$OUT_DIR/$DMG_NAME"
+        rm -f "$DMG_PATH"
+        ln -s /Applications "$STAGE/app-stage/Applications"
+        hdiutil create -volname "Nexus ${VERSION}" -srcfolder "$STAGE/app-stage" -ov -format UDZO "$DMG_PATH"
+        write_sha256 "$OUT_DIR" "$DMG_NAME"
+        echo "Packaged: $DMG_PATH"
+    fi
+fi
