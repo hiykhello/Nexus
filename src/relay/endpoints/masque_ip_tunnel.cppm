@@ -72,6 +72,9 @@ namespace relay::masque_detail {
             if (!masque::ip_matches_scope(*ip, h->scope(), masque::IpScopeSide::destination)) return false;
             if (h->route_epoch && !masque::ip_destination_advertised(*ip, h->client()->advertised_routes()))
                 return false;
+            if (!h->profile.endpoint_meta.advertise_routes.empty() &&
+                !masque::ip_destination_advertised(*ip, h->profile.endpoint_meta.advertise_routes))
+                return false;
             return h->client()->send(pkt);
         }
 
@@ -109,7 +112,11 @@ namespace relay::masque_detail {
 
         static auto pump_loop(std::shared_ptr<MasqueIpHost> h) -> capy::task<> {
             struct Guard { std::shared_ptr<MasqueIpHost> h; ~Guard() { h->loop_active = false; } } g{h};
+            auto last_activity = Clock::now();
+            bool idle_teardown = false;
             while (!h->stopped && h->connection && h->client()->ready()) {
+                auto& ev = h->client()->rx_event();
+                ev.clear();
                 h->apply_ip_control();
                 auto ms = now_ms();
                 bool moved = false;
@@ -126,21 +133,36 @@ namespace relay::masque_detail {
                     moved = true;
                 }
                 h->mux.tick(ms);
-                auto [ec] = co_await io::delay(moved ? std::chrono::milliseconds(1)
-                                                     : (h->mux.active() ? std::chrono::milliseconds(2) : std::chrono::milliseconds(10)));
-                if (ec) break;
+                auto now = Clock::now();
+                bool active = h->mux.active();
+                if (moved || active) last_activity = now;
+                auto const idle_limit = h->profile.endpoint_meta.on_demand ? h->profile.endpoint_meta.idle_timeout : std::chrono::seconds{0};
+                if (idle_limit.count() > 0 && !active && now - last_activity >= idle_limit) {
+                    idle_teardown = true;
+                    break;
+                }
+                if (moved || ev.is_set()) continue;
+                auto wake_at = now + (active ? std::chrono::milliseconds(10) : std::chrono::milliseconds(200));
+                if (idle_limit.count() > 0 && !active) wake_at = std::min(wake_at, last_activity + idle_limit);
+                auto [ec] = co_await io::timeout(ev.wait(), wake_at);
+                if (ec && ec != capy::cond::timeout) break;
             }
-            h->disconnect();
+            h->disconnect(idle_teardown);
         }
 
-        auto disconnect() noexcept -> void {
+        auto disconnect(bool idle_teardown = false) noexcept -> void {
             mux.reset_flows();
             mux.set_endpoint(initial_l3(profile.ip));
             addr_epoch = route_epoch = 0;
             started = false;
             if (auto active = std::exchange(connection, {})) active->stop();
-            retry_at = Clock::now() + retry_delay;
-            retry_delay = std::min(retry_delay * 2, std::chrono::milliseconds(2000));
+            if (idle_teardown) {
+                retry_at = {};
+                retry_delay = std::chrono::milliseconds(100);
+            } else {
+                retry_at = Clock::now() + retry_delay;
+                retry_delay = std::min(retry_delay * 2, std::chrono::milliseconds(2000));
+            }
             ready_event.set();
         }
 

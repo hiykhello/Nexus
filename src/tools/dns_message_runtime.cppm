@@ -31,6 +31,7 @@ export namespace cli {
         auto drained() noexcept -> bool;
         auto checkpoint() noexcept -> void;
         auto clear_live_cache() noexcept -> void;
+        [[nodiscard]] auto active_dns_context() const -> ActiveDnsContextSnapshot;
 #ifdef NEXUS_ENABLE_FAKEIP
         auto flush_fakeip_unpinned() noexcept -> std::optional<std::size_t>;
 #endif

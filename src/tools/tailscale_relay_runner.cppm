@@ -1,0 +1,387 @@
+// Tailscale DERP relay, MapResponse sink, and TS2021 /machine/set-dns runner helpers.
+export module cli.tailscale_relay_runner;
+import std;
+import capy;
+import corosio;
+import crypto;
+import cli.tailscale_bootstrap;
+import cli.tailscale_endpoint;
+import cli.tailscale_mesh_link;
+import cli.tailscale_registry;
+import platform.ip_address;
+import platform.socket_options;
+import tailscale.cert_client;
+import tailscale.control;
+import tailscale.derp_connection;
+import tailscale.derp_selector;
+import tailscale.map_session;
+import tailscale.wireguard_tun;
+import tls.connector;
+import tls.profiles;
+
+export namespace cli::tailscale_endpoint::runner_detail {
+    namespace io = ::corosio;
+    namespace capy = ::capy;
+    namespace cc = tailscale::cert_client;
+    namespace ds = tailscale::derp_selector;
+    namespace noise = tailscale::control;
+    using Clock = std::chrono::steady_clock;
+    using bootstrap_detail::DynamicResolver;
+    using bootstrap_detail::to_corosio_endpoint;
+    using Connector = tls::detail::PhysicalConnector<DynamicResolver, tls::ClientProfile>;
+    using Relay = tailscale::derp::Connection<Connector>;
+    using Device = tailscale::wireguard_tun::Device;
+
+    struct PreparedRelay {
+        RelayConfig const* config;
+        tls::ClientProfile tls;
+    };
+
+    inline auto same_dynamic_target(std::optional<ds::DerpTarget> const& a, std::optional<ds::DerpTarget> const& b) noexcept -> bool {
+        if (a.has_value() != b.has_value()) return false;
+        if (!a) return true;
+        return a->region_id == b->region_id && a->node_name == b->node_name && a->host_name == b->host_name &&
+               a->port == b->port && a->ipv4 == b->ipv4 && a->ipv6 == b->ipv6 &&
+               a->tls_server_name == b->tls_server_name && a->tls_cert_sha256 == b->tls_cert_sha256;
+    }
+
+    struct Dns01WakeBridge {
+        std::mutex mu;
+        bool open = false;
+        io::io_context* ctx = nullptr;
+        capy::async_event* ev = nullptr;
+        auto notify() noexcept -> void {
+            std::lock_guard lk(mu);
+            if (!open || !ctx || !ev) return;
+            auto* e = ev;
+            try {
+                capy::run_async(ctx->get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
+                    [](capy::async_event* target) -> capy::task<> { target->set(); co_return; }(e));
+            } catch (...) {}
+        }
+    };
+
+    struct RelayState {
+        Config const& config;
+        Device& device;
+        io::io_context& context;
+        std::span<PreparedRelay const> relays;
+        crypto::X25519Private const& node_identity;
+        std::shared_ptr<EndpointServices> services;
+        ds::DerpMapSelector selector{};
+        PreparedRelay const* selected_static = nullptr;
+        std::optional<ds::DerpTarget> selected_dynamic;
+        Relay* active_relay = nullptr;
+        bool& fatal;
+        capy::async_event tx_wake, sel_wake, stop_wake, probe_wake;
+
+        RelayState(Config const& cfg, Device& dev, io::io_context& ctx,
+                   std::span<PreparedRelay const> rel, crypto::X25519Private const& nid,
+                   std::shared_ptr<EndpointServices> svc, bool& fat)
+            : config(cfg), device(dev), context(ctx), relays(rel), node_identity(nid),
+              services(std::move(svc)), selector(), fatal(fat) {}
+
+        auto wake_all() noexcept -> void {
+            sel_wake.set();
+            stop_wake.set();
+            tx_wake.set();
+            probe_wake.set();
+        }
+    };
+
+    struct MapSink {
+        RelayState& relay;
+        std::uint16_t port;
+        UserspaceLink* userspace;
+        bool ready = false;
+
+        auto select_static(tailscale::map_session::State const& state) const -> PreparedRelay const* {
+            if (relay.config.relay) return &relay.relays.front();
+            auto preferred = state.self()->home_derp;
+            auto authorized = [&](PreparedRelay const& entry) {
+                auto const& policy = *entry.config;
+                return std::ranges::any_of(state.derp_nodes(), [&](auto const& node) {
+                    if (node.region != policy.region || node.port != policy.port || node.host != policy.server_name)
+                        return false;
+                    if (!policy.server) return true;
+                    auto const& text = policy.server->family == 4 ? node.ipv4 : node.ipv6;
+                    if (text.empty()) return true;
+                    auto address = platform::parse_ip_address(text);
+                    return address && address->size == (policy.server->family == 4 ? 4 : 16) &&
+                        address->bytes == policy.server->address;
+                });
+            };
+            auto found = std::ranges::find_if(relay.relays, [&](auto const& entry) {
+                return entry.config->region == preferred && authorized(entry);
+            });
+            if (found == relay.relays.end()) found = std::ranges::find_if(relay.relays, [&](auto const& entry) {
+                return std::ranges::any_of(state.peers(), [&](auto const& peer) {
+                    return peer.machine_authorized && !peer.expired && peer.home_derp == entry.config->region;
+                }) && authorized(entry);
+            });
+            return found == relay.relays.end() ? nullptr : &*found;
+        }
+
+        auto set_static_relay(PreparedRelay const* next) noexcept -> void {
+            if (relay.selected_static == next) return;
+            relay.selected_static = next;
+            if (relay.active_relay) relay.active_relay->cancel();
+            relay.device.relay_ready(false);
+            auto region = relay.selected_static ? relay.selected_static->config->region : std::uint16_t{0};
+            relay.device.select_relay(region);
+            if (relay.services) relay.services->set_home_derp(region);
+            relay.stop_wake.set();
+            relay.sel_wake.set();
+        }
+
+        auto set_dynamic_relay(std::optional<ds::DerpTarget> next) noexcept -> void {
+            if (same_dynamic_target(relay.selected_dynamic, next)) return;
+            relay.selected_dynamic = std::move(next);
+            if (relay.active_relay) relay.active_relay->cancel();
+            relay.device.relay_ready(false);
+            auto region = relay.selected_dynamic ? relay.selected_dynamic->region_id : std::uint16_t{0};
+            relay.device.select_relay(region);
+            if (relay.services) relay.services->set_home_derp(region);
+            relay.stop_wake.set();
+            relay.sel_wake.set();
+        }
+
+        auto install(tailscale::map_session::State const& state) -> bool {
+            if (!state.self()) return false;
+            if (relay.services) relay.services->sync_state(state);
+            if (!relay.relays.empty()) {
+                set_static_relay(select_static(state));
+            } else {
+                bool map_changed = state.sync_derp_selector(relay.selector);
+                auto target = relay.selector.select_home();
+                if (!target) {
+                    for (auto const& peer : state.peers()) {
+                        if (!peer.machine_authorized || peer.expired || !peer.home_derp || peer.home_derp > 65535) continue;
+                        target = relay.selector.select_for_region(static_cast<std::uint16_t>(peer.home_derp));
+                        if (target) break;
+                    }
+                }
+                set_dynamic_relay(std::move(target));
+                if (map_changed) relay.probe_wake.set();
+            }
+            if (!relay.device.install(state)) {
+                std::cerr << "Tailscale endpoint: could not install authorized WireGuard routes\n";
+                return false;
+            }
+            if (userspace) userspace->synchronize(relay.device);
+            if (!ready) {
+                std::cout << "Tailscale endpoint \"" << relay.config.name << "\" ready: device=" << relay.config.interface
+                          << " port=" << port << '\n' << std::flush;
+                ready = true;
+            }
+            return true;
+        }
+
+        auto revoke() noexcept -> void {
+            set_static_relay(nullptr);
+            set_dynamic_relay(std::nullopt);
+            relay.selector.clear();
+            relay.device.revoke();
+            if (relay.services) relay.services->revoke_state();
+            if (userspace) userspace->withdraw();
+            ready = false;
+        }
+    };
+
+    inline auto run_relay_read(RelayState& st, Relay& conn) -> capy::task<capy::results<>> {
+        while (auto packet = co_await conn.receive(Clock::now() + std::chrono::seconds(110))) {
+            if (!st.device.deliver_relay(packet->peer, packet->bytes)) { st.fatal = true; break; }
+        }
+        conn.cancel();
+        st.stop_wake.set();
+        st.tx_wake.set();
+        co_return capy::results<>{};
+    }
+
+    template<class StoppingFn>
+    auto run_relay_write(RelayState& st, Relay& conn, StoppingFn stopping) -> capy::task<capy::results<>> {
+        auto limits = conn.settings();
+        if (!limits) co_return capy::results<>{};
+        auto burst = static_cast<double>(limits->burst ? limits->burst : limits->bytes_per_second);
+        double tokens = burst;
+        auto last = Clock::now();
+        std::optional<Device::RelayPacket> pending;
+        st.device.set_relay_wake([](void* c) noexcept { static_cast<capy::async_event*>(c)->set(); }, &st.tx_wake);
+        while (conn.settings() && !stopping()) {
+            st.tx_wake.clear();
+            if (stopping() || !conn.settings()) break;
+            if (pending && !st.device.valid_relay_packet(*pending)) pending.reset();
+            if (!pending) pending = st.device.next_relay_packet();
+            auto now = Clock::now();
+            if (limits->bytes_per_second) {
+                tokens = std::min(burst, tokens + std::chrono::duration<double>(now - last).count() * limits->bytes_per_second);
+                last = now;
+            }
+            if (pending) {
+                auto size = pending->bytes.size() + 37;
+                if (!limits->bytes_per_second || size <= tokens) {
+                    if (!co_await conn.send(pending->peer, pending->bytes, now + std::chrono::seconds(5))) break;
+                    if (limits->bytes_per_second) tokens -= size;
+                    pending.reset();
+                    continue;
+                }
+                if (size > burst) { pending.reset(); continue; }
+                auto wait_ns = std::max(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::duration<double>((size - tokens) / limits->bytes_per_second)), std::chrono::nanoseconds(100000));
+                auto [error] = co_await io::timeout(st.stop_wake.wait(), now + wait_ns);
+                if (stopping() || !conn.settings() || !error || !capy::is_timeout(error)) break;
+                continue;
+            }
+            auto [error] = co_await st.tx_wake.wait();
+            if (error) break;
+        }
+        st.device.set_relay_wake(nullptr, nullptr);
+        conn.cancel();
+        st.stop_wake.set();
+        co_return capy::results<>{};
+    }
+
+    template<class StoppingFn>
+    auto run_relay_probe(RelayState& st, bool& finished, StoppingFn stopping) -> capy::task<capy::results<>> {
+        if (!st.relays.empty()) co_return capy::results<>{};
+        while (!finished && !st.fatal && !stopping()) {
+            st.probe_wake.clear();
+            if (st.selector.probe_targets().size() >= 2) {
+                co_await bootstrap_detail::probe_derp_stun(
+                    st.context, st.selector, st.config.bootstrap_server, st.config.bootstrap_dns,
+                    finished, Clock::now() + std::chrono::seconds(2));
+                if (auto best = st.selector.select_home(); best && !same_dynamic_target(st.selected_dynamic, best)) {
+                    st.selected_dynamic = std::move(best);
+                    st.device.select_relay(st.selected_dynamic->region_id);
+                    if (st.services) st.services->set_home_derp(st.selected_dynamic->region_id);
+                    if (st.active_relay) st.active_relay->cancel();
+                    st.stop_wake.set();
+                    st.sel_wake.set();
+                }
+            }
+            auto [ec] = co_await io::timeout(st.probe_wake.wait(), Clock::now() + std::chrono::seconds(60));
+            if (stopping() || (ec && finished)) break;
+        }
+        co_return capy::results<>{};
+    }
+
+    template<class StoppingFn>
+    auto run_relay_loop(RelayState& st, bool& finished, StoppingFn stopping) -> capy::task<capy::results<>> {
+        while (!finished && !st.fatal && !stopping()) {
+            st.sel_wake.clear();
+            if (!st.relays.empty()) {
+                auto selected = st.selected_static;
+                if (!selected) {
+                    auto [error] = co_await io::timeout(st.sel_wake.wait(), Clock::now() + std::chrono::milliseconds(250));
+                    if (stopping() || (error && finished)) break;
+                    continue;
+                }
+                auto const& opt = *selected->config;
+                DynamicResolver rr{&st.context, opt.server ? std::optional(to_corosio_endpoint(*opt.server)) : std::nullopt,
+                                   opt.host, opt.port, st.config.bootstrap_server, st.config.bootstrap_dns};
+                platform::TcpSocketOptions binding;
+                Relay conn(opt.authority, st.node_identity, opt.pin, st.context, std::move(rr), selected->tls, binding);
+                struct Clear { RelayState& s; ~Clear() { s.active_relay = nullptr; s.device.relay_ready(false); } } clear{st};
+                st.active_relay = &conn;
+                if (co_await conn.start(Clock::now() + std::chrono::seconds(10)) && !finished && !stopping() && st.selected_static == selected) {
+                    st.stop_wake.clear(); st.device.relay_ready(true);
+                    (void)co_await capy::when_all(run_relay_read(st, conn), run_relay_write(st, conn, stopping));
+                }
+                st.device.relay_ready(false);
+                auto retry = Clock::now() + std::chrono::seconds(1);
+                while (!finished && !st.fatal && selected == st.selected_static && !stopping() && Clock::now() < retry) {
+                    st.sel_wake.clear();
+                    (void)co_await io::timeout(st.sel_wake.wait(), retry);
+                }
+                continue;
+            }
+            auto target = st.selected_dynamic;
+            if (!target) {
+                auto [error] = co_await io::timeout(st.sel_wake.wait(), Clock::now() + std::chrono::milliseconds(250));
+                if (stopping() || (error && finished)) break;
+                continue;
+            }
+            auto derp_tls = bootstrap_detail::build_derp_tls_profile(*target, st.config.ca_file);
+            if (!derp_tls) {
+                st.selector.record_failure(target->region_id, target->node_name);
+                st.selected_dynamic = st.selector.select_home();
+                continue;
+            }
+            auto rr = bootstrap_detail::make_derp_resolver(st.context, *target, st.config.bootstrap_server, st.config.bootstrap_dns);
+            platform::TcpSocketOptions binding;
+            Relay conn(target->authority, st.node_identity, std::nullopt, st.context, std::move(rr), *derp_tls, binding);
+            struct Clear { RelayState& s; ~Clear() { s.active_relay = nullptr; s.device.relay_ready(false); } } clear{st};
+            st.active_relay = &conn;
+            auto t0 = Clock::now();
+            if (co_await conn.start(t0 + std::chrono::seconds(10)) && !finished && !stopping() &&
+                same_dynamic_target(st.selected_dynamic, target)) {
+                auto rtt = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0);
+                st.selector.record_probe_rtt(target->region_id, target->node_name, std::max(rtt, std::chrono::microseconds(1)));
+                st.selector.record_success(target->region_id, target->node_name);
+                st.stop_wake.clear(); st.device.relay_ready(true);
+                (void)co_await capy::when_all(run_relay_read(st, conn), run_relay_write(st, conn, stopping));
+            } else if (!finished && !stopping()) {
+                st.selector.record_failure(target->region_id, target->node_name);
+                auto next = st.selector.select_home();
+                if (next && !same_dynamic_target(st.selected_dynamic, next)) {
+                    st.selected_dynamic = std::move(next);
+                    st.device.select_relay(st.selected_dynamic->region_id);
+                    if (st.services) st.services->set_home_derp(st.selected_dynamic->region_id);
+                    continue;
+                }
+            }
+            st.device.relay_ready(false);
+            auto retry = Clock::now() + std::chrono::seconds(1);
+            while (!finished && !st.fatal && same_dynamic_target(st.selected_dynamic, target) && !stopping() && Clock::now() < retry) {
+                st.sel_wake.clear();
+                (void)co_await io::timeout(st.sel_wake.wait(), retry);
+            }
+        }
+        co_return capy::results<>{};
+    }
+
+    template<class Connection, class StoppingFn>
+    auto run_cert_dns_loop(Connection& connection, io::io_context& context, std::string_view authority,
+                           noise::NodePublic const& node, std::shared_ptr<EndpointServices> const& services,
+                           std::shared_ptr<Dns01WakeBridge> const& bridge, capy::async_event& wake,
+                           bool& finished, bool& fatal, StoppingFn stopping) -> capy::task<capy::results<>> {
+        if (!services) co_return capy::results<>{};
+        {
+            std::lock_guard lk(bridge->mu);
+            bridge->ctx = &context;
+            bridge->ev = &wake;
+            bridge->open = true;
+        }
+        services->attach_dns01_wake([](void* p) noexcept { static_cast<Dns01WakeBridge*>(p)->notify(); }, bridge.get());
+        struct Detach {
+            std::shared_ptr<EndpointServices> const& svc;
+            std::shared_ptr<Dns01WakeBridge> const& br;
+            ~Detach() {
+                svc->attach_dns01_wake(nullptr, nullptr);
+                std::lock_guard lk(br->mu);
+                br->open = false; br->ctx = nullptr; br->ev = nullptr;
+            }
+        } detach{services, bridge};
+        while (!finished && !fatal && !stopping()) {
+            wake.clear();
+            while (auto req = services->pop_set_dns()) {
+                auto* ch = connection.channel();
+                if (!ch || finished || stopping()) {
+                    if (req->done) req->done(std::unexpected(cc::Failure{cc::Error::transport}));
+                    break;
+                }
+                auto prepared = services->cert_coordinator()->prepare_dns01_request(req->domain, req->txt_value, node);
+                if (!prepared) {
+                    if (req->done) req->done(std::unexpected(prepared.error()));
+                    continue;
+                }
+                auto res = co_await cc::post_set_dns(*ch, authority, *prepared, req->deadline);
+                if (req->done) req->done(std::move(res));
+            }
+            if (finished || fatal || stopping()) break;
+            auto [ec] = co_await io::timeout(wake.wait(), Clock::now() + std::chrono::milliseconds(500));
+            if (stopping() || (ec && finished)) break;
+        }
+        co_return capy::results<>{};
+    }
+}

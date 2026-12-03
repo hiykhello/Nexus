@@ -38,13 +38,10 @@ import packet.mux;
 import packet.tun_device;
 import packet.tun_pump;
 import packet.tun_network_plan;
-import packet.tun_network_types;
+import cli.tun_redirect_config;
 import cli.tun_device_runtime;
 import cli.tun_event_wait;
-import cli.tun_network_owner;
 import packet.fd;
-import packet.tun_network;
-import packet.tun_default_policy;
 import packet.tun_network_darwin;
 import packet.tun_network_windows;
 import tcp.connection;
@@ -71,7 +68,7 @@ namespace cli::tun_enabled {
     }
 
     struct TunHost::Impl {
-        packet::TunRedirectOptions redirect;
+        TunRedirectConfig redirect;
         struct TcpFlowSlot {
             capy::async_event read_changed, write_changed;
             bool closed = false;
@@ -459,7 +456,7 @@ namespace cli::tun_enabled {
             else { events.stop(); routing.stop(); release_device(); }
         }
     };
-    TunHost::TunHost(relay::Server& src, config::TunInbound opts, bool supervised, packet::TunRedirectOptions redirect)
+    TunHost::TunHost(relay::Server& src, config::TunInbound opts, bool supervised, TunRedirectConfig redirect)
         : impl_(std::make_unique<Impl>(src, std::move(opts), supervised)) { impl_->redirect = redirect; }
     TunHost::~TunHost() { stop(); }
     auto TunHost::start() -> std::expected<std::string, std::string> {

@@ -11,9 +11,15 @@ export namespace cli::tun_disabled {
             if (entry.tun) return std::unexpected("TUN inbound is unavailable in this build");
             return {};
         }
+        auto configure_endpoint(config::NamedEndpoint const& ep, config::Config const&) -> std::expected<void, std::string> {
+            if (ep.kind == config::EndpointKind::masque_client && ep.is_system())
+                return std::unexpected("MASQUE system TUN endpoint is unavailable in this build");
+            return {};
+        }
         auto start(std::size_t, relay::Server&) -> std::expected<std::string, std::string> {
             return std::unexpected("TUN inbound is unavailable in this build");
         }
+        auto start_endpoints(relay::Server*) -> std::expected<std::vector<std::string>, std::string> { return {}; }
         auto owns_host_dns() const noexcept -> bool {return false;}
         auto healthy() const noexcept -> bool { return true; }
         [[nodiscard]] auto queue_outbound_probe(std::size_t,std::shared_ptr<relay::OutboundProbe>) noexcept -> bool {return false;}

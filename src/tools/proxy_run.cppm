@@ -89,6 +89,8 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     cli::LocalControl control; control_api::HttpControlServer http_control;
     std::optional<config::ControlHttpConfig> control_http_config;
     std::optional<config::NtpConfig> ntp_config; config::ServicesConfig services_config{};
+    std::vector<config::CertificateProviderConfig> cert_provider_configs;
+    cli::CertificateProviderScope cert_providers;
     cli::NtpRuntime ntp_runtime; cli::OptionalServicesRuntime services_runtime; cli::CertReloaderHub cert_reloaders; std::shared_ptr<void> acme_credential;
     std::shared_ptr<relay::ShadowsocksUserDirectory> ssmapi_users;
     cli::SelectorState selector_state;
@@ -126,6 +128,8 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         workers=config->workers; host_parallelism=config->host_parallelism; workers_clamped_from=config->workers_clamped_from;
         control_socket=config->control_socket; control_read_uid=config->control_read_uid; control_http_config=config->control_http;
         ntp_config=config->ntp; services_config=config->services; if (services_config.acme) acme_credential=cli::make_atomic_credential_erased();
+        cert_provider_configs=config->certificate_providers;
+        if (auto ok=cert_providers.prepare(cert_provider_configs); !ok) return log_failure(logs,logging::Domain::core,"certificate-provider",ok.error());
         auto observe_neighbors=std::ranges::any_of(config->inbounds,uses_transparent_metadata);
         if (config->direct_network || config->defaults.auto_detect_interface || config->defaults.default_network_strategy ||
             !control_socket.empty() || control_http_config || observe_neighbors ||
@@ -181,6 +185,16 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             return 0;
         };
         for (std::size_t i=0; i<listeners.size(); ++i) if (configure(*listeners[i].server,i)) return 1;
+        for (auto const& ep : config->endpoints) {
+            if (ep.kind == config::EndpointKind::masque_server) {
+                auto const& srv = std::get<config::MasqueServerEndpoint>(ep.config);
+                if (auto ok = masque.configure_endpoint(ep.name, srv, acme_credential, &cert_reloaders, &logs); !ok)
+                    return log_failure(logs, logging::Domain::core, "MASQUE server endpoint configuration", ok.error());
+            } else if (ep.kind == config::EndpointKind::masque_client && ep.is_system()) {
+                if (auto ok = tun.configure_endpoint(ep, *config); !ok)
+                    return log_failure(logs, logging::Domain::core, "MASQUE TUN endpoint configuration", ok.error());
+            }
+        }
         route_mode.restore(selector_state, *config); route_mode.attach(listeners);
         auto has_udp=uses_native_udp(*config);
         if (has_udp && (traffic_stats || !control_socket.empty() || control_http_config))
@@ -291,6 +305,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     control_wake.attach(shared_io.get(), control.listen_native_fd(), http_control.listen_native_fd());
     if (auto started=ntp_runtime.start(ntp_config,logs); !started) return log_failure(logs,logging::Domain::core,"ntp startup failed",started.error());
     if (auto started=services_runtime.start(services_config,logs,host.make_watchdog_hooks(acme_credential)); !started) return log_failure(logs,logging::Domain::core,"optional services startup failed",started.error());
+    if (auto started=services_runtime.start_certificate_providers(cert_provider_configs,cert_providers,logs); !started) return log_failure(logs,logging::Domain::core,"certificate-provider startup failed",started.error());
     using NetworkClock=::platform::network::Clock;
     NetworkClock::time_point retry_network{};
     auto refresh_network=[&] {

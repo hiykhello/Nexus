@@ -190,16 +190,19 @@ export namespace cli {
     namespace live_dns_detail {
         inline auto run_runtime_live_query(corosio::io_context& io, dns::MessageRuleSnapshot snap,
             std::size_t fallback, bool forced, std::string name, std::uint16_t qtype, std::uint32_t timeout_ms,
-            LiveDnsCompletion finish) -> capy::task<> {
+            LiveDnsCompletion finish, ActiveDnsContextSnapshot active_ctx = {}) -> capy::task<> {
             auto t0 = Clock::now();
             auto dl = t0 + std::chrono::milliseconds(timeout_ms);
             dns::QueryMessage query{0x1234u, 0x0100u, {name, qtype, 1}, {}};
             auto rules = forced ? std::span<policy::DnsRule const>{} :
                 (snap.rules ? std::span<policy::DnsRule const>(*snap.rules) : std::span<policy::DnsRule const>{});
+            policy::DnsContext dns_ctx{};
+            if (!active_ctx.server_addresses.empty()) dns_ctx.dns_server_addresses = active_ctx.server_addresses;
+            if (!active_ctx.search_domains.empty()) dns_ctx.dns_search_domains = active_ctx.search_domains;
             dns::MessageProgram prog(io, rules, snap.resolver->upstreams, fallback,
                 snap.resolver->cache, snap.resolver->disable_cache, {}, nullptr, snap.view,
                 snap.resolver->reverse_cache);
-            auto wire = co_await prog.run(query, dl, {});
+            auto wire = co_await prog.run(query, dl, dns_ctx);
             auto ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count());
             if (!wire) {
                 finish(std::unexpected(wire.error() == dns::detail::ResolveError::timeout ? "dns-timeout" : "dns-query-failed"));
@@ -212,9 +215,10 @@ export namespace cli {
 
         inline auto dispatch_runtime_live_query(corosio::io_context& io, dns::MessageRuleSnapshot snap,
             std::size_t fallback, bool forced, std::string name, std::uint16_t qtype, std::uint32_t timeout_ms,
-            LiveDnsCompletion finish) -> void {
+            LiveDnsCompletion finish, ActiveDnsContextSnapshot active_ctx = {}) -> void {
             capy::run_async(io.get_executor(), [] {}, [](std::exception_ptr) noexcept {})(
-                run_runtime_live_query(io, std::move(snap), fallback, forced, std::move(name), qtype, timeout_ms, std::move(finish)));
+                run_runtime_live_query(io, std::move(snap), fallback, forced, std::move(name), qtype, timeout_ms,
+                    std::move(finish), std::move(active_ctx)));
         }
     }
 
@@ -314,9 +318,13 @@ export namespace cli {
             auto t0 = Clock::now();
             auto deadline = t0 + std::chrono::milliseconds(timeout_ms);
             std::expected<dns::Bytes, dns::detail::ResolveError> result = std::unexpected(dns::detail::ResolveError::state);
+            auto active_ctx = collect_active_dns_context(*cfg.dns);
+            policy::DnsContext dns_ctx{};
+            if (!active_ctx.server_addresses.empty()) dns_ctx.dns_server_addresses = active_ctx.server_addresses;
+            if (!active_ctx.search_domains.empty()) dns_ctx.dns_search_domains = active_ctx.search_domains;
             auto task = [&]() -> capy::task<> {
                 dns::MessageProgram program(io, rules, upstreams, fallback, nullptr, true);
-                result = co_await program.run(query, deadline, {});
+                result = co_await program.run(query, deadline, dns_ctx);
             };
             capy::run_async(io.get_executor(), stop, [] {}, [](std::exception_ptr) noexcept {})(task());
             (void)io.run();

@@ -139,4 +139,22 @@ namespace cli::masque_enabled {
         return pro::make_proxy<masque::IpServerPortFacade, LinuxIpServerPort>(
             options.interface, network, std::move(assigned), std::move(routes));
     }
+
+    auto make_linux_endpoint_ip_server_port(config::MasqueServerEndpoint const& ep) ->
+        std::expected<masque::IpServerPort, std::string> {
+        config::MasqueIpInbound ip_cfg{};
+        ip_cfg.interface = ep.l3.interface_name.empty() ? "masques0" : ep.l3.interface_name;
+        auto strip_slash = [](std::string_view text) -> std::string {
+            auto pos = text.find('/');
+            return std::string(pos == std::string_view::npos ? text : text.substr(0, pos));
+        };
+        for (auto const& a : ep.addresses) ip_cfg.local_addresses.push_back(strip_slash(a));
+        for (auto const& c : ep.client_addresses) ip_cfg.client_addresses.push_back(strip_slash(c));
+        if (!ep.allow_ips.empty()) ip_cfg.allowed_routes = ep.allow_ips;
+        else ip_cfg.allowed_routes = ep.advertise_routes;
+        config::MasqueInbound srv{};
+        srv.listen_host = ep.listen_host;
+        srv.listen_address = ep.listen_address;
+        return make_ip_server_port(ip_cfg, srv);
+    }
 }

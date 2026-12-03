@@ -186,7 +186,8 @@ namespace cli {
                     return std::unexpected("WireGuard endpoint configuration: " + r.error());
                 break;
             case config::EndpointKind::tailscale:
-                if (auto r = cli::tailscale_outbound::prepare_one(server, std::get<config::TailscaleEndpoint>(ep.config), ep.name); !r)
+                if (auto r = cli::tailscale_outbound::prepare_one(server, std::get<config::TailscaleEndpoint>(ep.config), ep.name,
+                        config.dns ? &*config.dns : nullptr); !r)
                     return std::unexpected("Tailscale endpoint configuration: " + r.error());
                 break;
             case config::EndpointKind::openvpn_client:
@@ -199,7 +200,24 @@ namespace cli {
                 break;
             case config::EndpointKind::masque_client: {
                 auto const& m = std::get<config::MasqueClientEndpoint>(ep.config);
-                relay::MasqueIpOptions ip{true, m.path, m.l3.mtu, m.local_v4, m.local_v6, m.protocol, m.headers};
+                if (m.version != 1 && m.version != 2 && m.version != 3)
+                    return std::unexpected("MASQUE client endpoint version must be 1, 2, or 3");
+                if (m.version != 3 && m.disable_version_fallback)
+                    return std::unexpected("MASQUE client endpoint HTTP/" + std::to_string(m.version) +
+                        " is unsupported when disable-version-fallback is enabled");
+                if (m.bearer_file.empty() && !m.basic_username.empty())
+                    return std::unexpected("MASQUE client endpoint HTTP/3 CONNECT-IP requires bearer-file authentication");
+                auto headers = m.headers;
+                headers.emplace_back("\x1fnexus-ep:version", std::to_string(m.version));
+                if (m.disable_version_fallback) headers.emplace_back("\x1fnexus-ep:no-fallback", "1");
+                if (m.l3.on_demand) {
+                    headers.emplace_back("\x1fnexus-ep:on-demand", "1");
+                    if (m.l3.idle_timeout_s)
+                        headers.emplace_back("\x1fnexus-ep:idle-s", std::to_string(m.l3.idle_timeout_s));
+                }
+                for (auto const& route : m.advertise_routes)
+                    headers.emplace_back("\x1fnexus-ep:adv-route", route);
+                relay::MasqueIpOptions ip{true, m.path, m.l3.mtu, m.local_v4, m.local_v6, m.protocol, std::move(headers)};
                 if (auto r = server.add_masque(m.host, m.port, m.authority, m.bearer_file, m.server_name, m.ca_file,
                         to_kx(m.key_exchange), m.fingerprint, m.handshake_timeout_ms, m.idle_timeout_ms, m.native_bytes,
                         m.bootstrap_index, m.connect_timeout_ms, m.tcp_options, std::move(ip), m.ech,

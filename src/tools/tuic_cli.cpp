@@ -10,6 +10,7 @@ import tls.ech_server;
 import tls.server_credential;
 import tls.profiles;
 import cli.cert_reloader;
+import cli.proxy_services;
 import logging.cli;
 import rulefile;
 import crypto;
@@ -26,9 +27,10 @@ namespace cli::tuic_enabled {
         auto const& cfg = *entry.tuic;
         auto profile = std::make_unique<Profile>();
         if (!cfg.certificate_provider.empty()) {
-            if (cfg.certificate_provider != "acme" || !acme_credential)
+            auto resolved = cli::resolve_certificate_provider(cfg.certificate_provider, acme_credential);
+            if (!resolved)
                 return std::unexpected("TUIC TLS certificate-provider '" + cfg.certificate_provider + "' is unavailable");
-            profile->atomic_credential = std::static_pointer_cast<tls::AtomicServerCredential>(acme_credential);
+            profile->atomic_credential = std::static_pointer_cast<tls::AtomicServerCredential>(std::move(resolved));
         } else if (cfg.cert_hot_reload) {
             if (!cert_reloaders) return std::unexpected("TUIC TLS cert-hot-reload runtime unavailable");
             auto watched = cert_reloaders->watch(cfg.certificate_file, cfg.private_key_file, logs);

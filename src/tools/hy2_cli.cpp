@@ -9,6 +9,7 @@ import tls.ech_server;
 import tls.server_credential;
 import tls.profiles;
 import cli.cert_reloader;
+import cli.proxy_services;
 import logging.cli;
 import rulefile;
 import crypto;
@@ -28,8 +29,9 @@ namespace cli::hy2_enabled {
         auto const& ech_path=cfg.connection.ech_key_file;
         bool const hot_reload=cfg.connection.cert_hot_reload;
         if(!provider.empty()){
-            if(provider!="acme" || !acme_credential)return std::unexpected("Hysteria2 TLS certificate-provider '"+provider+"' is unavailable");
-            profile->atomic_credential=std::static_pointer_cast<tls::AtomicServerCredential>(acme_credential);
+            auto resolved=cli::resolve_certificate_provider(provider,acme_credential);
+            if(!resolved)return std::unexpected("Hysteria2 TLS certificate-provider '"+provider+"' is unavailable");
+            profile->atomic_credential=std::static_pointer_cast<tls::AtomicServerCredential>(std::move(resolved));
         } else if(hot_reload){
             if(!cert_reloaders)return std::unexpected("Hysteria2 TLS cert-hot-reload runtime unavailable");
             auto watched=cert_reloaders->watch(cfg.connection.certificate_file,cfg.connection.private_key_file,logs);

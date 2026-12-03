@@ -5,6 +5,7 @@ import dns.corosio_query;
 import dns.input_budget;
 import dns.message;
 import platform.ip_address;
+export import cli.dns_endpoint_transports;
 
 namespace cli {
     auto prepare_encrypted_dns_transport(config::DnsTls const& profile,config::TcpSocketOptions const&,

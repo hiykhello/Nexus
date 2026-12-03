@@ -1,33 +1,22 @@
 module cli.tailscale_outbound;
 import std;
 import config;
+import functional;
 import relay;
 import cli.tailscale_endpoint;
+import cli.tailscale_registry;
 import platform.ip_address;
 import net.udp_socket;
+import tailscale.cert_client;
+import tailscale.control_key_fetch;
+import tailscale.dns_transport;
+import tailscale.magic_dns;
 
 namespace cli::tailscale_outbound {
     namespace {
-        auto parse_url_host_port(std::string_view value, std::string& authority, std::string& server_name, std::uint16_t& port) -> bool {
-            if (value.starts_with("https://")) value.remove_prefix(8);
-            else if (value.starts_with("http://")) value.remove_prefix(7);
-            else return false;
-            if (auto slash = value.find('/'); slash != value.npos) value = value.substr(0, slash);
-            auto colon = value.rfind(':');
-            std::string_view name = value;
-            std::uint16_t p = 443;
-            if (colon != value.npos && !value.ends_with(']')) {
-                name = value.substr(0, colon);
-                auto ps = value.substr(colon + 1);
-                auto [end, ec] = std::from_chars(ps.data(), ps.data() + ps.size(), p);
-                if (ec != std::errc{} || end != ps.data() + ps.size() || !p) return false;
-            }
-            if (name.empty()) return false;
-            authority = std::string(value);
-            server_name = std::string(name);
-            port = p;
-            return true;
-        }
+        namespace cc = tailscale::cert_client;
+        namespace ckf = tailscale::control_key_fetch;
+        namespace dt = tailscale::dns_transport;
 
         auto parse_ip_ep(std::string_view text, std::uint16_t port = 0) -> std::optional<net::UdpEndpoint> {
             auto ip = platform::parse_ip_address(text);
@@ -52,20 +41,33 @@ namespace cli::tailscale_outbound {
         auto convert_relay(config::TailscaleDerp const& d) -> std::expected<tailscale_endpoint::RelayConfig, std::string> {
             tailscale_endpoint::RelayConfig r;
             r.region = d.region;
-            r.authority = d.authority.empty() ? d.host : d.authority;
+            r.host = d.host;
+            r.port = d.port ? d.port : std::uint16_t{443};
+            r.authority = d.authority.empty() ? (d.port && d.port != 443 ? (d.host + ":" + std::to_string(d.port)) : d.host) : d.authority;
             r.server_name = d.server_name.empty() ? d.host : d.server_name;
             r.ca_file = d.ca_file;
-            auto ip = parse_ip_ep(d.host, d.port);
-            if (!ip) return std::unexpected("Tailscale DERP server requires numeric IP until zero-pin DNS bootstrap is active");
-            r.server = *ip;
-            if (!d.public_key.empty() && !parse_mkey(d.public_key, r.pin))
-                return std::unexpected("invalid Tailscale DERP public-key");
+            if (auto ip = parse_ip_ep(d.host, r.port)) r.server = *ip;
+            if (!d.public_key.empty()) {
+                std::array<std::uint8_t, 32> key{};
+                if (!parse_mkey(d.public_key, key)) return std::unexpected("invalid Tailscale DERP public-key");
+                r.pin = key;
+            }
             return r;
         }
 
-        auto to_endpoint_config(config::TailscaleEndpoint const& cfg, std::string_view tag)
+        auto extract_bootstrap(config::TailscaleEndpoint const& cfg, config::DnsRouting const* dns)
+            -> std::optional<tailscale_endpoint::BootstrapDnsServer> {
+            if (!dns || !cfg.bootstrap_index || *cfg.bootstrap_index >= dns->servers.size()) return std::nullopt;
+            auto const& srv = dns->servers[*cfg.bootstrap_index];
+            if (!srv.upstream || !srv.upstream->host.empty() || !srv.upstream->port) return std::nullopt;
+            return tailscale_endpoint::BootstrapDnsServer{
+                srv.upstream->address, srv.upstream->ipv6, srv.upstream->port, srv.upstream->tcp};
+        }
+
+        auto to_endpoint_config(config::TailscaleEndpoint const& cfg, std::string_view tag, config::DnsRouting const* dns)
             -> std::expected<tailscale_endpoint::Config, std::string> {
             tailscale_endpoint::Config out;
+            out.tag = std::string(tag);
             out.name = cfg.hostname.empty() ? std::string(tag) : cfg.hostname;
             out.interface = cfg.l3.interface_name.empty() ? "ts0" : cfg.l3.interface_name;
             out.mtu = cfg.l3.mtu;
@@ -78,33 +80,36 @@ namespace cli::tailscale_outbound {
             if (cfg.ca_file) out.ca_file = *cfg.ca_file;
             out.auth_key_file = cfg.auth_key_file;
             out.state_dir = cfg.state_dir;
+            out.bootstrap_server = extract_bootstrap(cfg, dns);
 
-            std::uint16_t url_port = 443;
-            if (!parse_url_host_port(cfg.control_url, out.authority, out.server_name, url_port))
-                return std::unexpected("invalid Tailscale control-url");
-            if (!cfg.control_server_name.empty()) out.server_name = cfg.control_server_name;
-            out.control.port = cfg.control_port != 443 ? cfg.control_port : url_port;
+            auto url_text = ckf::normalize_control_url(cfg.control_url);
+            auto parsed = ckf::parse_control_url(url_text, url_text.starts_with("http://"));
+            if (!parsed) return std::unexpected("invalid Tailscale control-url");
+            out.control_url = std::string(url_text);
+            out.authority = parsed->authority;
+            out.server_name = cfg.control_server_name.empty() ? parsed->host : cfg.control_server_name;
+            out.control_port = cfg.control_port != 443 ? cfg.control_port : parsed->port;
+            out.control_host = parsed->host;
             if (cfg.control_address) {
-                auto ip = parse_ip_ep(*cfg.control_address, out.control.port);
-                if (!ip) return std::unexpected("Tailscale control-address requires numeric IP in current runtime");
-                out.control = *ip;
-            } else {
-                return std::unexpected("Tailscale zero-pin control DNS bootstrap is pending Wave 4B-2 (set control-address, control-key, ca-file)");
+                if (auto ip = parse_ip_ep(*cfg.control_address, out.control_port)) {
+                    out.control = *ip;
+                } else {
+                    out.control_host = *cfg.control_address;
+                }
             }
             if (cfg.control_key) {
-                if (!parse_mkey(*cfg.control_key, out.pin))
+                std::array<std::uint8_t, 32> key{};
+                if (!parse_mkey(*cfg.control_key, key))
                     return std::unexpected("invalid Tailscale control-key (expected mkey:<64-hex>)");
-            } else {
-                return std::unexpected("Tailscale zero-pin /key auto-discovery is pending Wave 4B-2 (set control-key)");
+                out.pin = key;
             }
             if (auto ip = parse_ip_ep(cfg.listen_host, cfg.listen_port)) out.listen = *ip;
-            else out.listen = net::UdpEndpoint{4, {127, 0, 0, 1}, cfg.listen_port};
+            else out.listen = net::UdpEndpoint{4, {0, 0, 0, 0}, cfg.listen_port};
             if (cfg.stun_server) {
                 auto hp = platform::split_host_port(*cfg.stun_server, false);
                 if (!hp) return std::unexpected("invalid Tailscale stun-server");
-                auto ip = parse_ip_ep(hp->host, hp->port);
-                if (!ip) return std::unexpected("Tailscale stun-server requires numeric IP");
-                out.stun_server = *ip;
+                if (auto ip = parse_ip_ep(hp->host, hp->port)) out.stun_server = *ip;
+                else { out.stun_host = std::string(hp->host); out.stun_port = hp->port; }
             }
             if (cfg.derp) {
                 auto r = convert_relay(*cfg.derp);
@@ -118,15 +123,191 @@ namespace cli::tailscale_outbound {
             }
             return out;
         }
+
+        auto convert_action(dt::Action a) noexcept -> DnsAction {
+            switch (a) {
+            case dt::Action::not_ready: return DnsAction::not_ready;
+            case dt::Action::answer_local: return DnsAction::answer_local;
+            case dt::Action::nxdomain: return DnsAction::nxdomain;
+            case dt::Action::forward: return DnsAction::forward;
+            case dt::Action::no_default_resolvers: return DnsAction::no_default_resolvers;
+            }
+            return DnsAction::not_ready;
+        }
+
+        auto convert_forward(dt::ForwardAttempt const& src) -> DnsForwardStep {
+            DnsForwardStep step;
+            step.query_name = src.query_name;
+            step.is_default_resolver = src.is_default_resolver;
+            for (auto const& up : src.upstreams) {
+                if (auto ip = platform::parse_ip_address(up.addr)) {
+                    step.upstreams.push_back({*ip, up.port ? up.port : std::uint16_t{53}});
+                }
+            }
+            return step;
+        }
+
+        auto convert_decision(dt::QueryDecision const& src) -> DnsQueryPlan {
+            DnsQueryPlan plan;
+            plan.action = convert_action(src.action);
+            plan.canonical_qname = src.canonical_qname;
+            plan.ipv4 = src.ipv4;
+            plan.ipv6 = src.ipv6;
+            plan.ptr_targets = src.ptr_targets;
+            plan.ttl_s = src.ttl_s;
+            for (auto const& f : src.forwards) {
+                auto step = convert_forward(f);
+                if (!step.upstreams.empty()) plan.forwards.push_back(std::move(step));
+            }
+            return plan;
+        }
+
+        auto describe_cert_error(cc::Failure f) -> std::string {
+            switch (f.error) {
+            case cc::Error::invalid_domain: return "invalid certificate domain";
+            case cc::Error::domain_not_allowed: return "certificate domain not authorized by Tailscale CertDomains";
+            case cc::Error::invalid_request: return "invalid /machine/set-dns request";
+            case cc::Error::invalid_key: return "invalid Tailscale node key";
+            case cc::Error::http_status: return "Tailscale /machine/set-dns HTTP status " + std::to_string(f.status);
+            case cc::Error::timeout: return "Tailscale /machine/set-dns timed out";
+            case cc::Error::size: return "Tailscale /machine/set-dns reply too large";
+            case cc::Error::json:
+            case cc::Error::schema: return "malformed Tailscale /machine/set-dns reply";
+            case cc::Error::transport: return "Tailscale control channel unavailable";
+            }
+            return "Tailscale certificate error";
+        }
     }
 
-    auto prepare_one(relay::Server& server, config::TailscaleEndpoint const& cfg, std::string_view tag)
-        -> std::expected<void, std::string> {
-        auto opts = to_endpoint_config(cfg, tag);
+    auto prepare_one(relay::Server& server, config::TailscaleEndpoint const& cfg, std::string_view tag,
+                     config::DnsRouting const* dns) -> std::expected<void, std::string> {
+        auto opts = to_endpoint_config(cfg, tag, dns);
         if (!opts) return std::unexpected(opts.error());
         auto mtu = opts->mtu;
         if (auto added = server.add_mesh(tailscale_endpoint::make_userspace(std::move(*opts)), mtu); !added)
             return std::unexpected(added.error());
         return {};
+    }
+
+    auto resolve_dns_query(std::string_view endpoint_tag, std::string_view qname, std::uint16_t qtype,
+                           bool accept_default_resolvers, bool accept_search_domain) -> DnsQueryPlan {
+        auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag);
+        if (!svc) return DnsQueryPlan{.action = DnsAction::not_ready};
+        auto engine = svc->dns_engine();
+        if (!engine || !engine->ready()) return DnsQueryPlan{.action = DnsAction::not_ready};
+        auto norm = tailscale::magic_dns::normalize_name(qname);
+        if (norm.empty()) return DnsQueryPlan{.action = DnsAction::nxdomain};
+
+        if (accept_search_domain && !norm.contains('.')) {
+            auto bare = engine->resolve_exact(norm, qtype, false);
+            if (bare.action == dt::Action::answer_local) return convert_decision(bare);
+            DnsQueryPlan combined;
+            combined.action = DnsAction::nxdomain;
+            combined.canonical_qname = norm;
+            combined.ttl_s = bare.ttl_s;
+            for (auto const& sd : engine->search_domains()) {
+                auto expanded = norm + "." + sd;
+                auto step = engine->resolve_exact(expanded, qtype, false);
+                if (step.action == dt::Action::answer_local) {
+                    if (combined.forwards.empty()) {
+                        auto out = convert_decision(step);
+                        out.canonical_qname = norm;
+                        return out;
+                    }
+                    break;
+                }
+                if (step.action == dt::Action::forward) {
+                    for (auto const& f : step.forwards) {
+                        auto conv = convert_forward(f);
+                        if (!conv.upstreams.empty()) {
+                            combined.action = DnsAction::forward;
+                            combined.forwards.push_back(std::move(conv));
+                        }
+                    }
+                }
+            }
+            return combined;
+        }
+        return convert_decision(engine->resolve_exact(norm, qtype, accept_default_resolvers));
+    }
+
+    auto dns_metadata(std::string_view endpoint_tag) -> DnsMetadata {
+        DnsMetadata out;
+        auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag);
+        if (!svc) return out;
+        if (auto eng = svc->dns_engine(); eng && eng->ready()) {
+            out.server_addresses = eng->server_addresses();
+            out.search_domains = eng->search_domains();
+        }
+        return out;
+    }
+
+    auto all_dns_metadata() -> DnsMetadata {
+        DnsMetadata out;
+        auto add_unique = [](std::vector<std::string>& dst, std::vector<std::string> const& src) {
+            for (auto const& v : src) {
+                if (!v.empty() && std::ranges::find(dst, v) == dst.end()) dst.push_back(v);
+            }
+        };
+        for (auto const& svc : tailscale_endpoint::EndpointRegistry::instance().snapshot_all()) {
+            if (auto eng = svc->dns_engine(); eng && eng->ready()) {
+                add_unique(out.server_addresses, eng->server_addresses());
+                add_unique(out.search_domains, eng->search_domains());
+            }
+        }
+        return out;
+    }
+
+    auto cert_domains(std::string_view endpoint_tag) -> std::vector<std::string> {
+        auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag);
+        if (!svc || !svc->cert_coordinator()) return {};
+        return svc->cert_coordinator()->cert_domains();
+    }
+
+    auto cert_get(std::string_view endpoint_tag, std::string_view sni,
+                  std::int64_t now_epoch, std::int64_t min_validity_s) -> std::optional<CertPem> {
+        auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag);
+        if (!svc || !svc->cert_coordinator()) return std::nullopt;
+        auto found = svc->cert_coordinator()->get_certificate(sni, now_epoch, min_validity_s);
+        if (!found) return std::nullopt;
+        CertPem out;
+        out.cert_pem = found->cert_pem;
+        out.key_pem = found->key_pem;
+        out.not_before_epoch = found->not_before_epoch;
+        out.not_after_epoch = found->not_after_epoch;
+        out.domains = found->domains;
+        return out;
+    }
+
+    auto cert_store(std::string_view endpoint_tag, std::string_view domain, CertPem cert)
+        -> std::expected<void, std::string> {
+        auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag);
+        if (!svc || !svc->cert_coordinator())
+            return std::unexpected("Tailscale endpoint '" + std::string(endpoint_tag) + "' is not active");
+        cc::CachedCertificate cached;
+        cached.cert_pem = std::move(cert.cert_pem);
+        cached.key_pem = std::move(cert.key_pem);
+        cached.not_before_epoch = cert.not_before_epoch;
+        cached.not_after_epoch = cert.not_after_epoch;
+        cached.domains = std::move(cert.domains);
+        auto res = svc->cert_coordinator()->store_certificate(domain, std::move(cached));
+        if (!res) return std::unexpected(describe_cert_error(res.error()));
+        return {};
+    }
+
+    auto cert_set_dns_txt(std::string_view endpoint_tag, std::string_view domain, std::string_view txt_value,
+                          std::chrono::steady_clock::time_point deadline,
+                          functional::move_only_function<void(std::expected<void, std::string>)> done) -> void {
+        auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag);
+        if (!svc) {
+            if (done) done(std::unexpected("Tailscale endpoint '" + std::string(endpoint_tag) + "' is not active"));
+            return;
+        }
+        svc->submit_set_dns(std::string(domain), std::string(txt_value), deadline,
+            [cb = std::move(done)](std::expected<void, cc::Failure> res) mutable {
+                if (!cb) return;
+                if (res) cb({});
+                else cb(std::unexpected(describe_cert_error(res.error())));
+            });
     }
 }

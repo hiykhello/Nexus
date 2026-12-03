@@ -10,6 +10,7 @@ import tls.ech_server;
 import tls.server_credential;
 import tls.profiles;
 import cli.cert_reloader;
+import cli.proxy_services;
 import logging.cli;
 import dns.local_config;
 import capy;
@@ -51,9 +52,10 @@ namespace cli::masque_enabled {
         std::shared_ptr<tls::AtomicServerCredential> atomic_credential;
         std::shared_ptr<tls::EchServerKeys const> ech_keys;
         if(!value.certificate_provider.empty()) {
-            if(value.certificate_provider!="acme" || !acme_credential)
+            auto resolved=cli::resolve_certificate_provider(value.certificate_provider,acme_credential);
+            if(!resolved)
                 return std::unexpected("MASQUE TLS certificate-provider '"+value.certificate_provider+"' is unavailable");
-            atomic_credential=std::static_pointer_cast<tls::AtomicServerCredential>(acme_credential);
+            atomic_credential=std::static_pointer_cast<tls::AtomicServerCredential>(std::move(resolved));
         } else if(value.cert_hot_reload) {
             if(!cert_reloaders)return std::unexpected("MASQUE TLS cert-hot-reload runtime unavailable");
             auto watched=cert_reloaders->watch(value.certificate_file,value.private_key_file,logs);
@@ -88,6 +90,62 @@ namespace cli::masque_enabled {
             profile->ip=std::move(*port);
         }
         profile->address=value.listen_address;profile->ipv6=entry.listen_ipv6;profiles_[index]=std::move(profile);return {};
+    }
+
+    auto Runtime::configure_endpoint(std::string_view name,config::MasqueServerEndpoint const& ep,
+        std::shared_ptr<void> const& acme_credential,cli::CertReloaderHub* cert_reloaders,
+        logging::Runtime const* logs,std::shared_ptr<MasqueUserspacePortHooks> hooks)
+        -> std::expected<std::size_t,std::string> {
+        if(!ep.versions.empty() && !std::ranges::contains(ep.versions,std::uint8_t{3}))
+            return std::unexpected("MASQUE server endpoint requires version 3 (HTTP/3 QUIC)");
+        std::optional<tls::ServerCredential> credential;
+        std::shared_ptr<tls::AtomicServerCredential> atomic_credential;
+        std::shared_ptr<tls::EchServerKeys const> ech_keys;
+        if(!ep.certificate_provider.empty()) {
+            auto resolved=cli::resolve_certificate_provider(ep.certificate_provider,acme_credential);
+            if(!resolved)
+                return std::unexpected("MASQUE server TLS certificate-provider '"+ep.certificate_provider+"' is unavailable");
+            atomic_credential=std::static_pointer_cast<tls::AtomicServerCredential>(std::move(resolved));
+        } else if(ep.cert_hot_reload) {
+            if(!cert_reloaders)return std::unexpected("MASQUE server TLS cert-hot-reload runtime unavailable");
+            auto watched=cert_reloaders->watch(ep.certificate_file,ep.private_key_file,logs);
+            if(!watched)return std::unexpected("MASQUE server TLS cert-hot-reload: "+watched.error());
+            atomic_credential=std::static_pointer_cast<tls::AtomicServerCredential>(*watched);
+        } else {
+            auto loaded=tls::load_server_credential(ep.certificate_file,ep.private_key_file);
+            if(!loaded)return std::unexpected(loaded.error());
+            credential.emplace(std::move(*loaded));
+        }
+        if(!ep.ech_key_file.empty()) {
+            auto ech=tls::load_ech_server_keys_file(ep.ech_key_file);
+            if(!ech)return std::unexpected("MASQUE server TLS ech-key-file: "+ech.error());
+            ech_keys=std::move(*ech);
+        }
+        if(ep.bearer_file.empty()) {
+            if(!ep.basic_username.empty())
+                return std::unexpected("MASQUE server endpoint HTTP/3 CONNECT-IP requires bearer-file authentication");
+            return std::unexpected("MASQUE server endpoint requires authentication bearer-file");
+        }
+        auto password=rulefile::read_password_file(ep.bearer_file);
+        if(!password)return std::unexpected(password.error());
+        struct Wipe {std::string& value;~Wipe(){crypto::cleanse({reinterpret_cast<std::uint8_t*>(value.data()),value.size()});}} wipe{*password};
+        auto secret=masque::BearerCredential::create({reinterpret_cast<std::uint8_t const*>(password->data()),password->size()});
+        if(!secret)return std::unexpected("invalid MASQUE server bearer credential");
+        std::string authority=ep.authority.empty() ? (ep.listen_host.empty() ? std::string("localhost") : ep.listen_host) : ep.authority;
+        masque::HostConfig config(std::move(authority),std::move(*secret),{});
+        config.native_bytes=ep.native_bytes;
+        if(!config.valid(true))return std::unexpected("invalid MASQUE server endpoint policy");
+        auto port=make_endpoint_ip_server_port(ep,std::move(hooks));
+        if(!port)return std::unexpected(port.error());
+        auto profile=std::make_unique<Profile>(std::move(credential),std::move(atomic_credential),std::move(ech_keys),std::move(config));
+        profile->ip=std::move(*port);
+        profile->address=ep.listen_address;
+        profile->ipv6=ep.listen_ipv6;
+        profile->listen_port=ep.listen_port;
+        profile->endpoint_name.assign(name);
+        auto idx=endpoint_profiles_.size();
+        endpoint_profiles_.push_back(std::move(profile));
+        return idx;
     }
     auto Runtime::loop(Profile& profile,Worker& worker) noexcept -> void {
         auto& context=worker.routing.executor_context();
@@ -178,12 +236,13 @@ namespace cli::masque_enabled {
         try {worker.routing.stop();} catch(...) {std::terminate();}
         worker.exited.store(true,std::memory_order_release);
     }
-    auto Runtime::start(std::size_t index,relay::Server& accounting,std::uint16_t port,unsigned count) -> std::expected<std::uint16_t,std::string> {
+    auto Runtime::start_profile(Profile& profile,relay::Server& accounting,std::uint16_t port,unsigned count)
+        -> std::expected<std::uint16_t,std::string> {
         if(count!=1)return std::unexpected("MASQUE requires exactly one worker until connection ID steering is implemented");
-        if(index>=profiles_.size() || !profiles_[index] || !profiles_[index]->workers.empty())return std::unexpected("invalid MASQUE worker start");
+        if(!profile.workers.empty())return std::unexpected("invalid MASQUE worker start");
         auto prepared_routing=accounting.prepare_routing(count,true);
         if(!prepared_routing)return std::unexpected(prepared_routing.error().message());
-        auto& profile=*profiles_[index];std::uint16_t bound=port;profile.stopped=false;profile.failed=false;
+        std::uint16_t bound=port;profile.stopped=false;profile.failed=false;
         try {
             for(unsigned i=0;i<count;++i) {
                 auto worker=std::make_unique<Worker>(accounting,i,count,profile.config,profile.credential ? &*profile.credential : nullptr,profile.atomic_credential,profile.ip ? &profile.ip : nullptr,profile.ech_keys);
@@ -207,7 +266,34 @@ namespace cli::masque_enabled {
             for(auto& worker:profile.workers)profile.threads.emplace_back([&profile,ptr=worker.get()] {loop(profile,*ptr);});
         }catch(std::exception const& e) {auto error=std::string(e.what());stop_profile(profile);return std::unexpected(error);}
         catch(...) {stop_profile(profile);return std::unexpected("MASQUE worker startup failed");}
+        profile.bound_port=bound;
         return bound;
+    }
+
+    auto Runtime::start(std::size_t index,relay::Server& accounting,std::uint16_t port,unsigned count) -> std::expected<std::uint16_t,std::string> {
+        if(index>=profiles_.size() || !profiles_[index])return std::unexpected("invalid MASQUE worker start");
+        return start_profile(*profiles_[index],accounting,port,count);
+    }
+
+    auto Runtime::start_endpoints(relay::Server* accounting,unsigned count) -> std::expected<std::vector<std::uint16_t>,std::string> {
+        std::vector<std::uint16_t> ports;
+        if(endpoint_profiles_.empty()) return ports;
+        relay::Server* target=accounting;
+        if(!target) {
+            if(!endpoint_server_) {
+                auto created=relay::Server::create_routing_only();
+                if(!created)return std::unexpected("cannot create MASQUE server endpoint accounting context");
+                endpoint_server_=std::move(*created);
+            }
+            target=endpoint_server_.get();
+        }
+        ports.reserve(endpoint_profiles_.size());
+        for(auto& profile:endpoint_profiles_) {
+            auto bound=start_profile(*profile,*target,profile->listen_port,count);
+            if(!bound) { stop(); return std::unexpected(bound.error()); }
+            ports.push_back(*bound);
+        }
+        return ports;
     }
     auto Runtime::queue_outbound_probe(std::size_t index,std::shared_ptr<relay::OutboundProbe> probe) -> bool {
         if(index>=profiles_.size() || !profiles_[index]) return false;

@@ -18,6 +18,7 @@ import packet.fd;
 import packet.tun_network_types;
 import packet.tun_network;
 import packet.tun_default_policy;
+import cli.tun_redirect_config;
 import cli.tun_network_owner;
 import platform.uring_buf_ring;
 
@@ -112,7 +113,27 @@ export namespace cli::tun_enabled {
             }
             return {};
         }
-#if defined(__linux__)
+        inline auto to_packet_redirect(TunRedirectConfig const& src) noexcept -> packet::TunRedirectOptions {
+            packet::TunRedirectOptions dst{};
+            dst.port = src.port; dst.tproxy_port = src.tproxy_port;
+            dst.tcp_dns = src.tcp_dns; dst.udp_dns = src.udp_dns; dst.exclude_mptcp = src.exclude_mptcp;
+            dst.protected_count = src.protected_count;
+            for (std::size_t i = 0; i < src.protected_count && i < dst.protected_destinations.size(); ++i)
+                dst.protected_destinations[i] = {src.protected_destinations[i].family, src.protected_destinations[i].bytes, src.protected_destinations[i].prefix};
+            dst.input_mark = src.input_mark; dst.output_mark = src.output_mark;
+            dst.reset_mark = src.reset_mark; dst.tproxy_mark = src.tproxy_mark;
+            dst.include_uid_count = src.include_uid_count; dst.exclude_uid_count = src.exclude_uid_count;
+            for (std::size_t i = 0; i < src.include_uid_count && i < dst.include_uids.size(); ++i)
+                dst.include_uids[i] = {src.include_uids[i].min, src.include_uids[i].max};
+            for (std::size_t i = 0; i < src.exclude_uid_count && i < dst.exclude_uids.size(); ++i)
+                dst.exclude_uids[i] = {src.exclude_uids[i].min, src.exclude_uids[i].max};
+            dst.include_if_count = src.include_if_count; dst.exclude_if_count = src.exclude_if_count;
+            dst.include_interfaces = src.include_interfaces; dst.exclude_interfaces = src.exclude_interfaces;
+            dst.include_mac_count = src.include_mac_count; dst.exclude_mac_count = src.exclude_mac_count;
+            dst.include_macs = src.include_macs; dst.exclude_macs = src.exclude_macs;
+            return dst;
+        }
+
         inline auto populate_non_strict_routes(config::TunInbound const& cfg, packet::TunNetworkOptions& opts) -> std::expected<void, std::string> {
             opts.route_count = 0;
             auto push = [&](packet::TunAddress const& r) -> std::expected<void, std::string> {
@@ -138,7 +159,6 @@ export namespace cli::tun_enabled {
             if (cfg.auto_route && cfg.inet6_address && !has6) if (auto ok = push_split(6); !ok) return ok;
             return {};
         }
-#endif
 
         inline auto is_fatal_io_error(std::error_code ec) noexcept -> bool {
             return ec == std::errc::bad_file_descriptor || ec == std::errc::no_such_device ||
@@ -177,13 +197,12 @@ export namespace cli::tun_enabled {
         std::optional<packet::PlatformTun> platform_tun;
         std::shared_ptr<platform::ExternalTunBridge> bridge;
         std::optional<packet::TunDevicePump<platform::ExternalTunBridge>> bridge_pump;
-#if defined(__linux__)
         std::optional<packet::FdPump> fd_pump;
         std::optional<packet::TunNetworkLease<>> lease;
         std::optional<packet::TunDefaultPolicy<>> default_policy;
         std::optional<StrictTunOwner> network_owner;
         std::optional<StrictTunRequest> pending_strict_request;
-#if defined(__linux__) && defined(NEXUS_ENABLE_IO_URING)
+#if defined(NEXUS_ENABLE_IO_URING)
         std::optional<platform::UringMultishotLoop> uring_rx;
         std::array<platform::MultishotEvent, 32> uring_pending{};
         std::size_t uring_head = 0, uring_tail = 0;
@@ -199,39 +218,19 @@ export namespace cli::tun_enabled {
             uring_head = uring_tail = 0; uring_link = nullptr;
         }
 #endif
-#else
-        std::optional<packet::TunDevicePump<packet::PlatformTun>> dev_pump;
-#if defined(__APPLE__)
-        std::optional<packet::DarwinTunNetwork> darwin_network;
-#elif defined(_WIN32)
-        std::optional<packet::WindowsTunNetwork> windows_network;
-#endif
-#endif
         std::string active_name;
 
         [[nodiscard]] auto device_name() const noexcept -> std::string_view { return active_name; }
-        [[nodiscard]] auto native_fd() const noexcept -> int {
-#if !defined(_WIN32)
-            return platform_tun ? platform_tun->native_handle() : -1;
-#else
-            return -1;
-#endif
-        }
+        [[nodiscard]] auto native_fd() const noexcept -> int { return platform_tun ? platform_tun->native_handle() : -1; }
         [[nodiscard]] auto uring_fd() const noexcept -> int {
-#if defined(__linux__) && defined(NEXUS_ENABLE_IO_URING)
+#if defined(NEXUS_ENABLE_IO_URING)
             return uring_rx ? uring_rx->ring_fd() : -1;
 #else
             return -1;
 #endif
         }
         [[nodiscard]] auto has_uring_rx() const noexcept -> bool { return uring_fd() >= 0; }
-        [[nodiscard]] auto has_policy_health() const noexcept -> bool {
-#if defined(__linux__)
-            return default_policy.has_value() || network_owner.has_value();
-#else
-            return false;
-#endif
-        }
+        [[nodiscard]] auto has_policy_health() const noexcept -> bool { return default_policy.has_value() || network_owner.has_value(); }
         [[nodiscard]] auto start_bridge(std::shared_ptr<platform::ExternalTunBridge> b,
             packet::MemoryLink& link, std::uint16_t mtu) -> std::expected<std::string, std::string> {
             if (!b) return std::unexpected("TUN bridge handle is null");
@@ -241,12 +240,11 @@ export namespace cli::tun_enabled {
             return active_name = std::string(bridge->device_name());
         }
 
-#if defined(__linux__)
-        [[nodiscard]] auto prepare_linux_request(config::TunInbound const& cfg, packet::TunRedirectOptions redirect,
+        [[nodiscard]] auto prepare_linux_request(config::TunInbound const& cfg, TunRedirectConfig const& redirect,
             std::optional<std::uint16_t> redirect_port) -> std::expected<StrictTunRequest, std::string> {
             StrictTunRequest request;
             if (cfg.strict_route) {
-                request.redirect = redirect;
+                request.redirect = detail::to_packet_redirect(redirect);
                 request.redirect.port = redirect_port.value_or(0);
                 request.redirect.exclude_mptcp = redirect_port ? cfg.exclude_mptcp : false;
             }
@@ -361,49 +359,10 @@ export namespace cli::tun_enabled {
             }
             return {};
         }
-#else
-        [[nodiscard]] auto start_other_device(config::TunInbound const& cfg, packet::MemoryLink& link,
-            std::optional<packet::PlatformTun> supplied) -> std::expected<std::string, std::string> {
-            if (supplied) platform_tun.emplace(std::move(*supplied));
-            else {
-                auto t = packet::open_platform_tun(cfg.interface_name, cfg.mtu);
-                if (!t) return std::unexpected("failed creating platform TUN device " + cfg.interface_name);
-                platform_tun.emplace(std::move(*t));
-            }
-            active_name = packet::platform_tun_info(*platform_tun, cfg.mtu).name;
-            if (cfg.auto_route || cfg.inet4_address || cfg.inet6_address) {
-                auto plan = build_tun_route_plan(cfg);
-                if (!plan) return std::unexpected(plan.error());
-#if defined(__APPLE__)
-                darwin_network.emplace();
-                if (auto st = darwin_network->start(active_name, *plan); !st) return std::unexpected("failed configuring Darwin utun routes: " + st.error().message());
-#elif defined(_WIN32)
-                windows_network.emplace();
-                if (auto st = windows_network->start(platform_tun->luid(), *plan); !st) return std::unexpected("failed configuring Windows TUN network: " + st.error().message());
-#endif
-            }
-            auto p = packet::TunDevicePump<packet::PlatformTun>::create(*platform_tun, link, cfg.mtu);
-            if (!p) return std::unexpected("failed initializing platform TUN pump");
-            dev_pump.emplace(std::move(*p));
-            return active_name;
-        }
-        [[nodiscard]] auto update_route_sets(config::TunInbound const& next_cfg) -> std::expected<void, std::string> {
-            if (bridge_pump) return {};
-#if defined(__APPLE__)
-            if (darwin_network) return std::unexpected("live TUN route-set update is not supported on macOS; restart required");
-#elif defined(_WIN32)
-            if (windows_network) return std::unexpected("live TUN route-set update is not supported on Windows; restart required");
-#endif
-            if (next_cfg.auto_route || next_cfg.inet4_address || next_cfg.inet6_address)
-                return std::unexpected("live TUN route-set update is not supported on this platform; restart required");
-            return {};
-        }
-#endif
 
         template<class Validator> [[nodiscard]] auto step(Validator validator, void* ctx) -> PumpStepSummary {
             if (bridge_pump) return detail::summarize_step(bridge_pump->step(validator, ctx));
-#if defined(__linux__)
-#if defined(__linux__) && defined(NEXUS_ENABLE_IO_URING)
+#if defined(NEXUS_ENABLE_IO_URING)
             bool prev_rx = false, prev_tx = false;
             if (uring_rx && fd_pump && uring_link) {
                 auto tx = detail::summarize_step(fd_pump->step_output(validator, ctx));
@@ -450,31 +409,25 @@ export namespace cli::tun_enabled {
 #endif
             if (fd_pump) {
                 auto out = detail::summarize_step(fd_pump->step(validator, ctx));
-#if defined(__linux__) && defined(NEXUS_ENABLE_IO_URING)
+#if defined(NEXUS_ENABLE_IO_URING)
                 out.input_delivered = out.input_delivered || prev_rx;
                 out.output_delivered = out.output_delivered || prev_tx;
 #endif
                 return out;
             }
-#else
-            if (dev_pump) return detail::summarize_step(dev_pump->step(validator, ctx));
-#endif
             return {};
         }
 
         [[nodiscard]] auto check_policy_health() -> bool {
-#if defined(__linux__)
             if (default_policy && !default_policy->check()) return false;
             if (network_owner && !network_owner->healthy()) return false;
-#endif
             return true;
         }
 
         auto release(std::string& error_out, bool& had_error) noexcept -> void {
             bridge_pump.reset(); bridge.reset();
-#if defined(__linux__)
             using Clock = std::chrono::steady_clock;
-#if defined(__linux__) && defined(NEXUS_ENABLE_IO_URING)
+#if defined(NEXUS_ENABLE_IO_URING)
             disable_uring_rx();
 #endif
             fd_pump.reset();
@@ -486,15 +439,6 @@ export namespace cli::tun_enabled {
             if (lease) { (void)lease->stop(Clock::now() + std::chrono::seconds(3)); lease.reset(); }
             if (platform_tun) { platform_tun->close(); platform_tun.reset(); }
             if (network_owner) { if (!network_owner->stop() && !had_error) { error_out = "TUN strict-route cleanup could not be verified"; had_error = true; } network_owner.reset(); }
-#else
-            dev_pump.reset();
-#if defined(__APPLE__)
-            if (darwin_network) { darwin_network->stop(); darwin_network.reset(); }
-#elif defined(_WIN32)
-            if (windows_network) { windows_network->stop(); windows_network.reset(); }
-#endif
-            if (platform_tun) { platform_tun->close(); platform_tun.reset(); }
-#endif
         }
     };
 }

@@ -152,8 +152,11 @@ crypto = { path = "../../src/crypto" }
 ss-udp-runtime = { path = "../../src/udp-runtime" }
 dns-group-udp = { path = "../../src/udp-shared", default-features = false }
 
-[feature-deps.tun-inbound]
+[target.'cfg(os = "linux")'.feature-deps.tun-inbound]
 tun = { path = "../../src/tun", features = ["default-network"] }
+
+[target.'cfg(not(os = "linux"))'.feature-deps.tun-inbound]
+tun = { path = "../../src/tun", default-features = false }
 
 [feature-deps.masque-outbound]
 tun = { path = "../../src/tun", default-features = false }
@@ -1312,6 +1315,16 @@ required_features = ["tailscale-map-projection"]
 kind = "bin"
 main = "../tailscale_dns_cert_unit.cpp"
 required_features = ["tailscale-map-projection"]
+
+[targets.tailscale-zero-pin-loopback-unit]
+kind = "bin"
+main = "../tailscale_zero_pin_loopback_unit.cpp"
+required_features = ["tailscale-outbound", "dns-tls", "tls", "test-bins"]
+
+[targets.masque-endpoints-loopback-unit]
+kind = "bin"
+main = "../masque_endpoints_loopback_unit.cpp"
+required_features = ["masque-cli", "masque-outbound", "tls", "test-bins"]
 
 [targets.snell-client-reuse-fixture]
 kind = "bin"

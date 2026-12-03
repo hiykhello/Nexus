@@ -12,10 +12,12 @@ import proxy.v4;
 import masque.client_profile;
 import masque.client_session;
 import masque.connect_ip;
+import masque.ip_control;
 import quic.ech_config;
 import net.datagram_frame;
 import net.packet_stream_socket;
 import net.unified_datagram;
+import platform.ip_address;
 import platform.socket_options;
 import capy;
 import corosio;
@@ -65,6 +67,75 @@ namespace relay::masque_detail {
     struct MasqueConnection;
     struct MasqueUdpPool;
 
+    struct MasqueEndpointMeta {
+        std::vector<masque::RouteEntry> advertise_routes;
+        bool on_demand = false;
+        std::chrono::seconds idle_timeout{0};
+        std::uint8_t http_version = 3;
+        bool disable_version_fallback = false;
+    };
+
+    inline auto parse_masque_route_cidr(std::string_view text) -> std::optional<masque::RouteEntry> {
+        auto slash = text.find('/');
+        if (slash == std::string_view::npos) return std::nullopt;
+        auto ip = platform::parse_ip_address(text.substr(0, slash));
+        unsigned bits = 0;
+        auto ps = text.substr(slash + 1);
+        auto [end, ec] = std::from_chars(ps.data(), ps.data() + ps.size(), bits);
+        if (!ip || ec != std::errc{} || end != ps.data() + ps.size() || bits > ip->size * 8u) return std::nullopt;
+        std::size_t full = bits / 8u, rem = bits % 8u;
+        if (rem != 0 && (ip->bytes[full] & static_cast<std::uint8_t>((1u << (8u - rem)) - 1u)) != 0)
+            return std::nullopt;
+        for (std::size_t i = full + (rem != 0 ? 1u : 0u); i < ip->size; ++i)
+            if (ip->bytes[i] != 0) return std::nullopt;
+        auto last = ip->bytes;
+        for (unsigned b = bits; b < ip->size * 8u; ++b)
+            last[b / 8u] |= static_cast<std::uint8_t>(0x80u >> (b % 8u));
+        return masque::RouteEntry{static_cast<std::uint8_t>(ip->size == 4 ? 4 : 6), 0, ip->bytes, last};
+    }
+
+    inline auto extract_endpoint_meta(std::vector<std::pair<std::string, std::string>>& headers)
+        -> std::expected<MasqueEndpointMeta, std::string> {
+        constexpr std::string_view kPrefix = "\x1fnexus-ep:";
+        MasqueEndpointMeta meta{};
+        std::vector<std::pair<std::string, std::string>> clean;
+        clean.reserve(headers.size());
+        for (auto& [k, v] : headers) {
+            if (!k.starts_with(kPrefix)) {
+                clean.emplace_back(std::move(k), std::move(v));
+                continue;
+            }
+            auto key = std::string_view(k).substr(kPrefix.size());
+            if (key == "on-demand") {
+                meta.on_demand = (v == "1");
+            } else if (key == "no-fallback") {
+                meta.disable_version_fallback = (v == "1");
+            } else if (key == "version") {
+                unsigned ver = 0;
+                auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), ver);
+                if (ec != std::errc{} || end != v.data() + v.size() || (ver != 1 && ver != 2 && ver != 3))
+                    return std::unexpected("invalid MASQUE HTTP version");
+                meta.http_version = static_cast<std::uint8_t>(ver);
+            } else if (key == "idle-s") {
+                std::uint32_t sec = 0;
+                auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), sec);
+                if (ec != std::errc{} || end != v.data() + v.size())
+                    return std::unexpected("invalid MASQUE on-demand idle timeout");
+                meta.idle_timeout = std::chrono::seconds(sec);
+            } else if (key == "adv-route") {
+                auto route = parse_masque_route_cidr(v);
+                if (!route) return std::unexpected("invalid MASQUE advertise-routes CIDR: " + v);
+                meta.advertise_routes.push_back(*route);
+            }
+        }
+        headers = std::move(clean);
+        if (meta.http_version != 3 && meta.disable_version_fallback) {
+            return std::unexpected("MASQUE HTTP/" + std::to_string(meta.http_version) +
+                " is unsupported when disable-version-fallback is enabled");
+        }
+        return meta;
+    }
+
     struct MasqueOutProfile {
         std::string host;
         std::uint16_t port = 0;
@@ -75,6 +146,7 @@ namespace relay::masque_detail {
         MasqueIpOptions ip;
         masque::ConnectIpScope scope;
         quic_ech::Profile ech;
+        MasqueEndpointMeta endpoint_meta;
         std::mutex mutex;
         containers::FlatHashMap<io::io_context*, std::vector<std::shared_ptr<MasqueIpHost>>> physical_hosts;
         containers::FlatHashMap<io::io_context*, std::vector<std::shared_ptr<MasqueIpHost>>> packet_hosts;

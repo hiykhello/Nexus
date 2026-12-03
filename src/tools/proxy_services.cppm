@@ -5,6 +5,13 @@ import functional;
 import logging;
 import logging.cli;
 
+namespace cli::cert_provider_detail {
+    auto make_credential_erased() -> std::shared_ptr<void>;
+    auto update_credential_pem(std::shared_ptr<void> const&, std::string_view cert_pem, std::string_view key_pem)
+        -> std::expected<std::uint64_t, std::string>;
+    auto credential_generation(std::shared_ptr<void> const&) noexcept -> std::uint64_t;
+}
+
 export namespace cli {
     using ServiceTickFn = void (*)(void*, std::uint64_t, logging::Runtime&) noexcept;
 
@@ -60,6 +67,26 @@ export namespace cli {
         std::uint64_t dropped_tx = 0;
     };
 
+    // Scoped named certificate-provider registry bridging Tailscale/ACME providers to TLS listeners.
+    class CertificateProviderScope {
+        std::vector<std::pair<std::string, std::shared_ptr<void>>> owned_;
+    public:
+        CertificateProviderScope() = default;
+        ~CertificateProviderScope() { clear(); }
+        CertificateProviderScope(CertificateProviderScope const&) = delete;
+        auto operator=(CertificateProviderScope const&) -> CertificateProviderScope& = delete;
+        CertificateProviderScope(CertificateProviderScope&&) noexcept = default;
+        auto operator=(CertificateProviderScope&&) noexcept -> CertificateProviderScope& = default;
+
+        [[nodiscard]] auto prepare(std::span<config::CertificateProviderConfig const> providers)
+            -> std::expected<void, std::string>;
+        [[nodiscard]] auto find(std::string_view name) const -> std::shared_ptr<void>;
+        auto clear() noexcept -> void;
+    };
+
+    [[nodiscard]] auto resolve_certificate_provider(std::string_view name,
+        std::shared_ptr<void> const& acme_credential = {}) -> std::shared_ptr<void>;
+
     class OptionalServicesRuntime {
         std::vector<ServiceHandle> services_;
     public:
@@ -72,6 +99,10 @@ export namespace cli {
 
         [[nodiscard]] auto start(config::ServicesConfig const&, logging::Runtime&, ServiceHooks hooks = {})
             -> std::expected<void, std::string>;
+        [[nodiscard]] auto start_certificate_providers(
+            std::span<config::CertificateProviderConfig const> providers,
+            CertificateProviderScope const& scope,
+            logging::Runtime&) -> std::expected<void, std::string>;
         auto push_handle(ServiceHandle handle) -> void { services_.push_back(std::move(handle)); }
         auto poll(std::uint64_t now_ms, logging::Runtime&) noexcept -> void;
         auto stop() noexcept -> void;
@@ -84,6 +115,8 @@ export namespace cli {
         -> std::expected<ServiceHandle, std::string>;
     auto init_acme_service(config::AcmeServiceConfig const&, logging::Runtime&, AcmeHooks hooks = {})
         -> std::expected<ServiceHandle, std::string>;
+    auto init_tailscale_certificate_provider(config::CertificateProviderConfig const&, logging::Runtime&,
+        std::shared_ptr<void> shared_credential = {}) -> std::expected<ServiceHandle, std::string>;
     auto init_reverse_tunnel_service(config::ReverseTunnelServiceConfig const&, logging::Runtime&)
         -> std::expected<ServiceHandle, std::string>;
     auto init_bridge_service(config::BridgeServiceConfig const&, logging::Runtime&)
@@ -103,6 +136,18 @@ export namespace cli {
     [[nodiscard]] auto acme_has_valid_credential(ServiceHandle const&) noexcept -> bool;
     [[nodiscard]] auto acme_credential_provider_erased(ServiceHandle const&) noexcept -> std::shared_ptr<void>;
     [[nodiscard]] auto acme_dns01_record(ServiceHandle const&, std::string_view domain) -> std::optional<std::string>;
+    [[nodiscard]] auto tailscale_cert_provider_credential_erased(ServiceHandle const&) noexcept -> std::shared_ptr<void>;
+    [[nodiscard]] auto tailscale_cert_provider_generation(ServiceHandle const&) noexcept -> std::uint64_t;
+    [[nodiscard]] auto tailscale_cert_provider_domains(ServiceHandle const&) -> std::vector<std::string>;
+    [[nodiscard]] auto tailscale_cert_provider_sync(ServiceHandle&, std::string_view sni = {})
+        -> std::expected<bool, std::string>;
+    [[nodiscard]] auto tailscale_cert_provider_install_pem(
+        ServiceHandle&, std::string_view domain, std::string_view cert_pem, std::string_view key_pem,
+        std::int64_t not_before_epoch, std::int64_t not_after_epoch) -> std::expected<std::uint64_t, std::string>;
+    auto tailscale_cert_provider_set_dns01(
+        ServiceHandle&, std::string_view domain, std::string_view txt_value,
+        std::chrono::steady_clock::time_point deadline,
+        functional::move_only_function<void(std::expected<void, std::string>)> done) -> void;
     [[nodiscard]] auto tor_signal_newnym(ServiceHandle&) -> std::expected<void, std::string>;
     [[nodiscard]] auto tor_query_bootstrap(ServiceHandle&) -> std::expected<int, std::string>;
     [[nodiscard]] auto derp_bound_port(ServiceHandle const&) noexcept -> std::uint16_t;

@@ -1,0 +1,384 @@
+// Wave 4B-2 loopback test: Config::endpoints masque-client <-> masque-server
+// covering TLS certificate-provider, IP lease pool, advertise-routes/allow-ip,
+// ICMPv4 CONNECT-IP packet exchange, version/fallback validation, and on-demand options.
+#include <boost/capy/ex/run_async.hpp>
+#include <boost/capy/task.hpp>
+#include <boost/capy/when_all.hpp>
+#include <boost/corosio/endpoint.hpp>
+#include <boost/corosio/io_context.hpp>
+#include <boost/corosio/ipv4_address.hpp>
+#include <boost/corosio/timeout.hpp>
+import std;
+import capy;
+import corosio;
+import config;
+import crypto;
+import logging;
+import logging.cli;
+import masque.client_session;
+import masque.ip_control;
+import masque.ip_packet;
+import relay;
+import tls.fingerprint;
+import tls.server_credential;
+import cli.masque_enabled;
+import cli.masque_ip_server;
+import cli.outbounds;
+import cli.proxy_services;
+import cli.tailscale_outbound;
+import hysteria2.transport_options;
+
+namespace {
+    namespace io = ::corosio;
+    using Clock = std::chrono::steady_clock;
+
+    auto require(bool cond, std::string_view msg) -> void {
+        if (!cond) {
+            std::cerr << "FAIL [masque-endpoints-loopback]: " << msg << '\n';
+            std::exit(1);
+        }
+    }
+
+    struct TempEnv {
+        std::filesystem::path dir;
+        std::string cert_file, key_file, bearer_file;
+        std::string cert_pem, key_pem;
+        ~TempEnv() {
+            if (!dir.empty()) { std::error_code ec; std::filesystem::remove_all(dir, ec); }
+        }
+    };
+
+    auto read_text(std::string const& path) -> std::string {
+        std::ifstream f(path, std::ios::binary);
+        return {std::istreambuf_iterator<char>(f), {}};
+    }
+
+    auto make_temp_env() -> TempEnv {
+        auto dir = std::filesystem::temp_directory_path() /
+            ("nexus-masque-ep-" + std::to_string(Clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(dir);
+        TempEnv env{dir, (dir / "cert.pem").string(), (dir / "key.pem").string(), (dir / "bearer.txt").string(), {}, {}};
+        auto cmd = std::format(
+            "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes "
+            "-keyout '{}' -out '{}' -subj /CN=localhost -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -days 1 >/dev/null 2>&1",
+            env.key_file, env.cert_file);
+        require(std::system(cmd.c_str()) == 0, "openssl cert generation failed");
+        std::ofstream(env.bearer_file) << "wave4b2-masque-token\n";
+        auto priv = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
+        std::filesystem::permissions(env.bearer_file, priv, std::filesystem::perm_options::replace);
+        std::filesystem::permissions(env.key_file, priv, std::filesystem::perm_options::replace);
+        env.cert_pem = read_text(env.cert_file);
+        env.key_pem = read_text(env.key_file);
+        return env;
+    }
+
+    auto ip_checksum(std::span<std::uint8_t const> data) noexcept -> std::uint16_t {
+        std::uint32_t sum = 0;
+        for (std::size_t i = 0; i + 1 < data.size(); i += 2)
+            sum += static_cast<std::uint32_t>((data[i] << 8u) | data[i + 1]);
+        if (data.size() & 1u) sum += static_cast<std::uint32_t>(data.back() << 8u);
+        while (sum >> 16u) sum = (sum & 0xffffu) + (sum >> 16u);
+        return static_cast<std::uint16_t>(~sum);
+    }
+
+    auto build_icmpv4_echo(std::array<std::uint8_t, 4> src, std::array<std::uint8_t, 4> dst,
+                           std::uint16_t ident, std::uint16_t seq, std::string_view payload) -> std::vector<std::uint8_t> {
+        std::size_t total = 20 + 8 + payload.size();
+        std::vector<std::uint8_t> pkt(total, 0);
+        pkt[0] = 0x45;
+        pkt[2] = static_cast<std::uint8_t>(total >> 8u);
+        pkt[3] = static_cast<std::uint8_t>(total & 0xffu);
+        pkt[8] = 64;
+        pkt[9] = 1; // ICMP
+        std::ranges::copy(src, pkt.begin() + 12);
+        std::ranges::copy(dst, pkt.begin() + 16);
+        auto hsum = ip_checksum(std::span(pkt).first(20));
+        pkt[10] = static_cast<std::uint8_t>(hsum >> 8u);
+        pkt[11] = static_cast<std::uint8_t>(hsum & 0xffu);
+        pkt[20] = 8; // Echo Request
+        pkt[24] = static_cast<std::uint8_t>(ident >> 8u);
+        pkt[25] = static_cast<std::uint8_t>(ident & 0xffu);
+        pkt[26] = static_cast<std::uint8_t>(seq >> 8u);
+        pkt[27] = static_cast<std::uint8_t>(seq & 0xffu);
+        std::ranges::transform(payload, pkt.begin() + 28, [](char c) { return static_cast<std::uint8_t>(c); });
+        auto isum = ip_checksum(std::span(pkt).subspan(20));
+        pkt[22] = static_cast<std::uint8_t>(isum >> 8u);
+        pkt[23] = static_cast<std::uint8_t>(isum & 0xffu);
+        return pkt;
+    }
+
+    auto test_kdl_and_validation(TempEnv const& env) -> void {
+        // 1. Version 2 with disable-version-fallback #true must be rejected cleanly.
+        auto bad_ver_kdl = std::format(R"kdl(
+            schema-version 1
+            role "client"
+            inbounds {{ inbound "in" type="socks5" {{ listen host="127.0.0.1" port=1080; authentication "none"; }} }}
+            outbounds {{ outbound "direct" type="direct"; }}
+            routing {{ final "direct"; }}
+            endpoints {{
+                masque-client "mc-bad-ver" {{
+                    server host="127.0.0.1" port=8443
+                    version 2
+                    disable-version-fallback #true
+                    authentication bearer-file="{}"
+                    tls {{ server-name "localhost"; ca-file "{}"; }}
+                }}
+            }}
+        )kdl", env.bearer_file, env.cert_file);
+        auto parsed_bad = config::parse_kdl(bad_ver_kdl);
+        require(parsed_bad.has_value(), parsed_bad ? "" : "parse KDL bad_ver: " + parsed_bad.error());
+        auto srv = relay::Server::create_routing_only();
+        require(srv.has_value(), "create routing server");
+        auto res = cli::configure_outbounds(**srv, *parsed_bad, {});
+        require(!res && res.error().contains("disable-version-fallback"), "reject version 2 when fallback disabled");
+
+        // 2. Version 2 with fallback enabled + on-demand + advertise-routes must succeed cleanly.
+        auto ok_kdl = std::format(R"kdl(
+            schema-version 1
+            role "client"
+            inbounds {{ inbound "in" type="socks5" {{ listen host="127.0.0.1" port=1080; authentication "none"; }} }}
+            outbounds {{ outbound "direct" type="direct"; }}
+            routing {{ final "direct"; }}
+            endpoints {{
+                masque-client "mc-ok" {{
+                    server host="127.0.0.1" port=8443
+                    version 2
+                    disable-version-fallback #false
+                    on-demand #true
+                    idle-timeout-s 15
+                    advertise-routes "10.99.0.0/24"
+                    authentication bearer-file="{}"
+                    tls {{ server-name "localhost"; ca-file "{}"; }}
+                }}
+            }}
+        )kdl", env.bearer_file, env.cert_file);
+        auto parsed_ok = config::parse_kdl(ok_kdl);
+        require(parsed_ok.has_value(), parsed_ok ? "" : "parse KDL ok: " + parsed_ok.error());
+        auto srv2 = relay::Server::create_routing_only();
+        require(srv2.has_value(), "create routing server 2");
+        auto ok = cli::configure_outbounds(**srv2, *parsed_ok, {});
+        require(ok.has_value(), ok ? "" : ok.error());
+
+        // 3. MASQUE server endpoint validation: versions without 3 rejected; disjoint advertise/allow rejected.
+        cli::masque_enabled::Runtime rt(false);
+        config::MasqueServerEndpoint bad_srv{};
+        bad_srv.listen_host = "127.0.0.1";
+        bad_srv.listen_address = {127, 0, 0, 1};
+        bad_srv.listen_port = 0;
+        bad_srv.certificate_file = env.cert_file;
+        bad_srv.private_key_file = env.key_file;
+        bad_srv.bearer_file = env.bearer_file;
+        bad_srv.versions = {1, 2};
+        bad_srv.addresses = {"10.99.0.1/24"};
+        bad_srv.advertise_routes = {"10.99.0.0/24"};
+        auto ver_rej = rt.configure_endpoint("ms-bad-ver", bad_srv);
+        require(!ver_rej && ver_rej.error().contains("version 3"), "reject masque-server without version 3");
+
+        bad_srv.versions = {3};
+        bad_srv.allow_ips = {"198.51.100.0/24"};
+        auto ov_rej = rt.configure_endpoint("ms-disjoint", bad_srv);
+        require(!ov_rej && ov_rej.error().contains("overlapping"), "reject disjoint advertise-routes & allow-ip");
+    }
+
+    auto test_masque_server_client_loopback(TempEnv const& env) -> void {
+        // Parse a real KDL config containing certificate-provider + masque-server + masque-client endpoints.
+        auto kdl = std::format(R"kdl(
+            schema-version 1
+            role "client"
+            certificate-providers {{
+                tailscale "ts-cert" endpoint="ts-ep"
+            }}
+            inbounds {{
+                inbound "local-in" type="socks5" {{ listen host="127.0.0.1" port=1080; authentication "none"; }}
+            }}
+            outbounds {{
+                outbound "direct" type="direct"
+            }}
+            routing {{
+                final "direct"
+            }}
+            endpoints {{
+                tailscale "ts-ep" {{
+                    hostname "ts-ep"
+                    ephemeral #true
+                }}
+                masque-server "ms-srv" {{
+                    listen host="127.0.0.1" port=443
+                    system #false
+                    version 3
+                    authority "localhost"
+                    authentication bearer-file="{}"
+                    tls {{ certificate-provider "ts-cert"; }}
+                    address "10.99.0.1/24"
+                    client-address "10.99.0.0/29"
+                    advertise-routes "10.99.0.0/24" "198.51.100.0/24"
+                    allow-ip "10.99.0.0/24"
+                }}
+            }}
+        )kdl", env.bearer_file);
+        auto parsed = config::parse_kdl(kdl);
+        require(parsed.has_value(), parsed ? "" : parsed.error());
+        require(parsed->certificate_providers.size() == 1 && parsed->endpoints.size() == 2, "parsed provider & endpoints");
+
+        // Prepare certificate-provider scope and load live PEM into its AtomicServerCredential.
+        cli::CertificateProviderScope cert_scope;
+        auto prep = cert_scope.prepare(parsed->certificate_providers);
+        require(prep.has_value(), prep ? "" : prep.error());
+        auto cred_erased = cli::resolve_certificate_provider("ts-cert");
+        require(cred_erased != nullptr, "resolved named certificate-provider ts-cert");
+        auto atomic_cred = std::static_pointer_cast<tls::AtomicServerCredential>(cred_erased);
+        auto updated = atomic_cred->update_pem(env.cert_pem, env.key_pem);
+        require(updated.has_value() && atomic_cred->generation() == 1, "installed dynamic cert into certificate-provider");
+
+        // Start masque-server endpoint on ephemeral port 0 using the dynamic certificate-provider!
+        auto srv_ep = std::get<config::MasqueServerEndpoint>(parsed->endpoints[1].config);
+        srv_ep.listen_port = 0; // bind ephemeral port for loopback test
+        auto hooks = std::make_shared<cli::masque_enabled::MasqueUserspacePortHooks>();
+
+        cli::masque_enabled::Runtime server_rt(false);
+        auto idx = server_rt.configure_endpoint("ms-srv", srv_ep, {}, nullptr, nullptr, hooks);
+        require(idx.has_value(), idx ? "" : idx.error());
+        auto ports = server_rt.start_endpoints(nullptr, 1);
+        require(ports.has_value() && ports->size() == 1 && (*ports)[0] != 0, ports ? "bound port 0" : ports.error());
+        auto bound_port = (*ports)[0];
+        require(server_rt.endpoint_bound_port(*idx) == bound_port, "endpoint_bound_port matches");
+
+        // Also validate masque-client KDL wiring pointing at our live masque-server port.
+        auto client_kdl = std::format(R"kdl(
+            schema-version 1
+            role "client"
+            inbounds {{ inbound "in" type="socks5" {{ listen host="127.0.0.1" port=1080; authentication "none"; }} }}
+            outbounds {{ outbound "direct" type="direct"; }}
+            routing {{ final "direct"; }}
+            endpoints {{
+                masque-client "mc-ep" {{
+                    server host="127.0.0.1" port={}
+                    version 3
+                    authority "localhost"
+                    on-demand #true
+                    idle-timeout-s 15
+                    advertise-routes "10.99.0.0/24"
+                    authentication bearer-file="{}"
+                    tls {{ server-name "localhost"; ca-file "{}"; }}
+                }}
+            }}
+        )kdl", bound_port, env.bearer_file, env.cert_file);
+        auto client_cfg = config::parse_kdl(client_kdl);
+        require(client_cfg.has_value(), client_cfg ? "" : client_cfg.error());
+        auto client_srv = relay::Server::create_routing_only();
+        require(client_srv.has_value(), "routing server for masque-client");
+        auto configured = cli::configure_outbounds(**client_srv, *client_cfg, {});
+        require(configured.has_value(), configured ? "" : configured.error());
+
+        // Run TWO sequential CONNECT-IP client sessions against masque-server to verify:
+        // 1) TLS with certificate-provider, 2) IP lease pool assignment & release/re-acquire,
+        // 3) advertise-routes intersected with allow-ip (10.99.0.0/24 only, NOT 198.51.100.0/24),
+        // 4) real IPv4 ICMP Echo Request -> Server UserspaceIpServerPort -> ICMP Echo Reply roundtrip!
+        auto run_session = [&](std::uint16_t seq, std::array<std::uint8_t, 4>& leased_v4_out) {
+            io::io_context ctx;
+            hysteria2::TransportOptions topts{};
+            topts.idle_timeout = std::chrono::milliseconds(150);
+            auto prof = masque::ClientProfile::load("localhost", env.cert_file, "localhost", env.bearer_file,
+                0x001d, false, topts, tls::Fingerprint::native);
+            require(prof.has_value(), prof ? "" : prof.error());
+            masque::Client<> client(ctx, **prof);
+            auto start_ok = client.start(io::endpoint(io::ipv4_address::loopback(), bound_port));
+            require(start_ok.has_value(), start_ok ? "" : start_ok.error());
+            bool passed = false;
+            std::string fail_stage = "init";
+            auto ops = [&]() -> capy::task<capy::results<>> {
+                struct Fin { masque::Client<>& c; ~Fin() { c.finish(); } } fin{client};
+                auto deadline = Clock::now() + std::chrono::seconds(8);
+                fail_stage = "wait_http_ready";
+                if (!co_await client.wait_http_ready(deadline)) {
+                    fail_stage = std::format("wait_http_ready failed server_healthy={}", server_rt.healthy());
+                    co_return capy::results<>{};
+                }
+                fail_stage = "connect_ip";
+                if (!co_await client.connect_ip("/.well-known/masque/ip/*/*/", deadline, 1296, "connect-ip", {})) {
+                    fail_stage = std::format("connect_ip failed status={} leases={} released={} ready={} addr_ep={} route_ep={} srv_ok={}",
+                        client.connect_status(), hooks->leases_acquired.load(), hooks->leases_released.load(),
+                        client.ready(), client.address_epoch(), client.route_epoch(), server_rt.healthy());
+                    co_return capy::results<>{};
+                }
+                fail_stage = "wait_assign";
+                while (client.ready() && (!client.address_epoch() || !client.route_epoch()) && Clock::now() < deadline) {
+                    client.rx_event().clear();
+                    (void)co_await io::timeout(client.rx_event().wait(), std::min(deadline, Clock::now() + std::chrono::milliseconds(50)));
+                }
+                auto addrs = client.assigned_addresses();
+                auto routes = client.advertised_routes();
+                if (addrs.empty() || addrs[0].version != 4 || routes.size() != 1) {
+                    fail_stage = std::format("addrs={} routes={} ready={}", addrs.size(), routes.size(), client.ready());
+                    co_return capy::results<>{};
+                }
+                // Route must be intersected 10.99.0.0/24 (10.99.0.0 .. 10.99.0.255).
+                if (routes[0].first[0] != 10 || routes[0].first[1] != 99 || routes[0].last[3] != 255) {
+                    fail_stage = "route_mismatch";
+                    co_return capy::results<>{};
+                }
+                std::copy_n(addrs[0].address.begin(), 4, leased_v4_out.begin());
+
+                // Send disallowed packet (198.51.100.5) -> must be dropped by server policy.
+                auto blocked = build_icmpv4_echo(leased_v4_out, {198, 51, 100, 5}, 0x4242, seq, "drop-me");
+                (void)client.send(blocked);
+
+                // Send allowed ICMP Echo Request to server tunnel IP 10.99.0.1 -> expect Echo Reply!
+                fail_stage = "send_ping";
+                auto ping = build_icmpv4_echo(leased_v4_out, {10, 99, 0, 1}, 0x4242, seq, "wave4b2-ping");
+                if (!client.send(ping)) co_return capy::results<>{};
+                fail_stage = "recv_reply";
+                auto reply = co_await client.receive(deadline);
+                if (!reply || reply->size() < 28) {
+                    fail_stage = std::format("recv_reply empty/short in={} out={}", hooks->packets_in.load(), hooks->packets_out.load());
+                    co_return capy::results<>{};
+                }
+                auto parsed_ip = masque::inspect_ip_packet(*reply);
+                if (!parsed_ip || parsed_ip->version != 4) { fail_stage = "parse_reply"; co_return capy::results<>{}; }
+                // Expect src=10.99.0.1, dst=leased_v4_out, ICMP type=0 (Echo Reply).
+                if (parsed_ip->source[0] != 10 || parsed_ip->source[1] != 99 || parsed_ip->source[3] != 1) {
+                    fail_stage = "reply_src"; co_return capy::results<>{};
+                }
+                if (!std::ranges::equal(std::span(parsed_ip->destination).first<4>(), leased_v4_out)) {
+                    fail_stage = "reply_dst"; co_return capy::results<>{};
+                }
+                if ((*reply)[20] != 0) { fail_stage = "reply_icmp_type"; co_return capy::results<>{}; }
+                passed = true;
+                co_return capy::results<>{};
+            };
+            bool done = false;
+            capy::run_async(ctx.get_executor(), [&]() noexcept { done = true; ctx.stop(); },
+                [&](std::exception_ptr) noexcept { done = true; ctx.stop(); })(
+                [](auto& c, auto op) -> capy::task<> { (void)co_await capy::when_all(c.run(), std::move(op)); }(client, ops()));
+            while (!done) { ctx.restart(); ctx.run(); }
+            require(passed, "MASQUE CONNECT-IP loopback session failed at: " + fail_stage);
+        };
+
+        std::array<std::uint8_t, 4> ip1{}, ip2{};
+        run_session(1, ip1);
+        require(ip1 == std::array<std::uint8_t, 4>{10, 99, 0, 2}, "first leased IP should be 10.99.0.2 (skipping .0 and server .1)");
+        {
+            std::unique_lock lock(hooks->mu);
+            bool released = hooks->cv.wait_for(lock, std::chrono::seconds(3), [&] {
+                return hooks->leases_released.load(std::memory_order_acquire) >= 1;
+            });
+            require(released, "first session lease released after idle timeout");
+        }
+        run_session(2, ip2);
+        require(ip2 == std::array<std::uint8_t, 4>{10, 99, 0, 3}, "second leased IP rotates to 10.99.0.3 from /29 pool");
+        require(hooks->leases_acquired.load() >= 2 && hooks->leases_released.load() >= 1, "lease pool acquired & rotated across sessions");
+        require(hooks->packets_in.load() == 2 && hooks->packets_out.load() == 2,
+                "disallowed packet dropped & 2 allowed ICMP echoes replied");
+
+        server_rt.stop();
+        require(server_rt.healthy(), "masque-server stopped cleanly");
+    }
+}
+
+auto main() -> int {
+    auto env = make_temp_env();
+    test_kdl_and_validation(env);
+    test_masque_server_client_loopback(env);
+    std::cout << "masque-endpoints-loopback-unit: PASS\n";
+    return 0;
+}

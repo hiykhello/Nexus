@@ -6,6 +6,7 @@ import cli.dns_message_runtime;
 import cli.dns_transports;
 import cli.outbounds;
 import cli.proxy_run_state;
+import cli.proxy_services;
 import cli.route_files;
 import config;
 import corosio;
@@ -201,6 +202,12 @@ export namespace cli::run_detail {
         for (auto const& entry : cfg.inbounds) {
             if (auto ok = validate_client_only_inbound(entry); !ok) return ok;
         }
+#ifdef NEXUS_CLIENT_ONLY
+        for (auto const& ep : cfg.endpoints) {
+            if (ep.kind == config::EndpointKind::masque_server)
+                return std::unexpected("MASQUE server endpoint is unavailable in client-only build");
+        }
+#endif
         return {};
     }
 
@@ -217,9 +224,10 @@ export namespace cli::run_detail {
         rt.alpn = alpn;
         rt.ech_key_file.assign(ech_key_file);
         if (!provider.empty()) {
-            if (provider != "acme" || !acme_credential)
+            auto resolved = cli::resolve_certificate_provider(provider, acme_credential);
+            if (!resolved)
                 return std::unexpected("TLS certificate-provider '" + std::string(provider) + "' is unavailable");
-            rt.atomic_credential = acme_credential;
+            rt.atomic_credential = std::move(resolved);
         } else if (cert_hot_reload) {
             if (!cert_reloaders) return std::unexpected("TLS cert-hot-reload runtime unavailable");
             auto watched = cert_reloaders->watch(std::string(cert_file), std::string(key_file), logs);

@@ -377,9 +377,14 @@ namespace cli {
                     fb = static_cast<std::size_t>(it - program_->routing.servers.begin());
                     forced = true;
                 }
+                auto active_ctx = collect_active_dns_context(program_->routing);
                 live_dns_detail::dispatch_runtime_live_query(io, std::move(snap), fb, forced,
-                    std::move(q.name), q.qtype, q.timeout_ms, std::move(q.finish));
+                    std::move(q.name), q.qtype, q.timeout_ms, std::move(q.finish), std::move(active_ctx));
             }
+        }
+        [[nodiscard]] auto active_dns_context() const -> ActiveDnsContextSnapshot {
+            auto p = program_;
+            return p ? collect_active_dns_context(p->routing) : ActiveDnsContextSnapshot{};
         }
         auto clear_live_cache() noexcept -> void {
             auto run_clear = [this]() noexcept {
@@ -450,6 +455,7 @@ namespace cli {
     DnsMessageRuntime::~DnsMessageRuntime() = default;
     auto DnsMessageRuntime::checkpoint() noexcept -> void { impl_->checkpoint(); }
     auto DnsMessageRuntime::clear_live_cache() noexcept -> void { impl_->clear_live_cache(); }
+    auto DnsMessageRuntime::active_dns_context() const -> ActiveDnsContextSnapshot { return impl_->active_dns_context(); }
 #ifdef NEXUS_ENABLE_FAKEIP
     auto DnsMessageRuntime::fakeip() const -> std::shared_ptr<dns::FakeIpShared> { return impl_->fakeip(); }
     auto DnsMessageRuntime::flush_fakeip_unpinned() noexcept -> std::optional<std::size_t> { return impl_->flush_fakeip_unpinned(); }

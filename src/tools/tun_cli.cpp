@@ -15,7 +15,7 @@ import config;
 import relay;
 import cli.tun_host;
 import cli.masque_tun;
-import packet.tun_network_types;
+import cli.tun_redirect_config;
 import platform.platform_defaults;
 
 namespace cli::tun_enabled {
@@ -198,6 +198,39 @@ namespace cli::tun_enabled {
         return *started;
     }
 
+    auto Runtime::configure_endpoint(config::NamedEndpoint const& ep, config::Config const&)
+        -> std::expected<void, std::string> {
+        if (ep.kind != config::EndpointKind::masque_client || !ep.is_system()) return {};
+        auto const& m = std::get<config::MasqueClientEndpoint>(ep.config);
+        endpoint_tuns_.push_back(std::make_unique<MasqueTunHost>(m, std::nullopt));
+        return {};
+    }
+
+    auto Runtime::start_endpoints(relay::Server* accounting) -> std::expected<std::vector<std::string>, std::string> {
+        std::vector<std::string> names;
+        if (endpoint_tuns_.empty()) return names;
+        relay::Server* target = accounting;
+        if (!target) {
+            if (!endpoint_server_) {
+                auto created = relay::Server::create_routing_only();
+                if (!created) return std::unexpected("cannot create MASQUE TUN endpoint accounting server");
+                endpoint_server_ = std::move(*created);
+            }
+            target = endpoint_server_.get();
+        }
+        names.reserve(endpoint_tuns_.size());
+        for (auto& host : endpoint_tuns_) {
+            auto started = host->start(*target);
+            if (!started) {
+                failure_ = started.error();
+                stop();
+                return std::unexpected(started.error());
+            }
+            names.push_back(std::move(*started));
+        }
+        return names;
+    }
+
     auto Runtime::begin_drain() noexcept -> void {
         for (auto& e : entries_) if (e && e->host) e->host->begin_drain();
     }
@@ -214,11 +247,13 @@ namespace cli::tun_enabled {
     }
 
     auto Runtime::healthy() const noexcept -> bool {
-        return std::ranges::all_of(entries_, [](auto const& e) {
+        bool inbounds_ok = std::ranges::all_of(entries_, [](auto const& e) {
             if (!e) return true;
             if (e->masque) return e->masque->healthy();
             return !e->host || e->host->healthy();
         });
+        bool eps_ok = std::ranges::all_of(endpoint_tuns_, [](auto const& h) { return !h || h->healthy(); });
+        return inbounds_ok && eps_ok;
     }
 
     auto Runtime::failure() const -> std::optional<std::string> {
@@ -226,10 +261,14 @@ namespace cli::tun_enabled {
             if (e->masque) if (auto err = e->masque->failure()) return err;
             if (e->host) if (auto err = e->host->failure()) return err;
         }
+        for (auto const& h : endpoint_tuns_) if (h) {
+            if (auto err = h->failure()) return err;
+        }
         return failure_;
     }
 
     auto Runtime::stop() noexcept -> void {
+        for (auto& h : endpoint_tuns_) if (h) h->stop();
         for (auto& e : entries_) if (e) {
             if (e->masque) e->masque->stop();
             if (e->host) e->host->stop();

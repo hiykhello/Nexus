@@ -8,6 +8,7 @@ import masque.listener;
 import tls.ech_server;
 import tls.server_credential;
 import cli.cert_reloader;
+import cli.masque_ip_server;
 import logging.cli;
 import dns.local_config;
 import capy;
@@ -54,6 +55,8 @@ export namespace cli::masque_enabled {
             masque::HostConfig config;
             masque::IpServerPort ip;
             std::array<std::uint8_t,16> address{};bool ipv6=false;
+            std::uint16_t listen_port=0, bound_port=0;
+            std::string endpoint_name;
             std::vector<std::unique_ptr<Worker>> workers;
             std::vector<std::thread> threads;
             std::mutex probe_mu;
@@ -63,7 +66,10 @@ export namespace cli::masque_enabled {
                 :credential(std::move(key)),atomic_credential(std::move(atomic_key)),ech_keys(std::move(ech)),config(std::move(value)) {}
         };
         std::vector<std::unique_ptr<Profile>> profiles_;
+        std::vector<std::unique_ptr<Profile>> endpoint_profiles_;
+        std::unique_ptr<relay::Server> endpoint_server_;
         static auto loop(Profile&,Worker&) noexcept -> void;
+        static auto start_profile(Profile&,relay::Server&,std::uint16_t,unsigned) -> std::expected<std::uint16_t,std::string>;
         static auto stop_profile(Profile&) noexcept -> void;
     public:
         explicit Runtime(bool) noexcept {}
@@ -72,10 +78,24 @@ export namespace cli::masque_enabled {
         auto resize(std::size_t count) -> void {profiles_.resize(count);}
         auto configure(std::size_t,config::InboundConfig const&,std::shared_ptr<void> const& acme_credential={},
             cli::CertReloaderHub* cert_reloaders=nullptr,logging::Runtime const* logs=nullptr) -> std::expected<void,std::string>;
+        auto configure_endpoint(std::string_view name,config::MasqueServerEndpoint const& ep,
+            std::shared_ptr<void> const& acme_credential={},cli::CertReloaderHub* cert_reloaders=nullptr,
+            logging::Runtime const* logs=nullptr,std::shared_ptr<MasqueUserspacePortHooks> hooks={})
+            -> std::expected<std::size_t,std::string>;
         auto start(std::size_t,relay::Server&,std::uint16_t,unsigned) -> std::expected<std::uint16_t,std::string>;
+        auto start_endpoints(relay::Server*,unsigned) -> std::expected<std::vector<std::uint16_t>,std::string>;
+        [[nodiscard]] auto endpoint_bound_port(std::size_t idx) const noexcept -> std::uint16_t {
+            return idx<endpoint_profiles_.size() && endpoint_profiles_[idx] ? endpoint_profiles_[idx]->bound_port : 0;
+        }
         [[nodiscard]] auto queue_outbound_probe(std::size_t,std::shared_ptr<relay::OutboundProbe>) -> bool;
-        auto healthy() const noexcept -> bool {return std::ranges::all_of(profiles_,[](auto const& p){return !p || !p->failed.load(std::memory_order_acquire);});}
+        auto healthy() const noexcept -> bool {
+            auto ok=[](auto const& p){return !p || !p->failed.load(std::memory_order_acquire);};
+            return std::ranges::all_of(profiles_,ok) && std::ranges::all_of(endpoint_profiles_,ok);
+        }
         auto failure() const -> std::optional<std::string> {return healthy() ? std::nullopt : std::optional<std::string>{"MASQUE listener worker failed"};}
-        auto stop() noexcept -> void {for(auto& p:profiles_)if(p)stop_profile(*p);}
+        auto stop() noexcept -> void {
+            for(auto& p:endpoint_profiles_)if(p)stop_profile(*p);
+            for(auto& p:profiles_)if(p)stop_profile(*p);
+        }
     };
 }

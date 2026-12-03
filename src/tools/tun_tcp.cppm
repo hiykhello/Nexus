@@ -6,7 +6,6 @@ import corosio;
 import cli.tun_owner_lookup;
 import cli.tun_tcp_dns;
 import net.udp_dial;
-import packet.tun_linux;
 import relay;
 import relay.stream_relay;
 import rules;

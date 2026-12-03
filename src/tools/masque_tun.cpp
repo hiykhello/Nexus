@@ -86,6 +86,9 @@ namespace cli::tun_enabled {
         config::TunInbound options;
         config::MasqueOutbound outbound;
         std::optional<std::string> lower_host;
+        std::optional<std::string> config_error;
+        bool on_demand = false;
+        std::chrono::seconds on_demand_idle_timeout{0};
         std::unique_ptr<masque::ClientProfile> profile;
         std::optional<quic::EchConfig> ech;
         masque::ConnectIpScope scope;
@@ -110,6 +113,7 @@ namespace cli::tun_enabled {
         }
 
         auto prepare() -> std::expected<void, std::string> {
+            if (config_error) return std::unexpected(*config_error);
             auto numeric_host = [](std::string_view text) -> std::optional<platform::IpAddress> {
                 auto ip = platform::parse_ip_address(text);
                 if (!ip || std::ranges::all_of(ip->view(), [](auto byte) {return byte == 0;})) return {};
@@ -392,6 +396,50 @@ namespace cli::tun_enabled {
 
     MasqueTunHost::MasqueTunHost(config::TunInbound options, config::MasqueOutbound outbound, std::optional<std::string> lower_host)
         : impl_(new Impl{std::move(options), std::move(outbound), std::move(lower_host)}) {}
+
+    MasqueTunHost::MasqueTunHost(config::MasqueClientEndpoint const& ep, std::optional<std::string> lower_host) {
+        config::TunInbound tun{};
+        tun.interface_name = ep.l3.interface_name.empty() ? "masque0" : ep.l3.interface_name;
+        tun.mtu = ep.l3.mtu;
+        tun.route_includes = ep.advertise_routes;
+        tun.socket_mark = ep.tcp_options.binding.routing_mark;
+        config::MasqueOutbound out{};
+        out.host = ep.host;
+        out.port = ep.port;
+        out.authority = ep.authority;
+        out.bearer_file = ep.bearer_file;
+        out.server_name = ep.server_name;
+        out.ca_file = ep.ca_file;
+        out.key_exchange = ep.key_exchange;
+        out.fingerprint = ep.fingerprint;
+        out.handshake_timeout_ms = ep.handshake_timeout_ms;
+        out.idle_timeout_ms = ep.idle_timeout_ms;
+        out.native_bytes = ep.native_bytes;
+        out.bootstrap_resolver = ep.bootstrap_resolver;
+        out.bootstrap_index = ep.bootstrap_index;
+        out.detour = ep.detour;
+        out.detour_index = ep.detour_index;
+        out.connect_timeout_ms = ep.connect_timeout_ms;
+        out.tcp_options = ep.tcp_options;
+        out.ech = ep.ech;
+        out.certificate_sha256 = ep.certificate_sha256;
+        out.remote_public_key_spki = ep.remote_public_key_spki;
+        out.connect_ip = true;
+        out.path = ep.path;
+        out.mtu = ep.l3.mtu;
+        out.protocol = ep.protocol;
+        out.connect_headers = ep.headers;
+        std::optional<std::string> err;
+        if (ep.version != 1 && ep.version != 2 && ep.version != 3)
+            err = "MASQUE client endpoint version must be 1, 2, or 3";
+        else if (ep.version != 3 && ep.disable_version_fallback)
+            err = "MASQUE client endpoint HTTP/" + std::to_string(ep.version) +
+                  " is unsupported when disable-version-fallback is enabled";
+        else if (ep.bearer_file.empty() && !ep.basic_username.empty())
+            err = "MASQUE client endpoint HTTP/3 CONNECT-IP requires bearer-file authentication";
+        impl_.reset(new Impl{std::move(tun), std::move(out), std::move(lower_host), std::move(err),
+                             ep.l3.on_demand, std::chrono::seconds(ep.l3.idle_timeout_s)});
+    }
     MasqueTunHost::~MasqueTunHost() { stop(); }
     auto MasqueTunHost::start(relay::Server& server) -> std::expected<std::string, std::string> {
         auto ready = impl_->prepare();

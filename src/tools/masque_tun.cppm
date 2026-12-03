@@ -9,6 +9,7 @@ export namespace cli::tun_enabled {
         std::unique_ptr<Impl> impl_;
     public:
         MasqueTunHost(config::TunInbound options, config::MasqueOutbound outbound, std::optional<std::string> lower_host);
+        MasqueTunHost(config::MasqueClientEndpoint const& endpoint, std::optional<std::string> lower_host);
         ~MasqueTunHost();
         MasqueTunHost(MasqueTunHost const&) = delete;
         auto operator=(MasqueTunHost const&) -> MasqueTunHost& = delete;

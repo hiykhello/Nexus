@@ -34,7 +34,7 @@ namespace cli {
         case config::DnsServerKind::tailscale:
         case config::DnsServerKind::openvpn:
         case config::DnsServerKind::openconnect:
-            return std::unexpected("VPN endpoint DNS transport for '" + server.name + "' is not yet wired in runtime");
+            return prepare_endpoint_dns_transport(server);
         case config::DnsServerKind::standard:
             return std::unexpected("invalid extra DNS server kind");
         }

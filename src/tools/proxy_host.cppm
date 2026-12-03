@@ -204,6 +204,11 @@ export namespace cli::run_detail {
                 }
                 listener.port = *bound;
             }
+            auto* ep_server = listeners.empty() ? nullptr : listeners.front().server.get();
+            if (auto ok = masque.start_endpoints(ep_server, workers); !ok)
+                return std::unexpected("cannot listen MASQUE server endpoint: " + ok.error());
+            if (auto ok = tun.start_endpoints(ep_server); !ok)
+                return std::unexpected("cannot start MASQUE TUN endpoint: " + ok.error());
             return {};
         }
 

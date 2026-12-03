@@ -1,8 +1,102 @@
 export module cli.tailscale_outbound;
 import std;
 import config;
+import functional;
+import platform.ip_address;
 import relay;
+import utility;
 
 export namespace cli::tailscale_outbound {
-    auto prepare_one(relay::Server&, config::TailscaleEndpoint const&, std::string_view tag) -> std::expected<void, std::string>;
+    auto prepare_one(relay::Server&, config::TailscaleEndpoint const&, std::string_view tag,
+                     config::DnsRouting const* dns = nullptr) -> std::expected<void, std::string>;
+
+    enum class DnsAction : std::uint8_t { not_ready, answer_local, nxdomain, forward, no_default_resolvers };
+
+    struct DnsUpstreamEndpoint {
+        platform::IpAddress address{};
+        std::uint16_t port = 53;
+    };
+
+    struct DnsForwardStep {
+        std::string query_name;
+        std::vector<DnsUpstreamEndpoint> upstreams;
+        bool is_default_resolver = false;
+    };
+
+    struct DnsQueryPlan {
+        DnsAction action = DnsAction::not_ready;
+        std::string canonical_qname;
+        std::vector<std::array<std::uint8_t, 4>> ipv4;
+        std::vector<std::array<std::uint8_t, 16>> ipv6;
+        std::vector<std::string> ptr_targets;
+        std::vector<DnsForwardStep> forwards;
+        std::uint32_t ttl_s = 600;
+    };
+
+    struct DnsMetadata {
+        std::vector<std::string> server_addresses;
+        std::vector<std::string> search_domains;
+    };
+
+    struct CertPem {
+        std::string cert_pem;
+        std::string key_pem;
+        std::int64_t not_before_epoch = 0;
+        std::int64_t not_after_epoch = 0;
+        std::vector<std::string> domains;
+
+        CertPem() = default;
+        CertPem(CertPem const&) = default;
+        auto operator=(CertPem const& other) -> CertPem& {
+            if (this != &other) {
+                cleanse();
+                cert_pem = other.cert_pem;
+                key_pem = other.key_pem;
+                not_before_epoch = other.not_before_epoch;
+                not_after_epoch = other.not_after_epoch;
+                domains = other.domains;
+            }
+            return *this;
+        }
+        CertPem(CertPem&& other) noexcept
+            : cert_pem(std::move(other.cert_pem)),
+              key_pem(std::move(other.key_pem)),
+              not_before_epoch(other.not_before_epoch),
+              not_after_epoch(other.not_after_epoch),
+              domains(std::move(other.domains)) {}
+        auto operator=(CertPem&& other) noexcept -> CertPem& {
+            if (this != &other) {
+                cleanse();
+                cert_pem = std::move(other.cert_pem);
+                key_pem = std::move(other.key_pem);
+                not_before_epoch = other.not_before_epoch;
+                not_after_epoch = other.not_after_epoch;
+                domains = std::move(other.domains);
+            }
+            return *this;
+        }
+        ~CertPem() { cleanse(); }
+
+        auto cleanse() noexcept -> void {
+            if (!key_pem.empty()) {
+                utility::secure_zero(key_pem.data(), key_pem.size());
+                key_pem.clear();
+            }
+        }
+    };
+
+    [[nodiscard]] auto resolve_dns_query(std::string_view endpoint_tag, std::string_view qname, std::uint16_t qtype,
+                                         bool accept_default_resolvers, bool accept_search_domain) -> DnsQueryPlan;
+
+    [[nodiscard]] auto dns_metadata(std::string_view endpoint_tag) -> DnsMetadata;
+    [[nodiscard]] auto all_dns_metadata() -> DnsMetadata;
+
+    [[nodiscard]] auto cert_domains(std::string_view endpoint_tag) -> std::vector<std::string>;
+    [[nodiscard]] auto cert_get(std::string_view endpoint_tag, std::string_view sni,
+                                std::int64_t now_epoch, std::int64_t min_validity_s = 0) -> std::optional<CertPem>;
+    [[nodiscard]] auto cert_store(std::string_view endpoint_tag, std::string_view domain, CertPem cert)
+        -> std::expected<void, std::string>;
+    auto cert_set_dns_txt(std::string_view endpoint_tag, std::string_view domain, std::string_view txt_value,
+                          std::chrono::steady_clock::time_point deadline,
+                          functional::move_only_function<void(std::expected<void, std::string>)> done) -> void;
 }

@@ -375,13 +375,15 @@ namespace relay {
             return std::unexpected("MASQUE remote-public-key cannot be combined with ECH");
         auto ech_profile = quic_ech::Profile::load(ech, server_name, dns_available);
         if (!ech_profile) return std::unexpected(ech_profile.error());
+        auto meta = extract_endpoint_meta(ip.headers);
+        if (!meta) return std::unexpected(meta.error());
         auto client = masque::ClientProfile::load(
             server_name, ca_file, authority, bearer_file,
             exchange == TlsKeyExchange::x25519 ? 0x001d : 0x11ec,
             exchange == TlsKeyExchange::x25519_mlkem768_only, opts, *fp, pins, remote_public_key_spki);
         if (!client) return std::unexpected(client.error());
         auto profile = std::make_shared<MasqueOutProfile>(
-            std::string(host), port, bootstrap, timeout_ms, std::move(*client), options, std::move(ip), std::move(scope), std::move(*ech_profile));
+            std::string(host), port, bootstrap, timeout_ms, std::move(*client), options, std::move(ip), std::move(scope), std::move(*ech_profile), std::move(*meta));
         TunnelFactory factory{
             [profile](Session& s, io::io_context& ctx, bool relay_local, TcpSocketOptions const* direct) -> pro::proxy<TunnelFacade> {
                 auto const& binding = direct ? direct->binding : profile->options.binding;
