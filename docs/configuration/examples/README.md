@@ -9,7 +9,7 @@
 - [socks5.kdl](socks5.kdl)：监听 `127.0.0.1:1080` 的最小 SOCKS5 入站配置，加载同目录相对路径规则集并执行 `block`/`direct` 路由。
 - [mixed.kdl](mixed.kdl)：将入站切换为 `mixed`，在同一端口同时支持 SOCKS5（TCP/UDP）与 HTTP/1.1（CONNECT 隧道及单次正向代理）。
 
-所有配置均使用规范块结构：入站位于 `inbounds { ... }`、出站与策略组位于 `outbounds { ... }`、DNS 服务器位于 `dns { servers { ... } }`、规则位于 `rules { - ... }`。主配置上限 `8 MiB`，规则集文件上限 `256 MiB`（最多 `4,000,000` 条规则）；任何未知节点、属性或未启用特性均在启动前拒绝。
+所有配置均使用规范块结构：入站位于 `inbounds { ... }`、L3 端点位于顶层 `endpoints { ... }`、出站与策略组位于 `outbounds { ... }`、DNS 服务器位于 `dns { servers { ... } }`、规则位于 `rules { - ... }`。主配置上限 `8 MiB`，规则集文件上限 `256 MiB`（最多 `4,000,000` 条规则）；任何未知节点、属性、已移除历史字段或未启用特性均在启动前拒绝。
 
 ## 2. DNS 上游与多级引导示例
 
@@ -48,9 +48,9 @@ dns {
 
 - [trojan/client.kdl](trojan/client.kdl) 与 [trojan/server.kdl](trojan/server.kdl)：对应 `trojan` 特性的 TCP/UDP 入出站（分别监听 `127.0.0.1:1080` 与 `127.0.0.1:2443`），部署者须自行准备密码文件与匹配 `localhost` SAN 的证书及私钥。完整字段见[配置规范](../spec.md)与[支持矩阵](../../planning/proxy-kernel-support-matrix.md)。
 
-### WireGuard 示例（`wireguard/`）
+### WireGuard 顶层 `endpoints` 示例（`wireguard/`）
 
-- [wireguard/client.kdl](wireguard/client.kdl)、[wireguard/default-client.kdl](wireguard/default-client.kdl) 与 [wireguard/server.kdl](wireguard/server.kdl)：展示 WireGuard L3 端点与出站配置。
+- [wireguard/client.kdl](wireguard/client.kdl)（用户态 `wireguard` 端点 + SOCKS5 分流）、[wireguard/default-client.kdl](wireguard/default-client.kdl)（`system #true` 系统 TUN 默认出口）与 [wireguard/server.kdl](wireguard/server.kdl)（服务端 `endpoints` 装配）。更多 7 类端点示例见 [顶层 `endpoints` 参考](../endpoints.md)。
 
 ### 最小静态转发参考
 
@@ -60,7 +60,7 @@ dns {
 
 ### 网络 `workers`
 
-顶层 `workers` 默认为 `1`，支持显式正整数（超过宿主可用并行度 `H` 时自动夹紧并记录告警）及表达式 `"auto"`、`"max"`、`"max-<K>"`、`"auto-<K>"`（可附 `max=<M>` 上限属性）。Linux 上 `H` 取 `sched_getaffinity`、cgroup v2/v1 CPU 配额与 `hardware_concurrency()` 的正值最小值（下限 1）。部分特殊特性（Tailscale 出站、VLESS XHTTP、Naive/HTTP3、MASQUE、TUIC、Unix socket 入站）要求解析结果为 `workers == 1`。详见[并发架构](../../architecture/concurrency.md)。
+顶层 `workers` 默认为 `1`，支持显式正整数（超过宿主可用并行度 `H` 时自动夹紧并记录告警）及表达式 `"auto"`、`"max"`、`"max-<K>"`、`"auto-<K>"`（可附 `max=<M>` 上限属性）。Linux 上 `H` 取 `sched_getaffinity`、cgroup v2/v1 CPU 配额与 `hardware_concurrency()` 的正值最小值（下限 1）。含 `tailscale` 端点时 `workers` 上限为 `16`；部分特殊特性（VLESS XHTTP、Naive/HTTP3、MASQUE、TUIC、Unix socket 入站）要求解析结果为 `workers == 1`。详见[并发架构](../../architecture/concurrency.md)。
 
 ### SOCKS5 用户名/密码认证
 

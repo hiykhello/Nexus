@@ -1,6 +1,6 @@
 # 现代协议完善、`endpoints` 统一重构与能力对齐规划
 
-更新：2026-12-03。本文基于 [ADR 0008](../decisions/0008-protocol-priorities-and-vmess-deprecation.md)、[代理内核支持矩阵](proxy-kernel-support-matrix.md)，并对照最新 `sing-box`（`v1.14.7` / `v1.15.0-alpha.16`）在**协议与内核能力层面**逐项查漏补缺，沉淀下一阶段（Wave 4）的协议完善、`endpoints` 断代重构、废弃字段彻底清理及四端贯通方案。
+更新：2026-12-03。本文基于 [ADR 0008](../decisions/0008-protocol-priorities-and-vmess-deprecation.md)、[代理内核支持矩阵](proxy-kernel-support-matrix.md)，对照最新现代代理与 L3 隧道生态在**协议与内核能力层面**逐项补齐，记录 Wave 4（第六阶段）协议完善、顶层 `endpoints` 断代重构、废弃字段彻底清理及四端贯通的设计规范与已落地状态。
 
 ---
 
@@ -64,11 +64,9 @@
 
 ---
 
-## 3. 自研 TLS 客户端 mTLS 握手（基础底座）
+## 3. 自研 TLS 客户端与服务端 mTLS 握手（已落地底座）
 
-当前 `src/relay/openvpn_outbound.cpp` 与 `src/relay/openconnect_outbound.cpp` 均因缺少客户端 mTLS 握手而在工厂初始化阶段直接拒绝 `client-cert-file` / `client-key-file`。
-
-自研 `src/tls/` 已有 `ServerCredential`（PEM 证书链与私钥加载及签名）和 `ClientAuth::client_finished(preceding)` transcript 接口，补齐路径清晰：
+自研 `src/tls/` 已完成客户端（TLS 1.3 + 现代 ECDHE/AEAD TLS 1.2）与服务端（纯 TLS 1.3）双向 mTLS 闭环，完整接入 `openvpn-client`、`openvpn-server`、`openconnect` 与通用 TLS 配置：
 
 1. **凭据抽象（`src/tls/`）**：提炼共享凭据签名能力提供 `tls::ClientCredential`（支持 ECDSA P-256/P-384、Ed25519、RSA-PSS，析构执行 `crypto::cleanse`）；同步支持 PEM 内联与绝对路径文件加载。
 2. **TLS 1.3 客户端 mTLS**：在 `src/tls/client_flight.*` 与 `client_handshake.*` 中解析服务端 `CertificateRequest`（type `13`），校验签名算法交集，在 `ClientFinished` 前发送客户端 `Certificate`（含 `certificate_request_context`；无匹配时按 RFC 8446 发送空链）与 `CertificateVerify`（`"TLS 1.3, client CertificateVerify"`），更新 transcript。
@@ -133,10 +131,10 @@
 
 ---
 
-## 6. 分波次实施顺序与验收门禁
+## 6. 分波次实施状态与验收门禁
 
-1. **前置收口（Wave 3 本地基线，已完成）**：Wave 3 全部 Pass-4 修复已合入本地 `main`（`63595b6`），按统一交付节奏暂不单独推送 CI。
-2. **Wave 4A · 协议与密码学底座（进行中）**：TLS 1.3/1.2 客户端 mTLS + TLS 1.3 服务端 mTLS；Snell v6 双向协议 + TLS obfs + 多用户；OpenVPN（`AES-128-GCM` / `tls-crypt-v2` / `SOFT_RESET` 双槽轮换 / `auth-token` / 服务端协议 / `.ovpn` 解析器）；Tailscale（零静态 pin 自动引导 / 动态 `DERPMap` / DNS 引擎 / 证书助手）。
-3. **Wave 4B · 顶层 `endpoints` 断代重构与全能力接通**：确立主配置顶层 7 类 `endpoints` 唯一模型并彻底删除旧 `outbound` VPN/WG 语法、`nexus endpoint` 双轨入口，以及 Nexus KDL 内的 `endpoint-independent-nat` / `gso` / `independent-cache`；接通 OpenVPN（Client+Server+DNS）、OpenConnect（mTLS+DTLS+DNS）、Tailscale（自动引导+DNS+CertProvider）、MASQUE（Client+Server 端点）、Snell v6、路由 `action="bypass"`、`dns-server-address`/`dns-search-domain` 及 Windows Core POSIX 守卫。
-4. **Wave 4C · 订阅导入清理与四端 GUI 贯通**：清理 `singbox_*.cpp` 废弃分支并补齐现代节点/端点/`.ovpn` 导入，更新四端 GUI（含 Apple 手动编辑器）与全仓库文档/示例。
-5. **统一总合入、总构建与验收门禁**：全量 Core + 协议/端点互通 + ASan/UBSan + 四端单测通过；`./scripts/check-source-lines.sh` 0 违规；Codex 终审 `VERDICT: CLEAN (0C/0H/0M)`；一次性推送 `origin/main` 并验证 8/8 CI 全绿。
+1. **前置收口（Wave 3 本地基线，已完成）**：Wave 3 全部修复已合入本地 `main`（`63595b6`）。
+2. **Wave 4A · 协议与密码学底座（已完成）**：TLS 1.3/1.2 客户端 mTLS + TLS 1.3 服务端 mTLS；Snell v6 双向协议 + TLS obfs + 多用户；OpenVPN（`AES-128-GCM` / `tls-crypt-v2` / `SOFT_RESET` 双槽轮换 / `auth-token` / 服务端协议 / `.ovpn` 解析器）；Tailscale（零静态 pin 自动引导 / 动态 `DERPMap` / DNS 引擎 / 证书提供者）。
+3. **Wave 4B · 顶层 `endpoints` 断代重构与全能力接通（已完成）**：确立主配置顶层 7 类 `endpoints` 唯一模型（收口至 `src/relay/endpoints/`），彻底删除旧 `outbound` VPN/WG 语法、`src/endpoint/`、`nexus endpoint` 双轨入口及 Nexus KDL 内的 `endpoint-independent-nat` / `gso` / `independent-cache`；接通 OpenVPN（Client+Server+DNS）、OpenConnect（mTLS+DTLS+DNS）、Tailscale（自动引导+DNS+CertProvider）、MASQUE（Client+Server 端点）、Snell v6、路由 `action="bypass"`、`dns-server-address`/`dns-search-domain` 及 `platform.socket_fast_io` 跨平台解耦。
+4. **Wave 4C · 订阅导入清理与四端 GUI 贯通（已完成）**：清理 `singbox_*.cpp` 废弃分支并补齐现代节点/端点/`.ovpn` 导入（`convert-config --from ovpn` & `workspace refresh-subscription`），升级 Desktop / Android / Web / Apple（新增跨平台 SwiftUI `NodeEndpointEditorSheet` 手动节点/端点编辑器与 `.ovpn` 导入）至零遗留 Workspace v2 Schema，并同步更新全仓库权威文档与配置示例。
+5. **总合入、总构建与验收门禁**：全量 Core + 协议/端点互通 + ASan/UBSan + 四端单测通过；`./scripts/check-source-lines.sh` 0 违规；零断链与零遗留字段审计通过后统一推送 `origin/main` 并验证全平台 CI 全绿。

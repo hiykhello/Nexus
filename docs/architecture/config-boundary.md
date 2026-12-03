@@ -93,7 +93,7 @@ Parses share URIs, base64 lists, or external subscription documents through `pro
 }
 ```
 
-Each node's `kdl` is dedented to a standalone top-level `outbound` block ready to save directly into `nodes/<id>.kdl`. Multi-secret protocols (`tuic`, `wireguard`, `hysteria2` with salamander) populate all written `0600` credential paths in `secret_files` (with `secret_file` retaining the first path), and any node that fails validation removes partially written secrets before returning.
+Each node's `kdl` is dedented to a standalone top-level `outbound` (or `endpoint`, for L3 protocols such as `wireguard`/`tailscale`/`openvpn-client`/`openconnect`/`masque-client`) block ready to save directly into `nodes/<id>.kdl`. Multi-secret protocols (`tuic`, `wireguard`, `openvpn-client`, `hysteria2` with salamander) populate all written `0600` credential paths in `secret_files` (with `secret_file` retaining the first path), and any node that fails validation removes partially written secrets before returning.
 
 ## 3. Unified Client SQLite 3 (WAL) Storage Schema (`v2`, `nexus-client.db`)
 
@@ -163,7 +163,7 @@ Desktop and Mobile clients persist canonical **Layer 1** `workspace.json` (`sche
   - `raw_configs[]`: full manual or subscription KDL documents (`Settings → Advanced`), sandboxed when `untrusted: true` and excluded from portable share bundles.
 - **`host.json`** (`schema_version: 2`, host-only, never synced; unknown UI-only keys ignored by Core):
   - Common: `platform` (`desktop-linux`, `desktop-windows`, `desktop-macos`, `android`, `ios`), `log_level`, `log_file`, `workers` (default `1`, integer `>= 1`, clamped to host parallelism `H` at parse time with startup warning), `workers_spec` (optional `"auto"`, `"max"`, `"max-<K>"`, `"auto-<K>"`), `workers_max` (optional integer `>= 1`), `state_dir`, `cache_dir`, `control_socket`, `control_http_listen`, `control_bearer_file`, `ca_file`, `dns_listen`, `auto_detect_interface`, `find_process`, `max_emitted_outbounds`.
-  - `inbounds[]` (required, non-empty canonical array of `mixed` / `socks5` / `http` / `tun` entries with explicit listen address, optional `0600` password auth, MTU, CIDRs, `auto_route`, `strict_route`, `route_exclude`, and `endpoint_independent_nat`).
+  - `inbounds[]` (required, non-empty canonical array of `mixed` / `socks5` / `http` / `tun` entries with explicit listen address, optional `0600` password auth, MTU, CIDRs, `auto_route`, `strict_route`, `route_exclude`, `udp_mapping`, and `udp_filtering`).
   - `desktop`: physical bind options (`bind_interface`, `inet4_bind_address`, `inet6_bind_address`).
   - `android`: `protect_socket_path` (propagated to `direct`, non-detoured physical outbounds, and explicit `detour="direct"` on direct encrypted DNS) and `dns_listen`.
 

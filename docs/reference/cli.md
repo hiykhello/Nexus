@@ -1,8 +1,8 @@
 # Nexus 独立内核 CLI 参考
 
-本文档为 Nexus 独立内核（`nexus`）命令行接口的权威参考，覆盖全部全局参数、14 个顶层子命令、环境变量、OS 信号行为与退出码。所有命令与选项均与 `src/tools/` 当前源码一一对应。
+本文档为 Nexus 独立内核（`nexus`）命令行接口的权威参考，覆盖全部全局参数、13 个顶层子命令、环境变量、OS 信号行为与退出码。所有命令与选项均与 `src/tools/` 当前源码一一对应。
 
-> **相关参考**：[KDL 2.0 配置参考](../configuration/spec.md) · [HTTP 控制面与 `/metrics` 参考](control-api.md) · [本地 IPC (`NEXUS/1`) 参考](ipc.md) · [跨平台路径与隔离边界](../platform/cross-platform-os-boundaries.md) · [Linux Systemd 部署指南](../operations/linux-service.md)
+> **相关参考**：[KDL 2.0 配置参考](../configuration/spec.md) · [顶层 `endpoints` 参考](../configuration/endpoints.md) · [HTTP 控制面与 `/metrics` 参考](control-api.md) · [本地 IPC (`NEXUS/1`) 参考](ipc.md) · [跨平台路径与隔离边界](../platform/cross-platform-os-boundaries.md) · [Linux Systemd 部署指南](../operations/linux-service.md)
 
 ## 目录
 
@@ -15,12 +15,11 @@
 - [7. 本地控制面客户端 (`control`)](#7-本地控制面客户端-control)
 - [8. 状态与缓存维护 (`state`)](#8-状态与缓存维护-state)
 - [9. 密钥与证书生成 (`generate`)](#9-密钥与证书生成-generate)
-- [10. 独立 L3 端点 (`endpoint`)](#10-独立-l3-端点-endpoint)
-- [11. 系统服务与系统代理 (`service` / `system-proxy`)](#11-系统服务与系统代理-service--system-proxy)
-- [12. 网络诊断工具 (`tools`)](#12-网络诊断工具-tools)
-- [13. 环境变量](#13-环境变量)
-- [14. 信号处理与进程生命周期](#14-信号处理与进程生命周期)
-- [15. 退出码](#15-退出码)
+- [10. 系统服务与系统代理 (`service` / `system-proxy`)](#10-系统服务与系统代理-service--system-proxy)
+- [11. 网络诊断工具 (`tools`)](#11-网络诊断工具-tools)
+- [12. 环境变量](#12-环境变量)
+- [13. 信号处理与进程生命周期](#13-信号处理与进程生命周期)
+- [14. 退出码](#14-退出码)
 
 ---
 
@@ -223,7 +222,7 @@ nexus workspace <compose | refresh-subscription | export-share | import-share | 
 | 子命令 | 作用与核心用法 |
 | --- | --- |
 | `compose` | 将规范 Workspace v2 工作区（`outbounds` / `groups` / `routing_schemes` / `dns` / `rule_sets` 等）与 `HostConfig` 组合编译为内核可直接运行的完整 KDL 2.0 配置文件；支持 `--raw-kdl` 沙盒模式对原生 KDL 叠加宿主覆写。 |
-| `refresh-subscription` | 抓取或读取订阅源（自动识别 URI 列表、Base64 订阅、SIP008 及主流第三方 YAML / JSON 代理导出格式），规范化为工作区节点集合并保留本地自定义元数据与 `display-name`。 |
+| `refresh-subscription` | 抓取或读取订阅源（自动识别 URI 列表、Base64 订阅、SIP008、`.ovpn` 及主流第三方 YAML / JSON 代理导出格式；支持 `--format ovpn` 将 `.ovpn` 直接导入为结构化 `openvpn-client` 端点节点），规范化为工作区节点集合并保留本地自定义元数据与 `display-name`。 |
 | `export-share` | 将工作区中选定的节点或策略组导出为 `nexus://share/v1/...` 结构化分享包（JSON 结果内含分享 URI）。 |
 | `import-share` | 解析并校验 `nexus://share/v1/...` 结构化分享包，将其中的节点与策略组导入工作区（支持绑定 `--subscription-id` 并自动重映射冲突 ID）。 |
 | `seal-sync` | 使用强口令派生密钥对 Workspace v2 快照执行认证加密（AEAD）封装，生成 `nexus-workspace-v2.enc` 密文同步包。 |
@@ -243,10 +242,10 @@ nexus convert-config [options...] <input-file | ->
 
 | 选项 | 说明 |
 | --- | --- |
-| `--from <fmt>` | 输入格式：`auto`（默认自动探测）、`uri`、`base64`、`sip008` 及主流第三方 YAML / JSON 导入格式（完整格式标识可通过 `nexus convert-config --help` 查询）。 |
+| `--from <fmt>` | 输入格式：`auto`（默认自动探测，含 `.ovpn` 自动识别）、`uri`、`base64`、`sip008`、`ovpn` 及主流第三方 YAML / JSON 导入格式（完整格式标识可通过 `nexus convert-config --help` 查询）。 |
 | `-o <file>`, `--output <file>` | 输出路径（省略或 `-` 输出至 `stdout`）。 |
-| `--emit-nodes-json` | 输出规范化节点 JSON 数组（含协议、标签、`display_name` 等字段），供上层客户端或 `workspace` 消费，而非生成完整 KDL 配置。 |
-| `--secrets-dir <dir>` | 将提取出的密码、UUID、私钥等敏感凭据按独立受限文件写入指定目录，并在 KDL 中生成对应的 `*-file` 引用。 |
+| `--emit-nodes-json` | 输出规范化节点/端点 JSON 数组（含协议、标签、`display_name` 与 `kdl` 等字段；对 `.ovpn` 生成 `endpoint "<tag>" type="openvpn-client"` 块），供上层客户端或 `workspace` 消费，而非生成完整 KDL 配置。 |
+| `--secrets-dir <dir>` | 将提取出的密码、UUID、私钥及 `.ovpn` 内联块（`<ca>` / `<cert>` / `<key>` / `<tls-auth>` / `<tls-crypt>` / `<tls-crypt-v2>` / `<auth-user-pass>`）按独立受限 `0600` 文件原子写入指定目录，并在 KDL 中生成对应的 `*-file` 引用。 |
 | `--inline-placeholders` | 在生成的 KDL 中为敏感字段写入占位符路径提示，而非内联明文。 |
 | `--inbound-listen <host:port>` | 生成配置时的默认本地入站监听地址（例如 `127.0.0.1:7890`）。 |
 | `--inbound-type <type>` | 生成的本地入站类型：`mixed`、`socks5` 或 `http`。 |
@@ -254,6 +253,16 @@ nexus convert-config [options...] <input-file | ->
 | `--ca-file <path>` | 为生成的 TLS 出站附带指定 CA 证书路径。 |
 | `--include <regex>` / `--exclude <regex>` | 按有界正则筛选或排除导入的节点名称。 |
 | `--tag-prefix <prefix>` | 为所有导入节点的 `tag` 添加统一前缀。 |
+
+**`.ovpn` 直接导入示例：**
+
+```sh
+# 转换 .ovpn 为含顶层 endpoints { openvpn-client ... } 的完整主配置，并原子写出 0600 凭据文件
+nexus convert-config --from ovpn --secrets-dir /etc/nexus/secrets -o corp-vpn.kdl corp.ovpn
+
+# 导出规范节点 JSON（--from auto 同样自动识别 .ovpn）
+nexus convert-config --from auto --emit-nodes-json --secrets-dir /etc/nexus/secrets corp.ovpn
+```
 
 ---
 
@@ -338,21 +347,7 @@ nexus generate ech-keypair [--public-name <hostname>]
 
 ---
 
-## 10. 独立 L3 端点 (`endpoint`)
-
-以独立进程模式校验或运行 WireGuard / Tailscale 三层 TUN 端点配置文件（顶层使用 `endpoint "<name>" type="wireguard"|"tailscale" { ... }`）。
-
-```sh
-nexus endpoint check --config <endpoint.kdl> [--resolve]
-nexus endpoint run   --config <endpoint.kdl>
-```
-
-- `--resolve`：在校验阶段额外尝试解析端点对端主机名。
-- `endpoint run` 响应 `SIGINT`/`SIGTERM` 优雅退出；不支持 `SIGHUP` 热重载（收到 `SIGHUP` 将终止并返回退出码 `1`）。
-
----
-
-## 11. 系统服务与系统代理 (`service` / `system-proxy`)
+## 10. 系统服务与系统代理 (`service` / `system-proxy`)
 
 ### `nexus service`
 
@@ -384,7 +379,7 @@ nexus system-proxy off [--dry-run] [--shell-env]
 
 ---
 
-## 12. 网络诊断工具 (`tools`)
+## 11. 网络诊断工具 (`tools`)
 
 无需启动完整代理服务器即可执行连通性探测、NAT 类型检测、经由指定出站的 HTTP/1.1/2/3 请求测试与 UDP 连通性诊断。
 
@@ -425,7 +420,7 @@ nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port>] [--socks5 <ho
 
 ---
 
-## 13. 环境变量
+## 12. 环境变量
 
 | 环境变量 | 适用范围 | 默认值与行为说明 |
 | --- | --- | --- |
@@ -439,21 +434,21 @@ nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port>] [--socks5 <ho
 
 ---
 
-## 14. 信号处理与进程生命周期
+## 13. 信号处理与进程生命周期
 
 | 信号 / 事件 | 适用命令 | 行为 |
 | --- | --- | --- |
-| `SIGINT` / `SIGTERM`（Windows：`Ctrl+C` 或命名事件 `Local\nexus-stop-<PID>`） | `run`、`endpoint run`、`rule watch` | 停止接入新连接，在 `shutdown-grace-ms`（默认 `0`，建议服务端设 `3000`–`5000`）内排空存量活跃会话，刷新日志与持久化状态并删除自建本地 socket 后以退出码 `0` 退出。 |
+| `SIGINT` / `SIGTERM`（Windows：`Ctrl+C` 或命名事件 `Local\nexus-stop-<PID>`） | `run`、`rule watch` | 停止接入新连接，在 `shutdown-grace-ms`（默认 `0`，建议服务端设 `3000`–`5000`）内排空存量活跃会话，刷新日志与持久化状态并删除自建本地 socket 后以退出码 `0` 退出。 |
 | `SIGHUP`（仅 POSIX） | `run` | 异步触发主配置热重载与日志文件重开（与控制面 `reload` 共用同一重载边界：可热切换变更零中断生效，涉及需重启边界的变更会记录 `restart_required` 与 `restart_reasons` 而保留旧运行时）。 |
 | `SIGUSR1`（仅 POSIX） | `run --traffic-stats` | 立即向 `stderr` 打印所有监听器与活动连接的实时流量统计快照。 |
 | `SIGPIPE`（仅 POSIX） | `run` | 进程运行期忽略，防止对端意外关闭连接或 splice 管道时终止进程。 |
 
 ---
 
-## 15. 退出码
+## 14. 退出码
 
 | 退出码 | 含义 | 典型场景 |
 | --- | --- | --- |
 | `0` | 成功或优雅退出 | `check` 校验通过、子命令执行成功、`run` 收到 `SIGINT`/`SIGTERM` 正常关闭。 |
-| `1` | 运行时、配置、I/O 或断言失败 | 配置文件语法/语义错误、端口被占用、证书加载失败、控制面请求报错、`rule explain --expect-*` 断言失败、`endpoint run` 收到 `SIGHUP`。 |
+| `1` | 运行时、配置、I/O 或断言失败 | 配置文件语法/语义错误、端口被占用、证书加载失败、控制面请求报错、`rule explain --expect-*` 断言失败。 |
 | `2` | CLI 参数与用法错误 | 未知子命令或未知选项、互斥参数冲突（如同时指定 `-c` 与 `-C`）、缺少必填参数、在 `workspace seal-sync`/`open-sync` 中传入被禁止的 `--passphrase`。 |

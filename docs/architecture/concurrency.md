@@ -57,7 +57,7 @@ flowchart LR
 3. **默认集合策略与环境变量控制**：
    - **默认模式（P-Core 集合掩码）**：将 worker 线程亲和性设为完整 P-Core 交集 `pcore_mask`，允许内核调度器在全部可用 P-Core 间动态负载均衡，避免同机多进程/多实例单核固定绑定引发的同核冲突。
    - **`NEXUS_NO_WORKER_AFFINITY=1`（或 `true`）**：完全禁用自动亲和性设置。
-   - **`NEXUS_WORKER_PIN_STRICT=1`**：启用严格 1 对 1 单核绑定；先经 `order_physical_cores_first()` 按轮次优先排布各物理核首线程、再排布第二 SMT 线程，并结合 `getpid()` 加盐（`((pid * worker_count) + worker_index) % ordered.size()`）分散多进程落点。环境变量说明见[CLI 参考](../reference/cli.md#13-环境变量)。
+   - **`NEXUS_WORKER_PIN_STRICT=1`**：启用严格 1 对 1 单核绑定；先经 `order_physical_cores_first()` 按轮次优先排布各物理核首线程、再排布第二 SMT 线程，并结合 `getpid()` 加盐（`((pid * worker_count) + worker_index) % ordered.size()`）分散多进程落点。环境变量说明见[CLI 参考](../reference/cli.md#12-环境变量)。
 
 ## 4. 热路径无锁与分片原语
 

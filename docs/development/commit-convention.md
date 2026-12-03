@@ -39,7 +39,7 @@ Nexus 仓库采用统一、克制、机器易检索的子系统前缀提交规�
 | `docs` | 架构文档、独立内核参考文档、配置示例、设计规范与 README（`README.md`、`DESIGN.md`、`docs/`） |
 | `tests` | 单元测试、集成测试、故障注入、互通与回归套件（`tests/`） |
 
-> 若修改集中在基础支撑库（如 `src/platform/`、`src/logging/`、`src/state/`、`src/encoding/`、`src/endpoint/`），可按实际职责使用 `platform`、`logging`、`state`、`endpoint` 或归入对应的上层主子系统。
+> 若修改集中在基础支撑库或 L3 端点运行时（如 `src/platform/`、`src/logging/`、`src/state/`、`src/encoding/`、`src/relay/endpoints/`），可按实际职责使用 `platform`、`logging`、`state`、`relay` 或归入对应的上层主子系统。
 
 ---
 
