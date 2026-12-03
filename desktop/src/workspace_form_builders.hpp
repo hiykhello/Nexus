@@ -13,9 +13,21 @@ namespace desktop_ui_helpers {
         bool tuic_udp_over_stream = false;
         std::string ss_method = "2022-blake3-aes-128-gcm";
         int snell_ver = 5;
-        std::string snell_obfs = "none", snell_obfs_host, naive_proto = "h2", ssh_host_sha;
+        std::string snell_mode = "default", snell_obfs = "none", snell_obfs_host, snell_userkey;
+        bool shadowtls_strict_tls13 = true;
+        std::string naive_proto = "h2", ssh_host_sha;
         std::string wg_peer_pbk, wg_psk, wg_local_cidr, wg_reserved, wg_mtu = "1420";
         std::string masque_mode = "connect-udp", masque_path, masque_local_cidr;
+        std::string masque_authority, masque_version = "3", masque_remote_public_key, masque_advertise_routes, masque_mtu;
+        bool endpoint_system = false, endpoint_on_demand = false;
+        std::string endpoint_interface_name;
+        std::string ts_control_url, ts_auth_key, ts_state_dir, ts_hostname, ts_exit_node, ts_advertise_routes;
+        bool ts_ephemeral = false, ts_accept_routes = false, ts_exit_node_allow_lan = false;
+        std::string ovpn_transport = "udp", ovpn_cipher, ovpn_tls_auth_mode, ovpn_key_direction;
+        std::string ovpn_mtu, ovpn_mss_fix, ovpn_static_key_pem;
+        bool ovpn_route_no_pull = false;
+        std::string oc_group, oc_cookie, oc_token_mode, oc_token_secret, oc_mtu;
+        bool oc_dtls = true;
         std::string sni, fingerprint = "chrome", key_exchange = "default", cert_sha256;
         bool use_reality = false;
         std::string reality_pbk, reality_sid;
@@ -99,18 +111,25 @@ namespace desktop_ui_helpers {
         auto port_sv = trim_ascii_ws(d.port);
         if (proto.empty()) proto = "vless";
         if (proto == "http-connect") proto = "http";
-        if (host.empty()) return std::unexpected("Host required");
-        std::int64_t port = 0;
-        auto [ptr, ec] = std::from_chars(port_sv.data(), port_sv.data() + port_sv.size(), port);
-        if (ec != std::errc{} || ptr != port_sv.data() + port_sv.size() || port < 1 || port > 65535) {
-            return std::unexpected("Port must be 1..65535");
+        if (proto == "tor") {
+            if (host.empty()) host = "127.0.0.1";
+            if (port_sv.empty()) port_sv = "9050";
+        }
+        bool const host_optional = (proto == "tailscale");
+        if (!host_optional && host.empty()) return std::unexpected("Host required");
+        std::int64_t port = 443;
+        if (!host_optional || !port_sv.empty()) {
+            auto [ptr, ec] = std::from_chars(port_sv.data(), port_sv.data() + port_sv.size(), port);
+            if (ec != std::errc{} || ptr != port_sv.data() + port_sv.size() || port < 1 || port > 65535) {
+                return std::unexpected("Port must be 1..65535");
+            }
         }
 
         auto secret = std::string(trim_ascii_ws(d.secret));
         auto uuid_s = std::string(trim_ascii_ws(d.uuid_str));
         auto user = std::string(trim_ascii_ws(d.username));
         if (proto == "vless" && secret.empty()) return std::unexpected("UUID required");
-        if ((proto == "trojan" || proto == "anytls" || proto == "hysteria2") && secret.empty())
+        if ((proto == "trojan" || proto == "anytls" || proto == "hysteria2" || proto == "shadowtls") && secret.empty())
             return std::unexpected("Password required");
         if (proto == "shadowsocks" && secret.empty()) return std::unexpected("Key required");
         if (proto == "snell" && secret.empty()) return std::unexpected("PSK required");
@@ -120,6 +139,9 @@ namespace desktop_ui_helpers {
             return std::unexpected("SSH host SHA-256 required");
         if (proto == "wireguard" && (secret.empty() || trim_ascii_ws(d.wg_peer_pbk).empty()))
             return std::unexpected("WireGuard keys required");
+        if (proto == "tailscale" && trim_ascii_ws(d.ts_auth_key).empty() && trim_ascii_ws(d.ts_control_url).empty() &&
+            trim_ascii_ws(d.ts_hostname).empty() && host.empty())
+            return std::unexpected("Tailscale auth key or control URL required");
 
         desktop::OutboundItem item{};
         auto sub = trim_ascii_ws(d.sub_id);
@@ -151,7 +173,8 @@ namespace desktop_ui_helpers {
             if (auto pe = trim_ascii_ws(d.packet_encoding); !pe.empty() && pe != "none") n.packet_encoding = std::string(pe);
         }
 
-        bool const has_tls = proto != "shadowsocks" && proto != "snell" && proto != "ssh" && proto != "wireguard" && proto != "socks5";
+        bool const has_tls = proto != "shadowsocks" && proto != "snell" && proto != "ssh" &&
+                             proto != "wireguard" && proto != "socks5" && proto != "tor" && proto != "tailscale";
         bool const has_transport = proto == "vless" || proto == "trojan" || proto == "anytls";
         if (has_tls) {
             n.tls.enabled = true;
@@ -212,21 +235,72 @@ namespace desktop_ui_helpers {
             n.extra.wg_reserved = std::string(trim_ascii_ws(d.wg_reserved));
             n.extra.wg_mtu = parse_positive_i64_prefix(d.wg_mtu);
             if (n.extra.wg_mtu <= 0) n.extra.wg_mtu = 1420;
-        } else if (proto == "masque") {
-            n.extra.masque_mode = std::string(trim_ascii_ws(d.masque_mode));
+        } else if (proto == "masque" || proto == "masque-client") {
+            n.extra.masque_mode = proto == "masque-client" ? std::string("connect-ip") : std::string(trim_ascii_ws(d.masque_mode));
             if (n.extra.masque_mode.empty()) n.extra.masque_mode = "connect-udp";
             n.extra.masque_path = std::string(trim_ascii_ws(d.masque_path));
             n.extra.masque_local_addresses = split_csv_trim(d.masque_local_cidr);
+            n.extra.masque_authority = std::string(trim_ascii_ws(d.masque_authority));
+            auto mv = parse_positive_i64_prefix(d.masque_version);
+            n.extra.masque_version = mv > 0 ? mv : 3;
+            n.extra.masque_remote_public_key = std::string(trim_ascii_ws(d.masque_remote_public_key));
+            n.extra.masque_advertise_routes = split_csv_trim(d.masque_advertise_routes);
+            n.extra.masque_mtu = parse_positive_i64_prefix(d.masque_mtu);
         } else if (proto == "snell") {
-            n.extra.snell_version = (d.snell_ver == 4) ? 4 : 5;
-            if (d.snell_obfs == "http") {
-                n.extra.snell_obfs = "http";
+            n.extra.snell_version = (d.snell_ver == 4 || d.snell_ver == 6) ? d.snell_ver : 5;
+            if (n.extra.snell_version == 6) {
+                auto sm = std::string(trim_ascii_ws(d.snell_mode));
+                if (sm == "default" || sm == "unshaped" || sm == "unsafe-raw") n.extra.snell_mode = std::move(sm);
+                n.extra.snell_userkey = std::string(trim_ascii_ws(d.snell_userkey));
+            } else if (d.snell_obfs == "http" || d.snell_obfs == "tls") {
+                n.extra.snell_obfs = d.snell_obfs;
                 n.extra.snell_obfs_host = std::string(trim_ascii_ws(d.snell_obfs_host));
             }
+        } else if (proto == "shadowtls") {
+            n.extra.shadowtls_strict_tls13 = d.shadowtls_strict_tls13;
+        } else if (proto == "tailscale") {
+            n.extra.ts_control_url = std::string(trim_ascii_ws(d.ts_control_url));
+            n.extra.ts_auth_key = std::string(trim_ascii_ws(d.ts_auth_key));
+            n.extra.ts_state_dir = std::string(trim_ascii_ws(d.ts_state_dir));
+            n.extra.ts_hostname = std::string(trim_ascii_ws(d.ts_hostname));
+            n.extra.ts_ephemeral = d.ts_ephemeral;
+            n.extra.ts_accept_routes = d.ts_accept_routes;
+            n.extra.ts_exit_node = std::string(trim_ascii_ws(d.ts_exit_node));
+            n.extra.ts_exit_node_allow_lan = d.ts_exit_node_allow_lan;
+            n.extra.ts_advertise_routes = split_csv_trim(d.ts_advertise_routes);
+        } else if (proto == "openvpn-client") {
+            n.extra.ovpn_transport = (trim_ascii_ws(d.ovpn_transport) == "tcp") ? "tcp" : "udp";
+            n.extra.ovpn_cipher = std::string(trim_ascii_ws(d.ovpn_cipher));
+            auto mode = std::string(trim_ascii_ws(d.ovpn_tls_auth_mode));
+            if (mode != "none") n.extra.ovpn_tls_auth_mode = std::move(mode);
+            n.extra.ovpn_static_key_pem = std::string(trim_ascii_ws(d.ovpn_static_key_pem));
+            if (auto kd_sv = trim_ascii_ws(d.ovpn_key_direction); !kd_sv.empty()) {
+                std::int64_t kd = 0;
+                auto [p, e] = std::from_chars(kd_sv.data(), kd_sv.data() + kd_sv.size(), kd);
+                if (e == std::errc{} && p == kd_sv.data() + kd_sv.size() && (kd == -1 || kd == 0 || kd == 1)) {
+                    n.extra.ovpn_key_direction = kd;
+                }
+            }
+            n.extra.ovpn_mtu = parse_positive_i64_prefix(d.ovpn_mtu);
+            n.extra.ovpn_mss_fix = parse_positive_i64_prefix(d.ovpn_mss_fix);
+            n.extra.ovpn_route_no_pull = d.ovpn_route_no_pull;
+        } else if (proto == "openconnect") {
+            n.extra.oc_group = std::string(trim_ascii_ws(d.oc_group));
+            n.extra.oc_cookie = std::string(trim_ascii_ws(d.oc_cookie));
+            n.extra.oc_token_mode = std::string(trim_ascii_ws(d.oc_token_mode));
+            n.extra.oc_token_secret = std::string(trim_ascii_ws(d.oc_token_secret));
+            n.extra.oc_dtls = d.oc_dtls;
+            n.extra.oc_mtu = parse_positive_i64_prefix(d.oc_mtu);
         } else if (proto == "naive") {
             n.extra.naive_protocol = std::string(trim_ascii_ws(d.naive_proto));
         } else if (proto == "ssh") {
             n.extra.ssh_host_key_sha256 = split_csv_trim(d.ssh_host_sha);
+        }
+        if (proto == "wireguard" || proto == "tailscale" || proto == "openvpn-client" ||
+            proto == "openconnect" || proto == "masque-client") {
+            n.extra.endpoint_system = d.endpoint_system;
+            n.extra.endpoint_interface_name = std::string(trim_ascii_ws(d.endpoint_interface_name));
+            n.extra.endpoint_on_demand = d.endpoint_on_demand;
         }
         return item;
     }

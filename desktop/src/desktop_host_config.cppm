@@ -20,7 +20,8 @@ export namespace desktop {
         bool strict_route = false;
         bool route_exclude_private = true;
         std::vector<std::string> route_exclude;
-        std::optional<bool> endpoint_independent_nat;
+        std::string udp_mapping;   // "" | "endpoint-independent" | "address-dependent" | "address-port-dependent"
+        std::string udp_filtering; // "" | "endpoint-independent" | "address-dependent" | "address-port-dependent"
     };
 
     struct DesktopHostConfig {
@@ -64,6 +65,8 @@ export namespace desktop {
         bool tun_strict_route = false;
         std::vector<std::string> tun_route_exclude;
         bool tun_route_exclude_private = true;
+        std::string tun_udp_mapping = "address-port-dependent";
+        std::string tun_udp_filtering;
         std::string bind_interface;
         std::string inet4_bind_address;
         std::string inet6_bind_address;

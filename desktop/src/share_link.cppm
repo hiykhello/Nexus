@@ -3,7 +3,9 @@ export module desktop.share_link;
 import std;
 
 export namespace desktop {
-    enum class OutboundScheme { vless, trojan, anytls, hysteria2, tuic, snell, shadowsocks, ssh, naive, http_connect };
+    enum class OutboundScheme {
+        vless, trojan, anytls, hysteria2, tuic, snell, shadowsocks, shadowtls, ssh, naive, http_connect, tor
+    };
 
     struct ParsedOutbound {
         OutboundScheme scheme = OutboundScheme::vless;
@@ -24,8 +26,11 @@ export namespace desktop {
         std::string host_header;
         std::string xhttp_mode;
         int snell_version = 0;
+        std::string snell_mode;
+        std::string snell_userkey;
         std::string obfs;
         std::string obfs_host;
+        bool strict_tls13 = true;
         std::string congestion_control;
         std::string udp_relay_mode;
         std::string private_key_file;

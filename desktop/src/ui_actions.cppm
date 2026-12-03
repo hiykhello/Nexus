@@ -52,4 +52,10 @@ export namespace desktop {
         std::uint16_t http_port,
         std::uint16_t socks_port,
         std::string_view socks_host = {}) -> std::string;
+
+    // Classifies L3 endpoint protocols ("wireguard", "tailscale", "openvpn-client", "openconnect", "masque-client").
+    [[nodiscard]] auto is_l3_endpoint_protocol(std::string_view protocol) noexcept -> bool;
+
+    // Heuristically detects raw OpenVPN (.ovpn) configuration text for clipboard/file import routing.
+    [[nodiscard]] auto looks_like_ovpn_config(std::string_view text) noexcept -> bool;
 }

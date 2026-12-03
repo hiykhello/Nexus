@@ -2,6 +2,21 @@
 #pragma once
 
 namespace desktop_ui_helpers {
+    inline auto default_endpoint_draft() -> nexus_ui::EndpointDraft {
+        return {
+            slint::SharedString("default"), slint::SharedString(""), true,
+            false, slint::SharedString(""), false,
+            slint::SharedString(""), slint::SharedString(""), slint::SharedString(""), slint::SharedString(""),
+            false, false, slint::SharedString(""), false, slint::SharedString(""),
+            slint::SharedString("udp"), slint::SharedString(""), slint::SharedString("none"),
+            slint::SharedString(""), slint::SharedString(""), slint::SharedString(""), false, slint::SharedString(""),
+            slint::SharedString(""), slint::SharedString(""), slint::SharedString(""), slint::SharedString(""),
+            true, slint::SharedString(""),
+            slint::SharedString(""), slint::SharedString("3"), slint::SharedString(""),
+            slint::SharedString(""), slint::SharedString(""),
+        };
+    }
+
     inline auto reset_editor_for_new_outbound(WorkspaceUiContext& ctx) -> void {
         auto const& ws = ctx.ui.global<nexus_ui::WorkspaceState>();
         ws.set_editor_kind(slint::SharedString("outbound"));
@@ -30,6 +45,7 @@ namespace desktop_ui_helpers {
             slint::SharedString("tcp"), slint::SharedString("/"), slint::SharedString(""), slint::SharedString("auto"),
             slint::SharedString(""), slint::SharedString(""), false,
             false, slint::SharedString("smux-v2"), slint::SharedString("4"), false,
+            default_endpoint_draft(),
         });
         ws.set_editor_revision(ws.get_editor_revision() + 1);
     }
@@ -64,7 +80,7 @@ namespace desktop_ui_helpers {
             slint::SharedString(n.extra.tuic_congestion_control.empty() ? "bbr" : n.extra.tuic_congestion_control),
             n.extra.tuic_udp_over_stream,
             slint::SharedString(n.method.empty() ? "2022-blake3-aes-128-gcm" : n.method),
-            n.extra.snell_version == 4 ? 4 : 5,
+            n.extra.snell_version == 4 ? 4 : (n.extra.snell_version == 6 ? 6 : 5),
             slint::SharedString(n.extra.snell_obfs.empty() ? "none" : n.extra.snell_obfs),
             slint::SharedString(n.extra.snell_obfs_host),
             slint::SharedString(n.extra.naive_protocol.empty() ? "h2" : n.extra.naive_protocol),
@@ -87,6 +103,30 @@ namespace desktop_ui_helpers {
             n.multiplex.enabled, slint::SharedString(n.multiplex.protocol.empty() ? "smux-v2" : n.multiplex.protocol),
             slint::SharedString(n.multiplex.max_connections > 0 ? std::to_string(n.multiplex.max_connections) : "4"),
             n.multiplex.padding,
+            nexus_ui::EndpointDraft{
+                slint::SharedString(n.extra.snell_mode.empty() ? "default" : n.extra.snell_mode),
+                slint::SharedString(n.extra.snell_userkey), n.extra.shadowtls_strict_tls13,
+                n.extra.endpoint_system, slint::SharedString(n.extra.endpoint_interface_name), n.extra.endpoint_on_demand,
+                slint::SharedString(n.extra.ts_control_url), slint::SharedString(n.extra.ts_auth_key),
+                slint::SharedString(n.extra.ts_state_dir), slint::SharedString(n.extra.ts_hostname),
+                n.extra.ts_ephemeral, n.extra.ts_accept_routes, slint::SharedString(n.extra.ts_exit_node),
+                n.extra.ts_exit_node_allow_lan, slint::SharedString(join_csv(n.extra.ts_advertise_routes)),
+                slint::SharedString(n.extra.ovpn_transport.empty() ? "udp" : n.extra.ovpn_transport),
+                slint::SharedString(n.extra.ovpn_cipher),
+                slint::SharedString(n.extra.ovpn_tls_auth_mode.empty() ? "none" : n.extra.ovpn_tls_auth_mode),
+                slint::SharedString(n.extra.ovpn_key_direction.has_value() ? std::to_string(*n.extra.ovpn_key_direction) : ""),
+                slint::SharedString(n.extra.ovpn_mtu > 0 ? std::to_string(n.extra.ovpn_mtu) : ""),
+                slint::SharedString(n.extra.ovpn_mss_fix > 0 ? std::to_string(n.extra.ovpn_mss_fix) : ""),
+                n.extra.ovpn_route_no_pull, slint::SharedString(n.extra.ovpn_static_key_pem),
+                slint::SharedString(n.extra.oc_group), slint::SharedString(n.extra.oc_cookie),
+                slint::SharedString(n.extra.oc_token_mode), slint::SharedString(n.extra.oc_token_secret),
+                n.extra.oc_dtls, slint::SharedString(n.extra.oc_mtu > 0 ? std::to_string(n.extra.oc_mtu) : ""),
+                slint::SharedString(n.extra.masque_authority),
+                slint::SharedString(std::to_string(n.extra.masque_version > 0 ? n.extra.masque_version : 3)),
+                slint::SharedString(n.extra.masque_remote_public_key),
+                slint::SharedString(join_csv(n.extra.masque_advertise_routes)),
+                slint::SharedString(n.extra.masque_mtu > 0 ? std::to_string(n.extra.masque_mtu) : ""),
+            },
         });
         ws.set_editor_revision(ws.get_editor_revision() + 1);
     }

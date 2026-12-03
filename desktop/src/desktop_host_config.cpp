@@ -136,6 +136,8 @@ namespace desktop {
                 {"tun_strict_route", cfg.tun_strict_route},
                 {"tun_route_exclude", json_from_string_vec(cfg.tun_route_exclude)},
                 {"tun_route_exclude_private", cfg.tun_route_exclude_private},
+                {"tun_udp_mapping", cfg.tun_udp_mapping},
+                {"tun_udp_filtering", cfg.tun_udp_filtering},
                 {"bind_interface", cfg.bind_interface},
                 {"inet4_bind_address", cfg.inet4_bind_address},
                 {"inet6_bind_address", cfg.inet6_bind_address},
@@ -457,6 +459,8 @@ namespace desktop {
             cfg.tun_strict_route = json_get_bool(obj, "tun_strict_route", false);
             cfg.tun_route_exclude = json_get_string_vec(obj, "tun_route_exclude");
             cfg.tun_route_exclude_private = json_get_bool(obj, "tun_route_exclude_private", true);
+            cfg.tun_udp_mapping = json_get_string(obj, "tun_udp_mapping", "address-port-dependent");
+            cfg.tun_udp_filtering = json_get_string(obj, "tun_udp_filtering", "");
             cfg.bind_interface = json_get_string(obj, "bind_interface", "");
             cfg.inet4_bind_address = json_get_string(obj, "inet4_bind_address", "");
             cfg.inet6_bind_address = json_get_string(obj, "inet6_bind_address", "");

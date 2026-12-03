@@ -2,10 +2,12 @@
 #pragma once
 
 #include "workspace_profile_ops.hpp"
+#include "workspace_ovpn_ops.hpp"
 
 namespace desktop_ui_helpers {
     inline auto bind_profile_callbacks(WorkspaceUiContext& ctx) -> void {
         auto const& ws = ctx.ui.global<nexus_ui::WorkspaceState>();
+        bind_ovpn_import_callbacks(ctx);
 
         ws.on_select_proxy_rail([&ctx](slint::SharedString kind_s, slint::SharedString id_s) {
             auto const& g = ctx.ui.global<nexus_ui::WorkspaceState>();
@@ -209,6 +211,7 @@ namespace desktop_ui_helpers {
             auto sv = trim_ascii_ws(clip);
             if (sv.empty()) { push_toast(ctx.ui, tr(en, "剪贴板为空", "Clipboard empty"), "warn"); return; }
             if (sv.starts_with("nexus://")) { import_share_bundle_async(ctx, std::string(sv)); return; }
+            if (desktop::looks_like_ovpn_config(sv)) { import_ovpn_content_async(ctx, std::string(sv), "clipboard"); return; }
             auto next_doc = ctx.doc;
             if (sv.starts_with("https://") || sv.starts_with("http://")) {
                 auto res = upsert_subscription_v2(next_doc, "", "", "node_list", "imported_graph", sv, 0, "", "", "", "");

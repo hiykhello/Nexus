@@ -146,7 +146,7 @@ namespace desktop::ws_codec {
         return JsonValue(JsonObject{
             {"tag", a.tag}, {"source_type", a.source_type}, {"format", a.format},
             {"path", a.path}, {"url", a.url}, {"sha256", a.sha256},
-            {"download_detour", a.download_detour},
+            {"http_client", a.http_client},
             {"source_subscription_id", a.source_subscription_id},
             {"update_interval_ms", a.update_interval_ms},
         });
@@ -160,7 +160,7 @@ namespace desktop::ws_codec {
             .path = json_get_string(o, "path"),
             .url = json_get_string(o, "url"),
             .sha256 = json_get_string(o, "sha256"),
-            .download_detour = json_get_string(o, "download_detour"),
+            .http_client = json_get_string(o, "http_client"),
             .source_subscription_id = json_get_string(o, "source_subscription_id"),
             .update_interval_ms = json_get_i64(o, "update_interval_ms", 3600000),
         };

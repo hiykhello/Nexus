@@ -126,7 +126,9 @@ namespace desktop {
         else if (scheme_str == "tuic") out.scheme = OutboundScheme::tuic;
         else if (scheme_str == "snell") out.scheme = OutboundScheme::snell;
         else if (scheme_str == "ss") out.scheme = OutboundScheme::shadowsocks;
+        else if (scheme_str == "shadowtls" || scheme_str == "stls") out.scheme = OutboundScheme::shadowtls;
         else if (scheme_str == "ssh") out.scheme = OutboundScheme::ssh;
+        else if (scheme_str == "tor") out.scheme = OutboundScheme::tor;
         else if (scheme_str == "naive+https" || scheme_str == "naive+h2") {
             out.scheme = OutboundScheme::naive;
             out.protocol = "h2";
@@ -153,15 +155,22 @@ namespace desktop {
             if (auto slash = rest.find('/'); slash != std::string_view::npos) rest = rest.substr(0, slash);
         }
         auto at = rest.rfind('@');
-        if (at == std::string_view::npos && out.scheme != OutboundScheme::http_connect)
+        bool const allow_anonymous =
+            out.scheme == OutboundScheme::http_connect || out.scheme == OutboundScheme::tor;
+        if (at == std::string_view::npos && !allow_anonymous)
             return std::unexpected("missing userinfo@host:port");
         std::string userinfo = at != std::string_view::npos ? percent_decode(rest.substr(0, at)) : std::string{};
         auto hostport = at != std::string_view::npos ? rest.substr(at + 1) : rest;
         if (auto slash = hostport.find('/'); slash != std::string_view::npos) hostport = hostport.substr(0, slash);
-        auto hp = split_host_port(hostport);
-        if (!hp) return std::unexpected(hp.error());
-        out.host = std::move(hp->first);
-        out.port = hp->second;
+        if (hostport.empty() && out.scheme == OutboundScheme::tor) {
+            out.host = "127.0.0.1";
+            out.port = 9050;
+        } else {
+            auto hp = split_host_port(hostport);
+            if (!hp) return std::unexpected(hp.error());
+            out.host = std::move(hp->first);
+            out.port = hp->second;
+        }
         out.tag = sanitize_tag(fragment, std::format("{}-{}", scheme_str, out.host));
 
         if (out.scheme == OutboundScheme::shadowsocks) {
@@ -175,7 +184,7 @@ namespace desktop {
             return out;
         }
 
-        if (userinfo.empty() && out.scheme != OutboundScheme::http_connect)
+        if (userinfo.empty() && !allow_anonymous)
             return std::unexpected("empty credential in share link");
         if (out.scheme == OutboundScheme::tuic || out.scheme == OutboundScheme::naive) {
             if (auto colon = userinfo.find(':'); colon != std::string::npos) {
@@ -225,9 +234,16 @@ namespace desktop {
             auto ver = qget({"version", "v"});
             if (ver.empty() || ver == "5") out.snell_version = 5;
             else if (ver == "4") out.snell_version = 4;
-            else return std::unexpected("unsupported snell version (expected 4 or 5): " + ver);
-            out.obfs = qget({"obfs"});
+            else if (ver == "6") out.snell_version = 6;
+            else return std::unexpected("unsupported snell version (expected 4, 5, or 6): " + ver);
+            out.snell_mode = qget({"mode"});
+            out.snell_userkey = qget({"userkey", "user-key"});
+            out.obfs = qget({"obfs", "obfs-mode"});
             out.obfs_host = qget({"obfs-host", "obfs_host"});
+        }
+        if (out.scheme == OutboundScheme::shadowtls) {
+            auto st = qget({"strict-tls13", "strict_tls13"});
+            if (st == "0" || st == "false" || st == "off") out.strict_tls13 = false;
         }
         if (out.scheme == OutboundScheme::ssh) {
             out.method = qget({"cipher"});

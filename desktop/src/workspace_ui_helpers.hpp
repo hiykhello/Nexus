@@ -47,9 +47,11 @@ namespace desktop_ui_helpers {
         case desktop::OutboundScheme::tuic: return "tuic";
         case desktop::OutboundScheme::snell: return "snell";
         case desktop::OutboundScheme::shadowsocks: return "shadowsocks";
+        case desktop::OutboundScheme::shadowtls: return "shadowtls";
         case desktop::OutboundScheme::ssh: return "ssh";
         case desktop::OutboundScheme::naive: return "naive";
         case desktop::OutboundScheme::http_connect: return "http";
+        case desktop::OutboundScheme::tor: return "tor";
         }
         return "vless";
     }
@@ -253,8 +255,10 @@ namespace desktop_ui_helpers {
                                   parsed.scheme == desktop::OutboundScheme::anytls ||
                                   parsed.scheme == desktop::OutboundScheme::hysteria2 ||
                                   parsed.scheme == desktop::OutboundScheme::tuic ||
-                                  parsed.scheme == desktop::OutboundScheme::naive;
-        item.node.tls.enabled = inherent_tls || !parsed.sni.empty() || !parsed.reality_public_key.empty();
+                                  parsed.scheme == desktop::OutboundScheme::naive ||
+                                  parsed.scheme == desktop::OutboundScheme::shadowtls;
+        item.node.tls.enabled = parsed.scheme != desktop::OutboundScheme::tor &&
+                                (inherent_tls || !parsed.sni.empty() || !parsed.reality_public_key.empty());
         item.node.tls.sni = parsed.sni;
         item.node.tls.fingerprint = parsed.fingerprint;
         if (!parsed.certificate_sha256.empty()) item.node.tls.cert_sha256 = {parsed.certificate_sha256};
@@ -272,8 +276,11 @@ namespace desktop_ui_helpers {
         item.node.extra.tuic_congestion_control = parsed.congestion_control;
         item.node.extra.naive_protocol = parsed.protocol;
         item.node.extra.snell_version = parsed.snell_version;
+        item.node.extra.snell_mode = parsed.snell_mode;
+        item.node.extra.snell_userkey = parsed.snell_userkey;
         item.node.extra.snell_obfs = parsed.obfs;
         item.node.extra.snell_obfs_host = parsed.obfs_host;
+        item.node.extra.shadowtls_strict_tls13 = parsed.strict_tls13;
     }
 
     inline auto build_outbound_from_share_uri(

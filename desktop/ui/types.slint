@@ -78,6 +78,43 @@ export struct DnsRuleDraft {
     target-server: string,
 }
 
+export struct EndpointDraft {
+    snell-mode: string,
+    snell-userkey: string,
+    shadowtls-strict-tls13: bool,
+    endpoint-system: bool,
+    endpoint-interface-name: string,
+    endpoint-on-demand: bool,
+    ts-control-url: string,
+    ts-auth-key: string,
+    ts-state-dir: string,
+    ts-hostname: string,
+    ts-ephemeral: bool,
+    ts-accept-routes: bool,
+    ts-exit-node: string,
+    ts-exit-node-allow-lan: bool,
+    ts-advertise-routes: string,
+    ovpn-transport: string,
+    ovpn-cipher: string,
+    ovpn-tls-auth-mode: string,
+    ovpn-key-direction: string,
+    ovpn-mtu: string,
+    ovpn-mss-fix: string,
+    ovpn-route-no-pull: bool,
+    ovpn-static-key-pem: string,
+    oc-group: string,
+    oc-cookie: string,
+    oc-token-mode: string,
+    oc-token-secret: string,
+    oc-dtls: bool,
+    oc-mtu: string,
+    masque-authority: string,
+    masque-version: string,
+    masque-remote-public-key: string,
+    masque-advertise-routes: string,
+    masque-mtu: string,
+}
+
 export struct OutboundNodeDraft {
     edit-id: string,
     sub-id: string,
@@ -136,6 +173,7 @@ export struct OutboundNodeDraft {
     mux-proto: string,
     mux-max-conns: string,
     mux-padding: bool,
+    ep: EndpointDraft,
 }
 
 export struct PolicyGroupDraft {

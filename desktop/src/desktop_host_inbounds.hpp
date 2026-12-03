@@ -94,6 +94,10 @@ namespace desktop::host_detail {
         return !is_loopback_listen_endpoint(listen);
     }
 
+    inline auto is_valid_udp_nat_behavior(std::string_view sv) noexcept -> bool {
+        return sv.empty() || sv == "endpoint-independent" || sv == "address-dependent" || sv == "address-port-dependent";
+    }
+
     inline auto inbound_to_json(HostInboundConfig const& in) -> JsonValue {
         JsonObject obj;
         if (!in.tag.empty()) obj.emplace_back("tag", in.tag);
@@ -110,9 +114,8 @@ namespace desktop::host_detail {
             obj.emplace_back("strict_route", in.strict_route);
             obj.emplace_back("route_exclude_private", in.route_exclude_private);
             obj.emplace_back("route_exclude", json_from_string_vec(in.route_exclude));
-            if (in.endpoint_independent_nat.has_value()) {
-                obj.emplace_back("endpoint_independent_nat", *in.endpoint_independent_nat);
-            }
+            if (!in.udp_mapping.empty()) obj.emplace_back("udp_mapping", in.udp_mapping);
+            if (!in.udp_filtering.empty()) obj.emplace_back("udp_filtering", in.udp_filtering);
         } else {
             if (!in.listen.empty()) obj.emplace_back("listen", in.listen);
             obj.emplace_back("allow_lan", in.allow_lan);
@@ -148,10 +151,26 @@ namespace desktop::host_detail {
         in.strict_route = json_get_bool(obj, "strict_route", false);
         in.route_exclude_private = json_get_bool(obj, "route_exclude_private", true);
         in.route_exclude = json_get_string_vec(obj, "route_exclude");
-        if (auto const* eim_v = json_find(obj, "endpoint_independent_nat")) {
-            if (eim_v->is_bool()) in.endpoint_independent_nat = std::get<bool>(eim_v->data);
-            else if (!std::holds_alternative<std::monostate>(eim_v->data)) {
-                return std::unexpected("host.json inbound endpoint_independent_nat must be boolean or null");
+        if (auto const* um_v = json_find(obj, "udp_mapping")) {
+            if (auto const* s = std::get_if<std::string>(&um_v->data)) {
+                auto norm = lower_ascii_str(trim_ws(*s));
+                if (!is_valid_udp_nat_behavior(norm)) {
+                    return std::unexpected("host.json inbound udp_mapping invalid: " + *s);
+                }
+                in.udp_mapping = std::move(norm);
+            } else if (!std::holds_alternative<std::monostate>(um_v->data)) {
+                return std::unexpected("host.json inbound udp_mapping must be string or null");
+            }
+        }
+        if (auto const* uf_v = json_find(obj, "udp_filtering")) {
+            if (auto const* s = std::get_if<std::string>(&uf_v->data)) {
+                auto norm = lower_ascii_str(trim_ws(*s));
+                if (!is_valid_udp_nat_behavior(norm)) {
+                    return std::unexpected("host.json inbound udp_filtering invalid: " + *s);
+                }
+                in.udp_filtering = std::move(norm);
+            } else if (!std::holds_alternative<std::monostate>(uf_v->data)) {
+                return std::unexpected("host.json inbound udp_filtering must be string or null");
             }
         }
         return in;
@@ -202,6 +221,8 @@ namespace desktop::host_detail {
             tun.strict_route = cfg.tun_strict_route;
             tun.route_exclude_private = cfg.tun_route_exclude_private;
             tun.route_exclude = cfg.tun_route_exclude;
+            tun.udp_mapping = cfg.tun_udp_mapping;
+            tun.udp_filtering = cfg.tun_udp_filtering;
             out.push_back(std::move(tun));
         }
         return out;

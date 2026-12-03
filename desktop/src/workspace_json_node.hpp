@@ -1,6 +1,8 @@
 // Workspace v2 JSON codec helpers for NodeConfig, OutboundItem, GroupItem, SubscriptionItem, and RawConfigItem.
 #pragma once
 
+#include "workspace_json_node_extra.hpp"
+
 namespace desktop::ws_codec {
     inline auto pairs_to_obj(std::vector<std::pair<std::string, std::string>> const& items) -> JsonValue {
         JsonObject obj;
@@ -36,6 +38,9 @@ namespace desktop::ws_codec {
         JsonObject tls{
             {"enabled", n.tls.enabled}, {"sni", n.tls.sni}, {"fingerprint", n.tls.fingerprint},
             {"key_exchange", n.tls.key_exchange}, {"ca_pem", n.tls.ca_pem},
+            {"alpn", json_from_string_vec(n.tls.alpn)},
+            {"client_cert_pem", n.tls.client_cert_pem},
+            {"client_key_pem", n.tls.client_key_pem},
             {"cert_sha256", json_from_string_vec(n.tls.cert_sha256)},
             {"reality_public_key", n.tls.reality_public_key}, {"reality_short_id", n.tls.reality_short_id},
             {"ech_mode", n.tls.ech_mode}, {"ech_config", n.tls.ech_config},
@@ -56,27 +61,12 @@ namespace desktop::ws_codec {
             {"enabled", n.multiplex.enabled}, {"protocol", n.multiplex.protocol},
             {"max_connections", n.multiplex.max_connections}, {"padding", n.multiplex.padding},
         };
-        JsonObject extra{
-            {"hy2_ports", n.extra.hy2_ports}, {"hy2_hop_interval_ms", n.extra.hy2_hop_interval_ms},
-            {"hy2_up_mbps", n.extra.hy2_up_mbps}, {"hy2_down_mbps", n.extra.hy2_down_mbps},
-            {"hy2_salamander_password", n.extra.hy2_salamander_password},
-            {"tuic_congestion_control", n.extra.tuic_congestion_control},
-            {"tuic_udp_over_stream", n.extra.tuic_udp_over_stream},
-            {"wg_peer_public_key", n.extra.wg_peer_public_key}, {"wg_preshared_key", n.extra.wg_preshared_key},
-            {"wg_local_addresses", json_from_string_vec(n.extra.wg_local_addresses)},
-            {"wg_reserved", n.extra.wg_reserved}, {"wg_mtu", n.extra.wg_mtu},
-            {"masque_mode", n.extra.masque_mode}, {"masque_path", n.extra.masque_path},
-            {"masque_local_addresses", json_from_string_vec(n.extra.masque_local_addresses)},
-            {"naive_protocol", n.extra.naive_protocol}, {"snell_version", n.extra.snell_version},
-            {"snell_obfs", n.extra.snell_obfs}, {"snell_obfs_host", n.extra.snell_obfs_host},
-            {"ssh_host_key_sha256", json_from_string_vec(n.extra.ssh_host_key_sha256)},
-        };
         return JsonValue(JsonObject{
             {"protocol", n.protocol}, {"server", n.server}, {"port", n.port},
             {"username", n.username}, {"password", n.password}, {"method", n.method},
             {"flow", n.flow}, {"packet_encoding", n.packet_encoding},
             {"tls", JsonValue(std::move(tls))}, {"transport", JsonValue(std::move(tr))},
-            {"multiplex", JsonValue(std::move(mux))}, {"extra", JsonValue(std::move(extra))},
+            {"multiplex", JsonValue(std::move(mux))}, {"extra", node_extra_to_json(n.extra)},
         });
     }
 
@@ -97,6 +87,9 @@ namespace desktop::ws_codec {
             n.tls.fingerprint = json_get_string(o, "fingerprint");
             n.tls.key_exchange = json_get_string(o, "key_exchange");
             n.tls.ca_pem = json_get_string(o, "ca_pem");
+            n.tls.alpn = json_get_string_vec(o, "alpn");
+            n.tls.client_cert_pem = json_get_string(o, "client_cert_pem");
+            n.tls.client_key_pem = json_get_string(o, "client_key_pem");
             n.tls.cert_sha256 = json_get_string_vec(o, "cert_sha256");
             n.tls.reality_public_key = json_get_string(o, "reality_public_key");
             n.tls.reality_short_id = json_get_string(o, "reality_short_id");
@@ -134,27 +127,7 @@ namespace desktop::ws_codec {
             n.multiplex.padding = json_get_bool(o, "padding", false);
         }
         if (auto const* ex = json_find(obj, "extra"); ex && ex->is_object()) {
-            auto const& o = std::get<JsonObject>(ex->data);
-            n.extra.hy2_ports = json_get_string(o, "hy2_ports");
-            n.extra.hy2_hop_interval_ms = json_get_i64(o, "hy2_hop_interval_ms", 0);
-            n.extra.hy2_up_mbps = json_get_i64(o, "hy2_up_mbps", 0);
-            n.extra.hy2_down_mbps = json_get_i64(o, "hy2_down_mbps", 0);
-            n.extra.hy2_salamander_password = json_get_string(o, "hy2_salamander_password");
-            n.extra.tuic_congestion_control = json_get_string(o, "tuic_congestion_control");
-            n.extra.tuic_udp_over_stream = json_get_bool(o, "tuic_udp_over_stream", false);
-            n.extra.wg_peer_public_key = json_get_string(o, "wg_peer_public_key");
-            n.extra.wg_preshared_key = json_get_string(o, "wg_preshared_key");
-            n.extra.wg_local_addresses = json_get_string_vec(o, "wg_local_addresses");
-            n.extra.wg_reserved = json_get_string(o, "wg_reserved");
-            n.extra.wg_mtu = json_get_i64(o, "wg_mtu", 1420);
-            n.extra.masque_mode = json_get_string(o, "masque_mode");
-            n.extra.masque_path = json_get_string(o, "masque_path");
-            n.extra.masque_local_addresses = json_get_string_vec(o, "masque_local_addresses");
-            n.extra.naive_protocol = json_get_string(o, "naive_protocol");
-            n.extra.snell_version = json_get_i64(o, "snell_version", 5);
-            n.extra.snell_obfs = json_get_string(o, "snell_obfs");
-            n.extra.snell_obfs_host = json_get_string(o, "snell_obfs_host");
-            n.extra.ssh_host_key_sha256 = json_get_string_vec(o, "ssh_host_key_sha256");
+            n.extra = node_extra_from_json(std::get<JsonObject>(ex->data));
         }
         return n;
     }

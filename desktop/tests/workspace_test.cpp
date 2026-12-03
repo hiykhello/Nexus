@@ -306,25 +306,32 @@ namespace {
             "inbounds": [
                 {"tag": "corp-mixed", "type": "mixed", "listen": "127.0.0.1:8888"},
                 {"tag": "lan-socks", "type": "socks5", "listen": "0.0.0.0:1080", "username": "bob", "password": "pw"},
-                {"tag": "tun-custom", "type": "tun", "interface_name": "utun9", "device_mode": "gvisor", "mtu": 1420, "inet4_address": "172.19.0.1/30", "endpoint_independent_nat": false}
+                {"tag": "tun-custom", "type": "tun", "interface_name": "utun9", "device_mode": "bridge", "mtu": 1420, "inet4_address": "172.19.0.1/30", "udp_mapping": "address-port-dependent", "udp_filtering": "address-dependent"}
             ]
         })";
         auto exp_host = desktop::desktop_host_from_json(explicit_host_json);
         expect(exp_host.has_value() && exp_host->inbounds.size() == 3 &&
                exp_host->inbounds[0].tag == "corp-mixed" && exp_host->inbounds[0].enabled &&
                exp_host->inbounds[1].username == "bob" && exp_host->inbounds[1].password == "pw" &&
-               exp_host->inbounds[2].device_mode == "gvisor" && exp_host->inbounds[2].mtu == 1420 &&
-               exp_host->inbounds[2].endpoint_independent_nat == std::optional<bool>{false},
-            "desktop_host_from_json decodes explicit Core-valid inbounds[] with omitted optional defaults");
+               exp_host->inbounds[2].device_mode == "bridge" && exp_host->inbounds[2].mtu == 1420 &&
+               exp_host->inbounds[2].udp_mapping == "address-port-dependent" &&
+               exp_host->inbounds[2].udp_filtering == "address-dependent",
+            "desktop_host_from_json decodes explicit Core-valid inbounds[] with udp_mapping/udp_filtering");
         expect(desktop::select_canonical_inbound_tag(*exp_host) == "corp-mixed",
             "select_canonical_inbound_tag respects explicit inbound tags");
         auto exp_rt = desktop::desktop_host_from_json(desktop::desktop_host_to_json(*exp_host));
         expect(exp_rt.has_value() && exp_rt->inbounds.size() == 3 && exp_rt->inbounds[0].tag == "corp-mixed" &&
-               exp_rt->inbounds[2].device_mode == "gvisor" && exp_rt->inbounds[2].endpoint_independent_nat == std::optional<bool>{false},
+               exp_rt->inbounds[2].device_mode == "bridge" && exp_rt->inbounds[2].udp_mapping == "address-port-dependent" &&
+               exp_rt->inbounds[2].udp_filtering == "address-dependent",
             "desktop_host_to_json preserves explicit inbounds[] across round-trip");
         auto exp_core = desktop::desktop_host_to_core_json(*exp_host);
-        expect(exp_core.contains("\"corp-mixed\"") && exp_core.contains("\"lan-socks\"") && exp_core.contains("\"gvisor\""),
-            "desktop_host_to_core_json preserves explicit inbounds[] verbatim");
+        expect(exp_core.contains("\"corp-mixed\"") && exp_core.contains("\"lan-socks\"") &&
+               exp_core.contains("\"bridge\"") && exp_core.contains("\"udp_mapping\"") &&
+               !exp_core.contains("endpoint_independent_nat"),
+            "desktop_host_to_core_json preserves modern TUN schema with zero legacy NAT fields");
+        expect(!desktop::desktop_host_from_json(
+                   R"({"schema_version":2,"platform":"desktop-linux","inbounds":[{"tag":"t","type":"tun","udp_mapping":"bad-mode"}]})").has_value(),
+            "desktop_host_from_json rejects invalid udp_mapping value");
         expect(!desktop::desktop_host_from_json(
                    R"({"schema_version":2,"platform":"desktop-linux","inbounds":[{"tag":"t","type":"tun","mtu":-1}]})").has_value(),
             "desktop_host_from_json rejects negative inbound mtu");
@@ -444,6 +451,25 @@ namespace {
         expect(built_wg.has_value() && built_wg->node.protocol == "wireguard" &&
                built_wg->node.extra.wg_local_addresses.size() == 2 && built_wg->node.extra.wg_mtu == 1420,
             "WireGuard form builder works cleanly");
+
+        desktop_ui_helpers::OutboundFormDraft sn6{};
+        sn6.proto = "snell"; sn6.tag = "JP-Snell6"; sn6.host = "sn6.example.net"; sn6.port = "6160";
+        sn6.secret = "psk6"; sn6.snell_ver = 6; sn6.snell_mode = "unshaped"; sn6.snell_userkey = "ukey";
+        auto b_sn6 = desktop_ui_helpers::build_outbound_from_form(sn6, ids, 3);
+        expect(b_sn6 && b_sn6->node.extra.snell_version == 6 && b_sn6->node.extra.snell_mode == "unshaped" && b_sn6->node.extra.snell_userkey == "ukey", "Snell v6 builder");
+        desktop_ui_helpers::OutboundFormDraft ts{};
+        ts.proto = "tailscale"; ts.tag = "Corp-TS"; ts.ts_auth_key = "tskey-auth-123"; ts.ts_hostname = "dev-box"; ts.ts_accept_routes = true; ts.endpoint_system = true; ts.endpoint_interface_name = "ts0";
+        auto b_ts = desktop_ui_helpers::build_outbound_from_form(ts, ids, 4);
+        expect(b_ts && b_ts->node.protocol == "tailscale" && b_ts->node.extra.ts_accept_routes && b_ts->node.extra.endpoint_interface_name == "ts0", "Tailscale builder");
+        desktop_ui_helpers::OutboundFormDraft ovpn{};
+        ovpn.proto = "openvpn-client"; ovpn.tag = "EU-OVPN"; ovpn.host = "vpn.example.net"; ovpn.port = "1194"; ovpn.ovpn_transport = "tcp"; ovpn.ovpn_cipher = "AES-256-GCM"; ovpn.ovpn_tls_auth_mode = "tls-crypt";
+        auto b_ovpn = desktop_ui_helpers::build_outbound_from_form(ovpn, ids, 5);
+        expect(b_ovpn && b_ovpn->node.protocol == "openvpn-client" && b_ovpn->node.extra.ovpn_transport == "tcp" && b_ovpn->node.extra.ovpn_tls_auth_mode == "tls-crypt", "OpenVPN builder");
+        auto ovpn_argv = desktop::build_convert_ovpn_argv("/usr/bin/nexus", "/tmp/a.ovpn", "/tmp/sec");
+        expect(ovpn_argv.size() == 8 && ovpn_argv[1] == "convert-config" && ovpn_argv[3] == "ovpn" && ovpn_argv[4] == "--emit-nodes-json", "convert-config ovpn argv");
+        auto parsed_ovpn = desktop::parse_convert_ovpn_nodes_json(
+            R"({"nodes":[{"tag":"corp-vpn","protocol":"openvpn-client","host":"vpn.example.net","port":1194,"secret_files":["/tmp/sec/ca.pem"],"kdl":"endpoint \"corp-vpn\" type=\"openvpn-client\" {}"}]})");
+        expect(parsed_ovpn.ok && parsed_ovpn.nodes.size() == 1 && parsed_ovpn.nodes[0].protocol == "openvpn-client" && parsed_ovpn.nodes[0].kdl.contains("endpoint "), "parse ovpn JSON");
 
         auto sub_lines = desktop_ui_helpers::decode_subscription_lines("dmxlc3M6Ly9hQGIuY29tOjQ0MwpoeTI6Ly9jQGQubmV0OjQ0Mw==");
         expect(sub_lines.size() == 2 && sub_lines[0] == "vless://a@b.com:443", "base64 subscription decode works");

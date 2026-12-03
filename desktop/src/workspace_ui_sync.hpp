@@ -136,11 +136,18 @@ namespace desktop_ui_helpers {
     }
 
     inline auto upper_proto_badge(desktop::OutboundItem const& ob) -> std::string {
-        if (ob.kind == "custom_kdl") return "OUT";
         auto pr = ob.node.protocol;
+        if (ob.kind == "custom_kdl" && pr.empty()) return "OUT";
         if (pr == "hysteria2") return "HY2";
         if (pr == "shadowsocks") return "SS";
+        if (pr == "shadowtls") return "STLS";
         if (pr == "wireguard") return "WG";
+        if (pr == "tailscale") return "TS";
+        if (pr == "openvpn-client" || pr == "openvpn") return "OVPN";
+        if (pr == "openconnect") return "OC";
+        if (pr == "masque-client") return "MASQUE";
+        if (pr == "snell" && ob.node.extra.snell_version == 6) return "SNELL6";
+        if (pr == "snell" && ob.node.extra.snell_version == 4) return "SNELL4";
         for (char& c : pr) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         return pr.empty() ? "NODE" : pr;
     }
@@ -278,7 +285,9 @@ namespace desktop_ui_helpers {
             bool const is_manual = (eff_sub == "manual" || !sub_names.contains(eff_sub));
             if (is_manual) ++manual_count;
             std::string badge = upper_proto_badge(ob);
-            std::string endpoint = ob.kind != "custom_kdl" ? std::format("{}:{}", ob.node.server, ob.node.port) : "custom";
+            std::string endpoint = !ob.node.server.empty() ? std::format("{}:{}", ob.node.server, ob.node.port)
+                : (ob.node.protocol == "tailscale" ? (!ob.node.extra.ts_hostname.empty() ? ob.node.extra.ts_hostname : "tailscale")
+                : (ob.kind == "custom_kdl" ? "custom" : ""));
             std::string det_name = ob.detour_target.empty() ? std::string{} : desktop::resolve_display_name(ctx.doc, ob.detour_target, en);
             bool const det_broken = ob.detour_broken || (!ob.detour_target.empty() && !desktop::find_outbound(ctx.doc, ob.detour_target) && !desktop::find_group(ctx.doc, ob.detour_target));
             auto sub_it = sub_names.find(eff_sub);
@@ -393,7 +402,7 @@ namespace desktop_ui_helpers {
             asset_rows.push_back({
                 slint::SharedString(a.tag), slint::SharedString(a.source_type), slint::SharedString(a.format),
                 slint::SharedString(a.source_type == "remote" ? a.url : a.path),
-                slint::SharedString(a.download_detour), static_cast<int>(a.update_interval_ms / 60000),
+                slint::SharedString(a.http_client), static_cast<int>(a.update_interval_ms / 60000),
             });
         }
         ws.set_rule_sets(std::make_shared<slint::VectorModel<nexus_ui::WorkspaceRuleSetRow>>(std::move(asset_rows)));
@@ -442,6 +451,7 @@ namespace desktop_ui_helpers {
         ws.set_host_tun_auto_route(ctx.host.tun_auto_route); ws.set_host_tun_strict_route(ctx.host.tun_strict_route);
         ws.set_host_tun_exclude_private(ctx.host.tun_route_exclude_private);
         ws.set_host_tun_exclude_cidr(slint::SharedString(join_csv(ctx.host.tun_route_exclude)));
+        ws.set_host_tun_udp_mapping(slint::SharedString(ctx.host.tun_udp_mapping.empty() ? "address-port-dependent" : ctx.host.tun_udp_mapping));
         ws.set_host_auto_detect_interface(ctx.host.auto_detect_interface); ws.set_host_find_process(ctx.host.find_process);
         ws.set_host_bind_iface(slint::SharedString(ctx.host.bind_interface));
         ws.set_host_workers(slint::SharedString(std::to_string(ctx.host.workers)));

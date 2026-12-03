@@ -428,6 +428,17 @@ namespace {
         auto ex_cjk = desktop_ui_helpers::parse_explain_summary("香港高速专线节点规则匹配演示超长文本测试截断逻辑验证");
         expect(ex_cjk.rule.size() <= 48 && ex_cjk.rule.size() % 3 == 0,
             "parse_explain_summary truncates CJK fallback lines at valid UTF-8 boundaries");
+
+        // 6. L3 endpoint classifier & .ovpn text detector
+        expect(desktop::is_l3_endpoint_protocol("wireguard") && desktop::is_l3_endpoint_protocol("tailscale") &&
+               desktop::is_l3_endpoint_protocol("openvpn-client") && desktop::is_l3_endpoint_protocol("openconnect") &&
+               desktop::is_l3_endpoint_protocol("masque-client") && !desktop::is_l3_endpoint_protocol("snell") &&
+               !desktop::is_l3_endpoint_protocol("shadowtls") && !desktop::is_l3_endpoint_protocol("tor"),
+            "is_l3_endpoint_protocol classifies all 5 client L3 endpoints cleanly");
+        expect(desktop::looks_like_ovpn_config("client\ndev tun\nproto udp\nremote vpn.example.com 1194\n"),
+            "looks_like_ovpn_config detects OpenVPN profiles");
+        expect(!desktop::looks_like_ovpn_config("vless://uuid@edge.example.com:443#JP"),
+            "looks_like_ovpn_config ignores share URIs");
     }
 }
 

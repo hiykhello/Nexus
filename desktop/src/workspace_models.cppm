@@ -13,6 +13,9 @@ export namespace desktop {
         std::string fingerprint;
         std::string key_exchange;
         std::string ca_pem;
+        std::vector<std::string> alpn;
+        std::string client_cert_pem;
+        std::string client_key_pem;
         std::vector<std::string> cert_sha256;
         std::string reality_public_key;
         std::string reality_short_id;
@@ -62,11 +65,57 @@ export namespace desktop {
         std::string masque_mode;
         std::string masque_path;
         std::vector<std::string> masque_local_addresses;
+        std::string masque_authority;
+        std::int64_t masque_version = 3;
+        std::string masque_remote_public_key;
+        std::vector<std::string> masque_advertise_routes;
+        std::int64_t masque_mtu = 0;
         std::string naive_protocol;
         std::int64_t snell_version = 5;
+        std::string snell_mode;
         std::string snell_obfs;
         std::string snell_obfs_host;
+        std::string snell_userkey;
+        bool shadowtls_strict_tls13 = true;
         std::vector<std::string> ssh_host_key_sha256;
+        // Shared L3 endpoint options
+        bool endpoint_system = false;
+        std::string endpoint_interface_name;
+        bool endpoint_on_demand = false;
+        // Tailscale L3 endpoint
+        std::string ts_control_url;
+        std::string ts_auth_key;
+        std::string ts_state_dir;
+        std::string ts_hostname;
+        bool ts_ephemeral = false;
+        bool ts_accept_routes = false;
+        std::string ts_exit_node;
+        bool ts_exit_node_allow_lan = false;
+        std::vector<std::string> ts_advertise_routes;
+        // OpenVPN client L3 endpoint
+        std::string ovpn_transport = "udp";
+        std::string ovpn_cipher;
+        std::vector<std::string> ovpn_data_ciphers;
+        std::string ovpn_tls_auth_mode;
+        std::string ovpn_static_key_pem;
+        std::optional<std::int64_t> ovpn_key_direction;
+        bool ovpn_tls_auth_sha1 = false;
+        std::int64_t ovpn_mtu = 0;
+        std::int64_t ovpn_mss_fix = 0;
+        bool ovpn_route_no_pull = false;
+        std::int64_t ovpn_reneg_sec = 0;
+        std::int64_t ovpn_keepalive_s = 0;
+        std::int64_t ovpn_keepalive_timeout_s = 0;
+        std::int64_t ovpn_explicit_exit_notify = 0;
+        std::vector<std::string> ovpn_remotes;
+        // OpenConnect L3 endpoint
+        std::string oc_group;
+        std::string oc_cookie;
+        std::string oc_token_mode;
+        std::string oc_token_secret;
+        bool oc_dtls = true;
+        std::string oc_user_agent;
+        std::int64_t oc_mtu = 0;
     };
 
     struct NodeConfig {
@@ -232,7 +281,7 @@ export namespace desktop {
         std::string path;
         std::string url;
         std::string sha256;
-        std::string download_detour;
+        std::string http_client;
         std::string source_subscription_id;
         std::int64_t update_interval_ms = 3600000;
     };

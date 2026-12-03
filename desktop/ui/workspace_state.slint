@@ -1,4 +1,4 @@
-import { OutboundNodeDraft, PickerChoiceItem, PolicyGroupDraft } from "types.slint";
+import { EndpointDraft, OutboundNodeDraft, PickerChoiceItem, PolicyGroupDraft } from "types.slint";
 
 export struct WorkspaceProfileRow {
     id: string,
@@ -75,7 +75,7 @@ export struct WorkspaceRuleSetRow {
     source-type: string,
     format: string,
     locator: string,
-    download-detour: string,
+    http-client: string,
     update-min: int,
 }
 
@@ -98,9 +98,12 @@ export global WorkspaceState {
     in-out property <string> outbound-search: "";
     in-out property <string> outbound-sort: "default"; // "default" | "latency" | "name"
 
-    // Unified Outbound / Group Editor Modal (strictly KDL-unaware in normal flow)
-    in-out property <string> editor-kind: "outbound"; // "outbound" | "group"
+    // Unified Outbound / Group / OVPN Editor Modal (strictly KDL-unaware in normal flow)
+    in-out property <string> editor-kind: "outbound"; // "outbound" | "group" | "ovpn"
     in-out property <int> editor-revision: 0;
+    in-out property <string> ovpn-import-path: "";
+    in-out property <string> ovpn-import-text: "";
+    in property <bool> ovpn-importing: false;
     in-out property <OutboundNodeDraft> editor-node-draft: {
         edit-id: "", sub-id: "manual", proto: "vless", tag: "", host: "", port: "443",
         secret: "", uuid-str: "", username: "", flow: "xtls-rprx-vision", packet-encoding: "xudp",
@@ -116,6 +119,20 @@ export global WorkspaceState {
         transport: "tcp", transport-path: "/", transport-host: "", xhttp-mode: "auto",
         ws-max-early-data: "", ws-early-data-header: "", grpc-permit-without-stream: false,
         mux-enabled: false, mux-proto: "smux-v2", mux-max-conns: "4", mux-padding: false,
+        ep: {
+            snell-mode: "default", snell-userkey: "", shadowtls-strict-tls13: true,
+            endpoint-system: false, endpoint-interface-name: "", endpoint-on-demand: false,
+            ts-control-url: "", ts-auth-key: "", ts-state-dir: "", ts-hostname: "",
+            ts-ephemeral: false, ts-accept-routes: false, ts-exit-node: "",
+            ts-exit-node-allow-lan: false, ts-advertise-routes: "",
+            ovpn-transport: "udp", ovpn-cipher: "", ovpn-tls-auth-mode: "none",
+            ovpn-key-direction: "", ovpn-mtu: "", ovpn-mss-fix: "",
+            ovpn-route-no-pull: false, ovpn-static-key-pem: "",
+            oc-group: "", oc-cookie: "", oc-token-mode: "", oc-token-secret: "",
+            oc-dtls: true, oc-mtu: "",
+            masque-authority: "", masque-version: "3", masque-remote-public-key: "",
+            masque-advertise-routes: "", masque-mtu: "",
+        },
     };
     in-out property <PolicyGroupDraft> editor-group-draft: {
         edit-id: "", remarks: "", strategy: "url-test", member-ids-csv: "", member-summary: "",
@@ -222,6 +239,7 @@ export global WorkspaceState {
     in-out property <bool> host-tun-strict-route: false;
     in-out property <bool> host-tun-exclude-private: true;
     in-out property <string> host-tun-exclude-cidr: "";
+    in-out property <string> host-tun-udp-mapping: "address-port-dependent";
     in-out property <bool> host-auto-detect-interface: true;
     in-out property <bool> host-find-process: true;
     in-out property <string> host-bind-iface: "";
@@ -272,6 +290,9 @@ export global WorkspaceState {
     callback delete-outbound(string);
     callback export-outbound-share(string);
     callback import-clipboard-uris();
+    callback request-import-ovpn();
+    callback import-ovpn-text(string);
+    callback import-ovpn-file(string);
     callback request-new-outbound();
     callback request-edit-outbound(string);
     callback request-new-group();

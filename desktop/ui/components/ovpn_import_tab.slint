@@ -1,0 +1,90 @@
+import { TextEdit } from "std-widgets.slint";
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme.slint";
+import { WorkspaceState } from "../workspace_state.slint";
+import { NexusInput } from "nexus_primitives.slint";
+import { NexusButton } from "nexus_buttons.slint";
+
+export component OvpnImportTab inherits VerticalLayout {
+    in property <string> status-text: "";
+    in property <bool> status-ok: true;
+
+    vertical-stretch: 0;
+    alignment: start;
+    spacing: Theme.space-md;
+
+    Text {
+        text: I18n.t("通过 Core 导入 OpenVPN (.ovpn)", "Import OpenVPN (.ovpn) via Core");
+        font-size: 13px;
+        font-weight: 700;
+        color: Theme.text-primary;
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        Text { width: 68px; text: I18n.t("文件路径", "File Path"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+        NexusInput {
+            horizontal-stretch: 1;
+            mono: true;
+            text <=> WorkspaceState.ovpn-import-path;
+            placeholder-text: "/path/to/profile.ovpn";
+        }
+        NexusButton {
+            btn-height: 32px;
+            primary: WorkspaceState.ovpn-import-path != "";
+            enabled: !WorkspaceState.ovpn-importing && WorkspaceState.ovpn-import-path != "";
+            label: WorkspaceState.ovpn-importing ? I18n.t("导入中…", "Importing…") : I18n.t("导入文件", "Import File");
+            clicked => { WorkspaceState.import-ovpn-file(WorkspaceState.ovpn-import-path); }
+        }
+    }
+
+    Rectangle { height: 1px; background: Theme.hairline-subtle; }
+
+    Text {
+        text: I18n.t("或直接粘贴 .ovpn 配置文本", "Or paste .ovpn profile text");
+        font-size: 12px;
+        color: Theme.text-secondary;
+    }
+
+    Rectangle {
+        height: 220px;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.card-border;
+        background: Theme.well-bg;
+        clip: true;
+
+        TextEdit {
+            width: 100%;
+            height: 100%;
+            text <=> WorkspaceState.ovpn-import-text;
+            font-size: 12px;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        if root.status-text != "" : Text {
+            horizontal-stretch: 1;
+            text: root.status-text;
+            font-size: 12px;
+            color: root.status-ok ? Theme.text-secondary : Theme.error-fg;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.status-text == "" : Rectangle { horizontal-stretch: 1; }
+        NexusButton {
+            btn-height: 30px;
+            enabled: !WorkspaceState.ovpn-importing;
+            label: I18n.t("剪贴板导入", "From Clipboard");
+            clicked => { WorkspaceState.import-clipboard-uris(); }
+        }
+        NexusButton {
+            btn-height: 30px;
+            primary: true;
+            enabled: !WorkspaceState.ovpn-importing && WorkspaceState.ovpn-import-text != "";
+            label: WorkspaceState.ovpn-importing ? I18n.t("导入中…", "Importing…") : I18n.t("导入配置", "Import Text");
+            clicked => { WorkspaceState.import-ovpn-text(WorkspaceState.ovpn-import-text); }
+        }
+    }
+}

@@ -227,4 +227,40 @@ namespace desktop {
         }
         return cmd;
     }
+
+    auto is_l3_endpoint_protocol(std::string_view protocol) noexcept -> bool {
+        auto p = to_lower_ascii(trim_ascii_ws(protocol));
+        return p == "wireguard" || p == "wg" || p == "tailscale" ||
+               p == "openvpn-client" || p == "openvpn" || p == "openconnect" ||
+               p == "masque-client";
+    }
+
+    auto looks_like_ovpn_config(std::string_view text) noexcept -> bool {
+        auto sv = trim_ascii_ws(text);
+        if (sv.empty()) return false;
+        int signals = 0;
+        bool has_remote = false;
+        while (!sv.empty()) {
+            auto nl = sv.find('\n');
+            auto line = trim_ascii_ws(nl == std::string_view::npos ? sv : sv.substr(0, nl));
+            sv = (nl == std::string_view::npos) ? std::string_view{} : sv.substr(nl + 1);
+            if (line.empty() || line.front() == '#' || line.front() == ';') continue;
+            auto low = to_lower_ascii(line.substr(0, std::min<std::size_t>(line.size(), 32)));
+            if (low == "client" || low.starts_with("dev tun") || low.starts_with("dev tap") ||
+                low.starts_with("proto udp") || low.starts_with("proto tcp") ||
+                low.starts_with("<ca>") || low.starts_with("<cert>") || low.starts_with("<key>") ||
+                low.starts_with("<tls-auth>") || low.starts_with("<tls-crypt>") ||
+                low.starts_with("<tls-crypt-v2>") || low.starts_with("nobind") ||
+                low.starts_with("resolv-retry") || low.starts_with("auth-user-pass") ||
+                low.starts_with("cipher ") || low.starts_with("data-ciphers ")) {
+                ++signals;
+            } else if (low.starts_with("remote ")) {
+                has_remote = true;
+                ++signals;
+            }
+            if (has_remote && signals >= 2) return true;
+            if (signals >= 3) return true;
+        }
+        return false;
+    }
 }

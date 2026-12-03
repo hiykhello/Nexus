@@ -100,6 +100,18 @@ namespace {
 
         auto snell = desktop::parse_share_link("snell://pskvalue@sn.example.com:6160?version=5&obfs=http&obfs-host=bing.com#Snell5");
         expect(snell.has_value() && snell->snell_version == 5 && snell->obfs == "http", "parse snell v5 share link");
+        auto snell6 = desktop::parse_share_link("snell://psk6@sn6.example.com:6160?version=6&mode=unshaped&userkey=uk123#Snell6");
+        expect(snell6.has_value() && snell6->snell_version == 6 && snell6->snell_mode == "unshaped" && snell6->snell_userkey == "uk123",
+            "parse snell v6 share link with mode and userkey");
+        auto snell4_tls = desktop::parse_share_link("snell://psk4@sn4.example.com:6160?version=4&obfs-mode=tls&obfs-host=cdn.example.com#Snell4");
+        expect(snell4_tls.has_value() && snell4_tls->snell_version == 4 && snell4_tls->obfs == "tls" && snell4_tls->obfs_host == "cdn.example.com",
+            "parse snell v4 tls obfs share link");
+        auto stls = desktop::parse_share_link("shadowtls://secretpw@st.example.com:443?sni=www.bing.com&strict-tls13=0#STLS");
+        expect(stls.has_value() && stls->scheme == desktop::OutboundScheme::shadowtls && stls->secret == "secretpw" && !stls->strict_tls13,
+            "parse shadowtls share link");
+        auto tor = desktop::parse_share_link("tor://127.0.0.1:9050#TorExit");
+        expect(tor.has_value() && tor->scheme == desktop::OutboundScheme::tor && tor->host == "127.0.0.1" && tor->port == 9050,
+            "parse tor share link");
 
         auto ss = desktop::parse_share_link("ss://MjAyMi1ibGFrZTMtYWVzLTEyOC1nY206c2VjcmV0a2V5@[2001:db8::1]:8443#JP_SS");
         expect(ss.has_value() && ss->method == "2022-blake3-aes-128-gcm" && ss->secret == "secretkey" && ss->host == "2001:db8::1",

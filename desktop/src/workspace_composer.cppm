@@ -97,6 +97,36 @@ export namespace desktop {
         std::int64_t now_ms = 0,
         std::filesystem::path const& out_workspace_file = {}) -> std::vector<std::string>;
 
+    struct OvpnConvertedNode {
+        std::string tag;
+        std::string protocol = "openvpn-client";
+        std::string host;
+        std::int64_t port = 1194;
+        std::vector<std::string> secret_files;
+        std::string kdl;
+        std::optional<NodeConfig> node;
+    };
+
+    struct OvpnConvertResult {
+        bool ok = false;
+        std::vector<OvpnConvertedNode> nodes;
+        std::vector<std::string> warnings;
+        std::vector<std::string> errors;
+    };
+
+    [[nodiscard]] auto build_convert_ovpn_argv(
+        std::filesystem::path const& core_binary,
+        std::filesystem::path const& ovpn_file,
+        std::filesystem::path const& secrets_dir,
+        bool emit_nodes_json = true) -> std::vector<std::string>;
+
+    [[nodiscard]] auto parse_convert_ovpn_nodes_json(std::string_view json_text) -> OvpnConvertResult;
+
+    [[nodiscard]] auto convert_ovpn_via_core(
+        std::filesystem::path const& core_binary,
+        std::filesystem::path const& ovpn_file,
+        std::filesystem::path const& secrets_dir) -> OvpnConvertResult;
+
     [[nodiscard]] auto refresh_subscription_via_core(
         std::filesystem::path const& core_binary,
         std::filesystem::path const& workspace_file,

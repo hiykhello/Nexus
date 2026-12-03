@@ -215,6 +215,12 @@ export component WorkspaceHostPortableView inherits VerticalLayout {
                                 spacing: 8px;
                                 Text { width: 72px; text: I18n.t("排除网段", "Exclude"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
                                 NexusInput { horizontal-stretch: 1; mono: true; text <=> WorkspaceState.host-tun-exclude-cidr; placeholder-text: "10.0.0.0/8, 192.168.0.0/16"; }
+                                Text { text: "UDP NAT"; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+                                NexusSelect {
+                                    width: 176px;
+                                    options: ["address-port-dependent", "address-dependent", "endpoint-independent"];
+                                    current-value <=> WorkspaceState.host-tun-udp-mapping;
+                                }
                             }
                         }
                     }

@@ -1,6 +1,6 @@
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
-import { OutboundNodeDraft } from "../types.slint";
+import { EndpointDraft, OutboundNodeDraft } from "../types.slint";
 import { WorkspaceState } from "../workspace_state.slint";
 import { NexusInput } from "nexus_primitives.slint";
 import { NexusChip } from "nexus_buttons.slint";
@@ -218,6 +218,7 @@ export component OutboundEditorTab inherits VerticalLayout {
     in-out property <string> mux-proto: WorkspaceState.editor-node-draft.mux-proto;
     in-out property <string> mux-max-conns: WorkspaceState.editor-node-draft.mux-max-conns;
     in-out property <bool> mux-padding: WorkspaceState.editor-node-draft.mux-padding;
+    in-out property <EndpointDraft> ep: WorkspaceState.editor-node-draft.ep;
     in-out property <bool> advanced-open: false;
 
     function load-from-state() {
@@ -243,15 +244,18 @@ export component OutboundEditorTab inherits VerticalLayout {
         root.grpc-permit-without-stream = d.grpc-permit-without-stream;
         root.mux-enabled = d.mux-enabled; root.mux-proto = d.mux-proto;
         root.mux-max-conns = d.mux-max-conns; root.mux-padding = d.mux-padding;
+        root.ep = d.ep;
     }
 
     changed observed-rev => { root.load-from-state(); }
 
     property <bool> two-col: root.container-width >= 680px;
-    property <bool> has-tls: root.proto != "shadowsocks" && root.proto != "snell" && root.proto != "ssh" && root.proto != "wireguard" && root.proto != "socks5";
+    property <bool> has-tls:
+        root.proto != "shadowsocks" && root.proto != "snell" && root.proto != "ssh" &&
+        root.proto != "wireguard" && root.proto != "socks5" && root.proto != "tor" && root.proto != "tailscale";
     property <bool> has-transport: root.proto == "vless" || root.proto == "trojan" || root.proto == "anytls";
     property <bool> can-mux: root.has-transport || root.proto == "shadowsocks" || root.proto == "snell" || root.proto == "socks5";
-    property <bool> can-tls-frag: root.has-tls && root.proto != "hysteria2" && root.proto != "tuic" && root.proto != "masque";
+    property <bool> can-tls-frag: root.has-tls && root.proto != "hysteria2" && root.proto != "tuic" && root.proto != "masque" && root.proto != "masque-client";
 
     pure function current-draft() -> OutboundNodeDraft {
         {
@@ -274,6 +278,7 @@ export component OutboundEditorTab inherits VerticalLayout {
             grpc-permit-without-stream: root.grpc-permit-without-stream,
             mux-enabled: root.mux-enabled, mux-proto: root.mux-proto,
             mux-max-conns: root.mux-max-conns, mux-padding: root.mux-padding,
+            ep: root.ep,
         }
     }
 
@@ -298,6 +303,7 @@ export component OutboundEditorTab inherits VerticalLayout {
             wg-peer-pbk <=> root.wg-peer-pbk; wg-psk <=> root.wg-psk; wg-local-cidr <=> root.wg-local-cidr;
             wg-reserved <=> root.wg-reserved; wg-mtu <=> root.wg-mtu;
             masque-mode <=> root.masque-mode; masque-path <=> root.masque-path; masque-local-cidr <=> root.masque-local-cidr;
+            ep <=> root.ep;
             choose-detour => {
                 WorkspaceState.editor-node-draft = root.current-draft();
                 WorkspaceState.open-picker("outbound-detour");

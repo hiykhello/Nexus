@@ -1,10 +1,12 @@
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme.slint";
+import { EndpointDraft } from "../types.slint";
 import { WorkspaceState } from "../workspace_state.slint";
 import { NexusInput } from "nexus_primitives.slint";
 import { NexusButton, NexusChip } from "nexus_buttons.slint";
 import { NexusSwitch } from "nexus_controls.slint";
 import { NexusSelect } from "nexus_select.slint";
+import { OutboundEndpointFields } from "outbound_endpoint_fields.slint";
 
 export component OutboundProtoCard inherits VerticalLayout {
     in-out property <string> proto: "vless";
@@ -40,6 +42,7 @@ export component OutboundProtoCard inherits VerticalLayout {
     in-out property <string> masque-mode: "connect-udp";
     in-out property <string> masque-path: "";
     in-out property <string> masque-local-cidr: "";
+    in-out property <EndpointDraft> ep;
 
     callback choose-detour();
 
@@ -52,17 +55,23 @@ export component OutboundProtoCard inherits VerticalLayout {
         spacing: 5px;
         NexusChip { chip-height: 26px; label: "VLESS"; active: root.proto == "vless"; clicked => { root.proto = "vless"; } }
         NexusChip { chip-height: 26px; label: "Trojan"; active: root.proto == "trojan"; clicked => { root.proto = "trojan"; } }
+        NexusChip { chip-height: 26px; label: "AnyTLS"; active: root.proto == "anytls"; clicked => { root.proto = "anytls"; } }
+        NexusChip { chip-height: 26px; label: "Shadowsocks"; active: root.proto == "shadowsocks"; clicked => { root.proto = "shadowsocks"; } }
         NexusChip { chip-height: 26px; label: "Hysteria2"; active: root.proto == "hysteria2"; clicked => { root.proto = "hysteria2"; } }
         NexusChip { chip-height: 26px; label: "TUIC"; active: root.proto == "tuic"; clicked => { root.proto = "tuic"; } }
-        NexusChip { chip-height: 26px; label: "WireGuard"; active: root.proto == "wireguard"; clicked => { root.proto = "wireguard"; if (root.port == "443") { root.port = "51820"; } } }
-        NexusChip { chip-height: 26px; label: "MASQUE"; active: root.proto == "masque"; clicked => { root.proto = "masque"; } }
-        NexusChip { chip-height: 26px; label: "Shadowsocks"; active: root.proto == "shadowsocks"; clicked => { root.proto = "shadowsocks"; } }
-        NexusChip { chip-height: 26px; label: "AnyTLS"; active: root.proto == "anytls"; clicked => { root.proto = "anytls"; } }
         NexusChip { chip-height: 26px; label: "Naive"; active: root.proto == "naive"; clicked => { root.proto = "naive"; } }
         NexusChip { chip-height: 26px; label: "Snell"; active: root.proto == "snell"; clicked => { root.proto = "snell"; } }
-        NexusChip { chip-height: 26px; label: "SSH"; active: root.proto == "ssh"; clicked => { root.proto = "ssh"; } }
+        NexusChip { chip-height: 26px; label: "ShadowTLS"; active: root.proto == "shadowtls"; clicked => { root.proto = "shadowtls"; } }
+        NexusChip { chip-height: 26px; label: "SSH"; active: root.proto == "ssh"; clicked => { root.proto = "ssh"; if (root.port == "443") { root.port = "22"; } } }
         NexusChip { chip-height: 26px; label: "SOCKS5"; active: root.proto == "socks5"; clicked => { root.proto = "socks5"; } }
         NexusChip { chip-height: 26px; label: "HTTP"; active: root.proto == "http-connect"; clicked => { root.proto = "http-connect"; } }
+        NexusChip { chip-height: 26px; label: "Tor"; active: root.proto == "tor"; clicked => { root.proto = "tor"; if (root.host == "" || root.host == "edge.example.net") { root.host = "127.0.0.1"; } if (root.port == "443") { root.port = "9050"; } } }
+        NexusChip { chip-height: 26px; label: "WireGuard"; active: root.proto == "wireguard"; clicked => { root.proto = "wireguard"; if (root.port == "443") { root.port = "51820"; } } }
+        NexusChip { chip-height: 26px; label: "Tailscale"; active: root.proto == "tailscale"; clicked => { root.proto = "tailscale"; } }
+        NexusChip { chip-height: 26px; label: "OpenVPN"; active: root.proto == "openvpn-client"; clicked => { root.proto = "openvpn-client"; if (root.port == "443") { root.port = "1194"; } } }
+        NexusChip { chip-height: 26px; label: "OpenConnect"; active: root.proto == "openconnect"; clicked => { root.proto = "openconnect"; } }
+        NexusChip { chip-height: 26px; label: "MASQUE IP"; active: root.proto == "masque-client"; clicked => { root.proto = "masque-client"; } }
+        NexusChip { chip-height: 26px; label: "MASQUE"; active: root.proto == "masque"; clicked => { root.proto = "masque"; } }
     }
 
     HorizontalLayout {
@@ -120,10 +129,18 @@ export component OutboundProtoCard inherits VerticalLayout {
         NexusSelect { width: 96px; options: ["xudp", "packetaddr", "none"]; current-value <=> root.packet-encoding; }
     }
 
-    if root.proto == "trojan" || root.proto == "anytls" : HorizontalLayout {
+    if root.proto == "trojan" || root.proto == "anytls" || root.proto == "shadowtls" : VerticalLayout {
         spacing: 6px;
-        Text { width: 62px; text: I18n.t("密码", "Password"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-        NexusInput { min-width: 96px; horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("输入节点密码", "Enter password"); }
+        HorizontalLayout {
+            spacing: 6px;
+            Text { width: 62px; text: I18n.t("密码", "Password"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            NexusInput { min-width: 96px; horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("输入节点密码", "Enter password"); }
+        }
+        if root.proto == "shadowtls" : HorizontalLayout {
+            spacing: 8px;
+            NexusSwitch { auto-toggle: false; text: "Strict TLS 1.3"; checked: root.ep.shadowtls-strict-tls13; toggled => { root.ep.shadowtls-strict-tls13 = !root.ep.shadowtls-strict-tls13; } }
+            Rectangle { horizontal-stretch: 1; }
+        }
     }
 
     if root.proto == "hysteria2" : VerticalLayout {
@@ -168,53 +185,19 @@ export component OutboundProtoCard inherits VerticalLayout {
         }
     }
 
-    if root.proto == "wireguard" : VerticalLayout {
-        spacing: 6px;
-        HorizontalLayout {
-            spacing: 6px;
-            Text { width: 62px; text: I18n.t("本机私钥", "PrivKey"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: "Base64 Private Key"; }
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            Text { width: 62px; text: I18n.t("对端公钥", "PeerKey"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; text <=> root.wg-peer-pbk; placeholder-text: "Base64 Peer Public Key"; }
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            Text { width: 62px; text: I18n.t("内网地址", "Local IP"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; text <=> root.wg-local-cidr; placeholder-text: "10.0.0.2/32, fd00::2/128"; }
-            Text { text: "MTU"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { width: 64px; mono: true; text <=> root.wg-mtu; placeholder-text: "1420"; }
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            Text { width: 62px; text: "PSK"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.wg-psk; placeholder-text: I18n.t("预共享密钥(可选)", "Optional PSK"); }
-            Text { text: "Reserved"; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { width: 84px; mono: true; text <=> root.wg-reserved; placeholder-text: "0,0,0"; }
-        }
-    }
-
-    if root.proto == "masque" : VerticalLayout {
-        spacing: 6px;
-        HorizontalLayout {
-            spacing: 6px;
-            Text { width: 62px; text: I18n.t("隧道模式", "Mode"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusSelect { width: 128px; options: ["connect-udp", "connect-ip"]; current-value <=> root.masque-mode; }
-            Text { text: I18n.t("令牌/密钥", "Auth"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("可选 Bearer / 密码", "Optional secret"); }
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            Text { width: 62px; text: "URI Path"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; text <=> root.masque-path; placeholder-text: "/.well-known/masque/udp/{host}/{port}/"; }
-        }
-        HorizontalLayout {
-            spacing: 6px;
-            Text { width: 62px; text: I18n.t("虚拟地址", "Local IP"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; text <=> root.masque-local-cidr; placeholder-text: I18n.t("connect-ip 时可选 CIDR", "Optional CIDR for connect-ip"); }
-        }
+    if root.proto == "wireguard" || root.proto == "tailscale" || root.proto == "openvpn-client" || root.proto == "openconnect" || root.proto == "masque" || root.proto == "masque-client" : OutboundEndpointFields {
+        proto: root.proto;
+        secret <=> root.secret;
+        username <=> root.username;
+        wg-peer-pbk <=> root.wg-peer-pbk;
+        wg-psk <=> root.wg-psk;
+        wg-local-cidr <=> root.wg-local-cidr;
+        wg-reserved <=> root.wg-reserved;
+        wg-mtu <=> root.wg-mtu;
+        masque-mode <=> root.masque-mode;
+        masque-path <=> root.masque-path;
+        masque-local-cidr <=> root.masque-local-cidr;
+        ep <=> root.ep;
     }
 
     if root.proto == "shadowsocks" : VerticalLayout {
@@ -224,14 +207,14 @@ export component OutboundProtoCard inherits VerticalLayout {
             Text { width: 62px; text: I18n.t("加密方式", "Cipher"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusSelect {
                 horizontal-stretch: 1;
-                options: ["2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305", "aes-256-gcm", "aes-128-gcm", "chacha20-ietf-poly1305"];
+                options: ["2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305"];
                 current-value <=> root.ss-method;
             }
         }
         HorizontalLayout {
             spacing: 6px;
             Text { width: 62px; text: I18n.t("密码/密钥", "Password"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-            NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("密码或 Base64 密钥", "Password or Base64 key"); }
+            NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: I18n.t("Base64 PSK 密钥", "Base64 PSK key"); }
         }
     }
 
@@ -242,16 +225,40 @@ export component OutboundProtoCard inherits VerticalLayout {
             Text { width: 62px; text: I18n.t("版本", "Ver"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusChip { chip-height: 26px; label: "v4"; active: root.snell-ver == 4; clicked => { root.snell-ver = 4; } }
             NexusChip { chip-height: 26px; label: "v5"; active: root.snell-ver == 5; clicked => { root.snell-ver = 5; } }
+            NexusChip { chip-height: 26px; label: "v6"; active: root.snell-ver == 6; clicked => { root.snell-ver = 6; } }
             Text { text: "PSK"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusInput { horizontal-stretch: 1; mono: true; password: true; text <=> root.secret; placeholder-text: "Pre-shared key"; }
         }
-        HorizontalLayout {
+        if root.snell-ver != 6 : HorizontalLayout {
             spacing: 6px;
             Text { width: 62px; text: I18n.t("混淆", "Obfs"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
             NexusChip { chip-height: 26px; label: "none"; active: root.snell-obfs == "none"; clicked => { root.snell-obfs = "none"; } }
             NexusChip { chip-height: 26px; label: "http"; active: root.snell-obfs == "http"; clicked => { root.snell-obfs = "http"; } }
-            if root.snell-obfs == "http" : NexusInput { horizontal-stretch: 1; mono: true; text <=> root.snell-obfs-host; placeholder-text: "obfs host"; }
+            NexusChip { chip-height: 26px; label: "tls"; active: root.snell-obfs == "tls"; clicked => { root.snell-obfs = "tls"; } }
+            if root.snell-obfs == "http" || root.snell-obfs == "tls" : NexusInput { horizontal-stretch: 1; mono: true; text <=> root.snell-obfs-host; placeholder-text: "obfs host"; }
             Rectangle { horizontal-stretch: 1; }
+        }
+        if root.snell-ver == 6 : HorizontalLayout {
+            spacing: 6px;
+            Text { width: 62px; text: I18n.t("模式", "Mode"); font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+            NexusSelect {
+                width: 118px;
+                options: ["default", "unshaped", "unsafe-raw"];
+                current-value: root.ep.snell-mode != "" ? root.ep.snell-mode : "default";
+                selected(v) => { root.ep.snell-mode = v; }
+            }
+            Text { text: "UserKey"; font-size: 11px; color: Theme.text-secondary; vertical-alignment: center; }
+            NexusInput { horizontal-stretch: 1; mono: true; password: true; text: root.ep.snell-userkey; placeholder-text: I18n.t("可选 v6 密钥", "Optional userkey"); edited(v) => { root.ep.snell-userkey = v; } }
+        }
+    }
+
+    if root.proto == "tor" : HorizontalLayout {
+        spacing: 6px;
+        Text { width: 62px; text: "Tor"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+        Text {
+            horizontal-stretch: 1;
+            text: I18n.t("本地 Tor SOCKS5 出口 (默认 127.0.0.1:9050)", "Local Tor SOCKS5 exit (default 127.0.0.1:9050)");
+            font-size: 11.5px; color: Theme.text-muted; vertical-alignment: center;
         }
     }
 
