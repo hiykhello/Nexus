@@ -20,10 +20,17 @@ data class HostInboundConfig(
     val strictRoute: Boolean = false,
     val routeExcludePrivate: Boolean = true,
     val routeExclude: List<String> = emptyList(),
-    val endpointIndependentNat: Boolean? = null,
+    val udpMapping: String = "",
+    val udpFiltering: String = "",
 )
 
 internal object AndroidHostInbounds {
+    private val VALID_UDP_NAT_BEHAVIORS = setOf(
+        "",
+        "endpoint-independent",
+        "address-dependent",
+        "address-port-dependent",
+    )
     fun isIpv6Loopback(rawHost: String): Boolean {
         val trimmed = rawHost.trim()
         val host = if (trimmed.startsWith('[') && trimmed.endsWith(']') && trimmed.length >= 2) {
@@ -216,7 +223,7 @@ internal object AndroidHostInbounds {
                         type = "tun",
                         enabled = true,
                         mtu = clampedMtu,
-                        endpointIndependentNat = false,
+                        udpMapping = "address-port-dependent",
                     ),
                 )
             }
@@ -326,7 +333,7 @@ internal object AndroidHostInbounds {
                     put("type", "tun")
                     put("enabled", true)
                     put("mtu", android.tunMtu.coerceIn(1280, 9000))
-                    put("endpoint_independent_nat", false)
+                    put("udp_mapping", "address-port-dependent")
                 },
             )
         }
@@ -360,7 +367,8 @@ internal object AndroidHostInbounds {
             if (inbound.routeExclude.isNotEmpty()) {
                 put("route_exclude", WorkspaceJsonCodec.toJsonStringArray(inbound.routeExclude))
             }
-            inbound.endpointIndependentNat?.let { put("endpoint_independent_nat", it) }
+            if (inbound.udpMapping.isNotEmpty()) put("udp_mapping", inbound.udpMapping)
+            if (inbound.udpFiltering.isNotEmpty()) put("udp_filtering", inbound.udpFiltering)
         } else {
             if (inbound.listen.isNotEmpty()) put("listen", inbound.listen)
             put("allow_lan", inbound.allowLan)
@@ -387,12 +395,23 @@ internal object AndroidHostInbounds {
             } else {
                 1500
             }
-            val eim = if (obj.has("endpoint_independent_nat") && !obj.isNull("endpoint_independent_nat")) {
-                val rawEim = obj.opt("endpoint_independent_nat")
-                require(rawEim is Boolean) { "host.json inbound endpoint_independent_nat must be boolean" }
-                rawEim
+            val udpMapping = if (obj.has("udp_mapping") && !obj.isNull("udp_mapping")) {
+                val raw = obj.opt("udp_mapping")
+                require(raw is String) { "host.json inbound udp_mapping must be string" }
+                val norm = raw.trim().lowercase()
+                require(norm in VALID_UDP_NAT_BEHAVIORS) { "host.json inbound udp_mapping invalid: $raw" }
+                norm
             } else {
-                null
+                ""
+            }
+            val udpFiltering = if (obj.has("udp_filtering") && !obj.isNull("udp_filtering")) {
+                val raw = obj.opt("udp_filtering")
+                require(raw is String) { "host.json inbound udp_filtering must be string" }
+                val norm = raw.trim().lowercase()
+                require(norm in VALID_UDP_NAT_BEHAVIORS) { "host.json inbound udp_filtering invalid: $raw" }
+                norm
+            } else {
+                ""
             }
             add(
                 HostInboundConfig(
@@ -412,7 +431,8 @@ internal object AndroidHostInbounds {
                     strictRoute = obj.optBoolean("strict_route", false),
                     routeExcludePrivate = obj.optBoolean("route_exclude_private", true),
                     routeExclude = WorkspaceJsonCodec.readStringList(obj.optJSONArray("route_exclude")),
-                    endpointIndependentNat = eim,
+                    udpMapping = udpMapping,
+                    udpFiltering = udpFiltering,
                 ),
             )
         }

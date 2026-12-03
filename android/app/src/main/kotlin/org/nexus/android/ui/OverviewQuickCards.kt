@@ -84,12 +84,23 @@ internal fun LatencyReadoutText(
     )
 }
 
-internal fun shortOutboundBadge(ob: WorkspaceOutbound): String = when (ob.kind) {
-    OutboundKind.CUSTOM_KDL -> "OUT"
-    OutboundKind.PROTOCOL -> when (val p = ob.node.protocol.lowercase()) {
+internal fun shortOutboundBadge(ob: WorkspaceOutbound): String {
+    val p = ob.node.protocol.lowercase()
+    if (ob.kind == OutboundKind.CUSTOM_KDL && p.isBlank()) return "OUT"
+    return when (p) {
         "hysteria2" -> "HY2"
         "shadowsocks" -> "SS"
+        "shadowtls" -> "STLS"
         "wireguard" -> "WG"
+        "tailscale" -> "TS"
+        "openvpn-client", "openvpn" -> "OVPN"
+        "openconnect" -> "OC"
+        "masque-client" -> "MASQUE"
+        "snell" -> when (ob.node.extra.snellVersion) {
+            6 -> "SNELL6"
+            4 -> "SNELL4"
+            else -> "SNELL"
+        }
         "http-connect", "http" -> "HTTP"
         "" -> "NODE"
         else -> p.uppercase()
@@ -97,8 +108,20 @@ internal fun shortOutboundBadge(ob: WorkspaceOutbound): String = when (ob.kind) 
 }
 
 internal fun formatNodeTransportSummary(n: NodeConfig): String = when (n.protocol.lowercase()) {
-    "wireguard" -> "wg · mtu ${n.extra.wgMtu.takeIf { it > 0 } ?: 1420}"
+    "wireguard" -> "l3 · mtu ${n.extra.wgMtu.takeIf { it > 0 } ?: 1420}"
+    "tailscale" -> buildString {
+        append("l3 · tailscale")
+        if (n.extra.tsExitNode.isNotBlank()) append(" · exit:${n.extra.tsExitNode}")
+    }
+    "openvpn-client", "openvpn" -> buildString {
+        append("l3 · ${n.extra.ovpnTransport.ifBlank { "udp" }}")
+        if (n.extra.ovpnCipher.isNotBlank()) append(" · ${n.extra.ovpnCipher}")
+    }
+    "openconnect" -> if (n.extra.ocDtls) "l3 · dtls+tls" else "l3 · tls"
+    "masque-client" -> "l3 · connect-ip"
     "masque" -> "h3 · ${n.extra.masqueMode.ifBlank { "connect-udp" }}"
+    "shadowtls" -> if (n.extra.shadowtlsStrictTls13) "tls1.3" else "tls"
+    "tor" -> "socks5 · onion"
     "hysteria2" -> buildString {
         append("quic+tls")
         if (n.extra.hy2Ports.isNotEmpty()) append(" · hop:${n.extra.hy2Ports}")
@@ -112,8 +135,10 @@ internal fun formatNodeTransportSummary(n: NodeConfig): String = when (n.protoco
         if (n.multiplex.enabled) append("+${n.multiplex.protocol.ifBlank { "mux" }}")
     }
     "snell" -> buildString {
-        append("v${n.extra.snellVersion.takeIf { it > 0 } ?: 4}")
-        if (n.extra.snellObfs.isNotEmpty() && n.extra.snellObfs != "none") append("+${n.extra.snellObfs}")
+        val ver = n.extra.snellVersion.takeIf { it > 0 } ?: 4
+        append("v$ver")
+        if (ver == 6 && n.extra.snellMode.isNotBlank()) append(" · ${n.extra.snellMode}")
+        else if (n.extra.snellObfs.isNotEmpty() && n.extra.snellObfs != "none") append("+${n.extra.snellObfs}")
     }
     else -> {
         val tr = n.transport.type.ifBlank { "tcp" }
@@ -130,9 +155,15 @@ internal fun formatNodeTransportSummary(n: NodeConfig): String = when (n.protoco
     }
 }
 
-internal fun shortOutboundEndpoint(ob: WorkspaceOutbound): String = when (ob.kind) {
-    OutboundKind.PROTOCOL -> "${ob.node.server}:${ob.node.port} · ${formatNodeTransportSummary(ob.node)}"
-    OutboundKind.CUSTOM_KDL -> "自定义出站"
+internal fun shortOutboundEndpoint(ob: WorkspaceOutbound): String {
+    if (ob.node.server.isNotBlank()) {
+        return "${ob.node.server}:${ob.node.port} · ${formatNodeTransportSummary(ob.node)}"
+    }
+    if (ob.node.protocol.equals("tailscale", ignoreCase = true)) {
+        val host = ob.node.extra.tsHostname.ifBlank { ob.node.extra.tsControlUrl.ifBlank { "tailscale" } }
+        return "$host · ${formatNodeTransportSummary(ob.node)}"
+    }
+    return if (ob.kind == OutboundKind.CUSTOM_KDL) "自定义出站" else formatNodeTransportSummary(ob.node)
 }
 
 @Composable

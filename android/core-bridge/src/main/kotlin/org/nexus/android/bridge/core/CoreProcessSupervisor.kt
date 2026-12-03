@@ -140,6 +140,21 @@ class CoreProcessSupervisor(
         timeoutSeconds = 15L,
     )
 
+    suspend fun convertOvpnConfig(
+        ovpnFile: File,
+        secretsDir: File,
+        emitNodesJson: Boolean = true,
+    ): CoreValidationResult = runCoreCommand(
+        args = buildList {
+            add("convert-config")
+            add("--from"); add("ovpn")
+            if (emitNodesJson) add("--emit-nodes-json")
+            add("--secrets-dir"); add(secretsDir.absolutePath)
+            add(ovpnFile.absolutePath)
+        },
+        timeoutSeconds = 15L,
+    )
+
     suspend fun explainRule(
         configFile: File,
         inbound: String,

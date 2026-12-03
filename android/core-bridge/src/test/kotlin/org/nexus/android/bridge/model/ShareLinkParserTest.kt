@@ -69,6 +69,26 @@ class ShareLinkParserTest {
         assertEquals("http", snell.obfs)
         assertEquals("bing.com", snell.obfsHost)
 
+        val snell6 = ShareLinkParser.parse(
+            "snell://psk6@sn6.example.com:6160?version=6&mode=unshaped&userkey=ukey123#Snell6"
+        ).getOrThrow()
+        assertEquals(OutboundScheme.SNELL, snell6.scheme)
+        assertEquals(6, snell6.snellVersion)
+        assertEquals("unshaped", snell6.snellMode)
+        assertEquals("ukey123", snell6.snellUserkey)
+
+        val shadowtls = ShareLinkParser.parse(
+            "shadowtls://stpass@st.example.com:443?sni=www.bing.com&strict-tls13=0#ShadowTLS"
+        ).getOrThrow()
+        assertEquals(OutboundScheme.SHADOWTLS, shadowtls.scheme)
+        assertEquals("stpass", shadowtls.secret)
+        assertFalse(shadowtls.strictTls13)
+
+        val tor = ShareLinkParser.parse("tor://127.0.0.1:9050#TorExit").getOrThrow()
+        assertEquals(OutboundScheme.TOR, tor.scheme)
+        assertEquals("127.0.0.1", tor.host)
+        assertEquals(9050, tor.port)
+
         val ssh = ShareLinkParser.parse(
             "ssh://alice:s3cr3t@bastion.example.com:2222?host-key-sha256=SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU&cipher=aes256-gcm@openssh.com#Bastion"
         ).getOrThrow()

@@ -77,6 +77,7 @@ internal fun ProfileEditorSheet(
     var nodeDraft by remember(editingOutbound) { mutableStateOf(editingOutbound?.node ?: NodeConfig()) }
     var detourTarget by remember(editingOutbound) { mutableStateOf(editingOutbound?.detourTarget ?: "") }
     var showDetourPicker by remember { mutableStateOf(false) }
+    var showOvpnImport by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
 
@@ -107,6 +108,9 @@ internal fun ProfileEditorSheet(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                 )
+                if (!isEdit) {
+                    EditorChoiceChip(".ovpn", selected = false) { showOvpnImport = true }
+                }
                 IconButton(onClick = { if (!saving) onDismiss() }) {
                     Icon(painterResource(R.drawable.ic_close), "关闭", Modifier.size(20.dp))
                 }
@@ -144,6 +148,7 @@ internal fun ProfileEditorSheet(
             NodeProtocolFields(
                 node = nodeDraft,
                 onChange = { nodeDraft = it; errorMsg = "" },
+                onRequestImportOvpn = { showOvpnImport = true },
             )
 
             if (errorMsg.isNotEmpty()) {
@@ -158,7 +163,24 @@ internal fun ProfileEditorSheet(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                 onClick = {
-                    if (nodeDraft.server.isBlank() || nodeDraft.port !in 1..65535) {
+                    val proto = nodeDraft.protocol.trim().lowercase()
+                    val normalizedNode = if (proto == "tor") {
+                        nodeDraft.copy(
+                            server = nodeDraft.server.ifBlank { "127.0.0.1" },
+                            port = if (nodeDraft.port in 1..65535) nodeDraft.port else 9050,
+                        )
+                    } else nodeDraft
+                    val isTailscale = proto == "tailscale"
+                    if (isTailscale) {
+                        val hasTsConfig = normalizedNode.extra.tsAuthKey.isNotBlank() ||
+                            normalizedNode.extra.tsControlUrl.isNotBlank() ||
+                            normalizedNode.extra.tsHostname.isNotBlank() ||
+                            normalizedNode.server.isNotBlank()
+                        if (!hasTsConfig) {
+                            errorMsg = "请填写 Tailscale Auth Key 或 Control URL"
+                            return@Button
+                        }
+                    } else if (normalizedNode.server.isBlank() || normalizedNode.port !in 1..65535) {
                         errorMsg = "地址或端口无效"
                         return@Button
                     }
@@ -169,14 +191,15 @@ internal fun ProfileEditorSheet(
                     }
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     saving = true
-                    val finalName = name.trim().ifEmpty { "${nodeDraft.protocol.uppercase()}-${nodeDraft.server}" }
+                    val fallbackHost = normalizedNode.server.ifBlank { normalizedNode.extra.tsHostname.ifBlank { proto } }
+                    val finalName = name.trim().ifEmpty { "${normalizedNode.protocol.uppercase()}-$fallbackHost" }
                     val built = WorkspaceOutbound(
                         id = targetId,
                         tag = editingOutbound?.tag ?: WorkspaceTags.makeCollisionFreeTag("ob_", targetId),
                         name = finalName,
                         subscriptionId = subId,
                         kind = OutboundKind.PROTOCOL,
-                        node = nodeDraft,
+                        node = normalizedNode,
                         customKdl = "",
                         detourTarget = detourTarget,
                         detourBroken = false,
@@ -205,6 +228,17 @@ internal fun ProfileEditorSheet(
             selectedId = detourTarget,
             onSelect = { detourTarget = it },
             onDismiss = { showDetourPicker = false },
+        )
+    }
+
+    if (showOvpnImport) {
+        OvpnImportSheet(
+            onImportOvpn = workspaceActions.onImportOvpnConfig,
+            onFeedback = { msg ->
+                onFeedback(msg)
+                onDismiss()
+            },
+            onDismiss = { showOvpnImport = false },
         )
     }
 }

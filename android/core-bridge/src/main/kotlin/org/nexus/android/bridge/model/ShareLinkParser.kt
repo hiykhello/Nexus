@@ -11,9 +11,11 @@ enum class OutboundScheme(val kdlType: String) {
     TUIC("tuic"),
     SNELL("snell"),
     SHADOWSOCKS("shadowsocks"),
+    SHADOWTLS("shadowtls"),
     SSH("ssh"),
     NAIVE("naive"),
     HTTP_CONNECT("http-connect"),
+    TOR("tor"),
 }
 
 data class ParsedOutbound(
@@ -35,8 +37,11 @@ data class ParsedOutbound(
     val hostHeader: String = "",
     val xhttpMode: String = "",
     val snellVersion: Int = 0,
+    val snellMode: String = "",
+    val snellUserkey: String = "",
     val obfs: String = "",
     val obfsHost: String = "",
+    val strictTls13: Boolean = true,
     val congestionControl: String = "",
     val udpRelayMode: String = "",
     val privateKeyFile: String = "",
@@ -64,7 +69,9 @@ object ShareLinkParser {
             "tuic" -> OutboundScheme.TUIC
             "snell" -> OutboundScheme.SNELL
             "ss" -> OutboundScheme.SHADOWSOCKS
+            "shadowtls", "stls" -> OutboundScheme.SHADOWTLS
             "ssh" -> OutboundScheme.SSH
+            "tor" -> OutboundScheme.TOR
             "naive+https", "naive+h2" -> {
                 naiveProto = "h2"
                 OutboundScheme.NAIVE
@@ -94,6 +101,7 @@ object ShareLinkParser {
         }
 
         val at = rest.lastIndexOf('@')
+        val allowAnonymous = scheme == OutboundScheme.HTTP_CONNECT || scheme == OutboundScheme.TOR
         val userinfo: String
         val host: String
         val port: Int
@@ -103,11 +111,17 @@ object ShareLinkParser {
             host = hp.first
             port = hp.second
         } else {
-            require(scheme == OutboundScheme.HTTP_CONNECT) { "Missing userinfo@host:port" }
+            require(allowAnonymous) { "Missing userinfo@host:port" }
             userinfo = ""
-            val hp = splitHostPort(rest.substringBefore('/'))
-            host = hp.first
-            port = hp.second
+            val rawHp = rest.substringBefore('/')
+            if (rawHp.isEmpty() && scheme == OutboundScheme.TOR) {
+                host = "127.0.0.1"
+                port = 9050
+            } else {
+                val hp = splitHostPort(rawHp)
+                host = hp.first
+                port = hp.second
+            }
         }
         val tag = sanitizeTag(fragment, "$schemeStr-$host")
 
@@ -125,7 +139,7 @@ object ShareLinkParser {
             )
         }
 
-        if (scheme != OutboundScheme.HTTP_CONNECT) require(userinfo.isNotEmpty()) { "Empty credential in share URI" }
+        if (!allowAnonymous) require(userinfo.isNotEmpty()) { "Empty credential in share URI" }
         var username = ""
         var secret = userinfo
         if ((scheme == OutboundScheme.TUIC || scheme == OutboundScheme.NAIVE) && userinfo.contains(':')) {
@@ -162,9 +176,16 @@ object ShareLinkParser {
             when (val rawVer = query["version"] ?: query["v"] ?: "") {
                 "", "5" -> 5
                 "4" -> 4
+                "6" -> 6
                 else -> error("Unsupported snell version: $rawVer")
             }
         } else 0
+        val snellMode = if (scheme == OutboundScheme.SNELL) query["mode"].orEmpty() else ""
+        val snellUserkey = if (scheme == OutboundScheme.SNELL) (query["userkey"] ?: query["user-key"]).orEmpty() else ""
+        val strictTls13 = if (scheme == OutboundScheme.SHADOWTLS) {
+            val st = (query["strict-tls13"] ?: query["strict_tls13"] ?: "").lowercase()
+            st != "0" && st != "false" && st != "off"
+        } else true
         // Reject untrusted filesystem paths from share URIs (prevents arbitrary local file disclosure via ssh://).
         val privateKeyFile = ""
         val cipher = if (scheme == OutboundScheme.SSH) query["cipher"].orEmpty() else ""
@@ -203,8 +224,11 @@ object ShareLinkParser {
             hostHeader = query["host"] ?: query["authority"].orEmpty(),
             xhttpMode = query["mode"].orEmpty(),
             snellVersion = if (scheme == OutboundScheme.SNELL) snellVer else 0,
-            obfs = query["obfs"].orEmpty(),
+            snellMode = snellMode,
+            snellUserkey = snellUserkey,
+            obfs = query["obfs"] ?: query["obfs-mode"].orEmpty(),
             obfsHost = query["obfs-host"] ?: query["obfs_host"].orEmpty(),
+            strictTls13 = strictTls13,
             congestionControl = query["congestion_control"] ?: query["cc"].orEmpty(),
             udpRelayMode = query["udp_relay_mode"].orEmpty(),
             privateKeyFile = privateKeyFile,

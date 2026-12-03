@@ -9,15 +9,46 @@ import org.nexus.android.bridge.workspace.WorkspaceOutbound
 class ProfileCapabilityTest {
 
     @Test
-    fun allThirteenNexusProtocolsRegisteredAndBadged() {
-        assertEquals(13, ALL_NEXUS_PROTOCOLS.size)
+    fun allModernProtocolsAndL3EndpointsRegisteredAndBadged() {
+        assertEquals(19, ALL_NEXUS_PROTOCOLS.size)
         val keys = ALL_NEXUS_PROTOCOLS.map { it.first }.toSet()
-        assertTrue(keys.containsAll(setOf("vless", "trojan", "hysteria2", "tuic", "wireguard", "masque", "shadowsocks", "anytls", "naive", "snell", "ssh", "socks5", "http-connect")))
+        assertTrue(
+            keys.containsAll(
+                setOf(
+                    "vless", "trojan", "anytls", "shadowsocks", "hysteria2", "tuic", "naive",
+                    "snell", "shadowtls", "ssh", "socks5", "http-connect", "tor",
+                    "wireguard", "tailscale", "openvpn-client", "openconnect", "masque-client", "masque",
+                ),
+            ),
+        )
 
         val wg = WorkspaceOutbound(id = "wg-1", name = "Tokyo WG", node = NodeConfig(protocol = "wireguard", server = "jp.example.com", port = 51820))
         val hy2 = WorkspaceOutbound(id = "hy2-1", name = "SG HY2", node = NodeConfig(protocol = "hysteria2", server = "sg.example.com", port = 443))
+        val sn6 = WorkspaceOutbound(
+            id = "sn6-1",
+            name = "JP Snell6",
+            node = NodeConfig(
+                protocol = "snell",
+                server = "sn6.example.com",
+                port = 6160,
+                extra = org.nexus.android.bridge.workspace.NodeExtraConfig(snellVersion = 6, snellMode = "unshaped"),
+            ),
+        )
+        val ts = WorkspaceOutbound(id = "ts-1", name = "Corp TS", node = NodeConfig(protocol = "tailscale"))
+        val ovpn = WorkspaceOutbound(id = "ovpn-1", name = "EU OVPN", node = NodeConfig(protocol = "openvpn-client", server = "vpn.example.com", port = 1194))
+        val oc = WorkspaceOutbound(id = "oc-1", name = "Office OC", node = NodeConfig(protocol = "openconnect", server = "oc.example.com", port = 443))
+        val stls = WorkspaceOutbound(id = "stls-1", name = "US STLS", node = NodeConfig(protocol = "shadowtls", server = "st.example.com", port = 443))
+        val tor = WorkspaceOutbound(id = "tor-1", name = "Tor", node = NodeConfig(protocol = "tor", server = "127.0.0.1", port = 9050))
+
         assertEquals("WG", shortOutboundBadge(wg))
         assertEquals("HY2", shortOutboundBadge(hy2))
+        assertEquals("SNELL6", shortOutboundBadge(sn6))
+        assertEquals("TS", shortOutboundBadge(ts))
+        assertEquals("OVPN", shortOutboundBadge(ovpn))
+        assertEquals("OC", shortOutboundBadge(oc))
+        assertEquals("STLS", shortOutboundBadge(stls))
+        assertEquals("TOR", shortOutboundBadge(tor))
+        assertTrue(formatNodeTransportSummary(sn6.node).contains("unshaped"))
     }
 
     @Test

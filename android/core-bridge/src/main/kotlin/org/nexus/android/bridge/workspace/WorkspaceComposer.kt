@@ -148,6 +148,25 @@ class WorkspaceComposer(
         }
     }
 
+    suspend fun convertOvpn(
+        ovpnContent: String,
+        secretsDir: File,
+    ): OvpnConvertResult {
+        secretsDir.mkdirs()
+        val tmpOvpn = File(secretsDir.parentFile ?: secretsDir, ".import-${UUID.randomUUID()}.ovpn")
+        return try {
+            SecretFileIO.atomicWriteSecret0600(tmpOvpn, ovpnContent)
+            val raw = supervisor.convertOvpnConfig(
+                ovpnFile = tmpOvpn,
+                secretsDir = secretsDir,
+                emitNodesJson = true,
+            )
+            OvpnImportBridge.parseConvertOvpnNodesJson(raw.output, fallbackOk = raw.ok)
+        } finally {
+            WorkspaceSyncBridge.wipeAndDelete(tmpOvpn)
+        }
+    }
+
     companion object {
         fun parseComposeResultJson(rawOutput: String, fallbackOk: Boolean = false): ComposeResult {
             val obj = WorkspaceSyncBridge.extractJsonObject(rawOutput)

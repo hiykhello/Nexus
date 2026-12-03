@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import org.nexus.android.bridge.core.CoreProcessSupervisor
 import org.nexus.android.bridge.model.RuntimeSocketPaths
 import org.nexus.android.bridge.profile.SecretFileIO
+import org.nexus.android.bridge.workspace.OvpnImportBridge
 import org.nexus.android.bridge.workspace.SyncOutcome
 import org.nexus.android.bridge.workspace.UdpProbeClient
 import org.nexus.android.bridge.workspace.UdpProbeKind
@@ -45,13 +46,20 @@ class WorkspaceSyncCoordinator(
         }
     }
 
-    suspend fun importShareUri(uri: String, running: Boolean): Pair<WorkspaceUiState, String> =
-        coordinator.guardWorkspaceMutation {
+    suspend fun importShareUri(uri: String, running: Boolean): Pair<WorkspaceUiState, String> {
+        val trimmed = uri.trim()
+        if (OvpnImportBridge.looksLikeOvpnConfig(trimmed)) {
+            return coordinator.importOvpnConfig(trimmed, "clipboard", running)
+        }
+        if (!trimmed.startsWith(WorkspaceSyncBridge.SHARE_URI_PREFIX)) {
+            return coordinator.importShareUri(trimmed, running)
+        }
+        return coordinator.guardWorkspaceMutation {
             val tmpWs = File(socketPaths.runtimeDir, ".import-in-${System.nanoTime()}.json")
             val tmpOut = File(socketPaths.runtimeDir, ".import-share-${System.nanoTime()}.json")
             try {
                 withContext(Dispatchers.IO) { coordinator.workspaceStore.writeCoreInputFile(tmpWs) }
-                val res = syncBridge.importShare(tmpWs, uri, outWorkspaceFile = tmpOut)
+                val res = syncBridge.importShare(tmpWs, trimmed, outWorkspaceFile = tmpOut)
                 if (!res.ok) {
                     return@guardWorkspaceMutation coordinator.loadInitialState() to "导入失败: ${res.errors.firstOrNull() ?: "格式无效"}"
                 }
@@ -75,6 +83,7 @@ class WorkspaceSyncCoordinator(
                 WorkspaceSyncBridge.wipeAndDelete(tmpOut)
             }
         }
+    }
 
     suspend fun pushWebDav(forceOverwrite: Boolean): Triple<WorkspaceUiState, SyncConflictUi?, String> {
         val state = coordinator.loadInitialState()

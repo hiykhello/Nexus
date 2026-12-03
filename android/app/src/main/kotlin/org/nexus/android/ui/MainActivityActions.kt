@@ -119,6 +119,9 @@ internal fun buildMainWorkspaceActions(
     onImportWorkspaceJson = { json ->
         workspaceCoordinator.importPortableWorkspaceJson(json, running).let { (n, m) -> applyWorkspace(n, null); m }
     },
+    onImportOvpnConfig = { content, nameHint ->
+        workspaceCoordinator.importOvpnConfig(content, nameHint, running).let { (n, m) -> applyWorkspace(n, null); m }
+    },
     onExportShareUri = { targetId -> syncCoordinator.exportShareUri(targetId) },
     onImportShareUri = { uri ->
         syncCoordinator.importShareUri(uri, running).let { (n, m) -> applyWorkspace(n, null); m }

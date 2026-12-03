@@ -27,94 +27,6 @@ enum class FullConfigMode(val wire: String) {
     }
 }
 
-data class NodeTlsConfig(
-    val enabled: Boolean = true,
-    val sni: String = "",
-    val fingerprint: String = "",
-    val keyExchange: String = "",
-    val caPem: String = "",
-    val certSha256: List<String> = emptyList(),
-    val realityPublicKey: String = "",
-    val realityShortId: String = "",
-    val echMode: String = "",
-    val echConfig: String = "",
-    val echQueryServerName: String = "",
-    val fragment: Boolean = false,
-    val recordFragment: Boolean = false,
-)
-
-data class NodeTransportConfig(
-    val type: String = "",
-    val host: String = "",
-    val path: String = "",
-    val serviceName: String = "",
-    val authority: String = "",
-    val xhttpMode: String = "",
-    val xhttpProtocol: String = "",
-    val headers: Map<String, String> = emptyMap(),
-    val maxEarlyData: Int = 0,
-    val earlyDataHeaderName: String = "",
-    val grpcIdleTimeoutMs: Int = 0,
-    val grpcPingTimeoutMs: Int = 0,
-    val grpcPermitWithoutStream: Boolean = false,
-) {
-    companion object {
-        fun normalizeType(raw: String?): String {
-            val lower = raw?.trim()?.lowercase().orEmpty()
-            return if (lower == "tcp" || lower == "raw") "" else lower
-        }
-    }
-}
-
-data class NodeMultiplexConfig(
-    val enabled: Boolean = false,
-    val protocol: String = "",
-    val maxConnections: Int = 0,
-    val padding: Boolean = false,
-) {
-    companion object {
-        val SUPPORTED_PROTOCOLS: List<String> = listOf("h2mux", "smux-v2")
-    }
-}
-
-data class NodeExtraConfig(
-    val hy2Ports: String = "",
-    val hy2HopIntervalMs: Int = 0,
-    val hy2UpMbps: Int = 0,
-    val hy2DownMbps: Int = 0,
-    val hy2SalamanderPassword: String = "",
-    val tuicCongestionControl: String = "",
-    val tuicUdpOverStream: Boolean = false,
-    val wgPeerPublicKey: String = "",
-    val wgPresharedKey: String = "",
-    val wgLocalAddresses: List<String> = emptyList(),
-    val wgReserved: String = "",
-    val wgMtu: Int = 0,
-    val masqueMode: String = "",
-    val masquePath: String = "",
-    val masqueLocalAddresses: List<String> = emptyList(),
-    val naiveProtocol: String = "",
-    val snellVersion: Int = 0,
-    val snellObfs: String = "",
-    val snellObfsHost: String = "",
-    val sshHostKeySha256: List<String> = emptyList(),
-)
-
-data class NodeConfig(
-    val protocol: String = "vless",
-    val server: String = "",
-    val port: Int = 443,
-    val username: String = "",
-    val password: String = "",
-    val method: String = "",
-    val flow: String = "",
-    val packetEncoding: String = "",
-    val tls: NodeTlsConfig = NodeTlsConfig(),
-    val transport: NodeTransportConfig = NodeTransportConfig(),
-    val multiplex: NodeMultiplexConfig = NodeMultiplexConfig(),
-    val extra: NodeExtraConfig = NodeExtraConfig(),
-)
-
 /**
  * Leaf physical outbound dialer (Workspace v2).
  * `detourTarget` strictly references another leaf outbound ID (DAG, cycle-checked).
@@ -277,7 +189,7 @@ data class RuleSetAsset(
     val path: String = "",
     val url: String = "",
     val sha256: String = "",
-    val downloadDetour: String = "",
+    val httpClient: String = "",
     val sourceSubscriptionId: String = "",
     val updateIntervalMs: Long = 3_600_000L,
 )
@@ -465,8 +377,12 @@ object WorkspaceDefaults {
             method = parsed.method,
             flow = parsed.flow,
             tls = NodeTlsConfig(
-                enabled = parsed.sni.isNotEmpty() || parsed.realityPublicKey.isNotEmpty() ||
-                    parsed.scheme.kdlType in setOf("vless", "trojan", "anytls", "hysteria2", "tuic", "naive", "http-connect"),
+                enabled = parsed.scheme.kdlType != "tor" && (
+                    parsed.sni.isNotEmpty() || parsed.realityPublicKey.isNotEmpty() ||
+                        parsed.scheme.kdlType in setOf(
+                            "vless", "trojan", "anytls", "hysteria2", "tuic", "naive", "http-connect", "shadowtls",
+                        )
+                    ),
                 sni = parsed.sni,
                 fingerprint = parsed.fingerprint,
                 certSha256 = listOfNotNull(parsed.certificateSha256.takeIf { it.isNotEmpty() }),
@@ -486,8 +402,11 @@ object WorkspaceDefaults {
                 tuicUdpOverStream = parsed.udpRelayMode.equals("quic", ignoreCase = true),
                 naiveProtocol = parsed.protocolName,
                 snellVersion = parsed.snellVersion,
+                snellMode = parsed.snellMode,
                 snellObfs = parsed.obfs,
                 snellObfsHost = parsed.obfsHost,
+                snellUserkey = parsed.snellUserkey,
+                shadowtlsStrictTls13 = parsed.strictTls13,
                 sshHostKeySha256 = if (parsed.scheme.kdlType == "ssh" && parsed.certificateSha256.isNotEmpty()) {
                     listOf(parsed.certificateSha256)
                 } else {

@@ -30,25 +30,29 @@ import org.nexus.android.ui.theme.NexusTheme
 internal val ALL_NEXUS_PROTOCOLS = listOf(
     "vless" to "VLESS",
     "trojan" to "Trojan",
+    "anytls" to "AnyTLS",
+    "shadowsocks" to "Shadowsocks",
     "hysteria2" to "Hysteria2",
     "tuic" to "TUIC",
-    "wireguard" to "WireGuard",
-    "masque" to "MASQUE",
-    "shadowsocks" to "Shadowsocks",
-    "anytls" to "AnyTLS",
     "naive" to "Naive",
     "snell" to "Snell",
+    "shadowtls" to "ShadowTLS",
     "ssh" to "SSH",
     "socks5" to "SOCKS5",
     "http-connect" to "HTTP",
+    "tor" to "Tor",
+    "wireguard" to "WireGuard",
+    "tailscale" to "Tailscale",
+    "openvpn-client" to "OpenVPN",
+    "openconnect" to "OpenConnect",
+    "masque-client" to "MASQUE IP",
+    "masque" to "MASQUE",
 )
 
 private val SS_METHODS = listOf(
     "2022-blake3-aes-128-gcm",
     "2022-blake3-aes-256-gcm",
     "2022-blake3-chacha20-poly1305",
-    "aes-256-gcm",
-    "chacha20-ietf-poly1305",
 )
 
 private val UTLS_FINGERPRINTS = listOf("" to "默认", "chrome" to "Chrome", "firefox" to "Firefox", "safari" to "Safari", "ios" to "iOS", "android" to "Android", "randomized" to "随机")
@@ -65,19 +69,29 @@ private val MUX_PROTOS = listOf("h2mux", "smux-v2")
 internal fun NodeProtocolFields(
     node: NodeConfig,
     onChange: (NodeConfig) -> Unit,
+    onRequestImportOvpn: () -> Unit = {},
 ) {
     val ext = NexusTheme.colors
     val proto = if (node.protocol == "http") "http-connect" else node.protocol.lowercase()
-    val usesTls = proto !in setOf("wireguard", "shadowsocks", "snell", "ssh")
+    val usesTls = proto !in setOf("wireguard", "tailscale", "shadowsocks", "snell", "ssh", "socks5", "tor")
     val usesTransport = proto in setOf("vless", "trojan", "shadowsocks", "socks5", "http-connect", "anytls")
     val usesMux = proto in setOf("vless", "trojan", "shadowsocks", "anytls", "socks5", "http-connect")
 
-    Text("出站协议", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("出站协议 / L3 端点", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ALL_NEXUS_PROTOCOLS.forEach { (key, label) ->
             EditorChoiceChip(label, selected = proto == key) {
-                val defaultPort = if (key == "wireguard") 51820 else if (key == "ssh") 22 else if (key == "socks5") 1080 else 443
-                onChange(node.copy(protocol = key, port = if (node.port <= 0) defaultPort else node.port))
+                val defaultPort = when (key) {
+                    "wireguard" -> 51820
+                    "openvpn-client" -> 1194
+                    "ssh" -> 22
+                    "socks5" -> 1080
+                    "tor" -> 9050
+                    else -> 443
+                }
+                val nextServer = if (key == "tor" && node.server.isBlank()) "127.0.0.1" else node.server
+                val nextPort = if (node.port <= 0 || key == "tor" || key == "wireguard" || key == "openvpn-client") defaultPort else node.port
+                onChange(node.copy(protocol = key, server = nextServer, port = nextPort))
             }
         }
     }
@@ -112,8 +126,13 @@ internal fun NodeProtocolFields(
                 EditorChoiceChip("UDP: packetaddr", node.packetEncoding == "packetaddr") { onChange(node.copy(packetEncoding = "packetaddr")) }
             }
         }
-        "trojan", "anytls" -> {
+        "trojan", "anytls", "shadowtls" -> {
             OutlinedTextField(node.password, { onChange(node.copy(password = it)) }, label = { Text("认证密码") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
+            if (proto == "shadowtls") {
+                EditorSwitchRow("严格 TLS 1.3 (Strict TLS 1.3)", node.extra.shadowtlsStrictTls13) {
+                    onChange(node.copy(extra = node.extra.copy(shadowtlsStrictTls13 = it)))
+                }
+            }
         }
         "hysteria2" -> {
             OutlinedTextField(node.password, { onChange(node.copy(password = it)) }, label = { Text("认证密码") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -139,30 +158,13 @@ internal fun NodeProtocolFields(
                 EditorChoiceChip("UDP over Stream", node.extra.tuicUdpOverStream) { onChange(node.copy(extra = node.extra.copy(tuicUdpOverStream = !node.extra.tuicUdpOverStream))) }
             }
         }
-        "wireguard" -> {
-            OutlinedTextField(node.password, { onChange(node.copy(password = it)) }, label = { Text("本机私钥 (Base64)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(node.extra.wgPeerPublicKey, { onChange(node.copy(extra = node.extra.copy(wgPeerPublicKey = it))) }, label = { Text("对端公钥 (Base64)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(node.extra.wgLocalAddresses.joinToString(", "), { raw -> onChange(node.copy(extra = node.extra.copy(wgLocalAddresses = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }))) }, label = { Text("隧道地址 CIDR") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.65f))
-                OutlinedTextField((node.extra.wgMtu.takeIf { it > 0 } ?: 1420).toString(), { onChange(node.copy(extra = node.extra.copy(wgMtu = it.filter(Char::isDigit).toIntOrNull() ?: 1420))) }, label = { Text("MTU") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.35f))
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(node.extra.wgPresharedKey, { onChange(node.copy(extra = node.extra.copy(wgPresharedKey = it))) }, label = { Text("预共享密钥 (可选)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.6f))
-                OutlinedTextField(node.extra.wgReserved, { onChange(node.copy(extra = node.extra.copy(wgReserved = it))) }, label = { Text("Reserved (如 1,2,3)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.4f))
-            }
-        }
-        "masque" -> {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                EditorChoiceChip("CONNECT-UDP", node.extra.masqueMode.ifBlank { "connect-udp" } == "connect-udp") { onChange(node.copy(extra = node.extra.copy(masqueMode = "connect-udp"))) }
-                EditorChoiceChip("CONNECT-IP", node.extra.masqueMode == "connect-ip") { onChange(node.copy(extra = node.extra.copy(masqueMode = "connect-ip"))) }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(node.extra.masquePath, { onChange(node.copy(extra = node.extra.copy(masquePath = it))) }, label = { Text("URI 模板路径") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.55f))
-                OutlinedTextField(node.password, { onChange(node.copy(password = it)) }, label = { Text("Bearer / 认证密钥") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.weight(0.45f))
-            }
-            if (node.extra.masqueMode == "connect-ip") {
-                OutlinedTextField(node.extra.masqueLocalAddresses.joinToString(", "), { raw -> onChange(node.copy(extra = node.extra.copy(masqueLocalAddresses = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }))) }, label = { Text("CONNECT-IP 本地地址 CIDR") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
-            }
+        "wireguard", "tailscale", "openvpn-client", "openconnect", "masque", "masque-client" -> {
+            EndpointProtocolFields(
+                proto = proto,
+                node = node,
+                onChange = onChange,
+                onRequestImportOvpn = onRequestImportOvpn,
+            )
         }
         "shadowsocks" -> {
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -170,7 +172,7 @@ internal fun NodeProtocolFields(
                     EditorChoiceChip(m, node.method.ifBlank { SS_METHODS.first() } == m) { onChange(node.copy(method = m)) }
                 }
             }
-            OutlinedTextField(node.password, { onChange(node.copy(password = it)) }, label = { Text("密码 / Base64 密钥") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(node.password, { onChange(node.copy(password = it)) }, label = { Text("Base64 PSK 密钥") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
         }
         "naive" -> {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -183,17 +185,37 @@ internal fun NodeProtocolFields(
             }
         }
         "snell" -> {
+            val snellVer = node.extra.snellVersion.takeIf { it in setOf(4, 5, 6) } ?: 5
             OutlinedTextField(node.password, { onChange(node.copy(password = it)) }, label = { Text("PSK 密钥") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                EditorChoiceChip("v5", (node.extra.snellVersion.takeIf { it > 0 } ?: 5) == 5) { onChange(node.copy(extra = node.extra.copy(snellVersion = 5))) }
-                EditorChoiceChip("v4", node.extra.snellVersion == 4) { onChange(node.copy(extra = node.extra.copy(snellVersion = 4))) }
-                listOf("" to "无混淆", "http" to "OBFS HTTP", "tls" to "OBFS TLS").forEach { (k, l) ->
-                    EditorChoiceChip(l, node.extra.snellObfs == k) { onChange(node.copy(extra = node.extra.copy(snellObfs = k))) }
+                listOf(4 to "v4", 5 to "v5", 6 to "v6").forEach { (ver, lbl) ->
+                    EditorChoiceChip(lbl, snellVer == ver) { onChange(node.copy(extra = node.extra.copy(snellVersion = ver))) }
+                }
+                if (snellVer != 6) {
+                    listOf("" to "无混淆", "http" to "OBFS HTTP", "tls" to "OBFS TLS").forEach { (k, l) ->
+                        EditorChoiceChip(l, node.extra.snellObfs == k) { onChange(node.copy(extra = node.extra.copy(snellObfs = k))) }
+                    }
+                } else {
+                    listOf("default" to "Default", "unshaped" to "Unshaped", "unsafe-raw" to "Unsafe-Raw").forEach { (k, l) ->
+                        EditorChoiceChip(l, node.extra.snellMode.ifBlank { "default" } == k) {
+                            onChange(node.copy(extra = node.extra.copy(snellMode = k)))
+                        }
+                    }
                 }
             }
-            if (node.extra.snellObfs.isNotEmpty()) {
+            if (snellVer != 6 && node.extra.snellObfs.isNotEmpty()) {
                 OutlinedTextField(node.extra.snellObfsHost, { onChange(node.copy(extra = node.extra.copy(snellObfsHost = it))) }, label = { Text("混淆 Host") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
             }
+            if (snellVer == 6) {
+                OutlinedTextField(node.extra.snellUserkey, { onChange(node.copy(extra = node.extra.copy(snellUserkey = it))) }, label = { Text("v6 UserKey (可选)") }, shape = RoundedCornerShape(8.dp), singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        "tor" -> {
+            Text(
+                "本地 Tor SOCKS5 出口 (默认 127.0.0.1:9050)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         else -> {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

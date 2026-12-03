@@ -118,7 +118,8 @@ class AndroidHostConfigAndComposerTest {
             assertEquals("tun-in", inbounds.getJSONObject(0).getString("tag"))
             assertEquals("tun", inbounds.getJSONObject(0).getString("type"))
             assertEquals(1480, inbounds.getJSONObject(0).getInt("mtu"))
-            assertFalse(inbounds.getJSONObject(0).getBoolean("endpoint_independent_nat"))
+            assertEquals("address-port-dependent", inbounds.getJSONObject(0).getString("udp_mapping"))
+            assertFalse(inbounds.getJSONObject(0).has("endpoint_independent_nat"))
             assertEquals("local-mixed", inbounds.getJSONObject(1).getString("tag"))
             assertEquals("mixed", inbounds.getJSONObject(1).getString("type"))
             assertEquals("lanuser", inbounds.getJSONObject(1).getString("username"))
@@ -404,7 +405,7 @@ class AndroidHostConfigAndComposerTest {
               "inbounds": [
                 {"tag": "corp-mixed", "type": "mixed", "listen": "127.0.0.1:8888"},
                 {"tag": "lan-in", "type": "socks5", "listen": "0.0.0.0:1080", "username": "u1", "password": "p1"},
-                {"tag": "tun-custom", "type": "tun", "interface_name": "tun9", "device_mode": "gvisor", "mtu": 1420, "endpoint_independent_nat": false}
+                {"tag": "tun-custom", "type": "tun", "interface_name": "tun9", "device_mode": "bridge", "mtu": 1420, "udp_mapping": "address-port-dependent", "udp_filtering": "address-dependent"}
               ]
             }
         """.trimIndent()
@@ -413,8 +414,9 @@ class AndroidHostConfigAndComposerTest {
         assertEquals("corp-mixed", parsed.inbounds[0].tag)
         assertTrue(parsed.inbounds[0].enabled)
         assertEquals("p1", parsed.inbounds[1].password)
-        assertEquals("gvisor", parsed.inbounds[2].deviceMode)
-        assertEquals(false, parsed.inbounds[2].endpointIndependentNat)
+        assertEquals("bridge", parsed.inbounds[2].deviceMode)
+        assertEquals("address-port-dependent", parsed.inbounds[2].udpMapping)
+        assertEquals("address-dependent", parsed.inbounds[2].udpFiltering)
 
         val roundTrip = AndroidHostConfig.fromJson(parsed.toJson(includeSecrets = true))
         assertEquals(parsed.inbounds, roundTrip.inbounds)
@@ -424,7 +426,14 @@ class AndroidHostConfigAndComposerTest {
         assertEquals(3, coreInbs.length())
         assertEquals("corp-mixed", coreInbs.getJSONObject(0).getString("tag"))
         assertEquals("p1", coreInbs.getJSONObject(1).getString("password"))
-        assertEquals("gvisor", coreInbs.getJSONObject(2).getString("device_mode"))
+        assertEquals("bridge", coreInbs.getJSONObject(2).getString("device_mode"))
+        assertEquals("address-port-dependent", coreInbs.getJSONObject(2).getString("udp_mapping"))
+        assertEquals("address-dependent", coreInbs.getJSONObject(2).getString("udp_filtering"))
+        assertFalse(coreInbs.getJSONObject(2).has("endpoint_independent_nat"))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidHostConfig.fromJson("""{"schema_version":2,"inbounds":[{"tag":"t","type":"tun","udp_mapping":"bad-mode"}]}""")
+        }
 
         assertThrows(IllegalArgumentException::class.java) {
             AndroidHostConfig.fromJson("""{"schema_version":2,"inbounds":[{"tag":"t","type":"tun","mtu":-1}]}""")

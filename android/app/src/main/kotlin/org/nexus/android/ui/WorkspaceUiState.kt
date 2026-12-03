@@ -150,6 +150,7 @@ data class WorkspaceUiActions(
         deviceLabel: String,
     ) -> String = { _, _, _, _, _ -> "" },
     val onImportWorkspaceJson: suspend (String) -> String = { "" },
+    val onImportOvpnConfig: suspend (content: String, nameHint: String) -> String = { _, _ -> "" },
     val onExportShareUri: suspend (targetId: String) -> Pair<String?, String> = { null to "" },
     val onImportShareUri: suspend (uri: String) -> String = { "" },
     val onPushWebDav: suspend (forceOverwrite: Boolean) -> String = { "" },
