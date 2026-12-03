@@ -100,10 +100,10 @@ tun = { path = "../tun", default-features = false }
 [feature-deps.masque-outbound]
 tun = { path = "../tun", default-features = false }
 
-[feature-deps.host-dns]
+[target.'cfg(os = "linux")'.feature-deps.host-dns]
 tun = { path = "../tun", features = ["network"] }
 
-[feature-deps.endpoints-system]
+[target.'cfg(os = "linux")'.feature-deps.endpoints-system]
 tun = { path = "../tun", features = ["network", "default-network"] }
 
 [build]
@@ -134,7 +134,12 @@ sources = ["unix_listener_stub.cpp"]
 sources = ["session_splice_linux.cpp", "socket_uid_linux.cpp", "process_owner_linux.cpp"]
 
 [target.'cfg(not(os = "linux"))'.build]
-sources = ["session_splice_stub.cpp", "socket_uid_platform.cpp", "process_owner_stub.cpp"]
+sources = [
+    "session_splice_stub.cpp", "socket_uid_platform.cpp", "process_owner_stub.cpp",
+    "!endpoints/host_dns_types.cppm", "!endpoints/resolved_dns.cppm", "!endpoints/process_signals.cppm",
+    "!endpoints/wireguard_spec.cppm", "!endpoints/wireguard_spec.cpp", "!endpoints/credentials.cppm",
+    "!endpoints/route_probe.cppm", "!endpoints/owner.cppm", "!endpoints/bootstrap.cppm", "!endpoints/bootstrap.cpp",
+]
 
 [targets.relay-runtime]
 kind = "lib"

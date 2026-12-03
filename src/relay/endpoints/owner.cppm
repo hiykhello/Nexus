@@ -1,7 +1,9 @@
 module;
+#if defined(__linux__)
 #include <fcntl.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
+#endif
 export module relay.endpoints.owner;
 import std;
 import relay.endpoints.host_dns_types;
@@ -28,7 +30,13 @@ import net.udp_socket;
 
 export namespace endpoint {
     namespace owner_detail {
-        inline auto open_eventfd() noexcept -> int { return ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC); }
+        inline auto open_eventfd() noexcept -> int {
+#if defined(__linux__)
+            return ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+#else
+            return -1;
+#endif
+        }
         inline auto signal_eventfd(int fd) noexcept -> void {
             if (fd < 0) return;
             std::uint64_t one = 1;
@@ -160,6 +168,7 @@ export namespace endpoint {
             std::optional<process::WakeRegistration> reg_;
         public:
             SignalWakePipe() noexcept {
+#if defined(__linux__)
                 process::SignalMask mask;
                 if (!mask.active()) return;
                 int fds[2]{-1, -1};
@@ -167,19 +176,24 @@ export namespace endpoint {
                 reg_.emplace(fds[1]);
                 if (!reg_->active()) { reg_.reset(); ::close(fds[0]); ::close(fds[1]); return; }
                 rd_ = fds[0]; wr_ = fds[1];
+#endif
             }
             ~SignalWakePipe() {
+#if defined(__linux__)
                 { process::SignalMask mask; reg_.reset(); }
                 if (rd_ >= 0) ::close(rd_);
                 if (wr_ >= 0) ::close(wr_);
+#endif
             }
             SignalWakePipe(SignalWakePipe const&) = delete;
             auto operator=(SignalWakePipe const&) -> SignalWakePipe& = delete;
             [[nodiscard]] auto read_fd() const noexcept -> int { return rd_; }
             auto drain() const noexcept -> void {
+#if defined(__linux__)
                 if (rd_ < 0) return;
                 std::array<char, 64> buf{};
                 while (::read(rd_, buf.data(), buf.size()) > 0) {}
+#endif
             }
         };
     }

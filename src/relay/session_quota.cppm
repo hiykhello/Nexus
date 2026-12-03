@@ -87,10 +87,10 @@ namespace relay {
     }
 
     auto SessionQuota::try_pop_shard(State::Shard& shard) noexcept -> bool {
-        auto cur = shard.state.load(std::memory_order_relaxed);
+        auto cur = shard.state.load(std::memory_order_acquire);
         while ((cur & State::Shard::kStopMask) == 0 && (cur & State::Shard::kCountMask) > 0) {
             if (shard.state.compare_exchange_weak(
-                    cur, cur - 1, std::memory_order_acquire, std::memory_order_relaxed)) {
+                    cur, cur - 1, std::memory_order_acquire, std::memory_order_acquire)) {
                 return true;
             }
         }
@@ -204,6 +204,7 @@ namespace relay {
         }
 
         for (;;) {
+            auto const ds_before = state->disable_state.load(std::memory_order_acquire);
             auto cur = state->counts.load(std::memory_order_acquire);
             while ((cur & State::kUsedMask) < cap) {
                 if (state->counts.compare_exchange_weak(
@@ -211,8 +212,13 @@ namespace relay {
                     return Lease(state, maximum);
                 }
             }
-            if (state->disable_state.load(std::memory_order_acquire) != 1) return {};
-            std::this_thread::yield();
+            auto const ds_after = state->disable_state.load(std::memory_order_acquire);
+            if (ds_after == 1) {
+                std::this_thread::yield();
+                continue;
+            }
+            if (ds_after != ds_before) continue;
+            return {};
         }
     }
 

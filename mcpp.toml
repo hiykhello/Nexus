@@ -248,7 +248,7 @@ cxxflags = ["-fmerge-all-constants"]
 ldflags = ["-Wl,-z,noexecstack", "-Wl,-z,relro,-z,now", "-Wl,--as-needed", "-Wl,--gc-sections", "-Wl,--icf=safe"]
 
 [target.'cfg(not(os = "linux"))'.build]
-sources = ["!src/tools/tun_device_runtime.cppm", "!src/tools/tun_network_owner.cppm", "!src/tools/tun_network_owner_linux.cpp", "!src/tools/tun_resolved.cppm", "!src/tools/tun_resolved_disabled.cpp", "!src/tools/tun_resolved.cpp", "!src/tools/masque_tun.cpp", "!src/tools/masque_tun_policy.cppm"]
+sources = ["!src/tools/tun_device_runtime.cppm", "!src/tools/tun_network_owner.cppm", "!src/tools/tun_network_owner_linux.cpp", "!src/tools/tun_resolved.cppm", "!src/tools/tun_resolved_disabled.cpp", "!src/tools/tun_resolved.cpp", "!src/tools/masque_tun.cpp", "!src/tools/masque_tun_policy.cppm", "!src/tools/tailscale_endpoint.cppm", "!src/tools/tailscale_endpoint_disabled.cpp", "!src/tools/tailscale_registry.cppm", "!src/tools/tailscale_bootstrap.cppm", "!src/tools/tailscale_mesh_link.cppm", "!src/tools/tailscale_relay_runner.cppm", "!src/tools/tailscale_endpoint.cpp", "!src/tools/tailscale_identity.cppm", "!src/tools/tailscale_identity.cpp"]
 
 [target.'cfg(any(os = "macos", os = "ios"))'.build]
 sources = ["!src/tools/tun_device_runtime_windows.cppm", "!src/tools/tun_device_runtime_other.cppm"]
@@ -300,6 +300,8 @@ discover = [
     "tests/workspace_v2_compiler_unit.cpp",
     "tests/containers_swiss_unit.cpp",
     "tests/multi_worker_handoff_unit.cpp",
+    "tests/socket_fast_io_unit.cpp",
+    "tests/tcp_handoff_audit_unit.cpp",
 ]
 
 [target.'cfg(not(os = "linux"))'.test]

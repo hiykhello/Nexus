@@ -1,18 +1,8 @@
 export module platform.socket_fast_io;
 import std;
+export import platform.socket_options;
 
 export namespace platform {
-    inline constexpr std::uintptr_t kInvalidSocketHandle = ~std::uintptr_t{0};
-
-    template<class Handle>
-    [[nodiscard]] constexpr auto to_socket_handle(Handle h) noexcept -> std::uintptr_t {
-        if constexpr (std::is_signed_v<Handle>) {
-            return h < 0 ? kInvalidSocketHandle : static_cast<std::uintptr_t>(h);
-        } else {
-            return static_cast<std::uintptr_t>(h);
-        }
-    }
-
     enum class FastIoStatus : std::uint8_t { ok, eof, would_block, error, unsupported };
 
     struct FastIoResult {
@@ -75,13 +65,21 @@ export namespace platform {
         std::size_t max_bytes) noexcept -> FastIoResult;
 
     // Duplicate a socket handle for independent readiness watching.
+    [[nodiscard]] auto duplicate_socket_handle(std::uintptr_t handle) noexcept
+        -> std::expected<std::uintptr_t, std::error_code>;
     [[nodiscard]] auto duplicate_socket_fd(std::uintptr_t handle) noexcept -> std::expected<int, std::error_code>;
 
-    // Open a non-blocking UDP socket (IPV6_V6ONLY for IPv6), bind to `local`, and return {fd, bound_peer}.
+    // Open a non-blocking UDP socket (IPV6_V6ONLY for IPv6), bind to `local`, and return {handle, bound_peer}.
+    struct BoundUdpSocketHandle {
+        std::uintptr_t handle = kInvalidSocketHandle;
+        SocketPeer local{};
+    };
     struct BoundUdpSocket {
         int fd = -1;
         SocketPeer local{};
     };
+    [[nodiscard]] auto open_bound_udp_socket_handle(SocketPeer const& local) noexcept
+        -> std::expected<BoundUdpSocketHandle, std::error_code>;
     [[nodiscard]] auto open_bound_udp_socket(SocketPeer const& local) noexcept
         -> std::expected<BoundUdpSocket, std::error_code>;
 

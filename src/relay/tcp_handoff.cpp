@@ -121,7 +121,10 @@ namespace relay {
 
     auto Server::rearm_after_failed_publish(NativeSocketHandle raw_fd) noexcept -> void {
         AdoptedNativeSocket owned(raw_fd);
+        retire_for_publish = false;
+        retire_done = nullptr;
         if (!running || !listener) return;
+        if (admission && admission->generation.load(std::memory_order_acquire) != listener_generation) return;
         if (!listener->is_open() && owned.valid()) {
             if (auto ec = listener->assign(owned.handle_ref())) return;
             (void)owned.release();
@@ -142,23 +145,6 @@ namespace relay {
         std::erase_if(entries, [srv](Entry const& e) { return e.server == srv; });
     }
     auto TcpAdmission::publish(std::uint64_t next, functional::function_ref<void() noexcept> prepare) -> bool {
-        auto post_worker = [](Server* dst, auto fn) noexcept -> bool {
-            if (!dst) return false;
-            std::unique_lock lk(dst->handoff_mutex);
-            if (dst->handoff_closed.load(std::memory_order_acquire)) return false;
-            HandoffPendingGuard guard(dst->pending_handoffs);
-            struct Task {
-                static auto run(decltype(fn) f, HandoffPendingGuard g) -> capy::task<> {
-                    (void)g; f(); co_return;
-                }
-            };
-            try {
-                capy::run_async(dst->context.get_executor(), [] {}, [](std::exception_ptr) noexcept {})(
-                    Task::run(std::move(fn), std::move(guard)));
-                return true;
-            } catch (...) { return false; }
-        };
-
         std::vector<Entry> retire, adopt;
         {
             std::lock_guard lock(mutex);
@@ -172,20 +158,50 @@ namespace relay {
         }
 
         struct QuiesceState {
+            static auto post_worker(Server* dst, functional::move_only_function<void() noexcept> fn) noexcept -> bool {
+                if (!dst) return false;
+                std::unique_lock lk(dst->handoff_mutex);
+                if (dst->handoff_closed.load(std::memory_order_acquire)) return false;
+                HandoffPendingGuard guard(dst->pending_handoffs);
+                struct Task {
+                    static auto run(functional::move_only_function<void() noexcept> f, HandoffPendingGuard g) -> capy::task<> {
+                        (void)g; f(); co_return;
+                    }
+                };
+                try {
+                    capy::run_async(dst->context.get_executor(), [] {}, [](std::exception_ptr) noexcept {})(
+                        Task::run(std::move(fn), std::move(guard)));
+                    return true;
+                } catch (...) { return false; }
+            }
             std::mutex m; std::condition_variable cv;
-            std::size_t pending = 0; bool all_ok = true; bool timed_out = false;
+            std::size_t pending = 0; bool all_ok = true; bool canceled = false; bool rollback_dispatched = false;
             std::vector<std::pair<Server*, AdoptedNativeSocket>> released;
             auto finish_one(Server* srv, bool ok, Server::NativeSocketHandle fd, bool dec) noexcept -> void {
                 AdoptedNativeSocket owned(fd);
-                std::lock_guard lk(m);
-                if (!ok) all_ok = false;
-                if (!timed_out && owned.valid()) {
-                    try { released.emplace_back(srv, std::move(owned)); } catch (...) { all_ok = false; }
+                bool rearm_late = false;
+                {
+                    std::lock_guard lk(m);
+                    if (!ok) all_ok = false;
+                    if (rollback_dispatched) {
+                        rearm_late = true;
+                    } else if (owned.valid()) {
+                        try { released.emplace_back(srv, std::move(owned)); } catch (...) { all_ok = false; }
+                    }
+                    if (dec && pending && --pending == 0) cv.notify_one();
                 }
-                if (dec && pending && --pending == 0) cv.notify_one();
+                if (rearm_late && srv && (owned.valid() || (srv->running && srv->listener && srv->listener->is_open()))) {
+                    try {
+                        auto shared_fd = std::make_shared<AdoptedNativeSocket>(std::move(owned));
+                        (void)post_worker(srv, [srv, shared_fd]() noexcept {
+                            srv->rearm_after_failed_publish(shared_fd->release());
+                        });
+                    } catch (...) {}
+                }
             }
         };
         auto qstate = std::make_shared<QuiesceState>();
+        qstate->released.reserve(retire.size());
 
         std::vector<Entry> retire_threaded;
         for (auto const& e : retire) {
@@ -205,8 +221,10 @@ namespace relay {
                 }
             }
             if (!*local_done || e.server->accept_task_active) {
-                e.server->retire_done = nullptr;
-                e.server->retire_for_publish = false;
+                if (!*local_done) {
+                    e.server->retire_done = nullptr;
+                    e.server->retire_for_publish = false;
+                }
                 std::lock_guard lk(qstate->m); qstate->all_ok = false;
             }
 #endif
@@ -214,7 +232,14 @@ namespace relay {
         if (!retire_threaded.empty()) {
             { std::lock_guard lk(qstate->m); qstate->pending = retire_threaded.size(); }
             for (auto const& e : retire_threaded) {
-                if (!post_worker(e.server, [srv = e.server, qstate]() noexcept {
+                if (!QuiesceState::post_worker(e.server, [srv = e.server, qstate]() noexcept {
+                        {
+                            std::lock_guard lk(qstate->m);
+                            if (qstate->canceled) {
+                                if (qstate->pending && --qstate->pending == 0) qstate->cv.notify_one();
+                                return;
+                            }
+                        }
                         srv->begin_quiesce_for_publish([srv, qstate](bool ok, Server::NativeSocketHandle fd) noexcept {
                             qstate->finish_one(srv, ok, fd, true);
                         });
@@ -224,7 +249,7 @@ namespace relay {
             }
             std::unique_lock lk(qstate->m);
             if (!qstate->cv.wait_for(lk, 500ms, [&] { return qstate->pending == 0; })) {
-                qstate->timed_out = true; qstate->all_ok = false;
+                qstate->canceled = true; qstate->all_ok = false;
             }
         }
 
@@ -242,7 +267,7 @@ namespace relay {
                 } else {
                     struct AdoptSync { std::mutex m; std::condition_variable cv; bool done = false, ok = false; };
                     auto st = std::make_shared<AdoptSync>();
-                    if (post_worker(e.server, [srv = e.server, st]() noexcept {
+                    if (QuiesceState::post_worker(e.server, [srv = e.server, st]() noexcept {
                             bool const res = srv->adopt_staged_listener();
                             std::lock_guard lk(st->m); st->ok = res; st->done = true; st->cv.notify_one();
                         })) {
@@ -269,7 +294,7 @@ namespace relay {
             if (!e.threaded) { e.server->revert_adopted_listener(); continue; }
             struct Sync { std::mutex m; std::condition_variable cv; bool done = false; };
             auto st = std::make_shared<Sync>();
-            if (post_worker(e.server, [srv = e.server, st]() noexcept {
+            if (QuiesceState::post_worker(e.server, [srv = e.server, st]() noexcept {
                     srv->revert_adopted_listener();
                     std::lock_guard lk(st->m); st->done = true; st->cv.notify_one();
                 })) {
@@ -277,8 +302,6 @@ namespace relay {
                 st->cv.wait_for(lk, 500ms, [&] { return st->done; });
             }
         }
-        std::vector<std::pair<Server*, AdoptedNativeSocket>> to_restore;
-        { std::lock_guard lk(qstate->m); qstate->timed_out = true; to_restore.swap(qstate->released); }
         {
             std::lock_guard lock(mutex);
             for (auto const& e : retire) {
@@ -287,6 +310,13 @@ namespace relay {
                     entries.push_back(e);
                 }
             }
+        }
+        std::vector<std::pair<Server*, AdoptedNativeSocket>> to_restore;
+        {
+            std::lock_guard lk(qstate->m);
+            qstate->canceled = true;
+            qstate->rollback_dispatched = true;
+            to_restore.swap(qstate->released);
         }
         for (auto const& e : retire) {
             AdoptedNativeSocket fd;
@@ -297,7 +327,7 @@ namespace relay {
             struct Sync { std::mutex m; std::condition_variable cv; bool done = false; };
             auto st = std::make_shared<Sync>();
             auto shared_fd = std::make_shared<AdoptedNativeSocket>(std::move(fd));
-            if (post_worker(e.server, [srv = e.server, shared_fd, st]() noexcept {
+            if (QuiesceState::post_worker(e.server, [srv = e.server, shared_fd, st]() noexcept {
                     srv->rearm_after_failed_publish(shared_fd->release());
                     std::lock_guard lk(st->m); st->done = true; st->cv.notify_one();
                 })) {

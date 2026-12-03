@@ -215,6 +215,7 @@ export namespace relay::udp_runtime {
             std::vector<std::pair<std::unique_ptr<Listener>,std::unique_ptr<Group>>> retired_dynamic;
             std::optional<detail::UdpDnsConfig> started_dns_config;
             dns::TlsQueryMaintenance dns_tls_maintenance;
+            std::vector<std::shared_ptr<void>> borrowed_owners;
         };
         static auto make_owned_generation() -> std::unique_ptr<Generation> {
             auto g = std::make_unique<Generation>();
@@ -331,6 +332,9 @@ export namespace relay::udp_runtime {
             }
         }
         [[nodiscard]] auto setup() noexcept -> Setup& { return gen_->setup; }
+        auto attach_owner(std::shared_ptr<void> owner) -> void {
+            if (gen_ && owner) gen_->borrowed_owners.push_back(std::move(owner));
+        }
         auto set_ingress(shadowsocks::detail::UdpListenerIngress& owner,std::uint64_t generation) noexcept -> void {
             gen_->ingress=&owner; gen_->generation=generation;
         }
@@ -407,7 +411,7 @@ export namespace relay::udp_runtime {
         }
         [[nodiscard]] auto start(DnsRouting const& routing) -> std::error_code {
             auto& g = *gen_;
-            if (g.setup.active() || !g.listeners.empty() || !g.dynamic_active.empty() || !g.retired_dynamic.empty())
+            if (g.setup.active() || !g.listeners.empty() || !g.dynamic_active.empty() || !g.retired_dynamic.empty() || !drained())
                 return std::make_error_code(std::errc::operation_in_progress);
             auto config=detail::udp_dns_config(routing);
             if (!config) return config.error();
@@ -443,31 +447,35 @@ export namespace relay::udp_runtime {
         }
         [[nodiscard]] auto empty() const noexcept -> bool { return gen_->groups.empty() && gen_->dynamic_bases.empty(); }
         [[nodiscard]] auto drained() const noexcept -> bool {
+            if (!gen_) return true;
             auto const& g = *gen_;
-            return g.setup.drained() &&
+            bool ordered_drained = true;
+            if (g.ordered) { try { ordered_drained = g.ordered->drained(); } catch (...) { ordered_drained = false; } }
+            return g.setup.drained() && ordered_drained &&
                 std::ranges::all_of(g.listeners,[](auto const& l){return l->drained();}) &&
                 std::ranges::all_of(g.dynamic_active,[](auto const& a){return a.listener->drained();}) &&
                 std::ranges::all_of(g.retired_dynamic,[](auto const& r){return r.first->drained();});
         }
-        auto stop(std::size_t max_consecutive_errors = 64, std::size_t max_zero_progress = 400) noexcept -> bool {
+        [[nodiscard]] auto stop(std::size_t max_consecutive_errors = 64, std::size_t max_zero_progress = 400) noexcept -> bool {
             if (!gen_) return true;
             auto& g = *gen_;
             g.started_dns_config.reset();
             for (auto& listener:g.listeners) listener->stop();
             for (auto& item:g.dynamic_active) item.listener->stop();
             for (auto& item:g.retired_dynamic) item.first->stop();
+            if (g.ordered) { try { g.ordered->stop(); } catch (...) {} }
             g.setup.stop_begin();
             if (g.owned_context) {
                 dns::stop_tls_queries(context_); dns::stop_https_queries(context_); dns::stop_quic_queries(context_);
             }
-            if (!g.listeners.empty() || !g.dynamic_active.empty() || !g.retired_dynamic.empty() || !g.setup.drained()) {
+            if (!drained()) {
                 (void)drain_udp_stop_context(context_, bool(g.owned_context), [&]() noexcept { return drained(); },
                     max_consecutive_errors, max_zero_progress);
             }
             std::erase_if(g.dynamic_active, [](auto const& item) noexcept { return item.listener->drained(); });
             std::erase_if(g.retired_dynamic, [](auto const& item) noexcept { return item.first->drained(); });
             std::erase_if(g.listeners, [](auto const& l) noexcept { return l->drained(); });
-            if (g.listeners.empty() && g.dynamic_active.empty() && g.retired_dynamic.empty() && g.setup.drained()) {
+            if (g.listeners.empty() && g.dynamic_active.empty() && g.retired_dynamic.empty() && drained()) {
                 g.setup.stop_end();
                 if (g.owned_context) { try { context_.restart(); (void)context_.run(); } catch (...) {} }
                 return true;

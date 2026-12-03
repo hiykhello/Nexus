@@ -23,6 +23,12 @@ namespace shadowsocks {
     }
 
     auto ReplayTable::Shard::expire_locked(std::chrono::steady_clock::time_point now) noexcept -> std::size_t {
+        if (last_admitted && now < *last_admitted) {
+            now = *last_admitted;
+        } else if (!last_admitted || now > *last_admitted) {
+            last_admitted = now;
+            last_admitted_ticks.store(now.time_since_epoch().count(), std::memory_order_release);
+        }
         if (!count) return 0;
         std::size_t expired = 0;
         auto const rmask = ring.size() - 1;
@@ -239,6 +245,17 @@ namespace shadowsocks {
     }
 
     auto ReplayTable::sweep_expired(std::chrono::steady_clock::time_point now, bool drain_reserved) const noexcept -> void {
+        if (drain_reserved) {
+            std::lock_guard lock(clock_mutex_);
+            if (auto hwm = fold_fast_hwm_locked(); hwm && *hwm > now) now = *hwm;
+        }
+        for (auto const& shard : shards_) {
+            auto const ticks = shard.last_admitted_ticks.load(std::memory_order_acquire);
+            if (ticks != kEmptyLastTs) {
+                auto const tp = std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(ticks));
+                if (tp > now) now = tp;
+            }
+        }
         auto const cutoff_ns = (now - std::chrono::seconds(62)).time_since_epoch().count();
         for (auto& shard : shards_) {
             // When draining reserved capacity on a full table, acquire every shard lock
@@ -287,6 +304,7 @@ namespace shadowsocks {
         for (int pass = 0; pass < 3; ++pass) {
             {
                 std::lock_guard lock(shard.mutex);
+                if (shard.last_admitted && now < *shard.last_admitted) now = *shard.last_admitted;
                 bool const batch_ok = use_batch && draining_.load(std::memory_order_acquire) == 0;
                 if (auto expired = shard.expire_locked(now)) {
                     if (batch_ok) {
@@ -324,6 +342,17 @@ namespace shadowsocks {
             }
             if (pass < 2 && capacity_ > 0) {
                 drain_guard.enter();
+                {
+                    std::lock_guard lock(clock_mutex_);
+                    if (auto hwm = fold_fast_hwm_locked(); hwm && *hwm > now) now = *hwm;
+                }
+                for (auto const& s : shards_) {
+                    auto const ticks = s.last_admitted_ticks.load(std::memory_order_acquire);
+                    if (ticks != kEmptyLastTs) {
+                        auto const tp = std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(ticks));
+                        if (tp > now) now = tp;
+                    }
+                }
                 sweep_expired(now, true);
             } else {
                 break;

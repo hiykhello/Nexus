@@ -137,7 +137,7 @@ namespace config {
         if (c.name == "idle-timeout-s" || c.name == "idle-timeout") {
             auto v = integer(c);
             if (bit(8) || !v || *v < 10 || *v > 86400) return error("endpoint idle-timeout-s must be 10..86400");
-            l3.idle_timeout_s = static_cast<std::uint16_t>(*v); mark(8); return true;
+            l3.idle_timeout_s = static_cast<std::uint32_t>(*v); mark(8); return true;
         }
         return false;
     }
@@ -345,36 +345,45 @@ namespace config {
         case EndpointKind::wireguard: {
             auto r = parse_wireguard_endpoint(node);
             if (!r) return std::unexpected(r.error());
+            r->l3.tag = *name;
             return NamedEndpoint{*name, *kind, std::move(*r)};
         }
         case EndpointKind::tailscale: {
             auto r = parse_tailscale_endpoint(node);
             if (!r) return std::unexpected(r.error());
+            if (r->l3.system) return error("tailscale endpoint does not support system #true");
+            r->l3.tag = *name;
             return NamedEndpoint{*name, *kind, std::move(*r)};
         }
         case EndpointKind::openvpn_client: {
             auto r = parse_openvpn_client_endpoint(node);
             if (!r) return std::unexpected(r.error());
+            r->l3.tag = *name;
             return NamedEndpoint{*name, *kind, std::move(*r)};
         }
         case EndpointKind::openvpn_server: {
             auto r = parse_openvpn_server_endpoint(node);
             if (!r) return std::unexpected(r.error());
+            if (r->l3.system) return error("openvpn-server endpoint does not support system #true");
+            r->l3.tag = *name;
             return NamedEndpoint{*name, *kind, std::move(*r)};
         }
         case EndpointKind::openconnect: {
             auto r = parse_openconnect_endpoint(node);
             if (!r) return std::unexpected(r.error());
+            r->l3.tag = *name;
             return NamedEndpoint{*name, *kind, std::move(*r)};
         }
         case EndpointKind::masque_client: {
             auto r = parse_masque_client_endpoint(node);
             if (!r) return std::unexpected(r.error());
+            r->l3.tag = *name;
             return NamedEndpoint{*name, *kind, std::move(*r)};
         }
         case EndpointKind::masque_server: {
             auto r = parse_masque_server_endpoint(node);
             if (!r) return std::unexpected(r.error());
+            r->l3.tag = *name;
             return NamedEndpoint{*name, *kind, std::move(*r)};
         }
         }

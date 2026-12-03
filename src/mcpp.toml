@@ -161,7 +161,7 @@ crypto = { path = "crypto", features = ["ecdh", "hpke"] }
 zlib-system = { path = "../3rdparty/mcpp-zlib" }
 tls-cert-compression-system = { path = "../3rdparty/mcpp-cert-compression" }
 
-[feature-deps.wireguard-tun]
+[target.'cfg(os = "linux")'.feature-deps.wireguard-tun]
 tun = { path = "tun" }
 
 [feature-deps.wireguard]
@@ -239,6 +239,15 @@ sources = [
     "!logging/fd_posix.cppm", "!logging/sink_posix.cpp",
     "!state/file_posix.cppm", "!state/file_posix.cpp",
     "!state/lock_posix.cppm", "!state/lock_posix.cpp",
+]
+
+[target.'cfg(not(os = "linux"))'.build]
+sources = [
+    "!wireguard/packet_link.cppm", "!wireguard/tun.cppm",
+    "!tailscale/discovery.cppm", "!tailscale/wireguard_routes.cppm",
+    "!tailscale/netlink_worker.cppm", "!tailscale/multi_worker.cppm",
+    "!tailscale/wireguard_tun.cppm", "!tailscale/wireguard_tun.cpp",
+    "!tailscale/derp_connection.cppm",
 ]
 
 [target.'cfg(os = "macos")'.build]

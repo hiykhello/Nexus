@@ -40,6 +40,8 @@ export namespace relay {
 
     using DnsRule=policy::DnsRule;
     enum class DnsStrategy { automatic, prefer_ipv4, prefer_ipv6, ipv4_only, ipv6_only };
+    struct StackDnsContextScratch;
+
     struct DnsRouting {
         std::vector<DnsServer> servers;
         std::vector<DnsRule> rules;
@@ -54,6 +56,10 @@ export namespace relay {
         std::vector<ActiveDnsSearchDomain> active_search_domains{};
         ActiveDnsContextProvider active_dns_context{};
         [[nodiscard]] auto resolver_count() const noexcept -> std::size_t { return servers.size()+view_finals.size(); }
+        auto populate_program_input(rules::RouteProgram const& program, rules::ProgramInput& input,
+                                    StackDnsContextScratch& scratch, dns::LocalConfig const* local = nullptr) const noexcept -> void;
+        auto populate_match_input(rules::RouteProgram const& program, rules::MatchInput& input,
+                                  StackDnsContextScratch& scratch, dns::LocalConfig const* local = nullptr) const noexcept -> void;
     };
 
     // Stack-resident zero-allocation scratch for populating active DNS server addresses
@@ -83,6 +89,7 @@ export namespace relay {
                 try { dynamic_snapshot = routing.active_dns_context(); } catch (...) {}
             }
             if (need_addrs) {
+                server_count = 0;
                 for (auto const& srv : routing.servers) {
                     if (!srv.port || !srv.host.empty()) continue;
                     rules::ProgramAddress pa{};
@@ -107,6 +114,7 @@ export namespace relay {
                 input.dns_server_addresses = std::span(server_addrs).first(server_count);
             }
             if (need_search) {
+                search_count = 0;
                 for (auto const& srv : routing.servers)
                     for (auto const& dom : srv.search_domains) push_search(srv.name, dom);
                 for (auto const& item : routing.active_search_domains)
@@ -139,7 +147,29 @@ export namespace relay {
             input.dns_server_addresses = tmp.dns_server_addresses;
             input.dns_search_domains = tmp.dns_search_domains;
         }
+        auto populate_program_if_needed(rules::RouteProgram const& program, rules::ProgramInput& input,
+                                        DnsRouting const* routing, dns::LocalConfig const* local = nullptr) noexcept -> void {
+            if (!program.uses_dns_context()) return;
+            if (routing) { populate_program(input, *routing, local); return; }
+            if (local) { DnsRouting empty{}; populate_program(input, empty, local); }
+        }
+        auto populate_route_if_needed(rules::RouteProgram const& program, rules::MatchInput& input,
+                                      DnsRouting const* routing, dns::LocalConfig const* local = nullptr) noexcept -> void {
+            if (!program.uses_dns_context()) return;
+            if (routing) { populate_route(input, *routing, local); return; }
+            if (local) { DnsRouting empty{}; populate_route(input, empty, local); }
+        }
     };
+
+    inline auto DnsRouting::populate_program_input(rules::RouteProgram const& program, rules::ProgramInput& input,
+        StackDnsContextScratch& scratch, dns::LocalConfig const* local) const noexcept -> void {
+        scratch.populate_program_if_needed(program, input, this, local);
+    }
+
+    inline auto DnsRouting::populate_match_input(rules::RouteProgram const& program, rules::MatchInput& input,
+        StackDnsContextScratch& scratch, dns::LocalConfig const* local) const noexcept -> void {
+        scratch.populate_route_if_needed(program, input, this, local);
+    }
 
     namespace dns_failure_hook_detail {
         struct State {

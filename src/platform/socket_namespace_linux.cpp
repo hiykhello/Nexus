@@ -32,6 +32,12 @@ namespace platform {
     namespace {
         auto socket_error() noexcept -> std::error_code { return {errno, std::generic_category()}; }
 
+        [[nodiscard]] auto to_fd(std::uintptr_t handle) noexcept -> int {
+            if (handle == kInvalidSocketHandle || handle > static_cast<std::uintptr_t>(std::numeric_limits<int>::max()))
+                return -1;
+            return static_cast<int>(handle);
+        }
+
         using OwnedFd = platform::UniqueFd;
 
         using Clock = std::chrono::steady_clock;
@@ -120,8 +126,16 @@ namespace platform {
         }
     }
 
-    auto close_unadopted_socket(int fd) noexcept -> void {
+    auto close_unadopted_socket(std::uintptr_t handle) noexcept -> void {
+        int const fd = to_fd(handle);
         if (fd >= 0) (void)::close(fd);
+    }
+
+    auto open_physical_socket_handle(bool ipv6, bool datagram, bool multipath,
+        std::string const& network_namespace) noexcept -> std::expected<std::uintptr_t, std::error_code> {
+        auto opened = open_physical_socket(ipv6, datagram, multipath, network_namespace);
+        if (!opened) return std::unexpected(opened.error());
+        return to_socket_handle(*opened);
     }
 
     auto open_physical_socket(bool ipv6, bool datagram, bool multipath,
@@ -160,8 +174,9 @@ namespace platform {
         return result;
     }
 
-    auto apply_socket_binding(int fd, SocketBinding const& options, bool datagram,
+    auto apply_socket_binding(std::uintptr_t handle, SocketBinding const& options, bool datagram,
         SocketDeadline deadline) noexcept -> std::error_code {
+        int const fd = to_fd(handle);
         if (!options.valid()) return std::make_error_code(std::errc::invalid_argument);
         using namespace linux_socket_abi;
         auto name = options.interface_name();
@@ -209,10 +224,11 @@ namespace platform {
         return options.protect_path.empty() ? std::error_code{} : protect_socket(fd, options.protect_path, deadline);
     }
 
-    auto apply_tcp_options(int fd, TcpSocketOptions const& options,
+    auto apply_tcp_options(std::uintptr_t handle, TcpSocketOptions const& options,
         SocketDeadline deadline) noexcept -> std::error_code {
+        int const fd = to_fd(handle);
         if (!options.valid()) return std::make_error_code(std::errc::invalid_argument);
-        if (auto error = apply_socket_binding(fd, options.binding, false, deadline)) return error;
+        if (auto error = apply_socket_binding(handle, options.binding, false, deadline)) return error;
         using namespace linux_socket_abi;
         if (options.bind_address_no_port) {
             if (auto error = socket_detail::set(fd, ip_level, bind_address_no_port,
@@ -236,16 +252,18 @@ namespace platform {
         return {};
     }
 
-    auto tune_tcp_low_latency(int fd, std::uint32_t user_timeout_ms) noexcept -> void {
+    auto tune_tcp_low_latency(std::uintptr_t handle, std::uint32_t user_timeout_ms) noexcept -> void {
+        int const fd = to_fd(handle);
         if (fd < 0) return;
         using namespace linux_socket_abi;
         (void)socket_detail::set(fd, tcp_level, tcp_nodelay, 1);
         if (user_timeout_ms > 0) (void)socket_detail::set(fd, tcp_level, tcp_user_timeout, user_timeout_ms);
     }
 
-    auto disable_udp_connreset(int) noexcept -> void {}
+    auto disable_udp_connreset(std::uintptr_t) noexcept -> void {}
 
-    auto attach_quic_reuseport_cid_bpf(int fd, unsigned worker_count) noexcept -> std::error_code {
+    auto attach_quic_reuseport_cid_bpf(std::uintptr_t handle, unsigned worker_count) noexcept -> std::error_code {
+        int const fd = to_fd(handle);
         if (fd < 0 || worker_count < 2 || worker_count > 256)
             return std::make_error_code(std::errc::invalid_argument);
         // SO_ATTACH_REUSEPORT_CBPF on UDP pulls the 8-byte udphdr before running:

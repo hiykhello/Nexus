@@ -42,7 +42,29 @@ export namespace config::kdl {
         return !name.empty() && name.size() <= 255 && name.find('\0') == std::string_view::npos;
     }
     inline auto absolute_path(std::string_view path) -> bool {
-        return !path.empty() && path.front() == '/' && path.find('\0') == path.npos;
+        if (path.empty() || path.find('\0') != path.npos) return false;
+        if (path.front() == '/') return true;
+        auto is_drive_letter = [](char c) noexcept {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+        };
+        if (path.size() >= 3 && is_drive_letter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
+            return true;
+        if (path.size() >= 5 && path[0] == '\\' && path[1] == '\\') {
+            auto rest = path.substr(2);
+            if (rest.starts_with("?\\")) {
+                auto tail = rest.substr(2);
+                if (tail.size() >= 3 && is_drive_letter(tail[0]) && tail[1] == ':' && (tail[2] == '\\' || tail[2] == '/'))
+                    return true;
+                if (tail.starts_with("UNC\\") || tail.starts_with("unc\\")) rest = tail.substr(4);
+                else return false;
+            }
+            auto sep = rest.find('\\');
+            if (sep == 0 || sep == rest.npos || sep + 1 >= rest.size()) return false;
+            if (rest.substr(0, sep).find('/') != std::string_view::npos) return false;
+            auto share = rest.substr(sep + 1);
+            return !share.empty() && share.front() != '\\' && share.front() != '/';
+        }
+        return false;
     }
     inline auto endpoint_name(std::string_view name) -> bool {
         return !name.empty() && name.size() <= 253 && std::all_of(name.begin(), name.end(),

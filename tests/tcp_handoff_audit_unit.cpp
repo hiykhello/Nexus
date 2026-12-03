@@ -1,0 +1,228 @@
+// Pass B1 audit unit tests: B-M6 (DnsRouting context helper) + B-M10 (route fallback-delay) + B-H6 (handoff stage rollback).
+#include <boost/capy/buffers.hpp>
+#include <boost/capy/ex/run_async.hpp>
+#include <boost/capy/task.hpp>
+#include <boost/corosio/endpoint.hpp>
+#include <boost/corosio/io_context.hpp>
+#include <boost/corosio/ipv4_address.hpp>
+#include <boost/corosio/tcp_acceptor.hpp>
+#include <boost/corosio/tcp_socket.hpp>
+
+import std;
+import capy;
+import corosio;
+import dns.local_config;
+import relay;
+import relay.dns_routing;
+import rules;
+
+namespace io = ::corosio;
+
+namespace {
+    auto require(bool cond, std::string_view msg, std::source_location loc = std::source_location::current()) -> void {
+        if (!cond) {
+            std::cerr << "FAIL line " << loc.line() << ": " << msg << '\n';
+            std::exit(1);
+        }
+    }
+
+    auto as_u8(std::string_view s) noexcept -> std::span<std::uint8_t const> {
+        return {reinterpret_cast<std::uint8_t const*>(s.data()), s.size()};
+    }
+
+    auto write_all(io::tcp_socket& sock, std::span<std::uint8_t const> data) -> capy::task<bool> {
+        for (std::size_t off = 0; off < data.size(); ) {
+            auto [ec, n] = co_await sock.write_some(capy::const_buffer(data.data() + off, data.size() - off));
+            if (ec || n == 0) co_return false;
+            off += n;
+        }
+        co_return true;
+    }
+
+    auto read_exact(io::tcp_socket& sock, std::span<std::uint8_t> dst) -> capy::task<bool> {
+        for (std::size_t off = 0; off < dst.size(); ) {
+            auto [ec, n] = co_await sock.read_some(capy::mutable_buffer(dst.data() + off, dst.size() - off));
+            if (ec || n == 0) co_return false;
+            off += n;
+        }
+        co_return true;
+    }
+
+    auto test_dns_routing_context_helper() -> void {
+        relay::DnsRouting routing;
+        relay::DnsServer s4{};
+        s4.address = {100, 100, 100, 100};
+        s4.ipv6 = false;
+        s4.port = 53;
+        relay::DnsServer s6{};
+        s6.address = {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x53};
+        s6.ipv6 = true;
+        s6.port = 53;
+        routing.servers = {s4, s6};
+
+        dns::LocalConfig local;
+        local.search = {"corp.internal", "tail.ts.net"};
+
+        rules::ProgramRule dns_rule;
+        dns_rule.action.kind = rules::ProgramActionKind::route;
+        dns_rule.action.outbound = 1;
+        dns_rule.predicates.rules.push_back(rules::Rule{"dns-search-domain", "corp.internal", {}});
+        auto dns_prog = rules::RouteProgram::compile(std::array{dns_rule}, 2);
+        require(dns_prog.has_value() && dns_prog->uses_dns_context(), "dns_prog uses_dns_context");
+
+        rules::ProgramRule plain_rule;
+        plain_rule.action.kind = rules::ProgramActionKind::route;
+        plain_rule.action.outbound = 0;
+        plain_rule.predicates.rules.push_back(rules::Rule{"port", "443", {}});
+        auto plain_prog = rules::RouteProgram::compile(std::array{plain_rule}, 2);
+        require(plain_prog.has_value() && !plain_prog->uses_dns_context(), "plain_prog !uses_dns_context");
+
+        relay::StackDnsContextScratch scratch;
+        rules::ProgramInput p_in{};
+        routing.populate_program_input(*dns_prog, p_in, scratch, &local);
+        require(p_in.dns_server_addresses && p_in.dns_server_addresses->size() == 2 &&
+                p_in.dns_search_domains && p_in.dns_search_domains->size() == 2,
+                "B-M6 populate_program_input fills servers & search domains");
+        require((*p_in.dns_search_domains)[0].domain == "corp.internal", "B-M6 search domain content");
+
+        rules::ProgramInput plain_in{};
+        routing.populate_program_input(*plain_prog, plain_in, scratch, &local);
+        require(!plain_in.dns_server_addresses && !plain_in.dns_search_domains,
+                "B-M6 populate_program_input skips non-DNS programs");
+
+        rules::MatchInput m_in{};
+        routing.populate_match_input(*dns_prog, m_in, scratch, &local);
+        require(m_in.dns_server_addresses && m_in.dns_server_addresses->size() == 2 &&
+                m_in.dns_search_domains && m_in.dns_search_domains->size() == 2,
+                "B-M6 populate_match_input fills servers & search domains");
+    }
+
+    auto test_ordered_tcp_dns_context_and_fallback_delay() -> void {
+        // End-to-end B-M6 + B-M10: ordered TCP rules matching active DNS server address & search domain
+        // with route-options fallback-delay=25ms, and fallback=block (proving DNS context matched!).
+        io::io_context echo_ctx;
+        io::tcp_acceptor echo_acc(echo_ctx);
+        require(!echo_acc.open(io::family::v4) && !echo_acc.bind({io::ipv4_address::loopback(), 0}) &&
+                !echo_acc.listen(16), "echo listen");
+        auto const echo_port = echo_acc.local_endpoint().port();
+        auto accept_echo = [&]() -> capy::task<> {
+            auto [ec, sock] = co_await echo_acc.accept();
+            if (!ec) {
+                std::array<std::uint8_t, 64> buf{};
+                auto [rec, n] = co_await sock.read_some(capy::mutable_buffer(buf.data(), buf.size()));
+                if (!rec && n > 0) (void)co_await write_all(sock, std::span(buf).first(n));
+                sock.close();
+            }
+            echo_acc.close();
+        };
+        capy::run_async(echo_ctx.get_executor())(accept_echo());
+        std::thread echo_thread([&] { (void)echo_ctx.run(); });
+
+        relay::Server server;
+        relay::DnsRouting dns_routing;
+        relay::DnsServer s4{};
+        s4.name = "corp-dns";
+        s4.address = {100, 100, 100, 100};
+        s4.ipv6 = false;
+        s4.port = 53;
+        s4.search_domains = {"corp.internal"};
+        dns_routing.servers = {s4};
+        require(server.set_dns_routing(dns_routing).has_value(), "set_dns_routing");
+
+        rules::ProgramRule opt_rule;
+        opt_rule.action.kind = rules::ProgramActionKind::route_options;
+        opt_rule.action.fallback_delay_ms = 25;
+        opt_rule.predicates.rules.push_back(rules::Rule{"dns-server-address", "100.100.100.100/32", {}});
+        rules::ProgramRule route_rule;
+        route_rule.action.kind = rules::ProgramActionKind::route;
+        route_rule.action.outbound = static_cast<std::size_t>(relay::RouteAction::direct);
+        route_rule.predicates.rules.push_back(rules::Rule{"dns-search-domain", "corp.internal", {}});
+        rules::ProgramRule reject_rule;
+        reject_rule.action.kind = rules::ProgramActionKind::reject;
+        auto ordered_ok = server.set_ordered_tcp(std::array{opt_rule, route_rule, reject_rule},
+            static_cast<std::size_t>(relay::RouteAction::direct), 200, false);
+        require(ordered_ok.has_value(), ordered_ok ? "ok" : "set_ordered_tcp: " + ordered_ok.error());
+
+        auto proxy_port = server.start(0, relay::Inbound::socks5, 1);
+        require(proxy_port.has_value() && *proxy_port != 0, "ordered tcp server start");
+        std::atomic_bool stop_server{false};
+        std::jthread server_thread([&] {
+            while (!stop_server.load(std::memory_order_acquire)) server.poll(std::chrono::milliseconds(10));
+            server.stop();
+        });
+
+        io::io_context cctx;
+        bool echoed = false;
+        auto client_task = [&]() -> capy::task<> {
+            io::tcp_socket s(cctx);
+            if (auto [ce] = co_await s.connect({io::ipv4_address::loopback(), *proxy_port}); !ce) {
+                std::array<std::uint8_t, 3> g{5, 1, 0};
+                std::array<std::uint8_t, 2> gr{};
+                std::array<std::uint8_t, 10> req{5, 1, 0, 1, 127, 0, 0, 1,
+                    static_cast<std::uint8_t>(echo_port >> 8), static_cast<std::uint8_t>(echo_port & 0xff)};
+                std::array<std::uint8_t, 10> rep{};
+                constexpr std::string_view msg = "b-m6-b-m10";
+                std::string rx(msg.size(), '\0');
+                if (co_await write_all(s, g) && co_await read_exact(s, gr) && gr == std::array<std::uint8_t, 2>{5, 0} &&
+                    co_await write_all(s, req) && co_await read_exact(s, rep) && rep[0] == 5 && rep[1] == 0 &&
+                    co_await write_all(s, as_u8(msg)) &&
+                    co_await read_exact(s, {reinterpret_cast<std::uint8_t*>(rx.data()), rx.size()})) {
+                    echoed = (rx == msg);
+                }
+            }
+            s.close();
+        };
+        capy::run_async(cctx.get_executor())(client_task());
+        (void)cctx.run();
+        stop_server.store(true, std::memory_order_release);
+        server_thread.join();
+        if (!echoed) {
+            capy::run_async(echo_ctx.get_executor())([&]() -> capy::task<> { echo_acc.close(); co_return; }());
+        }
+        echo_thread.join();
+        require(echoed, "B-M6 + B-M10 ordered TCP matched DNS context with fallback-delay and echoed");
+    }
+
+    auto test_handoff_aborted_stage_keeps_gen1_alive() -> void {
+        // B-H6: Staging gen2 and aborting without publishing must leave gen1 alive & accepting.
+        auto admission = std::make_shared<relay::TcpAdmission>();
+        relay::Server gen1;
+        gen1.enable_single_acceptor_handoff_for_test(true);
+        auto port1 = gen1.stage_tcp(admission, 1, 0, relay::Inbound::socks5, 2, false, {});
+        require(port1.has_value() && *port1 != 0 && admission->publish(1), "gen1 staged & published");
+
+        {
+            relay::Server gen2;
+            gen2.enable_single_acceptor_handoff_for_test(true);
+            auto port2 = gen2.stage_tcp(admission, 2, *port1, relay::Inbound::socks5, 2, false, {}, &gen1);
+            require(port2.has_value() && *port2 == *port1, "gen2 staged");
+            // Abort gen2 without calling admission->publish(2).
+            gen2.stop();
+        }
+
+        io::io_context cctx;
+        bool greeted = false;
+        auto probe = [&]() -> capy::task<> {
+            io::tcp_socket s(cctx);
+            if (auto [ce] = co_await s.connect({io::ipv4_address::loopback(), *port1}); !ce) {
+                std::array<std::uint8_t, 3> g{5, 1, 0};
+                std::array<std::uint8_t, 2> r{};
+                if (co_await write_all(s, g) && co_await read_exact(s, r))
+                    greeted = (r == std::array<std::uint8_t, 2>{5, 0});
+            }
+            s.close();
+        };
+        capy::run_async(cctx.get_executor())(probe());
+        (void)cctx.run();
+        gen1.stop();
+        require(greeted, "B-H6 gen1 still accepts after aborted gen2 staging");
+    }
+}
+
+auto main() -> int {
+    test_dns_routing_context_helper();
+    test_ordered_tcp_dns_context_and_fallback_delay();
+    test_handoff_aborted_stage_keeps_gen1_alive();
+    std::println("tcp_handoff_audit_unit: ALL PASSED");
+    return 0;
+}

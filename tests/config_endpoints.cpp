@@ -90,8 +90,8 @@ endpoints {
         control-url "https://hs.example.com"
         state-dir "/var/lib/nexus/ts-b"
         listen-port 41642
-        system #true
         mtu 1360
+        idle-timeout-s 86400
     }
     openvpn-client "ovpn-c" {
         servers {
@@ -130,7 +130,8 @@ endpoints {
         address "10.90.0.0/24" "fd90::/64"
         users { user "alice" password-file="/etc/nexus/alice.pw"; }
         tls {
-            certificate-provider "ts-cert"
+            certificate-file "/etc/nexus/ovpn-s.crt"
+            private-key-file "/etc/nexus/ovpn-s.key"
             verify-client-certificate "optional"
             client-ca-file "/etc/nexus/client-ca.pem"
         }
@@ -227,32 +228,34 @@ routing {
             full->dns->servers[3].kind == config::DnsServerKind::openconnect, "VPN DNS servers parsed");
 
     auto const& wg = std::get<config::WireGuardEndpoint>(full->endpoints[0].config);
-    require(wg.l3.system && wg.l3.interface_name == "nx-wg0" && wg.l3.mtu == 1400 &&
+    require(wg.l3.tag == "wg0" && wg.l3.system && wg.l3.interface_name == "nx-wg0" && wg.l3.mtu == 1400 &&
             wg.l3.udp_mapping == config::UdpNatBehavior::address_dependent &&
             wg.l3.udp_filtering == config::UdpNatBehavior::address_port_dependent &&
             wg.l3.udp_nat_max == 4096 && wg.l3.udp_timeout_ms == 45000 && wg.l3.on_demand && wg.l3.idle_timeout_s == 90,
-            "WireGuard L3 options");
+            "WireGuard L3 options + tag");
     auto const& ts_a = std::get<config::TailscaleEndpoint>(full->endpoints[1].config);
-    require(ts_a.control_url == "https://controlplane.tailscale.com" && !ts_a.control_key && !ts_a.ca_file, "Tailscale zero-pin defaults");
+    require(ts_a.l3.tag == "ts-a" && ts_a.control_url == "https://controlplane.tailscale.com" && !ts_a.control_key && !ts_a.ca_file, "Tailscale zero-pin defaults + tag");
+    auto const& ts_b = std::get<config::TailscaleEndpoint>(full->endpoints[2].config);
+    require(ts_b.l3.tag == "ts-b" && !ts_b.l3.system && ts_b.l3.idle_timeout_s == 86400u, "Tailscale idle-timeout-s uint32 (B-L1) + tag");
     auto const& ov_c = std::get<config::OpenVpnClientEndpoint>(full->endpoints[3].config);
-    require(ov_c.servers.size() == 2 && ov_c.remote_random && ov_c.data_ciphers.size() == 2 &&
+    require(ov_c.l3.tag == "ovpn-c" && ov_c.servers.size() == 2 && ov_c.remote_random && ov_c.data_ciphers.size() == 2 &&
             ov_c.tls_auth_mode == config::OpenVpnTlsAuthMode::tls_crypt_v2 && ov_c.pull_filters.size() == 3 &&
             ov_c.route_no_pull && ov_c.explicit_exit_notify == 2 && ov_c.reneg_sec == 1800 && ov_c.mss_fix == 1360,
-            "OpenVPN client modern fields");
+            "OpenVPN client modern fields + tag");
     auto const& ov_s = std::get<config::OpenVpnServerEndpoint>(full->endpoints[4].config);
-    require(ov_s.max_clients == 64 && ov_s.addresses.size() == 2 && ov_s.users.size() == 1 &&
+    require(ov_s.l3.tag == "ovpn-s" && ov_s.max_clients == 64 && ov_s.addresses.size() == 2 && ov_s.users.size() == 1 &&
             ov_s.verify_client_certificate == config::ClientCertVerify::optional &&
             ov_s.push.redirect_gateway && ov_s.push.dns.size() == 1 && ov_s.push.search_domains.size() == 1,
-            "OpenVPN server modern fields");
+            "OpenVPN server modern fields + tag");
     auto const& oc_c = std::get<config::OpenConnectEndpoint>(full->endpoints[5].config);
-    require(oc_c.token_mode == config::OpenConnectTokenMode::totp && oc_c.token_secret_file && oc_c.user_agent == "AnyConnect Test 1.0",
-            "OpenConnect modern fields");
+    require(oc_c.l3.tag == "oc-c" && oc_c.token_mode == config::OpenConnectTokenMode::totp && oc_c.token_secret_file && oc_c.user_agent == "AnyConnect Test 1.0",
+            "OpenConnect modern fields + tag");
     auto const& mq_c = std::get<config::MasqueClientEndpoint>(full->endpoints[6].config);
-    require(mq_c.version == 2 && mq_c.disable_version_fallback && mq_c.headers.size() == 1 && mq_c.advertise_routes.size() == 1,
-            "MASQUE client modern fields");
+    require(mq_c.l3.tag == "mq-c" && mq_c.version == 2 && mq_c.disable_version_fallback && mq_c.headers.size() == 1 && mq_c.advertise_routes.size() == 1,
+            "MASQUE client modern fields + tag");
     auto const& mq_s = std::get<config::MasqueServerEndpoint>(full->endpoints[7].config);
-    require(mq_s.versions.size() == 2 && mq_s.certificate_provider == "ts-cert" && mq_s.allow_ips.size() == 1,
-            "MASQUE server modern fields");
+    require(mq_s.l3.tag == "mq-s" && mq_s.versions.size() == 2 && mq_s.certificate_provider == "ts-cert" && mq_s.allow_ips.size() == 1,
+            "MASQUE server modern fields + tag");
     require(full->ordered_tcp && full->ordered_tcp->rules[0].fallback_delay_ms == 300 &&
             full->ordered_tcp->rules[2].action == config::OrderedTcpAction::bypass,
             "route fallback-delay duration + bypass action");
@@ -329,6 +332,128 @@ routing { final "direct"; }
     }};
     for (auto const& [label, kdl] : deleted_cases) {
         require(!config::parse_kdl(kdl).has_value(), std::string("deleted legacy syntax must fail: ") + std::string(label));
+    }
+
+    // 8. Pass B1 audit regressions: B-M4, B-M11, B-M12, B-L1, C-H6.
+    // B-M4: openvpn-server certificate-provider without file cert/key rejected at parse time.
+    require(!config::parse_kdl(R"kdl(
+schema-version 1; role "client"
+outbounds { direct "direct"; }
+endpoints {
+    tailscale "ts0" { ephemeral #true; }
+    openvpn-server "ovpn-s" {
+        listen host="127.0.0.1" port=11940
+        address "10.90.0.0/24"
+        tls { certificate-provider "ts-cert"; }
+    }
+}
+certificate-providers { tailscale "ts-cert" endpoint="ts0"; }
+routing { final "direct"; }
+)kdl").has_value(), "B-M4: openvpn-server certificate-provider rejected at parse time");
+
+    // B-M12: system #true rejected on tailscale and openvpn-server.
+    require(!config::parse_kdl(R"kdl(
+schema-version 1; role "client"
+outbounds { direct "direct"; }
+endpoints { tailscale "ts0" { system #true; ephemeral #true; }; }
+routing { final "direct"; }
+)kdl").has_value(), "B-M12: tailscale system #true rejected");
+    require(!config::parse_kdl(R"kdl(
+schema-version 1; role "client"
+outbounds { direct "direct"; }
+endpoints {
+    openvpn-server "ovpn-s" {
+        system #true
+        listen host="127.0.0.1" port=11940
+        address "10.90.0.0/24"
+        tls { certificate-file "/tmp/c.pem"; private-key-file "/tmp/k.pem"; }
+    }
+}
+routing { final "direct"; }
+)kdl").has_value(), "B-M12: openvpn-server system #true rejected");
+
+    // B-M11: child-node & property forms of accept-default-resolvers / accept-search-domain on OpenVPN/OpenConnect.
+    auto vpn_dns_flags = config::parse_kdl(R"kdl(
+schema-version 1; role "client"
+outbounds { direct "direct"; }
+endpoints {
+    openvpn-client "ov" {
+        server host="vpn.example" port=1194
+        tls { server-name "vpn.example"; ca-file "/etc/ca.pem"; }
+    }
+    openconnect "oc" {
+        server host="gw.example" port=443
+        tls { server-name "gw.example"; ca-file "/etc/ca.pem"; }
+        authentication { cookie-file "/etc/cookie"; }
+    }
+}
+dns {
+    servers {
+        openvpn "ov-dns" endpoint="ov" {
+            accept-default-resolvers #true
+            accept-search-domain #false
+        }
+        openconnect "oc-dns" endpoint="oc" accept-default-resolvers=#true accept-search-domain=#false
+    }
+    final "ov-dns"
+}
+routing { final "direct"; }
+)kdl");
+    require(vpn_dns_flags.has_value() && vpn_dns_flags->dns && vpn_dns_flags->dns->servers.size() == 2 &&
+            vpn_dns_flags->dns->servers[0].accept_default_resolvers && !vpn_dns_flags->dns->servers[0].accept_search_domain &&
+            vpn_dns_flags->dns->servers[1].accept_default_resolvers && !vpn_dns_flags->dns->servers[1].accept_search_domain,
+            "B-M11: openvpn/openconnect accept-default-resolvers & accept-search-domain flags");
+
+    // B-L1: idle-timeout-s == 65536 does not wrap to 0.
+    auto l1_cfg = config::parse_kdl(R"kdl(
+schema-version 1; role "client"
+outbounds { direct "direct"; }
+endpoints {
+    wireguard "wg1" {
+        idle-timeout-s 65536
+        private-key-file "/etc/wg.key"
+        peer { server host="198.51.100.10" port=51820; public-key-file "/etc/p.pub"; }
+    }
+}
+routing { final "wg1"; }
+)kdl");
+    require(l1_cfg.has_value() && std::get<config::WireGuardEndpoint>(l1_cfg->endpoints[0].config).l3.idle_timeout_s == 65536u,
+            "B-L1: idle-timeout-s 65536 preserved without uint16 wraparound");
+
+    // C-H6: Windows drive-qualified, UNC, and extended-length paths accepted; relative & malformed rejected.
+    auto win_paths = config::parse_kdl(R"kdl(
+schema-version 1; role "client"
+outbounds { direct "direct"; }
+endpoints {
+    openvpn-client "ovw" {
+        server host="vpn.example" port=1194
+        tls {
+            server-name "vpn.example"
+            ca-file "C:\\nexus\\certs\\ca.pem"
+            client-cert-file "D:/nexus/certs/cli.crt"
+            client-key-file "\\\\fileserver\\certs\\cli.key"
+        }
+        static-key-file "\\\\?\\C:\\nexus\\ta.key"
+    }
+}
+dns {
+    servers {
+        tls "dot" host="1.1.1.1" port=853 server-name="one.one.one.one" ca-file="C:\\nexus\\ca.pem"
+        hosts "win-hosts" file="C:/Windows/System32/drivers/etc/hosts"
+    }
+    final "dot"
+}
+routing { final "direct"; }
+)kdl");
+    require(win_paths.has_value(), win_paths ? "ok" : "C-H6 Windows absolute paths failed: " + win_paths.error());
+    for (std::string_view bad_path : {"relative/ca.pem", "C:relative.pem", "\\root-relative.pem", "\\\\serveronly", "\\\\server\\", "\\\\?\\bad"}) {
+        auto kdl = std::format(R"kdl(
+schema-version 1; role "client"
+outbounds {{ direct "direct"; }}
+endpoints {{ openvpn-client "ov" {{ server host="vpn.example" port=1194; tls {{ server-name "vpn.example"; ca-file "{}"; }}; }}; }}
+routing {{ final "direct"; }}
+)kdl", bad_path);
+        require(!config::parse_kdl(kdl).has_value(), std::string("C-H6 reject invalid path: ") + std::string(bad_path));
     }
 
     std::println("config_endpoints: ALL PASSED");

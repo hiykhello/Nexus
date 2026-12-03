@@ -55,7 +55,8 @@ export namespace config {
         std::size_t udp_nat_max = 4096;
         std::uint32_t udp_timeout_ms = 60000;
         bool on_demand = false;
-        std::uint16_t idle_timeout_s = 120;
+        std::uint32_t idle_timeout_s = 120;
+        std::string tag;
     };
 
     struct WireGuardPeer {

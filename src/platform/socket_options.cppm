@@ -5,12 +5,27 @@ export import functional;
 import platform.platform_defaults;
 
 export namespace platform {
-    // The caller owns a successful descriptor until an asynchronous socket
+    inline constexpr std::uintptr_t kInvalidSocketHandle = ~std::uintptr_t{0};
+
+    template<class Handle>
+    [[nodiscard]] constexpr auto to_socket_handle(Handle h) noexcept -> std::uintptr_t {
+        if constexpr (std::is_signed_v<Handle>) {
+            return h < 0 ? kInvalidSocketHandle : static_cast<std::uintptr_t>(h);
+        } else {
+            return static_cast<std::uintptr_t>(h);
+        }
+    }
+
+    // The caller owns a successful handle until an asynchronous socket
     // adopts it. Linux MPTCP creation failures are never replaced with TCP.
+    [[nodiscard]] auto open_physical_socket_handle(bool ipv6, bool datagram, bool multipath,
+        std::string const& network_namespace) noexcept -> std::expected<std::uintptr_t, std::error_code>;
     [[nodiscard]] auto open_physical_socket(bool ipv6, bool datagram, bool multipath,
         std::string const& network_namespace) noexcept -> std::expected<int, std::error_code>;
-    auto close_unadopted_socket(int fd) noexcept -> void;
-    auto disable_udp_connreset(int fd) noexcept -> void;
+    auto close_unadopted_socket(std::uintptr_t handle) noexcept -> void;
+    inline auto close_unadopted_socket(int fd) noexcept -> void { close_unadopted_socket(to_socket_handle(fd)); }
+    auto disable_udp_connreset(std::uintptr_t handle) noexcept -> void;
+    inline auto disable_udp_connreset(int fd) noexcept -> void { disable_udp_connreset(to_socket_handle(fd)); }
 
     struct RoutingMarkFilter {
         std::uint32_t mark = 0, mask = 0xffffffffU;
@@ -212,15 +227,29 @@ export namespace platform {
 
     // Source-address binding follows these options in the socket adapter.
     // Explicit failures abort preparation before connect or application data.
-    [[nodiscard]] auto apply_socket_binding(int fd, SocketBinding const& options, bool datagram = false,
+    [[nodiscard]] auto apply_socket_binding(std::uintptr_t handle, SocketBinding const& options, bool datagram = false,
         SocketDeadline deadline = SocketDeadline::max()) noexcept -> std::error_code;
-    [[nodiscard]] auto apply_tcp_options(int fd, TcpSocketOptions const& options,
+    [[nodiscard]] inline auto apply_socket_binding(int fd, SocketBinding const& options, bool datagram = false,
+        SocketDeadline deadline = SocketDeadline::max()) noexcept -> std::error_code {
+        return apply_socket_binding(to_socket_handle(fd), options, datagram, deadline);
+    }
+    [[nodiscard]] auto apply_tcp_options(std::uintptr_t handle, TcpSocketOptions const& options,
         SocketDeadline deadline = SocketDeadline::max()) noexcept -> std::error_code;
+    [[nodiscard]] inline auto apply_tcp_options(int fd, TcpSocketOptions const& options,
+        SocketDeadline deadline = SocketDeadline::max()) noexcept -> std::error_code {
+        return apply_tcp_options(to_socket_handle(fd), options, deadline);
+    }
     // Best-effort low-latency & dead-peer eviction tuning for interactive TCP sockets.
-    auto tune_tcp_low_latency(int fd, std::uint32_t user_timeout_ms = 20000) noexcept -> void;
+    auto tune_tcp_low_latency(std::uintptr_t handle, std::uint32_t user_timeout_ms = 20000) noexcept -> void;
+    inline auto tune_tcp_low_latency(int fd, std::uint32_t user_timeout_ms = 20000) noexcept -> void {
+        tune_tcp_low_latency(to_socket_handle(fd), user_timeout_ms);
+    }
     // Attaches Linux SO_ATTACH_REUSEPORT_CBPF QUIC short-header DCID[0] worker steering.
     // Returns operation_not_supported on non-Linux platforms.
-    [[nodiscard]] auto attach_quic_reuseport_cid_bpf(int fd, unsigned worker_count) noexcept -> std::error_code;
+    [[nodiscard]] auto attach_quic_reuseport_cid_bpf(std::uintptr_t handle, unsigned worker_count) noexcept -> std::error_code;
+    [[nodiscard]] inline auto attach_quic_reuseport_cid_bpf(int fd, unsigned worker_count) noexcept -> std::error_code {
+        return attach_quic_reuseport_cid_bpf(to_socket_handle(fd), worker_count);
+    }
     // Best-effort heap page reclamation after startup, reload, or idle settling.
     auto register_thread_reclaim_hook(void (*fn)(void*) noexcept, void* ctx) noexcept -> void;
     auto unregister_thread_reclaim_hook(void (*fn)(void*) noexcept, void* ctx) noexcept -> void;

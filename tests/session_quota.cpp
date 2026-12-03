@@ -268,6 +268,66 @@ namespace {
         }
         return true;
     }
+
+    // B-M15: Concurrent acquire() racing against disable_sharding() (triggered by with_limit)
+    // must reload counts whenever disable_state transitions and never falsely reject below cap.
+    auto test_disable_sharding_concurrent_acquire() -> bool {
+        constexpr int kThreads = 8;
+        for (int r = 0; r < 200; ++r) {
+            SessionQuota quota(128);
+            std::vector<SessionQuota::Lease> baseline;
+            {
+                std::barrier warm_gate(kThreads);
+                std::vector<std::vector<SessionQuota::Lease>> live(kThreads);
+                std::vector<std::thread> warmers;
+                for (int t = 0; t < kThreads; ++t) {
+                    warmers.emplace_back([&, t] {
+                        warm_gate.arrive_and_wait();
+                        for (int i = 0; i < 16; ++i) {
+                            if (auto l = quota.try_acquire()) live[t].push_back(std::move(*l));
+                        }
+                        if (live[t].size() > 8) live[t].erase(live[t].begin() + 8, live[t].end());
+                    });
+                }
+                for (auto& th : warmers) th.join();
+                for (auto& vec : live) {
+                    for (auto& l : vec) {
+                        if (baseline.size() < 64) baseline.push_back(std::move(l));
+                    }
+                }
+            }
+            if (baseline.size() != 64 || quota.used() != 64) return false;
+
+            std::atomic<bool> ok{true};
+            std::vector<std::vector<SessionQuota::Lease>> grabbed(kThreads);
+            std::barrier race_gate(kThreads + 1);
+            std::vector<std::thread> acquirers;
+            for (int t = 0; t < kThreads; ++t) {
+                acquirers.emplace_back([&, t] {
+                    race_gate.arrive_and_wait();
+                    // Each of 8 threads needs 4 leases = 32 total -> 64 + 32 = 96 <= 128 cap.
+                    // Must NEVER spuriously fail while sharding is being disabled concurrently.
+                    for (int i = 0; i < 4; ++i) {
+                        auto l = quota.try_acquire();
+                        if (!l) { ok.store(false, std::memory_order_relaxed); break; }
+                        grabbed[t].push_back(std::move(*l));
+                    }
+                });
+            }
+            std::thread drainer([&] {
+                race_gate.arrive_and_wait();
+                auto shrunk = quota.with_limit(96);
+                (void)shrunk;
+            });
+            for (auto& th : acquirers) th.join();
+            drainer.join();
+            if (!ok.load() || quota.used() != 96) return false;
+            grabbed.clear();
+            baseline.clear();
+            if (quota.used() != 0) return false;
+        }
+        return true;
+    }
 }
 
 auto main() -> int {
@@ -318,5 +378,6 @@ auto main() -> int {
     if (!test_with_limit_transitions()) return 12;
     if (!test_owner_destroyed_while_leases_live()) return 13;
     if (!test_concurrent_with_limit_and_exact_cap()) return 14;
+    if (!test_disable_sharding_concurrent_acquire()) return 15;
     std::println("concurrent session quota, sharded fast-path, with_limit, and lease lifetime passed");
 }

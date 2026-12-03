@@ -124,7 +124,7 @@ namespace config {
                     // The existing system resolver is the local server.
                 } else if (*type=="hosts") {
                     auto file=text_property(child,"file");
-                    if (property(child,"file") && (!file || file->empty() || !file->starts_with('/') || file->contains('\0')))
+                    if (property(child,"file") && (!file || !absolute_path(*file)))
                         return error("DNS hosts file requires an absolute path");
                     if (child.properties.size() != 1u + unsigned(bool(file)))
                         return error("invalid DNS hosts server properties");
@@ -220,7 +220,7 @@ namespace config {
                     auto ca_file=text_property(child,"ca-file");
                     if (tls && (!server_name || !dns_hostname(*server_name)))
                         return error("DNS TLS requires server-name");
-                    if (property(child,"ca-file") && (!tls || !ca_file || ca_file->empty() || !ca_file->starts_with('/') || ca_file->contains('\0')))
+                    if (property(child,"ca-file") && (!tls || !ca_file || !absolute_path(*ca_file)))
                         return error("DNS ca-file must be an absolute path on an encrypted server");
                     auto host=text_property(child,"host");
                     auto resolver=text_property(child,"domain-resolver");

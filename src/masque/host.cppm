@@ -104,9 +104,16 @@ export namespace masque {
         auto launch_watch(UdpHandle handle,int fd) -> bool {
             if(handle.slot>=Streams || watches_[handle.slot])return false;
             auto watch=std::make_unique<Watch>(context_,handle,fd);
-            auto duplicate=platform::duplicate_socket_fd(platform::to_socket_handle(fd));
+            auto duplicate=platform::duplicate_socket_handle(platform::to_socket_handle(fd));
             if(!duplicate)return false;
-            if(watch->socket.assign(*duplicate)) {platform::close_unadopted_socket(*duplicate);return false;}
+            using NativeSocket=decltype(watch->socket.native_handle());
+            if constexpr (std::is_signed_v<NativeSocket>) {
+                if (*duplicate > static_cast<std::uintptr_t>(std::numeric_limits<NativeSocket>::max())) {
+                    platform::close_unadopted_socket(*duplicate);
+                    return false;
+                }
+            }
+            if(watch->socket.assign(static_cast<NativeSocket>(*duplicate))) {platform::close_unadopted_socket(*duplicate);return false;}
             auto* raw=watch.get();watches_[handle.slot]=std::move(watch);++active_;
             try {
                 capy::run_async(context_.get_executor(),raw->stop.get_token(),[this,raw]() noexcept {raw->socket.close();raw->done=true;complete();},

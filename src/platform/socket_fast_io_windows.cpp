@@ -5,6 +5,7 @@ module;
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <cstddef>
 #include <cstring>
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -62,9 +63,10 @@ namespace platform {
     }
 
     auto decode_sockaddr_peer(void const* addr, std::size_t len) noexcept -> std::optional<SocketPeer> {
-        if (!addr || len < sizeof(ADDRESS_FAMILY)) return std::nullopt;
+        constexpr std::size_t kFamilyOffset = offsetof(sockaddr, sa_family);
+        if (!addr || len < kFamilyOffset + sizeof(ADDRESS_FAMILY)) return std::nullopt;
         ADDRESS_FAMILY family{};
-        std::memcpy(&family, addr, sizeof(family));
+        std::memcpy(&family, static_cast<char const*>(addr) + kFamilyOffset, sizeof(family));
         if (family == AF_INET && len >= sizeof(sockaddr_in)) {
             sockaddr_in a{};
             std::memcpy(&a, addr, sizeof(a));
@@ -133,7 +135,7 @@ namespace platform {
         return {FastIoStatus::unsupported, 0, {}};
     }
 
-    auto duplicate_socket_fd(std::uintptr_t handle) noexcept -> std::expected<int, std::error_code> {
+    auto duplicate_socket_handle(std::uintptr_t handle) noexcept -> std::expected<std::uintptr_t, std::error_code> {
         if (handle == kInvalidSocketHandle)
             return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
         WSAPROTOCOL_INFOW info{};
@@ -143,21 +145,32 @@ namespace platform {
             WSA_FLAG_OVERLAPPED);
         if (dup == INVALID_SOCKET)
             return std::unexpected(std::error_code(static_cast<int>(::WSAGetLastError()), std::system_category()));
-        return static_cast<int>(dup);
+        return static_cast<std::uintptr_t>(dup);
     }
 
-    auto open_bound_udp_socket(SocketPeer const& local) noexcept -> std::expected<BoundUdpSocket, std::error_code> {
+    auto duplicate_socket_fd(std::uintptr_t handle) noexcept -> std::expected<int, std::error_code> {
+        auto dup = duplicate_socket_handle(handle);
+        if (!dup) return std::unexpected(dup.error());
+        if (*dup > static_cast<std::uintptr_t>(std::numeric_limits<int>::max())) {
+            close_unadopted_socket(*dup);
+            return std::unexpected(std::make_error_code(std::errc::value_too_large));
+        }
+        return static_cast<int>(*dup);
+    }
+
+    auto open_bound_udp_socket_handle(SocketPeer const& local) noexcept
+        -> std::expected<BoundUdpSocketHandle, std::error_code> {
         if (local.family != 4 && local.family != 6)
             return std::unexpected(std::make_error_code(std::errc::invalid_argument));
-        auto opened = open_physical_socket(local.family == 6, true, false, {});
+        auto opened = open_physical_socket_handle(local.family == 6, true, false, {});
         if (!opened) return std::unexpected(opened.error());
-        int const fd = *opened;
-        auto const s = static_cast<SOCKET>(fd);
+        std::uintptr_t const handle = *opened;
+        auto const s = static_cast<SOCKET>(handle);
         if (local.family == 6) {
             DWORD on = 1;
             if (::setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<char const*>(&on), sizeof(on)) != 0) {
                 std::error_code ec{static_cast<int>(::WSAGetLastError()), std::system_category()};
-                close_unadopted_socket(fd);
+                close_unadopted_socket(handle);
                 return std::unexpected(ec);
             }
         }
@@ -165,22 +178,33 @@ namespace platform {
         int const slen = encode_peer(local, ss);
         if (::bind(s, reinterpret_cast<sockaddr const*>(&ss), slen) != 0) {
             std::error_code ec{static_cast<int>(::WSAGetLastError()), std::system_category()};
-            close_unadopted_socket(fd);
+            close_unadopted_socket(handle);
             return std::unexpected(ec);
         }
         sockaddr_storage bound{};
         int blen = static_cast<int>(sizeof(bound));
         if (::getsockname(s, reinterpret_cast<sockaddr*>(&bound), &blen) != 0) {
             std::error_code ec{static_cast<int>(::WSAGetLastError()), std::system_category()};
-            close_unadopted_socket(fd);
+            close_unadopted_socket(handle);
             return std::unexpected(ec);
         }
-        auto peer = decode_sockaddr_peer(&bound, blen > 0 ? static_cast<std::size_t>(blen) : 0u);
+        auto peer = decode_sockaddr_peer(&bound,
+            blen > 0 ? std::min<std::size_t>(static_cast<std::size_t>(blen), sizeof(bound)) : 0u);
         if (!peer) {
-            close_unadopted_socket(fd);
+            close_unadopted_socket(handle);
             return std::unexpected(std::make_error_code(std::errc::address_family_not_supported));
         }
-        return BoundUdpSocket{fd, *peer};
+        return BoundUdpSocketHandle{handle, *peer};
+    }
+
+    auto open_bound_udp_socket(SocketPeer const& local) noexcept -> std::expected<BoundUdpSocket, std::error_code> {
+        auto bound = open_bound_udp_socket_handle(local);
+        if (!bound) return std::unexpected(bound.error());
+        if (bound->handle > static_cast<std::uintptr_t>(std::numeric_limits<int>::max())) {
+            close_unadopted_socket(bound->handle);
+            return std::unexpected(std::make_error_code(std::errc::value_too_large));
+        }
+        return BoundUdpSocket{static_cast<int>(bound->handle), bound->local};
     }
 
     auto send_raw_datagram(std::uintptr_t handle, SocketPeer const& dst,

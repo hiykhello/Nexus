@@ -2,6 +2,7 @@ module tailscale.derp_selector;
 import std;
 import containers.inplace_vector;
 import glaze;
+import platform.ip_address;
 import tailscale.control_messages;
 
 namespace tailscale::derp_selector {
@@ -98,6 +99,34 @@ namespace tailscale::derp_selector {
             return true;
         }
 
+        // Mirrors tls::ClientProfile::validate() (IP literal or RFC 1123/SNI DNS hostname)
+        // so broken DERPMap entries fail closed at parse time instead of spinning TLS setup.
+        auto is_valid_derp_tls_host(std::string_view host) noexcept -> bool {
+            if (host.empty() || host.size() > 253) return false;
+            if (platform::parse_ip_address(host).has_value()) return true;
+            bool only_numeric = true;
+            std::size_t start = 0;
+            for (std::size_t i = 0; i <= host.size(); ++i) {
+                if (i == host.size() || host[i] == '.') {
+                    auto label = host.substr(start, i - start);
+                    if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-') return false;
+                    start = i + 1;
+                    continue;
+                }
+                unsigned char c = static_cast<unsigned char>(host[i]);
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')) return false;
+                if (!(c >= '0' && c <= '9')) only_numeric = false;
+            }
+            return !only_numeric;
+        }
+
+        auto is_valid_cert_name(std::string_view cert) noexcept -> bool {
+            if (cert.empty()) return true;
+            constexpr std::string_view prefix = "sha256-raw:";
+            if (cert.starts_with(prefix)) return is_hex64(cert.substr(prefix.size()));
+            return is_valid_derp_tls_host(cert);
+        }
+
         auto parse_node(std::uint16_t region_id, Raw const& raw) -> std::expected<DerpNodeSpec, cm::Failure> {
             auto node_f = presence_of(raw);
             if (node_f.presence != cm::Presence::value) return fail(cm::Error::schema);
@@ -126,7 +155,8 @@ namespace tailscale::derp_selector {
             auto ipv4 = read_str_opt(nwire.IPv4, 64);
             auto ipv6 = read_str_opt(nwire.IPv6, 64);
             auto stun_ip = read_str_opt(nwire.STUNTestIP, 64);
-            if (!name || !host || host->empty() || !cert || !ipv4 || !ipv6 || !stun_ip)
+            if (!name || !host || !is_valid_derp_tls_host(*host) ||
+                !cert || !is_valid_cert_name(*cert) || !ipv4 || !ipv6 || !stun_ip)
                 return fail(cm::Error::schema);
 
             DerpNodeSpec spec;
@@ -159,9 +189,10 @@ namespace tailscale::derp_selector {
 
     auto DerpRegionSpec::can_serve_derp(bool allow_insecure_for_tests) const noexcept -> bool {
         return std::ranges::any_of(nodes, [&](DerpNodeSpec const& n) {
-            if (n.stun_only || n.host_name.empty()) return false;
+            if (n.stun_only || !is_valid_derp_tls_host(n.host_name)) return false;
             if (n.insecure_for_tests && !allow_insecure_for_tests) return false;
-            return !n.cert_name.starts_with("sha256-raw:") || n.pinned_cert_sha256().has_value();
+            if (!is_valid_cert_name(n.cert_name)) return false;
+            return is_valid_derp_tls_host(n.effective_tls_server_name());
         });
     }
 

@@ -1,5 +1,6 @@
 module;
 #include <cerrno>
+#include <cstddef>
 #include <cstring>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -100,9 +101,10 @@ namespace platform {
     }
 
     auto decode_sockaddr_peer(void const* addr, std::size_t len) noexcept -> std::optional<SocketPeer> {
-        if (!addr || len < sizeof(sa_family_t)) return std::nullopt;
+        constexpr std::size_t kFamilyOffset = offsetof(sockaddr, sa_family);
+        if (!addr || len < kFamilyOffset + sizeof(sa_family_t)) return std::nullopt;
         sa_family_t family{};
-        std::memcpy(&family, addr, sizeof(family));
+        std::memcpy(&family, static_cast<char const*>(addr) + kFamilyOffset, sizeof(family));
         if (family == AF_INET && len >= sizeof(sockaddr_in)) {
             sockaddr_in a{};
             std::memcpy(&a, addr, sizeof(a));
@@ -135,7 +137,7 @@ namespace platform {
         }
         auto const size = static_cast<std::size_t>(count);
         if (size > buf.size()) return {FastIoStatus::ok, {}, size, true, {}};
-        auto peer = decode_sockaddr_peer(&from, static_cast<std::size_t>(width));
+        auto peer = decode_sockaddr_peer(&from, std::min<std::size_t>(static_cast<std::size_t>(width), sizeof(from)));
         if (!peer) return {FastIoStatus::ok, {}, size, false, {}};
         return {FastIoStatus::ok, *peer, size, false, {}};
     }
@@ -226,12 +228,25 @@ namespace platform {
 #endif
     }
 
+    auto duplicate_socket_handle(std::uintptr_t handle) noexcept -> std::expected<std::uintptr_t, std::error_code> {
+        auto dup = duplicate_socket_fd(handle);
+        if (!dup) return std::unexpected(dup.error());
+        return to_socket_handle(*dup);
+    }
+
     auto duplicate_socket_fd(std::uintptr_t handle) noexcept -> std::expected<int, std::error_code> {
         int const fd = to_fd(handle);
         if (fd < 0) return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
         int const dup_fd = ::fcntl(fd, F_DUPFD_CLOEXEC, 0);
         if (dup_fd < 0) return std::unexpected(std::error_code(errno, std::generic_category()));
         return dup_fd;
+    }
+
+    auto open_bound_udp_socket_handle(SocketPeer const& local) noexcept
+        -> std::expected<BoundUdpSocketHandle, std::error_code> {
+        auto bound = open_bound_udp_socket(local);
+        if (!bound) return std::unexpected(bound.error());
+        return BoundUdpSocketHandle{to_socket_handle(bound->fd), bound->local};
     }
 
     auto open_bound_udp_socket(SocketPeer const& local) noexcept -> std::expected<BoundUdpSocket, std::error_code> {
@@ -262,7 +277,7 @@ namespace platform {
             close_unadopted_socket(fd);
             return std::unexpected(ec);
         }
-        auto peer = decode_sockaddr_peer(&bound, static_cast<std::size_t>(blen));
+        auto peer = decode_sockaddr_peer(&bound, std::min<std::size_t>(static_cast<std::size_t>(blen), sizeof(bound)));
         if (!peer) {
             close_unadopted_socket(fd);
             return std::unexpected(std::make_error_code(std::errc::address_family_not_supported));

@@ -110,10 +110,10 @@ namespace config {
                         vcc = true;
                     } else return error("unsupported OpenVPN server tls field: " + tc.name);
                 }
-                bool has_prov = !out.certificate_provider.empty();
-                bool has_files = !out.certificate_file.empty() && !out.private_key_file.empty();
-                if (has_prov ? (!out.certificate_file.empty() || !out.private_key_file.empty()) : !has_files)
-                    return error("OpenVPN server tls requires certificate-file+private-key-file or certificate-provider");
+                if (!out.certificate_provider.empty())
+                    return error("OpenVPN server does not support certificate-provider; configure certificate-file and private-key-file");
+                if (out.certificate_file.empty() || out.private_key_file.empty())
+                    return error("OpenVPN server tls requires certificate-file and private-key-file");
                 tls_s = true;
             } else if (c.name == "static-key-file") {
                 auto v = scalar(c);
@@ -201,7 +201,7 @@ namespace config {
             return error("OpenVPN server endpoint requires listen, tls, and address pool");
         if (out.tls_auth_mode != OpenVpnTlsAuthMode::none && !out.static_key_file)
             return error("OpenVPN server tls-auth-mode requires static-key-file");
-        if (out.l3.system && out.l3.interface_name.empty()) out.l3.interface_name = "ovpns0";
+        if (out.l3.system) return error("openvpn-server endpoint does not support system #true");
         return out;
     }
 

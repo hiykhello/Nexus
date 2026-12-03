@@ -13,6 +13,25 @@ namespace tailscale::derp_selector {
             return parsed && parsed->size == expected_size;
         }
 
+        auto is_valid_derp_tls_host(std::string_view host) noexcept -> bool {
+            if (host.empty() || host.size() > 253) return false;
+            if (platform::parse_ip_address(host).has_value()) return true;
+            bool only_numeric = true;
+            std::size_t start = 0;
+            for (std::size_t i = 0; i <= host.size(); ++i) {
+                if (i == host.size() || host[i] == '.') {
+                    auto label = host.substr(start, i - start);
+                    if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-') return false;
+                    start = i + 1;
+                    continue;
+                }
+                unsigned char c = static_cast<unsigned char>(host[i]);
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')) return false;
+                if (!(c >= '0' && c <= '9')) only_numeric = false;
+            }
+            return !only_numeric;
+        }
+
         auto same_node_endpoint(DerpNodeSpec const& a, DerpNodeSpec const& b) noexcept -> bool {
             return a.host_name == b.host_name && a.derp_port == b.derp_port &&
                    a.ipv4 == b.ipv4 && a.ipv6 == b.ipv6 && a.cert_name == b.cert_name;
@@ -24,9 +43,10 @@ namespace tailscale::derp_selector {
     }
 
     auto DerpMapSelector::node_usable(DerpNodeSpec const& node) const noexcept -> bool {
-        if (node.stun_only || node.host_name.empty()) return false;
+        if (node.stun_only || !is_valid_derp_tls_host(node.host_name)) return false;
         if (node.insecure_for_tests && !options_.allow_insecure_for_tests) return false;
-        return !node.cert_name.starts_with("sha256-raw:") || node.pinned_cert_sha256().has_value();
+        if (node.cert_name.starts_with("sha256-raw:") && !node.pinned_cert_sha256().has_value()) return false;
+        return is_valid_derp_tls_host(node.effective_tls_server_name());
     }
 
     auto DerpMapSelector::build_target(DerpRegionSpec const& region, DerpNodeSpec const& node,
@@ -38,9 +58,11 @@ namespace tailscale::derp_selector {
         out.node_name = node.name;
         out.host_name = node.host_name;
         out.port = node.derp_port;
+        bool const ipv6_host = node.host_name.contains(':');
         out.authority = (node.derp_port == default_derp_port)
-            ? node.host_name
-            : std::format("{}:{}", node.host_name, node.derp_port);
+            ? (ipv6_host ? std::format("[{}]", node.host_name) : node.host_name)
+            : (ipv6_host ? std::format("[{}]:{}", node.host_name, node.derp_port)
+                         : std::format("{}:{}", node.host_name, node.derp_port));
         out.tls_server_name = std::string(node.effective_tls_server_name());
         if (auto sha = node.pinned_cert_sha256()) out.tls_cert_sha256 = std::string(*sha);
         if (!node.ipv4.empty()) {
@@ -289,7 +311,7 @@ namespace tailscale::derp_selector {
             std::size_t added = 0;
             for (auto const& node : region.nodes) {
                 if (added >= 2) break;
-                if (!node.stun_enabled() || node.host_name.empty()) continue;
+                if (!node.stun_enabled() || !is_valid_derp_tls_host(node.host_name)) continue;
                 if (node.insecure_for_tests && !options_.allow_insecure_for_tests) continue;
                 StunProbeTarget target{rid, node.name, node.host_name, std::nullopt, std::nullopt,
                                        static_cast<std::uint16_t>(node.stun_port)};

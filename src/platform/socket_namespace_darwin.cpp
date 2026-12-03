@@ -11,6 +11,12 @@ import std;
 
 namespace platform {
     namespace {
+        [[nodiscard]] auto to_fd(std::uintptr_t handle) noexcept -> int {
+            if (handle == kInvalidSocketHandle || handle > static_cast<std::uintptr_t>(std::numeric_limits<int>::max()))
+                return -1;
+            return static_cast<int>(handle);
+        }
+
         auto socket_is_ipv6(int fd) noexcept -> std::expected<bool, std::error_code> {
             sockaddr_storage local{};
             socklen_t len = sizeof(local);
@@ -55,11 +61,19 @@ namespace platform {
         }
     }
 
-    auto close_unadopted_socket(int fd) noexcept -> void {
+    auto close_unadopted_socket(std::uintptr_t handle) noexcept -> void {
+        int const fd = to_fd(handle);
         if (fd >= 0) (void)::close(fd);
     }
 
-    auto disable_udp_connreset(int) noexcept -> void {}
+    auto disable_udp_connreset(std::uintptr_t) noexcept -> void {}
+
+    auto open_physical_socket_handle(bool ipv6, bool datagram, bool multipath,
+        std::string const& network_namespace) noexcept -> std::expected<std::uintptr_t, std::error_code> {
+        auto opened = open_physical_socket(ipv6, datagram, multipath, network_namespace);
+        if (!opened) return std::unexpected(opened.error());
+        return to_socket_handle(*opened);
+    }
 
     auto open_physical_socket(bool ipv6, bool datagram, bool multipath,
         std::string const& network_namespace) noexcept -> std::expected<int, std::error_code> {
@@ -78,8 +92,9 @@ namespace platform {
         return fd;
     }
 
-    auto apply_socket_binding(int fd, SocketBinding const& options, bool,
+    auto apply_socket_binding(std::uintptr_t handle, SocketBinding const& options, bool,
         SocketDeadline) noexcept -> std::error_code {
+        int const fd = to_fd(handle);
         if (!options.valid()) return std::make_error_code(std::errc::invalid_argument);
         if (options.routing_mark || !options.network_namespace.empty())
             return std::make_error_code(std::errc::operation_not_supported);
@@ -98,10 +113,11 @@ namespace platform {
         return options.protect_path.empty() ? std::error_code{} : std::make_error_code(std::errc::operation_not_supported);
     }
 
-    auto apply_tcp_options(int fd, TcpSocketOptions const& options,
+    auto apply_tcp_options(std::uintptr_t handle, TcpSocketOptions const& options,
         SocketDeadline deadline) noexcept -> std::error_code {
+        int const fd = to_fd(handle);
         if (!options.valid()) return std::make_error_code(std::errc::invalid_argument);
-        if (auto error = apply_socket_binding(fd, options.binding, false, deadline)) return error;
+        if (auto error = apply_socket_binding(handle, options.binding, false, deadline)) return error;
         if (options.bind_address_no_port) return std::make_error_code(std::errc::operation_not_supported);
         (void)socket_detail::set(fd, SOL_SOCKET, SO_NOSIGPIPE, 1);
         if (!options.keepalive_configured()) return {};
@@ -122,13 +138,14 @@ namespace platform {
         return {};
     }
 
-    auto tune_tcp_low_latency(int fd, std::uint32_t) noexcept -> void {
+    auto tune_tcp_low_latency(std::uintptr_t handle, std::uint32_t) noexcept -> void {
+        int const fd = to_fd(handle);
         if (fd < 0) return;
         (void)socket_detail::set(fd, IPPROTO_TCP, TCP_NODELAY, 1);
         (void)socket_detail::set(fd, SOL_SOCKET, SO_NOSIGPIPE, 1);
     }
 
-    auto attach_quic_reuseport_cid_bpf(int, unsigned) noexcept -> std::error_code {
+    auto attach_quic_reuseport_cid_bpf(std::uintptr_t, unsigned) noexcept -> std::error_code {
         return std::make_error_code(std::errc::operation_not_supported);
     }
 }

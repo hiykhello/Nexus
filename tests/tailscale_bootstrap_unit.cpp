@@ -374,16 +374,43 @@ namespace {
         auto r5 = insecure_sel.select_for_region(5, t0);
         require(r5 && r5->region_id == 5 && r5->insecure_for_tests, "opt-in InsecureForTests target selectable");
 
-        // Malformed DERPMap fails closed.
+        // Malformed DERPMap fails closed (including B-H7 invalid TLS hostnames / CertName).
         ds::DerpMap bad_map;
         for (auto bad_json : {
                 R"({"Regions":{"1":{"RegionID":2,"Nodes":[]}}})",
                 R"({"Regions":{"0":{"RegionID":0,"Nodes":[]}}})",
                 R"({"Regions":{"1":{"RegionID":1,"Nodes":[{"RegionID":1,"HostName":"h","STUNPort":-2}]}}})",
-                R"({"Regions":{"1":{"RegionID":1,"Nodes":[]},"1":{"RegionID":1,"Nodes":[]}}})"}) {
+                R"({"Regions":{"1":{"RegionID":1,"Nodes":[]},"1":{"RegionID":1,"Nodes":[]}}})",
+                R"({"Regions":{"1":{"RegionID":1,"Nodes":[{"RegionID":1,"HostName":"bad host.example"}]}}})",
+                R"({"Regions":{"1":{"RegionID":1,"Nodes":[{"RegionID":1,"HostName":"derp.example."}]}}})",
+                R"({"Regions":{"1":{"RegionID":1,"Nodes":[{"RegionID":1,"HostName":"-bad.example"}]}}})",
+                R"({"Regions":{"1":{"RegionID":1,"Nodes":[{"RegionID":1,"HostName":"12345"}]}}})",
+                R"({"Regions":{"1":{"RegionID":1,"Nodes":[{"RegionID":1,"HostName":"derp.example","CertName":"bad cert"}]}}})",
+                R"({"Regions":{"1":{"RegionID":1,"Nodes":[{"RegionID":1,"HostName":"derp.example","CertName":"sha256-raw:nothex"}]}}})"}) {
             require(!ds::apply_derp_map_delta(bad_map, {cm::Presence::value, bad_json}).has_value(),
                     std::string("reject malformed DERPMap: ") + bad_json);
         }
+
+        // B-H7: Programmatic DerpMapSelector::apply_map also filters invalid TLS hostnames & brackets IPv6 authority.
+        ds::DerpMap prog_map;
+        ds::DerpRegionSpec bad_reg{10, "bad", "Bad", false, false, {
+            ds::DerpNodeSpec{.name = "b1", .region_id = 10, .host_name = "bad host", .derp_port = 443, .stun_port = 3478},
+            ds::DerpNodeSpec{.name = "b2", .region_id = 10, .host_name = "ok.example", .cert_name = "bad cert.", .derp_port = 443, .stun_port = -1},
+        }};
+        ds::DerpRegionSpec v6_reg{11, "v6", "IPv6", false, false, {
+            ds::DerpNodeSpec{.name = "v6a", .region_id = 11, .host_name = "2001:db8::10", .derp_port = 8443, .stun_port = 3478},
+        }};
+        prog_map.regions.emplace(10, bad_reg);
+        prog_map.regions.emplace(11, v6_reg);
+        require(!bad_reg.can_serve_derp() && v6_reg.can_serve_derp(), "B-H7 can_serve_derp hostname validation");
+        ds::DerpMapSelector prog_sel;
+        prog_sel.apply_map(prog_map);
+        require(!prog_sel.select_for_region(10, t0).has_value(), "B-H7 selector skips invalid host/cert nodes");
+        auto v6_t = prog_sel.select_for_region(11, t0);
+        require(v6_t && v6_t->authority == "[2001:db8::10]:8443" && v6_t->tls_server_name == "2001:db8::10",
+                "B-H7 selector accepts IPv6 literal with bracketed authority");
+        auto prog_probes = prog_sel.probe_targets();
+        require(prog_probes.size() == 1 && prog_probes[0].region_id == 11, "B-H7 probe_targets filters invalid host_name");
     }
 
     auto test_zero_pin_derp_handshake() -> void {
