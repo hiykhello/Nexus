@@ -82,6 +82,10 @@ namespace desktop_ui_helpers {
         ~ScopedPrivateDir() { cleanup(); }
 
         auto commit() noexcept -> void { committed = true; }
+        [[nodiscard]] auto release() noexcept -> std::filesystem::path {
+            committed = true;
+            return std::exchange(path, {});
+        }
         auto cleanup() noexcept -> void {
             if (committed || path.empty()) return;
             desktop::wipe_and_remove_private_dir(path);
@@ -124,7 +128,8 @@ namespace desktop_ui_helpers {
         }
     }
 
-    inline auto extract_kdl_quoted_strings(std::string_view kdl) -> std::vector<std::string> {
+    inline auto extract_kdl_quoted_strings(std::string_view kdl, bool* parse_ok = nullptr) -> std::vector<std::string> {
+        if (parse_ok) *parse_ok = true;
         std::vector<std::string> out;
         std::size_t i = 0;
         while (i < kdl.size()) {
@@ -141,7 +146,10 @@ namespace desktop_ui_helpers {
                     std::string end_delim(1, '"');
                     end_delim.append(hashes, '#');
                     auto end_pos = kdl.find(end_delim, start);
-                    if (end_pos == std::string_view::npos) break;
+                    if (end_pos == std::string_view::npos) {
+                        if (parse_ok) *parse_ok = false;
+                        break;
+                    }
                     out.emplace_back(kdl.substr(start, end_pos - start));
                     i = end_pos + end_delim.size();
                     continue;
@@ -195,6 +203,7 @@ namespace desktop_ui_helpers {
                 }
             }
             if (closed) out.push_back(std::move(val));
+            else if (parse_ok) *parse_ok = false;
         }
         return out;
     }
@@ -204,78 +213,217 @@ namespace desktop_ui_helpers {
             reinterpret_cast<char8_t const*>(sv.data()), sv.size()));
     }
 
-    inline auto paths_refer_to_same_file(std::filesystem::path const& staged_file, std::filesystem::path const& candidate) -> bool {
-        std::error_code ec;
-        if (std::filesystem::equivalent(staged_file, candidate, ec) && !ec) return true;
-        ec.clear();
-        auto a = std::filesystem::weakly_canonical(staged_file, ec);
-        if (ec) return false;
-        auto b = std::filesystem::weakly_canonical(candidate, ec);
-        return !ec && a == b;
+    enum class StagingScanStatus : std::uint8_t {
+        complete,
+        missing,
+        error,
+    };
+
+    struct StagingDirScanResult {
+        StagingScanStatus status = StagingScanStatus::error;
+        std::vector<std::filesystem::path> files;
+        std::vector<std::filesystem::path> subdirs;
+    };
+
+    // Strictly non-throwing directory tree scan using std::error_code overloads ONLY.
+    // Never calls throwing ++it or status(); any scan/stat/permission/symlink anomaly yields status == error.
+    [[nodiscard]] inline auto scan_staging_dir_nonthrowing(std::filesystem::path const& root_dir) noexcept
+        -> StagingDirScanResult {
+        StagingDirScanResult out{};
+        if (root_dir.empty()) {
+            out.status = StagingScanStatus::missing;
+            return out;
+        }
+        try {
+            std::error_code ec;
+            auto const root_st = std::filesystem::symlink_status(root_dir, ec);
+            if (ec == std::errc::no_such_file_or_directory || (!ec && !std::filesystem::exists(root_st))) {
+                out.status = StagingScanStatus::missing;
+                return out;
+            }
+            if (ec || !std::filesystem::is_directory(root_st) || std::filesystem::is_symlink(root_st)) {
+                out.status = StagingScanStatus::error;
+                return out;
+            }
+
+            std::vector<std::filesystem::path> pending_dirs;
+            pending_dirs.push_back(root_dir);
+            std::filesystem::directory_iterator const end{};
+
+            while (!pending_dirs.empty()) {
+                auto cur_dir = std::move(pending_dirs.back());
+                pending_dirs.pop_back();
+
+                ec.clear();
+                for (auto it = std::filesystem::directory_iterator(cur_dir, ec); !ec && it != end; it.increment(ec)) {
+                    auto const entry_path = it->path();
+                    std::error_code sec;
+                    auto const est = std::filesystem::symlink_status(entry_path, sec);
+                    if (sec || std::filesystem::is_symlink(est)) {
+                        out.status = StagingScanStatus::error;
+                        out.files.clear();
+                        out.subdirs.clear();
+                        return out;
+                    }
+                    if (std::filesystem::is_regular_file(est)) {
+                        out.files.push_back(entry_path);
+                    } else if (std::filesystem::is_directory(est)) {
+                        out.subdirs.push_back(entry_path);
+                        pending_dirs.push_back(entry_path);
+                    } else {
+                        out.status = StagingScanStatus::error;
+                        out.files.clear();
+                        out.subdirs.clear();
+                        return out;
+                    }
+                }
+                if (ec) {
+                    out.status = StagingScanStatus::error;
+                    out.files.clear();
+                    out.subdirs.clear();
+                    return out;
+                }
+            }
+
+            out.status = StagingScanStatus::complete;
+            return out;
+        } catch (...) {
+            out.status = StagingScanStatus::error;
+            out.files.clear();
+            out.subdirs.clear();
+            return out;
+        }
     }
 
-    // Retains staged files ONLY when committed custom_kdl outbounds reference paths inside staged.path.
-    // Deletes the entire staging directory for structured-only (kind == "protocol") or unreferenced commits,
-    // and prunes any unreferenced sibling files in mixed commits. Returns true iff staged directory is retained.
+    enum class PathCompareResult : std::uint8_t {
+        different,
+        same,
+        indeterminate,
+    };
+
+    [[nodiscard]] inline auto compare_staged_file_path(
+        std::filesystem::path const& staged_file,
+        std::filesystem::path const& candidate) noexcept -> PathCompareResult {
+        try {
+            std::error_code ec;
+            bool const eq = std::filesystem::equivalent(staged_file, candidate, ec);
+            if (!ec) return eq ? PathCompareResult::same : PathCompareResult::different;
+
+            std::error_code ec_a;
+            auto const a = std::filesystem::weakly_canonical(staged_file, ec_a);
+            if (ec_a) return PathCompareResult::indeterminate;
+
+            std::error_code ec_b;
+            auto const b = std::filesystem::weakly_canonical(candidate, ec_b);
+            if (ec_b) return PathCompareResult::indeterminate;
+
+            return (a == b) ? PathCompareResult::same : PathCompareResult::different;
+        } catch (...) {
+            return PathCompareResult::indeterminate;
+        }
+    }
+
+    inline auto paths_refer_to_same_file(std::filesystem::path const& staged_file, std::filesystem::path const& candidate) noexcept -> bool {
+        return compare_staged_file_path(staged_file, candidate) == PathCompareResult::same;
+    }
+
+    // Post-commit best-effort pruning for an already-transferred staging directory.
+    // Strictly non-throwing and fail-safe: NEVER treats a scan/stat/parse/compare error as zero references,
+    // and deletes/prunes ONLY after a complete, error-free scan confirms zero references (or proven unreferenced siblings).
+    // Returns true iff the staging directory is retained on disk (including fail-safe retention on scan errors).
+    [[nodiscard]] inline auto prune_committed_ovpn_staging_dir(
+        std::filesystem::path const& staged_dir,
+        std::span<desktop::OutboundItem const> committed_items) noexcept -> bool {
+        if (staged_dir.empty()) return false;
+        try {
+            std::vector<std::filesystem::path> kdl_paths;
+            for (auto const& ob : committed_items) {
+                if (ob.kind != "custom_kdl" || ob.custom_kdl.empty()) continue;
+                bool parse_ok = true;
+                auto literals = extract_kdl_quoted_strings(ob.custom_kdl, &parse_ok);
+                if (!parse_ok) return true;
+                for (auto const& literal : literals) {
+                    if (literal.empty() || literal.find('\0') != std::string::npos) continue;
+                    if (!literal.contains('/') && !literal.contains('\\')) continue;
+                    kdl_paths.push_back(path_from_utf8_sv(literal));
+                }
+            }
+            if (kdl_paths.empty()) {
+                std::error_code ec;
+                auto const st = std::filesystem::symlink_status(staged_dir, ec);
+                if (!ec && std::filesystem::is_directory(st) && !std::filesystem::is_symlink(st)) {
+                    desktop::wipe_and_remove_private_dir(staged_dir);
+                }
+                return false;
+            }
+
+            auto const scan = scan_staging_dir_nonthrowing(staged_dir);
+            if (scan.status == StagingScanStatus::missing) return false;
+            if (scan.status != StagingScanStatus::complete) return true;
+
+            std::vector<std::filesystem::path> unreferenced;
+            std::size_t referenced_count = 0;
+            for (auto const& f : scan.files) {
+                bool used = false;
+                for (auto const& cand : kdl_paths) {
+                    auto const cmp = compare_staged_file_path(f, cand);
+                    if (cmp == PathCompareResult::indeterminate) return true;
+                    if (cmp == PathCompareResult::same) {
+                        used = true;
+                        break;
+                    }
+                }
+                if (used) ++referenced_count;
+                else unreferenced.push_back(f);
+            }
+
+            if (referenced_count == 0) {
+                desktop::wipe_and_remove_private_dir(staged_dir);
+                return false;
+            }
+
+            for (auto const& u : unreferenced) wipe_and_remove_private_file(u);
+            auto subdirs = scan.subdirs;
+            std::ranges::sort(subdirs, [](auto const& a, auto const& b) { return a.native().size() > b.native().size(); });
+            for (auto const& d : subdirs) {
+                std::error_code rec;
+                if (std::filesystem::is_empty(d, rec) && !rec) std::filesystem::remove(d, rec);
+            }
+            return true;
+        } catch (...) {
+            return true;
+        }
+    }
+
+    // Transfers staging ownership immediately out of the rollback guard, then runs non-throwing post-commit pruning.
+    // Returns true iff the staging directory is retained on disk.
     inline auto finalize_ovpn_staging_dir(
         ScopedPrivateDir& staged,
-        std::span<desktop::OutboundItem const> committed_items) -> bool {
-        if (staged.path.empty()) return false;
+        std::span<desktop::OutboundItem const> committed_items) noexcept -> bool {
+        auto const dir = staged.release();
+        if (dir.empty()) return false;
+        return prune_committed_ovpn_staging_dir(dir, committed_items);
+    }
 
-        std::vector<std::filesystem::path> kdl_paths;
-        for (auto const& ob : committed_items) {
-            if (ob.kind != "custom_kdl" || ob.custom_kdl.empty()) continue;
-            for (auto const& literal : extract_kdl_quoted_strings(ob.custom_kdl)) {
-                if (literal.empty() || literal.find('\0') != std::string::npos) continue;
-                if (!literal.contains('/') && !literal.contains('\\')) continue;
-                kdl_paths.push_back(path_from_utf8_sv(literal));
-            }
-        }
-        if (kdl_paths.empty()) {
+    // Commits a workspace change and immediately transfers staging ownership out of the rollback guard
+    // at DB commit so no armed rollback/delete guard remains alive across or after a successful commit.
+    template <typename CommitFn>
+    inline auto commit_ovpn_staging_transfer(
+        ScopedPrivateDir& staged,
+        std::size_t added_count,
+        desktop::WorkspaceDocument const& committed_doc,
+        CommitFn&& commit_fn,
+        bool* retained_out = nullptr) -> bool {
+        if (!std::forward<CommitFn>(commit_fn)()) {
             staged.cleanup();
+            if (retained_out) *retained_out = false;
             return false;
         }
-
-        std::error_code ec;
-        auto dir_st = std::filesystem::symlink_status(staged.path, ec);
-        if (ec || !std::filesystem::is_directory(dir_st) || std::filesystem::is_symlink(dir_st)) {
-            staged.cleanup();
-            return false;
-        }
-
-        std::vector<std::filesystem::path> staged_files;
-        std::vector<std::filesystem::path> subdirs;
-        for (auto const& entry : std::filesystem::recursive_directory_iterator(staged.path, ec)) {
-            if (ec) break;
-            std::error_code sec;
-            auto est = std::filesystem::symlink_status(entry.path(), sec);
-            if (sec || std::filesystem::is_symlink(est)) continue;
-            if (std::filesystem::is_regular_file(est)) staged_files.push_back(entry.path());
-            else if (std::filesystem::is_directory(est)) subdirs.push_back(entry.path());
-        }
-
-        std::vector<std::filesystem::path> unreferenced;
-        std::size_t referenced_count = 0;
-        for (auto const& f : staged_files) {
-            bool used = std::ranges::any_of(kdl_paths, [&](auto const& cand) {
-                return paths_refer_to_same_file(f, cand);
-            });
-            if (used) ++referenced_count;
-            else unreferenced.push_back(f);
-        }
-
-        if (referenced_count == 0) {
-            staged.cleanup();
-            return false;
-        }
-
-        for (auto const& u : unreferenced) wipe_and_remove_private_file(u);
-        std::ranges::sort(subdirs, [](auto const& a, auto const& b) { return a.native().size() > b.native().size(); });
-        for (auto const& d : subdirs) {
-            std::error_code rec;
-            if (std::filesystem::is_empty(d, rec) && !rec) std::filesystem::remove(d, rec);
-        }
-        staged.commit();
+        auto const committed_dir = staged.release();
+        auto const count = std::min(added_count, committed_doc.outbounds.size());
+        auto const committed_span = std::span<desktop::OutboundItem const>(committed_doc.outbounds).last(count);
+        bool const retained = prune_committed_ovpn_staging_dir(committed_dir, committed_span);
+        if (retained_out) *retained_out = retained;
         return true;
     }
 }

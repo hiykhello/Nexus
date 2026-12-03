@@ -39,12 +39,13 @@ namespace desktop_ui_helpers {
         }
         auto doc_snap = ctx.doc;
         auto const data_dir = ctx.paths.data_dir;
-        ctx.worker.post([&ctx, doc_snap = std::move(doc_snap), data_dir, uri = std::move(uri), en]() mutable {
+        auto const secrets_dir = ctx.secrets_dir.empty() ? ctx.paths.secrets_dir() : ctx.secrets_dir;
+        ctx.worker.post([&ctx, doc_snap = std::move(doc_snap), data_dir, secrets_dir, uri = std::move(uri), en]() mutable {
             auto ws_tmp = make_temp_compose_workspace(data_dir, doc_snap);
             desktop::ShareImportResult res{};
             if (ws_tmp.ok) {
                 res = desktop::import_share_via_core(
-                    ctx.supervisor.binary_path(), ws_tmp.path, uri, "manual", {}, ctx.secrets_dir);
+                    ctx.supervisor.binary_path(), ws_tmp.path, uri, "manual", {}, secrets_dir);
             } else {
                 res.errors.push_back(tr(en, "临时文件失败", "Temp file error"));
             }
@@ -169,17 +170,18 @@ namespace desktop_ui_helpers {
             }
             auto doc_snap = ctx.doc;
             auto const data_dir = ctx.paths.data_dir;
+            auto const secrets_dir = ctx.secrets_dir.empty() ? ctx.paths.secrets_dir() : ctx.secrets_dir;
             g.set_sync_busy(true);
             g.set_sync_conflict_active(false);
             desktop::WebDavConfig dav{ctx.host.webdav_url, ctx.host.webdav_username, ctx.host.webdav_password,
                                       ctx.host.webdav_last_etag, ctx.host.webdav_last_revision};
             std::string pass = ctx.host.sync_passphrase, dev = ctx.host.sync_device_label;
             std::int64_t rev = ctx.doc.revision;
-            bool posted = ctx.worker.post([&ctx, doc_snap = std::move(doc_snap), data_dir, dav = std::move(dav),
+            bool posted = ctx.worker.post([&ctx, doc_snap = std::move(doc_snap), data_dir, secrets_dir, dav = std::move(dav),
                                            pass = std::move(pass), dev = std::move(dev), rev, force_overwrite, en]() mutable {
                 auto ws_tmp = make_temp_compose_workspace(data_dir, doc_snap);
                 desktop::SyncSealResult sealed{};
-                if (ws_tmp.ok) sealed = desktop::seal_sync_via_core(ctx.supervisor.binary_path(), ws_tmp.path, pass, dev, ctx.secrets_dir);
+                if (ws_tmp.ok) sealed = desktop::seal_sync_via_core(ctx.supervisor.binary_path(), ws_tmp.path, pass, dev, secrets_dir);
                 ws_tmp.wipe_and_remove();
                 for (volatile char& ch : pass) ch = '\0';
                 pass.clear();
@@ -268,9 +270,10 @@ namespace desktop_ui_helpers {
             std::string pass = ctx.host.sync_passphrase;
             std::int64_t local_rev = ctx.doc.revision;
             auto const data_dir = ctx.paths.data_dir;
+            auto const secrets_dir = ctx.secrets_dir.empty() ? ctx.paths.secrets_dir() : ctx.secrets_dir;
             auto backups_dir = data_dir / "backups";
             bool posted = ctx.worker.post([&ctx, dav = std::move(dav), pass = std::move(pass), local_rev,
-                                           data_dir, backups_dir = std::move(backups_dir), force_pull, en]() mutable {
+                                           data_dir, secrets_dir, backups_dir = std::move(backups_dir), force_pull, en]() mutable {
                 auto pulled = desktop::webdav_pull_envelope(dav, {}, {}, local_rev, force_pull);
                 if (pulled.status != desktop::WebDavSyncStatus::ok) {
                     for (volatile char& ch : pass) ch = '\0';
@@ -290,7 +293,7 @@ namespace desktop_ui_helpers {
                     });
                     return;
                 }
-                auto opened = desktop::open_sync_via_core(ctx.supervisor.binary_path(), pulled.envelope_json, pass, ctx.secrets_dir);
+                auto opened = desktop::open_sync_via_core(ctx.supervisor.binary_path(), pulled.envelope_json, pass, secrets_dir);
                 for (volatile char& ch : pass) ch = '\0';
                 pass.clear();
                 on_ui_thread(ctx.weak_ui, [&ctx, pulled = std::move(pulled), opened = std::move(opened),

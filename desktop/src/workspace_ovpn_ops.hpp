@@ -116,12 +116,11 @@ namespace desktop_ui_helpers {
                 for (auto& ob : items) next_doc.outbounds.push_back(std::move(ob));
                 if (active_proxy_selected_id(next_doc).empty()) set_canonical_proxy_selected(next_doc, last_id);
                 ++next_doc.revision;
-                if (!commit_workspace_mutation(ctx, std::move(next_doc))) {
-                    staged_secrets->cleanup();
+                if (!commit_ovpn_staging_transfer(
+                        *staged_secrets, added, ctx.doc,
+                        [&] { return commit_workspace_mutation(ctx, std::move(next_doc)); })) {
                     return;
                 }
-                auto committed_span = std::span<desktop::OutboundItem const>(ctx.doc.outbounds).last(added);
-                (void)finalize_ovpn_staging_dir(*staged_secrets, committed_span);
                 g.set_ovpn_import_path(slint::SharedString(""));
                 g.set_ovpn_import_text(slint::SharedString(""));
                 s->set_outbound_modal_open(false);

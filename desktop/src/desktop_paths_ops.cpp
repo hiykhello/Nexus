@@ -245,24 +245,37 @@ namespace desktop {
             std::error_code ec;
             auto st = std::filesystem::symlink_status(dir, ec);
             if (ec || !std::filesystem::is_directory(st) || std::filesystem::is_symlink(st)) return;
-            for (auto const& entry : std::filesystem::recursive_directory_iterator(dir, ec)) {
-                if (ec) break;
-                std::error_code sec;
-                auto est = std::filesystem::symlink_status(entry.path(), sec);
-                if (sec || !std::filesystem::is_regular_file(est) || std::filesystem::is_symlink(est)) continue;
-                auto sz = std::filesystem::file_size(entry.path(), sec);
-                if (!sec && sz > 0 && sz <= 16ULL * 1024ULL * 1024ULL) {
-                    if (std::ofstream out(entry.path(), std::ios::binary | std::ios::in | std::ios::out); out) {
-                        std::string zeros(static_cast<std::size_t>(std::min<std::uintmax_t>(sz, 4096)), '\0');
-                        for (std::uintmax_t rem = sz; rem > 0;) {
-                            auto chunk = static_cast<std::streamsize>(std::min<std::uintmax_t>(rem, zeros.size()));
-                            out.write(zeros.data(), chunk);
-                            rem -= static_cast<std::uintmax_t>(chunk);
+            std::vector<std::filesystem::path> pending{dir};
+            std::filesystem::directory_iterator const end{};
+            while (!pending.empty()) {
+                auto cur = std::move(pending.back());
+                pending.pop_back();
+                ec.clear();
+                for (auto it = std::filesystem::directory_iterator(cur, ec); !ec && it != end; it.increment(ec)) {
+                    auto const entry_path = it->path();
+                    std::error_code sec;
+                    auto const est = std::filesystem::symlink_status(entry_path, sec);
+                    if (sec || std::filesystem::is_symlink(est)) continue;
+                    if (std::filesystem::is_directory(est)) {
+                        pending.push_back(entry_path);
+                        continue;
+                    }
+                    if (!std::filesystem::is_regular_file(est)) continue;
+                    auto sz = std::filesystem::file_size(entry_path, sec);
+                    if (!sec && sz > 0 && sz <= 16ULL * 1024ULL * 1024ULL) {
+                        if (std::ofstream out(entry_path, std::ios::binary | std::ios::in | std::ios::out); out) {
+                            std::string zeros(static_cast<std::size_t>(std::min<std::uintmax_t>(sz, 4096)), '\0');
+                            for (std::uintmax_t rem = sz; rem > 0;) {
+                                auto chunk = static_cast<std::streamsize>(std::min<std::uintmax_t>(rem, zeros.size()));
+                                out.write(zeros.data(), chunk);
+                                rem -= static_cast<std::uintmax_t>(chunk);
+                            }
+                            out.flush();
                         }
-                        out.flush();
                     }
                 }
             }
+            ec.clear();
             std::filesystem::remove_all(dir, ec);
         } catch (...) {
         }

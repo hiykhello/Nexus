@@ -274,8 +274,10 @@ namespace {
         expect(seal.ok && seal.revision == 9 && !seal.envelope_json.empty(), "seal-sync JSON parsed");
 
         auto open = desktop::parse_sync_open_json(
-            R"({"ok":true,"revision":9,"updated_at_ms":1764000001000,"device_label":"Phone","warnings":[],"errors":[],"workspace_json":"{\"schema_version\":2}"})");
-        expect(open.ok && open.revision == 9 && open.device_label == "Phone", "open-sync JSON parsed");
+            R"({"ok":true,"revision":9,"updated_at_ms":1764000001000,"device_label":"Phone","warnings":[],"errors":[],"restored_secret_files":["/cfg/secrets/sec-abc.secret"],"workspace_json":"{\"schema_version\":2}"})");
+        expect(open.ok && open.revision == 9 && open.device_label == "Phone" &&
+               open.restored_secret_files.size() == 1 && open.restored_secret_files[0] == "/cfg/secrets/sec-abc.secret",
+            "open-sync JSON parsed including restored_secret_files");
 
         auto stun = desktop::parse_udp_probe_json(
             R"({"ok":true,"kind":"stun","via_socks5":true,"rtt_ms":24,"attempts":1,"detail":"mapped 203.0.113.9:51820","error":""})");
@@ -294,6 +296,52 @@ namespace {
         expect(udp_argv.size() == 12 && udp_argv[1] == "tools" && udp_argv[2] == "udp-probe" && udp_argv.back() == "--json",
             "udp-probe argv");
 
+        auto has_flag_pair = [](std::vector<std::string> const& argv, std::string_view flag, std::string_view val) -> bool {
+            for (std::size_t i = 0; i + 1 < argv.size(); ++i) {
+                if (argv[i] == flag && argv[i + 1] == val) return true;
+            }
+            return false;
+        };
+        auto has_flag = [](std::vector<std::string> const& argv, std::string_view flag) -> bool {
+            return std::ranges::find(argv, flag) != argv.end();
+        };
+
+        // M-4: seal-sync & open-sync argv builders emit --secrets-dir <dir> when non-empty and omit when empty.
+        auto seal_argv = desktop::build_seal_sync_argv(
+            "/usr/bin/nexus", "/cfg/ws.json", "/cfg/secrets/pass.tmp", "Linux-Box", "/cfg/secrets");
+        expect(seal_argv.size() == 12 && seal_argv[1] == "workspace" && seal_argv[2] == "seal-sync" &&
+               has_flag_pair(seal_argv, "--workspace", "/cfg/ws.json") &&
+               has_flag_pair(seal_argv, "--passphrase-file", "/cfg/secrets/pass.tmp") &&
+               has_flag_pair(seal_argv, "--device-label", "Linux-Box") &&
+               has_flag_pair(seal_argv, "--secrets-dir", "/cfg/secrets") &&
+               seal_argv.back() == "--json-result",
+            "M-4: build_seal_sync_argv emits --secrets-dir <dir>");
+
+        auto seal_argv_no_sec = desktop::build_seal_sync_argv(
+            "/usr/bin/nexus", "/cfg/ws.json", "/cfg/secrets/pass.tmp", "", {});
+        expect(seal_argv_no_sec.size() == 8 && !has_flag(seal_argv_no_sec, "--secrets-dir") &&
+               !has_flag(seal_argv_no_sec, "--device-label") && seal_argv_no_sec.back() == "--json-result",
+            "M-4: build_seal_sync_argv omits --secrets-dir when empty");
+        expect(desktop::build_seal_sync_argv({}, "/cfg/ws.json", "/cfg/secrets/pass.tmp").empty(),
+            "M-4: build_seal_sync_argv rejects missing required args");
+
+        auto open_argv = desktop::build_open_sync_argv(
+            "/usr/bin/nexus", "/cfg/secrets/env.tmp", "/cfg/secrets/pass.tmp", "/cfg/secrets");
+        expect(open_argv.size() == 10 && open_argv[1] == "workspace" && open_argv[2] == "open-sync" &&
+               has_flag_pair(open_argv, "--envelope", "/cfg/secrets/env.tmp") &&
+               has_flag_pair(open_argv, "--passphrase-file", "/cfg/secrets/pass.tmp") &&
+               has_flag_pair(open_argv, "--secrets-dir", "/cfg/secrets") &&
+               open_argv.back() == "--json-result",
+            "M-4: build_open_sync_argv emits --secrets-dir <dir>");
+
+        auto open_argv_no_sec = desktop::build_open_sync_argv(
+            "/usr/bin/nexus", "/cfg/secrets/env.tmp", "/cfg/secrets/pass.tmp", {});
+        expect(open_argv_no_sec.size() == 8 && !has_flag(open_argv_no_sec, "--secrets-dir") &&
+               open_argv_no_sec.back() == "--json-result",
+            "M-4: build_open_sync_argv omits --secrets-dir when empty");
+        expect(desktop::build_open_sync_argv("/usr/bin/nexus", {}, "/cfg/secrets/pass.tmp").empty(),
+            "M-4: build_open_sync_argv rejects missing required args");
+
         // Verify transient passphrase & share-URI files are cleaned up on failure
         auto dir = make_temp_dir("passwipe");
         auto sec = dir / "secrets";
@@ -305,6 +353,66 @@ namespace {
         std::size_t leftover = 0;
         for (auto const& _ : std::filesystem::directory_iterator(sec)) ++leftover;
         expect(leftover == 0, "zero leftover transient passphrase/URI files in secrets_dir");
+
+#ifndef _WIN32
+        // M-4 end-to-end subprocess check: seal_sync_via_core & open_sync_via_core pass --secrets-dir <sec> to core binary.
+        {
+            auto argv_dump = dir / "argv-dump.txt";
+            auto mock_core = dir / "mock-nexus.sh";
+            {
+                std::ofstream sh(mock_core, std::ios::binary);
+                sh << "#!/bin/sh\n"
+                   << ": > \"" << argv_dump.string() << "\"\n"
+                   << "for a in \"$@\"; do printf '%s\\n' \"$a\" >> \"" << argv_dump.string() << "\"; done\n"
+                   << "if [ \"$2\" = \"seal-sync\" ]; then\n"
+                   << "  printf '%s\\n' '{\"ok\":true,\"revision\":4,\"updated_at_ms\":1764000001000,\"envelope_sha256\":\"aa\",\"warnings\":[],\"errors\":[],\"envelope_json\":\"{\\\"format\\\":\\\"nexus-sync-v1\\\"}\"}'\n"
+                   << "else\n"
+                   << "  printf '%s\\n' '{\"ok\":true,\"revision\":4,\"updated_at_ms\":1764000001000,\"device_label\":\"Dev\",\"warnings\":[],\"errors\":[],\"restored_secret_files\":[\"/tmp/sec-1.secret\"],\"workspace_json\":\"{\\\"schema_version\\\":2}\"}'\n"
+                   << "fi\n";
+            }
+            expect(::chmod(mock_core.c_str(), 0700) == 0, "chmod mock-nexus.sh");
+            auto read_argv_lines = [&]() -> std::vector<std::string> {
+                std::ifstream in(argv_dump);
+                std::vector<std::string> lines;
+                std::string line;
+                while (std::getline(in, line)) lines.push_back(line);
+                return lines;
+            };
+
+            auto ws_file = dir / "ws.json";
+            { std::ofstream(ws_file) << R"({"schema_version":2,"revision":4})"; }
+            auto sres = desktop::seal_sync_via_core(mock_core, ws_file, "sync-pass", "Desk-Linux", sec);
+            auto sargs = read_argv_lines();
+            expect(sres.ok && sres.revision == 4 &&
+                   sargs.size() >= 2 && sargs[0] == "workspace" && sargs[1] == "seal-sync" &&
+                   has_flag_pair(sargs, "--secrets-dir", sec.string()) &&
+                   has_flag_pair(sargs, "--device-label", "Desk-Linux") &&
+                   has_flag(sargs, "--json-result"),
+                "M-4: seal_sync_via_core passes --secrets-dir <sec> to core binary");
+
+            auto ores = desktop::open_sync_via_core(mock_core, make_fake_envelope(4, "Desk-Linux"), "sync-pass", sec);
+            auto oargs = read_argv_lines();
+            expect(ores.ok && ores.revision == 4 && ores.restored_secret_files.size() == 1 &&
+                   oargs.size() >= 2 && oargs[0] == "workspace" && oargs[1] == "open-sync" &&
+                   has_flag_pair(oargs, "--secrets-dir", sec.string()) &&
+                   has_flag(oargs, "--json-result"),
+                "M-4: open_sync_via_core passes --secrets-dir <sec> to core binary");
+
+            auto sres_empty = desktop::seal_sync_via_core(mock_core, ws_file, "sync-pass", "Desk-Linux", {});
+            auto sargs_empty = read_argv_lines();
+            expect(sres_empty.ok && !has_flag(sargs_empty, "--secrets-dir"),
+                "M-4: seal_sync_via_core omits --secrets-dir when secrets_dir is empty");
+
+            auto ores_empty = desktop::open_sync_via_core(mock_core, make_fake_envelope(4, "Desk-Linux"), "sync-pass", {});
+            auto oargs_empty = read_argv_lines();
+            expect(ores_empty.ok && !has_flag(oargs_empty, "--secrets-dir"),
+                "M-4: open_sync_via_core omits --secrets-dir when secrets_dir is empty");
+
+            std::size_t after_mock = 0;
+            for (auto const& _ : std::filesystem::directory_iterator(sec)) ++after_mock;
+            expect(after_mock == 0, "M-4: zero leftover transient files in secrets_dir after seal/open");
+        }
+#endif
 
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);

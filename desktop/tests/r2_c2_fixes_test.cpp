@@ -352,8 +352,8 @@ namespace {
                 .node = {.protocol = "openvpn-client", .server = "vpn.example.net", .port = 1194},
             }};
             expect(!desktop_ui_helpers::finalize_ovpn_staging_dir(guard, committed) &&
-                   !guard.committed && !std::filesystem::exists(staged_path, ec),
-                "L-2: staging dir and duplicate secrets deleted after structured-only commit");
+                   guard.committed && guard.path.empty() && !std::filesystem::exists(staged_path, ec),
+                "L-2: staging dir deleted after structured-only commit with rollback guard disarmed");
         }
 
         // 2. Mixed commit -> retain referenced file, prune unreferenced structured duplicate.

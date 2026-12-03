@@ -16,6 +16,7 @@ export namespace desktop {
         std::vector<std::string> imported_ids;
         std::vector<std::string> warnings;
         std::vector<std::string> errors;
+        std::vector<std::string> restored_secret_files;
         std::string workspace_json;
     };
 
@@ -38,6 +39,7 @@ export namespace desktop {
         std::string device_label;
         std::vector<std::string> warnings;
         std::vector<std::string> errors;
+        std::vector<std::string> restored_secret_files;
         std::string workspace_json;
     };
 
@@ -107,6 +109,19 @@ export namespace desktop {
         std::filesystem::path const& uri_file,
         std::string_view subscription_id = {},
         std::filesystem::path const& out_workspace = {}) -> std::vector<std::string>;
+
+    [[nodiscard]] auto build_seal_sync_argv(
+        std::filesystem::path const& core_binary,
+        std::filesystem::path const& workspace_file,
+        std::filesystem::path const& passphrase_file,
+        std::string_view device_label = {},
+        std::filesystem::path const& secrets_dir = {}) -> std::vector<std::string>;
+
+    [[nodiscard]] auto build_open_sync_argv(
+        std::filesystem::path const& core_binary,
+        std::filesystem::path const& envelope_file,
+        std::filesystem::path const& passphrase_file,
+        std::filesystem::path const& secrets_dir = {}) -> std::vector<std::string>;
 
     [[nodiscard]] auto build_udp_probe_argv(
         std::filesystem::path const& core_binary,

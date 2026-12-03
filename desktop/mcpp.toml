@@ -121,6 +121,7 @@ discover = [
     "tests/client_db_test.cpp",
     "tests/paths_and_live_v2_test.cpp",
     "tests/r2_c2_fixes_test.cpp",
+    "tests/r3_c2_staging_test.cpp",
     "tests/http_control_extra_test.cpp",
     "tests/http_ws_test.cpp",
 ]

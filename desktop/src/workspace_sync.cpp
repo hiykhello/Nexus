@@ -55,6 +55,7 @@ namespace desktop {
         res.imported_ids = json_get_string_vec(o, "imported_ids");
         res.warnings = json_get_string_vec(o, "warnings");
         res.errors = json_get_string_vec(o, "errors");
+        res.restored_secret_files = json_get_string_vec(o, "restored_secret_files");
         res.workspace_json = json_get_string(o, "workspace_json");
         if (!res.ok && res.errors.empty()) res.errors.push_back("import-share failed");
         return res;
@@ -95,6 +96,7 @@ namespace desktop {
         res.device_label = json_get_string(o, "device_label");
         res.warnings = json_get_string_vec(o, "warnings");
         res.errors = json_get_string_vec(o, "errors");
+        res.restored_secret_files = json_get_string_vec(o, "restored_secret_files");
         res.workspace_json = json_get_string(o, "workspace_json");
         if (!res.ok && res.errors.empty()) res.errors.push_back("open-sync failed");
         return res;
@@ -161,6 +163,46 @@ namespace desktop {
         };
         if (!subscription_id.empty()) { argv.push_back("--subscription-id"); argv.emplace_back(subscription_id); }
         if (!out_workspace.empty()) { argv.push_back("--out-workspace"); argv.push_back(ws_sync_detail::path_to_utf8(out_workspace)); }
+        argv.push_back("--json-result");
+        return argv;
+    }
+
+    auto build_seal_sync_argv(
+        std::filesystem::path const& core_binary,
+        std::filesystem::path const& workspace_file,
+        std::filesystem::path const& passphrase_file,
+        std::string_view device_label,
+        std::filesystem::path const& secrets_dir) -> std::vector<std::string> {
+        if (core_binary.empty() || workspace_file.empty() || passphrase_file.empty()) return {};
+        std::vector<std::string> argv{
+            ws_sync_detail::path_to_utf8(core_binary), "workspace", "seal-sync",
+            "--workspace", ws_sync_detail::path_to_utf8(workspace_file),
+            "--passphrase-file", ws_sync_detail::path_to_utf8(passphrase_file),
+        };
+        if (!device_label.empty()) { argv.push_back("--device-label"); argv.emplace_back(device_label); }
+        if (!secrets_dir.empty()) {
+            argv.push_back("--secrets-dir");
+            argv.push_back(ws_sync_detail::path_to_utf8(secrets_dir));
+        }
+        argv.push_back("--json-result");
+        return argv;
+    }
+
+    auto build_open_sync_argv(
+        std::filesystem::path const& core_binary,
+        std::filesystem::path const& envelope_file,
+        std::filesystem::path const& passphrase_file,
+        std::filesystem::path const& secrets_dir) -> std::vector<std::string> {
+        if (core_binary.empty() || envelope_file.empty() || passphrase_file.empty()) return {};
+        std::vector<std::string> argv{
+            ws_sync_detail::path_to_utf8(core_binary), "workspace", "open-sync",
+            "--envelope", ws_sync_detail::path_to_utf8(envelope_file),
+            "--passphrase-file", ws_sync_detail::path_to_utf8(passphrase_file),
+        };
+        if (!secrets_dir.empty()) {
+            argv.push_back("--secrets-dir");
+            argv.push_back(ws_sync_detail::path_to_utf8(secrets_dir));
+        }
         argv.push_back("--json-result");
         return argv;
     }
@@ -242,13 +284,12 @@ namespace desktop {
             err.errors.push_back("failed to create transient 0600 passphrase file");
             return err;
         }
-        std::vector<std::string> argv{
-            ws_sync_detail::path_to_utf8(core_binary), "workspace", "seal-sync",
-            "--workspace", ws_sync_detail::path_to_utf8(workspace_file),
-            "--passphrase-file", ws_sync_detail::path_to_utf8(pass_file.path()),
-        };
-        if (!device_label.empty()) { argv.push_back("--device-label"); argv.emplace_back(device_label); }
-        argv.push_back("--json-result");
+        auto argv = build_seal_sync_argv(core_binary, workspace_file, pass_file.path(), device_label, secrets_dir);
+        if (argv.empty()) {
+            pass_file.wipe_and_remove();
+            err.errors.push_back("missing seal-sync arguments");
+            return err;
+        }
         auto [launched, code, out] = ws_sync_detail::run_core_sync_proc(argv);
         pass_file.wipe_and_remove();
         if (!launched) { err.errors.push_back(out); return err; }
@@ -272,12 +313,13 @@ namespace desktop {
             err.errors.push_back("failed to create transient 0600 sync files");
             return err;
         }
-        std::vector<std::string> argv{
-            ws_sync_detail::path_to_utf8(core_binary), "workspace", "open-sync",
-            "--envelope", ws_sync_detail::path_to_utf8(env_file.path()),
-            "--passphrase-file", ws_sync_detail::path_to_utf8(pass_file.path()),
-            "--json-result",
-        };
+        auto argv = build_open_sync_argv(core_binary, env_file.path(), pass_file.path(), secrets_dir);
+        if (argv.empty()) {
+            pass_file.wipe_and_remove();
+            env_file.wipe_and_remove();
+            err.errors.push_back("missing open-sync arguments");
+            return err;
+        }
         auto [launched, code, out] = ws_sync_detail::run_core_sync_proc(argv);
         pass_file.wipe_and_remove();
         env_file.wipe_and_remove();
