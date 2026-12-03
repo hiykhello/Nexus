@@ -210,7 +210,7 @@ routing {{ final "direct"; }}
              "auto-route #true; auto-redirect #true; auto-redirect #false","auto-redirect \"true\""})
             check(!parse(spec),spec);
 
-        // Wave 30D: auto-redirect combined with route-address-set, route-address, TPROXY mark, MAC filters, gso
+        // Wave 30D + Wave 4B-1: auto-redirect combined with route-address-set, route-address, TPROXY mark, MAC filters, udp-mapping
         auto combined=config::parse_kdl(R"kdl(schema-version 1
 role "client"
 inbounds {
@@ -226,7 +226,7 @@ inbounds {
         route-address "192.0.2.0/24"
         route-address "192.0.2.42/24"
         route-address-set "rs"
-        gso #true
+        udp-mapping "address-dependent"
     }
 }
 outbounds { outbound "direct" type="direct"; }
@@ -235,13 +235,13 @@ routing {
     final "direct"
 }
 )kdl");
-        check(combined.has_value(),"auto-redirect + route-address-set + route-address + tproxy-mark + MAC + gso accepted");
+        check(combined.has_value(),"auto-redirect + route-address-set + route-address + tproxy-mark + MAC + udp-mapping accepted");
         auto const& ct=*combined->inbounds[0].tun;
-        check(ct.gso && ct.route_includes.size()==1 && ct.route_address_sets.size()==1 &&
+        check(ct.udp_mapping==config::UdpNatBehavior::address_dependent && ct.route_includes.size()==1 && ct.route_address_sets.size()==1 &&
             ct.extra.auto_redirect_tproxy_mark==0x4444u && ct.extra.auto_redirect_tproxy_port==15444u &&
             ct.extra.include_mac_addresses.size()==1 && ct.extra.include_mac_addresses[0][5]==0x01u &&
             ct.extra.exclude_mac_addresses.size()==1 && ct.extra.exclude_mac_addresses[0][0]==0x11u,
-            "parsed Wave 30D TUN fields and deduplicated equivalent route-address CIDRs");
+            "parsed Wave 30D/4B-1 TUN fields and deduplicated equivalent route-address CIDRs");
         check(!parse("auto-route #true; include-mac-address \"aa:bb:cc:dd:ee:01\""),"MAC filter requires auto-redirect");
         check(!parse("auto-route #true; auto-redirect #true; include-mac-address \"bad\""),"invalid MAC rejected");
         check(!parse("auto-route #true; auto-redirect-tproxy-mark 0x4444"),"tproxy-mark requires auto-redirect");
@@ -256,7 +256,9 @@ routing {
         check(inc_pkg && inc_pkg->inbounds[0].tun->include_packages.size()==80,"include-package supports >64 up to 256");
         check(!parse("include-package \"com.example.a\"; exclude-package \"com.example.b\""),"include/exclude-package mutually exclusive");
         check(!parse("auto-route #true; strict-route #true; include-package \"com.example.a\""),"include-package rejected with strict-route");
-        check(parse("vnet-hdr #true")->inbounds[0].tun->gso,"vnet-hdr alias sets gso");
+        check(!parse("gso #true"),"deleted gso rejected");
+        check(!parse("vnet-hdr #true"),"deleted vnet-hdr rejected");
+        check(!parse("endpoint-independent-nat #false"),"deleted endpoint-independent-nat rejected");
 
         // Wave 30D: >64 direct route-address and route-exclude CIDRs + duplicate CIDR deduplication
         std::string many_cidrs="auto-route #true; strict-route #true\n";
@@ -388,7 +390,9 @@ role "client"
 inbounds {{ inbound "s" type="socks5" {{ listen host="127.0.0.1" port=1080; authentication "none"; }}; }}
 outbounds {{
     outbound "direct" type="direct"
-{}    outbound "oc" type="openconnect" {{
+{}}}
+endpoints {{
+    endpoint "oc" type="openconnect" {{
         server host="oc.test" port=443
         tls {{ server-name "oc.test"; ca-file "/tmp/ca.crt"; }}
         authentication cookie-file="/tmp/ck"

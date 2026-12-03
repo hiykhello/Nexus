@@ -1,8 +1,8 @@
 import std;
-import endpoint.config;
+import relay.endpoints.wireguard_spec;
 import net.udp_socket;
-import endpoint.credentials;
-import endpoint.owner;
+import relay.endpoints.credentials;
+import relay.endpoints.owner;
 import packet.tun_default_policy;
 import wireguard.port_types;
 import platform.netlink_abi;

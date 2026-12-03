@@ -112,7 +112,7 @@ inbounds {
         tcp-buffer 65536
         udp-idle-ms 30000
         socket-mark 42
-        endpoint-independent-nat #false
+        udp-mapping "address-port-dependent"
     }
 }
 outbounds { outbound "direct" type="direct"; }
@@ -126,7 +126,9 @@ routing { final "direct"; }
         !tun_parsed->inbounds.front().tun->strict_route ||
         tun_parsed->inbounds.front().tun->socket_mark != 42u ||
         tun_parsed->direct_tcp_options.binding.routing_mark != 42u ||
-        tun_parsed->inbounds.front().tun->endpoint_independent_nat)
+        tun_parsed->inbounds.front().tun->udp_mapping != config::UdpNatBehavior::address_port_dependent)
+        return 5;
+    if (config::parse_kdl("schema-version 1\nrole \"client\"\ninbounds { inbound \"t\" type=\"tun\" { inet4-address \"10.77.0.1/24\"; endpoint-independent-nat #false; }; }\noutbounds { outbound \"d\" type=\"direct\"; }\nrouting { final \"d\"; }\n"))
         return 5;
     if (config::parse_kdl("schema-version 1\nrole \"client\"\ninbounds { inbound \"t\" type=\"tun\" {\n    stack \"system\"\n    inet4-address \"10.77.0.1/24\"\n}; }\noutbounds { outbound \"d\" type=\"direct\"; }\nrouting { final \"d\"; }\n"))
         return 5;
@@ -140,9 +142,9 @@ routing { final "direct"; }
     auto wg_cfg = R"(schema-version 1
 role "client"
 inbounds { inbound "socks" type="socks5" { listen host="127.0.0.1" port=1080; authentication "none"; }; }
-outbounds {
-    outbound "direct" type="direct"
-    outbound "wg" type="wireguard" {
+outbounds { outbound "direct" type="direct"; }
+endpoints {
+    endpoint "wg" type="wireguard" {
         server host="127.0.0.1" port=51820
         private-key-file "/tmp/wg.key"
         peer-public-key-file "/tmp/wg.pub"
@@ -158,23 +160,20 @@ outbounds {
 routing { final "wg"; }
 )";
     auto wg_parsed = config::parse_kdl(wg_cfg);
-    if (!wg_parsed || wg_parsed->wireguard_outbounds.size() != 1 ||
-        wg_parsed->wireguard_outbounds.front().config.port != 51820 ||
-        !wg_parsed->wireguard_outbounds.front().config.has_v4 ||
-        !wg_parsed->wireguard_outbounds.front().config.has_v6 ||
-        !wg_parsed->wireguard_outbounds.front().config.warp ||
-        wg_parsed->wireguard_outbounds.front().config.reserved != std::array<std::uint8_t, 3>{1, 2, 3} ||
-        wg_parsed->wireguard_outbounds.front().config.mtu != 1380 ||
-        wg_parsed->wireguard_outbounds.front().config.keepalive_s != 25 ||
-        wg_parsed->wireguard_outbounds.front().config.tcp_options.binding.routing_mark != 42u)
+    if (!wg_parsed || wg_parsed->endpoints.size() != 1 || wg_parsed->endpoints.front().kind != config::EndpointKind::wireguard)
+        return 8;
+    auto const& wg_ep = std::get<config::WireGuardEndpoint>(wg_parsed->endpoints.front().config);
+    if (wg_ep.port != 51820 || !wg_ep.has_v4 || !wg_ep.has_v6 || !wg_ep.warp ||
+        wg_ep.reserved != std::array<std::uint8_t, 3>{1, 2, 3} ||
+        wg_ep.l3.mtu != 1380 || wg_ep.keepalive_s != 25 || wg_ep.tcp_options.binding.routing_mark != 42u)
         return 8;
 
     auto wg_b64 = config::parse_kdl(R"(schema-version 1
 role "client"
 inbounds { inbound "socks" type="socks5" { listen host="127.0.0.1" port=1080; authentication "none"; }; }
-outbounds {
-    outbound "d" type="direct"
-    outbound "wg" type="wireguard" {
+outbounds { outbound "d" type="direct"; }
+endpoints {
+    endpoint "wg" type="wireguard" {
         server host="127.0.0.1" port=51820
         private-key-file "/tmp/wg.key"
         peer-public-key-file "/tmp/wg.pub"
@@ -183,8 +182,9 @@ outbounds {
 }
 routing { final "wg"; }
 )");
-    if (!wg_b64 || !wg_b64->wireguard_outbounds.front().config.warp ||
-        wg_b64->wireguard_outbounds.front().config.reserved != std::array<std::uint8_t, 3>{1, 2, 3})
+    if (!wg_b64 || wg_b64->endpoints.size() != 1) return 9;
+    auto const& wg_b64_ep = std::get<config::WireGuardEndpoint>(wg_b64->endpoints.front().config);
+    if (!wg_b64_ep.warp || wg_b64_ep.reserved != std::array<std::uint8_t, 3>{1, 2, 3})
         return 9;
 
     auto mq_ip = config::parse_kdl(R"(schema-version 1

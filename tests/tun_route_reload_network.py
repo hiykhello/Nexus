@@ -33,7 +33,7 @@ inbounds {
     interface-name "nx-reload"
     inet4-address "10.91.0.1/30"
     socket-mark 43
-    endpoint-independent-nat #false
+    udp-mapping "address-port-dependent"
   }
 }
 outbounds {

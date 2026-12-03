@@ -81,12 +81,28 @@ routing { final "edge"; }
     auto snell_obfs = replace(grouped_snell, "version 4; psk-file", R"(obfs "http"; obfs-host "edge.example"; obfs-uri "/path"; version 4; psk-file)");
     snell_obfs = replace(snell_obfs, "version 5; psk-file", R"(obfs "http"; version 5; psk-file)");
     auto parsed_snell_obfs = config::parse_kdl(snell_obfs);
-    if (!parsed_snell_obfs || !parsed_snell_obfs->inbounds[0].snell->http_obfs || !parsed_snell_obfs->snell_outbounds[0].config.http_obfs ||
+    if (!parsed_snell_obfs || parsed_snell_obfs->inbounds[0].snell->obfs_mode != config::SnellObfsMode::http ||
+        parsed_snell_obfs->snell_outbounds[0].config.obfs_mode != config::SnellObfsMode::http ||
         parsed_snell_obfs->snell_outbounds[0].config.obfs_host != "edge.example" || parsed_snell_obfs->snell_outbounds[0].config.obfs_uri != "/path") return 1;
-    for (auto field : {R"(obfs "tls")", R"(obfs "http"; obfs "http")", R"(obfs-host "edge.example")",
-                       R"(obfs "http"; obfs-host "bad host")", R"(obfs "http"; obfs-uri "relative")"})
-        if (config::parse_kdl(replace(grouped_snell, "version 4; psk-file", std::string(field) + "; version 4; psk-file"))) return 1;
-    if (config::parse_kdl(replace(grouped_snell, "version 5; psk-file", R"(obfs "tls"; version 5; psk-file)"))) return 1;
+    // Snell v4/v5 accept obfs-mode "tls"; Snell v6 accepts mode "default"|"unshaped"|"unsafe-raw" and rejects obfs.
+    auto snell_tls_obfs = replace(grouped_snell, "version 4; psk-file", R"(obfs-mode "tls"; obfs-host "cdn.example"; version 4; psk-file)");
+    snell_tls_obfs = replace(snell_tls_obfs, "version 5; psk-file", R"(obfs-mode "tls"; version 5; psk-file)");
+    auto parsed_snell_tls = config::parse_kdl(snell_tls_obfs);
+    if (!parsed_snell_tls || parsed_snell_tls->inbounds[0].snell->obfs_mode != config::SnellObfsMode::tls ||
+        parsed_snell_tls->snell_outbounds[0].config.obfs_mode != config::SnellObfsMode::tls) return 1;
+    auto snell_v6 = replace(grouped_snell, "version 4; psk-file", R"(version 6; mode "unshaped"; user-file "/tmp/user"; psk-file)");
+    snell_v6 = replace(snell_v6, "version 5; psk-file", R"(version 6; mode "unsafe-raw"; users { user "u1" user-file="/tmp/p1"; }; psk-file)");
+    auto parsed_v6 = config::parse_kdl(snell_v6);
+    if (!parsed_v6 || parsed_v6->snell_outbounds[0].config.version != 6 ||
+        parsed_v6->snell_outbounds[0].config.mode != config::SnellV6Mode::unshaped ||
+        parsed_v6->inbounds[0].snell->version != 6 ||
+        parsed_v6->inbounds[0].snell->mode != config::SnellV6Mode::unsafe_raw ||
+        parsed_v6->inbounds[0].snell->users.size() != 1) return 1;
+    for (auto field : {R"(obfs "quic")", R"(obfs "http"; obfs "http")", R"(obfs-host "edge.example")",
+                       R"(obfs "http"; obfs-host "bad host")", R"(obfs "http"; obfs-uri "relative")",
+                       R"(version 6; obfs "http")", R"(mode "unshaped")"})
+        if (config::parse_kdl(replace(grouped_snell, "version 4; psk-file", std::string(field) + "; psk-file"))) return 1;
+    if (config::parse_kdl(replace(grouped_snell, "version 5; psk-file", R"(obfs "tls"; version 6; psk-file)"))) return 1;
 
     auto config = config::parse_kdl(complete);
     auto direct_timeout = replace(complete, "outbound \"direct\" type=\"direct\"", "outbound \"direct\" type=\"direct\" { connect-timeout-ms 12500; }");

@@ -174,7 +174,7 @@ inbounds {{
     interface-name "nx-reload"
     inet4-address "10.91.0.1/30"
     socket-mark 43
-    endpoint-independent-nat #false
+    udp-mapping "address-port-dependent"
   }}
 }}
 outbounds {{
@@ -299,7 +299,7 @@ inbounds {{
     interface-name "nx-dns-live"
     inet4-address "10.92.0.1/30"
     socket-mark 44
-    endpoint-independent-nat #false
+    udp-mapping "address-port-dependent"
   }}
 }}
 outbounds {{

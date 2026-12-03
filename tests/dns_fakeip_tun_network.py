@@ -62,7 +62,7 @@ inbounds {{
     interface-name "nx-fake"
     inet4-address "10.99.0.1/30"
     inet6-address "fd81::1/64"
-    endpoint-independent-nat #false
+    udp-mapping "address-port-dependent"
   }}
 }}
 outbounds {{ direct "direct"; }}

@@ -82,10 +82,10 @@ namespace {
 
     auto run_msg_program(corosio::io_context& io, std::span<policy::DnsRule const> rules,
         std::span<dns::MessageUpstream const> upstreams, std::size_t fallback, dns::MessageCache* cache,
-        bool independent_cache, std::string qname, std::uint16_t qtype, policy::DnsContext ctx,
+        std::string qname, std::uint16_t qtype, policy::DnsContext ctx,
         dns::ReverseCache* reverse = nullptr)
         -> capy::task<std::expected<dns::Bytes, dns::detail::ResolveError>> {
-        dns::MessageProgram prog(io, rules, upstreams, fallback, cache, false, {}, nullptr, {}, reverse, independent_cache);
+        dns::MessageProgram prog(io, rules, upstreams, fallback, cache, false, {}, nullptr, {}, reverse);
         dns::QueryMessage query{77, 0x0100, {std::move(qname), qtype}, std::nullopt};
         co_return co_await prog.run(std::move(query),
             std::chrono::steady_clock::now() + std::chrono::seconds(2), ctx);
@@ -139,16 +139,22 @@ namespace {
             {"package-name", "com.example.app"},
             {"client", "chromium"},
             {"route-mode", "global"},
+            {"dns-server-address", "100.100.100.100/32"},
+            {"dns-search-domain", "ts-dns=corp.ts.net"},
         };
         auto matcher = rules::Matcher::compile(set);
         require(matcher.has_value(), matcher ? "" : matcher.error().message);
         std::array<rules::ProgramAddress, 1> def_if{rules::ProgramAddress{{10, 0, 0, 5}, 4}};
+        std::array<rules::DnsServerAddress, 1> dns_addrs{rules::DnsServerAddress{"ts-dns", rules::ProgramAddress{{100, 100, 100, 100}, 4}}};
+        std::array<rules::DnsSearchDomain, 1> dns_search{rules::DnsSearchDomain{"ts-dns", "corp.ts.net"}};
         rules::MatchInput full{
             .ip = "1.1.1.1", .source_ip = "192.168.1.10", .source_interface = "wlan0",
             .route_mode = rules::RouteMode::global, .network_type = rules::NetworkType::wifi,
             .network_is_expensive = true, .network_is_constrained = false,
             .wifi_ssid = "CorpNet", .wifi_bssid = rules::MacAddress{0x00, 0x11, 0x22, 0x33, 0x44, 0x55},
-            .default_interface_addresses = def_if, .source_gid = 1001, .source_user = "alice",
+            .default_interface_addresses = def_if,
+            .dns_server_addresses = dns_addrs, .dns_search_domains = dns_search,
+            .source_gid = 1001, .source_user = "alice",
             .package_name = "com.example.app", .client = "chromium",
         };
         require(*matcher->match(full) == 0, "network-type wifi matches");
@@ -164,6 +170,8 @@ namespace {
         require(*matcher->match({.package_name = "com.example.app"}) == 10, "package-name matches");
         require(*matcher->match({.client = "Chromium"}) == 11, "client case-insensitive matches");
         require(*matcher->match({.route_mode = rules::RouteMode::global}) == 12, "route-mode global matches");
+        require(*matcher->match({.dns_server_addresses = dns_addrs}) == 13, "dns-server-address matches");
+        require(*matcher->match({.dns_search_domains = dns_search}) == 14, "dns-search-domain tagged matches");
         require(!rules::Matcher::compile(rules::RuleSet{{{"clash-mode", "global"}}, 2}), "legacy clash-mode alias rejected");
 
         auto cfg = config::parse_kdl(R"kdl(
@@ -182,7 +190,6 @@ outbounds {
     }
 }
 dns {
-    independent-cache #true
     servers {
         server "main" type="local"
         server "doh" type="udp" host="127.0.0.1" port=5353
@@ -191,6 +198,7 @@ dns {
         - domain-regex="^api-[0-9]+\\.test$" action="route" server="doh" strategy="ipv4-only" client="chromium" package-name="com.example.app"
         - domain="blocked.test" action="reject" reject-rcode="NXDOMAIN"
         - "domain-regex" "^v6only\\.test$" action="route" to="main" strategy="ipv6-only"
+        - dns-server-address="100.100.100.100/32" dns-search-domain="corp.ts.net" action="route" server="doh"
     }
     final "main"
 }
@@ -198,21 +206,25 @@ routing {
     rules sniff-timeout-ms=300 unknown="skip" udp=#true {
         - sniff sniffer="http,tls" override-destination=#true sniff-timeout-ms=250
         - resolve strategy="prefer-ipv4" server="doh" disable-cache=#true rewrite-ttl=180 client-subnet="198.51.100.5/24"
-        - route-options udp-disable-domain-unmapping=#true
+        - route-options udp-disable-domain-unmapping=#true fallback-delay="350ms"
         - client "chromium" to="proxy"
         - network-type "wifi" to="proxy"
         - package-name "com.example.app" to="proxy"
-        - route-mode "direct" to="direct"
+        - route-mode "direct" action="bypass"
     }
     final "proxy"
 }
 )kdl");
         require(cfg.has_value(), cfg ? "" : cfg.error());
-        require(cfg->dns && cfg->dns->independent_cache, "dns independent-cache parsed");
+        require(!config::parse_kdl("schema-version 1\nrole \"client\"\ninbounds { socks5 \"s\" { listen \"127.0.0.1:1080\"; authentication \"none\"; }; }\noutbounds { direct \"direct\"; }\ndns { independent-cache #true; servers { local \"l\"; }; final \"l\"; }\nrouting { final \"direct\"; }\n").has_value(), "deleted independent-cache rejected");
+        require(!config::parse_kdl("schema-version 1\nrole \"client\"\ninbounds { socks5 \"s\" { listen \"127.0.0.1:1080\"; authentication \"none\"; }; }\noutbounds { direct \"direct\"; }\nrouting { rules { - route-options fallback-delay=300; }; final \"direct\"; }\n").has_value(), "numeric fallback-delay rejected");
+        require(cfg->dns && cfg->dns->rules.size() == 4, "dns rules incl. dns-server-address & dns-search-domain parsed");
         require(cfg->dns->rules[0].pattern == policy::DnsPattern::regex, "dns domain-regex parsed");
         require(cfg->dns->rules[0].strategy == rules::DnsRuleStrategy::ipv4_only, "dns rule strategy parsed");
         require(cfg->dns->rules[1].reject_rcode == std::optional<std::uint8_t>{3}, "dns reject-rcode NXDOMAIN parsed");
-        require(cfg->ordered_tcp && cfg->ordered_tcp->rules.size() == 7, "ergonomic routing rules parsed");
+        require(cfg->ordered_tcp && cfg->ordered_tcp->rules.size() == 7 &&
+            cfg->ordered_tcp->rules[2].fallback_delay_ms == 350 &&
+            cfg->ordered_tcp->rules[6].action == config::OrderedTcpAction::bypass, "ergonomic routing rules + fallback-delay + bypass parsed");
         auto const& sniff_act = cfg->ordered_tcp->rules[0].extra;
         require(sniff_act.sniff_override_destination && sniff_act.sniff_timeout_ms == 250 &&
             (sniff_act.sniff_protocols & rules::protocol_mask(rules::Protocol::tls)) &&
@@ -355,20 +367,20 @@ routing { final "direct" }
         auto cache = std::make_shared<dns::MessageCache>(std::chrono::seconds(0), 64);
 
         // reject-rcode returns NXDOMAIN (rcode=3) without hitting upstream
-        auto w_nx = sync_run(io, run_msg_program(io, drules, upstreams, 0, cache.get(), true, "nx.test", 1, {}));
+        auto w_nx = sync_run(io, run_msg_program(io, drules, upstreams, 0, cache.get(), "nx.test", 1, {}));
         require(w_nx.has_value() && (w_nx->at(3) & 0x0f) == 3 && hits.load() == 0, "reject-rcode NXDOMAIN synthetic reply");
 
         // strategy=ipv4-only returns NODATA on AAAA without hitting upstream
-        auto w_nodata = sync_run(io, run_msg_program(io, drules, upstreams, 0, cache.get(), true, "shared.test", 28, {.client = "chromium"}));
+        auto w_nodata = sync_run(io, run_msg_program(io, drules, upstreams, 0, cache.get(), "shared.test", 28, {.client = "chromium"}));
         require(w_nodata.has_value() && (w_nodata->at(3) & 0x0f) == 0 && w_nodata->at(7) == 0 && hits.load() == 0, "strategy=ipv4-only NODATA on AAAA");
 
-        // independent-cache: r0 misses (hits=1), r0 again hits cache (hits=1), r1 misses because rule index differs (hits=2)!
-        auto w1 = sync_run(io, run_msg_program(io, drules, upstreams, 0, cache.get(), true, "shared.test", 1, {.client = "chromium"}));
+        // Shared cache (independent-cache deleted): r0 misses (hits=1), r0 again hits cache (hits=1), r1 shares upstream cache (hits=1).
+        auto w1 = sync_run(io, run_msg_program(io, drules, upstreams, 0, cache.get(), "shared.test", 1, {.client = "chromium"}));
         require(w1.has_value() && hits.load() == 1, "r0 miss -> upstream");
-        auto w2 = sync_run(io, run_msg_program(io, drules, upstreams, 0, cache.get(), true, "shared.test", 1, {.client = "chromium"}));
-        require(w2.has_value() && hits.load() == 1, "r0 second query hits r0 cache");
-        auto w3 = sync_run(io, run_msg_program(io, drules, upstreams, 0, cache.get(), true, "shared.test", 1, {.client = "curl"}));
-        require(w3.has_value() && hits.load() == 2, "r1 isolated from r0 cache by independent-cache");
+        auto w2 = sync_run(io, run_msg_program(io, drules, upstreams, 0, cache.get(), "shared.test", 1, {.client = "chromium"}));
+        require(w2.has_value() && hits.load() == 1, "r0 second query hits cache");
+        auto w3 = sync_run(io, run_msg_program(io, drules, upstreams, 0, cache.get(), "shared.test", 1, {.client = "curl"}));
+        require(w3.has_value() && hits.load() == 1, "r1 shares upstream cache");
 
         // 3b. ReverseCache records fresh upstream answers, NOT predefined synthetic or optimistic stale hits
         {
@@ -400,7 +412,7 @@ routing { final "direct" }
             rev_rules.push_back(std::move(predef));
 
             auto opt_cache = std::make_shared<dns::MessageCache>(std::chrono::seconds(600), 64);
-            auto w_pre = sync_run(io, run_msg_program(io, rev_rules, upstreams, 0, opt_cache.get(), false, "predef.test", 1, {}, &reverse));
+            auto w_pre = sync_run(io, run_msg_program(io, rev_rules, upstreams, 0, opt_cache.get(), "predef.test", 1, {}, &reverse));
             require(w_pre.has_value(), "predefined answer");
             dns::Address pre_ip{.bytes = {198, 51, 100, 77}, .size = 4};
             require(!reverse.lookup(0, pre_ip, now_ms()).has_value(), "predefined response must not populate ReverseCache");
@@ -417,13 +429,13 @@ routing { final "direct" }
             dns::MessageCache::View view(0, upstreams[0].endpoint, false, {}, 0, 0);
             auto past = std::chrono::steady_clock::now() - std::chrono::seconds(120);
             require(opt_cache->restore(view, *qwire, *rwire, 60, 0, past), "seed expired optimistic entry");
-            auto w_stale = sync_run(io, run_msg_program(io, rev_rules, upstreams, 0, opt_cache.get(), false, "stale.test", 1, {}, &reverse));
+            auto w_stale = sync_run(io, run_msg_program(io, rev_rules, upstreams, 0, opt_cache.get(), "stale.test", 1, {}, &reverse));
             require(w_stale.has_value(), "optimistic stale hit returned");
             dns::Address stale_ip{.bytes = {198, 51, 100, 88}, .size = 4};
             require(!reverse.lookup(0, stale_ip, now_ms()).has_value(), "optimistic stale hit must not populate ReverseCache");
 
             // Fresh upstream query for fresh.test -> 93.184.216.34 DOES populate ReverseCache
-            auto w_fresh = sync_run(io, run_msg_program(io, rev_rules, upstreams, 0, opt_cache.get(), false, "fresh.test", 1, {}, &reverse));
+            auto w_fresh = sync_run(io, run_msg_program(io, rev_rules, upstreams, 0, opt_cache.get(), "fresh.test", 1, {}, &reverse));
             require(w_fresh.has_value(), "fresh upstream answer");
             dns::Address fresh_ip{.bytes = {93, 184, 216, 34}, .size = 4};
             auto looked = reverse.lookup(0, fresh_ip, now_ms());

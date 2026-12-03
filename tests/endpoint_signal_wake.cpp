@@ -1,5 +1,5 @@
 import std;
-import endpoint.process_signals;
+import relay.endpoints.process_signals;
 import platform.netlink_abi;
 import corosio;
 namespace {

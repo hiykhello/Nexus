@@ -145,9 +145,6 @@ test-hy2-retry-resource = { implies = ["test-hy2-retry-fixture"], sources = ["..
 test-hy2-fixture = { implies = ["test-datagram-fixture", "hysteria2-application", "quic-shared-port"], sources = ["../support/hysteria2_application_link.cppm", "../support/hy2_port_link.cppm", "../support/hy2_native_memory.cppm"] }
 test-hy2-resource = { implies = ["test-hy2-fixture"], sources = ["../support/hy2_resource_link.cppm", "../support/hy2_resource_link.cpp"] }
 
-[feature-deps.wireguard-endpoint]
-wireguard-endpoint = { path = "../../src/endpoint" }
-
 [feature-deps.crypto-primitives]
 crypto = { path = "../../src/crypto" }
 
@@ -157,9 +154,6 @@ dns-group-udp = { path = "../../src/udp-shared", default-features = false }
 
 [feature-deps.tun-inbound]
 tun = { path = "../../src/tun", features = ["default-network"] }
-
-[feature-deps.tun-host-dns]
-wireguard-endpoint = { path = "../../src/endpoint" }
 
 [feature-deps.masque-outbound]
 tun = { path = "../../src/tun", default-features = false }

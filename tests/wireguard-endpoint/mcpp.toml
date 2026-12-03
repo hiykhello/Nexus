@@ -3,13 +3,13 @@ name = "wireguard-endpoint-tests"
 version = "0.1.0"
 
 [dependencies]
-wireguard-endpoint = { path = "../../src/endpoint" }
+relay-runtime = { path = "../../src/relay", features = ["endpoints-system"] }
 containers = { path = "../../src/containers" }
 capy-corosio = { path = "../../3rdparty/mcpp-corosio" }
 
 [features]
 default = ["io-uring"]
-io-uring = ["capy-corosio/io-uring"]
+io-uring = ["capy-corosio/io-uring", "relay-runtime/io-uring"]
 
 [build]
 sources = ["../lease_support.cppm"]

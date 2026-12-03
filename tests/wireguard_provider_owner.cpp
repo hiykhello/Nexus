@@ -2,9 +2,9 @@ import std;
 import wireguard;
 import wireguard.port_types;
 import platform.netlink_socket;
-import endpoint.config;
-import endpoint.credentials;
-import endpoint.owner;
+import relay.endpoints.wireguard_spec;
+import relay.endpoints.credentials;
+import relay.endpoints.owner;
 
 namespace e=endpoint;
 namespace w=wireguard;

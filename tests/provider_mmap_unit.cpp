@@ -207,7 +207,7 @@ namespace {
                 check(parsed->anytls_outbounds.size() == 1, "converted AnyTLS count");
                 check(parsed->snell_outbounds.size() == 1, "converted Snell count");
                 check(parsed->naive_outbounds.size() == 1, "converted Naive count");
-                check(parsed->wireguard_outbounds.size() == 1, "converted WireGuard count");
+                check(parsed->endpoints.size() == 1 && parsed->endpoints[0].kind == config::EndpointKind::wireguard, "converted WireGuard endpoint count");
             }
         }
 

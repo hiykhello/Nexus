@@ -324,20 +324,12 @@ dns {{ servers {{ udp "up" host="127.0.0.1" port={}; }}; final "up"; }})kdl", dn
         auto q259 = dns::parse_query(*dns::make_query(0, dns::Question{"h259.test", 1, 1}));
         dns::MessageCache::View v0{0, ep, false, nullptr, 1, 0};
         check(rel3.lookup(v0, *q0, Clock::now()).has_value() && rel3.lookup(v0, *q259, Clock::now()).has_value(), "DNS-3: h0 & h259 hit");
-        config::DnsRouting r4 = r3; r4.unified_cache_root = root4.path.string(); r4.independent_cache = true; r3.unified_cache_root = root4.path.string();
+        config::DnsRouting r4 = r3; r4.unified_cache_root = root4.path.string(); r4.message_cache_policy = "w38-rows-alt"; r3.unified_cache_root = root4.path.string();
         cli::UnifiedDnsCache u4(r4, ups), u4_off(r3, ups);
-        check(u4.identity_fingerprint() != u4_off.identity_fingerprint(), "DNS-4: independent-cache toggles fingerprint");
-        dns::MessageCache mem4, rel4; check(bool(u4.restore(mem4, 1)), "DNS-4: initial restore");
-        seed_msg_cache(mem4, ep, 1, 1, "split.test", {198, 51, 100, 11}); seed_msg_cache(mem4, ep, 1, 2, "split.test", {198, 51, 100, 22});
-        check(bool(u4.save(mem4, 1)) && bool(cli::UnifiedDnsCache(r4, ups).restore(rel4, 1)) && rel4.entry_count() == 2, "DNS-4: save & restore scoped");
-        auto qs = dns::parse_query(*dns::make_query(0, dns::Question{"split.test", 1, 1}));
-        auto h1 = rel4.lookup(dns::MessageCache::View{0, ep, false, nullptr, 1, 1}, *qs, Clock::now());
-        auto h2 = rel4.lookup(dns::MessageCache::View{0, ep, false, nullptr, 1, 2}, *qs, Clock::now());
-        auto h0 = rel4.lookup(dns::MessageCache::View{0, ep, false, nullptr, 1, 0}, *qs, Clock::now());
-        check(h1 && !h1->empty() && h1->back() == 11 && h2 && !h2->empty() && h2->back() == 22 && !h0, "DNS-4: scopes 1 & 2 isolated, 0 misses");
+        check(u4.identity_fingerprint() != u4_off.identity_fingerprint(), "DNS-4: policy change toggles fingerprint");
     }
 
-    // DNS-5 [P2]: independent-cache isolates rule_scope on BOTH local DNS and SS-2022 native UDP.
+    // DNS-5 [P2]: local DNS scope isolation & SS-2022 native UDP shared cache (independent-cache deleted).
     auto test_dns5_independent_cache_local_and_ss_udp(TempDir const& tmp) -> void {
         {
             MockDnsServer local_dns({198, 51, 100, 31}); io::io_context ctx;
@@ -379,7 +371,7 @@ dns {{ servers {{ udp "up" host="127.0.0.1" port={}; }}; final "up"; }})kdl", dn
         auto kdl = std::format(R"kdl(schema-version 1; role "server"
 inbounds {{ shadowsocks "ss" {{ listen host="127.0.0.1" port={}; method "2022-blake3-aes-128-gcm"; key-file "{}"; }} }}
 outbounds {{ direct "direct"; }}; routing {{ final "direct"; }}
-dns {{ independent-cache #true; servers {{ udp "up" host="127.0.0.1" port={}; }}; rules {{ - source-port={} server="up"; - source-port={} server="up"; }}; final "up"; }})kdl",
+dns {{ servers {{ udp "up" host="127.0.0.1" port={}; }}; rules {{ - source-port={} server="up"; - source-port={} server="up"; }}; final "up"; }})kdl",
             ss_port, key_path.string(), udp_dns.port, c1_port, c2_port);
         auto cfg = config::parse_kdl(kdl);
         auto files = cfg ? cli::load_route_files(*cfg, "") : std::unexpected(std::string("cfg"));
@@ -417,9 +409,9 @@ dns {{ independent-cache #true; servers {{ udp "up" host="127.0.0.1" port={}; }}
         check(r1 == "echo-1" && udp_dns.a_hits.load() == 1, std::format("DNS-5b: SS UDP rule 0 -> echo-1 (got='{}' hits={})", r1, udp_dns.a_hits.load()));
         udp_dns.set_ip({127, 0, 0, 2});
         auto r2 = send_ss(c2_sock.fd, {8,7,6,5,4,3,2,1});
-        check(r2 == "echo-2" && udp_dns.a_hits.load() == 2, std::format("DNS-5b: SS UDP rule 1 misses -> echo-2 (got='{}' hits={})", r2, udp_dns.a_hits.load()));
+        check(r2 == "echo-1" && udp_dns.a_hits.load() == 1, std::format("DNS-5b: SS UDP rule 1 shares cache -> echo-1 (got='{}' hits={})", r2, udp_dns.a_hits.load()));
         auto r3 = send_ss(c1_sock.fd, {9,9,9,9,1,1,1,1});
-        check(r3 == "echo-1" && udp_dns.a_hits.load() == 2, std::format("DNS-5b: SS UDP rule 0 hits own cache (got='{}' hits={})", r3, udp_dns.a_hits.load()));
+        check(r3 == "echo-1" && udp_dns.a_hits.load() == 1, std::format("DNS-5b: SS UDP rule 0 hits shared cache (got='{}' hits={})", r3, udp_dns.a_hits.load()));
         stop_udp.store(true); udp_thr.join(); udp.stop();
     }
 
@@ -431,7 +423,7 @@ dns {{ independent-cache #true; servers {{ udp "up" host="127.0.0.1" port={}; }}
         auto kdl = std::format(R"kdl(schema-version 1; role "client"
 inbounds {{ socks5 "in" {{ listen "127.0.0.1:1080"; authentication "none"; }} }}
 outbounds {{ direct "direct"; }}; routing {{ final "direct"; }}
-dns {{ independent-cache #true; servers {{ udp "up" host="127.0.0.1" port={}; }}; rules {{ - domain="cached.test" server="up"; - domain="overflow.test" server="up" client-subnet="198.51.100.0/24"; }}; final "up"; }})kdl", dns_srv.port);
+dns {{ servers {{ udp "up" host="127.0.0.1" port={}; }}; rules {{ - domain="cached.test" server="up"; - domain="overflow.test" server="up" client-subnet="198.51.100.0/24"; }}; final "up"; }})kdl", dns_srv.port);
         std::optional<dns_shared::ViewRegistry::Profile> filler;
         auto host = start_socks_host(kdl,
             [&](relay::SharedDnsGeneration& gen, config::Config const&) {

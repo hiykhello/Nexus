@@ -171,7 +171,7 @@ def test_workspace_v2_compose_and_platforms(nexus: str, root: Path) -> None:
     akdl = res_and["kdl"]
     assert 'protect-path "/tmp/nexus-protect.sock"' in akdl, akdl
     assert 'server "direct-dns-0" type="https"' in akdl and 'detour="direct"' in akdl, akdl
-    assert 'inbound "tun-in" type="tun"' in akdl and "endpoint-independent-nat #false" in akdl, akdl
+    assert 'inbound "tun-in" type="tun"' in akdl and 'udp-mapping "address-port-dependent"' in akdl, akdl
     assert "auto-route" not in akdl and "strict-route" not in akdl and "inet4-address" not in akdl, akdl
     assert 'package-name "com.example.app"' in akdl and "process-name" not in akdl, akdl
 

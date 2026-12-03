@@ -17,7 +17,7 @@ import openconnect.dtls;
 #include "openvpn_v2_proto_tests.hpp"
 
 namespace {
-    auto require(bool cond, char const* msg) -> void {
+    auto require(bool cond, std::string_view msg) -> void {
         if (!cond) {
             std::cerr << "FAIL: " << msg << '\n';
             std::exit(1);
@@ -352,35 +352,46 @@ namespace {
             "schema-version 1\nrole \"client\"\n"
             "inbounds { inbound \"in\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; }; }\n"
             "outbounds {\n  outbound \"direct\" type=\"direct\"\n"
-            "  outbound \"ov-crypt\" type=\"openvpn\" {\n    server host=\"vpn.example\" port=1194\n"
+            "  outbound \"sel\" type=\"selector\" { members \"ov-crypt\" \"ov-auth\" \"oc-dtls\"; }\n}\n"
+            "endpoints {\n"
+            "  endpoint \"ov-crypt\" type=\"openvpn-client\" {\n    server host=\"vpn.example\" port=1194\n"
             "    static-key-file \"/etc/nexus/ta.key\"\n    tls-auth-mode \"tls-crypt\"\n"
             "    tls { server-name \"vpn.example\"; ca-file \"/etc/nexus/ca.pem\"; }\n  }\n"
-            "  outbound \"ov-auth\" type=\"openvpn\" {\n    server host=\"vpn.example\" port=1195\n"
+            "  endpoint \"ov-auth\" type=\"openvpn-client\" {\n    server host=\"vpn.example\" port=1195\n"
             "    static-key-file \"/etc/nexus/ta.key\"\n    tls-auth-mode \"tls-auth\"\n    key-direction 1\n    tls-auth-sha1 #true\n"
             "    tls { server-name \"vpn.example\"; ca-file \"/etc/nexus/ca.pem\"; }\n  }\n"
-            "  outbound \"oc-dtls\" type=\"openconnect\" {\n    server host=\"gw.example\" port=443\n"
+            "  endpoint \"oc-dtls\" type=\"openconnect\" {\n    server host=\"gw.example\" port=443\n"
             "    dtls #true\n    dtls-fallback #false\n    authentication cookie-file=\"/etc/nexus/oc.ck\"\n"
             "    tls { server-name \"gw.example\"; ca-file \"/etc/nexus/ca.pem\"; }\n  }\n"
-            "  outbound \"sel\" type=\"selector\" { members \"ov-crypt\" \"ov-auth\" \"oc-dtls\"; }\n}\nrouting { final \"sel\"; }\n");
-        require(cfg.has_value(), "OpenVPN tls-auth/tls-crypt + OpenConnect DTLS KDL parse");
-        require(cfg->openvpn_outbounds.size() == 2 &&
-                cfg->openvpn_outbounds[0].config.tls_auth_mode == config::OpenVpnTlsAuthMode::tls_crypt &&
-                cfg->openvpn_outbounds[1].config.tls_auth_mode == config::OpenVpnTlsAuthMode::tls_auth &&
-                cfg->openvpn_outbounds[1].config.key_direction == 1 && cfg->openvpn_outbounds[1].config.tls_auth_sha1,
+            "}\nrouting { final \"sel\"; }\n");
+        require(cfg.has_value(), cfg ? "ok" : "OpenVPN/OpenConnect KDL parse: " + cfg.error());
+        require(cfg->endpoints.size() == 3 &&
+                std::get<config::OpenVpnClientEndpoint>(cfg->endpoints[0].config).tls_auth_mode == config::OpenVpnTlsAuthMode::tls_crypt &&
+                std::get<config::OpenVpnClientEndpoint>(cfg->endpoints[1].config).tls_auth_mode == config::OpenVpnTlsAuthMode::tls_auth &&
+                std::get<config::OpenVpnClientEndpoint>(cfg->endpoints[1].config).key_direction == 1 &&
+                std::get<config::OpenVpnClientEndpoint>(cfg->endpoints[1].config).tls_auth_sha1,
                 "OpenVPN KDL tls-crypt/tls-auth fields");
-        require(cfg->openconnect_outbounds.size() == 1 && cfg->openconnect_outbounds[0].config.dtls &&
-                !cfg->openconnect_outbounds[0].config.dtls_fallback, "OpenConnect KDL dtls/dtls-fallback fields");
-        // P1-B: fail closed on outbound client-cert-file/client-key-file when client TLS mTLS is unavailable.
+        require(std::get<config::OpenConnectEndpoint>(cfg->endpoints[2].config).dtls &&
+                !std::get<config::OpenConnectEndpoint>(cfg->endpoints[2].config).dtls_fallback, "OpenConnect KDL dtls/dtls-fallback fields");
         constexpr std::string_view pfx = "schema-version 1\nrole \"client\"\ninbounds { inbound \"in\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\"; }; }\n";
+        // Legacy outbound type="openvpn" / "openconnect" must be rejected!
         require(!config::parse_kdl(std::string(pfx) +
-            "outbounds { outbound \"direct\" type=\"direct\"; outbound \"oc\" type=\"openconnect\" { server host=\"gw.example\" port=443; tls { server-name \"gw.example\"; ca-file \"/etc/nexus/ca.pem\"; client-cert-file \"/etc/nexus/cli.crt\"; client-key-file \"/etc/nexus/cli.key\"; }; }; }\nrouting { final \"oc\"; }\n").has_value(),
-            "P1-B reject outbound mTLS client-cert fail-closed");
+            "outbounds { outbound \"direct\" type=\"direct\"; outbound \"oc\" type=\"openconnect\" { server host=\"gw.example\" port=443; authentication cookie-file=\"/etc/nexus/oc.ck\"; tls { server-name \"gw.example\"; ca-file \"/etc/nexus/ca.pem\"; }; }; }\nrouting { final \"oc\"; }\n").has_value(),
+            "reject legacy outbound type=openconnect");
+        // Modern KDL accepts mTLS client-cert-file/client-key-file on openconnect endpoint.
+        auto mtls_cfg = config::parse_kdl(std::string(pfx) +
+            "outbounds { outbound \"direct\" type=\"direct\"; }\n"
+            "endpoints { endpoint \"oc\" type=\"openconnect\" { server host=\"gw.example\" port=443; tls { server-name \"gw.example\"; ca-file \"/etc/nexus/ca.pem\"; client-cert-file \"/etc/nexus/cli.crt\"; client-key-file \"/etc/nexus/cli.key\"; }; }; }\nrouting { final \"oc\"; }\n");
+        require(mtls_cfg && std::get<config::OpenConnectEndpoint>(mtls_cfg->endpoints[0].config).client_cert_file == "/etc/nexus/cli.crt",
+            "OpenConnect endpoint mTLS client-cert-file parsed");
         // P2-B3: fail closed on OpenConnect TCP detour + strict DTLS; allow direct detour (physical sockets).
         require(!config::parse_kdl(std::string(pfx) +
-            "outbounds { outbound \"direct\" type=\"direct\"; outbound \"hop\" type=\"socks5\" { server host=\"127.0.0.1\" port=1081; }; outbound \"oc\" type=\"openconnect\" { server host=\"gw.example\" port=443; dtls #true; dtls-fallback #false; detour \"hop\"; authentication cookie-file=\"/etc/nexus/oc.ck\"; tls { server-name \"gw.example\"; ca-file \"/etc/nexus/ca.pem\"; }; }; }\nrouting { final \"oc\"; }\n").has_value(),
+            "outbounds { outbound \"direct\" type=\"direct\"; outbound \"hop\" type=\"socks5\" { server host=\"127.0.0.1\" port=1081; }; }\n"
+            "endpoints { endpoint \"oc\" type=\"openconnect\" { server host=\"gw.example\" port=443; dtls #true; dtls-fallback #false; detour \"hop\"; authentication cookie-file=\"/etc/nexus/oc.ck\"; tls { server-name \"gw.example\"; ca-file \"/etc/nexus/ca.pem\"; }; }; }\nrouting { final \"oc\"; }\n").has_value(),
             "P2-B3 reject OpenConnect TCP detour with strict DTLS");
         require(config::parse_kdl(std::string(pfx) +
-            "outbounds { outbound \"direct\" type=\"direct\"; outbound \"oc\" type=\"openconnect\" { server host=\"gw.example\" port=443; dtls #true; dtls-fallback #false; detour \"direct\"; authentication cookie-file=\"/etc/nexus/oc.ck\"; tls { server-name \"gw.example\"; ca-file \"/etc/nexus/ca.pem\"; }; }; }\nrouting { final \"oc\"; }\n").has_value(),
+            "outbounds { outbound \"direct\" type=\"direct\"; }\n"
+            "endpoints { endpoint \"oc\" type=\"openconnect\" { server host=\"gw.example\" port=443; dtls #true; dtls-fallback #false; detour \"direct\"; authentication cookie-file=\"/etc/nexus/oc.ck\"; tls { server-name \"gw.example\"; ca-file \"/etc/nexus/ca.pem\"; }; }; }\nrouting { final \"oc\"; }\n").has_value(),
             "P2-B3 allow OpenConnect direct detour with strict DTLS");
     }
 }

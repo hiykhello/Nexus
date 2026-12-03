@@ -123,9 +123,9 @@ namespace {
                     tls { server-name "example.com"; ca-file "/tmp/ca.pem"; verify #true; }
                     transport "websocket" { path "/ws"; host "example.com"; }
                 }
-                outbound "sn5" type="snell" {
+                outbound "sn6" type="snell" {
                     server host="127.0.0.1" port=16160
-                    version 5
+                    version 6
                     psk-file "/tmp/psk"
                 }
                 outbound "hy2-hop" type="hysteria2" {
@@ -135,7 +135,7 @@ namespace {
                     quic { ports "20001-20005,20010"; hop-interval-ms 1000; }
                 }
                 outbound "sel" type="selector" {
-                    member "tr-hu"; member "at-ws"; member "sn5"; member "hy2-hop";
+                    member "tr-hu"; member "at-ws"; member "sn6"; member "hy2-hop";
                     selected "tr-hu"
                 }
             }
@@ -147,7 +147,7 @@ namespace {
             expect(ok->inbounds[1].anytls && ok->inbounds[1].anytls->grpc && ok->inbounds[1].anytls->grpc->service_name == "tun", "149C: anytls grpc inbound");
             expect(ok->trojan_outbounds[0].config.transport && !ok->trojan_outbounds[0].config.transport->websocket, "149C: trojan hu outbound");
             expect(ok->anytls_outbounds[0].config.connection.transport && ok->anytls_outbounds[0].config.connection.transport->websocket, "149C: anytls ws outbound");
-            expect(ok->snell_outbounds[0].config.version == 5, "149C: snell v5 outbound");
+            expect(ok->snell_outbounds[0].config.version == 6, "149C: snell v6 outbound");
             expect(ok->hysteria2_outbounds[0].config.transport.port_ranges.size() == 2 &&
                    ok->hysteria2_outbounds[0].config.transport.hop_interval_ms == 1000, "149C: hy2 port hopping config");
         }

@@ -108,7 +108,7 @@ inbounds {{
       interface-name "{MARKER}"
       inet4-address "198.51.100.1/32"
       inet6-address "2001:db8:2::1/128"
-      endpoint-independent-nat #true
+      udp-mapping "endpoint-independent"
   }}
 }}
 outbounds {{

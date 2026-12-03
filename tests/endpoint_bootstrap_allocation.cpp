@@ -1,10 +1,11 @@
 import std;
-import endpoint.config;
-import endpoint.credentials;
-import endpoint.process_signals;
-import endpoint.bootstrap;
+import config;
+import relay.endpoints.wireguard_spec;
+import relay.endpoints.credentials;
+import relay.endpoints.process_signals;
+import relay.endpoints.bootstrap;
 import corosio;
-import endpoint.owner;
+import relay.endpoints.owner;
 import wireguard.port;
 import capy;
 namespace allocation {
@@ -50,16 +51,17 @@ auto main(int argc,char**argv) -> int {
     if(argc!=4)return 2;
     if(std::string_view(argv[2])=="uring" && !corosio::has_uring)return 77;
     auto input=std::ifstream(argv[1]);std::string text((std::istreambuf_iterator<char>(input)),{});
-    auto config=endpoint::parse_kdl(text);if(!config)return 1;
+    auto doc=config::parse_kdl(text);if(!doc || doc->endpoints.empty() || doc->endpoints[0].kind!=config::EndpointKind::wireguard)return 1;
+    auto wg=endpoint::from_config(std::get<config::WireGuardEndpoint>(doc->endpoints[0].config),doc->endpoints[0].name);if(!wg)return 1;
     endpoint::process::Signals signals;if(!signals.install())return 1;
     auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
-    auto material=endpoint::prepare_credentials(config->wireguard,deadline);if(!material)return 1;
+    auto material=endpoint::prepare_credentials(*wg,deadline);if(!material)return 1;
     auto descriptors=[] {std::size_t count=0;for(auto const& entry:std::filesystem::directory_iterator("/proc/self/fd")){(void)entry;++count;}return count;};
     auto original_fds=descriptors();
     auto before=capy::get_current_frame_allocator();
     allocation::allowance=std::stoll(argv[3]);allocation::enabled=true;allocation::verify_exit=true;
     bool success=false,caught=false;
-    try { auto resolved=endpoint::bootstrap(config->wireguard,*material,deadline,signals,std::string_view(argv[2])=="uring");success=resolved.has_value(); }
+    try { auto resolved=endpoint::bootstrap(*wg,*material,deadline,signals,std::string_view(argv[2])=="uring");success=resolved.has_value(); }
     catch(std::bad_alloc const&) {caught=true;}
     allocation::enabled=false;allocation::allowance=-1;
     auto calls=allocation::calls;auto denied=allocation::denied;
@@ -69,13 +71,13 @@ auto main(int argc,char**argv) -> int {
     // Recovery uses a fresh local owner with the same process signal globals,
     // backend and credentials after the rejected initialization fully unwinds.
     endpoint::process::requested_signal=0;
-    auto recovered=endpoint::bootstrap(config->wireguard,*material,std::chrono::steady_clock::now()+std::chrono::seconds(3),signals,std::string_view(argv[2])=="uring");
+    auto recovered=endpoint::bootstrap(*wg,*material,std::chrono::steady_clock::now()+std::chrono::seconds(3),signals,std::string_view(argv[2])=="uring");
     if(!recovered)return 8;
     std::raise(2);if(!signals.requested())return 9;
     if(descriptors()!=original_fds)return 12;
     for(std::size_t i=0;i<material->count;++i)if(!material->peers[i].selected || material->peers[i].selected->address[3]!=i+2)return 10;
     allocation::calls=0;allocation::enabled=true;
-    {endpoint::Owner<> owner(config->wireguard,*material);}
+    {endpoint::Owner<> owner(*wg,*material);}
     allocation::enabled=false;auto construction=allocation::calls;if(construction)return 11;
     std::printf("denied=%u calls=%zu success=%u caught=%u bytes=%zu peak=%zu owner=%zu port=%zu process_signals=%zu owner_ctor_new=%zu signal_wake_fds_after=0\n",unsigned(denied),calls,unsigned(success),unsigned(caught),allocation::total,allocation::peak,sizeof(endpoint::Owner<>),sizeof(wireguard::UdpPort<>),sizeof(endpoint::process::Signals),construction);
     return 0;

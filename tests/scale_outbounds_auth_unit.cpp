@@ -439,21 +439,15 @@ namespace {
 
         // 3. Tailscale advertise-routes (>64 CIDRs)
         std::string ts_ep =
-            "schema-version 1\nrole \"client\"\n"
-            "endpoint \"ts0\" type=\"tailscale\" {\n"
-            "  control-url \"https://control.example.com\"\n"
-            "  control-address \"198.51.100.10\"\n"
-            "  control-key \"mkey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"\n"
-            "  ca-file \"/etc/ssl/ca.pem\"\n"
-            "  auth-key-file \"/etc/nexus/ts.key\"\n"
-            "  interface-name \"ts0\"\n"
-            "  ephemeral #true\n"
-            "  listen host=\"127.0.0.1\" port=41641\n"
-            "  advertise-routes";
+            "schema-version 1\nrole \"client\"\noutbounds { outbound \"direct\" type=\"direct\"; }\n"
+            "endpoints { endpoint \"ts0\" type=\"tailscale\" { control-url \"https://control.example.com\"; control-address \"198.51.100.10\"; "
+            "control-key \"mkey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"; ca-file \"/etc/ssl/ca.pem\"; "
+            "auth-key-file \"/etc/nexus/ts.key\"; interface-name \"ts0\"; ephemeral #true; listen host=\"127.0.0.1\" port=41641; advertise-routes";
         for (int i = 0; i < 100; ++i) ts_ep += std::format(" \"10.{}.0.0/16\"", i + 1);
-        ts_ep += "\n}\n";
-        auto parsed_ts = cli::tailscale_endpoint::parse(ts_ep);
-        require(parsed_ts.has_value() && parsed_ts->has_value() && (*parsed_ts)->advertise_routes.size() == 100,
+        ts_ep += "; }; }\nrouting { final \"ts0\"; }\n";
+        auto parsed_ts = config::parse_kdl(ts_ep);
+        require(parsed_ts.has_value() && parsed_ts->endpoints.size() == 1 &&
+                std::get<config::TailscaleEndpoint>(parsed_ts->endpoints[0].config).advertise_routes.size() == 100,
                 "Tailscale advertise-routes supports 100 CIDRs (>64)");
 
         // 4. Tailscale packet_filter (>512 rules -> 1024 rules + merged-range binary search)

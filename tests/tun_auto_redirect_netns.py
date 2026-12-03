@@ -101,7 +101,7 @@ inbounds {{
     auto-redirect {"#true" if enabled else "#false"}
     strict-route #true
     route-exclude-private #true
-    endpoint-independent-nat {"#false" if fakeip else "#true"}
+    udp-mapping {"\"address-port-dependent\"" if fakeip else "\"endpoint-independent\""}
     dns-hijack-tcp #true
     {mark_config}
   }}
