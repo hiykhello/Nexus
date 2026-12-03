@@ -36,10 +36,19 @@ extension NexusAppModel {
     }
 
     var currentActiveConfigMode: String {
-        if let rawConfig = workspace.activeRawConfig {
-            return "raw_config:\(rawConfig.id)"
+        workspace.effectiveActiveConfigMode
+    }
+
+    func cancelPendingSelectionAndReplayTasks() {
+        rawSelectionReplayGeneration &+= 1
+        rawSelectionReplayTask?.cancel()
+        rawSelectionReplayTask = nil
+        lastRestoredRawConfigId = nil
+        for (key, task) in groupSelectionTasks {
+            groupSelectionGenerations[key, default: 0] &+= 1
+            task.cancel()
         }
-        return "workspace"
+        groupSelectionTasks.removeAll()
     }
 
     func selectionKey(for group: String, configMode: String? = nil) -> String {
@@ -225,42 +234,60 @@ extension NexusAppModel {
         let rawConfigID = rawConfig.id
         let expectedMode = "raw_config:\(rawConfigID)"
         if !force && lastRestoredRawConfigId == rawConfigID { return }
+        rawSelectionReplayTask?.cancel()
+        rawSelectionReplayGeneration &+= 1
+        let replayGen = rawSelectionReplayGeneration
         let gensBefore = groupSelectionGenerations
         let store = WorkspaceStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
-        guard let saved = try? await store.loadRawConfigGroupSelections(rawConfigId: rawConfigID),
-              !saved.isEmpty
-        else {
-            if currentActiveConfigMode == expectedMode && isRunning {
+        let task = Task<Void, Never> { @MainActor in
+            guard let saved = try? await store.loadRawConfigGroupSelections(rawConfigId: rawConfigID),
+                  !saved.isEmpty
+            else {
+                if !Task.isCancelled && rawSelectionReplayGeneration == replayGen && currentActiveConfigMode == expectedMode && isRunning {
+                    lastRestoredRawConfigId = rawConfigID
+                }
+                return
+            }
+            guard !Task.isCancelled, rawSelectionReplayGeneration == replayGen, isRunning, currentActiveConfigMode == expectedMode else { return }
+            var restoredAny = false
+            var skippedForActiveSelection = false
+            var anyFailed = false
+            for (groupTag, memberTag) in saved.sorted(by: { $0.key < $1.key }) {
+                guard !Task.isCancelled, rawSelectionReplayGeneration == replayGen, isRunning, currentActiveConfigMode == expectedMode else { return }
+                let key = selectionKey(for: groupTag, configMode: expectedMode)
+                let result = await replayRawSelectionThroughQueue(
+                    groupTag: groupTag,
+                    memberTag: memberTag,
+                    expectedMode: expectedMode,
+                    expectedGenerationBefore: gensBefore[key]
+                )
+                switch result {
+                case .some(true):
+                    restoredAny = true
+                case .none:
+                    skippedForActiveSelection = true
+                case .some(false):
+                    anyFailed = true
+                }
+            }
+            if !anyFailed && (restoredAny || skippedForActiveSelection)
+                && !Task.isCancelled && rawSelectionReplayGeneration == replayGen
+                && currentActiveConfigMode == expectedMode && isRunning {
                 lastRestoredRawConfigId = rawConfigID
             }
-            return
-        }
-        guard !Task.isCancelled, isRunning, currentActiveConfigMode == expectedMode else { return }
-        var restoredAny = false
-        var skippedForActiveSelection = false
-        for (groupTag, memberTag) in saved.sorted(by: { $0.key < $1.key }) {
-            guard !Task.isCancelled, isRunning, currentActiveConfigMode == expectedMode else { return }
-            let key = selectionKey(for: groupTag, configMode: expectedMode)
-            let result = await replayRawSelectionThroughQueue(
-                groupTag: groupTag,
-                memberTag: memberTag,
-                expectedMode: expectedMode,
-                expectedGenerationBefore: gensBefore[key]
-            )
-            switch result {
-            case .some(true):
-                restoredAny = true
-            case .none:
-                skippedForActiveSelection = true
-            case .some(false):
-                break
+            if restoredAny && !Task.isCancelled && rawSelectionReplayGeneration == replayGen
+                && isRunning && currentActiveConfigMode == expectedMode {
+                await refreshGroupsAndMetrics()
             }
         }
-        if (restoredAny || skippedForActiveSelection) && currentActiveConfigMode == expectedMode && isRunning {
-            lastRestoredRawConfigId = rawConfigID
+        rawSelectionReplayTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
-        if restoredAny && !Task.isCancelled && isRunning && currentActiveConfigMode == expectedMode {
-            await refreshGroupsAndMetrics()
+        if rawSelectionReplayGeneration == replayGen {
+            rawSelectionReplayTask = nil
         }
     }
 
@@ -293,8 +320,12 @@ extension NexusAppModel {
                 return isStillCurrent()
             } catch {
                 guard isStillCurrent() else { return false }
-                let ok = (try? await session.selectOutbound(group: groupTag, member: memberTag)) != nil
-                return ok && isStillCurrent()
+                do {
+                    _ = try await session.selectOutbound(group: groupTag, member: memberTag)
+                    return isStillCurrent()
+                } catch {
+                    return false
+                }
             }
         }
         let queueTask = Task<Void, Never> { @MainActor in

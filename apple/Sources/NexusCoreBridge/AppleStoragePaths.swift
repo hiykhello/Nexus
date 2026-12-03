@@ -100,6 +100,7 @@ public struct AppleResolvedPaths: Sendable, Equatable {
 
     public var databaseURL: URL { dataDir.appendingPathComponent(NexusClientDatabase.defaultFileName) }
     public var runtimeDir: URL { dataDir.appendingPathComponent("runtime", isDirectory: true) }
+    public var runtimeConfigURL: URL { runtimeDir.appendingPathComponent("config.kdl") }
     public var secretsDir: URL { dataDir.appendingPathComponent("secrets", isDirectory: true) }
     public var stateDir: URL { dataDir.appendingPathComponent("state", isDirectory: true) }
     public var selectorStateDir: URL { stateDir.appendingPathComponent("selectors", isDirectory: true) }

@@ -84,6 +84,9 @@ extension NexusClientDatabase {
         }
     }
 
+    /// Computes the effective active config mode inside the SQLite transaction, matching
+    /// `WorkspaceDocument.effectiveActiveConfigMode`: an orphaned `raw_config:<missing-id>`
+    /// mode normalizes to `"workspace"`.
     private static func readActiveConfigModeLocked(_ db: OpaquePointer) throws -> String {
         let stmt = try SQLiteCore.prepare(
             db,
@@ -91,13 +94,31 @@ extension NexusClientDatabase {
         )
         defer { sqlite3_finalize(stmt) }
         let rc = sqlite3_step(stmt)
+        let rawMode: String
         if rc == SQLITE_ROW {
             let raw = SQLiteCore.columnText(stmt, index: 0)
-            let decoded = ((try? SQLiteCore.decodeJSON(String.self, from: raw)) ?? raw)
+            rawMode = ((try? SQLiteCore.decodeJSON(String.self, from: raw)) ?? raw)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            return decoded.isEmpty ? "workspace" : decoded
+        } else if rc == SQLITE_DONE {
+            return "workspace"
+        } else {
+            throw NexusDatabaseError.sqlite(code: rc, message: SQLiteCore.lastErrorMessage(db))
         }
-        if rc == SQLITE_DONE { return "workspace" }
-        throw NexusDatabaseError.sqlite(code: rc, message: SQLiteCore.lastErrorMessage(db))
+        guard rawMode.hasPrefix("raw_config:") else {
+            return "workspace"
+        }
+        let targetId = String(rawMode.dropFirst("raw_config:".count))
+        guard !targetId.isEmpty else { return "workspace" }
+        let checkStmt = try SQLiteCore.prepare(db, sql: "SELECT 1 FROM raw_configs WHERE id = ? LIMIT 1;")
+        defer { sqlite3_finalize(checkStmt) }
+        try SQLiteCore.bindText(checkStmt, index: 1, value: targetId)
+        let checkRC = sqlite3_step(checkStmt)
+        if checkRC == SQLITE_ROW {
+            return "raw_config:\(targetId)"
+        }
+        if checkRC == SQLITE_DONE {
+            return "workspace"
+        }
+        throw NexusDatabaseError.sqlite(code: checkRC, message: SQLiteCore.lastErrorMessage(db))
     }
 }

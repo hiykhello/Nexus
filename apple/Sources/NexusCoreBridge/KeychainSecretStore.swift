@@ -1,99 +1,41 @@
 import Foundation
 
-public enum WorkspaceSecretError: Error, LocalizedError, Sendable, Equatable {
-    case keychainStoreFailed(account: String)
-
-    public var errorDescription: String? {
-        switch self {
-        case .keychainStoreFailed(let account):
-            return "无法将敏感凭据写入钥匙串（\(account)），已中止明文落盘"
-        }
-    }
-}
-
-/// Thread-safe storage backend for opaque Keychain secret references stored in SQLite JSON.
-public protocol WorkspaceSecretBacking: Sendable {
-    func saveSecret(_ value: String, account: String) -> Bool
-    func loadSecret(account: String) -> String?
-    func deleteSecret(account: String)
-}
-
-/// Production Keychain-backed secret store wrapping `KeychainTokenStore`.
-public struct KeychainSecretBacking: WorkspaceSecretBacking, Sendable {
-    public let service: String
-    public let accessGroup: String?
-
-    public init(
-        service: String = "org.nexus.apple.workspace-secrets",
-        accessGroup: String? = nil
-    ) {
-        self.service = service
-        self.accessGroup = accessGroup
-    }
-
-    public func saveSecret(_ value: String, account: String) -> Bool {
-        KeychainTokenStore(service: service, account: account, accessGroup: accessGroup)
-            .saveToken(value)
-    }
-
-    public func loadSecret(account: String) -> String? {
-        KeychainTokenStore(service: service, account: account, accessGroup: accessGroup)
-            .loadToken()
-    }
-
-    public func deleteSecret(account: String) {
-        KeychainTokenStore(service: service, account: account, accessGroup: accessGroup)
-            .deleteToken()
-    }
-}
-
-/// In-memory `Sendable` secret backing for deterministic headless unit tests.
-public final class InMemorySecretBacking: WorkspaceSecretBacking, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: [String: String] = [:]
-
-    public init() {}
-
-    public func saveSecret(_ value: String, account: String) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        storage[account] = value
-        return true
-    }
-
-    public func loadSecret(account: String) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return storage[account]
-    }
-
-    public func deleteSecret(account: String) {
-        lock.lock()
-        defer { lock.unlock() }
-        storage.removeValue(forKey: account)
-    }
-
-    public func allAccounts() -> Set<String> {
-        lock.lock()
-        defer { lock.unlock() }
-        return Set(storage.keys)
-    }
-}
-
-/// Externalizes OpenVPN/mTLS private keys, static keys (`tls-auth`/`tls-crypt`/`tls-crypt-v2`),
-/// and OpenVPN passwords into Apple Keychain using opaque references in SQLite JSON, and redacts
-/// sensitive secrets & Keychain refs before plaintext clipboard backups.
+/// Externalizes ALL Workspace v2 credentials (node passwords/keys/tokens, WireGuard private/preshared keys,
+/// OpenVPN/mTLS keys, OpenConnect cookies/OTP, Snell PSK/userkey, Hy2 Salamander, subscription auth headers)
+/// into Apple Keychain using fresh UUID-suffixed, ownership-bound references in SQLite JSON.
 public struct WorkspaceSecretVault: Sendable {
     public static let referencePrefix = "keychain://org.nexus.apple.secrets/"
+    public static let defaultWorkspaceID = "default"
 
-    private let backing: any WorkspaceSecretBacking
+    internal let backing: any WorkspaceSecretBacking
+    public let workspaceID: String
 
-    public init(backing: any WorkspaceSecretBacking) {
+    public init(
+        backing: any WorkspaceSecretBacking,
+        workspaceID: String = WorkspaceSecretVault.defaultWorkspaceID
+    ) {
         self.backing = backing
+        self.workspaceID = workspaceID.isEmpty ? Self.defaultWorkspaceID : workspaceID
     }
 
-    public static func live(accessGroup: String? = nil) -> WorkspaceSecretVault {
-        WorkspaceSecretVault(backing: KeychainSecretBacking(accessGroup: accessGroup))
+    public static func live(
+        accessGroup: String? = nil,
+        workspaceID: String = WorkspaceSecretVault.defaultWorkspaceID
+    ) -> WorkspaceSecretVault {
+        WorkspaceSecretVault(
+            backing: KeychainSecretBacking(accessGroup: accessGroup),
+            workspaceID: workspaceID
+        )
+    }
+
+    /// Derives a stable, path-scoped local workspace identifier for binding Keychain references to one DB.
+    public static func workspaceID(forDatabaseURL dbURL: URL) -> String {
+        let canonical = dbURL.resolvingSymlinksInPath().standardizedFileURL.path
+        return "db_" + String(WorkspaceTagGenerator.sha256Hex(Data(canonical.utf8)).prefix(24))
+    }
+
+    public static func hasAnyKeychainScheme(_ value: String) -> Bool {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("keychain://")
     }
 
     public static func isReference(_ value: String) -> Bool {
@@ -109,103 +51,325 @@ public struct WorkspaceSecretVault: Sendable {
         return String(reference.dropFirst(referencePrefix.count))
     }
 
-    public static func clientKeyAccount(outboundID: String) -> String {
-        "\(outboundID).tls.client_key_pem"
+    internal static func workspaceToken(for workspaceID: String) -> String {
+        "ws_" + String(WorkspaceTagGenerator.sha256Hex(Data(workspaceID.utf8)).prefix(16))
     }
 
-    public static func ovpnStaticKeyAccount(outboundID: String) -> String {
-        "\(outboundID).ovpn.static_key_pem"
+    internal func makeBoundAccount(
+        ownerKind: WorkspaceSecretOwnerKind,
+        ownerID: String,
+        field: String,
+        nonce: String = UUID().uuidString.lowercased()
+    ) -> String {
+        let wsTok = Self.workspaceToken(for: workspaceID)
+        let ownerHex = Self.hexEncode(ownerID)
+        return "v2/\(wsTok)/\(ownerKind.rawValue)/\(ownerHex)/\(field)/\(nonce)"
     }
 
-    public static func ovpnPasswordAccount(outboundID: String) -> String {
-        "\(outboundID).ovpn.password"
+    internal static func parseBoundReference(_ value: String) -> ParsedBoundKeychainRef? {
+        guard let account = accountName(from: value) else { return nil }
+        let parts = account.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 6,
+              parts[0] == "v2",
+              !parts[1].isEmpty,
+              let ownerKind = WorkspaceSecretOwnerKind(rawValue: parts[2]),
+              let ownerID = hexDecode(parts[3]),
+              !parts[4].isEmpty,
+              !parts[5].isEmpty
+        else { return nil }
+        return ParsedBoundKeychainRef(
+            account: account,
+            workspaceToken: parts[1],
+            ownerKind: ownerKind,
+            ownerID: ownerID,
+            field: parts[4],
+            nonce: parts[5]
+        )
     }
 
-    /// Moves plaintext OpenVPN/mTLS secrets out of `outbound` into Keychain and returns a copy
-    /// carrying only opaque Keychain references. Also reports any newly written account names so
-    /// callers can roll them back if SQLite commit fails.
+    internal func verifiedBoundAccount(
+        from value: String,
+        ownerKind: WorkspaceSecretOwnerKind,
+        ownerID: String,
+        field: String
+    ) -> String? {
+        guard let parsed = Self.parseBoundReference(value),
+              parsed.workspaceToken == Self.workspaceToken(for: workspaceID),
+              parsed.ownerKind == ownerKind,
+              parsed.ownerID == ownerID,
+              parsed.field == field
+        else { return nil }
+        return parsed.account
+    }
+
+    /// Single canonical sensitive header matcher shared by vaulting, migration, and backup redaction.
+    public static func isSensitiveHeaderName(_ name: String) -> Bool {
+        let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        let exact: Set<String> = [
+            "authorization", "proxy-authorization", "cookie", "set-cookie",
+            "x-api-key", "api-key", "apikey", "x-auth-token", "x-access-token",
+        ]
+        if exact.contains(lower) { return true }
+        let needles = ["auth", "token", "secret", "password", "passwd", "cookie", "apikey", "api-key", "bearer", "credential"]
+        if needles.contains(where: { lower.contains($0) }) { return true }
+        return lower.hasSuffix("-key") || lower.hasSuffix("_key") || lower.hasSuffix(".key")
+    }
+
+    /// Single canonical credential-field traversal for an outbound, used by vaulting, resolution,
+    /// plaintext migration detection, and backup redaction.
+    internal static func visitCredentialFields(
+        in outbound: inout WorkspaceOutbound,
+        _ body: (_ field: String, _ value: inout String) throws -> Void
+    ) rethrows {
+        guard outbound.kind == .protocol else { return }
+        let proto = outbound.node.protocolName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        try body("password", &outbound.node.password)
+        if proto == "vless" {
+            try body("username", &outbound.node.username)
+        }
+        try body("tls.client_key_pem", &outbound.node.tls.clientKeyPem)
+        try body("extra.ovpn_static_key_pem", &outbound.node.extra.ovpnStaticKeyPem)
+        try body("extra.wg_preshared_key", &outbound.node.extra.wgPresharedKey)
+        for idx in outbound.node.extra.wgPeers.indices {
+            try body("extra.wg_peers.\(idx).preshared_key", &outbound.node.extra.wgPeers[idx].presharedKey)
+        }
+        try body("extra.ts_auth_key", &outbound.node.extra.tsAuthKey)
+        try body("extra.oc_cookie", &outbound.node.extra.ocCookie)
+        try body("extra.oc_token_secret", &outbound.node.extra.ocTokenSecret)
+        try body("extra.snell_userkey", &outbound.node.extra.snellUserKey)
+        try body("extra.hy2_salamander_password", &outbound.node.extra.hy2SalamanderPassword)
+    }
+
+    /// Single canonical credential-field traversal for a subscription's sensitive auth headers.
+    internal static func visitCredentialFields(
+        in subscription: inout WorkspaceSubscriptionItem,
+        _ body: (_ field: String, _ value: inout String) throws -> Void
+    ) rethrows {
+        let keys = subscription.requestHeaders.keys.sorted()
+        for key in keys {
+            var val = subscription.requestHeaders[key] ?? ""
+            guard isSensitiveHeaderName(key) || hasAnyKeychainScheme(val) else { continue }
+            let field = "header.\(hexEncode(key.lowercased()))"
+            try body(field, &val)
+            subscription.requestHeaders[key] = val
+        }
+    }
+
+    /// Stages plaintext secrets under FRESH UUID-suffixed Keychain accounts without touching any
+    /// previously committed items. Validates ownership and backing presence of any existing refs.
+    public func stageSecrets(
+        in outbound: WorkspaceOutbound
+    ) throws -> (outbound: WorkspaceOutbound, stagedAccounts: [String], referencedAccounts: Set<String>) {
+        guard outbound.kind == .protocol else { return (outbound, [], []) }
+        var copy = outbound
+        var staged: [String] = []
+        var referenced: Set<String> = []
+        let outboundID = copy.id
+
+        do {
+            try Self.visitCredentialFields(in: &copy) { field, current in
+                guard !current.isEmpty else { return }
+                if Self.hasAnyKeychainScheme(current) {
+                    guard let existingAccount = verifiedBoundAccount(
+                        from: current,
+                        ownerKind: .outbound,
+                        ownerID: outboundID,
+                        field: field
+                    ) else {
+                        throw WorkspaceSecretError.untrustedKeychainReference(field: "\(outboundID).\(field)")
+                    }
+                    guard backing.loadSecret(account: existingAccount) != nil else {
+                        throw WorkspaceSecretError.keychainSecretMissing(account: existingAccount, field: "\(outboundID).\(field)")
+                    }
+                    referenced.insert(existingAccount)
+                    return
+                }
+                let freshAccount = makeBoundAccount(ownerKind: .outbound, ownerID: outboundID, field: field)
+                guard backing.saveSecret(current, account: freshAccount) else {
+                    throw WorkspaceSecretError.keychainStoreFailed(account: freshAccount)
+                }
+                staged.append(freshAccount)
+                referenced.insert(freshAccount)
+                current = Self.makeReference(account: freshAccount)
+            }
+            return (copy, staged, referenced)
+        } catch {
+            deleteAccounts(staged)
+            throw error
+        }
+    }
+
+    public func stageSecrets(
+        in doc: WorkspaceDocument
+    ) throws -> (document: WorkspaceDocument, stagedAccounts: [String], referencedAccounts: Set<String>) {
+        var copy = doc
+        var allStaged: [String] = []
+        var allReferenced: Set<String> = []
+        do {
+            for idx in copy.outbounds.indices {
+                let res = try stageSecrets(in: copy.outbounds[idx])
+                copy.outbounds[idx] = res.outbound
+                allStaged.append(contentsOf: res.stagedAccounts)
+                allReferenced.formUnion(res.referencedAccounts)
+            }
+            for idx in copy.subscriptions.indices {
+                var sub = copy.subscriptions[idx]
+                let subID = sub.id
+                try Self.visitCredentialFields(in: &sub) { field, current in
+                    guard !current.isEmpty else { return }
+                    if Self.hasAnyKeychainScheme(current) {
+                        guard let existingAccount = verifiedBoundAccount(
+                            from: current,
+                            ownerKind: .subscription,
+                            ownerID: subID,
+                            field: field
+                        ) else {
+                            throw WorkspaceSecretError.untrustedKeychainReference(field: "\(subID).\(field)")
+                        }
+                        guard backing.loadSecret(account: existingAccount) != nil else {
+                            throw WorkspaceSecretError.keychainSecretMissing(account: existingAccount, field: "\(subID).\(field)")
+                        }
+                        allReferenced.insert(existingAccount)
+                        return
+                    }
+                    let freshAccount = makeBoundAccount(ownerKind: .subscription, ownerID: subID, field: field)
+                    guard backing.saveSecret(current, account: freshAccount) else {
+                        throw WorkspaceSecretError.keychainStoreFailed(account: freshAccount)
+                    }
+                    allStaged.append(freshAccount)
+                    allReferenced.insert(freshAccount)
+                    current = Self.makeReference(account: freshAccount)
+                }
+                copy.subscriptions[idx] = sub
+            }
+            return (copy, allStaged, allReferenced)
+        } catch {
+            deleteAccounts(allStaged)
+            throw error
+        }
+    }
+
     public func externalizeSecretsTrackingNewAccounts(
         in outbound: WorkspaceOutbound
     ) throws -> (outbound: WorkspaceOutbound, writtenAccounts: [String]) {
-        guard outbound.kind == .protocol else { return (outbound, []) }
-        var copy = outbound
-        var written: [String] = []
-        let outboundID = copy.id
-        let isOvpn = copy.node.protocolName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "openvpn-client"
-
-        func externalizeField(_ current: inout String, account: String) throws {
-            guard !current.isEmpty, !Self.isReference(current) else { return }
-            guard backing.saveSecret(current, account: account) else {
-                for acc in written { backing.deleteSecret(account: acc) }
-                throw WorkspaceSecretError.keychainStoreFailed(account: account)
-            }
-            written.append(account)
-            current = Self.makeReference(account: account)
-        }
-
-        try externalizeField(&copy.node.tls.clientKeyPem, account: Self.clientKeyAccount(outboundID: outboundID))
-        try externalizeField(&copy.node.extra.ovpnStaticKeyPem, account: Self.ovpnStaticKeyAccount(outboundID: outboundID))
-        if isOvpn {
-            try externalizeField(&copy.node.password, account: Self.ovpnPasswordAccount(outboundID: outboundID))
-        }
-        return (copy, written)
+        let res = try stageSecrets(in: outbound)
+        return (res.outbound, res.stagedAccounts)
     }
 
     public func externalizeSecrets(in outbound: WorkspaceOutbound) throws -> WorkspaceOutbound {
-        try externalizeSecretsTrackingNewAccounts(in: outbound).outbound
+        try stageSecrets(in: outbound).outbound
     }
 
     public func externalizeSecretsTrackingNewAccounts(
         in doc: WorkspaceDocument
     ) throws -> (document: WorkspaceDocument, writtenAccounts: [String]) {
-        var copy = doc
-        var allWritten: [String] = []
-        do {
-            for idx in copy.outbounds.indices {
-                let res = try externalizeSecretsTrackingNewAccounts(in: copy.outbounds[idx])
-                copy.outbounds[idx] = res.outbound
-                allWritten.append(contentsOf: res.writtenAccounts)
-            }
-            return (copy, allWritten)
-        } catch {
-            deleteAccounts(allWritten)
-            throw error
-        }
+        let res = try stageSecrets(in: doc)
+        return (res.document, res.stagedAccounts)
     }
 
     public func externalizeSecrets(in doc: WorkspaceDocument) throws -> WorkspaceDocument {
-        try externalizeSecretsTrackingNewAccounts(in: doc).document
+        try stageSecrets(in: doc).document
     }
 
-    /// Resolves opaque Keychain references back to plaintext strictly in memory (e.g. for Core compose
-    /// or encrypted E2EE sync envelopes). Never persists resolved plaintext to SQLite.
-    public func resolveSecrets(in outbound: WorkspaceOutbound) -> WorkspaceOutbound {
+    /// Resolves bound Keychain references back to plaintext strictly in memory.
+    /// Throws if any reference fails ownership validation or cannot be loaded from Keychain
+    /// so literal `keychain://...` strings can NEVER be passed to Core.
+    public func resolveSecrets(in outbound: WorkspaceOutbound) throws -> WorkspaceOutbound {
         guard outbound.kind == .protocol else { return outbound }
         var copy = outbound
-
-        func resolveField(_ current: inout String) {
-            guard let account = Self.accountName(from: current),
-                  let secret = backing.loadSecret(account: account)
-            else { return }
+        let outboundID = copy.id
+        try Self.visitCredentialFields(in: &copy) { field, current in
+            guard Self.hasAnyKeychainScheme(current) else { return }
+            guard let account = verifiedBoundAccount(
+                from: current,
+                ownerKind: .outbound,
+                ownerID: outboundID,
+                field: field
+            ) else {
+                throw WorkspaceSecretError.untrustedKeychainReference(field: "\(outboundID).\(field)")
+            }
+            guard let secret = backing.loadSecret(account: account), !secret.isEmpty else {
+                throw WorkspaceSecretError.keychainSecretMissing(account: account, field: "\(outboundID).\(field)")
+            }
             current = secret
         }
-
-        resolveField(&copy.node.tls.clientKeyPem)
-        resolveField(&copy.node.extra.ovpnStaticKeyPem)
-        resolveField(&copy.node.password)
         return copy
     }
 
-    public func resolveSecrets(in doc: WorkspaceDocument) -> WorkspaceDocument {
+    public func resolveSecrets(in doc: WorkspaceDocument) throws -> WorkspaceDocument {
         var copy = doc
-        copy.outbounds = copy.outbounds.map { resolveSecrets(in: $0) }
+        copy.outbounds = try copy.outbounds.map { try resolveSecrets(in: $0) }
+        for idx in copy.subscriptions.indices {
+            var sub = copy.subscriptions[idx]
+            let subID = sub.id
+            try Self.visitCredentialFields(in: &sub) { field, current in
+                guard Self.hasAnyKeychainScheme(current) else { return }
+                guard let account = verifiedBoundAccount(
+                    from: current,
+                    ownerKind: .subscription,
+                    ownerID: subID,
+                    field: field
+                ) else {
+                    throw WorkspaceSecretError.untrustedKeychainReference(field: "\(subID).\(field)")
+                }
+                guard let secret = backing.loadSecret(account: account), !secret.isEmpty else {
+                    throw WorkspaceSecretError.keychainSecretMissing(account: account, field: "\(subID).\(field)")
+                }
+                current = secret
+            }
+            copy.subscriptions[idx] = sub
+        }
         return copy
     }
 
-    public func deleteSecrets(forOutboundID outboundID: String) {
-        backing.deleteSecret(account: Self.clientKeyAccount(outboundID: outboundID))
-        backing.deleteSecret(account: Self.ovpnStaticKeyAccount(outboundID: outboundID))
-        backing.deleteSecret(account: Self.ovpnPasswordAccount(outboundID: outboundID))
+    public func hasPlaintextSecrets(in doc: WorkspaceDocument) -> Bool {
+        for ob in doc.outbounds {
+            var copy = ob
+            var found = false
+            Self.visitCredentialFields(in: &copy) { _, val in
+                if !val.isEmpty && !Self.hasAnyKeychainScheme(val) { found = true }
+            }
+            if found { return true }
+        }
+        for sub in doc.subscriptions {
+            var copy = sub
+            var found = false
+            Self.visitCredentialFields(in: &copy) { _, val in
+                if !val.isEmpty && !Self.hasAnyKeychainScheme(val) { found = true }
+            }
+            if found { return true }
+        }
+        return false
+    }
+
+    public func referencedAccounts(in outbound: WorkspaceOutbound) -> Set<String> {
+        var copy = outbound
+        let oid = outbound.id
+        var out: Set<String> = []
+        Self.visitCredentialFields(in: &copy) { field, val in
+            if let acc = verifiedBoundAccount(from: val, ownerKind: .outbound, ownerID: oid, field: field) {
+                out.insert(acc)
+            }
+        }
+        return out
+    }
+
+    public func referencedAccounts(in doc: WorkspaceDocument) -> Set<String> {
+        var out: Set<String> = []
+        for ob in doc.outbounds {
+            out.formUnion(referencedAccounts(in: ob))
+        }
+        for sub in doc.subscriptions {
+            var copy = sub
+            let sid = sub.id
+            Self.visitCredentialFields(in: &copy) { field, val in
+                if let acc = verifiedBoundAccount(from: val, ownerKind: .subscription, ownerID: sid, field: field) {
+                    out.insert(acc)
+                }
+            }
+        }
+        return out
     }
 
     public func deleteAccounts(_ accounts: [String]) {
@@ -214,26 +378,55 @@ public struct WorkspaceSecretVault: Sendable {
         }
     }
 
-    /// Strips sensitive OpenVPN/mTLS private keys, static keys, OpenVPN passwords, and all opaque
-    /// Keychain references so plaintext clipboard Export Backup never leaks credentials or local refs.
+    public func deleteAccounts(_ accounts: Set<String>) {
+        for account in accounts {
+            backing.deleteSecret(account: account)
+        }
+    }
+
+    /// Strips ALL sensitive credentials and ALL Keychain references using the exact same shared
+    /// credential-field list so plaintext clipboard Export Backup never leaks secrets or local refs.
     public static func redactSensitiveSecrets(in doc: WorkspaceDocument) -> WorkspaceDocument {
         var copy = doc
         copy.outbounds = copy.outbounds.map { ob in
             var redacted = ob
-            let proto = redacted.node.protocolName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            redacted.node.tls.clientKeyPem = ""
-            redacted.node.extra.ovpnStaticKeyPem = ""
-            if proto == "openvpn-client" || isReference(redacted.node.password) {
-                redacted.node.password = ""
+            visitCredentialFields(in: &redacted) { _, val in
+                val = ""
             }
-            if isReference(redacted.node.extra.wgPresharedKey) { redacted.node.extra.wgPresharedKey = "" }
-            if isReference(redacted.node.extra.tsAuthKey) { redacted.node.extra.tsAuthKey = "" }
-            if isReference(redacted.node.extra.ocCookie) { redacted.node.extra.ocCookie = "" }
-            if isReference(redacted.node.extra.ocTokenSecret) { redacted.node.extra.ocTokenSecret = "" }
-            if isReference(redacted.node.extra.snellUserKey) { redacted.node.extra.snellUserKey = "" }
-            if isReference(redacted.node.extra.hy2SalamanderPassword) { redacted.node.extra.hy2SalamanderPassword = "" }
+            return redacted
+        }
+        copy.subscriptions = copy.subscriptions.map { sub in
+            var redacted = sub
+            visitCredentialFields(in: &redacted) { _, val in
+                val = ""
+            }
             return redacted
         }
         return copy
+    }
+
+    internal static func hexEncode(_ text: String) -> String {
+        Data(text.utf8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    internal static func hexDecode(_ hex: String) -> String? {
+        let bytes = Array(hex.utf8)
+        guard bytes.count % 2 == 0 else { return nil }
+        var out: [UInt8] = []
+        out.reserveCapacity(bytes.count / 2)
+        var i = 0
+        while i < bytes.count {
+            guard let hi = hexNibble(bytes[i]), let lo = hexNibble(bytes[i + 1]) else { return nil }
+            out.append((hi << 4) | lo)
+            i += 2
+        }
+        return String(bytes: out, encoding: .utf8)
+    }
+
+    private static func hexNibble(_ b: UInt8) -> UInt8? {
+        if (0x30...0x39).contains(b) { return b - 0x30 }
+        if (0x61...0x66).contains(b) { return b - 0x61 + 10 }
+        if (0x41...0x46).contains(b) { return b - 0x41 + 10 }
+        return nil
     }
 }

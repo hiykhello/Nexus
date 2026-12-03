@@ -2,7 +2,7 @@ import Foundation
 
 /// Protocol-specific & L3 endpoint parameters persisted inside `WorkspaceNodeConfig.extra`,
 /// aligned 1:1 with `src/provider/workspace_types.cppm::WorkspaceNodeExtra` (Wave 4C v2 schema).
-public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
+public struct WorkspaceNodeExtraConfig: Sendable, Equatable {
     // Hysteria2
     public var hy2Ports: String
     public var hy2HopIntervalMs: Int
@@ -19,6 +19,8 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
     public var wgReserved: String
     public var wgMtu: Int
     public var wgKeepaliveS: Int
+    public var wgListenPort: Int
+    public var wgPeers: [WorkspaceWireGuardPeer]
     // MASQUE / MASQUE Client L3 endpoint
     public var masqueMode: String
     public var masqueAuthority: String
@@ -65,14 +67,18 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
     public var ovpnStaticKeyPem: String
     public var ovpnKeyDirection: Int?
     public var ovpnTlsAuthSha1: Bool
+    public var ovpnRemoteRandom: Bool
     public var ovpnMtu: Int
     public var ovpnMssFix: Int
     public var ovpnRouteNoPull: Bool
     public var ovpnRenegSec: Int
+    public var ovpnRenegBytes: UInt64
+    public var ovpnRenegPkts: UInt64
     public var ovpnKeepaliveS: Int
     public var ovpnKeepaliveTimeoutS: Int
     public var ovpnExplicitExitNotify: Int
     public var ovpnRemotes: [String]
+    public var ovpnPullFilters: [WorkspaceOvpnPullFilter]
     // OpenConnect L3 endpoint
     public var ocGroup: String
     public var ocCookie: String
@@ -88,7 +94,7 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
         set { snellObfs = newValue }
     }
 
-    enum CodingKeys: String, CodingKey {
+    internal enum CodingKeys: String, CodingKey {
         case hy2Ports = "hy2_ports"
         case hy2HopIntervalMs = "hy2_hop_interval_ms"
         case hy2UpMbps = "hy2_up_mbps"
@@ -102,6 +108,8 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
         case wgReserved = "wg_reserved"
         case wgMtu = "wg_mtu"
         case wgKeepaliveS = "wg_keepalive_s"
+        case wgListenPort = "wg_listen_port"
+        case wgPeers = "wg_peers"
         case masqueMode = "masque_mode"
         case masqueAuthority = "masque_authority"
         case masquePath = "masque_path"
@@ -141,14 +149,18 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
         case ovpnStaticKeyPem = "ovpn_static_key_pem"
         case ovpnKeyDirection = "ovpn_key_direction"
         case ovpnTlsAuthSha1 = "ovpn_tls_auth_sha1"
+        case ovpnRemoteRandom = "ovpn_remote_random"
         case ovpnMtu = "ovpn_mtu"
         case ovpnMssFix = "ovpn_mss_fix"
         case ovpnRouteNoPull = "ovpn_route_no_pull"
         case ovpnRenegSec = "ovpn_reneg_sec"
+        case ovpnRenegBytes = "ovpn_reneg_bytes"
+        case ovpnRenegPkts = "ovpn_reneg_pkts"
         case ovpnKeepaliveS = "ovpn_keepalive_s"
         case ovpnKeepaliveTimeoutS = "ovpn_keepalive_timeout_s"
         case ovpnExplicitExitNotify = "ovpn_explicit_exit_notify"
         case ovpnRemotes = "ovpn_remotes"
+        case ovpnPullFilters = "ovpn_pull_filters"
         case ocGroup = "oc_group"
         case ocCookie = "oc_cookie"
         case ocTokenMode = "oc_token_mode"
@@ -172,6 +184,8 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
         wgReserved: String = "",
         wgMtu: Int = 1420,
         wgKeepaliveS: Int = 0,
+        wgListenPort: Int = 0,
+        wgPeers: [WorkspaceWireGuardPeer] = [],
         masqueMode: String = "",
         masqueAuthority: String = "",
         masquePath: String = "",
@@ -194,7 +208,7 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
         endpointInterfaceName: String = "",
         endpointOnDemand: Bool = false,
         l3UdpMapping: String = "",
-        l3IdleTimeoutS: Int = 120,
+        l3IdleTimeoutS: Int = 0,
         tsControlUrl: String = "",
         tsAuthKey: String = "",
         tsStateDir: String = "",
@@ -203,7 +217,7 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
         tsAcceptRoutes: Bool = false,
         tsAdvertiseRoutes: [String] = [],
         tsExitNode: String = "",
-        tsExitNodeAllowLan: Bool = true,
+        tsExitNodeAllowLan: Bool = false,
         ovpnTransport: String = "udp",
         ovpnCipher: String = "aes-256-gcm",
         ovpnDataCiphers: [String] = [],
@@ -211,14 +225,18 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
         ovpnStaticKeyPem: String = "",
         ovpnKeyDirection: Int? = nil,
         ovpnTlsAuthSha1: Bool = false,
+        ovpnRemoteRandom: Bool = false,
         ovpnMtu: Int = 1400,
         ovpnMssFix: Int = 0,
         ovpnRouteNoPull: Bool = false,
         ovpnRenegSec: Int = 3600,
+        ovpnRenegBytes: UInt64 = 0,
+        ovpnRenegPkts: UInt64 = 0,
         ovpnKeepaliveS: Int = 10,
         ovpnKeepaliveTimeoutS: Int = 60,
         ovpnExplicitExitNotify: Int = 0,
         ovpnRemotes: [String] = [],
+        ovpnPullFilters: [WorkspaceOvpnPullFilter] = [],
         ocGroup: String = "",
         ocCookie: String = "",
         ocTokenMode: String = "",
@@ -240,6 +258,8 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
         self.wgReserved = wgReserved
         self.wgMtu = wgMtu
         self.wgKeepaliveS = wgKeepaliveS
+        self.wgListenPort = wgListenPort
+        self.wgPeers = wgPeers
         self.masqueMode = masqueMode
         self.masqueAuthority = masqueAuthority
         self.masquePath = masquePath
@@ -279,14 +299,18 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
         self.ovpnStaticKeyPem = ovpnStaticKeyPem
         self.ovpnKeyDirection = ovpnKeyDirection
         self.ovpnTlsAuthSha1 = ovpnTlsAuthSha1
+        self.ovpnRemoteRandom = ovpnRemoteRandom
         self.ovpnMtu = ovpnMtu
         self.ovpnMssFix = ovpnMssFix
         self.ovpnRouteNoPull = ovpnRouteNoPull
         self.ovpnRenegSec = ovpnRenegSec
+        self.ovpnRenegBytes = ovpnRenegBytes
+        self.ovpnRenegPkts = ovpnRenegPkts
         self.ovpnKeepaliveS = ovpnKeepaliveS
         self.ovpnKeepaliveTimeoutS = ovpnKeepaliveTimeoutS
         self.ovpnExplicitExitNotify = ovpnExplicitExitNotify
         self.ovpnRemotes = ovpnRemotes
+        self.ovpnPullFilters = ovpnPullFilters
         self.ocGroup = ocGroup
         self.ocCookie = ocCookie
         self.ocTokenMode = ocTokenMode
@@ -294,147 +318,5 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
         self.ocDtls = ocDtls
         self.ocUserAgent = ocUserAgent
         self.ocMtu = ocMtu
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.hy2Ports = try c.decodeIfPresent(String.self, forKey: .hy2Ports) ?? ""
-        self.hy2HopIntervalMs = try c.decodeIfPresent(Int.self, forKey: .hy2HopIntervalMs) ?? 0
-        self.hy2UpMbps = try c.decodeIfPresent(Int.self, forKey: .hy2UpMbps) ?? 0
-        self.hy2DownMbps = try c.decodeIfPresent(Int.self, forKey: .hy2DownMbps) ?? 0
-        self.hy2SalamanderPassword = try c.decodeIfPresent(String.self, forKey: .hy2SalamanderPassword) ?? ""
-        self.tuicCongestionControl = try c.decodeIfPresent(String.self, forKey: .tuicCongestionControl) ?? ""
-        self.tuicUdpOverStream = try c.decodeIfPresent(Bool.self, forKey: .tuicUdpOverStream) ?? false
-        self.wgPeerPublicKey = try c.decodeIfPresent(String.self, forKey: .wgPeerPublicKey) ?? ""
-        self.wgPresharedKey = try c.decodeIfPresent(String.self, forKey: .wgPresharedKey) ?? ""
-        self.wgLocalAddresses = try c.decodeIfPresent([String].self, forKey: .wgLocalAddresses) ?? []
-        self.wgReserved = try c.decodeIfPresent(String.self, forKey: .wgReserved) ?? ""
-        self.wgMtu = try c.decodeIfPresent(Int.self, forKey: .wgMtu) ?? 1420
-        self.wgKeepaliveS = try c.decodeIfPresent(Int.self, forKey: .wgKeepaliveS) ?? 0
-        self.masqueMode = try c.decodeIfPresent(String.self, forKey: .masqueMode) ?? ""
-        self.masqueAuthority = try c.decodeIfPresent(String.self, forKey: .masqueAuthority) ?? ""
-        self.masquePath = try c.decodeIfPresent(String.self, forKey: .masquePath) ?? ""
-        self.masqueLocalAddresses = try c.decodeIfPresent([String].self, forKey: .masqueLocalAddresses) ?? []
-        self.masqueVersion = try c.decodeIfPresent(Int.self, forKey: .masqueVersion) ?? 3
-        self.masqueDisableVersionFallback = try c.decodeIfPresent(Bool.self, forKey: .masqueDisableVersionFallback) ?? false
-        self.masqueAdvertiseRoutes = try c.decodeIfPresent([String].self, forKey: .masqueAdvertiseRoutes) ?? []
-        self.masqueRemotePublicKey = try c.decodeIfPresent(String.self, forKey: .masqueRemotePublicKey) ?? ""
-        self.masqueMtu = try c.decodeIfPresent(Int.self, forKey: .masqueMtu) ?? 1280
-        self.naiveProtocol = try c.decodeIfPresent(String.self, forKey: .naiveProtocol) ?? ""
-        self.snellVersion = try c.decodeIfPresent(Int.self, forKey: .snellVersion) ?? 6
-        self.snellMode = try c.decodeIfPresent(String.self, forKey: .snellMode) ?? ""
-        self.snellObfs = try c.decodeIfPresent(String.self, forKey: .snellObfs) ?? ""
-        self.snellObfsHost = try c.decodeIfPresent(String.self, forKey: .snellObfsHost) ?? ""
-        self.snellObfsUri = try c.decodeIfPresent(String.self, forKey: .snellObfsUri) ?? ""
-        self.snellUserKey = try c.decodeIfPresent(String.self, forKey: .snellUserKey) ?? ""
-        self.sshHostKeySha256 = try c.decodeIfPresent([String].self, forKey: .sshHostKeySha256) ?? []
-        self.shadowtlsStrictTls13 = try c.decodeIfPresent(Bool.self, forKey: .shadowtlsStrictTls13) ?? true
-        self.endpointSystem = try c.decodeIfPresent(Bool.self, forKey: .endpointSystem) ?? false
-        self.endpointInterfaceName = try c.decodeIfPresent(String.self, forKey: .endpointInterfaceName) ?? ""
-        self.endpointOnDemand = try c.decodeIfPresent(Bool.self, forKey: .endpointOnDemand) ?? false
-        self.l3UdpMapping = try c.decodeIfPresent(String.self, forKey: .l3UdpMapping) ?? ""
-        self.l3IdleTimeoutS = try c.decodeIfPresent(Int.self, forKey: .l3IdleTimeoutS) ?? 120
-        self.tsControlUrl = try c.decodeIfPresent(String.self, forKey: .tsControlUrl) ?? ""
-        self.tsAuthKey = try c.decodeIfPresent(String.self, forKey: .tsAuthKey) ?? ""
-        self.tsStateDir = try c.decodeIfPresent(String.self, forKey: .tsStateDir) ?? ""
-        self.tsHostname = try c.decodeIfPresent(String.self, forKey: .tsHostname) ?? ""
-        self.tsEphemeral = try c.decodeIfPresent(Bool.self, forKey: .tsEphemeral) ?? false
-        self.tsAcceptRoutes = try c.decodeIfPresent(Bool.self, forKey: .tsAcceptRoutes) ?? false
-        self.tsAdvertiseRoutes = try c.decodeIfPresent([String].self, forKey: .tsAdvertiseRoutes) ?? []
-        self.tsExitNode = try c.decodeIfPresent(String.self, forKey: .tsExitNode) ?? ""
-        self.tsExitNodeAllowLan = try c.decodeIfPresent(Bool.self, forKey: .tsExitNodeAllowLan) ?? true
-        self.ovpnTransport = try c.decodeIfPresent(String.self, forKey: .ovpnTransport) ?? "udp"
-        self.ovpnCipher = try c.decodeIfPresent(String.self, forKey: .ovpnCipher) ?? "aes-256-gcm"
-        self.ovpnDataCiphers = try c.decodeIfPresent([String].self, forKey: .ovpnDataCiphers) ?? []
-        self.ovpnTlsAuthMode = try c.decodeIfPresent(String.self, forKey: .ovpnTlsAuthMode) ?? ""
-        self.ovpnStaticKeyPem = try c.decodeIfPresent(String.self, forKey: .ovpnStaticKeyPem) ?? ""
-        self.ovpnKeyDirection = try c.decodeIfPresent(Int.self, forKey: .ovpnKeyDirection)
-        self.ovpnTlsAuthSha1 = try c.decodeIfPresent(Bool.self, forKey: .ovpnTlsAuthSha1) ?? false
-        self.ovpnMtu = try c.decodeIfPresent(Int.self, forKey: .ovpnMtu) ?? 1400
-        self.ovpnMssFix = try c.decodeIfPresent(Int.self, forKey: .ovpnMssFix) ?? 0
-        self.ovpnRouteNoPull = try c.decodeIfPresent(Bool.self, forKey: .ovpnRouteNoPull) ?? false
-        self.ovpnRenegSec = try c.decodeIfPresent(Int.self, forKey: .ovpnRenegSec) ?? 3600
-        self.ovpnKeepaliveS = try c.decodeIfPresent(Int.self, forKey: .ovpnKeepaliveS) ?? 10
-        self.ovpnKeepaliveTimeoutS = try c.decodeIfPresent(Int.self, forKey: .ovpnKeepaliveTimeoutS) ?? 60
-        self.ovpnExplicitExitNotify = try c.decodeIfPresent(Int.self, forKey: .ovpnExplicitExitNotify) ?? 0
-        self.ovpnRemotes = try c.decodeIfPresent([String].self, forKey: .ovpnRemotes) ?? []
-        self.ocGroup = try c.decodeIfPresent(String.self, forKey: .ocGroup) ?? ""
-        self.ocCookie = try c.decodeIfPresent(String.self, forKey: .ocCookie) ?? ""
-        self.ocTokenMode = try c.decodeIfPresent(String.self, forKey: .ocTokenMode) ?? ""
-        self.ocTokenSecret = try c.decodeIfPresent(String.self, forKey: .ocTokenSecret) ?? ""
-        self.ocDtls = try c.decodeIfPresent(Bool.self, forKey: .ocDtls) ?? true
-        self.ocUserAgent = try c.decodeIfPresent(String.self, forKey: .ocUserAgent) ?? ""
-        self.ocMtu = try c.decodeIfPresent(Int.self, forKey: .ocMtu) ?? 1400
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        if !hy2Ports.isEmpty { try c.encode(hy2Ports, forKey: .hy2Ports) }
-        if hy2HopIntervalMs != 0 { try c.encode(hy2HopIntervalMs, forKey: .hy2HopIntervalMs) }
-        if hy2UpMbps != 0 { try c.encode(hy2UpMbps, forKey: .hy2UpMbps) }
-        if hy2DownMbps != 0 { try c.encode(hy2DownMbps, forKey: .hy2DownMbps) }
-        if !hy2SalamanderPassword.isEmpty { try c.encode(hy2SalamanderPassword, forKey: .hy2SalamanderPassword) }
-        if !tuicCongestionControl.isEmpty { try c.encode(tuicCongestionControl, forKey: .tuicCongestionControl) }
-        if tuicUdpOverStream { try c.encode(tuicUdpOverStream, forKey: .tuicUdpOverStream) }
-        if !wgPeerPublicKey.isEmpty { try c.encode(wgPeerPublicKey, forKey: .wgPeerPublicKey) }
-        if !wgPresharedKey.isEmpty { try c.encode(wgPresharedKey, forKey: .wgPresharedKey) }
-        if !wgLocalAddresses.isEmpty { try c.encode(wgLocalAddresses, forKey: .wgLocalAddresses) }
-        if !wgReserved.isEmpty { try c.encode(wgReserved, forKey: .wgReserved) }
-        if wgMtu != 1420 { try c.encode(wgMtu, forKey: .wgMtu) }
-        if wgKeepaliveS != 0 { try c.encode(wgKeepaliveS, forKey: .wgKeepaliveS) }
-        if !masqueMode.isEmpty { try c.encode(masqueMode, forKey: .masqueMode) }
-        if !masqueAuthority.isEmpty { try c.encode(masqueAuthority, forKey: .masqueAuthority) }
-        if !masquePath.isEmpty { try c.encode(masquePath, forKey: .masquePath) }
-        if !masqueLocalAddresses.isEmpty { try c.encode(masqueLocalAddresses, forKey: .masqueLocalAddresses) }
-        if masqueVersion != 3 { try c.encode(masqueVersion, forKey: .masqueVersion) }
-        if masqueDisableVersionFallback { try c.encode(masqueDisableVersionFallback, forKey: .masqueDisableVersionFallback) }
-        if !masqueAdvertiseRoutes.isEmpty { try c.encode(masqueAdvertiseRoutes, forKey: .masqueAdvertiseRoutes) }
-        if !masqueRemotePublicKey.isEmpty { try c.encode(masqueRemotePublicKey, forKey: .masqueRemotePublicKey) }
-        if masqueMtu != 1280 { try c.encode(masqueMtu, forKey: .masqueMtu) }
-        if !naiveProtocol.isEmpty { try c.encode(naiveProtocol, forKey: .naiveProtocol) }
-        if !sshHostKeySha256.isEmpty { try c.encode(sshHostKeySha256, forKey: .sshHostKeySha256) }
-        if snellVersion > 0 { try c.encode(snellVersion, forKey: .snellVersion) }
-        if !snellMode.isEmpty { try c.encode(snellMode, forKey: .snellMode) }
-        if !snellObfs.isEmpty { try c.encode(snellObfs, forKey: .snellObfs) }
-        if !snellObfsHost.isEmpty { try c.encode(snellObfsHost, forKey: .snellObfsHost) }
-        if !snellObfsUri.isEmpty { try c.encode(snellObfsUri, forKey: .snellObfsUri) }
-        if !snellUserKey.isEmpty { try c.encode(snellUserKey, forKey: .snellUserKey) }
-        if !shadowtlsStrictTls13 { try c.encode(shadowtlsStrictTls13, forKey: .shadowtlsStrictTls13) }
-        if endpointSystem { try c.encode(endpointSystem, forKey: .endpointSystem) }
-        if !endpointInterfaceName.isEmpty { try c.encode(endpointInterfaceName, forKey: .endpointInterfaceName) }
-        if endpointOnDemand { try c.encode(endpointOnDemand, forKey: .endpointOnDemand) }
-        if !l3UdpMapping.isEmpty { try c.encode(l3UdpMapping, forKey: .l3UdpMapping) }
-        if l3IdleTimeoutS != 120 { try c.encode(l3IdleTimeoutS, forKey: .l3IdleTimeoutS) }
-        if !tsControlUrl.isEmpty { try c.encode(tsControlUrl, forKey: .tsControlUrl) }
-        if !tsAuthKey.isEmpty { try c.encode(tsAuthKey, forKey: .tsAuthKey) }
-        if !tsStateDir.isEmpty { try c.encode(tsStateDir, forKey: .tsStateDir) }
-        if !tsHostname.isEmpty { try c.encode(tsHostname, forKey: .tsHostname) }
-        if tsEphemeral { try c.encode(tsEphemeral, forKey: .tsEphemeral) }
-        if tsAcceptRoutes { try c.encode(tsAcceptRoutes, forKey: .tsAcceptRoutes) }
-        if !tsAdvertiseRoutes.isEmpty { try c.encode(tsAdvertiseRoutes, forKey: .tsAdvertiseRoutes) }
-        if !tsExitNode.isEmpty { try c.encode(tsExitNode, forKey: .tsExitNode) }
-        if !tsExitNodeAllowLan { try c.encode(tsExitNodeAllowLan, forKey: .tsExitNodeAllowLan) }
-        if !ovpnTransport.isEmpty && ovpnTransport != "udp" { try c.encode(ovpnTransport, forKey: .ovpnTransport) }
-        if !ovpnCipher.isEmpty && ovpnCipher != "aes-256-gcm" { try c.encode(ovpnCipher, forKey: .ovpnCipher) }
-        if !ovpnDataCiphers.isEmpty { try c.encode(ovpnDataCiphers, forKey: .ovpnDataCiphers) }
-        if !ovpnTlsAuthMode.isEmpty { try c.encode(ovpnTlsAuthMode, forKey: .ovpnTlsAuthMode) }
-        if !ovpnStaticKeyPem.isEmpty { try c.encode(ovpnStaticKeyPem, forKey: .ovpnStaticKeyPem) }
-        if let ovpnKeyDirection { try c.encode(ovpnKeyDirection, forKey: .ovpnKeyDirection) }
-        if ovpnTlsAuthSha1 { try c.encode(ovpnTlsAuthSha1, forKey: .ovpnTlsAuthSha1) }
-        if ovpnMtu != 1400 { try c.encode(ovpnMtu, forKey: .ovpnMtu) }
-        if ovpnMssFix != 0 { try c.encode(ovpnMssFix, forKey: .ovpnMssFix) }
-        if ovpnRouteNoPull { try c.encode(ovpnRouteNoPull, forKey: .ovpnRouteNoPull) }
-        if ovpnRenegSec != 3600 { try c.encode(ovpnRenegSec, forKey: .ovpnRenegSec) }
-        if ovpnKeepaliveS != 10 { try c.encode(ovpnKeepaliveS, forKey: .ovpnKeepaliveS) }
-        if ovpnKeepaliveTimeoutS != 60 { try c.encode(ovpnKeepaliveTimeoutS, forKey: .ovpnKeepaliveTimeoutS) }
-        if ovpnExplicitExitNotify != 0 { try c.encode(ovpnExplicitExitNotify, forKey: .ovpnExplicitExitNotify) }
-        if !ovpnRemotes.isEmpty { try c.encode(ovpnRemotes, forKey: .ovpnRemotes) }
-        if !ocGroup.isEmpty { try c.encode(ocGroup, forKey: .ocGroup) }
-        if !ocCookie.isEmpty { try c.encode(ocCookie, forKey: .ocCookie) }
-        if !ocTokenMode.isEmpty { try c.encode(ocTokenMode, forKey: .ocTokenMode) }
-        if !ocTokenSecret.isEmpty { try c.encode(ocTokenSecret, forKey: .ocTokenSecret) }
-        if !ocDtls { try c.encode(ocDtls, forKey: .ocDtls) }
-        if !ocUserAgent.isEmpty { try c.encode(ocUserAgent, forKey: .ocUserAgent) }
-        if ocMtu != 1400 { try c.encode(ocMtu, forKey: .ocMtu) }
     }
 }

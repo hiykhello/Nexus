@@ -21,11 +21,14 @@ public actor WorkspaceComposerBridge {
         activeProfileID: String = ""
     ) throws -> WorkspaceComposeResult {
         if let rawConfig = workspace.activeRawConfig {
+            let dnsOnlyWorkspace = rawConfig.overrideDns
+                ? WorkspaceSecretVault.redactSensitiveSecrets(in: workspace)
+                : nil
             return try composeRawKdlOverride(
                 rawKdl: rawConfig.kdl,
                 host: host,
                 secretsDir: secretsDir,
-                workspace: rawConfig.overrideDns ? workspace : nil,
+                workspace: dnsOnlyWorkspace,
                 untrusted: rawConfig.untrusted,
                 overrideDns: rawConfig.overrideDns
             )
@@ -33,7 +36,9 @@ public actor WorkspaceComposerBridge {
         guard let hook = hooks.composeWorkspace else {
             throw WorkspaceBridgeError.hookUnavailable("composeWorkspace")
         }
-        let resolvedWorkspace = secretVault.resolveSecrets(in: workspace)
+        // Resolve Keychain references strictly in memory and throw BEFORE invoking Core
+        // if any reference is untrusted, unbound, or missing from Keychain.
+        let resolvedWorkspace = try secretVault.resolveSecrets(in: workspace)
         let wsJSON = try resolvedWorkspace.encodeCanonicalJSON(pretty: false)
         let hostJSON = try host.encodeCoreCanonicalJSON(pretty: false)
         let raw = hook(wsJSON, hostJSON, secretsDir, activeProfileID)
@@ -43,6 +48,32 @@ public actor WorkspaceComposerBridge {
         let decoded = try Self.decodeResult(WorkspaceComposeResult.self, from: raw.resultJSON)
         try Self.ensureFailClosed(code: raw.code, ok: decoded.ok, errors: decoded.errors, errorMessage: raw.errorMessage)
         return decoded
+    }
+
+    /// Composes `workspace` + `host` through vault-aware resolution and atomically publishes
+    /// the generated KDL to `outputConfigURL` (`0600`) BEFORE daemon reload is requested.
+    @discardableResult
+    public func composeAndPublish(
+        workspace: WorkspaceDocument,
+        host: AppleHostConfig,
+        secretsDir: String,
+        outputConfigURL: URL,
+        activeProfileID: String = ""
+    ) throws -> WorkspaceComposeResult {
+        let result = try compose(
+            workspace: workspace,
+            host: host,
+            secretsDir: secretsDir,
+            activeProfileID: activeProfileID
+        )
+        guard result.ok, !result.kdl.isEmpty else {
+            let detail = result.errors.isEmpty
+                ? "Core compose produced no runnable configuration"
+                : result.errors.joined(separator: "; ")
+            throw WorkspaceBridgeError.coreRejected(code: 1, message: detail)
+        }
+        try WorkspaceStore.atomicWrite0600(data: Data(result.kdl.utf8), to: outputConfigURL)
+        return result
     }
 
     /// Invokes Core's canonical parser & 5-tier matcher via `nexus_core_workspace_refresh_subscription`.
@@ -145,7 +176,7 @@ public actor WorkspaceComposerBridge {
         guard let hook = hooks.sealSync else {
             throw WorkspaceBridgeError.hookUnavailable("sealSync")
         }
-        let resolvedWorkspace = secretVault.resolveSecrets(in: workspace)
+        let resolvedWorkspace = try secretVault.resolveSecrets(in: workspace)
         let wsJSON = try resolvedWorkspace.encodeCanonicalJSON(pretty: false)
         let raw = hook(wsJSON, passphrase, deviceLabel)
         guard !raw.resultJSON.isEmpty else {

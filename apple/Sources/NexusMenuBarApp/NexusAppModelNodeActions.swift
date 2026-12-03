@@ -2,15 +2,98 @@
 import Foundation
 import NexusCoreBridge
 
-/// Manual proxy node, L3 endpoint CRUD, and `.ovpn` profile import actions for `NexusAppModel`.
+enum AppSection: String, CaseIterable, Identifiable, Hashable {
+    case overview = "概览"
+    case proxies = "代理"
+    case routing = "路由"
+    case traffic = "流量"
+    case settings = "设置"
+
+    var id: String { rawValue }
+
+    var systemImage: String {
+        switch self {
+        case .overview: "gauge.with.dots.needle.50percent"
+        case .proxies: "arrow.triangle.branch"
+        case .routing: "list.bullet.rectangle"
+        case .traffic: "network"
+        case .settings: "gearshape"
+        }
+    }
+
+    var supportsSearchFocus: Bool {
+        switch self {
+        case .proxies, .routing, .traffic:
+            return true
+        case .overview, .settings:
+            return false
+        }
+    }
+}
+
+/// Manual proxy node, L3 endpoint CRUD, `.ovpn` profile import, and vault-aware Core
+/// workspace composition/publishing actions for `NexusAppModel`.
 extension NexusAppModel {
+    static func makeComposerBridge(
+        paths: AppleResolvedPaths,
+        secretVault: WorkspaceSecretVault,
+        embeddedHooks: EmbeddedCoreHooks?
+    ) -> WorkspaceComposerBridge {
+        let hooks = embeddedHooks ?? EmbeddedCoreHooks.cliBacked(coreBinaryPath: paths.coreBinaryPath)
+        return WorkspaceComposerBridge(hooks: hooks, secretVault: secretVault)
+    }
+
+    /// Composes the active workspace through `WorkspaceComposerBridge` (resolving Keychain refs
+    /// strictly in memory and throwing before invoking Core if any ref is missing/untrusted) and
+    /// atomically publishes the generated KDL to `resolvedPaths.runtimeConfigURL`.
+    @discardableResult
+    func composeAndPublishActiveWorkspace() async throws -> WorkspaceComposeResult {
+        var effectiveHost = hostConfig
+        effectiveHost.applyResolvedPaths(resolvedPaths)
+        return try await composerBridge.composeAndPublish(
+            workspace: workspace,
+            host: effectiveHost,
+            secretsDir: resolvedPaths.secretsDir.path,
+            outputConfigURL: resolvedPaths.runtimeConfigURL
+        )
+    }
+
+    var canComposeLocally: Bool {
+        if embeddedCoreHooks != nil { return true }
+        #if os(macOS)
+        if let bin = resolvedPaths.coreBinaryPath, !bin.isEmpty {
+            return FileManager.default.isExecutableFile(atPath: bin)
+        }
+        #endif
+        return false
+    }
+
+    /// Publishes composed runtime KDL via `WorkspaceComposerBridge` and triggers daemon reload when running.
+    func applyWorkspaceAfterMutation(successStatus: String? = nil) async {
+        if isRunning {
+            await reloadConfig()
+            return
+        }
+        guard canComposeLocally else { return }
+        do {
+            _ = try await composeAndPublishActiveWorkspace()
+            actionErrorMessage = nil
+            if let successStatus { statusSummary = successStatus }
+        } catch {
+            actionErrorMessage = "生成运行配置失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+        }
+    }
+
     func saveManualOutbound(_ outbound: WorkspaceOutbound) async {
         guard ensureStorageWritable() else { return }
         let isEdit = workspace.outbounds.contains(where: { $0.id == outbound.id })
         do {
             let next = try workspace.upsertingManualOutbound(outbound)
             let label = outbound.displayName
-            await saveWorkspaceDocument(next, successStatus: isEdit ? "已保存 \(label)" : "已新建 \(label)")
+            let status = isEdit ? "已保存 \(label)" : "已新建 \(label)"
+            if await saveWorkspaceDocument(next, successStatus: status) {
+                await applyWorkspaceAfterMutation(successStatus: status)
+            }
         } catch {
             actionErrorMessage = "节点校验失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
@@ -18,25 +101,22 @@ extension NexusAppModel {
 
     func importOvpnConfig(_ rawText: String, suggestedName: String? = nil) async {
         guard ensureStorageWritable() else { return }
-        var createdOutboundID: String?
         do {
             let existing = Set(workspace.outbounds.map(\.id))
+            // Keep credentials plaintext in memory until `saveWorkspaceDocument` atomically stages
+            // fresh UUID Keychain accounts and commits SQLite (rolling back cleanly on DB error).
             let result = try OvpnImportParser.parse(
                 rawText,
                 suggestedName: suggestedName,
                 existingIDs: existing,
-                secretVault: workspaceSecretVault
+                secretVault: nil
             )
-            createdOutboundID = result.outbound.id
             let next = try workspace.upsertingManualOutbound(result.outbound)
-            let saved = await saveWorkspaceDocument(next, successStatus: "已导入 OpenVPN 端点 \(result.outbound.displayName)")
-            if !saved, let id = createdOutboundID {
-                workspaceSecretVault.deleteSecrets(forOutboundID: id)
+            let status = "已导入 OpenVPN 端点 \(result.outbound.displayName)"
+            if await saveWorkspaceDocument(next, successStatus: status) {
+                await applyWorkspaceAfterMutation(successStatus: status)
             }
         } catch {
-            if let id = createdOutboundID {
-                workspaceSecretVault.deleteSecrets(forOutboundID: id)
-            }
             actionErrorMessage = "导入 .ovpn 失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
     }

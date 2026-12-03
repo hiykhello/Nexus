@@ -56,7 +56,8 @@ public enum WorkspaceNodeValidator {
         }
         let n = outbound.node
         let server = n.server.trimmingCharacters(in: .whitespacesAndNewlines)
-        if proto.requiresServerEndpoint {
+        let hasWgMultiPeers = (proto == .wireguard && !n.extra.wgPeers.isEmpty)
+        if proto.requiresServerEndpoint && !hasWgMultiPeers {
             if server.isEmpty { issues.append(.missingServer) }
             if !(1...65535).contains(n.port) { issues.append(.invalidPort(n.port)) }
         } else if proto == .tor, !(1...65535).contains(n.port) {
@@ -143,8 +144,19 @@ public enum WorkspaceNodeValidator {
             if n.password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 issues.append(.missingCredential("WireGuard 私钥"))
             }
-            if ex.wgPeerPublicKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !ex.wgPeers.isEmpty {
+                for (idx, peer) in ex.wgPeers.enumerated() {
+                    if peer.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || !(1...65535).contains(peer.port)
+                        || peer.publicKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        issues.append(.invalidField(field: "wg_peers[\(idx)]", detail: "对端缺少 server、有效 port 或 public_key"))
+                    }
+                }
+            } else if ex.wgPeerPublicKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 issues.append(.missingCredential("WireGuard 对端公钥"))
+            }
+            if ex.wgListenPort < 0 || ex.wgListenPort > 65535 {
+                issues.append(.invalidField(field: "wg_listen_port", detail: "监听端口必须为 0...65535"))
             }
             if ex.wgLocalAddresses.filter({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }).isEmpty {
                 issues.append(.invalidField(field: "local-address", detail: "至少需要一个隧道本地地址"))
@@ -230,6 +242,15 @@ public enum WorkspaceNodeValidator {
         }
         if n.username.isEmpty != n.password.isEmpty {
             issues.append(.invalidField(field: "authentication", detail: "OpenVPN 用户名与密码必须同时填写"))
+        }
+        for (idx, pf) in ex.ovpnPullFilters.enumerated() {
+            let act = pf.action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if !["accept", "ignore", "reject"].contains(act) {
+                issues.append(.invalidField(field: "ovpn_pull_filters[\(idx)].action", detail: pf.action))
+            }
+            if pf.prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                issues.append(.invalidField(field: "ovpn_pull_filters[\(idx)].prefix", detail: "pull-filter 前缀不能为空"))
+            }
         }
     }
 

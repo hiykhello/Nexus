@@ -13,7 +13,8 @@ final class NodeEndpointEditorTests: XCTestCase {
     func testManualNodeAndEndpointCRUDAndStorePersistence() async throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let store = WorkspaceStore(rootDirectory: dir)
+        let db = NexusClientDatabase(rootDirectory: dir, secretVault: WorkspaceSecretVault(backing: InMemorySecretBacking()))
+        let store = WorkspaceStore(rootDirectory: dir, database: db)
 
         let snellNode = WorkspaceOutbound(
             id: "ob_snell_v6",
@@ -350,7 +351,7 @@ final class NodeEndpointEditorTests: XCTestCase {
         XCTAssertEqual(imported.outbound.node.protocolName, "openvpn-client")
         XCTAssertEqual(imported.outbound.node.server, "vpn1.corp.example")
         XCTAssertEqual(imported.outbound.node.port, 1194)
-        XCTAssertEqual(imported.outbound.node.extra.ovpnTransport, "udp")
+        XCTAssertEqual(imported.outbound.node.extra.ovpnTransport, "tcp")
         XCTAssertEqual(imported.outbound.node.extra.ovpnCipher, "aes-256-gcm")
         XCTAssertEqual(imported.outbound.node.extra.ovpnDataCiphers, ["aes-256-gcm", "chacha20-poly1305"])
         XCTAssertEqual(imported.outbound.node.extra.ovpnRemotes, ["vpn1.corp.example:1194/udp", "vpn2.corp.example:443/tcp"])

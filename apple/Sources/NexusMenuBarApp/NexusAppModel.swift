@@ -4,35 +4,6 @@ import Observation
 import NexusCoreBridge
 import NexusSharedUI
 
-enum AppSection: String, CaseIterable, Identifiable, Hashable {
-    case overview = "概览"
-    case proxies = "代理"
-    case routing = "路由"
-    case traffic = "流量"
-    case settings = "设置"
-
-    var id: String { rawValue }
-
-    var systemImage: String {
-        switch self {
-        case .overview: "gauge.with.dots.needle.50percent"
-        case .proxies: "arrow.triangle.branch"
-        case .routing: "list.bullet.rectangle"
-        case .traffic: "network"
-        case .settings: "gearshape"
-        }
-    }
-
-    var supportsSearchFocus: Bool {
-        switch self {
-        case .proxies, .routing, .traffic:
-            return true
-        case .overview, .settings:
-            return false
-        }
-    }
-}
-
 @MainActor
 @Observable
 final class NexusAppModel {
@@ -146,7 +117,9 @@ final class NexusAppModel {
     var activeControlURL: URL
     var activeControlToken: String?
     let keychainStore = KeychainTokenStore()
-    let workspaceSecretVault = WorkspaceSecretVault.live()
+    var workspaceSecretVault: WorkspaceSecretVault
+    var embeddedCoreHooks: EmbeddedCoreHooks?
+    var composerBridge: WorkspaceComposerBridge
     let daemonController = PrivilegedDaemonController()
     var clientDatabase: NexusClientDatabase
     var networkGeneration: UInt64 = 0
@@ -168,17 +141,26 @@ final class NexusAppModel {
     var logLevelGeneration: UInt64 = 0
     var groupSelectionGenerations: [String: UInt64] = [:]
     var groupSelectionTasks: [String: Task<Void, Never>] = [:]
+    var rawSelectionReplayTask: Task<Void, Never>?
+    var rawSelectionReplayGeneration: UInt64 = 0
     var lastRestoredRawConfigId: String?
+    var pendingCredentialReentryProfiles: [String] = []
 
-    init() {
+    init(embeddedCoreHooks: EmbeddedCoreHooks? = nil) {
         let bootstrapDir = AppleStoragePaths.bootstrapConfigDirectory()
         let loadedOverrides = AppleStoragePaths.loadOverrides(from: bootstrapDir)
         let paths = AppleStoragePaths.resolve(overrides: loadedOverrides)
         let defaultURL = URL(string: "http://127.0.0.1:9090")!
+        let vault = WorkspaceSecretVault.live(
+            workspaceID: WorkspaceSecretVault.workspaceID(forDatabaseURL: paths.databaseURL)
+        )
         self.bootstrapConfigDir = bootstrapDir
         self.pathOverrides = loadedOverrides
         self.resolvedPaths = paths
-        self.clientDatabase = NexusClientDatabase(dbURL: paths.databaseURL)
+        self.workspaceSecretVault = vault
+        self.embeddedCoreHooks = embeddedCoreHooks
+        self.clientDatabase = NexusClientDatabase(dbURL: paths.databaseURL, secretVault: vault)
+        self.composerBridge = Self.makeComposerBridge(paths: paths, secretVault: vault, embeddedHooks: embeddedCoreHooks)
         self.session = ControlSocketSession(socketPath: paths.controlSocketPath)
         var initialHost = AppleHostConfig(platform: paths.platform)
         initialHost.applyResolvedPaths(paths)
@@ -445,7 +427,7 @@ final class NexusAppModel {
         statusSnapshot = snap
         isRunning = snap.state.lowercased() == "running"
         if !isRunning {
-            lastRestoredRawConfigId = nil
+            cancelPendingSelectionAndReplayTasks()
             pendingReloadRestartRequired = false
             pendingReloadRestartReasons = []
         }

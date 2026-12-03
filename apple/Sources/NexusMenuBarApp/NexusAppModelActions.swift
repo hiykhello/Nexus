@@ -29,7 +29,11 @@ extension NexusAppModel {
         }
 
         storageErrorMessage = nil
-        workspace = snapshot.workspace
+        let previousMode = currentActiveConfigMode
+        workspace = snapshot.workspace.normalizedForRestore()
+        if currentActiveConfigMode != previousMode {
+            cancelPendingSelectionAndReplayTasks()
+        }
         var loadedHost = snapshot.hostConfig
         loadedHost.applyResolvedPaths(resolvedPaths)
         hostConfig = loadedHost
@@ -93,6 +97,7 @@ extension NexusAppModel {
             rebuildControlClient(fromListen: saved.controlHttpListen)
             actionErrorMessage = nil
             statusSummary = "设置已保存"
+            await applyWorkspaceAfterMutation(successStatus: "设置已保存")
         } catch {
             actionErrorMessage = "保存失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
@@ -160,7 +165,7 @@ extension NexusAppModel {
             await restoreActiveRawConfigSelectionsIfNeeded()
         } catch {
             isRunning = false
-            lastRestoredRawConfigId = nil
+            cancelPendingSelectionAndReplayTasks()
             pendingReloadRestartRequired = false
             pendingReloadRestartReasons = []
             stopLiveStreams()
@@ -191,6 +196,12 @@ extension NexusAppModel {
     }
 
     func reloadConfig() async {
+        do {
+            _ = try await composeAndPublishActiveWorkspace()
+        } catch {
+            actionErrorMessage = "重载失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
+            return
+        }
         do {
             let result = try await httpControl.reloadDetailed()
             actionErrorMessage = nil

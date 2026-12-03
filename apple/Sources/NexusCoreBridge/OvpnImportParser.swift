@@ -1,69 +1,17 @@
 import Foundation
 
-public enum OvpnImportError: Error, LocalizedError, Sendable, Equatable {
-    case emptyInput
-    case inputTooLarge(Int)
-    case invalidUTF8
-    case unsupportedDevice(String)
-    case missingRemote
-    case invalidRemote(String)
-    case unsupportedCipher(String)
-    case unclosedInlineBlock(String)
-    case externalCaUnsupported(String)
-
-    public var errorDescription: String? {
-        switch self {
-        case .emptyInput: return ".ovpn 配置内容为空"
-        case .inputTooLarge(let n): return ".ovpn 配置超过大小上限（\(n) 字节）"
-        case .invalidUTF8: return ".ovpn 文件不是有效的 UTF-8 文本"
-        case .unsupportedDevice(let dev): return "仅支持 TUN 设备模式，不支持 \(dev)"
-        case .missingRemote: return ".ovpn 缺少必需的 remote 服务器地址"
-        case .invalidRemote(let line): return "无效的 remote 指令：\(line)"
-        case .unsupportedCipher(let c): return "不支持的非 AEAD 加密算法：\(c)"
-        case .unclosedInlineBlock(let tag): return "未闭合的内联块：<\(tag)>"
-        case .externalCaUnsupported(let path):
-            let suffix = path.isEmpty ? "" : "（\(path)）"
-            return "不支持外部文件 CA 指令\(suffix)：请将 CA 证书内联为 <ca>...</ca> 块后重试"
-        }
-    }
-}
-
-public struct OvpnImportResult: Sendable, Equatable {
-    public let outbound: WorkspaceOutbound
-    public let warnings: [String]
-    public let remoteCount: Int
-    public let hasInlineCa: Bool
-    public let hasInlineClientCert: Bool
-    public let tlsAuthMode: String
-
-    public init(
-        outbound: WorkspaceOutbound,
-        warnings: [String] = [],
-        remoteCount: Int = 1,
-        hasInlineCa: Bool = false,
-        hasInlineClientCert: Bool = false,
-        tlsAuthMode: String = "none"
-    ) {
-        self.outbound = outbound
-        self.warnings = warnings
-        self.remoteCount = remoteCount
-        self.hasInlineCa = hasInlineCa
-        self.hasInlineClientCert = hasInlineClientCert
-        self.tlsAuthMode = tlsAuthMode
-    }
-}
-
-/// Pure Swift 6 `.ovpn` profile parser aligned with `src/openvpn/ovpn_parser.cpp`.
-/// Produces a canonical `openvpn-client` L3 endpoint `WorkspaceOutbound` without external dependencies.
+/// Pure Swift 6 `.ovpn` profile parser aligned with `src/openvpn/ovpn_parser.cpp`
+/// and `src/provider/ovpn_import.cpp`.
 public enum OvpnImportParser {
-    public static let maxInputBytes = 1024 * 1024
+    public static let maxInputBytes = 512 * 1024
 
-    /// Streams a user-selected `.ovpn` file with a hard byte cap BEFORE buffering into memory.
-    /// Designed to run off `@MainActor` (e.g. inside `Task.detached`).
+    /// Streams a user-selected `.ovpn` file with a hard byte cap BEFORE buffering into memory,
+    /// checking task cancellation between streamed read chunks.
     public static func readBoundedFile(
         at url: URL,
         maxBytes: Int = OvpnImportParser.maxInputBytes
     ) throws -> String {
+        try Task.checkCancellation()
         let limit = max(1, maxBytes)
         #if os(macOS) || os(iOS)
         let accessed = url.startAccessingSecurityScopedResource()
@@ -83,6 +31,7 @@ public enum OvpnImportParser {
         buffer.reserveCapacity(min(limit, 64 * 1024))
         let chunkSize = 16 * 1024
         while true {
+            try Task.checkCancellation()
             let remaining = limit - buffer.count
             let toRead = min(chunkSize, remaining + 1)
             let chunk = try handle.read(upToCount: toRead) ?? Data()
@@ -92,6 +41,7 @@ public enum OvpnImportParser {
             }
             buffer.append(chunk)
         }
+        try Task.checkCancellation()
         guard !buffer.isEmpty else {
             throw OvpnImportError.emptyInput
         }
@@ -113,18 +63,43 @@ public enum OvpnImportParser {
 
         var remotes: [(host: String, port: Int, transport: String?)] = []
         var globalTransport = "udp"
+        var remoteRandom = false
         var cipher = ""
+        var legacyCipher: String?
+        var dataCiphersSeen = false
         var dataCiphers: [String] = []
         var keyDirection = -1
+        var tlsAuthSha1 = false
         var mtu = 1400
         var mssFix = 0
         var renegSec = 3600
+        var renegBytes: UInt64 = 0
+        var renegPkts: UInt64 = 0
+        var keepaliveS = 10
+        var keepaliveTimeoutS = 60
+        var explicitExitNotify = 0
         var routeNoPull = false
+        var pullFilters: [WorkspaceOvpnPullFilter] = []
         var verifyX509Name = ""
         var peerFingerprints: [String] = []
         var requiresInlineCa = false
+        var requiresInlineCert = false
+        var requiresInlineKey = false
+        var requiresInlineTlsAuth = false
+        var requiresInlineTlsCrypt = false
+        var requiresInlineTlsCryptV2 = false
+        var requiresInlineAuthUserPass = false
+        var authUserPassDeclared = false
+        var declaredWrapMode = ""
         var inlineBlocks: [String: String] = [:]
         var warnings: [String] = []
+
+        func claimWrapMode(_ mode: String) throws {
+            if !declaredWrapMode.isEmpty && declaredWrapMode != mode {
+                throw OvpnImportError.conflictingTlsWrapMode
+            }
+            declaredWrapMode = mode
+        }
 
         let lines = rawText
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -137,7 +112,7 @@ public enum OvpnImportParser {
             idx += 1
             if line.isEmpty || line.hasPrefix("#") || line.hasPrefix(";") { continue }
 
-            // Inline PEM/key block: <ca> ... </ca>
+            // Inline PEM/key/auth block: <ca> ... </ca>
             if line.hasPrefix("<"), line.hasSuffix(">"), !line.hasPrefix("</"), line.count > 2 {
                 let tag = String(line.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces).lowercased()
                 let closing = "</\(tag)>"
@@ -153,11 +128,30 @@ public enum OvpnImportParser {
                     bodyLines.append(rawSub)
                 }
                 guard closed else { throw OvpnImportError.unclosedInlineBlock(tag) }
-                inlineBlocks[tag] = bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedBody = bodyLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                if tag == "peer-fingerprint" {
+                    for rawFp in bodyLines {
+                        let fp = rawFp.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if fp.isEmpty || fp.hasPrefix("#") || fp.hasPrefix(";") { continue }
+                        let hex = fp.replacingOccurrences(of: ":", with: "").lowercased()
+                        if hex.count == 64 { peerFingerprints.append(hex) }
+                    }
+                    continue
+                }
+                if ["ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "auth-user-pass"].contains(tag) {
+                    if trimmedBody.isEmpty {
+                        if tag == "ca" { throw OvpnImportError.externalCaUnsupported("[inline]") }
+                        throw OvpnImportError.missingInlineBlock(tag)
+                    }
+                    if tag == "tls-auth" || tag == "tls-crypt" || tag == "tls-crypt-v2" {
+                        try claimWrapMode(tag)
+                    }
+                }
+                inlineBlocks[tag] = trimmedBody
                 continue
             }
 
-            let tokens = tokenize(line)
+            let tokens = try OvpnImportHelpers.tokenize(line)
             guard let directive = tokens.first?.lowercased() else { continue }
             switch directive {
             case "remote":
@@ -171,51 +165,123 @@ public enum OvpnImportParser {
                 } else {
                     port = 1194
                 }
-                let tr = tokens.count >= 4 ? normalizeProto(tokens[3]) : nil
+                let tr: String?
+                if tokens.count >= 4 {
+                    guard let parsedTr = OvpnImportHelpers.normalizeProto(tokens[3]) else {
+                        throw OvpnImportError.invalidRemote(line)
+                    }
+                    tr = parsedTr
+                } else {
+                    tr = nil
+                }
                 remotes.append((host: host, port: port, transport: tr))
+            case "remote-random":
+                remoteRandom = true
             case "proto":
-                if tokens.count >= 2, let tr = normalizeProto(tokens[1]) {
-                    globalTransport = tr
+                guard tokens.count >= 2, let tr = OvpnImportHelpers.normalizeProto(tokens[1]) else {
+                    throw OvpnImportError.invalidDirective(directive: "proto", detail: tokens.count >= 2 ? tokens[1] : "missing value")
                 }
-            case "dev":
-                if tokens.count >= 2 {
-                    let dev = tokens[1].lowercased()
-                    if dev.hasPrefix("tap") {
-                        throw OvpnImportError.unsupportedDevice(tokens[1])
-                    }
+                globalTransport = tr
+            case "dev", "dev-type":
+                guard tokens.count >= 2 else {
+                    throw OvpnImportError.invalidDirective(directive: directive, detail: "missing value")
                 }
-            case "cipher":
-                if tokens.count >= 2 {
-                    guard let norm = normalizeCipher(tokens[1]) else {
-                        throw OvpnImportError.unsupportedCipher(tokens[1])
-                    }
+                let dev = tokens[1].lowercased()
+                if dev.hasPrefix("tap") || !(dev == "tun" || dev.hasPrefix("tun") || dev.hasPrefix("utun")) {
+                    throw OvpnImportError.unsupportedDevice(tokens[1])
+                }
+            case "cipher", "data-ciphers-fallback":
+                guard tokens.count >= 2 else {
+                    throw OvpnImportError.invalidDirective(directive: directive, detail: "missing value")
+                }
+                if let norm = OvpnImportHelpers.normalizeCipher(tokens[1]) {
                     cipher = norm
+                    legacyCipher = nil
+                } else {
+                    legacyCipher = tokens[1]
                 }
-            case "data-ciphers":
-                if tokens.count >= 2 {
-                    let list = tokens[1].split(separator: ":").compactMap { normalizeCipher(String($0)) }
-                    if !list.isEmpty { dataCiphers = list }
+            case "data-ciphers", "ncp-ciphers":
+                guard tokens.count >= 2 else {
+                    throw OvpnImportError.invalidDirective(directive: directive, detail: "missing value")
                 }
+                dataCiphersSeen = true
+                let list = tokens[1].split(separator: ":").compactMap { OvpnImportHelpers.normalizeCipher(String($0)) }
+                guard !list.isEmpty else {
+                    throw OvpnImportError.unsupportedCipher(tokens[1])
+                }
+                dataCiphers = list
+            case "auth":
+                if tokens.count >= 2 && tokens[1].uppercased() == "SHA1" {
+                    tlsAuthSha1 = true
+                }
+            case "secret":
+                throw OvpnImportError.invalidDirective(directive: "secret", detail: "不支持旧版静态密钥模式")
             case "key-direction":
-                if tokens.count >= 2, let kd = Int(tokens[1]), kd == 0 || kd == 1 {
-                    keyDirection = kd
+                guard tokens.count >= 2, let kd = Int(tokens[1]), kd == 0 || kd == 1 else {
+                    throw OvpnImportError.invalidDirective(directive: "key-direction", detail: "必须为 0 或 1")
                 }
+                keyDirection = kd
             case "tun-mtu":
-                if tokens.count >= 2, let m = Int(tokens[1]), (576...1500).contains(m) {
-                    mtu = m
+                if tokens.count >= 2, let m = Int(tokens[1]), (576...9000).contains(m) {
+                    mtu = min(m, 1500)
                 }
             case "mssfix":
-                if tokens.count >= 2, let m = Int(tokens[1]), (576...1500).contains(m) {
+                if tokens.count == 1 {
+                    mssFix = 1450
+                } else if tokens.count >= 2, let m = Int(tokens[1]), (576...1500).contains(m) {
                     mssFix = m
+                }
+            case "keepalive":
+                if tokens.count >= 3, let iv = Int(tokens[1]), let to = Int(tokens[2]),
+                   (0...65535).contains(iv), (0...65535).contains(to) {
+                    keepaliveS = min(iv, 3600)
+                    keepaliveTimeoutS = to
+                }
+            case "ping":
+                if tokens.count >= 2, let iv = Int(tokens[1]), (0...65535).contains(iv) {
+                    keepaliveS = min(iv, 3600)
+                }
+            case "ping-restart":
+                if tokens.count >= 2, let to = Int(tokens[1]), (0...65535).contains(to) {
+                    keepaliveTimeoutS = to
                 }
             case "reneg-sec":
                 if tokens.count >= 2, let r = Int(tokens[1]), (0...86400).contains(r) {
                     renegSec = r
                 }
+            case "reneg-bytes":
+                guard tokens.count >= 2, let val = UInt64(tokens[1]) else {
+                    throw OvpnImportError.invalidDirective(directive: "reneg-bytes", detail: "需要非负整数")
+                }
+                renegBytes = val
+            case "reneg-pkts":
+                guard tokens.count >= 2, let val = UInt64(tokens[1]) else {
+                    throw OvpnImportError.invalidDirective(directive: "reneg-pkts", detail: "需要非负整数")
+                }
+                renegPkts = val
+            case "explicit-exit-notify":
+                if tokens.count == 1 {
+                    explicitExitNotify = 1
+                } else if let v = Int(tokens[1]), (0...65535).contains(v) {
+                    explicitExitNotify = min(v, 10)
+                }
             case "route-nopull":
                 routeNoPull = true
+            case "pull-filter":
+                guard tokens.count >= 3 else {
+                    throw OvpnImportError.invalidDirective(directive: "pull-filter", detail: "需要动作与非空前缀")
+                }
+                let action = tokens[1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard ["accept", "ignore", "reject"].contains(action) else {
+                    throw OvpnImportError.invalidDirective(directive: "pull-filter", detail: "不支持的动作 \(tokens[1])")
+                }
+                let prefix = tokens[2]
+                guard !prefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw OvpnImportError.invalidDirective(directive: "pull-filter", detail: "前缀不能为空")
+                }
+                pullFilters.append(WorkspaceOvpnPullFilter(action: action, prefix: prefix))
             case "verify-x509-name":
-                if tokens.count >= 2 { verifyX509Name = tokens[1] }
+                verifyX509Name = try OvpnImportHelpers.validateVerifyX509Name(tokens: tokens, line: line)
             case "peer-fingerprint":
                 if tokens.count >= 2 {
                     let hex = tokens[1].replacingOccurrences(of: ":", with: "").lowercased()
@@ -228,6 +294,45 @@ public enum OvpnImportParser {
                 } else {
                     throw OvpnImportError.externalCaUnsupported(arg)
                 }
+            case "cert", "key":
+                let arg = tokens.count >= 2 ? tokens[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                if arg.lowercased() == "[inline]" {
+                    if directive == "cert" { requiresInlineCert = true } else { requiresInlineKey = true }
+                } else {
+                    throw OvpnImportError.externalFileUnsupported(directive: directive, path: arg)
+                }
+            case "tls-auth":
+                let arg = tokens.count >= 2 ? tokens[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                try claimWrapMode("tls-auth")
+                if arg.lowercased() == "[inline]" {
+                    requiresInlineTlsAuth = true
+                } else {
+                    throw OvpnImportError.externalFileUnsupported(directive: "tls-auth", path: arg)
+                }
+                if tokens.count >= 3 {
+                    guard let kd = Int(tokens[2]), kd == 0 || kd == 1 else {
+                        throw OvpnImportError.invalidDirective(directive: "tls-auth", detail: "key-direction 必须为 0 或 1")
+                    }
+                    keyDirection = kd
+                }
+            case "tls-crypt", "tls-crypt-v2":
+                let arg = tokens.count >= 2 ? tokens[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                try claimWrapMode(directive)
+                if arg.lowercased() == "[inline]" {
+                    if directive == "tls-crypt" { requiresInlineTlsCrypt = true } else { requiresInlineTlsCryptV2 = true }
+                } else {
+                    throw OvpnImportError.externalFileUnsupported(directive: directive, path: arg)
+                }
+            case "auth-user-pass":
+                authUserPassDeclared = true
+                if tokens.count >= 2 {
+                    let arg = tokens[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if arg.lowercased() == "[inline]" {
+                        requiresInlineAuthUserPass = true
+                    } else {
+                        throw OvpnImportError.externalFileUnsupported(directive: "auth-user-pass", path: arg)
+                    }
+                }
             case "comp-lzo", "compress":
                 warnings.append("已忽略不安全的 OpenVPN 压缩指令 \(directive)")
             default:
@@ -235,9 +340,22 @@ public enum OvpnImportParser {
             }
         }
 
+        if let legacy = legacyCipher {
+            if !dataCiphersSeen || dataCiphers.isEmpty {
+                throw OvpnImportError.unsupportedCipher(legacy)
+            }
+            warnings.append("已忽略旧版加密算法 \(legacy)（已配置 AEAD data-ciphers）")
+        }
+
         guard let primary = remotes.first else { throw OvpnImportError.missingRemote }
-        let effectiveTransport = primary.transport ?? globalTransport
         let effectiveCipher = !dataCiphers.isEmpty ? dataCiphers[0] : (cipher.isEmpty ? "aes-256-gcm" : cipher)
+
+        let caPem = inlineBlocks["ca"] ?? ""
+        if requiresInlineCa && caPem.isEmpty { throw OvpnImportError.externalCaUnsupported("[inline]") }
+        let certPem = inlineBlocks["cert"] ?? ""
+        if requiresInlineCert && certPem.isEmpty { throw OvpnImportError.missingInlineBlock("cert") }
+        let keyPem = inlineBlocks["key"] ?? ""
+        if requiresInlineKey && keyPem.isEmpty { throw OvpnImportError.missingInlineBlock("key") }
 
         var tlsAuthMode = "none"
         var staticKeyPem = ""
@@ -251,43 +369,66 @@ public enum OvpnImportParser {
             tlsAuthMode = "tls-auth"
             staticKeyPem = ta
         }
+        if requiresInlineTlsAuth && (inlineBlocks["tls-auth"] ?? "").isEmpty {
+            throw OvpnImportError.missingInlineBlock("tls-auth")
+        }
+        if requiresInlineTlsCrypt && (inlineBlocks["tls-crypt"] ?? "").isEmpty {
+            throw OvpnImportError.missingInlineBlock("tls-crypt")
+        }
+        if requiresInlineTlsCryptV2 && (inlineBlocks["tls-crypt-v2"] ?? "").isEmpty {
+            throw OvpnImportError.missingInlineBlock("tls-crypt-v2")
+        }
 
         var username = ""
         var password = ""
         if let authBlock = inlineBlocks["auth-user-pass"] {
-            let authLines = authBlock.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-            if authLines.count >= 2 {
-                username = authLines[0].trimmingCharacters(in: .whitespacesAndNewlines)
-                password = authLines[1].trimmingCharacters(in: .whitespacesAndNewlines)
+            let authLines = authBlock
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            guard authLines.count >= 2 else {
+                throw OvpnImportError.invalidDirective(
+                    directive: "auth-user-pass",
+                    detail: "内联 <auth-user-pass> 必须同时包含非空用户名与密码"
+                )
             }
+            username = authLines[0]
+            password = authLines[1]
+        } else if requiresInlineAuthUserPass {
+            throw OvpnImportError.missingInlineBlock("auth-user-pass")
+        } else if authUserPassDeclared {
+            warnings.append("auth-user-pass 未包含内联凭据，请手动配置用户名与密码")
         }
 
-        let caPem = inlineBlocks["ca"] ?? ""
-        if requiresInlineCa && caPem.isEmpty {
-            throw OvpnImportError.externalCaUnsupported("[inline]")
-        }
-        let certPem = inlineBlocks["cert"] ?? ""
-        let keyPem = inlineBlocks["key"] ?? ""
-        let primaryHost = unbracketIPv6(primary.host)
+        let primaryHost = OvpnImportHelpers.unbracketIPv6(primary.host)
         let cleanName = (suggestedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = cleanName.isEmpty ? "OpenVPN \(primaryHost)" : cleanName
         let id = WorkspaceStore.newOutboundID(existing: existingIDs)
 
-        // Include the primary remote FIRST in ovpn_remotes (Core prefers ovpn_remotes over server:port)
-        // and bracket bare IPv6 hosts as `[addr]:port`.
-        let allRemotes = remotes.map { formatRemoteEntry(host: $0.host, port: $0.port, transport: $0.transport) }
+        // Set `ovpn_transport` strictly from global `proto`; keep per-remote overrides on `ovpn_remotes`.
+        let allRemotes = remotes.map {
+            OvpnImportHelpers.formatRemoteEntry(host: $0.host, port: $0.port, transport: $0.transport)
+        }
         let extra = WorkspaceNodeExtraConfig(
-            ovpnTransport: effectiveTransport,
+            ovpnTransport: globalTransport,
             ovpnCipher: effectiveCipher,
             ovpnDataCiphers: dataCiphers,
             ovpnTlsAuthMode: tlsAuthMode,
             ovpnStaticKeyPem: staticKeyPem,
             ovpnKeyDirection: keyDirection >= 0 ? keyDirection : nil,
+            ovpnTlsAuthSha1: tlsAuthSha1,
+            ovpnRemoteRandom: remoteRandom,
             ovpnMtu: mtu,
             ovpnMssFix: mssFix,
             ovpnRouteNoPull: routeNoPull,
             ovpnRenegSec: renegSec,
-            ovpnRemotes: allRemotes
+            ovpnRenegBytes: renegBytes,
+            ovpnRenegPkts: renegPkts,
+            ovpnKeepaliveS: keepaliveS,
+            ovpnKeepaliveTimeoutS: keepaliveTimeoutS,
+            ovpnExplicitExitNotify: explicitExitNotify,
+            ovpnRemotes: allRemotes,
+            ovpnPullFilters: pullFilters
         )
         let node = WorkspaceNodeConfig(
             protocolName: WorkspaceNodeProtocol.openvpnClient.rawValue,
@@ -326,84 +467,5 @@ public enum OvpnImportParser {
             hasInlineClientCert: !certPem.isEmpty && !keyPem.isEmpty,
             tlsAuthMode: tlsAuthMode
         )
-    }
-
-    private static func unbracketIPv6(_ host: String) -> String {
-        if host.hasPrefix("[") && host.hasSuffix("]") && host.count > 2 {
-            return String(host.dropFirst().dropLast())
-        }
-        return host
-    }
-
-    private static func formatRemoteEntry(host: String, port: Int, transport: String?) -> String {
-        let formattedHost: String
-        if host.hasPrefix("[") && host.hasSuffix("]") {
-            formattedHost = host
-        } else if host.contains(":") {
-            formattedHost = "[\(host)]"
-        } else {
-            formattedHost = host
-        }
-        let trSuffix = transport.map { "/\($0)" } ?? ""
-        return "\(formattedHost):\(port)\(trSuffix)"
-    }
-
-    private static func normalizeProto(_ raw: String) -> String? {
-        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if lower == "udp" || lower == "udp4" || lower == "udp6" { return "udp" }
-        if lower == "tcp" || lower == "tcp4" || lower == "tcp6"
-            || lower == "tcp-client" || lower == "tcp4-client" || lower == "tcp6-client" {
-            return "tcp"
-        }
-        return nil
-    }
-
-    private static func normalizeCipher(_ raw: String) -> String? {
-        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "aes-256-gcm": return "aes-256-gcm"
-        case "aes-128-gcm": return "aes-128-gcm"
-        case "chacha20-poly1305": return "chacha20-poly1305"
-        default: return nil
-        }
-    }
-
-    private static func tokenize(_ line: String) -> [String] {
-        var tokens: [String] = []
-        var current = ""
-        var quote: Character?
-        var escape = false
-        for ch in line {
-            if escape {
-                current.append(ch)
-                escape = false
-                continue
-            }
-            if ch == "\\" && quote != "'" {
-                escape = true
-                continue
-            }
-            if let q = quote {
-                if ch == q { quote = nil }
-                else { current.append(ch) }
-                continue
-            }
-            if ch == "\"" || ch == "'" {
-                quote = ch
-                continue
-            }
-            if ch == "#" || ch == ";" {
-                break
-            }
-            if ch.isWhitespace {
-                if !current.isEmpty {
-                    tokens.append(current)
-                    current = ""
-                }
-            } else {
-                current.append(ch)
-            }
-        }
-        if !current.isEmpty { tokens.append(current) }
-        return tokens
     }
 }

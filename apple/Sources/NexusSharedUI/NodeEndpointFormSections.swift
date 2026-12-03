@@ -402,8 +402,14 @@ public struct OvpnImportSheet: View {
             .navigationTitle("导入 .ovpn 端点")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消", action: onCancel)
-                        .keyboardShortcut(.cancelAction)
+                    Button("取消") {
+                        fileReadGeneration &+= 1
+                        fileReadTask?.cancel()
+                        fileReadTask = nil
+                        isReadingFile = false
+                        onCancel()
+                    }
+                    .keyboardShortcut(.cancelAction)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("导入") {

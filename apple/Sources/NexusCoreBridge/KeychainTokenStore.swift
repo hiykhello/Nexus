@@ -3,7 +3,7 @@ import Foundation
 import Security
 #endif
 
-/// Swift 6 Sendable Keychain wrapper for storing the Nexus HTTP control Bearer token
+/// Swift 6 Sendable Keychain wrapper for storing Nexus control tokens and secrets
 /// securely inside the shared macOS/iOS App Group Keychain without plaintext disk files.
 public struct KeychainTokenStore: Sendable {
     public let service: String
@@ -20,14 +20,25 @@ public struct KeychainTokenStore: Sendable {
         self.accessGroup = accessGroup
     }
 
+    /// Atomically adds or updates the Keychain item without deleting an existing item first.
     public func saveToken(_ token: String) -> Bool {
         #if canImport(Security)
         guard let data = token.data(using: .utf8) else { return false }
-        var query = baseQuery()
-        SecItemDelete(query as CFDictionary)
-        query[kSecValueData as String] = data
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+        var addQuery = baseQuery()
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        if addStatus == errSecSuccess {
+            return true
+        }
+        if addStatus == errSecDuplicateItem {
+            let updateAttributes: [String: Any] = [
+                kSecValueData as String: data,
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            ]
+            return SecItemUpdate(baseQuery() as CFDictionary, updateAttributes as CFDictionary) == errSecSuccess
+        }
+        return false
         #else
         return !token.isEmpty
         #endif

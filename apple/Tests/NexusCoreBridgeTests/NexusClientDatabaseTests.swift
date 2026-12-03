@@ -21,7 +21,9 @@ final class NexusClientDatabaseTests: XCTestCase {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let db = NexusClientDatabase(rootDirectory: dir)
+        let backing = InMemorySecretBacking()
+        let vault = WorkspaceSecretVault(backing: backing)
+        let db = NexusClientDatabase(rootDirectory: dir, secretVault: vault)
         let version = try await db.schemaUserVersion()
         XCTAssertEqual(version, NexusClientDatabase.schemaVersion)
         XCTAssertEqual(version, 2)
@@ -117,8 +119,8 @@ final class NexusClientDatabaseTests: XCTestCase {
         )
 
         try await db.saveWorkspace(doc)
-        let loaded = try await db.loadWorkspace()
-        XCTAssertEqual(loaded, doc)
+        let loaded = try XCTUnwrap(try await db.loadWorkspace())
+        XCTAssertEqual(try vault.resolveSecrets(in: loaded), doc)
 
         // Vertical split: fast index-only outbound summaries without touching outbound_payloads.
         let allSummaries = try await db.listOutboundSummaries()
@@ -132,8 +134,8 @@ final class NexusClientDatabaseTests: XCTestCase {
         let subSummaries = try await db.listOutboundSummaries(subscriptionId: "sub_jp")
         XCTAssertEqual(subSummaries.map(\.id), ["ob_jp_1"])
 
-        let payloadBefore = try await db.loadOutboundPayload(id: "ob_jp_1")
-        XCTAssertEqual(payloadBefore, obVless)
+        let payloadBefore = try XCTUnwrap(try await db.loadOutboundPayload(id: "ob_jp_1"))
+        XCTAssertEqual(try vault.resolveSecrets(in: payloadBefore), obVless)
 
         // Group hot-selection update without rewriting full workspace confirms row update (and returns false if absent).
         let updatedKnown = try await db.updateGroupSelectedTarget(groupIdOrTag: "grp_proxy", selectedTarget: "ob_us_exit")
@@ -244,7 +246,9 @@ final class NexusClientDatabaseTests: XCTestCase {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let db = NexusClientDatabase(rootDirectory: dir)
+        let storeBacking = InMemorySecretBacking()
+        let storeVault = WorkspaceSecretVault(backing: storeBacking)
+        let db = NexusClientDatabase(rootDirectory: dir, secretVault: storeVault)
         let wsStore = WorkspaceStore(rootDirectory: dir, database: db)
         let hostStore = HostConfigStore(rootDirectory: dir, database: db)
         let telStore = TelemetryStore(rootDirectory: dir, database: db)
@@ -288,7 +292,7 @@ final class NexusClientDatabaseTests: XCTestCase {
         _ = try await telStore.save(customTel)
         try await db.checkpointAndClose()
 
-        let reopenedDB = NexusClientDatabase(rootDirectory: dir)
+        let reopenedDB = NexusClientDatabase(rootDirectory: dir, secretVault: storeVault)
         let reloadedWS = try await WorkspaceStore(rootDirectory: dir, database: reopenedDB).loadOrInit()
         XCTAssertEqual(reloadedWS.revision, 2)
         XCTAssertEqual(reloadedWS.outbounds.map(\.id), ["ob_hk"])

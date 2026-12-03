@@ -16,9 +16,14 @@ extension NexusAppModel {
     @discardableResult
     func saveWorkspaceDocument(_ next: WorkspaceDocument, successStatus: String? = nil) async -> Bool {
         guard ensureStorageWritable() else { return false }
+        let modeBefore = currentActiveConfigMode
+        let normalized = next.normalizedForRestore()
         let store = WorkspaceStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
         do {
-            workspace = try await store.save(next)
+            workspace = try await store.save(normalized)
+            if currentActiveConfigMode != modeBefore {
+                cancelPendingSelectionAndReplayTasks()
+            }
             actionErrorMessage = nil
             if let successStatus { statusSummary = successStatus }
             refreshStorageBreakdown()
@@ -127,7 +132,10 @@ extension NexusAppModel {
             let newID = WorkspaceStore.newOutboundID(existing: Set(workspace.outbounds.map(\.id)))
             let item = parsed.toWorkspaceOutbound(id: newID, sortOrder: workspace.outbounds.count)
             let next = try workspace.upsertingManualOutbound(item)
-            await saveWorkspaceDocument(next, successStatus: "已导入 \(item.displayName)")
+            let status = "已导入 \(item.displayName)"
+            if await saveWorkspaceDocument(next, successStatus: status) {
+                await applyWorkspaceAfterMutation(successStatus: status)
+            }
         } catch {
             actionErrorMessage = "链接无效：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
@@ -136,7 +144,7 @@ extension NexusAppModel {
     func deleteOutbound(_ id: String) async {
         let next = workspace.removingOutbound(id: id)
         if await saveWorkspaceDocument(next, successStatus: "节点已删除") {
-            workspaceSecretVault.deleteSecrets(forOutboundID: id)
+            await applyWorkspaceAfterMutation(successStatus: "节点已删除")
         }
     }
 
@@ -156,7 +164,9 @@ extension NexusAppModel {
         guard let idx = next.outbounds.firstIndex(where: { $0.id == outboundId }) else { return }
         next.outbounds[idx].detourTarget = targetId
         next.outbounds[idx].detourBroken = false
-        await saveWorkspaceDocument(next, successStatus: "前置已更新")
+        if await saveWorkspaceDocument(next, successStatus: "前置已更新") {
+            await applyWorkspaceAfterMutation(successStatus: "前置已更新")
+        }
     }
 
     func createGroup(_ group: WorkspaceGroup) async {
@@ -194,7 +204,9 @@ extension NexusAppModel {
         var next = workspace
         next.subscriptions.removeAll { $0.id == id }
         next.outbounds.removeAll { $0.subscriptionId == id }
-        await saveWorkspaceDocument(next, successStatus: "订阅已删除")
+        if await saveWorkspaceDocument(next, successStatus: "订阅已删除") {
+            await applyWorkspaceAfterMutation(successStatus: "订阅已删除")
+        }
     }
 
     // MARK: - Routing Schemes & Simple DNS
@@ -253,14 +265,18 @@ extension NexusAppModel {
         var next = workspace
         guard let idx = next.routingSchemes.firstIndex(where: { $0.id == scheme.id }) else { return }
         next.routingSchemes[idx] = scheme
-        await saveWorkspaceDocument(next, successStatus: "方案已保存")
+        if await saveWorkspaceDocument(next, successStatus: "方案已保存") {
+            await applyWorkspaceAfterMutation(successStatus: "方案已保存")
+        }
     }
 
     func updateSimpleDns(_ simple: WorkspaceSimpleDnsConfig) async {
         var next = workspace
         next.dns.mode = "simple"
         next.dns.simple = simple
-        await saveWorkspaceDocument(next, successStatus: "DNS 已保存")
+        if await saveWorkspaceDocument(next, successStatus: "DNS 已保存") {
+            await applyWorkspaceAfterMutation(successStatus: "DNS 已保存")
+        }
     }
 
     // MARK: - Raw Config (Settings -> Advanced ONLY)
@@ -284,10 +300,12 @@ extension NexusAppModel {
         var next = workspace
         next.activeConfigMode = "raw_config:\(id)"
         guard await saveWorkspaceDocument(next, successStatus: "已启用原始配置") else { return }
-        lastRestoredRawConfigId = nil
+        cancelPendingSelectionAndReplayTasks()
         if isRunning {
             await reloadConfig()
             await restoreActiveRawConfigSelectionsIfNeeded(force: true)
+        } else {
+            await applyWorkspaceAfterMutation(successStatus: "已启用原始配置")
         }
     }
 
@@ -296,19 +314,21 @@ extension NexusAppModel {
         var next = workspace
         next.activeConfigMode = "workspace"
         guard await saveWorkspaceDocument(next, successStatus: "已恢复标准模式") else { return }
-        lastRestoredRawConfigId = nil
-        if isRunning { await reloadConfig() }
+        cancelPendingSelectionAndReplayTasks()
+        await applyWorkspaceAfterMutation(successStatus: "已恢复标准模式")
     }
 
     func deleteRawConfig(_ id: String) async {
         var next = workspace
         next.rawConfigs.removeAll { $0.id == id }
-        if next.activeConfigMode == "raw_config:\(id)" {
+        let wasActive = (next.activeConfigMode == "raw_config:\(id)")
+        if wasActive {
             next.activeConfigMode = "workspace"
-            lastRestoredRawConfigId = nil
         }
         if await saveWorkspaceDocument(next, successStatus: "原始配置已删除") {
+            if wasActive { cancelPendingSelectionAndReplayTasks() }
             try? await clientDatabase.deleteHostKV(WorkspaceStore.rawConfigSelectionsKey(for: id))
+            await applyWorkspaceAfterMutation(successStatus: "原始配置已删除")
         }
     }
 
@@ -368,9 +388,15 @@ extension NexusAppModel {
                 isSandboxed: resolvedPaths.isSandboxed,
                 defaultPaths: defaults
             )
+            cancelPendingSelectionAndReplayTasks()
             pathOverrides = overrides
             resolvedPaths = nextPaths
-            clientDatabase = NexusClientDatabase(dbURL: nextPaths.databaseURL)
+            let nextVault = WorkspaceSecretVault.live(
+                workspaceID: WorkspaceSecretVault.workspaceID(forDatabaseURL: nextPaths.databaseURL)
+            )
+            workspaceSecretVault = nextVault
+            clientDatabase = NexusClientDatabase(dbURL: nextPaths.databaseURL, secretVault: nextVault)
+            composerBridge = Self.makeComposerBridge(paths: nextPaths, secretVault: nextVault, embeddedHooks: embeddedCoreHooks)
             session = ControlSocketSession(socketPath: nextPaths.controlSocketPath)
             var nextHost = hostConfig
             nextHost.applyResolvedPaths(nextPaths)
@@ -401,9 +427,21 @@ extension NexusAppModel {
         guard ensureStorageWritable() else { return }
         do {
             let decoded = try WorkspaceDocument.decodeCanonicalJSON(rawJSON)
-            await saveWorkspaceDocument(decoded, successStatus: "备份已导入")
+            let restored = try workspaceSecretVault.prepareBackupRestore(incoming: decoded, existing: workspace)
+            let status = restored.preservedOutboundIDs.isEmpty ? "备份已导入" : "备份已导入（已保留本机凭据）"
+            guard await saveWorkspaceDocument(restored.document, successStatus: status) else { return }
+            if !restored.profilesRequiringCredentialReentry.isEmpty {
+                let names = restored.profilesRequiringCredentialReentry.map(\.displayName)
+                pendingCredentialReentryProfiles = names
+                actionErrorMessage = "备份已导入，以下节点缺少已脱敏凭据，请重新填写：\(names.joined(separator: "、"))"
+            } else {
+                pendingCredentialReentryProfiles = []
+                await applyWorkspaceAfterMutation(successStatus: status)
+            }
+        } catch let secretError as WorkspaceSecretError {
+            actionErrorMessage = "导入备份失败：\(secretError.localizedDescription)"
         } catch {
-            actionErrorMessage = "导入备份失败"
+            actionErrorMessage = "导入备份失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
     }
 }

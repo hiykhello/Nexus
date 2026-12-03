@@ -172,7 +172,7 @@ public enum WorkspaceModernKdlRenderer {
                 lines.append("    advertise-route \(kdlQuote(route))")
             }
             if !ex.tsExitNode.isEmpty { lines.append("    exit-node \(kdlQuote(ex.tsExitNode))") }
-            if !ex.tsExitNodeAllowLan { lines.append("    exit-node-allow-lan-access #false") }
+            lines.append("    exit-node-allow-lan-access \(ex.tsExitNodeAllowLan ? "#true" : "#false")")
             appendL3Options(ex, mtu: 1280, to: &lines)
         case .openvpnClient:
             lines.append("    transport \(kdlQuote(ex.ovpnTransport.isEmpty ? "udp" : ex.ovpnTransport))")
@@ -277,7 +277,7 @@ public enum WorkspaceModernKdlRenderer {
         if !ex.l3UdpMapping.isEmpty { lines.append("    udp-mapping \(kdlQuote(ex.l3UdpMapping))") }
         if ex.endpointOnDemand {
             lines.append("    on-demand #true")
-            lines.append("    idle-timeout-s \(max(10, ex.l3IdleTimeoutS))")
+            lines.append("    idle-timeout-s \(ex.l3IdleTimeoutS > 0 ? max(10, ex.l3IdleTimeoutS) : 120)")
         }
     }
 }

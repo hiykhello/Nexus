@@ -11,18 +11,37 @@ public actor NexusClientDatabase {
     public nonisolated let secretVault: WorkspaceSecretVault?
     private let handle = SQLiteHandleBox()
 
-    public init(dbURL: URL, secretVault: WorkspaceSecretVault? = WorkspaceSecretVault.live()) {
+    public init(dbURL: URL, secretVault: WorkspaceSecretVault?) {
         self.dbURL = dbURL
         self.secretVault = secretVault
+    }
+
+    public init(dbURL: URL) {
+        self.dbURL = dbURL
+        self.secretVault = WorkspaceSecretVault.live(
+            workspaceID: WorkspaceSecretVault.workspaceID(forDatabaseURL: dbURL)
+        )
     }
 
     public init(
         rootDirectory: URL,
         fileName: String = NexusClientDatabase.defaultFileName,
-        secretVault: WorkspaceSecretVault? = WorkspaceSecretVault.live()
+        secretVault: WorkspaceSecretVault?
     ) {
-        self.dbURL = rootDirectory.appendingPathComponent(fileName)
+        let url = rootDirectory.appendingPathComponent(fileName)
+        self.dbURL = url
         self.secretVault = secretVault
+    }
+
+    public init(
+        rootDirectory: URL,
+        fileName: String = NexusClientDatabase.defaultFileName
+    ) {
+        let url = rootDirectory.appendingPathComponent(fileName)
+        self.dbURL = url
+        self.secretVault = WorkspaceSecretVault.live(
+            workspaceID: WorkspaceSecretVault.workspaceID(forDatabaseURL: url)
+        )
     }
 
     public func close() {
@@ -52,9 +71,16 @@ public actor NexusClientDatabase {
     }
 
     public func loadWorkspace() throws -> WorkspaceDocument? {
-        try withReadTransaction { db in
+        guard let loaded = try withReadTransaction({ db in
             try SQLiteCore.loadWorkspaceLocked(db)
+        }) else {
+            return nil
         }
+        // Migrate legacy plaintext credential rows into Keychain before returning the workspace.
+        if let secretVault, secretVault.hasPlaintextSecrets(in: loaded) {
+            return try saveWorkspaceReturningPersisted(loaded)
+        }
+        return loaded
     }
 
     public func saveWorkspace(_ doc: WorkspaceDocument) throws {
@@ -62,47 +88,84 @@ public actor NexusClientDatabase {
     }
 
     internal func saveWorkspaceReturningPersisted(_ doc: WorkspaceDocument) throws -> WorkspaceDocument {
-        let externalized: (document: WorkspaceDocument, writtenAccounts: [String])
+        let previousAccounts: Set<String>
         if let secretVault {
-            externalized = try secretVault.externalizeSecretsTrackingNewAccounts(in: doc)
+            previousAccounts = try readCommittedSecretAccounts(using: secretVault)
         } else {
-            externalized = (doc, [])
+            previousAccounts = []
+        }
+        let staged: (document: WorkspaceDocument, stagedAccounts: [String], referencedAccounts: Set<String>)
+        if let secretVault {
+            staged = try secretVault.stageSecrets(in: doc)
+        } else {
+            staged = (doc, [], [])
         }
         do {
             try withTransaction { db in
-                try SQLiteCore.writeWorkspaceLocked(db, doc: externalized.document, secretVault: secretVault)
+                try SQLiteCore.writeWorkspaceLocked(
+                    db,
+                    doc: staged.document,
+                    requireVaulted: secretVault != nil,
+                    secretVault: secretVault
+                )
             }
-            return externalized.document
         } catch {
-            secretVault?.deleteAccounts(externalized.writtenAccounts)
+            secretVault?.deleteAccounts(staged.stagedAccounts)
             throw error
         }
+        if let secretVault {
+            let retired = previousAccounts.subtracting(staged.referencedAccounts)
+            secretVault.deleteAccounts(retired)
+        }
+        return staged.document
     }
 
     /// Atomically persists `doc` only when the workspace tables are still empty.
+    /// Checks emptiness BEFORE staging Keychain accounts so an existing workspace is never disturbed.
     public func saveWorkspaceIfEmpty(_ doc: WorkspaceDocument) throws -> WorkspaceDocument {
-        let externalized: (document: WorkspaceDocument, writtenAccounts: [String])
-        if let secretVault {
-            externalized = try secretVault.externalizeSecretsTrackingNewAccounts(in: doc)
-        } else {
-            externalized = (doc, [])
+        if let existing = try loadWorkspace() {
+            return existing
         }
+        let staged: (document: WorkspaceDocument, stagedAccounts: [String], referencedAccounts: Set<String>)
+        if let secretVault {
+            staged = try secretVault.stageSecrets(in: doc)
+        } else {
+            staged = (doc, [], [])
+        }
+        let result: (document: WorkspaceDocument, wrote: Bool)
         do {
-            let result: (WorkspaceDocument, Bool) = try withTransaction { db in
+            result = try withTransaction { db in
                 if let existing = try SQLiteCore.loadWorkspaceLocked(db) {
                     return (existing, false)
                 }
-                try SQLiteCore.writeWorkspaceLocked(db, doc: externalized.document, secretVault: secretVault)
-                return (externalized.document, true)
+                try SQLiteCore.writeWorkspaceLocked(
+                    db,
+                    doc: staged.document,
+                    requireVaulted: secretVault != nil,
+                    secretVault: secretVault
+                )
+                return (staged.document, true)
             }
-            if !result.1 {
-                secretVault?.deleteAccounts(externalized.writtenAccounts)
-            }
-            return result.0
         } catch {
-            secretVault?.deleteAccounts(externalized.writtenAccounts)
+            secretVault?.deleteAccounts(staged.stagedAccounts)
             throw error
         }
+        if !result.wrote {
+            secretVault?.deleteAccounts(staged.stagedAccounts)
+            if let secretVault, secretVault.hasPlaintextSecrets(in: result.document) {
+                return try saveWorkspaceReturningPersisted(result.document)
+            }
+        }
+        return result.document
+    }
+
+    private func readCommittedSecretAccounts(using vault: WorkspaceSecretVault) throws -> Set<String> {
+        guard let existing = try withReadTransaction({ db in
+            try SQLiteCore.loadWorkspaceLocked(db)
+        }) else {
+            return []
+        }
+        return vault.referencedAccounts(in: existing)
     }
 
     /// Fast index-only list from `outbounds` without reading `outbound_payloads`.
@@ -174,184 +237,21 @@ public actor NexusClientDatabase {
     }
 
     public func deleteOutbound(id: String) throws {
+        let retiredAccounts: Set<String>
+        if let secretVault, let existing = try loadOutboundPayload(id: id) {
+            retiredAccounts = secretVault.referencedAccounts(in: existing)
+        } else {
+            retiredAccounts = []
+        }
         let db = try ensureOpen()
         let stmt = try SQLiteCore.prepare(db, sql: "DELETE FROM outbounds WHERE id = ?;")
         defer { sqlite3_finalize(stmt) }
         try SQLiteCore.bindText(stmt, index: 1, value: id)
         try SQLiteCore.stepDone(db, stmt: stmt)
-        secretVault?.deleteSecrets(forOutboundID: id)
+        secretVault?.deleteAccounts(retiredAccounts)
     }
 
-    public func loadTelemetry() throws -> TelemetryDocument {
-        try withReadTransaction { db in
-            let meta: TelemetryMetaState
-            if let raw = try SQLiteCore.getHostKVLocked(db, key: "telemetry_state") {
-                meta = (try? SQLiteCore.decodeJSON(TelemetryMetaState.self, from: raw)) ?? TelemetryMetaState()
-            } else {
-                meta = TelemetryMetaState()
-            }
-            var outbounds: [String: OutboundTelemetryEntry] = [:]
-            for node in try SQLiteCore.listNodeTelemetryLocked(db) {
-                outbounds[node.outboundId] = OutboundTelemetryEntry(latencyMs: node.latencyMs, lastTestedMs: node.testedAt)
-            }
-            let sumStmt = try SQLiteCore.prepare(
-                db,
-                sql: "SELECT outbound_id, SUM(upload_bytes), SUM(download_bytes) FROM traffic_ledger GROUP BY outbound_id;"
-            )
-            defer { sqlite3_finalize(sumStmt) }
-            while true {
-                let rc = sqlite3_step(sumStmt)
-                if rc == SQLITE_ROW {
-                    let oid = SQLiteCore.columnText(sumStmt, index: 0)
-                    var entry = outbounds[oid] ?? OutboundTelemetryEntry()
-                    entry.uploadBytes = sqlite3_column_int64(sumStmt, 1)
-                    entry.downloadBytes = sqlite3_column_int64(sumStmt, 2)
-                    outbounds[oid] = entry
-                } else if rc == SQLITE_DONE {
-                    break
-                } else {
-                    throw NexusDatabaseError.sqlite(code: rc, message: SQLiteCore.lastErrorMessage(db))
-                }
-            }
-            return TelemetryDocument(
-                activeProfileId: meta.activeProfileId,
-                outboundMode: meta.outboundMode,
-                unreadUnexpectedCrash: meta.unreadUnexpectedCrash,
-                lastCrashTimestampMs: meta.lastCrashTimestampMs,
-                lastCrashReason: meta.lastCrashReason,
-                outbounds: outbounds
-            )
-        }
-    }
-
-    public func saveTelemetry(_ doc: TelemetryDocument) throws {
-        try withTransaction { db in
-            try SQLiteCore.saveTelemetryLocked(db, doc: doc)
-        }
-    }
-
-    public func upsertNodeTelemetry(_ record: NodeTelemetryRecord) throws {
-        let db = try ensureOpen()
-        let sql = """
-        INSERT INTO node_telemetry(outbound_id, latency_ms, ewma_ms, status_code, state, tested_at)
-        VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(outbound_id) DO UPDATE SET
-            latency_ms = excluded.latency_ms,
-            ewma_ms = excluded.ewma_ms,
-            status_code = excluded.status_code,
-            state = excluded.state,
-            tested_at = excluded.tested_at;
-        """
-        let stmt = try SQLiteCore.prepare(db, sql: sql)
-        defer { sqlite3_finalize(stmt) }
-        try SQLiteCore.bindText(stmt, index: 1, value: record.outboundId)
-        try SQLiteCore.bindInt64(stmt, index: 2, value: record.latencyMs)
-        try SQLiteCore.bindInt64(stmt, index: 3, value: record.ewmaMs)
-        try SQLiteCore.bindInt64(stmt, index: 4, value: Int64(record.statusCode))
-        try SQLiteCore.bindText(stmt, index: 5, value: record.state)
-        try SQLiteCore.bindInt64(stmt, index: 6, value: record.testedAt)
-        try SQLiteCore.stepDone(db, stmt: stmt)
-    }
-
-    /// Updates only `latency_ms` and `tested_at` on conflict so `ewma_ms`, `status_code`, and `state` stay intact.
-    public func updateNodeLatency(outboundId: String, latencyMs: Int64, testedAt: Int64) throws {
-        let db = try ensureOpen()
-        let sql = """
-        INSERT INTO node_telemetry(outbound_id, latency_ms, ewma_ms, status_code, state, tested_at)
-        VALUES (?, ?, -1, 0, '', ?)
-        ON CONFLICT(outbound_id) DO UPDATE SET
-            latency_ms = excluded.latency_ms,
-            tested_at = excluded.tested_at;
-        """
-        let stmt = try SQLiteCore.prepare(db, sql: sql)
-        defer { sqlite3_finalize(stmt) }
-        try SQLiteCore.bindText(stmt, index: 1, value: outboundId)
-        try SQLiteCore.bindInt64(stmt, index: 2, value: latencyMs)
-        try SQLiteCore.bindInt64(stmt, index: 3, value: testedAt)
-        try SQLiteCore.stepDone(db, stmt: stmt)
-    }
-
-    public func listNodeTelemetry() throws -> [NodeTelemetryRecord] {
-        let db = try ensureOpen()
-        return try SQLiteCore.listNodeTelemetryLocked(db)
-    }
-
-    public func recordTrafficDelta(bucketHour: Int64, outboundId: String, uploadBytes: Int64, downloadBytes: Int64) throws {
-        let db = try ensureOpen()
-        try SQLiteCore.recordTrafficDeltaLocked(
-            db,
-            bucketHour: bucketHour,
-            outboundId: outboundId,
-            uploadBytes: max(0, uploadBytes),
-            downloadBytes: max(0, downloadBytes)
-        )
-    }
-
-    public func queryTrafficLedger(sinceHour: Int64 = 0, outboundId: String? = nil) throws -> [TrafficLedgerRecord] {
-        let db = try ensureOpen()
-        let sql = outboundId == nil
-            ? "SELECT bucket_hour, outbound_id, upload_bytes, download_bytes FROM traffic_ledger WHERE bucket_hour >= ? ORDER BY bucket_hour ASC, outbound_id ASC;"
-            : "SELECT bucket_hour, outbound_id, upload_bytes, download_bytes FROM traffic_ledger WHERE bucket_hour >= ? AND outbound_id = ? ORDER BY bucket_hour ASC;"
-        let stmt = try SQLiteCore.prepare(db, sql: sql)
-        defer { sqlite3_finalize(stmt) }
-        try SQLiteCore.bindInt64(stmt, index: 1, value: sinceHour)
-        if let outboundId { try SQLiteCore.bindText(stmt, index: 2, value: outboundId) }
-        var out: [TrafficLedgerRecord] = []
-        while true {
-            let rc = sqlite3_step(stmt)
-            if rc == SQLITE_ROW {
-                out.append(TrafficLedgerRecord(
-                    bucketHour: sqlite3_column_int64(stmt, 0),
-                    outboundId: SQLiteCore.columnText(stmt, index: 1),
-                    uploadBytes: sqlite3_column_int64(stmt, 2),
-                    downloadBytes: sqlite3_column_int64(stmt, 3)
-                ))
-            } else if rc == SQLITE_DONE {
-                break
-            } else {
-                throw NexusDatabaseError.sqlite(code: rc, message: SQLiteCore.lastErrorMessage(db))
-            }
-        }
-        return out
-    }
-
-    public func getHostKV(_ key: String) throws -> String? {
-        let db = try ensureOpen()
-        return try SQLiteCore.getHostKVLocked(db, key: key)
-    }
-
-    public func setHostKV(_ key: String, value: String) throws {
-        let db = try ensureOpen()
-        try SQLiteCore.setHostKVLocked(db, key: key, value: value)
-        SQLiteCore.enforceFilePermissions0600(at: dbURL)
-    }
-
-    /// Atomically inserts `key` only when absent and returns the persisted value.
-    public func setHostKVIfAbsent(_ key: String, value: String) throws -> String {
-        try withTransaction { db in
-            if let existing = try SQLiteCore.getHostKVLocked(db, key: key) {
-                return existing
-            }
-            try SQLiteCore.setHostKVLocked(db, key: key, value: value)
-            return value
-        }
-    }
-
-    public func deleteHostKV(_ key: String) throws {
-        let db = try ensureOpen()
-        let stmt = try SQLiteCore.prepare(db, sql: "DELETE FROM host_kv WHERE key = ?;")
-        defer { sqlite3_finalize(stmt) }
-        try SQLiteCore.bindText(stmt, index: 1, value: key)
-        try SQLiteCore.stepDone(db, stmt: stmt)
-    }
-
-    public func shrinkMemory() throws {
-        let db = try ensureOpen()
-        try SQLiteCore.executeRaw(db, sql: "PRAGMA shrink_memory; PRAGMA wal_checkpoint(PASSIVE);")
-        SQLiteCore.enforceFilePermissions0600(at: dbURL)
-    }
-
-    private func ensureOpen() throws -> OpaquePointer {
+    internal func ensureOpen() throws -> OpaquePointer {
         if let ptr = handle.pointer { return ptr }
         let parent = dbURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -449,7 +349,7 @@ public actor NexusClientDatabase {
         }
     }
 
-    private func withReadTransaction<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
+    internal func withReadTransaction<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
         let db = try ensureOpen()
         try SQLiteCore.executeRaw(db, sql: "BEGIN DEFERRED;")
         do {

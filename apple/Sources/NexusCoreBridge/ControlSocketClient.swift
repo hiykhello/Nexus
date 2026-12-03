@@ -3,13 +3,15 @@ import Foundation
 import Darwin
 #endif
 
-public enum ControlSocketError: Error, LocalizedError, Sendable {
+public enum ControlSocketError: Error, LocalizedError, Sendable, Equatable {
     case invalidRequest
     case pathTooLong(Int)
     case socketFailed(Int32)
     case connectFailed(Int32)
     case ioFailed(Int32)
     case replyTooLarge
+    case serverError(String)
+    case invalidReply(String)
 
     public var errorDescription: String? {
         switch self {
@@ -19,6 +21,8 @@ public enum ControlSocketError: Error, LocalizedError, Sendable {
         case .connectFailed(let code): return "connect() failed with errno \(code)"
         case .ioFailed(let code): return "socket I/O failed with errno \(code)"
         case .replyTooLarge: return "Control reply exceeded 64 KiB limit"
+        case .serverError(let detail): return detail.isEmpty ? "Control server returned NEXUS/1 ERROR" : "Control error: \(detail)"
+        case .invalidReply(let header): return "Unexpected NEXUS/1 control reply: \(header)"
         }
     }
 }
@@ -59,6 +63,32 @@ public struct ControlSocketClient: Sendable {
         guard count < maxUnixPathBytes else {
             throw ControlSocketError.pathTooLong(count)
         }
+    }
+
+    /// Validates that a `NEXUS/1` wire reply begins with `NEXUS/1 OK` and returns its body.
+    /// Rejects `NEXUS/1 ERROR` and malformed headers by throwing `ControlSocketError`.
+    public static func parseOKReply(_ raw: String) throws -> String {
+        let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n")
+        let header: String
+        let body: String
+        if let nl = normalized.firstIndex(of: "\n") {
+            header = String(normalized[..<nl])
+            body = String(normalized[normalized.index(after: nl)...])
+        } else {
+            header = normalized
+            body = ""
+        }
+        if header == "NEXUS/1 OK" {
+            return body
+        }
+        if header == "NEXUS/1 ERROR" {
+            throw ControlSocketError.serverError(body.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        throw ControlSocketError.invalidReply(header)
+    }
+
+    public static func isOKReply(_ raw: String) -> Bool {
+        (try? parseOKReply(raw)) != nil
     }
 
     public func request(_ tokens: [String]) throws -> String {
@@ -120,37 +150,63 @@ public struct ControlSocketClient: Sendable {
 
     public func status() throws -> String { try request(["status"]) }
     public func reload() throws -> String { try request(["reload"]) }
-    public func setLogLevel(_ level: String) throws -> String { try request(["log-level", level]) }
+    public func setLogLevel(_ level: String) throws -> String {
+        try Self.parseOKReply(try request(["log-level", level]))
+    }
     public func selectOutbound(group: String, member: String) throws -> String {
-        try request(["select", group, member])
+        try Self.parseOKReply(try request(["select", group, member]))
     }
     public func resetGroupAuto(group: String) throws -> String {
-        try request(["select", group, "--auto"])
+        try Self.parseOKReply(try request(["select", group, "--auto"]))
     }
     public func notifyNetworkChange(generation: UInt64) throws -> String {
-        try request(["network-change", String(generation)])
+        try Self.parseOKReply(try request(["network-change", String(generation)]))
     }
 }
 
 /// Dedicated actor serializing blocking AF_UNIX control I/O off the MainActor
 /// without requiring unstructured Task.detached calls from SwiftUI views.
+/// Checks `Task.isCancelled` inside the actor BEFORE sending any queued request.
 public actor ControlSocketSession {
-    private let client: ControlSocketClient
+    public typealias RequestTransport = @Sendable ([String]) throws -> String
+    private let transport: RequestTransport
 
     public init(socketPath: String, timeoutSeconds: Int = 2) {
-        self.client = ControlSocketClient(socketPath: socketPath, timeoutSeconds: timeoutSeconds)
+        let client = ControlSocketClient(socketPath: socketPath, timeoutSeconds: timeoutSeconds)
+        self.transport = { tokens in try client.request(tokens) }
     }
 
-    public func status() throws -> String { try client.status() }
-    public func reload() throws -> String { try client.reload() }
-    public func setLogLevel(_ level: String) throws -> String { try client.setLogLevel(level) }
+    public init(transport: @escaping RequestTransport) {
+        self.transport = transport
+    }
+
+    public func status() throws -> String {
+        try Task.checkCancellation()
+        return try transport(["status"])
+    }
+
+    public func reload() throws -> String {
+        try Task.checkCancellation()
+        return try transport(["reload"])
+    }
+
+    public func setLogLevel(_ level: String) throws -> String {
+        try Task.checkCancellation()
+        return try ControlSocketClient.parseOKReply(try transport(["log-level", level]))
+    }
+
     public func selectOutbound(group: String, member: String) throws -> String {
-        try client.selectOutbound(group: group, member: member)
+        try Task.checkCancellation()
+        return try ControlSocketClient.parseOKReply(try transport(["select", group, member]))
     }
+
     public func resetGroupAuto(group: String) throws -> String {
-        try client.resetGroupAuto(group: group)
+        try Task.checkCancellation()
+        return try ControlSocketClient.parseOKReply(try transport(["select", group, "--auto"]))
     }
+
     public func notifyNetworkChange(generation: UInt64) throws -> String {
-        try client.notifyNetworkChange(generation: generation)
+        try Task.checkCancellation()
+        return try ControlSocketClient.parseOKReply(try transport(["network-change", String(generation)]))
     }
 }
