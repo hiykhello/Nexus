@@ -55,11 +55,12 @@ namespace cli {
             std::shared_ptr<dns::MessageCache> cache;
             std::shared_ptr<dns::ReverseCache> reverse_cache;
             std::optional<UnifiedDnsCache> unified_cache;
-            bool restored=false;
+            bool restored=false, proxy_routes=false;
             std::optional<std::uint64_t> observed_view;
             dns::MessageRuleSource rules;
             dns::MessageUpstreamSnapshot resolver{};
-            bool proxy_routes=false;
+            std::vector<EndpointDnsBindingKey> endpoint_bindings;
+            std::uint64_t config_generation=0;
 
             Program(config::DnsRouting const& config,dns::MessageRuleSource source)
                 :routing(config),cache(std::make_shared<dns::MessageCache>(std::chrono::seconds(config.optimistic_cache_seconds))),
@@ -105,31 +106,27 @@ namespace cli {
             }
         };
         mutable std::shared_ptr<ResolverView const> resolver_view_;
+        mutable std::shared_ptr<Program const> cached_ctx_program_;
+        mutable std::uint64_t cached_ctx_epoch_=0;
+        mutable std::shared_ptr<dns::MessageActiveDnsContext const> cached_ctx_;
         std::optional<corosio::io_context> context_;
         std::unique_ptr<relay::Server> routes_;
         dns::TlsQueryMaintenance dns_tls_maintenance_;
         std::shared_ptr<Program> program_;
-        bool admitted_=false;
+        bool admitted_=false, polling_=false, paused_=false, stopping_=false, draining_=false;
         std::unique_ptr<dns::MessageTcpListener> tcp_;
         std::unique_ptr<dns::MessageUdpListener> udp_;
         std::thread worker_;
-        std::mutex worker_mutex_;
+        std::mutex worker_mutex_, live_query_mu_;
         std::condition_variable worker_changed_;
-        bool polling_=false, paused_=false, stopping_=false, draining_=false;
-        std::atomic<bool> healthy_{true},drained_{false};
+        std::atomic<bool> healthy_{true}, drained_{false};
         std::atomic<std::uint8_t> reclaim_requested_{0};
-        struct PendingLiveQuery {
-            std::string name; std::uint16_t qtype = 1; std::string server; std::uint32_t timeout_ms = 5000;
-            LiveDnsCompletion finish;
-        };
+        struct PendingLiveQuery { std::string name; std::uint16_t qtype = 1; std::string server; std::uint32_t timeout_ms = 5000; LiveDnsCompletion finish; };
         std::shared_ptr<LiveDnsHookGate> live_hook_gate_;
-        std::mutex live_query_mu_;
         std::deque<PendingLiveQuery> live_queries_;
         AsyncDnsCheckpointer checkpointer_;
 
-        auto executor() noexcept -> corosio::io_context& {
-            return routes_ ? routes_->executor_context() : *context_;
-        }
+        auto executor() noexcept -> corosio::io_context& { return routes_ ? routes_->executor_context() : *context_; }
 
         auto drive() noexcept -> void {
             auto& io=executor();
@@ -205,23 +202,33 @@ namespace cli {
                     if (!restored) logs_.emit(logging::Level::warn,logging::Domain::dns,120,{},"DNS message cache restore failed: {}",logs_.private_text(restored.error()));
                 }
             }
-            auto active_ctx = collect_active_dns_context(program->routing);
-            if (!active_ctx.server_addresses.empty() || !active_ctx.search_domains.empty()) {
-                auto owned = std::make_shared<dns::MessageActiveDnsContext>();
-                owned->owned_strings = std::move(active_ctx.owned_strings);
-                owned->server_addresses = std::move(active_ctx.server_addresses);
-                owned->search_domains = std::move(active_ctx.search_domains);
-                snapshot.dns_context = std::move(owned);
+            if (snapshot.rules && policy::dns_context_requirements(*snapshot.rules).dns_context) {
+                auto const epoch = endpoint_dns_metadata_epoch();
+                if (epoch == 0 || cached_ctx_program_ != program || cached_ctx_epoch_ != epoch) {
+                    auto ctx = collect_active_dns_context(program->routing, program->config_generation);
+                    std::shared_ptr<dns::MessageActiveDnsContext> owned;
+                    if (!ctx.server_addresses.empty() || !ctx.search_domains.empty()) {
+                        owned = std::make_shared<dns::MessageActiveDnsContext>();
+                        owned->owned_strings = std::move(ctx.owned_strings);
+                        owned->server_addresses = std::move(ctx.server_addresses);
+                        owned->search_domains = std::move(ctx.search_domains);
+                    }
+                    if (epoch != 0) { cached_ctx_program_ = program; cached_ctx_epoch_ = epoch; cached_ctx_ = owned; }
+                    snapshot.dns_context = std::move(owned);
+                } else snapshot.dns_context = cached_ctx_;
             }
             return snapshot;
         }
 
     public:
         ~Impl() {stop();}
+        [[nodiscard]] auto shared_outbounds_handle() const noexcept -> relay::SharedOutboundsHandle {
+            return routes_ ? routes_->shared_outbounds_handle() : relay::SharedOutboundsHandle{};
+        }
 
         auto prepare(config::Config const& config,std::span<DnsProtection const> protection,
             dns::MessageRuleSource source,Impl const* previous,std::shared_ptr<dns::ReverseCache> reverse,
-            relay::SharedOutboundsHandle shared_outbounds) -> std::expected<void,std::string> {
+            relay::SharedOutboundsHandle shared_outbounds,std::uint64_t config_generation) -> std::expected<void,std::string> {
             if (!config.dns || !config.dns->listen) return {};
             auto const& routing=*config.dns;
 #ifndef NEXUS_ENABLE_FAKEIP
@@ -230,9 +237,10 @@ namespace cli {
 #endif
             if (program_ || routing.servers.empty() || routing.final>=routing.servers.size() ||
                 protection.size()!=routing.servers.size()) return std::unexpected("invalid DNS message configuration");
-
             auto program=std::make_shared<Program>(routing,std::move(source));
             program->proxy_routes=uses_proxy_dns(config.dns);
+            program->endpoint_bindings=collect_endpoint_dns_bindings(config);
+            program->config_generation=config_generation;
             if (previous && previous->tcp_ && previous->program_ &&
                 endpoint(*previous->program_->routing.listen)==endpoint(*routing.listen)) {
                 auto const& running=*previous->program_;
@@ -240,13 +248,15 @@ namespace cli {
                     return std::unexpected("changing the listener's DNS transport owner requires restart");
                 auto equivalent=[](config::DnsServer const& a,config::DnsServer const& b) {
                     if (a.upstream && b.upstream && a.upstream->detour_group && b.upstream->detour_group) {
-                        auto same_group=a;
-                        same_group.upstream->detour_index=b.upstream->detour_index;
-                        return same_group==b;
+                        auto same_group=a; same_group.upstream->detour_index=b.upstream->detour_index; return same_group==b;
                     }
                     return a==b;
                 };
-                if (program->proxy_routes && (!std::ranges::equal(routing.servers,running.routing.servers,equivalent) ||
+                bool const outbounds_changed = shared_outbounds && previous->routes_ &&
+                    previous->routes_->shared_outbounds_handle().get() != shared_outbounds.get();
+                if (program->proxy_routes && (program->endpoint_bindings!=running.endpoint_bindings ||
+                    program->config_generation!=running.config_generation || outbounds_changed ||
+                    !std::ranges::equal(routing.servers,running.routing.servers,equivalent) ||
                     routing.edns!=running.routing.edns || routing.strategy!=running.routing.strategy ||
                     routing.disable_cache!=running.routing.disable_cache ||
                     routing.optimistic_cache_seconds!=running.routing.optimistic_cache_seconds))
@@ -255,8 +265,8 @@ namespace cli {
                 auto created=relay::Server::create();
                 if (!created) return std::unexpected(created.error().message());
                 auto outbounds = shared_outbounds
-                    ? configure_outbounds(**created,config,protection,std::move(shared_outbounds))
-                    : configure_outbounds(**created,config,protection);
+                    ? configure_outbounds(**created,config,protection,std::move(shared_outbounds),config_generation)
+                    : configure_outbounds(**created,config,protection,config_generation);
                 if (!outbounds)
                     return std::unexpected("cannot prepare DNS listener outbounds: "+outbounds.error());
                 routes_=std::move(*created);
@@ -296,7 +306,6 @@ namespace cli {
             program_=std::move(program);
             return {};
         }
-
 #ifdef NEXUS_ENABLE_FAKEIP
         auto fakeip() const -> std::shared_ptr<dns::FakeIpShared> { return program_ ? program_->fakeip : nullptr; }
 #endif
@@ -328,7 +337,10 @@ namespace cli {
 
         auto admit() noexcept -> void { std::lock_guard lock(worker_mutex_); if (!std::exchange(admitted_, true)) worker_changed_.notify_all(); }
         auto same_binding(Impl const& other) const noexcept -> bool {
-            return tcp_ && program_ && other.program_ && endpoint(*program_->routing.listen)==endpoint(*other.program_->routing.listen);
+            return tcp_ && program_ && other.program_ && endpoint(*program_->routing.listen)==endpoint(*other.program_->routing.listen) &&
+                (!program_->proxy_routes || (other.program_->proxy_routes && program_->endpoint_bindings==other.program_->endpoint_bindings &&
+                 program_->config_generation==other.program_->config_generation &&
+                 (!other.routes_ || shared_outbounds_handle().get()==other.shared_outbounds_handle().get())));
         }
         auto replace_program(Impl& candidate) noexcept -> void {
             synchronize([&] {
@@ -337,6 +349,7 @@ namespace cli {
                     program_->cache->stop_refreshes();
                 }
                 resolver_view_.reset();
+                cached_ctx_program_.reset(); cached_ctx_.reset(); cached_ctx_epoch_=0;
                 program_=std::move(candidate.program_);
             });
         }
@@ -381,22 +394,19 @@ namespace cli {
             for (auto& q : batch) {
                 auto snap = snapshot();
                 if (!program_ || !snap.resolver) { q.finish(std::unexpected("dns-unavailable")); continue; }
-                std::size_t fb = snap.resolver->fallback;
-                bool forced = false;
+                std::size_t fb = snap.resolver->fallback; bool forced = false;
                 if (!q.server.empty()) {
                     auto it = std::ranges::find(program_->routing.servers, q.server, &config::DnsServer::name);
                     if (it == program_->routing.servers.end()) { q.finish(std::unexpected("unknown-server")); continue; }
-                    fb = static_cast<std::size_t>(it - program_->routing.servers.begin());
-                    forced = true;
+                    fb = static_cast<std::size_t>(it - program_->routing.servers.begin()); forced = true;
                 }
-                auto active_ctx = collect_active_dns_context(program_->routing);
+                auto active_ctx = collect_active_dns_context(program_->routing, program_->config_generation);
                 live_dns_detail::dispatch_runtime_live_query(io, std::move(snap), fb, forced,
                     std::move(q.name), q.qtype, q.timeout_ms, std::move(q.finish), std::move(active_ctx));
             }
         }
         [[nodiscard]] auto active_dns_context() const -> ActiveDnsContextSnapshot {
-            auto p = program_;
-            return p ? collect_active_dns_context(p->routing) : ActiveDnsContextSnapshot{};
+            auto p = program_; return p ? collect_active_dns_context(p->routing, p->config_generation) : ActiveDnsContextSnapshot{};
         }
         auto clear_live_cache() noexcept -> void {
             auto run_clear = [this]() noexcept {
@@ -407,10 +417,9 @@ namespace cli {
                         dns::reap_idle_https_queries(io, std::chrono::steady_clock::time_point::max());
                     }
                     if (program_ && program_->cache) program_->cache->clear();
-                    if (program_ && program_->unified_cache) {
+                    if (program_ && program_->unified_cache)
                         if (auto r = program_->unified_cache->refresh_epoch(); !r)
                             logs_.emit(logging::Level::warn, logging::Domain::dns, 121, {}, "DNS message cache epoch refresh failed: {}", logs_.private_text(r.error()));
-                    }
                 } catch (...) {}
             };
             if (worker_.joinable() && std::this_thread::get_id() != worker_.get_id()) synchronize(run_clear);
@@ -431,9 +440,7 @@ namespace cli {
                 std::uint32_t timeout_ms, LiveDnsCompletion finish) -> bool {
                 if (!tcp_) return false;
                 { std::lock_guard qlk(live_query_mu_); live_queries_.push_back({std::move(name), qtype, std::move(server), timeout_ms, std::move(finish)}); }
-                std::lock_guard wlk(worker_mutex_);
-                if (polling_) executor().stop();
-                return true;
+                std::lock_guard wlk(worker_mutex_); if (polling_) executor().stop(); return true;
             };
             LiveDnsQueryHub::instance().register_hooks(std::move(h));
         }
@@ -458,7 +465,8 @@ namespace cli {
 #ifdef NEXUS_ENABLE_FAKEIP
             if (program_ && program_->fakeip) program_->fakeip->stop_store();
 #endif
-            tcp_.reset(); udp_.reset(); routes_.reset(); context_.reset(); resolver_view_.reset(); program_.reset();
+            tcp_.reset(); udp_.reset(); routes_.reset(); context_.reset(); resolver_view_.reset();
+            cached_ctx_program_.reset(); cached_ctx_.reset(); cached_ctx_epoch_=0; program_.reset();
             stopping_=false; draining_=false; drained_.store(false,std::memory_order_relaxed); healthy_.store(true,std::memory_order_relaxed);
         }
     };
@@ -475,11 +483,10 @@ namespace cli {
     auto DnsMessageRuntime::reclaim_memory(bool hard) noexcept -> void { impl_->reclaim_memory(hard); }
     auto DnsMessageRuntime::prepare(config::Config const& value, std::span<DnsProtection const> protection,
         dns::MessageRuleSource source, DnsMessageRuntime const* previous, std::shared_ptr<dns::ReverseCache> reverse,
-        relay::SharedOutboundsHandle shared_outbounds)
-        -> std::expected<void, std::string> {
-        return impl_->prepare(value, protection, std::move(source), previous ? previous->impl_.get() : nullptr,
-            std::move(reverse), std::move(shared_outbounds));
+        relay::SharedOutboundsHandle shared_outbounds, std::uint64_t config_generation) -> std::expected<void, std::string> {
+        return impl_->prepare(value, protection, std::move(source), previous ? previous->impl_.get() : nullptr, std::move(reverse), std::move(shared_outbounds), config_generation);
     }
+    auto DnsMessageRuntime::shared_outbounds_handle() const noexcept -> relay::SharedOutboundsHandle { return impl_->shared_outbounds_handle(); }
     auto DnsMessageRuntime::start(bool admit) -> std::expected<void, std::string> { return impl_->start(admit); }
     auto DnsMessageRuntime::admit() noexcept -> void { impl_->admit(); }
     auto DnsMessageRuntime::same_binding(DnsMessageRuntime const& other) const noexcept -> bool { return impl_->same_binding(*other.impl_); }

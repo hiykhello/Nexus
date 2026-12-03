@@ -261,15 +261,51 @@ namespace cli::tailscale_outbound {
         return out;
     }
 
+    auto dns_metadata_epoch() noexcept -> std::uint64_t {
+        return tailscale_endpoint::EndpointRegistry::metadata_epoch();
+    }
+
+    auto endpoint_status(std::string_view endpoint_tag) noexcept -> EndpointStatus {
+        try {
+            auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag);
+            if (!svc) return {};
+            return EndpointStatus{true, svc->control_connected(), svc->home_derp()};
+        } catch (...) {
+            return {};
+        }
+    }
+
+    auto endpoint_generation(std::string_view endpoint_tag) noexcept -> std::uint64_t {
+        try {
+            return tailscale_endpoint::EndpointRegistry::instance().find_generation(endpoint_tag);
+        } catch (...) {
+            return 0;
+        }
+    }
+
     struct ScopedRegistryStaging::Impl {
         tailscale_endpoint::EndpointRegistry::ScopedStaging staging;
     };
 
     ScopedRegistryStaging::ScopedRegistryStaging() : impl_(std::make_unique<Impl>()) {}
     ScopedRegistryStaging::~ScopedRegistryStaging() = default;
+    auto ScopedRegistryStaging::prepare_commit() -> std::expected<void, std::string> {
+        return impl_ ? impl_->staging.prepare_commit() : std::expected<void, std::string>{};
+    }
+    auto ScopedRegistryStaging::commit_prepared() noexcept -> void {
+        if (impl_) impl_->staging.commit_prepared();
+    }
     auto ScopedRegistryStaging::commit() -> void {
         if (impl_) impl_->staging.commit();
     }
+
+    struct ScopedRegistryBypass::Impl {
+        tailscale_endpoint::EndpointRegistry::ScopedBypass bypass;
+    };
+    ScopedRegistryBypass::ScopedRegistryBypass() noexcept {
+        try { impl_ = std::make_unique<Impl>(); } catch (...) {}
+    }
+    ScopedRegistryBypass::~ScopedRegistryBypass() = default;
 
     auto cert_state_dir(std::string_view endpoint_tag) -> std::string {
         auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag);
@@ -299,16 +335,24 @@ namespace cli::tailscale_outbound {
 
     auto cert_store(std::string_view endpoint_tag, std::string_view domain, CertPem cert)
         -> std::expected<void, std::string> {
-        auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag);
-        if (!svc || !svc->cert_coordinator())
+        return cert_store_for_generation(endpoint_tag, 0, domain, std::move(cert));
+    }
+
+    auto cert_store_for_generation(std::string_view endpoint_tag, std::uint64_t expected_generation,
+                                   std::string_view domain, CertPem cert)
+        -> std::expected<void, std::string> {
+        auto slot = tailscale_endpoint::EndpointRegistry::instance().find_slot(endpoint_tag);
+        if (!slot || !slot->services || !slot->services->cert_coordinator())
             return std::unexpected("Tailscale endpoint '" + std::string(endpoint_tag) + "' is not active");
+        if (expected_generation != 0 && slot->generation != expected_generation)
+            return std::unexpected("Tailscale endpoint '" + std::string(endpoint_tag) + "' generation changed");
         cc::CachedCertificate cached;
         cached.cert_pem = std::move(cert.cert_pem);
         cached.key_pem = std::move(cert.key_pem);
         cached.not_before_epoch = cert.not_before_epoch;
         cached.not_after_epoch = cert.not_after_epoch;
         cached.domains = std::move(cert.domains);
-        auto res = svc->cert_coordinator()->store_certificate(domain, std::move(cached));
+        auto res = slot->services->cert_coordinator()->store_certificate(domain, std::move(cached));
         if (!res) return std::unexpected(describe_cert_error(res.error()));
         return {};
     }

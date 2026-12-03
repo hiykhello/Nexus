@@ -58,18 +58,22 @@ namespace cli {
             }
 
             auto publish_validated_bundle(std::string_view domain, cert_provider_detail::IssuedCertBundle const& bundle,
-                                          bool persist_disk, logging::Runtime* logs)
+                                          bool persist_disk, logging::Runtime* logs, std::uint64_t expected_generation = 0)
                 -> std::expected<std::uint64_t, std::string> {
-                auto gen = cert_provider_detail::update_credential_pem(credential, bundle.cert_pem, bundle.key_pem);
-                if (!gen) return std::unexpected(gen.error());
+                // M-10: Validate PEM pair on a temporary slot AND authorize/store against Tailscale CertDomains
+                // and endpoint generation BEFORE mutating the live TLS AtomicServerCredential!
+                if (auto valid = cert_provider_detail::validate_credential_pem(bundle.cert_pem, bundle.key_pem); !valid)
+                    return std::unexpected(valid.error());
                 tailscale_outbound::CertPem cert;
                 cert.cert_pem = bundle.cert_pem;
                 cert.key_pem = bundle.key_pem;
                 cert.not_before_epoch = bundle.not_before_epoch;
                 cert.not_after_epoch = bundle.not_after_epoch;
                 cert.domains = bundle.domains.empty() ? std::vector<std::string>{std::string(domain)} : bundle.domains;
-                if (auto stored = tailscale_outbound::cert_store(endpoint_tag, domain, std::move(cert)); !stored)
+                if (auto stored = tailscale_outbound::cert_store_for_generation(endpoint_tag, expected_generation, domain, std::move(cert)); !stored)
                     return std::unexpected(stored.error());
+                auto gen = cert_provider_detail::update_credential_pem(credential, bundle.cert_pem, bundle.key_pem);
+                if (!gen) return std::unexpected(gen.error());
                 if (persist_disk) {
                     if (auto dir = cert_cache_dir_for(endpoint_tag, domain); !dir.empty())
                         (void)cert_provider_detail::save_persisted_cert_bundle(dir, bundle);
@@ -92,6 +96,7 @@ namespace cli {
                     std::chrono::system_clock::now().time_since_epoch()).count();
                 std::optional<tailscale_outbound::CertPem> found;
                 std::string matched_domain;
+                auto const expected_gen = tailscale_outbound::endpoint_generation(endpoint_tag);
                 auto domains = tailscale_outbound::cert_domains(endpoint_tag);
                 if (!sni.empty()) {
                     found = tailscale_outbound::cert_get(endpoint_tag, sni, now_epoch);
@@ -111,7 +116,7 @@ namespace cli {
                         auto persisted = cert_provider_detail::load_persisted_cert_bundle(dir);
                         if (!persisted) continue;
                         if (persisted->not_after_epoch <= now_epoch) continue;
-                        auto pub = publish_validated_bundle(dom, *persisted, false, logs);
+                        auto pub = publish_validated_bundle(dom, *persisted, false, logs, expected_gen);
                         if (pub) return true;
                     }
                     return false;
@@ -158,6 +163,9 @@ namespace cli {
             auto run_issuance_once(std::vector<std::string> const& domains, logging::Runtime* logs,
                                    std::stop_token stop) -> std::expected<std::uint64_t, std::string> {
                 if (domains.empty()) return std::unexpected("no Tailscale CertDomains discovered");
+                auto const expected_gen = tailscale_outbound::endpoint_generation(endpoint_tag);
+                if (expected_gen == 0)
+                    return std::unexpected("Tailscale endpoint '" + endpoint_tag + "' is not active");
                 std::string dir_url, ca_file;
                 std::int64_t renew_before = 30 * 24 * 3600;
                 {
@@ -187,11 +195,23 @@ namespace cli {
                 if (!issued) return std::unexpected(issued.error());
                 std::uint64_t gen = 0;
                 for (auto const& dom : domains) {
-                    auto pub = publish_validated_bundle(dom, *issued, true, logs);
+                    auto pub = publish_validated_bundle(dom, *issued, true, logs, expected_gen);
                     if (!pub) return std::unexpected(pub.error());
                     gen = *pub;
                 }
                 return gen;
+            }
+
+            auto record_issuance_failure(std::uint64_t now_ms, logging::Runtime& logs, std::string_view reason) noexcept -> void {
+                try {
+                    std::lock_guard lk(mu);
+                    next_issue_after_ms = now_ms + issue_backoff_ms;
+                    issue_backoff_ms = std::min<std::uint64_t>(issue_backoff_ms * 2, 300000);
+                } catch (...) {}
+                try {
+                    logs.emit(logging::Level::warn, logging::Domain::core, 108, {},
+                        "Tailscale certificate-provider '{}' issuance attempt failed: {}", name, reason);
+                } catch (...) {}
             }
 
             auto maybe_start_async_issuance(std::uint64_t now_ms, logging::Runtime& logs) -> void {
@@ -204,25 +224,39 @@ namespace cli {
                 }
                 if (issuer_thread.joinable()) issuer_thread.join();
                 if (issuance_in_flight.exchange(true, std::memory_order_acq_rel)) return;
-                issuer_thread = std::jthread([this, domains = std::move(domains), &logs](std::stop_token stop) {
-                    auto res = run_issuance_once(domains, &logs, stop);
-                    auto finished_ms = static_cast<std::uint64_t>(
-                        std::chrono::duration_cast<std::chrono::milliseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch()).count());
-                    {
-                        std::lock_guard lk(mu);
-                        if (res) {
-                            issue_backoff_ms = 5000;
-                            next_issue_after_ms = finished_ms + 60000;
-                        } else {
-                            logs.emit(logging::Level::warn, logging::Domain::core, 108, {},
-                                "Tailscale certificate-provider '{}' issuance attempt failed: {}", name, res.error());
-                            next_issue_after_ms = finished_ms + issue_backoff_ms;
-                            issue_backoff_ms = std::min<std::uint64_t>(issue_backoff_ms * 2, 300000);
+                try {
+                    issuer_thread = std::jthread([this, domains = std::move(domains), &logs](std::stop_token stop) noexcept {
+                        struct ClearInFlight {
+                            std::atomic<bool>& flag;
+                            ~ClearInFlight() { flag.store(false, std::memory_order_release); }
+                        } clear_guard{issuance_in_flight};
+                        auto now_epoch_ms = []() noexcept -> std::uint64_t {
+                            return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch()).count());
+                        };
+                        try {
+                            auto res = run_issuance_once(domains, &logs, stop);
+                            auto const finished_ms = now_epoch_ms();
+                            if (res) {
+                                std::lock_guard lk(mu);
+                                issue_backoff_ms = 5000;
+                                next_issue_after_ms = finished_ms + 60000;
+                            } else {
+                                record_issuance_failure(finished_ms, logs, res.error());
+                            }
+                        } catch (std::exception const& e) {
+                            record_issuance_failure(now_epoch_ms(), logs, e.what());
+                        } catch (...) {
+                            record_issuance_failure(now_epoch_ms(), logs, "unexpected issuance exception");
                         }
-                    }
+                    });
+                } catch (std::exception const& e) {
                     issuance_in_flight.store(false, std::memory_order_release);
-                });
+                    record_issuance_failure(now_ms, logs, e.what());
+                } catch (...) {
+                    issuance_in_flight.store(false, std::memory_order_release);
+                    record_issuance_failure(now_ms, logs, "failed to start issuance thread");
+                }
             }
         };
 

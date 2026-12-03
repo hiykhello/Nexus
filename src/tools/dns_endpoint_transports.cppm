@@ -9,9 +9,10 @@ import dns.message;
 import functional;
 import net.datagram_frame;
 import platform.ip_address;
+import relay;
 import rules;
 
-namespace cli::endpoint_dns_wire {
+export namespace cli::endpoint_dns_wire {
     inline auto normalize_label(std::string_view raw) -> std::string {
         while (raw.ends_with('.')) raw.remove_suffix(1);
         std::string out(raw);
@@ -19,6 +20,15 @@ namespace cli::endpoint_dns_wire {
             if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
         }
         return out;
+    }
+
+    inline auto has_nonempty_search_domains(std::span<std::string const> domains) noexcept -> bool {
+        for (auto const& raw : domains) {
+            std::string_view v = raw;
+            while (v.ends_with('.')) v.remove_suffix(1);
+            if (!v.empty()) return true;
+        }
+        return false;
     }
 
     inline auto append_be16(std::vector<std::uint8_t>& out, std::uint16_t v) -> void {
@@ -57,25 +67,25 @@ namespace cli::endpoint_dns_wire {
         std::string name;
         std::size_t pos = offset;
         std::size_t end_after_first_jump = 0;
+        std::size_t wire_size = 1;
         bool jumped = false;
         unsigned jumps = 0;
         while (pos < wire.size()) {
             auto len = wire[pos];
             if (len == 0) {
-                if (!jumped) offset = pos + 1;
-                else offset = end_after_first_jump;
+                offset = jumped ? end_after_first_jump : pos + 1;
                 return name;
             }
             if ((len & 0xc0u) == 0xc0u) {
-                if (!allow_compression || pos + 1 >= wire.size() || ++jumps > 16) return std::nullopt;
+                if (!allow_compression || pos + 1 >= wire.size() || ++jumps > 128) return std::nullopt;
                 std::size_t target = (static_cast<std::size_t>(len & 0x3fu) << 8u) | wire[pos + 1];
-                if (target >= wire.size()) return std::nullopt;
+                if (target >= pos || target >= wire.size()) return std::nullopt;
                 if (!jumped) { end_after_first_jump = pos + 2; jumped = true; }
                 pos = target;
                 continue;
             }
             if ((len & 0xc0u) != 0) return std::nullopt;
-            if (pos + 1 + len > wire.size()) return std::nullopt;
+            if (pos + 1 + len > wire.size() || (wire_size += 1u + len) > 255u) return std::nullopt;
             if (!name.empty()) name.push_back('.');
             if (name.size() + len > 253) return std::nullopt;
             name.append(reinterpret_cast<char const*>(wire.data() + pos + 1), len);
@@ -84,16 +94,29 @@ namespace cli::endpoint_dns_wire {
         return std::nullopt;
     }
 
-    inline auto decompress_rr_rdata(std::uint16_t type, std::span<std::uint8_t const> wire,
+    inline auto decompress_rr_rdata(std::uint16_t type, std::uint16_t klass, std::span<std::uint8_t const> wire,
                                     std::size_t off, std::size_t len, std::vector<std::uint8_t>& out) -> bool {
         if (off > wire.size() || len > wire.size() - off) return false;
         auto const end = off + len;
         auto rd = wire.subspan(off, len);
         auto emit_name = [&](std::size_t& p, bool allow_ptr = true) -> bool {
             auto dec = decode_wire_name(wire, p, allow_ptr);
-            return dec && encode_dns_labels(*dec, out);
+            return dec && p <= end && encode_dns_labels(*dec, out);
+        };
+        auto copy_range = [&](std::size_t a, std::size_t b) -> void {
+            out.insert(out.end(), wire.begin() + static_cast<std::ptrdiff_t>(a),
+                wire.begin() + static_cast<std::ptrdiff_t>(b));
         };
         switch (type) {
+        case 1:
+            if (klass == 3) {
+                std::size_t p = off;
+                if (!emit_name(p) || end - p != 2) return false;
+                copy_range(p, end);
+                return true;
+            }
+            copy_range(off, end);
+            return true;
         case 2: case 3: case 4: case 5: case 7: case 8: case 9: case 12: case 39: {
             std::size_t p = off;
             return emit_name(p) && p == end;
@@ -108,6 +131,12 @@ namespace cli::endpoint_dns_wire {
             std::size_t p = off + 2;
             return emit_name(p) && p == end;
         }
+        case 26: {
+            if (len < 4) return false;
+            out.insert(out.end(), rd.begin(), rd.begin() + 2);
+            std::size_t p = off + 2;
+            return emit_name(p) && emit_name(p) && p == end;
+        }
         case 33: {
             if (len < 7) return false;
             out.insert(out.end(), rd.begin(), rd.begin() + 6);
@@ -116,9 +145,8 @@ namespace cli::endpoint_dns_wire {
         }
         case 6: {
             std::size_t p = off;
-            if (!emit_name(p) || !emit_name(p) || p + 20 != end) return false;
-            out.insert(out.end(), wire.begin() + static_cast<std::ptrdiff_t>(p),
-                wire.begin() + static_cast<std::ptrdiff_t>(end));
+            if (!emit_name(p) || !emit_name(p) || end - p != 20) return false;
+            copy_range(p, end);
             return true;
         }
         case 35: {
@@ -130,23 +158,41 @@ namespace cli::endpoint_dns_wire {
                 if (p + 1 + slen > end) return false;
                 p += 1 + slen;
             }
-            out.insert(out.end(), wire.begin() + static_cast<std::ptrdiff_t>(off),
-                wire.begin() + static_cast<std::ptrdiff_t>(p));
+            copy_range(off, p);
             return emit_name(p) && p == end;
+        }
+        case 46: {
+            if (len < 19) return false;
+            copy_range(off, off + 18);
+            std::size_t p = off + 18;
+            if (!emit_name(p, false)) return false;
+            copy_range(p, end);
+            return true;
+        }
+        case 47: {
+            std::size_t p = off;
+            if (!emit_name(p, false)) return false;
+            copy_range(p, end);
+            return true;
         }
         case 64: case 65: {
             if (len < 3) return false;
             out.insert(out.end(), rd.begin(), rd.begin() + 2);
             std::size_t p = off + 2;
-            if (!emit_name(p, false) || p > end) return false;
-            out.insert(out.end(), wire.begin() + static_cast<std::ptrdiff_t>(p),
-                wire.begin() + static_cast<std::ptrdiff_t>(end));
+            if (!emit_name(p, false)) return false;
+            copy_range(p, end);
             return true;
         }
         default:
-            out.insert(out.end(), rd.begin(), rd.end());
+            copy_range(off, end);
             return true;
         }
+    }
+
+    inline auto same_responder(net::ProxyAddress const& a, net::ProxyAddress const& b) noexcept -> bool {
+        if (a.family != b.family || a.length != b.length || a.port != b.port) return false;
+        if (a.family != net::ProxyAddressFamily::ipv4 && a.family != net::ProxyAddressFamily::ipv6) return false;
+        return std::equal(a.bytes.begin(), a.bytes.begin() + a.length, b.bytes.begin());
     }
 
     inline auto ip_to_endpoint(platform::IpAddress const& ip, std::uint16_t port) noexcept -> std::optional<corosio::endpoint> {
@@ -212,6 +258,15 @@ namespace cli::endpoint_dns_wire {
 }
 
 export namespace cli {
+    struct EndpointDnsBinding {
+        config::DnsServerKind kind = config::DnsServerKind::standard;
+        std::string endpoint_tag{};
+        std::optional<std::size_t> outbound_index{};
+        std::weak_ptr<relay::SharedOutbounds const> outbounds{};
+        bool require_outbounds = false;
+        std::uint64_t config_generation = 0;
+    };
+
     struct VpnDnsEndpoint {
         platform::IpAddress address{};
         std::uint16_t port = 53;
@@ -227,13 +282,20 @@ export namespace cli {
 
     using VpnDnsLookup = functional::copyable_function<
         std::optional<VpnDnsSnapshotData>(config::DnsServerKind kind, std::string_view endpoint_tag)>;
+    using VpnDnsGenLookup = functional::copyable_function<
+        std::optional<VpnDnsSnapshotData>(config::DnsServerKind kind, std::string_view endpoint_tag,
+                                          std::uint64_t config_generation)>;
+    using VpnDnsRevisionFn = std::uint64_t(*)() noexcept;
 
-    // Registers a runtime callback supplying pushed DNS servers & search domains for
-    // OpenVPN and OpenConnect endpoints (e.g., bridged to relay::endpoints::VpnDnsSnapshot).
     auto register_vpn_dns_lookup(VpnDnsLookup lookup) -> void;
+    auto register_vpn_dns_bridge_lookup(VpnDnsGenLookup lookup, VpnDnsRevisionFn rev_fn) -> void;
     auto clear_vpn_dns_lookup() noexcept -> void;
-    [[nodiscard]] auto lookup_vpn_dns(config::DnsServerKind kind, std::string_view endpoint_tag)
+    [[nodiscard]] auto lookup_vpn_dns(config::DnsServerKind kind, std::string_view endpoint_tag,
+                                      std::uint64_t config_generation = 0)
         -> std::optional<VpnDnsSnapshotData>;
+    // Returns a non-zero monotonic epoch when built-in endpoint metadata sources can be cached safely,
+    // or 0 when a custom/non-versioned lookup hook is installed (disabling cross-query caching).
+    [[nodiscard]] auto endpoint_dns_metadata_epoch() noexcept -> std::uint64_t;
 
     struct ActiveDnsContextSnapshot {
         std::vector<std::string> owned_strings;
@@ -241,7 +303,8 @@ export namespace cli {
         std::vector<rules::DnsSearchDomain> search_domains;
     };
 
-    [[nodiscard]] auto collect_active_dns_context(config::DnsRouting const& routing)
+    [[nodiscard]] auto collect_active_dns_context(config::DnsRouting const& routing,
+                                                  std::uint64_t config_generation = 0)
         -> ActiveDnsContextSnapshot;
 
     // Re-anchors answers obtained for a search-expanded FQDN onto the client's original question,
@@ -256,45 +319,42 @@ export namespace cli {
         (*wire)[3] = static_cast<std::uint8_t>(0x80u | (upstream.rcode & 0x0fu));
         auto const expanded_norm = normalize_label(expanded_qname);
         std::uint16_t count = 0;
+        bool has_matching_qtype = false;
         for (auto const& rr : upstream.records) {
             if (rr.section != dns::Section::answer) continue;
             std::vector<std::uint8_t> rdata;
-            if (!decompress_rr_rdata(rr.type, upstream.wire, rr.data_offset, rr.data_length, rdata) ||
-                rdata.size() > 65535u) continue;
+            if (!decompress_rr_rdata(rr.type, rr.klass, upstream.wire, rr.data_offset, rr.data_length, rdata) ||
+                rdata.size() > 65535u) return std::unexpected(dns::detail::UdpError::protocol);
             if (normalize_label(rr.name) == expanded_norm) {
                 wire->insert(wire->end(), {0xc0, 0x0c});
-            } else {
-                if (!encode_dns_labels(rr.name, *wire)) continue;
+            } else if (!encode_dns_labels(rr.name, *wire)) {
+                return std::unexpected(dns::detail::UdpError::protocol);
             }
             append_be16(*wire, rr.type);
             append_be16(*wire, rr.klass);
             append_be32(*wire, rr.ttl);
             append_be16(*wire, static_cast<std::uint16_t>(rdata.size()));
             wire->insert(wire->end(), rdata.begin(), rdata.end());
+            if (wire->size() > 65535u) return std::unexpected(dns::detail::UdpError::protocol);
+            if (original.question.type == 255 || rr.type == original.question.type) has_matching_qtype = true;
             ++count;
         }
         (*wire)[6] = static_cast<std::uint8_t>(count >> 8);
         (*wire)[7] = static_cast<std::uint8_t>(count & 0xff);
         std::uint16_t ns_count = 0;
-        if (count == 0) {
+        if (!has_matching_qtype) {
             for (auto const& rr : upstream.records) {
                 if (rr.section != dns::Section::authority || rr.type != 6) continue;
                 std::vector<std::uint8_t> rdata;
-                if (!decompress_rr_rdata(rr.type, upstream.wire, rr.data_offset, rr.data_length, rdata)) {
-                    if (rr.data_offset > upstream.wire.size() || rr.data_length < 20 ||
-                        rr.data_length > upstream.wire.size() - rr.data_offset) continue;
-                    auto timers = std::span(upstream.wire).subspan(rr.data_offset + rr.data_length - 20, 20);
-                    rdata.push_back(0x00);
-                    rdata.push_back(0x00);
-                    rdata.insert(rdata.end(), timers.begin(), timers.end());
-                }
-                if (rdata.size() > 65535u) continue;
-                wire->insert(wire->end(), {0xc0, 0x0c});
+                if (!decompress_rr_rdata(rr.type, rr.klass, upstream.wire, rr.data_offset, rr.data_length, rdata) ||
+                    rdata.size() > 65535u) return std::unexpected(dns::detail::UdpError::protocol);
+                if (!encode_dns_labels(rr.name, *wire)) return std::unexpected(dns::detail::UdpError::protocol);
                 append_be16(*wire, rr.type);
                 append_be16(*wire, rr.klass);
                 append_be32(*wire, rr.ttl);
                 append_be16(*wire, static_cast<std::uint16_t>(rdata.size()));
                 wire->insert(wire->end(), rdata.begin(), rdata.end());
+                if (wire->size() > 65535u) return std::unexpected(dns::detail::UdpError::protocol);
                 ++ns_count;
                 break;
             }
@@ -307,6 +367,5 @@ export namespace cli {
     }
 
     [[nodiscard]] auto prepare_endpoint_dns_transport(config::DnsServer const& server,
-        std::optional<std::size_t> endpoint_outbound = std::nullopt)
-        -> std::expected<dns::detail::ProtectedQuery, std::string>;
+        EndpointDnsBinding binding = {}) -> std::expected<dns::detail::ProtectedQuery, std::string>;
 }

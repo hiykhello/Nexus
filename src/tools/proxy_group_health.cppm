@@ -451,7 +451,8 @@ export namespace cli::run_detail {
         auto dns_runtime = active && !active->empty() ? active->front().dns_runtime : nullptr;
         bool dns_disabled = active && !active->empty() && active->front().dns_disabled;
         auto previous = active && !active->empty() ? active->front().dns_transports : nullptr;
-        auto transports = prepare_dns_transport_snapshot(config, generation, previous, replace_dns_policy);
+        auto active_ob = !listeners.empty() ? listeners.front().server->shared_outbounds_handle() : relay::SharedOutboundsHandle{};
+        auto transports = prepare_dns_transport_snapshot(config, generation, previous, replace_dns_policy, active_ob);
         if (!transports) return std::unexpected(std::move(transports.error()));
         if (config.dns && (!dns || replace_dns_policy || *transports != previous)) {
             auto view = config.dns->fakeip ? durable_fakeip_view(config) : generation;

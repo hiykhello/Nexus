@@ -24,10 +24,12 @@ import tls.server_credential;
 import cli.masque_enabled;
 import cli.masque_ip_server;
 import cli.outbounds;
+import cli.proxy_control_operations;
 import cli.proxy_services;
 import cli.tailscale_outbound;
 import cli.tun_enabled;
 import hysteria2.transport_options;
+#include "masque_r2_b2_tests.hpp"
 
 namespace {
     namespace io = ::corosio;
@@ -435,6 +437,7 @@ auto main() -> int {
     auto env = make_temp_env();
     test_kdl_and_validation(env);
     test_masque_server_client_loopback(env);
+    masque_r2_b2_detail::run_masque_r2_b2_tests(env, require);
     std::cout << "masque-endpoints-loopback-unit: PASS\n";
     return 0;
 }

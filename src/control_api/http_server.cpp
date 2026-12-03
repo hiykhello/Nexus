@@ -451,11 +451,7 @@ namespace control_api {
     }
 
     auto HttpControlServer::listen_native_fd(this HttpControlServer const& self) noexcept -> int {
-#if defined(_WIN32)
-        (void)self; return -1;
-#else
-        return (self.impl_ && self.impl_->listen_fd.valid()) ? static_cast<int>(self.impl_->listen_fd.native()) : -1;
-#endif
+        return self.impl_ ? pollable_fd(self.impl_->listen_fd) : -1;
     }
     auto HttpControlServer::next_poll_delay(this HttpControlServer const& self) noexcept
         -> std::optional<std::chrono::milliseconds> {

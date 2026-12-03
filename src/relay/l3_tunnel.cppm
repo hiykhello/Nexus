@@ -25,6 +25,20 @@ namespace relay::l3_detail {
     }
 
     template<class Host>
+    inline auto record_host_physical_peer(Session& session, Host const& host) noexcept -> void {
+        if constexpr (requires { host.connected_peer; }) {
+            if (session.physical_peer && host.connected_peer.port != 0)
+                *session.physical_peer = host.connected_peer;
+        } else if constexpr (requires { host.udp_target; host.tcp; }) {
+            if (host.tcp && host.tcp->is_open()) {
+                session.record_physical_peer(host.tcp->remote_endpoint());
+            } else if (host.udp_target.port() != 0) {
+                session.record_physical_peer(host.udp_target);
+            }
+        }
+    }
+
+    template<class Host>
     class L3Tunnel {
         Session& session_;
         std::shared_ptr<Host> host_;
@@ -57,6 +71,7 @@ namespace relay::l3_detail {
         auto connect_until(io::endpoint dst, Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
             if (!co_await host_->ensure_started(session_, dns_, deadline))
                 co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
+            record_host_physical_peer(session_, *host_);
             std::uint32_t iss = 0;
             if (!platform::secure_random(std::as_writable_bytes(std::span(&iss, 1)))) co_return TunnelConnectResult::failed;
             auto flow = host_->mux.open_tcp(dst, iss, l3_now_ms());
@@ -178,6 +193,7 @@ namespace relay::l3_detail {
         auto connect_packets(Clock::time_point deadline) -> capy::task<TunnelConnectResult> {
             if (!co_await host_->ensure_started(session_, dns_, deadline))
                 co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
+            record_host_physical_peer(session_, *host_);
             udp_ = host_->mux.open_udp();
             co_return udp_ ? TunnelConnectResult::connected : TunnelConnectResult::failed;
         }

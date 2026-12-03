@@ -45,6 +45,8 @@ namespace control_api {
         }
     }
 
+    auto pollable_fd(Fd const&) noexcept -> int { return -1; }
+
     auto accept_nonblocking(Fd const& listen_fd) noexcept -> Fd {
         SOCKET c = ::accept(to_socket(listen_fd), nullptr, nullptr);
         if (c == INVALID_SOCKET) return Fd{};

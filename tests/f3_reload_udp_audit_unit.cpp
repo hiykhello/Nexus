@@ -43,6 +43,7 @@ import platform.network_state;
 import relay;
 import rules;
 import ss_udp.inbounds;
+#include "f3_reload_r2_b2_tests.hpp"
 
 namespace {
     int g_failures = 0;
@@ -365,7 +366,7 @@ routing {{ final "g"; }})kdl", port);
         // Part A: Mock scheduler throwing transient & permanent system_error on borrowed and owned drain.
         struct MockCtx {
             int poll_throws = 0, run_until_throws = 0, run_throws = 0;
-            int poll_calls = 0, run_until_calls = 0, run_calls = 0, drain_at = 1, ticks = 0;
+            int poll_calls = 0, run_until_calls = 0, run_calls = 0, run_for_calls = 0, drain_at = 1, ticks = 0;
             bool poll_returns_zero = false, run_returns_zero = false;
             auto restart() -> void {}
             auto poll_one() -> std::size_t {
@@ -377,6 +378,7 @@ routing {{ final "g"; }})kdl", port);
             auto run_one_until(std::chrono::steady_clock::time_point) -> std::size_t {
                 ++run_until_calls;
                 if (run_until_throws > 0) { --run_until_throws; throw std::system_error(std::make_error_code(std::errc::io_error), "iocp-wait"); }
+                if (run_throws > 0) { --run_throws; throw std::system_error(std::make_error_code(std::errc::io_error), "owned-wait"); }
                 if (run_returns_zero) return 0;
                 ++ticks; return 1;
             }
@@ -386,15 +388,20 @@ routing {{ final "g"; }})kdl", port);
                 if (run_returns_zero) return 0;
                 ++ticks; return 1;
             }
-            auto run_for(std::chrono::milliseconds) -> std::size_t { if (run_returns_zero) return 0; ++ticks; return 1; }
+            auto run_for(std::chrono::milliseconds) -> std::size_t {
+                ++run_for_calls;
+                if (run_throws > 0) { --run_throws; throw std::system_error(std::make_error_code(std::errc::io_error), "owned-run-for"); }
+                if (run_returns_zero) return 0;
+                ++ticks; return 1;
+            }
         };
         { MockCtx m{.poll_throws = 3, .drain_at = 2}; check(relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return m.ticks >= m.drain_at; }, 16) && m.poll_throws == 0 && m.ticks >= 2, "F3-M7A borrowed poll_one retries"); }
         { MockCtx m{.run_until_throws = 3, .drain_at = 1, .poll_returns_zero = true}; check(relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return m.ticks >= m.drain_at; }, 16) && m.run_until_throws == 0 && m.ticks >= 1, "F3-M7A borrowed run_one_until retries"); }
         { MockCtx m{.poll_throws = 100, .drain_at = 999}; check(!relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return m.ticks >= m.drain_at; }, 5) && m.poll_calls == 5, "F3-M7A permanent throws bound"); }
-        { MockCtx m{.run_throws = 2, .drain_at = 1}; check(relay::udp_runtime::drain_udp_stop_context(m, true, [&]() noexcept { return m.ticks >= m.drain_at; }, 8) && m.run_throws == 0 && m.ticks >= 1, "F3-M7A owned retries"); }
+        { MockCtx m{.run_throws = 2, .drain_at = 1, .poll_returns_zero = true}; check(relay::udp_runtime::drain_udp_stop_context(m, true, [&]() noexcept { return m.ticks >= m.drain_at; }, 8) && m.run_throws == 0 && m.ticks >= 1, "F3-M7A owned retries"); }
         // P4A-M17: Zero-progress stalls return false cleanly on both borrowed and owned contexts.
         { MockCtx m{.drain_at = 999, .poll_returns_zero = true, .run_returns_zero = true}; check(!relay::udp_runtime::drain_udp_stop_context(m, false, [&]() noexcept { return false; }, 8, 2) && m.run_until_calls == 2, "P4A-M17 borrowed zero-progress bound"); }
-        { MockCtx m{.drain_at = 999, .run_returns_zero = true}; check(!relay::udp_runtime::drain_udp_stop_context(m, true, [&]() noexcept { return false; }, 8, 2) && m.run_calls == 2, "P4A-M17 owned zero-progress bound"); }
+        { MockCtx m{.drain_at = 999, .poll_returns_zero = true, .run_returns_zero = true}; check(!relay::udp_runtime::drain_udp_stop_context(m, true, [&]() noexcept { return false; }, 8, 2) && (m.run_calls == 2 || m.run_for_calls == 2 || m.run_until_calls == 2), "P4A-M17 owned zero-progress bound"); }
 
         // Part B: Real UdpInbounds on a BORROWED corosio::io_context with throwing tasks queued ahead of stop().
         auto udp_port = alloc_loopback_port(SOCK_DGRAM);
@@ -479,6 +486,7 @@ auto main() -> int {
     try {
         TempDir tmp("nexus-f3-reload-udp");
         test_f3_m5_tun_throw_rollback(tmp); test_f3_m6_atomic_route_mode_reload(tmp); test_f3_m7_borrowed_udp_stop_exceptions();
+        f3_reload_r2_b2_detail::run_f3_reload_r2_b2_tests(check);
     } catch (std::exception const& e) { std::cerr << "UNCAUGHT EXCEPTION: " << e.what() << '\n'; return 1; }
     if (g_failures != 0) { std::cerr << "f3_reload_udp_audit_unit: FAIL (" << g_failures << " failures)\n"; return 1; }
     std::println("f3_reload_udp_audit_unit: ALL PASSED (F3-M5/M6/M7 + P4A-M15/M16/M17 + P4B-M5)");

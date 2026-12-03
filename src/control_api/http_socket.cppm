@@ -32,6 +32,7 @@ export namespace control_api {
 
     [[nodiscard]] auto create_listen_socket(bool ipv6, platform::IpAddress const& parsed_ip, std::uint16_t port)
         -> std::expected<Fd, std::string>;
+    [[nodiscard]] auto pollable_fd(Fd const& fd) noexcept -> int;
     [[nodiscard]] auto accept_nonblocking(Fd const& listen_fd) noexcept -> Fd;
     [[nodiscard]] auto recv_nonblocking(Fd const& fd, std::span<char> out, std::size_t& received) noexcept
         -> SocketIoStatus;

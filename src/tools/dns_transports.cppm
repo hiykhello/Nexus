@@ -5,6 +5,7 @@ import dns.corosio_query;
 import dns.input_budget;
 import dns.message;
 import platform.ip_address;
+import relay;
 export import cli.dns_endpoint_transports;
 
 namespace cli {
@@ -12,13 +13,14 @@ namespace cli {
         std::optional<std::chrono::milliseconds> connect_timeout,std::optional<std::size_t> proxy_outbound,
         dns::detail::TransportSnapshotRef)
         -> std::expected<dns::detail::ProtectedQuery,std::string>;
-    auto prepare_extra_dns_transport(config::DnsServer const&, std::optional<std::size_t> endpoint_outbound = std::nullopt)
+    auto prepare_extra_dns_transport(config::DnsServer const&, EndpointDnsBinding binding = {})
         -> std::expected<dns::detail::ProtectedQuery,std::string>;
     auto prepare_dhcp_dns_transport(config::DnsServer const&)
         -> std::expected<dns::detail::ProtectedQuery,std::string>;
     auto prepare_mdns_transport(config::DnsServer const&)
         -> std::expected<dns::detail::ProtectedQuery,std::string>;
-    auto prepare_proxy_plain_dns(bool tcp,std::size_t outbound,dns::detail::TransportSnapshotRef)
+    auto prepare_proxy_plain_dns(bool tcp,std::size_t outbound,dns::detail::TransportSnapshotRef,
+        std::weak_ptr<relay::SharedOutbounds const> outbounds = {},bool require_outbounds = false)
         -> std::expected<dns::detail::ProtectedQuery,std::string>;
 }
 
@@ -50,7 +52,25 @@ export namespace cli {
         });
     }
 
+    struct EndpointDnsBindingKey {
+        config::DnsServerKind kind = config::DnsServerKind::standard;
+        std::string endpoint_tag{};
+        std::optional<std::size_t> outbound_index{};
+        auto operator==(EndpointDnsBindingKey const&) const -> bool = default;
+    };
+
+    [[nodiscard]] inline auto endpoint_kind_matches_dns(config::EndpointKind ep_kind,
+                                                        config::DnsServerKind dns_kind) noexcept -> bool {
+        switch (dns_kind) {
+        case config::DnsServerKind::tailscale: return ep_kind == config::EndpointKind::tailscale;
+        case config::DnsServerKind::openvpn: return ep_kind == config::EndpointKind::openvpn_client;
+        case config::DnsServerKind::openconnect: return ep_kind == config::EndpointKind::openconnect;
+        default: return false;
+        }
+    }
+
     [[nodiscard]] inline auto resolve_endpoint_outbound_index(config::Config const& config,
+                                                              config::DnsServerKind dns_kind,
                                                               std::string_view endpoint_tag) noexcept -> std::optional<std::size_t> {
         if (endpoint_tag.empty()) return std::nullopt;
         std::size_t idx = 2u + config.vless_outbounds.size() + config.shadowsocks_outbounds.size() +
@@ -60,25 +80,49 @@ export namespace cli {
             config.tcp_proxy_outbounds.size();
         for (auto const& ep : config.endpoints) {
             if (!ep.is_routable()) continue;
-            if (ep.name == endpoint_tag) return idx;
+            if (ep.name == endpoint_tag && endpoint_kind_matches_dns(ep.kind, dns_kind)) return idx;
             ++idx;
         }
         return std::nullopt;
     }
 
-    [[nodiscard]] auto prepare_dns_transports(config::Config const& config,dns::detail::TransportSnapshotRef snapshot={})
+    [[nodiscard]] inline auto collect_endpoint_dns_bindings(config::Config const& config) -> std::vector<EndpointDnsBindingKey> {
+        std::vector<EndpointDnsBindingKey> out;
+        if (!config.dns) return out;
+        out.reserve(config.dns->servers.size());
+        for (auto const& s : config.dns->servers) {
+            if (s.kind == config::DnsServerKind::tailscale || s.kind == config::DnsServerKind::openvpn ||
+                s.kind == config::DnsServerKind::openconnect) {
+                out.push_back({s.kind, s.endpoint_tag, resolve_endpoint_outbound_index(config, s.kind, s.endpoint_tag)});
+            } else {
+                out.push_back({s.kind, {}, s.upstream ? s.upstream->detour_index : std::nullopt});
+            }
+        }
+        return out;
+    }
+
+    [[nodiscard]] auto prepare_dns_transports(config::Config const& config,dns::detail::TransportSnapshotRef snapshot={},
+        relay::SharedOutboundsHandle shared_outbounds={},std::uint64_t config_generation=0)
         -> std::expected<std::vector<DnsProtection>,std::string> {
         std::vector<DnsProtection> result;
         if (!config.dns) return result;
         result.reserve(config.dns->servers.size());
+        std::weak_ptr<relay::SharedOutbounds const> outbounds_weak = shared_outbounds;
+        bool const require_outbounds = static_cast<bool>(shared_outbounds);
         for (auto const& server : config.dns->servers) {
             if (server.kind != config::DnsServerKind::standard) {
-                auto ep_outbound = (server.kind == config::DnsServerKind::tailscale ||
+                EndpointDnsBinding binding{};
+                binding.kind = server.kind;
+                binding.endpoint_tag = server.endpoint_tag;
+                binding.outbounds = outbounds_weak;
+                binding.require_outbounds = require_outbounds;
+                binding.config_generation = config_generation;
+                if (server.kind == config::DnsServerKind::tailscale ||
                     server.kind == config::DnsServerKind::openvpn ||
-                    server.kind == config::DnsServerKind::openconnect)
-                    ? resolve_endpoint_outbound_index(config, server.endpoint_tag)
-                    : std::optional<std::size_t>{};
-                auto query=prepare_extra_dns_transport(server, ep_outbound);
+                    server.kind == config::DnsServerKind::openconnect) {
+                    binding.outbound_index = resolve_endpoint_outbound_index(config, server.kind, server.endpoint_tag);
+                }
+                auto query=prepare_extra_dns_transport(server, std::move(binding));
                 if (!query) return std::unexpected("DNS "+server.name+": "+query.error());
                 result.push_back(std::make_shared<dns::detail::ProtectedQuery const>(std::move(*query)));
                 continue;
@@ -105,7 +149,7 @@ export namespace cli {
                 result.push_back(std::make_shared<dns::detail::ProtectedQuery const>(std::move(*loaded)));
             } else if (upstream && (upstream->detour_group || (upstream->detour_index && *upstream->detour_index>=2))) {
                 auto proxy_outbound=upstream->detour_group ? result.size() : *upstream->detour_index;
-                auto query=prepare_proxy_plain_dns(upstream->tcp,proxy_outbound,snapshot);
+                auto query=prepare_proxy_plain_dns(upstream->tcp,proxy_outbound,snapshot,outbounds_weak,require_outbounds);
                 if (!query) return std::unexpected("DNS "+server.name+": "+query.error());
                 result.push_back(std::make_shared<dns::detail::ProtectedQuery const>(std::move(*query)));
             } else if (upstream && upstream->binding.configured()) {
@@ -119,7 +163,8 @@ export namespace cli {
     }
 
     [[nodiscard]] auto prepare_dns_transport_snapshot(config::Config const& config,std::uint64_t generation,
-        std::shared_ptr<dns::detail::TransportSnapshot const> const& running,bool rebuild)
+        std::shared_ptr<dns::detail::TransportSnapshot const> const& running,bool rebuild,
+        relay::SharedOutboundsHandle shared_outbounds={},std::uint64_t config_generation=0)
         -> std::expected<std::shared_ptr<dns::detail::TransportSnapshot const>,std::string> {
         if (!uses_dns_groups(config.dns)) return std::shared_ptr<dns::detail::TransportSnapshot const>{};
         std::vector<std::optional<std::size_t>> outbounds;
@@ -131,7 +176,7 @@ export namespace cli {
             return std::unexpected("DNS transport generation exhausted");
 
         auto snapshot=std::make_shared<dns::detail::TransportSnapshot>(generation,std::move(outbounds));
-        auto prepared=prepare_dns_transports(config,snapshot);
+        auto prepared=prepare_dns_transports(config,snapshot,std::move(shared_outbounds),config_generation);
         if (!prepared) return std::unexpected(std::move(prepared.error()));
         snapshot->queries=std::move(*prepared);
         return snapshot;

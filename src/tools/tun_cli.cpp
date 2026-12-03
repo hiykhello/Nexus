@@ -211,46 +211,71 @@ namespace cli::tun_enabled {
         if (m.detour && !m.detour->empty() && *m.detour != "direct" && (!m.detour_index || *m.detour_index < 2))
             return std::unexpected("MASQUE system TUN endpoint detour '" + *m.detour + "' could not be resolved");
         if (m.detour_index && *m.detour_index >= 2) {
-            std::size_t base = 2;
-            auto lookup = [&](auto const& list, auto get_host) -> bool {
-                if (*m.detour_index < base + list.size()) {
-                    lower_host = std::string(get_host(list[*m.detour_index - base]));
+            auto resolve_slot = [&](std::size_t target_idx, std::string& host_out,
+                                    std::optional<std::size_t>& next_detour,
+                                    std::string& reject_reason) -> bool {
+                std::size_t base = 2;
+                auto lookup = [&](auto const& list, auto get_host, auto get_detour) -> bool {
+                    if (target_idx < base + list.size()) {
+                        auto const& item = list[target_idx - base];
+                        host_out = std::string(get_host(item));
+                        next_detour = get_detour(item);
+                        return true;
+                    }
+                    base += list.size();
+                    return false;
+                };
+                if (lookup(cfg.vless_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }, [](auto const& n) { return n.config.detour_index; }) ||
+                    lookup(cfg.shadowsocks_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }, [](auto const& n) { return n.config.detour_index; }) ||
+                    lookup(cfg.trojan_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }, [](auto const& n) { return n.config.detour_index; }) ||
+                    lookup(cfg.anytls_outbounds, [](auto const& n) -> std::string_view { return n.config.connection.host; }, [](auto const& n) { return n.config.connection.detour_index; }) ||
+                    lookup(cfg.hysteria2_outbounds, [](auto const& n) -> std::string_view { return n.config.connection.host; }, [](auto const& n) { return n.config.connection.detour_index; }) ||
+                    lookup(cfg.snell_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }, [](auto const& n) { return n.config.detour_index; }) ||
+                    lookup(cfg.shadowtls_outbounds, [](auto const& n) -> std::string_view { return n.config.connection.host; }, [](auto const& n) { return n.config.connection.detour_index; }) ||
+                    lookup(cfg.tuic_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }, [](auto const& n) { return n.config.detour_index; }) ||
+                    lookup(cfg.masque_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }, [](auto const& n) { return n.config.detour_index; }) ||
+                    lookup(cfg.ssh_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }, [](auto const& n) { return n.config.detour_index; }) ||
+                    lookup(cfg.naive_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }, [](auto const& n) { return n.config.detour_index; }) ||
+                    lookup(cfg.tcp_proxy_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }, [](auto const& n) { return n.config.detour_index; }))
                     return true;
-                }
-                base += list.size();
-                return false;
-            };
-            bool found =
-                lookup(cfg.vless_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
-                lookup(cfg.shadowsocks_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
-                lookup(cfg.trojan_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
-                lookup(cfg.anytls_outbounds, [](auto const& n) -> std::string_view { return n.config.connection.host; }) ||
-                lookup(cfg.hysteria2_outbounds, [](auto const& n) -> std::string_view { return n.config.connection.host; }) ||
-                lookup(cfg.snell_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
-                lookup(cfg.shadowtls_outbounds, [](auto const& n) -> std::string_view { return n.config.connection.host; }) ||
-                lookup(cfg.tuic_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
-                lookup(cfg.masque_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
-                lookup(cfg.ssh_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
-                lookup(cfg.naive_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
-                lookup(cfg.tcp_proxy_outbounds, [](auto const& n) -> std::string_view { return n.config.host; });
-            if (!found) {
                 for (auto const& dep : cfg.endpoints) {
                     if (!dep.is_routable()) continue;
-                    if (base == *m.detour_index) {
-                        found = true;
-                        lower_host = std::visit([](auto const& c) -> std::string {
+                    if (base == target_idx) {
+                        next_detour = dep.detour_index();
+                        if (dep.kind == config::EndpointKind::wireguard ||
+                            dep.kind == config::EndpointKind::tailscale ||
+                            dep.kind == config::EndpointKind::masque_client) {
+                            reject_reason = "MASQUE system TUN endpoint cannot detour via " +
+                                std::string(config::endpoint_kind_name(dep.kind)) +
+                                " endpoint '" + dep.name + "' (physical transport peer unavailable)";
+                            return true;
+                        }
+                        if (dep.kind == config::EndpointKind::openvpn_client && next_detour && *next_detour >= 2) {
+                            reject_reason = "MASQUE system TUN endpoint cannot detour via chained OpenVPN endpoint '" +
+                                dep.name + "' (physical transport peer unavailable)";
+                            return true;
+                        }
+                        host_out = std::visit([](auto const& c) -> std::string {
                             if constexpr (requires { c.host; }) return c.host;
-                            else if constexpr (requires { c.peers; })
-                                return c.peers.empty() ? std::string{} : c.peers.front().host;
                             else return {};
                         }, dep.config);
-                        break;
+                        return true;
                     }
                     ++base;
                 }
+                return false;
+            };
+            std::size_t cur = *m.detour_index;
+            for (int depth = 0; depth < 16; ++depth) {
+                std::string hop_host, reject_reason;
+                std::optional<std::size_t> next_detour;
+                if (!resolve_slot(cur, hop_host, next_detour, reject_reason))
+                    return std::unexpected("MASQUE system TUN endpoint detour index is invalid");
+                if (!reject_reason.empty()) return std::unexpected(std::move(reject_reason));
+                if (depth == 0 && !hop_host.empty()) lower_host = std::move(hop_host);
+                if (!next_detour || *next_detour < 2) break;
+                cur = *next_detour;
             }
-            if (!found)
-                return std::unexpected("MASQUE system TUN endpoint detour index is invalid");
             if (!lower_host || lower_host->empty())
                 lower_host = m.detour.value_or(std::string("detour"));
         }
@@ -292,6 +317,10 @@ namespace cli::tun_enabled {
     auto Runtime::queue_outbound_probe(std::size_t index,std::shared_ptr<relay::OutboundProbe> probe) -> bool {
         return index<entries_.size() && entries_[index] && entries_[index]->host &&
             entries_[index]->host->queue_outbound_probe(std::move(probe));
+    }
+
+    auto Runtime::endpoint_healthy(std::size_t idx) const noexcept -> bool {
+        return idx < endpoint_tuns_.size() && endpoint_tuns_[idx] && endpoint_tuns_[idx]->healthy();
     }
 
     auto Runtime::healthy() const noexcept -> bool {

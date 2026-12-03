@@ -80,11 +80,13 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     unsigned workers = 1, host_parallelism = 1; std::optional<unsigned> workers_clamped_from;
     std::chrono::milliseconds shutdown_grace{};
     logging::Runtime logs;
-    std::unique_ptr<corosio::io_context> shared_io;
-    std::unique_ptr<relay::SharedDnsGeneration> dns_generation; std::shared_ptr<relay::SnellReplayRegistry> snell_replay;
+    std::shared_ptr<corosio::io_context> shared_io;
+    std::shared_ptr<relay::SharedDnsGeneration> dns_generation; std::unique_ptr<relay::SharedDnsGeneration> dns_gen_compat;
+    std::shared_ptr<relay::SnellReplayRegistry> snell_replay;
     std::vector<Listener> listeners; std::shared_ptr<relay::Server> endpoint_server; std::vector<std::string> route_outbound_names{"direct","block"};
-    std::optional<config::Config> reload_config; std::string reload_identity, reload_source, outbound_secrets_id;
+    std::optional<config::Config> reload_config; std::string reload_identity, reload_source, outbound_secrets_id, masque_secrets_id;
     ListenerReload listener_reload; TunLiveReload tun_live_reload; AdHocOutboundProber outbound_prober;
+    utility::scope_exit retire_active_vpn_dns([&]() noexcept { cli::retire_vpn_dns_generation(listener_reload.listener_generation); });
     std::shared_ptr<relay::RouteSnapshots> route_snapshots;
     std::shared_ptr<dns::ReverseCache> reverse_cache; RemoteRulesetManager remote_rulesets; LocalRulesetWatcher local_rulesets{std::chrono::milliseconds(200), std::chrono::milliseconds(1000), &notify_proxy_control_wakeup}; cli::ProxyProviderManager proxy_providers; std::optional<cli::ProxyProviderManager::StagedReload> initial_providers;
     std::optional<OutboundGroupHealth> group_health; std::optional<cli::RouteFiles> group_route_files;
@@ -153,7 +155,9 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             if (auto loaded=load_dns_rules(*config->dns,rule_input); !loaded) return log_failure(logs,logging::Domain::core,"proxy configuration failed",loaded.error());
             if (config->dns->reverse_mapping) reverse_cache=make_reverse_cache();
         }
-        auto dns_transports=cli::prepare_dns_transports(*config);
+        auto shared_outbounds=cli::build_shared_outbounds(*config,{},config->services.tor ? &*config->services.tor : nullptr,1);
+        if (!shared_outbounds) return log_failure(logs,logging::Domain::proxy,"listener configuration failed",shared_outbounds.error());
+        auto dns_transports=cli::prepare_dns_transports(*config,{},*shared_outbounds,1);
         if(!dns_transports) {return log_failure(logs,logging::Domain::core,"proxy configuration failed",dns_transports.error());}
         if(auto supported=hy2.configure_outbound(*config);!supported){return log_failure(logs,logging::Domain::core,"proxy configuration failed",supported.error());}
         hy2.resize(config->inbounds.size());masque.resize(config->inbounds.size());tuic.resize(config->inbounds.size());tun.resize(config->inbounds.size());
@@ -162,28 +166,23 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         auto route_files=cli::load_route_files(*config,rule_input);
         if(!route_files) {return log_failure(logs,logging::Domain::core,"routing rules",route_files.error());}
         udp->resize(listeners.size(),std::ranges::any_of(config->inbounds,[](auto const& entry) { return entry.shadowsocks.has_value(); }));
-        auto shared_outbounds=cli::build_shared_outbounds(*config,*dns_transports,config->services.tor ? &*config->services.tor : nullptr);
-        if (!shared_outbounds) return log_failure(logs,logging::Domain::proxy,"listener configuration failed",shared_outbounds.error());
         auto configure=[&](relay::Server& server, std::size_t index) -> int {
             auto const& entry=config->inbounds[index];
             if (network) server.set_network_monitor(network);
             if (config->defaults.find_process) server.set_find_process(true);
             if (group_hooks) server.set_group_hooks(group_hooks);
-            auto remember=[&](std::span<std::uint8_t const> key,std::span<relay::ShadowsocksUserKey const> users) {
-                udp->remember(index,key,users);
-            };
-            if (auto result=configure_listener(server,*config,entry,*dns_transports,*route_files,
-                    snell_replay,remember,listener_reload.principals,acme_credential,&cert_reloaders,&logs,*shared_outbounds); !result)
+            auto remember=[&](std::span<std::uint8_t const> key,std::span<relay::ShadowsocksUserKey const> users) { udp->remember(index,key,users); };
+            if (auto result=configure_listener(server,*config,entry,*dns_transports,*route_files,snell_replay,remember,listener_reload.principals,acme_credential,&cert_reloaders,&logs,*shared_outbounds,1); !result)
                 return log_failure(logs,logging::Domain::proxy,"listener configuration failed",result.error());
-            if(auto configured=hy2.configure(index,entry,acme_credential,&cert_reloaders,&logs);!configured){return log_failure(logs,logging::Domain::core,"Hysteria2 configuration",configured.error());}
-            if(auto configured=masque.configure(index,entry,acme_credential,&cert_reloaders,&logs);!configured){return log_failure(logs,logging::Domain::core,"MASQUE configuration",configured.error());}
-            if(auto configured=tuic.configure(index,entry,acme_credential,&cert_reloaders,&logs);!configured){return log_failure(logs,logging::Domain::core,"TUIC configuration",configured.error());}
+            if(auto configured=hy2.configure(index,entry,acme_credential,&cert_reloaders,&logs);!configured) return log_failure(logs,logging::Domain::core,"Hysteria2 configuration",configured.error());
+            if(auto configured=masque.configure(index,entry,acme_credential,&cert_reloaders,&logs);!configured) return log_failure(logs,logging::Domain::core,"MASQUE configuration",configured.error());
+            if(auto configured=tuic.configure(index,entry,acme_credential,&cert_reloaders,&logs);!configured) return log_failure(logs,logging::Domain::core,"TUIC configuration",configured.error());
             auto entry_cfg=entry;
             if (entry_cfg.tun) if (auto ok=cli::apply_tun_route_sets(*entry_cfg.tun,*route_files); !ok) return log_failure(logs,logging::Domain::core,"TUN route-set",ok.error());
-            if(auto configured=tun.configure(index,entry_cfg,*config);!configured){return log_failure(logs,logging::Domain::core,"TUN configuration",configured.error());}
+            if(auto configured=tun.configure(index,entry_cfg,*config);!configured) return log_failure(logs,logging::Domain::core,"TUN configuration",configured.error());
             if(entry.tun && entry.tun->socket_mark && !config->direct_tcp_options.binding.routing_mark) {
                 auto opts=config->direct_tcp_options;opts.binding.routing_mark=entry.tun->socket_mark;
-                if(auto ok=server.set_direct_tcp_options(opts);!ok){return log_failure(logs,logging::Domain::core,"configuration",ok.error());}
+                if(auto ok=server.set_direct_tcp_options(opts);!ok) return log_failure(logs,logging::Domain::core,"configuration",ok.error());
             }
             return 0;
         };
@@ -202,7 +201,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                     return log_failure(logs, logging::Domain::core, "OpenVPN server endpoint configuration", ok.error());
             }
         }
-        if (auto ep_srv = init_endpoint_server(*config, *dns_transports, *shared_outbounds, network, group_hooks); !ep_srv)
+        if (auto ep_srv = init_endpoint_server(*config, *dns_transports, *shared_outbounds, network, group_hooks, 1); !ep_srv)
             return log_failure(logs, logging::Domain::proxy, "endpoint configuration failed", ep_srv.error());
         else endpoint_server = std::move(*ep_srv);
         route_mode.restore(selector_state, *config); route_mode.attach(listeners);
@@ -221,16 +220,18 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             auto readers=listeners.size()*workers+native_udp_dns_readers(*config);
             try {
                 auto optimistic_seconds=config->dns ? config->dns->optimistic_cache_seconds : 0;
-                dns_generation=std::make_unique<relay::SharedDnsGeneration>(
+                dns_generation=std::make_shared<relay::SharedDnsGeneration>(
                     listeners.size()+has_udp,readers,optimistic_seconds);
                 for (std::size_t i=0;i<listeners.size();++i) {
                     auto bound=listeners[i].server->bind_shared_dns(*dns_generation,i,i*workers);
                     if (!bound) { return log_failure(logs,logging::Domain::core,"DNS shared setup",bound.error().message()); }
+                    attach_listener_dns_owner(listeners[i].server, dns_generation);
                 }
                 if (has_udp && !udp->bind_shared_dns(*dns_generation,listeners.size(),listeners.size()*workers)) {
                     return log_failure(logs,logging::Domain::core,"DNS UDP shared setup failed");
                 }
                 dns_generation->seal();
+                if (has_udp) udp->attach_borrowed_owners(make_udp_borrowed_owners(shared_io, dns_generation, listeners));
             } catch (std::bad_alloc const&) { return log_failure(logs,logging::Domain::core,"DNS shared setup: out of memory"); } catch (std::out_of_range const& e) { return log_failure(logs,logging::Domain::core,"DNS shared setup",e.what()); }
         }
         bool has_route_files=config->ordered_tcp && !config->ordered_tcp->sets.empty();
@@ -246,38 +247,26 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         }
         if (active_groups) {
             auto configured=OutboundGroupHealth::create(*config);
-            if(!configured) {
-                return log_failure(logs,logging::Domain::core,"outbound probe",configured.error());
-            }
-            group_health.emplace(std::move(*configured));
-            group_route_files.emplace(std::move(*route_files));
+            if(!configured) return log_failure(logs,logging::Domain::core,"outbound probe",configured.error());
+            group_health.emplace(std::move(*configured)); group_route_files.emplace(std::move(*route_files));
         } else if ((!control_socket.empty() || control_http_config) && !specialized_listener && !config->selectors.empty()) {
             group_route_files.emplace(*route_files);
         }
         bool has_routed_tun = std::ranges::any_of(listeners, [](auto const& item) { return item.routed_tun; });
         auto supports_route_reload=!specialized_listener && (has_route_files || has_dns_rule_files || has_routed_tun ||
-            !config->selectors.empty() || remote_rulesets.has_remote() || (initial_providers && initial_providers->has_providers()) ||
-            listener_reload.tcp_admission);
+            !config->selectors.empty() || remote_rulesets.has_remote() || (initial_providers && initial_providers->has_providers()) || listener_reload.tcp_admission);
         if (specialized_listener) reload_unavailable="configured inbound has an independent packet routing context";
         if (supports_route_reload) {
             route_snapshots=std::make_shared<relay::RouteSnapshots>();
-            for(std::size_t index=0;index<listeners.size();++index) {
-                if(!listeners[index].server->set_route_snapshots(route_snapshots,index)) {
-                    return log_failure(logs,logging::Domain::core,"cannot initialize traffic route snapshots");
-                }
-            }
+            for(std::size_t index=0;index<listeners.size();++index)
+                if(!listeners[index].server->set_route_snapshots(route_snapshots,index)) return log_failure(logs,logging::Domain::core,"cannot initialize traffic route snapshots");
             auto const& files=active_groups ? *group_route_files : *route_files;
             if (has_routed_tun) if (auto rec = tun_live_reload.record_initial_route_sets(*config, files); !rec)
                 return log_failure(logs, logging::Domain::core, "TUN route-set", rec.error());
-            auto result=publish_group_routes(listeners,*route_snapshots,*config,files);
-            if(!result) {
-                return log_failure(logs,logging::Domain::core,"traffic routes",result.error());
-            }
+            if(auto result=publish_group_routes(listeners,*route_snapshots,*config,files); !result) return log_failure(logs,logging::Domain::core,"traffic routes",result.error());
         }
-        if (config->dns) {
-            auto prepared=dns_messages.prepare(*config,*dns_transports,dns_rule_source(route_snapshots),nullptr,reverse_cache,*shared_outbounds);
-            if (!prepared) {return log_failure(logs,logging::Domain::core,"DNS listener",prepared.error());}
-        }
+        if (config->dns) if (auto prepared=dns_messages.prepare(*config,*dns_transports,dns_rule_source(route_snapshots),nullptr,reverse_cache,*shared_outbounds,1); !prepared)
+            return log_failure(logs,logging::Domain::core,"DNS listener",prepared.error());
         if (reverse_cache) for (auto& listener : listeners)
             if (!listener.server->set_reverse_cache(reverse_cache))
                 return log_failure(logs,logging::Domain::core,"cannot configure reverse DNS cache");
@@ -292,7 +281,10 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         if (!control_socket.empty() || control_http_config) route_outbound_names=cli::outbound_names(*config);
         if (auto sec=cli::outbound_secrets_fingerprint(*config); !sec) return log_failure(logs,logging::Domain::core,"outbound credentials",sec.error());
         else outbound_secrets_id=std::move(*sec);
-        if (route_snapshots || listener_reload.tcp_admission || !control_socket.empty() || control_http_config)
+        if (auto msec=cli::masque_endpoint_secrets_fingerprint(*config); !msec) return log_failure(logs,logging::Domain::core,"outbound credentials",msec.error());
+        else masque_secrets_id=std::move(*msec);
+        if (route_snapshots || listener_reload.tcp_admission || !control_socket.empty() || control_http_config ||
+            masque.has_endpoints() || tun.has_endpoints() || openvpn_servers.endpoint_count() > 0)
             reload_config.emplace(std::move(*config));
     }
     SignalGuard signal_guard;
@@ -352,24 +344,29 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
         auto next_sec = cli::outbound_secrets_fingerprint(requested);
         if (!next_sec) return std::unexpected(std::move(next_sec.error()));
         bool const secrets_changed = (*next_sec != outbound_secrets_id);
-        if (auto ov_ok = openvpn_servers.validate_reload(requested, secrets_changed); !ov_ok)
-            return std::unexpected(std::move(ov_ok.error()));
+        if (reload_config && !masque_endpoints_reload_compatible(*reload_config, requested))
+            return std::unexpected("MASQUE endpoint change requires restart");
+        if (secrets_changed) {
+            auto next_msec = cli::masque_endpoint_secrets_fingerprint(requested);
+            if (!next_msec) return std::unexpected(std::move(next_msec.error()));
+            if (*next_msec != masque_secrets_id) return std::unexpected("MASQUE endpoint credential change requires restart");
+        }
+        auto staged_ovpn = openvpn_servers.prepare_reload(requested, &logs, secrets_changed);
+        if (!staged_ovpn) return std::unexpected(std::move(staged_ovpn.error()));
         auto staged_secrets = outbound_secrets_id;
         auto res = dispatch_reload_routes(listener_reload, tun_live_reload,
-            {listeners, reload_config, dns_generation, dns_messages, route_snapshots, group_route_files,
+            {listeners, reload_config, dns_gen_compat, dns_messages, route_snapshots, group_route_files,
              group_health, snell_replay, network, reload_identity, logs, reverse_cache, remote_rulesets,
              route_mode.shared, host.memory_shed, ssmapi_users, shared_io.get(),
-             host.tor_service ? &*host.tor_service : nullptr, group_hooks, acme_credential, &cert_reloaders},
+             host.tor_service ? &*host.tor_service : nullptr, group_hooks, acme_credential, &cert_reloaders,
+             &dns_generation, shared_io},
             run_args.config_path, input, std::move(requested), reload_source, staged_secrets, reload_unavailable,
             traffic_stats || control.active() || http_control.active() || need_interrupt_traffic,
             provider_sync_trigger || proxy_providers.has_providers() || (staged_providers && staged_providers->has_providers()),
             control.active() || http_control.active(), route_outbound_names, route_mode, selector_state, udp);
-        if (res && reload_config) {
-            cli::sync_vpn_dns_endpoints(*reload_config);
-            if (auto ov = openvpn_servers.reload(*reload_config, &logs, secrets_changed); !ov)
-                return std::unexpected(std::move(ov.error()));
-        }
-        if (res) outbound_secrets_id = std::move(staged_secrets);
+        if (!res) { openvpn_servers.rollback_reload(std::move(*staged_ovpn)); return res; }
+        openvpn_servers.commit_reload(std::move(*staged_ovpn));
+        outbound_secrets_id = std::move(staged_secrets);
         return res;
     };
     auto select=[&](config::Config const& candidate,std::string_view group,std::string_view member,bool persist)
@@ -421,8 +418,11 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                 [&](control_api::SnapshotFields fields, std::optional<std::uint64_t> cid) {
                     auto snapshot = network ? network->get() : nullptr;
                     auto comp = control_api::has_field(fields, control_api::SnapshotFields::meta) ? std::optional(sync_health()) : std::nullopt;
+                    auto ep_health = control_api::has_field(fields, control_api::SnapshotFields::endpoints)
+                        ? std::optional(capture_endpoint_runtime_health(masque, tun, &openvpn_servers)) : std::nullopt;
                     return build_control_api_snapshot(listeners, reload_config, workers, route_outbound_names, snapshot.get(),
-                        group_health ? &*group_health : nullptr, control_operations, control, &route_mode, fields, cid, listener_reload.retired_tcp, host.reclaimed_traffic(), comp, &openvpn_servers);
+                        group_health ? &*group_health : nullptr, control_operations, control, &route_mode, fields, cid, listener_reload.retired_tcp,
+                        host.reclaimed_traffic(), comp, &openvpn_servers, ep_health ? &*ep_health : nullptr);
                 },
                 [&](std::span<std::string_view const> args) { return manage(cli::ControlRole::administrator, args, true); });
         }
@@ -487,7 +487,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     if (network) network->stop();
     failed|=!hy2.healthy() || !masque.healthy() || !tuic.healthy() || !tun.healthy() || !openvpn_servers.healthy() || host.udp_undrained();
     auto status=report_exit(logs,failed,udp_failed || host.udp_undrained(),listener_reload.listener_generation,listeners,masque,hy2,tuic,tun);
-    host.retain_undrained_if_needed(dns_generation, shared_io);
+    host.retain_undrained_if_needed();
     logs.shutdown();
     return status;
 }

@@ -14,6 +14,8 @@ namespace cli::cert_provider_detail {
         std::vector<std::string> domains;
     };
     auto make_credential_erased() -> std::shared_ptr<void>;
+    auto validate_credential_pem(std::string_view cert_pem, std::string_view key_pem)
+        -> std::expected<void, std::string>;
     auto update_credential_pem(std::shared_ptr<void> const&, std::string_view cert_pem, std::string_view key_pem)
         -> std::expected<std::uint64_t, std::string>;
     auto credential_generation(std::shared_ptr<void> const&) noexcept -> std::uint64_t;

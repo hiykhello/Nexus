@@ -41,6 +41,20 @@ namespace cli {
         return {};
     }
 
+    struct OpenVpnServerRuntime::StagedReload::Impl {};
+    OpenVpnServerRuntime::StagedReload::StagedReload() = default;
+    OpenVpnServerRuntime::StagedReload::~StagedReload() = default;
+    OpenVpnServerRuntime::StagedReload::StagedReload(StagedReload&&) noexcept = default;
+    auto OpenVpnServerRuntime::StagedReload::operator=(StagedReload&&) noexcept -> StagedReload& = default;
+
+    auto OpenVpnServerRuntime::prepare_reload(config::Config const& cfg, logging::Runtime const* logs, bool)
+        -> std::expected<StagedReload, std::string> {
+        if (auto ok = configure_all(cfg, logs); !ok) return std::unexpected(std::move(ok.error()));
+        return StagedReload{};
+    }
+    auto OpenVpnServerRuntime::commit_reload(StagedReload&&) noexcept -> void {}
+    auto OpenVpnServerRuntime::rollback_reload(StagedReload&&) noexcept -> void {}
+
     auto OpenVpnServerRuntime::reload(config::Config const& cfg, logging::Runtime const* logs, bool)
         -> std::expected<void, std::string> {
         return configure_all(cfg, logs);
@@ -48,6 +62,7 @@ namespace cli {
 
     auto OpenVpnServerRuntime::endpoint_count() const noexcept -> std::size_t { return 0; }
     auto OpenVpnServerRuntime::bound_port(std::size_t) const noexcept -> std::uint16_t { return 0; }
+    auto OpenVpnServerRuntime::endpoint_healthy(std::size_t) const noexcept -> bool { return false; }
     auto OpenVpnServerRuntime::stats(std::size_t) const -> OpenVpnServerRuntimeStats { return {}; }
     auto OpenVpnServerRuntime::inject_ip_packet(std::size_t, std::span<std::uint8_t const>) -> bool { return false; }
     auto OpenVpnServerRuntime::healthy() const noexcept -> bool { return true; }

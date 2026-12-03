@@ -20,6 +20,7 @@ export namespace relay {
         std::optional<std::size_t> resolver;
         std::shared_ptr<dns::detail::ProtectedQuery const> protection{};
         bool proxy_detour=false;
+        bool synthetic_placeholder=false;
         std::string name{};
         std::vector<std::string> search_domains{};
     };
@@ -91,7 +92,7 @@ export namespace relay {
             if (need_addrs) {
                 server_count = 0;
                 for (auto const& srv : routing.servers) {
-                    if (!srv.port || !srv.host.empty()) continue;
+                    if (srv.synthetic_placeholder || !srv.port || !srv.host.empty()) continue;
                     rules::ProgramAddress pa{};
                     pa.size = srv.ipv6 ? std::uint8_t{16} : std::uint8_t{4};
                     std::copy_n(srv.address.begin(), pa.size, pa.bytes.begin());
@@ -169,6 +170,34 @@ export namespace relay {
     inline auto DnsRouting::populate_match_input(rules::RouteProgram const& program, rules::MatchInput& input,
         StackDnsContextScratch& scratch, dns::LocalConfig const* local) const noexcept -> void {
         scratch.populate_route_if_needed(program, input, this, local);
+    }
+
+    namespace dns_outbounds_selector_detail {
+        struct Active {
+            void const* outbounds = nullptr;
+            bool require_exact = false;
+        };
+        inline auto current() noexcept -> Active& {
+            thread_local Active state{};
+            return state;
+        }
+    }
+
+    class ScopedDnsOutboundsSelector {
+        dns_outbounds_selector_detail::Active prev_;
+    public:
+        explicit ScopedDnsOutboundsSelector(void const* outbounds, bool require_exact = true) noexcept
+            : prev_(dns_outbounds_selector_detail::current()) {
+            dns_outbounds_selector_detail::current() = {outbounds, require_exact};
+        }
+        ~ScopedDnsOutboundsSelector() { dns_outbounds_selector_detail::current() = prev_; }
+        ScopedDnsOutboundsSelector(ScopedDnsOutboundsSelector const&) = delete;
+        auto operator=(ScopedDnsOutboundsSelector const&) -> ScopedDnsOutboundsSelector& = delete;
+    };
+
+    [[nodiscard]] inline auto active_dns_outbounds_selector() noexcept -> std::pair<void const*, bool> {
+        auto const& cur = dns_outbounds_selector_detail::current();
+        return {cur.outbounds, cur.require_exact};
     }
 
     namespace dns_failure_hook_detail {

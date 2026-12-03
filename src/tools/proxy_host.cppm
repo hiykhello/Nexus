@@ -39,7 +39,8 @@ export namespace cli::run_detail {
 
     inline auto init_endpoint_server(config::Config const& cfg, std::span<cli::DnsProtection const> dns_transports,
         relay::SharedOutboundsHandle const& shared_outbounds, std::shared_ptr<::platform::network::Monitor> const& network,
-        std::shared_ptr<relay::GroupRuntimeHooks> const& group_hooks) -> std::expected<std::shared_ptr<relay::Server>, std::string> {
+        std::shared_ptr<relay::GroupRuntimeHooks> const& group_hooks, std::uint64_t config_generation = 0)
+        -> std::expected<std::shared_ptr<relay::Server>, std::string> {
         bool needed = std::ranges::any_of(cfg.endpoints, [](auto const& ep) {
             return ep.kind == config::EndpointKind::masque_server ||
                    (ep.kind == config::EndpointKind::masque_client && ep.is_system());
@@ -50,7 +51,7 @@ export namespace cli::run_detail {
         auto srv = std::shared_ptr<relay::Server>(std::move(*created));
         if (network) srv->set_network_monitor(network);
         if (group_hooks) srv->set_group_hooks(group_hooks);
-        if (auto ok = cli::configure_outbounds(*srv, cfg, dns_transports, shared_outbounds); !ok)
+        if (auto ok = cli::configure_outbounds(*srv, cfg, dns_transports, shared_outbounds, config_generation); !ok)
             return std::unexpected("endpoint routing configuration failed: " + ok.error());
         return srv;
     }
@@ -182,21 +183,11 @@ export namespace cli::run_detail {
             retired.clear();
         }
 
-        auto retain_undrained_if_needed(std::unique_ptr<relay::SharedDnsGeneration>& dns_gen,
-            std::unique_ptr<corosio::io_context>& shared_io_owner) noexcept -> void {
+        auto retain_undrained_if_needed() noexcept -> void {
             if (!udp || !udp_undrained()) return;
             if (udp->stop()) { udp_drain_incomplete = false; return; }
             udp_drain_incomplete = true;
-            std::vector<std::unique_ptr<relay::Server>> owners;
-            try { owners.reserve(listeners.size()); } catch (...) {}
-            for (auto& l : listeners) {
-                if (!l.server) continue;
-                l.server->set_detour_target(nullptr);
-                try { owners.push_back(std::move(l.server)); } catch (...) { (void)l.server.release(); }
-            }
-            udp->retain_borrowed_owners(std::move(dns_gen),
-                udp->uses_shared_context() ? std::move(shared_io_owner) : std::unique_ptr<corosio::io_context>{},
-                std::move(owners));
+            for (auto& l : listeners) if (l.server) l.server->set_detour_target(nullptr);
         }
 
     private:

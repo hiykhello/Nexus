@@ -242,7 +242,7 @@ namespace cli {
         }
     }
 
-    auto prepare_extra_dns_transport(config::DnsServer const& server, std::optional<std::size_t> endpoint_outbound)
+    auto prepare_extra_dns_transport(config::DnsServer const& server, EndpointDnsBinding binding)
         -> std::expected<dns::detail::ProtectedQuery, std::string> {
         switch (server.kind) {
         case config::DnsServerKind::hosts: return prepare_hosts_transport(server);
@@ -251,17 +251,19 @@ namespace cli {
         case config::DnsServerKind::tailscale:
         case config::DnsServerKind::openvpn:
         case config::DnsServerKind::openconnect:
-            return prepare_endpoint_dns_transport(server, endpoint_outbound);
+            return prepare_endpoint_dns_transport(server, std::move(binding));
         case config::DnsServerKind::standard:
             return std::unexpected("invalid extra DNS server kind");
         }
         std::unreachable();
     }
 
-    auto prepare_proxy_plain_dns(bool tcp, std::size_t outbound, dns::detail::TransportSnapshotRef snapshot)
+    auto prepare_proxy_plain_dns(bool tcp, std::size_t outbound, dns::detail::TransportSnapshotRef snapshot,
+        std::weak_ptr<relay::SharedOutbounds const> outbounds_weak, bool require_outbounds)
         -> std::expected<dns::detail::ProtectedQuery, std::string> {
         return dns::detail::ProtectedQuery{
-            [tcp, outbound, snapshot = std::move(snapshot)](corosio::io_context& context, corosio::endpoint endpoint,
+            [tcp, outbound, snapshot = std::move(snapshot), outbounds_weak = std::move(outbounds_weak),
+             require_outbounds](corosio::io_context& context, corosio::endpoint endpoint,
                 dns::QueryMessage const& query, std::uint16_t id, std::chrono::steady_clock::time_point deadline,
                 dns::InputBudget& budget, std::stop_token stop)
                 -> capy::task<std::expected<dns::Response, dns::detail::UdpError>> {
@@ -270,7 +272,15 @@ namespace cli {
                 if (std::chrono::steady_clock::now() >= deadline) co_return std::unexpected(Error::timeout);
                 auto transport = snapshot ? snapshot->lock() : nullptr;
                 if (snapshot && !transport) co_return std::unexpected(Error::transport);
-                auto* server = relay::Server::from_context(context);
+                relay::Server* server = nullptr;
+                if (require_outbounds) {
+                    auto pinned = outbounds_weak.lock();
+                    if (!pinned) co_return std::unexpected(Error::transport);
+                    relay::ScopedDnsOutboundsSelector select(pinned.get(), true);
+                    server = relay::Server::from_context(context);
+                } else {
+                    server = relay::Server::from_context(context);
+                }
                 if (!server) co_return std::unexpected(Error::transport);
                 auto lease = server->acquire_session();
                 if (!lease) co_return std::unexpected(Error::budget_exhausted);
@@ -373,6 +383,7 @@ namespace cli {
 
                 net::DatagramDecoder decoder(pt.framing, target);
                 std::array<std::uint8_t, 8192> buf{};
+                std::size_t attempts = 0;
                 for (;;) {
                     auto [rd_to, rd_res] = co_await await_with_deadline(tunnel->read(buf), deadline, cancel_all);
                     if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
@@ -383,8 +394,13 @@ namespace cli {
                         auto feed = decoder.feed(span);
                         span = span.subspan(feed.consumed);
                         if (feed.status == net::DatagramStatus::accepted) {
+                            if (++attempts > 64) co_return std::unexpected(Error::response_limit);
                             auto dg = decoder.packet();
                             if (dg) {
+                                if (!pt.framing.connected && !endpoint_dns_wire::same_responder(dg->destination, target)) {
+                                    (void)decoder.consume();
+                                    continue;
+                                }
                                 std::optional<dns::InputBudget::Lease> budget_lease;
                                 if (&budget != &dns::default_upstream_receive_budget()) {
                                     budget_lease = budget.acquire(dg->payload.size());
@@ -394,6 +410,7 @@ namespace cli {
                                 auto parsed = dns::parse_owned_response(std::move(wire), id, query.question);
                                 (void)decoder.consume();
                                 if (parsed) co_return std::move(*parsed);
+                                if (parsed.error() == dns::MessageError::truncated) co_return std::unexpected(Error::truncated);
                             } else (void)decoder.consume();
                         } else if (feed.status != net::DatagramStatus::incomplete) {
                             co_return std::unexpected(Error::protocol);

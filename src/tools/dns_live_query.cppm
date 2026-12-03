@@ -7,6 +7,7 @@ import corosio;
 import config;
 import cli.dns_transports;
 import cli.outbounds;
+import cli.tailscale_outbound;
 import dns.corosio_resolver;
 import dns.message;
 import dns.message_program;
@@ -248,6 +249,8 @@ export namespace cli {
             std::size_t server_idx = 0;
             bool force_server = false;
             std::uint32_t timeout_ms = 5000;
+            relay::SharedOutboundsHandle active_outbounds{};
+            std::uint64_t config_generation = 0;
             LiveDnsCompletion finish;
         };
 
@@ -281,19 +284,23 @@ export namespace cli {
         }
 
         static auto run_standalone(config::Config cfg, std::string name, std::uint16_t qtype,
-            std::size_t server_idx, bool force_server, std::uint32_t timeout_ms, std::stop_token stop)
+            std::size_t server_idx, bool force_server, std::uint32_t timeout_ms, std::stop_token stop,
+            relay::SharedOutboundsHandle active_outbounds, std::uint64_t config_generation)
             -> std::expected<std::string, std::string> {
             if (stop.stop_requested()) return std::unexpected("dns-canceled");
             if (!cfg.dns || cfg.dns->servers.empty()) return std::unexpected("dns-unavailable");
-            auto transports = prepare_dns_transports(cfg);
+            auto transports = prepare_dns_transports(cfg, {}, active_outbounds, config_generation);
             if (!transports) return std::unexpected("dns-unavailable");
             std::unique_ptr<relay::Server> routes;
             std::optional<corosio::io_context> local_io;
             if (uses_proxy_dns(cfg.dns)) {
                 auto created = relay::Server::create();
                 if (!created) return std::unexpected("dns-unavailable");
-                if (!configure_outbounds(**created, cfg, *transports)) return std::unexpected("dns-unavailable");
-                if (!(*created)->prepare_routing(1) || !(*created)->activate_context()) return std::unexpected("dns-unavailable");
+                auto ok = active_outbounds ? configure_outbounds(**created, cfg, *transports, active_outbounds, config_generation) : [&] {
+                    cli::tailscale_outbound::ScopedRegistryBypass bypass;
+                    return configure_outbounds(**created, cfg, *transports, config_generation);
+                }();
+                if (!ok || !(*created)->prepare_routing(1) || !(*created)->activate_context()) return std::unexpected("dns-unavailable");
                 routes = std::move(*created);
             } else { local_io.emplace(); }
             auto& io = routes ? routes->executor_context() : *local_io;
@@ -318,7 +325,7 @@ export namespace cli {
             auto t0 = Clock::now();
             auto deadline = t0 + std::chrono::milliseconds(timeout_ms);
             std::expected<dns::Bytes, dns::detail::ResolveError> result = std::unexpected(dns::detail::ResolveError::state);
-            auto active_ctx = collect_active_dns_context(*cfg.dns);
+            auto active_ctx = collect_active_dns_context(*cfg.dns, config_generation);
             policy::DnsContext dns_ctx{};
             if (!active_ctx.server_addresses.empty()) dns_ctx.dns_server_addresses = active_ctx.server_addresses;
             if (!active_ctx.search_domains.empty()) dns_ctx.dns_search_domains = active_ctx.search_domains;
@@ -350,7 +357,7 @@ export namespace cli {
                 }
                 try {
                     job.finish(run_standalone(std::move(job.cfg), std::move(job.name), job.qtype,
-                        job.server_idx, job.force_server, job.timeout_ms, stop));
+                        job.server_idx, job.force_server, job.timeout_ms, stop, std::move(job.active_outbounds), job.config_generation));
                 } catch (...) { job.finish(std::unexpected("dns-query-failed")); }
             }
         }
@@ -400,7 +407,8 @@ export namespace cli {
         }
 
         auto enqueue(std::optional<config::Config> const& running, std::string name, std::uint16_t qtype,
-            std::string server, std::uint32_t timeout_ms = 5000) -> std::expected<std::string, std::string> {
+            std::string server, std::uint32_t timeout_ms = 5000,
+            relay::SharedOutboundsHandle active_outbounds = {}, std::uint64_t config_generation = 0) -> std::expected<std::string, std::string> {
             if (name.ends_with('.')) name.pop_back();
             if (!running || !running->dns || running->dns->servers.empty())
                 return std::unexpected("dns-unavailable");
@@ -457,7 +465,7 @@ export namespace cli {
                 if (!stopping_) {
                     if (!standalone_worker_.joinable()) standalone_worker_ = std::thread([this] { standalone_loop(); });
                     standalone_queue_.push_back(StandaloneJob{std::move(cfg_copy), std::move(name), qtype,
-                        server_idx, force_server, timeout_ms, std::move(finish)});
+                        server_idx, force_server, timeout_ms, std::move(active_outbounds), config_generation, std::move(finish)});
                     worker_cv_.notify_one();
                     queued = true;
                 }

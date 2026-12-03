@@ -90,6 +90,15 @@ export namespace cli::tailscale_outbound {
 
     [[nodiscard]] auto dns_metadata(std::string_view endpoint_tag) -> DnsMetadata;
     [[nodiscard]] auto all_dns_metadata() -> DnsMetadata;
+    [[nodiscard]] auto dns_metadata_epoch() noexcept -> std::uint64_t;
+
+    struct EndpointStatus {
+        bool registered = false;
+        bool control_connected = false;
+        std::uint16_t home_derp = 0;
+    };
+    [[nodiscard]] auto endpoint_status(std::string_view endpoint_tag) noexcept -> EndpointStatus;
+    [[nodiscard]] auto endpoint_generation(std::string_view endpoint_tag) noexcept -> std::uint64_t;
 
     class ScopedRegistryStaging {
         struct Impl;
@@ -99,7 +108,19 @@ export namespace cli::tailscale_outbound {
         ~ScopedRegistryStaging();
         ScopedRegistryStaging(ScopedRegistryStaging const&) = delete;
         auto operator=(ScopedRegistryStaging const&) -> ScopedRegistryStaging& = delete;
+        [[nodiscard]] auto prepare_commit() -> std::expected<void, std::string>;
+        auto commit_prepared() noexcept -> void;
         auto commit() -> void;
+    };
+
+    class ScopedRegistryBypass {
+        struct Impl;
+        std::unique_ptr<Impl> impl_;
+    public:
+        ScopedRegistryBypass() noexcept;
+        ~ScopedRegistryBypass();
+        ScopedRegistryBypass(ScopedRegistryBypass const&) = delete;
+        auto operator=(ScopedRegistryBypass const&) -> ScopedRegistryBypass& = delete;
     };
 
     [[nodiscard]] auto cert_state_dir(std::string_view endpoint_tag) -> std::string;
@@ -107,6 +128,9 @@ export namespace cli::tailscale_outbound {
     [[nodiscard]] auto cert_get(std::string_view endpoint_tag, std::string_view sni,
                                 std::int64_t now_epoch, std::int64_t min_validity_s = 0) -> std::optional<CertPem>;
     [[nodiscard]] auto cert_store(std::string_view endpoint_tag, std::string_view domain, CertPem cert)
+        -> std::expected<void, std::string>;
+    [[nodiscard]] auto cert_store_for_generation(std::string_view endpoint_tag, std::uint64_t expected_generation,
+                                                 std::string_view domain, CertPem cert)
         -> std::expected<void, std::string>;
     auto cert_set_dns_txt(std::string_view endpoint_tag, std::string_view domain, std::string_view txt_value,
                           std::chrono::steady_clock::time_point deadline,

@@ -2,6 +2,7 @@
 export module cli.proxy_control_operations;
 import std;
 import config;
+import platform.socket_options;
 
 export namespace cli::run_detail {
     inline auto control_number(std::string_view text) noexcept -> std::optional<std::uint64_t> {
@@ -38,6 +39,118 @@ export namespace cli::run_detail {
         return err.contains("requires restart") || err.contains("require restart") ||
             err == "configured inbound has an independent packet routing context" ||
             err == "no traffic rule files configured";
+    }
+
+    inline auto masque_endpoints_reload_compatible(config::Config const& running, config::Config const& candidate) noexcept -> bool {
+        auto same_l3 = [](config::EndpointL3Options const& a, config::EndpointL3Options const& b) noexcept {
+            return a.system == b.system && a.interface_name == b.interface_name && a.mtu == b.mtu &&
+                a.udp_mapping == b.udp_mapping && a.udp_filtering == b.udp_filtering &&
+                a.udp_nat_max == b.udp_nat_max && a.udp_timeout_ms == b.udp_timeout_ms &&
+                a.on_demand == b.on_demand && a.idle_timeout_s == b.idle_timeout_s;
+        };
+        auto same_tcp_opts = [](auto const& a, auto const& b) noexcept -> bool { return a == b; };
+        auto is_masque_ep = [](config::NamedEndpoint const& ep) noexcept {
+            return ep.kind == config::EndpointKind::masque_server || (ep.kind == config::EndpointKind::masque_client && ep.is_system());
+        };
+        std::vector<config::NamedEndpoint const*> r_ep, c_ep;
+        for (auto const& ep : running.endpoints) if (is_masque_ep(ep)) r_ep.push_back(&ep);
+        for (auto const& ep : candidate.endpoints) if (is_masque_ep(ep)) c_ep.push_back(&ep);
+        if (r_ep.size() != c_ep.size()) return false;
+        if (r_ep.empty()) return true;
+        bool has_sys_client = false;
+        for (std::size_t i = 0; i < r_ep.size(); ++i) {
+            if (r_ep[i]->name != c_ep[i]->name || r_ep[i]->kind != c_ep[i]->kind) return false;
+            if (r_ep[i]->kind == config::EndpointKind::masque_server) {
+                auto const& a = std::get<config::MasqueServerEndpoint>(r_ep[i]->config);
+                auto const& b = std::get<config::MasqueServerEndpoint>(c_ep[i]->config);
+                if (!same_l3(a.l3, b.l3) || a.listen_host != b.listen_host || a.listen_address != b.listen_address ||
+                    a.listen_ipv6 != b.listen_ipv6 || a.listen_port != b.listen_port || a.certificate_file != b.certificate_file ||
+                    a.private_key_file != b.private_key_file || a.certificate_provider != b.certificate_provider ||
+                    a.ech_key_file != b.ech_key_file || a.alpn != b.alpn || a.cert_hot_reload != b.cert_hot_reload ||
+                    a.versions != b.versions || a.path != b.path || a.authority != b.authority || a.bearer_file != b.bearer_file ||
+                    a.basic_username != b.basic_username || a.basic_password_file != b.basic_password_file ||
+                    a.addresses != b.addresses || a.client_addresses != b.client_addresses || a.advertise_routes != b.advertise_routes ||
+                    a.allow_ips != b.allow_ips || a.native_bytes != b.native_bytes) return false;
+            } else {
+                has_sys_client = true;
+                auto const& a = std::get<config::MasqueClientEndpoint>(r_ep[i]->config);
+                auto const& b = std::get<config::MasqueClientEndpoint>(c_ep[i]->config);
+                if (!same_l3(a.l3, b.l3) || a.host != b.host || a.port != b.port || a.authority != b.authority ||
+                    a.server_name != b.server_name || a.ca_file != b.ca_file || a.certificate_sha256 != b.certificate_sha256 ||
+                    a.remote_public_key_spki != b.remote_public_key_spki || a.key_exchange != b.key_exchange || a.fingerprint != b.fingerprint ||
+                    a.version != b.version || a.disable_version_fallback != b.disable_version_fallback || a.path != b.path ||
+                    a.protocol != b.protocol || a.headers != b.headers || a.bearer_file != b.bearer_file ||
+                    a.basic_username != b.basic_username || a.basic_password_file != b.basic_password_file ||
+                    a.local_v4 != b.local_v4 || a.local_v6 != b.local_v6 || a.local_addresses != b.local_addresses ||
+                    a.advertise_routes != b.advertise_routes || a.handshake_timeout_ms != b.handshake_timeout_ms ||
+                    a.idle_timeout_ms != b.idle_timeout_ms || a.connect_timeout_ms != b.connect_timeout_ms || a.native_bytes != b.native_bytes ||
+                    a.bootstrap_resolver != b.bootstrap_resolver || a.bootstrap_index != b.bootstrap_index || a.detour != b.detour ||
+                    a.detour_index != b.detour_index || !same_tcp_opts(a.tcp_options, b.tcp_options) || a.alpn != b.alpn ||
+                    a.ech.dns != b.ech.dns || a.ech.config_file != b.ech.config_file || a.ech.query_server_name != b.ech.query_server_name) return false;
+            }
+        }
+        if (!has_sys_client) return true;
+        if (running.direct_connect_timeout_ms != candidate.direct_connect_timeout_ms || !same_tcp_opts(running.direct_tcp_options, candidate.direct_tcp_options)) return false;
+        auto same_hop = [&](std::size_t idx, std::optional<std::size_t>& next_detour) noexcept -> bool {
+            std::size_t rb = 2, cb = 2;
+            auto chk = [&](auto const& rl, auto const& cl, auto cmp, auto get_det) noexcept -> int {
+                bool ir = idx >= rb && idx < rb + rl.size(), ic = idx >= cb && idx < cb + cl.size();
+                if (!ir && !ic) { rb += rl.size(); cb += cl.size(); return 0; }
+                if (!ir || !ic) return -1;
+                auto const& a = rl[idx - rb]; auto const& b = cl[idx - cb];
+                if (a.name != b.name || !cmp(a.config, b.config)) return -1;
+                next_detour = get_det(a.config); return 1;
+            };
+            auto cbase = [&](auto const& a, auto const& b) noexcept {
+                return a.host == b.host && a.port == b.port && a.detour == b.detour && a.detour_index == b.detour_index &&
+                    a.bootstrap_index == b.bootstrap_index && a.connect_timeout_ms == b.connect_timeout_ms && same_tcp_opts(a.tcp_options, b.tcp_options);
+            };
+            auto cconn = [&](auto const& a, auto const& b) noexcept {
+                return cbase(a.connection, b.connection) && a.connection.server_name == b.connection.server_name &&
+                    a.connection.ca_file == b.connection.ca_file && a.connection.password_file == b.connection.password_file;
+            };
+            int r = 0;
+            if ((r = chk(running.vless_outbounds, candidate.vless_outbounds, [&](auto const& a, auto const& b) noexcept { return cbase(a, b) && a.uuid_file == b.uuid_file && a.server_name == b.server_name && a.ca_file == b.ca_file && a.vision == b.vision; }, [](auto const& x) { return x.detour_index; })) != 0) return r > 0;
+            if ((r = chk(running.shadowsocks_outbounds, candidate.shadowsocks_outbounds, [&](auto const& a, auto const& b) noexcept { return cbase(a, b) && a.method == b.method && a.key_file == b.key_file && a.identity_key_files == b.identity_key_files && a.udp_over_tcp == b.udp_over_tcp && a.udp_native == b.udp_native; }, [](auto const& x) { return x.detour_index; })) != 0) return r > 0;
+            if ((r = chk(running.trojan_outbounds, candidate.trojan_outbounds, [&](auto const& a, auto const& b) noexcept { return cbase(a, b) && a.password_file == b.password_file && a.server_name == b.server_name && a.ca_file == b.ca_file; }, [](auto const& x) { return x.detour_index; })) != 0) return r > 0;
+            if ((r = chk(running.anytls_outbounds, candidate.anytls_outbounds, cconn, [](auto const& x) { return x.connection.detour_index; })) != 0) return r > 0;
+            if ((r = chk(running.hysteria2_outbounds, candidate.hysteria2_outbounds, cconn, [](auto const& x) { return x.connection.detour_index; })) != 0) return r > 0;
+            if ((r = chk(running.snell_outbounds, candidate.snell_outbounds, [&](auto const& a, auto const& b) noexcept { return cbase(a, b) && a.psk_file == b.psk_file && a.version == b.version && a.user_file == b.user_file; }, [](auto const& x) { return x.detour_index; })) != 0) return r > 0;
+            if ((r = chk(running.shadowtls_outbounds, candidate.shadowtls_outbounds, cconn, [](auto const& x) { return x.connection.detour_index; })) != 0) return r > 0;
+            if ((r = chk(running.tuic_outbounds, candidate.tuic_outbounds, [&](auto const& a, auto const& b) noexcept { return cbase(a, b) && a.uuid_file == b.uuid_file && a.password_file == b.password_file && a.server_name == b.server_name && a.ca_file == b.ca_file; }, [](auto const& x) { return x.detour_index; })) != 0) return r > 0;
+            if ((r = chk(running.masque_outbounds, candidate.masque_outbounds, [&](auto const& a, auto const& b) noexcept { return cbase(a, b) && a.authority == b.authority && a.bearer_file == b.bearer_file && a.server_name == b.server_name && a.ca_file == b.ca_file; }, [](auto const& x) { return x.detour_index; })) != 0) return r > 0;
+            if ((r = chk(running.ssh_outbounds, candidate.ssh_outbounds, [&](auto const& a, auto const& b) noexcept { return cbase(a, b) && a.user == b.user && a.password_file == b.password_file && a.private_key_file == b.private_key_file; }, [](auto const& x) { return x.detour_index; })) != 0) return r > 0;
+            if ((r = chk(running.naive_outbounds, candidate.naive_outbounds, [&](auto const& a, auto const& b) noexcept { return cbase(a, b) && a.username == b.username && a.password_file == b.password_file && a.server_name == b.server_name && a.ca_file == b.ca_file; }, [](auto const& x) { return x.detour_index; })) != 0) return r > 0;
+            if ((r = chk(running.tcp_proxy_outbounds, candidate.tcp_proxy_outbounds, [&](auto const& a, auto const& b) noexcept { return cbase(a, b) && a.protocol == b.protocol && a.username == b.username && a.password_file == b.password_file; }, [](auto const& x) { return x.detour_index; })) != 0) return r > 0;
+            auto find_ep = [&](config::Config const& cfg, std::size_t base) -> config::NamedEndpoint const* {
+                for (auto const& ep : cfg.endpoints) { if (!ep.is_routable()) continue; if (base == idx) return &ep; ++base; }
+                return nullptr;
+            };
+            auto const *re = find_ep(running, rb), *ce = find_ep(candidate, cb);
+            if (!re || !ce || re->name != ce->name || re->kind != ce->kind || re->detour_index() != ce->detour_index()) return false;
+            next_detour = re->detour_index();
+            if (re->kind == config::EndpointKind::openvpn_client) {
+                auto const &a = std::get<config::OpenVpnClientEndpoint>(re->config), &b = std::get<config::OpenVpnClientEndpoint>(ce->config);
+                return same_l3(a.l3, b.l3) && a.host == b.host && a.port == b.port && a.transport == b.transport && a.server_name == b.server_name && a.ca_file == b.ca_file && a.username == b.username && a.password_file == b.password_file && a.static_key_file == b.static_key_file && a.client_cert_file == b.client_cert_file && a.client_key_file == b.client_key_file;
+            }
+            if (re->kind == config::EndpointKind::openconnect) {
+                auto const &a = std::get<config::OpenConnectEndpoint>(re->config), &b = std::get<config::OpenConnectEndpoint>(ce->config);
+                return same_l3(a.l3, b.l3) && a.host == b.host && a.port == b.port && a.server_name == b.server_name && a.ca_file == b.ca_file && a.username == b.username && a.password_file == b.password_file && a.cookie_file == b.cookie_file && a.client_cert_file == b.client_cert_file && a.client_key_file == b.client_key_file && a.dtls == b.dtls && a.dtls_fallback == b.dtls_fallback;
+            }
+            return false;
+        };
+        for (auto const* ep : r_ep) {
+            if (ep->kind != config::EndpointKind::masque_client) continue;
+            auto const& m = std::get<config::MasqueClientEndpoint>(ep->config);
+            if (!m.detour_index || *m.detour_index < 2) continue;
+            for (std::size_t cur = *m.detour_index, depth = 0; depth < 16; ++depth) {
+                std::optional<std::size_t> next_det;
+                if (!same_hop(cur, next_det)) return false;
+                if (!next_det || *next_det < 2) break;
+                cur = *next_det;
+            }
+        }
+        return true;
     }
 
     inline auto classify_reload_restart_reasons(
@@ -115,6 +228,7 @@ export namespace cli::run_detail {
         if (!same_state(running.state, candidate.state)) add("state");
         if (!same_ntp(running.ntp, candidate.ntp)) add("ntp");
         if (running.services != candidate.services) add("services");
+        if (!masque_endpoints_reload_compatible(running, candidate)) add("masque-endpoints");
         if (running.direct_network != candidate.direct_network) add("direct-network");
         if (running.shutdown_grace_ms != candidate.shutdown_grace_ms ||
             running.sessions_per_listener != candidate.sessions_per_listener ||

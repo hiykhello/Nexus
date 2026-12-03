@@ -8,7 +8,9 @@
 
 import std;
 import cli.dns_live_query;
+import cli.dns_message_runtime;
 import cli.proxy_http_control;
+import cli.proxy_listener;
 import cli.proxy_providers;
 import cli.stun_rfc5780;
 import cli.tools_fetch;
@@ -18,8 +20,10 @@ import control_api.http_extra_routes;
 import control_api.types;
 import dns.fakeip;
 import dns.message;
+import logging.cli;
 import platform.unique_fd;
 import provider;
+#include "control_r2_b2_tests.hpp"
 
 namespace {
     auto test_rules_endpoint() -> void {
@@ -483,6 +487,7 @@ int main() {
     test_stun_rfc5780_codec_and_classifier();
     test_live_dns_hub_raii_gate_and_eviction();
     test_cm1_endpoints_outbounds_health_and_ch2_provider_guard();
+    control_r2_b2_detail::run_control_r2_b2_tests();
     std::cout << "control_cli_cors_stun_unit: all tests passed\n";
     return 0;
 }

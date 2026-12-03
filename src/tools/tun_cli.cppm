@@ -36,6 +36,8 @@ export namespace cli::tun_enabled {
         auto start(std::size_t, relay::Server&) -> std::expected<std::string, std::string>;
         auto start_endpoints(std::shared_ptr<relay::Server>) -> std::expected<std::vector<std::string>, std::string>;
         [[nodiscard]] auto has_endpoints() const noexcept -> bool { return !endpoint_tuns_.empty(); }
+        [[nodiscard]] auto endpoint_count() const noexcept -> std::size_t { return endpoint_tuns_.size(); }
+        [[nodiscard]] auto endpoint_healthy(std::size_t idx) const noexcept -> bool;
         [[nodiscard]] auto queue_outbound_probe(std::size_t,std::shared_ptr<relay::OutboundProbe>) -> bool;
         auto healthy() const noexcept -> bool;
         auto owns_host_dns() const noexcept -> bool {

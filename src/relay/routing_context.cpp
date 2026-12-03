@@ -314,7 +314,16 @@ namespace relay {
     }
     auto Server::from_context(corosio::io_context& io) noexcept -> Server* {
         auto* context=io.find_service<RoutingContext>();
-        return context && context->server && context->server->running ? context->server : nullptr;
+        if (!context) return nullptr;
+        auto [want, exact] = active_dns_outbounds_selector();
+        if (want || exact) {
+            if (want) {
+                for (auto it = context->routing_servers.rbegin(); it != context->routing_servers.rend(); ++it)
+                    if (*it && (*it)->running && (*it)->shared_outbounds.get() == want) return *it;
+            }
+            if (exact) return nullptr;
+        }
+        return context->server && context->server->running ? context->server : nullptr;
     }
 
     auto Server::activate_context()->std::expected<void,std::error_code> {

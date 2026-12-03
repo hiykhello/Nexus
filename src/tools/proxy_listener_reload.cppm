@@ -21,6 +21,7 @@ import cli.proxy_selector_state;
 import cli.proxy_tun_reload;
 import cli.route_files;
 import cli.tailscale_outbound;
+import cli.vpn_dns_bridge;
 import config;
 import corosio;
 import dns.reverse;
@@ -30,6 +31,7 @@ import platform.network_state;
 import relay;
 import relay.principal_limits;
 import rules;
+import utility;
 
 export namespace cli::run_detail {
     struct ListenerReloadRuntime {
@@ -54,6 +56,8 @@ export namespace cli::run_detail {
         std::shared_ptr<relay::GroupRuntimeHooks> group_hooks{};
         std::shared_ptr<void> acme_credential{};
         cli::CertReloaderHub* cert_reloaders = nullptr;
+        std::shared_ptr<relay::SharedDnsGeneration>* dns_shared = nullptr;
+        std::shared_ptr<corosio::io_context> shared_io_owner{};
     };
 
     inline auto provider_refresh_process_options_match(config::Config const& a, config::Config const& b) noexcept -> bool {
@@ -91,6 +95,7 @@ export namespace cli::run_detail {
         std::shared_ptr<relay::TcpAdmission> tcp_admission;
         relay::PrincipalRegistry principals;
         std::uint64_t listener_generation = 1;
+        std::shared_ptr<relay::SharedDnsGeneration> active_dns_shared;
         std::vector<std::unique_ptr<RetiredTcpGeneration>> retired_tcp;
         std::chrono::milliseconds listener_grace{};
 
@@ -123,15 +128,14 @@ export namespace cli::run_detail {
             (void)provider_refresh;
             auto [listeners, reload_config, dns_generation, dns_messages, route_snapshots, group_route_files,
                 group_health, snell_replay, network, reload_identity, log, reverse_cache, remote_rulesets, runtime_mode,
-                memory_shed, ssmapi_users, shared_io, tor_service, group_hooks, acme_credential, cert_reloaders] = running;
+                memory_shed, ssmapi_users, shared_io, tor_service, group_hooks, acme_credential, cert_reloaders,
+                dns_shared, shared_io_owner] = running;
             auto workers = reload_config->workers;
             if (!precomputed) {
                 auto parsed_ids = config::reload_identities(input);
                 if (!parsed_ids) return std::unexpected(std::move(parsed_ids.error()));
                 precomputed = compact_reload_identities(std::move(*parsed_ids));
-            } else {
-                precomputed = compact_reload_identities(std::move(*precomputed));
-            }
+            } else precomputed = compact_reload_identities(std::move(*precomputed));
             identity = compact_reload_identity(identity);
             auto& key = precomputed->process;
             auto& dns_key = precomputed->dns_policy;
@@ -139,6 +143,8 @@ export namespace cli::run_detail {
             if (!config) return std::unexpected(std::move(config.error()));
             if (!provider_refresh_process_options_match(*config, *reload_config))
                 return std::unexpected("configuration change requires restart");
+            if (!masque_endpoints_reload_compatible(*reload_config, *config))
+                return std::unexpected("MASQUE endpoint change requires restart");
             config->direct_tcp_options.binding.network = reload_config->direct_tcp_options.binding.network;
             if (!reloadable_tcp(*config)) return std::unexpected("listener change requires restart");
             if (automatic_groups || !choices.empty()) {
@@ -148,13 +154,9 @@ export namespace cli::run_detail {
             if (auto ok = validate_client_only_config(*config); !ok) return std::unexpected(std::move(ok.error()));
             std::optional<RuntimeRouteModeController::PreparedSync> staged_mode;
             auto candidate_mode = runtime_mode;
-            if (route_mode) {
-                staged_mode.emplace(route_mode->prepare(*config, true));
-                candidate_mode = staged_mode->next_shared;
-            }
+            if (route_mode) { staged_mode.emplace(route_mode->prepare(*config, true)); candidate_mode = staged_mode->next_shared; }
             bool next_active_groups = std::ranges::any_of(config->selectors, [](auto const& g) {
-                return g.mode == config::OutboundGroupMode::fallback || g.mode == config::OutboundGroupMode::url_test ||
-                    !g.probe.url.empty();
+                return g.mode == config::OutboundGroupMode::fallback || g.mode == config::OutboundGroupMode::url_test || !g.probe.url.empty();
             });
             std::optional<OutboundGroupHealth> candidate_health;
             if (next_active_groups) {
@@ -169,43 +171,40 @@ export namespace cli::run_detail {
                 auto loaded = load_dns_rules(*config->dns, rule_input);
                 if (!loaded) return std::unexpected(std::move(loaded.error()));
             }
-            auto protections = cli::prepare_dns_transports(*config);
-            if (!protections) return std::unexpected(std::move(protections.error()));
             auto files = cli::load_route_files(*config, rule_input);
             if (!files) return std::unexpected(std::move(files.error()));
+            auto next = listener_generation + 1;
+            bool committed = false;
+            utility::scope_exit cleanup_vpn_gen([&]() noexcept { if (!committed) cli::retire_vpn_dns_generation(next); });
+            cli::tailscale_outbound::ScopedRegistryStaging ts_staging;
+            auto shared_outbounds = cli::build_shared_outbounds(*config, {}, tor_service, next);
+            if (!shared_outbounds) return std::unexpected(std::move(shared_outbounds.error()));
+            auto protections = cli::prepare_dns_transports(*config, {}, *shared_outbounds, next);
+            if (!protections) return std::unexpected(std::move(protections.error()));
             TcpGeneration candidate;
             cli::CertReloaderHub candidate_cert_reloaders;
             auto candidate_replay = snell_replay;
             auto candidate_udp = std::make_shared<UdpRuntime>();
             if (ssmapi_users) candidate_udp->set_dynamic_users(ssmapi_users);
-            auto next = listener_generation + 1;
             candidate_udp->stage_admission(udp.get(), next);
-            candidate_udp->resize(config->inbounds.size(), std::ranges::any_of(config->inbounds, [](auto const& entry) {
-                return entry.shadowsocks.has_value();
-            }));
+            candidate_udp->resize(config->inbounds.size(), std::ranges::any_of(config->inbounds, [](auto const& entry) { return entry.shadowsocks.has_value(); }));
             auto has_udp = uses_native_udp(*config);
             auto native_readers = native_udp_dns_readers(*config);
             auto tcp_readers = config->inbounds.size() * workers;
             candidate.listeners.reserve(config->inbounds.size());
             try {
-                candidate.dns = std::make_unique<relay::SharedDnsGeneration>(
+                candidate.dns = std::make_shared<relay::SharedDnsGeneration>(
                     config->inbounds.size() + has_udp, tcp_readers + native_readers,
                     config->dns ? config->dns->optimistic_cache_seconds : 0);
-            } catch (std::out_of_range const& e) {
-                return std::unexpected("DNS shared setup: " + std::string(e.what()));
-            }
+            } catch (std::out_of_range const& e) { return std::unexpected("DNS shared setup: " + std::string(e.what())); }
             if (!has_udp || route_snapshots || uses_dns_groups(config->dns) || !config->selectors.empty() ||
                 (config->dns && (!config->dns->rule_files.empty() || config->dns->fakeip))) {
                 candidate.routes = std::make_shared<relay::RouteSnapshots>();
                 if (route_snapshots) {
                     if (auto prev = route_snapshots->load(std::memory_order_acquire); prev && !prev->empty()) {
                         auto seed = std::make_shared<std::vector<relay::RouteSnapshot>>();
-                        relay::RouteSnapshot s{};
-                        s.generation = prev->front().generation;
-                        if (dns_key == dns_policy_identity) {
-                            s.dns = prev->front().dns;
-                            s.dns_transports = prev->front().dns_transports;
-                        }
+                        relay::RouteSnapshot s{}; s.generation = prev->front().generation;
+                        if (dns_key == dns_policy_identity) { s.dns = prev->front().dns; s.dns_transports = prev->front().dns_transports; }
                         seed->push_back(std::move(s));
                         candidate.routes->store(std::move(seed), std::memory_order_relaxed);
                     }
@@ -215,16 +214,12 @@ export namespace cli::run_detail {
                 (reverse_cache ? reverse_cache : make_reverse_cache()) : std::shared_ptr<dns::ReverseCache>{};
             auto observe_neighbors = std::ranges::any_of(config->inbounds, uses_transparent_metadata);
             auto monitor = network;
-            if (!monitor && observe_neighbors)
-                monitor = std::make_shared<::platform::network::Monitor>(true);
-            cli::tailscale_outbound::ScopedRegistryStaging ts_staging;
-            auto shared_outbounds = cli::build_shared_outbounds(*config, *protections, tor_service);
-            if (!shared_outbounds) return std::unexpected(std::move(shared_outbounds.error()));
+            if (!monitor && observe_neighbors) monitor = std::make_shared<::platform::network::Monitor>(true);
             if ((config->dns && config->dns->listen) || dns_messages.has_listeners()) {
                 candidate.messages = std::make_unique<cli::DnsMessageRuntime>(log);
                 if (config->dns) {
                     auto prepared = candidate.messages->prepare(*config, *protections,
-                        dns_rule_source(candidate.routes), &dns_messages, candidate_reverse, *shared_outbounds);
+                        dns_rule_source(candidate.routes), &dns_messages, candidate_reverse, *shared_outbounds, next);
                     if (!prepared) return std::unexpected("DNS listener: " + prepared.error());
                 }
             }
@@ -241,7 +236,7 @@ export namespace cli::run_detail {
                     candidate_udp->remember(index, key, users);
                 };
                 if (auto result = configure_listener(**server, *config, entry, *protections, *files,
-                        candidate_replay, remember, principals, acme_credential, &candidate_cert_reloaders, &log, *shared_outbounds); !result)
+                        candidate_replay, remember, principals, acme_credential, &candidate_cert_reloaders, &log, *shared_outbounds, next); !result)
                     return std::unexpected("invalid TCP listener " + entry.name + ": " + result.error());
                 if (tor_service) {
                     if (auto added = (*server)->add_tor(*tor_service); !added)
@@ -269,6 +264,7 @@ export namespace cli::run_detail {
                 if (candidate_reverse && !(*server)->set_reverse_cache(candidate_reverse))
                     return std::unexpected("cannot configure reverse DNS cache");
                 auto listener = make_listener(std::move(*server), entry);
+                attach_listener_dns_owner(listener.server, candidate.dns);
                 listener.packet_slots = packet_slots;
                 candidate.listeners.push_back(std::move(listener));
             }
@@ -299,34 +295,25 @@ export namespace cli::run_detail {
                 auto started = candidate.messages->start(false);
                 if (!started) return started;
             }
+            if (has_udp) candidate_udp->attach_borrowed_owners(make_udp_borrowed_owners(shared_io_owner, candidate.dns, candidate.listeners));
             if (auto started = candidate_udp->start(); !started) return started;
             auto retired = std::make_unique<RetiredTcpGeneration>();
+            retired->vpn_dns_generation = listener_generation;
             if (udp->has_listeners()) {
-                retired->poll_udp = [previous = udp] {
-                    previous->poll();
-                    return previous->idle();
-                };
-                retired->finalize_udp = [previous = udp](std::unique_ptr<relay::SharedDnsGeneration>& retired_dns,
-                    std::vector<Listener>& retired_listeners) -> bool {
-                    if (previous->stop()) return true;
-                    std::vector<std::unique_ptr<relay::Server>> owners;
-                    owners.reserve(retired_listeners.size());
-                    for (auto& l : retired_listeners) {
-                        if (l.server) { l.server->set_detour_target(nullptr); owners.push_back(std::move(l.server)); }
-                    }
-                    previous->retain_borrowed_owners(std::move(retired_dns), {}, std::move(owners));
-                    return false;
-                };
+                retired->poll_udp = [previous = udp] { previous->poll(); return previous->idle(); };
+                retired->finalize_udp = [previous = udp]() -> bool { return previous->stop(); };
             }
             retired_tcp.reserve(retired_tcp.size() + 1);
+            if (auto ts_ready = ts_staging.prepare_commit(); !ts_ready) return ts_ready;
             if (stopped.load(std::memory_order_relaxed) || !candidate_udp->healthy() || (candidate.messages && !candidate.messages->healthy()) ||
                 !std::ranges::all_of(candidate.listeners, [](auto const& item) { return item.server->healthy(); }))
                 return std::unexpected("TCP publication canceled");
             if (!tcp_admission->publish(next, [&]() noexcept {
                     auto now = std::chrono::steady_clock::now();
                     for (auto const& listener : candidate.listeners) listener.server->publish_principal_bytes(now);
+                    ts_staging.commit_prepared();
                 })) return std::unexpected("cannot publish TCP listeners");
-            ts_staging.commit();
+            committed = true;
             if (observe_neighbors) monitor->enable_neighbors();
             network = std::move(monitor);
             listener_generation = next;
@@ -336,7 +323,14 @@ export namespace cli::run_detail {
             for (auto& listener : listeners) listener.server->begin_drain();
             clear_listener_detours(listeners);
             retired->listeners.swap(listeners);
-            retired->dns = std::move(dns_generation);
+            if (dns_shared) {
+                retired->dns = std::move(*dns_shared);
+                *dns_shared = std::move(candidate.dns);
+            } else {
+                retired->dns = active_dns_shared ? std::move(active_dns_shared)
+                    : std::shared_ptr<relay::SharedDnsGeneration>(std::move(dns_generation));
+                active_dns_shared = std::move(candidate.dns);
+            }
             if (reuse_dns_binding) dns_messages.replace_program(*candidate.messages);
             else if (candidate.messages) {
                 dns_messages.swap(*candidate.messages);
@@ -347,7 +341,6 @@ export namespace cli::run_detail {
             retired_tcp.push_back(std::move(retired));
             listeners.swap(candidate.listeners);
             if (cert_reloaders) *cert_reloaders = std::move(candidate_cert_reloaders);
-            dns_generation = std::move(candidate.dns);
             route_snapshots = std::move(candidate.routes);
             reload_identity = std::move(identity);
             process_identity = std::move(key);
@@ -406,7 +399,8 @@ export namespace cli::run_detail {
         };
         auto make_tun_rt = [&]() -> TunReloadRuntime {
             return {running.listeners, running.config, running.messages, running.routes, running.group_files,
-                running.group_health, running.identity, running.log, running.reverse_cache, running.remote_rulesets};
+                running.group_health, running.identity, running.log, running.reverse_cache, running.remote_rulesets,
+                listener_reload.listener_generation};
         };
         if (listener_reload.tcp_admission) {
             if (key == running.identity && !secrets_changed && !udp->has_listeners()) {

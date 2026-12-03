@@ -41,6 +41,8 @@ namespace control_api {
         }
     }
 
+    auto pollable_fd(Fd const& fd) noexcept -> int { return to_fd(fd); }
+
     auto accept_nonblocking(Fd const& listen_fd) noexcept -> Fd {
         int raw = to_fd(listen_fd);
 #if defined(__linux__)

@@ -5,6 +5,7 @@ import cli.control;
 import cli.dns_message_runtime;
 import cli.dns_transports;
 import cli.outbounds;
+import cli.proxy_control_operations;
 import cli.proxy_dns_reload;
 import cli.proxy_group_health;
 import cli.proxy_listener;
@@ -33,6 +34,7 @@ export namespace cli::run_detail {
         logging::Runtime const& logs;
         std::shared_ptr<dns::ReverseCache>& reverse_cache;
         RemoteRulesetManager& remote_rulesets;
+        std::uint64_t config_generation = 0;
     };
 
     namespace tun_reload_detail {
@@ -340,6 +342,8 @@ export namespace cli::run_detail {
             bool want_reverse = requested.dns && requested.dns->reverse_mapping;
             if (had_reverse != want_reverse)
                 return std::unexpected("changing DNS reverse-mapping requires restart");
+            if (!masque_endpoints_reload_compatible(running, requested))
+                return std::unexpected("MASQUE endpoint change requires restart");
             if (!tun_reload_detail::outbound_bootstraps_match(running, requested))
                 return std::unexpected("changing outbound bootstrap resolver requires restart");
 
@@ -369,18 +373,21 @@ export namespace cli::run_detail {
             auto pending_tun = plan_route_set_updates(next_cfg, *files);
             if (!pending_tun) return std::unexpected(std::move(pending_tun.error()));
 
-            auto protections = cli::prepare_dns_transports(next_cfg);
+            auto running_outbounds = !rt.listeners.empty()
+                ? rt.listeners.front().server->shared_outbounds_handle()
+                : rt.dns_messages.shared_outbounds_handle();
+            auto protections = cli::prepare_dns_transports(next_cfg, {}, running_outbounds, rt.config_generation);
             if (!protections) return std::unexpected(std::move(protections.error()));
             auto active = rt.route_snapshots->load(std::memory_order_acquire);
             auto generation = active && !active->empty() ? active->front().generation + 1 : std::uint64_t{2};
             auto prev_transports = active && !active->empty() ? active->front().dns_transports : nullptr;
-            auto transports = cli::prepare_dns_transport_snapshot(next_cfg, generation, prev_transports, true);
+            auto transports = cli::prepare_dns_transport_snapshot(next_cfg, generation, prev_transports, true, running_outbounds, rt.config_generation);
             if (!transports) return std::unexpected(std::move(transports.error()));
 
             std::shared_ptr<relay::DnsRuntimeSnapshot const> dns_runtime;
             std::shared_ptr<relay::DnsRuleSnapshot const> dns_rule_snap;
             if (next_cfg.dns) {
-                auto relay_dns = cli::build_relay_dns_routing(*next_cfg.dns, *protections);
+                auto relay_dns = cli::build_relay_dns_routing(*next_cfg.dns, *protections, rt.config_generation);
                 auto compiled_dns = relay::compile_dns_runtime_snapshot(std::move(relay_dns), generation);
                 if (!compiled_dns) return std::unexpected(std::move(compiled_dns.error()));
                 dns_runtime = std::move(*compiled_dns);
@@ -395,7 +402,7 @@ export namespace cli::run_detail {
                     return std::unexpected("changing DNS listen endpoint requires restart");
                 candidate_messages.emplace(rt.logs);
                 if (auto prepared = candidate_messages->prepare(next_cfg, *protections,
-                        dns_rule_source(rt.route_snapshots), &rt.dns_messages, rt.reverse_cache); !prepared)
+                        dns_rule_source(rt.route_snapshots), &rt.dns_messages, rt.reverse_cache, running_outbounds, rt.config_generation); !prepared)
                     return std::unexpected("DNS listener: " + prepared.error());
                 if (!rt.dns_messages.same_binding(*candidate_messages))
                     return std::unexpected("changing DNS listen endpoint requires restart");

@@ -8,6 +8,8 @@ import cli.outbounds;
 import cli.proxy_run_state;
 import cli.proxy_services;
 import cli.route_files;
+import cli.udp;
+import cli.vpn_dns_bridge;
 import config;
 import corosio;
 import functional;
@@ -19,7 +21,7 @@ import rulefile;
 
 export namespace cli::run_detail {
     struct Listener {
-        std::unique_ptr<relay::Server> server;
+        std::shared_ptr<relay::Server> server;
         std::uint16_t port;
         relay::Inbound inbound;
         bool ipv6 = false, hy2 = false, masque = false, tuic = false, tun = false;
@@ -55,7 +57,7 @@ export namespace cli::run_detail {
     }
 
     inline auto make_listener(std::unique_ptr<relay::Server> server, config::InboundConfig const& entry) -> Listener {
-        Listener listener{std::move(server), entry.port, convert_inbound(entry.type), entry.listen_ipv6};
+        Listener listener{std::shared_ptr<relay::Server>(std::move(server)), entry.port, convert_inbound(entry.type), entry.listen_ipv6};
         listener.host = entry.listen_host;
         listener.address = entry.listen_address;
         listener.unix_path = entry.unix_path;
@@ -144,23 +146,48 @@ export namespace cli::run_detail {
         return first.address.value_or(loopback) == second.address.value_or(loopback);
     }
 
+    inline auto attach_listener_dns_owner(std::shared_ptr<relay::Server>& server,
+        std::shared_ptr<relay::SharedDnsGeneration> dns_gen) -> void {
+        if (!server || !dns_gen) return;
+        struct DnsOwnerBundle {
+            std::shared_ptr<relay::SharedDnsGeneration> dns;
+            std::shared_ptr<relay::Server> server;
+        };
+        auto bundle = std::make_shared<DnsOwnerBundle>(std::move(dns_gen), server);
+        server = std::shared_ptr<relay::Server>(bundle, bundle->server.get());
+    }
+
+    inline auto make_udp_borrowed_owners(
+        std::shared_ptr<corosio::io_context> shared_io,
+        std::shared_ptr<relay::SharedDnsGeneration> dns_gen,
+        std::vector<Listener> const& listeners) -> std::shared_ptr<cli::UdpBorrowedOwners> {
+        auto owners = std::make_shared<cli::UdpBorrowedOwners>();
+        owners->shared_io = std::move(shared_io);
+        owners->dns_generation = std::move(dns_gen);
+        owners->servers.reserve(listeners.size());
+        for (auto const& l : listeners) if (l.server) owners->servers.push_back(l.server);
+        return owners;
+    }
+
     struct TcpGeneration {
-        std::unique_ptr<relay::SharedDnsGeneration> dns;
+        std::shared_ptr<relay::SharedDnsGeneration> dns;
         std::vector<Listener> listeners;
         std::shared_ptr<relay::RouteSnapshots> routes;
         std::unique_ptr<DnsMessageRuntime> messages;
     };
 
     struct RetiredTcpGeneration {
-        std::unique_ptr<relay::SharedDnsGeneration> dns;
+        std::shared_ptr<relay::SharedDnsGeneration> dns;
         std::vector<Listener> listeners;
         std::unique_ptr<DnsMessageRuntime> messages;
         functional::move_only_function<bool()> poll_udp;
-        functional::move_only_function<bool(std::unique_ptr<relay::SharedDnsGeneration>&, std::vector<Listener>&)> finalize_udp;
+        functional::move_only_function<bool()> finalize_udp;
+        std::uint64_t vpn_dns_generation = 0;
         std::chrono::steady_clock::time_point deadline;
         ~RetiredTcpGeneration() {
             for (auto& l : listeners) if (l.server) l.server->set_detour_target(nullptr);
-            if (finalize_udp) { try { (void)finalize_udp(dns, listeners); } catch (...) {} }
+            if (finalize_udp) { try { (void)finalize_udp(); } catch (...) {} }
+            if (vpn_dns_generation != 0) cli::retire_vpn_dns_generation(vpn_dns_generation);
         }
 
         auto poll(bool shared_driven = false) -> bool {
@@ -255,7 +282,7 @@ export namespace cli::run_detail {
         functional::function_ref<void(std::span<std::uint8_t const>, std::span<relay::ShadowsocksUserKey const>)> remember_ss,
         relay::PrincipalRegistry& principals, std::shared_ptr<void> const& acme_credential = {},
         cli::CertReloaderHub* cert_reloaders = nullptr, logging::Runtime const* logs = nullptr,
-        relay::SharedOutboundsHandle shared_outbounds = {}) -> std::expected<void, std::string> {
+        relay::SharedOutboundsHandle shared_outbounds = {}, std::uint64_t config_generation = 0) -> std::expected<void, std::string> {
         if (!entry.user_limits.empty()) {
             constexpr auto unlimited = std::numeric_limits<std::size_t>::max();
             std::vector<relay::PrincipalLimits> limits;
@@ -284,7 +311,7 @@ export namespace cli::run_detail {
         if (entry.fixed_udp && !server.set_fixed_udp_target(entry.fixed_udp->target_host, entry.fixed_udp->target_port, entry.fixed_udp->idle_timeout_ms)) {
             return std::unexpected("invalid fixed-udp target");
         }
-        if (auto outbounds = cli::configure_outbounds(server, config, dns_transports, std::move(shared_outbounds)); !outbounds) return outbounds;
+        if (auto outbounds = cli::configure_outbounds(server, config, dns_transports, std::move(shared_outbounds), config_generation); !outbounds) return outbounds;
         if (entry.transparent_udp && !server.enable_transparent_udp()) {
             return std::unexpected("TPROXY UDP is unavailable in this build");
         }
@@ -427,7 +454,7 @@ export namespace cli::run_detail {
     }
 
     inline auto init_run_listeners(config::Config const& cfg, unsigned workers, std::vector<Listener>& listeners,
-        std::unique_ptr<corosio::io_context>& shared_io) -> std::expected<void, std::string> {
+        std::shared_ptr<corosio::io_context>& shared_io) -> std::expected<void, std::string> {
         auto is_ord = [](config::InboundConfig const& e) { return !e.hysteria2 && !e.masque && !e.tuic && !e.tun; };
         auto mk = [&](config::InboundConfig const& e) {
             return (workers == 1 && shared_io && is_ord(e)) ? relay::Server::create_shared(*shared_io) : relay::Server::create();
@@ -435,7 +462,7 @@ export namespace cli::run_detail {
         if (workers == 1 && std::ranges::any_of(cfg.inbounds, is_ord)) {
             auto sio = relay::make_shared_io_context();
             if (!sio) return std::unexpected(sio.error().message());
-            shared_io = std::move(*sio);
+            shared_io = std::shared_ptr<corosio::io_context>(std::move(*sio));
         }
         listeners.clear();
         listeners.reserve(cfg.inbounds.size());

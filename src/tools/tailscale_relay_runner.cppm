@@ -45,39 +45,81 @@ export namespace cli::tailscale_endpoint::runner_detail {
                a->tls_server_name == b->tls_server_name && a->tls_cert_sha256 == b->tls_cert_sha256;
     }
 
+    struct DeferOnExecutor {
+        capy::continuation cont{};
+        auto await_ready() const noexcept -> bool { return false; }
+        template<class Ctx>
+        auto await_suspend(std::coroutine_handle<> h, Ctx const* ctx) noexcept -> std::coroutine_handle<> {
+            cont.h = h;
+            ctx->executor.post(cont);
+            return std::noop_coroutine();
+        }
+        auto await_resume() const noexcept -> void {}
+    };
+
     struct Dns01WakeBridge : WakeBridge, std::enable_shared_from_this<Dns01WakeBridge> {
         std::mutex mu;
+        std::condition_variable cv;
         std::atomic<bool> alive{false};
         io::io_context* ctx = nullptr;
         capy::async_event* ev = nullptr;
+        std::size_t in_flight_posts = 0;
+        bool wake_scheduled = false;
 
         auto attach(io::io_context& context, capy::async_event& event) noexcept -> void {
             std::lock_guard lk(mu);
             ctx = &context;
             ev = &event;
+            wake_scheduled = false;
             alive.store(true, std::memory_order_release);
         }
 
         auto detach() noexcept -> void {
-            std::lock_guard lk(mu);
+            std::unique_lock lk(mu);
             alive.store(false, std::memory_order_release);
+            cv.wait(lk, [this] { return in_flight_posts == 0; });
             ctx = nullptr;
             ev = nullptr;
+            wake_scheduled = false;
         }
 
         auto notify() noexcept -> void override {
             if (!alive.load(std::memory_order_acquire)) return;
-            std::lock_guard lk(mu);
-            if (!alive.load(std::memory_order_relaxed) || !ctx || !ev) return;
+            io::io_context* target_ctx = nullptr;
+            {
+                std::lock_guard lk(mu);
+                if (!alive.load(std::memory_order_relaxed) || !ctx || !ev || wake_scheduled) return;
+                wake_scheduled = true;
+                ++in_flight_posts;
+                target_ctx = ctx;
+            }
+            struct PostDone {
+                std::shared_ptr<Dns01WakeBridge> br;
+                ~PostDone() {
+                    if (!br) return;
+                    std::lock_guard lk(br->mu);
+                    if (br->in_flight_posts > 0 && --br->in_flight_posts == 0) br->cv.notify_all();
+                }
+            };
             auto self = shared_from_this();
+            PostDone done_guard{self};
             try {
-                capy::run_async(ctx->get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
+                capy::run_async(target_ctx->get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
                     [](std::shared_ptr<Dns01WakeBridge> br) -> capy::task<> {
-                        std::lock_guard inner_lk(br->mu);
-                        if (br->alive.load(std::memory_order_acquire) && br->ev) br->ev->set();
+                        co_await DeferOnExecutor{};
+                        capy::async_event* target_ev = nullptr;
+                        {
+                            std::lock_guard inner_lk(br->mu);
+                            br->wake_scheduled = false;
+                            if (br->alive.load(std::memory_order_acquire) && br->ev) target_ev = br->ev;
+                        }
+                        if (target_ev) target_ev->set();
                         co_return;
                     }(std::move(self)));
-            } catch (...) {}
+            } catch (...) {
+                std::lock_guard lk(mu);
+                wake_scheduled = false;
+            }
         }
     };
 
@@ -93,6 +135,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
         std::optional<ds::DerpTarget> selected_dynamic;
         Relay* active_relay = nullptr;
         bool& fatal;
+        std::uint64_t derp_map_generation = 0;
         capy::async_event tx_wake, sel_wake, stop_wake, probe_wake;
 
         RelayState(Config const& cfg, Device& dev, io::io_context& ctx,
@@ -173,6 +216,7 @@ export namespace cli::tailscale_endpoint::runner_detail {
                 set_static_relay(select_static(state));
             } else {
                 bool map_changed = state.sync_derp_selector(relay.selector);
+                if (map_changed) ++relay.derp_map_generation;
                 auto target = relay.selector.select_home();
                 if (!target) {
                     for (auto const& peer : state.peers()) {
@@ -182,7 +226,10 @@ export namespace cli::tailscale_endpoint::runner_detail {
                     }
                 }
                 set_dynamic_relay(std::move(target));
-                if (map_changed) relay.probe_wake.set();
+                if (map_changed) {
+                    relay.probe_wake.set();
+                    relay.sel_wake.set();
+                }
             }
             if (!relay.device.install(state)) {
                 std::cerr << "Tailscale endpoint: could not install authorized WireGuard routes\n";
@@ -289,8 +336,14 @@ export namespace cli::tailscale_endpoint::runner_detail {
     auto run_relay_loop(RelayState& st, bool& finished, StoppingFn stopping) -> capy::task<capy::results<>> {
         auto tls_backoff = std::chrono::milliseconds(250);
         std::size_t consecutive_tls_failures = 0;
+        std::uint64_t seen_map_gen = st.derp_map_generation;
         while (!finished && !st.fatal && !stopping()) {
             st.sel_wake.clear();
+            if (st.derp_map_generation != seen_map_gen) {
+                seen_map_gen = st.derp_map_generation;
+                consecutive_tls_failures = 0;
+                tls_backoff = std::chrono::milliseconds(250);
+            }
             if (!st.relays.empty()) {
                 auto selected = st.selected_static;
                 if (!selected) {
@@ -332,9 +385,16 @@ export namespace cli::tailscale_endpoint::runner_detail {
                 ++consecutive_tls_failures;
                 auto const max_immediate = std::max<std::size_t>(1, st.selector.probe_targets().size());
                 if (!changed || !st.selected_dynamic || consecutive_tls_failures >= max_immediate) {
+                    if (st.derp_map_generation != seen_map_gen) {
+                        seen_map_gen = st.derp_map_generation;
+                        consecutive_tls_failures = 0;
+                        tls_backoff = std::chrono::milliseconds(250);
+                        continue;
+                    }
                     auto [error] = co_await io::timeout(st.sel_wake.wait(), Clock::now() + tls_backoff);
                     if (stopping() || (error && finished)) break;
-                    if (!error) {
+                    if (!error || st.derp_map_generation != seen_map_gen) {
+                        seen_map_gen = st.derp_map_generation;
                         consecutive_tls_failures = 0;
                         tls_backoff = std::chrono::milliseconds(250);
                     } else {
@@ -370,8 +430,10 @@ export namespace cli::tailscale_endpoint::runner_detail {
             }
             st.device.relay_ready(false);
             auto retry = Clock::now() + std::chrono::seconds(1);
-            while (!finished && !st.fatal && same_dynamic_target(st.selected_dynamic, target) && !stopping() && Clock::now() < retry) {
+            while (!finished && !st.fatal && same_dynamic_target(st.selected_dynamic, target) &&
+                   st.derp_map_generation == seen_map_gen && !stopping() && Clock::now() < retry) {
                 st.sel_wake.clear();
+                if (st.derp_map_generation != seen_map_gen) break;
                 (void)co_await io::timeout(st.sel_wake.wait(), retry);
             }
         }

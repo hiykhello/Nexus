@@ -214,7 +214,9 @@ export namespace cli::run_detail {
             }
             (void)has_providers;
             std::string_view hint;
-            if (tcp_admission_reloadable) {
+            if (!masque_endpoints_reload_compatible(running, *candidate)) {
+                hint = "MASQUE endpoint change requires restart";
+            } else if (tcp_admission_reloadable) {
                 if (!reloadable_tcp(*candidate)) hint = "listener change requires restart";
                 else {
                     auto proc_reasons = classify_reload_restart_reasons(running, *candidate, true, false, false);

@@ -2,6 +2,7 @@ module cli.dns_transports;
 import std;
 import config;
 import dns.corosio_query;
+import relay;
 
 namespace cli {
     auto dns_system_trust_identity() -> std::expected<std::string, std::string> {
@@ -24,7 +25,7 @@ namespace cli {
         std::unreachable();
     }
 
-    auto prepare_extra_dns_transport(config::DnsServer const& server, std::optional<std::size_t> endpoint_outbound)
+    auto prepare_extra_dns_transport(config::DnsServer const& server, EndpointDnsBinding binding)
         -> std::expected<dns::detail::ProtectedQuery,std::string> {
         switch (server.kind) {
         case config::DnsServerKind::dhcp: return prepare_dhcp_dns_transport(server);
@@ -34,14 +35,15 @@ namespace cli {
         case config::DnsServerKind::tailscale:
         case config::DnsServerKind::openvpn:
         case config::DnsServerKind::openconnect:
-            return prepare_endpoint_dns_transport(server, endpoint_outbound);
+            return prepare_endpoint_dns_transport(server, std::move(binding));
         case config::DnsServerKind::standard:
             return std::unexpected("invalid extra DNS server kind");
         }
         std::unreachable();
     }
 
-    auto prepare_proxy_plain_dns(bool,std::size_t,dns::detail::TransportSnapshotRef)
+    auto prepare_proxy_plain_dns(bool,std::size_t,dns::detail::TransportSnapshotRef,
+        std::weak_ptr<relay::SharedOutbounds const>,bool)
         -> std::expected<dns::detail::ProtectedQuery,std::string> {
         return std::unexpected("detoured DNS transport requires dns-tls");
     }

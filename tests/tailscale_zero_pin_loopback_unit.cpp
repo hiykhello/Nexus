@@ -20,6 +20,7 @@ import capy;
 import corosio;
 import config;
 import crypto;
+import dns.corosio_query;
 import dns.input_budget;
 import dns.message;
 import encoding.base64;
@@ -43,11 +44,14 @@ import tls.corosio_server_handshake;
 import tls.server_credential;
 import tls.server_handshake_io;
 import cli.dns_endpoint_transports;
+import cli.dns_message_runtime;
 import cli.dns_transports;
 import cli.outbounds;
 import cli.proxy_services;
 import cli.tailscale_outbound;
 import cli.tailscale_registry;
+import cli.tailscale_relay_runner;
+#include "tailscale_r2_b2_tests.hpp"
 
 namespace {
     namespace io = ::corosio;
@@ -441,6 +445,7 @@ auto main() -> int {
     server->reset();
     ts_srv.stop();
     mock_dns.stop();
+    tailscale_r2_b2_detail::run_tailscale_r2_b2_tests(env.cert_pem, env.key_pem, require, run_dns_query);
     std::cout << "tailscale-zero-pin-loopback-unit: PASS\n";
     return 0;
 }

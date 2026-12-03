@@ -126,32 +126,32 @@ namespace cli {
 
     ShadowsocksUdpRuntime::~ShadowsocksUdpRuntime() {
         if (stop() || !inbounds_ || inbounds_->drained()) return;
-        // Retain the undrained UDP generation alongside its borrowed routing_ / DNS / io_context /
-        // traffic server / ingress dependencies so destroying owners never dangles undrained listeners.
-        struct UndrainedUdpRuntime {
-            std::unique_ptr<corosio::io_context> shared_io;
-            std::unique_ptr<relay::SharedDnsGeneration> dns_generation;
-            std::vector<std::unique_ptr<relay::Server>> borrowed_servers;
-            std::shared_ptr<shadowsocks::detail::UdpListenerIngress> ingress;
-            std::optional<relay::DnsRouting> dns;
-            std::shared_ptr<relay::ShadowsocksUserDirectory> dynamic_users;
-            std::unique_ptr<relay::Server> routing;
-            std::unique_ptr<relay::udp_runtime::CoordinatorUdpInbounds> inbounds;
-        };
-        try {
-            static std::mutex mu;
-            static auto* retained = new std::vector<std::unique_ptr<UndrainedUdpRuntime>>();
-            auto bundle = std::make_unique<UndrainedUdpRuntime>(UndrainedUdpRuntime{
-                std::move(retained_io_), std::move(retained_dns_), std::move(retained_servers_),
-                std::move(ingress_), std::move(dns_), std::move(dynamic_users_),
-                std::move(routing_), std::move(inbounds_)});
-            std::scoped_lock lock(mu);
-            retained->push_back(std::move(bundle));
-        } catch (...) {
-            (void)inbounds_.release(); (void)routing_.release();
-            (void)retained_dns_.release(); (void)retained_io_.release();
-            for (auto& s : retained_servers_) (void)s.release();
+        // H-4: Zero-allocation, lock-free intrusive retention using the UndrainedNode pre-allocated
+        // in start() and the UdpBorrowedOwners bundle attached BEFORE UDP ever started.
+        if (auto* node = retention_slot_.release()) {
+            node->owners = std::move(borrowed_owners_);
+            node->legacy_io = std::move(retained_io_);
+            node->legacy_dns = std::move(retained_dns_);
+            node->legacy_servers = std::move(retained_servers_);
+            node->ingress = std::move(ingress_);
+            node->dns = std::move(dns_);
+            node->dynamic_users = std::move(dynamic_users_);
+            node->routing = std::move(routing_);
+            node->inbounds = std::move(inbounds_);
+            static std::atomic<UndrainedNode*> head{nullptr};
+            auto* cur = head.load(std::memory_order_relaxed);
+            do {
+                node->next = cur;
+            } while (!head.compare_exchange_weak(cur, node, std::memory_order_release, std::memory_order_relaxed));
+            return;
         }
+        (void)inbounds_.release(); (void)routing_.release();
+        (void)retained_dns_.release(); (void)retained_io_.release();
+        for (auto& s : retained_servers_) (void)s.release();
+    }
+
+    auto ShadowsocksUdpRuntime::attach_borrowed_owners(std::shared_ptr<UdpBorrowedOwners> owners) noexcept -> void {
+        borrowed_owners_ = std::move(owners);
     }
 
     auto ShadowsocksUdpRuntime::retain_borrowed_owners(
@@ -168,6 +168,10 @@ namespace cli {
     }
 
     auto ShadowsocksUdpRuntime::start() -> std::expected<void, std::string> {
+        if (inbounds_ && !retention_slot_) {
+            try { retention_slot_ = std::make_unique<UndrainedNode>(); }
+            catch (std::bad_alloc const&) { return std::unexpected("UDP runtime setup: out of memory"); }
+        }
         if (routing_) {
             auto prepared = routing_->prepare_routing(1);
             if (!prepared) { routing_->stop(); return std::unexpected("UDP routing setup: " + prepared.error().message()); }

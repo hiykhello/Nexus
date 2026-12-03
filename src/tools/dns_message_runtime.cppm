@@ -17,7 +17,8 @@ export namespace cli {
         auto operator=(DnsMessageRuntime const&) -> DnsMessageRuntime& = delete;
         auto prepare(config::Config const&,std::span<DnsProtection const>,dns::MessageRuleSource={},
             DnsMessageRuntime const* previous=nullptr,std::shared_ptr<dns::ReverseCache> reverse={},
-            relay::SharedOutboundsHandle shared_outbounds={}) -> std::expected<void,std::string>;
+            relay::SharedOutboundsHandle shared_outbounds={},std::uint64_t config_generation=0) -> std::expected<void,std::string>;
+        [[nodiscard]] auto shared_outbounds_handle() const noexcept -> relay::SharedOutboundsHandle;
 #ifdef NEXUS_ENABLE_FAKEIP
         auto fakeip() const -> std::shared_ptr<dns::FakeIpShared>;
 #endif

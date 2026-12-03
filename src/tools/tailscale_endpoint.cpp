@@ -142,13 +142,17 @@ namespace cli::tailscale_endpoint {
                 if (pkt_wake_rd_ >= 0) { char buf[64]; while (::read(pkt_wake_rd_, buf, sizeof(buf)) > 0) {} }
                 co_return true;
             }
+#endif
             ~Runtime() {
+                if (services) services->attach_dns01_wake({});
+                if (dns01_bridge) dns01_bridge->detach();
+#if defined(__linux__)
                 if (userspace) userspace->set_wake(nullptr, nullptr);
                 if (pkt_desc_) { pkt_desc_->close(); pkt_desc_.reset(); }
                 if (pkt_wake_rd_ >= 0) ::close(pkt_wake_rd_);
                 if (pkt_wake_wr_ >= 0) ::close(pkt_wake_wr_);
-            }
 #endif
+            }
             auto stopping() const noexcept -> bool {
                 return shutdown.stop_requested() || (!userspace && ::endpoint::process::StopRequested{}());
             }

@@ -86,8 +86,15 @@ export namespace cli::masque_enabled {
         auto start(std::size_t,relay::Server&,std::uint16_t,unsigned) -> std::expected<std::uint16_t,std::string>;
         auto start_endpoints(std::shared_ptr<relay::Server>,unsigned) -> std::expected<std::vector<std::uint16_t>,std::string>;
         [[nodiscard]] auto has_endpoints() const noexcept -> bool {return !endpoint_profiles_.empty();}
+        [[nodiscard]] auto endpoint_count() const noexcept -> std::size_t {return endpoint_profiles_.size();}
         [[nodiscard]] auto endpoint_bound_port(std::size_t idx) const noexcept -> std::uint16_t {
             return idx<endpoint_profiles_.size() && endpoint_profiles_[idx] ? endpoint_profiles_[idx]->bound_port : 0;
+        }
+        [[nodiscard]] auto endpoint_healthy(std::size_t idx) const noexcept -> bool {
+            return idx<endpoint_profiles_.size() && endpoint_profiles_[idx] &&
+                !endpoint_profiles_[idx]->failed.load(std::memory_order_acquire) &&
+                !endpoint_profiles_[idx]->stopped.load(std::memory_order_acquire) &&
+                endpoint_profiles_[idx]->bound_port != 0;
         }
         [[nodiscard]] auto queue_outbound_probe(std::size_t,std::shared_ptr<relay::OutboundProbe>) -> bool;
         auto healthy() const noexcept -> bool {

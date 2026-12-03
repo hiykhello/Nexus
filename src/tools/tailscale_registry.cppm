@@ -23,6 +23,16 @@ export namespace cli::tailscale_endpoint {
         virtual auto notify() noexcept -> void = 0;
     };
 
+    namespace registry_epoch_detail {
+        inline auto metadata_epoch_counter() noexcept -> std::atomic<std::uint64_t>& {
+            static std::atomic<std::uint64_t> counter{1};
+            return counter;
+        }
+        inline auto bump_metadata_epoch() noexcept -> void {
+            metadata_epoch_counter().fetch_add(1, std::memory_order_release);
+        }
+    }
+
     class EndpointServices {
         using Clock = std::chrono::steady_clock;
         std::string tag_;
@@ -67,12 +77,14 @@ export namespace cli::tailscale_endpoint {
         auto sync_state(tailscale::map_session::State const& state) -> void {
             (void)dns_->sync_from_state(state);
             (void)cert_->sync_from_state(state);
+            registry_epoch_detail::bump_metadata_epoch();
         }
 
         auto revoke_state() noexcept -> void {
             dns_->clear();
             cert_->clear();
             home_derp_.store(0, std::memory_order_release);
+            registry_epoch_detail::bump_metadata_epoch();
         }
 
         auto attach_dns01_wake(std::shared_ptr<WakeBridge> bridge) noexcept -> void {
@@ -135,16 +147,27 @@ export namespace cli::tailscale_endpoint {
             std::uint64_t generation = 0;
             std::weak_ptr<EndpointServices> services;
         };
+        using EntryMap = std::map<std::string, Slot, std::less<>>;
+        struct StagedTx {
+            std::vector<StagedSlot> slots;
+            EntryMap prepared_nodes;
+            bool prepared = false;
+        };
 
         mutable std::mutex mutex_;
         std::uint64_t next_generation_ = 1;
         std::uint64_t next_staging_tx_ = 1;
-        std::unordered_map<std::string, Slot> entries_;
-        std::unordered_map<std::uint64_t, std::vector<StagedSlot>> staged_;
+        EntryMap entries_;
+        std::map<std::uint64_t, StagedTx> staged_;
 
         static auto current_staging_tx() noexcept -> std::uint64_t& {
             thread_local std::uint64_t tx = 0;
             return tx;
+        }
+
+        static auto current_bypass_depth() noexcept -> std::uint32_t& {
+            thread_local std::uint32_t depth = 0;
+            return depth;
         }
 
         auto begin_staging() -> std::uint64_t {
@@ -154,16 +177,39 @@ export namespace cli::tailscale_endpoint {
             return tx;
         }
 
-        auto commit_staging(std::uint64_t tx) -> void {
+        auto prepare_staging_commit(std::uint64_t tx) -> std::expected<void, std::string> {
+            try {
+                std::lock_guard lock(mutex_);
+                auto it = staged_.find(tx);
+                if (it == staged_.end()) return {};
+                EntryMap next_nodes;
+                for (auto const& item : it->second.slots) {
+                    if (auto svc = item.services.lock())
+                        next_nodes.insert_or_assign(item.tag, Slot{item.generation, std::move(svc)});
+                }
+                it->second.prepared_nodes = std::move(next_nodes);
+                it->second.prepared = true;
+                return {};
+            } catch (std::bad_alloc const&) {
+                return std::unexpected("out of memory preparing Tailscale registry commit");
+            }
+        }
+
+        auto commit_prepared_staging(std::uint64_t tx) noexcept -> void {
             std::lock_guard lock(mutex_);
             auto it = staged_.find(tx);
             if (it == staged_.end()) return;
-            for (auto const& item : it->second) {
-                if (auto svc = item.services.lock()) {
-                    entries_[item.tag] = Slot{item.generation, std::move(svc)};
+            auto& nodes = it->second.prepared_nodes;
+            while (!nodes.empty()) {
+                auto node = nodes.extract(nodes.begin());
+                if (auto existing = entries_.find(node.key()); existing != entries_.end()) {
+                    existing->second = std::move(node.mapped());
+                } else {
+                    entries_.insert(std::move(node));
                 }
             }
             staged_.erase(it);
+            registry_epoch_detail::bump_metadata_epoch();
         }
 
         auto abort_staging(std::uint64_t tx) noexcept -> void {
@@ -174,14 +220,26 @@ export namespace cli::tailscale_endpoint {
         auto unregister(std::string const& tag, std::uint64_t generation) noexcept -> void {
             std::lock_guard lock(mutex_);
             auto it = entries_.find(tag);
-            if (it != entries_.end() && it->second.generation == generation) entries_.erase(it);
+            if (it != entries_.end() && it->second.generation == generation) {
+                entries_.erase(it);
+                registry_epoch_detail::bump_metadata_epoch();
+            }
         }
 
     public:
+        class ScopedBypass {
+        public:
+            ScopedBypass() noexcept { ++current_bypass_depth(); }
+            ~ScopedBypass() { if (current_bypass_depth() > 0) --current_bypass_depth(); }
+            ScopedBypass(ScopedBypass const&) = delete;
+            auto operator=(ScopedBypass const&) -> ScopedBypass& = delete;
+        };
+
         class ScopedStaging {
             EndpointRegistry* registry_ = nullptr;
             std::uint64_t tx_ = 0;
             std::uint64_t prev_tx_ = 0;
+            bool prepared_ = false;
             bool committed_ = false;
         public:
             explicit ScopedStaging(EndpointRegistry& reg = EndpointRegistry::instance())
@@ -195,11 +253,25 @@ export namespace cli::tailscale_endpoint {
                 if (current_staging_tx() == tx_) current_staging_tx() = prev_tx_;
                 if (!committed_) registry_->abort_staging(tx_);
             }
+            [[nodiscard]] auto prepare_commit() -> std::expected<void, std::string> {
+                if (!registry_ || committed_) return {};
+                auto r = registry_->prepare_staging_commit(tx_);
+                if (r) prepared_ = true;
+                return r;
+            }
+            auto commit_prepared() noexcept -> void {
+                if (!registry_ || committed_) return;
+                if (current_staging_tx() == tx_) current_staging_tx() = prev_tx_;
+                registry_->commit_prepared_staging(tx_);
+                committed_ = true;
+            }
             auto commit() -> void {
                 if (!registry_ || committed_) return;
-                committed_ = true;
-                if (current_staging_tx() == tx_) current_staging_tx() = prev_tx_;
-                registry_->commit_staging(tx_);
+                if (!prepared_) {
+                    auto r = prepare_commit();
+                    if (!r) throw std::bad_alloc();
+                }
+                commit_prepared();
             }
         };
 
@@ -247,8 +319,12 @@ export namespace cli::tailscale_endpoint {
             return registry;
         }
 
+        [[nodiscard]] static auto metadata_epoch() noexcept -> std::uint64_t {
+            return registry_epoch_detail::metadata_epoch_counter().load(std::memory_order_acquire);
+        }
+
         [[nodiscard]] auto register_endpoint(std::string tag, std::shared_ptr<EndpointServices> services) -> Registration {
-            if (!services || tag.empty()) return {};
+            if (!services || tag.empty() || current_bypass_depth() > 0) return {};
             std::uint64_t gen = 0;
             auto const active_tx = current_staging_tx();
             {
@@ -256,24 +332,32 @@ export namespace cli::tailscale_endpoint {
                 gen = next_generation_++;
                 if (active_tx != 0) {
                     if (auto it = staged_.find(active_tx); it != staged_.end()) {
-                        it->second.push_back(StagedSlot{tag, gen, services});
+                        it->second.slots.push_back(StagedSlot{tag, gen, services});
                         return Registration{this, std::move(tag), gen, std::move(services)};
                     }
                 }
-                entries_[tag] = Slot{gen, services};
+                entries_.insert_or_assign(tag, Slot{gen, services});
+                registry_epoch_detail::bump_metadata_epoch();
             }
             return Registration{this, std::move(tag), gen, std::move(services)};
         }
 
+        [[nodiscard]] auto find_slot(std::string_view tag) const -> std::optional<Slot> {
+            std::lock_guard lock(mutex_);
+            auto it = entries_.find(tag);
+            if (it == entries_.end()) return std::nullopt;
+            return it->second;
+        }
+
         [[nodiscard]] auto find(std::string_view tag) const -> std::shared_ptr<EndpointServices> {
             std::lock_guard lock(mutex_);
-            auto it = entries_.find(std::string(tag));
+            auto it = entries_.find(tag);
             return it == entries_.end() ? nullptr : it->second.services;
         }
 
         [[nodiscard]] auto find_generation(std::string_view tag) const -> std::uint64_t {
             std::lock_guard lock(mutex_);
-            auto it = entries_.find(std::string(tag));
+            auto it = entries_.find(tag);
             return it == entries_.end() ? 0 : it->second.generation;
         }
 

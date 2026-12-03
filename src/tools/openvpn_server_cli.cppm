@@ -244,10 +244,25 @@ export namespace cli {
         [[nodiscard]] auto start() -> std::expected<std::vector<std::uint16_t>, std::string>;
         [[nodiscard]] auto validate_reload(config::Config const& cfg, bool force_restart = false) const
             -> std::expected<void, std::string>;
+        struct StagedReload {
+            struct Impl;
+            std::unique_ptr<Impl> impl;
+            StagedReload();
+            ~StagedReload();
+            StagedReload(StagedReload&&) noexcept;
+            auto operator=(StagedReload&&) noexcept -> StagedReload&;
+            StagedReload(StagedReload const&) = delete;
+            auto operator=(StagedReload const&) -> StagedReload& = delete;
+        };
+        [[nodiscard]] auto prepare_reload(config::Config const& cfg, logging::Runtime const* logs = nullptr,
+            bool force_restart = false) -> std::expected<StagedReload, std::string>;
+        auto commit_reload(StagedReload&& staged) noexcept -> void;
+        auto rollback_reload(StagedReload&& staged) noexcept -> void;
         [[nodiscard]] auto reload(config::Config const& cfg, logging::Runtime const* logs = nullptr,
             bool force_restart = false) -> std::expected<void, std::string>;
         [[nodiscard]] auto endpoint_count() const noexcept -> std::size_t;
         [[nodiscard]] auto bound_port(std::size_t index) const noexcept -> std::uint16_t;
+        [[nodiscard]] auto endpoint_healthy(std::size_t index) const noexcept -> bool;
         [[nodiscard]] auto stats(std::size_t index) const -> OpenVpnServerRuntimeStats;
         [[nodiscard]] auto inject_ip_packet(std::size_t index, std::span<std::uint8_t const> ip_packet) -> bool;
         [[nodiscard]] auto healthy() const noexcept -> bool;

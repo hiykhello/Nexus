@@ -19,12 +19,24 @@ namespace cli {
 
         struct VpnDnsRegistry {
             mutable std::mutex mu;
-            VpnDnsLookup lookup;
+            VpnDnsGenLookup lookup;
+            VpnDnsRevisionFn rev_fn = nullptr;
+            bool custom_hook = false;
+            std::atomic<std::uint64_t> hook_epoch{1};
         };
 
         auto vpn_dns_registry() -> VpnDnsRegistry& {
             static VpnDnsRegistry reg;
             return reg;
+        }
+
+        auto resolve_bound_server(corosio::io_context& context, EndpointDnsBinding const& binding) noexcept
+            -> relay::Server* {
+            if (!binding.require_outbounds) return relay::Server::from_context(context);
+            auto pinned = binding.outbounds.lock();
+            if (!pinned) return nullptr;
+            relay::ScopedDnsOutboundsSelector select(pinned.get(), true);
+            return relay::Server::from_context(context);
         }
 
         auto make_nxdomain_response(dns::QueryMessage const& query, std::uint16_t id)
@@ -77,6 +89,30 @@ namespace cli {
                           : std::unexpected(dns::detail::UdpError::protocol);
         }
 
+        // Initiates/warms a cold L3 VPN endpoint tunnel so PUSH_REPLY / CSTP DNS is published before first query fails.
+        auto warm_endpoint_tunnel(corosio::io_context& context, relay::Server& server, std::size_t outbound,
+                                  std::chrono::steady_clock::time_point deadline, std::stop_token stop)
+            -> capy::task<std::optional<dns::detail::UdpError>> {
+            using Error = dns::detail::UdpError;
+            if (stop.stop_requested()) co_return Error::canceled;
+            if (std::chrono::steady_clock::now() >= deadline) co_return Error::timeout;
+            auto lease = server.acquire_session();
+            if (!lease) co_return Error::budget_exhausted;
+            relay::Session session(context); server.attach_session(session, std::move(*lease)); session.relaying = true;
+            std::unique_ptr<relay::PacketTunnel> tunnel;
+            auto cancel_all = [&]() noexcept { if (tunnel) tunnel->cancel(); if (session.tunnel) session.tunnel->cancel(); session.close(); };
+            struct Guard { relay::Session& s; std::unique_ptr<relay::PacketTunnel>& t; ~Guard() { if (t) t->cancel(); if (s.tunnel) s.tunnel->cancel(); s.close(); } } guard{session, tunnel};
+            std::stop_callback stop_cb(stop, cancel_all);
+            tunnel = server.open_packet_tunnel(session, outbound);
+            if (!tunnel) co_return Error::transport;
+            net::ProxyAddress probe{net::ProxyAddressFamily::ipv4, {127, 0, 0, 1}, 4, 53};
+            auto conn = co_await tunnel->connect_until(probe, deadline);
+            if (stop.stop_requested()) co_return Error::canceled;
+            if (conn != relay::PacketConnectResult::connected)
+                co_return conn == relay::PacketConnectResult::timeout ? Error::timeout : Error::transport;
+            co_return std::nullopt;
+        }
+
         // Routes endpoint DNS TCP fallback strictly through the endpoint's userspace tunnel.
         auto query_tunnel_tcp(corosio::io_context& context, relay::Server& server, std::size_t outbound,
                               corosio::endpoint ep, dns::QueryMessage const& query, dns::Bytes const& encoded,
@@ -86,46 +122,34 @@ namespace cli {
             using Error = dns::detail::UdpError;
             auto lease = server.acquire_session();
             if (!lease) co_return std::unexpected(Error::budget_exhausted);
-            relay::Session session(context);
-            server.attach_session(session, std::move(*lease));
-            session.relaying = true;
-            auto cancel_all = [&]() noexcept {
-                if (session.tunnel) session.tunnel->cancel();
-                session.close();
-            };
+            relay::Session session(context); server.attach_session(session, std::move(*lease)); session.relaying = true;
+            auto cancel_all = [&]() noexcept { if (session.tunnel) session.tunnel->cancel(); session.close(); };
             struct Guard { relay::Session& s; ~Guard() { if (s.tunnel) s.tunnel->cancel(); s.close(); } } guard{session};
             std::stop_callback stop_cb(stop, cancel_all);
             auto conn = co_await server.open_stream(session, outbound, ep, deadline);
             if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
             if (conn != relay::PacketConnectResult::connected || !session.tunnel)
                 co_return std::unexpected(conn == relay::PacketConnectResult::timeout ? Error::timeout : Error::transport);
-            std::vector<std::uint8_t> frame;
-            frame.reserve(2 + encoded.size());
+            std::vector<std::uint8_t> frame; frame.reserve(2 + encoded.size());
             append_be16(frame, static_cast<std::uint16_t>(encoded.size()));
             frame.insert(frame.end(), encoded.begin(), encoded.end());
             auto [send_to, sent] = co_await await_with_deadline(session.tunnel->send(frame), deadline, cancel_all);
             if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
             if (send_to || !sent || !*sent) co_return std::unexpected(send_to ? Error::timeout : Error::transport);
-            std::vector<std::uint8_t> rx;
-            std::array<std::uint8_t, 4096> chunk{};
-            while (rx.size() < 2) {
+            std::vector<std::uint8_t> rx; std::array<std::uint8_t, 4096> chunk{};
+            auto read_more = [&]() -> capy::task<std::optional<Error>> {
                 auto [rd_to, rd_res] = co_await await_with_deadline(session.tunnel->read(chunk), deadline, cancel_all);
-                if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
-                if (rd_to) co_return std::unexpected(Error::timeout);
-                if (!rd_res || !*rd_res) co_return std::unexpected(Error::transport);
-                if (**rd_res == 0) co_return std::unexpected(Error::truncated);
+                if (stop.stop_requested()) co_return Error::canceled;
+                if (rd_to) co_return Error::timeout;
+                if (!rd_res || !*rd_res) co_return Error::transport;
+                if (**rd_res == 0) co_return Error::truncated;
                 rx.insert(rx.end(), chunk.begin(), chunk.begin() + **rd_res);
-            }
+                co_return std::nullopt;
+            };
+            while (rx.size() < 2) if (auto err = co_await read_more()) co_return std::unexpected(*err);
             std::size_t const expected_len = (std::size_t(rx[0]) << 8u) | rx[1];
             if (expected_len < 12) co_return std::unexpected(Error::protocol);
-            while (rx.size() - 2 < expected_len) {
-                auto [rd_to, rd_res] = co_await await_with_deadline(session.tunnel->read(chunk), deadline, cancel_all);
-                if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
-                if (rd_to) co_return std::unexpected(Error::timeout);
-                if (!rd_res || !*rd_res) co_return std::unexpected(Error::transport);
-                if (**rd_res == 0) co_return std::unexpected(Error::truncated);
-                rx.insert(rx.end(), chunk.begin(), chunk.begin() + **rd_res);
-            }
+            while (rx.size() - 2 < expected_len) if (auto err = co_await read_more()) co_return std::unexpected(*err);
             std::optional<dns::InputBudget::Lease> budget_lease;
             if (&budget != &dns::default_upstream_receive_budget()) {
                 budget_lease = budget.acquire(expected_len);
@@ -137,7 +161,7 @@ namespace cli {
             co_return std::move(*parsed);
         }
 
-        // Routes endpoint DNS UDP (with tunneled TCP fallback on TC) strictly through the endpoint tunnel; fails closed.
+        // Routes endpoint DNS UDP (with responder validation & tunneled TCP fallback on TC) strictly through the tunnel.
         auto query_tunnel_endpoint(corosio::io_context& context, relay::Server& server, std::size_t outbound,
                                    corosio::endpoint ep, dns::QueryMessage const& query, std::uint16_t id,
                                    std::chrono::steady_clock::time_point deadline, dns::InputBudget& budget,
@@ -152,23 +176,14 @@ namespace cli {
             if (!encoded || encoded->size() > 65535) co_return std::unexpected(Error::invalid_query);
 
             std::expected<dns::Response, Error> udp_res = std::unexpected(Error::transport);
+            bool truncated = false;
             {
                 auto lease = server.acquire_session();
                 if (!lease) co_return std::unexpected(Error::budget_exhausted);
-                relay::Session session(context);
-                server.attach_session(session, std::move(*lease));
-                session.relaying = true;
+                relay::Session session(context); server.attach_session(session, std::move(*lease)); session.relaying = true;
                 std::unique_ptr<relay::PacketTunnel> tunnel;
-                auto cancel_all = [&]() noexcept {
-                    if (tunnel) tunnel->cancel();
-                    if (session.tunnel) session.tunnel->cancel();
-                    session.close();
-                };
-                struct Guard {
-                    relay::Session& s;
-                    std::unique_ptr<relay::PacketTunnel>& t;
-                    ~Guard() { if (t) t->cancel(); if (s.tunnel) s.tunnel->cancel(); s.close(); }
-                } guard{session, tunnel};
+                auto cancel_all = [&]() noexcept { if (tunnel) tunnel->cancel(); if (session.tunnel) session.tunnel->cancel(); session.close(); };
+                struct Guard { relay::Session& s; std::unique_ptr<relay::PacketTunnel>& t; ~Guard() { if (t) t->cancel(); if (s.tunnel) s.tunnel->cancel(); s.close(); } } guard{session, tunnel};
                 std::stop_callback stop_cb(stop, cancel_all);
                 tunnel = server.open_packet_tunnel(session, outbound);
                 if (!tunnel) co_return std::unexpected(Error::transport);
@@ -187,7 +202,8 @@ namespace cli {
                 net::DatagramDecoder decoder(pt.framing, target);
                 std::array<std::uint8_t, 8192> buf{};
                 bool got = false;
-                while (!got) {
+                std::size_t attempts = 0;
+                while (!got && !truncated) {
                     auto [rd_to, rd_res] = co_await await_with_deadline(tunnel->read(buf), deadline, cancel_all);
                     if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                     if (rd_to) co_return std::unexpected(Error::timeout);
@@ -197,25 +213,25 @@ namespace cli {
                         auto feed = decoder.feed(span);
                         span = span.subspan(feed.consumed);
                         if (feed.status == net::DatagramStatus::accepted) {
+                            if (++attempts > 64) co_return std::unexpected(Error::response_limit);
                             auto dg = decoder.packet();
-                            if (dg) {
-                                std::optional<dns::InputBudget::Lease> budget_lease;
-                                if (&budget != &dns::default_upstream_receive_budget()) {
-                                    budget_lease = budget.acquire(dg->payload.size());
-                                    if (!budget_lease) co_return std::unexpected(Error::budget_exhausted);
-                                }
-                                dns::Bytes wire(dg->payload.begin(), dg->payload.end());
-                                auto parsed = dns::parse_owned_response(std::move(wire), id, query.question);
-                                (void)decoder.consume();
-                                if (parsed) { udp_res = std::move(*parsed); got = true; break; }
-                            } else (void)decoder.consume();
+                            if (!dg || !same_responder(dg->destination, target)) { (void)decoder.consume(); continue; }
+                            std::optional<dns::InputBudget::Lease> budget_lease;
+                            if (&budget != &dns::default_upstream_receive_budget()) {
+                                budget_lease = budget.acquire(dg->payload.size());
+                                if (!budget_lease) co_return std::unexpected(Error::budget_exhausted);
+                            }
+                            auto parsed = dns::parse_owned_response(dns::Bytes(dg->payload.begin(), dg->payload.end()), id, query.question);
+                            (void)decoder.consume();
+                            if (parsed) { udp_res = std::move(*parsed); got = true; break; }
+                            if (parsed.error() == dns::MessageError::truncated) { truncated = true; break; }
                         } else if (feed.status != net::DatagramStatus::incomplete) {
                             co_return std::unexpected(Error::protocol);
                         }
                     }
                 }
             }
-            if (udp_res && (udp_res->flags & 0x0200u) != 0) {
+            if (truncated || (udp_res && (udp_res->flags & 0x0200u) != 0)) {
                 auto tcp_res = co_await query_tunnel_tcp(context, server, outbound, ep, query, *encoded, id, deadline, budget, stop);
                 if (tcp_res) co_return std::move(*tcp_res);
                 co_return std::unexpected(tcp_res.error());
@@ -223,7 +239,7 @@ namespace cli {
             co_return udp_res;
         }
 
-        auto forward_to_endpoints(corosio::io_context& context, std::optional<std::size_t> endpoint_outbound,
+        auto forward_to_endpoints(corosio::io_context& context, EndpointDnsBinding const& binding,
                                   std::span<corosio::endpoint const> endpoints,
                                   dns::QueryMessage const& query, std::uint16_t id,
                                   std::chrono::steady_clock::time_point deadline, dns::InputBudget& budget,
@@ -232,14 +248,14 @@ namespace cli {
             using Error = dns::detail::UdpError;
             if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
             if (std::chrono::steady_clock::now() >= deadline) co_return std::unexpected(Error::timeout);
-            auto* server = relay::Server::from_context(context);
-            if (endpoints.empty() || !server || !endpoint_outbound || *endpoint_outbound < 2)
+            auto* server = resolve_bound_server(context, binding);
+            if (endpoints.empty() || !server || !binding.outbound_index || *binding.outbound_index < 2)
                 co_return std::unexpected(Error::transport);
             Error last = Error::transport;
             for (auto const& ep : endpoints) {
                 if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                 if (std::chrono::steady_clock::now() >= deadline) co_return std::unexpected(Error::timeout);
-                auto res = co_await query_tunnel_endpoint(context, *server, *endpoint_outbound, ep, query, id, deadline, budget, stop);
+                auto res = co_await query_tunnel_endpoint(context, *server, *binding.outbound_index, ep, query, id, deadline, budget, stop);
                 if (res) co_return std::move(*res);
                 if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                 last = res.error();
@@ -247,7 +263,7 @@ namespace cli {
             co_return std::unexpected(last);
         }
 
-        auto prepare_tailscale_dns(config::DnsServer const& server, std::optional<std::size_t> endpoint_outbound)
+        auto prepare_tailscale_dns(config::DnsServer const& server, EndpointDnsBinding binding)
             -> std::expected<dns::detail::ProtectedQuery, std::string> {
             if (server.endpoint_tag.empty())
                 return std::unexpected("Tailscale DNS server requires endpoint tag");
@@ -255,7 +271,7 @@ namespace cli {
             bool accept_default = server.accept_default_resolvers;
             bool accept_search = server.accept_search_domain;
             return dns::detail::ProtectedQuery{
-                [tag = std::move(tag), accept_default, accept_search, endpoint_outbound](
+                [tag = std::move(tag), accept_default, accept_search, binding = std::move(binding)](
                     corosio::io_context& context, corosio::endpoint, dns::QueryMessage const& query,
                     std::uint16_t id, std::chrono::steady_clock::time_point deadline,
                     dns::InputBudget& budget, std::stop_token stop)
@@ -285,7 +301,7 @@ namespace cli {
                             if (eps.empty()) continue;
                             dns::QueryMessage fwd = query;
                             fwd.question.name = step.query_name;
-                            auto res = co_await forward_to_endpoints(context, endpoint_outbound, eps, fwd, id, deadline, budget, stop);
+                            auto res = co_await forward_to_endpoints(context, binding, eps, fwd, id, deadline, budget, stop);
                             if (!res) {
                                 if (res.error() == Error::canceled || res.error() == Error::timeout)
                                     co_return std::unexpected(res.error());
@@ -308,7 +324,7 @@ namespace cli {
             };
         }
 
-        auto prepare_vpn_dns(config::DnsServer const& server, std::optional<std::size_t> endpoint_outbound)
+        auto prepare_vpn_dns(config::DnsServer const& server, EndpointDnsBinding binding)
             -> std::expected<dns::detail::ProtectedQuery, std::string> {
             if (server.endpoint_tag.empty())
                 return std::unexpected("VPN DNS server requires endpoint tag");
@@ -317,16 +333,28 @@ namespace cli {
             bool accept_default = server.accept_default_resolvers;
             bool accept_search = server.accept_search_domain;
             return dns::detail::ProtectedQuery{
-                [kind, tag = std::move(tag), accept_default, accept_search, endpoint_outbound](
+                [kind, tag = std::move(tag), accept_default, accept_search, binding = std::move(binding)](
                     corosio::io_context& context, corosio::endpoint, dns::QueryMessage const& query,
                     std::uint16_t id, std::chrono::steady_clock::time_point deadline,
                     dns::InputBudget& budget, std::stop_token stop)
                     -> capy::task<std::expected<dns::Response, dns::detail::UdpError>> {
                     using Error = dns::detail::UdpError;
                     if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
-                    auto snap = lookup_vpn_dns(kind, tag);
+                    auto snap = lookup_vpn_dns(kind, tag, binding.config_generation);
+                    if (!snap || snap->servers.empty()) {
+                        if (auto* server = resolve_bound_server(context, binding);
+                            server && binding.outbound_index && *binding.outbound_index >= 2) {
+                            auto warm = co_await warm_endpoint_tunnel(context, *server, *binding.outbound_index, deadline, stop);
+                            if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
+                            if (warm == Error::timeout) co_return std::unexpected(Error::timeout);
+                            if (warm == Error::budget_exhausted) co_return std::unexpected(Error::budget_exhausted);
+                        }
+                        snap = lookup_vpn_dns(kind, tag, binding.config_generation);
+                    }
                     if (!snap || snap->servers.empty()) co_return std::unexpected(Error::transport);
-                    if (snap->is_default && !accept_default) co_return make_nxdomain_response(query, id);
+                    bool const has_search = has_nonempty_search_domains(snap->search_domains);
+                    if ((snap->is_default || !has_search) && !accept_default)
+                        co_return make_nxdomain_response(query, id);
                     std::vector<corosio::endpoint> eps;
                     eps.reserve(snap->servers.size());
                     for (auto const& s : snap->servers) {
@@ -334,7 +362,7 @@ namespace cli {
                     }
                     if (eps.empty()) co_return std::unexpected(Error::transport);
                     auto orig_norm = normalize_label(query.question.name);
-                    if (accept_search && !orig_norm.empty() && !orig_norm.contains('.') && !snap->search_domains.empty()) {
+                    if (accept_search && !orig_norm.empty() && !orig_norm.contains('.') && has_search) {
                         std::optional<dns::Response> last_nx;
                         Error last_err = Error::transport;
                         for (auto const& sd : snap->search_domains) {
@@ -342,7 +370,7 @@ namespace cli {
                             if (sd_norm.empty()) continue;
                             dns::QueryMessage fwd = query;
                             fwd.question.name = orig_norm + "." + sd_norm;
-                            auto res = co_await forward_to_endpoints(context, endpoint_outbound, eps, fwd, id, deadline, budget, stop);
+                            auto res = co_await forward_to_endpoints(context, binding, eps, fwd, id, deadline, budget, stop);
                             if (!res) {
                                 if (res.error() == Error::canceled || res.error() == Error::timeout)
                                     co_return std::unexpected(res.error());
@@ -355,51 +383,59 @@ namespace cli {
                         if (last_nx) co_return make_nxdomain_response(query, id);
                         co_return std::unexpected(last_err);
                     }
-                    if (!accept_default && !snap->search_domains.empty() &&
-                        !domain_matches_search(orig_norm, snap->search_domains)) {
+                    if (!accept_default && !domain_matches_search(orig_norm, snap->search_domains))
                         co_return make_nxdomain_response(query, id);
-                    }
-                    co_return co_await forward_to_endpoints(context, endpoint_outbound, eps, query, id, deadline, budget, stop);
+                    co_return co_await forward_to_endpoints(context, binding, eps, query, id, deadline, budget, stop);
                 }
             };
         }
     }
 
     auto register_vpn_dns_lookup(VpnDnsLookup lookup) -> void {
-        auto& reg = vpn_dns_registry();
-        std::lock_guard lk(reg.mu);
-        reg.lookup = std::move(lookup);
+        auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu);
+        reg.lookup = [fn = std::move(lookup)](config::DnsServerKind k, std::string_view t, std::uint64_t) mutable { return fn ? fn(k, t) : std::nullopt; };
+        reg.rev_fn = nullptr; reg.custom_hook = true; reg.hook_epoch.fetch_add(1, std::memory_order_release);
     }
-
+    auto register_vpn_dns_bridge_lookup(VpnDnsGenLookup lookup, VpnDnsRevisionFn rev_fn) -> void {
+        auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu);
+        reg.lookup = std::move(lookup); reg.rev_fn = rev_fn; reg.custom_hook = false; reg.hook_epoch.fetch_add(1, std::memory_order_release);
+    }
     auto clear_vpn_dns_lookup() noexcept -> void {
-        auto& reg = vpn_dns_registry();
-        std::lock_guard lk(reg.mu);
-        reg.lookup = {};
+        auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu);
+        reg.lookup = {}; reg.rev_fn = nullptr; reg.custom_hook = false; reg.hook_epoch.fetch_add(1, std::memory_order_release);
     }
-
-    auto lookup_vpn_dns(config::DnsServerKind kind, std::string_view endpoint_tag)
+    auto lookup_vpn_dns(config::DnsServerKind kind, std::string_view endpoint_tag, std::uint64_t config_generation)
         -> std::optional<VpnDnsSnapshotData> {
-        VpnDnsLookup fn;
-        {
-            auto& reg = vpn_dns_registry();
-            std::lock_guard lk(reg.mu);
-            fn = reg.lookup;
-        }
-        return fn ? fn(kind, endpoint_tag) : std::nullopt;
+        VpnDnsGenLookup fn; { auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu); fn = reg.lookup; }
+        return fn ? fn(kind, endpoint_tag, config_generation) : std::nullopt;
     }
 
-    auto collect_active_dns_context(config::DnsRouting const& routing) -> ActiveDnsContextSnapshot {
+    auto endpoint_dns_metadata_epoch() noexcept -> std::uint64_t {
+        auto& reg = vpn_dns_registry();
+        VpnDnsRevisionFn rev_fn = nullptr;
+        {
+            std::lock_guard lk(reg.mu);
+            if (reg.custom_hook) return 0;
+            rev_fn = reg.rev_fn;
+        }
+        std::uint64_t const h = reg.hook_epoch.load(std::memory_order_acquire);
+        std::uint64_t const v = rev_fn ? rev_fn() : 0u;
+        std::uint64_t const t = tailscale_outbound::dns_metadata_epoch();
+        std::uint64_t mixed = (h * 0x9e3779b97f4a7c15ull) ^ (v * 0xbf58476d1ce4e5b9ull) ^ (t * 0x94d049bb133111ebull);
+        return mixed == 0 ? 1u : mixed;
+    }
+
+    auto collect_active_dns_context(config::DnsRouting const& routing, std::uint64_t config_generation)
+        -> ActiveDnsContextSnapshot {
         ActiveDnsContextSnapshot out;
         struct PendingAddr { std::size_t name_idx; rules::ProgramAddress addr; };
         struct PendingDomain { std::size_t name_idx; std::size_t domain_idx; };
         std::vector<PendingAddr> addrs;
         std::vector<PendingDomain> domains;
-
         auto push_str = [&](std::string s) -> std::size_t {
             out.owned_strings.push_back(std::move(s));
             return out.owned_strings.size() - 1;
         };
-
         for (auto const& srv : routing.servers) {
             auto name_idx = push_str(srv.name);
             if (srv.kind == config::DnsServerKind::standard && srv.upstream && srv.upstream->host.empty()) {
@@ -412,44 +448,37 @@ namespace cli {
                 for (auto const& ip_text : meta.server_addresses) {
                     std::string_view host = ip_text;
                     if (auto hp = platform::split_host_port(ip_text, false)) host = hp->host;
-                    if (auto ip = platform::parse_ip_address(host)) {
+                    if (auto ip = platform::parse_ip_address(host))
                         addrs.push_back({name_idx, rules::ProgramAddress{ip->bytes, ip->size}});
-                    }
                 }
-                for (auto const& dom : meta.search_domains) {
+                for (auto const& dom : meta.search_domains)
                     if (!dom.empty()) domains.push_back({name_idx, push_str(dom)});
-                }
             } else if (srv.kind == config::DnsServerKind::openvpn || srv.kind == config::DnsServerKind::openconnect) {
-                if (auto snap = lookup_vpn_dns(srv.kind, srv.endpoint_tag)) {
-                    for (auto const& ep : snap->servers) {
+                if (auto snap = lookup_vpn_dns(srv.kind, srv.endpoint_tag, config_generation)) {
+                    for (auto const& ep : snap->servers)
                         if (ep.address.size == 4 || ep.address.size == 16)
                             addrs.push_back({name_idx, rules::ProgramAddress{ep.address.bytes, ep.address.size}});
-                    }
-                    for (auto const& dom : snap->search_domains) {
+                    for (auto const& dom : snap->search_domains)
                         if (!dom.empty()) domains.push_back({name_idx, push_str(dom)});
-                    }
                 }
             }
         }
-
         out.server_addresses.reserve(addrs.size());
-        for (auto const& item : addrs) {
-            out.server_addresses.push_back({out.owned_strings[item.name_idx], item.addr});
-        }
+        for (auto const& item : addrs) out.server_addresses.push_back({out.owned_strings[item.name_idx], item.addr});
         out.search_domains.reserve(domains.size());
-        for (auto const& item : domains) {
+        for (auto const& item : domains)
             out.search_domains.push_back({out.owned_strings[item.name_idx], out.owned_strings[item.domain_idx]});
-        }
         return out;
     }
 
-    auto prepare_endpoint_dns_transport(config::DnsServer const& server,
-                                        std::optional<std::size_t> endpoint_outbound)
+    auto prepare_endpoint_dns_transport(config::DnsServer const& server, EndpointDnsBinding binding)
         -> std::expected<dns::detail::ProtectedQuery, std::string> {
+        binding.kind = server.kind;
+        binding.endpoint_tag = server.endpoint_tag;
         switch (server.kind) {
-        case config::DnsServerKind::tailscale: return prepare_tailscale_dns(server, endpoint_outbound);
+        case config::DnsServerKind::tailscale: return prepare_tailscale_dns(server, std::move(binding));
         case config::DnsServerKind::openvpn:
-        case config::DnsServerKind::openconnect: return prepare_vpn_dns(server, endpoint_outbound);
+        case config::DnsServerKind::openconnect: return prepare_vpn_dns(server, std::move(binding));
         default: return std::unexpected("unsupported endpoint DNS server kind");
         }
     }

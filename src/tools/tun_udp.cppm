@@ -179,9 +179,10 @@ export namespace cli::tun_enabled {
                             if (!owner_info->user.empty()) target.source_user = owner_info->user;
                             if (!owner_info->package_name.empty()) target.package_name = owner_info->package_name;
                         };
-                        auto const* active_dns = (snapshot && snapshot->dns_runtime)
-                            ? &snapshot->dns_runtime->routing
-                            : (host.initial_dns_routing ? &*host.initial_dns_routing : nullptr);
+                        auto const* active_dns = (snapshot && snapshot->dns_disabled) ? nullptr
+                            : ((snapshot && snapshot->dns_runtime)
+                                ? &snapshot->dns_runtime->routing
+                                : (host.initial_dns_routing ? &*host.initial_dns_routing : nullptr));
                         static relay::DnsRouting const empty_dns_routing{};
                         std::optional<std::size_t> selected;
                         auto ov = policy.mode_override(dst_text);

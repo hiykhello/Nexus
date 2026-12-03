@@ -3,6 +3,7 @@ import std;
 import config;
 import corosio;
 import cli.dns_transports;
+export import cli.udp;
 import rules;
 import crypto;
 import relay;
@@ -24,6 +25,20 @@ export namespace cli {
         };
         std::vector<std::unique_ptr<ListenerKeys>> keys_;
         std::shared_ptr<relay::ShadowsocksUserDirectory> dynamic_users_;
+        struct UndrainedNode {
+            UndrainedNode* next = nullptr;
+            std::shared_ptr<UdpBorrowedOwners> owners;
+            std::unique_ptr<corosio::io_context> legacy_io;
+            std::unique_ptr<relay::SharedDnsGeneration> legacy_dns;
+            std::vector<std::unique_ptr<relay::Server>> legacy_servers;
+            std::shared_ptr<shadowsocks::detail::UdpListenerIngress> ingress;
+            std::optional<relay::DnsRouting> dns;
+            std::shared_ptr<relay::ShadowsocksUserDirectory> dynamic_users;
+            std::unique_ptr<relay::Server> routing;
+            std::unique_ptr<relay::udp_runtime::CoordinatorUdpInbounds> inbounds;
+        };
+        std::shared_ptr<UdpBorrowedOwners> borrowed_owners_;
+        std::unique_ptr<UndrainedNode> retention_slot_;
         std::unique_ptr<relay::Server> routing_;
         std::unique_ptr<relay::udp_runtime::CoordinatorUdpInbounds> inbounds_;
         std::unique_ptr<relay::SharedDnsGeneration> retained_dns_;
@@ -64,6 +79,7 @@ export namespace cli {
         [[nodiscard]] auto wait(std::chrono::milliseconds) const noexcept -> std::chrono::milliseconds;
         auto poll(std::chrono::milliseconds = std::chrono::milliseconds(1)) -> void;
         [[nodiscard]] auto stop() noexcept -> bool;
+        auto attach_borrowed_owners(std::shared_ptr<UdpBorrowedOwners> owners) noexcept -> void;
         auto retain_borrowed_owners(std::unique_ptr<relay::SharedDnsGeneration> dns_gen,
             std::unique_ptr<corosio::io_context> shared_io,
             std::vector<std::unique_ptr<relay::Server>> servers = {}) noexcept -> void;
