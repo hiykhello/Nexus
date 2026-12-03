@@ -151,6 +151,26 @@ namespace cli {
             }
             (*wire)[6] = static_cast<std::uint8_t>(count >> 8);
             (*wire)[7] = static_cast<std::uint8_t>(count & 0xff);
+            std::uint16_t ns_count = 0;
+            if (count == 0) {
+                for (auto const& rr : upstream.records) {
+                    if (rr.section != dns::Section::authority || rr.type != 6 || rr.klass != 1) continue;
+                    if (rr.data_offset > upstream.wire.size() || rr.data_length < 20 ||
+                        rr.data_length > upstream.wire.size() - rr.data_offset) continue;
+                    auto timers = std::span(upstream.wire).subspan(rr.data_offset + rr.data_length - 20, 20);
+                    // Re-anchor authority SOA onto original question with root MNAME/RNAME + preserved 20B timers.
+                    wire->insert(wire->end(), {0xc0, 0x0c, 0x00, 0x06, 0x00, 0x01});
+                    append_be32(*wire, rr.ttl);
+                    append_be16(*wire, 22);
+                    wire->push_back(0x00);
+                    wire->push_back(0x00);
+                    wire->insert(wire->end(), timers.begin(), timers.end());
+                    ++ns_count;
+                    break;
+                }
+            }
+            (*wire)[8] = static_cast<std::uint8_t>(ns_count >> 8);
+            (*wire)[9] = static_cast<std::uint8_t>(ns_count & 0xff);
             auto parsed = dns::parse_owned_response(std::move(*wire), id, original.question);
             if (!parsed) return std::unexpected(dns::detail::UdpError::protocol);
             return std::move(*parsed);

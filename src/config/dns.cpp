@@ -114,7 +114,7 @@ namespace config {
             } else if (child.name=="server") {
                 auto name=argument(child);
                 auto type=text_property(child,"type");
-                bool allows_children = *type=="hosts" || *type=="tailscale" || *type=="openvpn" || *type=="openconnect";
+                bool allows_children = type && (*type=="hosts" || *type=="tailscale" || *type=="openvpn" || *type=="openconnect");
                 if (!name || !valid_name(*name) || !type || (!child.children.empty() && !allows_children) || result.servers.size()>=64 ||
                     std::ranges::any_of(result.servers,[&](auto const& server) { return server.name==*name; }))
                     return error("invalid or duplicate DNS server name");

@@ -101,7 +101,9 @@ def check_index_descriptors() -> None:
                               cwd=ROOT, check=True, capture_output=True, text=True)
         info = json.loads(proc.stdout)
         versions = info.get("versions", {})
-        for plat in ("linux", "macosx", "windows"):
+        # nexus.slint-cpp-sdk ships tarballs for Linux/macOS; Windows uses the official NSIS installer via NEXUS_SLINT_DIR.
+        required_platforms = ("linux", "macosx") if path.name == "nexus.slint-cpp-sdk.lua" else ("linux", "macosx", "windows")
+        for plat in required_platforms:
             if not versions.get(plat):
                 raise SystemExit(f"{path}: missing version entry for platform '{plat}'")
     print(f"mcpp-index descriptors ok ({len(descriptors)} packages support linux/macosx/windows)")
