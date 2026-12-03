@@ -18,6 +18,9 @@ import rules;
 
 namespace io = ::corosio;
 
+extern "C" void nexus_test_tcp_handoff_set_fault(unsigned mode, unsigned timeout_ms) noexcept;
+extern "C" bool nexus_test_tcp_handoff_late_rearm_observed() noexcept;
+
 namespace {
     auto require(bool cond, std::string_view msg, std::source_location loc = std::source_location::current()) -> void {
         if (!cond) {
@@ -177,10 +180,29 @@ namespace {
         stop_server.store(true, std::memory_order_release);
         server_thread.join();
         if (!echoed) {
-            capy::run_async(echo_ctx.get_executor())([&]() -> capy::task<> { echo_acc.close(); co_return; }());
+            auto close_echo = [](io::tcp_acceptor& acc) -> capy::task<> { acc.close(); co_return; };
+            capy::run_async(echo_ctx.get_executor())(close_echo(echo_acc));
         }
         echo_thread.join();
         require(echoed, "B-M6 + B-M10 ordered TCP matched DNS context with fallback-delay and echoed");
+    }
+
+    auto probe_socks5(std::uint16_t port) -> bool {
+        io::io_context cctx;
+        bool greeted = false;
+        auto probe = [](io::io_context& ctx, std::uint16_t p, bool& ok) -> capy::task<> {
+            io::tcp_socket s(ctx);
+            if (auto [ce] = co_await s.connect({io::ipv4_address::loopback(), p}); !ce) {
+                std::array<std::uint8_t, 3> g{5, 1, 0};
+                std::array<std::uint8_t, 2> r{};
+                if (co_await write_all(s, g) && co_await read_exact(s, r))
+                    ok = (r == std::array<std::uint8_t, 2>{5, 0});
+            }
+            s.close();
+        };
+        capy::run_async(cctx.get_executor())(probe(cctx, port, greeted));
+        (void)cctx.run();
+        return greeted;
     }
 
     auto test_handoff_aborted_stage_keeps_gen1_alive() -> void {
@@ -200,22 +222,48 @@ namespace {
             gen2.stop();
         }
 
-        io::io_context cctx;
-        bool greeted = false;
-        auto probe = [&]() -> capy::task<> {
-            io::tcp_socket s(cctx);
-            if (auto [ce] = co_await s.connect({io::ipv4_address::loopback(), *port1}); !ce) {
-                std::array<std::uint8_t, 3> g{5, 1, 0};
-                std::array<std::uint8_t, 2> r{};
-                if (co_await write_all(s, g) && co_await read_exact(s, r))
-                    greeted = (r == std::array<std::uint8_t, 2>{5, 0});
-            }
-            s.close();
-        };
-        capy::run_async(cctx.get_executor())(probe());
-        (void)cctx.run();
+        bool const greeted = probe_socks5(*port1);
         gen1.stop();
         require(greeted, "B-H6 gen1 still accepts after aborted gen2 staging");
+    }
+
+    auto test_handoff_rollback_rearm_and_admission(unsigned fault_mode, unsigned timeout_ms, std::string_view label) -> void {
+        auto admission = std::make_shared<relay::TcpAdmission>();
+        relay::Server gen1;
+        gen1.enable_single_acceptor_handoff_for_test(true);
+        auto port1 = gen1.stage_tcp(admission, 1, 0, relay::Inbound::socks5, 2, false, {});
+        require(port1.has_value() && *port1 != 0 && admission->publish(1), std::string(label) + ": gen1 staged & published");
+        require(probe_socks5(*port1), std::string(label) + ": gen1 initial socks5 probe");
+
+        {
+            relay::Server gen2;
+            gen2.enable_single_acceptor_handoff_for_test(true);
+            auto port2 = gen2.stage_tcp(admission, 2, *port1, relay::Inbound::socks5, 2, false, {}, &gen1);
+            require(port2.has_value() && *port2 == *port1, std::string(label) + ": gen2 staged");
+            nexus_test_tcp_handoff_set_fault(fault_mode, timeout_ms);
+            bool const pub2 = admission->publish(2);
+            bool const late_rearm = nexus_test_tcp_handoff_late_rearm_observed();
+            nexus_test_tcp_handoff_set_fault(0, 0);
+            require(!pub2, std::string(label) + ": publish(2) fails under injected fault");
+            if (fault_mode == 2) {
+                require(late_rearm,
+                        std::string(label) + ": late finish_one deferred rearm path exercised");
+            }
+            gen2.stop();
+        }
+
+        // Gen1 must still accept live connections after rollback & late/pending cancel.
+        require(probe_socks5(*port1), std::string(label) + ": gen1 still accepts after failed publish(2)");
+
+        // Subsequent publish(3) must succeed, proving gen1's admission entry was preserved and properly retired.
+        relay::Server gen3;
+        gen3.enable_single_acceptor_handoff_for_test(true);
+        auto port3 = gen3.stage_tcp(admission, 3, *port1, relay::Inbound::socks5, 2, false, {}, &gen1);
+        require(port3.has_value() && *port3 == *port1, std::string(label) + ": gen3 staged");
+        require(admission->publish(3), std::string(label) + ": publish(3) retires preserved gen1 cleanly");
+        gen1.stop();
+        require(probe_socks5(*port1), std::string(label) + ": gen3 accepts after gen1 stopped");
+        gen3.stop();
     }
 }
 
@@ -223,6 +271,9 @@ auto main() -> int {
     test_dns_routing_context_helper();
     test_ordered_tcp_dns_context_and_fallback_delay();
     test_handoff_aborted_stage_keeps_gen1_alive();
+    test_handoff_rollback_rearm_and_admission(1, 30, "R2B1-H1 pending-cancel timeout rollback");
+    test_handoff_rollback_rearm_and_admission(2, 30, "R2B1-H1 late-finish deferred worker rearm");
+    test_handoff_rollback_rearm_and_admission(3, 0, "R2B1-H1 adopt-failure rollback + admission");
     std::println("tcp_handoff_audit_unit: ALL PASSED");
     return 0;
 }

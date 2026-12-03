@@ -250,6 +250,15 @@ export namespace platform {
     [[nodiscard]] inline auto attach_quic_reuseport_cid_bpf(int fd, unsigned worker_count) noexcept -> std::error_code {
         return attach_quic_reuseport_cid_bpf(to_socket_handle(fd), worker_count);
     }
+    // Platform listener socket policy & OS-specific listener options.
+    [[nodiscard]] auto default_listen_backlog() noexcept -> int;
+    [[nodiscard]] auto supports_reuse_port() noexcept -> bool;
+    [[nodiscard]] auto socket_requires_cancel_before_release() noexcept -> bool;
+    [[nodiscard]] auto configure_tcp_listener_socket(std::uintptr_t handle, std::optional<bool> reuse_addr,
+        bool admission_reuse, std::optional<bool> tcp_fast_open, bool ipv6, bool tproxy) noexcept -> std::error_code;
+    [[nodiscard]] auto configure_udp_listener_socket(std::uintptr_t handle, std::optional<bool> reuse_addr,
+        std::optional<bool> udp_fragment, bool ipv6) noexcept -> std::error_code;
+
     // Best-effort heap page reclamation after startup, reload, or idle settling.
     auto register_thread_reclaim_hook(void (*fn)(void*) noexcept, void* ctx) noexcept -> void;
     auto unregister_thread_reclaim_hook(void (*fn)(void*) noexcept, void* ctx) noexcept -> void;

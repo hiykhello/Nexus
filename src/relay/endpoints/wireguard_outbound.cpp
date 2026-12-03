@@ -98,7 +98,7 @@ namespace relay {
             std::vector<WgPeerConfig> peers;
             L3Endpoint l3{};
             bool on_demand = false;
-            std::uint16_t idle_timeout_s = 120;
+            std::uint32_t idle_timeout_s = 120;
             TcpSocketOptions options;
 
             struct PortHolder {
@@ -418,14 +418,15 @@ namespace relay {
     }
 
     auto make_wireguard_factory(config::WireGuardEndpoint const& cfg) -> std::expected<TunnelFactory, std::string> {
-        if (!cfg.connect_timeout_ms || cfg.connect_timeout_ms > 3600000 || cfg.l3.mtu < 68 || cfg.l3.mtu > 1500 || !cfg.tcp_options.valid())
+        if (!cfg.connect_timeout_ms || cfg.connect_timeout_ms > 3600000 || cfg.l3.mtu < 68 || cfg.l3.mtu > 1500 ||
+            cfg.l3.idle_timeout_s > 86400 || !cfg.tcp_options.valid())
             return std::unexpected("invalid WireGuard endpoint options");
         auto profile = std::make_shared<WgProfile>();
         profile->bootstrap = cfg.bootstrap_index;
         profile->timeout_ms = cfg.connect_timeout_ms;
         profile->l3 = {cfg.has_v4, cfg.local_v4, cfg.has_v6, cfg.local_v6, cfg.l3.mtu};
         profile->on_demand = cfg.l3.on_demand;
-        profile->idle_timeout_s = cfg.l3.idle_timeout_s ? cfg.l3.idle_timeout_s : 120;
+        profile->idle_timeout_s = cfg.l3.idle_timeout_s ? cfg.l3.idle_timeout_s : 120u;
         profile->options = cfg.tcp_options;
         {
             auto f = rulefile::read_private_file(cfg.private_key_file);

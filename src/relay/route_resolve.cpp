@@ -326,14 +326,14 @@ namespace relay {
             for (std::size_t i = 0; i < ordered.size() && !session.closed && Clock::now() < deadline; ++i) {
                 auto const step_dl = (i + 1 < ordered.size() || !timed_out.empty()) ? std::min(deadline, Clock::now() + fb_step) : deadline;
                 code = co_await dial_route_candidates(session, context, std::span(&ordered[i], 1), selected, step_dl,
-                    first_sent ? std::span<std::uint8_t const>{} : first, &first_sent, route_rule, dial_domain);
-                if (code == 0 || session.closed || Clock::now() >= deadline) break;
+                    first, &first_sent, route_rule, dial_domain);
+                if (code == 0 || first_sent || session.closed || Clock::now() >= deadline) break;
                 if (code == 6) timed_out.push_back(ordered[i]);
                 session.target.close(); session.tunnel = {};
             }
-            if (code != 0 && !session.closed && !timed_out.empty() && Clock::now() < deadline)
+            if (code != 0 && !first_sent && !session.closed && !timed_out.empty() && Clock::now() < deadline)
                 code = co_await dial_route_candidates(session, context, timed_out, selected, deadline,
-                    first_sent ? std::span<std::uint8_t const>{} : first, &first_sent, route_rule, dial_domain);
+                    first, &first_sent, route_rule, dial_domain);
         } else code = co_await dial_route_candidates(session, context, endpoints, selected, deadline, first, &first_sent, route_rule, dial_domain);
         if(session.closed)co_return OrderedTcpResult{Stop::canceled};
         co_return OrderedTcpResult{.stop=Stop::terminal,.code=code,.first_sent=first_sent,.deadline=deadline};

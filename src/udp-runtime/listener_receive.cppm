@@ -4,6 +4,7 @@ import std;
 import capy;
 import corosio;
 import shadowsocks.udp_dispatch;
+import platform.socket_fast_io;
 import platform.socket_options;
 import platform.udp_batch;
 import ss_udp.listener_ingress;
@@ -91,6 +92,23 @@ export namespace shadowsocks::detail {
             }
             while (!cancellation.stop_requested()) {
                 if (owner.ingress_) {
+                    if (!platform::has_nonblock_udp_recvfrom()) {
+                        // Windows IOCP UDP sockets are blocking; use cancellable Corosio recv_from.
+                        udp_io::endpoint source;
+                        auto [error, n] = co_await owner.sockets_[index]->recv_from(
+                            udp_capy::mutable_buffer(buffer.data(), buffer.size()), source);
+                        if (error) {
+                            if (cancellation.stop_requested()) break;
+                            owner.stop(); break;
+                        }
+                        auto remote = Listener::peer(source);
+                        if (remote && n <= 65535)
+                            owner.ingress_->route(owner.endpoints_[index],
+                                std::max(owner.generation_, owner.ingress_->generation()),
+                                std::span(buffer).first(n), *remote);
+                        if (cancellation.stop_requested()) break;
+                        continue;
+                    }
                     auto [error] = co_await owner.sockets_[index]->wait(udp_io::wait_type::read);
                     if (cancellation.stop_requested()) break;
                     if (error) { owner.stop(); break; }
@@ -114,8 +132,9 @@ export namespace shadowsocks::detail {
                     }
 #else
                     // Ready-only burst drain (up to 16 already-queued datagrams per wakeup).
+                    auto const handle = platform::to_socket_handle(owner.sockets_[index]->native_handle());
                     for (unsigned burst = 0; burst < 16 && !cancellation.stop_requested(); ++burst) {
-                        auto packet = UdpListenerIngress::read(owner.sockets_[index]->native_handle(), buffer);
+                        auto packet = UdpListenerIngress::read(handle, buffer);
                         if (!packet) { owner.stop(); co_return; }
                         if (!*packet) break;
                         auto const& datagram = **packet;
@@ -147,15 +166,24 @@ export namespace shadowsocks::detail {
             if (owner.ingress_) {
                 auto duplicate = owner.ingress_->duplicate(endpoint, owner.generation_, share);
                 if (!duplicate) return std::unexpected(duplicate.error());
-                if (duplicate->fd >= 0) {
-                    if (auto error = socket.assign(duplicate->fd)) {
-                        platform::close_unadopted_socket(duplicate->fd);
+                if (duplicate->handle != platform::kInvalidSocketHandle) {
+                    using NativeSocket = decltype(socket.native_handle());
+                    if constexpr (std::is_signed_v<NativeSocket>) {
+                        if (duplicate->handle > static_cast<std::uintptr_t>(std::numeric_limits<NativeSocket>::max())) {
+                            platform::close_unadopted_socket(duplicate->handle);
+                            return std::unexpected(std::make_error_code(std::errc::value_too_large));
+                        }
+                    }
+                    if (auto error = socket.assign(static_cast<NativeSocket>(duplicate->handle))) {
+                        platform::close_unadopted_socket(duplicate->handle);
                         return std::unexpected(error);
                     }
+                    platform::disable_udp_connreset(platform::to_socket_handle(socket.native_handle()));
                     return duplicate->receive;
                 }
             }
             if (auto error = socket.open(endpoint.address().family())) return std::unexpected(error);
+            platform::disable_udp_connreset(platform::to_socket_handle(socket.native_handle()));
             if (endpoint.address().is_v6()) {
                 if (auto error = socket.set_option(corosio::socket_option::v6_only(true))) return std::unexpected(error);
             }
@@ -167,7 +195,8 @@ export namespace shadowsocks::detail {
         static auto register_ingress(Listener& owner) -> void {
             if (!owner.ingress_) return;
             for (std::size_t index = 0; index < owner.sockets_.size(); ++index)
-                owner.ingress_->add(owner.endpoints_[index], owner.generation_, owner.sockets_[index]->native_handle(),
+                owner.ingress_->add(owner.endpoints_[index], owner.generation_,
+                    platform::to_socket_handle(owner.sockets_[index]->native_handle()),
                     &owner, index, identity_route(owner, index),
                     [](void* ptr, std::size_t slot, std::span<std::uint8_t const> wire, UdpPeer source, bool allow_new,
                        std::optional<UdpRequestIdentity> identity) {

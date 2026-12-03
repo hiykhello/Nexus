@@ -90,6 +90,29 @@ namespace {
                 std::errc::bad_file_descriptor, "kInvalidSocketHandle rejected by apply_tcp_options");
         require(!platform::duplicate_socket_handle(platform::kInvalidSocketHandle).has_value(),
                 "kInvalidSocketHandle rejected by duplicate_socket_handle");
+
+        // R2B1-H2/H3 + #419: platform socket capability & listener configuration helpers.
+        require(platform::default_listen_backlog() > 0, "default_listen_backlog > 0");
+#if defined(_WIN32)
+        require(!platform::has_nonblock_udp_recvfrom(), "Windows IOCP UDP sockets use cancellable async recv_from");
+        require(!platform::supports_reuse_port(), "Windows does not support POSIX SO_REUSEPORT");
+        require(platform::socket_requires_cancel_before_release(), "Windows requires cancel before release");
+#else
+        require(platform::has_nonblock_udp_recvfrom(), "POSIX supports non-blocking UDP burst recvfrom");
+        require(platform::supports_reuse_port(), "POSIX supports SO_REUSEPORT");
+        require(!platform::socket_requires_cancel_before_release(), "POSIX does not require cancel before release");
+#endif
+        require(!platform::configure_tcp_listener_socket(*h, true, false, false, false, false),
+                "configure_tcp_listener_socket on valid handle");
+        require(platform::configure_tcp_listener_socket(platform::kInvalidSocketHandle, true, false, false, false, false) ==
+                std::errc::bad_file_descriptor, "configure_tcp_listener_socket rejects invalid handle");
+        auto uh = platform::open_physical_socket_handle(true, false, false, {});
+        require(uh.has_value() && *uh != platform::kInvalidSocketHandle, "open_physical_socket_handle(udp)");
+        Guard uguard{*uh};
+        require(!platform::configure_udp_listener_socket(*uh, true, std::nullopt, false),
+                "configure_udp_listener_socket on valid handle");
+        require(platform::configure_udp_listener_socket(platform::kInvalidSocketHandle, true, std::nullopt, false) ==
+                std::errc::bad_file_descriptor, "configure_udp_listener_socket rejects invalid handle");
     }
 }
 

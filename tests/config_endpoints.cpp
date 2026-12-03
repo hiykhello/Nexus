@@ -420,40 +420,71 @@ routing { final "wg1"; }
     require(l1_cfg.has_value() && std::get<config::WireGuardEndpoint>(l1_cfg->endpoints[0].config).l3.idle_timeout_s == 65536u,
             "B-L1: idle-timeout-s 65536 preserved without uint16 wraparound");
 
-    // C-H6: Windows drive-qualified, UNC, and extended-length paths accepted; relative & malformed rejected.
-    auto win_paths = config::parse_kdl(R"kdl(
+    // R2B1-M4: Native-OS absolute path validation rejects foreign-OS and malformed paths.
+#if defined(_WIN32)
+    auto native_paths = config::parse_kdl(R"kdl(
 schema-version 1; role "client"
 outbounds { direct "direct"; }
 endpoints {
     openvpn-client "ovw" {
         server host="vpn.example" port=1194
-        tls {
-            server-name "vpn.example"
-            ca-file "C:\\nexus\\certs\\ca.pem"
-            client-cert-file "D:/nexus/certs/cli.crt"
-            client-key-file "\\\\fileserver\\certs\\cli.key"
-        }
+        tls { server-name "vpn.example"; ca-file "C:\\nexus\\certs\\ca.pem"; client-cert-file "D:/nexus/certs/cli.crt"; client-key-file "\\\\fileserver\\certs\\cli.key"; }
         static-key-file "\\\\?\\C:\\nexus\\ta.key"
     }
 }
-dns {
-    servers {
-        tls "dot" host="1.1.1.1" port=853 server-name="one.one.one.one" ca-file="C:\\nexus\\ca.pem"
-        hosts "win-hosts" file="C:/Windows/System32/drivers/etc/hosts"
-    }
-    final "dot"
-}
+dns { servers { tls "dot" host="1.1.1.1" port=853 server-name="one.one.one.one" ca-file="\\\\?\\UNC\\fileserver\\certs\\ca.pem"; hosts "win-hosts" file="C:/Windows/System32/drivers/etc/hosts"; }; final "dot"; }
 routing { final "direct"; }
 )kdl");
-    require(win_paths.has_value(), win_paths ? "ok" : "C-H6 Windows absolute paths failed: " + win_paths.error());
-    for (std::string_view bad_path : {"relative/ca.pem", "C:relative.pem", "\\root-relative.pem", "\\\\serveronly", "\\\\server\\", "\\\\?\\bad"}) {
-        auto kdl = std::format(R"kdl(
+    require(native_paths.has_value(), native_paths ? "ok" : "Windows absolute paths failed: " + native_paths.error());
+    constexpr std::array<std::string_view, 10> bad_paths = {
+        "/etc/ca.pem", "relative/ca.pem", "C:relative.pem", "\\\\root-relative.pem",
+        "\\\\\\\\serveronly", "\\\\\\\\server\\\\", "\\\\\\\\.\\\\share", "\\\\\\\\?\\\\bad", "\\\\\\\\?\\\\C:/bad", "\\\\\\\\?\\\\UNC\\\\server\\\\"
+    };
+#else
+    auto native_paths = config::parse_kdl(R"kdl(
 schema-version 1; role "client"
-outbounds {{ direct "direct"; }}
-endpoints {{ openvpn-client "ov" {{ server host="vpn.example" port=1194; tls {{ server-name "vpn.example"; ca-file "{}"; }}; }}; }}
-routing {{ final "direct"; }}
-)kdl", bad_path);
-        require(!config::parse_kdl(kdl).has_value(), std::string("C-H6 reject invalid path: ") + std::string(bad_path));
+outbounds { direct "direct"; }
+endpoints { openvpn-client "ovp" { server host="vpn.example" port=1194; tls { server-name "vpn.example"; ca-file "/etc/nexus/ca.pem"; }; }; }
+routing { final "direct"; }
+)kdl");
+    require(native_paths.has_value(), native_paths ? "ok" : "POSIX absolute path failed: " + native_paths.error());
+    constexpr std::array<std::string_view, 8> bad_paths = {
+        "relative/ca.pem", "C:\\\\nexus\\\\certs\\\\ca.pem", "D:/nexus/certs/cli.crt",
+        "\\\\\\\\fileserver\\\\certs\\\\cli.key", "\\\\\\\\?\\\\C:\\\\nexus\\\\ta.key", "C:relative.pem", "\\\\root-relative.pem", "\\\\\\\\serveronly"
+    };
+#endif
+    for (std::string_view bad_path : bad_paths) {
+        auto kdl = std::format("schema-version 1; role \"client\"\noutbounds {{ direct \"direct\"; }}\n"
+            "endpoints {{ openvpn-client \"ov\" {{ server host=\"vpn.example\" port=1194; tls {{ server-name \"vpn.example\"; ca-file \"{}\"; }}; }}; }}\n"
+            "routing {{ final \"direct\"; }}\n", bad_path);
+        require(!config::parse_kdl(kdl).has_value(), std::string("R2B1-M4 reject non-native/invalid path: ") + std::string(bad_path));
+    }
+
+    // R2B1-L10: Reject fallback-delay on UDP-only rules; accept on TCP-capable rules.
+    constexpr std::string_view kInb = "inbounds { socks5 \"s\" { listen \"127.0.0.1:1080\"; authentication \"none\"; }; }\n";
+    for (std::string_view bad_rule : {
+        "- route-options fallback-delay=\"50ms\" { network \"udp\"; }",
+        "- route-options fallback-delay=\"50ms\" { protocol \"quic\"; }",
+        "- route-options fallback-delay=\"50ms\" { not { network \"tcp\"; }; }",
+        "- route-options fallback-delay=\"50ms\" { and { network \"udp\"; port 443; }; }",
+        "- route-options fallback-delay=\"50ms\" rule-set=\"udp-rs\"",
+        "- route-options fallback-delay=\"50ms\" { and { rule-set \"udp-rs\"; port 443; }; }"
+    }) {
+        auto kdl = std::format("schema-version 1; role \"client\"\n{}outbounds {{ direct \"direct\"; }}\n"
+            "routing {{\n rulesets {{ udp-rs type=\"inline\" {{ network \"udp\"; }}; }}\n rules {{\n  {}\n }}\n final \"direct\"\n}}\n", kInb, bad_rule);
+        auto r = config::parse_kdl(kdl);
+        require(!r.has_value() && r.error().find("fallback-delay") != std::string::npos,
+                std::string("R2B1-L10 reject UDP-only fallback-delay: ") + std::string(bad_rule) + (r ? " (unexpectedly parsed)" : " -> " + r.error()));
+    }
+    for (std::string_view ok_rule : {
+        "- route-options fallback-delay=\"50ms\"",
+        "- route-options fallback-delay=\"50ms\" { network \"tcp\"; }",
+        "- route-options fallback-delay=\"50ms\" { or { network \"tcp\"; network \"udp\"; }; }"
+    }) {
+        auto kdl = std::format("schema-version 1; role \"client\"\n{}outbounds {{ direct \"direct\"; }}\n"
+            "routing {{ rules {{ {} }}; final \"direct\"; }}\n", kInb, ok_rule);
+        auto parsed = config::parse_kdl(kdl);
+        require(parsed.has_value(), parsed ? "ok" : "R2B1-L10 accept TCP-capable fallback-delay: " + parsed.error());
     }
 
     std::println("config_endpoints: ALL PASSED");

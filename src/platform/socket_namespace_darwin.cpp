@@ -148,4 +148,52 @@ namespace platform {
     auto attach_quic_reuseport_cid_bpf(std::uintptr_t, unsigned) noexcept -> std::error_code {
         return std::make_error_code(std::errc::operation_not_supported);
     }
+
+    auto default_listen_backlog() noexcept -> int { return SOMAXCONN; }
+    auto supports_reuse_port() noexcept -> bool { return true; }
+    auto socket_requires_cancel_before_release() noexcept -> bool { return false; }
+
+    auto configure_tcp_listener_socket(std::uintptr_t handle, std::optional<bool> reuse_addr, bool admission_reuse,
+        std::optional<bool> tcp_fast_open, bool, bool tproxy) noexcept -> std::error_code {
+        int const fd = to_fd(handle);
+        if (fd < 0) return std::make_error_code(std::errc::bad_file_descriptor);
+        if (admission_reuse && !reuse_addr) reuse_addr = true;
+        if (reuse_addr) {
+            int val = *reuse_addr ? 1 : 0;
+            if (::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)) < 0)
+                return {errno, std::generic_category()};
+        }
+        if (tcp_fast_open) {
+#if defined(TCP_FASTOPEN)
+            int qlen = *tcp_fast_open ? 1 : 0;
+            if (::setsockopt(fd, IPPROTO_TCP, TCP_FASTOPEN, &qlen, sizeof(qlen)) < 0)
+                return {errno, std::generic_category()};
+#else
+            if (*tcp_fast_open) return std::make_error_code(std::errc::operation_not_supported);
+#endif
+        }
+        if (tproxy) return std::make_error_code(std::errc::operation_not_supported);
+        return {};
+    }
+
+    auto configure_udp_listener_socket(std::uintptr_t handle, std::optional<bool> reuse_addr,
+        std::optional<bool> udp_fragment, bool ipv6) noexcept -> std::error_code {
+        int const fd = to_fd(handle);
+        if (fd < 0) return std::make_error_code(std::errc::bad_file_descriptor);
+        if (reuse_addr) {
+            int val = *reuse_addr ? 1 : 0;
+            if (::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)) < 0)
+                return {errno, std::generic_category()};
+        }
+        if (udp_fragment) {
+            (void)ipv6;
+#if defined(IP_DONTFRAG) && defined(IPV6_DONTFRAG)
+            int val = *udp_fragment ? 0 : 1;
+            if (::setsockopt(fd, ipv6 ? IPPROTO_IPV6 : IPPROTO_IP,
+                ipv6 ? IPV6_DONTFRAG : IP_DONTFRAG, &val, sizeof(val)) < 0)
+                return {errno, std::generic_category()};
+#endif
+        }
+        return {};
+    }
 }

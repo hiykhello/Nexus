@@ -43,7 +43,10 @@ export namespace platform {
     [[nodiscard]] auto try_sendto_nonblock(std::uintptr_t handle, SocketPeer const& dst,
         std::span<std::byte const> payload) noexcept -> FastIoResult;
 
-    // Optimistic non-blocking UDP recvfrom with truncation detection.
+    // Optimistic non-blocking UDP recvfrom on Corosio sockets (true on POSIX via MSG_DONTWAIT;
+    // false on Windows IOCP where Corosio sockets are blocking and must use async recv_from).
+    [[nodiscard]] auto has_nonblock_udp_recvfrom() noexcept -> bool;
+    // Optimistic non-blocking UDP recvfrom with truncation detection (requires FIONBIO on Windows).
     [[nodiscard]] auto try_recvfrom_nonblock(std::uintptr_t handle, std::span<std::byte> buf) noexcept
         -> FastDatagramResult;
 

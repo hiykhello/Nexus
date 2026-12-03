@@ -1,4 +1,7 @@
 module;
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <mswsock.h>
@@ -188,5 +191,52 @@ namespace platform {
 
     auto attach_quic_reuseport_cid_bpf(std::uintptr_t, unsigned) noexcept -> std::error_code {
         return std::make_error_code(std::errc::operation_not_supported);
+    }
+
+    auto default_listen_backlog() noexcept -> int { return SOMAXCONN; }
+    auto supports_reuse_port() noexcept -> bool { return false; }
+    auto socket_requires_cancel_before_release() noexcept -> bool { return true; }
+
+    auto configure_tcp_listener_socket(std::uintptr_t handle, std::optional<bool>, bool,
+        std::optional<bool> tcp_fast_open, bool, bool tproxy) noexcept -> std::error_code {
+        if (handle == kInvalidSocketHandle) return std::make_error_code(std::errc::bad_file_descriptor);
+        auto const s = static_cast<SOCKET>(handle);
+        // Windows SO_REUSEADDR allows port hijacking and conflicts with SO_EXCLUSIVEADDRUSE.
+        int exclusive = 1;
+        if (::setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+            reinterpret_cast<char const*>(&exclusive), sizeof(exclusive)) != 0)
+            return {static_cast<int>(::WSAGetLastError()), std::system_category()};
+        if (tcp_fast_open) {
+#if defined(TCP_FASTOPEN)
+            int qlen = *tcp_fast_open ? 256 : 0;
+            if (::setsockopt(s, IPPROTO_TCP, TCP_FASTOPEN,
+                reinterpret_cast<char const*>(&qlen), sizeof(qlen)) != 0)
+                return {static_cast<int>(::WSAGetLastError()), std::system_category()};
+#else
+            if (*tcp_fast_open) return std::make_error_code(std::errc::operation_not_supported);
+#endif
+        }
+        if (tproxy) return std::make_error_code(std::errc::operation_not_supported);
+        return {};
+    }
+
+    auto configure_udp_listener_socket(std::uintptr_t handle, std::optional<bool>,
+        std::optional<bool> udp_fragment, bool ipv6) noexcept -> std::error_code {
+        if (handle == kInvalidSocketHandle) return std::make_error_code(std::errc::bad_file_descriptor);
+        auto const s = static_cast<SOCKET>(handle);
+        int exclusive = 1;
+        if (::setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+            reinterpret_cast<char const*>(&exclusive), sizeof(exclusive)) != 0)
+            return {static_cast<int>(::WSAGetLastError()), std::system_category()};
+        if (udp_fragment) {
+            (void)ipv6;
+#if defined(IP_DONTFRAG) && defined(IPV6_DONTFRAG)
+            DWORD dval = *udp_fragment ? 0u : 1u;
+            if (::setsockopt(s, ipv6 ? IPPROTO_IPV6 : IPPROTO_IP,
+                ipv6 ? IPV6_DONTFRAG : IP_DONTFRAG, reinterpret_cast<char const*>(&dval), sizeof(dval)) != 0)
+                return {static_cast<int>(::WSAGetLastError()), std::system_category()};
+#endif
+        }
+        return {};
     }
 }

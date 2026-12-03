@@ -99,12 +99,9 @@ export namespace config::routing_detail {
         bool find_process_seen = false, rulesets_seen = false;
         auto parse_net_type = [](std::string_view name) noexcept -> std::optional<platform::network::Type> {
             using enum platform::network::Type;
-            if (name == "ethernet") return ethernet;
-            if (name == "wifi") return wifi;
-            if (name == "cellular") return cellular;
-            if (name == "vpn") return vpn;
-            if (name == "other") return other;
-            return {};
+            if (name == "ethernet") return ethernet; if (name == "wifi") return wifi;
+            if (name == "cellular") return cellular; if (name == "vpn") return vpn;
+            if (name == "other") return other; return {};
         };
         for (auto const& child : node.children) {
             if (child.name == "auto-detect-interface" || child.name == "find-process") {
@@ -207,40 +204,26 @@ export namespace config::routing_detail {
                 for (auto const& item : child.children) {
                     auto action = text_property(item, "action"), set = text_property(item, "rule-set"),
                          outbound = text_property(item, "outbound"), source = text_property(item, "domain-source");
-                    auto timeout_value = property(item, "connect-timeout-ms");
+                    auto timeout_value = property(item, "connect-timeout-ms"), ip_source_value = property(item, "ip-cidr-match-source"),
+                         route_only_value = property(item, "route-only"), no_drop_val = property(item, "no-drop"),
+                         frag_val = property(item, "tls-record-fragment"), fmin_val = property(item, "tls-fragment-min"),
+                         fmax_val = property(item, "tls-fragment-max"), udp_to_val = property(item, "udp-timeout-ms"),
+                         udp_ad_val = property(item, "udp-adaptive-timeout"), ov_port_val = property(item, "override-port"),
+                         fdelay_val = property(item, "tls-fragment-fallback-delay-ms"), fb_delay_val = property(item, "fallback-delay"),
+                         strat_val = property(item, "strategy"), srv_val = property(item, "server"),
+                         dcache_val = property(item, "disable-cache"), rttl_val = property(item, "rewrite-ttl"),
+                         csub_val = property(item, "client-subnet"), sniffer_val = property(item, "sniffer"),
+                         ovdest_val = property(item, "override-destination"), sniffto_val = property(item, "sniff-timeout-ms"),
+                         udpunmap_val = property(item, "udp-disable-domain-unmapping");
+                    auto method_prop = text_property(item, "method"), prefix_prop = text_property(item, "tcp-prefix"),
+                         ov_addr = text_property(item, "override-address");
                     auto connect_timeout = timeout_value ? integer(*timeout_value) : std::nullopt;
-                    auto ip_source_value = property(item, "ip-cidr-match-source");
-                    auto ip_source = ip_source_value && !ip_source_value->tag ? std::get_if<bool>(&ip_source_value->data) : nullptr;
-                    auto route_only_value = property(item, "route-only");
-                    auto method_prop = text_property(item, "method");
-                    auto no_drop_val = property(item, "no-drop");
-                    auto no_drop_flag = no_drop_val && !no_drop_val->tag ? std::get_if<bool>(&no_drop_val->data) : nullptr;
-                    auto frag_val = property(item, "tls-record-fragment");
-                    auto frag_flag = frag_val && !frag_val->tag ? std::get_if<bool>(&frag_val->data) : nullptr;
-                    auto fmin_val = property(item, "tls-fragment-min");
-                    auto fmax_val = property(item, "tls-fragment-max");
-                    auto fmin = fmin_val ? integer(*fmin_val) : std::nullopt;
-                    auto fmax = fmax_val ? integer(*fmax_val) : std::nullopt;
-                    auto prefix_prop = text_property(item, "tcp-prefix");
-                    auto udp_to_val = property(item, "udp-timeout-ms");
-                    auto udp_to = udp_to_val ? integer(*udp_to_val) : std::nullopt;
-                    auto udp_ad_val = property(item, "udp-adaptive-timeout");
-                    auto udp_ad_flag = udp_ad_val && !udp_ad_val->tag ? std::get_if<bool>(&udp_ad_val->data) : nullptr;
-                    auto ov_addr = text_property(item, "override-address");
-                    auto ov_port_val = property(item, "override-port");
-                    auto ov_port = ov_port_val ? integer(*ov_port_val) : std::nullopt;
-                    auto fdelay_val = property(item, "tls-fragment-fallback-delay-ms");
+                    auto fmin = fmin_val ? integer(*fmin_val) : std::nullopt, fmax = fmax_val ? integer(*fmax_val) : std::nullopt;
+                    auto udp_to = udp_to_val ? integer(*udp_to_val) : std::nullopt, ov_port = ov_port_val ? integer(*ov_port_val) : std::nullopt;
                     auto fdelay = fdelay_val ? integer(*fdelay_val) : std::nullopt;
-                    auto fb_delay_val = property(item, "fallback-delay");
-                    auto strat_val = property(item, "strategy");
-                    auto srv_val = property(item, "server");
-                    auto dcache_val = property(item, "disable-cache");
-                    auto rttl_val = property(item, "rewrite-ttl");
-                    auto csub_val = property(item, "client-subnet");
-                    auto sniffer_val = property(item, "sniffer");
-                    auto ovdest_val = property(item, "override-destination");
-                    auto sniffto_val = property(item, "sniff-timeout-ms");
-                    auto udpunmap_val = property(item, "udp-disable-domain-unmapping");
+                    auto as_bool_ptr = [](Value const* v) noexcept { return v && !v->tag ? std::get_if<bool>(&v->data) : nullptr; };
+                    auto ip_source = as_bool_ptr(ip_source_value), no_drop_flag = as_bool_ptr(no_drop_val),
+                         frag_flag = as_bool_ptr(frag_val), udp_ad_flag = as_bool_ptr(udp_ad_val);
                     auto property_action = bool(action);
                     auto expected_props = property_action + bool(set) + bool(outbound) + bool(source) + bool(ip_source_value) +
                         bool(timeout_value) + bool(route_only_value) + bool(method_prop) + bool(no_drop_val) + bool(frag_val) +
@@ -280,31 +263,24 @@ export namespace config::routing_detail {
                         (!outbound && kind == OrderedTcpAction::route) ||
                         (outbound && kind != OrderedTcpAction::route && kind != OrderedTcpAction::bypass))
                         return error("invalid routing rule target");
-                    auto route_only = route_only_value && !route_only_value->tag ? std::get_if<bool>(&route_only_value->data) : nullptr;
-                    if (route_only_value && (!route_only || kind != OrderedTcpAction::resolve))
-                        return error("route-only requires a boolean resolve option");
+                    auto route_only = as_bool_ptr(route_only_value);
+                    if (route_only_value && (!route_only || kind != OrderedTcpAction::resolve)) return error("route-only requires a boolean resolve option");
                     auto reject_method = rules::RejectMethod::default_rst;
                     if (method_prop) {
                         if (kind != OrderedTcpAction::reject || (*method_prop != "default" && *method_prop != "drop"))
                             return error("reject method must be default or drop on a reject rule");
                         reject_method = *method_prop == "drop" ? rules::RejectMethod::drop : rules::RejectMethod::default_rst;
                     }
-                    if (no_drop_val && kind != OrderedTcpAction::reject)
-                        return error("no-drop requires a reject rule");
+                    if (no_drop_val && kind != OrderedTcpAction::reject) return error("no-drop requires a reject rule");
                     bool tls_frag = frag_flag && *frag_flag;
                     std::uint16_t frag_min = 0, frag_max = 0;
                     if (fmin_val || fmax_val) {
-                        if (!tls_frag || !fmin || !fmax || !*fmin || *fmin > *fmax || *fmax > 16384)
-                            return error("invalid tls-fragment-min/max range");
-                        frag_min = static_cast<std::uint16_t>(*fmin);
-                        frag_max = static_cast<std::uint16_t>(*fmax);
+                        if (!tls_frag || !fmin || !fmax || !*fmin || *fmin > *fmax || *fmax > 16384) return error("invalid tls-fragment-min/max range");
+                        frag_min = static_cast<std::uint16_t>(*fmin); frag_max = static_cast<std::uint16_t>(*fmax);
                     } else if (tls_frag) { frag_min = 16; frag_max = 64; }
-                    if (fdelay_val && (!tls_frag || !fdelay || !*fdelay || *fdelay > 10000))
-                        return error("tls-fragment-fallback-delay-ms must be 1..10000 with tls-record-fragment=true");
-                    if (ov_addr && (ov_addr->empty() || (!platform::parse_ip_address(*ov_addr) && !rules::valid_domain(*ov_addr))))
-                        return error("override-address must be a valid IP or domain");
-                    if (ov_port_val && (!ov_port || !*ov_port || *ov_port > 65535))
-                        return error("override-port must be 1..65535");
+                    if (fdelay_val && (!tls_frag || !fdelay || !*fdelay || *fdelay > 10000)) return error("tls-fragment-fallback-delay-ms must be 1..10000 with tls-record-fragment=true");
+                    if (ov_addr && (ov_addr->empty() || (!platform::parse_ip_address(*ov_addr) && !rules::valid_domain(*ov_addr)))) return error("override-address must be a valid IP or domain");
+                    if (ov_port_val && (!ov_port || !*ov_port || *ov_port > 65535)) return error("override-port must be 1..65535");
                     std::array<std::uint8_t, 64> tcp_prefix{};
                     std::uint8_t tcp_prefix_len = 0;
                     if (prefix_prop) {
@@ -319,38 +295,18 @@ export namespace config::routing_detail {
                         if (!parsed_ms || *parsed_ms > 60000) return error("fallback-delay must be a duration string <= 60s");
                         fb_delay_ms = *parsed_ms;
                     }
-                    bool has_evasion = tls_frag || tcp_prefix_len > 0;
-                    bool has_override = bool(ov_addr) || bool(ov_port_val) || fb_delay_ms > 0;
+                    bool has_evasion = tls_frag || tcp_prefix_len > 0, has_override = bool(ov_addr) || bool(ov_port_val) || fb_delay_ms > 0;
                     bool udp_adaptive = udp_ad_flag && *udp_ad_flag;
-                    if (udp_to_val && (!udp_to || *udp_to < 1000 || *udp_to > 3600000))
-                        return error("udp-timeout-ms must be 1000..3600000");
+                    if (udp_to_val && (!udp_to || *udp_to < 1000 || *udp_to > 3600000)) return error("udp-timeout-ms must be 1000..3600000");
                     OrderedTcpActionExtra extra;
                     if (strat_val || srv_val || dcache_val || rttl_val || csub_val) {
-                        if (kind != OrderedTcpAction::resolve)
-                            return error("resolve options require a resolve action");
-                        if (strat_val) {
-                            auto s = string(*strat_val);
-                            extra.resolve_strategy = s ? rules::parse_dns_rule_strategy(*s) : std::nullopt;
-                            if (!extra.resolve_strategy) return error("invalid resolve strategy");
-                        }
-                        if (srv_val) {
-                            auto s = string(*srv_val);
-                            if (!s || !valid_name(*s)) return error("invalid resolve server");
-                            extra.resolve_server_name = *s;
-                        }
-                        if (dcache_val) {
-                            if (dcache_val->tag || !std::holds_alternative<bool>(dcache_val->data))
-                                return error("resolve disable-cache requires a boolean");
-                            extra.resolve_disable_cache = std::get<bool>(dcache_val->data);
-                        }
-                        if (rttl_val) {
-                            auto v = integer(*rttl_val);
-                            if (!v || *v > 0xffffffffu) return error("invalid resolve rewrite-ttl");
-                            extra.resolve_rewrite_ttl = static_cast<std::uint32_t>(*v);
-                        }
+                        if (kind != OrderedTcpAction::resolve) return error("resolve options require a resolve action");
+                        if (strat_val) { auto s = string(*strat_val); extra.resolve_strategy = s ? rules::parse_dns_rule_strategy(*s) : std::nullopt; if (!extra.resolve_strategy) return error("invalid resolve strategy"); }
+                        if (srv_val) { auto s = string(*srv_val); if (!s || !valid_name(*s)) return error("invalid resolve server"); extra.resolve_server_name = *s; }
+                        if (dcache_val) { auto b = as_bool_ptr(dcache_val); if (!b) return error("resolve disable-cache requires a boolean"); extra.resolve_disable_cache = *b; }
+                        if (rttl_val) { auto v = integer(*rttl_val); if (!v || *v > 0xffffffffu) return error("invalid resolve rewrite-ttl"); extra.resolve_rewrite_ttl = static_cast<std::uint32_t>(*v); }
                         if (csub_val) {
-                            auto s = string(*csub_val);
-                            if (!s) return error("invalid resolve client-subnet");
+                            auto s = string(*csub_val); if (!s) return error("invalid resolve client-subnet");
                             auto slash = s->find('/');
                             auto parsed_ip = platform::parse_ip_address(s->substr(0, slash));
                             if (!parsed_ip) return error("invalid resolve client-subnet IP");
@@ -358,8 +314,7 @@ export namespace config::routing_detail {
                             if (slash != std::string::npos) {
                                 auto rem = std::string_view(*s).substr(slash + 1);
                                 auto [end, ec] = std::from_chars(rem.data(), rem.data() + rem.size(), bits);
-                                if (rem.empty() || ec != std::errc{} || end != rem.data() + rem.size() || bits > parsed_ip->size * 8u)
-                                    return error("invalid resolve client-subnet prefix");
+                                if (rem.empty() || ec != std::errc{} || end != rem.data() + rem.size() || bits > parsed_ip->size * 8u) return error("invalid resolve client-subnet prefix");
                             }
                             rules::SubnetPrefix sp{.address = parsed_ip->bytes, .size = parsed_ip->size, .bits = static_cast<std::uint8_t>(bits)};
                             auto whole = bits / 8, rem_bits = bits % 8;
@@ -369,30 +324,12 @@ export namespace config::routing_detail {
                         }
                     }
                     if (sniffer_val || ovdest_val || sniffto_val) {
-                        if (kind != OrderedTcpAction::sniff)
-                            return error("sniff options require a sniff action");
-                        if (sniffer_val) {
-                            auto s = string(*sniffer_val);
-                            auto mask = s ? rules::parse_protocol_list(*s) : std::nullopt;
-                            if (!mask || !*mask) return error("invalid sniff sniffer list");
-                            extra.sniff_protocols = *mask;
-                        }
-                        if (ovdest_val) {
-                            if (ovdest_val->tag || !std::holds_alternative<bool>(ovdest_val->data))
-                                return error("sniff override-destination requires a boolean");
-                            extra.sniff_override_destination = std::get<bool>(ovdest_val->data);
-                        }
-                        if (sniffto_val) {
-                            auto v = integer(*sniffto_val);
-                            if (!v || !*v || *v > 10000) return error("sniff-timeout-ms must be 1..10000");
-                            extra.sniff_timeout_ms = static_cast<std::uint32_t>(*v);
-                        }
+                        if (kind != OrderedTcpAction::sniff) return error("sniff options require a sniff action");
+                        if (sniffer_val) { auto s = string(*sniffer_val); auto mask = s ? rules::parse_protocol_list(*s) : std::nullopt; if (!mask || !*mask) return error("invalid sniff sniffer list"); extra.sniff_protocols = *mask; }
+                        if (ovdest_val) { auto b = as_bool_ptr(ovdest_val); if (!b) return error("sniff override-destination requires a boolean"); extra.sniff_override_destination = *b; }
+                        if (sniffto_val) { auto v = integer(*sniffto_val); if (!v || !*v || *v > 10000) return error("sniff-timeout-ms must be 1..10000"); extra.sniff_timeout_ms = static_cast<std::uint32_t>(*v); }
                     }
-                    if (udpunmap_val) {
-                        if (udpunmap_val->tag || !std::holds_alternative<bool>(udpunmap_val->data))
-                            return error("udp-disable-domain-unmapping requires a boolean");
-                        extra.udp_disable_domain_unmapping = std::get<bool>(udpunmap_val->data);
-                    }
+                    if (udpunmap_val) { auto b = as_bool_ptr(udpunmap_val); if (!b) return error("udp-disable-domain-unmapping requires a boolean"); extra.udp_disable_domain_unmapping = *b; }
                     bool has_udp_opt = bool(udp_to_val) || udp_adaptive || bool(udpunmap_val);
                     auto permits_timeout = kind == OrderedTcpAction::route_options || kind == OrderedTcpAction::route ||
                         kind == OrderedTcpAction::bypass;
@@ -439,13 +376,61 @@ export namespace config::routing_detail {
         }
         if (!route.default_outbound) return error("routing requires final");
         if (route.ordered_tcp) {
-            for (auto const& rule : route.ordered_tcp->rules)
+            struct TcpDom { bool ct = true, cf = true; };
+            std::array<std::string_view, 32> visiting{};
+            std::size_t depth = 0;
+            auto eval_rule = [&](this auto const& self, rules::Rule const& r) noexcept -> TcpDom {
+                if (r.type == "network") return r.value == "tcp" ? TcpDom{true, false} : TcpDom{false, true};
+                if (r.type == "protocol")
+                    return (r.value == "quic" || r.value == "stun" || r.value == "dtls" || r.value == "ntp") ? TcpDom{false, true} : TcpDom{true, true};
+                if (r.type == "not" && r.children.size() == 1) { auto c = self(r.children[0]); return {c.cf, c.ct}; }
+                if (r.type == "and") {
+                    TcpDom out{true, false};
+                    for (auto const& ch : r.children) { auto c = self(ch); out.ct &= c.ct; out.cf |= c.cf; }
+                    return out;
+                }
+                if (r.type == "or") {
+                    TcpDom out{false, true};
+                    for (auto const& ch : r.children) { auto c = self(ch); out.ct |= c.ct; out.cf &= c.cf; }
+                    return out;
+                }
+                if (r.type == "rule-set") {
+                    auto f = std::ranges::find(route.files, r.value, &NamedRouteFile::name);
+                    if (f == route.files.end() || !f->file.inline_rules || depth >= visiting.size() ||
+                        std::ranges::contains(std::span(visiting).first(depth), std::string_view(r.value))) return {true, true};
+                    visiting[depth++] = r.value;
+                    TcpDom out{false, true};
+                    for (auto const& sr : f->file.inline_rules->rules) { auto c = self(sr); out.ct |= c.ct; out.cf &= c.cf; }
+                    --depth;
+                    return out;
+                }
+                return {true, true};
+            };
+            auto can_match_tcp = [&](PendingOrderedTcpRule const& rule) noexcept -> bool {
+                depth = 0;
+                if (rule.set) {
+                    auto f = std::ranges::find(route.files, *rule.set, &NamedRouteFile::name);
+                    if (f == route.files.end() || !f->file.inline_rules) return true;
+                    visiting[depth++] = *rule.set;
+                    TcpDom out{false, true};
+                    for (auto const& sr : f->file.inline_rules->rules) { auto c = eval_rule(sr); out.ct |= c.ct; out.cf &= c.cf; }
+                    return out.ct;
+                }
+                if (rule.predicates.rules.empty()) return true;
+                TcpDom out{false, true};
+                for (auto const& pr : rule.predicates.rules) { auto c = eval_rule(pr); out.ct |= c.ct; out.cf &= c.cf; }
+                return out.ct;
+            };
+            for (auto const& rule : route.ordered_tcp->rules) {
                 if (rule.set) {
                     auto file = std::ranges::find(route.files, *rule.set, &NamedRouteFile::name);
                     if (file == route.files.end()) return error("routing rule-set not found");
                     if (rule.ip_cidr_match_source && file->file.format != RuleFormat::srs && file->file.format != RuleFormat::nxmm)
                         return error("ip-cidr-match-source requires SRS or NXMM format");
                 }
+                if (rule.fallback_delay_ms && !can_match_tcp(rule))
+                    return error("fallback-delay is unsupported on non-TCP routing rules");
+            }
         }
         return route;
     }

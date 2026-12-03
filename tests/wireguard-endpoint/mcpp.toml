@@ -133,3 +133,11 @@ main = "../resolved_client_probe.cpp"
 [targets.resolved-owner-epoch]
 kind = "bin"
 main = "../resolved_owner_epoch.cpp"
+
+[targets.idle-timeout-unit]
+kind = "bin"
+main = "idle_timeout_unit.cpp"
+
+[targets.tun-rollback-oom-unit]
+kind = "bin"
+main = "tun_rollback_oom_unit.cpp"

@@ -1,14 +1,5 @@
 // Shared TCP & UDP inbound listener socket creation and ListenOptions application.
 module;
-#include <cerrno>
-#if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <sys/socket.h>
-#endif
 #include <boost/capy/buffers.hpp>
 #include <boost/capy/task.hpp>
 #include <boost/capy/when_all.hpp>
@@ -82,67 +73,13 @@ export namespace relay {
         (void)native_fd;
         auto tcp = to_tcp_socket_options(opt, fallback_mark);
         if (!tcp) return tcp.error();
-#if !defined(_WIN32)
-        if (admission_reuse && !tcp->binding.reuse_addr) tcp->binding.reuse_addr = true;
-#else
-        (void)admission_reuse;
-#endif
+        if (admission_reuse && !tcp->binding.reuse_addr && platform::supports_reuse_port())
+            tcp->binding.reuse_addr = true;
         if (tcp->configured()) {
             if (auto err = platform::apply_tcp_options(handle, *tcp)) return err;
         }
-#if defined(_WIN32)
-        // Windows SO_REUSEADDR allows port hijacking and conflicts with SO_EXCLUSIVEADDRUSE.
-        int exclusive = 1;
-        if (::setsockopt(static_cast<SOCKET>(handle), SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
-            reinterpret_cast<char const*>(&exclusive), sizeof(exclusive)) != 0)
-            return {static_cast<int>(::WSAGetLastError()), std::system_category()};
-#elif !defined(__linux__)
-        if (tcp->binding.reuse_addr) {
-            int val = *tcp->binding.reuse_addr ? 1 : 0;
-            if (::setsockopt(native_fd, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)) < 0)
-                return {errno, std::generic_category()};
-        }
-#endif
-        if (opt.tcp_fast_open) {
-#if defined(TCP_FASTOPEN)
-#if defined(__APPLE__)
-            int qlen = *opt.tcp_fast_open ? 1 : 0;
-#else
-            int qlen = *opt.tcp_fast_open ? 256 : 0;
-#endif
-#if defined(_WIN32)
-            if (::setsockopt(static_cast<SOCKET>(handle), IPPROTO_TCP, TCP_FASTOPEN,
-                reinterpret_cast<char const*>(&qlen), sizeof(qlen)) != 0)
-                return {static_cast<int>(::WSAGetLastError()), std::system_category()};
-#else
-            if (::setsockopt(native_fd, IPPROTO_TCP, TCP_FASTOPEN, &qlen, sizeof(qlen)) < 0)
-                return {errno, std::generic_category()};
-#endif
-#else
-            if (*opt.tcp_fast_open) return std::make_error_code(std::errc::operation_not_supported);
-#endif
-        }
-#if defined(__linux__)
-        // Inherited by accepted child sockets on Linux; avoids per-accept setsockopt.
-        int nodelay = 1;
-        (void)::setsockopt(native_fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
-#ifdef TCP_USER_TIMEOUT
-        std::uint32_t user_timeout = 20000;
-        (void)::setsockopt(native_fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &user_timeout, sizeof(user_timeout));
-#endif
-#endif
-        if (tproxy) {
-#if defined(IP_TRANSPARENT) && defined(IPV6_TRANSPARENT)
-            int enabled = 1;
-            if (::setsockopt(native_fd, ipv6 ? IPPROTO_IPV6 : IPPROTO_IP,
-                ipv6 ? IPV6_TRANSPARENT : IP_TRANSPARENT, &enabled, sizeof(enabled)) < 0)
-                return {errno, std::generic_category()};
-#else
-            (void)ipv6;
-            return std::make_error_code(std::errc::operation_not_supported);
-#endif
-        }
-        return {};
+        return platform::configure_tcp_listener_socket(
+            handle, tcp->binding.reuse_addr, admission_reuse, opt.tcp_fast_open, ipv6, tproxy);
     }
 
     [[nodiscard]] inline auto apply_tcp_listen_options(int fd, config::ListenOptions const& opt, bool ipv6,
@@ -181,11 +118,8 @@ export namespace relay {
             if (auto err = acceptor.set_option(corosio::socket_option::v6_only(!dual_stack_v6))) return err;
         }
         if (reuse_port) {
-#if defined(_WIN32)
-            return std::make_error_code(std::errc::operation_not_supported);
-#else
+            if (!platform::supports_reuse_port()) return std::make_error_code(std::errc::operation_not_supported);
             if (auto err = acceptor.set_option(corosio::socket_option::reuse_port(true))) return err;
-#endif
         }
         return acceptor.bind(endpoint);
     }
@@ -206,39 +140,7 @@ export namespace relay {
         if (binding->configured()) {
             if (auto err = platform::apply_socket_binding(handle, *binding, true)) return err;
         }
-#if !defined(__linux__)
-#if defined(_WIN32)
-        int exclusive = 1;
-        if (::setsockopt(static_cast<SOCKET>(handle), SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
-            reinterpret_cast<char const*>(&exclusive), sizeof(exclusive)) != 0)
-            return {static_cast<int>(::WSAGetLastError()), std::system_category()};
-#else
-        if (binding->reuse_addr) {
-            int val = *binding->reuse_addr ? 1 : 0;
-            if (::setsockopt(native_fd, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val)) < 0)
-                return {errno, std::generic_category()};
-        }
-#endif
-        if (binding->udp_fragment) {
-            (void)ipv6;
-#if defined(IP_DONTFRAG) && defined(IPV6_DONTFRAG)
-            int val = *binding->udp_fragment ? 0 : 1;
-#if defined(_WIN32)
-            DWORD dval = static_cast<DWORD>(val);
-            if (::setsockopt(static_cast<SOCKET>(handle), ipv6 ? IPPROTO_IPV6 : IPPROTO_IP,
-                ipv6 ? IPV6_DONTFRAG : IP_DONTFRAG, reinterpret_cast<char const*>(&dval), sizeof(dval)) != 0)
-                return {static_cast<int>(::WSAGetLastError()), std::system_category()};
-#else
-            if (::setsockopt(native_fd, ipv6 ? IPPROTO_IPV6 : IPPROTO_IP,
-                ipv6 ? IPV6_DONTFRAG : IP_DONTFRAG, &val, sizeof(val)) < 0)
-                return {errno, std::generic_category()};
-#endif
-#endif
-        }
-#else
-        (void)ipv6;
-#endif
-        return {};
+        return platform::configure_udp_listener_socket(handle, binding->reuse_addr, binding->udp_fragment, ipv6);
     }
 
     [[nodiscard]] inline auto apply_udp_listen_options(int fd, config::ListenOptions const& opt, bool ipv6) noexcept
@@ -273,11 +175,8 @@ export namespace relay {
             if (auto err = sock.set_option(corosio::socket_option::v6_only(true))) return err;
         }
         if (reuse_port) {
-#if defined(_WIN32)
-            return std::make_error_code(std::errc::operation_not_supported);
-#else
+            if (!platform::supports_reuse_port()) return std::make_error_code(std::errc::operation_not_supported);
             if (auto err = sock.set_option(corosio::socket_option::reuse_port(true))) return err;
-#endif
         }
         return sock.bind(endpoint);
     }

@@ -41,9 +41,8 @@ export namespace config::kdl {
     inline auto valid_name(std::string_view name) -> bool {
         return !name.empty() && name.size() <= 255 && name.find('\0') == std::string_view::npos;
     }
-    inline auto absolute_path(std::string_view path) -> bool {
+    inline auto is_windows_absolute_path(std::string_view path) noexcept -> bool {
         if (path.empty() || path.find('\0') != path.npos) return false;
-        if (path.front() == '/') return true;
         auto is_drive_letter = [](char c) noexcept {
             return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
         };
@@ -51,20 +50,36 @@ export namespace config::kdl {
             return true;
         if (path.size() >= 5 && path[0] == '\\' && path[1] == '\\') {
             auto rest = path.substr(2);
+            bool extended = false;
             if (rest.starts_with("?\\")) {
+                extended = true;
                 auto tail = rest.substr(2);
-                if (tail.size() >= 3 && is_drive_letter(tail[0]) && tail[1] == ':' && (tail[2] == '\\' || tail[2] == '/'))
+                if (tail.size() >= 3 && is_drive_letter(tail[0]) && tail[1] == ':' && tail[2] == '\\')
                     return true;
                 if (tail.starts_with("UNC\\") || tail.starts_with("unc\\")) rest = tail.substr(4);
                 else return false;
             }
+            if (extended && rest.find('/') != std::string_view::npos) return false;
             auto sep = rest.find('\\');
             if (sep == 0 || sep == rest.npos || sep + 1 >= rest.size()) return false;
-            if (rest.substr(0, sep).find('/') != std::string_view::npos) return false;
-            auto share = rest.substr(sep + 1);
-            return !share.empty() && share.front() != '\\' && share.front() != '/';
+            auto server = rest.substr(0, sep);
+            if (server == "." || server == ".." || server.find('/') != std::string_view::npos) return false;
+            auto share_rest = rest.substr(sep + 1);
+            auto share_end = share_rest.find_first_of("\\/");
+            auto share = share_end == std::string_view::npos ? share_rest : share_rest.substr(0, share_end);
+            return !share.empty() && share != "." && share != "..";
         }
         return false;
+    }
+    inline auto is_posix_absolute_path(std::string_view path) noexcept -> bool {
+        return !path.empty() && path.find('\0') == path.npos && path.front() == '/';
+    }
+    inline auto absolute_path(std::string_view path) noexcept -> bool {
+#if defined(_WIN32)
+        return is_windows_absolute_path(path);
+#else
+        return is_posix_absolute_path(path);
+#endif
     }
     inline auto endpoint_name(std::string_view name) -> bool {
         return !name.empty() && name.size() <= 253 && std::all_of(name.begin(), name.end(),

@@ -49,3 +49,7 @@ main = "../shadowsocks_udp_route.cpp"
 [targets.ss-udp-sessions]
 kind = "bin"
 main = "../shadowsocks_udp_sessions.cpp"
+
+[targets.drain-limit-unit]
+kind = "bin"
+main = "drain_limit.cpp"

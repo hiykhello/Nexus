@@ -57,6 +57,7 @@ namespace platform {
     }
 
     auto has_nonblock_udp_sendto() noexcept -> bool { return false; }
+    auto has_nonblock_udp_recvfrom() noexcept -> bool { return false; }
 
     auto try_sendto_nonblock(std::uintptr_t, SocketPeer const&, std::span<std::byte const>) noexcept -> FastIoResult {
         return {FastIoStatus::unsupported, 0, {}};

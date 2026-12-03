@@ -295,4 +295,46 @@ namespace platform {
             return socket_error();
         return {};
     }
+
+    auto default_listen_backlog() noexcept -> int { return SOMAXCONN; }
+    auto supports_reuse_port() noexcept -> bool { return true; }
+    auto socket_requires_cancel_before_release() noexcept -> bool { return false; }
+
+    auto configure_tcp_listener_socket(std::uintptr_t handle, std::optional<bool>, bool,
+        std::optional<bool> tcp_fast_open, bool ipv6, bool tproxy) noexcept -> std::error_code {
+        int const fd = to_fd(handle);
+        if (fd < 0) return std::make_error_code(std::errc::bad_file_descriptor);
+        if (tcp_fast_open) {
+#if defined(TCP_FASTOPEN)
+            int qlen = *tcp_fast_open ? 256 : 0;
+            if (::setsockopt(fd, IPPROTO_TCP, TCP_FASTOPEN, &qlen, sizeof(qlen)) < 0) return socket_error();
+#else
+            if (*tcp_fast_open) return std::make_error_code(std::errc::operation_not_supported);
+#endif
+        }
+        // Inherited by accepted child sockets on Linux; avoids per-accept setsockopt.
+        int nodelay = 1;
+        (void)::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+#ifdef TCP_USER_TIMEOUT
+        std::uint32_t user_timeout = 20000;
+        (void)::setsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &user_timeout, sizeof(user_timeout));
+#endif
+        if (tproxy) {
+#if defined(IP_TRANSPARENT) && defined(IPV6_TRANSPARENT)
+            int enabled = 1;
+            if (::setsockopt(fd, ipv6 ? IPPROTO_IPV6 : IPPROTO_IP,
+                ipv6 ? IPV6_TRANSPARENT : IP_TRANSPARENT, &enabled, sizeof(enabled)) < 0)
+                return socket_error();
+#else
+            (void)ipv6;
+            return std::make_error_code(std::errc::operation_not_supported);
+#endif
+        }
+        return {};
+    }
+
+    auto configure_udp_listener_socket(std::uintptr_t handle, std::optional<bool>, std::optional<bool>, bool) noexcept
+        -> std::error_code {
+        return to_fd(handle) < 0 ? std::make_error_code(std::errc::bad_file_descriptor) : std::error_code{};
+    }
 }

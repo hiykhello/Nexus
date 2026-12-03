@@ -126,7 +126,7 @@ tailscale-control = ["tailscale", "tls", "http2", "protocols/tailscale-control"]
 tailscale-policy = ["protocols/tailscale-policy"]
 tailscale-map-projection = ["tailscale-control", "tailscale-policy", "protocols/tailscale-map-projection"]
 tailscale-endpoint = { implies = ["wireguard-endpoint", "tailscale-map-projection", "protocols/tailscale-wireguard-tun"], sources = ["src/tools/tailscale_registry.cppm", "src/tools/tailscale_bootstrap.cppm", "src/tools/tailscale_mesh_link.cppm", "src/tools/tailscale_relay_runner.cppm", "src/tools/tailscale_endpoint.cpp", "src/tools/tailscale_identity.cppm", "src/tools/tailscale_identity.cpp", "!src/tools/tailscale_endpoint_disabled.cpp"] }
-tailscale-outbound = { implies = ["tailscale-endpoint", "relay-runtime/mesh-outbound"], sources = ["src/tools/tailscale_outbound.cpp", "!src/tools/tailscale_outbound_disabled.cpp"] }
+tailscale-outbound = { implies = ["tailscale-endpoint", "relay-runtime/mesh-outbound"], sources = ["src/tools/tailscale_outbound.cpp", "src/tools/tailscale_outbound_nonlinux.cpp", "!src/tools/tailscale_outbound_disabled.cpp"] }
 hysteria2-core = ["protocols/hysteria2-core"]
 quic-crypto = ["crypto", "protocols/quic-crypto"]
 quic-sniff = ["quic-crypto", "protocols/quic-sniff"]
@@ -243,12 +243,12 @@ sources = [
 sources = ["src/tools/control_posix.cpp", "!src/control_api/http_socket_windows.cpp"]
 
 [target.'cfg(os = "linux")'.build]
-sources = ["!src/tools/tun_device_runtime_common.cppm", "!src/tools/tun_device_runtime_darwin.cppm", "!src/tools/tun_device_runtime_windows.cppm", "!src/tools/tun_device_runtime_other.cppm", "!src/tools/tun_network_owner_stub.cppm", "!src/tools/tun_network_owner_stub.cpp", "!src/tools/masque_tun_nonlinux.cpp"]
+sources = ["!src/tools/tun_device_runtime_common.cppm", "!src/tools/tun_device_runtime_darwin.cppm", "!src/tools/tun_device_runtime_windows.cppm", "!src/tools/tun_device_runtime_other.cppm", "!src/tools/tun_network_owner_stub.cppm", "!src/tools/tun_network_owner_stub.cpp", "!src/tools/masque_tun_nonlinux.cpp", "!src/tools/tailscale_outbound_nonlinux.cpp"]
 cxxflags = ["-fmerge-all-constants"]
 ldflags = ["-Wl,-z,noexecstack", "-Wl,-z,relro,-z,now", "-Wl,--as-needed", "-Wl,--gc-sections", "-Wl,--icf=safe"]
 
 [target.'cfg(not(os = "linux"))'.build]
-sources = ["!src/tools/tun_device_runtime.cppm", "!src/tools/tun_network_owner.cppm", "!src/tools/tun_network_owner_linux.cpp", "!src/tools/tun_resolved.cppm", "!src/tools/tun_resolved_disabled.cpp", "!src/tools/tun_resolved.cpp", "!src/tools/masque_tun.cpp", "!src/tools/masque_tun_policy.cppm", "!src/tools/tailscale_endpoint.cppm", "!src/tools/tailscale_endpoint_disabled.cpp", "!src/tools/tailscale_registry.cppm", "!src/tools/tailscale_bootstrap.cppm", "!src/tools/tailscale_mesh_link.cppm", "!src/tools/tailscale_relay_runner.cppm", "!src/tools/tailscale_endpoint.cpp", "!src/tools/tailscale_identity.cppm", "!src/tools/tailscale_identity.cpp"]
+sources = ["!src/tools/tun_device_runtime.cppm", "!src/tools/tun_network_owner.cppm", "!src/tools/tun_network_owner_linux.cpp", "!src/tools/tun_resolved.cppm", "!src/tools/tun_resolved_disabled.cpp", "!src/tools/tun_resolved.cpp", "!src/tools/masque_tun.cpp", "!src/tools/masque_tun_policy.cppm", "!src/tools/tailscale_endpoint.cppm", "!src/tools/tailscale_endpoint_disabled.cpp", "!src/tools/tailscale_registry.cppm", "!src/tools/tailscale_bootstrap.cppm", "!src/tools/tailscale_mesh_link.cppm", "!src/tools/tailscale_relay_runner.cppm", "!src/tools/tailscale_endpoint.cpp", "!src/tools/tailscale_identity.cppm", "!src/tools/tailscale_identity.cpp", "!src/tools/tailscale_outbound.cpp"]
 
 [target.'cfg(any(os = "macos", os = "ios"))'.build]
 sources = ["!src/tools/tun_device_runtime_windows.cppm", "!src/tools/tun_device_runtime_other.cppm"]

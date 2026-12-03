@@ -111,36 +111,33 @@ export namespace relay::udp_runtime {
     // throws) while bounding both consecutive errors and non-throwing zero-progress stalls.
     template<class Context, class Pred>
     inline auto drain_udp_stop_context(Context& context, bool owned, Pred&& all_drained,
-        std::size_t max_consecutive_errors = 64, std::size_t max_zero_progress = 64) noexcept -> bool {
+        std::size_t max_consecutive_errors = 64, std::size_t max_zero_progress = 64,
+        std::optional<std::chrono::steady_clock::time_point> deadline_override = {}) noexcept -> bool {
+        using Clock = std::chrono::steady_clock;
+        constexpr auto kStep = std::chrono::milliseconds(5);
+        auto const deadline = deadline_override.value_or(
+            Clock::now() + kStep * std::max<std::size_t>(1, max_zero_progress));
         std::size_t consecutive_errors = 0, zero_progress = 0;
         auto backoff = [&]() noexcept {
             if (++consecutive_errors >= max_consecutive_errors) return false;
-            std::this_thread::yield();
-            return true;
+            std::this_thread::yield(); return true;
         };
         while (!all_drained()) {
+            if (Clock::now() >= deadline) return false;
             if (owned) {
                 try {
                     context.restart();
-                    auto ran = context.run();
-                    if (ran) { consecutive_errors = 0; zero_progress = 0; }
-                    else if (!all_drained()) {
-                        context.restart();
-                        if (context.run_for(std::chrono::milliseconds(5))) { consecutive_errors = 0; zero_progress = 0; }
-                        else if (!all_drained() && ++zero_progress >= max_zero_progress) return false;
-                    }
-                } catch (...) {
-                    if (!backoff()) return false;
-                }
+                    auto const now = Clock::now();
+                    if (now >= deadline) return all_drained();
+                    auto const rem = std::chrono::ceil<std::chrono::milliseconds>(deadline - now);
+                    if (context.run_for(std::min(kStep, rem))) { consecutive_errors = 0; zero_progress = 0; }
+                    else if (!all_drained() && (++zero_progress >= max_zero_progress || Clock::now() >= deadline)) return false;
+                } catch (...) { if (!backoff()) return false; }
             } else {
-                std::size_t polled = 0;
-                bool threw = false;
-                try { context.restart(); } catch (...) {
-                    if (!backoff()) return false;
-                    continue;
-                }
-                auto const poll_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
-                while (!all_drained() && polled < 64 && std::chrono::steady_clock::now() < poll_until) {
+                std::size_t polled = 0; bool threw = false;
+                try { context.restart(); } catch (...) { if (!backoff()) return false; continue; }
+                auto const poll_until = std::min(deadline, Clock::now() + kStep);
+                while (!all_drained() && polled < 64 && Clock::now() < poll_until) {
                     try {
                         if (!context.poll_one()) break;
                         ++polled; consecutive_errors = 0; zero_progress = 0;
@@ -151,17 +148,13 @@ export namespace relay::udp_runtime {
                     }
                 }
                 if (!all_drained() && polled == 0) {
-                    if (threw) {
-                        std::this_thread::yield();
-                        continue;
-                    }
+                    if (threw) { std::this_thread::yield(); continue; }
                     try {
-                        if (context.run_one_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(5))) {
-                            consecutive_errors = 0; zero_progress = 0;
-                        } else if (!all_drained() && ++zero_progress >= max_zero_progress) return false;
-                    } catch (...) {
-                        if (!backoff()) return false;
-                    }
+                        auto const wait_until = std::min(deadline, Clock::now() + kStep);
+                        if (wait_until <= Clock::now()) return all_drained();
+                        if (context.run_one_until(wait_until)) { consecutive_errors = 0; zero_progress = 0; }
+                        else if (!all_drained() && (++zero_progress >= max_zero_progress || Clock::now() >= deadline)) return false;
+                    } catch (...) { if (!backoff()) return false; }
                 }
             }
         }
@@ -468,16 +461,24 @@ export namespace relay::udp_runtime {
             if (g.owned_context) {
                 dns::stop_tls_queries(context_); dns::stop_https_queries(context_); dns::stop_quic_queries(context_);
             }
+            auto const deadline = std::chrono::steady_clock::now() +
+                std::chrono::milliseconds(5) * std::max<std::size_t>(1, max_zero_progress);
             if (!drained()) {
                 (void)drain_udp_stop_context(context_, bool(g.owned_context), [&]() noexcept { return drained(); },
-                    max_consecutive_errors, max_zero_progress);
+                    max_consecutive_errors, max_zero_progress, deadline);
             }
             std::erase_if(g.dynamic_active, [](auto const& item) noexcept { return item.listener->drained(); });
             std::erase_if(g.retired_dynamic, [](auto const& item) noexcept { return item.first->drained(); });
             std::erase_if(g.listeners, [](auto const& l) noexcept { return l->drained(); });
             if (g.listeners.empty() && g.dynamic_active.empty() && g.retired_dynamic.empty() && drained()) {
                 g.setup.stop_end();
-                if (g.owned_context) { try { context_.restart(); (void)context_.run(); } catch (...) {} }
+                if (g.owned_context) {
+                    auto quiesced = [&]() noexcept -> bool {
+                        try { context_.restart(); return !context_.poll_one() && context_.stopped(); }
+                        catch (...) { return false; }
+                    };
+                    return drain_udp_stop_context(context_, true, quiesced, max_consecutive_errors, max_zero_progress, deadline);
+                }
                 return true;
             }
             return false;

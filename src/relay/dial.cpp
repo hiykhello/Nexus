@@ -202,12 +202,12 @@ namespace relay {
                     if(!first.empty() && session.direct_tcp_options && session.direct_tcp_options->tcp_fast_open.value_or(false)) {
                         auto result=co_await net::tcp_fast_open_candidates(session.target,candidates,condition,first,connect_deadline,*session.direct_tcp_options);
                         connect_error=result.result.error;preparation_failed=result.preparation_failed;connected_target=result.endpoint;
-                        if (result.result.accepted && result.result.accepted<=first.size()) {
-                            session.select_traffic_path(ConnectPath::direct);
-                            session.count_traffic(true,result.result.accepted);
+                        if (result.result.accepted) {
+                            if (first_sent) *first_sent=true;
+                            if (result.result.accepted<=first.size()) { session.select_traffic_path(ConnectPath::direct); session.count_traffic(true,result.result.accepted); }
                         }
-                        if(preparation_failed)co_return failure_code(connect_error);
-                        if(connect_error && result.result.accepted)co_return failure_code(connect_error);
+                        if(preparation_failed){session.target.close();co_return failure_code(connect_error);}
+                        if(connect_error && result.result.accepted){session.target.close();co_return failure_code(connect_error);}
                         if(!connect_error) {
                             if(result.result.accepted>first.size()){session.target.close();co_return 1;}
                             if(Clock::now()>=connect_deadline){session.target.close();co_return 6;}
@@ -215,7 +215,7 @@ namespace relay {
                             while(!suffix.empty()) {
                                 auto [write_error,count]=co_await corosio::timeout(
                                     session.target.write_some(capy::const_buffer(suffix.data(),suffix.size())),connect_deadline);
-                                if (count && count<=suffix.size()) session.count_traffic(true,count);
+                                if (count && count<=suffix.size()) { if (first_sent) *first_sent=true; session.count_traffic(true,count); }
                                 if(session.closed)co_return 1;
                                 if(write_error || !count || count>suffix.size() || Clock::now()>=connect_deadline) {
                                     session.target.close();

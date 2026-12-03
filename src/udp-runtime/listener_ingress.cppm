@@ -46,7 +46,7 @@ export namespace shadowsocks::detail {
         struct Binding {
             Endpoint endpoint;
             std::uint64_t generation;
-            int fd;
+            std::uintptr_t handle;
             void* owner;
             std::size_t index;
             UdpIdentityRoute const* identity;
@@ -66,9 +66,9 @@ export namespace shadowsocks::detail {
         // Each executor wait only observes readiness. Taking the datagram on
         // the control thread after checking cancellation avoids an old
         // submitted receive consuming from the transferred queue.
-        [[nodiscard]] static auto read(int fd, std::span<std::uint8_t> buffer)
+        [[nodiscard]] static auto read(std::uintptr_t handle, std::span<std::uint8_t> buffer)
             -> std::expected<std::optional<Datagram>, std::error_code> {
-            auto res = platform::try_recvfrom_nonblock(platform::to_socket_handle(fd), std::as_writable_bytes(buffer));
+            auto res = platform::try_recvfrom_nonblock(handle, std::as_writable_bytes(buffer));
             if (res.status == platform::FastIoStatus::would_block) return std::nullopt;
             if (res.status != platform::FastIoStatus::ok) return std::unexpected(res.error);
             if (res.truncated || (res.source.family != 4 && res.source.family != 6)) return std::nullopt;
@@ -119,24 +119,24 @@ export namespace shadowsocks::detail {
             return sessions;
         }
 
-        struct Socket { int fd = -1; bool receive = true; };
+        struct Socket { std::uintptr_t handle = platform::kInvalidSocketHandle; bool receive = true; };
         [[nodiscard]] auto duplicate(Endpoint endpoint, std::uint64_t next, bool share)
             -> std::expected<Socket, std::error_code> {
             for (auto const& binding : bindings_ | std::views::reverse) {
                 if (binding.generation > next || binding.endpoint != endpoint ||
                     (binding.generation == next && (!share || !binding.identity))) continue;
-                auto fd = platform::duplicate_socket_fd(platform::to_socket_handle(binding.fd));
-                if (!fd) return std::unexpected(fd.error());
-                return Socket{*fd, binding.generation < next};
+                auto dup = platform::duplicate_socket_handle(binding.handle);
+                if (!dup) return std::unexpected(dup.error());
+                return Socket{*dup, binding.generation < next};
             }
             return Socket{};
         }
 
-        auto add(Endpoint endpoint, std::uint64_t generation, int fd, void* owner, std::size_t index,
+        auto add(Endpoint endpoint, std::uint64_t generation, std::uintptr_t handle, void* owner, std::size_t index,
             UdpIdentityRoute const* identity,
             bool (*receive)(void*, std::size_t, std::span<std::uint8_t const>, UdpPeer, bool, std::optional<UdpRequestIdentity>),
             void (*cancel)(void*, std::size_t) noexcept) -> void {
-            bindings_.push_back({endpoint, generation, fd, owner, index, identity, receive, cancel});
+            bindings_.push_back({endpoint, generation, handle, owner, index, identity, receive, cancel});
         }
 
         auto remove(void* owner) noexcept -> void {

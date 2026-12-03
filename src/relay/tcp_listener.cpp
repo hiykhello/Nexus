@@ -1,13 +1,4 @@
 module;
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#endif
 #include <proxy/proxy_macros.h>
 #include <boost/capy/buffers.hpp>
 #include <boost/capy/cond.hpp>
@@ -25,17 +16,6 @@ module;
 #include <boost/corosio/ipv4_address.hpp>
 #include <boost/corosio/ipv6_address.hpp>
 #include <boost/corosio/wait_type.hpp>
-#include <cerrno>
-#if !defined(_WIN32)
-#include <boost/corosio/posix_stream_descriptor.hpp>
-#include <fcntl.h>
-#include <netinet/in.h>
-#if defined(__linux__)
-#include <netinet/tcp.h>
-#endif
-#include <sys/socket.h>
-#include <unistd.h>
-#endif
 
 module relay;
 import std;
@@ -43,6 +23,7 @@ import functional;
 import relay.dns_backend;
 import relay.dns_state;
 import relay.listener_options;
+import platform.socket_options;
 import platform.worker_affinity;
 import corosio;
 import :tcp_listener_helpers;
@@ -163,7 +144,6 @@ namespace relay {
     }
 
     auto Server::accept_loop() -> capy::task<> {
-        auto cleanup = [&]() noexcept { staged_listener.close(); if (admission) admission->detach(this); };
         if (admission) {
             while (accepting) {
                 auto published = admission->generation.load(std::memory_order_acquire);
@@ -183,6 +163,7 @@ namespace relay {
         }
         while (accepting) {
             if (admission && admission->generation.load(std::memory_order_acquire) != listener_generation) break;
+            accept_rearmed = false;
             auto [error, accepted] = co_await listener->accept();
             if (!error && accepting) {
                 if (!admission || admission->generation.load(std::memory_order_acquire) == listener_generation) route_accepted(std::move(accepted));
@@ -198,19 +179,34 @@ namespace relay {
             }
             if (error) { if (running) record_failure({FailureKind::accept, error}); break; }
         }
-        cleanup();
+        staged_listener.close();
         if (retire_for_publish) { finish_retire_for_publish(); co_return; }
-        if (accepting) { running = false; publish_detour(false); if (listener) listener->close(); }
+        if (accepting) {
+            running = false; publish_detour(false); if (listener) listener->close();
+            if (admission) admission->detach(this);
+        } else if (!running || drain_requested.load(std::memory_order_acquire) ||
+                   (admission && admission->generation.load(std::memory_order_acquire) > listener_generation)) {
+            if (admission) admission->detach(this);
+        }
         accepting = false;
     }
 
     auto Server::launch_accept_loop() -> void {
         accepting = true; accept_task_active = true;
         try {
-            capy::run_async(this->context.get_executor(), [state=this]() noexcept { state->accept_task_active=false; },
+            capy::run_async(this->context.get_executor(), [state=this]() noexcept {
+                state->accept_task_active = false;
+                if (std::exchange(state->accept_rearmed, false) && state->running && state->accepting &&
+                    state->listener && state->listener->is_open() &&
+                    (!state->admission || state->admission->generation.load(std::memory_order_acquire) == state->listener_generation)) {
+                    try { state->launch_accept_loop(); } catch (...) { state->accepting = false; }
+                }
+            },
                 [state=this](std::exception_ptr) noexcept {
                 try { state->record_failure({FailureKind::accept_task,{}}); } catch (...) {}
-                state->running=false; state->publish_detour(false); state->accepting=false; state->accept_task_active=false; state->close_listener();
+                state->running=false; state->publish_detour(false); state->accepting=false; state->accept_task_active=false; state->accept_rearmed=false;
+                state->close_listener();
+                if (state->admission) state->admission->detach(state);
                 if (auto cb = std::exchange(state->retire_done, nullptr)) cb(false, kInvalidSocket);
             })(this->accept_loop());
         } catch (...) {
@@ -319,17 +315,15 @@ namespace relay {
                 if (!dup) return std::unexpected(dup.error());
                 socket.fd=*dup;
             } else {
-#if defined(_WIN32)
                 if (!dissociate_native_socket(listener->native_handle()))
                     return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
-#endif
                 auto [error,fd]=listener->release();
                 if (error) return std::unexpected(error);
                 socket.fd=fd;
                 if (auto err=listen_native_socket(fd)) return std::unexpected(err);
             }
             staged_listener=std::move(socket); admission->attach(listener_generation,this,threaded);
-        } else if (auto error=listener->listen(SOMAXCONN)) { listener->close(); return std::unexpected(error); }
+        } else if (auto error=listener->listen(platform::default_listen_backlog())) { listener->close(); return std::unexpected(error); }
         this->inbound_type = inbound; bound_listener = endpoint;
         auto const bound_port = bound_listener.port();
 #ifdef NEXUS_TPROXY_UDP

@@ -391,7 +391,7 @@ export namespace packet {
             std::vector<Entry<Route>*> b_add_thr_safe, b_add_uni, b_add_thr_carve, b_rem_uni, b_rem_thr;
             std::vector<d::RouteKey> touched_rems, touched_adds; touched_rems.reserve(undo_rems.size()); touched_adds.reserve(undo_adds.size());
             auto erase_unattempted=[&]() noexcept { route_index_valid_=false; route_index_.clear(); routes_.erase_if([&](auto const& e){return e.value.table==options_.route_table && !e.owned && !e.attempted;}); };
-            auto sweep_clean=[&]{ erase_unattempted(); rebuild_route_index(); };
+            auto sweep_clean=[&]() noexcept { erase_unattempted(); try { rebuild_route_index(); } catch (...) { route_index_.clear(); route_index_valid_=false; } };
             try {
                 route_index_valid_=false; route_index_.clear();
                 for (auto const& ua : undo_adds) routes_.push_back({ua.route});
@@ -456,7 +456,7 @@ export namespace packet {
                 route_index_valid_=false; route_index_.clear();
                 routes_.erase_if([&](auto const& e){return e.value.table==options_.route_table && !pre_table.contains(d::route_key(e.value));});
                 routes_.for_each([&](auto& e){if(e.value.table==options_.route_table){e.owned=true;e.attempted=true;}}); uncertain_=false;
-                try { rebuild_route_index(); } catch (...) { invalidate_route_table(); return false; }
+                try { rebuild_route_index(); } catch (...) { route_index_.clear(); route_index_valid_=false; }
                 return true;
             };
             bool const prev_drift=drift_;
