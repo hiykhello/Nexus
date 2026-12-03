@@ -38,7 +38,7 @@ namespace relay::ovpn_detail {
           allowed_ciphers(build_allowed_ciphers(c)), binding(std::move(b)), via(d),
           exit_notify_count(c.explicit_exit_notify),
           mss_v4_cap(effective_mss_v4_cap(c.mss_fix)),
-          dns_key(endpoints::endpoint_dns_key(c.l3.interface_name, c.server_name, c.host)),
+          dns_key(!c.l3.tag.empty() ? endpoints::keyed_vpn_dns_id(endpoints::VpnDnsKind::openvpn, c.l3.tag) : endpoints::endpoint_dns_key(c.l3.interface_name, c.server_name, c.host)),
           active_cipher(allowed_ciphers.empty() ? openvpn::Cipher::aes_256_gcm : allowed_ciphers.front()),
           ping_s(c.keepalive_s), ping_restart_s(c.keepalive_timeout_s),
           mux(L3Endpoint{c.has_v4, c.local_v4, c.has_v6, c.local_v6, c.l3.mtu}, &HostState::send_ip, this),

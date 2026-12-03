@@ -105,7 +105,7 @@ namespace relay {
                     : context(ctx), profile(p), options(std::move(opts)), via(d),
                       mux(L3Endpoint{p.cfg.has_v4, p.cfg.local_v4, p.cfg.has_v6, p.cfg.local_v6, p.cfg.l3.mtu}, &Host::send_ip, this),
                       dpd_s(p.cfg.dpd_s), keepalive_s(p.cfg.keepalive_s),
-                      dns_key(endpoints::endpoint_dns_key(p.cfg.l3.interface_name, p.cfg.server_name, p.cfg.host)) {
+                      dns_key(!p.cfg.l3.tag.empty() ? endpoints::keyed_vpn_dns_id(endpoints::VpnDnsKind::openconnect, p.cfg.l3.tag) : endpoints::endpoint_dns_key(p.cfg.l3.interface_name, p.cfg.server_name, p.cfg.host)) {
                     dtls.allow_fallback = !p.cfg.dtls || p.cfg.dtls_fallback;
                 }
 
