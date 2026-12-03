@@ -6,11 +6,11 @@
 
 ## 1. 全端点跨平台支持矩阵
 
-全部 7 类端点均同时支持用户态 L3 栈（`system #false`，默认）与系统态 OS TUN（`system #true`）：
+全部 7 类端点在支持对应构建特性的前提下（默认 `profile-sidecar` 默认仅包含客户端代理与 `wireguard` / `masque-cli` 用户态；完整开启全部 7 类及原生 `system #true` 需启用 `tailscale-outbound`、`openvpn`、`openconnect`、`masque-ip-server` 等特性）均支持用户态 L3 栈（`system #false`，默认）与系统态 OS TUN（`system #true`）：
 
-| Endpoint 类型 | Linux (`LinuxTun` + Netlink) | macOS (`DarwinTun` `utun`) | Windows (`WindowsTun` Wintun + IP Helper) | Android / iOS |
+| Endpoint 类型 | Linux (`LinuxTun` + Netlink) | macOS (`DarwinTun` `utun`) | Windows (`WindowsTun` Wintun + IP Helper) | Android (`aarch64-linux-musl`) / iOS |
 | --- | --- | --- | --- | --- |
-| `wireguard` | 支持 | 支持 | 支持 | 显式失败（由系统 VPN 宿主托管） |
+| `wireguard` | 支持 | 支持 | 支持 | 显式失败（Android 侧车及 iOS 均由系统 VPN 宿主托管） |
 | `tailscale` | 支持 | 支持 | 支持 | 显式失败（由系统 VPN 宿主托管） |
 | `openvpn-client` | 支持 | 支持 | 支持 | 显式失败（由系统 VPN 宿主托管） |
 | `openvpn-server` | 支持 | 支持 | 支持 | 显式失败（仅宿主服务端） |
@@ -56,7 +56,7 @@ EndpointConfig ─▶ RoutePlan (地址/包含路由/排除路由)
 ## 3. 配置约束与防环回路由规则
 
 1. **命名与唯一性校验（`src/app/config/`）**：
-   - 省略 `interface-name` 时赋予协议级默认值（`wg0`、`ts0`、`ovpn0`、`oc0`、`msq0`；macOS `utun` 由内核分配并回写真实接口名）；
+   - 省略 `interface-name` 时赋予协议级默认值（`wg0`、`ts0`、`ovpn0`、`ovpns0`、`oc0`、`masque0`、`masques0`；macOS `utun` 由内核分配并回写真实接口名）；
    - 同份配置中所有 `system #true` 端点及路由式 `tun` 入站禁止出现重复的非空 `interface-name`。
 2. **外层载体与 `detour` 自动排除（防自环）**：
    - 自动将当前已解析的隧道外层对端 IP（WireGuard peer、OpenVPN remote、OpenConnect gateway、MASQUE authority/server、Tailscale control/DERP）及非 L3 `detour` 下一跳主机的 `/32` 或 `/128` 纳入 `exclude_routes`，同时尊重用户显式 `route-exclude` 列表；

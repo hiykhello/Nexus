@@ -446,7 +446,7 @@ extern "C" {
         } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
     }
 
-    int nexus_core_workspace_seal_sync(const char* workspace_json, const char* passphrase,
+    int nexus_core_workspace_seal_sync_v2(const char* workspace_json, const char* passphrase,
         const char* device_label, const char* secrets_dir, char* out_buf, size_t out_cap, size_t* out_len,
         char* err_buf, size_t err_cap) {
         try {
@@ -461,16 +461,39 @@ extern "C" {
         } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
     }
 
-    int nexus_core_workspace_open_sync(const char* envelope_json, const char* passphrase,
+    int nexus_core_workspace_open_sync_v2(const char* envelope_json, const char* passphrase,
         const char* secrets_dir, char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) {
         try {
             if (out_len) *out_len = 0;
             write_c_buf({}, err_buf, err_cap);
             if (!envelope_json || !passphrase) { write_c_buf("envelope_json and passphrase must not be null", err_buf, err_cap); return -1; }
-            auto res = provider::open_workspace_sync(
-                envelope_json, passphrase, secrets_dir ? std::string_view(secrets_dir) : std::string_view{});
+            std::string_view const sec_dir = secrets_dir ? std::string_view(secrets_dir) : std::string_view{};
+            auto dry = provider::open_workspace_sync(envelope_json, passphrase, {});
+            auto dry_json = provider::serialize_sync_open_result_json(dry);
+            if (!out_buf || out_cap <= dry_json.size()) {
+                return write_json_result(dry.ok, dry.errors, std::move(dry_json),
+                    out_buf, out_cap, out_len, err_buf, err_cap);
+            }
+            if (!dry.ok || sec_dir.empty()) {
+                return write_json_result(dry.ok, dry.errors, std::move(dry_json),
+                    out_buf, out_cap, out_len, err_buf, err_cap);
+            }
+            auto res = provider::open_workspace_sync(envelope_json, passphrase, sec_dir);
             return write_json_result(res.ok, res.errors, provider::serialize_sync_open_result_json(res),
                 out_buf, out_cap, out_len, err_buf, err_cap);
         } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
+    }
+
+    int nexus_core_workspace_seal_sync(const char* workspace_json, const char* passphrase,
+        const char* device_label, char* out_buf, size_t out_cap, size_t* out_len,
+        char* err_buf, size_t err_cap) {
+        return nexus_core_workspace_seal_sync_v2(
+            workspace_json, passphrase, device_label, nullptr, out_buf, out_cap, out_len, err_buf, err_cap);
+    }
+
+    int nexus_core_workspace_open_sync(const char* envelope_json, const char* passphrase,
+        char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) {
+        return nexus_core_workspace_open_sync_v2(
+            envelope_json, passphrase, nullptr, out_buf, out_cap, out_len, err_buf, err_cap);
     }
 }

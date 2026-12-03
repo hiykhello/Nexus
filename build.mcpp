@@ -108,7 +108,7 @@ void check_embedded_dashboard_freshness() {
     std::error_code ec;
     fs::path root = mcpp::manifest_dir();
     fs::path dist_index = root / "web/dist/index.html";
-    fs::path inc_file = root / "src/control_api/embedded_dashboard_assets.inc";
+    fs::path inc_file = root / "src/app/control_api/embedded_dashboard_assets.inc";
     if (!fs::is_regular_file(dist_index, ec) || !fs::is_regular_file(inc_file, ec)) return;
 
     auto dist_mtime = fs::last_write_time(dist_index, ec);
@@ -118,7 +118,7 @@ void check_embedded_dashboard_freshness() {
     if (dist_mtime > inc_mtime) {
         mcpp::diagnostic d;
         d.severity = "warning";
-        d.message = "web/dist/index.html is newer than src/control_api/embedded_dashboard_assets.inc";
+        d.message = "web/dist/index.html is newer than src/app/control_api/embedded_dashboard_assets.inc";
         d.impact = "compiled binary will embed stale web dashboard assets";
         d.hint = "run: python3 scripts/embed-web-dashboard.py";
         mcpp::report(d);

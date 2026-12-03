@@ -324,6 +324,10 @@ namespace cli::tun_enabled {
         return idx < endpoint_tuns_.size() && endpoint_tuns_[idx] && endpoint_tuns_[idx]->healthy();
     }
 
+    auto Runtime::endpoint_device_name(std::size_t idx) const -> std::string {
+        return idx < endpoint_tuns_.size() && endpoint_tuns_[idx] ? endpoint_tuns_[idx]->device_name() : std::string{};
+    }
+
     auto Runtime::healthy() const noexcept -> bool {
         bool inbounds_ok = std::ranges::all_of(entries_, [](auto const& e) {
             if (!e) return true;

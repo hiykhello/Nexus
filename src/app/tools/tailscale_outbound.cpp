@@ -181,6 +181,7 @@ namespace cli::tailscale_outbound {
             return "Tailscale certificate error";
         }
         struct SystemPlaceholderLink {
+            std::shared_ptr<tailscale_endpoint::EndpointRegistry::Registration> alias_reg;
             auto network() const -> std::optional<relay::MeshNetwork> { return std::nullopt; }
             auto failed() const noexcept -> bool { return false; }
             auto bind_worker() -> std::optional<relay::MeshWorkerBinding> { return std::nullopt; }
@@ -208,9 +209,12 @@ namespace cli::tailscale_outbound {
         if (!opts) return std::unexpected(opts.error());
         opts->config_generation = config_generation;
         auto mtu = opts->mtu;
-        relay::MeshLink link = cfg.l3.system
-            ? pro::make_proxy_shared<relay::MeshLinkFacade, SystemPlaceholderLink>()
-            : tailscale_endpoint::make_userspace(std::move(*opts));
+        relay::MeshLink link = [&]() -> relay::MeshLink {
+            if (!cfg.l3.system) return tailscale_endpoint::make_userspace(std::move(*opts));
+            auto alias = std::make_shared<tailscale_endpoint::EndpointRegistry::Registration>(
+                tailscale_endpoint::EndpointRegistry::instance().alias_generation(std::string(tag), config_generation));
+            return pro::make_proxy_shared<relay::MeshLinkFacade, SystemPlaceholderLink>(std::move(alias));
+        }();
         if (auto added = server.add_mesh(std::move(link), mtu); !added)
             return std::unexpected(added.error());
         return {};

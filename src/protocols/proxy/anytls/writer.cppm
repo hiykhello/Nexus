@@ -141,11 +141,13 @@ export namespace anytls {
             auto sent=co_await write(scratch_,IoClock::now()+write_timeout);
             operation_guard.done=sent; co_return sent;
         }
-        auto data(std::uint32_t id,std::span<std::uint8_t const> input,Deadline deadline={}) -> capy::task<bool> {
+        template<class Pred>
+        auto data_if(std::uint32_t id,std::span<std::uint8_t const> input,Deadline deadline,Pred&& can_send) -> capy::task<bool> {
             if (failed_ || expired(deadline) || !id || (client_ && (!authenticated_ || pending_settings_))) co_return false;
             auto operation=mutex_.scoped_lock();
             auto [error,guard]=deadline ? co_await corosio::timeout(std::move(operation),*deadline) : co_await std::move(operation);
-            if (error || failed_ || expired(deadline) || (client_ && (!authenticated_ || pending_settings_))) co_return false;
+            if (error || failed_ || expired(deadline) || (client_ && (!authenticated_ || pending_settings_)) || !can_send())
+                co_return false;
             Guard operation_guard{*this};
             while (!input.empty()) {
                 auto amount=std::min(input.size(),max_payload);
@@ -153,6 +155,9 @@ export namespace anytls {
                 input=input.subspan(amount);
             }
             operation_guard.done=true; co_return true;
+        }
+        auto data(std::uint32_t id,std::span<std::uint8_t const> input,Deadline deadline={}) -> capy::task<bool> {
+            co_return co_await data_if(id,input,deadline,[]() noexcept { return true; });
         }
     };
 }

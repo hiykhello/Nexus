@@ -475,8 +475,10 @@ export namespace cli::tun_enabled {
                     udp::Endpoint6 src{reply_src.address, reply_src.port};
                     built = host.udp6->reply(rep.flow, src, rep.payload, now);
                 }
-                if (built && host.queue_udp_reply(std::move(*built)))
+                if (built && host.queue_udp_reply(std::move(*built)) && rep.owner) {
+                    rep.owner->session.touched = std::chrono::steady_clock::now();
                     rep.owner->session.count_traffic(false, rep.payload.size());
+                }
             }
             return moved;
         }

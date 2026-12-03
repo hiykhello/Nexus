@@ -1,6 +1,10 @@
 // Cross-platform CONNECT-IP system TUN route & packet filtering policy.
+module;
+#include <boost/capy/ex/async_event.hpp>
 export module cli.masque_tun_policy;
 import std;
+import capy;
+import corosio;
 import masque.connect_ip;
 import masque.ip_control;
 import masque.ip_packet;
@@ -13,7 +17,7 @@ export namespace cli::masque_tun {
     using Ip = std::array<std::uint8_t, 16>;
 
     inline auto parse_route(std::string_view text) noexcept -> std::optional<packet::TunCidr> {
-        return packet::parse_tun_cidr(text, false);
+        return packet::parse_tun_cidr(text, true);
     }
 
     inline auto scope_view(masque::ConnectIpScope const& scope) noexcept -> masque::IpRequestScope {
@@ -41,16 +45,15 @@ export namespace cli::masque_tun {
     }
 
     inline auto format_cidr(packet::TunCidr const& c) -> std::string {
-        auto ip = platform::IpAddress::from_bytes(
-            std::span(c.address).first(c.family == 4 ? 4u : 16u));
-        return ip ? ip->to_string() + "/" + std::to_string(c.prefix) : std::string{};
+        auto ip = platform::format_ip_address(std::span(c.address).first(c.family == 4 ? 4u : 16u));
+        return ip ? *ip + "/" + std::to_string(c.prefix) : std::string{};
     }
 
     inline auto append_range(std::vector<packet::TunCidr>& routes, std::uint8_t family, Ip first, Ip const& last) noexcept -> bool {
         std::size_t const width = family == 4 ? 4u : 16u;
         while (first <= last) {
             packet::TunCidr route{family, first, static_cast<std::uint8_t>(width * 8u)};
-            while (route.prefix > 1) {
+            while (route.prefix > 0) {
                 auto wider = route;
                 --wider.prefix;
                 if (first[wider.prefix / 8u] & (128u >> (wider.prefix % 8u))) break;
@@ -169,5 +172,99 @@ export namespace cli::masque_tun {
         }
         write16(icmp, 2, checksum);
         return bytes;
+    }
+
+    struct TunWakeState : std::enable_shared_from_this<TunWakeState> {
+        std::mutex mu;
+        corosio::io_context* ctx = nullptr;
+        capy::async_event ev;
+        std::atomic_bool pending{false}, queued{false}, open{true};
+        auto notify() noexcept -> void {
+            pending.store(true, std::memory_order_release);
+            corosio::io_context* target = nullptr;
+            {
+                std::lock_guard lk(mu);
+                if (!open || !ctx || queued.exchange(true, std::memory_order_acq_rel)) return;
+                target = ctx;
+            }
+            std::weak_ptr<TunWakeState> weak = weak_from_this();
+            try {
+                capy::run_async(target->get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
+                    [](std::weak_ptr<TunWakeState> w) -> capy::task<> {
+                        if (auto s = w.lock()) { s->queued.store(false, std::memory_order_release); s->ev.set(); }
+                        co_return;
+                    }(std::move(weak)));
+            } catch (...) { queued.store(false, std::memory_order_release); }
+        }
+        auto close() noexcept -> void { std::lock_guard lk(mu); open = false; ctx = nullptr; ev.set(); }
+    };
+
+    struct TunWatcher {
+        std::shared_ptr<TunWakeState> wake = std::make_shared<TunWakeState>();
+        std::jthread thread;
+        packet::EndpointTunPort* port = nullptr;
+        auto start(corosio::io_context& c, packet::EndpointTunPort& tun) -> void {
+            stop();
+            { std::lock_guard lk(wake->mu); wake->ctx = &c; wake->open = true; }
+            port = &tun;
+            thread = std::jthread([w = wake, p = &tun](std::stop_token st) noexcept {
+                while (!st.stop_requested()) {
+                    auto r = p->wait_readable(std::chrono::milliseconds(250));
+                    if (r == packet::EndpointTunWaitResult::readable) w->notify();
+                    else if (r == packet::EndpointTunWaitResult::error) break;
+                }
+            });
+        }
+        auto stop() noexcept -> void {
+            if (thread.joinable()) { thread.request_stop(); if (port) port->wake(); thread.join(); }
+            thread = {}; port = nullptr;
+        }
+        ~TunWatcher() { stop(); if (wake) wake->close(); }
+    };
+
+    inline auto parse_static_addresses(std::span<std::string const> raw_list,
+                                       std::span<packet::TunCidr const> outer_hosts)
+        -> std::expected<std::vector<packet::TunCidr>, std::string> {
+        std::vector<packet::TunCidr> out;
+        for (auto const& raw : raw_list) {
+            std::optional<packet::TunCidr> cidr;
+            if (raw.contains('/')) cidr = packet::parse_tun_cidr(raw, false);
+            else if (auto ip = platform::parse_ip_address(raw)) {
+                std::uint8_t fam = ip->size == 4 ? 4 : 6;
+                cidr = packet::TunCidr{fam, ip->bytes, static_cast<std::uint8_t>(fam == 4 ? 32 : 128)};
+                if (fam == 4) std::fill(cidr->address.begin() + 4, cidr->address.end(), 0);
+            }
+            if (!cidr || !valid_endpoint_ip(cidr->family, cidr->address) ||
+                std::ranges::any_of(outer_hosts, [&](auto const& h) { return cidr->family == h.family && cidr->address == h.address; }))
+                return std::unexpected("CONNECT-IP TUN local-address is invalid or collides with outer server");
+            if (out.size() >= 16) return std::unexpected("too many CONNECT-IP TUN local-addresses");
+            out.push_back(*cidr);
+        }
+        return out;
+    }
+
+    inline auto merge_static_addresses(std::span<masque::AddressEntry const> assigned,
+                                       std::span<packet::TunCidr const> static_addrs)
+        -> std::vector<masque::AddressEntry> {
+        std::vector<masque::AddressEntry> merged;
+        for (auto const& a : assigned) if (!masque::address_rejection(a)) merged.push_back(a);
+        for (auto const& s : static_addrs) {
+            if (std::ranges::none_of(merged, [&](auto const& a) { return a.version == s.family; }))
+                merged.push_back({0, s.family, s.prefix, s.address});
+        }
+        return merged;
+    }
+
+    inline auto await_bridge_events(capy::async_event& rx_ev, TunWatcher* watcher,
+                                    std::chrono::steady_clock::time_point dl) -> capy::task<> {
+        using WaitTask = capy::task<capy::results<>>;
+        auto wait_ev = [](capy::async_event& e) -> WaitTask { auto [ec] = co_await e.wait(); co_return capy::results<>{ec}; };
+        auto wait_dl = [](std::chrono::steady_clock::time_point t) -> WaitTask { auto [ec] = co_await corosio::delay(t); co_return capy::results<>{ec}; };
+        std::vector<WaitTask> waits;
+        waits.reserve(3);
+        waits.push_back(wait_ev(rx_ev));
+        if (watcher) waits.push_back(wait_ev(watcher->wake->ev));
+        waits.push_back(wait_dl(dl));
+        (void)co_await capy::when_any(std::move(waits));
     }
 }

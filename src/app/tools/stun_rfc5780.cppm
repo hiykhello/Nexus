@@ -217,8 +217,18 @@ export namespace cli::stun {
                     if (rem <= 0) break;
                     if (!platform::wait_socket_ready(fd, false, static_cast<std::uint32_t>(rem))) break;
                     std::array<std::uint8_t, 1024> rx{};
-                    auto const n = platform::socket_recvfrom_bytes(fd, rx);
+                    platform::SocketPeer src_peer{};
+                    auto const n = platform::socket_recvfrom_peer(fd, rx, &src_peer);
                     if (n < 20) continue;
+                    auto src_ep = from_peer(src_peer);
+                    if (!src_ep || src_ep->ipv6 != dest.ipv6) continue;
+                    if (!change_ip && !change_port) {
+                        if (!(*src_ep == dest)) continue;
+                    } else if (change_ip && change_port) {
+                        if (src_ep->same_ip(dest) || src_ep->port == dest.port) continue;
+                    } else if (!change_ip && change_port) {
+                        if (!src_ep->same_ip(dest) || src_ep->port == dest.port) continue;
+                    }
                     if (auto parsed = parse_binding_response(std::span(rx).first(static_cast<std::size_t>(n)), tx)) {
                         if (rtt_ms) *rtt_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                         return parsed;
@@ -251,8 +261,23 @@ export namespace cli::stun {
             report.rtt_ms = rtt;
 
             std::optional<Endpoint> local_ep;
-            if (auto lpeer = platform::query_local_endpoint(fd))
+            if (auto lpeer = platform::query_local_endpoint(fd)) {
                 local_ep = detail::from_peer(*lpeer);
+                if (local_ep) {
+                    auto const len = local_ep->ipv6 ? std::size_t{16} : std::size_t{4};
+                    bool const wildcard = std::ranges::all_of(std::span(local_ep->addr).first(len),
+                        [](auto b) { return b == 0; });
+                    if (wildcard) {
+                        if (auto egress_sock = platform::open_udp_probe_socket(ep.family);
+                            egress_sock && platform::connect_udp_socket_peer(egress_sock.get(), ep)) {
+                            if (auto epeer = platform::query_local_endpoint(egress_sock.get());
+                                epeer && epeer->family == ep.family) {
+                                local_ep->addr = epeer->address;
+                            }
+                        }
+                    }
+                }
+            }
 
             if (!t1->other || t1->other->ipv6 != primary->ipv6 || t1->other->same_ip(*primary) || t1->other->port == 0) {
                 report.other_address_supported = false;
@@ -275,15 +300,16 @@ export namespace cli::stun {
             }
             report.mapping = classify_nat_mapping(local_ep, *t1->mapped, m2_mapped, m3_mapped);
 
-            // Filtering Test II: CHANGE-REQUEST (change IP + change port)
-            auto f2 = detail::exchange_once(fd, *primary, timeout_ms, true, true);
+            // Filtering Test II & III use fresh unbound sockets so mapping traffic does not pre-open NAT filters.
+            bool f2_ok = false;
+            if (auto f2_sock = platform::open_udp_probe_socket(ep.family))
+                f2_ok = detail::exchange_once(f2_sock.get(), *primary, timeout_ms, true, true).has_value();
             bool f3_ok = false;
-            if (!f2) {
-                // Filtering Test III: CHANGE-REQUEST (change port only)
-                auto f3 = detail::exchange_once(fd, *primary, timeout_ms, false, true);
-                f3_ok = f3.has_value();
+            if (!f2_ok) {
+                if (auto f3_sock = platform::open_udp_probe_socket(ep.family))
+                    f3_ok = detail::exchange_once(f3_sock.get(), *primary, timeout_ms, false, true).has_value();
             }
-            report.filtering = classify_nat_filtering(f2.has_value(), f3_ok);
+            report.filtering = classify_nat_filtering(f2_ok, f3_ok);
             return report;
         }
         return std::unexpected("STUN RFC 5780 probe failed or timed out");

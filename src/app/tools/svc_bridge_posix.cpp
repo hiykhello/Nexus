@@ -271,7 +271,7 @@ namespace cli {
                             sync_stats();
                         }
                     }
-                    if ((pfds[0].revents | pfds[1].revents) & (POLLERR | POLLNVAL)) break;
+                    if ((pfds[0].revents | pfds[1].revents) & (POLLERR | POLLNVAL | POLLHUP)) break;
                 }
             }
         };

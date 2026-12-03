@@ -10,6 +10,10 @@ module platform.os_fs;
 import std;
 
 namespace platform {
+    auto is_absolute_path(std::string_view path) noexcept -> bool {
+        return !path.empty() && path.find('\0') == std::string_view::npos && path.front() == '/';
+    }
+
     auto stat_file(std::string_view path, bool follow_links) noexcept -> OsFileStat {
         OsFileStat out{};
         if (path.empty() || path.find('\0') != std::string_view::npos) return out;

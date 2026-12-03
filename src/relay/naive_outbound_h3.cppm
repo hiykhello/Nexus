@@ -240,11 +240,16 @@ namespace relay::naive_out_detail {
                 std::stop_callback cb(caller_stop.get_token(), [p = conn.get()]() noexcept { p->stop(); });
                 started = co_await conn->start(environment.context, deadline);
             }
-            if (started != Conn::StartResult::connected || caller_stop.stop_requested() || stopped)
+            if (started != Conn::StartResult::connected || caller_stop.stop_requested() || stopped) {
+                if (started == Conn::StartResult::connected) co_await conn->shutdown_and_drain();
                 co_return AcquireResult{.error = started == Conn::StartResult::timeout || Clock::now() >= deadline
                     ? TunnelConnectResult::timeout : TunnelConnectResult::failed};
+            }
             auto lease = slot->commit(std::move(conn));
-            if (!lease) co_return AcquireResult{.error = TunnelConnectResult::failed};
+            if (!lease) {
+                if (conn) co_await conn->shutdown_and_drain();
+                co_return AcquireResult{.error = TunnelConnectResult::failed};
+            }
             co_return AcquireResult{.lease = std::move(*lease), .reused = false};
         }
     };
@@ -321,8 +326,9 @@ namespace relay::naive_out_detail {
                 auto res = co_await worker_.acquire(stop_, deadline, attempt == 0);
                 if (!res.lease) co_return res.error;
                 lease_.emplace(std::move(*res.lease));
+                auto open_dl = res.reused ? std::min(deadline, Clock::now() + std::chrono::seconds(3)) : deadline;
                 auto open_op = lease_->connection().open_connect(
-                    authority, profile_.auth_header, profile_.extra_headers, profile_.padding, deadline);
+                    authority, profile_.auth_header, profile_.extra_headers, profile_.padding, open_dl);
                 auto st = co_await LocalOpToken(std::move(open_op), stop_);
                 if (st && !canceled_ && !session_.closed) {
                     stream_ = std::move(*st);
@@ -330,8 +336,9 @@ namespace relay::naive_out_detail {
                     co_return TunnelConnectResult::connected;
                 }
                 if (st) (*st)->release();
-                bool const retry = !st && attempt == 0 && res.reused && !lease_->connection().usable() &&
+                bool const retry = !st && attempt == 0 && res.reused &&
                     !canceled_ && !session_.closed && Clock::now() < deadline;
+                if (retry) lease_->connection().stop();
                 lease_.reset();
                 if (retry) continue;
                 co_return Clock::now() >= deadline ? TunnelConnectResult::timeout : TunnelConnectResult::failed;

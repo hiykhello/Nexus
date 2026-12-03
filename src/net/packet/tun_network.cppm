@@ -33,6 +33,13 @@ export namespace packet {
         static auto netlink_failure(platform::netlink::Failure value, TunNetworkStage stage) -> std::unexpected<TunNetworkFailure> {
             return std::unexpected(TunNetworkFailure{.code = TunNetworkError::netlink, .stage = stage, .system = value.system, .netlink = value});
         }
+        auto has_ipv6() const noexcept -> bool {
+            for (std::size_t i = 0; i < options_.address_count; ++i)
+                if (options_.addresses[i].family == 6) return true;
+            for (std::size_t i = 0; i < options_.route_count; ++i)
+                if (options_.routes[i].family == 6) return true;
+            return false;
+        }
         auto marker() const noexcept -> std::string_view { return {marker_.data(), std::char_traits<char>::length(marker_.data())}; }
         auto name() const noexcept -> std::string_view {
             auto const &value = token_.identity().name;
@@ -90,8 +97,12 @@ export namespace packet {
                 auto routes = view(deadline).routes(family, [&](Route const &route) -> std::expected<void, platform::netlink::Failure> {
                     if (route.index == std::uint32_t(status_.ifindex)) conflict = true;
                     if (route.table == RT_TABLE_MAIN)
-                        for (std::size_t i = 0; i < options_.route_count; ++i)
-                            if (tun_network_detail::contains(options_.routes[i], route.destination)) conflict = true;
+                        for (std::size_t i = 0; i < options_.route_count; ++i) {
+                            bool const hits = options_.allow_more_specific_other_iface
+                                ? (route.destination == options_.routes[i])
+                                : tun_network_detail::contains(options_.routes[i], route.destination);
+                            if (hits) conflict = true;
+                        }
                     return {};
                 });
                 if (!routes) return netlink_failure(routes.error(), TunNetworkStage::validate);
@@ -172,7 +183,7 @@ export namespace packet {
             for (std::size_t i = 0; i < options_.route_count; ++i) {
                 auto owner = identity(deadline);
                 if (!owner) return std::unexpected(owner.error());
-                auto conflict = view(deadline).route_conflict(options_.routes[i]);
+                auto conflict = view(deadline).route_conflict(options_.routes[i], options_.allow_more_specific_other_iface);
                 if (!conflict) return netlink_failure(conflict.error(), TunNetworkStage::route);
                 if (*conflict) return tun_network_detail::fail(TunNetworkError::conflict, TunNetworkStage::route);
                 auto checked = apply(tun_network_detail::route_request(status_.ifindex, options_.routes[i], true, source(options_.routes[i].family)), TunNetworkStage::route, deadline,
@@ -229,12 +240,21 @@ export namespace packet {
         }
         auto install_snapshot(TunNetworkOptions const &options, Clock::time_point deadline,
                               bool keep_addresses) -> std::expected<void, TunNetworkFailure> {
+            std::uint32_t const old_mtu = options_.mtu;
             options_ = options;
             routes_ = {};
             route_attempted_ = {};
             status_.routes = 0;
             std::expected<void, TunNetworkFailure> result;
-            if (!keep_addresses) {
+            if (options.mtu != old_mtu) {
+                result = apply(tun_network_detail::link_request(status_.ifindex, options.mtu), TunNetworkStage::mtu, deadline,
+                    [&]() -> std::expected<bool, TunNetworkFailure> {
+                        auto link = identity(deadline);
+                        if (!link) return std::unexpected(link.error());
+                        return link->mtu == options.mtu && (link->flags & platform::netlink_abi::IFF_UP);
+                    });
+            }
+            if (result && !keep_addresses) {
                 addresses_ = {};
                 address_attempted_ = {};
                 status_.addresses = 0;
@@ -259,11 +279,12 @@ export namespace packet {
                 marker_[prefix.size() + 2 * i] = hex[random[i] >> 4];
                 marker_[prefix.size() + 2 * i + 1] = hex[random[i] & 15];
             }
+            bool const need_v6 = has_ipv6();
             checked =
-                apply(tun_network_detail::link_request(status_.ifindex, {}, marker(), {}, true), TunNetworkStage::claim, deadline, [&]() -> std::expected<bool, TunNetworkFailure> {
+                apply(tun_network_detail::link_request(status_.ifindex, {}, marker(), {}, need_v6), TunNetworkStage::claim, deadline, [&]() -> std::expected<bool, TunNetworkFailure> {
                     auto link = identity(deadline);
                     if (!link) return std::unexpected(link.error());
-                    return link->ipv6_generation == IN6_ADDR_GEN_MODE_NONE && !(link->flags & IFF_UP);
+                    return (!need_v6 || link->ipv6_generation == IN6_ADDR_GEN_MODE_NONE) && !(link->flags & IFF_UP);
                 });
             if (!checked) return checked;
             claimed_ = true;
@@ -280,7 +301,7 @@ export namespace packet {
             checked = apply(tun_network_detail::link_request(status_.ifindex, {}, {}, true), TunNetworkStage::enable, deadline, [&]() -> std::expected<bool, TunNetworkFailure> {
                 auto link = identity(deadline);
                 if (!link) return std::unexpected(link.error());
-                return link->mtu == options_.mtu && (link->flags & IFF_UP) && (options_.mtu < 1280 || link->ipv6_generation == IN6_ADDR_GEN_MODE_NONE);
+                return link->mtu == options_.mtu && (link->flags & IFF_UP) && (!need_v6 || options_.mtu < 1280 || link->ipv6_generation == IN6_ADDR_GEN_MODE_NONE);
             });
             if (!checked) return checked;
             checked = install_routes(deadline);
@@ -347,7 +368,7 @@ export namespace packet {
         [[nodiscard]] auto replace(TunNetworkOptions const &next, Clock::time_point deadline,
                                    Clock::time_point rollback_deadline) -> std::expected<void, TunNetworkFailure> {
             if (!status_.started || status_.stopped) return tun_network_detail::fail(TunNetworkError::state, TunNetworkStage::validate);
-            if (next.mtu != options_.mtu || !tun_network_detail::validate(next, true))
+            if (!tun_network_detail::validate(next, true))
                 return tun_network_detail::fail(TunNetworkError::configuration, TunNetworkStage::validate);
             auto intact = complete(deadline);
             if (!intact) return intact;

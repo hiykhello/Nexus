@@ -64,10 +64,13 @@ export namespace packet::tun_network_detail {
             if (!result) return std::unexpected(result.error());
             return found;
         }
-        auto route_conflict(TunAddress const &desired) -> std::expected<bool, nl::Failure> {
+        auto route_conflict(TunAddress const &desired, bool allow_more_specific_other_iface = false) -> std::expected<bool, nl::Failure> {
             bool conflict = false;
             auto result = routes(desired.family, [&](RouteRecord const &value) -> std::expected<void, nl::Failure> {
-                if (value.table == abi::RT_TABLE_MAIN && value.index != std::uint32_t(index_) && contains(desired, value.destination)) conflict = true;
+                bool const hits = allow_more_specific_other_iface
+                    ? (value.destination == desired)
+                    : contains(desired, value.destination);
+                if (value.table == abi::RT_TABLE_MAIN && value.index != std::uint32_t(index_) && hits) conflict = true;
                 return {};
             });
             if (!result) return std::unexpected(result.error());

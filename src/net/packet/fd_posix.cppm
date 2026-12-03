@@ -24,6 +24,8 @@ export namespace packet {
         inline auto temporary(std::error_code error) noexcept -> bool {
             return error == std::errc::resource_unavailable_try_again ||
                    error == std::errc::operation_would_block ||
+                   error == std::errc::no_buffer_space ||
+                   error == std::errc::not_enough_memory ||
                    error == std::errc::interrupted;
         }
         inline auto validate(int fd, std::size_t mtu, std::size_t capacity) noexcept -> std::expected<void, SetupFailure> {

@@ -18,6 +18,8 @@ export namespace masque {
     PRO_DEF_MEM_DISPATCH(IpServerWriteDispatch, write);
     PRO_DEF_MEM_DISPATCH(IpServerAddresses, addresses);
     PRO_DEF_MEM_DISPATCH(IpServerRoutes, routes);
+    PRO_DEF_MEM_DISPATCH(IpServerDeviceName, device_name);
+    PRO_DEF_MEM_DISPATCH(IpServerSetWake, set_wake);
 
     // The listener owns the port. At most one authenticated CONNECT-IP
     // request can acquire it, and only that request can send or receive.
@@ -29,6 +31,8 @@ export namespace masque {
         ::add_convention<IpServerWriteDispatch, IpServerWrite(std::span<std::uint8_t const>) noexcept>
         ::add_convention<IpServerAddresses, std::span<AddressEntry const>() const noexcept>
         ::add_convention<IpServerRoutes, std::span<RouteEntry const>() const noexcept>
+        ::add_convention<IpServerDeviceName, std::string() const>
+        ::add_convention<IpServerSetWake, void(void(*)(void*) noexcept, void*) noexcept>
         ::build {};
 
     using IpServerPort = pro::proxy<IpServerPortFacade>;

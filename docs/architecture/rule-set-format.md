@@ -4,7 +4,7 @@ Nexus 为自有规则集提供 **KDL 2.0 文本格式**与 **BEVE 二进制格�
 
 ## 1. BEVE 规则集容器（`NXRULES`）
 
-BEVE 规则集文件由 16 字节固定头与紧随其后的单个 BEVE payload 对象组成（实现见 `src/rules/beve.cpp`）：
+BEVE 规则集文件由 16 字节固定头与紧随其后的单个 BEVE payload 对象组成（实现见 `src/net/rules/beve.cpp`）：
 
 | 偏移 | 长度 | 内容 |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ BEVE 规则集文件由 16 字节固定头与紧随其后的单个 BEVE payload 
 
 ## 2. 零拷贝映射格式（`NXMM`）
 
-针对需要低启动延迟与极低常驻内存的大规模域名/IP 规则集，`src/rules/mmap_ruleset.cpp` 提供独立版本化只读格式 **`NXMM`**（魔数 `NXMM\0\0\0\1`，版本 `1`）：
+针对需要低启动延迟与极低常驻内存的大规模域名/IP 规则集，`src/net/rules/mmap_ruleset.cpp` 提供独立版本化只读格式 **`NXMM`**（魔数 `NXMM\0\0\0\1`，版本 `1`）：
 
 - 校验文件总长、标志位（如来源 IP CIDR 标志）、保留字段、区段边界与内容校验和；
 - 校验域名表严格有序、IPv4/IPv6 区间表严格有序且不重叠，支持内存映射后直接以 $O(\log N)$ 零堆分配二分匹配；

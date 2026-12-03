@@ -11,9 +11,9 @@
 统一使用 **Clang（`llvm@23.1.6`）+ 静态链接 `libc++` + C++26 Modules** 工具链能力，不为兼容旧工具链退回过时写法。项目不启用 `-freflection` / `<meta>`；配置与规则集的元数据映射统一采用显式静态表分发与 `hiykhello/glaze-kdl` 标准路径（`GLZ_REFLECTION26 = 0`）。
 
 基础词汇与高性能容器收拢在独立叶子包中：
-- `containers`（`src/containers/`）：`containers::inplace_vector`、`ring_queue`、`byte_ring`、`flat_hash_map`、`flat_id_map`、`lru_slab`、`cache_index`
-- `functional`（`src/functional/`）：`functional::function_ref`、`functional::move_only_function`、`functional::copyable_function`
-- `utility`（`src/utility/`）：跨平台通用基础工具与指纹解析辅助
+- `containers`（`src/base/containers/`）：`containers::inplace_vector`、`ring_queue`、`byte_ring`、`flat_hash_map`、`flat_id_map`、`lru_slab`、`cache_index`
+- `functional`（`src/base/functional/`）：`functional::function_ref`、`functional::move_only_function`、`functional::copyable_function`
+- `utility`（`src/base/utility/`）：跨平台通用基础工具与指纹解析辅助
 
 函数优先使用后置返回类型：`auto function(...) -> Type { ... }`。公开接口显式写出返回类型，避免依赖实现体推导接口；构造、析构、转换函数等语法不适用处保留对应语言形式。
 

@@ -15,18 +15,21 @@ import corosio;
 import net.udp_socket;
 import platform.ip_address;
 import platform.socket_options;
+import :route_interface;
 import :server_interface;
 import :session_interface;
+import :tunnel_facade;
 import :types;
 import :raw_l3_host;
+import relay.session_quota;
 
 export namespace relay::raw_l3_detail {
     namespace io = ::corosio;
     using Clock = std::chrono::steady_clock;
 
     inline auto format_ip_cidr(std::uint8_t fam, std::span<std::uint8_t const> bytes, std::uint8_t prefix) -> std::string {
-        auto ip = platform::IpAddress::from_bytes(bytes.first(fam == 4 ? 4u : 16u));
-        return ip ? ip->to_string() + "/" + std::to_string(prefix) : std::string{};
+        auto ip = platform::format_ip_address(bytes.first(fam == 4 ? 4u : 16u));
+        return ip ? *ip + "/" + std::to_string(prefix) : std::string{};
     }
 
     inline auto udp_host_cidr(net::UdpEndpoint const& ep) -> std::string {
@@ -41,11 +44,12 @@ export namespace relay::raw_l3_detail {
     }
 
     inline auto corosio_host_cidr(io::endpoint const& ep) -> std::string {
-        if (ep.is_v4()) {
-            auto b = ep.v4_address().to_bytes();
+        auto const addr = ep.address();
+        if (addr.is_v4()) {
+            auto b = addr.to_v4().to_bytes();
             return format_ip_cidr(4, b, 32);
         }
-        auto b = ep.v6_address().to_bytes();
+        auto b = addr.to_v6().to_bytes();
         if (b[10] == 255 && b[11] == 255 && std::ranges::all_of(std::span(b).first<10>(), [](auto x) { return x == 0; }))
             return format_ip_cidr(4, std::span(b).subspan(12, 4), 32);
         return format_ip_cidr(6, b, 128);
@@ -71,15 +75,37 @@ export namespace relay::raw_l3_detail {
         };
         auto parse_net_mask = [&](std::string_view val) -> std::string {
             val = trim(val);
-            if (val.contains('/')) {
-                auto slash = val.find('/');
-                if (platform::parse_ip_address(val.substr(0, slash))) return std::string(val);
-                return {};
-            }
             auto slash = val.find('/');
-            (void)slash;
-            return {};
+            if (slash == val.npos) return {};
+            auto addr = platform::parse_ip_address(val.substr(0, slash));
+            if (!addr) return {};
+            auto tail = trim(val.substr(slash + 1));
+            std::uint8_t pfx = 0;
+            if (auto m = platform::parse_ip_address(tail); m && addr->size == 4 && m->size == 4) {
+                auto const mb = m->view();
+                std::uint32_t const mask = (std::uint32_t(mb[0]) << 24) | (std::uint32_t(mb[1]) << 16) |
+                                           (std::uint32_t(mb[2]) << 8) | mb[3];
+                std::uint32_t const inv = ~mask;
+                if ((inv & (inv + 1u)) != 0u) return {};
+                pfx = static_cast<std::uint8_t>(std::popcount(mask));
+            } else {
+                unsigned p = 0;
+                auto [end, ec] = std::from_chars(tail.data(), tail.data() + tail.size(), p);
+                std::uint8_t const max_p = addr->size == 4 ? 32u : 128u;
+                if (ec != std::errc{} || end != tail.data() + tail.size() || p > max_p) return {};
+                pfx = static_cast<std::uint8_t>(p);
+            }
+            auto masked = addr->bytes;
+            std::size_t const total_bytes = addr->size;
+            std::size_t const keep_full = pfx / 8u;
+            std::size_t const rem_bits = pfx % 8u;
+            if (keep_full < total_bytes) {
+                if (rem_bits) masked[keep_full] &= static_cast<std::uint8_t>(0xffu << (8u - rem_bits));
+                for (std::size_t i = keep_full + (rem_bits ? 1u : 0u); i < total_bytes; ++i) masked[i] = 0;
+            }
+            return format_ip_cidr(addr->size == 4 ? 4 : 6, masked, pfx);
         };
+        bool saw_include = false;
         std::size_t pos = 0;
         while (pos < raw_hdrs.size()) {
             auto nl = raw_hdrs.find('\n', pos);
@@ -89,19 +115,23 @@ export namespace relay::raw_l3_detail {
             if (col == line.npos) continue;
             auto k = trim(line.substr(0, col));
             auto v = trim(line.substr(col + 1));
-            if (ieq(k, "x-cstp-split-include")) {
-                if (auto cidr = parse_net_mask(v); !cidr.empty()) spec.include_routes.push_back(std::move(cidr));
-            } else if (ieq(k, "x-cstp-split-exclude")) {
+            if (ieq(k, "x-cstp-split-include") || ieq(k, "x-cstp-split-include-ip6") || ieq(k, "x-cstp-split-include-ipv6")) {
+                if (auto cidr = parse_net_mask(v); !cidr.empty()) {
+                    spec.include_routes.push_back(std::move(cidr));
+                    saw_include = true;
+                }
+            } else if (ieq(k, "x-cstp-split-exclude") || ieq(k, "x-cstp-split-exclude-ip6") || ieq(k, "x-cstp-split-exclude-ipv6")) {
                 if (auto cidr = parse_net_mask(v); !cidr.empty()) spec.exclude_routes.push_back(std::move(cidr));
             }
         }
+        spec.auto_route = !saw_include;
     }
 
-    template<class Profile, class Host, class NetSeedFn>
+    template<class Profile, class Host, class NetSeedFn, class DialOpts = platform::SocketBinding>
     class RawL3SessionImpl final : public endpoints::RawL3Session {
         std::shared_ptr<Profile> profile_;
         endpoints::RawL3Callbacks callbacks_;
-        platform::SocketBinding default_binding_;
+        DialOpts default_dial_opts_;
         std::uint32_t connect_timeout_ms_ = 10000;
         NetSeedFn net_seed_;
 
@@ -116,11 +146,51 @@ export namespace relay::raw_l3_detail {
         std::shared_ptr<Host> active_host_;
         std::deque<std::vector<std::uint8_t>> tx_q_;
         capy::async_event tx_wake_;
+        std::atomic_bool wake_posted_{false};
+        std::atomic_bool context_active_{false};
         std::stop_source stop_src_;
         std::atomic_bool stopped_{false};
         std::atomic_bool drained_{true};
         std::atomic_bool failed_{false};
         std::optional<std::string> err_;
+
+        static auto reconnect_delay_task(std::chrono::milliseconds backoff) -> capy::task<> {
+            (void)co_await io::delay(backoff);
+        }
+
+        auto post_executor_wake() noexcept -> void {
+            if (!ctx_ || !context_active_.load(std::memory_order_acquire)) return;
+            if (wake_posted_.exchange(true, std::memory_order_acq_rel)) return;
+            try {
+                capy::run_async(ctx_->get_executor(),
+                    []() noexcept {},
+                    [](std::exception_ptr) noexcept {})([](RawL3SessionImpl* self) -> capy::task<> {
+                    self->wake_posted_.store(false, std::memory_order_release);
+                    self->tx_wake_.set();
+                    co_return;
+                }(this));
+            } catch (...) {
+                wake_posted_.store(false, std::memory_order_release);
+            }
+        }
+
+        auto post_executor_stop() noexcept -> void {
+            if (!ctx_ || !context_active_.load(std::memory_order_acquire)) return;
+            try {
+                capy::run_async(ctx_->get_executor(),
+                    []() noexcept {},
+                    [](std::exception_ptr) noexcept {})([](RawL3SessionImpl* self) -> capy::task<> {
+                    std::shared_ptr<Host> h;
+                    {
+                        std::lock_guard lk(self->mu_);
+                        h = self->active_host_;
+                    }
+                    if (h) h->stop();
+                    self->tx_wake_.set();
+                    co_return;
+                }(this));
+            } catch (...) {}
+        }
 
         auto tx_loop(Host* host, capy::async_event& done_ev) -> capy::task<> {
             (void)done_ev;
@@ -144,8 +214,18 @@ export namespace relay::raw_l3_detail {
         auto run_on_context() -> void {
             struct DrainGuard {
                 RawL3SessionImpl& self;
-                ~DrainGuard() { self.drained_.store(true, std::memory_order_release); }
+                ~DrainGuard() {
+                    self.context_active_.store(false, std::memory_order_release);
+                    if (self.profile_ && self.ctx_) {
+                        std::lock_guard plk(self.profile_->mutex);
+                        self.profile_->stopped_contexts.insert(self.ctx_);
+                        self.profile_->hosts.erase(self.ctx_);
+                        std::erase_if(self.profile_->retired, [&](auto const& e) { return e.first == self.ctx_; });
+                    }
+                    self.drained_.store(true, std::memory_order_release);
+                }
             } drain_guard{*this};
+            context_active_.store(true, std::memory_order_release);
 
             auto backoff = std::chrono::milliseconds(250);
             while (!stopped_.load(std::memory_order_acquire) && !stop_src_.stop_requested()) {
@@ -159,7 +239,7 @@ export namespace relay::raw_l3_detail {
                     if (detour_index_ && sess->tunnel_factories && *detour_index_ < sess->tunnel_factories->size())
                         lower = &(*sess->tunnel_factories)[*detour_index_];
                 }
-                auto host = profile_->get_host(*ctx_, default_binding_, lower);
+                auto host = profile_->get_host(*ctx_, default_dial_opts_, lower);
                 if (!host) {
                     failed_.store(true, std::memory_order_release);
                     { std::lock_guard lk(mu_); err_ = "cannot allocate protocol host"; }
@@ -205,8 +285,7 @@ export namespace relay::raw_l3_detail {
                 bool waited = false;
                 auto delay_done = [&]() noexcept { waited = true; ctx_->stop(); };
                 capy::run_async(ctx_->get_executor(), stop_src_.get_token(), delay_done,
-                    [&](std::exception_ptr) noexcept { delay_done(); })(
-                    [backoff]() -> capy::task<> { (void)co_await io::delay(backoff); co_return; }());
+                    [&](std::exception_ptr) noexcept { delay_done(); })(reconnect_delay_task(backoff));
                 while (!waited) { ctx_->restart(); ctx_->run(); }
                 backoff = std::min(backoff * 2, std::chrono::milliseconds(2000));
             }
@@ -214,9 +293,9 @@ export namespace relay::raw_l3_detail {
 
     public:
         RawL3SessionImpl(std::shared_ptr<Profile> profile, endpoints::RawL3Callbacks callbacks,
-                         platform::SocketBinding binding, std::uint32_t timeout_ms, NetSeedFn seed)
+                         DialOpts dial_opts, std::uint32_t timeout_ms, NetSeedFn seed)
             : profile_(std::move(profile)), callbacks_(std::move(callbacks)),
-              default_binding_(std::move(binding)), connect_timeout_ms_(timeout_ms), net_seed_(std::move(seed)) {}
+              default_dial_opts_(std::move(dial_opts)), connect_timeout_ms_(timeout_ms), net_seed_(std::move(seed)) {}
 
         ~RawL3SessionImpl() override { stop(); }
 
@@ -255,7 +334,7 @@ export namespace relay::raw_l3_detail {
                 if (!active_host_ || tx_q_.size() >= 512) return false;
                 tx_q_.emplace_back(pkt.begin(), pkt.end());
             }
-            tx_wake_.set();
+            post_executor_wake();
             return true;
         }
 
@@ -265,13 +344,7 @@ export namespace relay::raw_l3_detail {
                 return;
             }
             stop_src_.request_stop();
-            tx_wake_.set();
-            {
-                std::lock_guard lk(mu_);
-                if (active_host_) active_host_->stop();
-            }
-            if (routing_) routing_->stop();
-            if (owned_io_) owned_io_->stop();
+            post_executor_stop();
             if (worker_.joinable()) worker_.join();
             routing_.reset();
             owned_io_.reset();

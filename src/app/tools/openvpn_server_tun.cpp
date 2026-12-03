@@ -10,18 +10,34 @@ import relay.endpoints.openvpn_server;
 namespace cli::openvpn_server_detail {
     namespace {
         auto format_cidr_ip(packet::TunCidr const& c) -> std::string {
-            auto ip = platform::IpAddress::from_bytes(
-                std::span(c.address).first(c.family == 4 ? 4u : 16u));
-            return ip ? ip->to_string() + "/" + std::to_string(c.prefix) : std::string{};
+            auto ip = platform::format_ip_address(std::span(c.address).first(c.family == 4 ? 4u : 16u));
+            return ip ? *ip + "/" + std::to_string(c.prefix) : std::string{};
         }
 
         auto gateway_from_pool(packet::TunCidr pool) noexcept -> std::optional<packet::TunCidr> {
             auto masked = packet::mask_tun_cidr(pool);
-            std::size_t const width = masked.family == 4 ? 4u : 16u;
-            unsigned const host_bits = static_cast<unsigned>(width * 8u) - masked.prefix;
-            if (host_bits == 0) return std::nullopt;
-            if (host_bits >= 2) masked.address[width - 1] |= 1u;
-            return masked;
+            if (pool.family == 4) {
+                if (pool.prefix > 30) return std::nullopt;
+                auto const rd = [](auto const& a) {
+                    return (std::uint32_t(a[0]) << 24) | (std::uint32_t(a[1]) << 16) |
+                           (std::uint32_t(a[2]) << 8) | std::uint32_t(a[3]);
+                };
+                std::uint32_t const raw = rd(pool.address);
+                std::uint32_t const mask = ~std::uint32_t{0} << (32u - pool.prefix);
+                std::uint32_t const net = raw & mask;
+                std::uint32_t const bcast = net | ~mask;
+                std::uint32_t const gw = (raw > net && raw < bcast) ? raw : (net + 1u);
+                packet::TunCidr out{.family = 4, .prefix = pool.prefix};
+                out.address[0] = static_cast<std::uint8_t>((gw >> 24) & 0xffu);
+                out.address[1] = static_cast<std::uint8_t>((gw >> 16) & 0xffu);
+                out.address[2] = static_cast<std::uint8_t>((gw >> 8) & 0xffu);
+                out.address[3] = static_cast<std::uint8_t>(gw & 0xffu);
+                return out;
+            }
+            if (pool.prefix == 0 || pool.prefix > 127) return std::nullopt;
+            packet::TunCidr out = pool;
+            if (pool.prefix <= 126 && out.address == masked.address) out.address[15] |= 1u;
+            return out;
         }
     }
 
@@ -40,9 +56,6 @@ namespace cli::openvpn_server_detail {
         }
         if (cfg.addresses.empty())
             return std::unexpected("OpenVPN server system TUN requires at least one address pool");
-        for (auto const& r : ep.push_routes) {
-            if (packet::parse_tun_cidr(r, true)) cfg.include_routes.push_back(r);
-        }
         return cfg;
     }
 

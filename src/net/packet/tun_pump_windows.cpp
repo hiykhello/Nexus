@@ -15,7 +15,8 @@ namespace packet::tun_pump_detail {
         if (value == std::errc::resource_unavailable_try_again ||
             value == std::errc::operation_would_block ||
             value == std::errc::interrupted ||
-            value == std::errc::no_buffer_space)
+            value == std::errc::no_buffer_space ||
+            value == std::errc::not_enough_memory)
             return true;
         // WintunAllocateSendPacket reports ERROR_BUFFER_OVERFLOW (111) when the send ring is full.
         return value.category() == std::system_category() && value.value() == ERROR_BUFFER_OVERFLOW;

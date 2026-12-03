@@ -81,7 +81,7 @@ if [ -n "$LIB_PATH" ] && [ -f "$LIB_PATH" ]; then
     install -m 0644 "$LIB_PATH" "$STAGE/$PKG_NAME/lib/"
 fi
 install -m 0644 "$ROOT/include/nexus/core_c_api.h" "$STAGE/$PKG_NAME/include/nexus/core_c_api.h"
-install -m 0644 "$ROOT/packaging/launchd/org.nexus.apple.daemon.plist" "$STAGE/$PKG_NAME/launchd/org.nexus.apple.daemon.plist"
+install -m 0644 "$ROOT/packaging/launchd/org.nexus.core.daemon.plist" "$STAGE/$PKG_NAME/launchd/org.nexus.core.daemon.plist"
 install -m 0644 "$ROOT/packaging/completions/nexus.bash" "$STAGE/$PKG_NAME/completions/nexus.bash"
 install -m 0644 "$ROOT/packaging/completions/_nexus" "$STAGE/$PKG_NAME/completions/_nexus"
 install -m 0644 "$ROOT/packaging/completions/nexus.fish" "$STAGE/$PKG_NAME/completions/nexus.fish"

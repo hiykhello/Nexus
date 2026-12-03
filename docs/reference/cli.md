@@ -1,6 +1,6 @@
 # Nexus 独立内核 CLI 参考
 
-本文档为 Nexus 独立内核（`nexus`）命令行接口的权威参考，覆盖全部全局参数、13 个顶层子命令、环境变量、OS 信号行为与退出码。所有命令与选项均与 `src/tools/` 当前源码一一对应。
+本文档为 Nexus 独立内核（`nexus`）命令行接口的权威参考，覆盖全部全局参数、13 个顶层子命令、环境变量、OS 信号行为与退出码。所有命令与选项均与 `src/app/tools/` 当前源码一一对应。
 
 > **相关参考**：[KDL 2.0 配置参考](../configuration/spec.md) · [顶层 `endpoints` 参考](../configuration/endpoints.md) · [HTTP 控制面与 `/metrics` 参考](control-api.md) · [本地 IPC (`NEXUS/1`) 参考](ipc.md) · [跨平台路径与隔离边界](../platform/cross-platform-os-boundaries.md) · [Linux Systemd 部署指南](../operations/linux-service.md)
 

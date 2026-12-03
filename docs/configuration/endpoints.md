@@ -23,7 +23,7 @@ Nexus 将所有具备双向 L3 / IP 隧道语义的 VPN 与 Mesh 能力统一收
 | 字段 | 类型 / 范围 | 说明 |
 | --- | --- | --- |
 | `system` | `#true` / `#false` | `#false`（默认）以用户态 L3 栈运行；`#true` 在 Linux / macOS / Windows 上创建并接管操作系统 TUN 网卡。 |
-| `interface-name` | 字符串（`1..15` 字节，无 `/` / `:` / 控制字符） | 系统态 TUN 接口名（省略且 `system #true` 时按协议授予默认值 `wg0`/`ts0`/`ovpn0`/`oc0`/`msq0`）。 |
+| `interface-name` | 字符串（`1..15` 字节，合法内核接口名） | 系统态 TUN 接口名（省略且 `system #true` 时按协议授予默认值 `wg0`/`ts0`/`ovpn0`/`ovpns0`/`oc0`/`masque0`/`masques0`）。 |
 | `mtu` | 整数 | 接口 MTU（WireGuard `68..1500` 默认 `1420`；Tailscale/MASQUE `1280..1500` 默认 `1280`；OpenVPN/OpenConnect `576..1500` 默认 `1400`）。 |
 | `udp-mapping` | `"endpoint-independent"` / `"address-dependent"` / `"address-port-dependent"` | 用户态 L3 栈 UDP NAT 映射行为。 |
 | `udp-filtering` | `"endpoint-independent"` / `"address-dependent"` / `"address-port-dependent"` | 用户态 L3 栈 UDP NAT 过滤行为。 |

@@ -5,6 +5,7 @@ import dns.corosio_query;
 import dns.input_budget;
 import net.datagram_driver;
 import net.udp_connect;
+import platform.ip_address;
 import platform.socket_options;
 import quic.cid_registry;
 import quic.connection;
@@ -41,6 +42,9 @@ namespace dns::doq_detail {
                 auto now = std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count();
                 auto const& server = profile.server_name;
+                if (auto ip = platform::parse_ip_address(server)) {
+                    return tls::verify_server_certificate_chain(certificates, profile.anchor_views(), tls::PeerNameKind::ip, ip->view(), now);
+                }
                 auto name = std::span(reinterpret_cast<std::uint8_t const*>(server.data()), server.size());
                 return tls::verify_server_certificate_chain(certificates, profile.anchor_views(), tls::PeerNameKind::dns, name, now);
             }

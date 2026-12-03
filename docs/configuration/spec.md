@@ -1,6 +1,6 @@
 # Nexus 独立内核 KDL 2.0 配置参考
 
-本文档为 Nexus 独立内核（`nexus`）主配置（`schema-version 1`）的权威规范参考，涵盖 KDL 2.0 语法基线、自动脱糖、全部顶层块、18 种入站、15 种叶出站与 4 种策略组、7 类顶层 `endpoints`、路由与 13 类 DNS 引擎、跨平台 TUN、持久化状态、日志、控制面、节点提供源、证书提供者、运维服务及热重载重启边界矩阵。所有节点名、属性与取值范围均与 `src/config/` 当前源码一一对应。
+本文档为 Nexus 独立内核（`nexus`）主配置（`schema-version 1`）的权威规范参考，涵盖 KDL 2.0 语法基线、自动脱糖、全部顶层块、18 种入站、15 种叶出站与 4 种策略组、7 类顶层 `endpoints`、路由与 13 类 DNS 引擎、跨平台 TUN、持久化状态、日志、控制面、节点提供源、证书提供者、运维服务及热重载重启边界矩阵。所有节点名、属性与取值范围均与 `src/app/config/` 当前源码一一对应。
 
 > **相关参考**：[顶层 `endpoints` 与 L3 隧道参考](endpoints.md) · [CLI 参考](../reference/cli.md) · [HTTP 控制面与 `/metrics` 参考](../reference/control-api.md) · [本地 IPC (`NEXUS/1`) 参考](../reference/ipc.md) · [KDL 与 BEVE 规则集说明](rule-sets.md) · [配置示例目录](examples/README.md)
 
@@ -63,7 +63,7 @@
 
 ## 3. 自动脱糖与语法糖
 
-配置加载器在结构校验前执行确定性脱糖（`src/config/desugar*.cppm`、`groups.cpp`）：
+配置加载器在结构校验前执行确定性脱糖（`src/app/config/desugar*.cppm`、`groups.cpp`）：
 
 1. **地址端口简写**：`listen`、`server`、`fallback`、`target`（含 `endpoints` 内部）支持单字符串 `"127.0.0.1:7890"` 或 `"[::1]:7890"` 简写。
 2. **容器简写与默认命名**：`inbounds` / `outbounds` / `endpoints` 均支持 `<type> "<tag>" { ... }` 简写；`inbounds` 省略名称时默认以类型名作标签；`outbounds` 中可极简写 `direct` / `block`；`certificate-providers` 支持 `tailscale "<tag>" endpoint="<ep>"`。

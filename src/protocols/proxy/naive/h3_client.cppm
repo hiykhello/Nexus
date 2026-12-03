@@ -138,6 +138,14 @@ export namespace naive {
         auto acquired() noexcept -> void { ++leased_; }
         auto released() noexcept -> void { Call call(*this); --leased_; }
         auto cancel() noexcept -> void { stop(); }
+        auto shutdown_and_drain() -> capy::task<> {
+            stop();
+            while (running_) {
+                driver_.changed().clear();
+                co_await driver_.changed().wait();
+            }
+            clear();
+        }
         auto stop() noexcept -> void {
             Call call(*this);
             stopped_ = canceled_ = true;

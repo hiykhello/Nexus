@@ -123,8 +123,8 @@ namespace relay {
                     opts.binding = binding;
                     auto [ec, selected] = co_await net::connect_tcp_candidates(
                         *tcp, *eps, [](auto const&, auto const&) { return true; }, opts, prep_failed, deadline);
-                    (void)selected;
                     if (ec || prep_failed) co_return false;
+                    resolved_outer_cidr = raw_l3_detail::corosio_host_cidr(selected);
                 }
 
                 if (!platform::secure_random(std::as_writable_bytes(std::span(&local_sid, 1))) || local_sid == 0)
@@ -308,20 +308,27 @@ namespace relay {
                 peer_id = next_peer_id;
                 mux.set_endpoint(ep_l3);
                 if (raw_l3.on_network_update) {
-                    endpoints::RawIpNetworkSpec spec{.interface_name = cfg.l3.interface_name, .mtu = ep_l3.mtu,
-                        .auto_route = pushed->redirect_gateway || pushed->redirect_gateway_v6};
+                    endpoints::RawIpNetworkSpec spec{.interface_name = cfg.l3.interface_name, .mtu = ep_l3.mtu};
                     if (!resolved_outer_cidr.empty()) spec.exclude_routes.push_back(resolved_outer_cidr);
                     if (ep_l3.has_v4) {
-                        std::uint32_t m = pushed->netmask_v4
-                            ? (std::uint32_t((*pushed->netmask_v4)[0]) << 24) | (std::uint32_t((*pushed->netmask_v4)[1]) << 16) |
-                              (std::uint32_t((*pushed->netmask_v4)[2]) << 8) | (*pushed->netmask_v4)[3]
-                            : 0xffffff00u;
-                        spec.addresses.push_back(raw_l3_detail::format_ip_cidr(4, ep_l3.local_v4, static_cast<std::uint8_t>(std::popcount(m))));
+                        std::uint8_t v4_pfx = 32;
+                        if (pushed->topology_subnet && pushed->netmask_v4) {
+                            std::uint32_t const m = (std::uint32_t((*pushed->netmask_v4)[0]) << 24) |
+                                (std::uint32_t((*pushed->netmask_v4)[1]) << 16) |
+                                (std::uint32_t((*pushed->netmask_v4)[2]) << 8) | (*pushed->netmask_v4)[3];
+                            std::uint32_t const inv = ~m;
+                            if ((inv & (inv + 1u)) == 0u) v4_pfx = static_cast<std::uint8_t>(std::popcount(m));
+                        }
+                        spec.addresses.push_back(raw_l3_detail::format_ip_cidr(4, ep_l3.local_v4, v4_pfx));
                     }
                     if (ep_l3.has_v6) spec.addresses.push_back(raw_l3_detail::format_ip_cidr(6, ep_l3.local_v6, pushed->prefix_v6 ? pushed->prefix_v6 : 64));
+                    if (pushed->redirect_gateway) spec.include_routes.emplace_back("0.0.0.0/0");
+                    if (pushed->redirect_gateway_v6) spec.include_routes.emplace_back("::/0");
                     for (auto const& r4 : pushed->routes_v4) {
                         std::uint32_t m = (std::uint32_t(r4.netmask[0]) << 24) | (std::uint32_t(r4.netmask[1]) << 16) |
                                           (std::uint32_t(r4.netmask[2]) << 8) | r4.netmask[3];
+                        std::uint32_t const inv = ~m;
+                        if ((inv & (inv + 1u)) != 0u) continue;
                         spec.include_routes.push_back(raw_l3_detail::format_ip_cidr(4, r4.network, static_cast<std::uint8_t>(std::popcount(m))));
                     }
                     for (auto const& r6 : pushed->routes_v6)

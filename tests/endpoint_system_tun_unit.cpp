@@ -1,4 +1,5 @@
 // Non-root cross-platform unit & loopback tests for top-level endpoint OS TUN support.
+#include "tls/mtls_test_pki.hpp"
 import std;
 import cli.endpoint_system_tun;
 import cli.openvpn_server;
@@ -46,30 +47,16 @@ namespace {
 
     auto generate_pki(fs::path const& dir, fs::path& ca_crt, fs::path& srv_crt,
                       fs::path& srv_key, fs::path& cli_crt, fs::path& cli_key) -> void {
-        fs::path ca_key = dir / "ca.key", srv_csr = dir / "srv.csr", srv_ext = dir / "srv.ext",
-                 cli_csr = dir / "cli.csr", cli_ext = dir / "cli.ext";
         ca_crt = dir / "ca.crt"; srv_crt = dir / "srv.crt"; srv_key = dir / "srv.key";
         cli_crt = dir / "cli.crt"; cli_key = dir / "cli.key";
-        write_private(srv_ext, "basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\n"
-                               "extendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n");
-        write_private(cli_ext, "basicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=clientAuth\n");
-        auto run = [](std::string const& cmd, std::string_view lbl) { require(std::system(cmd.c_str()) == 0, lbl); };
-        run(std::format("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -keyout '{}' -out '{}' "
-                        "-days 2 -nodes -subj /CN=EpTunCA -addext 'basicConstraints=critical,CA:TRUE' "
-                        "-addext 'keyUsage=critical,keyCertSign,cRLSign' >/dev/null 2>&1",
-                        ca_key.string(), ca_crt.string()), "gen CA");
-        run(std::format("openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -keyout '{}' -out '{}' "
-                        "-nodes -subj /CN=localhost >/dev/null 2>&1 && "
-                        "openssl x509 -req -in '{}' -CA '{}' -CAkey '{}' -CAcreateserial -out '{}' -days 2 "
-                        "-extfile '{}' >/dev/null 2>&1",
-                        srv_key.string(), srv_csr.string(), srv_csr.string(), ca_crt.string(),
-                        ca_key.string(), srv_crt.string(), srv_ext.string()), "gen srv cert");
-        run(std::format("openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -keyout '{}' -out '{}' "
-                        "-nodes -subj /CN=ep-tun-client >/dev/null 2>&1 && "
-                        "openssl x509 -req -in '{}' -CA '{}' -CAkey '{}' -CAcreateserial -out '{}' -days 2 "
-                        "-extfile '{}' >/dev/null 2>&1",
-                        cli_key.string(), cli_csr.string(), cli_csr.string(), ca_crt.string(),
-                        ca_key.string(), cli_crt.string(), cli_ext.string()), "gen cli cert");
+        auto ca = mtls_test::make_ca("EpTunCA", mtls_test::KeyKind::ecdsa_p256);
+        auto srv = mtls_test::make_leaf("localhost", "DNS:localhost,IP:127.0.0.1", true, mtls_test::KeyKind::ecdsa_p256, ca);
+        auto cli = mtls_test::make_leaf("ep-tun-client", "", false, mtls_test::KeyKind::ecdsa_p256, ca);
+        write_private(ca_crt, ca.cert_pem);
+        write_private(srv_crt, srv.cert_pem);
+        write_private(srv_key, srv.key_pem);
+        write_private(cli_crt, cli.cert_pem);
+        write_private(cli_key, cli.key_pem);
     }
 
     auto make_ipv4_udp(std::array<std::uint8_t, 4> src, std::array<std::uint8_t, 4> dst,
@@ -177,15 +164,16 @@ namespace {
         auto srv_cfg_res = config::parse_kdl(std::format(
             "schema-version 1\nrole \"server\"\n"
             "outbounds {{ outbound \"direct\" type=\"direct\"; }}\n"
-            "endpoints {{ openvpn-server \"ovpn-s\" {{ system #true; interface-name \"ovpns-lb\"; listen host=\"127.0.0.1\" port=0; "
+            "endpoints {{ openvpn-server \"ovpn-s\" {{ system #true; interface-name \"ovpns-lb\"; listen host=\"127.0.0.1\" port=11940; "
             "transport \"udp\"; max-clients 8; address \"10.55.0.1/24\"\n"
             "users {{ user \"alice\" password-file=\"{}\"; }}\n"
             "tls {{ certificate-file \"{}\"; private-key-file \"{}\"; client-ca-file \"{}\"; verify-client-certificate \"require\"; }}\n"
             "push {{ route \"10.55.0.0/24\"; ping 10; ping-restart 60; }} }} }}\n"
             "routing {{ final \"direct\"; }}\n",
-            pw_file.string(), srv_crt.string(), srv_key.string(), ca_crt.string()));
+            pw_file.generic_string(), srv_crt.generic_string(), srv_key.generic_string(), ca_crt.generic_string()));
         require(srv_cfg_res.has_value(), srv_cfg_res ? "" : srv_cfg_res.error());
-        auto const& srv_ep = std::get<config::OpenVpnServerEndpoint>(srv_cfg_res->endpoints[0].config);
+        auto srv_ep = std::get<config::OpenVpnServerEndpoint>(srv_cfg_res->endpoints[0].config);
+        srv_ep.listen_port = 0;
         auto tun_cfg_chk = cli::openvpn_server_detail::build_openvpn_server_tun_config(srv_ep);
         require(tun_cfg_chk && tun_cfg_chk->interface_name == "ovpns-lb", "build_openvpn_server_tun_config");
 
@@ -202,7 +190,7 @@ namespace {
             "tls {{ server-name \"localhost\"; ca-file \"{}\"; client-cert-file \"{}\"; client-key-file \"{}\"; }}\n"
             "authentication username=\"alice\" password-file=\"{}\"; connect-timeout-ms 4000; }} }}\n"
             "routing {{ final \"ovpn-c\"; }}\n",
-            (*ports)[0], ca_crt.string(), cli_crt.string(), cli_key.string(), pw_file.string()));
+            (*ports)[0], ca_crt.generic_string(), cli_crt.generic_string(), cli_key.generic_string(), pw_file.generic_string()));
         require(cli_cfg.has_value(), cli_cfg ? "" : cli_cfg.error());
 
         cli::EndpointSystemTunRuntime sys_rt;
@@ -261,18 +249,19 @@ schema-version 1; role "client"
 dns {{ servers {{ local "dns0"; }}; final "dns0"; }}
 outbounds {{ outbound "direct" type="direct"; outbound "hop1" type="vless" {{ server host="198.51.100.50" port=443; uuid-file "{}"; }}; }}
 endpoints {{
-    wireguard "wg0" {{ system #true; interface-name "wg-s0"; detour "hop1"; private-key-file "{}"; local-address "10.1.0.2/32"; peer {{ server host="198.51.100.2" port=51820; peer-public-key-file "{}"; }}; }}
+    wireguard "wg0" {{ system #true; interface-name "wg-s0"; detour "hop1"; private-key-file "{}"; local-address "10.1.0.2/32"; peer {{ server host="198.51.100.2" port=51820; public-key-file "{}"; }}; }}
     tailscale "ts0" {{ system #true; interface-name "ts-s0"; ephemeral #true; auth-key-file "{}"; }}
     openvpn-client "ovc0" {{ system #true; interface-name "ovc-s0"; server host="198.51.100.3" port=1194; tls {{ server-name "v"; ca-file "{}"; }}; }}
     openvpn-server "ovs0" {{ system #true; interface-name "ovs-s0"; listen host="127.0.0.1" port=11941; address "10.9.0.1/24"; tls {{ certificate-file "{}"; private-key-file "{}"; }}; }}
     openconnect "oc0" {{ system #true; interface-name "oc-s0"; server host="198.51.100.4" port=443; tls {{ server-name "c"; ca-file "{}"; }}; authentication {{ cookie-file "{}"; }}; }}
-    masque-client "mqc0" {{ system #true; interface-name "mqc-s0"; server host="198.51.100.5" port=443; local-address "10.2.0.2/32"; bearer-file "{}"; ca-file "{}"; }}
-    masque-server "mqs0" {{ system #true; interface-name "mqs-s0"; listen host="127.0.0.1" port=4443; address "10.3.0.1/24"; bearer-file "{}"; tls {{ certificate-file "{}"; private-key-file "{}"; }}; }}
+    masque-client "mqc0" {{ system #true; interface-name "mqc-s0"; server host="198.51.100.5" port=443; local-address "10.2.0.2/32"; authentication {{ bearer-file "{}"; }}; tls {{ server-name "m"; ca-file "{}"; }}; }}
+    masque-server "mqs0" {{ system #true; interface-name "mqs-s0"; listen host="127.0.0.1" port=4443; address "10.3.0.1/24"; authentication {{ bearer-file "{}"; }}; tls {{ certificate-file "{}"; private-key-file "{}"; }}; }}
 }}
 routing {{ final "direct"; }}
 )kdl",
-            pub.string(), key.string(), pub.string(), crt.string(), crt.string(), crt.string(), key.string(),
-            crt.string(), crt.string(), crt.string(), crt.string(), crt.string(), crt.string(), key.string());
+            pub.generic_string(), key.generic_string(), pub.generic_string(), crt.generic_string(), crt.generic_string(),
+            crt.generic_string(), key.generic_string(), crt.generic_string(), crt.generic_string(), crt.generic_string(),
+            crt.generic_string(), crt.generic_string(), crt.generic_string(), key.generic_string());
 
         auto base = config::parse_kdl(kdl);
         require(base.has_value(), base ? "" : "parse 7-endpoint KDL: " + base.error());

@@ -9,6 +9,27 @@ import crypto;
 import std;
 
 namespace tls {
+    namespace detail {
+        inline constexpr std::array<std::uint8_t, 8> kOsDelegatedSentinel{
+            'N', 'X', 'O', 'S', 'T', 'R', 'S', 'T'
+        };
+
+        auto os_delegated_anchor_view() noexcept -> std::span<std::uint8_t const> {
+            return std::span<std::uint8_t const>(kOsDelegatedSentinel);
+        }
+
+        auto is_os_delegated_anchor(std::span<std::uint8_t const> anchor) noexcept -> bool {
+            return anchor.data() == kOsDelegatedSentinel.data() && anchor.size() == kOsDelegatedSentinel.size();
+        }
+
+        auto make_os_delegated_trust_anchors() -> SharedTrustAnchors {
+            auto anchors = std::make_shared<TrustAnchors>();
+            anchors->views.push_back(os_delegated_anchor_view());
+            anchors->valid_limits = true;
+            return anchors;
+        }
+    }
+
     TrustAnchors::TrustAnchors(std::vector<std::vector<std::uint8_t>> certs)
         : certificates(std::move(certs)) {
         views.reserve(certificates.size());
@@ -111,11 +132,19 @@ namespace tls {
                 return std::unexpected(CertificateTrustError::invalid_input);
         } else if (kind != PeerNameKind::ip || (name.size() != 4 && name.size() != 16))
             return std::unexpected(CertificateTrustError::invalid_input);
+        bool const os_delegated = (anchors.size() == 1 && detail::is_os_delegated_anchor(anchors[0]));
         std::size_t total = 0;
-        for (auto group : {chain, anchors}) for (auto der : group) {
+        for (auto der : chain) {
             if (der.empty() || der.size() > max_cert || der.size() > max_total - total)
                 return std::unexpected(CertificateTrustError::invalid_input);
             total += der.size();
+        }
+        if (!os_delegated) {
+            for (auto der : anchors) {
+                if (der.empty() || der.size() > max_cert || der.size() > max_total - total)
+                    return std::unexpected(CertificateTrustError::invalid_input);
+                total += der.size();
+            }
         }
         crypto::BackendErrors backend_errors;
         using Cert = std::unique_ptr<X509, decltype(&X509_free)>;
@@ -129,6 +158,33 @@ namespace tls {
             certs.push_back(std::move(cert)); return true;
         };
         for (auto der : chain) if (!parse(der)) return std::unexpected(parse_allocation_failed || backend_errors.allocation_failed() ? CertificateTrustError::crypto_error : CertificateTrustError::invalid_certificate);
+        auto check_pins = [&](auto get_count, auto get_at) -> std::expected<void, CertificateTrustError> {
+            if (pins.empty()) return {};
+            bool matched = false;
+            auto match = [&](auto encode, auto* value) -> bool {
+                std::uint8_t* bytes = nullptr;
+                auto size = encode(value, &bytes);
+                std::unique_ptr<std::uint8_t, decltype(&OPENSSL_free)> memory(bytes, OPENSSL_free);
+                if (size <= 0 || !bytes) return false;
+                auto hash = crypto::digest(crypto::Hash::sha256, {bytes, static_cast<std::size_t>(size)});
+                if (!hash) return false;
+                for (auto const& pin : pins) matched |= crypto::constant_time_equal(pin, *hash);
+                return true;
+            };
+            auto const n = get_count();
+            for (std::size_t i = 0; i < n; ++i) {
+                auto* cert = get_at(i);
+                if (!match(i2d_X509, cert) || !match(i2d_X509_PUBKEY, X509_get_X509_PUBKEY(cert)))
+                    return std::unexpected(CertificateTrustError::crypto_error);
+            }
+            if (!matched) return std::unexpected(CertificateTrustError::verification_failed);
+            return {};
+        };
+        if (os_delegated) {
+            if (auto os_res = detail::verify_server_certificate_chain_os(chain, kind, name, now); !os_res)
+                return std::unexpected(os_res.error());
+            return check_pins([&]() { return certs.size(); }, [&](std::size_t i) { return certs[i].get(); });
+        }
         auto chain_size = certs.size();
         for (auto der : anchors) if (!parse(der)) return std::unexpected(parse_allocation_failed || backend_errors.allocation_failed() ? CertificateTrustError::crypto_error : CertificateTrustError::invalid_certificate);
         std::unique_ptr<X509_STORE, decltype(&X509_STORE_free)> store(X509_STORE_new(), X509_STORE_free);
@@ -155,23 +211,9 @@ namespace tls {
         if (!pins.empty()) {
             auto* verified=X509_STORE_CTX_get0_chain(ctx.get());
             if (!verified) return std::unexpected(CertificateTrustError::crypto_error);
-            bool matched=false;
-            auto match=[&](auto encode,auto* value) -> bool {
-                std::uint8_t* bytes=nullptr;
-                auto size=encode(value,&bytes);
-                std::unique_ptr<std::uint8_t,decltype(&OPENSSL_free)> memory(bytes,OPENSSL_free);
-                if (size<=0 || !bytes) return false;
-                auto hash=crypto::digest(crypto::Hash::sha256,{bytes,static_cast<std::size_t>(size)});
-                if (!hash) return false;
-                for (auto const& pin:pins) matched|=crypto::constant_time_equal(pin,*hash);
-                return true;
-            };
-            for (std::size_t i=0;i<sk_X509_num(verified);++i) {
-                auto* cert=sk_X509_value(verified,i);
-                if (!match(i2d_X509,cert) || !match(i2d_X509_PUBKEY,X509_get_X509_PUBKEY(cert)))
-                    return std::unexpected(CertificateTrustError::crypto_error);
-            }
-            if (!matched) return std::unexpected(CertificateTrustError::verification_failed);
+            return check_pins(
+                [verified]() -> std::size_t { return static_cast<std::size_t>(sk_X509_num(verified)); },
+                [verified](std::size_t i) -> X509* { return sk_X509_value(verified, static_cast<int>(i)); });
         }
         return {};
     }

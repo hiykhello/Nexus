@@ -22,6 +22,7 @@ export namespace cli::masque_disabled {
         [[nodiscard]] auto has_endpoints() const noexcept -> bool {return false;}
         [[nodiscard]] auto endpoint_count() const noexcept -> std::size_t {return 0;}
         [[nodiscard]] auto endpoint_bound_port(std::size_t) const noexcept -> std::uint16_t {return 0;}
+        [[nodiscard]] auto endpoint_device_name(std::size_t) const -> std::string {return {};}
         [[nodiscard]] auto endpoint_healthy(std::size_t) const noexcept -> bool {return false;}
         [[nodiscard]] auto queue_outbound_probe(std::size_t,std::shared_ptr<relay::OutboundProbe>) noexcept -> bool {return false;}
         auto healthy() const noexcept -> bool {return true;}

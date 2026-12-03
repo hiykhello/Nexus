@@ -284,7 +284,9 @@ export namespace anytls {
         }
         auto send(std::uint32_t id,std::span<std::uint8_t const> input,Deadline deadline={}) -> capy::task<bool> {
             if (!streams_.writable(id) || closed_) co_return false;
-            auto sent=co_await writer_.data(id,input,deadline);
+            auto sent=co_await writer_.data_if(id,input,deadline,[this,id]() noexcept {
+                return !closed_ && streams_.writable(id);
+            });
             if (!sent && writer_.failed()) cancel();
             co_return sent && !closed_;
         }
@@ -308,10 +310,15 @@ export namespace anytls {
         auto finish(std::uint32_t id,Deadline deadline={}) -> capy::task<bool> {
             if (closed_) co_return false;
             if (!streams_.writable(id)) co_return true;
-            auto sent=co_await writer_.frame(Command::fin,id,{},deadline);
-            if (sent) { (void)streams_.finish(id); changed_.set(); }
-            else if (writer_.failed()) cancel();
-            else cancel_stream(id);
+            (void)streams_.finish(id);
+            changed_.set();
+            auto sent=deadline ? co_await writer_.frame(Command::fin,id,{},deadline)
+                               : co_await writer_.frame_timeout(Command::fin,id,{});
+            if (!sent) {
+                if (writer_.failed()) cancel();
+                else if (finish_count_==finishes_.size()) cancel();
+                else { finishes_[(finish_begin_+finish_count_)%finishes_.size()]=id; ++finish_count_; controls_.set(); }
+            }
             co_return sent;
         }
         auto cancel_stream(std::uint32_t id) noexcept -> void {

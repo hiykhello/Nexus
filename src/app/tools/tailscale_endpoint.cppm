@@ -55,8 +55,9 @@ export namespace cli::tailscale_endpoint {
     };
 
     class SystemService {
-        struct Impl;
+        class Impl;
         std::unique_ptr<Impl> impl_;
+        friend auto make_system_service(Config) -> std::expected<std::unique_ptr<SystemService>, std::string>;
     public:
         explicit SystemService(std::unique_ptr<Impl> impl) noexcept;
         ~SystemService();

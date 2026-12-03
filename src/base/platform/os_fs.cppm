@@ -15,6 +15,7 @@ export namespace platform {
         auto operator==(OsFileStat const&) const -> bool = default;
     };
 
+    [[nodiscard]] auto is_absolute_path(std::string_view path) noexcept -> bool;
     [[nodiscard]] auto stat_file(std::string_view path, bool follow_links = true) noexcept -> OsFileStat;
     [[nodiscard]] auto ignore_sigpipe() noexcept -> bool;
     auto write_fd_signal_safe(int fd, std::uint8_t byte) noexcept -> void;

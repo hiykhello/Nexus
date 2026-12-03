@@ -21,15 +21,15 @@ Nexus 仓库采用统一、克制、机器易检索的子系统前缀提交规�
 
 | 前缀 | 负责范围与典型目录 |
 | --- | --- |
-| `tls` | 自研 TLS 1.3、uTLS 指纹、REALITY、ECH、kTLS、证书信任缓存与热重载（`src/tls/`、`src/crypto/`） |
-| `quic` | 自研 QUIC 传输、连接迁移、Hysteria 2 / TUIC / HTTP/3 / MASQUE 底层承载（`src/quic/`、`src/masque/`） |
-| `relay` | 代理转发运行时、各入出站协议实现、路由执行引擎、策略组探活与连接复用（`src/relay/`、`src/rules/`、`src/udp-runtime/`） |
-| `dns` | DNS 协议编解码、DoT/DoH/DoQ/DoH3、FakeIP、视图分流、乐观缓存与反向域名映射（`src/dns/`、`src/dns-shared/`） |
-| `tun` | 用户态网络栈、Linux/Darwin/Windows TUN 适配、策略路由、`auto-redirect` 与 `systemd-resolved`（`src/tun/`） |
-| `config` | KDL 2.0 解析器、语法糖脱糖、多文件合并、热重载边界校验与 Workspace Schema（`src/config/`） |
-| `provider` | 本地/远程节点提供源同步、订阅格式导入转换（`convert-config`）与工作区同步（`src/provider/`、`src/tools/provider_*`、`src/tools/workspace_*`） |
-| `control` | HTTP 控制面（`/v1/*`、`/v1/ws`、`/metrics`、`ssmapi`）、本地 `NEXUS/1` IPC 与嵌入式控制台服务（`src/control_api/`、`src/tools/control*`、`src/tools/proxy_control*`） |
-| `tools` | 独立内核 CLI 入口、规则工具、系统服务/系统代理管理与网络诊断子命令（`src/tools/`） |
+| `tls` | 自研 TLS 1.3、uTLS 指纹、REALITY、ECH、kTLS、证书信任缓存与热重载（`src/net/tls/`、`src/base/crypto/`） |
+| `quic` | 自研 QUIC 传输、连接迁移、Hysteria 2 / TUIC / HTTP/3 / MASQUE 底层承载（`src/net/quic/`、`src/protocols/vpn/masque/`） |
+| `relay` | 代理转发运行时、各入出站协议实现、路由执行引擎、策略组探活与连接复用（`src/relay/`、`src/net/rules/`、`src/udp-runtime/`） |
+| `dns` | DNS 协议编解码、DoT/DoH/DoQ/DoH3、FakeIP、视图分流、乐观缓存与反向域名映射（`src/net/dns/`、`src/dns-shared/`） |
+| `tun` | 用户态网络栈、Linux/Darwin/Windows TUN 适配、策略路由、`auto-redirect` 与 `systemd-resolved`（`src/net/tun/`） |
+| `config` | KDL 2.0 解析器、语法糖脱糖、多文件合并、热重载边界校验与 Workspace Schema（`src/app/config/`） |
+| `provider` | 本地/远程节点提供源同步、订阅格式导入转换（`convert-config`）与工作区同步（`src/app/provider/`、`src/app/tools/provider_*`、`src/app/tools/workspace_*`） |
+| `control` | HTTP 控制面（`/v1/*`、`/v1/ws`、`/metrics`、`ssmapi`）、本地 `NEXUS/1` IPC 与嵌入式控制台服务（`src/app/control_api/`、`src/app/tools/control*`、`src/app/tools/proxy_control*`） |
+| `tools` | 独立内核 CLI 入口、规则工具、系统服务/系统代理管理与网络诊断子命令（`src/app/tools/`） |
 | `desktop` | Linux / Windows 原生桌面客户端（Slint + C++26，`desktop/`） |
 | `android` | Android 客户端与 VPN Bridge（Kotlin + Compose，`android/`） |
 | `apple` | macOS / iOS 客户端与 Network Extension Bridge（Swift 6 + SwiftUI，`apple/`） |
@@ -39,7 +39,7 @@ Nexus 仓库采用统一、克制、机器易检索的子系统前缀提交规�
 | `docs` | 架构文档、独立内核参考文档、配置示例、设计规范与 README（`README.md`、`DESIGN.md`、`docs/`） |
 | `tests` | 单元测试、集成测试、故障注入、互通与回归套件（`tests/`） |
 
-> 若修改集中在基础支撑库或 L3 端点运行时（如 `src/platform/`、`src/logging/`、`src/state/`、`src/encoding/`、`src/relay/endpoints/`），可按实际职责使用 `platform`、`logging`、`state`、`relay` 或归入对应的上层主子系统。
+> 若修改集中在基础支撑库或 L3 端点运行时（如 `src/base/platform/`、`src/base/logging/`、`src/base/state/`、`src/base/encoding/`、`src/relay/endpoints/`），可按实际职责使用 `platform`、`logging`、`state`、`relay` 或归入对应的上层主子系统。
 
 ---
 

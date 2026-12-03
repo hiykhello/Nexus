@@ -223,6 +223,7 @@ export namespace platform::netlink_abi {
     inline constexpr int RT_TABLE_MAIN=254;
     inline constexpr int RT_TABLE_LOCAL=255;
     inline constexpr int RT_TABLE_COMPAT=252;
+    inline constexpr std::uint8_t RTPROT_BOOT=3;
     inline constexpr int RTPROT_STATIC=4;
     inline constexpr int RT_SCOPE_UNIVERSE=0;
     inline constexpr int RT_SCOPE_LINK=253;

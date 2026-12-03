@@ -102,6 +102,8 @@ namespace relay::endpoints {
         std::atomic<std::uint64_t> data_rx_packets{0}, data_tx_packets{0};
         std::atomic<std::uint16_t> bound_port_val{0}; std::atomic<bool> running_flag{false}, stopped_flag{false}, admitting_flag{true};
         std::atomic<std::size_t> active_tasks{0};
+        std::mutex cross_tx_mu; std::deque<std::pair<std::uint32_t, std::vector<std::uint8_t>>> cross_tx_q; bool cross_tx_posted = false;
+        static constexpr std::size_t kMaxPendingTunTx = 256;
 
         Impl(io::io_context& ctx, ServerSharedConfig sh, OpenVpnServerCallbacks cb, IpLeasePool p)
             : context(ctx), shared(std::move(sh)), callbacks(std::move(cb)), pool(std::move(p)), admitting_flag(!callbacks.start_paused) {}
@@ -187,8 +189,7 @@ namespace relay::endpoints {
             for (auto const& p : all) release_and_notify(p->session, p->connected_notified);
             update_active_client_count();
         }
-        template<class Fn>
-        auto post_on_executor(Fn&& fn) -> bool {
+        template<class Fn> auto post_on_executor(Fn&& fn) -> bool {
             active_tasks.fetch_add(1, std::memory_order_acq_rel);
             try {
                 capy::run_async(context.get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
@@ -210,10 +211,7 @@ namespace relay::endpoints {
                     auto const st = try_udp_fast_send(peer.remote, std::span(wire).first(*n));
                     if (st == platform::FastIoStatus::error) return false;
                     if (st != platform::FastIoStatus::ok) { udp_tx_queue.emplace_back(peer.remote, std::vector<std::uint8_t>(wire.begin(), wire.begin() + static_cast<std::ptrdiff_t>(*n))); udp_tx_event.set(); }
-                } else {
-                    auto sealed = peer.session.seal_outgoing_ip(ip_packet, ms);
-                    if (!sealed || !enqueue_udp_tx(peer.remote, std::move(*sealed))) return false;
-                }
+                } else { auto sealed = peer.session.seal_outgoing_ip(ip_packet, ms); if (!sealed || !enqueue_udp_tx(peer.remote, std::move(*sealed))) return false; }
                 data_tx_packets.fetch_add(1, std::memory_order_relaxed); return true;
             }
             if (auto it = tcp_by_pid.find(peer_id); it != tcp_by_pid.end()) {
@@ -226,14 +224,8 @@ namespace relay::endpoints {
         auto trigger_rekey_on_executor(std::uint32_t peer_id) -> bool {
             if (stopped_flag.load(std::memory_order_relaxed)) return false;
             auto const ms = now_ms();
-            if (auto it = udp_by_pid.find(peer_id); it != udp_by_pid.end()) {
-                for (auto& pkt : it->second->session.initiate_soft_reset(ms).tx_wire) (void)enqueue_udp_tx(it->second->remote, std::move(pkt));
-                udp_timer.maybe_wake(true, std::nullopt); return true;
-            }
-            if (auto it = tcp_by_pid.find(peer_id); it != tcp_by_pid.end()) {
-                for (auto const& tx : it->second->session.initiate_soft_reset(ms).tx_wire) (void)it->second->enqueue_wire(tx);
-                it->second->timer.maybe_wake(true, std::nullopt); return true;
-            }
+            if (auto it = udp_by_pid.find(peer_id); it != udp_by_pid.end()) { for (auto& pkt : it->second->session.initiate_soft_reset(ms).tx_wire) (void)enqueue_udp_tx(it->second->remote, std::move(pkt)); udp_timer.maybe_wake(true, std::nullopt); return true; }
+            if (auto it = tcp_by_pid.find(peer_id); it != tcp_by_pid.end()) { for (auto const& tx : it->second->session.initiate_soft_reset(ms).tx_wire) (void)it->second->enqueue_wire(tx); it->second->timer.maybe_wake(true, std::nullopt); return true; }
             return false;
         }
 
@@ -476,18 +468,23 @@ namespace relay::endpoints {
         if (!impl_ || impl_->stopped_flag.load(std::memory_order_acquire) || ip_packet.empty()) return false;
         if (impl_->context.get_executor().running_in_this_thread()) return impl_->send_ip_to_peer_on_executor(peer_id, ip_packet);
         if (!impl_->pool.has_peer(peer_id)) return false;
-        return impl_->post_on_executor([peer_id, copy = std::vector<std::uint8_t>(ip_packet.begin(), ip_packet.end())](Impl& s) { (void)s.send_ip_to_peer_on_executor(peer_id, copy); });
+        bool need_post = false;
+        { std::lock_guard lk(impl_->cross_tx_mu); if (impl_->stopped_flag.load(std::memory_order_acquire) || impl_->cross_tx_q.size() >= Impl::kMaxPendingTunTx) return false;
+          impl_->cross_tx_q.emplace_back(peer_id, std::vector<std::uint8_t>(ip_packet.begin(), ip_packet.end())); if (!impl_->cross_tx_posted) { impl_->cross_tx_posted = true; need_post = true; } }
+        if (need_post && !impl_->post_on_executor([](Impl& s) { std::deque<std::pair<std::uint32_t, std::vector<std::uint8_t>>> batch; { std::lock_guard lk(s.cross_tx_mu); s.cross_tx_posted = false; batch.swap(s.cross_tx_q); } for (auto const& [pid, pkt] : batch) (void)s.send_ip_to_peer_on_executor(pid, pkt); })) {
+            std::lock_guard lk(impl_->cross_tx_mu); impl_->cross_tx_posted = false; return false;
+        }
+        return true;
     }
     auto OpenVpnServerHost::send_ip_packet(std::span<std::uint8_t const> ip_packet) -> bool { auto pid = impl_ ? impl_->pool.lookup_destination_peer(ip_packet) : std::nullopt; return pid && send_ip_to_peer(*pid, ip_packet); }
-    auto OpenVpnServerHost::trigger_rekey(std::uint32_t peer_id) -> bool {
-        if (!impl_ || impl_->stopped_flag.load(std::memory_order_acquire)) return false;
-        if (impl_->context.get_executor().running_in_this_thread()) return impl_->trigger_rekey_on_executor(peer_id);
-        return impl_->pool.has_peer(peer_id) && impl_->post_on_executor([peer_id](Impl& s) { (void)s.trigger_rekey_on_executor(peer_id); });
-    }
+    auto OpenVpnServerHost::trigger_rekey(std::uint32_t peer_id) -> bool { return impl_ && !impl_->stopped_flag.load(std::memory_order_acquire) && (impl_->context.get_executor().running_in_this_thread() ? impl_->trigger_rekey_on_executor(peer_id) : (impl_->pool.has_peer(peer_id) && impl_->post_on_executor([peer_id](Impl& s) { (void)s.trigger_rekey_on_executor(peer_id); }))); }
     auto OpenVpnServerHost::set_admitting(bool admitting) noexcept -> void { if (impl_) impl_->admitting_flag.store(admitting, std::memory_order_release); }
     auto OpenVpnServerHost::stop() noexcept -> void {
         if (!impl_ || impl_->stopped_flag.exchange(true, std::memory_order_acq_rel)) return;
-        impl_->stop_src.request_stop(); if (impl_->context.get_executor().running_in_this_thread()) impl_->cancel_all_on_executor();
+        { std::lock_guard lk(impl_->cross_tx_mu); impl_->cross_tx_q.clear(); }
+        impl_->stop_src.request_stop();
+        if (impl_->context.get_executor().running_in_this_thread()) impl_->cancel_all_on_executor();
+        else (void)impl_->post_on_executor([](Impl& s) { s.cancel_all_on_executor(); });
     }
     auto OpenVpnServerHost::running() const noexcept -> bool { return impl_ && impl_->running_flag.load(std::memory_order_relaxed); }
     auto OpenVpnServerHost::quiesced() const noexcept -> bool { return !impl_ || impl_->active_tasks.load(std::memory_order_acquire) == 0; }

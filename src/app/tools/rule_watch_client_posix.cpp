@@ -14,18 +14,35 @@ import capy;
 import corosio;
 
 namespace cli::rule_fetch_detail {
-    Signals::Signals() noexcept {
-        int fds[2]{-1, -1};
+    namespace {
+        struct ScopedFd {
+            int fd = -1;
+            ~ScopedFd() { if (fd >= 0) ::close(fd); }
+            auto release() noexcept -> int { return std::exchange(fd, -1); }
+        };
+
+        auto configure_nonblock_cloexec_pipe(int (&fds)[2]) noexcept -> bool {
 #if defined(__linux__)
-        if (::pipe2(fds, O_NONBLOCK | O_CLOEXEC) == 0) {
+            return ::pipe2(fds, O_NONBLOCK | O_CLOEXEC) == 0;
 #else
-        if (::pipe(fds) == 0) {
+            if (::pipe(fds) != 0) return false;
             for (int fd : fds) {
                 int const fl = ::fcntl(fd, F_GETFL, 0);
-                if (fl >= 0) (void)::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-                (void)::fcntl(fd, F_SETFD, FD_CLOEXEC);
+                if (fl < 0 || ::fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0 ||
+                    ::fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
+                    ::close(fds[0]); ::close(fds[1]);
+                    fds[0] = -1; fds[1] = -1;
+                    return false;
+                }
             }
+            return true;
 #endif
+        }
+    }
+
+    Signals::Signals() noexcept {
+        int fds[2]{-1, -1};
+        if (configure_nonblock_cloexec_pipe(fds)) {
             rd_ = fds[0];
             wr_ = fds[1];
             watch_wake_wr.store(wr_, std::memory_order_seq_cst);
@@ -62,24 +79,29 @@ namespace cli::rule_fetch_detail {
         : impl_(std::make_unique<Impl>()) {
         impl_->ctx_ = &ctx;
         if (wake_fd >= 0) {
-            int const dup_fd = ::fcntl(wake_fd, F_DUPFD_CLOEXEC, 0);
-            if (dup_fd >= 0) {
-                int const fl = ::fcntl(dup_fd, F_GETFL, 0);
-                if (fl >= 0) (void)::fcntl(dup_fd, F_SETFL, fl | O_NONBLOCK);
-                impl_->desc_.emplace(ctx);
-                if (!impl_->desc_->assign(dup_fd)) {
-                    impl_->active_ = true;
-                    auto waiter = [](corosio::posix_stream_descriptor& d, std::stop_source& s) -> capy::task<> {
-                        (void)co_await d.wait(corosio::wait_type::read);
-                        if (interrupted.load(std::memory_order_acquire)) s.request_stop();
-                    };
-                    capy::run_async(ctx.get_executor(),
-                        [this]() noexcept { impl_->active_ = false; },
-                        [this](std::exception_ptr) noexcept { impl_->active_ = false; })(waiter(*impl_->desc_, stop));
-                    return;
+            ScopedFd dup_fd{::fcntl(wake_fd, F_DUPFD_CLOEXEC, 0)};
+            if (dup_fd.fd >= 0) {
+                int const fl = ::fcntl(dup_fd.fd, F_GETFL, 0);
+                if (fl >= 0 && ::fcntl(dup_fd.fd, F_SETFL, fl | O_NONBLOCK) == 0) {
+                    try {
+                        impl_->desc_.emplace(ctx);
+                        if (!impl_->desc_->assign(dup_fd.fd)) {
+                            (void)dup_fd.release();
+                            impl_->active_ = true;
+                            auto waiter = [](corosio::posix_stream_descriptor& d, std::stop_source& s) -> capy::task<> {
+                                (void)co_await d.wait(corosio::wait_type::read);
+                                if (interrupted.load(std::memory_order_acquire)) s.request_stop();
+                            };
+                            capy::run_async(ctx.get_executor(),
+                                [this]() noexcept { impl_->active_ = false; },
+                                [this](std::exception_ptr) noexcept { impl_->active_ = false; })(waiter(*impl_->desc_, stop));
+                            return;
+                        }
+                        impl_->desc_.reset();
+                    } catch (...) {
+                        impl_->desc_.reset();
+                    }
                 }
-                ::close(dup_fd);
-                impl_->desc_.reset();
             }
         }
         if (!watch_mode) return;
@@ -115,29 +137,30 @@ namespace cli::rule_fetch_detail {
     auto wait_watch_interval(WatchState& watch, std::chrono::steady_clock::time_point next) -> void {
         if (interrupted.load(std::memory_order_acquire) || std::chrono::steady_clock::now() >= next) return;
         if (watch.client && watch.wake_fd >= 0) {
-            int const dup_fd = ::fcntl(watch.wake_fd, F_DUPFD_CLOEXEC, 0);
-            if (dup_fd >= 0) {
-                int const fl = ::fcntl(dup_fd, F_GETFL, 0);
-                if (fl >= 0) (void)::fcntl(dup_fd, F_SETFL, fl | O_NONBLOCK);
-                auto& ctx = watch.client->executor();
-                corosio::posix_stream_descriptor desc(ctx);
-                if (!desc.assign(dup_fd)) {
-                    bool done = false;
-                    auto waiter = [](corosio::posix_stream_descriptor& d,
-                                     std::chrono::steady_clock::time_point dl) -> capy::task<> {
-                        (void)co_await corosio::timeout(d.wait(corosio::wait_type::read), dl);
-                    };
-                    ctx.restart();
-                    capy::run_async(ctx.get_executor(),
-                        [&]() noexcept { done = true; ctx.stop(); },
-                        [&](std::exception_ptr) noexcept { done = true; ctx.stop(); })(waiter(desc, next));
-                    while (!done) {
-                        if (ctx.stopped()) ctx.restart();
-                        if (!ctx.run() && !ctx.stopped()) break;
+            ScopedFd dup_fd{::fcntl(watch.wake_fd, F_DUPFD_CLOEXEC, 0)};
+            if (dup_fd.fd >= 0) {
+                int const fl = ::fcntl(dup_fd.fd, F_GETFL, 0);
+                if (fl >= 0 && ::fcntl(dup_fd.fd, F_SETFL, fl | O_NONBLOCK) == 0) {
+                    auto& ctx = watch.client->executor();
+                    corosio::posix_stream_descriptor desc(ctx);
+                    if (!desc.assign(dup_fd.fd)) {
+                        (void)dup_fd.release();
+                        bool done = false;
+                        auto waiter = [](corosio::posix_stream_descriptor& d,
+                                         std::chrono::steady_clock::time_point dl) -> capy::task<> {
+                            (void)co_await corosio::timeout(d.wait(corosio::wait_type::read), dl);
+                        };
+                        ctx.restart();
+                        capy::run_async(ctx.get_executor(),
+                            [&]() noexcept { done = true; ctx.stop(); },
+                            [&](std::exception_ptr) noexcept { done = true; ctx.stop(); })(waiter(desc, next));
+                        while (!done) {
+                            if (ctx.stopped()) ctx.restart();
+                            if (!ctx.run() && !ctx.stopped()) break;
+                        }
+                        return;
                     }
-                    return;
                 }
-                ::close(dup_fd);
             }
         }
         while (!interrupted.load(std::memory_order_acquire)) {

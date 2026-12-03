@@ -144,7 +144,10 @@ namespace packet {
             return std::unexpected(WintunFailure{WintunError::invalid_state});
         BYTE* dst = impl_->alloc_send(impl_->session, static_cast<DWORD>(ip_packet.size()));
         if (!dst) {
-            return std::unexpected(WintunFailure{std::error_code{static_cast<int>(::GetLastError()), std::system_category()}});
+            DWORD err = ::GetLastError();
+            if (err == ERROR_BUFFER_OVERFLOW)
+                return std::unexpected(WintunFailure{std::make_error_code(std::errc::resource_unavailable_try_again)});
+            return std::unexpected(WintunFailure{std::error_code{static_cast<int>(err), std::system_category()}});
         }
         std::copy_n(ip_packet.data(), ip_packet.size(), reinterpret_cast<std::uint8_t*>(dst));
         impl_->send_packet(impl_->session, dst);

@@ -57,8 +57,9 @@ export namespace tailscale::wireguard_tun {
         auto receive_ip() -> std::optional<std::vector<std::uint8_t>>;
         auto select_relay(std::uint16_t region) noexcept -> void;
         auto relay_ready(bool) noexcept -> void;
-        auto set_relay_wake(void(*)(void*) noexcept, void*) noexcept -> void;
-        auto set_tun_wake(void(*)(void*) noexcept, void*) noexcept -> void;
+        auto set_relay_wake(void(*fn)(void*) noexcept, void*) noexcept -> void;
+        auto set_tun_wake(void(*fn)(void*) noexcept, void*) noexcept -> void;
+        auto add_protected_endpoint(net::UdpEndpoint ep) -> void;
         [[nodiscard]] auto watch_fds() const noexcept -> std::array<int, 2>;
         [[nodiscard]] auto device_name() const -> std::string;
         [[nodiscard]] auto has_active_peers() const noexcept -> bool;

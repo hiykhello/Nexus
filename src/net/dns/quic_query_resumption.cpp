@@ -6,6 +6,7 @@ import dns.corosio_query;
 import dns.input_budget;
 import net.datagram_driver;
 import net.udp_connect;
+import platform.ip_address;
 import platform.socket_options;
 import quic.cid_registry;
 import quic.connection;
@@ -110,9 +111,11 @@ namespace dns::doq_detail {
             auto now = std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
             auto const& server = profile.tls.server_name;
-            auto name = std::span(reinterpret_cast<std::uint8_t const*>(server.data()), server.size());
+            auto ip = platform::parse_ip_address(server);
+            auto kind = ip ? tls::PeerNameKind::ip : tls::PeerNameKind::dns;
+            auto name = ip ? ip->view() : std::span(reinterpret_cast<std::uint8_t const*>(server.data()), server.size());
             auto setup = quic::ClientResumptionSetup<Cache>::create(std::move(hello.hello), hello.initial_groups(),
-                profile.anchors(), tls::PeerNameKind::dns, name, now, "doq", *tickets, profile.scope(peer), profile.early_data && replayable);
+                profile.anchors(), kind, name, now, "doq", *tickets, profile.scope(peer), profile.early_data && replayable);
             if (!setup) return false;
             session.emplace(std::move(*setup));
             return true;

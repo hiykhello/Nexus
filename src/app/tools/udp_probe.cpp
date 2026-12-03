@@ -84,7 +84,10 @@ namespace cli {
             if (kind == "ntp") {
                 req.assign(48u, 0u);
                 req[0] = 0x23u; // LI=0, VN=4, Mode=3 (client)
-                if (!crypto::random_bytes(std::span(req).subspan(40u, 8u))) return std::unexpected("random_bytes failed");
+                auto tx_ts = std::span(req).subspan(40u, 8u);
+                do {
+                    if (!crypto::random_bytes(tx_ts)) return std::unexpected("random_bytes failed");
+                } while (std::ranges::all_of(tx_ts, [](auto b) { return b == 0u; }));
                 return {};
             }
             if (kind == "dns") {
@@ -145,8 +148,7 @@ namespace cli {
             if (kind == "ntp") {
                 if (rx.size() < 48u || (rx[0] & 0x07u) != 4u || rx[1] == 0u) return std::nullopt;
                 auto orig = rx.subspan(24u, 8u);
-                bool orig_nonzero = std::ranges::any_of(orig, [](auto b) { return b != 0u; });
-                if (orig_nonzero && !std::ranges::equal(orig, req.subspan(40u, 8u))) return std::nullopt;
+                if (!std::ranges::equal(orig, req.subspan(40u, 8u))) return std::nullopt;
                 return std::format("stratum={} mode=4", unsigned(rx[1]));
             }
             if (kind == "dns") {
@@ -264,8 +266,12 @@ namespace cli {
             while (true) {
                 auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
                 if (rem <= 0 || !platform::wait_socket_ready(udp.get(), false, static_cast<std::uint32_t>(rem))) break;
-                auto n = platform::socket_recvfrom_bytes(udp.get(), rx);
-                if (n <= 0) continue;
+                platform::SocketPeer src{};
+                auto n = platform::socket_recvfrom_peer(udp.get(), rx, &src);
+                if (n <= 0 || src.family != send_peer.family || src.port != send_peer.port ||
+                    !std::ranges::equal(std::span(src.address).first(src.family == 6 ? 16 : 4),
+                                        std::span(send_peer.address).first(send_peer.family == 6 ? 16 : 4)))
+                    continue;
                 auto span = std::span<std::uint8_t const>(rx.data(), static_cast<std::size_t>(n));
                 if (res.via_socks5) { auto inner = unwrap_socks5_udp_packet(span); if (!inner) continue; span = *inner; }
                 if (auto detail = verify_probe_response(res.kind, req, span)) {

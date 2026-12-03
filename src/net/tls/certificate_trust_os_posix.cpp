@@ -5,14 +5,13 @@ module;
 #include <unistd.h>
 #ifdef __APPLE__
 #include <TargetConditionals.h>
-#if TARGET_OS_OSX
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
-#endif
 #endif
 
 module tls.certificate_trust;
 import crypto;
+import platform.ip_address;
 import std;
 
 namespace tls {
@@ -314,24 +313,98 @@ namespace tls {
 #endif
             return std::unexpected(TrustBundleError::io_error);
         }
+
+        auto verify_server_certificate_chain_os(
+            std::span<std::span<std::uint8_t const> const> chain,
+            PeerNameKind kind, std::span<std::uint8_t const> name, std::int64_t now)
+            -> std::expected<void, CertificateTrustError> {
+#if defined(__APPLE__) && !TARGET_OS_OSX
+            struct CfRefDeleter { auto operator()(CFTypeRef r) const noexcept -> void { if (r) CFRelease(r); } };
+            using CfRef = std::unique_ptr<void const, CfRefDeleter>;
+            std::string host_s;
+            if (kind == PeerNameKind::dns) host_s.assign(reinterpret_cast<char const*>(name.data()), name.size());
+            else if (kind == PeerNameKind::ip && name.size() == 4) { std::array<std::uint8_t, 4> a{}; std::copy_n(name.data(), 4, a.begin()); host_s = platform::format_ipv4(a); }
+            else if (kind == PeerNameKind::ip && name.size() == 16) { std::array<std::uint8_t, 16> a{}; std::copy_n(name.data(), 16, a.begin()); host_s = platform::format_ipv6(a); }
+            else return std::unexpected(CertificateTrustError::invalid_input);
+            CFMutableArrayRef raw_certs = CFArrayCreateMutable(kCFAllocatorDefault, static_cast<CFIndex>(chain.size()), &kCFTypeArrayCallBacks);
+            if (!raw_certs) return std::unexpected(CertificateTrustError::crypto_error);
+            CfRef certs_ref(raw_certs);
+            for (auto der : chain) {
+                CfRef data(CFDataCreate(kCFAllocatorDefault, der.data(), static_cast<CFIndex>(der.size())));
+                if (!data) return std::unexpected(CertificateTrustError::crypto_error);
+                CfRef sec_cert(SecCertificateCreateWithData(kCFAllocatorDefault, static_cast<CFDataRef>(data.get())));
+                if (!sec_cert) return std::unexpected(CertificateTrustError::invalid_certificate);
+                CFArrayAppendValue(raw_certs, sec_cert.get());
+            }
+            CfRef cf_host(CFStringCreateWithBytes(kCFAllocatorDefault, reinterpret_cast<UInt8 const*>(host_s.data()), static_cast<CFIndex>(host_s.size()), kCFStringEncodingUTF8, false));
+            CfRef policy(cf_host ? SecPolicyCreateSSL(true, static_cast<CFStringRef>(cf_host.get())) : nullptr);
+            SecTrustRef raw_trust = nullptr;
+            if (!policy || SecTrustCreateWithCertificates(raw_certs, policy.get(), &raw_trust) != errSecSuccess || !raw_trust)
+                return std::unexpected(CertificateTrustError::crypto_error);
+            CfRef trust_ref(raw_trust);
+            CfRef verify_date(CFDateCreate(kCFAllocatorDefault, static_cast<CFAbsoluteTime>(now) - 978307200.0));
+            if (verify_date) (void)SecTrustSetVerifyDate(raw_trust, static_cast<CFDateRef>(verify_date.get()));
+            CFErrorRef eval_err = nullptr;
+            bool ok = SecTrustEvaluateWithError(raw_trust, &eval_err);
+            if (eval_err) CFRelease(eval_err);
+            return ok ? std::expected<void, CertificateTrustError>{} : std::unexpected(CertificateTrustError::verification_failed);
+#else
+            (void)chain; (void)kind; (void)name; (void)now;
+            return std::unexpected(CertificateTrustError::verification_failed);
+#endif
+        }
     }
 
-    auto load_shared_trust_bundle(std::string_view path) -> std::expected<SharedTrustAnchors, TrustBundleError> {
-        return load_shared_file(path, false);
+    auto load_shared_trust_bundle(std::string_view path) -> std::expected<SharedTrustAnchors, TrustBundleError> { return load_shared_file(path, false); }
+
+    namespace {
+        auto load_shared_cert_dir(std::string_view dir) -> std::expected<SharedTrustAnchors, TrustBundleError> {
+            constexpr std::size_t max_bytes = 4194304, max_count = 1024;
+            constexpr std::string_view begin = "-----BEGIN CERTIFICATE-----", end = "-----END CERTIFICATE-----";
+            std::error_code ec;
+            if (dir.empty() || !std::filesystem::is_directory(std::filesystem::path(dir), ec))
+                return std::unexpected(TrustBundleError::io_error);
+            std::vector<std::vector<std::uint8_t>> result;
+            std::size_t total = 0, files_scanned = 0;
+            for (std::filesystem::directory_iterator it(std::filesystem::path(dir), ec), end_it; !ec && it != end_it && files_scanned < 2048 && result.size() < max_count; it.increment(ec)) {
+                if (!it->is_regular_file(ec)) continue;
+                ++files_scanned;
+                std::string fname = it->path().string();
+                int fd = ::open(fname.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+                if (fd < 0) continue;
+                struct Fd { int v; ~Fd() { ::close(v); } } guard{fd};
+                struct stat st{};
+                if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+                auto bytes = read_regular_fd(fd);
+                if (!bytes) continue;
+                std::string_view sv(*bytes);
+                for (std::size_t bpos = 0; !sv.empty() && result.size() < max_count; sv.remove_prefix(bpos)) {
+                    bpos = sv.find(begin);
+                    if (bpos == std::string_view::npos) break;
+                    auto epos = sv.find(end, bpos + begin.size());
+                    if (epos == std::string_view::npos) break;
+                    if (auto parsed = detail::parse_trust_bundle_raw(sv.substr(bpos, epos + end.size() - bpos), true)) {
+                        for (auto& der : parsed->certificates) {
+                            if (result.size() >= max_count || der.size() > max_bytes - total) break;
+                            if (std::ranges::find(result, der) == result.end()) { total += der.size(); result.push_back(std::move(der)); }
+                        }
+                    }
+                    bpos = epos + end.size();
+                }
+            }
+            if (result.empty()) return std::unexpected(TrustBundleError::io_error);
+            return make_shared_trust_anchors(std::move(result));
+        }
     }
 
     auto load_shared_system_trust_bundle() -> std::expected<SharedTrustAnchors, TrustBundleError> {
 #if defined(__APPLE__)
-        if (char const* env = std::getenv("SSL_CERT_FILE"); env && env[0] == '/') {
+        if (char const* env = std::getenv("SSL_CERT_FILE"); env && env[0] == '/')
             if (auto loaded = load_shared_file(env, true); loaded && !(*loaded)->certificates.empty()) return loaded;
-        }
 #if TARGET_OS_OSX
         {
             auto& cache = trust_cache();
-            {
-                std::lock_guard lock(cache.mutex);
-                if (cache.os_system_pin) return cache.os_system_pin;
-            }
+            { std::lock_guard lock(cache.mutex); if (cache.os_system_pin) return cache.os_system_pin; }
             if (auto raw = detail::load_os_system_trust_bundle_raw(); raw && !raw->empty()) {
                 auto created = make_shared_trust_anchors(std::move(*raw));
                 std::lock_guard lock(cache.mutex);
@@ -341,21 +414,43 @@ namespace tls {
         }
 #endif
         if (auto loaded = load_shared_file("/etc/ssl/cert.pem", true); loaded && !(*loaded)->certificates.empty()) return loaded;
-        return std::unexpected(TrustBundleError::io_error);
+#if !TARGET_OS_OSX
+        auto& cache = trust_cache();
+        std::lock_guard lock(cache.mutex);
+        if (!cache.os_system_pin) cache.os_system_pin = detail::make_os_delegated_trust_anchors();
+        return cache.os_system_pin;
 #else
-        if (char const* env = std::getenv("SSL_CERT_FILE"); env && env[0] == '/') {
+        return std::unexpected(TrustBundleError::io_error);
+#endif
+#else
+        if (char const* env = std::getenv("SSL_CERT_FILE"); env && env[0] == '/')
             if (auto loaded = load_shared_file(env, true)) return loaded;
-        }
-        constexpr std::array<std::string_view, 5> kCandidates{
-            "/etc/ssl/certs/ca-certificates.crt",
-            "/etc/pki/tls/certs/ca-bundle.crt",
-            "/etc/ssl/ca-bundle.pem",
-            "/etc/ssl/cert.pem",
-            "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+        auto load_dirs = [&]() -> std::expected<SharedTrustAnchors, TrustBundleError> {
+            auto& cache = trust_cache();
+            { std::lock_guard lock(cache.mutex); if (cache.os_system_pin) return cache.os_system_pin; }
+            auto try_dir = [&](std::string_view d) -> std::optional<SharedTrustAnchors> {
+                auto loaded = load_shared_cert_dir(d);
+                if (!loaded) return std::nullopt;
+                std::lock_guard lock(cache.mutex);
+                if (!cache.os_system_pin) cache.os_system_pin = *loaded;
+                return cache.os_system_pin;
+            };
+            if (char const* env_dir = std::getenv("SSL_CERT_DIR"); env_dir && env_dir[0] == '/')
+                if (auto hit = try_dir(env_dir)) return *hit;
+            for (std::string_view d : {"/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"})
+                if (auto hit = try_dir(d)) return *hit;
+            return std::unexpected(TrustBundleError::io_error);
         };
-        for (auto path : kCandidates) {
+#if defined(__ANDROID__) || defined(NEXUS_ANDROID_SIDECAR)
+        if (auto loaded = load_dirs()) return loaded;
+#endif
+        for (std::string_view path : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"}) {
             if (auto loaded = load_shared_file(path, true); loaded && !(*loaded)->certificates.empty()) return loaded;
         }
+#if !defined(__ANDROID__) && !defined(NEXUS_ANDROID_SIDECAR)
+        if (auto loaded = load_dirs()) return loaded;
+#endif
         return std::unexpected(TrustBundleError::io_error);
 #endif
     }
@@ -369,6 +464,7 @@ namespace tls {
     auto load_system_trust_bundle() -> std::expected<std::vector<std::vector<std::uint8_t>>, TrustBundleError> {
         auto loaded = load_shared_system_trust_bundle();
         if (!loaded) return std::unexpected(loaded.error());
+        if ((*loaded)->certificates.empty()) return std::unexpected(TrustBundleError::io_error);
         return (*loaded)->certificates;
     }
 }

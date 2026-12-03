@@ -13,18 +13,18 @@
 | 包目录 / 模块组 | 职责 |
 | --- | --- |
 | `3rdparty/modules/`（`blake3`、`boringssl`、`capy`、`corosio`、`glaze`、`nghttp2`、`ngtcp2`、`nghttp3`） | 封装并导出各第三方库的所需 C++/C ABI 接口；`corosio` 支持 Linux `uring`/`epoll`、Darwin `kqueue` 与 Windows `iocp` |
-| `src/containers/`（`containers.*`） | 固定容量 `inplace_vector`（含 `erase`/`erase_if`）、`byte_ring`、`ring_queue`、`flat_hash_map`、`flat_id_map`、`lru_slab` 与 `cache_index` |
-| `src/functional/`（`functional`） | 基于 `proxy.v4` 的 `function_ref`、`move_only_function` 与 `copyable_function` |
-| `src/utility/`（`utility`） | `atomic_shared_ptr`、`scope_exit` 与跨平台常量栅栏清零 `secure_zero` |
-| `src/encoding/`（`encoding.*`） | Base64 编解码与 SS-2022 密钥解码 |
-| `src/platform/`（`platform.*`） | OS 文件、IP 地址、进程归属、Unix Socket、网络选择、Netlink/resolved 与平台后端 |
-| `src/crypto/`（`crypto`） | BoringSSL `libcrypto` AEAD / ECDH / HKDF / ML-KEM 原语包装 |
+| `src/base/containers/`（`containers.*`） | 固定容量 `inplace_vector`（含 `erase`/`erase_if`）、`byte_ring`、`ring_queue`、`flat_hash_map`、`flat_id_map`、`lru_slab` 与 `cache_index` |
+| `src/base/functional/`（`functional`） | 基于 `proxy.v4` 的 `function_ref`、`move_only_function` 与 `copyable_function` |
+| `src/base/utility/`（`utility`） | `atomic_shared_ptr`、`scope_exit` 与跨平台常量栅栏清零 `secure_zero` |
+| `src/base/encoding/`（`encoding.*`） | Base64 编解码与 SS-2022 密钥解码 |
+| `src/base/platform/`（`platform.*`） | OS 文件、IP 地址、进程归属、Unix Socket、网络选择、Netlink/resolved 与平台后端 |
+| `src/base/crypto/`（`crypto`） | BoringSSL `libcrypto` AEAD / ECDH / HKDF / ML-KEM 原语包装 |
 | `src/`（`protocols`） | 传输协议（TLS/uTLS、HTTP/1/2/3、QUIC、VLESS、SS-2022、Trojan、AnyTLS、Hy2、TUIC、MASQUE、WireGuard、SSH、Naive 等）、Logging 与 State |
-| `src/rules/`（`policy`） | 规则语义模型、KDL/BEVE/SRS 配置解码与匹配器 |
-| `src/dns/`（`dns`） | 解析视图、UDP/TCP/DoT/DoH/DoQ/DoH3 上游、乐观缓存与 FakeIP |
-| `src/tun/`（`tun`） | 用户态 TUN TCP/IP 协议栈与 Linux/Darwin/Windows TUN 适配 |
+| `src/net/rules/`（`policy`） | 规则语义模型、KDL/BEVE/SRS 配置解码与匹配器 |
+| `src/net/dns/`（`dns`） | 解析视图、UDP/TCP/DoT/DoH/DoQ/DoH3 上游、乐观缓存与 FakeIP |
+| `src/net/tun/`（`tun`） | 用户态 TUN TCP/IP 协议栈与 Linux/Darwin/Windows TUN 适配 |
 | `src/relay/`（`relay-runtime`） | 入站监听、会话接管、转发调度与服务端运行时 |
-| 根包 `nexus`（`src/tools/`） | CLI（`nexus`）、嵌入式 Thin C ABI（`include/nexus/core_c_api.h`）与可选 HTTP/UDS 控制面 |
+| 根包 `nexus`（`src/app/tools/`） | CLI（`nexus`）、嵌入式 Thin C ABI（`include/nexus/core_c_api.h`）与可选 HTTP/UDS 控制面 |
 
 ## 模块解耦原则
 

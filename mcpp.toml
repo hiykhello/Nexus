@@ -117,7 +117,7 @@ trojan-client = { implies = ["tls", "relay-runtime/trojan-outbound"], defines = 
 trojan = { implies = ["tls", "relay-runtime/trojan"], defines = ["NEXUS_ENABLE_TROJAN"] }
 anytls-client = { implies = ["tls", "relay-runtime/anytls-outbound"], defines = ["NEXUS_ENABLE_ANYTLS"] }
 anytls = { implies = ["tls", "relay-runtime/anytls"], defines = ["NEXUS_ENABLE_ANYTLS"] }
-wireguard-endpoint = { implies = ["wireguard", "relay-runtime/endpoints-system"] }
+wireguard-endpoint = { implies = ["wireguard", "endpoint-system-tun", "relay-runtime/endpoints-system"] }
 wireguard-host-dns = { implies = ["wireguard-endpoint"], defines = ["NEXUS_ENDPOINT_HOST_DNS=1"] }
 tun-host-dns = { implies = ["tun-inbound", "relay-runtime/host-dns"], defines = ["NEXUS_TUN_HOST_DNS=1"], sources = ["src/app/tools/tun_resolved.cpp", "!src/app/tools/tun_resolved_disabled.cpp"] }
 wireguard = ["crypto", "protocols/wireguard"]
@@ -126,7 +126,7 @@ tailscale-control = ["tailscale", "tls", "http2", "protocols/tailscale-control"]
 tailscale-policy = ["protocols/tailscale-policy"]
 tailscale-map-projection = ["tailscale-control", "tailscale-policy", "protocols/tailscale-map-projection"]
 endpoint-system-tun = { sources = ["src/app/tools/endpoint_system_tun.cpp", "!src/app/tools/endpoint_system_tun_disabled.cpp"] }
-tailscale-endpoint = { implies = ["wireguard", "tailscale-map-projection", "protocols/tailscale-wireguard-tun"], sources = ["src/app/tools/tailscale_pkt_wait.cppm", "src/app/tools/tailscale_pkt_wait_linux.cpp", "src/app/tools/tailscale_pkt_wait_portable.cpp", "src/app/tools/tailscale_registry.cppm", "src/app/tools/tailscale_bootstrap.cppm", "src/app/tools/tailscale_mesh_link.cppm", "src/app/tools/tailscale_relay_runner.cppm", "src/app/tools/tailscale_endpoint.cpp", "src/app/tools/tailscale_identity.cppm", "src/app/tools/tailscale_identity_posix.cpp", "src/app/tools/tailscale_identity_windows.cpp", "!src/app/tools/tailscale_endpoint_disabled.cpp"] }
+tailscale-endpoint = { implies = ["wireguard", "tailscale-map-projection", "protocols/tailscale-wireguard-tun"], sources = ["src/app/tools/tailscale_pkt_wait.cppm", "src/app/tools/tailscale_pkt_wait_linux.cpp", "src/app/tools/tailscale_pkt_wait_posix.cpp", "src/app/tools/tailscale_pkt_wait_windows.cpp", "src/app/tools/tailscale_registry.cppm", "src/app/tools/tailscale_bootstrap.cppm", "src/app/tools/tailscale_mesh_link.cppm", "src/app/tools/tailscale_relay_runner.cppm", "src/app/tools/tailscale_endpoint.cpp", "src/app/tools/tailscale_identity.cppm", "src/app/tools/tailscale_identity_posix.cpp", "src/app/tools/tailscale_identity_windows.cpp", "!src/app/tools/tailscale_endpoint_disabled.cpp"] }
 tailscale-outbound = { implies = ["tailscale-endpoint", "endpoint-system-tun", "relay-runtime/mesh-outbound"], sources = ["src/app/tools/tailscale_outbound.cpp", "!src/app/tools/tailscale_outbound_disabled.cpp"] }
 hysteria2-core = ["protocols/hysteria2-core"]
 quic-crypto = ["crypto", "protocols/quic-crypto"]
@@ -253,10 +253,10 @@ sources = [
 ]
 
 [target.'cfg(not(os = "windows"))'.build]
-sources = ["src/app/tools/control_posix.cpp", "src/app/tools/proxy_control_wake_posix.cpp", "!src/app/control_api/http_socket_windows.cpp", "!src/app/tools/tailscale_identity_windows.cpp", "!src/app/tools/tun_event_wait_windows.cpp", "!src/app/tools/rule_watch_client_windows.cpp", "!src/app/tools/svc_bridge_windows.cpp"]
+sources = ["src/app/tools/control_posix.cpp", "src/app/tools/proxy_control_wake_posix.cpp", "!src/app/control_api/http_socket_windows.cpp", "!src/app/tools/tailscale_identity_windows.cpp", "!src/app/tools/tailscale_pkt_wait_windows.cpp", "!src/app/tools/tun_event_wait_windows.cpp", "!src/app/tools/rule_watch_client_windows.cpp", "!src/app/tools/svc_bridge_windows.cpp"]
 
 [target.'cfg(os = "linux")'.build]
-sources = ["!src/app/tools/tun_device_runtime_common.cppm", "!src/app/tools/tun_device_runtime_darwin.cppm", "!src/app/tools/tun_device_runtime_windows.cppm", "!src/app/tools/tun_device_runtime_other.cppm", "!src/app/tools/tun_network_owner_stub.cppm", "!src/app/tools/tun_network_owner_stub.cpp", "!src/app/tools/tailscale_pkt_wait_portable.cpp"]
+sources = ["!src/app/tools/tun_device_runtime_common.cppm", "!src/app/tools/tun_device_runtime_darwin.cppm", "!src/app/tools/tun_device_runtime_windows.cppm", "!src/app/tools/tun_device_runtime_other.cppm", "!src/app/tools/tun_network_owner_stub.cppm", "!src/app/tools/tun_network_owner_stub.cpp", "!src/app/tools/tailscale_pkt_wait_posix.cpp"]
 cxxflags = ["-fmerge-all-constants"]
 ldflags = ["-Wl,-z,noexecstack", "-Wl,-z,relro,-z,now", "-Wl,--as-needed", "-Wl,--gc-sections", "-Wl,--icf=safe"]
 
@@ -267,7 +267,7 @@ sources = ["!src/app/tools/tun_device_runtime.cppm", "!src/app/tools/tun_network
 sources = ["!src/app/tools/tun_device_runtime_windows.cppm", "!src/app/tools/tun_device_runtime_other.cppm"]
 
 [target.'cfg(os = "windows")'.build]
-sources = ["src/app/tools/control_windows.cpp", "src/app/tools/proxy_control_wake_windows.cpp", "!src/app/control_api/http_socket_posix.cpp", "!src/app/tools/tun_device_runtime_darwin.cppm", "!src/app/tools/tun_device_runtime_other.cppm", "!src/app/tools/tailscale_identity_posix.cpp", "!src/app/tools/tun_event_wait_posix.cpp", "!src/app/tools/rule_watch_client_posix.cpp", "!src/app/tools/svc_bridge_posix.cpp"]
+sources = ["src/app/tools/control_windows.cpp", "src/app/tools/proxy_control_wake_windows.cpp", "!src/app/control_api/http_socket_posix.cpp", "!src/app/tools/tun_device_runtime_darwin.cppm", "!src/app/tools/tun_device_runtime_other.cppm", "!src/app/tools/tailscale_identity_posix.cpp", "!src/app/tools/tailscale_pkt_wait_posix.cpp", "!src/app/tools/tun_event_wait_posix.cpp", "!src/app/tools/rule_watch_client_posix.cpp", "!src/app/tools/svc_bridge_posix.cpp"]
 
 [target.'cfg(all(not(os = "linux"), not(os = "macos"), not(os = "ios"), not(os = "windows")))'.build]
 sources = ["!src/app/tools/tun_device_runtime_darwin.cppm", "!src/app/tools/tun_device_runtime_windows.cppm"]

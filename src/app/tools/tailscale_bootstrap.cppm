@@ -25,6 +25,21 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
         return {io::ipv4_address(bytes), value.port};
     }
 
+    inline auto from_corosio_endpoint(io::endpoint const& ep) noexcept -> net::UdpEndpoint {
+        net::UdpEndpoint out{};
+        auto const addr = ep.address();
+        if (addr.is_v4()) {
+            out.family = 4;
+            auto b = addr.to_v4().to_bytes();
+            std::ranges::copy(b, out.address.begin());
+        } else {
+            out.family = 6;
+            out.address = addr.to_v6().to_bytes();
+        }
+        out.port = ep.port();
+        return out;
+    }
+
     inline auto ip_to_corosio_endpoint(platform::IpAddress const& ip, std::uint16_t port) -> io::endpoint {
         if (ip.size == 16) return {io::ipv6_address(ip.bytes), port};
         io::ipv4_address::bytes_type bytes{};
@@ -121,6 +136,7 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
         std::uint16_t port = 443;
         std::optional<BootstrapDnsServer> bootstrap_server;
         std::shared_ptr<BootstrapLookupFn> custom_lookup;
+        functional::copyable_function<void(std::vector<io::endpoint> const&)> on_resolved;
         bool stopped = false;
 
         auto cancel() noexcept -> void { stopped = true; }
@@ -128,10 +144,16 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
 
         auto operator()(Clock::time_point deadline) -> capy::task<std::expected<std::vector<io::endpoint>, int>> {
             if (stopped || Clock::now() >= deadline) co_return std::unexpected(1);
-            if (static_ep) co_return std::vector<io::endpoint>{*static_ep};
+            if (static_ep) {
+                std::vector<io::endpoint> v{*static_ep};
+                if (on_resolved) on_resolved(v);
+                co_return v;
+            }
             if (!context) co_return std::unexpected(1);
-            co_return co_await resolve_host_endpoints(
+            auto res = co_await resolve_host_endpoints(
                 *context, host, port, bootstrap_server, custom_lookup, deadline, stopped);
+            if (res && on_resolved) on_resolved(*res);
+            co_return res;
         }
     };
 
@@ -176,7 +198,8 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
         std::optional<BootstrapDnsServer> const& bootstrap_server,
         std::shared_ptr<BootstrapLookupFn> const& custom_lookup,
         bool const& stopped,
-        Clock::time_point deadline) -> capy::task<void> {
+        Clock::time_point deadline,
+        functional::copyable_function<void(io::endpoint const&)> on_endpoint = {}) -> capy::task<void> {
         auto targets = selector.probe_targets();
         if (targets.size() < 2) co_return;
         for (auto const& t : targets) {
@@ -195,6 +218,7 @@ export namespace cli::tailscale_endpoint::bootstrap_detail {
                 if (resolved && !resolved->empty()) ep = resolved->front();
             }
             if (!ep || stopped) continue;
+            if (on_endpoint) on_endpoint(*ep);
             tailscale::stun::Transaction tx{};
             if (!crypto::random_bytes(tx)) continue;
             auto req = tailscale::stun::encode_request(tx);

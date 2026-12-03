@@ -39,7 +39,7 @@ http1-tls-client = { implies = ["tls"], sources = ["net/http/corosio_https.cppm"
 tls-resumption-client = { implies = ["tls"], sources = ["net/tls/resumption/client.cppm"] }
 tls-resumption = { implies = ["tls-resumption-client"], sources = ["net/tls/resumption/server.cppm", "net/tls/resumption/server_policy.cppm"] }
 tls-certificate-compression = { implies = ["tls"], defines = ["NEXUS_ENABLE_TLS_CERT_COMPRESSION"] }
-ktls = { implies = ["tls"], defines = ["NEXUS_ENABLE_KTLS"], sources = ["net/tls/ktls/ktls.cppm", "net/tls/ktls/ktls.cpp", "!net/tls/ktls/ktls_disabled.cppm"] }
+ktls = { implies = ["tls"], defines = ["NEXUS_ENABLE_KTLS"], sources = ["net/tls/ktls/ktls.cppm", "net/tls/ktls/ktls.cpp", "net/tls/ktls/ktls_stub.cpp", "!net/tls/ktls/ktls_disabled.cppm"] }
 websocket = { implies = ["tls"], sources = ["net/transport/websocket/handshake.cppm", "net/transport/websocket/stream.cppm"] }
 xhttp-client = { implies = ["memory-budget"], sources = ["net/transport/xhttp/client.cppm", "net/transport/xhttp/xmux.cppm"] }
 xhttp = { implies = ["xhttp-client"], sources = ["net/transport/xhttp/server.cppm"] }
@@ -257,10 +257,16 @@ sources = [
     "!base/state/lock_posix.cppm", "!base/state/lock_posix.cpp",
 ]
 
+[target.'cfg(os = "linux")'.build]
+sources = [
+    "!net/tls/ktls/ktls_stub.cpp",
+]
+
 [target.'cfg(not(os = "linux"))'.build]
 sources = [
+    "!net/tls/ktls/ktls.cpp",
     "!protocols/vpn/wireguard/packet_link.cppm", "!protocols/vpn/wireguard/tun.cppm",
 ]
 
-[target.'cfg(os = "macos")'.build]
+[target.'cfg(any(os = "macos", os = "ios"))'.build]
 ldflags = ["-framework", "Security", "-framework", "CoreFoundation"]

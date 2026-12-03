@@ -8,15 +8,15 @@
 | --- | --- |
 | 摘要、HMAC、HKDF、AEAD、密钥交换（X25519 / ECDHE / ML-KEM-768）、签名（RSA-PSS / ECDSA / Ed25519 / ML-DSA）、随机数、X.509 底层解析与 `scrypt` | 静态 BoringSSL `libcrypto`（经 `boringssl` 模块与 `crypto` 适配层隔离） |
 | `BLAKE3` 与 `argon2` 专项原语 | 独立锁定的轻量源码包（`3rdparty/mcpp-index`） |
-| TLS wire 编码、握手/记录状态机、序号管理、transcript、告警、`KeyUpdate`、会话恢复与 kTLS 交接 | Nexus 自研（`src/tls/`） |
-| ClientHello 扩展顺序、GREASE、padding、浏览器 profile 与能力匹配 | Nexus 自研（`src/tls/`、`src/utility/`） |
-| 主机名/SAN 校验、信任根策略、证书热重载与错误呈现 | Nexus PKI 与平台边界（`src/tls/`、`src/tools/`） |
+| TLS wire 编码、握手/记录状态机、序号管理、transcript、告警、`KeyUpdate`、会话恢复与 kTLS 交接 | Nexus 自研（`src/net/tls/`） |
+| ClientHello 扩展顺序、GREASE、padding、浏览器 profile 与能力匹配 | Nexus 自研（`src/net/tls/`、`src/base/utility/`） |
+| 主机名/SAN 校验、信任根策略、证书热重载与错误呈现 | Nexus PKI 与平台边界（`src/net/tls/`、`src/app/tools/`） |
 
 ## 依赖锁定与模块隔离
 
 - **固定归档与精确补丁**：源码提交、SHA-256 校验和及跨平台汇编文件清单均由 `3rdparty/mcpp-index/pkgs/n/nexus.boringssl-crypto-source.lua` 与 `mcpp.lock` 统一固定，仅编译静态 `crypto` 目标。精确补丁 `3rdparty/patches/boringssl/mcpp-exact.patch` 确保 `x509_pubkey_changed` 在清理不支持算法错误时保留本地内存分配失败诊断。
 - **升级维护策略**：BoringSSL 上游不承诺长期 ABI 稳定，项目通过定期显式更新锁定提交与校验和跟进安全修复，并复跑全量密码向量与 TLS 互通测试。
-- **接口封装**：原始 BoringSSL C/C++ API 严格收敛于 `boringssl`（`3rdparty/modules/boringssl.cppm`）与 `crypto`（`src/crypto/`）内部，业务模块绝不直接接触裸 BoringSSL 句柄或宏定义。对象以 RAII 管理，依据函数返回值即刻转换为 `std::expected` 错误码，敏感密钥材料（私钥、共享秘密、派生密钥、kTLS blob）均为不可复制对象，移动后使源失效并在析构时通过 `crypto::cleanse`（`utility::secure_zero`）擦除。
+- **接口封装**：原始 BoringSSL C/C++ API 严格收敛于 `boringssl`（`3rdparty/modules/boringssl.cppm`）与 `crypto`（`src/base/crypto/`）内部，业务模块绝不直接接触裸 BoringSSL 句柄或宏定义。对象以 RAII 管理，依据函数返回值即刻转换为 `std::expected` 错误码，敏感密钥材料（私钥、共享秘密、派生密钥、kTLS blob）均为不可复制对象，移动后使源失效并在析构时通过 `crypto::cleanse`（`utility::secure_zero`）擦除。
 - **单密码库静态链接**：禁止任何传递依赖或平台适配层额外引入系统 OpenSSL 或第二份 BoringSSL，通过构建锁定与产物符号审计保证链接图纯净。
 
 ## `crypto` 模块原语约定

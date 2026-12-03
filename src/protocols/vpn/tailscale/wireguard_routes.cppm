@@ -64,8 +64,8 @@ export namespace tailscale::wireguard_routes {
             return c == packet::mask_tun_cidr(c);
         }
         inline auto format_cidr(packet::TunCidr const& c) -> std::string {
-            auto ip = platform::IpAddress::from_bytes(std::span(c.address).first(ip_bytes(c.family)));
-            return ip ? ip->to_string() + "/" + std::to_string(c.prefix) : std::string{};
+            auto ip = platform::format_ip_address(std::span(c.address).first(ip_bytes(c.family)));
+            return ip ? *ip + "/" + std::to_string(c.prefix) : std::string{};
         }
         inline auto format_prefix(cm::Prefix const& p) -> std::string {
             return format_cidr({p.family, p.address, p.bits});
@@ -221,7 +221,7 @@ export namespace tailscale::wireguard_routes {
             bool relay = !direct && relay_region && remote.home_derp == relay_region;
             if (!relay && !direct) continue;
             bool selected_exit = wants_exit && detail::matches_exit_node(remote, policy) && remote.offers_exit_node();
-            Peer peer{.id = remote.id, .settings = {.relay_only = relay, .peer = direct, .mtu = mtu},
+            Peer peer{.id = remote.id, .settings = {.peer = direct, .mtu = mtu, .relay_only = relay},
                       .not_after = remote.not_after, .managed_path = bool(discovery)};
             std::ranges::copy(remote.key.view(), peer.settings.peer_public.begin());
             bool exit_routes_added = false;

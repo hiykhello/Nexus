@@ -8,6 +8,7 @@ import dns.quic_query;
 export import dns.quic_query_app;
 import net.datagram_driver;
 import net.udp_connect;
+import platform.ip_address;
 import platform.socket_options;
 import quic.cid_registry;
 import quic.connection;
@@ -203,7 +204,10 @@ export namespace dns::doq_detail {
             local_ = socket_.local_endpoint();
             auto tls_config = tls::make_profile_fingerprint_config(tls::Fingerprint::native, profile_->tls.key_share,
                 profile_->tls.hybrid_only, tls::HandshakeTransport::quic);
-            auto hello = tls::make_fingerprint_hello(profile_->tls.server_name, alpn, tls_config,
+            auto sni = platform::parse_ip_address(profile_->tls.server_name)
+                ? std::nullopt
+                : std::optional<std::string_view>{profile_->tls.server_name};
+            auto hello = tls::make_fingerprint_hello(sni, alpn, tls_config,
                 tls::HandshakeTransport::quic, std::span<std::uint8_t const>{});
             if (!hello) return false;
             if (!Policy::initialize_tls(tls_, std::move(*hello), *profile_, peer_, tickets_, replayable)) return false;

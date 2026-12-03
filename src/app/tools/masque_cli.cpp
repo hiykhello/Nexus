@@ -41,8 +41,11 @@ namespace cli::masque_enabled {
         }
         return true;
     }
-    auto Runtime::Worker::close_wake() noexcept -> void {std::lock_guard lock(wake->mu);wake->open=false;}
-    Runtime::Worker::~Worker() {close_wake();listener.set_wake(nullptr);}
+    auto Runtime::Worker::close_wake() noexcept -> void {std::lock_guard lock(wake->mu);wake->open=false;wake->ctx=nullptr;}
+    Runtime::Worker::~Worker() {
+        if(ip_port && *ip_port) (*ip_port)->set_wake(nullptr,nullptr);
+        close_wake();listener.set_wake(nullptr);
+    }
     auto Runtime::configure(std::size_t index,config::InboundConfig const& entry,
         std::shared_ptr<void> const& acme_credential,cli::CertReloaderHub* cert_reloaders,logging::Runtime const* logs) -> std::expected<void,std::string> {
         if(!entry.masque)return {};
@@ -180,11 +183,10 @@ namespace cli::masque_enabled {
                     break;
                 }
                 if(worker.wake->ev.is_set() || worker.probe_pending.load(std::memory_order_acquire)) continue;
-                auto const next_tick=(profile.ip && has_sessions)
-                    ? std::min(next_housekeeping,now+std::chrono::milliseconds(5))
-                    : next_housekeeping;
+                auto const next_tick = next_housekeeping;
                 (void)co_await corosio::timeout(worker.wake->ev.wait(),next_tick);
             }
+            if(worker.ip_port && *worker.ip_port) (*worker.ip_port)->set_wake(nullptr,nullptr);
             worker.close_wake();
             if(profile.ip && !worker.listener.failed() && worker.listener.sessions()>0) {
                 worker.listener.withdraw_ip();
@@ -194,7 +196,7 @@ namespace cli::masque_enabled {
                     worker.listener.poll_ip();
                     auto const now=Clock::now();
                     if(now>=deadline || worker.listener.sessions()==0 || worker.listener.failed()) break;
-                    (void)co_await corosio::timeout(worker.wake->ev.wait(),std::min(deadline,now+std::chrono::milliseconds(5)));
+                    (void)co_await corosio::timeout(worker.wake->ev.wait(),deadline);
                 }
             }
             worker.listener.stop();
@@ -255,6 +257,7 @@ namespace cli::masque_enabled {
                 if(!prepared) {
                     auto error=prepared.error().message();
                     auto& context=worker->routing.executor_context();
+                    if(worker->ip_port && *worker->ip_port) (*worker->ip_port)->set_wake(nullptr,nullptr);
                     worker->close_wake();worker->listener.set_wake(nullptr);
                     worker->listener.stop();context.restart();
                     while(!worker->listener.drained())(void)context.run_for(std::chrono::milliseconds(10));

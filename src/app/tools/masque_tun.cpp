@@ -1,4 +1,6 @@
 // Cross-platform CONNECT-IP client system TUN host powered by EndpointSystemTunDevice.
+module;
+#include <boost/capy/ex/async_event.hpp>
 module cli.masque_tun;
 import std;
 import config;
@@ -6,6 +8,7 @@ import cli.masque_tun_policy;
 import hysteria2.transport_options;
 import masque.client_session;
 import masque.connect_ip;
+import masque.ip_control;
 import masque.ip_packet;
 import net.packet_stream_socket;
 import net.udp_socket;
@@ -50,6 +53,8 @@ namespace cli::tun_enabled {
         std::optional<std::string> config_error;
         bool on_demand = false;
         std::chrono::seconds on_demand_idle_timeout{0};
+        std::vector<std::string> static_local_addresses;
+        std::vector<packet::TunCidr> static_addresses;
         std::unique_ptr<masque::ClientProfile> profile;
         std::optional<quic::EchConfig> ech;
         masque::ConnectIpScope scope;
@@ -64,6 +69,7 @@ namespace cli::tun_enabled {
         mutable std::mutex mutex;
         std::condition_variable stop_cv;
         std::optional<std::string> error;
+        std::string live_device_name;
         std::atomic_bool stopped{false}, failed{false};
 
         [[nodiscard]] auto use_detour() const noexcept -> bool {
@@ -87,25 +93,28 @@ namespace cli::tun_enabled {
                 return std::unexpected("CONNECT-IP TUN detour '" + *outbound.detour + "' could not be resolved");
             if (use_detour() && !lower_host)
                 return std::unexpected("CONNECT-IP TUN detour requires lower-hop host resolution");
-            auto numeric_host = [](std::string_view text) -> std::optional<platform::IpAddress> {
-                return platform::parse_ip_address(text);
-            };
-            auto outer = numeric_host(outbound.host);
+            auto outer = platform::parse_ip_address(outbound.host);
             if (!outer) return std::unexpected("CONNECT-IP TUN requires a numeric server host");
-            outer_hosts[0] = packet::TunCidr{
-                static_cast<std::uint8_t>(outer->size == 4 ? 4 : 6), outer->bytes,
-                static_cast<std::uint8_t>(outer->size == 4 ? 32 : 128)};
+            outer_hosts[0] = packet::TunCidr{static_cast<std::uint8_t>(outer->size == 4 ? 4 : 6), outer->bytes, static_cast<std::uint8_t>(outer->size == 4 ? 32 : 128)};
             outer_count = 1;
             if (use_detour()) {
-                auto lower = numeric_host(*lower_host);
+                auto lower = platform::parse_ip_address(*lower_host);
                 if (!lower) return std::unexpected("CONNECT-IP TUN lower-hop detour requires a numeric server host");
-                outer_hosts[1] = packet::TunCidr{
-                    static_cast<std::uint8_t>(lower->size == 4 ? 4 : 6), lower->bytes,
-                    static_cast<std::uint8_t>(lower->size == 4 ? 32 : 128)};
+                outer_hosts[1] = packet::TunCidr{static_cast<std::uint8_t>(lower->size == 4 ? 4 : 6), lower->bytes, static_cast<std::uint8_t>(lower->size == 4 ? 32 : 128)};
                 outer_count = 2;
             }
-            if (options.mtu < 1280 || options.mtu > 1500)
-                return std::unexpected("CONNECT-IP TUN MTU must be 1280..1500");
+            if (options.mtu < 1280 || options.mtu > 1500) return std::unexpected("CONNECT-IP TUN MTU must be 1280..1500");
+            if (outbound.ech.dns) return std::unexpected("CONNECT-IP TUN ECH DNS discovery is unsupported");
+            if (!outbound.ech.config_file.empty()) {
+                auto parsed_ech = quic::read_ech_config(outbound.ech.config_file);
+                if (!parsed_ech) return std::unexpected("CONNECT-IP TUN ECH config: " + parsed_ech.error());
+                auto origin = outbound.server_name.empty() ? std::string_view(outbound.authority) : std::string_view(outbound.server_name);
+                if (!origin.empty() && parsed_ech->public_name == origin) return std::unexpected("CONNECT-IP TUN ECH public name matches the origin");
+                ech.emplace(std::move(*parsed_ech));
+            }
+            auto parsed_static = masque_tun::parse_static_addresses(static_local_addresses, std::span(outer_hosts).first(outer_count));
+            if (!parsed_static) return std::unexpected(parsed_static.error());
+            static_addresses = std::move(*parsed_static);
             if (outbound.path.starts_with("/.well-known/masque/ip/")) {
                 auto parsed = masque::parse_default_ip_path(outbound.path);
                 if (!parsed || parsed->kind == masque::IpTargetKind::hostname)
@@ -114,143 +123,141 @@ namespace cli::tun_enabled {
             }
             for (auto const& text : options.route_includes) {
                 auto route = masque_tun::parse_route(text);
-                if (!route || std::ranges::any_of(std::span(outer_hosts).first(outer_count), [&](auto const& h) {
-                        return masque_tun::route_contains(*route, h);
-                    })) return std::unexpected("CONNECT-IP TUN route is invalid or includes an outer server");
+                if (!route || std::ranges::any_of(std::span(outer_hosts).first(outer_count), [&](auto const& h) { return masque_tun::route_contains(*route, h); }))
+                    return std::unexpected("CONNECT-IP TUN route is invalid or includes an outer server");
                 routes.push_back(*route);
             }
-            if (outer->size == 4) {
-                io::ipv4_address::bytes_type b{};
-                std::ranges::copy(outer->view(), b.begin());
-                peer = {io::ipv4_address(b), outbound.port};
-            } else {
-                peer = {io::ipv6_address(outer->bytes), outbound.port};
-            }
+            if (outer->size == 4) { io::ipv4_address::bytes_type b{}; std::ranges::copy(outer->view(), b.begin()); peer = {io::ipv4_address(b), outbound.port}; }
+            else peer = {io::ipv6_address(outer->bytes), outbound.port};
             if (options.socket_mark) outbound.tcp_options.binding.routing_mark = options.socket_mark;
             auto fp = tls::parse_fingerprint(config::tls_fingerprint_name(outbound.fingerprint));
             if (!fp) return std::unexpected("CONNECT-IP TUN TLS fingerprint is invalid");
-            hysteria2::TransportOptions transport{
-                std::chrono::milliseconds(outbound.handshake_timeout_ms),
-                std::chrono::milliseconds(outbound.idle_timeout_ms), outbound.native_bytes};
+            hysteria2::TransportOptions transport{std::chrono::milliseconds(outbound.handshake_timeout_ms), std::chrono::milliseconds(outbound.idle_timeout_ms), outbound.native_bytes};
             transport.max_udp_payload_size = std::min<std::size_t>(1452, options.mtu + 64);
             auto group = outbound.key_exchange == config::TlsKeyExchange::x25519 ? 0x001d : 0x11ec;
-            auto loaded = masque::ClientProfile::load(outbound.server_name, outbound.ca_file, outbound.authority,
-                outbound.bearer_file, group, outbound.key_exchange == config::TlsKeyExchange::x25519_mlkem768_only,
-                transport, *fp, outbound.certificate_sha256, outbound.remote_public_key_spki);
+            auto loaded = masque::ClientProfile::load(outbound.server_name, outbound.ca_file, outbound.authority, outbound.bearer_file,
+                group, outbound.key_exchange == config::TlsKeyExchange::x25519_mlkem768_only, transport, *fp,
+                outbound.certificate_sha256, outbound.remote_public_key_spki);
             if (!loaded) return std::unexpected(loaded.error());
             profile = std::move(*loaded);
             return {};
         }
 
         template<class Client>
-        auto bridge(Client& client, relay::Server& server, Clock::time_point deadline) -> capy::task<capy::results<>> {
+        auto bridge(io::io_context& context, Client& client, relay::Server& server, Clock::time_point deadline) -> capy::task<capy::results<>> {
             std::unique_ptr<packet::EndpointTunPort> tun_port;
+            masque_tun::TunWatcher watcher;
             relay::TrafficRegistration traffic;
             LinkState<Client> link{client, scope, traffic};
-            std::vector<std::uint8_t> scratch(65536);
+            std::vector<std::uint8_t> scratch(65536), pending_tun_rx;
 
             struct Cleanup {
-                Impl& owner;
-                Client& client;
-                std::unique_ptr<packet::EndpointTunPort>& tun;
+                Impl& owner; Client& client; masque_tun::TunWatcher& watcher; std::unique_ptr<packet::EndpointTunPort>& tun;
                 ~Cleanup() {
+                    watcher.stop();
                     if (tun) {
-                        bool ok = tun->healthy();
-                        tun->close();
+                        bool ok = tun->healthy(); tun->close();
                         if (!ok) owner.fail("CONNECT-IP TUN removal could not be verified");
                     }
+                    { std::lock_guard lk(owner.mutex); owner.live_device_name.clear(); }
                     client.request_stop();
                 }
-            } cleanup{*this, client, tun_port};
+            } cleanup{*this, client, watcher, tun_port};
 
             if (!co_await client.connect_ip(outbound.path, deadline, options.mtu + 16, outbound.protocol, outbound.connect_headers))
                 co_return capy::results<>{};
             traffic = server.track_traffic(relay::TrafficProtocol::masque_ip, relay::ConnectPath::tunnel, {}, outbound.port, true);
             if (!client.address_epoch()) {
-                auto family = [&](unsigned ver) {
-                    return std::ranges::any_of(routes, [&](auto const& r) { return r.family == ver; });
+                auto need_req = [&](unsigned ver) {
+                    return std::ranges::any_of(routes, [&](auto const& r) { return r.family == ver; }) &&
+                        std::ranges::none_of(static_addresses, [&](auto const& s) { return s.family == ver; });
                 };
-                if (!client.request_addresses(family(4), family(6))) co_return capy::results<>{};
+                if ((need_req(4) || need_req(6)) && !client.request_addresses(need_req(4), need_req(6))) co_return capy::results<>{};
             }
 
+            auto is_again = [](std::error_code ec) noexcept {
+                return ec == std::errc::operation_would_block || ec == std::errc::resource_unavailable_try_again ||
+                       ec == std::errc::no_buffer_space || ec == std::errc::not_enough_memory ||
+                       ec == std::errc::interrupted;
+            };
             std::pair<std::uint64_t, std::uint64_t> epoch{};
             while (!stopped.load(std::memory_order_acquire) && client.ready() && !traffic.close_requested()) {
                 auto control = std::pair{client.address_epoch(), client.route_epoch()};
                 if (control != epoch) {
-                    epoch = control;
-                    link.mtu_report_size = 0;
+                    epoch = control; link.mtu_report_size = 0; pending_tun_rx.clear();
                     client.discard_ip_datagrams(true);
-                    auto next = masque_tun::snapshot(options.interface_name, options.mtu,
-                        client.assigned_addresses(), client.advertised_routes(), routes,
-                        std::span(outer_hosts).first(outer_count), scope);
+                    auto merged = masque_tun::merge_static_addresses(client.assigned_addresses(), static_addresses);
+                    auto next = masque_tun::snapshot(options.interface_name, options.mtu, merged, client.advertised_routes(),
+                        routes, std::span(outer_hosts).first(outer_count), scope);
                     if (!next || std::ranges::any_of(next->addresses, [&](auto const& a) {
-                            return std::ranges::any_of(std::span(outer_hosts).first(outer_count), [&](auto const& h) {
-                                return a.family == h.family && a.address == h.address;
-                            });
+                            return std::ranges::any_of(std::span(outer_hosts).first(outer_count), [&](auto const& h) { return a.family == h.family && a.address == h.address; });
                         })) {
-                        fail("CONNECT-IP TUN control snapshot is invalid or exceeds capacity");
-                        break;
+                        fail("CONNECT-IP TUN control snapshot is invalid or exceeds capacity"); break;
                     }
                     if (!tun_port && !next->addresses.empty()) {
                         auto opened = packet::EndpointSystemTunDevice::open(next->config);
                         if (!opened) { fail(opened.error()); break; }
                         tun_port = std::move(*opened);
-                        link.snap = std::move(*next);
+                        { std::lock_guard lk(mutex); live_device_name = std::string(tun_port->device_name()); }
+                        watcher.start(context, *tun_port); link.snap = std::move(*next);
                     } else if (tun_port && (!link.snap || next->config != link.snap->config)) {
+                        watcher.stop();
                         auto updated = tun_port->reconfigure(next->config);
                         if (!updated) { fail(updated.error()); break; }
-                        link.snap = std::move(*next);
+                        { std::lock_guard lk(mutex); live_device_name = std::string(tun_port->device_name()); }
+                        watcher.start(context, *tun_port); link.snap = std::move(*next);
                     }
                 }
                 if (!tun_port && Clock::now() >= deadline) break;
 
                 bool moved = false;
                 if (tun_port) {
-                    if (link.mtu_report_size && client.send(std::span(link.mtu_report).first(link.mtu_report_size)))
-                        link.mtu_report_size = 0;
+                    if (link.mtu_report_size && client.send(std::span(link.mtu_report).first(link.mtu_report_size))) link.mtu_report_size = 0;
                     for (unsigned i = 0; i < 32; ++i) {
                         auto rd = tun_port->read_packet(scratch);
-                        if (!rd) {
-                            fail("CONNECT-IP TUN read failed: " + rd.error().message());
-                            co_return capy::results<>{};
-                        }
+                        if (!rd) { if (is_again(rd.error())) break; fail("CONNECT-IP TUN read failed: " + rd.error().message()); co_return capy::results<>{}; }
                         if (!*rd) break;
                         auto pkt = std::span<std::uint8_t const>(scratch).first(**rd);
-                        if (link.permits(pkt, false)) {
-                            if (client.send(pkt)) traffic.count(true, pkt.size());
-                        }
+                        if (link.permits(pkt, false) && client.send(pkt)) traffic.count(true, pkt.size());
                         moved = true;
                     }
-                    for (unsigned i = 0; i < 32; ++i) {
-                        auto pkt = client.try_receive();
-                        if (!pkt) break;
-                        if (link.permits(*pkt, true)) {
-                            auto wr = tun_port->write_packet(*pkt);
-                            if (wr) traffic.count(false, pkt->size());
-                        } else if (link.snap && pkt->size() > link.snap->config.mtu && !link.mtu_report_size &&
-                                   Clock::now() >= link.next_mtu_report) {
-                            if (auto view = masque::inspect_ip_packet(*pkt);
-                                view && masque_tun::permitted(*view, *link.snap, client.advertised_routes(), scope, true)) {
-                                auto err_pkt = masque_tun::packet_too_big(*view, link.snap->config.mtu, link.mtu_report);
-                                if (!err_pkt.empty()) {
-                                    if (!client.send(err_pkt)) link.mtu_report_size = err_pkt.size();
-                                    link.next_mtu_report = Clock::now() + std::chrono::milliseconds(100);
+                    if (!pending_tun_rx.empty()) {
+                        auto wr = tun_port->write_packet(pending_tun_rx);
+                        if (wr) { traffic.count(false, pending_tun_rx.size()); pending_tun_rx.clear(); moved = true; }
+                        else if (!is_again(wr.error())) { fail("CONNECT-IP TUN write failed: " + wr.error().message()); co_return capy::results<>{}; }
+                    }
+                    if (pending_tun_rx.empty()) {
+                        for (unsigned i = 0; i < 32; ++i) {
+                            auto pkt = client.try_receive(); if (!pkt) break;
+                            if (link.permits(*pkt, true)) {
+                                auto wr = tun_port->write_packet(*pkt);
+                                if (wr) traffic.count(false, pkt->size());
+                                else if (is_again(wr.error())) { pending_tun_rx = std::move(*pkt); break; }
+                                else { fail("CONNECT-IP TUN write failed: " + wr.error().message()); co_return capy::results<>{}; }
+                            } else if (link.snap && pkt->size() > link.snap->config.mtu && !link.mtu_report_size && Clock::now() >= link.next_mtu_report) {
+                                if (auto view = masque::inspect_ip_packet(*pkt); view && masque_tun::permitted(*view, *link.snap, client.advertised_routes(), scope, true)) {
+                                    auto err_pkt = masque_tun::packet_too_big(*view, link.snap->config.mtu, link.mtu_report);
+                                    if (!err_pkt.empty()) { if (!client.send(err_pkt)) link.mtu_report_size = err_pkt.size(); link.next_mtu_report = Clock::now() + std::chrono::milliseconds(100); }
                                 }
                             }
+                            moved = true;
                         }
-                        moved = true;
                     }
                 }
-                auto [ec] = co_await io::delay(moved ? std::chrono::milliseconds(1) : std::chrono::milliseconds(5));
-                if (ec) break;
+                if (moved) continue;
+                client.rx_event().clear(); watcher.wake->ev.clear();
+                if (watcher.wake->pending.exchange(false, std::memory_order_acq_rel) || std::pair{client.address_epoch(), client.route_epoch()} != epoch) continue;
+                auto next_dl = !tun_port ? deadline : (!pending_tun_rx.empty() ? Clock::now() + std::chrono::milliseconds(5) : Clock::now() + std::chrono::milliseconds(250));
+                co_await masque_tun::await_bridge_events(client.rx_event(), tun_port ? &watcher : nullptr, next_dl);
+                if (stopped.load(std::memory_order_acquire)) break;
             }
             co_return capy::results<>{};
         }
 
         template<class Client>
-        auto drive(Client& client, relay::Server& server, Clock::time_point deadline) -> capy::task<> {
+        auto drive(io::io_context& context, Client& client, relay::Server& server, Clock::time_point deadline) -> capy::task<> {
             struct Finish { Client& client; ~Finish() { client.finish(); } } finish{client};
-            (void)co_await capy::when_all(client.run(), bridge(client, server, deadline));
+            (void)co_await capy::when_all(client.run(), bridge(context, client, server, deadline));
         }
 
         auto drive_direct(io::io_context& context, relay::Server& server, Clock::time_point deadline) -> capy::task<> {
@@ -258,7 +265,7 @@ namespace cli::tun_enabled {
             if (!binding.network) {
                 masque::Client<> client(context, *profile);
                 if (client.start(peer, &binding, ech ? &*ech : nullptr, std::chrono::seconds(10), deadline))
-                    co_await drive(client, server, deadline);
+                    co_await drive(context, client, server, deadline);
                 co_return;
             }
             auto paths = (*binding.network)(peer.is_v6());
@@ -279,7 +286,7 @@ namespace cli::tun_enabled {
                 bool retry = false;
                 auto authorize = [&]() -> capy::task<capy::results<>> {
                     auto ready = co_await client.wait_http_ready(attempt, stop);
-                    if (ready) co_return co_await bridge(client, server, deadline);
+                    if (ready) co_return co_await bridge(context, client, server, deadline);
                     retry = !stop.stop_requested() && client.retryable_http_handshake(attempt);
                     client.request_stop();
                     co_return capy::results<>{};
@@ -325,7 +332,7 @@ namespace cli::tun_enabled {
             auto prepared = co_await client.socket().prepare(deadline);
             if (!prepared || stop.stop_requested()) co_return;
             if (client.start(peer, nullptr, ech ? &*ech : nullptr, std::chrono::seconds(10)))
-                co_await drive(client, server, deadline);
+                co_await drive(context, client, server, deadline);
         }
 
         auto run(relay::Server& server) -> void {
@@ -388,14 +395,30 @@ namespace cli::tun_enabled {
         out.connect_ip = true; out.path = ep.path; out.mtu = ep.l3.mtu;
         out.protocol = ep.protocol; out.connect_headers = ep.headers;
         std::optional<std::string> err;
-        if (ep.version != 1 && ep.version != 2 && ep.version != 3)
+        if (ep.l3.on_demand)
+            err = "MASQUE CONNECT-IP system TUN does not support on-demand mode";
+        else if (ep.version != 1 && ep.version != 2 && ep.version != 3)
             err = "MASQUE client endpoint version must be 1, 2, or 3";
         else if (ep.version != 3 && ep.disable_version_fallback)
             err = "MASQUE client endpoint HTTP/" + std::to_string(ep.version) + " is unsupported when disable-version-fallback is enabled";
         else if (ep.bearer_file.empty() && !ep.basic_username.empty())
             err = "MASQUE client endpoint HTTP/3 CONNECT-IP requires bearer-file authentication";
+        std::vector<std::string> local_addrs = ep.local_addresses;
+        auto has_fam = [&](std::uint8_t fam) {
+            return std::ranges::any_of(local_addrs, [&](auto const& s) {
+                auto slash = s.find('/');
+                auto ip = platform::parse_ip_address(std::string_view(s).substr(0, slash));
+                return ip && ip->size == (fam == 4 ? 4u : 16u);
+            });
+        };
+        if (ep.local_v4 && !has_fam(4)) {
+            if (auto ip = platform::format_ip_address(*ep.local_v4)) local_addrs.push_back(*ip + "/32");
+        }
+        if (ep.local_v6 && !has_fam(6)) {
+            if (auto ip = platform::format_ip_address(*ep.local_v6)) local_addrs.push_back(*ip + "/128");
+        }
         impl_.reset(new Impl{std::move(tun), std::move(out), std::move(lower_host), std::move(err),
-                             ep.l3.on_demand, std::chrono::seconds(ep.l3.idle_timeout_s)});
+                             ep.l3.on_demand, std::chrono::seconds(ep.l3.idle_timeout_s), std::move(local_addrs)});
     }
     MasqueTunHost::~MasqueTunHost() { stop(); }
     auto MasqueTunHost::start(relay::Server& server) -> std::expected<std::string, std::string> {
@@ -439,6 +462,10 @@ namespace cli::tun_enabled {
         return impl_->options.interface_name;
     }
     auto MasqueTunHost::healthy() const noexcept -> bool { return !impl_->failed.load(std::memory_order_acquire); }
+    auto MasqueTunHost::device_name() const -> std::string {
+        std::lock_guard lk(impl_->mutex);
+        return impl_->live_device_name;
+    }
     auto MasqueTunHost::failure() const -> std::optional<std::string> {
         std::lock_guard lk(impl_->mutex);
         return impl_->error;

@@ -105,6 +105,8 @@ export namespace cli::tun_enabled {
                 if (!req || !co_await st->tunnel->send(*req) || Clock::now() >= st->connect_deadline) co_return;
             }
             st->session.select_traffic_path(relay::ConnectPath::tunnel);
+            st->session.relaying = true;
+            st->session.touched = Clock::now();
             st->connected = true;
             (void)co_await capy::when_all(
                 udp_proxy_writer(host, st),

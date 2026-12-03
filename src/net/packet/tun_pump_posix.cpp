@@ -6,6 +6,7 @@ namespace packet::tun_pump_detail {
         return value == std::errc::resource_unavailable_try_again ||
             value == std::errc::operation_would_block ||
             value == std::errc::interrupted ||
-            value == std::errc::no_buffer_space;
+            value == std::errc::no_buffer_space ||
+            value == std::errc::not_enough_memory;
     }
 }

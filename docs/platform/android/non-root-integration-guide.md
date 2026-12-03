@@ -159,7 +159,7 @@ Android 上按应用分流分两层，**能用第一层就不用第二层**：
 - 统一放在 `context.noBackupFilesDir`（如 `/data/user/0/<pkg>/no_backup/`）：
   - 不被 Android Auto Backup 误备份；
   - 受应用私有目录 `0700` 与 SELinux `app_data_file` 保护，其他 App 无法访问；
-  - 严格控制短文件名（`p.sock`、`c.sock`），确保总路径长度远小于 `sockaddr_un.sun_path` 的 **108 字节上限**（[socket_options.cppm](../../../src/platform/socket_options.cppm#L90)）。
+  - 严格控制短文件名（`p.sock`、`c.sock`），确保总路径长度远小于 `sockaddr_un.sun_path` 的 **108 字节上限**（[socket_options.cppm](../../../src/base/platform/socket_options.cppm#L90)）。
 - **严禁使用 Abstract Namespace（`@...`）**：避免同机其他 App 探测连接以及 Android 10+ SELinux 限制。
 - 每次启动前先删除残留旧 `.sock` 文件再 `bind()`。
 
@@ -245,9 +245,9 @@ val binary = File(applicationInfo.nativeLibraryDir, "libnexus.so")
 
 ## 9. 配套内核侧小改造清单（落地 Android 阶段直接对照执行）
 
-1. **aarch64 + musl 适配**：放宽 `src/platform/` 与 `src/packet/fd.cppm` 的 `__x86_64__` 宏守卫至 `__aarch64__`，核验 `<fcntl.h>` 架构常量与结构体布局 `static_assert`；`platform.linux_random` 统一走 `crypto::random_bytes`。
+1. **aarch64 + musl 适配**：放宽 `src/base/platform/` 与 `src/net/packet/fd.cppm` 的 `__x86_64__` 宏守卫至 `__aarch64__`，核验 `<fcntl.h>` 架构常量与结构体布局 `static_assert`；`platform.linux_random` 统一走 `crypto::random_bytes`。
 2. **Android 沙箱构建 Profile**：默认锁定 `epoll`，裁剪 `tun-host-dns`、`log-journald`、`tproxy`、`tun_network_owner`。
 3. **三项极窄 UDS 桥接能力**（均复用现有 UDS 与控制面基础，无虚函数、无前缀）：
-   - `protect_path`：已有 [socket_options.cppm](../../../src/platform/socket_options.cppm#L23-L25)，只需补强连接复用（长连接池替代每次 `connect()`）进一步压低新建直连开销；
+   - `protect_path`：已有 [socket_options.cppm](../../../src/base/platform/socket_options.cppm#L23-L25)，只需补强连接复用（长连接池替代每次 `connect()`）进一步压低新建直连开销；
    - `local` DNS Android 桥接传输：把原始 RFC 1035 wire 报文经 UDS 交给 Kotlin `DnsResolver.rawQuery(underlyingNetwork, ...)`；
    - 控制面新增 `network-change` 事件入口（接收底层 DNS/搜索域更新并触发连接重置/刷新）与按需的 `owner-lookup` 查询入口（仅当规则含包名谓词时触发）。

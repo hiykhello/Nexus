@@ -15,6 +15,7 @@ namespace cli::tun_enabled {
         return std::unexpected("MASQUE CONNECT-IP endpoint is unavailable in this build");
     }
     auto MasqueTunHost::healthy() const noexcept -> bool { return true; }
+    auto MasqueTunHost::device_name() const -> std::string { return {}; }
     auto MasqueTunHost::failure() const -> std::optional<std::string> { return {}; }
     auto MasqueTunHost::stop() noexcept -> void {}
 }

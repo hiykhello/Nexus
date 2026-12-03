@@ -87,7 +87,7 @@ mcpp --offline --locked test -p tun-tests --target x86_64-linux-gnu --strict
 
 | 工作区成员 | 职责与测试范围 |
 | --- | --- |
-| 根包 `nexus`（`src/tools/`） | CLI（`nexus`）、Thin C ABI（`include/nexus/core_c_api.h`）与 HTTP/UDS 控制面 |
+| 根包 `nexus`（`src/app/tools/`） | CLI（`nexus`）、Thin C ABI（`include/nexus/core_c_api.h`）与 HTTP/UDS 控制面 |
 | 基础叶子包（`containers` / `functional` / `utility` / `encoding`） | 固定容量容器、SBO 函数包装、安全擦除与编解码 |
 | 核心子包（`platform` / `crypto` / `protocols` / `policy` / `dns` / `dns-shared` / `tun` / `relay-runtime` / `udp-runtime` / `udp-shared` / `endpoint`） | 平台抽象、密码原语、各代理协议、路由程序、多视图 DNS 与 FakeIP、用户态 TUN、转发调度与 L3 端点 |
 | 常规测试包（`nexus-fixtures` / `deps-tests` / `protocol-tests` / `dns-tests` / `tls-tests` / `http2-tests` / `tun-tests` / `ss-udp-tests` / `fakeip-tests`） | 独立测试夹具二进制（`tests/fixtures/mcpp.toml`）、CPO/帧对齐/密码向量、协议编解码、DNS/FakeIP、TLS 1.3/1.2 与 OpenSSL/Go 互通、HTTP/2 预算、双栈 TUN 与 SS UDP |

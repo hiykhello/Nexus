@@ -20,6 +20,7 @@ nexus = { path = "../../3rdparty/mcpp-index" }
 nexus = { path = "../..", default-features = false, features = ["profile-sidecar"] }
 
 [build]
+defines = ["NEXUS_ANDROID_SIDECAR"]
 dialect_cxxflags = ["-fstack-protector-strong"]
 sources = []
 

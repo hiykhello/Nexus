@@ -2,12 +2,55 @@ module;
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <sddl.h>
 #include <windows.h>
+#if defined(_MSC_VER)
+#pragma comment(lib, "advapi32.lib")
+#endif
 
 module platform.os_fs;
 import std;
 
 namespace platform {
+    namespace {
+        auto windows_owner_only_sd(PSECURITY_DESCRIPTOR& out_sd) noexcept -> bool {
+            return ::ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                L"D:P(A;;FA;;;OW)", SDDL_REVISION_1, &out_sd, nullptr) != 0;
+        }
+
+        struct LocalFreeGuard {
+            HLOCAL ptr = nullptr;
+            ~LocalFreeGuard() { if (ptr) ::LocalFree(ptr); }
+        };
+
+        auto set_owner_only_acl(std::filesystem::path const& target) noexcept -> bool {
+            PSECURITY_DESCRIPTOR sd = nullptr;
+            if (!windows_owner_only_sd(sd)) return false;
+            LocalFreeGuard guard{sd};
+            return ::SetFileSecurityW(target.c_str(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, sd) != 0;
+        }
+
+        auto windows_ticks_to_unix(std::uint64_t ticks) noexcept -> std::pair<std::int64_t, std::int64_t> {
+            constexpr std::uint64_t kEpochOffsetTicks = 116444736000000000ULL;
+            if (ticks <= kEpochOffsetTicks) return {0, 0};
+            std::uint64_t const rel = ticks - kEpochOffsetTicks;
+            return {static_cast<std::int64_t>(rel / 10000000ULL),
+                    static_cast<std::int64_t>((rel % 10000000ULL) * 100ULL)};
+        }
+    }
+
+    auto is_absolute_path(std::string_view path) noexcept -> bool {
+        if (path.empty() || path.find('\0') != std::string_view::npos) return false;
+        auto is_alpha = [](char c) noexcept { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+        if (path.size() >= 3 && is_alpha(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
+            return true;
+        if (path.starts_with("\\\\?\\") || path.starts_with("\\\\.\\")) return true;
+        return path.size() >= 5 && path[0] == '\\' && path[1] == '\\' && path[2] != '\\';
+    }
+
     auto stat_file(std::string_view path, bool follow_links) noexcept -> OsFileStat {
         OsFileStat out{};
         if (path.empty() || path.find('\0') != std::string_view::npos) return out;
@@ -26,19 +69,19 @@ namespace platform {
         auto u64 = [](DWORD hi, DWORD lo) noexcept -> std::uint64_t {
             return (static_cast<std::uint64_t>(hi) << 32) | static_cast<std::uint64_t>(lo);
         };
-        auto const mtime = static_cast<std::int64_t>(u64(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime));
-        auto ctime = mtime;
+        auto const mt = windows_ticks_to_unix(u64(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime));
+        auto ct = mt;
         FILE_BASIC_INFO basic{};
-        if (::GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof(basic)))
-            ctime = static_cast<std::int64_t>(basic.ChangeTime.QuadPart);
+        if (::GetFileInformationByHandleEx(h, FileBasicInfo, &basic, sizeof(basic)) && basic.ChangeTime.QuadPart > 0)
+            ct = windows_ticks_to_unix(static_cast<std::uint64_t>(basic.ChangeTime.QuadPart));
         out.is_regular = true;
         out.dev = static_cast<std::uint64_t>(info.dwVolumeSerialNumber);
         out.ino = u64(info.nFileIndexHigh, info.nFileIndexLow);
         out.size = u64(info.nFileSizeHigh, info.nFileSizeLow);
-        out.mtime_sec = mtime;
-        out.mtime_nsec = 0;
-        out.ctime_sec = ctime;
-        out.ctime_nsec = 0;
+        out.mtime_sec = mt.first;
+        out.mtime_nsec = mt.second;
+        out.ctime_sec = ct.first;
+        out.ctime_nsec = ct.second;
         return out;
     }
 
@@ -66,27 +109,76 @@ namespace platform {
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
         if (ec) return std::unexpected("cannot create directory: " + ec.message());
-        std::filesystem::permissions(dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace, ec);
+        DWORD const attrs = ::GetFileAttributesW(dir.c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+            (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+            return std::unexpected("unsafe directory path: " + dir.string());
+        if (!set_owner_only_acl(dir))
+            return std::unexpected("cannot set private ACL on directory: " + dir.string());
         return {};
     }
 
     auto write_private_file_atomic(std::filesystem::path const& path, std::string_view data,
         bool canonicalize_parent, bool set_windows_owner_perms) -> std::expected<void, std::string> {
-        if (canonicalize_parent && path.has_parent_path()) {
-            std::error_code ec;
-            std::filesystem::create_directories(path.parent_path(), ec);
+        static std::atomic<std::uint64_t> seq{0};
+        std::error_code ec;
+        auto parent = path.has_parent_path() ? path.parent_path() : std::filesystem::current_path(ec);
+        if (ec || parent.empty()) return std::unexpected("invalid file path: " + path.string());
+        if (canonicalize_parent) {
+            std::filesystem::create_directories(parent, ec);
             if (ec) return std::unexpected("cannot create output directory: " + ec.message());
+            parent = std::filesystem::weakly_canonical(parent, ec);
+            if (ec) return std::unexpected("cannot canonicalize output directory: " + ec.message());
         }
-        std::ofstream out(path, std::ios::out | std::ios::binary | std::ios::trunc);
-        if (!out) return std::unexpected("cannot write file: " + path.string());
-        out.write(data.data(), static_cast<std::streamsize>(data.size()));
-        out.close();
-        if (!out) return std::unexpected("failed flushing file: " + path.string());
+        DWORD const pattrs = ::GetFileAttributesW(parent.c_str());
+        if (pattrs == INVALID_FILE_ATTRIBUTES || (pattrs & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+            (pattrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+            return std::unexpected("unsafe parent directory: " + parent.string());
+        auto const base = path.filename().string();
+        if (base.empty() || base == "." || base == "..") return std::unexpected("invalid file path: " + path.string());
+
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        SECURITY_ATTRIBUTES sa{};
+        LocalFreeGuard sd_guard;
+        LPSECURITY_ATTRIBUTES psa = nullptr;
         if (set_windows_owner_perms) {
-            std::error_code ec;
-            std::filesystem::permissions(path,
-                std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-                std::filesystem::perm_options::replace, ec);
+            if (!windows_owner_only_sd(sd)) return std::unexpected("cannot allocate Windows owner security descriptor");
+            sd_guard.ptr = sd;
+            sa.nLength = sizeof(sa);
+            sa.lpSecurityDescriptor = sd;
+            sa.bInheritHandle = FALSE;
+            psa = &sa;
+        }
+        auto const tmp = parent / std::format(".{}.tmp.{}.{}", base, ::GetCurrentProcessId(), seq.fetch_add(1, std::memory_order_relaxed));
+        HANDLE h = ::CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, psa, CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return std::unexpected("cannot create temporary file: " + path.string());
+        auto cleanup_tmp = [&]() noexcept {
+            if (h != INVALID_HANDLE_VALUE) { ::CloseHandle(h); h = INVALID_HANDLE_VALUE; }
+            ::DeleteFileW(tmp.c_str());
+        };
+        for (std::size_t off = 0; off < data.size();) {
+            DWORD const chunk = static_cast<DWORD>(std::min<std::size_t>(data.size() - off, 1u << 20));
+            DWORD written = 0;
+            if (!::WriteFile(h, data.data() + off, chunk, &written, nullptr) || written == 0) {
+                cleanup_tmp();
+                return std::unexpected("failed writing file: " + path.string());
+            }
+            off += static_cast<std::size_t>(written);
+        }
+        if (!::FlushFileBuffers(h)) {
+            cleanup_tmp();
+            return std::unexpected("failed flushing file: " + path.string());
+        }
+        ::CloseHandle(h);
+        h = INVALID_HANDLE_VALUE;
+        if (set_windows_owner_perms && !set_owner_only_acl(tmp)) {
+            cleanup_tmp();
+            return std::unexpected("cannot apply private ACL to file: " + path.string());
+        }
+        if (!::MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            cleanup_tmp();
+            return std::unexpected("failed replacing file: " + path.string());
         }
         return {};
     }

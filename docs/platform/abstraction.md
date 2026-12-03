@@ -59,7 +59,7 @@ Linux、Windows、macOS 与 Android 的 TUN 接管、防环回与恢复机制见
 
 ## 模块与验证
 
-`platform`（`src/platform/`）提供窄能力契约与公共值类型（`platform.ip_address`、`platform.os_fs`、`platform.process_owner`、`platform.unix_socket`、`platform.netlink_abi`、`platform.dbus_wire`、`platform.resolved_bus` 等），各平台实现按 `cfg` 分拆编译并由装配层注入，禁止与上层协议循环依赖。
+`platform`（`src/base/platform/`）提供窄能力契约与公共值类型（`platform.ip_address`、`platform.os_fs`、`platform.process_owner`、`platform.unix_socket`、`platform.netlink_abi`、`platform.dbus_wire`、`platform.resolved_bus` 等），各平台实现按 `cfg` 分拆编译并由装配层注入，禁止与上层协议循环依赖。
 
 先实现内存/假平台，验证无真实权限时协议、路由、DNS 与网络栈核心可独立运行；随后逐项替换真实后端。验收覆盖：
 

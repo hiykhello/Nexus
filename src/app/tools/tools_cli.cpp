@@ -57,11 +57,10 @@ namespace cli {
 
     auto probe_tcp_connect(std::string_view host, std::uint16_t port, std::uint32_t timeout_ms)
         -> std::expected<double, std::string> {
-        auto const t0 = std::chrono::steady_clock::now();
-        auto sock = platform::tcp_connect_timed(host, port, timeout_ms);
+        double ms = 0.0;
+        auto sock = platform::tcp_connect_timed(host, port, timeout_ms, nullptr, &ms);
         if (!sock) return std::unexpected(sock.error());
-        auto const t1 = std::chrono::steady_clock::now();
-        return std::chrono::duration<double, std::milli>(t1 - t0).count();
+        return ms;
     }
 
     auto probe_stun_server(std::string_view host, std::uint16_t port, std::uint32_t timeout_ms)
@@ -80,8 +79,11 @@ namespace cli {
             if (!platform::socket_sendto_peer(sock.get(), ep, req)) continue;
             if (!platform::wait_socket_ready(sock.get(), false, timeout_ms)) continue;
             std::array<std::uint8_t, 1024> rx{};
-            auto const n = platform::socket_recvfrom_bytes(sock.get(), rx);
-            if (n < 20) continue;
+            platform::SocketPeer src{};
+            auto const n = platform::socket_recvfrom_peer(sock.get(), rx, &src);
+            if (n < 20 || src.family != ep.family || src.port != ep.port ||
+                std::memcmp(src.address.data(), ep.address.data(), ep.family == 6 ? 16 : 4) != 0)
+                continue;
             auto pkt = std::span(rx).first(static_cast<std::size_t>(n));
             if (!sniff::stun_datagram(pkt) || !std::ranges::equal(pkt.subspan(8, 12), std::span(req).subspan(8, 12))) continue;
             auto mapped = format_stun_mapped(pkt);

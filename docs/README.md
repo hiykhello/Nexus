@@ -21,7 +21,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [项目定位](project/overview.md) | 平台目标、`client`/`server` 角色定义与技术约束 |
-| [代理内核支持矩阵](planning/proxy-kernel-support-matrix.md) | 已接入协议、入口、特性开关与适用边界 |
+| [代理内核支持矩阵](planning/proxy-kernel-support-matrix.md) · **[多内核上游对照](planning/upstream-parity-watch.md)** | 已接入协议、入口边界与主流内核（sing-box / Xray-core / mihomo / Tailscale / Hysteria2）持续对照策略 |
 | [GUI 设计与文案规范（`DESIGN.md`）](../DESIGN.md) | 跨端界面视觉体系、信息架构、微文案与交互验收标准 |
 | [依赖与选型](technology/dependencies.md) | 核心依赖职责、BoringSSL `libcrypto` 底座与边界约束 |
 

@@ -8,6 +8,7 @@ module;
 module packet.endpoint_tun;
 import std;
 import platform.netlink_abi;
+import platform.netlink_codec;
 import platform.netlink_socket;
 import packet.tun_linux;
 import packet.tun_network;
@@ -24,7 +25,7 @@ namespace packet::endpoint_tun_detail {
         using RouteRec = tun_network_detail::GatewayRouteRecord;
 
         auto to_linux_network(TunRoutePlan const& plan) -> std::expected<TunNetworkOptions, std::string> {
-            TunNetworkOptions out{.mtu = plan.mtu};
+            TunNetworkOptions out{.mtu = plan.mtu, .allow_more_specific_other_iface = true};
             for (auto const& a : plan.addresses) {
                 if (out.address_count >= out.addresses.size())
                     return std::unexpected("endpoint TUN exceeds Linux address limit (16)");
@@ -48,10 +49,23 @@ namespace packet::endpoint_tun_detail {
             return msg;
         }
 
-        auto open_nl_socket() -> std::expected<nl::Socket<>, std::string> {
-            nl::Socket<> sock;
+        auto open_nl_socket(nl::Socket<>& sock) -> std::expected<void, std::string> {
             if (auto r = sock.open(); !r) return std::unexpected("cannot open netlink socket for endpoint bypass");
-            return sock;
+            return {};
+        }
+
+        auto make_bypass_record(TunCidr const& exc, RouteRec const& egress) -> RouteRec {
+            RouteRec rec{};
+            rec.destination = {exc.family, exc.address, exc.prefix};
+            rec.table = abi::RT_TABLE_MAIN;
+            rec.index = egress.index;
+            rec.priority = 100;
+            rec.protocol = abi::RTPROT_BOOT;
+            rec.scope = egress.gateway ? static_cast<std::uint8_t>(abi::RT_SCOPE_UNIVERSE)
+                                       : static_cast<std::uint8_t>(abi::RT_SCOPE_LINK);
+            rec.type = abi::RTN_UNICAST;
+            rec.gateway = egress.gateway;
+            return rec;
         }
 
         auto find_default_egress(nl::Socket<>& sock, std::int32_t tun_ifindex, std::uint8_t family,
@@ -69,64 +83,76 @@ namespace packet::endpoint_tun_detail {
             return best;
         }
 
-        auto remove_bypass_routes(std::vector<RouteRec>& routes, Clock::time_point dl) noexcept -> void {
-            if (routes.empty()) return;
-            auto sock = open_nl_socket();
-            if (!sock) { routes.clear(); return; }
-            for (auto const& r : routes)
-                (void)sock->acknowledge(tun_network_detail::route_record_request<true>(r, false), dl);
-            routes.clear();
+        auto resolve_destination_egress(nl::Socket<>& sock, TunCidr const& exc, std::int32_t tun_ifindex,
+                                        Clock::time_point dl) -> std::expected<RouteRec, std::string> {
+            abi::rtmsg header{};
+            header.rtm_family = exc.family == 6 ? abi::AF_INET6 : abi::AF_INET;
+            header.rtm_dst_len = exc.prefix;
+            nl::Request req(abi::RTM_GETROUTE, abi::NLM_F_REQUEST, header);
+            req.append(abi::RTA_DST, std::span(exc.address).first(exc.family == 6 ? std::size_t{16} : std::size_t{4}));
+            std::optional<RouteRec> exact;
+            auto qres = sock.query(std::move(req), dl, [&](nl::Message msg) -> std::expected<void, nl::Failure> {
+                if (msg.header.nlmsg_type != abi::RTM_NEWROUTE) return {};
+                auto parsed = tun_network_detail::parse_route<RouteRec>(msg);
+                if (!parsed) return {};
+                if (parsed->index != 0 && parsed->index != static_cast<std::uint32_t>(tun_ifindex) && !exact)
+                    exact = *parsed;
+                return {};
+            });
+            if (qres && exact) return *exact;
+            auto fallback = find_default_egress(sock, tun_ifindex, exc.family, dl);
+            if (!fallback) return std::unexpected(fallback.error());
+            if (!*fallback) return std::unexpected("no physical underlay egress route for endpoint exclusion");
+            return **fallback;
         }
 
-        auto sync_bypass_routes(std::vector<RouteRec>& installed, TunRoutePlan const& plan,
-                                std::int32_t tun_ifindex, Clock::time_point dl) -> std::expected<void, std::string> {
+        auto delete_routes_retain_failed(nl::Socket<>& sock, std::vector<RouteRec>& routes, Clock::time_point dl) -> void {
+            for (auto it = routes.begin(); it != routes.end();) {
+                auto ack = sock.acknowledge(tun_network_detail::route_record_request<true>(*it, false), dl);
+                if (ack || (!ack && ack.error().system == std::errc::no_such_process))
+                    it = routes.erase(it);
+                else ++it;
+            }
+        }
+
+        auto remove_bypass_routes(std::vector<RouteRec>& routes, Clock::time_point dl) noexcept -> bool {
+            if (routes.empty()) return true;
+            nl::Socket<> sock;
+            if (!sock.open()) return false;
+            delete_routes_retain_failed(sock, routes, dl);
+            return routes.empty();
+        }
+
+        auto plan_bypass_routes(TunRoutePlan const& plan, std::int32_t tun_ifindex, Clock::time_point dl)
+            -> std::expected<std::vector<RouteRec>, std::string> {
             auto reqs = required_tun_excludes(plan);
-            if (reqs.empty()) {
-                remove_bypass_routes(installed, dl);
-                return {};
-            }
-            auto sock = open_nl_socket();
-            if (!sock) return std::unexpected(sock.error());
-            std::array<std::optional<RouteRec>, 2> egress;
-            std::array<bool, 2> looked_up{};
             std::vector<RouteRec> desired;
+            if (reqs.empty()) return desired;
+            nl::Socket<> sock;
+            if (auto r = open_nl_socket(sock); !r) return std::unexpected(r.error());
+            desired.reserve(reqs.size());
             for (auto const& exc : reqs) {
-                std::size_t fi = exc.family == 6 ? 1u : 0u;
-                if (!looked_up[fi]) {
-                    looked_up[fi] = true;
-                    auto found = find_default_egress(*sock, tun_ifindex, exc.family, dl);
-                    if (!found) return std::unexpected(found.error());
-                    egress[fi] = *found;
-                }
-                if (!egress[fi]) continue;
-                desired.push_back(RouteRec{
-                    .destination = {exc.family, exc.address, exc.prefix},
-                    .table = abi::RT_TABLE_MAIN, .index = egress[fi]->index, .priority = 100,
-                    .protocol = abi::RTPROT_BOOT,
-                    .scope = egress[fi]->gateway ? static_cast<std::uint8_t>(abi::RT_SCOPE_UNIVERSE)
-                                                 : static_cast<std::uint8_t>(abi::RT_SCOPE_LINK),
-                    .type = abi::RTN_UNICAST, .gateway = egress[fi]->gateway,
-                });
+                auto egress = resolve_destination_egress(sock, exc, tun_ifindex, dl);
+                if (!egress) return std::unexpected(egress.error());
+                desired.push_back(make_bypass_record(exc, *egress));
             }
-            for (auto it = installed.begin(); it != installed.end();) {
-                if (!std::ranges::contains(desired, *it)) {
-                    (void)sock->acknowledge(tun_network_detail::route_record_request<true>(*it, false), dl);
-                    it = installed.erase(it);
-                } else ++it;
-            }
-            std::vector<RouteRec> added;
+            return desired;
+        }
+
+        auto add_bypass_delta(nl::Socket<>& sock, std::vector<RouteRec> const& desired,
+                              std::vector<RouteRec> const& existing, std::vector<RouteRec>& added,
+                              Clock::time_point dl) -> std::expected<void, std::string> {
+            added.reserve(desired.size());
             for (auto const& r : desired) {
-                if (std::ranges::contains(installed, r)) continue;
-                auto ack = sock->acknowledge(tun_network_detail::route_record_request<true>(r, true), dl);
+                if (std::ranges::contains(existing, r)) continue;
+                auto ack = sock.acknowledge(tun_network_detail::route_record_request<true>(r, true), dl);
                 if (!ack) {
                     if (ack.error().system == std::errc::file_exists) continue;
-                    for (auto const& a : added)
-                        (void)sock->acknowledge(tun_network_detail::route_record_request<true>(a, false), dl);
+                    delete_routes_retain_failed(sock, added, Clock::now() + std::chrono::seconds(1));
                     return std::unexpected("failed to install Linux underlay bypass route");
                 }
                 added.push_back(r);
             }
-            installed.insert(installed.end(), added.begin(), added.end());
             return {};
         }
 
@@ -136,24 +162,60 @@ namespace packet::endpoint_tun_detail {
             std::vector<RouteRec> bypass_routes_;
             std::string dev_name_;
             int wake_fd_ = -1;
-            int raw_fd_ = -1;
+            std::atomic<int> raw_fd_{-1};
             std::atomic_bool closed_{false};
             bool failed_ = false;
+            bool lease_drained_ = false;
 
         public:
-            LinuxEndpointTunBackend(LinuxTun tun, TunNetworkLease<> lease, std::vector<RouteRec> bypass,
-                                    std::string dev_name, int wake_fd) noexcept
-                : tun_(std::move(tun)), lease_(std::move(lease)), bypass_routes_(std::move(bypass)),
-                  dev_name_(std::move(dev_name)), wake_fd_(wake_fd), raw_fd_(lease_->native_handle()) {}
-
+            LinuxEndpointTunBackend() = default;
             ~LinuxEndpointTunBackend() override { close(); }
+
+            auto init_and_start(EndpointTunConfig const& cfg, TunRoutePlan const& plan, TunNetworkOptions const& opts)
+                -> std::expected<void, std::string> {
+                wake_fd_ = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+                if (wake_fd_ < 0) return std::unexpected("cannot create Linux TUN wake eventfd");
+                auto tun = LinuxTun::create(cfg.interface_name);
+                if (!tun) return std::unexpected("cannot create Linux TUN device '" + cfg.interface_name + "'");
+                tun_.emplace(std::move(*tun));
+                dev_name_ = std::string(tun_->name());
+                auto const apply = Clock::now() + std::chrono::milliseconds(750);
+                auto desired = plan_bypass_routes(plan, 0, apply);
+                if (!desired) return std::unexpected(desired.error());
+                if (!desired->empty()) {
+                    nl::Socket<> sock;
+                    if (auto o = open_nl_socket(sock); !o) return std::unexpected(o.error());
+                    std::vector<RouteRec> added;
+                    if (auto a = add_bypass_delta(sock, *desired, bypass_routes_, added, apply); !a)
+                        return std::unexpected(a.error());
+                    bypass_routes_ = std::move(added);
+                }
+                auto token = tun_->claim_network();
+                if (!token) {
+                    (void)remove_bypass_routes(bypass_routes_, Clock::now() + std::chrono::seconds(2));
+                    return std::unexpected("cannot claim Linux TUN network ownership");
+                }
+                if (auto placed = TunNetworkLease<>::emplace_into(lease_, std::move(*token), opts); !placed) {
+                    (void)remove_bypass_routes(bypass_routes_, Clock::now() + std::chrono::seconds(2));
+                    return std::unexpected(describe_failure(placed.error()));
+                }
+                if (auto started = lease_->start(Clock::now() + std::chrono::milliseconds(750),
+                                                 Clock::now() + std::chrono::milliseconds(1750)); !started) {
+                    (void)remove_bypass_routes(bypass_routes_, Clock::now() + std::chrono::seconds(2));
+                    lease_.reset();
+                    return std::unexpected(describe_failure(started.error()));
+                }
+                raw_fd_.store(lease_->native_handle(), std::memory_order_release);
+                return {};
+            }
 
             auto read_packet(std::span<std::uint8_t> out)
                 -> std::expected<std::optional<std::size_t>, std::error_code> override {
-                if (closed_.load(std::memory_order_acquire) || raw_fd_ < 0)
+                int const fd = raw_fd_.load(std::memory_order_acquire);
+                if (closed_.load(std::memory_order_acquire) || fd < 0)
                     return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
                 ssize_t n = 0;
-                do { n = ::read(raw_fd_, out.data(), out.size()); } while (n < 0 && errno == EINTR);
+                do { n = ::read(fd, out.data(), out.size()); } while (n < 0 && errno == EINTR);
                 if (n > 0) return std::optional<std::size_t>{static_cast<std::size_t>(n)};
                 if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return std::optional<std::size_t>{};
                 if (n == 0) return std::unexpected(std::make_error_code(std::errc::broken_pipe));
@@ -162,20 +224,22 @@ namespace packet::endpoint_tun_detail {
 
             auto write_packet(std::span<std::uint8_t const> ip_packet)
                 -> std::expected<void, std::error_code> override {
-                if (closed_.load(std::memory_order_acquire) || raw_fd_ < 0)
+                int const fd = raw_fd_.load(std::memory_order_acquire);
+                if (closed_.load(std::memory_order_acquire) || fd < 0)
                     return std::unexpected(std::make_error_code(std::errc::bad_file_descriptor));
                 if (ip_packet.empty())
                     return std::unexpected(std::make_error_code(std::errc::invalid_argument));
                 ssize_t n = 0;
-                do { n = ::write(raw_fd_, ip_packet.data(), ip_packet.size()); } while (n < 0 && errno == EINTR);
+                do { n = ::write(fd, ip_packet.data(), ip_packet.size()); } while (n < 0 && errno == EINTR);
                 if (n == static_cast<ssize_t>(ip_packet.size())) return {};
                 if (n < 0) return std::unexpected(std::error_code{errno, std::generic_category()});
                 return std::unexpected(std::make_error_code(std::errc::io_error));
             }
 
             auto wait_readable(std::chrono::milliseconds timeout) -> EndpointTunWaitResult override {
-                if (closed_.load(std::memory_order_acquire) || raw_fd_ < 0) return EndpointTunWaitResult::error;
-                std::array<pollfd, 2> fds{pollfd{raw_fd_, POLLIN, 0}, pollfd{wake_fd_, POLLIN, 0}};
+                int const fd = raw_fd_.load(std::memory_order_acquire);
+                if (closed_.load(std::memory_order_acquire) || fd < 0) return EndpointTunWaitResult::error;
+                std::array<pollfd, 2> fds{pollfd{fd, POLLIN, 0}, pollfd{wake_fd_, POLLIN, 0}};
                 nfds_t const nfds = wake_fd_ >= 0 ? 2 : 1;
                 int const ms = timeout.count() > std::numeric_limits<int>::max()
                     ? std::numeric_limits<int>::max()
@@ -208,36 +272,58 @@ namespace packet::endpoint_tun_detail {
                 auto next = to_linux_network(plan);
                 if (!next) return std::unexpected(next.error());
                 auto const apply = Clock::now() + std::chrono::milliseconds(750);
-                if (auto bp = sync_bypass_routes(bypass_routes_, plan, lease_->status().ifindex, apply); !bp) {
-                    failed_ = true;
-                    return std::unexpected(bp.error());
+                auto desired = plan_bypass_routes(plan, lease_->status().ifindex, apply);
+                if (!desired) return std::unexpected(desired.error());
+                nl::Socket<> sock;
+                std::vector<RouteRec> added;
+                if (!desired->empty() || !bypass_routes_.empty()) {
+                    if (auto o = open_nl_socket(sock); !o) return std::unexpected(o.error());
+                    if (auto a = add_bypass_delta(sock, *desired, bypass_routes_, added, apply); !a)
+                        return std::unexpected(a.error());
                 }
                 if (*next != lease_->network_options()) {
                     auto res = lease_->replace(*next, apply, apply + std::chrono::seconds(1));
                     if (!res) {
-                        failed_ = true;
+                        if (!added.empty()) delete_routes_retain_failed(sock, added, Clock::now() + std::chrono::seconds(1));
+                        int const post_fd = lease_->status().stopped ? -1 : lease_->native_handle();
+                        raw_fd_.store(post_fd, std::memory_order_release);
+                        if (post_fd < 0 || !added.empty()) failed_ = true;
                         return std::unexpected(describe_failure(res.error()));
                     }
-                    raw_fd_ = lease_->native_handle();
+                    raw_fd_.store(lease_->native_handle(), std::memory_order_release);
                 }
+                std::vector<RouteRec> obsolete;
+                for (auto const& r : bypass_routes_)
+                    if (!std::ranges::contains(*desired, r)) obsolete.push_back(r);
+                if (!obsolete.empty()) delete_routes_retain_failed(sock, obsolete, Clock::now() + std::chrono::seconds(1));
+                std::vector<RouteRec> remaining_active;
+                remaining_active.reserve(bypass_routes_.size() + added.size());
+                for (auto const& r : bypass_routes_)
+                    if (std::ranges::contains(*desired, r)) remaining_active.push_back(r);
+                remaining_active.insert(remaining_active.end(), added.begin(), added.end());
+                remaining_active.insert(remaining_active.end(), obsolete.begin(), obsolete.end());
+                bypass_routes_ = std::move(remaining_active);
+                if (!obsolete.empty()) failed_ = true;
                 return {};
             }
 
-            auto native_fd() const noexcept -> int override { return raw_fd_; }
+            auto native_fd() const noexcept -> int override { return raw_fd_.load(std::memory_order_acquire); }
             auto device_name() const noexcept -> std::string_view override { return dev_name_; }
             auto healthy() const noexcept -> bool override { return !failed_ && !closed_.load(std::memory_order_acquire); }
+            auto drained() const noexcept -> bool override { return bypass_routes_.empty() && (!lease_ || lease_drained_); }
 
             auto close() noexcept -> void override {
                 if (closed_.exchange(true, std::memory_order_acq_rel)) return;
                 wake();
-                raw_fd_ = -1;
-                auto const dl = Clock::now() + std::chrono::seconds(2);
+                raw_fd_.store(-1, std::memory_order_release);
                 if (lease_) {
-                    auto report = lease_->stop(dl);
-                    if (report.total || !lease_->drained()) failed_ = true;
+                    auto report = lease_->stop(Clock::now() + std::chrono::seconds(2));
+                    lease_drained_ = (report.total == 0 && lease_->drained());
+                    if (!lease_drained_) failed_ = true;
                     lease_.reset();
-                }
-                remove_bypass_routes(bypass_routes_, dl);
+                } else lease_drained_ = true;
+                if (!remove_bypass_routes(bypass_routes_, Clock::now() + std::chrono::seconds(2)))
+                    failed_ = true;
                 tun_.reset();
                 if (wake_fd_ >= 0) { (void)::close(wake_fd_); wake_fd_ = -1; }
             }
@@ -246,46 +332,18 @@ namespace packet::endpoint_tun_detail {
 
     auto open_platform_backend(EndpointTunConfig const& cfg, TunRoutePlan const& plan)
         -> std::expected<std::unique_ptr<EndpointSystemTunDevice::Backend>, std::string> {
+#if defined(__ANDROID__) || defined(NEXUS_ANDROID_SIDECAR)
+        (void)cfg; (void)plan;
+        return std::unexpected("endpoint system #true TUN requires host VpnService on Android");
+#else
         auto opts = to_linux_network(plan);
         if (!opts) return std::unexpected(opts.error());
-        int wake_fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-        if (wake_fd < 0) return std::unexpected("cannot create Linux TUN wake eventfd");
-        auto close_wake = [&]() noexcept {
-            if (wake_fd >= 0) { (void)::close(wake_fd); wake_fd = -1; }
-        };
-        auto tun = LinuxTun::create(cfg.interface_name);
-        if (!tun) {
-            close_wake();
-            return std::unexpected("cannot create Linux TUN device '" + cfg.interface_name + "'");
+        auto backend = std::make_unique<LinuxEndpointTunBackend>();
+        if (auto started = backend->init_and_start(cfg, plan, *opts); !started) {
+            backend->close();
+            return std::unexpected(started.error());
         }
-        std::string dev_name(tun->name());
-        std::vector<RouteRec> bypass;
-        auto const apply = Clock::now() + std::chrono::milliseconds(750);
-        if (auto bp = sync_bypass_routes(bypass, plan, 0, apply); !bp) {
-            close_wake();
-            return std::unexpected(bp.error());
-        }
-        auto token = tun->claim_network();
-        if (!token) {
-            remove_bypass_routes(bypass, Clock::now() + std::chrono::seconds(2));
-            close_wake();
-            return std::unexpected("cannot claim Linux TUN network ownership");
-        }
-        std::optional<TunNetworkLease<>> lease;
-        auto placed = TunNetworkLease<>::emplace_into(lease, std::move(*token), *opts);
-        if (!placed) {
-            remove_bypass_routes(bypass, Clock::now() + std::chrono::seconds(2));
-            close_wake();
-            return std::unexpected(describe_failure(placed.error()));
-        }
-        auto started = lease->start(Clock::now() + std::chrono::milliseconds(750),
-                                    Clock::now() + std::chrono::milliseconds(1750));
-        if (!started) {
-            remove_bypass_routes(bypass, Clock::now() + std::chrono::seconds(2));
-            close_wake();
-            return std::unexpected(describe_failure(started.error()));
-        }
-        return std::make_unique<LinuxEndpointTunBackend>(
-            std::move(*tun), std::move(*lease), std::move(bypass), std::move(dev_name), wake_fd);
+        return backend;
+#endif
     }
 }

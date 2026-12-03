@@ -12,7 +12,9 @@ export namespace cli::run_detail {
     struct EndpointRuntimeHealth {
         std::vector<bool> masque_server_healthy;
         std::vector<std::uint16_t> masque_server_ports;
+        std::vector<std::string> masque_server_devices;
         std::vector<bool> masque_tun_healthy;
+        std::vector<std::string> masque_tun_devices;
         bool masque_runtime_healthy = true;
         bool tun_runtime_healthy = true;
         cli::OpenVpnServerRuntime const* openvpn_servers = nullptr;
@@ -28,8 +30,12 @@ export namespace cli::run_detail {
         for (std::size_t i = 0, n = masque.endpoint_count(); i < n; ++i) {
             h.masque_server_healthy.push_back(masque.endpoint_healthy(i));
             h.masque_server_ports.push_back(masque.endpoint_bound_port(i));
+            h.masque_server_devices.push_back(masque.endpoint_device_name(i));
         }
-        for (std::size_t i = 0, n = tun.endpoint_count(); i < n; ++i) h.masque_tun_healthy.push_back(tun.endpoint_healthy(i));
+        for (std::size_t i = 0, n = tun.endpoint_count(); i < n; ++i) {
+            h.masque_tun_healthy.push_back(tun.endpoint_healthy(i));
+            h.masque_tun_devices.push_back(tun.endpoint_device_name(i));
+        }
         return h;
     }
 
@@ -114,6 +120,9 @@ export namespace cli::run_detail {
                         ? rt_health.masque_tun_healthy[masque_tun_idx]
                         : rt_health.tun_runtime_healthy;
                     if (!ok) item.state = "degraded";
+                    if (masque_tun_idx < rt_health.masque_tun_devices.size() &&
+                        !rt_health.masque_tun_devices[masque_tun_idx].empty())
+                        item.interface_name = rt_health.masque_tun_devices[masque_tun_idx];
                     ++masque_tun_idx;
                 }
                 if (!m.host.empty()) item.detail = std::format("{}:{}", m.host, m.port);
@@ -126,6 +135,9 @@ export namespace cli::run_detail {
                     ? rt_health.masque_server_healthy[masque_srv_idx]
                     : rt_health.masque_runtime_healthy;
                 if (!ok) item.state = "degraded";
+                if (item.system && masque_srv_idx < rt_health.masque_server_devices.size() &&
+                    !rt_health.masque_server_devices[masque_srv_idx].empty())
+                    item.interface_name = rt_health.masque_server_devices[masque_srv_idx];
                 auto port = (masque_srv_idx < rt_health.masque_server_ports.size() && rt_health.masque_server_ports[masque_srv_idx])
                     ? rt_health.masque_server_ports[masque_srv_idx] : s.listen_port;
                 item.detail = std::format("port={}", port);

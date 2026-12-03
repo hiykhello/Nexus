@@ -52,9 +52,9 @@ export namespace packet::tun_network_detail {
                 result.mtu = *value;
                 mtu = true;
             } else if (attribute.type == abi::IFLA_IFALIAS) {
-                auto value = nl::text(attribute, 63);
+                auto value = nl::text(attribute, 255);
                 if (alias || !value) return nl::fail(nl::Error::protocol);
-                std::ranges::copy(*value, result.alias.begin());
+                if (value->size() <= result.alias.size()) std::ranges::copy(*value, result.alias.begin());
                 alias = true;
             } else if (attribute.type == abi::IFLA_AF_SPEC) {
                 if (af || (attribute.flags && attribute.flags != abi::NLA_F_NESTED)) return nl::fail(nl::Error::protocol);

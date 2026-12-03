@@ -318,6 +318,8 @@ namespace cli::masque_enabled {
 
             auto addresses() const noexcept -> std::span<masque::AddressEntry const> { return leased_; }
             auto routes() const noexcept -> std::span<masque::RouteEntry const> { return routes_; }
+            auto device_name() const -> std::string { return {}; }
+            auto set_wake(void(*)(void*) noexcept, void*) noexcept -> void {}
         };
     }
 

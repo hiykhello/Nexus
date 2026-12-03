@@ -370,7 +370,7 @@ namespace dns {
                 if (loaded.has_mtime) file_age_s = loaded.now_ref_s > loaded.mtime_s ? (loaded.now_ref_s - loaded.mtime_s) : 0;
                 for (auto const& e : parse_lease_text_impl(loaded.content, interface_filter, allow_untagged_flat, fallback_scope, now_utc, file_age_s, &saw_matching_lease, &had_transient_error)) {
                     std::uint64_t entry_stamp = e.lease_stamp;
-                    if (!e.lease_unlimited && !e.expire_epoch_seconds && (e.has_explicit_ttl || e.lease_stamp != 0) && has_mtime) entry_stamp = entry_stamp ? ((entry_stamp ^ file_stamp) | 1ull) : file_stamp;
+                    if (!e.lease_unlimited && !e.expire_epoch_seconds && (e.has_explicit_ttl || e.lease_stamp != 0) && loaded.has_mtime) entry_stamp = entry_stamp ? ((entry_stamp ^ file_stamp) | 1ull) : file_stamp;
                     append_unique(out, e.address, e.lease_ttl_seconds, e.scope, e.has_explicit_ttl, entry_stamp, e.expire_epoch_seconds, e.lease_unlimited);
                 }
             };

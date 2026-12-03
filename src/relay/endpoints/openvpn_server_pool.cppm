@@ -208,15 +208,38 @@ export namespace relay::endpoints::ovpn_srv_detail {
                 }
                 if (!picked_v6_id) return std::nullopt;
             }
-            active_peers_.insert(pid);
+            active_peers_.reserve(active_peers_.size() + 1);
             if (lease.v4) {
-                auto u = read_be32(*lease.v4);
-                leased_v4_.insert(u);
-                v4_to_peer_[u] = pid;
+                leased_v4_.reserve(leased_v4_.size() + 1);
+                v4_to_peer_.reserve(v4_to_peer_.size() + 1);
             }
             if (lease.v6 && picked_v6_id) {
-                leased_v6_ids_.insert(*picked_v6_id);
-                v6_to_peer_[*lease.v6] = pid;
+                leased_v6_ids_.reserve(leased_v6_ids_.size() + 1);
+                v6_to_peer_.reserve(v6_to_peer_.size() + 1);
+            }
+            try {
+                active_peers_.insert(pid);
+                if (lease.v4) {
+                    auto u = read_be32(*lease.v4);
+                    leased_v4_.insert(u);
+                    v4_to_peer_[u] = pid;
+                }
+                if (lease.v6 && picked_v6_id) {
+                    leased_v6_ids_.insert(*picked_v6_id);
+                    v6_to_peer_[*lease.v6] = pid;
+                }
+            } catch (...) {
+                active_peers_.erase(pid);
+                if (lease.v4) {
+                    auto u = read_be32(*lease.v4);
+                    leased_v4_.erase(u);
+                    v4_to_peer_.erase(u);
+                }
+                if (lease.v6 && picked_v6_id) {
+                    leased_v6_ids_.erase(*picked_v6_id);
+                    v6_to_peer_.erase(*lease.v6);
+                }
+                throw;
             }
             return lease;
         }

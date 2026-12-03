@@ -71,6 +71,7 @@ export namespace naive {
             canceled_ = true;
             auto state = channel_->response(ticket_);
             if (state && !state->closed && !channel_->failure()) (void)channel_->reset(ticket_);
+            channel_->notify_waiters();
             auto released = channel_->release(ticket_);
             if (released && !*released && retire_fn_) retire_fn_(retire_ctx_, ticket_);
             channel_ = nullptr;
@@ -80,7 +81,7 @@ export namespace naive {
 
         auto cancel() noexcept -> void {
             if (std::exchange(canceled_, true)) return;
-            if (channel_) (void)channel_->reset(ticket_);
+            if (channel_) { (void)channel_->reset(ticket_); channel_->notify_waiters(); }
         }
 
         auto send(std::span<std::uint8_t const> bytes, Deadline deadline = {}) -> capy::task<bool> {

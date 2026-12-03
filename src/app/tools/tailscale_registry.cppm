@@ -274,6 +274,13 @@ export namespace cli::tailscale_endpoint {
             staged_.erase(tx);
         }
 
+        auto unregister_alias(std::string const& tag, std::uint64_t generation, std::uint64_t config_generation) noexcept -> void {
+            if (config_generation == 0) return;
+            std::lock_guard lock(mutex_);
+            auto cit = by_config_gen_.find(ConfigGenKey{tag, config_generation});
+            if (cit != by_config_gen_.end() && cit->second.generation == generation) by_config_gen_.erase(cit);
+        }
+
         auto unregister(std::string const& tag, std::uint64_t generation, std::uint64_t config_generation) noexcept -> void {
             bool changed = false;
             {
@@ -349,27 +356,24 @@ export namespace cli::tailscale_endpoint {
             std::string tag_;
             std::uint64_t generation_ = 0;
             std::uint64_t config_generation_ = 0;
+            bool alias_only_ = false;
             std::shared_ptr<EndpointServices> services_;
         public:
             Registration() = default;
             Registration(EndpointRegistry* reg, std::string tag, std::uint64_t generation,
-                         std::shared_ptr<EndpointServices> svc, std::uint64_t config_generation = 0) noexcept
+                         std::shared_ptr<EndpointServices> svc, std::uint64_t config_generation = 0,
+                         bool alias_only = false) noexcept
                 : registry_(reg), tag_(std::move(tag)), generation_(generation),
-                  config_generation_(config_generation), services_(std::move(svc)) {}
-            Registration(Registration&& other) noexcept
-                : registry_(std::exchange(other.registry_, nullptr)),
-                  tag_(std::move(other.tag_)),
-                  generation_(std::exchange(other.generation_, 0)),
-                  config_generation_(std::exchange(other.config_generation_, 0)),
-                  services_(std::move(other.services_)) {}
-            auto operator=(Registration&& other) noexcept -> Registration& {
-                if (this != &other) {
-                    reset();
-                    registry_ = std::exchange(other.registry_, nullptr);
-                    tag_ = std::move(other.tag_);
-                    generation_ = std::exchange(other.generation_, 0);
-                    config_generation_ = std::exchange(other.config_generation_, 0);
-                    services_ = std::move(other.services_);
+                  config_generation_(config_generation), alias_only_(alias_only), services_(std::move(svc)) {}
+            Registration(Registration&& o) noexcept
+                : registry_(std::exchange(o.registry_, nullptr)), tag_(std::move(o.tag_)),
+                  generation_(std::exchange(o.generation_, 0)), config_generation_(std::exchange(o.config_generation_, 0)),
+                  alias_only_(std::exchange(o.alias_only_, false)), services_(std::move(o.services_)) {}
+            auto operator=(Registration&& o) noexcept -> Registration& {
+                if (this != &o) {
+                    reset(); registry_ = std::exchange(o.registry_, nullptr); tag_ = std::move(o.tag_);
+                    generation_ = std::exchange(o.generation_, 0); config_generation_ = std::exchange(o.config_generation_, 0);
+                    alias_only_ = std::exchange(o.alias_only_, false); services_ = std::move(o.services_);
                 }
                 return *this;
             }
@@ -378,11 +382,11 @@ export namespace cli::tailscale_endpoint {
             ~Registration() { reset(); }
 
             auto reset() noexcept -> void {
-                if (registry_ && generation_ != 0) registry_->unregister(tag_, generation_, config_generation_);
-                registry_ = nullptr;
-                generation_ = 0;
-                config_generation_ = 0;
-                services_.reset();
+                if (registry_ && generation_ != 0) {
+                    if (alias_only_) registry_->unregister_alias(tag_, generation_, config_generation_);
+                    else registry_->unregister(tag_, generation_, config_generation_);
+                }
+                registry_ = nullptr; generation_ = 0; config_generation_ = 0; alias_only_ = false; services_.reset();
             }
             [[nodiscard]] auto generation() const noexcept -> std::uint64_t { return generation_; }
             [[nodiscard]] auto config_generation() const noexcept -> std::uint64_t { return config_generation_; }
@@ -421,6 +425,17 @@ export namespace cli::tailscale_endpoint {
             }
             if (notify) registry_epoch_detail::notify_metadata_change();
             return Registration{this, std::move(tag), gen, std::move(services), config_generation};
+        }
+
+        [[nodiscard]] auto alias_generation(std::string tag, std::uint64_t next_config_generation) -> Registration {
+            if (tag.empty() || next_config_generation == 0 || current_bypass_depth() > 0) return {};
+            std::lock_guard lock(mutex_);
+            auto it = entries_.find(tag);
+            if (it == entries_.end() || !it->second.services) return {};
+            by_config_gen_.insert_or_assign(
+                ConfigGenKey{tag, next_config_generation},
+                WeakSlot{it->second.generation, it->second.services});
+            return Registration{this, std::move(tag), it->second.generation, it->second.services, next_config_generation, true};
         }
 
         [[nodiscard]] auto find_slot(std::string_view tag) const -> std::optional<Slot> {

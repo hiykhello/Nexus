@@ -93,7 +93,7 @@ macOS 存在“开源免签名立即可用”与“正规 Apple 签名深度系�
 
 ## 4. 内核侧最小平台抽象边界（第 98 批后按此接口逐平台填实现）
 
-为让 Windows 与 macOS 均以极小增量接入，在 `src/platform/` 收口为 6 个窄能力模块（全部无虚函数，按构建目标平台选编译单元）：
+为让 Windows 与 macOS 均以极小增量接入，在 `src/base/platform/` 收口为 6 个窄能力模块（全部无虚函数，按构建目标平台选编译单元）：
 
 1. **`platform.socket_options`**：Linux (`SO_MARK`/`SO_BINDTOIFINDEX`) · Windows (`IP_UNICAST_IF`/`IPV6_UNICAST_IF`) · macOS (`IP_BOUND_IF`/`IPV6_BOUND_IF`)；
 2. **`platform.network_state`**：Linux (`netlink`) · Windows (`IP Helper NotifyRouteChange2`) · macOS (`SCDynamicStore` / `PF_ROUTE`)；

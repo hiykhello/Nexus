@@ -66,11 +66,11 @@
 
 ## 3. 自研 TLS 客户端与服务端 mTLS 握手（已落地底座）
 
-自研 `src/tls/` 已完成客户端（TLS 1.3 + 现代 ECDHE/AEAD TLS 1.2）与服务端（纯 TLS 1.3）双向 mTLS 闭环，完整接入 `openvpn-client`、`openvpn-server`、`openconnect` 与通用 TLS 配置：
+自研 `src/net/tls/` 已完成客户端（TLS 1.3 + 现代 ECDHE/AEAD TLS 1.2）与服务端（纯 TLS 1.3）双向 mTLS 闭环，完整接入 `openvpn-client`、`openvpn-server`、`openconnect` 与通用 TLS 配置：
 
-1. **凭据抽象（`src/tls/`）**：提炼共享凭据签名能力提供 `tls::ClientCredential`（支持 ECDSA P-256/P-384、Ed25519、RSA-PSS，析构执行 `crypto::cleanse`）；同步支持 PEM 内联与绝对路径文件加载。
-2. **TLS 1.3 客户端 mTLS**：在 `src/tls/client_flight.*` 与 `client_handshake.*` 中解析服务端 `CertificateRequest`（type `13`），校验签名算法交集，在 `ClientFinished` 前发送客户端 `Certificate`（含 `certificate_request_context`；无匹配时按 RFC 8446 发送空链）与 `CertificateVerify`（`"TLS 1.3, client CertificateVerify"`），更新 transcript。
-3. **TLS 1.2 客户端 mTLS**：在 `src/tls/tls12_client.*` 中处理 `CertificateRequest`，在 `ClientKeyExchange` 后、`ChangeCipherSpec` 前发送客户端 `Certificate` 与 `CertificateVerify`。
+1. **凭据抽象（`src/net/tls/`）**：提炼共享凭据签名能力提供 `tls::ClientCredential`（支持 ECDSA P-256/P-384、Ed25519、RSA-PSS，析构执行 `crypto::cleanse`）；同步支持 PEM 内联与绝对路径文件加载。
+2. **TLS 1.3 客户端 mTLS**：在 `src/net/tls/client_flight.*` 与 `client_handshake.*` 中解析服务端 `CertificateRequest`（type `13`），校验签名算法交集，在 `ClientFinished` 前发送客户端 `Certificate`（含 `certificate_request_context`；无匹配时按 RFC 8446 发送空链）与 `CertificateVerify`（`"TLS 1.3, client CertificateVerify"`），更新 transcript。
+3. **TLS 1.2 客户端 mTLS**：在 `src/net/tls/tls12_client.*` 中处理 `CertificateRequest`，在 `ClientKeyExchange` 后、`ChangeCipherSpec` 前发送客户端 `Certificate` 与 `CertificateVerify`。
 4. **全链路接入**：打通 `tls::ShapedClientProfile` 与各协议 TLS 客户端配置，并对齐 `sing-box` v1.15 的全量证书固定（`certificate-sha256` / `peer-fingerprint`）。
 
 ---
@@ -85,7 +85,7 @@
    - **协议完备度**：补齐 `AES-128-GCM`、`tls-crypt-v2`（`CONTROL_HARD_RESET_CLIENT_V3` + `WKc`）、`auth-token`、`multi-remote`（`servers` + `remote-random`）、`mss-fix`、`pull-filters`、`explicit-exit-notify`、`system` TUN 与用户态双形态；
    - **`.ovpn` 直接导入**：在 `src/app/provider/` 新增 `.ovpn` 解析器（覆盖指令与 `<ca>/<cert>/<key>/<tls-auth>/<tls-crypt>/<tls-crypt-v2>` 内联块），转换为 Nexus `endpoints` KDL；
    - **推送 DNS 接入**：新增 `dns` 服务器类型 `openvpn`（绑定 `endpoint`，显式控制 `accept-default-resolvers` / `accept-search-domain`）。
-2. **服务端端点（`openvpn-server`）**：复用 `src/openvpn/` 控制信道、TLS 服务端握手（支持 `verify-client-certificate: require|optional|none`）、`tls-auth`/`tls-crypt`/`tls-crypt-v2`、`DATA_V2` AEAD、`PUSH_REPLY` 下发与多客户端 IP 租约池，补齐服务端接入闭环。
+2. **服务端端点（`openvpn-server`）**：复用 `src/protocols/vpn/openvpn/` 控制信道、TLS 服务端握手（支持 `verify-client-certificate: require|optional|none`）、`tls-auth`/`tls-crypt`/`tls-crypt-v2`、`DATA_V2` AEAD、`PUSH_REPLY` 下发与多客户端 IP 租约池，补齐服务端接入闭环。
 
 ### 4.2 OpenConnect（`openconnect` + `dns` `openconnect`）
 

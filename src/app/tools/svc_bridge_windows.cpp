@@ -2,6 +2,7 @@ module cli.proxy_services;
 import std;
 import config;
 import logging;
+import logging.cli;
 
 namespace cli {
     auto init_bridge_service(config::BridgeServiceConfig const&, logging::Runtime&)

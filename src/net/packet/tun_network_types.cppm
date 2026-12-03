@@ -33,6 +33,7 @@ export namespace packet {
         std::size_t address_count = 0;
         std::array<TunAddress, 64> routes{};
         std::size_t route_count = 0;
+        bool allow_more_specific_other_iface = false;
         auto operator==(TunNetworkOptions const &) const -> bool = default;
     };
     enum class TunNetworkError { configuration, state, device, netlink, ownership, conflict, readback, entropy };

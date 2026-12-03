@@ -296,11 +296,11 @@ int main() {
         assert(nexus_core_workspace_import_share(ws_json, big_uri.c_str(), nullptr, big_buf.data(), big_buf.size(), &big_len, err_buf, sizeof(err_buf)) == -2);
         assert(big_buf.find("\"ok\":false") != std::string::npos);
 
-        assert(nexus_core_workspace_seal_sync(ws_json, nullptr, "unit", nullptr, nullptr, 0, nullptr, err_buf, sizeof(err_buf)) == -1);
+        assert(nexus_core_workspace_seal_sync(ws_json, nullptr, "unit", nullptr, 0, nullptr, err_buf, sizeof(err_buf)) == -1);
         size_t seal_len = 0;
-        assert(nexus_core_workspace_seal_sync(ws_json, "correct-horse-battery", "unit-box", nullptr, nullptr, 0, &seal_len, err_buf, sizeof(err_buf)) == -4);
+        assert(nexus_core_workspace_seal_sync(ws_json, "correct-horse-battery", "unit-box", nullptr, 0, &seal_len, err_buf, sizeof(err_buf)) == -4);
         std::string seal_buf(seal_len + 1, '\0');
-        assert(nexus_core_workspace_seal_sync(ws_json, "correct-horse-battery", "unit-box", nullptr, seal_buf.data(), seal_buf.size(), &seal_len, err_buf, sizeof(err_buf)) == 0);
+        assert(nexus_core_workspace_seal_sync(ws_json, "correct-horse-battery", "unit-box", seal_buf.data(), seal_buf.size(), &seal_len, err_buf, sizeof(err_buf)) == 0);
         assert(seal_buf.find("\"ok\":true") != std::string::npos && seal_buf.find("nexus-sync-v1") != std::string::npos);
         // Extract unescaped envelope_json from seal result via a simple raw-envelope round-trip check
         auto ek = seal_buf.find("\"envelope_json\":\"");
@@ -311,17 +311,17 @@ int main() {
             else env_json.push_back(seal_buf[i]);
         }
         size_t open_len = 0;
-        assert(nexus_core_workspace_open_sync(env_json.c_str(), "correct-horse-battery", nullptr, nullptr, 0, &open_len, err_buf, sizeof(err_buf)) == -4);
+        assert(nexus_core_workspace_open_sync(env_json.c_str(), "correct-horse-battery", nullptr, 0, &open_len, err_buf, sizeof(err_buf)) == -4);
         std::string open_buf(open_len + 1, '\0');
-        assert(nexus_core_workspace_open_sync(env_json.c_str(), "correct-horse-battery", nullptr, open_buf.data(), open_buf.size(), &open_len, err_buf, sizeof(err_buf)) == 0);
+        assert(nexus_core_workspace_open_sync(env_json.c_str(), "correct-horse-battery", open_buf.data(), open_buf.size(), &open_len, err_buf, sizeof(err_buf)) == 0);
         assert(open_buf.find("\"ok\":true") != std::string::npos && open_buf.find("unit-box") != std::string::npos);
         size_t bad_open_len = 0;
-        assert(nexus_core_workspace_open_sync(env_json.c_str(), "wrong-pass", nullptr, nullptr, 0, &bad_open_len, err_buf, sizeof(err_buf)) == -4);
+        assert(nexus_core_workspace_open_sync(env_json.c_str(), "wrong-pass", nullptr, 0, &bad_open_len, err_buf, sizeof(err_buf)) == -4);
         std::string bad_open_buf(bad_open_len + 1, '\0');
-        assert(nexus_core_workspace_open_sync(env_json.c_str(), "wrong-pass", nullptr, bad_open_buf.data(), bad_open_buf.size(), &bad_open_len, err_buf, sizeof(err_buf)) == -2);
+        assert(nexus_core_workspace_open_sync(env_json.c_str(), "wrong-pass", bad_open_buf.data(), bad_open_buf.size(), &bad_open_len, err_buf, sizeof(err_buf)) == -2);
         assert(bad_open_buf.find("\"ok\":false") != std::string::npos);
 
-        // Managed custom_kdl secret bundling via non-null secrets_dir across seal_sync -> open_sync
+        // Managed custom_kdl secret bundling via non-null secrets_dir across seal_sync_v2 -> open_sync_v2
         {
             auto sec_src = make_temp_dir("nexus-capi-sec-src");
             auto sec_dst = make_temp_dir("nexus-capi-sec-dst");
@@ -335,9 +335,9 @@ int main() {
                 + ca_path.generic_string()
                 + R"json(\" }\nrouting { final \"direct\" }"}]})json";
             size_t s_need = 0;
-            assert(nexus_core_workspace_seal_sync(ws_sec_json.c_str(), "correct-horse-battery", "sec-box", sec_src.string().c_str(), nullptr, 0, &s_need, err_buf, sizeof(err_buf)) == -4);
+            assert(nexus_core_workspace_seal_sync_v2(ws_sec_json.c_str(), "correct-horse-battery", "sec-box", sec_src.string().c_str(), nullptr, 0, &s_need, err_buf, sizeof(err_buf)) == -4);
             std::string s_out(s_need + 1, '\0');
-            assert(nexus_core_workspace_seal_sync(ws_sec_json.c_str(), "correct-horse-battery", "sec-box", sec_src.string().c_str(), s_out.data(), s_out.size(), &s_need, err_buf, sizeof(err_buf)) == 0);
+            assert(nexus_core_workspace_seal_sync_v2(ws_sec_json.c_str(), "correct-horse-battery", "sec-box", sec_src.string().c_str(), s_out.data(), s_out.size(), &s_need, err_buf, sizeof(err_buf)) == 0);
             auto sek = s_out.find("\"envelope_json\":\"");
             assert(sek != std::string::npos);
             std::string s_env;
@@ -346,9 +346,10 @@ int main() {
                 else s_env.push_back(s_out[i]);
             }
             size_t o_need = 0;
-            assert(nexus_core_workspace_open_sync(s_env.c_str(), "correct-horse-battery", sec_dst.string().c_str(), nullptr, 0, &o_need, err_buf, sizeof(err_buf)) == -4);
+            assert(nexus_core_workspace_open_sync_v2(s_env.c_str(), "correct-horse-battery", sec_dst.string().c_str(), nullptr, 0, &o_need, err_buf, sizeof(err_buf)) == -4);
+            assert(!std::filesystem::exists(sec_dst / "capi-secret-ca.pem"));
             std::string o_out(o_need + 1, '\0');
-            assert(nexus_core_workspace_open_sync(s_env.c_str(), "correct-horse-battery", sec_dst.string().c_str(), o_out.data(), o_out.size(), &o_need, err_buf, sizeof(err_buf)) == 0);
+            assert(nexus_core_workspace_open_sync_v2(s_env.c_str(), "correct-horse-battery", sec_dst.string().c_str(), o_out.data(), o_out.size(), &o_need, err_buf, sizeof(err_buf)) == 0);
             assert(o_out.find("\"ok\":true") != std::string::npos && std::filesystem::is_regular_file(sec_dst / "capi-secret-ca.pem"));
             std::error_code ec;
             std::filesystem::remove_all(sec_src, ec);

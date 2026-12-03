@@ -22,6 +22,7 @@ export namespace platform {
         std::uint8_t family = 0;
         std::array<std::uint8_t, 16> address{};
         std::uint16_t port = 0;
+        std::uint32_t scope_id = 0;
     };
 
     struct FastDatagramResult {
@@ -52,6 +53,8 @@ export namespace platform {
 
     // Decode a platform sockaddr_storage buffer into a SocketPeer (rejects nonzero IPv6 scope_id).
     [[nodiscard]] auto decode_sockaddr_peer(void const* addr, std::size_t len) noexcept -> std::optional<SocketPeer>;
+    // Same as decode_sockaddr_peer, preserving nonzero IPv6 scope_id for peer identity and scoped dials.
+    [[nodiscard]] auto decode_sockaddr_peer_scoped(void const* addr, std::size_t len) noexcept -> std::optional<SocketPeer>;
 
     // Linux netfilter SO_ORIGINAL_DST lookup (std::nullopt on non-Linux/Windows).
     [[nodiscard]] auto query_original_dst(std::uintptr_t handle, bool ipv6,

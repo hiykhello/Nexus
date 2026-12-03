@@ -3,6 +3,8 @@ module;
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstring>
+#include <fcntl.h>
+#include <ifaddrs.h>
 #include <net/if.h>
 #include <net/if_dl.h>
 #include <net/route.h>
@@ -127,7 +129,65 @@ namespace packet {
             return {};
         }
 
-        auto query_default_gateway(int rtm_fd, std::uint8_t family, unsigned int tun_ifindex, int seq) noexcept -> GatewayAddr {
+        auto set_cloexec(int fd) noexcept -> bool {
+            if (fd < 0) return false;
+            int const fl = ::fcntl(fd, F_GETFD, 0);
+            return fl >= 0 && ::fcntl(fd, F_SETFD, fl | FD_CLOEXEC) == 0;
+        }
+
+        auto open_cloexec_socket(int domain, int type, int proto) noexcept -> int {
+            int const fd = ::socket(domain, type, proto);
+            if (fd < 0) return -1;
+            if (!set_cloexec(fd)) { ::close(fd); return -1; }
+            return fd;
+        }
+
+        auto validate_cidr(TunCidr const& c, bool allow_zero) noexcept -> bool {
+            if (c.family == 4) return c.prefix <= 32u && (allow_zero || c.prefix > 0u);
+            if (c.family == 6) return c.prefix <= 128u && (allow_zero || c.prefix > 0u);
+            return false;
+        }
+
+        auto sa_equal(sockaddr const* a, sockaddr const* b, std::uint8_t fam) noexcept -> bool {
+            if (!a || !b || a->sa_family != b->sa_family) return false;
+            if (fam == 4) {
+                sockaddr_in ia{}, ib{};
+                std::memcpy(&ia, a, sizeof(ia)); std::memcpy(&ib, b, sizeof(ib));
+                return std::memcmp(&ia.sin_addr, &ib.sin_addr, 4) == 0;
+            }
+            sockaddr_in6 ia{}, ib{};
+            std::memcpy(&ia, a, sizeof(ia)); std::memcpy(&ib, b, sizeof(ib));
+            return std::memcmp(&ia.sin6_addr, &ib.sin6_addr, 16) == 0;
+        }
+
+        auto has_matching_ifaddr(std::string_view ifname, TunCidr const& addr) noexcept -> bool {
+            ifaddrs* list = nullptr;
+            if (::getifaddrs(&list) != 0 || !list) return false;
+            struct FreeIf { ifaddrs* p; ~FreeIf() { ::freeifaddrs(p); } } guard{list};
+            for (ifaddrs* it = list; it != nullptr; it = it->ifa_next) {
+                if (!it->ifa_name || !it->ifa_addr || ifname != it->ifa_name) continue;
+                if (addr.family == 4 && it->ifa_addr->sa_family == AF_INET) {
+                    sockaddr_in target{}, mask{};
+                    target.sin_family = AF_INET;
+                    std::memcpy(&target.sin_addr, addr.address.data(), 4);
+                    mask_from_prefix(addr.prefix, mask);
+                    if (sa_equal(it->ifa_addr, reinterpret_cast<sockaddr*>(&target), 4) &&
+                        it->ifa_netmask && sa_equal(it->ifa_netmask, reinterpret_cast<sockaddr*>(&mask), 4))
+                        return true;
+                } else if (addr.family == 6 && it->ifa_addr->sa_family == AF_INET6) {
+                    sockaddr_in6 target{}, mask{};
+                    target.sin6_family = AF_INET6;
+                    std::memcpy(&target.sin6_addr, addr.address.data(), 16);
+                    mask_from_prefix6(addr.prefix, mask);
+                    if (sa_equal(it->ifa_addr, reinterpret_cast<sockaddr*>(&target), 6) &&
+                        it->ifa_netmask && sa_equal(it->ifa_netmask, reinterpret_cast<sockaddr*>(&mask), 6))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        auto query_route_for(int rtm_fd, TunCidr const& dst, unsigned int* out_ifindex, int seq) noexcept -> GatewayAddr {
             std::array<std::uint8_t, 512> req{};
             rt_msghdr hdr{};
             pid_t const pid = ::getpid();
@@ -138,14 +198,18 @@ namespace packet {
             hdr.rtm_pid = pid;
             hdr.rtm_addrs = RTA_DST | RTA_NETMASK;
             std::size_t off = sizeof(rt_msghdr);
-            if (family == 4) {
-                sockaddr_in z{};
-                z.sin_len = sizeof(z); z.sin_family = AF_INET;
-                if (!append_sa(req, off, &z, sizeof(z)) || !append_sa(req, off, &z, sizeof(z))) return {};
+            if (dst.family == 4) {
+                sockaddr_in d{}, m{};
+                d.sin_len = sizeof(d); d.sin_family = AF_INET;
+                std::memcpy(&d.sin_addr, dst.address.data(), 4);
+                mask_from_prefix(dst.prefix, m);
+                if (!append_sa(req, off, &d, sizeof(d)) || !append_sa(req, off, &m, sizeof(m))) return {};
             } else {
-                sockaddr_in6 z{};
-                z.sin6_len = sizeof(z); z.sin6_family = AF_INET6;
-                if (!append_sa(req, off, &z, sizeof(z)) || !append_sa(req, off, &z, sizeof(z))) return {};
+                sockaddr_in6 d{}, m{};
+                d.sin6_len = sizeof(d); d.sin6_family = AF_INET6;
+                std::memcpy(&d.sin6_addr, dst.address.data(), 16);
+                mask_from_prefix6(dst.prefix, m);
+                if (!append_sa(req, off, &d, sizeof(d)) || !append_sa(req, off, &m, sizeof(m))) return {};
             }
             hdr.rtm_msglen = static_cast<u_short>(off);
             std::memcpy(req.data(), &hdr, sizeof(hdr));
@@ -159,16 +223,15 @@ namespace packet {
                 rt_msghdr rh{};
                 std::memcpy(&rh, rep.data(), sizeof(rh));
                 if (rh.rtm_type != RTM_GET || rh.rtm_pid != pid || rh.rtm_seq != seq) continue;
-                if (rh.rtm_errno != 0 || rh.rtm_index == tun_ifindex) return {};
-                std::size_t pos = sizeof(rt_msghdr);
-                std::size_t end = std::min<std::size_t>(static_cast<std::size_t>(n), rh.rtm_msglen);
+                if (rh.rtm_errno != 0) return {};
+                if (out_ifindex) *out_ifindex = rh.rtm_index;
+                std::size_t pos = sizeof(rt_msghdr), end = std::min<std::size_t>(static_cast<std::size_t>(n), rh.rtm_msglen);
                 for (int bit = 1; bit <= RTA_NETMASK && pos < end; bit <<= 1) {
                     if (!(rh.rtm_addrs & bit)) continue;
                     sockaddr sa{};
                     if (end - pos < sizeof(sa.sa_len) + sizeof(sa.sa_family)) break;
                     std::memcpy(&sa, rep.data() + pos, std::min<std::size_t>(sizeof(sa), end - pos));
-                    std::size_t salen = sa.sa_len;
-                    std::size_t step = roundup_sa(salen);
+                    std::size_t salen = sa.sa_len, step = roundup_sa(salen);
                     if (bit == RTA_GATEWAY && salen > 0 && salen <= sizeof(sockaddr_storage) && pos + salen <= end) {
                         GatewayAddr gw{};
                         std::memcpy(&gw.ss, rep.data() + pos, salen);
@@ -184,6 +247,30 @@ namespace packet {
             }
             return {};
         }
+
+        auto route_matches(int rtm_fd, TunCidr const& dst, GatewayAddr const& gw, unsigned int tun_ifindex, int& seq) noexcept -> bool {
+            unsigned int got_idx = 0;
+            TunCidr probe = dst;
+            auto got = query_route_for(rtm_fd, probe, &got_idx, seq++);
+            if (!got.valid) return false;
+            if ((gw.flags & RTF_GATEWAY) == 0) return got_idx == tun_ifindex;
+            return got.len == gw.len && std::memcmp(&got.ss, &gw.ss, gw.len) == 0;
+        }
+
+        auto query_default_gateway(int rtm_fd, std::uint8_t family, unsigned int tun_ifindex, int seq) noexcept -> GatewayAddr {
+            TunCidr zero{.family = family, .prefix = 0};
+            unsigned int idx = 0;
+            auto gw = query_route_for(rtm_fd, zero, &idx, seq);
+            if (!gw.valid || idx == tun_ifindex) return {};
+            return gw;
+        }
+
+        auto resolve_egress_gateway(int rtm_fd, TunCidr const& exc, unsigned int tun_ifindex, int& seq) noexcept -> GatewayAddr {
+            unsigned int idx = 0;
+            auto specific = query_route_for(rtm_fd, exc, &idx, seq++);
+            if (specific.valid && idx != 0 && idx != tun_ifindex) return specific;
+            return query_default_gateway(rtm_fd, exc.family, tun_ifindex, seq++);
+        }
     }
 
     struct DarwinTunNetwork::Impl {
@@ -192,19 +279,29 @@ namespace packet {
         std::vector<TunCidr> installed_v4;
         std::vector<TunCidr> installed_v6;
         std::vector<RouteRecord> installed_routes;
+        bool has_saved_mtu = false;
+        int saved_mtu = 0;
+        bool has_saved_flags = false;
+        short saved_flags = 0;
         bool active = false;
     };
 
     DarwinTunNetwork::DarwinTunNetwork() : impl_(std::make_unique<Impl>()) {}
     DarwinTunNetwork::~DarwinTunNetwork() { stop(); }
     DarwinTunNetwork::DarwinTunNetwork(DarwinTunNetwork&&) noexcept = default;
-    auto DarwinTunNetwork::operator=(DarwinTunNetwork&&) noexcept -> DarwinTunNetwork& = default;
+    auto DarwinTunNetwork::operator=(DarwinTunNetwork&& other) noexcept -> DarwinTunNetwork& {
+        if (this != &other) { stop(); impl_ = std::move(other.impl_); }
+        return *this;
+    }
 
     auto DarwinTunNetwork::start(std::string_view ifname, TunRoutePlan const& plan)
         -> std::expected<void, std::error_code> {
         stop();
-        if (ifname.empty() || ifname.size() >= IFNAMSIZ)
+        if (ifname.empty() || ifname.size() >= IFNAMSIZ || plan.mtu < 68 || plan.mtu > 65535)
             return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+        for (auto const& a : plan.addresses) if (!validate_cidr(a, false)) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+        for (auto const& r : plan.routes) if (!validate_cidr(r, true)) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+        for (auto const& e : plan.excludes) if (!validate_cidr(e, true)) return std::unexpected(std::make_error_code(std::errc::invalid_argument));
         if (!impl_) impl_ = std::make_unique<Impl>();
         impl_->ifname = std::string(ifname);
         impl_->ifindex = ::if_nametoindex(impl_->ifname.c_str());
@@ -212,25 +309,31 @@ namespace packet {
 
         int rtm = -1;
         if (!plan.routes.empty()) {
-            rtm = ::socket(PF_ROUTE, SOCK_RAW, 0);
+            rtm = open_cloexec_socket(PF_ROUTE, SOCK_RAW, 0);
             if (rtm < 0) return std::unexpected(std::error_code{errno, std::generic_category()});
         }
         struct FdGuard { int fd; ~FdGuard() { if (fd >= 0) ::close(fd); } } gr{rtm};
         int seq = 1;
-        std::optional<GatewayAddr> gw4, gw6;
+        auto req_excludes = required_tun_excludes(plan);
+        impl_->installed_v4.reserve(plan.addresses.size());
+        impl_->installed_v6.reserve(plan.addresses.size());
+        impl_->installed_routes.reserve(req_excludes.size() + plan.routes.size());
         auto resolve_exclude = [&](TunCidr const& exc) -> std::expected<GatewayAddr, std::error_code> {
-            auto& cached = exc.family == 4 ? gw4 : gw6;
-            if (!cached) cached = query_default_gateway(rtm, exc.family, impl_->ifindex, seq++);
-            if (!cached->valid) return std::unexpected(std::make_error_code(std::errc::network_unreachable));
-            return *cached;
+            auto gw = resolve_egress_gateway(rtm, exc, impl_->ifindex, seq);
+            if (!gw.valid) return std::unexpected(std::make_error_code(std::errc::network_unreachable));
+            return gw;
         };
         auto configure_interface = [&]() -> std::error_code {
-            int s4 = ::socket(AF_INET, SOCK_DGRAM, 0);
+            int s4 = open_cloexec_socket(AF_INET, SOCK_DGRAM, 0);
             if (s4 < 0) return {errno, std::generic_category()};
             FdGuard g4{s4};
 
             ifreq mtu_req{};
             std::strncpy(mtu_req.ifr_name, impl_->ifname.c_str(), IFNAMSIZ - 1);
+            if (::ioctl(s4, SIOCGIFMTU, &mtu_req) == 0) {
+                impl_->saved_mtu = mtu_req.ifr_mtu;
+                impl_->has_saved_mtu = true;
+            }
             mtu_req.ifr_mtu = static_cast<int>(plan.mtu);
             if (::ioctl(s4, SIOCSIFMTU, &mtu_req) < 0) return {errno, std::generic_category()};
 
@@ -240,21 +343,21 @@ namespace packet {
                 if (addr.family == 4) {
                     ifaliasreq a4{};
                     std::strncpy(a4.ifra_name, impl_->ifname.c_str(), IFNAMSIZ - 1);
-                    auto* sin = reinterpret_cast<sockaddr_in*>(&a4.ifra_addr);
-                    sin->sin_len = sizeof(sockaddr_in); sin->sin_family = AF_INET;
-                    std::memcpy(&sin->sin_addr, addr.address.data(), 4);
-                    auto* dst = reinterpret_cast<sockaddr_in*>(&a4.ifra_dstaddr);
-                    *dst = *sin;
-                    mask_from_prefix(addr.prefix, *reinterpret_cast<sockaddr_in*>(&a4.ifra_mask));
+                    sockaddr_in sin{}, mask{};
+                    sin.sin_len = sizeof(sin); sin.sin_family = AF_INET;
+                    std::memcpy(&sin.sin_addr, addr.address.data(), 4);
+                    mask_from_prefix(addr.prefix, mask);
+                    std::memcpy(&a4.ifra_addr, &sin, sizeof(sin));
+                    std::memcpy(&a4.ifra_dstaddr, &sin, sizeof(sin));
+                    std::memcpy(&a4.ifra_mask, &mask, sizeof(mask));
                     if (::ioctl(s4, SIOCAIFADDR, &a4) < 0) {
-                        if (errno != EEXIST) return {errno, std::generic_category()};
-                    } else {
-                        impl_->installed_v4.push_back(addr);
-                    }
+                        if (errno != EEXIST || !has_matching_ifaddr(impl_->ifname, addr))
+                            return {errno ? errno : EEXIST, std::generic_category()};
+                    } else impl_->installed_v4.push_back(addr);
                 }
             }
             if (has_v6_addr) {
-                int s6 = ::socket(AF_INET6, SOCK_DGRAM, 0);
+                int s6 = open_cloexec_socket(AF_INET6, SOCK_DGRAM, 0);
                 if (s6 < 0) return {errno, std::generic_category()};
                 FdGuard g6{s6};
                 for (auto const& addr : plan.addresses) {
@@ -267,31 +370,31 @@ namespace packet {
                     a6.ifra_lifetime.ia6t_vltime = ND6_INFINITE_LIFETIME;
                     a6.ifra_lifetime.ia6t_pltime = ND6_INFINITE_LIFETIME;
                     if (::ioctl(s6, SIOCAIFADDR_IN6, &a6) < 0) {
-                        if (errno != EEXIST) return {errno, std::generic_category()};
-                    } else {
-                        impl_->installed_v6.push_back(addr);
-                    }
+                        if (errno != EEXIST || !has_matching_ifaddr(impl_->ifname, addr))
+                            return {errno ? errno : EEXIST, std::generic_category()};
+                    } else impl_->installed_v6.push_back(addr);
                 }
             }
             ifreq flags_req{};
             std::strncpy(flags_req.ifr_name, impl_->ifname.c_str(), IFNAMSIZ - 1);
-            if (::ioctl(s4, SIOCGIFFLAGS, &flags_req) == 0) {
-                flags_req.ifr_flags |= IFF_UP | IFF_RUNNING;
-                (void)::ioctl(s4, SIOCSIFFLAGS, &flags_req);
-            }
+            if (::ioctl(s4, SIOCGIFFLAGS, &flags_req) < 0) return {errno, std::generic_category()};
+            impl_->saved_flags = flags_req.ifr_flags;
+            impl_->has_saved_flags = true;
+            flags_req.ifr_flags |= IFF_UP | IFF_RUNNING;
+            if (::ioctl(s4, SIOCSIFFLAGS, &flags_req) < 0) return {errno, std::generic_category()};
             return {};
         };
         auto install_exclude = [&](TunCidr const& exc, GatewayAddr const& gw) -> std::error_code {
             auto err = route_msg(rtm, RTM_ADD, exc, gw, seq++);
             if (!err) impl_->installed_routes.push_back({exc, gw});
-            else if (err != std::errc::file_exists) return err;
+            else if (err != std::errc::file_exists || !route_matches(rtm, exc, gw, impl_->ifindex, seq)) return err;
             return {};
         };
         auto tun_gw = make_iface_gateway(impl_->ifindex);
         auto install_capture = [&](TunCidr const& rt) -> std::error_code {
             auto err = route_msg(rtm, RTM_ADD, rt, tun_gw, seq++);
             if (!err) impl_->installed_routes.push_back({rt, tun_gw});
-            else if (err != std::errc::file_exists) return err;
+            else if (err != std::errc::file_exists || !route_matches(rtm, rt, tun_gw, impl_->ifindex, seq)) return err;
             return {};
         };
         auto applied = apply_tun_route_plan(
@@ -304,58 +407,79 @@ namespace packet {
     auto DarwinTunNetwork::stop() noexcept -> void {
         if (!impl_) return;
         if (!impl_->installed_routes.empty()) {
-            if (int rtm = ::socket(PF_ROUTE, SOCK_RAW, 0); rtm >= 0) {
+            if (int rtm = open_cloexec_socket(PF_ROUTE, SOCK_RAW, 0); rtm >= 0) {
                 int seq = 100;
-                for (auto it = impl_->installed_routes.rbegin(); it != impl_->installed_routes.rend(); ++it)
-                    (void)route_msg(rtm, RTM_DELETE, it->dst, it->gw, seq++);
+                for (auto it = impl_->installed_routes.end(); it != impl_->installed_routes.begin();) {
+                    --it;
+                    if (!route_msg(rtm, RTM_DELETE, it->dst, it->gw, seq++))
+                        it = impl_->installed_routes.erase(it);
+                }
                 ::close(rtm);
             }
-            impl_->installed_routes.clear();
         }
         if (!impl_->installed_v6.empty()) {
-            if (int s6 = ::socket(AF_INET6, SOCK_DGRAM, 0); s6 >= 0) {
-                for (auto const& addr : impl_->installed_v6) {
+            if (int s6 = open_cloexec_socket(AF_INET6, SOCK_DGRAM, 0); s6 >= 0) {
+                for (auto it = impl_->installed_v6.begin(); it != impl_->installed_v6.end();) {
                     in6_ifreq a6{};
                     std::strncpy(a6.ifr_name, impl_->ifname.c_str(), IFNAMSIZ - 1);
                     a6.ifr_addr.sin6_len = sizeof(sockaddr_in6); a6.ifr_addr.sin6_family = AF_INET6;
-                    std::memcpy(&a6.ifr_addr.sin6_addr, addr.address.data(), 16);
-                    (void)::ioctl(s6, SIOCDIFADDR_IN6, &a6);
+                    std::memcpy(&a6.ifr_addr.sin6_addr, it->address.data(), 16);
+                    if (::ioctl(s6, SIOCDIFADDR_IN6, &a6) == 0 || errno == EADDRNOTAVAIL || errno == ENXIO)
+                        it = impl_->installed_v6.erase(it);
+                    else ++it;
                 }
                 ::close(s6);
             }
-            impl_->installed_v6.clear();
         }
-        if (!impl_->installed_v4.empty()) {
-            if (int s4 = ::socket(AF_INET, SOCK_DGRAM, 0); s4 >= 0) {
-                for (auto const& addr : impl_->installed_v4) {
+        if (!impl_->installed_v4.empty() || impl_->has_saved_mtu || impl_->has_saved_flags) {
+            if (int s4 = open_cloexec_socket(AF_INET, SOCK_DGRAM, 0); s4 >= 0) {
+                for (auto it = impl_->installed_v4.begin(); it != impl_->installed_v4.end();) {
                     ifreq a4{};
                     std::strncpy(a4.ifr_name, impl_->ifname.c_str(), IFNAMSIZ - 1);
-                    auto* sin = reinterpret_cast<sockaddr_in*>(&a4.ifr_addr);
-                    sin->sin_len = sizeof(sockaddr_in); sin->sin_family = AF_INET;
-                    std::memcpy(&sin->sin_addr, addr.address.data(), 4);
-                    (void)::ioctl(s4, SIOCDIFADDR, &a4);
+                    sockaddr_in sin{};
+                    sin.sin_len = sizeof(sin); sin.sin_family = AF_INET;
+                    std::memcpy(&sin.sin_addr, it->address.data(), 4);
+                    std::memcpy(&a4.ifr_addr, &sin, sizeof(sin));
+                    if (::ioctl(s4, SIOCDIFADDR, &a4) == 0 || errno == EADDRNOTAVAIL || errno == ENXIO)
+                        it = impl_->installed_v4.erase(it);
+                    else ++it;
+                }
+                if (impl_->has_saved_mtu) {
+                    ifreq mtu_req{};
+                    std::strncpy(mtu_req.ifr_name, impl_->ifname.c_str(), IFNAMSIZ - 1);
+                    mtu_req.ifr_mtu = impl_->saved_mtu;
+                    (void)::ioctl(s4, SIOCSIFMTU, &mtu_req);
+                    impl_->has_saved_mtu = false;
+                }
+                if (impl_->has_saved_flags) {
+                    ifreq flags_req{};
+                    std::strncpy(flags_req.ifr_name, impl_->ifname.c_str(), IFNAMSIZ - 1);
+                    flags_req.ifr_flags = impl_->saved_flags;
+                    (void)::ioctl(s4, SIOCSIFFLAGS, &flags_req);
+                    impl_->has_saved_flags = false;
                 }
                 ::close(s4);
             }
-            impl_->installed_v4.clear();
         }
         impl_->active = false;
     }
 
-    auto DarwinTunNetwork::active() const noexcept -> bool {
-        return impl_ && impl_->active;
+    auto DarwinTunNetwork::active() const noexcept -> bool { return impl_ && impl_->active; }
+    auto DarwinTunNetwork::drained() const noexcept -> bool {
+        return !impl_ || (impl_->installed_routes.empty() && impl_->installed_v6.empty() && impl_->installed_v4.empty());
     }
 #else
     struct DarwinTunNetwork::Impl { bool active = false; };
     DarwinTunNetwork::DarwinTunNetwork() : impl_(std::make_unique<Impl>()) {}
     DarwinTunNetwork::~DarwinTunNetwork() = default;
     DarwinTunNetwork::DarwinTunNetwork(DarwinTunNetwork&&) noexcept = default;
-    auto DarwinTunNetwork::operator=(DarwinTunNetwork&&) noexcept -> DarwinTunNetwork& = default;
+    auto DarwinTunNetwork::operator=(DarwinTunNetwork&& other) noexcept -> DarwinTunNetwork& = default;
     auto DarwinTunNetwork::start(std::string_view, TunRoutePlan const&)
         -> std::expected<void, std::error_code> {
         return std::unexpected(std::make_error_code(std::errc::operation_not_supported));
     }
     auto DarwinTunNetwork::stop() noexcept -> void { if (impl_) impl_->active = false; }
     auto DarwinTunNetwork::active() const noexcept -> bool { return impl_ && impl_->active; }
+    auto DarwinTunNetwork::drained() const noexcept -> bool { return true; }
 #endif
 }

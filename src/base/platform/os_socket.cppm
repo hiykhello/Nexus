@@ -37,8 +37,9 @@ export namespace platform {
     [[nodiscard]] auto resolve_socket_endpoints(std::string_view host, std::uint16_t port, bool datagram)
         -> std::vector<SocketPeer>;
     [[nodiscard]] auto open_udp_probe_socket(std::uint8_t family, bool nonblocking = false) noexcept -> OwnedSocket;
+    [[nodiscard]] auto connect_udp_socket_peer(std::uintptr_t handle, SocketPeer const& dst) noexcept -> bool;
     [[nodiscard]] auto tcp_connect_timed(std::string_view host, std::uint16_t port, std::uint32_t timeout_ms,
-        SocketPeer* connected_peer = nullptr) -> std::expected<OwnedSocket, std::string>;
+        SocketPeer* connected_peer = nullptr, double* connect_ms = nullptr) -> std::expected<OwnedSocket, std::string>;
     [[nodiscard]] auto wait_socket_ready(std::uintptr_t handle, bool for_write, std::uint32_t timeout_ms) noexcept -> bool;
     [[nodiscard]] auto tcp_write_all_timed(std::uintptr_t handle, std::span<std::uint8_t const> data,
         std::uint32_t timeout_ms) noexcept -> bool;
@@ -48,4 +49,6 @@ export namespace platform {
         std::span<std::uint8_t const> payload) noexcept -> bool;
     [[nodiscard]] auto socket_recvfrom_bytes(std::uintptr_t handle, std::span<std::uint8_t> buf) noexcept
         -> std::ptrdiff_t;
+    [[nodiscard]] auto socket_recvfrom_peer(std::uintptr_t handle, std::span<std::uint8_t> buf,
+        SocketPeer* src = nullptr) noexcept -> std::ptrdiff_t;
 }

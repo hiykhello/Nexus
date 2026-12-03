@@ -459,7 +459,7 @@ namespace cli {
                 context_->restart(); (void)context_->run();
             }
 #ifdef NEXUS_ENABLE_FAKEIP
-            if (program_ && program_->fakeip) program_->fakeip->stop_store();
+            if (program_ && program_->fakeip && (tcp_ || udp_)) program_->fakeip->flush_store();
 #endif
             tcp_.reset(); udp_.reset(); routes_.reset(); context_.reset(); resolver_view_.reset();
             program_.reset();

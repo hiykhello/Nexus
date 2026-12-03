@@ -16,6 +16,7 @@ export namespace cli::tun_enabled {
         auto start(relay::Server&) -> std::expected<std::string, std::string>;
         auto start(std::shared_ptr<relay::Server>) -> std::expected<std::string, std::string>;
         auto healthy() const noexcept -> bool;
+        [[nodiscard]] auto device_name() const -> std::string;
         auto failure() const -> std::optional<std::string>;
         auto stop() noexcept -> void;
     };

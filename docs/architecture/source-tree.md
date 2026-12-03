@@ -69,7 +69,7 @@ Nexus/
 
 ## 三、模块解耦与跨平台约束
 
-1. **严格单向依赖 DAG**：`base/*` → `net/*` → `protocols/*` → `relay` → `app/*`；下层绝不反向包含或导入上层。
+1. **严格单向依赖 DAG**：`base/*` → `net/*` → `protocols/*` → `relay` → `app/*`；下层绝不反向包含或导入上层（注：`src/net/rules/mcpp.toml` 中 `policy` 包目前过渡性共同编译配置与订阅/OVPN 解析实现单元，与总清单严格锁定校验保持一致）。
 2. **禁止 `nexus.`/`thirdparty.` 历史模块前缀与内部直含**：所有包间交互通过 `mcpp.toml` 声明的命名模块接口完成，禁止相对路径跨包直采实现源码。
 3. **跨平台文件分拆（零业务层 `#ifdef _WIN32`）**：OS 差异统一通过 `[target.'cfg(...)'.build]` 在对应 `mcpp.toml` 中按 `*_linux.cpp` / `*_darwin.cpp` / `*_windows.cpp` / `*_posix.cpp` / `*_stub.cpp` 分拆编译；业务逻辑与协议代码只调用窄平台/TUN 模块接口，禁止散落条件宏或原语头文件。
 4. **构建与行数门禁**：任何源文件严格遵守 `./scripts/check-source-lines.sh`（硬上限 `500` 行）；所有 `mcpp.toml` 路径与构建锁定由静态校验、`mcpp --locked` 与 `tests/mcpp_sidecar_isolation.py` 守卫。

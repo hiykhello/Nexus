@@ -347,9 +347,9 @@ namespace wireguard {
                 }
                 if (auto created = create_endpoint_for(*slot); !created) return std::unexpected(created.error());
                 slot->state = PeerActivationState::waking;
+                slot->last_activity = now;
                 ++stats_.wakes;
             }
-            slot->last_activity = now;
             auto res = slot->endpoint->receive_selected(std::move(*rec->selected), keys_.view(), now, routes_.view(ih));
             sync_registry(*slot);
             if (!res) return false;
@@ -370,9 +370,9 @@ namespace wireguard {
         if (res->key_confirmed || !res->packet.empty() || res->keepalive ||
             slot->endpoint->status().current.has_value()) {
             slot->state = PeerActivationState::active;
-            slot->last_activity = now;
         }
         if (!res->packet.empty()) {
+            slot->last_activity = now;
             if (rx_queue_.size() < max_rx_queue) {
                 rx_queue_.push_back({slot->handle, std::move(res->packet)});
                 ++stats_.rx_packets;

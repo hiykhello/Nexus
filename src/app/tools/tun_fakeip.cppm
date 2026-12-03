@@ -104,6 +104,8 @@ export namespace cli::tun_enabled {
                 flow->target = *target;
                 auto sent = flow->socket.send(*target, payload);
                 if (sent && bridge.complete(id, token, true, now_ms())) {
+                    flow->session.relaying = true;
+                    flow->session.touched = Clock::now();
                     host.events.watch_udp(flow->socket.native_handles(), {flow->alias.family == 6, true, id});
                     flow->session.count_traffic(true, payload.size());
                     co_return;
@@ -132,7 +134,10 @@ export namespace cli::tun_enabled {
                 if (same_route && (flow.session.ingress == ingress || !flow.target.port)) {
                     auto sent = flow.target.port && flow.alias == alias && flow.socket.send(flow.target, payload);
                     if (sent) host.events.watch_udp(flow.socket.native_handles(), {flow.alias.family == 6, true, id});
-                    if (bridge.complete(id, token, sent, now_ms()) && sent) flow.session.count_traffic(true, payload.size());
+                    if (bridge.complete(id, token, sent, now_ms()) && sent) {
+                        flow.session.touched = Clock::now();
+                        flow.session.count_traffic(true, payload.size());
+                    }
                     return;
                 }
                 host.events.unwatch_udp(flow.socket.native_handles());
@@ -183,7 +188,10 @@ export namespace cli::tun_enabled {
                         return bridge.reply(id, source, payload, now);
                     } else return bridge.reply(id, udp::Endpoint6{flow.alias.address, flow.alias.port}, payload, now);
                 }();
-                if (wire && host.queue_udp_reply(std::move(*wire))) flow.session.count_traffic(false, payload.size());
+                if (wire && host.queue_udp_reply(std::move(*wire))) {
+                    flow.session.touched = Clock::now();
+                    flow.session.count_traffic(false, payload.size());
+                }
             }
             return progress;
         }

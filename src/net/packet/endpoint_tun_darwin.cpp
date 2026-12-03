@@ -105,6 +105,7 @@ namespace packet::endpoint_tun_detail {
             auto native_fd() const noexcept -> int override { return tun_.native_handle(); }
             auto device_name() const noexcept -> std::string_view override { return dev_name_; }
             auto healthy() const noexcept -> bool override { return !failed_ && !closed_.load(std::memory_order_acquire); }
+            auto drained() const noexcept -> bool override { return network_.drained(); }
 
             auto close() noexcept -> void override {
                 if (closed_.exchange(true, std::memory_order_acq_rel)) return;

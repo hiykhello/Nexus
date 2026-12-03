@@ -27,7 +27,7 @@ rule type="and" {
 
 ### 谓词语义与硬性上限
 
-- **容量限额**（见 `src/rules/rules.cppm`）：单文件输入/输出上限 **256 MiB**，单集合最多 **4,000,000** 条规则节点，最大嵌套深度 **32** 层，单个 BEVE 字符串上限 **255** 字节。未知版本、未知节点/类型、重复 BEVE 键或缺失字段均直接拒绝。
+- **容量限额**（见 `src/net/rules/rules.cppm`）：单文件输入/输出上限 **256 MiB**，单集合最多 **4,000,000** 条规则节点，最大嵌套深度 **32** 层，单个 BEVE 字符串上限 **255** 字节。未知版本、未知节点/类型、重复 BEVE 键或缺失字段均直接拒绝。
 - **三态顺序求值**：顶层规则按序求值（任一命中即匹配该规则集）。缺失上下文字段为 `unknown`：`AND(false, unknown) = false`、`OR(true, unknown) = true`、`NOT(unknown) = unknown`；仅最终结果为 `true` 时命中。
 - **域名与 IP 谓词**：
   - `domain`、`domain-suffix`（标签边界匹配，忽略 ASCII 大小写，不做隐式 IDNA 转换）、`domain-keyword`（不区分大小写子串，上限 253B）、`domain-wildcard`（`*.example.com` 严格匹配单级子域）、`domain-regex`（加载期线性时间有限自动机编译，单模式上限 255B / 16 组 / 192 状态，禁止回溯特性）。

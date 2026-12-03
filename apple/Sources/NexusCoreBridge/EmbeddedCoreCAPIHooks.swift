@@ -232,15 +232,15 @@ public extension EmbeddedCoreHooks {
                 }
             },
             sealSync: { wsJSON, passphrase, deviceLabel, secretsDir in
-                guard let sym = symbolResolver("nexus_core_workspace_seal_sync") else {
-                    return (-1, "", "Embedded symbol unavailable: nexus_core_workspace_seal_sync")
+                guard let sym = symbolResolver("nexus_core_workspace_seal_sync_v2") else {
+                    return (-1, "", "Embedded symbol unavailable: nexus_core_workspace_seal_sync_v2")
                 }
                 let fn = unsafeBitCast(sym, to: FourStrSizedFn.self)
                 return wsJSON.withCString { wsPtr in
                     passphrase.withCString { passPtr in
                         deviceLabel.withCString { lblPtr in
                             secretsDir.withCString { secPtr in
-                                Self.callSizedCAPI(symbolName: "nexus_core_workspace_seal_sync") { outB, outC, outL, errB, errC in
+                                Self.callSizedCAPI(symbolName: "nexus_core_workspace_seal_sync_v2") { outB, outC, outL, errB, errC in
                                     fn(wsPtr, passPtr, lblPtr, secPtr, outB, outC, outL, errB, errC)
                                 }
                             }
@@ -249,14 +249,14 @@ public extension EmbeddedCoreHooks {
                 }
             },
             openSync: { envJSON, passphrase, secretsDir in
-                guard let sym = symbolResolver("nexus_core_workspace_open_sync") else {
-                    return (-1, "", "Embedded symbol unavailable: nexus_core_workspace_open_sync")
+                guard let sym = symbolResolver("nexus_core_workspace_open_sync_v2") else {
+                    return (-1, "", "Embedded symbol unavailable: nexus_core_workspace_open_sync_v2")
                 }
                 let fn = unsafeBitCast(sym, to: ThreeStrSizedFn.self)
                 return envJSON.withCString { envPtr in
                     passphrase.withCString { passPtr in
                         secretsDir.withCString { secPtr in
-                            Self.callSizedCAPI(symbolName: "nexus_core_workspace_open_sync") { outB, outC, outL, errB, errC in
+                            Self.callSizedCAPI(symbolName: "nexus_core_workspace_open_sync_v2") { outB, outC, outL, errB, errC in
                                 fn(envPtr, passPtr, secPtr, outB, outC, outL, errB, errC)
                             }
                         }

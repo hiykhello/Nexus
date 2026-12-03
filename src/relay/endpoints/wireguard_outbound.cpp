@@ -458,33 +458,36 @@ namespace relay {
         std::string_view peer_public_key_file, std::optional<std::string_view> preshared_key_file,
         bool has_v4, std::array<std::uint8_t, 4> local_v4, bool has_v6, std::array<std::uint8_t, 16> local_v6,
         bool warp, std::array<std::uint8_t, 3> reserved, std::uint16_t mtu, std::uint16_t keepalive_s,
-        std::optional<std::size_t> bootstrap, std::uint32_t timeout_ms, TcpSocketOptions options)
-        -> std::expected<TunnelFactory, std::string> {
-        config::WireGuardEndpoint cfg{ .host = std::string(host), .port = port, .has_v4 = has_v4, .local_v4 = local_v4,
-            .has_v6 = has_v6, .local_v6 = local_v6, .warp = warp, .reserved = reserved, .keepalive_s = keepalive_s,
-            .private_key_file = std::string(private_key_file), .peer_public_key_file = std::string(peer_public_key_file),
-            .preshared_key_file = preshared_key_file ? std::string(*preshared_key_file) : std::string{},
-            .bootstrap_index = bootstrap, .connect_timeout_ms = timeout_ms, .tcp_options = std::move(options) };
-        cfg.l3.mtu = mtu;
-        return make_wireguard_factory(cfg);
+        std::optional<std::size_t> bootstrap, std::uint32_t timeout_ms, TcpSocketOptions options) -> std::expected<TunnelFactory, std::string> {
+        config::WireGuardEndpoint cfg{.host = std::string(host), .port = port, .private_key_file = std::string(private_key_file),
+            .peer_public_key_file = std::string(peer_public_key_file), .preshared_key_file = preshared_key_file ? std::string(*preshared_key_file) : std::string{},
+            .local_v4 = local_v4, .has_v4 = has_v4, .local_v6 = local_v6, .has_v6 = has_v6, .reserved = reserved, .warp = warp,
+            .keepalive_s = keepalive_s, .connect_timeout_ms = timeout_ms, .bootstrap_index = bootstrap, .tcp_options = std::move(options)};
+        cfg.l3.mtu = mtu; return make_wireguard_factory(cfg);
     }
 
     namespace endpoints {
         auto make_wireguard_raw_l3(config::WireGuardEndpoint const& cfg, RawL3Callbacks callbacks)
             -> std::expected<std::unique_ptr<RawL3Session>, std::string> {
+            if ((cfg.peers.size() > 1 || cfg.l3.on_demand) && (cfg.detour || cfg.detour_index))
+                return std::unexpected("WireGuard detoured system TUN supports only a single non-on-demand peer");
             auto built = build_wg_profile(cfg);
             if (!built) return std::unexpected(built.error());
             auto seed = [cfg](WgProfile::Host& h) {
                 if (!h.raw_l3.on_network_update) return;
-                RawIpNetworkSpec spec{.interface_name = cfg.l3.interface_name, .mtu = cfg.l3.mtu, .exclude_routes = cfg.route_exclude};
+                RawIpNetworkSpec spec{.interface_name = cfg.l3.interface_name, .mtu = cfg.l3.mtu, .exclude_routes = cfg.route_excludes};
                 for (auto const& e : h.resolved_outer_excludes) if (!e.empty()) spec.exclude_routes.push_back(e);
-                std::string v4, v6; raw_l3_detail::format_l3_addresses(v4, v6, cfg.has_v4, cfg.local_v4, cfg.has_v6, cfg.local_v6);
-                if (!v4.empty()) spec.addresses.push_back(v4); if (!v6.empty()) spec.addresses.push_back(v6);
-                if (!cfg.peers.empty()) {
-                    for (auto const& p : cfg.peers) for (auto const& a : p.allowed_ips) {
-                        if (a == "0.0.0.0/0" || a == "::/0") spec.auto_route = true; else spec.include_routes.push_back(a);
-                    }
-                } else spec.auto_route = true;
+                if (!cfg.addresses.empty()) spec.addresses = cfg.addresses;
+                else {
+                    std::string v4, v6; raw_l3_detail::format_l3_addresses(v4, v6, cfg.has_v4, cfg.local_v4, cfg.has_v6, cfg.local_v6);
+                    if (!v4.empty()) spec.addresses.push_back(v4); if (!v6.empty()) spec.addresses.push_back(v6);
+                }
+                auto add_def = [&]() { if (cfg.has_v4) spec.include_routes.emplace_back("0.0.0.0/0"); if (cfg.has_v6) spec.include_routes.emplace_back("::/0"); };
+                if (cfg.peers.empty()) add_def();
+                else for (auto const& p : cfg.peers) {
+                    if (p.allowed_ips.empty()) add_def();
+                    else for (auto const& a : p.allowed_ips) spec.include_routes.push_back(a);
+                }
                 h.raw_l3.on_network_update(spec);
             };
             return std::make_unique<raw_l3_detail::RawL3SessionImpl<WgProfile, WgProfile::Host, decltype(seed)>>(

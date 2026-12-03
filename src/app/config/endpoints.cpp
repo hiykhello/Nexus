@@ -26,9 +26,10 @@ namespace config {
     }
 
     auto valid_ep_ifname(std::string_view name) noexcept -> bool {
-        return !name.empty() && name.size() < 16 && name != "." && name != ".." &&
-               std::ranges::none_of(name, [](unsigned char c) {
-                   return c == '/' || c == ':' || c <= 32 || c == 127;
+        return !name.empty() && name.size() <= 15 && name != "." && name != ".." &&
+               std::ranges::all_of(name, [](unsigned char c) noexcept {
+                   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                          (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
                });
     }
 

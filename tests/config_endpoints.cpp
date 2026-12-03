@@ -13,50 +13,53 @@ namespace {
 }
 
 auto main() -> int {
+    auto const base = std::filesystem::temp_directory_path() / "nexus_cfg_ep_test";
+    auto np = [&](std::string_view rel) { return (base / rel).generic_string(); };
+
     // 1. All 7 endpoint types under top-level endpoints {}, unified namespace, VPN DNS & Tailscale cert provider.
-    auto full = config::parse_kdl(R"kdl(
+    auto full = config::parse_kdl(std::format(R"kdl(
 schema-version 1
 role "client"
-inbounds {
-    inbound "tun0" type="tun" {
+inbounds {{
+    inbound "tun0" type="tun" {{
         inet4-address "172.19.0.1/30"
         udp-mapping "address-port-dependent"
         udp-filtering "address-dependent"
-    }
-    inbound "socks" type="socks5" {
+    }}
+    inbound "socks" type="socks5" {{
         listen host="127.0.0.1" port=1080
         authentication "none"
-    }
-    inbound "snell-in" type="snell" {
+    }}
+    inbound "snell-in" type="snell" {{
         listen host="127.0.0.1" port=16160
         version 6
         mode "unshaped"
-        psk-file "/etc/nexus/snell.psk"
-        users { user "alice" user-file="/etc/nexus/alice.user"; }
-    }
-}
-outbounds {
+        psk-file "{0}"
+        users {{ user "alice" user-file="{1}"; }}
+    }}
+}}
+outbounds {{
     outbound "direct" type="direct"
-    outbound "snell-v6" type="snell" {
+    outbound "snell-v6" type="snell" {{
         server host="198.51.100.1" port=16160
         version 6
         mode "unsafe-raw"
-        psk-file "/etc/nexus/snell.psk"
-        user-file "/etc/nexus/snell.user"
-    }
-    outbound "snell-v4-tls" type="snell" {
+        psk-file "{0}"
+        user-file "{2}"
+    }}
+    outbound "snell-v4-tls" type="snell" {{
         server host="198.51.100.2" port=16161
         version 4
         obfs-mode "tls"
         obfs-host "cdn.example"
-        psk-file "/etc/nexus/snell.psk"
-    }
-    outbound "vpn-group" type="selector" {
+        psk-file "{0}"
+    }}
+    outbound "vpn-group" type="selector" {{
         members "wg0" "ts-a" "ts-b" "ovpn-c" "oc-c" "mq-c" "snell-v6" "snell-v4-tls"
-    }
-}
-endpoints {
-    endpoint "wg0" type="wireguard" {
+    }}
+}}
+endpoints {{
+    endpoint "wg0" type="wireguard" {{
         system #true
         interface-name "nx-wg0"
         mtu 1400
@@ -66,18 +69,18 @@ endpoints {
         udp-timeout-ms 45000
         on-demand #true
         idle-timeout-s 90
-        private-key-file "/etc/nexus/wg.key"
+        private-key-file "{3}"
         local-address "10.8.0.2/32" "fd08::2/128"
-        peer {
+        peer {{
             server host="198.51.100.10" port=51820
-            public-key-file "/etc/nexus/p1.pub"
+            public-key-file "{4}"
             allowed-ips "10.8.0.0/24"
             reserved 7 8 9
-        }
-    }
-    tailscale "ts-a" {
+        }}
+    }}
+    tailscale "ts-a" {{
         hostname "workstation"
-        auth-key-file "/etc/nexus/ts-a.key"
+        auth-key-file "{5}"
         ephemeral #true
         accept-routes #true
         advertise-routes "10.20.0.0/16"
@@ -85,33 +88,33 @@ endpoints {
         exit-node-allow-lan-access #false
         discover-paths #true
         stun-server host="198.51.100.53" port=3478
-    }
-    endpoint "ts-b" type="tailscale" {
+    }}
+    endpoint "ts-b" type="tailscale" {{
         control-url "https://hs.example.com"
-        state-dir "/var/lib/nexus/ts-b"
+        state-dir "{6}"
         listen-port 41642
         mtu 1360
         idle-timeout-s 86400
-    }
-    openvpn-client "ovpn-c" {
-        servers {
+    }}
+    openvpn-client "ovpn-c" {{
+        servers {{
             server host="vpn1.example" port=1194 transport="udp"
             server host="vpn2.example" port=443 transport="tcp"
-        }
+        }}
         remote-random #true
         transport "udp"
         data-ciphers "aes-128-gcm" "chacha20-poly1305"
-        tls {
+        tls {{
             server-name "vpn.example"
-            ca-file "/etc/nexus/ca.pem"
-            client-cert-file "/etc/nexus/cli.crt"
-            client-key-file "/etc/nexus/cli.key"
+            ca-file "{7}"
+            client-cert-file "{8}"
+            client-key-file "{9}"
             peer-fingerprint "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-        }
-        static-key-file "/etc/nexus/tc2.key"
+        }}
+        static-key-file "{10}"
         tls-auth-mode "tls-crypt-v2"
         key-direction 1
-        authentication username="bob" password-file="/etc/nexus/pw"
+        authentication username="bob" password-file="{11}"
         reneg-sec 1800
         reneg-bytes 104857600
         reneg-pkts 50000
@@ -122,103 +125,108 @@ endpoints {
         route-no-pull #true
         explicit-exit-notify 2
         detour "direct"
-    }
-    openvpn-server "ovpn-s" {
+    }}
+    openvpn-server "ovpn-s" {{
         listen host="127.0.0.1" port=11940
         transport "udp"
         max-clients 64
         address "10.90.0.0/24" "fd90::/64"
-        users { user "alice" password-file="/etc/nexus/alice.pw"; }
-        tls {
-            certificate-file "/etc/nexus/ovpn-s.crt"
-            private-key-file "/etc/nexus/ovpn-s.key"
+        users {{ user "alice" password-file="{12}"; }}
+        tls {{
+            certificate-file "{13}"
+            private-key-file "{14}"
             verify-client-certificate "optional"
-            client-ca-file "/etc/nexus/client-ca.pem"
-        }
+            client-ca-file "{15}"
+        }}
         data-ciphers "aes-256-gcm" "aes-128-gcm"
-        push {
+        push {{
             routes "10.90.0.0/24"
             dns "10.90.0.1"
             search-domains "corp.internal"
             redirect-gateway #true
             ping 15
             ping-restart 60
-        }
+        }}
         reneg-sec 3600
         mss-fix 1380
-    }
-    openconnect "oc-c" {
+    }}
+    openconnect "oc-c" {{
         server host="gw.corp.example" port=443
-        tls {
+        tls {{
             server-name "gw.corp.example"
-            ca-file "/etc/nexus/ca.pem"
-            client-cert-file "/etc/nexus/oc.crt"
-            client-key-file "/etc/nexus/oc.key"
-        }
-        authentication {
+            ca-file "{7}"
+            client-cert-file "{16}"
+            client-key-file "{17}"
+        }}
+        authentication {{
             username "carol"
-            password-file "/etc/nexus/oc.pw"
+            password-file "{18}"
             group "eng"
             token-mode "totp"
-            token-secret-file "/etc/nexus/totp.secret"
-        }
+            token-secret-file "{19}"
+        }}
         dtls #true
         dtls-fallback #true
         dpd 25
         keepalive 15
         user-agent "AnyConnect Test 1.0"
-    }
-    masque-client "mq-c" {
+    }}
+    masque-client "mq-c" {{
         server host="masque.example" port=443
         authority "masque.example"
         version 2
         disable-version-fallback #true
         path "/.well-known/masque/ip/*/*/"
-        headers { "x-tenant" "acme"; }
-        authentication { bearer-file "/etc/nexus/bearer"; }
-        tls { server-name "masque.example"; ca-file "/etc/nexus/ca.pem"; }
+        headers {{ "x-tenant" "acme"; }}
+        authentication {{ bearer-file "{20}"; }}
+        tls {{ server-name "masque.example"; ca-file "{7}"; }}
         local-address "10.70.0.2/32"
         advertise-routes "10.70.0.0/24"
         mtu 1340
-    }
-    masque-server "mq-s" {
+    }}
+    masque-server "mq-s" {{
         listen host="127.0.0.1" port=8443
         authority "masque.example"
         version 3 2
         path "/.well-known/masque/ip/*/*/"
-        authentication { bearer-file "/etc/nexus/bearer"; }
-        tls { certificate-provider "ts-cert"; }
+        authentication {{ bearer-file "{20}"; }}
+        tls {{ certificate-provider "ts-cert"; }}
         address "10.71.0.1/24"
         client-address "10.71.0.2/32"
         advertise-routes "10.71.0.0/24"
         allow-ip "10.71.0.0/24"
-    }
-}
-certificate-providers {
+    }}
+}}
+certificate-providers {{
     tailscale "ts-cert" endpoint="ts-a"
-}
-dns {
-    servers {
+}}
+dns {{
+    servers {{
         local "sys"
         tailscale "ts-dns" endpoint="ts-a" accept-default-resolvers=#true accept-search-domain=#true
         openvpn "ovpn-dns" endpoint="ovpn-c" accept-search-domain=#false
         openconnect "oc-dns" endpoint="oc-c"
-    }
-    rules {
+    }}
+    rules {{
         - dns-server-address="100.100.100.100/32" action="route" server="ts-dns"
         - dns-search-domain="corp.internal" action="route" server="ovpn-dns"
-    }
+    }}
     final "sys"
-}
-routing {
-    rules udp=#true {
+}}
+routing {{
+    rules udp=#true {{
         - route-options fallback-delay="300ms"
         - dns-server-address "100.100.100.100/32" to="ts-a"
         - dns-search-domain "corp.internal" action="bypass"
-    }
+    }}
     final "vpn-group"
-}
-)kdl");
+}}
+)kdl",
+        np("snell.psk"), np("alice.user"), np("snell.user"), np("wg.key"), np("p1.pub"),
+        np("ts-a.key"), np("state/ts-b"), np("ca.pem"), np("cli.crt"), np("cli.key"),
+        np("tc2.key"), np("pw"), np("alice.pw"), np("ovpn-s.crt"), np("ovpn-s.key"),
+        np("client-ca.pem"), np("oc.crt"), np("oc.key"), np("oc.pw"), np("totp.secret"),
+        np("bearer")));
     require(full.has_value(), full ? "ok" : "full 7-endpoint config failed: " + full.error());
     require(full->endpoints.size() == 8, "8 endpoints parsed (2 tailscale + 6 others)");
     require(full->certificate_providers.size() == 1 && full->certificate_providers[0].endpoint_tag == "ts-a", "tailscale cert provider");
@@ -264,21 +272,21 @@ routing {
     auto ep_only = config::parse_kdl("schema-version 1; role \"client\"\noutbounds { direct \"direct\"; }\nendpoints { tailscale \"ts0\" { ephemeral #true; }; }\nrouting { final \"ts0\"; }\n");
     require(ep_only.has_value(), ep_only ? "ok" : "endpoint-only config failed: " + ep_only.error());
     require(!config::parse_kdl("schema-version 1; role \"client\"\noutbounds { direct \"direct\"; outbound \"dup\" type=\"socks5\" { server host=\"127.0.0.1\" port=1081; }; }\nendpoints { tailscale \"dup\" { ephemeral #true; }; }\nrouting { final \"direct\"; }\n").has_value(), "outbound/endpoint tag collision rejected");
-    require(!config::parse_kdl("schema-version 1; role \"client\"\noutbounds { direct \"direct\"; }\nendpoints { openvpn-server \"ovpn-s\" { listen host=\"127.0.0.1\" port=11940; address \"10.90.0.0/24\"; tls { certificate-file \"/tmp/c.pem\"; private-key-file \"/tmp/k.pem\"; }; }; }\nrouting { final \"ovpn-s\"; }\n").has_value(), "routing to non-routable openvpn-server rejected");
-    require(!config::parse_kdl("schema-version 1; role \"client\"\noutbounds { direct \"direct\"; }\nendpoints { wireguard \"wg0\" { server host=\"198.51.100.1\" port=51820; private-key-file \"/tmp/k\"; peer-public-key-file \"/tmp/p\"; }; }\ndns { servers { tailscale \"bad\" endpoint=\"wg0\"; }; final \"bad\"; }\nrouting { final \"direct\"; }\n").has_value(), "mismatched DNS endpoint kind rejected");
-    require(!config::parse_kdl("schema-version 1; role \"client\"\noutbounds { direct \"direct\"; }\nendpoints { wireguard \"wg0\" { server host=\"198.51.100.1\" port=51820; private-key-file \"/tmp/k\"; peer-public-key-file \"/tmp/p\"; }; }\ncertificate-providers { tailscale \"ts-cert\" endpoint=\"wg0\"; }\nrouting { final \"direct\"; }\n").has_value(), "mismatched tailscale cert-provider endpoint rejected");
+    require(!config::parse_kdl(std::format("schema-version 1; role \"client\"\noutbounds {{ direct \"direct\"; }}\nendpoints {{ openvpn-server \"ovpn-s\" {{ listen host=\"127.0.0.1\" port=11940; address \"10.90.0.0/24\"; tls {{ certificate-file \"{}\"; private-key-file \"{}\"; }}; }}; }}\nrouting {{ final \"ovpn-s\"; }}\n", np("c.pem"), np("k.pem"))).has_value(), "routing to non-routable openvpn-server rejected");
+    require(!config::parse_kdl(std::format("schema-version 1; role \"client\"\noutbounds {{ direct \"direct\"; }}\nendpoints {{ wireguard \"wg0\" {{ server host=\"198.51.100.1\" port=51820; private-key-file \"{}\"; peer-public-key-file \"{}\"; }}; }}\ndns {{ servers {{ tailscale \"bad\" endpoint=\"wg0\"; }}; final \"bad\"; }}\nrouting {{ final \"direct\"; }}\n", np("k"), np("p"))).has_value(), "mismatched DNS endpoint kind rejected");
+    require(!config::parse_kdl(std::format("schema-version 1; role \"client\"\noutbounds {{ direct \"direct\"; }}\nendpoints {{ wireguard \"wg0\" {{ server host=\"198.51.100.1\" port=51820; private-key-file \"{}\"; peer-public-key-file \"{}\"; }}; }}\ncertificate-providers {{ tailscale \"ts-cert\" endpoint=\"wg0\"; }}\nrouting {{ final \"direct\"; }}\n", np("k"), np("p"))).has_value(), "mismatched tailscale cert-provider endpoint rejected");
     require(!config::parse_kdl("schema-version 1; role \"client\"\ninbounds { tun \"t\" { inet4-address \"172.19.0.1/30\"; udp-mapping \"endpoint-independent\"; }; }\noutbounds { direct \"direct\"; }\ndns { servers { udp \"u\" host=\"127.0.0.1\" port=5353; }; final \"u\"; fake-ip server=\"u\" ipv4-pool=\"198.18.0.0/16\"; }\nrouting { final \"direct\"; }\n").has_value(), "fake-ip with endpoint-independent udp-mapping rejected");
 
     // 7. ALL breaking deletions rejected (zero compat shims!).
-    std::array<std::pair<std::string_view, std::string_view>, 9> const deleted_cases{{
-        {"outbound wireguard", "schema-version 1; role \"client\"; inbounds { socks5 \"s\" { listen \"127.0.0.1:1080\"; authentication \"none\"; }; }; outbounds { direct \"direct\"; outbound \"w\" type=\"wireguard\" { server host=\"1.1.1.1\" port=51820; private-key-file \"/k\"; peer-public-key-file \"/p\"; }; }; routing { final \"direct\"; }"},
-        {"outbound tailscale", "schema-version 1; role \"client\"; inbounds { socks5 \"s\" { listen \"127.0.0.1:1080\"; authentication \"none\"; }; }; outbounds { direct \"direct\"; outbound \"t\" type=\"tailscale\" { endpoint-file \"/ts.kdl\"; }; }; routing { final \"direct\"; }"},
-        {"outbound openvpn", "schema-version 1; role \"client\"; inbounds { socks5 \"s\" { listen \"127.0.0.1:1080\"; authentication \"none\"; }; }; outbounds { direct \"direct\"; outbound \"o\" type=\"openvpn\" { server host=\"1.1.1.1\" port=1194; tls { server-name \"a.test\"; ca-file \"/ca\"; }; }; }; routing { final \"direct\"; }"},
-        {"outbound openconnect", "schema-version 1; role \"client\"; inbounds { socks5 \"s\" { listen \"127.0.0.1:1080\"; authentication \"none\"; }; }; outbounds { direct \"direct\"; outbound \"o\" type=\"openconnect\" { server host=\"1.1.1.1\" port=443; authentication cookie-file=\"/ck\"; tls { server-name \"a.test\"; ca-file \"/ca\"; }; }; }; routing { final \"direct\"; }"},
+    std::array<std::pair<std::string_view, std::string>, 9> const deleted_cases{{
+        {"outbound wireguard", std::format("schema-version 1; role \"client\"; inbounds {{ socks5 \"s\" {{ listen \"127.0.0.1:1080\"; authentication \"none\"; }}; }}; outbounds {{ direct \"direct\"; outbound \"w\" type=\"wireguard\" {{ server host=\"1.1.1.1\" port=51820; private-key-file \"{}\"; peer-public-key-file \"{}\"; }}; }}; routing {{ final \"direct\"; }}", np("k"), np("p"))},
+        {"outbound tailscale", std::format("schema-version 1; role \"client\"; inbounds {{ socks5 \"s\" {{ listen \"127.0.0.1:1080\"; authentication \"none\"; }}; }}; outbounds {{ direct \"direct\"; outbound \"t\" type=\"tailscale\" {{ endpoint-file \"{}\"; }}; }}; routing {{ final \"direct\"; }}", np("ts.kdl"))},
+        {"outbound openvpn", std::format("schema-version 1; role \"client\"; inbounds {{ socks5 \"s\" {{ listen \"127.0.0.1:1080\"; authentication \"none\"; }}; }}; outbounds {{ direct \"direct\"; outbound \"o\" type=\"openvpn\" {{ server host=\"1.1.1.1\" port=1194; tls {{ server-name \"a.test\"; ca-file \"{}\"; }}; }}; }}; routing {{ final \"direct\"; }}", np("ca"))},
+        {"outbound openconnect", std::format("schema-version 1; role \"client\"; inbounds {{ socks5 \"s\" {{ listen \"127.0.0.1:1080\"; authentication \"none\"; }}; }}; outbounds {{ direct \"direct\"; outbound \"o\" type=\"openconnect\" {{ server host=\"1.1.1.1\" port=443; authentication cookie-file=\"{}\"; tls {{ server-name \"a.test\"; ca-file \"{}\"; }}; }}; }}; routing {{ final \"direct\"; }}", np("ck"), np("ca"))},
         {"tun connect-ip-outbound", "schema-version 1; role \"client\"; inbounds { tun \"t\" { inet4-address \"172.19.0.1/30\"; connect-ip-outbound \"m\"; }; }; outbounds { direct \"direct\"; }; routing { final \"direct\"; }"},
         {"tun endpoint-independent-nat", "schema-version 1; role \"client\"; inbounds { tun \"t\" { inet4-address \"172.19.0.1/30\"; endpoint-independent-nat #false; }; }; outbounds { direct \"direct\"; }; routing { final \"direct\"; }"},
         {"tun gso", "schema-version 1; role \"client\"; inbounds { tun \"t\" { inet4-address \"172.19.0.1/30\"; gso #true; }; }; outbounds { direct \"direct\"; }; routing { final \"direct\"; }"},
-        {"dns independent-cache", "schema-version 1; role \"client\"; inbounds { socks5 \"s\" { listen \"127.0.0.1:1080\"; authentication \"none\"; }; }; outbounds { direct \"direct\"; }; dns { independent-cache #true; servers { local \"l\"; }; final \"l\"; }; routing { final \"direct\"; }"},
+        {"dns independent-cache", "schema-version 1; role \"client\"; inbounds { socks5 \"s\" { listen \"127.0.0.1:1080\"; authentication \"none\"; } }; outbounds { direct \"direct\"; }; dns { independent-cache #true; servers { local \"l\"; }; final \"l\"; }; routing { final \"direct\"; }"},
         {"numeric fallback-delay", "schema-version 1; role \"client\"; inbounds { socks5 \"s\" { listen \"127.0.0.1:1080\"; authentication \"none\"; }; }; outbounds { direct \"direct\"; }; routing { rules { - route-options fallback-delay=300; }; final \"direct\"; }"},
     }};
     for (auto const& [label, kdl] : deleted_cases) {
@@ -309,75 +317,87 @@ outbounds { direct "direct"; }
 endpoints { tailscale "ts0" { system #true; interface-name "ts-sys0"; ephemeral #true; }; }
 routing { final "direct"; }
 )kdl").has_value(), "tailscale system #true accepted");
-    require(config::parse_kdl(R"kdl(
+    require(config::parse_kdl(std::format(R"kdl(
 schema-version 1; role "client"
-outbounds { direct "direct"; }
-endpoints {
-    openvpn-server "ovpn-s" {
+outbounds {{ direct "direct"; }}
+endpoints {{
+    openvpn-server "ovpn-s" {{
         system #true
         interface-name "ovpns-sys0"
         listen host="127.0.0.1" port=11940
         address "10.90.0.1/24"
-        tls { certificate-file "/tmp/c.pem"; private-key-file "/tmp/k.pem"; }
-    }
-}
-routing { final "direct"; }
-)kdl").has_value(), "openvpn-server system #true accepted");
-    require(!config::parse_kdl(R"kdl(
+        tls {{ certificate-file "{}"; private-key-file "{}"; }}
+    }}
+}}
+routing {{ final "direct"; }}
+)kdl", np("c.pem"), np("k.pem"))).has_value(), "openvpn-server system #true accepted");
+    require(!config::parse_kdl(std::format(R"kdl(
 schema-version 1; role "client"
-inbounds { inbound "tun0" type="tun" { interface-name "nx-dup"; inet4-address "172.19.0.1/30"; }; }
-outbounds { direct "direct"; }
-endpoints {
-    wireguard "wg0" { system #true; interface-name "nx-dup"; private-key-file "/tmp/k"; peer-public-key-file "/tmp/p"; server host="198.51.100.1" port=51820; }
-}
-routing { final "direct"; }
-)kdl").has_value(), "duplicate system TUN interface-name rejected");
+inbounds {{ inbound "tun0" type="tun" {{ interface-name "nx-dup"; inet4-address "172.19.0.1/30"; }}; }}
+outbounds {{ direct "direct"; }}
+endpoints {{
+    wireguard "wg0" {{ system #true; interface-name "nx-dup"; private-key-file "{}"; peer-public-key-file "{}"; server host="198.51.100.1" port=51820; }}
+}}
+routing {{ final "direct"; }}
+)kdl", np("k"), np("p"))).has_value(), "duplicate system TUN interface-name rejected");
+    require(!config::parse_kdl(std::format(R"kdl(
+schema-version 1; role "client"
+outbounds {{ direct "direct"; }}
+endpoints {{ wireguard "wg0" {{ system #true; interface-name "nx+bad"; private-key-file "{}"; local-address "10.8.0.2/32"; peer {{ server host="198.51.100.1" port=51820; public-key-file "{}"; }}; }}; }}
+routing {{ final "direct"; }}
+)kdl", np("wg.key"), np("p.pub"))).has_value(), "invalid endpoint interface-name '+' rejected");
+    require(config::parse_kdl(std::format(R"kdl(
+schema-version 1; role "client"
+outbounds {{ direct "direct"; }}
+endpoints {{ wireguard "wg0" {{ system #true; interface-name "nx-wg_0.1"; private-key-file "{}"; local-address "10.8.0.2/32"; peer {{ server host="198.51.100.1" port=51820; public-key-file "{}"; }}; }}; }}
+routing {{ final "direct"; }}
+)kdl", np("wg.key"), np("p.pub"))).has_value(), "valid endpoint interface-name accepted");
 
     // B-M11: child-node & property forms of accept-default-resolvers / accept-search-domain on OpenVPN/OpenConnect.
-    auto vpn_dns_flags = config::parse_kdl(R"kdl(
+    auto vpn_dns_flags = config::parse_kdl(std::format(R"kdl(
 schema-version 1; role "client"
-outbounds { direct "direct"; }
-endpoints {
-    openvpn-client "ov" {
+outbounds {{ direct "direct"; }}
+endpoints {{
+    openvpn-client "ov" {{
         server host="vpn.example" port=1194
-        tls { server-name "vpn.example"; ca-file "/etc/ca.pem"; }
-    }
-    openconnect "oc" {
+        tls {{ server-name "vpn.example"; ca-file "{0}"; }}
+    }}
+    openconnect "oc" {{
         server host="gw.example" port=443
-        tls { server-name "gw.example"; ca-file "/etc/ca.pem"; }
-        authentication { cookie-file "/etc/cookie"; }
-    }
-}
-dns {
-    servers {
-        openvpn "ov-dns" endpoint="ov" {
+        tls {{ server-name "gw.example"; ca-file "{0}"; }}
+        authentication {{ cookie-file "{1}"; }}
+    }}
+}}
+dns {{
+    servers {{
+        openvpn "ov-dns" endpoint="ov" {{
             accept-default-resolvers #true
             accept-search-domain #false
-        }
+        }}
         openconnect "oc-dns" endpoint="oc" accept-default-resolvers=#true accept-search-domain=#false
-    }
+    }}
     final "ov-dns"
-}
-routing { final "direct"; }
-)kdl");
+}}
+routing {{ final "direct"; }}
+)kdl", np("ca.pem"), np("cookie")));
     require(vpn_dns_flags.has_value() && vpn_dns_flags->dns && vpn_dns_flags->dns->servers.size() == 2 &&
             vpn_dns_flags->dns->servers[0].accept_default_resolvers && !vpn_dns_flags->dns->servers[0].accept_search_domain &&
             vpn_dns_flags->dns->servers[1].accept_default_resolvers && !vpn_dns_flags->dns->servers[1].accept_search_domain,
             "B-M11: openvpn/openconnect accept-default-resolvers & accept-search-domain flags");
 
     // B-L1: idle-timeout-s == 65536 does not wrap to 0.
-    auto l1_cfg = config::parse_kdl(R"kdl(
+    auto l1_cfg = config::parse_kdl(std::format(R"kdl(
 schema-version 1; role "client"
-outbounds { direct "direct"; }
-endpoints {
-    wireguard "wg1" {
+outbounds {{ direct "direct"; }}
+endpoints {{
+    wireguard "wg1" {{
         idle-timeout-s 65536
-        private-key-file "/etc/wg.key"
-        peer { server host="198.51.100.10" port=51820; public-key-file "/etc/p.pub"; }
-    }
-}
-routing { final "wg1"; }
-)kdl");
+        private-key-file "{0}"
+        peer {{ server host="198.51.100.10" port=51820; public-key-file "{1}"; }}
+    }}
+}}
+routing {{ final "wg1"; }}
+)kdl", np("wg.key"), np("p.pub")));
     require(l1_cfg.has_value() && std::get<config::WireGuardEndpoint>(l1_cfg->endpoints[0].config).l3.idle_timeout_s == 65536u,
             "B-L1: idle-timeout-s 65536 preserved without uint16 wraparound");
 

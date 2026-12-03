@@ -4,7 +4,7 @@
 
 ## 能力边界
 
-Linux 平台适配层（`src/platform/` 中的 `platform.netlink_abi`、`platform.dbus_wire`、`platform.resolved_bus` 与 TUN/socket 模块）直接通过原生内核接口管理 TUN、rtnetlink 路由与规则、nftables、出口绑定、网络变化事件及可选 `systemd-resolved` 集成，不引入重型第三方 Netlink/D-Bus 运行时库，也不将 Linux 系统实现渗入通用协议状态机。
+Linux 平台适配层（`src/base/platform/` 中的 `platform.netlink_abi`、`platform.dbus_wire`、`platform.resolved_bus` 与 TUN/socket 模块）直接通过原生内核接口管理 TUN、rtnetlink 路由与规则、nftables、出口绑定、网络变化事件及可选 `systemd-resolved` 集成，不引入重型第三方 Netlink/D-Bus 运行时库，也不将 Linux 系统实现渗入通用协议状态机。
 
 通用能力、原生/宿主提供者、句柄与回调生命周期遵循[平台抽象](../abstraction.md)。Linux 后端不反向依赖具体代理协议，托管设备模式按明确责任分配避免重复修改宿主网络。
 

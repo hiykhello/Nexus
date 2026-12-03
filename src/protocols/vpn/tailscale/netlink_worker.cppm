@@ -11,38 +11,76 @@ export namespace tailscale::wireguard_tun_detail {
         mutable std::mutex mutex_, io_mutex_;
         std::condition_variable cv_;
         std::thread worker_;
+        std::jthread wait_thread_;
         std::unique_ptr<packet::EndpointTunPort> port_;
-        std::uint64_t desired_gen_ = 0, completed_gen_ = 0;
+        std::uint64_t desired_gen_ = 0, completed_gen_ = 0, applied_version_ = 0;
         Op desired_op_ = Op::none;
         packet::EndpointTunConfig desired_config_{};
-        wireguard_routes::RouteNetwork desired_network_{};
         std::optional<packet::EndpointTunConfig> applied_config_;
-        std::optional<wireguard_routes::RouteNetwork> applied_network_;
         void (*notify_cb_)(void*) noexcept = nullptr;
         void* notify_ctx_ = nullptr;
+        std::size_t notify_active_ = 0;
+        std::condition_variable notify_done_cv_;
         bool need_revoke_ = false, busy_ = false, failed_ = false, shutdown_ = false;
 
-        auto wake_notify() noexcept -> void {
-            if (notify_cb_) notify_cb_(notify_ctx_);
+        auto wake_notify_locked(std::unique_lock<std::mutex>& lock) noexcept -> void {
+            auto* cb = notify_cb_;
+            auto* ctx = notify_ctx_;
+            if (!cb) return;
+            ++notify_active_;
+            lock.unlock();
+            cb(ctx);
+            lock.lock();
+            if (--notify_active_ == 0) notify_done_cv_.notify_all();
+        }
+        auto stop_waiter(packet::EndpointTunPort* wake_port = nullptr) noexcept -> void {
+            if (wait_thread_.joinable()) {
+                wait_thread_.request_stop();
+                if (wake_port) wake_port->wake();
+                wait_thread_.join();
+            }
+            wait_thread_ = {};
+        }
+        auto start_waiter_if_needed(packet::EndpointTunPort* p) noexcept -> void {
+            if (!p || p->native_fd() >= 0 || wait_thread_.joinable()) return;
+            try {
+                wait_thread_ = std::jthread([this, p](std::stop_token st) noexcept {
+                    while (!st.stop_requested()) {
+                        auto r = p->wait_readable(std::chrono::milliseconds(250));
+                        if (r == packet::EndpointTunWaitResult::readable) {
+                            std::unique_lock lk(mutex_);
+                            wake_notify_locked(lk);
+                        } else if (r == packet::EndpointTunWaitResult::error) {
+                            break;
+                        }
+                    }
+                });
+            } catch (...) {}
         }
         auto stop_port() noexcept -> void {
+            packet::EndpointTunPort* raw = nullptr;
+            { std::lock_guard io_lk(io_mutex_); raw = port_.get(); }
+            stop_waiter(raw);
             std::unique_ptr<packet::EndpointTunPort> doomed;
             { std::lock_guard io_lk(io_mutex_); doomed = std::move(port_); }
             if (doomed) doomed->close();
         }
         auto apply_port(packet::EndpointTunConfig const& cfg) -> bool {
+            packet::EndpointTunPort* raw = nullptr;
+            { std::lock_guard io_lk(io_mutex_); raw = port_.get(); }
+            if (raw && cfg == raw->applied_config()) {
+                start_waiter_if_needed(raw);
+                return true;
+            }
+            stop_waiter(raw);
             std::unique_ptr<packet::EndpointTunPort> existing;
             { std::lock_guard io_lk(io_mutex_); existing = std::move(port_); }
             if (existing) {
-                if (cfg == existing->applied_config()) {
-                    std::lock_guard io_lk(io_mutex_);
-                    port_ = std::move(existing);
-                    return true;
-                }
                 auto rec = existing->reconfigure(cfg);
                 if (rec) {
-                    std::lock_guard io_lk(io_mutex_);
-                    port_ = std::move(existing);
+                    auto* p = existing.get();
+                    { std::lock_guard io_lk(io_mutex_); port_ = std::move(existing); }
+                    start_waiter_if_needed(p);
                     return true;
                 }
                 existing->close();
@@ -50,7 +88,9 @@ export namespace tailscale::wireguard_tun_detail {
             }
             auto opened = packet::EndpointSystemTunDevice::open(cfg);
             if (!opened) return false;
+            auto* p = opened->get();
             { std::lock_guard io_lk(io_mutex_); port_ = std::move(*opened); }
+            start_waiter_if_needed(p);
             return true;
         }
         auto run() noexcept -> void {
@@ -59,29 +99,36 @@ export namespace tailscale::wireguard_tun_detail {
                 cv_.wait(lock, [&] { return shutdown_ || need_revoke_ || desired_gen_ != completed_gen_; });
                 if (need_revoke_ || shutdown_) {
                     auto gen = desired_gen_; bool ending = shutdown_;
-                    need_revoke_ = false; busy_ = true; applied_network_.reset(); applied_config_.reset();
+                    need_revoke_ = false; busy_ = true; applied_config_.reset(); ++applied_version_;
                     lock.unlock();
                     stop_port();
                     lock.lock();
-                    if (desired_op_ == Op::revoke && desired_gen_ == gen) { completed_gen_ = gen; busy_ = false; wake_notify(); }
+                    if (desired_op_ == Op::revoke && desired_gen_ == gen) { completed_gen_ = gen; busy_ = false; wake_notify_locked(lock); }
                     if (ending && !need_revoke_) { busy_ = false; break; }
                     continue;
                 }
-                if (failed_) { completed_gen_ = desired_gen_; busy_ = false; wake_notify(); continue; }
+                if (failed_) { completed_gen_ = desired_gen_; busy_ = false; wake_notify_locked(lock); continue; }
                 if (desired_gen_ == completed_gen_) continue;
                 auto gen = desired_gen_; auto op = desired_op_;
-                auto cfg = desired_config_; auto net = desired_network_;
+                packet::EndpointTunConfig cfg;
+                try { cfg = desired_config_; } catch (...) {
+                    failed_ = true; applied_config_.reset(); ++applied_version_;
+                    completed_gen_ = desired_gen_; busy_ = false; wake_notify_locked(lock); continue;
+                }
                 busy_ = true;
                 lock.unlock();
                 bool ok = op == Op::apply ? apply_port(cfg) : (stop_port(), true);
                 lock.lock();
                 if (!ok) {
-                    failed_ = true; applied_network_.reset(); applied_config_.reset();
-                    completed_gen_ = desired_gen_; busy_ = false; wake_notify();
+                    failed_ = true; applied_config_.reset(); ++applied_version_;
+                    completed_gen_ = desired_gen_; busy_ = false; wake_notify_locked(lock);
                 } else if (desired_gen_ == gen && !need_revoke_ && !shutdown_) {
-                    if (op == Op::apply) { applied_config_ = cfg; applied_network_ = net; }
-                    else { applied_config_.reset(); applied_network_.reset(); }
-                    completed_gen_ = gen; busy_ = false; wake_notify();
+                    try {
+                        if (op == Op::apply) { applied_config_ = std::move(cfg); }
+                        else applied_config_.reset();
+                    } catch (...) { failed_ = true; applied_config_.reset(); }
+                    ++applied_version_;
+                    completed_gen_ = gen; busy_ = false; wake_notify_locked(lock);
                 }
             }
         }
@@ -95,16 +142,16 @@ export namespace tailscale::wireguard_tun_detail {
         ~NetlinkWorker() { shutdown_and_join(); }
 
         auto set_notify_cb(void (*fn)(void*) noexcept, void* ctx) noexcept -> void {
-            std::lock_guard lock(mutex_);
+            std::unique_lock lock(mutex_);
             notify_cb_ = fn; notify_ctx_ = ctx;
+            if (!fn) notify_done_cv_.wait(lock, [&] { return notify_active_ == 0; });
         }
-        auto request_apply(wireguard_routes::Plan const& plan) -> bool {
+        auto request_apply(packet::EndpointTunConfig cfg) -> bool {
             if (!ensure_started()) return false;
-            auto cfg = wireguard_routes::to_endpoint_tun_config(interface_, plan);
             {
                 std::lock_guard lock(mutex_);
                 if (failed_) return false;
-                desired_op_ = Op::apply; desired_config_ = std::move(cfg); desired_network_ = plan.network;
+                desired_op_ = Op::apply; desired_config_ = std::move(cfg);
                 ++desired_gen_; busy_ = true;
             }
             cv_.notify_one();
@@ -124,16 +171,21 @@ export namespace tailscale::wireguard_tun_detail {
             stop_port();
         }
         struct Sync {
-            bool failed = false, ready = false;
-            std::optional<wireguard_routes::RouteNetwork> network;
+            bool failed = false, ready = false, changed = false;
+            std::uint64_t version = 0;
+            std::optional<packet::EndpointTunConfig> config;
         };
-        auto sync() noexcept -> Sync {
+        auto sync(std::uint64_t seen_version) -> Sync {
             std::lock_guard lock(mutex_);
-            Sync out{.failed = failed_};
+            Sync out{.failed = failed_, .version = applied_version_};
             bool port_ok = false;
             { std::lock_guard io_lk(io_mutex_); port_ok = port_ && port_->healthy(); }
             if (!failed_ && !busy_ && completed_gen_ == desired_gen_ && desired_op_ == Op::apply && port_ok) {
-                out.ready = true; out.network = applied_network_;
+                out.ready = true;
+                if (applied_version_ != seen_version) {
+                    out.changed = true;
+                    out.config = applied_config_;
+                }
             }
             return out;
         }

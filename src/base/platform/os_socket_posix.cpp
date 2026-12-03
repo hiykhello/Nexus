@@ -26,6 +26,7 @@ namespace platform {
                 sockaddr_in6 a{};
                 a.sin6_family = AF_INET6;
                 a.sin6_port = host_to_net16(peer.port);
+                a.sin6_scope_id = peer.scope_id;
                 std::memcpy(&a.sin6_addr, peer.address.data(), 16);
                 std::memcpy(&out, &a, sizeof(a));
                 return static_cast<socklen_t>(sizeof(a));
@@ -58,7 +59,7 @@ namespace platform {
         sockaddr_storage ss{};
         socklen_t len = sizeof(ss);
         if (::getpeername(fd, reinterpret_cast<sockaddr*>(&ss), &len) != 0) return std::nullopt;
-        return decode_sockaddr_peer(&ss, std::min<std::size_t>(static_cast<std::size_t>(len), sizeof(ss)));
+        return decode_sockaddr_peer_scoped(&ss, std::min<std::size_t>(static_cast<std::size_t>(len), sizeof(ss)));
     }
 
     auto query_local_endpoint(std::uintptr_t handle) noexcept -> std::optional<SocketPeer> {
@@ -67,7 +68,7 @@ namespace platform {
         sockaddr_storage ss{};
         socklen_t len = sizeof(ss);
         if (::getsockname(fd, reinterpret_cast<sockaddr*>(&ss), &len) != 0) return std::nullopt;
-        return decode_sockaddr_peer(&ss, std::min<std::size_t>(static_cast<std::size_t>(len), sizeof(ss)));
+        return decode_sockaddr_peer_scoped(&ss, std::min<std::size_t>(static_cast<std::size_t>(len), sizeof(ss)));
     }
 
     auto resolve_socket_endpoints(std::string_view host, std::uint16_t port, bool datagram)
@@ -80,7 +81,7 @@ namespace platform {
         struct FreeAi { addrinfo* p; ~FreeAi() { if (p) ::freeaddrinfo(p); } } guard{raw};
         std::vector<SocketPeer> out;
         for (auto* ai = raw; ai != nullptr; ai = ai->ai_next) {
-            if (auto decoded = decode_sockaddr_peer(ai->ai_addr, ai->ai_addrlen)) out.push_back(*decoded);
+            if (auto decoded = decode_sockaddr_peer_scoped(ai->ai_addr, ai->ai_addrlen)) out.push_back(*decoded);
         }
         return out;
     }
@@ -96,6 +97,14 @@ namespace platform {
         return OwnedSocket{to_socket_handle(fd)};
     }
 
+    auto connect_udp_socket_peer(std::uintptr_t handle, SocketPeer const& dst) noexcept -> bool {
+        int const fd = to_fd(handle);
+        if (fd < 0 || (dst.family != 4 && dst.family != 6)) return false;
+        sockaddr_storage ss{};
+        auto const slen = encode_peer(dst, ss);
+        return ::connect(fd, reinterpret_cast<sockaddr const*>(&ss), slen) == 0;
+    }
+
     auto wait_socket_ready(std::uintptr_t handle, bool for_write, std::uint32_t timeout_ms) noexcept -> bool {
         int const fd = to_fd(handle);
         if (fd < 0) return false;
@@ -104,8 +113,9 @@ namespace platform {
         for (;;) {
             auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count();
             if (rem < 0) rem = 0;
+            int const ms = static_cast<int>(std::min<long long>(rem, std::numeric_limits<int>::max()));
             pollfd pfd{fd, ev, 0};
-            int const rc = ::poll(&pfd, 1, static_cast<int>(rem));
+            int const rc = ::poll(&pfd, 1, ms);
             if (rc < 0 && errno == EINTR) continue;
             if (rc <= 0) return false;
             return (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) == 0 && (pfd.revents & ev) != 0;
@@ -113,7 +123,7 @@ namespace platform {
     }
 
     auto tcp_connect_timed(std::string_view host, std::uint16_t port, std::uint32_t timeout_ms,
-        SocketPeer* connected_peer) -> std::expected<OwnedSocket, std::string> {
+        SocketPeer* connected_peer, double* connect_ms) -> std::expected<OwnedSocket, std::string> {
         auto const endpoints = resolve_socket_endpoints(host, port, false);
         if (endpoints.empty()) return std::unexpected("DNS resolution failed");
         for (auto const& ep : endpoints) {
@@ -124,6 +134,7 @@ namespace platform {
             if (fl >= 0) (void)::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
             sockaddr_storage ss{};
             auto const slen = encode_peer(ep, ss);
+            auto const t0 = std::chrono::steady_clock::now();
             int const rc = ::connect(fd, reinterpret_cast<sockaddr const*>(&ss), slen);
             if (rc != 0 && errno != EINPROGRESS) continue;
             if (rc != 0) {
@@ -132,6 +143,7 @@ namespace platform {
                 socklen_t elen = sizeof(so_err);
                 if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_err, &elen) != 0 || so_err != 0) continue;
             }
+            if (connect_ms) *connect_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             if (connected_peer) *connected_peer = ep;
             return sock;
         }
@@ -189,8 +201,21 @@ namespace platform {
     }
 
     auto socket_recvfrom_bytes(std::uintptr_t handle, std::span<std::uint8_t> buf) noexcept -> std::ptrdiff_t {
+        return socket_recvfrom_peer(handle, buf, nullptr);
+    }
+
+    auto socket_recvfrom_peer(std::uintptr_t handle, std::span<std::uint8_t> buf, SocketPeer* src) noexcept -> std::ptrdiff_t {
         int const fd = to_fd(handle);
         if (fd < 0 || buf.empty()) return -1;
-        return static_cast<std::ptrdiff_t>(::recvfrom(fd, buf.data(), buf.size(), 0, nullptr, nullptr));
+        sockaddr_storage from{};
+        socklen_t width = sizeof(from);
+        ssize_t const n = ::recvfrom(fd, buf.data(), buf.size(), 0,
+            src ? reinterpret_cast<sockaddr*>(&from) : nullptr, src ? &width : nullptr);
+        if (n >= 0 && src) {
+            if (auto decoded = decode_sockaddr_peer_scoped(&from, std::min<std::size_t>(static_cast<std::size_t>(width), sizeof(from))))
+                *src = *decoded;
+            else *src = {};
+        }
+        return static_cast<std::ptrdiff_t>(n);
     }
 }

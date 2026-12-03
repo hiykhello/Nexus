@@ -406,7 +406,6 @@ namespace relay {
                         std::string v4, v6; raw_l3_detail::format_l3_addresses(v4, v6, ep_l3.has_v4, ep_l3.local_v4, ep_l3.has_v6, ep_l3.local_v6);
                         if (!v4.empty()) spec.addresses.push_back(v4); if (!v6.empty()) spec.addresses.push_back(v6);
                         raw_l3_detail::extract_cstp_split_routes(raw_hdrs, spec);
-                        spec.auto_route = spec.include_routes.empty();
                         if (!spec.addresses.empty()) raw_l3.on_network_update(spec);
                     }
                     rx_buf = std::move(pending_rx); rx_head = 0;
@@ -487,8 +486,10 @@ namespace relay {
             -> std::expected<std::unique_ptr<RawL3Session>, std::string> {
             auto built = build_oc_profile(cfg, config_generation);
             if (!built) return std::unexpected(built.error());
-            return std::make_unique<raw_l3_detail::RawL3SessionImpl<OpenConnectProfile, OpenConnectProfile::Host, decltype([](OpenConnectProfile::Host&) {})>>(
-                std::move(*built), std::move(callbacks), cfg.tcp_options, cfg.connect_timeout_ms, [](OpenConnectProfile::Host&) {});
+            auto net_seed = [](OpenConnectProfile::Host&) {};
+            return std::make_unique<raw_l3_detail::RawL3SessionImpl<
+                OpenConnectProfile, OpenConnectProfile::Host, decltype(net_seed), platform::TcpSocketOptions>>(
+                std::move(*built), std::move(callbacks), cfg.tcp_options, cfg.connect_timeout_ms, net_seed);
         }
     }
 }

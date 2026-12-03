@@ -10,6 +10,7 @@ import tls.client_handshake_io;
 import tls.fingerprint;
 import tls.server_handshake_io;
 import platform.ip_address;
+import platform.os_fs;
 export import quic.ech_config;
 
 export namespace tls {
@@ -196,7 +197,7 @@ namespace tls {
 
     auto ClientProfile::load(std::string_view name,std::string_view ca,std::uint16_t key_share,
         bool hybrid_only,std::span<std::string_view const> alpn) -> std::expected<ClientProfile,std::string> {
-        if (!ca.empty() && (ca.front()!='/' || ca.find('\0')!=ca.npos))
+        if (!ca.empty() && !platform::is_absolute_path(ca))
             return std::unexpected("TLS CA path must be absolute");
         auto anchors=ca.empty() ? load_shared_system_trust_bundle() : load_shared_trust_bundle(ca);
         if (!anchors) return std::unexpected(ca.empty() ? "cannot load system TLS CA bundle" : "cannot load TLS CA bundle");

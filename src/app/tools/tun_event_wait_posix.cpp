@@ -16,6 +16,32 @@ import containers.flat_hash_map;
 import corosio;
 
 namespace cli::tun_enabled {
+    namespace {
+        struct ScopedFd {
+            int fd = -1;
+            ~ScopedFd() { if (fd >= 0) ::close(fd); }
+            auto release() noexcept -> int { return std::exchange(fd, -1); }
+        };
+
+        auto configure_nonblock_cloexec_pipe(int (&fds)[2]) noexcept -> bool {
+#if defined(__linux__)
+            return ::pipe2(fds, O_NONBLOCK | O_CLOEXEC) == 0;
+#else
+            if (::pipe(fds) != 0) return false;
+            for (int fd : fds) {
+                int const fl = ::fcntl(fd, F_GETFL, 0);
+                if (fl < 0 || ::fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0 ||
+                    ::fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
+                    ::close(fds[0]); ::close(fds[1]);
+                    fds[0] = -1; fds[1] = -1;
+                    return false;
+                }
+            }
+            return true;
+#endif
+        }
+    }
+
     struct TunEventWait::Impl {
         struct Watcher {
             std::optional<corosio::posix_stream_descriptor> desc;
@@ -38,6 +64,7 @@ namespace cli::tun_enabled {
         mutable std::atomic_bool wake_written_{false};
 #if defined(__linux__)
         int udp_ep_ = -1;
+        bool udp_epoll_degraded_ = false;
         containers::FlatHashMap<int, UdpWatchKey> udp_map_;
 #endif
 
@@ -51,12 +78,18 @@ namespace cli::tun_enabled {
             }
         }
 
-        auto init_watcher(std::size_t idx, int raw_fd) -> bool {
-            if (!state_ || raw_fd < 0 || !io_) return false;
+        auto init_watcher(std::size_t idx, ScopedFd& owned_fd) -> bool {
+            if (!state_ || owned_fd.fd < 0 || !io_) return false;
             auto& w = state_->watchers[idx];
-            w.desc.emplace(*io_);
-            if (w.desc->assign(raw_fd)) { w.desc.reset(); return false; }
-            return true;
+            try {
+                w.desc.emplace(*io_);
+                if (w.desc->assign(owned_fd.fd)) { w.desc.reset(); return false; }
+                (void)owned_fd.release();
+                return true;
+            } catch (...) {
+                w.desc.reset();
+                return false;
+            }
         }
 
         auto arm_one(std::size_t idx) -> void {
@@ -90,43 +123,32 @@ namespace cli::tun_enabled {
         impl_->state_ = std::make_shared<Impl::SharedState>();
         impl_->state_->io = &io;
         int pfds[2]{-1, -1};
-#if defined(__linux__)
-        if (::pipe2(pfds, O_NONBLOCK | O_CLOEXEC) == 0) {
-#else
-        if (::pipe(pfds) == 0) {
-            for (int fd : pfds) {
-                (void)::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
-                (void)::fcntl(fd, F_SETFD, FD_CLOEXEC);
-            }
-#endif
-            if (impl_->init_watcher(0, pfds[0])) {
+        if (configure_nonblock_cloexec_pipe(pfds)) {
+            ScopedFd rd{pfds[0]}, wr{pfds[1]};
+            if (impl_->init_watcher(0, rd)) {
                 impl_->wake_rd_ = pfds[0];
                 std::lock_guard lock(impl_->wake_mu_);
-                impl_->wake_wr_ = pfds[1];
-            } else {
-                ::close(pfds[0]);
-                ::close(pfds[1]);
+                impl_->wake_wr_ = wr.release();
             }
         }
         if (tun_fd >= 0) {
-            int const dup_fd = ::fcntl(tun_fd, F_DUPFD_CLOEXEC, 0);
-            if (dup_fd >= 0) {
-                if (impl_->init_watcher(1, dup_fd)) impl_->tun_dup_ = dup_fd;
-                else ::close(dup_fd);
-            }
+            ScopedFd dup_fd{::fcntl(tun_fd, F_DUPFD_CLOEXEC, 0)};
+            int const dup_raw = dup_fd.fd;
+            if (dup_raw >= 0 && impl_->init_watcher(1, dup_fd))
+                impl_->tun_dup_ = dup_raw;
         }
 #if defined(__linux__)
-        impl_->udp_ep_ = ::epoll_create1(EPOLL_CLOEXEC);
-        if (impl_->udp_ep_ >= 0 && !impl_->init_watcher(2, impl_->udp_ep_)) {
-            ::close(impl_->udp_ep_);
-            impl_->udp_ep_ = -1;
+        {
+            ScopedFd ep{::epoll_create1(EPOLL_CLOEXEC)};
+            int const ep_raw = ep.fd;
+            if (ep_raw >= 0 && impl_->init_watcher(2, ep))
+                impl_->udp_ep_ = ep_raw;
         }
         if (uring_fd >= 0) {
-            int const dup_fd = ::fcntl(uring_fd, F_DUPFD_CLOEXEC, 0);
-            if (dup_fd >= 0) {
-                if (impl_->init_watcher(3, dup_fd)) impl_->uring_dup_ = dup_fd;
-                else ::close(dup_fd);
-            }
+            ScopedFd dup_fd{::fcntl(uring_fd, F_DUPFD_CLOEXEC, 0)};
+            int const dup_raw = dup_fd.fd;
+            if (dup_raw >= 0 && impl_->init_watcher(3, dup_fd))
+                impl_->uring_dup_ = dup_raw;
         }
 #else
         (void)uring_fd;
@@ -175,7 +197,7 @@ namespace cli::tun_enabled {
 
     auto TunEventWait::has_udp_epoll() const noexcept -> bool {
 #if defined(__linux__)
-        return impl_ && impl_->udp_ep_ >= 0;
+        return impl_ && impl_->udp_ep_ >= 0 && !impl_->udp_epoll_degraded_;
 #else
         return false;
 #endif
@@ -189,6 +211,8 @@ namespace cli::tun_enabled {
             epoll_event ev{.events = EPOLLIN, .data = {.fd = fd}};
             if (::epoll_ctl(impl_->udp_ep_, EPOLL_CTL_ADD, fd, &ev) == 0)
                 impl_->udp_map_.emplace(fd, key);
+            else if (errno != EEXIST)
+                impl_->udp_epoll_degraded_ = true;
         }
 #else
         (void)fds; (void)key;
@@ -269,6 +293,7 @@ namespace cli::tun_enabled {
 #if defined(__linux__)
         impl_->udp_map_.clear();
         impl_->udp_ep_ = -1;
+        impl_->udp_epoll_degraded_ = false;
 #endif
         impl_->io_ = nullptr;
     }

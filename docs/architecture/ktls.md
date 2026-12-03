@@ -1,6 +1,6 @@
 # Linux kTLS 与内核记录层卸载
 
-Nexus 在 Linux 上通过 `tls.ktls`（`src/tls/ktls/`，由 `ktls` feature 控制）实现自研 TLS 1.3 握手后的内核 kTLS 记录层交接。kTLS 仅接管已认证 TLS 1.3 会话的记录加解密收发，不承担握手或证书验证；其是否结合网卡硬件卸载或 `splice(2)` 属于独立运行条件。内核接口规范以 [Linux kTLS 文档](https://docs.kernel.org/networking/tls.html)为准。
+Nexus 在 Linux 上通过 `tls.ktls`（`src/net/tls/ktls/`，由 `ktls` feature 控制）实现自研 TLS 1.3 握手后的内核 kTLS 记录层交接。kTLS 仅接管已认证 TLS 1.3 会话的记录加解密收发，不承担握手或证书验证；其是否结合网卡硬件卸载或 `splice(2)` 属于独立运行条件。内核接口规范以 [Linux kTLS 文档](https://docs.kernel.org/networking/tls.html)为准。
 
 ## 交接前提与安全边界
 

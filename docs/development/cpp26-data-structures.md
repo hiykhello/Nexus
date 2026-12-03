@@ -149,7 +149,7 @@ auto inspect_and_forward(std::span<std::byte const> raw_frame, PacketHandler han
 
 1. **Clang `llvm@23.1.6` + 静态 `libc++` 与基础叶子包**：
    * `std::span`、`std::expected`、`std::optional` 等标准词汇类型直接经 `import std;` 使用；
-   * 固定容量就地容器与高性能专用容器统一由独立叶子包 `containers`（`src/containers/`）提供，包括 `containers::inplace_vector<T, N>`、`ring_queue`、`byte_ring`、`flat_hash_map`、`flat_id_map`、`lru_slab` 与 `cache_index`；
-   * 函数包装统一由独立叶子包 `functional`（`src/functional/functional.cppm`，基于 `proxy.v4` 提供 `functional::function_ref` 与 32B SBO 的 `functional::move_only_function` / `functional::copyable_function`）提供，跨平台通用工具位于 `utility`（`src/utility/`）。
+   * 固定容量就地容器与高性能专用容器统一由独立叶子包 `containers`（`src/base/containers/`）提供，包括 `containers::inplace_vector<T, N>`、`ring_queue`、`byte_ring`、`flat_hash_map`、`flat_id_map`、`lru_slab` 与 `cache_index`；
+   * 函数包装统一由独立叶子包 `functional`（`src/base/functional/functional.cppm`，基于 `proxy.v4` 提供 `functional::function_ref` 与 32B SBO 的 `functional::move_only_function` / `functional::copyable_function`）提供，跨平台通用工具位于 `utility`（`src/base/utility/`）。
 2. **显式容量边界原则**：
    * 使用 `containers::inplace_vector` 时，优先调用不抛异常的 `try_push_back()` / `try_emplace_back()` 显式处理容量上限；有界缓冲与队列使用 `ring_queue` / `byte_ring` 返回明确满队结果。

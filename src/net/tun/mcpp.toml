@@ -41,14 +41,17 @@ sources = ["../packet/fd_posix.cppm", "../packet/fd_posix.cpp", "../packet/tun_d
 [target.'cfg(os = "macos")'.build]
 sources = ["../packet/endpoint_tun_darwin.cpp"]
 
+[target.'cfg(os = "ios")'.build]
+sources = ["../packet/endpoint_tun_stub.cpp"]
+
 [target.'cfg(not(os = "windows"))'.build]
 sources = ["../packet/tun_pump_posix.cpp"]
 
 [target.'cfg(os = "windows")'.build]
 sources = ["../packet/fd_stub.cppm", "../packet/tun_windows.cppm", "../packet/tun_windows.cpp", "../packet/tun_device_windows.cppm", "../packet/tun_pump_windows.cpp", "../packet/endpoint_tun_windows.cpp"]
 
-[target.'cfg(all(not(os = "linux"), not(os = "macos"), not(os = "windows")))'.build]
-sources = ["../packet/endpoint_tun_stub.cpp"]
+[target.'cfg(all(not(os = "linux"), not(os = "macos"), not(os = "ios"), not(os = "windows")))'.build]
+sources = ["../packet/fd_stub.cppm", "../packet/tun_device_stub.cppm", "../packet/endpoint_tun_stub.cpp"]
 
 [target.'cfg(not(os = "linux"))'.build]
 sources = ["!../packet/tun_network_types.cppm", "!../packet/tun_network_records.cppm", "!../packet/tun_network_requests.cppm", "!../packet/tun_network_view.cppm", "!../packet/tun_network.cppm", "!../packet/tun_default_policy.cppm", "!../packet/endpoint_tun_linux_net.cpp", "!../packet/endpoint_tun_linux_nonet.cpp"]

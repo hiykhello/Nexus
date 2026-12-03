@@ -1,6 +1,6 @@
 # Nexus 本地 IPC (`NEXUS/1`) 参考
 
-本文档为 Nexus 独立内核原生本地 IPC 协议（`NEXUS/1`）的权威参考，详细说明 Unix Domain Socket 与 Windows Named Pipe 的线规封装、全量命令集、OS 内核级身份认证安全模型，以及本地 IPC 与 HTTP 控制面的架构分工。所有行为均与 `src/tools/control*.cpp*`、`src/tools/proxy_control*.cppm` 与 `apple/Sources/NexusCoreBridge/PeerCodeSignVerifier.swift` 源码保持一致。
+本文档为 Nexus 独立内核原生本地 IPC 协议（`NEXUS/1`）的权威参考，详细说明 Unix Domain Socket 与 Windows Named Pipe 的线规封装、全量命令集、OS 内核级身份认证安全模型，以及本地 IPC 与 HTTP 控制面的架构分工。所有行为均与 `src/app/tools/control*.cpp*`、`src/app/tools/proxy_control*.cppm` 与 `apple/Sources/NexusCoreBridge/PeerCodeSignVerifier.swift` 源码保持一致。
 
 > **相关参考**：[HTTP 控制面与 `/metrics` 参考](control-api.md) · [CLI 参考](cli.md) · [KDL 2.0 配置参考](../configuration/spec.md) · [控制面架构与安全边界](../architecture/control-api.md) · [跨平台路径与隔离边界](../platform/cross-platform-os-boundaries.md)
 

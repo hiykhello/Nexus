@@ -31,6 +31,7 @@ export namespace packet {
         [[nodiscard]] virtual auto device_name() const noexcept -> std::string_view = 0;
         [[nodiscard]] virtual auto applied_config() const noexcept -> EndpointTunConfig const& = 0;
         [[nodiscard]] virtual auto healthy() const noexcept -> bool = 0;
+        [[nodiscard]] virtual auto drained() const noexcept -> bool { return true; }
         virtual auto close() noexcept -> void = 0;
     };
 
@@ -52,6 +53,7 @@ export namespace packet {
             virtual auto native_fd() const noexcept -> int = 0;
             virtual auto device_name() const noexcept -> std::string_view = 0;
             virtual auto healthy() const noexcept -> bool = 0;
+            virtual auto drained() const noexcept -> bool { return true; }
             virtual auto close() noexcept -> void = 0;
         };
 
@@ -91,6 +93,7 @@ export namespace packet {
         }
         [[nodiscard]] auto applied_config() const noexcept -> EndpointTunConfig const& override { return config_; }
         [[nodiscard]] auto healthy() const noexcept -> bool override { return backend_ && backend_->healthy(); }
+        [[nodiscard]] auto drained() const noexcept -> bool override { return !backend_ || backend_->drained(); }
         auto close() noexcept -> void override { if (backend_) backend_->close(); }
     };
 

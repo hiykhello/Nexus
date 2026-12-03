@@ -20,7 +20,8 @@ export namespace cli::masque_enabled {
         std::vector<masque::RouteEntry> last_routes;
     };
 
-    auto make_ip_server_port(config::MasqueIpInbound const&, config::MasqueInbound const&) ->
+    auto make_ip_server_port(config::MasqueIpInbound const&, config::MasqueInbound const&,
+                             std::uint16_t mtu = masque::ip_server_mtu) ->
         std::expected<masque::IpServerPort, std::string>;
     auto make_system_endpoint_ip_server_port(config::MasqueServerEndpoint const&) ->
         std::expected<masque::IpServerPort, std::string>;

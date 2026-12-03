@@ -101,7 +101,7 @@ namespace platform {
         }
     }
 
-    auto decode_sockaddr_peer(void const* addr, std::size_t len) noexcept -> std::optional<SocketPeer> {
+    auto decode_sockaddr_peer_scoped(void const* addr, std::size_t len) noexcept -> std::optional<SocketPeer> {
         constexpr std::size_t kFamilyOffset = offsetof(sockaddr, sa_family);
         if (!addr || len < kFamilyOffset + sizeof(sa_family_t)) return std::nullopt;
         sa_family_t family{};
@@ -116,12 +116,17 @@ namespace platform {
         if (family == AF_INET6 && len >= sizeof(sockaddr_in6)) {
             sockaddr_in6 a{};
             std::memcpy(&a, addr, sizeof(a));
-            if (a.sin6_scope_id != 0) return std::nullopt;
-            SocketPeer ep{6, {}, net_to_host16(a.sin6_port)};
+            SocketPeer ep{6, {}, net_to_host16(a.sin6_port), static_cast<std::uint32_t>(a.sin6_scope_id)};
             std::memcpy(ep.address.data(), &a.sin6_addr, 16);
             return ep;
         }
         return std::nullopt;
+    }
+
+    auto decode_sockaddr_peer(void const* addr, std::size_t len) noexcept -> std::optional<SocketPeer> {
+        auto ep = decode_sockaddr_peer_scoped(addr, len);
+        if (ep && ep->family == 6 && ep->scope_id != 0) return std::nullopt;
+        return ep;
     }
 
     auto try_recvfrom_nonblock(std::uintptr_t handle, std::span<std::byte> buf) noexcept -> FastDatagramResult {

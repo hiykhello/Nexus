@@ -14,7 +14,9 @@ export namespace containers {
     template<class T>
     struct FlatHash {
         using is_avalanching = void;
-        [[nodiscard]] auto operator()(T const& v) const noexcept -> std::size_t {
+        [[nodiscard]] auto operator()(T const& v) const
+            noexcept(std::is_integral_v<T> || std::is_enum_v<T> || std::is_pointer_v<T> || noexcept(std::hash<T>{}(v)))
+            -> std::size_t {
             if constexpr (std::is_integral_v<T> || std::is_enum_v<T>)
                 return static_cast<std::size_t>(fast_hash_u64(static_cast<std::uint64_t>(v)));
             else if constexpr (std::is_pointer_v<T>)
@@ -27,14 +29,14 @@ export namespace containers {
     template<> struct FlatHash<std::string_view> : FlatStringHash {};
 
     // Generic SIMD SwissTable flat open-addressed hash map.
-    // Single aligned contiguous allocation for ctrl + std::pair<Key, Value> slots,
+    // Single aligned contiguous allocation for ctrl + std::pair<Key const, Value> slots,
     // power-of-2 dynamic growth (no hard cap), 87.5% max load factor, zero per-node heap allocs.
     template<class Key, class Value, class Hash = FlatHash<Key>, class Eq = std::equal_to<Key>>
     class FlatHashMap {
     public:
         using key_type = Key;
         using mapped_type = Value;
-        using value_type = std::pair<Key, Value>;
+        using value_type = std::pair<Key const, Value>;
         using hasher = Hash;
         using key_equal = Eq;
         using size_type = std::size_t;
@@ -58,19 +60,28 @@ export namespace containers {
         [[no_unique_address]] Hash hash_{};
         [[no_unique_address]] Eq eq_{};
 
+        static constexpr std::size_t kMaxCap = std::min<std::size_t>(
+            std::bit_floor((std::numeric_limits<std::size_t>::max() - kGroupWidth - kAllocAlign) / (sizeof(value_type) + 1)),
+            std::size_t{1} << (std::numeric_limits<std::size_t>::digits - 1));
         [[nodiscard]] static constexpr auto max_load(std::size_t cap) noexcept -> std::size_t { return cap - (cap >> 3); }
-        [[nodiscard]] static constexpr auto min_capacity_for(std::size_t count) noexcept -> std::size_t {
-            return count == 0 ? 0 : std::bit_ceil(std::max<std::size_t>(kGroupWidth, count + (count / 7) + 1));
+        [[nodiscard]] static auto min_capacity_for(std::size_t count) -> std::size_t {
+            if (count == 0) return 0;
+            if (count > max_load(kMaxCap)) throw std::bad_array_new_length();
+            return std::bit_ceil(std::max<std::size_t>(kGroupWidth, count + (count / 7) + 1));
         }
         [[nodiscard]] static constexpr auto ctrl_bytes(std::size_t cap) noexcept -> std::size_t {
             return (cap + kGroupWidth + kAllocAlign - 1) & ~(kAllocAlign - 1);
         }
         [[nodiscard]] static auto allocate_raw(std::size_t cap) -> std::pair<ctrl_t*, value_type*> {
-            auto const total = ctrl_bytes(cap) + cap * sizeof(value_type);
+            if (cap == 0 || cap > kMaxCap) throw std::bad_array_new_length();
+            auto const cbytes = ctrl_bytes(cap);
+            if (cap > (std::numeric_limits<std::size_t>::max() - cbytes) / sizeof(value_type))
+                throw std::bad_array_new_length();
+            auto const total = cbytes + cap * sizeof(value_type);
             auto* mem = static_cast<std::byte*>(::operator new(total, std::align_val_t{kAllocAlign}));
             auto* c = reinterpret_cast<ctrl_t*>(mem);
             std::memset(c, static_cast<unsigned char>(kEmpty), cap + kGroupWidth);
-            return {c, reinterpret_cast<value_type*>(mem + ctrl_bytes(cap))};
+            return {c, reinterpret_cast<value_type*>(mem + cbytes)};
         }
         static auto deallocate_raw(ctrl_t* c) noexcept -> void {
             if (c) ::operator delete(static_cast<void*>(c), std::align_val_t{kAllocAlign});
@@ -133,43 +144,6 @@ export namespace containers {
             ctrl_ = nullptr; slots_ = nullptr; capacity_ = size_ = growth_left_ = 0;
         }
 
-        auto swap_slots(std::size_t a, std::size_t b) -> void {
-            if constexpr (std::is_move_assignable_v<value_type>) {
-                using std::swap; swap(slot_at(a), slot_at(b));
-            } else {
-                value_type tmp(std::move(slot_at(a)));
-                std::destroy_at(std::launder(slots_ + a));
-                std::construct_at(slots_ + a, std::move(slot_at(b)));
-                std::destroy_at(std::launder(slots_ + b));
-                std::construct_at(slots_ + b, std::move(tmp));
-            }
-        }
-
-        auto drop_deletes_without_resize() -> void {
-            for (std::size_t i = 0; i < capacity_; i += kGroupWidth)
-                SwissGroup(ctrl_ + i).convert_special_to_empty_and_full_to_deleted(ctrl_ + i);
-            std::memcpy(ctrl_ + capacity_, ctrl_, kGroupWidth);
-            auto const mask = capacity_ - 1;
-            for (std::size_t i = 0; i < capacity_; ++i) {
-                while (ctrl_[i] == kDeleted) {
-                    auto const h = hash_key(slot_at(i).first);
-                    auto const tag = h2(h);
-                    auto const [new_i, seq_off] = find_first_non_full_in(ctrl_, capacity_, h1(h));
-                    if (((i - seq_off) & mask) < kGroupWidth) { set_ctrl(i, tag); break; }
-                    if (is_empty(ctrl_[new_i])) {
-                        std::construct_at(slots_ + new_i, std::move(slot_at(i)));
-                        std::destroy_at(std::launder(slots_ + i));
-                        set_ctrl(new_i, tag);
-                        set_ctrl(i, kEmpty);
-                        break;
-                    }
-                    swap_slots(i, new_i);
-                    set_ctrl(new_i, tag);
-                }
-            }
-            growth_left_ = max_load(capacity_) - size_;
-        }
-
         auto rehash_to(std::size_t new_cap) -> void {
             auto [new_ctrl, new_slots] = allocate_raw(new_cap);
             std::size_t moved = 0;
@@ -179,7 +153,9 @@ export namespace containers {
                         auto& kv = slot_at(i + m.lowest_bit());
                         auto const h = hash_key(kv.first);
                         auto const pos = find_first_non_full_in(new_ctrl, new_cap, h1(h)).first;
-                        std::construct_at(new_slots + pos, std::move(kv));
+                        std::construct_at(new_slots + pos, std::piecewise_construct,
+                            std::forward_as_tuple(kv.first),
+                            std::forward_as_tuple(std::move_if_noexcept(kv.second)));
                         set_ctrl_buf(new_ctrl, new_cap, pos, h2(h));
                         ++moved;
                     }
@@ -207,15 +183,17 @@ export namespace containers {
                 capacity_ = kGroupWidth;
                 growth_left_ = max_load(kGroupWidth);
             } else if (size_ * 8 < capacity_ * 5) {
-                drop_deletes_without_resize();
+                rehash_to(capacity_);
             } else {
+                if (capacity_ >= kMaxCap) throw std::bad_array_new_length();
                 rehash_to(capacity_ * 2);
             }
         }
 
+        struct ProbeResult { std::size_t pos; ctrl_t tag; bool inserted; bool needs_rehash; };
+
         template<class K>
-        auto prepare_insert(K const& k) -> std::tuple<std::size_t, ctrl_t, bool> {
-            auto const h = hash_key(k);
+        [[nodiscard]] auto find_insert_slot(K const& k, std::uint64_t h) const -> ProbeResult {
             auto const tag = h2(h);
             if (capacity_ > 0) {
                 auto const mask = capacity_ - 1;
@@ -224,7 +202,7 @@ export namespace containers {
                     SwissGroup g(ctrl_ + seq.offset);
                     for (auto m = g.match_byte(tag); m; m.clear_lowest()) {
                         auto const pos = seq.pos(m.lowest_bit());
-                        if (eq_(slot_at(pos).first, k)) return {pos, tag, false};
+                        if (eq_(slot_at(pos).first, k)) return {pos, tag, false, false};
                     }
                     if (first_deleted == capacity_) {
                         if (auto dm = g.match_empty_or_deleted()) {
@@ -233,14 +211,13 @@ export namespace containers {
                         }
                     }
                     if (auto em = g.match_empty()) {
-                        if (first_deleted != capacity_) return {first_deleted, tag, true};
-                        if (growth_left_ > 0) return {seq.pos(em.lowest_bit()), tag, true};
+                        if (first_deleted != capacity_) return {first_deleted, tag, true, false};
+                        if (growth_left_ > 0) return {seq.pos(em.lowest_bit()), tag, true, false};
                         break;
                     }
                 }
             }
-            prepare_rehash_for_insert();
-            return {find_first_non_full_in(ctrl_, capacity_, h1(h)).first, tag, true};
+            return {capacity_, tag, true, true};
         }
 
         auto erase_at_pos(std::size_t pos) noexcept -> void {
@@ -257,8 +234,17 @@ export namespace containers {
     public:
         template<bool IsConst>
         class Iter {
+        public:
+            using iterator_category = std::forward_iterator_tag;
+            using iterator_concept = std::forward_iterator_tag;
+            using value_type = typename FlatHashMap::value_type;
+            using difference_type = std::ptrdiff_t;
+            using pointer = std::conditional_t<IsConst, value_type const*, value_type*>;
+            using reference = std::conditional_t<IsConst, value_type const&, value_type&>;
+
+        private:
             ctrl_t const* ctrl_ = nullptr;
-            std::conditional_t<IsConst, value_type const*, value_type*> slots_ = nullptr;
+            pointer slots_ = nullptr;
             std::size_t idx_ = 0, cap_ = 0;
             friend class FlatHashMap;
             friend class Iter<true>;
@@ -275,17 +261,10 @@ export namespace containers {
                 idx_ = cap_;
             }
 
-            Iter(ctrl_t const* c, std::conditional_t<IsConst, value_type const*, value_type*> s,
-                 std::size_t idx, std::size_t cap, bool skip) noexcept
+            Iter(ctrl_t const* c, pointer s, std::size_t idx, std::size_t cap, bool skip) noexcept
                 : ctrl_(c), slots_(s), idx_(idx), cap_(cap) { if (skip) skip_empty(); }
 
         public:
-            using iterator_category = std::forward_iterator_tag;
-            using iterator_concept = std::forward_iterator_tag;
-            using value_type = FlatHashMap::value_type;
-            using difference_type = std::ptrdiff_t;
-            using pointer = std::conditional_t<IsConst, value_type const*, value_type*>;
-            using reference = std::conditional_t<IsConst, value_type const&, value_type&>;
 
             Iter() noexcept = default;
             template<bool C> requires (IsConst && !C)
@@ -307,27 +286,39 @@ export namespace containers {
     private:
         template<class K, class... Args>
         auto try_emplace_impl(K&& key, Args&&... args) -> std::pair<iterator, bool> {
-            auto const [pos, tag, inserted] = prepare_insert(key);
-            if (!inserted) return {{ctrl_, slots_, pos, capacity_, false}, false};
-            std::construct_at(slots_ + pos, std::piecewise_construct,
-                              std::forward_as_tuple(std::forward<K>(key)),
-                              std::forward_as_tuple(std::forward<Args>(args)...));
+            auto const h = hash_key(key);
+            auto slot = find_insert_slot(key, h);
+            if (!slot.inserted) return {{ctrl_, slots_, slot.pos, capacity_, false}, false};
+            std::size_t pos = slot.pos;
+            if (slot.needs_rehash) {
+                Key ok(std::forward<K>(key)); Value ov(std::forward<Args>(args)...);
+                prepare_rehash_for_insert();
+                pos = find_first_non_full_in(ctrl_, capacity_, h1(h)).first;
+                std::construct_at(slots_ + pos, std::piecewise_construct, std::forward_as_tuple(std::move(ok)), std::forward_as_tuple(std::move(ov)));
+            } else {
+                std::construct_at(slots_ + pos, std::piecewise_construct, std::forward_as_tuple(std::forward<K>(key)), std::forward_as_tuple(std::forward<Args>(args)...));
+            }
             if (is_empty(ctrl_[pos])) --growth_left_;
-            set_ctrl(pos, tag);
-            ++size_;
+            set_ctrl(pos, slot.tag); ++size_;
             return {{ctrl_, slots_, pos, capacity_, false}, true};
         }
 
         template<class K, class M>
         auto insert_or_assign_impl(K&& key, M&& obj) -> std::pair<iterator, bool> {
-            auto const [pos, tag, inserted] = prepare_insert(key);
-            if (!inserted) { slot_at(pos).second = std::forward<M>(obj); return {{ctrl_, slots_, pos, capacity_, false}, false}; }
-            std::construct_at(slots_ + pos, std::piecewise_construct,
-                              std::forward_as_tuple(std::forward<K>(key)),
-                              std::forward_as_tuple(std::forward<M>(obj)));
+            auto const h = hash_key(key);
+            auto slot = find_insert_slot(key, h);
+            if (!slot.inserted) { slot_at(slot.pos).second = std::forward<M>(obj); return {{ctrl_, slots_, slot.pos, capacity_, false}, false}; }
+            std::size_t pos = slot.pos;
+            if (slot.needs_rehash) {
+                Key ok(std::forward<K>(key)); Value ov(std::forward<M>(obj));
+                prepare_rehash_for_insert();
+                pos = find_first_non_full_in(ctrl_, capacity_, h1(h)).first;
+                std::construct_at(slots_ + pos, std::piecewise_construct, std::forward_as_tuple(std::move(ok)), std::forward_as_tuple(std::move(ov)));
+            } else {
+                std::construct_at(slots_ + pos, std::piecewise_construct, std::forward_as_tuple(std::forward<K>(key)), std::forward_as_tuple(std::forward<M>(obj)));
+            }
             if (is_empty(ctrl_[pos])) --growth_left_;
-            set_ctrl(pos, tag);
-            ++size_;
+            set_ctrl(pos, slot.tag); ++size_;
             return {{ctrl_, slots_, pos, capacity_, false}, true};
         }
 
@@ -337,7 +328,7 @@ export namespace containers {
                           (kTransparent<A> && std::constructible_from<Key, A&&>)) {
                 return try_emplace_impl(std::forward<A>(a), std::forward<B>(b));
             } else {
-                value_type kv(std::forward<A>(a), std::forward<B>(b));
+                std::pair<Key, Value> kv(std::forward<A>(a), std::forward<B>(b));
                 return try_emplace_impl(std::move(kv.first), std::move(kv.second));
             }
         }
@@ -351,7 +342,7 @@ export namespace containers {
         }
 
     public:
-        FlatHashMap() noexcept = default;
+        FlatHashMap() noexcept(std::is_nothrow_default_constructible_v<Hash> && std::is_nothrow_default_constructible_v<Eq>) = default;
         explicit FlatHashMap(std::size_t initial_reserve, Hash const& h = Hash{}, Eq const& eq = Eq{})
             : hash_(h), eq_(eq) { if (initial_reserve) reserve(initial_reserve); }
 
@@ -378,22 +369,23 @@ export namespace containers {
             if (this != &o) { FlatHashMap tmp(o); swap(tmp); }
             return *this;
         }
-        FlatHashMap(FlatHashMap&& o) noexcept
+        FlatHashMap(FlatHashMap&& o) noexcept(std::is_nothrow_move_constructible_v<Hash> && std::is_nothrow_move_constructible_v<Eq>)
             : ctrl_(std::exchange(o.ctrl_, nullptr)), slots_(std::exchange(o.slots_, nullptr)),
               capacity_(std::exchange(o.capacity_, 0)), size_(std::exchange(o.size_, 0)),
               growth_left_(std::exchange(o.growth_left_, 0)), hash_(std::move(o.hash_)), eq_(std::move(o.eq_)) {}
-        auto operator=(FlatHashMap&& o) noexcept -> FlatHashMap& {
+        auto operator=(FlatHashMap&& o) noexcept(std::is_nothrow_move_assignable_v<Hash> && std::is_nothrow_move_assignable_v<Eq>) -> FlatHashMap& {
             if (this != &o) {
+                hash_ = std::move(o.hash_); eq_ = std::move(o.eq_);
                 destroy_and_deallocate();
                 ctrl_ = std::exchange(o.ctrl_, nullptr); slots_ = std::exchange(o.slots_, nullptr);
                 capacity_ = std::exchange(o.capacity_, 0); size_ = std::exchange(o.size_, 0);
-                growth_left_ = std::exchange(o.growth_left_, 0); hash_ = std::move(o.hash_); eq_ = std::move(o.eq_);
+                growth_left_ = std::exchange(o.growth_left_, 0);
             }
             return *this;
         }
         ~FlatHashMap() noexcept { destroy_and_deallocate(); }
 
-        auto swap(FlatHashMap& o) noexcept -> void {
+        auto swap(FlatHashMap& o) noexcept(std::is_nothrow_swappable_v<Hash> && std::is_nothrow_swappable_v<Eq>) -> void {
             using std::swap;
             swap(ctrl_, o.ctrl_); swap(slots_, o.slots_); swap(capacity_, o.capacity_);
             swap(size_, o.size_); swap(growth_left_, o.growth_left_); swap(hash_, o.hash_); swap(eq_, o.eq_);
@@ -454,13 +446,18 @@ export namespace containers {
             if constexpr (sizeof...(Args) == 2) {
                 return emplace_two(std::forward<Args>(args)...);
             } else {
-                value_type kv(std::forward<Args>(args)...);
+                std::pair<Key, Value> kv(std::forward<Args>(args)...);
                 return try_emplace_impl(std::move(kv.first), std::move(kv.second));
             }
         }
 
         auto insert(value_type const& kv) -> std::pair<iterator, bool> { return try_emplace_impl(kv.first, kv.second); }
-        auto insert(value_type&& kv) -> std::pair<iterator, bool> { return try_emplace_impl(std::move(kv.first), std::move(kv.second)); }
+        auto insert(value_type&& kv) -> std::pair<iterator, bool> { return try_emplace_impl(kv.first, std::move(kv.second)); }
+        template<class P> requires (!std::same_as<std::remove_cvref_t<P>, value_type> && std::constructible_from<std::pair<Key, Value>, P&&>)
+        auto insert(P&& kv) -> std::pair<iterator, bool> {
+            std::pair<Key, Value> owned(std::forward<P>(kv));
+            return try_emplace_impl(std::move(owned.first), std::move(owned.second));
+        }
 
         template<class M>
         auto insert_or_assign(Key const& key, M&& obj) -> std::pair<iterator, bool> { return insert_or_assign_impl(key, std::forward<M>(obj)); }
@@ -484,11 +481,14 @@ export namespace containers {
 
         [[nodiscard]] friend auto operator==(FlatHashMap const& a, FlatHashMap const& b) -> bool {
             if (a.size_ != b.size_) return false;
-            for (auto const& [k, v] : a) {
-                auto it = b.find(k);
-                if (it == b.end() || !(it->second == v)) return false;
-            }
-            return true;
+            auto matches = [](FlatHashMap const& lhs, FlatHashMap const& rhs) {
+                for (auto const& [k, v] : lhs) {
+                    auto it = rhs.find(k);
+                    if (it == rhs.end() || !(it->second == v) || !lhs.eq_(k, it->first)) return false;
+                }
+                return true;
+            };
+            return matches(a, b) && (std::is_empty_v<Eq> || matches(b, a));
         }
     };
 

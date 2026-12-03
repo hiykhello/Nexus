@@ -14,6 +14,32 @@ import cli.proxy_run_state;
 import corosio;
 
 namespace cli::run_detail {
+    namespace {
+        struct ScopedFd {
+            int fd = -1;
+            ~ScopedFd() { if (fd >= 0) ::close(fd); }
+            auto release() noexcept -> int { return std::exchange(fd, -1); }
+        };
+
+        auto configure_nonblock_cloexec_pipe(int (&fds)[2]) noexcept -> bool {
+#if defined(__linux__)
+            return ::pipe2(fds, O_NONBLOCK | O_CLOEXEC) == 0;
+#else
+            if (::pipe(fds) != 0) return false;
+            for (int fd : fds) {
+                int const fl = ::fcntl(fd, F_GETFL, 0);
+                if (fl < 0 || ::fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0 ||
+                    ::fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
+                    ::close(fds[0]); ::close(fds[1]);
+                    fds[0] = -1; fds[1] = -1;
+                    return false;
+                }
+            }
+            return true;
+#endif
+        }
+    }
+
     struct ControlEventBridge::Impl {
         struct Watcher {
             std::optional<corosio::posix_stream_descriptor> desc;
@@ -40,12 +66,18 @@ namespace cli::run_detail {
             if (src_fd < 0 || !io_ || !state_ || state_->detached.load(std::memory_order_acquire)) return;
             auto& w = state_->watchers[idx];
             if (!w.desc) {
-                int const dup_fd = ::fcntl(src_fd, F_DUPFD_CLOEXEC, 0);
-                if (dup_fd < 0) return;
-                int const fl = ::fcntl(dup_fd, F_GETFL, 0);
-                if (fl >= 0) (void)::fcntl(dup_fd, F_SETFL, fl | O_NONBLOCK);
-                w.desc.emplace(*io_);
-                if (w.desc->assign(dup_fd)) { ::close(dup_fd); w.desc.reset(); return; }
+                ScopedFd dup_fd{::fcntl(src_fd, F_DUPFD_CLOEXEC, 0)};
+                if (dup_fd.fd < 0) return;
+                int const fl = ::fcntl(dup_fd.fd, F_GETFL, 0);
+                if (fl < 0 || ::fcntl(dup_fd.fd, F_SETFL, fl | O_NONBLOCK) != 0) return;
+                try {
+                    w.desc.emplace(*io_);
+                    if (w.desc->assign(dup_fd.fd)) { w.desc.reset(); return; }
+                    (void)dup_fd.release();
+                } catch (...) {
+                    w.desc.reset();
+                    return;
+                }
             }
             if (w.in_flight) return;
             w.in_flight = true;
@@ -87,16 +119,7 @@ namespace cli::run_detail {
         }
         if (impl_->wake_rd_ < 0) {
             int fds[2]{-1, -1};
-#if defined(__linux__)
-            if (::pipe2(fds, O_NONBLOCK | O_CLOEXEC) == 0) {
-#else
-            if (::pipe(fds) == 0) {
-                for (int fd : fds) {
-                    int const fl = ::fcntl(fd, F_GETFL, 0);
-                    if (fl >= 0) (void)::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-                    (void)::fcntl(fd, F_SETFD, FD_CLOEXEC);
-                }
-#endif
+            if (configure_nonblock_cloexec_pipe(fds)) {
                 std::lock_guard lock(wake_pipe_mutex());
                 impl_->wake_rd_ = fds[0];
                 impl_->wake_wr_ = fds[1];

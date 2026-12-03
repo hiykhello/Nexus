@@ -15,11 +15,13 @@ namespace cli::tailscale_endpoint {
     namespace io = ::corosio;
 
     struct PktWaiter::Impl {
+        std::mutex wake_mu_;
         int ep_ = -1, wake_rd_ = -1, wake_wr_ = -1;
         std::array<int, 2> watched_{-1, -1};
         std::optional<io::posix_stream_descriptor> desc_;
 
         auto init(io::io_context& ctx) noexcept -> void {
+            std::lock_guard lk(wake_mu_);
             if (ep_ >= 0) return;
             ep_ = ::epoll_create1(EPOLL_CLOEXEC);
             int pfds[2]{-1, -1};
@@ -36,6 +38,7 @@ namespace cli::tailscale_endpoint {
             }
         }
         auto notify() noexcept -> void {
+            std::lock_guard lk(wake_mu_);
             if (wake_wr_ >= 0) { char b = 1; (void)::write(wake_wr_, &b, 1); }
         }
         auto wait(io::io_context& ctx, std::array<int, 2> fds,
@@ -61,6 +64,7 @@ namespace cli::tailscale_endpoint {
             if (desc_) desc_->cancel();
         }
         auto close() noexcept -> void {
+            std::lock_guard lk(wake_mu_);
             if (desc_) { desc_->close(); desc_.reset(); }
             if (wake_rd_ >= 0) { ::close(wake_rd_); wake_rd_ = -1; }
             if (wake_wr_ >= 0) { ::close(wake_wr_); wake_wr_ = -1; }
