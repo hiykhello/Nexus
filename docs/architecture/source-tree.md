@@ -1,67 +1,75 @@
-# Nexus 源码结构与包边界说明
+# Nexus 源码结构与五层包边界规范
 
-本文描述 Nexus 仓库当前的目录组织、mcpp 工作区划分与 C++26 模块依赖约束。
+本文定义 Nexus 仓库的五层 `src/` 目录架构、mcpp 工作区子包划分、C++26 无前缀命名模块依赖边界与跨平台源拆分规范。
 
 ---
 
-## 一、顶层目录结构
+## 一、仓库顶层结构
 
 ```text
 Nexus/
-├── mcpp.toml                 # mcpp 根工作区与根二进制/核心库包（nexus）配置
-├── include/nexus/core_c_api.h # 面向 Apple Extension / 嵌入式宿主 Thin C ABI 头文件
-├── 3rdparty/
-│   ├── modules/              # 第三方 C++26 无前缀模块封装（capy/corosio/glaze/boringssl/blake3/nghttp2/ngtcp2/nghttp3）
-│   ├── patches/              # 固定上游补丁（capy / corosio / boringssl / ngtcp2）
-│   └── mcpp-index/           # 本地 mcpp xpkg 包索引覆盖（Linux / macOS / Windows 多平台元数据与固定 SHA-256）
-├── src/                      # 内核工作区源码与叶子基础包（均无 namespace = "nexus" 前缀）
-│   ├── containers/           # containers（containers.*：inplace_vector/byte_ring/ring_queue/flat_hash_map/flat_id_map/lru_slab/cache_index）
-│   ├── functional/           # functional（functional：function_ref/move_only_function/copyable_function）
-│   ├── utility/              # utility（utility：atomic_shared_ptr/scope_exit/secure_zero/tls_fingerprint）
-│   ├── encoding/             # encoding（encoding.base64 / base64_key / endian / hex / json）
-│   ├── platform/             # platform（OS 文件、IP、socket_fast_io 非阻塞快路径、进程归属、Unix Socket、Netlink/resolved 等）
-│   ├── crypto/               # crypto（BoringSSL libcrypto 原语封装）
-│   ├── rules/                # policy（配置映射、规则集与 RouteProgram 路由引擎）
-│   ├── dns/                  # dns（DNS 视图、UDP/TCP/DoT/DoH/DoQ/DoH3/VPN DNS 查询与 FakeIP 支持）
-│   ├── dns-shared/           # dns-group-core（共享 DNS 缓存核心与视图协调器）
-│   ├── tun/                  # tun（包栈、TCP/UDP 与 TUN 驱动）
-│   ├── relay/                # relay-runtime（入站/出站分发、会话接管与服务端运行时）
-│   │   └── endpoints/        # 统一 7 类 L3 端点运行时（WireGuard/Tailscale/OpenVPN/OpenConnect/MASQUE、vpn_dns_registry 与引导装配）
-│   ├── udp-runtime/          # ss-udp-runtime（SS-2022 UDP 入站生命周期管理）
-│   ├── udp-shared/           # dns-group-udp（UDP 运行时共享 DNS 适配）
-│   └── ...                   # 各协议、传输、provider、service、状态、日志、TLS/QUIC 与 CLI/C ABI 工具子目录
-├── tests/                    # 核心单元/夹具源码、test.* 测试模块、deps-tests（tests/deps/）及验证脚本
-├── mcpp/                     # 独立构建视图与多平台消费者包（linux-musl-mimalloc/host-consumer/android-arm64/darwin-arm64/ios-arm64/windows-x64）
-├── scripts/                  # 代码行数检查、QUIC/BoringSSL/nghttp2/Corosio 生成、Web 控制台嵌入、XCFramework 与构建打包脚本
-├── desktop/                  # Linux/macOS/Windows 桌面端与 Slint UI、C++ 桥接及 Desktop CTest
-├── android/                  # Android App 与 Kotlin CoreBridge
-├── apple/                    # macOS/iOS Swift 6 Package（NexusCoreBridge、NexusSharedUI、NexusMenuBarApp 手动节点/端点编辑器与测试）
-├── web/                      # Web 控制台前端工程
-└── docs/                     # 架构、配置、构建、开发规范与规划文档
+├── mcpp.toml                  # 根工作区与主二进制/核心库包（nexus）
+├── include/nexus/core_c_api.h # Thin C ABI 头文件（Apple Extension / 嵌入式宿主）
+├── 3rdparty/                  # 第三方无前缀 C++26 模块（modules/）、补丁与本地包索引
+├── src/                       # 五层核心内核工作区（src/mcpp.toml + 分层子目录）
+│   ├── base/                  # Layer 1：基础库、容器、密码与平台抽象
+│   ├── net/                   # Layer 2：传输基础、TLS/HTTP/QUIC、DNS、包栈与规则
+│   ├── protocols/             # Layer 3：按家族组织的状态机与线规实现
+│   ├── relay/                 # Layer 4：统一转发内核与 L3 Endpoints 运行时
+│   └── app/                   # Layer 5：配置、订阅/Workspace 转换、控制面与 CLI/C ABI
+├── tests/                     # 单元/夹具/E2E 验证套件与 mcpp 隔离测试
+├── mcpp/                      # 目标平台视图与嵌入式消费者包
+├── scripts/                   # 行数门禁、代码生成、Web 嵌入与多端打包脚本
+├── desktop/                   # Linux/macOS/Windows Slint C++26 桌面端
+├── android/                   # Android App 与 Kotlin CoreBridge
+├── apple/                     # macOS/iOS Swift 6 Package 与 MenuBar/Tunnel App
+├── web/                       # Web 控制台前端工程
+└── docs/                      # 权威架构、配置、多平台与规划文档
 ```
 
 ---
 
-## 二、工作区基础包与模块层次
+## 二、`src/` 五层目录与工作区子包
 
-工作区成员按叶子包到上层运行时逐级单向依赖：
+### Layer 1 · `src/base/`（基础设施与平台原语）
+- **独立 mcpp 叶子包**：
+  - `src/base/containers/`（`containers`）：`inplace_vector`、`byte_ring`、`ring_queue`、`flat_hash_map`、`flat_id_map`、`lru_slab`、`cache_index`、`containers::erase`。
+  - `src/base/functional/`（`functional`）：`function_ref`、`move_only_function`、`copyable_function`。
+  - `src/base/utility/`（`utility`）：`atomic_shared_ptr`、`scope_exit`、`secure_zero`、`tls_fingerprint`。
+  - `src/base/encoding/`（`encoding`）：`base64`、`base64_key`、`endian`、`hex`、`json`。
+  - `src/base/crypto/`（`crypto`）：BoringSSL `libcrypto` 原语封装。
+  - `src/base/platform/`（`platform`）：`ip_address`、`os_fs`、`process_owner`、`socket_fast_io`、`unix_socket`、`netlink_*`、`resolved_bus` 与 OS 进程/控制台/网络原语。
+- **核心附属目录**：`src/base/coro/`、`src/base/logging/`、`src/base/memory/`、`src/base/state/`。
 
-1. **第三方封装模块（`3rdparty/modules/`）**：`blake3.cppm`、`boringssl.cppm`、`capy.cppm`、`corosio.cppm`、`glaze.cppm`、`nghttp2.cppm` 与由 `scripts/mcpp-quic-modules.py` 生成的 `ngtcp2.cppm` / `nghttp3.cppm` 直接导出同名无前缀命名模块及命名空间（`blake3`、`boringssl`、`capy`、`corosio`、`glaze`、`nghttp2`、`ngtcp2`、`nghttp3`）；C++ 测试辅助模块导出 `test.*`。
-2. **通用容器、函数对象与工具叶子包**：
-   - `containers`（`src/containers/`）：提供 `containers.inplace_vector`（定长内联顺序容器与 `containers::erase`/`erase_if`）、`containers.byte_ring`、`containers.ring_queue` 与 `containers.cache_index`。
-   - `functional`（`src/functional/`）：基于 `proxy.v4` 提供 `functional::{function_ref, move_only_function, copyable_function}`（后两者为 32B SBO）。
-   - `utility`（`src/utility/`）：提供 `utility::atomic_shared_ptr`、`utility::scope_exit` 与跨平台常量栅栏擦除原语 `utility::secure_zero`。
-   - `encoding`（`src/encoding/`）：提供 `encoding.base64`、`encoding.base64_key`、`encoding.endian`、`encoding.hex` 与 `encoding.json`，供规则、WebSocket、配置与代理会话统一导入。
-3. **平台抽象包（`platform`，`src/platform/`）**：提供 `platform.ip_address`、`platform.os_fs`、`platform.process_owner`、`platform.socket_fast_io`（跨平台非阻塞套接字探测与快路径收发，按 `socket_fast_io_posix.cpp` / `socket_fast_io_windows.cpp` 条件编译，消除业务层对 `<sys/socket.h>` / `MSG_DONTWAIT` 的直接依赖）、`platform.unix_socket`（非 Windows 条件编译）、Netlink/resolved（`platform.netlink_abi` / `platform.dbus_wire` / `platform.resolved_bus`）与各平台 TUN/批量 UDP 后端适配。
-4. **核心运行时与协议目录**：
-   - 协议与基础设施模块（归属 `src/`，`protocols` 包）：`anytls/`、`config/`（含 `endpoints*.cpp` 7 类端点与 `certificate-providers` 解析）、`control_api/`、`coro/`、`http/`、`http2/`、`hysteria2/`、`logging/`、`masque/`、`memory/`、`naive/`、`net/`、`openconnect/`（CSTP/DTLS/mTLS/TOTP/HOTP）、`openvpn/`（AEAD/`tls-crypt-v2`/`SOFT_RESET` 双槽轮换/服务端/`ovpn_parser`）、`packet/`、`provider/`、`quic/`、`reality/`、`rulefile/`、`service/`（ACME/NTP/DERP 等）、`shadowsocks/`、`shadowtls/`、`snell/`（v4/v5/v6 + TLS obfs + 多用户）、`sniff/`、`socks5/`、`ssh/`、`state/`、`tailscale/`（零静态 pin 自动引导、动态 `DERPMap`、MagicDNS 与证书提供者）、`tcp/`、`tls/`（含 TLS 1.3/1.2 客户端 mTLS 与 TLS 1.3 服务端 mTLS）、`tools/`、`transport/`（`grpc/`、`httpupgrade/`、`mux/`、`websocket/`、`xhttp/`）、`trojan/`、`tuic/`、`udp/`、`uot/`、`vision/`、`vless/`、`wireguard/`、`xudp/`。
-   - 上层引擎与装配：`crypto`、`policy`、`dns`、`tun`、`relay-runtime`（含 `src/relay/endpoints/` 统一 7 类 L3 端点运行时与 `vpn_dns_registry`，单向依赖 `tun`）、`ss-udp-runtime` 与 `src/tools/`（含 `core_c_api.cpp`）。原独立 `src/endpoint/` 包已彻底移除并收口至 `src/relay/endpoints/`。
+### Layer 2 · `src/net/`（传输、协议底座、DNS 与包栈）
+- **核心传输与安全模块**：`src/net/socket/`（原 `src/net/`）、`src/net/tcp/`、`src/net/udp/`、`src/net/tls/`（自研 TLS 1.3/1.2 + uTLS + mTLS）、`src/net/http/`、`src/net/http2/`、`src/net/quic/`、`src/net/transport/`（`grpc`/`httpupgrade`/`mux`/`websocket`/`xhttp`）、`src/net/packet/`、`src/net/sniff/`、`src/net/rulefile/`。
+- **同级独立 mcpp 工作区子包（严禁互相嵌套）**：
+  - `src/net/udp-shared/`（`dns-group-udp`）与 `src/net/udp-runtime/`（`ss-udp-runtime`）保持兄弟关系。
+  - `src/net/dns-shared/`（`dns-group-core`）与 `src/net/dns/`（`dns`）保持兄弟关系。
+  - `src/net/tun/`（`tun`）：编排 `../packet`、`../tcp`、`../udp`，含跨平台 `EndpointSystemTunDevice`（`endpoint_tun*.cpp`）。
+  - `src/net/rules/`（`policy`）：规则编译与 `RouteProgram` 引擎。
+
+### Layer 3 · `src/protocols/`（协议状态机，按家族内聚）
+由 `src/mcpp.toml`（`protocols` 包）按特性按需裁剪编译，内部无任何跨层反向依赖：
+- **`src/protocols/proxy/`**：`socks5/`、`shadowsocks/`、`uot/`、`trojan/`、`anytls/`、`shadowtls/`、`naive/`、`snell/`、`ssh/`、`hysteria2/`、`tuic/`，以及 `vless/`（其私有子协议内聚于 `vless/reality/`、`vless/vision/`、`vless/xudp/`）。
+- **`src/protocols/vpn/`**：`wireguard/`、`tailscale/`（含跨平台 `TunApplyWorker`）、`openvpn/`、`openconnect/`、`masque/`。
+- **`src/protocols/service/`**：`acme/`、`ntp/`。
+
+### Layer 4 · `src/relay/`（转发内核与 L3 Endpoints）
+- 保持于 `src/relay/`（独立 `relay-runtime` mcpp 包，单向依赖 `tun`、`dns`、`policy`、`protocols`、`platform` 与 `base/*`）。
+- `src/relay/endpoints/` 统一承载 7 类 L3 端点状态机（`wireguard`、`tailscale`、`openvpn-client`、`openvpn-server`、`openconnect`、`masque-client`、`masque-server`）、`vpn_dns_registry` 与系统态 TUN 原生包桥接契约。
+
+### Layer 5 · `src/app/`（应用装配、配置、控制面与宿主入口）
+- `src/app/config/`：主配置 KDL 2.0 解析与严格校验（`schema-version 1`）。
+- `src/app/provider/`：外部订阅转换（`sing-box` JSON / `.ovpn`）与四端 Workspace v2 合成与端到端加密同步。
+- `src/app/control_api/`：本地 `NEXUS/1` IPC、`/v1/*` HTTP REST/SSE/WebSocket 控制面、OpenMetrics `/metrics` 与嵌入式 Web 控制台资源。
+- `src/app/tools/`：CLI 子命令、C ABI 导出（`core_c_api.cpp`）、多后端运行时编排（`proxy_run.cppm`）、`OpenVpnServerRuntime` 与统一 `EndpointSystemTunRuntime`。
 
 ---
 
-## 三、模块解耦保障
+## 三、模块解耦与跨平台约束
 
-1. **依赖单向化**：叶子基础包（`containers`、`functional`、`utility`、`encoding`）仅向 `platform`、核心域包与测试单向输出；`crypto` 仅被 `tls` 和协议内部依赖，不向上泄漏底层头文件或宏定义。
-2. **禁止跨包直含内部源码**：各子包通过各自 `mcpp.toml` 声明的命名模块接口交互，禁止通过相对路径直接将其他目录的 `.cppm`/`.hpp` 加入 `sources` 或使用 `#include`。
-3. **平台条件编译隔离（拒绝业务层 `#ifdef` 蔓延）**：Windows/Darwin/iOS/Linux 专属实现统一通过 `[target.'cfg(...)'.build]` 在 `src/platform/mcpp.toml`、`src/dns/mcpp.toml`、`src/crypto/mcpp.toml`、`src/relay/mcpp.toml` 与根 `mcpp.toml` 中按平台分拆源文件（`*_posix.cpp` / `*_linux.cpp` / `*_darwin.cpp` / `*_windows.cpp`），上层业务与转发模块只调用窄平台模块接口，禁止在业务逻辑中散落 `#ifdef _WIN32` / `#include <sys/socket.h>` 污染跨平台代码。
-4. **构建与依赖锁定守卫**：依赖变更后通过原生 `mcpp --locked` 与 `tests/mcpp_sidecar_isolation.py` 验证固定归档、模块接口、生成源码列表与 `profile-sidecar`/`profile-embedded` 特性隔离边界。
+1. **严格单向依赖 DAG**：`base/*` → `net/*` → `protocols/*` → `relay` → `app/*`；下层绝不反向包含或导入上层。
+2. **禁止 `nexus.`/`thirdparty.` 历史模块前缀与内部直含**：所有包间交互通过 `mcpp.toml` 声明的命名模块接口完成，禁止相对路径跨包直采实现源码。
+3. **跨平台文件分拆（零业务层 `#ifdef _WIN32`）**：OS 差异统一通过 `[target.'cfg(...)'.build]` 在对应 `mcpp.toml` 中按 `*_linux.cpp` / `*_darwin.cpp` / `*_windows.cpp` / `*_posix.cpp` / `*_stub.cpp` 分拆编译；业务逻辑与协议代码只调用窄平台/TUN 模块接口，禁止散落条件宏或原语头文件。
+4. **构建与行数门禁**：任何源文件严格遵守 `./scripts/check-source-lines.sh`（硬上限 `500` 行）；所有 `mcpp.toml` 路径与构建锁定由静态校验、`mcpp --locked` 与 `tests/mcpp_sidecar_isolation.py` 守卫。

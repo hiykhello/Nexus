@@ -46,7 +46,7 @@
 | 分类 | 文档 | 内容 |
 | --- | --- | --- |
 | 总体 | [总体架构](architecture/overview.md) · [组件模型](architecture/component-model.md) | 分层、数据路径、注册、生命周期与装配 |
-| 总体 | [C++ Modules](architecture/modules.md) · [源码目录规划](architecture/source-tree.md) | 模块组织、依赖方向与工作区布局 |
+| 总体 | [C++ Modules](architecture/modules.md) · [源码目录规划](architecture/source-tree.md) · [端点系统态 TUN](architecture/endpoint-system-tun.md) | 五层 `src/` 布局、模块边界与 7 类端点跨平台 OS TUN 架构 |
 | 总体 | [并发与多线程](architecture/concurrency.md) · [性能与资源设计](architecture/performance.md) | worker 所有权、批处理、加速通道与资源预算 |
 | 协议 | [入站、出站与协议解耦](architecture/protocols.md) | 协议家族、承载组合、数据面契约与编译裁剪 |
 | 协议 | [SOCKS5 / Mixed](architecture/protocols/socks5-mixed.md) · [VLESS / Trojan / SS-2022](architecture/protocols/vless-trojan-ss.md) · [REALITY](architecture/protocols/reality.md) | 经典与现代代理协议边界、流控与抗重放 |

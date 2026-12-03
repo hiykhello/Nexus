@@ -1,8 +1,8 @@
 # Nexus 顶层 `endpoints` 与 L3 隧道配置参考
 
-本文档为 Nexus 主配置（`schema-version 1`）顶层 **`endpoints { ... }`**、**`certificate-providers { ... }`** 及配套 VPN DNS 传输的权威字段参考，与 `src/config/endpoints*.cpp` 及 `src/relay/endpoints/` 当前源码一一对应。
+本文档为 Nexus 主配置（`schema-version 1`）顶层 **`endpoints { ... }`**、**`certificate-providers { ... }`** 及配套 VPN DNS 传输的权威字段参考，与 `src/app/config/endpoints*.cpp` 及 `src/relay/endpoints/` 当前源码一一对应。
 
-> **相关参考**：[KDL 2.0 主配置规范](spec.md) · [CLI 参考](../reference/cli.md) · [WireGuard 配置示例](examples/wireguard/client.kdl)
+> **相关参考**：[KDL 2.0 主配置规范](spec.md) · [系统态 TUN 架构规范](../architecture/endpoint-system-tun.md) · [CLI 参考](../reference/cli.md) · [WireGuard 配置示例](examples/wireguard/client.kdl)
 
 ---
 
@@ -10,7 +10,8 @@
 
 Nexus 将所有具备双向 L3 / IP 隧道语义的 VPN 与 Mesh 能力统一收口至主配置顶层 `endpoints {}`（不再保留旧版 `outbounds` 中的 `wireguard`/`tailscale`/`openvpn`/`openconnect`、TUN `connect-ip-outbound` 或独立 `nexus endpoint` 子命令）：
 
-- **双书写形式**：支持显式 `endpoint "<tag>" type="<type>" { ... }` 与简写 `<type> "<tag>" { ... }`（由 `src/config/groups.cpp` 统一脱糖）。
+- **双书写形式**：支持显式 `endpoint "<tag>" type="<type>" { ... }` 与简写 `<type> "<tag>" { ... }`（由 `src/app/config/groups.cpp` 统一脱糖）。
+- **跨平台双模式（全 7 类一致）**：全部 7 类端点在 Linux、macOS 与 Windows 上均同时支持用户态 L3 栈（`system #false`，默认）与系统态 OS TUN（`system #true`）；同配置内禁止多个 `system #true` 端点（或 `tun` 入站）复用同一 `interface-name`，详见 [端点系统态 TUN 架构](../architecture/endpoint-system-tun.md)。
 - **共享路由命名空间**：可路由端点（`wireguard`、`tailscale`、`openvpn-client`、`openconnect`、`masque-client`）与 `outbounds` 共享唯一 `<tag>` 命名空间（禁止重名），可直接作为 `routing` 的 `to` 目标、策略组成员或 `detour` 上游；支持在单份主配置中内联声明多个同类端点。
 - **独立运行**：当主配置声明了至少一个 `endpoints` 条目时，`inbounds` 可省略（需保留 `schema-version 1`、`role`、`outbounds { direct; }` 与 `routing { final ...; }`）。
 - **单机 `workers` 限制**：含 `tailscale` 端点时 `workers` 上限为 `16`。
@@ -21,8 +22,8 @@ Nexus 将所有具备双向 L3 / IP 隧道语义的 VPN 与 Mesh 能力统一收
 
 | 字段 | 类型 / 范围 | 说明 |
 | --- | --- | --- |
-| `system` | `#true` / `#false` | `#false`（默认）以用户态 L3 栈运行；`#true` 创建并接管操作系统 TUN 网卡。 |
-| `interface-name` | 字符串（`1..15` 字节，无 `/` / `:` / 控制字符） | 系统态 TUN 接口名（WireGuard 启用 `system #true` 时默认 `"wg0"`）。 |
+| `system` | `#true` / `#false` | `#false`（默认）以用户态 L3 栈运行；`#true` 在 Linux / macOS / Windows 上创建并接管操作系统 TUN 网卡。 |
+| `interface-name` | 字符串（`1..15` 字节，无 `/` / `:` / 控制字符） | 系统态 TUN 接口名（省略且 `system #true` 时按协议授予默认值 `wg0`/`ts0`/`ovpn0`/`oc0`/`msq0`）。 |
 | `mtu` | 整数 | 接口 MTU（WireGuard `68..1500` 默认 `1420`；Tailscale/MASQUE `1280..1500` 默认 `1280`；OpenVPN/OpenConnect `576..1500` 默认 `1400`）。 |
 | `udp-mapping` | `"endpoint-independent"` / `"address-dependent"` / `"address-port-dependent"` | 用户态 L3 栈 UDP NAT 映射行为。 |
 | `udp-filtering` | `"endpoint-independent"` / `"address-dependent"` / `"address-port-dependent"` | 用户态 L3 栈 UDP NAT 过滤行为。 |

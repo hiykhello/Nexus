@@ -1,6 +1,6 @@
 # TUN 接管、出站防环回与故障恢复
 
-本文阐述跨平台 TUN 系统流量接管、代理自身出站防环回、DNS 接管边界与异常退出恢复机制。TUN 设备、用户态 TCP/IP 协议栈与系统网络接管分层解耦，详见[自研 TUN 栈](../architecture/tun.md)、[平台抽象](abstraction.md)与[跨平台 OS 边界矩阵](cross-platform-os-boundaries.md)。默认故障策略为故障时优先恢复宿主原有网络（fail-open）；显式启用 kill switch 时持续阻断而不自动放行直连。
+本文阐述跨平台 TUN 系统流量接管、7 类 `endpoints` `system #true` 设备接管、代理自身出站防环回、DNS 接管边界与异常退出恢复机制。TUN 设备、用户态 TCP/IP 协议栈与系统网络接管分层解耦，详见[自研 TUN 栈](../architecture/tun.md)、[端点系统态 TUN 架构](../architecture/endpoint-system-tun.md)、[平台抽象](abstraction.md)与[跨平台 OS 边界矩阵](cross-platform-os-boundaries.md)。默认故障策略为故障时优先恢复宿主原有网络（fail-open）；显式启用 kill switch 时持续阻断而不自动放行直连。
 
 ## 1. 前置约束与接管启动顺序
 

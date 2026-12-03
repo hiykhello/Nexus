@@ -8,7 +8,7 @@
 
 ### 1.1 核心原则
 
-- **能力对齐、转换层隔离兼容**：以 Nexus 自有 KDL 2.0 架构为唯一真相源，补齐现代代理、7 类 L3 端点、TLS mTLS、VPN DNS 与路由/缓存能力。**一切外部生态适配与格式兼容严格收敛在配置转换层（`src/provider/` 与 `nexus convert-config`）**，内核配置解析与运行时始终保持前沿与零历史包袱（同步沉淀为长期架构原则，见 [核心架构设计原则](../design-principles/core-architecture.md) 与 [配置边界规范](../architecture/config-boundary.md)）。
+- **能力对齐、转换层隔离兼容**：以 Nexus 自有 KDL 2.0 架构为唯一真相源，补齐现代代理、7 类 L3 端点、TLS mTLS、VPN DNS 与路由/缓存能力。**一切外部生态适配与格式兼容严格收敛在配置转换层（`src/app/provider/` 与 `nexus convert-config`）**，内核配置解析与运行时始终保持前沿与零历史包袱（同步沉淀为长期架构原则，见 [核心架构设计原则](../design-principles/core-architecture.md) 与 [配置边界规范](../architecture/config-boundary.md)）。
 - **严格零历史包袱（Clean Breaking Cutover）**：尚处预发布阶段，凡新架构（主配置顶层 `endpoints`）与已废弃/计划废弃字段一律**直接断代切换并彻底删除**，不保留任何旧语法、旧命令入口或双轨兼容层；仓库示例、测试、文档与四端生成器同步迁移。
 - **TLS 清晰边界**：服务端入站坚持**纯 TLS 1.3**（零降级攻击面）；客户端保留现代前向安全 ECDHE + AEAD TLS 1.2（含 TLS 1.2 mTLS）以满足企业 OpenVPN/OpenConnect 网关、真实浏览器 uTLS 指纹与公网源站兼容，默认始终优先 TLS 1.3。
 
@@ -26,9 +26,9 @@
 | 版本阶段 | 必须直接删除的字段 / 行为 | 现行替代模型 |
 | --- | --- | --- |
 | **1.6–1.10 已移除** | `shadowsocksr`、`proxy_protocol` / `proxy_protocol_accept_no_header`、`route.geoip` / `route.geosite`、`rules[].geoip\|geosite\|source_geoip`、`rule_set_ipcidr_match_source`、`experimental.clash_api.{cache_file,cache_id,store_mode,store_selected,store_fakeip}`、TUN `inet4_*` / `inet6_*` 分栈字段 | `rule_set`、`rule_set_ip_cidr_match_source`、全局 `cache_file`、TUN 统一 `address` / `route_address` / `route_exclude_address` |
-| **1.11（1.13 移除）** | 特殊出站 `outbounds[type="block"\|"dns"\|"wireguard"]`；入站 `sniff` / `sniff_override_destination` / `sniff_timeout` / `domain_strategy` / `udp_disable_domain_unmapping`；`direct` 出站 `override_address` / `override_port`；TUN `gso` 与 `endpoint_independent_nat`（**同步清理 Nexus `src/config/tun.cpp` 的 `endpoint-independent-nat` / `gso`**） | 路由 `action`（`reject`/`hijack-dns`/`sniff`/`resolve`/`route-options`）、顶层 `endpoints`、TUN `udp_mapping` + `udp_filtering` |
+| **1.11（1.13 移除）** | 特殊出站 `outbounds[type="block"\|"dns"\|"wireguard"]`；入站 `sniff` / `sniff_override_destination` / `sniff_timeout` / `domain_strategy` / `udp_disable_domain_unmapping`；`direct` 出站 `override_address` / `override_port`；TUN `gso` 与 `endpoint_independent_nat`（**同步清理 `src/app/config/tun.cpp` 的 `endpoint-independent-nat` / `gso`**） | 路由 `action`（`reject`/`hijack-dns`/`sniff`/`resolve`/`route-options`）、顶层 `endpoints`、TUN `udp_mapping` + `udp_filtering` |
 | **1.12（1.13/1.14 移除）** | 旧式 DNS 服务器格式（`address` / `address_resolver` / `address_strategy` / `address_fallback_delay`、顶层 `dns.fakeip` 块）；`dns.rules[].outbound`；出站/拨号 `domain_strategy`；缺省 `route.default_domain_resolver`；ECH 旧字段 `pq_signature_schemes_enabled` / `dynamic_record_sizing_disabled`；旧 `hysteria` `recv_window_*` / `max_conn_client` / `disable_mtu_discovery` | 显式 `type` 的 `dns.servers[]`（含 `type="fakeip"`）、`route.default_domain_resolver` 与 `domain_resolver` |
-| **1.14 废弃（1.16 移除）** | 远程规则集 `download_detour`；远程规则集隐式默认 HTTP 客户端；内联 `tls.acme`；DNS 规则动作 `strategy`；DNS `rule_set_ip_cidr_accept_empty` 与无 `match_response` 的旧版 DNS `ip_cidr`/`ip_is_private`；`dns.independent_cache`（**同步清理 Nexus `src/config/dns.cpp` 的 `independent-cache`**）；`cache_file.store_rdrc` / `rdrc_timeout` | 显式 `http_clients` + `route.default_http_client` + 规则集 `http_client`；顶层 `certificate_providers`；DNS `match_response`；`cache_file.store_dns` |
+| **1.14 废弃（1.16 移除）** | 远程规则集 `download_detour`；远程规则集隐式默认 HTTP 客户端；内联 `tls.acme`；DNS 规则动作 `strategy`；DNS `rule_set_ip_cidr_accept_empty` 与无 `match_response` 的旧版 DNS `ip_cidr`/`ip_is_private`；`dns.independent_cache`（**同步清理 `src/app/config/dns.cpp` 的 `independent-cache`**）；`cache_file.store_rdrc` / `rdrc_timeout` | 显式 `http_clients` + `route.default_http_client` + 规则集 `http_client`；顶层 `certificate_providers`；DNS `match_response`；`cache_file.store_dns` |
 | **1.15 废弃（1.17 移除）** | TUN `stack` 参数（`gvisor`/`mixed`/`system`）；路由规则动作中的数字格式 `fallback_delay` | 内置唯一自研 TCP/IP 栈（不接受 `stack`）；持续时间字符串（如 `"300ms"`） |
 
 ---
@@ -60,7 +60,7 @@
    - 删除 `inbound "tun" { connect-ip-outbound ... }` 的间接 MASQUE L3 挂接、独立 `src/endpoint/` 历史包（`wireguard-endpoint`）以及 `nexus endpoint check|run` 子命令与孤立 `endpoint.kdl` 双套解析器；
    - 将全部 7 类端点运行时统一收口在 **`src/relay/endpoints/`** 下（`relay-runtime` 单向依赖 `tun`，零循环依赖），统一由主配置 `nexus check` / `nexus run` 校验、启动、排空与观测，共享统一的 L3 Endpoint 公共字段（`system`、`interface-name`、`mtu`、`udp-mapping`、`udp-filtering`、`udp-nat-max`、`udp-timeout`、`on-demand`），且严格遵守**零同步休眠、全异步原生计时**约束。
 2. **统一路由命名空间**：`endpoints` 中每个命名端点与 `outbounds` 共享唯一 tag 命名空间（禁止重名），可直接作为路由 `to` 目标、策略组成员或 `detour` 上游；同时允许同一份配置内联声明多个同类端点。
-3. **热重载边界明确**：系统态 TUN 设备与内核路由变更归入 `restart_required`；纯用户态端点与 peer/规则刷新按安全热重载分级执行。
+3. **热重载边界明确**：任一 `system #true` 端点（7 类全覆盖）及 `masque-server` 的配置、下级 `detour` 或凭据变化均归入 `409 restart_required`；纯 `system #false` 端点（含用户态 `openvpn-server`）与规则变更维持安全热重载。详见 [端点系统态 TUN 架构](../architecture/endpoint-system-tun.md)。
 
 ---
 
@@ -83,7 +83,7 @@
    - 接通 TLS 客户端 mTLS（支持 PKI 证书、口令及证书+口令双因素认证）；
    - **在线密钥轮换（`CONTROL_SOFT_RESET_V1`）**：握手后保留控制信道状态，支持双槽 `key_id` 平滑切换及 `reneg-sec` / `renegotiate-bytes` / `renegotiate-packets`，不中断 L3 活跃流；
    - **协议完备度**：补齐 `AES-128-GCM`、`tls-crypt-v2`（`CONTROL_HARD_RESET_CLIENT_V3` + `WKc`）、`auth-token`、`multi-remote`（`servers` + `remote-random`）、`mss-fix`、`pull-filters`、`explicit-exit-notify`、`system` TUN 与用户态双形态；
-   - **`.ovpn` 直接导入**：在 `src/provider/` 新增 `.ovpn` 解析器（覆盖指令与 `<ca>/<cert>/<key>/<tls-auth>/<tls-crypt>/<tls-crypt-v2>` 内联块），转换为 Nexus `endpoints` KDL；
+   - **`.ovpn` 直接导入**：在 `src/app/provider/` 新增 `.ovpn` 解析器（覆盖指令与 `<ca>/<cert>/<key>/<tls-auth>/<tls-crypt>/<tls-crypt-v2>` 内联块），转换为 Nexus `endpoints` KDL；
    - **推送 DNS 接入**：新增 `dns` 服务器类型 `openvpn`（绑定 `endpoint`，显式控制 `accept-default-resolvers` / `accept-search-domain`）。
 2. **服务端端点（`openvpn-server`）**：复用 `src/openvpn/` 控制信道、TLS 服务端握手（支持 `verify-client-certificate: require|optional|none`）、`tls-auth`/`tls-crypt`/`tls-crypt-v2`、`DATA_V2` AEAD、`PUSH_REPLY` 下发与多客户端 IP 租约池，补齐服务端接入闭环。
 
@@ -111,13 +111,9 @@
 - **HTTP 代理与 MASQUE**：对齐 `sing-box` v1.15 的 HTTP/1.1 + HTTP/2 + HTTP/3 与 `CONNECT-UDP` 统一模型（出站默认 H2 自动回退 H1、可选 H3），并将 L3 `CONNECT-IP` 收口至 `masque-client` / `masque-server` 端点。
 - **路由与 DNS 新特性对齐**：补齐 `dns_server_address` / `dns_search_domain` 路由与 DNS 规则匹配项、路由 `action="bypass"`、`route-options` 持续时间字符串 `fallback-delay`、以及 `cache_file.store_dns`（彻底移除 `store_rdrc` 与 `independent-cache`）。
 - **其他现代协议逐项核验**：VLESS（REALITY / Vision / XUDP / `packetaddr` / WS / HTTPUpgrade / gRPC / XHTTP H1-H3）、Trojan、AnyTLS、SS-2022（TCP/UDP/UoT/EIH/`ssmapi`）、Hysteria 2（端口跳跃 / Salamander / Brutal）、TUIC v5、NaiveProxy（H2/H3）、WireGuard/WARP、SSH、ShadowTLS v3、Tor、DERP 服务端、`certificate_providers`（`acme` / `tailscale`）、`http_clients`。
-- **Windows Core 跨平台原语解耦（`mcpp` 原生分文件）**：在 `src/platform/` 下以 `[target.'cfg(...)'.build]` 提炼 `platform.socket_fast_io`（`socket_fast_io_posix.cpp` / `socket_fast_io_windows.cpp`），清理 `src/relay/{session,session_direct_relay,session_http,session_redirect,http_forward,naive_inbound}.cpp` 与 `tuic_inbound_hooks.cppm` 中的直接 `<sys/socket.h>` / `<netinet/in.h>` / `MSG_DONTWAIT` 依赖，保证业务层零 `#ifdef _WIN32` 且 `mcpp/windows-x64` 零错误编译。
+- **Windows Core 跨平台原语解耦（`mcpp` 原生分文件）**：在 `src/base/platform/` 等底层模块下通过 `[target.'cfg(...)'.build]` 按 `*_posix.cpp` / `*_windows.cpp` / `*_darwin.cpp` / `*_linux.cpp` 原生分拆编译，彻底消除业务与转发模块中的内联 `#ifdef _WIN32` 与 POSIX socket 头文件直含。
 
----
-
-## 5. 订阅导入清理与四端 GUI 贯通
-
-### 5.1 订阅导入器现代化（`src/provider/singbox_*.cpp` 与 `.ovpn`）
+### 5.1 订阅导入器现代化（`src/app/provider/singbox_*.cpp` 与 `.ovpn`）
 
 不追求臃肿的全量 `sing-box` 整机配置转译，只聚焦**现代节点/端点/策略组与现代路由规则订阅导入**并彻底清理废弃分支：
 
