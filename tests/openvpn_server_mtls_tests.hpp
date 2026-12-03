@@ -254,6 +254,7 @@ namespace ovpn_srv_mtls_tests {
             require(seen_user == "alice" && seen_cn == "vpn-client-mtls", "server verified mTLS client CN + user");
         }
         require(st.handshakes_completed >= 1 && st.mtls_verified_clients >= 1, "mTLS handshake stats");
+        require(st.data_rx_packets >= 5 && st.data_tx_packets >= 5, "atomic server UDP data rx/tx packet counters");
         require(st.last_negotiated_cipher == openvpn::Cipher::aes_128_gcm, "negotiated AES-128-GCM");
         require(st.rekeys_completed >= 1 && st.last_active_key_id >= 1, "live CONTROL_SOFT_RESET_V1 key_id rotated");
         require(st.auth_token_rekeys >= 1, "client captured auth-token and reused it during soft-reset");
@@ -341,8 +342,9 @@ namespace ovpn_srv_mtls_tests {
         }
         auto st = host->stats();
         require(st.rekeys_completed >= 1 && st.auth_token_rekeys >= 1 &&
+                st.data_rx_packets >= 2 && st.data_tx_packets >= 2 &&
                 st.last_negotiated_cipher == openvpn::Cipher::chacha20_poly1305,
-                "TCP server-initiated rekey + auth-token + chacha20");
+                "TCP server-initiated rekey + auth-token + chacha20 + atomic counters");
         require(socks5_echo_test(*s5, "tcp-mtls-after-rekey"), "TCP echo after rekey");
 
         rstop = true; relay_thr.join();

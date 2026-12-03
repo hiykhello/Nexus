@@ -109,6 +109,7 @@ namespace ovpn_v2_tests {
             auto csum = compute_tcp_checksum_v4(pkt);
             tcp[16] = static_cast<std::uint8_t>(csum >> 8); tcp[17] = static_cast<std::uint8_t>(csum & 0xffu);
 
+            req(is_tcp_syn_packet(pkt) == ((flags & 0x02u) != 0), "is_tcp_syn_packet matches IPv4 SYN flag");
             bool changed = mssfix_clamp(pkt, 1360);
             if ((flags & 0x02u) == 0) { req(!changed, "MSSFix ignores non-SYN IPv4"); return; }
             req(changed, "MSSFix clamps IPv4 SYN/SYN-ACK");
@@ -119,6 +120,16 @@ namespace ovpn_v2_tests {
         test_v4_mss(false, 0x02);
         test_v4_mss(true, 0x12);
         test_v4_mss(false, 0x10);
+        {
+            // UDP IPv4, fragmented IPv4, and truncated packets must fast-skip without copying.
+            std::vector<std::uint8_t> udp4(48, 0);
+            udp4[0] = 0x45; udp4[3] = 48; udp4[9] = 17; udp4[33] = 0x02;
+            req(!is_tcp_syn_packet(udp4), "is_tcp_syn_packet skips IPv4 UDP");
+            std::vector<std::uint8_t> frag4(48, 0);
+            frag4[0] = 0x45; frag4[3] = 48; frag4[6] = 0x20; frag4[9] = 6; frag4[33] = 0x02;
+            req(!is_tcp_syn_packet(frag4), "is_tcp_syn_packet skips fragmented IPv4");
+            req(!is_tcp_syn_packet(std::span(udp4).first(12)), "is_tcp_syn_packet skips truncated");
+        }
 
         auto test_v6_mss = [](bool with_ext_hdr, bool odd_offset) {
             std::size_t const ext_len = with_ext_hdr ? 8u : 0u;
@@ -139,6 +150,9 @@ namespace ovpn_v2_tests {
             auto csum = compute_tcp_checksum_v6(pkt, tcp_off);
             tcp[16] = static_cast<std::uint8_t>(csum >> 8); tcp[17] = static_cast<std::uint8_t>(csum & 0xffu);
 
+            req(is_tcp_syn_packet(pkt), "is_tcp_syn_packet detects IPv6 SYN (with/without ext hdr)");
+            auto non_syn = pkt; non_syn[tcp_off + 13] = 0x10;
+            req(!is_tcp_syn_packet(non_syn), "is_tcp_syn_packet skips IPv6 non-SYN ACK");
             req(mssfix_clamp_for_ipv4_budget(pkt, 1360), "IPv6 MSSFix clamps to 1340");
             req(static_cast<std::uint16_t>((tcp[mss_off + 2] << 8) | tcp[mss_off + 3]) == 1340, "IPv6 MSS == 1340");
             req(static_cast<std::uint16_t>((tcp[16] << 8) | tcp[17]) == compute_tcp_checksum_v6(pkt, tcp_off), "IPv6 TCP checksum exact");

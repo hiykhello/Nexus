@@ -55,15 +55,6 @@ namespace relay::ovpn_detail {
         if (dns_gen != 0) endpoints::clear_vpn_dns_if_generation(dns_key, dns_gen);
     }
 
-    auto HostState::consume_tcp_rx(std::size_t n) -> void {
-        tcp_rx_head += n;
-        if (tcp_rx_head == tcp_rx_buf.size()) { tcp_rx_buf.clear(); tcp_rx_head = 0; }
-        else if (tcp_rx_head >= 4096 && tcp_rx_head * 2 >= tcp_rx_buf.size()) {
-            tcp_rx_buf.erase(tcp_rx_buf.begin(), tcp_rx_buf.begin() + static_cast<std::ptrdiff_t>(tcp_rx_head));
-            tcp_rx_head = 0;
-        }
-    }
-
     auto HostState::init_control_codec() -> void {
         tls_auth = openvpn::TlsAuthCodec{};
         tls_crypt = openvpn::TlsCryptCodec{};
@@ -83,74 +74,83 @@ namespace relay::ovpn_detail {
         }
     }
 
-    auto HostState::tx_push(std::vector<std::uint8_t> pkt) noexcept -> bool {
-        if (tx_ring.full()) return false;
-        tx_slots[tx_ring.tail()] = std::move(pkt);
-        tx_ring.commit();
-        return true;
-    }
-
     auto HostState::enqueue_wire_packet(std::vector<std::uint8_t> pkt) -> bool {
         if (stopped) return false;
         if (use_tcp) {
             auto framed = openvpn::encode_tcp_frame(pkt);
             if (!framed || !tx_push(std::move(*framed))) return false;
-        } else if (!tx_push(std::move(pkt))) return false;
+        } else {
+            if (tx_ring.empty() && udp && udp->is_open() && platform::has_nonblock_udp_sendto()) {
+                auto const r = platform::try_sendto_nonblock(
+                    platform::to_socket_handle(udp->native_handle()), to_socket_peer(udp_target),
+                    std::as_bytes(std::span(pkt)));
+                if (r.status == platform::FastIoStatus::ok) return true;
+            }
+            if (!tx_push(std::move(pkt))) return false;
+        }
         tx_event.set();
-        timer_wake.set();
         return true;
-    }
-
-    auto HostState::encode_ctrl(openvpn::ControlPacket const& pkt) -> std::expected<std::vector<std::uint8_t>, std::string> {
-        if (ctrl_codec_failed) return std::unexpected("OpenVPN control codec not initialized");
-        auto plain = openvpn::encode_control_packet(pkt);
-        if (!plain) return plain;
-        if (tls_crypt_v2.active()) return tls_crypt_v2.wrap(*plain, session_epoch_s);
-        if (tls_crypt.active()) return tls_crypt.wrap(*plain, session_epoch_s);
-        if (tls_auth.active()) return tls_auth.wrap(*plain, session_epoch_s);
-        return plain;
-    }
-
-    auto HostState::decode_ctrl(std::span<std::uint8_t const> wire) -> std::expected<openvpn::ControlPacket, std::string> {
-        if (ctrl_codec_failed) return std::unexpected("OpenVPN control codec not initialized");
-        if (tls_crypt_v2.active()) {
-            auto plain = tls_crypt_v2.unwrap(wire);
-            return plain ? openvpn::decode_control_packet(*plain) : std::unexpected(plain.error());
-        }
-        if (tls_crypt.active()) {
-            auto plain = tls_crypt.unwrap(wire);
-            return plain ? openvpn::decode_control_packet(*plain) : std::unexpected(plain.error());
-        }
-        if (tls_auth.active()) {
-            auto plain = tls_auth.unwrap(wire);
-            return plain ? openvpn::decode_control_packet(*plain) : std::unexpected(plain.error());
-        }
-        return openvpn::decode_control_packet(wire);
-    }
-
-    auto HostState::enqueue_ctrl(openvpn::ControlPacket const& pkt) -> bool {
-        auto w = encode_ctrl(pkt);
-        return w && enqueue_wire_packet(std::move(*w));
     }
 
     auto HostState::send_ip(void* ctx, std::span<std::uint8_t const> pkt) -> bool {
         auto* h = static_cast<HostState*>(ctx);
         if (h->stopped || !h->data.ready()) return false;
-        std::expected<std::vector<std::uint8_t>, std::string> sealed = std::unexpected(std::string{});
-        if (h->mss_v4_cap > 0 && pkt.size() >= 40 && ((pkt[0] >> 4) == 4 || (pkt[0] >> 4) == 6)) {
-            std::vector<std::uint8_t> mut(pkt.begin(), pkt.end());
+        std::span<std::uint8_t const> payload = pkt;
+        std::array<std::uint8_t, 2048> mss_stack{};
+        std::vector<std::uint8_t> mss_heap;
+        if (h->mss_v4_cap > 0 && openvpn::is_tcp_syn_packet(pkt)) {
+            std::span<std::uint8_t> mut;
+            if (pkt.size() <= mss_stack.size()) {
+                std::ranges::copy(pkt, mss_stack.begin());
+                mut = std::span(mss_stack).first(pkt.size());
+            } else {
+                mss_heap.assign(pkt.begin(), pkt.end());
+                mut = mss_heap;
+            }
             (void)openvpn::mssfix_clamp_for_ipv4_budget(mut, h->mss_v4_cap);
-            sealed = h->data.seal_data_v2(mut);
-        } else {
-            sealed = h->data.seal_data_v2(pkt);
+            payload = mut;
         }
-        if (!sealed) return false;
+        bool ok = false;
+        if (!h->use_tcp && h->tx_ring.empty() && h->udp && h->udp->is_open() && platform::has_nonblock_udp_sendto() &&
+            payload.size() <= 4096u - openvpn::kDataV2Overhead) {
+            std::array<std::uint8_t, 4096> wire{};
+            auto n = h->data.seal_data_v2_to(wire, payload);
+            if (!n) return false;
+            auto const r = platform::try_sendto_nonblock(
+                platform::to_socket_handle(h->udp->native_handle()), to_socket_peer(h->udp_target),
+                std::as_bytes(std::span(wire).first(*n)));
+            if (r.status == platform::FastIoStatus::ok) {
+                ok = true;
+            } else if (h->tx_push(std::vector<std::uint8_t>(wire.begin(), wire.begin() + static_cast<std::ptrdiff_t>(*n)))) {
+                h->tx_event.set();
+                ok = true;
+            }
+        } else if (h->use_tcp) {
+            if (h->tx_ring.full() || payload.size() > 65535u - openvpn::kDataV2Overhead) return false;
+            std::vector<std::uint8_t> framed(2u + payload.size() + openvpn::kDataV2Overhead);
+            auto n = h->data.seal_data_v2_to(std::span(framed).subspan(2), payload);
+            if (!n || *n > 65535u) return false;
+            framed[0] = static_cast<std::uint8_t>((*n >> 8) & 0xffu);
+            framed[1] = static_cast<std::uint8_t>(*n & 0xffu);
+            framed.resize(2u + *n);
+            if (h->tx_push(std::move(framed))) { h->tx_event.set(); ok = true; }
+        } else {
+            if (h->tx_ring.full()) return false;
+            auto sealed = h->data.seal_data_v2(payload);
+            if (!sealed) return false;
+            ok = h->enqueue_wire_packet(std::move(*sealed));
+        }
+        if (!ok) return false;
         auto const ms = now_ms();
         h->last_tx_ms = ms;
-        bool ok = h->enqueue_wire_packet(std::move(*sealed));
-        if (ok && h->ctrl && h->reneg.phase == RenegState::Phase::idle && h->ctrl->should_trigger_soft_reset(h->data, ms))
+        if (h->ctrl && h->reneg.phase == RenegState::Phase::idle && h->ctrl->should_trigger_soft_reset(h->data, ms)) {
             h->start_client_soft_reset(ms);
-        return ok;
+        } else {
+            auto needed = h->mux.next_tick_ms(ms);
+            if (is_tcp_psh_packet(payload) && (!needed || ms + 25u < *needed)) needed = ms + 25u;
+            h->maybe_wake_timer(false, needed);
+        }
+        return true;
     }
 
     auto HostState::send_wire(std::span<std::uint8_t const> pkt) -> capy::task<bool> {
@@ -270,26 +270,36 @@ namespace relay::ovpn_detail {
         if (wire.empty()) return;
         auto op = static_cast<std::uint8_t>((wire[0] >> 3) & 0x1fu);
         if (op == static_cast<std::uint8_t>(openvpn::Opcode::data_v2)) {
-            auto plain = data.open_data_v2(wire, ms);
-            if (!plain) return;
-            if (plain->size() >= openvpn::occ_magic.size() &&
-                std::ranges::equal(std::span(*plain).first<16>(), openvpn::occ_magic)) {
-                if (plain->size() >= 17 && (*plain)[16] == 5) { stop(); return; }
+            if (wire.size() < openvpn::kDataV2Overhead) return;
+            std::array<std::uint8_t, 4096> stack_plain{};
+            std::vector<std::uint8_t> heap_plain;
+            std::size_t const cap = wire.size() - openvpn::kDataV2Overhead;
+            std::span<std::uint8_t> pbuf = cap <= stack_plain.size()
+                ? std::span(stack_plain).first(cap) : (heap_plain.resize(cap), std::span(heap_plain));
+            auto opened = data.open_data_v2_to(pbuf, wire, ms);
+            if (!opened) return;
+            auto plain = pbuf.first(*opened);
+            if (plain.size() >= openvpn::occ_magic.size() &&
+                std::ranges::equal(plain.first<16>(), openvpn::occ_magic)) {
+                if (plain.size() >= 17 && plain[16] == 5) { stop(); return; }
                 last_rx_ms = ms; return;
             }
             last_rx_ms = ms;
-            if (plain->size() == openvpn::ping_magic.size() && std::ranges::equal(*plain, openvpn::ping_magic)) return;
-            if (mss_v4_cap > 0) (void)openvpn::mssfix_clamp_for_ipv4_budget(*plain, mss_v4_cap);
-            mux.on_ip_packet(*plain, ms);
-            timer_wake.set();
+            if (plain.size() == openvpn::ping_magic.size() && std::ranges::equal(plain, openvpn::ping_magic)) return;
+            if (mss_v4_cap > 0 && openvpn::is_tcp_syn_packet(plain))
+                (void)openvpn::mssfix_clamp_for_ipv4_budget(plain, mss_v4_cap);
+            mux.on_ip_packet(plain, ms);
             if (ctrl && reneg.phase == RenegState::Phase::idle && ctrl->should_trigger_soft_reset(data, ms))
                 start_client_soft_reset(ms);
+            else
+                maybe_wake_timer(false, mux.next_tick_ms(ms));
             return;
         }
         auto cp = decode_ctrl(wire);
         if (!cp || !ctrl) return;
         auto chunk = ctrl->on_packet(*cp, ms);
         if (!chunk) return;
+        maybe_wake_timer(true, std::nullopt);
         if (auto ack = ctrl->take_ack()) (void)enqueue_ctrl(*ack);
         if (auto peer_kid = ctrl->consume_peer_soft_reset()) {
             if (auto rep = ctrl->make_soft_reset_reply(ms)) (void)enqueue_ctrl(*rep);
@@ -321,15 +331,25 @@ namespace relay::ovpn_detail {
     }
 
     auto HostState::udp_tx_loop(HostState* h) -> capy::task<capy::results<>> {
+        bool const fast = platform::has_nonblock_udp_sendto();
+        auto const peer = to_socket_peer(h->udp_target);
         while (!h->stopped && !h->stop_src.stop_requested() && h->udp && h->udp->is_open()) {
             h->tx_event.clear();
             if (h->tx_ring.empty()) { auto [ec] = co_await h->tx_event.wait(); if (ec) break; continue; }
-            auto const idx = h->tx_ring.front();
-            auto pkt = std::move(h->tx_slots[idx]);
-            h->tx_ring.consume();
-            auto [ec, n] = co_await h->udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), h->udp_target);
-            (void)n;
-            if (ec) break;
+            while (!h->tx_ring.empty() && !h->stopped && !h->stop_src.stop_requested() && h->udp && h->udp->is_open()) {
+                auto const idx = h->tx_ring.front();
+                auto pkt = std::move(h->tx_slots[idx]);
+                h->tx_ring.consume();
+                if (fast) {
+                    auto const r = platform::try_sendto_nonblock(
+                        platform::to_socket_handle(h->udp->native_handle()), peer, std::as_bytes(std::span(pkt)));
+                    if (r.status == platform::FastIoStatus::ok) continue;
+                    if (r.status == platform::FastIoStatus::error) { h->stop(); co_return capy::results<>{}; }
+                }
+                auto [ec, n] = co_await h->udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), h->udp_target);
+                (void)n;
+                if (ec) { h->stop(); co_return capy::results<>{}; }
+            }
         }
         h->stop();
         co_return capy::results<>{};
@@ -386,7 +406,10 @@ namespace relay::ovpn_detail {
     auto HostState::timer_loop(HostState* h) -> capy::task<capy::results<>> {
         while (!h->stopped && !h->stop_src.stop_requested()) {
             h->timer_wake.clear();
+            h->timer_wake_pending = false;
+            h->armed_deadline_ms.reset();
             if (h->stopped || h->stop_src.stop_requested()) break;
+            h->in_timer_loop = true;
             auto const ms = now_ms();
             h->mux.tick(ms);
             h->data.expire_grace(ms);
@@ -407,7 +430,7 @@ namespace relay::ovpn_detail {
                 if (auto ping = h->data.seal_data_v2(openvpn::ping_magic)) { h->last_tx_ms = ms; (void)h->enqueue_wire_packet(std::move(*ping)); }
             }
             if (h->ping_restart_s > 0 && h->last_rx_ms > 0 && ms >= h->last_rx_ms &&
-                ms - h->last_rx_ms >= static_cast<std::uint64_t>(h->ping_restart_s) * 1000u) { h->stop(); break; }
+                ms - h->last_rx_ms >= static_cast<std::uint64_t>(h->ping_restart_s) * 1000u) { h->in_timer_loop = false; h->stop(); break; }
             std::optional<std::uint64_t> next = h->mux.next_tick_ms(ms);
             auto clamp = [&](std::uint64_t t) noexcept { if (!next || t < *next) next = t; };
             if (h->ping_s > 0) clamp(h->last_tx_ms + static_cast<std::uint64_t>(h->ping_s) * 1000u);
@@ -417,6 +440,11 @@ namespace relay::ovpn_detail {
                 clamp(h->active_key_activated_ms + pol.interval_ms);
             if (h->reneg.phase != RenegState::Phase::idle) { clamp(h->reneg.deadline_ms); clamp(ms + 350u); }
             else if (h->ctrl && h->ctrl->has_unacked() && h->last_reneg_done_ms > 0 && ms < h->last_reneg_done_ms + 5000u) clamp(ms + 350u);
+            h->in_timer_loop = false;
+            h->timer_wake.clear();
+            h->timer_wake_pending = false;
+            if (h->stopped || h->stop_src.stop_requested()) break;
+            h->armed_deadline_ms = next;
             if (next) {
                 auto const wait_ms = *next > ms ? (*next - ms) : 1u;
                 (void)co_await io::timeout(h->timer_wake.wait(), Clock::now() + std::chrono::milliseconds(wait_ms));

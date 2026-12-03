@@ -278,5 +278,36 @@ namespace ovpn_v2_tests {
         auto stale_sr_res = cc.on_packet(stale_sr, 8000);
         req(stale_sr_res && stale_sr_res->empty() && cc.key_id() == 2 && !cc.consume_peer_soft_reset().has_value(),
             "stale soft_reset key_id=1 ignored without regressing key_id=2");
+
+        // Zero-alloc DataChannel::seal_data_v2_to / open_data_v2_to parity, empty, jumbo (>4096B), undersized, and replay wipe.
+        for (auto cipher : {Cipher::aes_128_gcm, Cipher::aes_256_gcm, Cipher::chacha20_poly1305}) {
+            auto ckm = make_key_material(0x91, false);
+            auto skm = make_key_material(0x91, true);
+            DataChannel tx_dc, rx_dc;
+            req(tx_dc.init(cipher, ckm, 0x00abcdefu, 3, 1000).has_value() &&
+                rx_dc.init(cipher, skm, 0x00abcdefu, 3, 1000).has_value(), "zero-alloc dc init");
+            for (std::size_t sz : {std::size_t{0}, std::size_t{17}, std::size_t{1400}, std::size_t{5000}}) {
+                std::vector<std::uint8_t> plain(sz);
+                for (std::size_t i = 0; i < sz; ++i) plain[i] = static_cast<std::uint8_t>((i * 29u + sz) & 0xffu);
+                std::vector<std::uint8_t> small_out(sz + kDataV2Overhead - 1u);
+                auto const pkts_before = tx_dc.active_tx_packets();
+                req(!tx_dc.seal_data_v2_to(small_out, plain).has_value(), "undersized seal_data_v2_to rejected");
+                req(tx_dc.active_tx_packets() == pkts_before, "undersized seal_data_v2_to does not advance tx stats");
+
+                std::vector<std::uint8_t> wire(sz + kDataV2Overhead);
+                auto wn = tx_dc.seal_data_v2_to(wire, plain);
+                req(wn && *wn == wire.size(), "seal_data_v2_to exact wire length");
+                if (sz > 0) {
+                    std::vector<std::uint8_t> tiny_plain(sz - 1u);
+                    req(!rx_dc.open_data_v2_to(tiny_plain, wire, 1010).has_value(), "undersized open_data_v2_to rejected");
+                }
+                std::vector<std::uint8_t> opened(sz, 0xee);
+                auto on = rx_dc.open_data_v2_to(opened, wire, 1010);
+                req(on && *on == sz && opened == plain, "open_data_v2_to exact roundtrip");
+                std::vector<std::uint8_t> replay_buf(sz, 0xaa);
+                req(!rx_dc.open_data_v2_to(replay_buf, wire, 1011).has_value(), "open_data_v2_to rejects replay");
+                req(std::ranges::all_of(replay_buf, [](std::uint8_t b) { return b == 0; }), "replay rejection cleanses dst");
+            }
+        }
     }
 }

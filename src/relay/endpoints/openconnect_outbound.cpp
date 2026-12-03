@@ -19,6 +19,7 @@ import crypto;
 import encoding.hex;
 import platform.linux_random;
 import platform.ip_address;
+import platform.socket_fast_io;
 import tls.profiles;
 import tls.byte_stream;
 import tls.connector;
@@ -89,7 +90,8 @@ namespace relay {
                 L3Mux mux;
                 std::uint16_t dpd_s = 30, keepalive_s = 20;
                 std::deque<std::vector<std::uint8_t>> tx_queue;
-                capy::async_event ready_event, tx_event, timer_wake;
+                capy::async_event ready_event, tx_event;
+                oc_detail::OcArmedTimer timer;
                 std::stop_source stop_src;
                 std::uint64_t last_tx_ms = 0, last_rx_ms = 0, last_dpd_tx_ms = 0;
                 std::string dns_key;
@@ -104,35 +106,32 @@ namespace relay {
                     dtls.allow_fallback = !p.cfg.dtls || p.cfg.dtls_fallback;
                 }
 
-                ~Host() {
-                    if (dns_gen != 0) endpoints::clear_vpn_dns_if_generation(dns_key, dns_gen);
-                }
+                ~Host() { if (dns_gen != 0) endpoints::clear_vpn_dns_if_generation(dns_key, dns_gen); }
 
                 static auto send_ip(void* ctx, std::span<std::uint8_t const> pkt) -> bool {
                     auto* h = static_cast<Host*>(ctx);
                     if (h->stopped) return false;
+                    auto wake_for_tx = [&](std::uint64_t ms) noexcept {
+                        auto needed = h->mux.next_tick_ms(ms);
+                        if (oc_detail::is_tcp_psh_packet(pkt) && (!needed || ms + 25u < *needed)) needed = ms + 25u;
+                        h->timer.maybe_wake(false, needed);
+                    };
                     bool const strict_dtls = h->profile.cfg.dtls && !h->profile.cfg.dtls_fallback;
                     if (h->dtls.established()) {
                         if (h->dtls.send_data(pkt, h->oc_session)) {
-                            h->last_tx_ms = oc_now_ms();
-                            h->timer_wake.set();
-                            return true;
+                            auto const ms = oc_now_ms();
+                            h->last_tx_ms = ms; wake_for_tx(ms); return true;
                         }
                         if (h->dtls.failed_hard) { h->stop(); return false; }
                         if (strict_dtls || !h->dtls.may_send_cstp_data()) return false;
-                    } else if (strict_dtls || !h->dtls.may_send_cstp_data()) {
-                        if (h->dtls.failed_hard) h->stop();
-                        return false;
-                    }
+                    } else if (strict_dtls || !h->dtls.may_send_cstp_data()) { if (h->dtls.failed_hard) h->stop(); return false; }
                     if (h->dtls.failed_hard) { h->stop(); return false; }
                     if (h->tx_queue.size() >= 256) return false;
                     auto frame = openconnect::encode_cstp_frame(openconnect::CstpType::data, pkt);
                     if (!frame) return false;
-                    h->last_tx_ms = oc_now_ms();
-                    h->tx_queue.push_back(std::move(*frame));
-                    h->tx_event.set();
-                    h->timer_wake.set();
-                    return true;
+                    auto const ms = oc_now_ms();
+                    h->last_tx_ms = ms; h->tx_queue.push_back(std::move(*frame)); h->tx_event.set();
+                    wake_for_tx(ms); return true;
                 }
 
                 auto open_tls(Session& p, std::unique_ptr<Session>& s, std::unique_ptr<OcConnector>& c,
@@ -164,7 +163,7 @@ namespace relay {
                             h->last_rx_ms = ms;
                             if (frame.type == openconnect::CstpType::data) {
                                 h->mux.on_ip_packet(frame.payload, ms);
-                                h->timer_wake.set();
+                                h->timer.maybe_wake(false, h->mux.next_tick_ms(ms));
                             } else if (auto resp = h->oc_session.handle_frame(frame)) {
                                 if (auto enc = openconnect::encode_cstp_frame(resp->type, resp->payload); enc && h->tx_queue.size() < 256) {
                                     h->tx_queue.push_back(std::move(*enc));
@@ -202,40 +201,45 @@ namespace relay {
                         if (ec) {
                             if (h->stopped || !h->dtls.enabled) break;
                             if (h->dtls.fallback.on_transport_error(h->oc_session) == openconnect::FallbackAction::fallback_to_cstp) {
-                                h->dtls.failed_hard = !h->dtls.allow_fallback;
-                                h->dtls.cancel();
-                                if (h->dtls.failed_hard) h->stop();
-                                break;
+                                h->dtls.failed_hard = !h->dtls.allow_fallback; h->dtls.cancel(); if (h->dtls.failed_hard) h->stop(); break;
                             }
                             continue;
                         }
                         if (n > 0 && oc_detail::oc_endpoints_match(src, h->dtls.target)) {
-                            auto ms = oc_now_ms();
+                            auto const ms = oc_now_ms();
+                            bool const was_est = h->dtls.established(); bool got_data = false;
                             h->dtls.on_datagram(std::span(buf).first(n), h->oc_session, ms, [&](std::span<std::uint8_t const> ip) {
-                                h->last_rx_ms = ms;
-                                h->mux.on_ip_packet(ip, ms);
+                                h->last_rx_ms = ms; h->mux.on_ip_packet(ip, ms); got_data = true;
                             });
                             if (h->dtls.failed_hard) { h->stop(); break; }
-                            h->timer_wake.set();
+                            auto needed = h->mux.next_tick_ms(ms);
+                            if (auto dt = h->dtls.next_timer_ms(); dt && (!needed || *dt < *needed)) needed = *dt;
+                            h->timer.maybe_wake(!was_est || !h->dtls.established() || !got_data, needed);
                         }
                     }
                     co_return capy::results<>{};
                 }
 
                 static auto dtls_tx_loop(Host* h) -> capy::task<capy::results<>> {
+                    bool const fast = platform::has_nonblock_udp_sendto();
                     while (!h->stopped && !h->stop_src.stop_requested() && h->dtls.enabled && h->dtls.udp) {
                         h->dtls.tx_event.clear();
                         if (h->dtls.tx_queue.empty()) { auto [ec] = co_await h->dtls.tx_event.wait(); if (ec) break; continue; }
-                        auto pkt = std::move(h->dtls.tx_queue.front());
-                        h->dtls.tx_queue.pop_front();
-                        auto [ec, n] = co_await h->dtls.udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), h->dtls.target);
-                        (void)n;
-                        if (ec && !h->stopped && h->dtls.enabled) {
-                            if (h->dtls.fallback.on_transport_error(h->oc_session) == openconnect::FallbackAction::fallback_to_cstp) {
-                                h->dtls.failed_hard = !h->dtls.allow_fallback;
-                                h->dtls.cancel();
+                        while (!h->dtls.tx_queue.empty() && !h->stopped && !h->stop_src.stop_requested() && h->dtls.enabled && h->dtls.udp) {
+                            auto pkt = std::move(h->dtls.tx_queue.front()); h->dtls.tx_queue.pop_front();
+                            bool tx_err = false;
+                            if (fast) {
+                                auto const r = platform::try_sendto_nonblock(
+                                    platform::to_socket_handle(h->dtls.udp->native_handle()), h->dtls.target_sock_peer, std::as_bytes(std::span(pkt)));
+                                if (r.status == platform::FastIoStatus::ok) continue;
+                                if (r.status == platform::FastIoStatus::error) tx_err = true;
+                            }
+                            if (!tx_err) { auto [ec, n] = co_await h->dtls.udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), h->dtls.target); (void)n; tx_err = static_cast<bool>(ec); }
+                            if (tx_err && !h->stopped && h->dtls.enabled &&
+                                h->dtls.fallback.on_transport_error(h->oc_session) == openconnect::FallbackAction::fallback_to_cstp) {
+                                h->dtls.failed_hard = !h->dtls.allow_fallback; h->dtls.cancel();
                                 if (h->dtls.failed_hard) h->stop();
-                                break;
+                                co_return capy::results<>{};
                             }
                         }
                     }
@@ -244,20 +248,16 @@ namespace relay {
 
                 static auto timer_loop(Host* h) -> capy::task<capy::results<>> {
                     while (!h->stopped && !h->stop_src.stop_requested()) {
-                        h->timer_wake.clear();
-                        if (h->stopped || h->stop_src.stop_requested()) break;
+                        h->timer.begin_tick();
+                        if (h->stopped || h->stop_src.stop_requested()) { h->timer.in_loop = false; break; }
                         auto ms = oc_now_ms();
                         h->mux.tick(ms);
-                        if (h->dtls.enabled) {
-                            h->dtls.tick(h->oc_session, ms);
-                            if (h->dtls.failed_hard) { h->stop(); break; }
-                        }
+                        if (h->dtls.enabled) { h->dtls.tick(h->oc_session, ms); if (h->dtls.failed_hard) { h->timer.in_loop = false; h->stop(); break; } }
                         if (h->dpd_s > 0 && ms >= h->last_rx_ms && ms - h->last_rx_ms >= static_cast<std::uint64_t>(h->dpd_s) * 1000u &&
                             ms >= h->last_dpd_tx_ms && ms - h->last_dpd_tx_ms >= static_cast<std::uint64_t>(h->dpd_s) * 1000u) {
                             auto dpd = h->oc_session.make_dpd_req();
                             if (auto enc = openconnect::encode_cstp_frame(dpd.type, dpd.payload); enc && h->tx_queue.size() < 256) {
-                                h->last_tx_ms = h->last_dpd_tx_ms = ms;
-                                h->tx_queue.push_back(std::move(*enc)); h->tx_event.set();
+                                h->last_tx_ms = h->last_dpd_tx_ms = ms; h->tx_queue.push_back(std::move(*enc)); h->tx_event.set();
                             }
                         } else if (h->keepalive_s > 0 && ms >= h->last_tx_ms && ms - h->last_tx_ms >= static_cast<std::uint64_t>(h->keepalive_s) * 1000u) {
                             auto ka = h->oc_session.make_keepalive();
@@ -266,7 +266,7 @@ namespace relay {
                             }
                         }
                         if (h->dpd_s > 0 && h->last_rx_ms > 0 && ms >= h->last_rx_ms &&
-                            ms - h->last_rx_ms >= static_cast<std::uint64_t>(h->dpd_s) * 3000u) { h->stop(); break; }
+                            ms - h->last_rx_ms >= static_cast<std::uint64_t>(h->dpd_s) * 3000u) { h->timer.in_loop = false; h->stop(); break; }
                         std::optional<std::uint64_t> next = h->mux.next_tick_ms(ms);
                         auto clamp = [&](std::uint64_t t) noexcept { if (!next || t < *next) next = t; };
                         if (auto dt = h->dtls.next_timer_ms()) clamp(*dt);
@@ -275,22 +275,16 @@ namespace relay {
                             if (h->last_rx_ms > 0) clamp(h->last_rx_ms + static_cast<std::uint64_t>(h->dpd_s) * 3000u);
                         }
                         if (h->keepalive_s > 0) clamp(h->last_tx_ms + static_cast<std::uint64_t>(h->keepalive_s) * 1000u);
-                        if (next) {
-                            auto wait_ms = *next > ms ? (*next - ms) : 1u;
-                            (void)co_await io::timeout(h->timer_wake.wait(), Clock::now() + std::chrono::milliseconds(wait_ms));
-                        } else if (auto [ec] = co_await h->timer_wake.wait(); ec) break;
+                        h->timer.end_tick(next);
+                        if (next) (void)co_await io::timeout(h->timer.wake.wait(), Clock::now() + std::chrono::milliseconds(*next > ms ? (*next - ms) : 1u));
+                        else if (auto [ec] = co_await h->timer.wake.wait(); ec) break;
                     }
                     co_return capy::results<>{};
                 }
 
                 static auto run(std::shared_ptr<Host> h) -> capy::task<> {
-                    struct Guard {
-                        Host& host;
-                        ~Guard() { host.dtls.close(); host.loop_active = false; }
-                    } guard{*h};
-                    (void)co_await capy::when_all(
-                        rx_loop(h.get()), tx_loop(h.get()), timer_loop(h.get()),
-                        dtls_rx_loop(h.get()), dtls_tx_loop(h.get()));
+                    struct Guard { Host& host; ~Guard() { host.dtls.close(); host.loop_active = false; } } guard{*h};
+                    (void)co_await capy::when_all(rx_loop(h.get()), tx_loop(h.get()), timer_loop(h.get()), dtls_rx_loop(h.get()), dtls_tx_loop(h.get()));
                 }
 
                 auto ensure_started(Session& s, DnsSlot& dns, Clock::time_point deadline) -> capy::task<bool> {
@@ -423,7 +417,7 @@ namespace relay {
 
                 auto stop() noexcept -> void {
                     if (stopped) return;
-                    stopped = true; stop_src.request_stop(); ready_event.set(); tx_event.set(); timer_wake.set();
+                    stopped = true; stop_src.request_stop(); ready_event.set(); tx_event.set(); timer.wake_unconditional();
                     mux.reset_flows(); dtls.cancel();
                     if (dns_gen != 0) { endpoints::clear_vpn_dns_if_generation(dns_key, dns_gen); dns_gen = 0; }
                     if (tls_stream) tls_stream->cancel();

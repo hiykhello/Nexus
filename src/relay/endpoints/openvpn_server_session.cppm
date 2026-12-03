@@ -12,6 +12,28 @@ import openvpn.session;
 import openvpn.tls_crypt;
 
 export namespace relay::endpoints::ovpn_srv_detail {
+    struct ServerEndpointKeyHash {
+        using is_avalanching = void;
+        [[nodiscard]] auto operator()(ServerEndpointKey const& k) const noexcept -> std::size_t {
+            std::uint64_t a = 0, b = 0;
+            std::memcpy(&a, k.addr.data(), 8);
+            std::memcpy(&b, k.addr.data() + 8, 8);
+            std::uint64_t h = ((static_cast<std::uint64_t>(k.v6 ? 1u : 0u) << 16) | k.port) ^ a;
+            h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull ^ b;
+            h = (h ^ (h >> 27)) * 0x94d049bb133111ebull;
+            return static_cast<std::size_t>(h ^ (h >> 31));
+        }
+    };
+
+    struct DataRxResult {
+        std::span<std::uint8_t const> rx_ip;
+        bool authenticated_rx = false;
+        bool rekey_promoted = false;
+        bool rekey_used_auth_token = false;
+        bool received_exit_notify = false;
+        bool closed = false;
+    };
+
     class ServerClientSession {
     public:
         enum class Phase : std::uint8_t {
@@ -76,8 +98,30 @@ export namespace relay::endpoints::ovpn_srv_detail {
         [[nodiscard]] auto has_verified_peer_cert() const noexcept -> bool { return peer_cert_.has_value(); }
 
         auto on_wire_packet(std::span<std::uint8_t const> wire, std::uint64_t ms) -> SessionOutcome;
+        auto on_data_v2_to(std::span<std::uint8_t const> wire, std::span<std::uint8_t> plain_buf, std::uint64_t ms) -> DataRxResult;
+        template<class Fn>
+        auto on_data_v2_dispatch(std::span<std::uint8_t const> wire, std::uint64_t ms, Fn&& fn) -> void {
+            if (wire.size() < openvpn::kDataV2Overhead) return;
+            std::array<std::uint8_t, 4096> stack_plain{};
+            std::vector<std::uint8_t> heap_plain;
+            std::size_t const cap = wire.size() - openvpn::kDataV2Overhead;
+            std::span<std::uint8_t> pbuf = cap <= stack_plain.size()
+                ? std::span(stack_plain).first(cap) : (heap_plain.resize(cap), std::span(heap_plain));
+            fn(on_data_v2_to(wire, pbuf, ms));
+        }
         auto initiate_soft_reset(std::uint64_t ms) -> SessionOutcome;
+        auto seal_outgoing_ip_to(std::span<std::uint8_t> out, std::span<std::uint8_t const> ip_packet, std::uint64_t ms) -> std::optional<std::size_t>;
         auto seal_outgoing_ip(std::span<std::uint8_t const> ip_packet, std::uint64_t ms) -> std::optional<std::vector<std::uint8_t>>;
+        auto seal_tcp_framed_ip(std::span<std::uint8_t const> ip_packet, std::uint64_t ms) -> std::optional<std::vector<std::uint8_t>> {
+            if (ip_packet.size() > 65535u - openvpn::kDataV2Overhead) return std::nullopt;
+            std::vector<std::uint8_t> framed(2u + ip_packet.size() + openvpn::kDataV2Overhead);
+            auto n = seal_outgoing_ip_to(std::span(framed).subspan(2), ip_packet, ms);
+            if (!n || *n > 65535u) return std::nullopt;
+            framed[0] = static_cast<std::uint8_t>((*n >> 8) & 0xffu);
+            framed[1] = static_cast<std::uint8_t>(*n & 0xffu);
+            framed.resize(2u + *n);
+            return framed;
+        }
         auto tick(std::uint64_t ms) -> SessionOutcome;
         [[nodiscard]] auto next_deadline_ms(std::uint64_t ms) const noexcept -> std::optional<std::uint64_t>;
     };

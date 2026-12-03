@@ -8,6 +8,8 @@ import snell.v6_profile;
 
 export namespace snell::v6 {
     // Stable AES-128-GCM context per stream direction; zero per-record heap allocation.
+    // Keeps unique_ptr because crypto::AeadContext is intentionally non-movable (stable address for EVP_AEAD_CTX)
+    // while AeadCipher / RecordWriter / RecordReader are moved by value across Snell v6 stream/packet state machines.
     class AeadCipher {
         std::unique_ptr<crypto::AeadContext> ctx_;
         explicit AeadCipher(std::unique_ptr<crypto::AeadContext> ctx) noexcept : ctx_(std::move(ctx)) {}
@@ -222,18 +224,40 @@ export namespace snell::v6 {
         [[nodiscard]] auto salt() const noexcept -> std::array<std::uint8_t, salt_len> { return salt_; }
         [[nodiscard]] auto salt_sent() const noexcept -> bool { return salt_sent_; }
 
+        [[nodiscard]] auto estimate_stream_wire_size(std::size_t payload_size, std::int64_t now_unix) const noexcept -> std::size_t {
+            if (payload_size == 0) return 0;
+            if (mode_ == Mode::unsafe_raw) return payload_size + ((payload_size - 1u) / max_payload + 1u) * header_plain_len;
+            if (mode_ == Mode::unshaped)
+                return (salt_sent_ ? std::size_t{0} : salt_len) + payload_size + ((payload_size - 1u) / max_payload + 1u) * (header_cipher_len + tag_len);
+            std::size_t rem = payload_size, total = 0;
+            std::uint32_t seq = seq_;
+            bool salt_done = salt_sent_;
+            int cs = (last_write_unix_ == 0 || now_unix - last_write_unix_ > static_cast<std::int64_t>(profile_->idle_reset_sec()))
+                ? profile_->chunk_initial() : chunk_size_;
+            if (cs == 0) cs = profile_->chunk_initial();
+            while (rem > 0) {
+                int lim = profile_->chunk_payload_limit(seq, cs);
+                if (seq == 0) lim = std::min(lim, profile_->first_record_cap());
+                cs = profile_->next_chunk_size(cs);
+                auto const ch = std::min(rem, static_cast<std::size_t>(std::max(1, std::min(lim, static_cast<int>(max_payload)))));
+                auto const pfx = profile_->record_prefix_len(seq), sb = salt_done ? std::size_t{0} : profile_->salt_block_len();
+                auto const pad = profile_->padding_len(seq, ch, pfx, sb ? (sb - salt_len) : std::size_t{0}, sb);
+                total += sb + pfx + header_cipher_len + pad + ch + tag_len;
+                salt_done = true; rem -= ch; ++seq;
+            }
+            return total;
+        }
+
         [[nodiscard]] auto encode_stream(View payload, std::int64_t now_unix, Bytes& out)
             -> std::expected<void, Error> {
             out.clear();
             if (terminal_) return std::unexpected(Error::terminal);
             if (payload.empty()) return {};
+            out.reserve(out.size() + estimate_stream_wire_size(payload.size(), now_unix));
             while (!payload.empty()) {
                 auto const limit = mode_ == Mode::default_shaped ? payload_limit_for(now_unix) : max_payload;
                 auto const chunk = payload.first(std::min(payload.size(), limit));
-                if (auto r = append_record(chunk, out); !r) {
-                    out.clear();
-                    return r;
-                }
+                if (auto r = append_record(chunk, out); !r) { out.clear(); return r; }
                 payload = payload.subspan(chunk.size());
             }
             return {};
@@ -245,10 +269,7 @@ export namespace snell::v6 {
             if (terminal_) return std::unexpected(Error::terminal);
             if (datagram.empty() || datagram.size() > max_payload) return std::unexpected(Error::invalid_length);
             if (mode_ == Mode::default_shaped) (void)payload_limit_for(now_unix);
-            if (auto r = append_record(datagram, out); !r) {
-                out.clear();
-                return r;
-            }
+            if (auto r = append_record(datagram, out); !r) { out.clear(); return r; }
             return {};
         }
 
@@ -256,12 +277,8 @@ export namespace snell::v6 {
             out.clear();
             if (terminal_) return std::unexpected(Error::terminal);
             if (mode_ == Mode::default_shaped) (void)payload_limit_for(now_unix);
-            if (auto r = append_record({}, out); !r) {
-                out.clear();
-                return r;
-            }
-            terminal_ = true;
-            clean_terminal_ = true;
+            if (auto r = append_record({}, out); !r) { out.clear(); return r; }
+            terminal_ = true; clean_terminal_ = true;
             return {};
         }
 
@@ -313,9 +330,7 @@ export namespace snell::v6 {
         };
 
         RecordReader() = default;
-        ~RecordReader() {
-            if (salt_) crypto::cleanse(*salt_);
-        }
+        ~RecordReader() { if (salt_) crypto::cleanse(*salt_); }
         RecordReader(RecordReader const&) = delete;
         auto operator=(RecordReader const&) -> RecordReader& = delete;
         RecordReader(RecordReader&&) noexcept = default;
@@ -332,9 +347,7 @@ export namespace snell::v6 {
 
         [[nodiscard]] auto mode() const noexcept -> Mode { return mode_; }
         [[nodiscard]] auto initialized() const noexcept -> bool { return initialized_; }
-        [[nodiscard]] auto salt() const noexcept -> std::optional<std::array<std::uint8_t, salt_len>> const& {
-            return salt_;
-        }
+        [[nodiscard]] auto salt() const noexcept -> std::optional<std::array<std::uint8_t, salt_len>> const& { return salt_; }
 
         [[nodiscard]] auto salt_wire_size() const noexcept -> std::size_t {
             switch (mode_) {

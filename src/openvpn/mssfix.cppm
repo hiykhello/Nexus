@@ -34,43 +34,51 @@ export namespace openvpn {
             return static_cast<std::uint16_t>(~sum);
         }
 
-        [[nodiscard]] inline auto locate_tcp_syn_segment(std::span<std::uint8_t> pkt) noexcept -> std::span<std::uint8_t> {
-            if (pkt.empty()) return {};
+        [[nodiscard]] inline auto locate_tcp_syn_offset(std::span<std::uint8_t const> pkt) noexcept -> std::size_t {
+            if (pkt.size() < kIpv4MinHeader + kTcpMinHeader) return 0;
             std::uint8_t const version = static_cast<std::uint8_t>(pkt[0] >> 4);
             std::size_t ip_hdr_len = 0;
             if (version == 4) {
-                if (pkt.size() < kIpv4MinHeader) return {};
+                if (pkt[9] != kIpProtocolTcp) return 0;
                 std::size_t const total_len = read_be16(pkt, 2);
                 std::uint16_t const frag = read_be16(pkt, 6);
-                if (total_len != pkt.size() || (frag & 0x3fffu) != 0) return {};
+                if (total_len != pkt.size() || (frag & 0x3fffu) != 0) return 0;
                 std::size_t const ihl = static_cast<std::size_t>(pkt[0] & 0x0fu) * 4u;
-                if (ihl < kIpv4MinHeader || ihl > pkt.size()) return {};
-                if (pkt[9] != kIpProtocolTcp) return {};
+                if (ihl < kIpv4MinHeader || ihl + kTcpMinHeader > pkt.size()) return 0;
                 ip_hdr_len = ihl;
             } else if (version == 6) {
-                if (pkt.size() < kIpv6HeaderLen) return {};
+                if (pkt.size() < kIpv6HeaderLen + kTcpMinHeader) return 0;
                 std::size_t const payload_len = read_be16(pkt, 4);
-                if (kIpv6HeaderLen + payload_len != pkt.size()) return {};
+                if (kIpv6HeaderLen + payload_len != pkt.size()) return 0;
                 std::uint8_t next_hdr = pkt[6];
                 std::size_t off = kIpv6HeaderLen;
                 // Walk standard IPv6 extension headers (Hop-by-Hop 0, Routing 43, Destination 60).
                 for (int hops = 0; hops < 8 && (next_hdr == 0 || next_hdr == 43 || next_hdr == 60); ++hops) {
-                    if (pkt.size() - off < 8) return {};
+                    if (pkt.size() - off < 8) return 0;
                     std::size_t const ext_len = (static_cast<std::size_t>(pkt[off + 1]) + 1u) * 8u;
-                    if (ext_len > pkt.size() - off) return {};
+                    if (ext_len > pkt.size() - off) return 0;
                     next_hdr = pkt[off];
                     off += ext_len;
                 }
-                if (next_hdr != kIpProtocolTcp) return {};
+                if (next_hdr != kIpProtocolTcp || off + kTcpMinHeader > pkt.size()) return 0;
                 ip_hdr_len = off;
             } else {
-                return {};
+                return 0;
             }
-            auto tcp = pkt.subspan(ip_hdr_len);
-            if (tcp.size() < kTcpMinHeader) return {};
-            if ((tcp[13] & kTcpFlagSyn) == 0) return {};
-            return tcp;
+            if ((pkt[ip_hdr_len + 13] & kTcpFlagSyn) == 0) return 0;
+            return ip_hdr_len;
         }
+
+        [[nodiscard]] inline auto locate_tcp_syn_segment(std::span<std::uint8_t> pkt) noexcept -> std::span<std::uint8_t> {
+            auto const off = locate_tcp_syn_offset(pkt);
+            return off ? pkt.subspan(off) : std::span<std::uint8_t>{};
+        }
+    }
+
+    // Fast read-only predicate for zero-copy mssfix fast-skip: true iff `pkt` is an unfragmented
+    // IPv4 or IPv6 TCP segment with the SYN flag set.
+    [[nodiscard]] inline auto is_tcp_syn_packet(std::span<std::uint8_t const> pkt) noexcept -> bool {
+        return mssfix_detail::locate_tcp_syn_offset(pkt) != 0;
     }
 
     // Clamp the TCP MSS option in an IPv4 or IPv6 TCP SYN / SYN-ACK packet to at most `max_mss`,

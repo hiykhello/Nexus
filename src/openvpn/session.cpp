@@ -173,18 +173,21 @@ namespace openvpn {
         }
     }
 
-    auto DataChannel::seal_data_v2(std::span<std::uint8_t const> plaintext)
-        -> std::expected<std::vector<std::uint8_t>, std::string> {
+    auto DataChannel::seal_data_v2_to(std::span<std::uint8_t> out, std::span<std::uint8_t const> plaintext)
+        -> std::expected<std::size_t, std::string> {
         if (!ready_) return std::unexpected("OpenVPN data channel not initialized");
         auto& slot = active_slot();
         if (!slot.valid) return std::unexpected("OpenVPN active key slot invalid");
+        if (plaintext.size() > std::numeric_limits<std::size_t>::max() - kDataV2Overhead)
+            return std::unexpected("OpenVPN P_DATA_V2 plaintext too large");
+        std::size_t const total = kDataV2Overhead + plaintext.size();
+        if (out.size() < total) return std::unexpected("OpenVPN P_DATA_V2 output buffer too small");
         if (slot.tx_packet_id == std::numeric_limits<std::uint32_t>::max()) {
             ready_ = false;
             return std::unexpected("OpenVPN packet_id wrapped; rekey required");
         }
         std::uint32_t const pid = ++slot.tx_packet_id;
 
-        std::vector<std::uint8_t> out(8 + plaintext.size() + 16);
         out[0] = static_cast<std::uint8_t>((static_cast<std::uint8_t>(Opcode::data_v2) << 3) | (slot.key_id & 0x07u));
         out[1] = static_cast<std::uint8_t>((peer_id_ >> 16) & 0xffu);
         out[2] = static_cast<std::uint8_t>((peer_id_ >> 8) & 0xffu);
@@ -195,22 +198,37 @@ namespace openvpn {
         out[7] = static_cast<std::uint8_t>(pid & 0xffu);
 
         auto nonce = make_nonce(pid, slot.tx_iv);
-        auto aad = std::span(out).first(8);
-        auto body = std::span(out).subspan(8);
+        auto aad = out.first(8);
+        auto body = out.subspan(8, plaintext.size() + 16u);
         auto written = slot.tx_aead.seal_to(body, nonce, plaintext, aad);
-        if (!written || *written < 16) return std::unexpected("OpenVPN AEAD seal failed");
-        std::rotate(body.begin(), body.begin() + static_cast<std::ptrdiff_t>(*written - 16),
-                    body.begin() + static_cast<std::ptrdiff_t>(*written));
-        out.resize(8 + *written);
-        slot.tx_bytes += out.size();
+        if (!written || *written != plaintext.size() + 16u) return std::unexpected("OpenVPN AEAD seal failed");
+        std::array<std::uint8_t, 16> tag{};
+        std::memcpy(tag.data(), body.data() + plaintext.size(), 16u);
+        if (!plaintext.empty()) std::memmove(body.data() + 16u, body.data(), plaintext.size());
+        std::memcpy(body.data(), tag.data(), 16u);
+        slot.tx_bytes += total;
         ++slot.tx_packets;
+        return total;
+    }
+
+    auto DataChannel::seal_data_v2(std::span<std::uint8_t const> plaintext)
+        -> std::expected<std::vector<std::uint8_t>, std::string> {
+        if (!ready_) return std::unexpected("OpenVPN data channel not initialized");
+        if (plaintext.size() > std::numeric_limits<std::size_t>::max() - kDataV2Overhead)
+            return std::unexpected("OpenVPN P_DATA_V2 plaintext too large");
+        std::vector<std::uint8_t> out(kDataV2Overhead + plaintext.size());
+        auto n = seal_data_v2_to(out, plaintext);
+        if (!n) return std::unexpected(std::move(n.error()));
+        out.resize(*n);
         return out;
     }
 
-    auto DataChannel::open_data_v2(std::span<std::uint8_t const> frame, std::uint64_t now_ms)
-        -> std::expected<std::vector<std::uint8_t>, std::string> {
+    auto DataChannel::open_data_v2_to(std::span<std::uint8_t> out, std::span<std::uint8_t const> frame,
+                                      std::uint64_t now_ms) -> std::expected<std::size_t, std::string> {
         if (!ready_) return std::unexpected("OpenVPN data channel not initialized");
-        if (frame.size() < 8 + 16) return std::unexpected("truncated OpenVPN P_DATA_V2 frame");
+        if (frame.size() < kDataV2Overhead) return std::unexpected("truncated OpenVPN P_DATA_V2 frame");
+        std::size_t const plain_len = frame.size() - kDataV2Overhead;
+        if (out.size() < plain_len) return std::unexpected("OpenVPN P_DATA_V2 output buffer too small");
         if (now_ms > 0) expire_grace(now_ms);
 
         auto const op = static_cast<std::uint8_t>((frame[0] >> 3) & 0x1fu);
@@ -238,18 +256,39 @@ namespace openvpn {
         auto nonce = make_nonce(pkt_id, slot->rx_iv);
         auto aad = frame.first(8);
         auto tag_first = frame.subspan(8);
-        std::vector<std::uint8_t> reordered(tag_first.size());
-        std::copy(tag_first.begin() + 16, tag_first.end(), reordered.begin());
-        std::copy_n(tag_first.begin(), 16, reordered.begin() + static_cast<std::ptrdiff_t>(tag_first.size() - 16));
-        std::vector<std::uint8_t> plain(reordered.size() - 16);
-        auto n = slot->rx_aead.open_to(plain, nonce, reordered, aad);
+
+        std::array<std::uint8_t, 4096> stack_reordered{};
+        std::vector<std::uint8_t> heap_reordered;
+        std::span<std::uint8_t> reordered;
+        if (tag_first.size() <= stack_reordered.size()) {
+            reordered = std::span(stack_reordered).first(tag_first.size());
+        } else {
+            heap_reordered.resize(tag_first.size());
+            reordered = heap_reordered;
+        }
+        if (plain_len > 0) std::memcpy(reordered.data(), tag_first.data() + 16u, plain_len);
+        std::memcpy(reordered.data() + plain_len, tag_first.data(), 16u);
+
+        auto dst = out.first(plain_len);
+        auto n = slot->rx_aead.open_to(dst, nonce, reordered, aad);
         if (!n) return std::unexpected("OpenVPN AEAD authentication failed");
         if (!slot->rx_replay.check_and_accept(pkt_id)) {
+            crypto::cleanse(dst.first(*n));
             return std::unexpected("OpenVPN replayed packet_id rejected");
         }
-        plain.resize(*n);
         slot->rx_bytes += frame.size();
         ++slot->rx_packets;
+        return *n;
+    }
+
+    auto DataChannel::open_data_v2(std::span<std::uint8_t const> frame, std::uint64_t now_ms)
+        -> std::expected<std::vector<std::uint8_t>, std::string> {
+        if (!ready_) return std::unexpected("OpenVPN data channel not initialized");
+        if (frame.size() < kDataV2Overhead) return std::unexpected("truncated OpenVPN P_DATA_V2 frame");
+        std::vector<std::uint8_t> plain(frame.size() - kDataV2Overhead);
+        auto n = open_data_v2_to(plain, frame, now_ms);
+        if (!n) return std::unexpected(std::move(n.error()));
+        plain.resize(*n);
         return plain;
     }
 

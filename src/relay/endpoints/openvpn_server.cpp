@@ -16,12 +16,15 @@ module;
 
 module relay.endpoints.openvpn_server;
 import std;
+import containers.flat_hash_map;
 import config.endpoint_types;
 import config.listen_types;
 import platform.ip_address;
 import platform.linux_random;
+import platform.socket_fast_io;
 import openvpn.types;
 import openvpn.wire;
+import openvpn.session;
 import relay.listener_options;
 import relay.endpoints.openvpn_server_pool;
 import relay.endpoints.openvpn_server_session;
@@ -33,114 +36,118 @@ namespace relay::endpoints {
         namespace io = ::corosio;
         using Clock = std::chrono::steady_clock;
         using namespace ovpn_srv_detail;
+        constexpr auto kDataV2Op = static_cast<std::uint8_t>(openvpn::Opcode::data_v2);
 
         auto now_ms() noexcept -> std::uint64_t {
-            return static_cast<std::uint64_t>(
-                std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+            return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
         }
-
         auto make_ep_key(io::endpoint const& ep) noexcept -> ServerEndpointKey {
             ServerEndpointKey k{.v6 = ep.address().is_v6(), .port = ep.port()};
             if (k.v6) { auto b = ep.address().to_v6().to_bytes(); std::ranges::copy(b, k.addr.begin()); }
             else { auto b = ep.address().to_v4().to_bytes(); std::ranges::copy(b, k.addr.begin()); }
             return k;
         }
-
+        auto to_socket_peer(io::endpoint const& ep) noexcept -> platform::SocketPeer {
+            platform::SocketPeer p{.port = ep.port()};
+            if (ep.address().is_v4()) { p.family = 4; auto b = ep.address().to_v4().to_bytes(); std::ranges::copy(b, p.address.begin()); }
+            else { p.family = 6; auto b = ep.address().to_v6().to_bytes(); std::ranges::copy(b, p.address.begin()); }
+            return p;
+        }
         auto make_listen_endpoint(config::OpenVpnServerEndpoint const& cfg) -> std::expected<io::endpoint, std::string> {
+            auto mk = [&](bool v6, std::span<std::uint8_t const> a) {
+                if (v6) { io::ipv6_address::bytes_type b{}; std::copy_n(a.begin(), 16, b.begin()); return io::endpoint(io::ipv6_address(b), cfg.listen_port); }
+                io::ipv4_address::bytes_type b{}; std::copy_n(a.begin(), 4, b.begin()); return io::endpoint(io::ipv4_address(b), cfg.listen_port);
+            };
             bool is_zero = std::ranges::all_of(cfg.listen_address, [](std::uint8_t b) { return b == 0; });
             if (is_zero && !cfg.listen_host.empty()) {
                 auto p = platform::parse_ip_address(cfg.listen_host);
                 if (!p) return std::unexpected("invalid OpenVPN server listen_host");
-                if (p->size == 4) { io::ipv4_address::bytes_type b{}; std::ranges::copy(p->view(), b.begin()); return io::endpoint(io::ipv4_address(b), cfg.listen_port); }
-                io::ipv6_address::bytes_type b{}; std::ranges::copy(p->view(), b.begin()); return io::endpoint(io::ipv6_address(b), cfg.listen_port);
+                return mk(p->size != 4, p->view());
             }
-            if (cfg.listen_ipv6) { io::ipv6_address::bytes_type b{}; std::ranges::copy(cfg.listen_address, b.begin()); return io::endpoint(io::ipv6_address(b), cfg.listen_port); }
-            io::ipv4_address::bytes_type b{}; std::copy_n(cfg.listen_address.begin(), 4, b.begin()); return io::endpoint(io::ipv4_address(b), cfg.listen_port);
+            return mk(cfg.listen_ipv6, cfg.listen_address);
         }
 
+        // Armed-deadline timer gate: suppresses redundant wake storms when deadlines only move later.
+        struct ArmedTimer {
+            capy::async_event wake;
+            std::optional<std::uint64_t> armed_ms;
+            bool pending = false;
+            auto begin_tick() noexcept -> void { wake.clear(); pending = false; armed_ms.reset(); }
+            auto wake_unconditional() noexcept -> void { wake.set(); }
+            auto maybe_wake(bool force, std::optional<std::uint64_t> dl) noexcept -> void {
+                if (pending) return;
+                if (force || (dl && (!armed_ms || *dl < *armed_ms))) { pending = true; wake.set(); }
+            }
+        };
+
         struct UdpPeer {
-            io::endpoint remote;
-            ServerEndpointKey ep_key;
-            ServerClientSession session;
-            bool connected_notified = false;
+            io::endpoint remote; ServerEndpointKey ep_key; ServerClientSession session; bool connected_notified = false;
             UdpPeer(io::endpoint r, ServerSharedConfig const& sh, ClientLease lease, std::uint64_t sid, std::uint64_t ms)
                 : remote(r), ep_key(make_ep_key(r)), session(sh, lease, sid, ms) {}
         };
 
         struct TcpPeer : std::enable_shared_from_this<TcpPeer> {
-            io::tcp_socket socket;
-            ServerClientSession session;
-            std::deque<std::vector<std::uint8_t>> tx_queue;
-            capy::async_event tx_event, timer_wake;
-            std::vector<std::uint8_t> rx_buf;
-            std::size_t rx_head = 0;
-            bool closed = false;
-            bool connected_notified = false;
-            std::atomic<bool> rekey_requested{false};
-
+            io::tcp_socket socket; ServerClientSession session;
+            std::deque<std::vector<std::uint8_t>> tx_queue; capy::async_event tx_event; ArmedTimer timer;
+            std::vector<std::uint8_t> rx_buf; std::size_t rx_head = 0;
+            bool closed = false, connected_notified = false; std::atomic<bool> rekey_requested{false};
             TcpPeer(io::tcp_socket s, ServerSharedConfig const& sh, ClientLease lease, std::uint64_t sid, std::uint64_t ms)
                 : socket(std::move(s)), session(sh, lease, sid, ms) {}
-
+            auto enqueue_framed(std::vector<std::uint8_t> framed) -> bool {
+                if (closed || tx_queue.size() >= 512) return false;
+                tx_queue.push_back(std::move(framed)); tx_event.set(); return true;
+            }
             auto enqueue_wire(std::span<std::uint8_t const> wire) -> bool {
                 if (closed || tx_queue.size() >= 512) return false;
-                auto framed = openvpn::encode_tcp_frame(wire);
-                if (!framed) return false;
-                tx_queue.push_back(std::move(*framed)); tx_event.set(); return true;
+                auto framed = openvpn::encode_tcp_frame(wire); return framed && enqueue_framed(std::move(*framed));
             }
-            auto stop() noexcept -> void { if (closed) return; closed = true; tx_event.set(); timer_wake.set(); socket.cancel(); }
+            auto stop() noexcept -> void { if (closed) return; closed = true; tx_event.set(); timer.wake_unconditional(); socket.cancel(); }
         };
     }
 
     struct OpenVpnServerHost::Impl : std::enable_shared_from_this<Impl> {
-        io::io_context& context;
-        ServerSharedConfig shared;
-        OpenVpnServerCallbacks callbacks;
-        IpLeasePool pool;
-
-        std::optional<io::udp_socket> udp;
-        std::optional<io::tcp_acceptor> acceptor;
+        io::io_context& context; ServerSharedConfig shared; OpenVpnServerCallbacks callbacks; IpLeasePool pool;
+        std::optional<io::udp_socket> udp; std::optional<io::tcp_acceptor> acceptor;
         std::deque<std::pair<io::endpoint, std::vector<std::uint8_t>>> udp_tx_queue;
-        capy::async_event udp_tx_event, udp_timer_wake;
-
-        std::map<ServerEndpointKey, std::shared_ptr<UdpPeer>> udp_by_ep;
-        std::map<std::uint32_t, std::shared_ptr<UdpPeer>> udp_by_pid;
-        std::mutex tcp_peers_mutex;
-        std::map<std::uint32_t, std::shared_ptr<TcpPeer>> tcp_by_pid;
-        std::mutex rekey_mutex;
+        capy::async_event udp_tx_event; ArmedTimer udp_timer;
+        containers::FlatHashMap<ServerEndpointKey, std::shared_ptr<UdpPeer>, ServerEndpointKeyHash> udp_by_ep;
+        containers::FlatHashMap<std::uint32_t, std::shared_ptr<UdpPeer>> udp_by_pid;
+        std::mutex tcp_peers_mutex, rekey_mutex;
+        containers::FlatHashMap<std::uint32_t, std::shared_ptr<TcpPeer>> tcp_by_pid;
         std::vector<std::uint32_t> pending_udp_rekeys;
-
-        mutable std::mutex stats_mutex;
-        OpenVpnServerStats stats_data{};
-        std::atomic<std::uint16_t> bound_port_val{0};
-        std::atomic<bool> running_flag{false};
-        std::atomic<bool> stopped_flag{false};
+        mutable std::mutex stats_mutex; OpenVpnServerStats stats_data{};
+        std::atomic<std::uint64_t> data_rx_packets{0}, data_tx_packets{0};
+        std::atomic<std::uint16_t> bound_port_val{0}; std::atomic<bool> running_flag{false}, stopped_flag{false};
         std::atomic<std::size_t> active_tasks{0};
 
         Impl(io::io_context& ctx, ServerSharedConfig sh, OpenVpnServerCallbacks cb, IpLeasePool p)
             : context(ctx), shared(std::move(sh)), callbacks(std::move(cb)), pool(std::move(p)) {}
 
-        auto record_outcome(ServerClientSession const& sess, SessionOutcome const& out, bool& notified) -> void {
-            {
-                std::lock_guard lock(stats_mutex);
-                if (out.just_established) {
-                    ++stats_data.handshakes_completed;
-                    if (sess.has_verified_peer_cert()) ++stats_data.mtls_verified_clients;
-                    stats_data.last_negotiated_cipher = sess.active_cipher();
-                    stats_data.last_active_key_id = sess.active_key_id();
-                }
-                if (out.rekey_promoted) {
-                    ++stats_data.rekeys_completed;
-                    if (out.rekey_used_auth_token) ++stats_data.auth_token_rekeys;
-                    stats_data.last_active_key_id = sess.active_key_id();
-                }
-                if (out.received_exit_notify) ++stats_data.exit_notifies_received;
-                if (out.rx_ip) ++stats_data.data_rx_packets;
+        auto record_ctrl_stats(ServerClientSession const& sess, bool est, bool rekey, bool tok, bool exit_n) -> void {
+            if (!est && !rekey && !exit_n) return;
+            std::lock_guard lock(stats_mutex);
+            if (est) {
+                ++stats_data.handshakes_completed;
+                if (sess.has_verified_peer_cert()) ++stats_data.mtls_verified_clients;
+                stats_data.last_negotiated_cipher = sess.active_cipher();
+                stats_data.last_active_key_id = sess.active_key_id();
             }
+            if (rekey) { ++stats_data.rekeys_completed; if (tok) ++stats_data.auth_token_rekeys; stats_data.last_active_key_id = sess.active_key_id(); }
+            if (exit_n) ++stats_data.exit_notifies_received;
+        }
+        auto record_outcome(ServerClientSession const& sess, SessionOutcome const& out, bool& notified) -> void {
+            if (out.rx_ip) data_rx_packets.fetch_add(1, std::memory_order_relaxed);
+            record_ctrl_stats(sess, out.just_established, out.rekey_promoted, out.rekey_used_auth_token, out.received_exit_notify);
             if (out.just_established && !notified) {
                 notified = true;
                 if (callbacks.on_client_connected) callbacks.on_client_connected(sess.peer_id(), sess.username(), sess.peer_cert_cn());
             }
             if (out.rx_ip && callbacks.on_client_ip) callbacks.on_client_ip(sess.peer_id(), *out.rx_ip);
+        }
+        auto record_data_rx(ServerClientSession const& sess, DataRxResult const& dr) -> void {
+            if (!dr.rx_ip.empty()) data_rx_packets.fetch_add(1, std::memory_order_relaxed);
+            record_ctrl_stats(sess, false, dr.rekey_promoted, dr.rekey_used_auth_token, dr.received_exit_notify);
+            if (!dr.rx_ip.empty() && callbacks.on_client_ip) callbacks.on_client_ip(sess.peer_id(), dr.rx_ip);
         }
         auto update_active_client_count() -> void {
             std::size_t tcp_n = 0;
@@ -148,64 +155,69 @@ namespace relay::endpoints {
             std::lock_guard lock(stats_mutex);
             stats_data.active_clients = udp_by_pid.size() + tcp_n;
         }
+        auto find_tcp_peer(std::uint32_t pid) -> std::shared_ptr<TcpPeer> {
+            std::lock_guard lk(tcp_peers_mutex);
+            auto it = tcp_by_pid.find(pid);
+            return it != tcp_by_pid.end() ? it->second : nullptr;
+        }
+        auto try_udp_fast_send(io::endpoint const& dst, std::span<std::uint8_t const> pkt) noexcept -> platform::FastIoStatus {
+            if (!udp || !udp->is_open() || !platform::has_nonblock_udp_sendto()) return platform::FastIoStatus::unsupported;
+            return platform::try_sendto_nonblock(platform::to_socket_handle(udp->native_handle()), to_socket_peer(dst), std::as_bytes(pkt)).status;
+        }
         auto enqueue_udp_tx(io::endpoint const& dst, std::vector<std::uint8_t> pkt) -> bool {
-            if (stopped_flag.load(std::memory_order_relaxed) || udp_tx_queue.size() >= 1024) return false;
+            if (stopped_flag.load(std::memory_order_relaxed)) return false;
+            if (udp_tx_queue.empty()) {
+                auto const st = try_udp_fast_send(dst, pkt);
+                if (st == platform::FastIoStatus::ok) return true;
+                if (st == platform::FastIoStatus::error) return false;
+            }
+            if (udp_tx_queue.size() >= 1024) return false;
             udp_tx_queue.emplace_back(dst, std::move(pkt)); udp_tx_event.set(); return true;
         }
         auto remove_udp_peer(std::shared_ptr<UdpPeer> const& peer) -> void {
-            auto const pid = peer->session.peer_id();
-            bool const was_notified = peer->connected_notified;
+            auto const pid = peer->session.peer_id(); bool const was_notified = peer->connected_notified;
             udp_by_ep.erase(peer->ep_key); udp_by_pid.erase(pid);
             pool.release(peer->session.lease()); update_active_client_count();
             if (was_notified && callbacks.on_client_disconnected) callbacks.on_client_disconnected(pid);
         }
         auto remove_tcp_peer(std::shared_ptr<TcpPeer> const& peer) -> void {
-            auto const pid = peer->session.peer_id();
-            bool const was_notified = peer->connected_notified;
-            bool removed = false;
+            auto const pid = peer->session.peer_id(); bool const was_notified = peer->connected_notified; bool removed = false;
             { std::lock_guard lk(tcp_peers_mutex); if (auto it = tcp_by_pid.find(pid); it != tcp_by_pid.end() && it->second == peer) { tcp_by_pid.erase(it); removed = true; } }
             if (removed) { pool.release(peer->session.lease()); update_active_client_count(); if (was_notified && callbacks.on_client_disconnected) callbacks.on_client_disconnected(pid); }
         }
 
         auto handle_udp_datagram(io::endpoint const& src, std::span<std::uint8_t const> wire, std::uint64_t ms) -> void {
             if (wire.empty()) return;
-            auto const op = static_cast<std::uint8_t>((wire[0] >> 3) & 0x1fu);
-            std::shared_ptr<UdpPeer> peer;
-            bool floated = false;
-            if (op == static_cast<std::uint8_t>(openvpn::Opcode::data_v2) && wire.size() >= 4) {
+            if (static_cast<std::uint8_t>((wire[0] >> 3) & 0x1fu) == kDataV2Op) {
+                if (wire.size() < openvpn::kDataV2Overhead) return;
                 std::uint32_t const pid = (std::uint32_t(wire[1]) << 16) | (std::uint32_t(wire[2]) << 8) | wire[3];
-                if (auto it = udp_by_pid.find(pid); it != udp_by_pid.end()) {
-                    peer = it->second;
-                    floated = (make_ep_key(src) != peer->ep_key);
-                }
-            } else {
-                auto key = make_ep_key(src);
-                if (auto it = udp_by_ep.find(key); it != udp_by_ep.end()) peer = it->second;
-                else {
-                    auto lease = pool.allocate();
-                    if (!lease) return;
-                    std::uint64_t sid = 0;
-                    if (!platform::secure_random(std::as_writable_bytes(std::span(&sid, 1))) || sid == 0) {
-                        pool.release(*lease); return;
-                    }
-                    peer = std::make_shared<UdpPeer>(src, shared, *lease, sid, ms);
-                    udp_by_ep[key] = peer;
-                    udp_by_pid[lease->peer_id] = peer;
-                    update_active_client_count();
-                }
+                auto it = udp_by_pid.find(pid);
+                if (it == udp_by_pid.end()) return;
+                auto peer = it->second;
+                auto const src_key = make_ep_key(src); bool const floated = (src_key != peer->ep_key);
+                peer->session.on_data_v2_dispatch(wire, ms, [&](DataRxResult const& dr) {
+                    if (floated && dr.authenticated_rx) { udp_by_ep.erase(peer->ep_key); peer->remote = src; peer->ep_key = src_key; udp_by_ep[src_key] = peer; }
+                    record_data_rx(peer->session, dr);
+                    if (dr.closed) remove_udp_peer(peer);
+                    bool const ctrl = dr.rekey_promoted || dr.received_exit_notify || dr.closed;
+                    udp_timer.maybe_wake(ctrl, dr.closed ? std::nullopt : peer->session.next_deadline_ms(ms));
+                });
+                return;
             }
-            if (!peer) return;
+            auto key = make_ep_key(src);
+            std::shared_ptr<UdpPeer> peer;
+            if (auto it = udp_by_ep.find(key); it != udp_by_ep.end()) peer = it->second;
+            else {
+                auto lease = pool.allocate(); std::uint64_t sid = 0;
+                if (!lease || !platform::secure_random(std::as_writable_bytes(std::span(&sid, 1))) || sid == 0) { if (lease) pool.release(*lease); return; }
+                peer = std::make_shared<UdpPeer>(src, shared, *lease, sid, ms);
+                udp_by_ep[key] = peer; udp_by_pid[lease->peer_id] = peer; update_active_client_count();
+            }
             auto outcome = peer->session.on_wire_packet(wire, ms);
-            if (floated && outcome.authenticated_rx) {
-                auto new_k = make_ep_key(src);
-                udp_by_ep.erase(peer->ep_key);
-                peer->remote = src; peer->ep_key = new_k;
-                udp_by_ep[new_k] = peer;
-            }
             for (auto& pkt : outcome.tx_wire) (void)enqueue_udp_tx(peer->remote, std::move(pkt));
             record_outcome(peer->session, outcome, peer->connected_notified);
             if (outcome.closed) remove_udp_peer(peer);
-            udp_timer_wake.set();
+            udp_timer.maybe_wake(true, std::nullopt);
         }
 
         static auto udp_rx_loop(Impl* self) -> capy::task<capy::results<>> {
@@ -223,18 +235,21 @@ namespace relay::endpoints {
             while (!self->stopped_flag.load(std::memory_order_relaxed) && self->udp && self->udp->is_open()) {
                 self->udp_tx_event.clear();
                 if (self->udp_tx_queue.empty()) { auto [ec] = co_await self->udp_tx_event.wait(); if (ec) break; continue; }
-                auto [dst, pkt] = std::move(self->udp_tx_queue.front());
-                self->udp_tx_queue.pop_front();
-                auto [ec, n] = co_await self->udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), dst);
-                (void)n;
-                if (ec && self->stopped_flag.load(std::memory_order_relaxed)) break;
+                while (!self->udp_tx_queue.empty() && !self->stopped_flag.load(std::memory_order_relaxed) && self->udp && self->udp->is_open()) {
+                    auto [dst, pkt] = std::move(self->udp_tx_queue.front()); self->udp_tx_queue.pop_front();
+                    auto const st = self->try_udp_fast_send(dst, pkt);
+                    if (st == platform::FastIoStatus::ok || st == platform::FastIoStatus::error) continue;
+                    auto [ec, n] = co_await self->udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), dst);
+                    (void)n;
+                    if (ec && self->stopped_flag.load(std::memory_order_relaxed)) break;
+                }
             }
             co_return capy::results<>{};
         }
 
         static auto udp_timer_loop(Impl* self) -> capy::task<capy::results<>> {
             while (!self->stopped_flag.load(std::memory_order_relaxed)) {
-                self->udp_timer_wake.clear();
+                self->udp_timer.begin_tick();
                 if (self->stopped_flag.load(std::memory_order_relaxed)) break;
                 auto const ms = now_ms();
                 std::vector<std::uint32_t> req_rekeys;
@@ -255,10 +270,9 @@ namespace relay::endpoints {
                     if (auto dl = peer->session.next_deadline_ms(ms)) { if (!next || *dl < *next) next = *dl; }
                 }
                 for (auto const& p : to_remove) self->remove_udp_peer(p);
-                if (next) {
-                    auto const wait_ms = *next > ms ? (*next - ms) : 1u;
-                    (void)co_await io::timeout(self->udp_timer_wake.wait(), Clock::now() + std::chrono::milliseconds(wait_ms));
-                } else if (auto [ec] = co_await self->udp_timer_wake.wait(); ec) break;
+                self->udp_timer.armed_ms = next;
+                if (next) (void)co_await io::timeout(self->udp_timer.wake.wait(), Clock::now() + std::chrono::milliseconds(*next > ms ? (*next - ms) : 1u));
+                else if (auto [ec] = co_await self->udp_timer.wake.wait(); ec) break;
             }
             co_return capy::results<>{};
         }
@@ -266,11 +280,7 @@ namespace relay::endpoints {
         static auto run_udp(std::shared_ptr<Impl> self) -> capy::task<> {
             struct Guard {
                 std::shared_ptr<Impl> s;
-                ~Guard() {
-                    if (s->udp) s->udp->close();
-                    s->running_flag.store(false, std::memory_order_relaxed);
-                    s->active_tasks.fetch_sub(1, std::memory_order_acq_rel);
-                }
+                ~Guard() { if (s->udp) s->udp->close(); s->running_flag.store(false, std::memory_order_relaxed); s->active_tasks.fetch_sub(1, std::memory_order_acq_rel); }
             } guard{self};
             (void)co_await capy::when_all(udp_rx_loop(self.get()), udp_tx_loop(self.get()), udp_timer_loop(self.get()));
         }
@@ -282,34 +292,41 @@ namespace relay::endpoints {
                     auto dec = openvpn::decode_tcp_frame(std::span(peer->rx_buf).subspan(peer->rx_head));
                     if (!dec) { peer->stop(); co_return capy::results<>{}; }
                     if (!*dec) break;
-                    auto pkt = std::move((*dec)->first);
-                    peer->rx_head += (*dec)->second;
+                    auto pkt = std::move((*dec)->first); peer->rx_head += (*dec)->second;
                     if (peer->rx_head == peer->rx_buf.size()) { peer->rx_buf.clear(); peer->rx_head = 0; }
                     else if (peer->rx_head >= 4096 && peer->rx_head * 2 >= peer->rx_buf.size()) {
                         peer->rx_buf.erase(peer->rx_buf.begin(), peer->rx_buf.begin() + static_cast<std::ptrdiff_t>(peer->rx_head));
                         peer->rx_head = 0;
                     }
-                    auto out = peer->session.on_wire_packet(pkt, now_ms());
-                    for (auto const& tx : out.tx_wire) (void)peer->enqueue_wire(tx);
-                    self->record_outcome(peer->session, out, peer->connected_notified);
-                    peer->timer_wake.set();
-                    if (out.closed) { peer->stop(); co_return capy::results<>{}; }
+                    auto const ms = now_ms();
+                    if (!pkt.empty() && static_cast<std::uint8_t>((pkt[0] >> 3) & 0x1fu) == kDataV2Op && pkt.size() >= openvpn::kDataV2Overhead) {
+                        bool closed_now = false;
+                        peer->session.on_data_v2_dispatch(pkt, ms, [&](DataRxResult const& dr) {
+                            self->record_data_rx(peer->session, dr); closed_now = dr.closed;
+                            if (!dr.closed) peer->timer.maybe_wake(dr.rekey_promoted || dr.received_exit_notify, peer->session.next_deadline_ms(ms));
+                        });
+                        if (closed_now) { peer->stop(); co_return capy::results<>{}; }
+                    } else {
+                        auto out = peer->session.on_wire_packet(pkt, ms);
+                        for (auto const& tx : out.tx_wire) (void)peer->enqueue_wire(tx);
+                        self->record_outcome(peer->session, out, peer->connected_notified);
+                        if (out.closed) { peer->stop(); co_return capy::results<>{}; }
+                        peer->timer.maybe_wake(true, std::nullopt);
+                    }
                 }
                 if (peer->rx_buf.size() - peer->rx_head > 65536) { peer->stop(); break; }
                 auto [ec, n] = co_await peer->socket.read_some(capy::mutable_buffer(tmp.data(), tmp.size()));
                 if (ec || n == 0) break;
                 peer->rx_buf.insert(peer->rx_buf.end(), tmp.begin(), tmp.begin() + static_cast<std::ptrdiff_t>(n));
             }
-            peer->stop();
-            co_return capy::results<>{};
+            peer->stop(); co_return capy::results<>{};
         }
 
         static auto tcp_client_tx(Impl* self, TcpPeer* peer) -> capy::task<capy::results<>> {
             while (!peer->closed && !self->stopped_flag.load(std::memory_order_relaxed)) {
                 peer->tx_event.clear();
                 if (peer->tx_queue.empty()) { auto [ec] = co_await peer->tx_event.wait(); if (ec) break; continue; }
-                auto frame = std::move(peer->tx_queue.front());
-                peer->tx_queue.pop_front();
+                auto frame = std::move(peer->tx_queue.front()); peer->tx_queue.pop_front();
                 bool ok = true;
                 for (std::span<std::uint8_t const> rest = frame; !rest.empty(); ) {
                     auto [ec, n] = co_await peer->socket.write_some(capy::const_buffer(rest.data(), rest.size()));
@@ -318,13 +335,12 @@ namespace relay::endpoints {
                 }
                 if (!ok) break;
             }
-            peer->stop();
-            co_return capy::results<>{};
+            peer->stop(); co_return capy::results<>{};
         }
 
         static auto tcp_client_timer(Impl* self, TcpPeer* peer) -> capy::task<capy::results<>> {
             while (!peer->closed && !self->stopped_flag.load(std::memory_order_relaxed)) {
-                peer->timer_wake.clear();
+                peer->timer.begin_tick();
                 if (peer->closed || self->stopped_flag.load(std::memory_order_relaxed)) break;
                 auto const ms = now_ms();
                 if (peer->rekey_requested.exchange(false, std::memory_order_acq_rel)) {
@@ -335,10 +351,10 @@ namespace relay::endpoints {
                 for (auto const& tx : out.tx_wire) (void)peer->enqueue_wire(tx);
                 self->record_outcome(peer->session, out, peer->connected_notified);
                 if (out.closed) { peer->stop(); break; }
-                if (auto next = peer->session.next_deadline_ms(ms)) {
-                    auto const wait_ms = *next > ms ? (*next - ms) : 1u;
-                    (void)co_await io::timeout(peer->timer_wake.wait(), Clock::now() + std::chrono::milliseconds(wait_ms));
-                } else if (auto [ec] = co_await peer->timer_wake.wait(); ec) break;
+                auto next = peer->session.next_deadline_ms(ms);
+                peer->timer.armed_ms = next;
+                if (next) (void)co_await io::timeout(peer->timer.wake.wait(), Clock::now() + std::chrono::milliseconds(*next > ms ? (*next - ms) : 1u));
+                else if (auto [ec] = co_await peer->timer.wake.wait(); ec) break;
             }
             co_return capy::results<>{};
         }
@@ -348,8 +364,7 @@ namespace relay::endpoints {
                 std::shared_ptr<Impl> s; std::shared_ptr<TcpPeer> p;
                 ~Guard() { p->socket.close(); s->remove_tcp_peer(p); s->active_tasks.fetch_sub(1, std::memory_order_acq_rel); }
             } guard{self, peer};
-            (void)co_await capy::when_all(tcp_client_rx(self.get(), peer.get()), tcp_client_tx(self.get(), peer.get()),
-                                          tcp_client_timer(self.get(), peer.get()));
+            (void)co_await capy::when_all(tcp_client_rx(self.get(), peer.get()), tcp_client_tx(self.get(), peer.get()), tcp_client_timer(self.get(), peer.get()));
         }
 
         static auto run_tcp_accept(std::shared_ptr<Impl> self) -> capy::task<> {
@@ -360,23 +375,15 @@ namespace relay::endpoints {
             while (!self->stopped_flag.load(std::memory_order_relaxed) && self->acceptor) {
                 auto [ec, sock] = co_await self->acceptor->accept();
                 if (ec) break;
-                auto lease = self->pool.allocate();
-                std::uint64_t sid = 0;
-                if (!lease || !platform::secure_random(std::as_writable_bytes(std::span(&sid, 1))) || sid == 0) {
-                    if (lease) self->pool.release(*lease);
-                    sock.close(); continue;
-                }
+                auto lease = self->pool.allocate(); std::uint64_t sid = 0;
+                if (!lease || !platform::secure_random(std::as_writable_bytes(std::span(&sid, 1))) || sid == 0) { if (lease) self->pool.release(*lease); sock.close(); continue; }
                 auto peer = std::make_shared<TcpPeer>(std::move(sock), self->shared, *lease, sid, now_ms());
                 { std::lock_guard lk(self->tcp_peers_mutex); self->tcp_by_pid[lease->peer_id] = peer; }
-                self->update_active_client_count();
-                self->active_tasks.fetch_add(1, std::memory_order_acq_rel);
+                self->update_active_client_count(); self->active_tasks.fetch_add(1, std::memory_order_acq_rel);
                 try {
                     capy::run_async(self->context.get_executor(), []() noexcept {},
                         [peer](std::exception_ptr) noexcept { peer->stop(); })(run_tcp_client(self, peer));
-                } catch (...) {
-                    self->active_tasks.fetch_sub(1, std::memory_order_acq_rel);
-                    self->remove_tcp_peer(peer); peer->socket.close();
-                }
+                } catch (...) { self->active_tasks.fetch_sub(1, std::memory_order_acq_rel); self->remove_tcp_peer(peer); peer->socket.close(); }
             }
         }
     };
@@ -393,50 +400,31 @@ namespace relay::endpoints {
     }
 
     auto OpenVpnServerHost::start() -> std::expected<std::uint16_t, std::string> {
-        if (!impl_ || impl_->running_flag.load(std::memory_order_relaxed))
-            return std::unexpected("OpenVPN server already running");
+        if (!impl_ || impl_->running_flag.load(std::memory_order_relaxed)) return std::unexpected("OpenVPN server already running");
         auto ep = make_listen_endpoint(impl_->shared.cfg);
         if (!ep) return std::unexpected(ep.error());
         impl_->stopped_flag.store(false, std::memory_order_relaxed);
         config::ListenOptions lopts{};
-
-        auto spawn_listener = [&](auto task, auto on_fail) -> std::expected<void, std::string> {
-            impl_->running_flag.store(true, std::memory_order_relaxed);
-            impl_->active_tasks.fetch_add(1, std::memory_order_acq_rel);
+        auto spawn = [&](auto task, auto on_fail) -> std::expected<void, std::string> {
+            impl_->running_flag.store(true, std::memory_order_relaxed); impl_->active_tasks.fetch_add(1, std::memory_order_acq_rel);
             try {
                 capy::run_async(impl_->context.get_executor(), []() noexcept {},
                     [imp = impl_](std::exception_ptr) noexcept { imp->stopped_flag.store(true); })(std::move(task));
-            } catch (...) {
-                impl_->active_tasks.fetch_sub(1, std::memory_order_acq_rel);
-                impl_->running_flag.store(false, std::memory_order_relaxed);
-                on_fail();
-                return std::unexpected("failed to spawn OpenVPN server loop");
-            }
+            } catch (...) { impl_->active_tasks.fetch_sub(1, std::memory_order_acq_rel); impl_->running_flag.store(false, std::memory_order_relaxed); on_fail(); return std::unexpected("failed to spawn OpenVPN server loop"); }
             return {};
         };
         if (impl_->shared.cfg.transport == config::OpenVpnTransport::udp) {
             impl_->udp.emplace(impl_->context);
-            if (auto err = open_and_bind_udp_listener(*impl_->udp, *ep, lopts, false)) {
-                impl_->udp.reset(); return std::unexpected("OpenVPN UDP listen bind failed: " + err.message());
-            }
-            auto const port = impl_->udp->local_endpoint().port();
-            impl_->bound_port_val.store(port, std::memory_order_relaxed);
-            if (auto ok = spawn_listener(Impl::run_udp(impl_), [&] { impl_->udp->close(); impl_->udp.reset(); }); !ok)
-                return std::unexpected(ok.error());
+            if (auto err = open_and_bind_udp_listener(*impl_->udp, *ep, lopts, false)) { impl_->udp.reset(); return std::unexpected("OpenVPN UDP listen bind failed: " + err.message()); }
+            auto const port = impl_->udp->local_endpoint().port(); impl_->bound_port_val.store(port, std::memory_order_relaxed);
+            if (auto ok = spawn(Impl::run_udp(impl_), [&] { impl_->udp->close(); impl_->udp.reset(); }); !ok) return std::unexpected(ok.error());
             return port;
         }
         impl_->acceptor.emplace(impl_->context);
-        if (auto err = open_and_bind_tcp_listener(*impl_->acceptor, *ep, lopts, false, false, true, false)) {
-            impl_->acceptor.reset(); return std::unexpected("OpenVPN TCP listen bind failed: " + err.message());
-        }
-        if (auto err = impl_->acceptor->listen()) {
-            impl_->acceptor->close(); impl_->acceptor.reset();
-            return std::unexpected("OpenVPN TCP listen failed: " + err.message());
-        }
-        auto const port = impl_->acceptor->local_endpoint().port();
-        impl_->bound_port_val.store(port, std::memory_order_relaxed);
-        if (auto ok = spawn_listener(Impl::run_tcp_accept(impl_), [&] { impl_->acceptor->close(); impl_->acceptor.reset(); }); !ok)
-            return std::unexpected(ok.error());
+        if (auto err = open_and_bind_tcp_listener(*impl_->acceptor, *ep, lopts, false, false, true, false)) { impl_->acceptor.reset(); return std::unexpected("OpenVPN TCP listen bind failed: " + err.message()); }
+        if (auto err = impl_->acceptor->listen()) { impl_->acceptor->close(); impl_->acceptor.reset(); return std::unexpected("OpenVPN TCP listen failed: " + err.message()); }
+        auto const port = impl_->acceptor->local_endpoint().port(); impl_->bound_port_val.store(port, std::memory_order_relaxed);
+        if (auto ok = spawn(Impl::run_tcp_accept(impl_), [&] { impl_->acceptor->close(); impl_->acceptor.reset(); }); !ok) return std::unexpected(ok.error());
         return port;
     }
 
@@ -444,42 +432,50 @@ namespace relay::endpoints {
         if (!impl_ || impl_->stopped_flag.load(std::memory_order_relaxed)) return false;
         auto const ms = now_ms();
         if (auto it = impl_->udp_by_pid.find(peer_id); it != impl_->udp_by_pid.end()) {
-            auto sealed = it->second->session.seal_outgoing_ip(ip_packet, ms);
-            if (!sealed || !impl_->enqueue_udp_tx(it->second->remote, std::move(*sealed))) return false;
-            std::lock_guard lock(impl_->stats_mutex); ++impl_->stats_data.data_tx_packets; return true;
+            if (impl_->udp_tx_queue.size() >= 1024) return false;
+            auto& peer = *it->second;
+            if (impl_->udp_tx_queue.empty() && platform::has_nonblock_udp_sendto() && ip_packet.size() <= 4096u - openvpn::kDataV2Overhead) {
+                std::array<std::uint8_t, 4096> wire{};
+                auto n = peer.session.seal_outgoing_ip_to(wire, ip_packet, ms);
+                if (!n) return false;
+                auto const st = impl_->try_udp_fast_send(peer.remote, std::span(wire).first(*n));
+                if (st == platform::FastIoStatus::error) return false;
+                if (st != platform::FastIoStatus::ok) {
+                    impl_->udp_tx_queue.emplace_back(peer.remote, std::vector<std::uint8_t>(wire.begin(), wire.begin() + static_cast<std::ptrdiff_t>(*n)));
+                    impl_->udp_tx_event.set();
+                }
+                impl_->data_tx_packets.fetch_add(1, std::memory_order_relaxed); return true;
+            }
+            auto sealed = peer.session.seal_outgoing_ip(ip_packet, ms);
+            if (!sealed || !impl_->enqueue_udp_tx(peer.remote, std::move(*sealed))) return false;
+            impl_->data_tx_packets.fetch_add(1, std::memory_order_relaxed); return true;
         }
-        std::shared_ptr<TcpPeer> tcp_peer;
-        { std::lock_guard lk(impl_->tcp_peers_mutex); if (auto it = impl_->tcp_by_pid.find(peer_id); it != impl_->tcp_by_pid.end()) tcp_peer = it->second; }
-        if (tcp_peer) {
-            auto sealed = tcp_peer->session.seal_outgoing_ip(ip_packet, ms);
-            if (!sealed || !tcp_peer->enqueue_wire(*sealed)) return false;
-            std::lock_guard lock(impl_->stats_mutex); ++impl_->stats_data.data_tx_packets; return true;
+        if (auto tcp_peer = impl_->find_tcp_peer(peer_id)) {
+            if (tcp_peer->closed || tcp_peer->tx_queue.size() >= 512) return false;
+            auto framed = tcp_peer->session.seal_tcp_framed_ip(ip_packet, ms);
+            if (!framed || !tcp_peer->enqueue_framed(std::move(*framed))) return false;
+            impl_->data_tx_packets.fetch_add(1, std::memory_order_relaxed); return true;
         }
         return false;
     }
 
     auto OpenVpnServerHost::send_ip_packet(std::span<std::uint8_t const> ip_packet) -> bool {
         if (!impl_) return false;
-        auto pid = impl_->pool.lookup_destination_peer(ip_packet);
-        return pid && send_ip_to_peer(*pid, ip_packet);
+        auto pid = impl_->pool.lookup_destination_peer(ip_packet); return pid && send_ip_to_peer(*pid, ip_packet);
     }
-
     auto OpenVpnServerHost::trigger_rekey(std::uint32_t peer_id) -> bool {
         if (!impl_ || impl_->stopped_flag.load(std::memory_order_relaxed)) return false;
         if (impl_->shared.cfg.transport == config::OpenVpnTransport::udp) {
             { std::lock_guard lk(impl_->rekey_mutex); impl_->pending_udp_rekeys.push_back(peer_id); }
-            impl_->udp_timer_wake.set(); return true;
+            impl_->udp_timer.wake_unconditional(); return true;
         }
-        std::shared_ptr<TcpPeer> tcp_peer;
-        { std::lock_guard lk(impl_->tcp_peers_mutex); if (auto it = impl_->tcp_by_pid.find(peer_id); it != impl_->tcp_by_pid.end()) tcp_peer = it->second; }
+        auto tcp_peer = impl_->find_tcp_peer(peer_id);
         if (!tcp_peer) return false;
-        tcp_peer->rekey_requested.store(true, std::memory_order_release);
-        tcp_peer->timer_wake.set(); return true;
+        tcp_peer->rekey_requested.store(true, std::memory_order_release); tcp_peer->timer.wake_unconditional(); return true;
     }
-
     auto OpenVpnServerHost::stop() noexcept -> void {
         if (!impl_ || impl_->stopped_flag.exchange(true, std::memory_order_acq_rel)) return;
-        impl_->udp_tx_event.set(); impl_->udp_timer_wake.set();
+        impl_->udp_tx_event.set(); impl_->udp_timer.wake_unconditional();
         if (impl_->udp) impl_->udp->cancel();
         if (impl_->acceptor) impl_->acceptor->cancel();
         std::vector<std::shared_ptr<TcpPeer>> peers;
@@ -491,6 +487,9 @@ namespace relay::endpoints {
     auto OpenVpnServerHost::bound_port() const noexcept -> std::uint16_t { return impl_ ? impl_->bound_port_val.load(std::memory_order_relaxed) : 0; }
     auto OpenVpnServerHost::stats() const -> OpenVpnServerStats {
         if (!impl_) return {};
-        std::lock_guard lock(impl_->stats_mutex); return impl_->stats_data;
+        OpenVpnServerStats snap{}; { std::lock_guard lock(impl_->stats_mutex); snap = impl_->stats_data; }
+        snap.data_rx_packets = impl_->data_rx_packets.load(std::memory_order_relaxed);
+        snap.data_tx_packets = impl_->data_tx_packets.load(std::memory_order_relaxed);
+        return snap;
     }
 }

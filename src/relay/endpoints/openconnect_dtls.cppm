@@ -163,9 +163,36 @@ export namespace relay::oc_detail {
         return a4 && b4 && *a4 == *b4;
     }
 
+    [[nodiscard]] inline auto is_tcp_psh_packet(std::span<std::uint8_t const> pkt) noexcept -> bool {
+        if (pkt.size() < 40) return false;
+        auto const ver = pkt[0] >> 4;
+        if (ver == 4) {
+            if (pkt[9] != 6) return false;
+            std::size_t const ihl = static_cast<std::size_t>(pkt[0] & 0x0fu) * 4u;
+            return ihl >= 20 && ihl + 14 <= pkt.size() && (pkt[ihl + 13] & 0x08u) != 0;
+        }
+        return ver == 6 && pkt.size() >= 60 && pkt[6] == 6 && (pkt[53] & 0x08u) != 0;
+    }
+
+    struct OcArmedTimer {
+        capy::async_event wake;
+        std::optional<std::uint64_t> armed_ms;
+        bool pending = false;
+        bool in_loop = false;
+
+        auto begin_tick() noexcept -> void { wake.clear(); pending = false; armed_ms.reset(); in_loop = true; }
+        auto end_tick(std::optional<std::uint64_t> next) noexcept -> void { in_loop = false; armed_ms = next; }
+        auto wake_unconditional() noexcept -> void { wake.set(); }
+        auto maybe_wake(bool force, std::optional<std::uint64_t> dl) noexcept -> void {
+            if (in_loop || pending) return;
+            if (force || (dl && (!armed_ms || *dl < *armed_ms))) { pending = true; wake.set(); }
+        }
+    };
+
     struct DtlsChannel {
         std::optional<io::udp_socket> udp;
         io::endpoint target{};
+        platform::SocketPeer target_sock_peer{};
         openconnect::DtlsTransport dtls;
         openconnect::DtlsFallbackController fallback;
         std::vector<std::uint8_t> client_hello_wire;
@@ -188,7 +215,13 @@ export namespace relay::oc_detail {
         [[nodiscard]] auto may_send_cstp_data() const noexcept -> bool { return allow_fallback; }
 
         auto enqueue_tx(std::vector<std::uint8_t> pkt) -> bool {
-            if (!enabled || !udp || tx_queue.size() >= 256) return false;
+            if (!enabled || !udp) return false;
+            if (tx_queue.empty() && udp->is_open() && platform::has_nonblock_udp_sendto()) {
+                auto const r = platform::try_sendto_nonblock(
+                    platform::to_socket_handle(udp->native_handle()), target_sock_peer, std::as_bytes(std::span(pkt)));
+                if (r.status == platform::FastIoStatus::ok) return true;
+            }
+            if (tx_queue.size() >= 256) return false;
             tx_queue.push_back(std::move(pkt));
             tx_event.set();
             return true;
@@ -204,6 +237,7 @@ export namespace relay::oc_detail {
             auto target_peer = peer;
             if (parsed.dtls_port) target_peer.port = parsed.dtls_port;
             target = to_corosio_endpoint(target_peer);
+            target_sock_peer = to_socket_peer(target);
 
             udp.emplace(ctx);
             if (net::prepare_udp_socket(*udp, target, binding.configured() ? &binding : nullptr, dl)) {

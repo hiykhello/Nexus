@@ -281,30 +281,56 @@ namespace relay::endpoints::ovpn_srv_detail {
         phase_ = Phase::established;
     }
 
+    auto ServerClientSession::on_data_v2_to(std::span<std::uint8_t const> wire, std::span<std::uint8_t> plain_buf,
+                                            std::uint64_t ms) -> DataRxResult {
+        DataRxResult res{};
+        if (phase_ == Phase::closed) { res.closed = true; return res; }
+        if (!data_.ready() || wire.size() < openvpn::kDataV2Overhead) return res;
+        auto const pkt_kid = static_cast<std::uint8_t>(wire[0] & 0x07u);
+        auto n = data_.open_data_v2_to(plain_buf, wire, ms);
+        if (!n) return res;
+        auto plain = plain_buf.first(*n);
+        res.authenticated_rx = true;
+        last_rx_ms_ = ms;
+        if (auto staged = data_.staged_key_id(); staged && *staged == pkt_kid) {
+            SessionOutcome tmp{};
+            promote_staged(ms, tmp);
+            res.rekey_promoted = tmp.rekey_promoted;
+            res.rekey_used_auth_token = tmp.rekey_used_auth_token;
+        }
+        if (plain.size() >= openvpn::occ_magic.size() &&
+            std::ranges::equal(plain.first<16>(), openvpn::occ_magic)) {
+            if (plain.size() >= 17 && plain[16] == 5u) {
+                res.received_exit_notify = true;
+                phase_ = Phase::closed;
+                res.closed = true;
+            }
+            return res;
+        }
+        if (plain.size() == openvpn::ping_magic.size() && std::ranges::equal(plain, openvpn::ping_magic)) return res;
+        if (shared_.mss_v4_cap > 0 && openvpn::is_tcp_syn_packet(plain))
+            (void)openvpn::mssfix_clamp_for_ipv4_budget(plain, shared_.mss_v4_cap);
+        res.rx_ip = plain;
+        return res;
+    }
+
     auto ServerClientSession::on_wire_packet(std::span<std::uint8_t const> wire, std::uint64_t ms) -> SessionOutcome {
         SessionOutcome out{};
         if (wire.empty() || phase_ == Phase::closed) { out.closed = (phase_ == Phase::closed); return out; }
         auto const op = static_cast<std::uint8_t>((wire[0] >> 3) & 0x1fu);
         if (op == static_cast<std::uint8_t>(openvpn::Opcode::data_v2)) {
-            if (!data_.ready()) return out;
-            auto const pkt_kid = static_cast<std::uint8_t>(wire[0] & 0x07u);
-            auto plain = data_.open_data_v2(wire, ms);
-            if (!plain) return out;
-            out.authenticated_rx = true;
-            last_rx_ms_ = ms;
-            if (auto staged = data_.staged_key_id(); staged && *staged == pkt_kid) promote_staged(ms, out);
-            if (plain->size() >= openvpn::occ_magic.size() &&
-                std::ranges::equal(std::span(*plain).first<16>(), openvpn::occ_magic)) {
-                if (plain->size() >= 17 && (*plain)[16] == 5u) {
-                    out.received_exit_notify = true;
-                    phase_ = Phase::closed;
-                    out.closed = true;
-                }
-                return out;
+            if (!data_.ready() || wire.size() < openvpn::kDataV2Overhead) return out;
+            std::vector<std::uint8_t> plain_buf(wire.size() - openvpn::kDataV2Overhead);
+            auto dr = on_data_v2_to(wire, plain_buf, ms);
+            out.authenticated_rx = dr.authenticated_rx;
+            out.rekey_promoted = dr.rekey_promoted;
+            out.rekey_used_auth_token = dr.rekey_used_auth_token;
+            out.received_exit_notify = dr.received_exit_notify;
+            out.closed = dr.closed;
+            if (!dr.rx_ip.empty()) {
+                plain_buf.resize(dr.rx_ip.size());
+                out.rx_ip = std::move(plain_buf);
             }
-            if (plain->size() == openvpn::ping_magic.size() && std::ranges::equal(*plain, openvpn::ping_magic)) return out;
-            if (shared_.mss_v4_cap > 0) (void)openvpn::mssfix_clamp_for_ipv4_budget(*plain, shared_.mss_v4_cap);
-            out.rx_ip = std::move(*plain);
             return out;
         }
 
@@ -348,20 +374,38 @@ namespace relay::endpoints::ovpn_srv_detail {
         return out;
     }
 
+    auto ServerClientSession::seal_outgoing_ip_to(std::span<std::uint8_t> out, std::span<std::uint8_t const> ip_packet,
+                                                  std::uint64_t ms) -> std::optional<std::size_t> {
+        if (!data_.ready() || phase_ == Phase::closed) return std::nullopt;
+        std::span<std::uint8_t const> payload = ip_packet;
+        std::array<std::uint8_t, 2048> mss_stack{};
+        std::vector<std::uint8_t> mss_heap;
+        if (shared_.mss_v4_cap > 0 && openvpn::is_tcp_syn_packet(ip_packet)) {
+            std::span<std::uint8_t> mut;
+            if (ip_packet.size() <= mss_stack.size()) {
+                std::ranges::copy(ip_packet, mss_stack.begin());
+                mut = std::span(mss_stack).first(ip_packet.size());
+            } else {
+                mss_heap.assign(ip_packet.begin(), ip_packet.end());
+                mut = mss_heap;
+            }
+            (void)openvpn::mssfix_clamp_for_ipv4_budget(mut, shared_.mss_v4_cap);
+            payload = mut;
+        }
+        auto n = data_.seal_data_v2_to(out, payload);
+        if (!n) return std::nullopt;
+        last_tx_ms_ = ms;
+        return *n;
+    }
+
     auto ServerClientSession::seal_outgoing_ip(std::span<std::uint8_t const> ip_packet, std::uint64_t ms)
         -> std::optional<std::vector<std::uint8_t>> {
-        if (!data_.ready() || phase_ == Phase::closed) return std::nullopt;
-        std::expected<std::vector<std::uint8_t>, std::string> sealed = std::unexpected(std::string{});
-        if (shared_.mss_v4_cap > 0 && ip_packet.size() >= 40 && ((ip_packet[0] >> 4) == 4 || (ip_packet[0] >> 4) == 6)) {
-            std::vector<std::uint8_t> mut(ip_packet.begin(), ip_packet.end());
-            (void)openvpn::mssfix_clamp_for_ipv4_budget(mut, shared_.mss_v4_cap);
-            sealed = data_.seal_data_v2(mut);
-        } else {
-            sealed = data_.seal_data_v2(ip_packet);
-        }
-        if (!sealed) return std::nullopt;
-        last_tx_ms_ = ms;
-        return std::move(*sealed);
+        if (ip_packet.size() > std::numeric_limits<std::size_t>::max() - openvpn::kDataV2Overhead) return std::nullopt;
+        std::vector<std::uint8_t> out(ip_packet.size() + openvpn::kDataV2Overhead);
+        auto n = seal_outgoing_ip_to(out, ip_packet, ms);
+        if (!n) return std::nullopt;
+        out.resize(*n);
+        return out;
     }
 
     auto ServerClientSession::tick(std::uint64_t ms) -> SessionOutcome {

@@ -7,6 +7,7 @@ import crypto.aead_context;
 
 export namespace openvpn {
     inline constexpr std::uint32_t kPacketIdWrapTrigger = 0xff000000u;
+    inline constexpr std::size_t kDataV2Overhead = 24u; // 8-byte header + 16-byte AEAD tag
 
     struct RenegotiationPolicy {
         std::uint64_t interval_ms = 3600ull * 1000ull; // 0 disables time-based renegotiation
@@ -82,6 +83,12 @@ export namespace openvpn {
 
         auto abort_staged_key() noexcept -> void;
         auto expire_grace(std::uint64_t now_ms) noexcept -> void;
+
+        [[nodiscard]] auto seal_data_v2_to(std::span<std::uint8_t> out, std::span<std::uint8_t const> plaintext)
+            -> std::expected<std::size_t, std::string>;
+        [[nodiscard]] auto open_data_v2_to(std::span<std::uint8_t> out, std::span<std::uint8_t const> frame,
+                                           std::uint64_t now_ms = 0)
+            -> std::expected<std::size_t, std::string>;
 
         [[nodiscard]] auto seal_data_v2(std::span<std::uint8_t const> plaintext)
             -> std::expected<std::vector<std::uint8_t>, std::string>;

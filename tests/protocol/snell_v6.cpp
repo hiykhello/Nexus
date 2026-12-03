@@ -386,6 +386,42 @@ namespace {
                 [&]() -> capy::task<> { st = co_await srv_owner.start(s, dl); });
             if (!w || !st || st->user_index != 1 || st->user_name != "u1" || st->early != to_bytes("hi")) co_return false;
         }
+        // 6. Multi-record encode_stream single pre-reserve accuracy & round-trip across all 3 modes (~200 KiB payload).
+        {
+            auto prof = snell::v6::Profile::derive(psk);
+            if (!prof) co_return false;
+            snell::Bytes big(200u * 1024u);
+            for (std::size_t i = 0; i < big.size(); ++i) big[i] = static_cast<std::uint8_t>((i * 37u + 11u) & 0xffu);
+            for (auto mode : {snell::v6::Mode::default_shaped, snell::v6::Mode::unshaped, snell::v6::Mode::unsafe_raw}) {
+                auto const* p = mode == snell::v6::Mode::default_shaped ? &*prof : nullptr;
+                auto writer = snell::v6::RecordWriter::create(mode, psk, p);
+                auto reader = snell::v6::RecordReader::create(mode, p);
+                if (!writer || !reader) co_return false;
+                snell::Bytes wire;
+                if (!writer->encode_stream(big, 1700000100, wire) || wire.empty()) co_return false;
+                if (wire.capacity() != wire.size()) co_return false; // Exact single reserve: zero extra reallocations!
+                std::size_t off = 0;
+                if (!reader->initialized()) {
+                    auto const ssz = reader->salt_wire_size();
+                    if (off + ssz > wire.size() || !reader->init_salt_block(snell::View(wire).subspan(off, ssz), psk)) co_return false;
+                    off += ssz;
+                }
+                snell::Bytes decoded;
+                decoded.reserve(big.size());
+                while (off < wire.size()) {
+                    auto const hsz = reader->header_wire_size();
+                    if (off + hsz > wire.size() || !reader->read_header(snell::View(wire).subspan(off, hsz))) co_return false;
+                    off += hsz;
+                    auto const bsz = reader->body_wire_size();
+                    if (off + bsz > wire.size()) co_return false;
+                    auto body = reader->read_body(std::span(wire).subspan(off, bsz));
+                    if (!body) co_return false;
+                    decoded.insert(decoded.end(), body->begin(), body->end());
+                    off += bsz;
+                }
+                if (decoded != big) co_return false;
+            }
+        }
         co_return true;
     }
 
