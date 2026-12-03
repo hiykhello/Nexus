@@ -11,6 +11,7 @@ import rulefile;
 import state.core;
 import encoding.base64_key;
 import cli.tailscale_outbound;
+import cli.vpn_dns_bridge;
 
 namespace cli {
     namespace {
@@ -21,6 +22,8 @@ namespace cli {
 
         auto configure_server_base(relay::Server& server, config::Config const& config,
             std::span<DnsProtection const> protection) -> std::expected<void, std::string> {
+            cli::ensure_vpn_dns_bridge_registered();
+            cli::sync_vpn_dns_endpoints(config);
             if (config.dns) {
                 relay::DnsRouting routing;
                 routing.final=config.dns->final;
@@ -35,15 +38,43 @@ namespace cli {
                     case config::DnsStrategy::ipv4_only: routing.strategy=relay::DnsStrategy::ipv4_only; break;
                     case config::DnsStrategy::ipv6_only: routing.strategy=relay::DnsStrategy::ipv6_only; break;
                 }
+                auto valid_dns_tag = [](std::string_view tag) noexcept {
+                    return tag.size() <= 128 && std::ranges::all_of(tag, [](unsigned char c) {
+                        return std::isalnum(c) || c == '-' || c == '_' || c == '.';
+                    });
+                };
+                auto dynamic_dns = std::make_shared<config::DnsRouting>();
                 for (auto const& dns_srv : config.dns->servers) {
                     relay::DnsServer entry;
                     if (dns_srv.upstream) entry={dns_srv.upstream->address,dns_srv.upstream->ipv6,dns_srv.upstream->port,
                                                 dns_srv.upstream->tcp,dns_srv.upstream->host,dns_srv.upstream->resolver};
                     else if (dns_srv.kind!=config::DnsServerKind::standard) { entry.address={127,0,0,1}; entry.port=53; }
+                    if (dns_srv.kind == config::DnsServerKind::standard) {
+                        if (valid_dns_tag(dns_srv.name)) entry.name = dns_srv.name;
+                        else if (dns_srv.upstream && dns_srv.upstream->host.empty())
+                            dynamic_dns->servers.push_back(dns_srv);
+                    } else {
+                        dynamic_dns->servers.push_back(dns_srv);
+                    }
                     if (routing.servers.size() < protection.size())
                         entry.protection=protection[routing.servers.size()];
                     entry.proxy_detour=dns_srv.upstream && (dns_srv.upstream->detour_index || dns_srv.upstream->detour_group);
                     routing.servers.push_back(std::move(entry));
+                }
+                if (!dynamic_dns->servers.empty()) {
+                    routing.active_dns_context = [cfg = std::move(dynamic_dns)]()
+                        -> std::shared_ptr<relay::ActiveDnsContextSnapshot const> {
+                        auto collected = cli::collect_active_dns_context(*cfg);
+                        if (collected.server_addresses.empty() && collected.search_domains.empty()) return {};
+                        auto snap = std::make_shared<relay::ActiveDnsContextSnapshot>();
+                        snap->server_addresses.reserve(collected.server_addresses.size());
+                        for (auto const& a : collected.server_addresses)
+                            snap->server_addresses.push_back({std::string(a.server), a.address});
+                        snap->search_domains.reserve(collected.search_domains.size());
+                        for (auto const& d : collected.search_domains)
+                            snap->search_domains.push_back({std::string(d.server), std::string(d.domain)});
+                        return snap;
+                    };
                 }
                 for (auto const& rule : config.dns->rules) routing.rules.push_back(rule);
                 auto result=server.set_dns_routing(std::move(routing));
@@ -138,11 +169,8 @@ namespace cli {
             if (!prepared) { return std::unexpected("Hysteria2 configuration: "+prepared.error()); }
         }
         for (auto const& named:config.snell_outbounds) {
-            auto const& c=named.config;std::optional<std::string_view> user;
-            if(c.user_file) user=*c.user_file;
-            if(c.version==6) return std::unexpected("Snell configuration: Snell v6 outbound runtime is pending Wave 4B-2");
-            if(c.obfs_mode==config::SnellObfsMode::tls) return std::unexpected("Snell configuration: Snell TLS obfs runtime is pending Wave 4B-2");
-            auto prepared=server.add_snell(c.host,c.port,c.psk_file,user,c.bootstrap_index,c.connect_timeout_ms,c.tcp_options,c.tcp_fast_open.value_or(false),c.obfs_mode==config::SnellObfsMode::http,c.obfs_host,c.obfs_uri,c.reuse);
+            auto const& c=named.config;
+            auto prepared=server.add_snell(c);
             if(!prepared){return std::unexpected("Snell configuration: "+prepared.error());}
             if(c.multiplex&&c.multiplex->enabled){
                 if(auto wrapped=server.wrap_outbound_multiplex(*prepared,*c.multiplex);!wrapped)

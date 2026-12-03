@@ -94,6 +94,10 @@ export namespace cli::run_detail {
     }
 
     inline auto reloadable_tcp(config::Config const& config) -> bool {
+        if (std::ranges::any_of(config.endpoints, [](auto const& ep) {
+                return ep.is_system() &&
+                    (ep.kind == config::EndpointKind::openvpn_server || ep.kind == config::EndpointKind::masque_server);
+            })) return false;
         return std::ranges::none_of(config.inbounds, [](auto const& entry) {
             return !entry.unix_path.empty() || (entry.fixed_tcp && !entry.fixed_tcp->unix_path.empty()) || entry.fixed_udp || entry.hysteria2 || entry.masque || entry.tuic || entry.tun ||
                 entry.transparent_udp || (entry.vless && entry.vless->xhttp &&
@@ -206,6 +210,8 @@ export namespace cli::run_detail {
         for (auto const& ep : cfg.endpoints) {
             if (ep.kind == config::EndpointKind::masque_server)
                 return std::unexpected("MASQUE server endpoint is unavailable in client-only build");
+            if (ep.kind == config::EndpointKind::openvpn_server)
+                return std::unexpected("OpenVPN server endpoint is unavailable in client-only build");
         }
 #endif
         return {};
@@ -390,11 +396,8 @@ export namespace cli::run_detail {
             if (!prepared) { return std::unexpected("AnyTLS inbound: " + prepared.error()); }
         }
         if (entry.snell) {
-            if (entry.snell->version == 6) return std::unexpected("Snell inbound: Snell v6 runtime is pending Wave 4B-2");
-            if (entry.snell->obfs_mode == config::SnellObfsMode::tls) return std::unexpected("Snell inbound: Snell TLS obfs runtime is pending Wave 4B-2");
-            std::optional<std::string_view> user; if (entry.snell->user_file) user = *entry.snell->user_file;
             if (!snell_replay) snell_replay = relay::create_snell_replay_registry();
-            auto prepared = server.prepare_snell_inbound(entry.snell->psk_file, user, entry.snell->replay_window_seconds, snell_replay, entry.snell->obfs_mode == config::SnellObfsMode::http);
+            auto prepared = server.prepare_snell_inbound(*entry.snell, snell_replay);
             if (!prepared) { return std::unexpected("Snell inbound: " + prepared.error()); }
         }
 #endif

@@ -24,7 +24,7 @@ default = ["io-uring"]
 profile-embedded = ["nexus/profile-embedded", "http-connect-tls", "quic-sniff", "vless", "trojan", "ss2022", "anytls", "hy2-cli", "tuic", "wireguard-outbound", "tls-resumption", "quic-resumption", "dns-https", "dns-quic-resumption", "dns-fakeip", "dns-response-ss", "http-client-h2", "http2", "srs"]
 profile-sidecar = ["nexus/profile-sidecar", "profile-embedded", "tls-certificate-compression", "dns-https3", "http-client-h3", "xhttp-vless", "grpc-vless", "masque-ip-endpoint", "snell", "shadowtls-proxy", "ssh", "naive", "control-http", "metrics-openmetrics", "ntp"]
 profile-linux-uring = ["nexus/profile-linux-uring", "profile-sidecar", "io-uring", "masque-ip-server", "log-journald", "tun-host-dns", "wireguard-host-dns", "tproxy-udp", "ktls", "memory-budget", "acme", "derp-server", "sni-demux", "ssmapi", "reverse-tunnel", "bridge", "tor", "dns-dhcp", "dns-mdns", "openvpn", "openconnect"]
-profile-client-only = ["nexus/profile-client-only", "http-connect-tls", "quic-sniff", "vless-client", "xhttp-vless-client", "grpc-vless-client", "trojan-client", "ss2022-client", "anytls-client", "hy2-client", "tuic-client", "masque-ip-endpoint", "wireguard-outbound", "ssh", "naive-client", "tls-resumption-client", "quic-resumption-client", "dns-https", "dns-quic-resumption", "dns-https3", "dns-fakeip", "dns-response", "http-client-h2", "http-client-h3", "srs", "control-http-json", "ktls"]
+profile-client-only = ["nexus/profile-client-only", "http-connect-tls", "quic-sniff", "vless-client", "xhttp-vless-client", "grpc-vless-client", "trojan-client", "ss2022-client", "anytls-client", "hy2-client", "tuic-client", "masque-ip-endpoint", "wireguard-outbound", "snell", "shadowtls-proxy", "ssh", "naive-client", "openvpn", "openconnect", "tls-resumption-client", "quic-resumption-client", "dns-https", "dns-quic-resumption", "dns-https3", "dns-fakeip", "dns-response", "http-client-h2", "http-client-h3", "srs", "control-http-json", "ktls"]
 test-bins = []
 logging = ["nexus/logging"]
 ntp = ["nexus/ntp"]
@@ -1810,3 +1810,8 @@ required_features = ["ss2022", "tun-inbound", "dns-fakeip", "test-bins"]
 kind = "bin"
 main = "../multi_worker_handoff_unit.cpp"
 required_features = ["hy2-cli", "tuic", "quic-resumption", "test-bins"]
+
+[targets.wave4-cli-glue-unit]
+kind = "bin"
+main = "../wave4_cli_glue_unit.cpp"
+required_features = ["snell", "openvpn", "openconnect", "test-bins"]

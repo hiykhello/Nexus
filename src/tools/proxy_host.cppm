@@ -5,6 +5,7 @@ module;
 export module cli.proxy_host;
 import std;
 import cli.dns_message_runtime;
+import cli.openvpn_server;
 import cli.proxy_control_wake;
 import cli.proxy_listener;
 import cli.proxy_run_state;
@@ -63,6 +64,7 @@ export namespace cli::run_detail {
         std::shared_ptr<std::atomic_bool> memory_shed{};
         corosio::io_context* shared_io = nullptr;
         ControlEventBridge* control_wake = nullptr;
+        cli::OpenVpnServerRuntime* openvpn_servers = nullptr;
         dns::TlsQueryMaintenance shared_dns_maint{};
         std::optional<config::TorServiceConfig> tor_service{};
         std::uint64_t reclaimed_upload_bytes = 0, reclaimed_download_bytes = 0;
@@ -209,10 +211,15 @@ export namespace cli::run_detail {
                 return std::unexpected("cannot listen MASQUE server endpoint: " + ok.error());
             if (auto ok = tun.start_endpoints(ep_server); !ok)
                 return std::unexpected("cannot start MASQUE TUN endpoint: " + ok.error());
+            if (openvpn_servers) {
+                if (auto ok = openvpn_servers->start(); !ok)
+                    return std::unexpected("cannot listen OpenVPN server endpoint: " + ok.error());
+            }
             return {};
         }
 
         auto stop_listeners() noexcept -> void {
+            if (openvpn_servers) openvpn_servers->stop();
             hy2.stop();
             masque.stop();
             tuic.stop();
@@ -221,7 +228,8 @@ export namespace cli::run_detail {
         }
 
         auto listeners_healthy() const -> bool {
-            return hy2.healthy() && masque.healthy() && tuic.healthy() && tun.healthy() &&
+            return (!openvpn_servers || openvpn_servers->healthy()) &&
+                hy2.healthy() && masque.healthy() && tuic.healthy() && tun.healthy() &&
                 std::ranges::all_of(listeners, [](auto const& item) {
                     return !ordinary(item) || item.server->healthy();
                 });
@@ -256,6 +264,7 @@ export namespace cli::run_detail {
         }
 
         auto begin_drain() -> void {
+            if (openvpn_servers) openvpn_servers->begin_drain();
             tun.begin_drain();
             for (auto& listener : listeners) if (ordinary(listener)) listener.server->begin_drain();
         }
@@ -274,7 +283,7 @@ export namespace cli::run_detail {
                 for (auto& l : listeners) if (ordinary(l) && !l.server->drained()) l.server->finish_poll(now, false);
                 for (auto& g : retired) for (auto& l : g->listeners) if (l.server->uses_shared_context() && !l.server->drained()) l.server->finish_poll(now, false);
             }
-            bool complete = poll_retired() && tun.drained();
+            bool complete = poll_retired() && tun.drained() && (!openvpn_servers || openvpn_servers->drained());
             for (auto& listener : listeners) {
                 if (!ordinary(listener) || listener.server->drained()) continue;
                 if (!shared_io) listener.server->poll(std::chrono::milliseconds(0));

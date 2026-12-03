@@ -29,29 +29,6 @@ namespace relay {
 #endif
     }
 
-    auto Server::add_snell(
-        std::string_view host, std::uint16_t port, std::string_view psk, std::optional<std::string_view> user,
-        std::optional<std::size_t> bootstrap, std::uint32_t timeout, TcpSocketOptions options, bool fast_open,
-        bool http_obfs, std::string_view obfs_host, std::string_view obfs_uri, bool reuse)
-        -> std::expected<std::size_t, std::string> {
-        config::SnellOutbound cfg{};
-        cfg.host = std::string(host);
-        cfg.port = port;
-        cfg.psk_file = std::string(psk);
-        cfg.version = 4;
-        if (user) cfg.user_file = std::string(*user);
-        cfg.bootstrap_index = bootstrap;
-        cfg.connect_timeout_ms = timeout;
-        cfg.tcp_options = std::move(options);
-        cfg.tcp_fast_open = fast_open;
-        cfg.http_obfs = http_obfs;
-        cfg.obfs_mode = http_obfs ? config::SnellObfsMode::http : config::SnellObfsMode::none;
-        cfg.obfs_host = std::string(obfs_host);
-        cfg.obfs_uri = std::string(obfs_uri);
-        cfg.reuse = reuse;
-        return add_snell(cfg);
-    }
-
     auto Server::prepare_snell_inbound(config::SnellInbound const& cfg, std::shared_ptr<SnellReplayRegistry> registry)
         -> std::expected<void, std::string> {
         if (running || (listener && listener->is_open()) || !sessions.empty() || !workers.empty())
@@ -67,18 +44,5 @@ namespace relay {
         (void)registry;
         return std::unexpected("Snell inbound is not available in this build");
 #endif
-    }
-
-    auto Server::prepare_snell_inbound(
-        std::string_view psk, std::optional<std::string_view> user, std::uint32_t window,
-        std::shared_ptr<SnellReplayRegistry> registry, bool http_obfs) -> std::expected<void, std::string> {
-        config::SnellInbound cfg{};
-        cfg.psk_file = std::string(psk);
-        cfg.version = 5;
-        cfg.http_obfs = http_obfs;
-        cfg.obfs_mode = http_obfs ? config::SnellObfsMode::http : config::SnellObfsMode::none;
-        if (user) cfg.user_file = std::string(*user);
-        cfg.replay_window_seconds = window;
-        return prepare_snell_inbound(cfg, std::move(registry));
     }
 }

@@ -420,7 +420,6 @@ export namespace relay {
             std::optional<std::size_t> bootstrap = {}, std::uint32_t timeout_ms = 10000, TcpSocketOptions options = {}, AnyTlsOptions pool = {}, bool fast_open = false, TlsFingerprint fingerprint = TlsFingerprint::native, std::optional<std::uint16_t> record_size_limit = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, QuicEchOptions const& ech = {}, config::OutboundTlsFragment const& tls_fragment = {}, std::span<std::string const> alpn = {})
             -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_snell(config::SnellOutbound const&) -> std::expected<std::size_t, std::string>;
-        [[nodiscard]] auto add_snell(std::string_view host, std::uint16_t port, std::string_view psk_file, std::optional<std::string_view> user_file, std::optional<std::size_t> bootstrap, std::uint32_t timeout_ms, TcpSocketOptions options, bool fast_open = false, bool http_obfs = false, std::string_view obfs_host = {}, std::string_view obfs_uri = {}, bool reuse = false) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_hysteria2(std::string_view host, std::uint16_t port, std::string_view password_file, std::string_view server_name,
             std::string_view ca_file, TlsKeyExchange exchange, std::optional<std::size_t> bootstrap, std::uint32_t timeout_ms,
             TcpSocketOptions options, std::uint32_t handshake_ms, std::uint32_t idle_ms, std::size_t native_bytes, bool udp,
@@ -428,7 +427,6 @@ export namespace relay {
         [[nodiscard]] auto prepare_trojan_inbound(std::string_view certificate, std::string_view key,
             std::span<std::string const> password_files, std::span<std::string const> names = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}, std::optional<config::InboundMultiplexConfig> multiplex = {}, std::optional<config::FallbackTarget> fallback = {}, std::span<std::pair<std::string, config::FallbackTarget> const> fallback_for_alpn = {}) -> std::expected<void, std::string>;
         [[nodiscard]] auto prepare_snell_inbound(config::SnellInbound const&, std::shared_ptr<SnellReplayRegistry> registry) -> std::expected<void, std::string>;
-        [[nodiscard]] auto prepare_snell_inbound(std::string_view psk, std::optional<std::string_view> user, std::uint32_t replay_window_seconds, std::shared_ptr<SnellReplayRegistry> registry, bool http_obfs = false) -> std::expected<void, std::string>;
         [[nodiscard]] auto prepare_anytls_inbound(std::string_view certificate, std::string_view key,
             std::span<std::string const> password_files, std::span<std::string const> names = {}, std::optional<HttpUpgradeTransport> transport = {}, std::optional<GrpcTransport> grpc = {}) -> std::expected<void, std::string>;
         [[nodiscard]] auto add_tcp_proxy(config::TcpProxyOutbound const&) -> std::expected<std::size_t, std::string>;

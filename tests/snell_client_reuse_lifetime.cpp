@@ -153,7 +153,11 @@ auto test_snell_inbound_errors(bool uring) -> bool {
     dns_cfg.servers.push_back(relay::DnsServer{}); // port=0 enables local resolver so IP literal 127.0.0.1 resolves immediately
     if (!(*srv)->set_dns_routing(std::move(dns_cfg))) return false;
     auto reg = relay::create_snell_replay_registry();
-    if (!(*srv)->prepare_snell_inbound(psk_path.string(), std::nullopt, 60, reg, false)) return false;
+    config::SnellInbound snell_in{};
+    snell_in.psk_file = psk_path.string();
+    snell_in.version = 5;
+    snell_in.replay_window_seconds = 60;
+    if (!(*srv)->prepare_snell_inbound(snell_in, reg)) return false;
 
     io::tcp_acceptor silent_acc(io_ctx);
     if (silent_acc.open() || silent_acc.bind(io::endpoint(io::ipv4_address::loopback(), 0)) || silent_acc.listen()) return false;
