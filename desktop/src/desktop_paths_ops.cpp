@@ -8,6 +8,7 @@ module;
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <sddl.h>
 #include <shellapi.h>
 #else
 #include <cerrno>
@@ -125,5 +126,145 @@ namespace desktop {
         case CoreBinarySource::missing: return is_en ? "Missing" : "未找到";
         }
         return is_en ? "Missing" : "未找到";
+    }
+
+    auto write_private_file_exclusive(std::filesystem::path const& path, std::string_view content) -> bool {
+        if (path.empty()) return false;
+        std::error_code ec;
+        if (!path.parent_path().empty()) {
+            bool const created = std::filesystem::create_directories(path.parent_path(), ec);
+            if (ec) return false;
+#ifndef _WIN32
+            if (created) (void)::chmod(path.parent_path().c_str(), 0700);
+#else
+            (void)created;
+#endif
+        }
+#ifdef _WIN32
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;OW)", SDDL_REVISION_1, &sd, nullptr) || !sd) {
+            return false;
+        }
+        SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), sd, FALSE};
+        HANDLE h = ::CreateFileW(
+            path.c_str(), GENERIC_WRITE, 0, &sa, CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        ::LocalFree(sd);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        std::size_t off = 0;
+        while (off < content.size()) {
+            DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(content.size() - off, 1u << 20));
+            DWORD written = 0;
+            if (!::WriteFile(h, content.data() + off, chunk, &written, nullptr) || written == 0) {
+                ::CloseHandle(h);
+                ::DeleteFileW(path.c_str());
+                return false;
+            }
+            off += static_cast<std::size_t>(written);
+        }
+        if (!::CloseHandle(h)) {
+            ::DeleteFileW(path.c_str());
+            return false;
+        }
+        return true;
+#else
+        int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0) return false;
+        if (::fchmod(fd, 0600) != 0) {
+            ::close(fd);
+            ::unlink(path.c_str());
+            return false;
+        }
+        std::size_t off = 0;
+        while (off < content.size()) {
+            auto n = ::write(fd, content.data() + off, content.size() - off);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) {
+                ::close(fd);
+                ::unlink(path.c_str());
+                return false;
+            }
+            off += static_cast<std::size_t>(n);
+        }
+        if (::close(fd) != 0) {
+            ::unlink(path.c_str());
+            return false;
+        }
+        return true;
+#endif
+    }
+
+    auto create_unique_private_subdir(
+        std::filesystem::path const& parent_dir,
+        std::string_view prefix) -> std::expected<std::filesystem::path, std::string> {
+        if (parent_dir.empty()) return std::unexpected("parent directory is empty");
+        std::error_code ec;
+        std::filesystem::create_directories(parent_dir, ec);
+        if (ec) return std::unexpected("cannot create secrets directory: " + ec.message());
+#ifndef _WIN32
+        (void)::chmod(parent_dir.c_str(), 0700);
+#endif
+        std::string clean_prefix;
+        for (unsigned char c : prefix) {
+            if (std::isalnum(c) || c == '-' || c == '_') clean_prefix.push_back(static_cast<char>(c));
+        }
+        if (clean_prefix.empty()) clean_prefix = "import";
+        static std::atomic<std::uint64_t> seq{0};
+        std::random_device rd;
+        for (int attempt = 0; attempt < 16; ++attempt) {
+            std::uint64_t const rnd = (static_cast<std::uint64_t>(rd()) << 32) ^ static_cast<std::uint64_t>(rd());
+            auto const n = seq.fetch_add(1, std::memory_order_relaxed);
+            auto sub = parent_dir / std::format("{}-{:016x}-{}", clean_prefix, rnd, n);
+#ifdef _WIN32
+            PSECURITY_DESCRIPTOR sd = nullptr;
+            if (!::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;OW)", SDDL_REVISION_1, &sd, nullptr) || !sd) {
+                return std::unexpected("failed to build owner-only DACL");
+            }
+            SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), sd, FALSE};
+            BOOL ok = ::CreateDirectoryW(sub.c_str(), &sa);
+            DWORD err = ok ? ERROR_SUCCESS : ::GetLastError();
+            ::LocalFree(sd);
+            if (ok) return sub;
+            if (err == ERROR_ALREADY_EXISTS) continue;
+            return std::unexpected("CreateDirectoryW failed");
+#else
+            if (::mkdir(sub.c_str(), 0700) == 0) {
+                (void)::chmod(sub.c_str(), 0700);
+                return sub;
+            }
+            if (errno == EEXIST) continue;
+            return std::unexpected("mkdir failed");
+#endif
+        }
+        return std::unexpected("exhausted unique subdirectory attempts");
+    }
+
+    auto wipe_and_remove_private_dir(std::filesystem::path const& dir) noexcept -> void {
+        if (dir.empty()) return;
+        try {
+            std::error_code ec;
+            auto st = std::filesystem::symlink_status(dir, ec);
+            if (ec || !std::filesystem::is_directory(st) || std::filesystem::is_symlink(st)) return;
+            for (auto const& entry : std::filesystem::recursive_directory_iterator(dir, ec)) {
+                if (ec) break;
+                std::error_code sec;
+                auto est = std::filesystem::symlink_status(entry.path(), sec);
+                if (sec || !std::filesystem::is_regular_file(est) || std::filesystem::is_symlink(est)) continue;
+                auto sz = std::filesystem::file_size(entry.path(), sec);
+                if (!sec && sz > 0 && sz <= 16ULL * 1024ULL * 1024ULL) {
+                    if (std::ofstream out(entry.path(), std::ios::binary | std::ios::in | std::ios::out); out) {
+                        std::string zeros(static_cast<std::size_t>(std::min<std::uintmax_t>(sz, 4096)), '\0');
+                        for (std::uintmax_t rem = sz; rem > 0;) {
+                            auto chunk = static_cast<std::streamsize>(std::min<std::uintmax_t>(rem, zeros.size()));
+                            out.write(zeros.data(), chunk);
+                            rem -= static_cast<std::uintmax_t>(chunk);
+                        }
+                        out.flush();
+                    }
+                }
+            }
+            std::filesystem::remove_all(dir, ec);
+        } catch (...) {
+        }
     }
 }

@@ -176,6 +176,24 @@ namespace desktop::host_detail {
         return in;
     }
 
+    inline auto make_tun_inbound_from_host(DesktopHostConfig const& cfg, std::string tag = "tun-in") -> HostInboundConfig {
+        HostInboundConfig tun{};
+        tun.tag = std::move(tag);
+        tun.type = "tun";
+        tun.enabled = true;
+        tun.interface_name = cfg.tun_interface_name;
+        tun.mtu = cfg.tun_mtu;
+        tun.inet4_address = cfg.tun_inet4;
+        tun.inet6_address = cfg.tun_inet6;
+        tun.auto_route = cfg.tun_auto_route;
+        tun.strict_route = cfg.tun_strict_route;
+        tun.route_exclude_private = cfg.tun_route_exclude_private;
+        tun.route_exclude = cfg.tun_route_exclude;
+        tun.udp_mapping = cfg.tun_udp_mapping;
+        tun.udp_filtering = cfg.tun_udp_filtering;
+        return tun;
+    }
+
     inline auto build_canonical_inbounds_vec(DesktopHostConfig const& cfg) -> std::vector<HostInboundConfig> {
         if (!cfg.inbounds.empty()) return cfg.inbounds;
         std::vector<HostInboundConfig> out;
@@ -209,21 +227,7 @@ namespace desktop::host_detail {
             push_proxy("lan-in", "mixed", cfg.lan_listen, false);
         }
         if (cfg.enable_tun) {
-            HostInboundConfig tun{};
-            tun.tag = "tun-in";
-            tun.type = "tun";
-            tun.enabled = true;
-            tun.interface_name = cfg.tun_interface_name;
-            tun.mtu = cfg.tun_mtu;
-            tun.inet4_address = cfg.tun_inet4;
-            tun.inet6_address = cfg.tun_inet6;
-            tun.auto_route = cfg.tun_auto_route;
-            tun.strict_route = cfg.tun_strict_route;
-            tun.route_exclude_private = cfg.tun_route_exclude_private;
-            tun.route_exclude = cfg.tun_route_exclude;
-            tun.udp_mapping = cfg.tun_udp_mapping;
-            tun.udp_filtering = cfg.tun_udp_filtering;
-            out.push_back(std::move(tun));
+            out.push_back(make_tun_inbound_from_host(cfg));
         }
         return out;
     }
@@ -253,5 +257,62 @@ namespace desktop::host_detail {
             tags.push_back(in.tag.empty() ? (tp + "-in-" + std::to_string(i)) : in.tag);
         }
         return tags;
+    }
+
+    inline auto reconcile_tun_inbound_in_place(DesktopHostConfig& cfg, bool on) -> void {
+        cfg.enable_tun = on;
+        if (cfg.inbounds.empty()) {
+            if (!on && canonical_active_inbound_tags(cfg).empty()) {
+                cfg.enable_mixed = true;
+                if (cfg.mixed_listen.empty()) cfg.mixed_listen = "127.0.0.1:7890";
+            }
+            return;
+        }
+        auto make_unique_tag = [&](std::string base) -> std::string {
+            auto exists = [&](std::string_view t) {
+                return std::ranges::any_of(cfg.inbounds, [&](auto const& in) { return in.tag == t; });
+            };
+            std::string tag = base;
+            for (int n = 2; exists(tag); ++n) tag = base + "-" + std::to_string(n);
+            return tag;
+        };
+        bool found_tun = false;
+        for (auto& in : cfg.inbounds) {
+            if (lower_ascii_str(in.type) != "tun") continue;
+            if (on) {
+                if (!found_tun) {
+                    in.enabled = true;
+                    found_tun = true;
+                }
+            } else {
+                in.enabled = false;
+            }
+        }
+        if (on && !found_tun) {
+            cfg.inbounds.push_back(make_tun_inbound_from_host(cfg, make_unique_tag("tun-in")));
+        }
+        if (!on && canonical_active_inbound_tags(cfg).empty()) {
+            bool reenabled = false;
+            for (auto& in : cfg.inbounds) {
+                if (lower_ascii_str(in.type) == "tun") continue;
+                if (!in.allow_lan && is_loopback_listen_endpoint(in.listen)) {
+                    in.enabled = true;
+                    reenabled = true;
+                    break;
+                }
+            }
+            if (!reenabled) {
+                HostInboundConfig fallback{};
+                fallback.tag = make_unique_tag("mixed-in");
+                fallback.type = "mixed";
+                fallback.enabled = true;
+                fallback.listen = is_loopback_listen_endpoint(cfg.mixed_listen)
+                    ? cfg.mixed_listen : std::string("127.0.0.1:7890");
+                fallback.allow_lan = false;
+                cfg.inbounds.push_back(std::move(fallback));
+            }
+            cfg.enable_mixed = true;
+            if (cfg.mixed_listen.empty()) cfg.mixed_listen = "127.0.0.1:7890";
+        }
     }
 }

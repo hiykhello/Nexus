@@ -113,4 +113,13 @@ export namespace desktop {
 
     [[nodiscard]] auto open_folder_in_os(std::filesystem::path const& dir) -> std::expected<void, std::string>;
     [[nodiscard]] auto core_binary_source_label(CoreBinarySource src, bool is_en = true) noexcept -> std::string_view;
+
+    // Creates a brand-new private file (POSIX 0600 O_CREAT|O_EXCL|O_NOFOLLOW; Windows owner-only DACL CREATE_NEW).
+    [[nodiscard]] auto write_private_file_exclusive(std::filesystem::path const& path, std::string_view content) -> bool;
+    // Creates a unique owner-only subdirectory under parent_dir (e.g., secrets_dir/ovpn-<rnd>-<seq>/).
+    [[nodiscard]] auto create_unique_private_subdir(
+        std::filesystem::path const& parent_dir,
+        std::string_view prefix) -> std::expected<std::filesystem::path, std::string>;
+    // Zero-wipes regular non-symlink files inside dir and removes dir recursively.
+    auto wipe_and_remove_private_dir(std::filesystem::path const& dir) noexcept -> void;
 }

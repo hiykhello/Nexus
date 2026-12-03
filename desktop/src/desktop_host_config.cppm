@@ -117,6 +117,8 @@ export namespace desktop {
     [[nodiscard]] auto build_canonical_inbounds(DesktopHostConfig const& cfg) -> std::vector<HostInboundConfig>;
     [[nodiscard]] auto has_enabled_canonical_inbound(DesktopHostConfig const& cfg) -> bool;
     [[nodiscard]] auto select_canonical_inbound_tag(DesktopHostConfig const& cfg, std::string_view preferred = {}) -> std::string;
+    // Reconciles ONLY the TUN entry when toggling TUN, preserving existing proxy inbounds[] & per-inbound credentials.
+    auto reconcile_tun_inbound(DesktopHostConfig& cfg, bool enable_tun) -> void;
 
     [[nodiscard]] auto desktop_host_to_json(DesktopHostConfig const& cfg) -> std::string;
     // Serializes DesktopHostConfig with all secrets stripped (safe for SQLite host_kv).

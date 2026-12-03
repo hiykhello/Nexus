@@ -67,29 +67,36 @@ namespace desktop_ui_helpers {
             auto next_doc = ctx.doc;
             std::unordered_set<std::string> ids;
             for (auto const& ob : next_doc.outbounds) ids.insert(ob.id);
-            auto built = build_outbound_from_form(form, ids, next_doc.outbounds.size());
-            if (!built) {
-                ctx.ui.set_diagnostic_ok(false);
-                ctx.ui.set_diagnostic_message(slint::SharedString(built.error()));
-                push_toast(ctx.ui, built.error(), "error");
-                return;
-            }
-            std::string target_id = built->id;
-            std::string label = built->name;
+            std::string target_id;
+            std::string label;
             bool updated = false;
             if (!form.edit_id.empty()) {
                 for (auto& ob : next_doc.outbounds) {
                     if (ob.id == form.edit_id) {
-                        built->tag = ob.tag.empty() ? desktop::make_outbound_tag(ob.id) : ob.tag;
-                        built->pinned = ob.pinned;
-                        built->sort_order = ob.sort_order;
-                        ob = std::move(*built);
+                        auto applied = apply_outbound_form_edit(ob, form, ids, next_doc.outbounds.size());
+                        if (!applied) {
+                            ctx.ui.set_diagnostic_ok(false);
+                            ctx.ui.set_diagnostic_message(slint::SharedString(applied.error()));
+                            push_toast(ctx.ui, applied.error(), "error");
+                            return;
+                        }
+                        target_id = ob.id;
+                        label = std::move(*applied);
                         updated = true;
                         break;
                     }
                 }
             }
             if (!updated) {
+                auto built = build_outbound_from_form(form, ids, next_doc.outbounds.size());
+                if (!built) {
+                    ctx.ui.set_diagnostic_ok(false);
+                    ctx.ui.set_diagnostic_message(slint::SharedString(built.error()));
+                    push_toast(ctx.ui, built.error(), "error");
+                    return;
+                }
+                target_id = built->id;
+                label = built->name;
                 next_doc.outbounds.push_back(std::move(*built));
                 if (active_proxy_selected_id(next_doc).empty()) set_canonical_proxy_selected(next_doc, target_id);
             }

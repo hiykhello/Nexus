@@ -164,12 +164,7 @@ namespace desktop_ui_helpers {
             if (ensure_workspace_ready(ws_ctx.doc, ws_ctx.telemetry)) (void)persist_workspace_db(ws_ctx);
             auto prev_host = ws_ctx.host;
             auto next_host = ws_ctx.host;
-            next_host.inbounds.clear();
-            next_host.enable_tun = on;
-            if (!on && !has_any_enabled_inbound(next_host)) {
-                next_host.enable_mixed = true;
-                if (next_host.mixed_listen.empty()) next_host.mixed_listen = "127.0.0.1:7890";
-            }
+            desktop::reconcile_tun_inbound(next_host, on);
             auto notices = desktop::normalize_desktop_host_config(next_host, en);
             auto doc_snap = ws_ctx.doc;
             auto active_id = resolve_effective_active_target(ws_ctx);

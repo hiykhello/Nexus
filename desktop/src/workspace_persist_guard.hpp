@@ -173,7 +173,7 @@ namespace desktop_ui_helpers {
 
         auto schedule(std::string next_target_id, bool next_reset_mode_rule) -> void {
             pending = true;
-            if (!next_target_id.empty()) target_id = std::move(next_target_id);
+            target_id = std::move(next_target_id);
             reset_mode_rule = reset_mode_rule || next_reset_mode_rule;
         }
 

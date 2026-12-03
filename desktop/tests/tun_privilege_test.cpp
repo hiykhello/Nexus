@@ -351,15 +351,53 @@ namespace {
         expect(db_after.enable_tun && db_after.webdav_url == "https://dav.example.net/nexus/",
             "post-transition WebDAV save preserves committed enable_tun=true");
 
-        // P4A-M4: DeferredRecomposeState coalesces edits during TUN transition and drains post-transition.
+        // C-M21: DeferredRecomposeState overwrites queued target on EVERY request (incl. empty target after delete).
         desktop_ui_helpers::DeferredRecomposeState deferred{};
         expect(!deferred.take().has_value(), "empty deferred recompose returns nullopt");
         deferred.schedule("ob_a", false);
         deferred.schedule("", true);
         auto req = deferred.take();
-        expect(req.has_value() && req->target_id == "ob_a" && req->reset_mode_rule,
-            "deferred recompose preserves target_id and coalesces reset_mode_rule");
+        expect(req.has_value() && req->target_id.empty() && req->reset_mode_rule,
+            "C-M21: empty target after delete overwrites stale explicit target while coalescing reset_mode_rule");
         expect(!deferred.take().has_value(), "deferred recompose clears after take");
+        deferred.schedule("ob_a", false);
+        deferred.schedule("ob_b", false);
+        auto req2 = deferred.take();
+        expect(req2.has_value() && req2->target_id == "ob_b" && !req2->reset_mode_rule,
+            "later explicit target overwrites earlier target");
+
+        // C-H9: reconcile_tun_inbound preserves existing proxy entries and per-inbound credentials on 0.0.0.0.
+        auto h9 = desktop::make_default_desktop_host_config(dir, "/run/nexus.sock");
+        h9.inbounds = {
+            desktop::HostInboundConfig{
+                .tag = "lan-mixed", .type = "mixed", .enabled = true,
+                .listen = "0.0.0.0:7890", .allow_lan = true, .username = "alice", .password = "s3cr3t-lan",
+            },
+            desktop::HostInboundConfig{
+                .tag = "lan-socks", .type = "socks5", .enabled = true,
+                .listen = "0.0.0.0:10808", .allow_lan = true, .username = "bob", .password = "s3cr3t-socks",
+            },
+        };
+        desktop::reconcile_tun_inbound(h9, true);
+        expect(h9.enable_tun && h9.inbounds.size() == 3 &&
+               h9.inbounds[0].tag == "lan-mixed" && h9.inbounds[0].username == "alice" && h9.inbounds[0].password == "s3cr3t-lan" &&
+               h9.inbounds[1].tag == "lan-socks" && h9.inbounds[1].username == "bob" && h9.inbounds[1].password == "s3cr3t-socks" &&
+               h9.inbounds[2].type == "tun" && h9.inbounds[2].enabled,
+            "C-H9: enabling TUN appends TUN without clearing proxy inbounds or stripping per-inbound auth");
+        desktop::reconcile_tun_inbound(h9, false);
+        expect(!h9.enable_tun && h9.inbounds.size() == 3 && !h9.inbounds[2].enabled &&
+               h9.inbounds[0].username == "alice" && h9.inbounds[0].password == "s3cr3t-lan" &&
+               h9.inbounds[1].username == "bob" && h9.inbounds[1].password == "s3cr3t-socks",
+            "C-H9: disabling TUN disables ONLY TUN and keeps all proxy credentials intact");
+        auto tun_only = desktop::make_default_desktop_host_config(dir, "/run/nexus.sock");
+        tun_only.inbounds = {
+            desktop::HostInboundConfig{.tag = "tun-in", .type = "tun", .enabled = true, .mtu = 1400, .inet4_address = "172.19.0.1/30"},
+        };
+        desktop::reconcile_tun_inbound(tun_only, false);
+        expect(!tun_only.enable_tun && desktop::has_enabled_canonical_inbound(tun_only) &&
+               tun_only.inbounds.size() == 2 && !tun_only.inbounds[0].enabled &&
+               tun_only.inbounds[1].type == "mixed" && !tun_only.inbounds[1].allow_lan && tun_only.inbounds[1].enabled,
+            "C-H9: disabling sole TUN adds safe loopback mixed fallback");
 
         // P4A-M5: ScopedBusyGuards always clears lifecycle_busy and host_transition_busy on exception unwind.
         std::atomic<bool> life_flag{true}, trans_flag{true};

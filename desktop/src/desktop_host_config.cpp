@@ -315,6 +315,10 @@ namespace desktop {
         return tags.empty() ? std::string("mixed-in") : tags.front();
     }
 
+    auto reconcile_tun_inbound(DesktopHostConfig& cfg, bool enable_tun) -> void {
+        host_detail::reconcile_tun_inbound_in_place(cfg, enable_tun);
+    }
+
     auto desktop_host_to_json(DesktopHostConfig const& cfg) -> std::string {
         return serialize_host_json(cfg, false);
     }

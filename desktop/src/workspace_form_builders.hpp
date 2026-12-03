@@ -305,6 +305,82 @@ namespace desktop_ui_helpers {
         return item;
     }
 
+    // Updates an existing outbound from the structured editor without stripping custom_kdl or non-form TLS/auth fields.
+    inline auto apply_outbound_form_edit(
+        desktop::OutboundItem& existing,
+        OutboundFormDraft const& form,
+        std::unordered_set<std::string> const& existing_ids,
+        std::size_t current_count) -> std::expected<std::string, std::string> {
+        if (existing.kind == "custom_kdl" && !existing.custom_kdl.empty()) {
+            auto norm_proto = [](std::string_view p) -> std::string {
+                auto sv = trim_ascii_ws(p);
+                if (sv.empty()) return "vless";
+                if (sv == "http-connect") return "http";
+                return std::string(sv);
+            };
+            auto norm_ovpn_tr = [](std::string_view v) -> std::string_view {
+                auto sv = trim_ascii_ws(v);
+                return sv.empty() ? std::string_view("udp") : sv;
+            };
+            auto norm_ovpn_mode = [](std::string_view v) -> std::string_view {
+                auto sv = trim_ascii_ws(v);
+                return sv.empty() ? std::string_view("none") : sv;
+            };
+            auto const& n = existing.node;
+            std::string const exp_proto = norm_proto(n.protocol);
+            std::string const exp_port = std::to_string(n.port);
+            bool const structural_changed =
+                norm_proto(form.proto) != exp_proto ||
+                trim_ascii_ws(form.host) != n.server ||
+                trim_ascii_ws(form.port) != exp_port ||
+                trim_ascii_ws(form.secret) != n.password ||
+                trim_ascii_ws(form.username) != n.username ||
+                trim_ascii_ws(form.sni) != n.tls.sni ||
+                trim_ascii_ws(form.ovpn_static_key_pem) != n.extra.ovpn_static_key_pem ||
+                trim_ascii_ws(form.ovpn_cipher) != n.extra.ovpn_cipher ||
+                norm_ovpn_tr(form.ovpn_transport) != norm_ovpn_tr(n.extra.ovpn_transport) ||
+                norm_ovpn_mode(form.ovpn_tls_auth_mode) != norm_ovpn_mode(n.extra.ovpn_tls_auth_mode) ||
+                form.ovpn_route_no_pull != n.extra.ovpn_route_no_pull ||
+                form.endpoint_system != n.extra.endpoint_system ||
+                form.endpoint_on_demand != n.extra.endpoint_on_demand ||
+                trim_ascii_ws(form.endpoint_interface_name) != n.extra.endpoint_interface_name;
+            if (structural_changed) {
+                return std::unexpected("Custom KDL / imported .ovpn node preserves raw KDL: edit name/group/detour only or use Raw Config");
+            }
+            if (auto nm = trim_ascii_ws(form.tag); !nm.empty()) existing.name = std::string(nm);
+            auto sub = trim_ascii_ws(form.sub_id);
+            existing.subscription_id = sub.empty() ? "manual" : std::string(sub);
+            existing.detour_target = std::string(trim_ascii_ws(form.detour_target));
+            return existing.name;
+        }
+        auto built = build_outbound_from_form(form, existing_ids, current_count);
+        if (!built) return std::unexpected(built.error());
+        built->tag = existing.tag.empty() ? desktop::make_outbound_tag(existing.id) : existing.tag;
+        built->pinned = existing.pinned;
+        built->sort_order = existing.sort_order;
+        if (built->node.protocol == existing.node.protocol) {
+            // Preserve advanced TLS/transport/endpoint fields not exposed as inputs in the structured form.
+            built->node.tls.ca_pem = existing.node.tls.ca_pem;
+            built->node.tls.alpn = existing.node.tls.alpn;
+            built->node.tls.client_cert_pem = existing.node.tls.client_cert_pem;
+            built->node.tls.client_key_pem = existing.node.tls.client_key_pem;
+            built->node.transport.headers = existing.node.transport.headers;
+            built->node.transport.xhttp_protocol = existing.node.transport.xhttp_protocol;
+            built->node.transport.grpc_idle_timeout_ms = existing.node.transport.grpc_idle_timeout_ms;
+            built->node.transport.grpc_ping_timeout_ms = existing.node.transport.grpc_ping_timeout_ms;
+            built->node.extra.ovpn_data_ciphers = existing.node.extra.ovpn_data_ciphers;
+            built->node.extra.ovpn_tls_auth_sha1 = existing.node.extra.ovpn_tls_auth_sha1;
+            built->node.extra.ovpn_reneg_sec = existing.node.extra.ovpn_reneg_sec;
+            built->node.extra.ovpn_keepalive_s = existing.node.extra.ovpn_keepalive_s;
+            built->node.extra.ovpn_keepalive_timeout_s = existing.node.extra.ovpn_keepalive_timeout_s;
+            built->node.extra.ovpn_explicit_exit_notify = existing.node.extra.ovpn_explicit_exit_notify;
+            built->node.extra.ovpn_remotes = existing.node.extra.ovpn_remotes;
+            built->node.extra.oc_user_agent = existing.node.extra.oc_user_agent;
+        }
+        existing = std::move(*built);
+        return existing.name;
+    }
+
     struct RouteRuleConditionDraft { std::string kind; std::string value; };
 
     struct RouteRuleFormDraft {

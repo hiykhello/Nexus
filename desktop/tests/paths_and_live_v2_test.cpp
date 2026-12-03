@@ -11,9 +11,13 @@ import desktop.core_supervisor;
 import desktop.desktop_host_config;
 import desktop.http_control;
 import desktop.paths;
+import desktop.share_link;
+import desktop.telemetry_store;
 import desktop.workspace_composer;
 import desktop.workspace_models;
 import desktop.workspace_store;
+
+#include "../src/workspace_ui_helpers.hpp"
 
 namespace {
     auto expect(bool cond, std::string_view msg) -> void {
@@ -361,12 +365,100 @@ namespace {
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
     }
+    auto test_ovpn_private_staging_and_custom_kdl_edit() -> void {
+        auto dir = make_temp_dir("ovpn-c2");
+        auto secrets_root = dir / "secrets";
+        // C-H10 + Low: unique per-import subdir (0700) & private exclusive temp file (0600) + cleanup on failure.
+        auto sub1 = desktop::create_unique_private_subdir(secrets_root, "ovpn");
+        auto sub2 = desktop::create_unique_private_subdir(secrets_root, "ovpn");
+        expect(sub1.has_value() && sub2.has_value() && *sub1 != *sub2,
+            "C-H10: two .ovpn imports get distinct per-import subdirectories");
+        auto staged_ovpn = dir / "staging.ovpn";
+        expect(desktop::write_private_file_exclusive(staged_ovpn, "client\nremote vpn.example.net 1194\n"),
+            "write_private_file_exclusive creates new staging file");
+        expect(!desktop::write_private_file_exclusive(staged_ovpn, "clobber"),
+            "write_private_file_exclusive refuses to overwrite existing file (O_EXCL/CREATE_NEW)");
+#ifndef _WIN32
+        struct stat st_file{};
+        expect(::stat(staged_ovpn.c_str(), &st_file) == 0 && (st_file.st_mode & 0777) == 0600,
+            "Low: temporary .ovpn staging file has 0600 permissions");
+        struct stat st_dir{};
+        expect(::stat(sub1->c_str(), &st_dir) == 0 && (st_dir.st_mode & 0777) == 0700,
+            "C-H10: per-import secrets subdir has 0700 permissions");
+#endif
+        expect(desktop::write_private_file_exclusive(*sub1 / "ca.pem", "SECRET-KEY-MATERIAL"),
+            "write secret inside per-import subdir");
+        desktop::wipe_and_remove_private_dir(*sub1);
+        std::error_code ec;
+        expect(!std::filesystem::exists(*sub1, ec) && std::filesystem::exists(*sub2, ec),
+            "C-H10: rollback cleanup removes only the failed import subdir");
+
+        // C-M18: metadata-only edits on custom_kdl .ovpn node preserve custom_kdl intact; structural edits fail closed.
+        desktop::OutboundItem custom_ob{};
+        custom_ob.id = "ob-ovpn-1";
+        custom_ob.tag = "ob-ovpn-1";
+        custom_ob.name = "Corp VPN";
+        custom_ob.subscription_id = "manual";
+        custom_ob.kind = "custom_kdl";
+        custom_ob.custom_kdl = "endpoint \"corp-vpn\" type=\"openvpn-client\" { tls { ca-file \"/sec/ca.pem\" } }";
+        custom_ob.node.protocol = "openvpn-client";
+        custom_ob.node.server = "vpn.example.net";
+        custom_ob.node.port = 1194;
+        std::unordered_set<std::string> ids{custom_ob.id};
+
+        desktop_ui_helpers::OutboundFormDraft meta_draft{};
+        meta_draft.edit_id = custom_ob.id;
+        meta_draft.sub_id = "sub-work";
+        meta_draft.proto = "openvpn-client";
+        meta_draft.tag = "Corp VPN Renamed";
+        meta_draft.host = "vpn.example.net";
+        meta_draft.port = "1194";
+        auto ok_meta = desktop_ui_helpers::apply_outbound_form_edit(custom_ob, meta_draft, ids, 1);
+        expect(ok_meta.has_value() && custom_ob.kind == "custom_kdl" &&
+               custom_ob.custom_kdl.contains("ca-file") &&
+               custom_ob.name == "Corp VPN Renamed" && custom_ob.subscription_id == "sub-work",
+            "C-M18: metadata-only edit preserves custom_kdl intact");
+
+        auto struct_draft = meta_draft;
+        struct_draft.host = "evil.example.net";
+        auto bad_struct = desktop_ui_helpers::apply_outbound_form_edit(custom_ob, struct_draft, ids, 1);
+        expect(!bad_struct.has_value() && custom_ob.kind == "custom_kdl" && custom_ob.custom_kdl.contains("ca-file"),
+            "C-M18: structural edit on custom_kdl fails closed without stripping custom_kdl");
+
+        // Also verify protocol-kind OpenVPN node preserves non-form TLS CA/client cert/remotes on edit.
+        desktop::OutboundItem proto_ob{};
+        proto_ob.id = "ob-ovpn-2";
+        proto_ob.tag = "ob-ovpn-2";
+        proto_ob.name = "Structured OVPN";
+        proto_ob.kind = "protocol";
+        proto_ob.node.protocol = "openvpn-client";
+        proto_ob.node.server = "vpn2.example.net";
+        proto_ob.node.port = 1194;
+        proto_ob.node.tls.ca_pem = "-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----";
+        proto_ob.node.tls.client_cert_pem = "CERT";
+        proto_ob.node.tls.client_key_pem = "KEY";
+        proto_ob.node.extra.ovpn_remotes = {"vpn2.example.net:1194", "backup.example.net:443"};
+        desktop_ui_helpers::OutboundFormDraft proto_draft{};
+        proto_draft.edit_id = proto_ob.id;
+        proto_draft.proto = "openvpn-client";
+        proto_draft.tag = "Structured OVPN v2";
+        proto_draft.host = "vpn2.example.net";
+        proto_draft.port = "1194";
+        auto ok_proto = desktop_ui_helpers::apply_outbound_form_edit(proto_ob, proto_draft, ids, 2);
+        expect(ok_proto.has_value() && proto_ob.name == "Structured OVPN v2" &&
+               proto_ob.node.tls.ca_pem.contains("BEGIN CERTIFICATE") &&
+               proto_ob.node.tls.client_key_pem == "KEY" && proto_ob.node.extra.ovpn_remotes.size() == 2,
+            "C-M18: structured OpenVPN edit preserves inline CA/mTLS/remotes");
+
+        std::filesystem::remove_all(dir, ec);
+    }
 }
 
 auto main() -> int {
     try {
         test_standardized_gui_paths();
         test_live_core_v2_compose_refresh_and_hot_reload();
+        test_ovpn_private_staging_and_custom_kdl_edit();
         std::println("nexus-desktop-paths-live-tests: ALL PASSED");
         return 0;
     } catch (std::exception const& e) {
