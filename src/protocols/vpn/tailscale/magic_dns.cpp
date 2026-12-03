@@ -1,5 +1,6 @@
 module tailscale.magic_dns;
 import std;
+import containers.flat_hash_map;
 import glaze;
 import tailscale.control_messages;
 import tailscale.snapshot;
@@ -115,8 +116,8 @@ namespace tailscale::magic_dns {
         }
 
         auto append_peer_records(snapshot::Peer const& peer, std::string_view suffix,
-                                 std::unordered_map<std::string, HostRecord>& by_fqdn,
-                                 std::unordered_map<std::string, std::string>& by_short) -> void {
+                                 containers::FlatStringMap<HostRecord>& by_fqdn,
+                                 containers::FlatStringMap<std::string>& by_short) -> void {
             if (!peer.machine_authorized || peer.expired || peer.dns_name.empty()) return;
             auto fqdn = normalize_name(peer.dns_name);
             if (fqdn.empty()) return;

@@ -22,10 +22,10 @@ test-random = { defines = ["NEXUS_TEST_LINUX_RANDOM"] }
 uring-system = { path = "../../../3rdparty/mcpp-uring" }
 
 [build]
-sources = ["process_owner.cppm", "linux_random.cppm", "platform_defaults.cppm", "socket_options.cppm", "socket_fast_io.cppm", "socket_protect.cpp", "wall_clock.cppm", "wall_clock.cpp", "tun_bridge.cppm", "system_proxy.cppm", "system_proxy.cpp", "service_manager.cppm", "service_manager.cpp", "ip_address.cppm", "stream_peer.cppm", "os_fs.cppm", "unique_fd.cppm", "network_state.cppm", "network_state_common.cpp", "network_selection.cppm", "uring_buf_ring_disabled.cppm", "worker_affinity.cppm"]
+sources = ["process_owner.cppm", "linux_random.cppm", "platform_defaults.cppm", "socket_options.cppm", "socket_fast_io.cppm", "os_socket.cppm", "socket_protect.cpp", "wall_clock.cppm", "wall_clock.cpp", "tun_bridge.cppm", "system_proxy.cppm", "system_proxy.cpp", "service_manager.cppm", "service_manager.cpp", "ip_address.cppm", "stream_peer.cppm", "os_fs.cppm", "unique_fd.cppm", "network_state.cppm", "network_state_common.cpp", "network_selection.cppm", "uring_buf_ring_disabled.cppm", "worker_affinity.cppm"]
 
 [target.'cfg(not(os = "windows"))'.build]
-sources = ["os_fs_posix.cpp", "socket_fast_io_posix.cpp", "udp_batch_posix.cppm", "unix_socket.cppm"]
+sources = ["os_fs_posix.cpp", "os_socket_posix.cpp", "socket_fast_io_posix.cpp", "udp_batch_posix.cppm", "unix_socket.cppm"]
 
 [target.'cfg(os = "linux")'.build]
 sources = ["process_owner_linux.cpp", "socket_namespace_linux.cpp", "udp_batch_linux.cpp", "netlink_abi.cppm", "netlink_codec.cppm", "netlink_socket.cppm", "netlink_watch.cppm", "network_state.cpp", "dbus_wire.cppm", "resolved_bus.cppm", "resolved_bus.cpp", "resolved_types.cppm", "resolved_codec.cppm", "resolved_client.cppm", "worker_affinity_linux.cpp"]
@@ -37,4 +37,4 @@ sources = ["process_owner_darwin.cpp", "socket_namespace_darwin.cpp", "network_s
 sources = ["udp_batch_posix.cpp"]
 
 [target.'cfg(os = "windows")'.build]
-sources = ["process_owner_windows.cpp", "socket_namespace_windows.cpp", "socket_fast_io_windows.cpp", "os_fs_windows.cpp", "udp_batch_windows.cppm", "udp_batch_windows.cpp", "network_state_windows.cpp"]
+sources = ["process_owner_windows.cpp", "socket_namespace_windows.cpp", "socket_fast_io_windows.cpp", "os_socket_windows.cpp", "os_fs_windows.cpp", "udp_batch_windows.cppm", "udp_batch_windows.cpp", "network_state_windows.cpp"]

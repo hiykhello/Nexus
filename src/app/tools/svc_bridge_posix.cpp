@@ -12,7 +12,7 @@ module;
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#elif !defined(_WIN32)
+#else
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -43,7 +43,6 @@ namespace cli {
             };
         }
 
-#ifndef _WIN32
         auto set_nonblock(int fd) noexcept -> bool {
             int flags = ::fcntl(fd, F_GETFL, 0);
             return flags >= 0 && ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
@@ -294,7 +293,6 @@ namespace cli {
                 "bridge active: {} <-> {} (mtu={})", cfg.tun_interface, cfg.physical_interface, cfg.mtu);
             return ServiceHandle::create(std::move(st));
         }
-#endif
     }
 
     auto init_bridge_service(config::BridgeServiceConfig const& cfg, logging::Runtime& logs)
@@ -341,16 +339,10 @@ namespace cli {
 
     auto init_bridge_service_with_fds(config::BridgeServiceConfig const& cfg, int tun_fd, int phys_fd, logging::Runtime& logs)
         -> std::expected<ServiceHandle, std::string> {
-#ifndef _WIN32
         return start_pump(cfg, tun_fd, phys_fd, false, 0, logs);
-#else
-        (void)cfg; (void)tun_fd; (void)phys_fd; (void)logs;
-        return std::unexpected("bridge: FD pump is not supported on Windows");
-#endif
     }
 
     auto bridge_stats(ServiceHandle const& h) noexcept -> BridgeStatsSnapshot {
-#ifndef _WIN32
         if (!h.state) return {};
         auto const* st = static_cast<BridgeState const*>(h.state.get());
         return {
@@ -362,9 +354,5 @@ namespace cli {
             st->dropped_filtered.load(std::memory_order_relaxed),
             st->dropped_tx.load(std::memory_order_relaxed),
         };
-#else
-        (void)h;
-        return {};
-#endif
     }
 }

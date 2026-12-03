@@ -1,24 +1,10 @@
 // RFC 5780 STUN NAT Mapping & Filtering Behavior codec, classifier & live probe.
-module;
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <arpa/inet.h>
-#include <netdb.h>
-#include <poll.h>
-#include <sys/socket.h>
-#endif
-
 export module cli.stun_rfc5780;
 import std;
 import crypto;
 import encoding.json;
 import platform.ip_address;
-import platform.unique_fd;
+import platform.os_socket;
 import sniff.stun;
 
 export namespace cli::stun {
@@ -205,74 +191,33 @@ export namespace cli::stun {
     }
 
     namespace detail {
-        inline auto to_sockaddr(Endpoint const& ep, sockaddr_storage& ss, socklen_t& slen) noexcept -> bool {
-            std::memset(&ss, 0, sizeof(ss));
-            if (!ep.ipv6) {
-                auto& s4 = *reinterpret_cast<sockaddr_in*>(&ss);
-                s4.sin_family = AF_INET;
-                s4.sin_port = htons(ep.port);
-                std::memcpy(&s4.sin_addr, ep.addr.data(), 4);
-                slen = sizeof(sockaddr_in);
-                return true;
-            }
-            auto& s6 = *reinterpret_cast<sockaddr_in6*>(&ss);
-            s6.sin6_family = AF_INET6;
-            s6.sin6_port = htons(ep.port);
-            std::memcpy(&s6.sin6_addr, ep.addr.data(), 16);
-            slen = sizeof(sockaddr_in6);
-            return true;
+        [[nodiscard]] inline auto to_peer(Endpoint const& ep) noexcept -> platform::SocketPeer {
+            return {static_cast<std::uint8_t>(ep.ipv6 ? 6 : 4), ep.addr, ep.port};
         }
 
-        inline auto from_sockaddr(sockaddr const* sa) noexcept -> std::optional<Endpoint> {
-            if (!sa) return std::nullopt;
-            Endpoint ep{};
-            if (sa->sa_family == AF_INET) {
-                auto const& s4 = *reinterpret_cast<sockaddr_in const*>(sa);
-                ep.ipv6 = false;
-                ep.port = ntohs(s4.sin_port);
-                std::memcpy(ep.addr.data(), &s4.sin_addr, 4);
-                return ep;
-            }
-            if (sa->sa_family == AF_INET6) {
-                auto const& s6 = *reinterpret_cast<sockaddr_in6 const*>(sa);
-                ep.ipv6 = true;
-                ep.port = ntohs(s6.sin6_port);
-                std::memcpy(ep.addr.data(), &s6.sin6_addr, 16);
-                return ep;
-            }
-            return std::nullopt;
+        [[nodiscard]] inline auto from_peer(platform::SocketPeer const& p) noexcept -> std::optional<Endpoint> {
+            if (p.family != 4 && p.family != 6) return std::nullopt;
+            return Endpoint{p.family == 6, p.address, p.port};
         }
 
-        inline auto exchange_once(auto fd, Endpoint const& dest, std::uint32_t timeout_ms,
+        inline auto exchange_once(std::uintptr_t fd, Endpoint const& dest, std::uint32_t timeout_ms,
             bool change_ip, bool change_port, double* rtt_ms = nullptr) -> std::optional<BindingResponse> {
             std::array<std::uint8_t, 12> tx{};
             if (!crypto::random_bytes(tx)) return std::nullopt;
             auto req = build_binding_request(tx, change_ip, change_port);
-            sockaddr_storage ss{};
-            socklen_t slen = 0;
-            to_sockaddr(dest, ss, slen);
+            auto const peer = to_peer(dest);
             auto const per_try = std::max<std::uint32_t>(250u, timeout_ms / 2u);
             for (int attempt = 0; attempt < 2; ++attempt) {
-                auto t0 = std::chrono::steady_clock::now();
-                if (::sendto(fd, reinterpret_cast<char const*>(req.data()), static_cast<int>(req.size()), 0,
-                        reinterpret_cast<sockaddr const*>(&ss), slen) < 0)
-                    return std::nullopt;
-                auto deadline = t0 + std::chrono::milliseconds(per_try);
+                auto const t0 = std::chrono::steady_clock::now();
+                if (!platform::socket_sendto_peer(fd, peer, req)) return std::nullopt;
+                auto const deadline = t0 + std::chrono::milliseconds(per_try);
                 while (std::chrono::steady_clock::now() < deadline) {
-                    auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+                    auto const rem = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        deadline - std::chrono::steady_clock::now()).count();
                     if (rem <= 0) break;
-#ifdef _WIN32
-                    fd_set rfds;
-                    FD_ZERO(&rfds);
-                    FD_SET(fd, &rfds);
-                    timeval tv{static_cast<long>(rem / 1000), static_cast<long>((rem % 1000) * 1000)};
-                    if (::select(0, &rfds, nullptr, nullptr, &tv) <= 0) break;
-#else
-                    pollfd pfd{fd, POLLIN, 0};
-                    if (::poll(&pfd, 1, static_cast<int>(rem)) <= 0) break;
-#endif
+                    if (!platform::wait_socket_ready(fd, false, static_cast<std::uint32_t>(rem))) break;
                     std::array<std::uint8_t, 1024> rx{};
-                    auto n = ::recvfrom(fd, reinterpret_cast<char*>(rx.data()), static_cast<int>(rx.size()), 0, nullptr, nullptr);
+                    auto const n = platform::socket_recvfrom_bytes(fd, rx);
                     if (n < 20) continue;
                     if (auto parsed = parse_binding_response(std::span(rx).first(static_cast<std::size_t>(n)), tx)) {
                         if (rtt_ms) *rtt_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -286,31 +231,15 @@ export namespace cli::stun {
 
     inline auto probe_nat_behavior(std::string_view host, std::uint16_t port, std::uint32_t timeout_ms = 3000)
         -> std::expected<NatBehaviorReport, std::string> {
-#ifdef _WIN32
-        static bool wsa_ok = []() noexcept { WSADATA d{}; return ::WSAStartup(MAKEWORD(2, 2), &d) == 0; }();
-        (void)wsa_ok;
-#endif
-        addrinfo hints{};
-        hints.ai_socktype = SOCK_DGRAM;
-        std::string host_s(host), port_s = std::to_string(port);
-        addrinfo* res = nullptr;
-        if (::getaddrinfo(host_s.c_str(), port_s.c_str(), &hints, &res) != 0 || !res)
-            return std::unexpected("STUN server resolution failed");
-        struct FreeAi { addrinfo* p; ~FreeAi() { if (p) ::freeaddrinfo(p); } } ai_guard{res};
+        auto const endpoints = platform::resolve_socket_endpoints(host, port, true);
+        if (endpoints.empty()) return std::unexpected("STUN server resolution failed");
 
-        for (auto* ai = res; ai != nullptr; ai = ai->ai_next) {
-            auto primary = detail::from_sockaddr(ai->ai_addr);
+        for (auto const& ep : endpoints) {
+            auto primary = detail::from_peer(ep);
             if (!primary) continue;
-#ifdef _WIN32
-            SOCKET raw = ::socket(ai->ai_family, SOCK_DGRAM, ai->ai_protocol);
-            if (raw == INVALID_SOCKET) continue;
-            struct CloseSock { SOCKET s; ~CloseSock() { ::closesocket(s); } } sg{raw};
-            auto fd = raw;
-#else
-            platform::UniqueFd sg(::socket(ai->ai_family, SOCK_DGRAM, ai->ai_protocol));
-            if (!sg.valid()) continue;
-            auto fd = sg.get();
-#endif
+            auto sock = platform::open_udp_probe_socket(ep.family);
+            if (!sock) continue;
+            auto const fd = sock.get();
             double rtt = 0.0;
             auto t1 = detail::exchange_once(fd, *primary, timeout_ms, false, false, &rtt);
             if (!t1 || !t1->mapped) continue;
@@ -321,11 +250,9 @@ export namespace cli::stun {
             report.other_address = t1->other;
             report.rtt_ms = rtt;
 
-            sockaddr_storage lss{};
-            socklen_t lslen = sizeof(lss);
             std::optional<Endpoint> local_ep;
-            if (::getsockname(fd, reinterpret_cast<sockaddr*>(&lss), &lslen) == 0)
-                local_ep = detail::from_sockaddr(reinterpret_cast<sockaddr const*>(&lss));
+            if (auto lpeer = platform::query_local_endpoint(fd))
+                local_ep = detail::from_peer(*lpeer);
 
             if (!t1->other || t1->other->ipv6 != primary->ipv6 || t1->other->same_ip(*primary) || t1->other->port == 0) {
                 report.other_address_supported = false;

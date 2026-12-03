@@ -1,14 +1,11 @@
 module;
 #include <cstring>
-#if !defined(_WIN32)
-#include <cerrno>
-#include <sys/socket.h>
-#endif
 export module tls.corosio_application_io;
 import std;
 export import tls.application_io;
 import capy;
 import corosio;
+import platform.socket_fast_io;
 import platform.socket_options;
 
 export namespace tls::detail {
@@ -75,25 +72,19 @@ export namespace tls::detail {
     enum class NonblockWriteStatus { done, would_block, error };
     template<class Socket>
     auto try_send_nonblock(Socket& socket, std::uint8_t const* data, std::size_t len, std::size_t& off) noexcept -> NonblockWriteStatus {
-#if !defined(_WIN32)
-        if constexpr (requires(Socket& s) { { s.native_handle() } -> std::convertible_to<int>; }) {
-            int const fd = static_cast<int>(socket.native_handle());
-            if (fd < 0) return NonblockWriteStatus::would_block;
-#ifdef MSG_NOSIGNAL
-            constexpr int kSendFlags = MSG_DONTWAIT | MSG_NOSIGNAL;
-#else
-            constexpr int kSendFlags = MSG_DONTWAIT;
-#endif
+        if constexpr (requires(Socket& s) { s.native_handle(); }) {
+            auto const handle = platform::to_socket_handle(socket.native_handle());
+            if (handle == platform::kInvalidSocketHandle) return NonblockWriteStatus::would_block;
             while (off < len) {
-                ssize_t const w = ::send(fd, data + off, len - off, kSendFlags);
-                if (w > 0) { off += static_cast<std::size_t>(w); continue; }
-                if (w < 0 && errno == EINTR) continue;
-                if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return NonblockWriteStatus::would_block;
+                auto const r = platform::try_send_nonblock(handle,
+                    std::as_bytes(std::span<std::uint8_t const>{data + off, len - off}));
+                if (r.status == platform::FastIoStatus::ok) { off += r.bytes; continue; }
+                if (r.status == platform::FastIoStatus::would_block || r.status == platform::FastIoStatus::unsupported)
+                    return NonblockWriteStatus::would_block;
                 return NonblockWriteStatus::error;
             }
             return NonblockWriteStatus::done;
         }
-#endif
         (void)socket; (void)data; (void)len; (void)off;
         return NonblockWriteStatus::would_block;
     }
@@ -215,33 +206,31 @@ export namespace tls::detail {
                     auto* buf = active_data();
                     auto const cap = active_capacity();
                     auto const free_cap = cap - size_;
-#if !defined(_WIN32)
-                    if constexpr (requires(Socket& s) { { s.native_handle() } -> std::convertible_to<int>; }) {
+                    if constexpr (requires(Socket& s) { s.native_handle(); }) {
                         if (!deadline) {
-                            int const fd = static_cast<int>(socket.native_handle());
-                            if (fd >= 0) {
-                                ssize_t r = -1;
-                                do { r = ::recv(fd, buf + size_, free_cap, MSG_DONTWAIT); } while (r < 0 && errno == EINTR);
-                                if (r > 0) {
-                                    size_ += static_cast<std::size_t>(r);
-                                    total_read_ += static_cast<std::size_t>(r);
+                            auto const handle = platform::to_socket_handle(socket.native_handle());
+                            if (handle != platform::kInvalidSocketHandle) {
+                                auto const r = platform::try_recv_nonblock(handle,
+                                    std::as_writable_bytes(std::span<std::uint8_t>{buf + size_, free_cap}));
+                                if (r.status == platform::FastIoStatus::ok) {
+                                    size_ += r.bytes;
+                                    total_read_ += r.bytes;
                                     continue;
                                 }
-                                if (r == 0) {
+                                if (r.status == platform::FastIoStatus::eof) {
                                     if (size_ > offset_ || !app.finish_input()) {
                                         app.cancel();
                                         co_return std::unexpected(AsyncApplicationError::truncated);
                                     }
                                     co_return AsyncReadIntoResult{AsyncReadKind::eof, 0, {}, {}};
                                 }
-                                if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                                if (r.status == platform::FastIoStatus::error) {
                                     app.cancel();
                                     co_return std::unexpected(AsyncApplicationError::transport);
                                 }
                             }
                         }
                     }
-#endif
                     auto operation = socket.read_some(capy::mutable_buffer(buf + size_, free_cap));
                     auto [error, n] = deadline ? co_await corosio::timeout(std::move(operation), *deadline) : co_await std::move(operation);
                     if (n > free_cap) { app.cancel(); co_return std::unexpected(AsyncApplicationError::transport); }

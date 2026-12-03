@@ -4,6 +4,7 @@ import std;
 import containers.cache_index;
 import containers.inplace_vector;
 import containers.swiss_group;
+import platform.platform_defaults;
 import platform.process_owner;
 import rules;
 
@@ -35,10 +36,10 @@ export namespace cli::tun_enabled {
         if (!lip || !rip) return {};
         if (auto owner = platform::lookup_socket_owner({is_udp, *lip, local_port, *rip, remote_port, need_process})) {
             TunOwnerInfo info;
-#if !defined(_WIN32)
-            info.uid = owner->uid;
-            info.gid = owner->gid;
-#endif
+            if constexpr (!platform::kIsWindows) {
+                info.uid = owner->uid;
+                info.gid = owner->gid;
+            }
             if (!owner->executables.empty()) {
                 info.process_path = owner->executables.front();
                 info.process_paths = std::move(owner->executables);

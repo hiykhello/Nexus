@@ -1,5 +1,6 @@
 export module tailscale.derp_selector;
 import std;
+import containers.flat_hash_map;
 import tailscale.control_messages;
 import tailscale.snapshot;
 
@@ -48,7 +49,7 @@ export namespace tailscale::derp_selector {
 
     struct DerpMap {
         bool omit_default_regions = false;
-        std::unordered_map<std::uint16_t, double> region_scores;
+        containers::FlatHashMap<std::uint16_t, double> region_scores;
         std::map<std::uint16_t, DerpRegionSpec> regions;
 
         [[nodiscard]] auto score_for(std::uint16_t region_id) const noexcept -> double;

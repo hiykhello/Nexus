@@ -1,5 +1,6 @@
 export module tailscale.dns_transport;
 import std;
+import containers.flat_hash_map;
 import tailscale.magic_dns;
 import tailscale.map_session;
 import tailscale.snapshot;
@@ -73,10 +74,10 @@ export namespace tailscale::dns_transport {
             std::vector<std::string> effective_search_domains;
             std::vector<std::string> local_suffixes;
             std::vector<std::string> forwarded_suffixes; // sorted by descending label count
-            std::unordered_map<std::string, std::vector<magic_dns::ResolverEndpoint>> forwarded_routes;
-            std::unordered_map<std::string, HostEntry> hosts;
-            std::unordered_map<std::string, std::string> reverse_v4; // 4-byte raw key -> fqdn
-            std::unordered_map<std::string, std::string> reverse_v6; // 16-byte raw key -> fqdn
+            containers::FlatStringMap<std::vector<magic_dns::ResolverEndpoint>> forwarded_routes;
+            containers::FlatStringMap<HostEntry> hosts;
+            containers::FlatStringMap<std::string> reverse_v4; // 4-byte raw key -> fqdn
+            containers::FlatStringMap<std::string> reverse_v6; // 16-byte raw key -> fqdn
             std::vector<std::string> server_addresses;
             std::uint64_t generation = 0;
         };

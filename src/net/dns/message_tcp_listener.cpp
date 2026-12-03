@@ -1,26 +1,10 @@
-module;
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <sys/socket.h>
-#include <netinet/in.h>
-#endif
-#include <cstring>
-#include <cerrno>
-
 module dns.message_tcp_listener;
 import std;
 import dns.message_tcp;
 import dns.message_program;
 import dns.message_cache;
 import dns.policy;
+import platform.os_socket;
 import rules;
 import capy;
 import corosio;
@@ -39,23 +23,10 @@ namespace dns {
             Slot(corosio::tcp_socket peer,corosio::io_context& context,std::span<policy::DnsRule const> rules,
                 std::span<MessageUpstream const> upstreams,std::size_t fallback,MessageCache* cache,bool disable_cache,InputBudget* input_budget,InputBudget* query_budget,MessageRuleSource const& rule_source)
                 :socket(std::move(peer)),connection(socket,context,rules,upstreams,fallback,cache,disable_cache,input_budget,query_budget,&rule_source) {
-                sockaddr_storage address{};
-                socklen_t size=sizeof(address);
-#if defined(_WIN32)
-                if (::getpeername(static_cast<SOCKET>(socket.native_handle()),reinterpret_cast<sockaddr*>(&address),&size)!=0) return;
-#else
-                if (::getpeername(socket.native_handle(),reinterpret_cast<sockaddr*>(&address),&size)<0) return;
-#endif
-                if (address.ss_family==AF_INET && size>=sizeof(sockaddr_in)) {
-                    auto const& remote=reinterpret_cast<sockaddr_in const&>(address);
-                    source_size=4;
-                    source_port=ntohs(remote.sin_port);
-                    std::memcpy(source.data(),&remote.sin_addr,source_size);
-                } else if (address.ss_family==AF_INET6 && size>=sizeof(sockaddr_in6)) {
-                    auto const& remote=reinterpret_cast<sockaddr_in6 const&>(address);
-                    source_size=16;
-                    source_port=ntohs(remote.sin6_port);
-                    std::memcpy(source.data(),&remote.sin6_addr,source_size);
+                if (auto ep = platform::query_peer_endpoint(platform::to_socket_handle(socket.native_handle()))) {
+                    source_size = (ep->family == 6) ? 16 : (ep->family == 4 ? 4 : 0);
+                    source_port = ep->port;
+                    if (source_size > 0) std::memcpy(source.data(), ep->address.data(), source_size);
                 }
             }
             auto stop() noexcept -> void {connection.cancel();socket.close();}

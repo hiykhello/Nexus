@@ -1,23 +1,11 @@
 // Shared runtime atomic signal state, secret key buffer & control formatting helpers.
 module;
-#include <cerrno>
 #include <csignal>
-#if !defined(_WIN32)
-#include <unistd.h>
-#endif
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#endif
 
 export module cli.proxy_run_state;
 import std;
 import encoding.base64_key;
+import platform.os_fs;
 import utility;
 
 export namespace cli::run_detail {
@@ -45,14 +33,9 @@ export namespace cli::run_detail {
     }
     inline auto notify_proxy_wakeup() noexcept -> void {
         wake_seq.fetch_add(1, std::memory_order_release);
-#if !defined(_WIN32)
-        int const saved_errno = errno;
         wake_write_inflight.fetch_add(1, std::memory_order_seq_cst);
-        int fd = wake_write_fd.load(std::memory_order_seq_cst);
-        if (fd >= 0) { char b = 1; (void)::write(fd, &b, 1); }
+        platform::write_fd_signal_safe(wake_write_fd.load(std::memory_order_seq_cst), 1);
         wake_write_inflight.fetch_sub(1, std::memory_order_seq_cst);
-        errno = saved_errno;
-#endif
     }
     inline auto notify_proxy_control_wakeup() noexcept -> void {
         notify_proxy_wakeup();
@@ -143,27 +126,15 @@ export namespace cli::run_detail {
     };
 
     class WinStopEventGuard {
-#ifdef _WIN32
-        HANDLE handle_ = nullptr;
+        platform::ProcessStopEvent event_;
     public:
-        WinStopEventGuard() noexcept {
-            auto name = L"Local\\nexus-stop-" + std::to_wstring(::GetCurrentProcessId());
-            handle_ = ::CreateEventW(nullptr, TRUE, FALSE, name.c_str());
-        }
-        WinStopEventGuard(WinStopEventGuard const&) = delete;
-        auto operator=(WinStopEventGuard const&) -> WinStopEventGuard& = delete;
-        ~WinStopEventGuard() { if (handle_) ::CloseHandle(handle_); }
         [[nodiscard]] auto signaled() const noexcept -> bool {
-            if (handle_ && ::WaitForSingleObject(handle_, 0) == WAIT_OBJECT_0) {
+            if (event_.signaled()) {
                 stopped.store(true, std::memory_order_relaxed);
                 return true;
             }
             return false;
         }
-#else
-    public:
-        [[nodiscard]] constexpr auto signaled() const noexcept -> bool { return false; }
-#endif
     };
 
     inline auto control_name(std::string_view name) -> std::string {

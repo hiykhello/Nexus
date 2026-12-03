@@ -2,6 +2,37 @@ export module platform.os_fs;
 import std;
 
 export namespace platform {
+    struct OsFileStat {
+        bool exists = false;
+        bool is_regular = false;
+        std::uint64_t dev = 0;
+        std::uint64_t ino = 0;
+        std::uint64_t size = 0;
+        std::int64_t mtime_sec = 0;
+        std::int64_t mtime_nsec = 0;
+        std::int64_t ctime_sec = 0;
+        std::int64_t ctime_nsec = 0;
+        auto operator==(OsFileStat const&) const -> bool = default;
+    };
+
+    [[nodiscard]] auto stat_file(std::string_view path, bool follow_links = true) noexcept -> OsFileStat;
+    [[nodiscard]] auto ignore_sigpipe() noexcept -> bool;
+    auto write_fd_signal_safe(int fd, std::uint8_t byte) noexcept -> void;
+
+    class ProcessStopEvent {
+        void* handle_ = nullptr;
+    public:
+        ProcessStopEvent() noexcept;
+        ~ProcessStopEvent();
+        ProcessStopEvent(ProcessStopEvent const&) = delete;
+        auto operator=(ProcessStopEvent const&) -> ProcessStopEvent& = delete;
+        [[nodiscard]] auto signaled() const noexcept -> bool;
+    };
+
+    [[nodiscard]] auto ensure_private_directory(std::filesystem::path const& dir) -> std::expected<void, std::string>;
+    [[nodiscard]] auto write_private_file_atomic(std::filesystem::path const& path, std::string_view data,
+        bool canonicalize_parent = false, bool set_windows_owner_perms = true) -> std::expected<void, std::string>;
+
     [[nodiscard]] auto sync_native_handle(std::uintptr_t handle) noexcept -> int;
     // On Windows, FlushFileBuffers on a non-writable directory handle returns ERROR_ACCESS_DENIED (5)
     // or ERROR_INVALID_FUNCTION (1); durability for atomic replace is provided by FlushFileBuffers

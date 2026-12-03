@@ -47,3 +47,18 @@ export namespace dns {
         std::string_view interface_filter = {}, bool* authoritative_empty = nullptr, bool* partial_failure = nullptr)
         -> containers::inplace_vector<DhcpServerEntry, 8>;
 }
+
+namespace dns::detail {
+    struct StableLeaseFile {
+        bool stable = false;
+        bool saw_retryable = false;
+        bool has_mtime = false;
+        std::int64_t mtime_s = 0;
+        std::int64_t mtime_sub = 0;
+        std::int64_t now_ref_s = 0;
+        std::string content;
+    };
+
+    [[nodiscard]] auto read_stable_lease_file(std::filesystem::path const& file, std::size_t max_bytes,
+        std::int64_t monotonic_utc_s) -> StableLeaseFile;
+}

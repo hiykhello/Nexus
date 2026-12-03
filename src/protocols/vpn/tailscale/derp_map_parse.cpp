@@ -1,5 +1,6 @@
 module tailscale.derp_selector;
 import std;
+import containers.flat_hash_map;
 import containers.inplace_vector;
 import glaze;
 import platform.ip_address;
@@ -224,7 +225,7 @@ namespace tailscale::derp_selector {
                     if (auto u = unique_object(sf.json); !u) return std::unexpected(u.error());
                     containers::inplace_vector<std::pair<std::string_view, Raw>, max_regions> raw_scores;
                     if (!read_strict(raw_scores, sf.json)) return fail(cm::Error::schema);
-                    std::unordered_map<std::uint16_t, double> parsed_scores;
+                    containers::FlatHashMap<std::uint16_t, double> parsed_scores;
                     for (auto const& [k, v] : raw_scores) {
                         auto rid = parse_region_key(k);
                         double sc = 0.0;

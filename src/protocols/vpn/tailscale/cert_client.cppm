@@ -1,5 +1,6 @@
 export module tailscale.cert_client;
 import std;
+import containers.flat_hash_map;
 import crypto;
 import http2.client_channel;
 import tailscale.control;
@@ -255,7 +256,7 @@ export namespace tailscale::cert_client {
     class CertCoordinator {
         mutable std::mutex mutex_;
         std::vector<std::string> allowed_domains_;
-        std::unordered_map<std::string, CachedCertificate> cache_;
+        containers::FlatStringMap<CachedCertificate> cache_;
         std::uint64_t generation_ = 0;
 
         [[nodiscard]] auto domain_allowed_locked(std::string_view normalized) const noexcept -> bool;

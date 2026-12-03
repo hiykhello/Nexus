@@ -481,5 +481,17 @@ export namespace containers {
         auto erase(Key const& k) -> std::size_t { return erase_key_impl(k); }
         template<class K> requires kTransparent<K>
         auto erase(K const& k) -> std::size_t { return erase_key_impl(k); }
+
+        [[nodiscard]] friend auto operator==(FlatHashMap const& a, FlatHashMap const& b) -> bool {
+            if (a.size_ != b.size_) return false;
+            for (auto const& [k, v] : a) {
+                auto it = b.find(k);
+                if (it == b.end() || !(it->second == v)) return false;
+            }
+            return true;
+        }
     };
+
+    template<class Value>
+    using FlatStringMap = FlatHashMap<std::string, Value, FlatStringHash, std::equal_to<>>;
 }

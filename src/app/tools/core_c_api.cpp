@@ -8,6 +8,7 @@ import provider;
 import provider.workspace_compose;
 import cli.proxy_run;
 import cli.route_files;
+import platform.platform_defaults;
 import platform.socket_options;
 import platform.tun_bridge;
 import platform.system_proxy;
@@ -302,15 +303,7 @@ extern "C" {
     int nexus_core_runtime_info_json(char* out_buf, size_t out_cap, size_t* out_len) {
         try {
             if (out_len) *out_len = 0;
-#if defined(_WIN32)
-            constexpr std::string_view os = "windows";
-#elif defined(__APPLE__)
-            constexpr std::string_view os = "darwin";
-#elif defined(__ANDROID__)
-            constexpr std::string_view os = "android";
-#else
-            constexpr std::string_view os = "linux";
-#endif
+            constexpr std::string_view os = platform::host_os_name();
 #if defined(__aarch64__) || defined(_M_ARM64)
             constexpr std::string_view arch = "aarch64";
 #elif defined(__x86_64__) || defined(_M_X64)

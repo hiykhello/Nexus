@@ -354,12 +354,12 @@ namespace tailscale::dns_transport {
         if (auto rev = parse_reverse_ip(norm)) {
             std::optional<std::string_view> target_fqdn;
             if (rev->family == 4) {
-                std::array<std::uint8_t, 4> v4{};
-                std::copy_n(rev->bytes.begin(), 4, v4.begin());
-                if (auto it = snap.reverse_v4.find(raw_key_v4(v4)); it != snap.reverse_v4.end())
+                std::string_view k4(reinterpret_cast<char const*>(rev->bytes.data()), 4);
+                if (auto it = snap.reverse_v4.find(k4); it != snap.reverse_v4.end())
                     target_fqdn = it->second;
             } else if (rev->family == 6) {
-                if (auto it = snap.reverse_v6.find(raw_key_v6(rev->bytes)); it != snap.reverse_v6.end())
+                std::string_view k6(reinterpret_cast<char const*>(rev->bytes.data()), 16);
+                if (auto it = snap.reverse_v6.find(k6); it != snap.reverse_v6.end())
                     target_fqdn = it->second;
             }
             if (target_fqdn) {
@@ -385,7 +385,7 @@ namespace tailscale::dns_transport {
         }
 
         // 3. Exact MagicDNS peer or ExtraRecords host match.
-        if (auto it = snap.hosts.find(std::string(norm)); it != snap.hosts.end()) {
+        if (auto it = snap.hosts.find(norm); it != snap.hosts.end()) {
             out.action = Action::answer_local;
             out.matched_fqdn = it->second.fqdn;
             if (qtype == qtype_a || qtype == qtype_any) out.ipv4 = it->second.ipv4;

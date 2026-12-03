@@ -35,13 +35,7 @@ export namespace cli::tun_enabled {
             if (cfg.inet6_address) { auto p = packet::parse_tun_cidr(*cfg.inet6_address); if (!p || p->family != 6) return std::unexpected("invalid inet6-address"); in.inet6 = *p; }
             for (auto const& text : cfg.route_includes) { auto p = packet::parse_tun_cidr(text, true); if (!p) return std::unexpected("invalid TUN route-include: " + text); in.includes.push_back(*p); }
             for (auto const& text : cfg.route_excludes) { auto p = packet::parse_tun_cidr(text); if (!p) return std::unexpected("invalid TUN route-exclude: " + text); in.excludes.push_back(*p); }
-#if defined(__APPLE__)
-        return packet::plan_darwin_tun_network(in, cfg.interface_name);
-#elif defined(_WIN32)
-        return packet::plan_windows_tun_network(in);
-#else
         return packet::plan_cross_platform_tun_routes(in);
-#endif
     }
 
     namespace detail {

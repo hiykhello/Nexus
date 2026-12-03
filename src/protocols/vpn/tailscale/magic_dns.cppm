@@ -1,5 +1,6 @@
 export module tailscale.magic_dns;
 import std;
+import containers.flat_hash_map;
 import tailscale.control_messages;
 import tailscale.snapshot;
 
@@ -34,7 +35,7 @@ export namespace tailscale::magic_dns {
         std::vector<std::string> search_domains;
         std::vector<ResolverEndpoint> resolvers;
         std::vector<ResolverEndpoint> fallback_resolvers;
-        std::unordered_map<std::string, std::vector<ResolverEndpoint>> split_routes;
+        containers::FlatStringMap<std::vector<ResolverEndpoint>> split_routes;
         std::vector<std::string> cert_domains;
         std::vector<ExtraRecord> extra_records;
     };
@@ -80,8 +81,8 @@ export namespace tailscale::magic_dns {
     class Resolver {
         struct Snapshot {
             DnsConfig config;
-            std::unordered_map<std::string, HostRecord> by_fqdn;
-            std::unordered_map<std::string, std::string> by_short;
+            containers::FlatStringMap<HostRecord> by_fqdn;
+            containers::FlatStringMap<std::string> by_short;
             std::uint64_t generation = 0;
         };
         mutable std::mutex mutex_;

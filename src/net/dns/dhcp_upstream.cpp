@@ -1,19 +1,3 @@
-module;
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <iphlpapi.h>
-#include <netioapi.h>
-#pragma comment(lib, "iphlpapi.lib")
-#else
-#include <cerrno>
-#include <fcntl.h>
-#include <net/if.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 module dns.dhcp_upstream;
 import std;
 import containers.inplace_vector;
@@ -283,13 +267,6 @@ namespace dns {
     }
 
     auto is_ipv6_link_local(platform::IpAddress const& addr) noexcept -> bool { return addr.size == 16 && addr.bytes[0] == 0xfeu && (addr.bytes[1] & 0xc0u) == 0x80u; }
-    auto resolve_ipv6_scope_id(std::string_view scope) noexcept -> std::uint32_t {
-        if (scope.empty() || scope.find('\0') != std::string_view::npos) return 0;
-        std::uint32_t numeric = 0; auto [end, ec] = std::from_chars(scope.data(), scope.data() + scope.size(), numeric);
-        if (ec == std::errc{} && end == scope.data() + scope.size()) return numeric;
-        if (scope.size() >= 64) return 0;
-        std::array<char, 64> name{}; std::ranges::copy(scope, name.begin()); return static_cast<std::uint32_t>(::if_nametoindex(name.data()));
-    }
     namespace {
         auto track_stamp_deadline(DhcpRetentionState& state, std::uint64_t stamp, std::chrono::steady_clock::time_point deadline) -> std::chrono::steady_clock::time_point {
             if (stamp == 0) return deadline;
@@ -380,85 +357,18 @@ namespace dns {
                 continue;
             std::filesystem::path p(raw_path); std::error_code ec;
             auto merge_file = [&](std::filesystem::path const& file, bool allow_untagged_flat, std::string_view fallback_scope) {
-                std::string content; bool has_mtime = false, stable = false, saw_retryable = false;
-                std::int64_t mtime_s = 0, mtime_sub = 0, now_ref_s = 0;
-#if !defined(_WIN32)
-                auto stat_mt = [](struct stat const& s) noexcept -> std::pair<std::int64_t, std::int64_t> {
-#if defined(__APPLE__)
-                    return {static_cast<std::int64_t>(s.st_mtimespec.tv_sec), static_cast<std::int64_t>(s.st_mtimespec.tv_nsec)};
-#else
-                    return {static_cast<std::int64_t>(s.st_mtim.tv_sec), static_cast<std::int64_t>(s.st_mtim.tv_nsec)};
-#endif
-                };
-                std::pair<std::int64_t, std::int64_t> first_m{};
-                for (int attempt = 0; attempt < 2 && !stable; ++attempt) {
-                    int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-                    if (fd < 0) { if (errno == ENOTDIR || errno == EACCES || errno == EPERM) break; saw_retryable = true; if (attempt == 0) std::this_thread::yield(); continue; }
-                    struct stat st1{}, st2{}; content.assign(kMaxLeaseFileBytes + 1, '\0'); std::size_t got = 0;
-                    if (::fstat(fd, &st1) != 0 || !S_ISREG(st1.st_mode)) { ::close(fd); saw_retryable = true; break; }
-                    bool ok_read = true;
-                    while (got < content.size()) {
-                        auto r = ::read(fd, content.data() + got, content.size() - got);
-                        if (r < 0) { if (errno == EINTR) continue; ok_read = false; break; }
-                        if (r == 0) break; got += static_cast<std::size_t>(r);
-                    }
-                    bool is_reg2 = ::fstat(fd, &st2) == 0 && S_ISREG(st2.st_mode); ::close(fd);
-                    if (got > kMaxLeaseFileBytes) { saw_retryable = true; break; }
-                    auto m1 = stat_mt(st1), m2 = stat_mt(st2);
-                    if (!ok_read || !is_reg2 || m1 != m2 || st1.st_size != st2.st_size || st1.st_size < 0 || static_cast<std::uint64_t>(st1.st_size) != got) {
-                        saw_retryable = true; if (attempt == 0) std::this_thread::yield(); continue;
-                    }
-                    if (got == 0) {
-                        auto ns = monotonic_utc_seconds(); auto d = ns >= m1.first ? (ns - m1.first) : (m1.first - ns);
-                        if (d <= 2) saw_retryable = true;
-                        if (attempt == 0) { first_m = m1; std::this_thread::yield(); continue; }
-                        if (m1 != first_m) saw_retryable = true;
-                        break;
-                    }
-                    content.resize(got); has_mtime = true; mtime_s = m1.first; mtime_sub = m1.second; stable = true;
-                }
-                if (!stable) { if (saw_retryable) had_transient_error = true; return; }
-                now_ref_s = monotonic_utc_seconds();
-#else
-                std::filesystem::file_time_type first_mt{};
-                for (int attempt = 0; attempt < 2 && !stable; ++attempt) {
-                    std::error_code ec1, ec2, ecs1, ecs2;
-                    auto mt1 = std::filesystem::last_write_time(file, ec1); auto sz1 = std::filesystem::file_size(file, ecs1);
-                    std::ifstream in(file, std::ios::binary);
-                    if (!in) { saw_retryable = true; if (attempt == 0) std::this_thread::yield(); continue; }
-                    content.assign(kMaxLeaseFileBytes + 1, '\0');
-                    in.read(content.data(), static_cast<std::streamsize>(content.size()));
-                    auto got = static_cast<std::size_t>(in.gcount()); bool ok_read = !in.bad(); in.close();
-                    auto mt2 = std::filesystem::last_write_time(file, ec2); auto sz2 = std::filesystem::file_size(file, ecs2);
-                    if (got > kMaxLeaseFileBytes) { saw_retryable = true; break; }
-                    if (!ok_read || ec1 || ec2 || ecs1 || ecs2 || mt1 != mt2 || sz1 != sz2 || sz1 != got) {
-                        saw_retryable = true; if (attempt == 0) std::this_thread::yield(); continue;
-                    }
-                    auto mt_s = static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::seconds>(mt1.time_since_epoch()).count());
-                    auto mt_us = static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::microseconds>(mt1.time_since_epoch()).count());
-                    if (got == 0) {
-                        auto ns = monotonic_now<std::filesystem::file_time_type::clock, std::chrono::seconds>();
-                        auto d = ns >= mt_s ? (ns - mt_s) : (mt_s - ns);
-                        if (d <= 2) saw_retryable = true;
-                        if (attempt == 0) { first_mt = mt1; std::this_thread::yield(); continue; }
-                        if (mt1 != first_mt) saw_retryable = true;
-                        break;
-                    }
-                    content.resize(got); has_mtime = true; mtime_s = mt_s; mtime_sub = mt_us; stable = true;
-                }
-                if (!stable) { if (saw_retryable) had_transient_error = true; return; }
-                now_ref_s = monotonic_now<std::filesystem::file_time_type::clock, std::chrono::seconds>();
-#endif
                 auto const now_utc = monotonic_utc_seconds();
+                auto loaded = detail::read_stable_lease_file(file, kMaxLeaseFileBytes, now_utc);
+                if (!loaded.stable) { if (loaded.saw_retryable) had_transient_error = true; return; }
                 std::uint64_t file_stamp = 0;
-                if (has_mtime) {
+                if (loaded.has_mtime) {
                     file_stamp = 14695981039346656037ull;
-                    auto pstr = file.string(), ms = std::to_string(mtime_s), msub = std::to_string(mtime_sub);
+                    auto pstr = file.string(), ms = std::to_string(loaded.mtime_s), msub = std::to_string(loaded.mtime_sub);
                     fnv1a_mix(file_stamp, pstr); fnv1a_mix(file_stamp, ms); fnv1a_mix(file_stamp, msub); file_stamp |= 1ull;
                 }
                 std::optional<std::int64_t> file_age_s;
-                if (has_mtime) file_age_s = now_ref_s > mtime_s ? (now_ref_s - mtime_s) : 0;
-                for (auto const& e : parse_lease_text_impl(content, interface_filter, allow_untagged_flat, fallback_scope, now_utc, file_age_s, &saw_matching_lease, &had_transient_error)) {
+                if (loaded.has_mtime) file_age_s = loaded.now_ref_s > loaded.mtime_s ? (loaded.now_ref_s - loaded.mtime_s) : 0;
+                for (auto const& e : parse_lease_text_impl(loaded.content, interface_filter, allow_untagged_flat, fallback_scope, now_utc, file_age_s, &saw_matching_lease, &had_transient_error)) {
                     std::uint64_t entry_stamp = e.lease_stamp;
                     if (!e.lease_unlimited && !e.expire_epoch_seconds && (e.has_explicit_ttl || e.lease_stamp != 0) && has_mtime) entry_stamp = entry_stamp ? ((entry_stamp ^ file_stamp) | 1ull) : file_stamp;
                     append_unique(out, e.address, e.lease_ttl_seconds, e.scope, e.has_explicit_ttl, entry_stamp, e.expire_epoch_seconds, e.lease_unlimited);

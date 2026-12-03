@@ -1,12 +1,3 @@
-module;
-#if !defined(_WIN32)
-#include <cerrno>
-#include <cstdio>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
 module cli.proxy_providers;
 import std;
 import blake3;
@@ -14,6 +5,7 @@ import cli.route_files;
 import config;
 import logging;
 import logging.cli;
+import platform.os_fs;
 import provider;
 import rulefile;
 
@@ -27,61 +19,11 @@ namespace cli {
         using provider_detail::parse_provider_meta;
 
         auto ensure_dir_0700(std::filesystem::path const& dir) -> std::expected<void, std::string> {
-            std::error_code ec;
-            std::filesystem::create_directories(dir, ec);
-            if (ec) return std::unexpected("cannot create provider directory: " + ec.message());
-#if !defined(_WIN32)
-            int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-            if (dfd < 0) return std::unexpected("cannot open provider directory safely: " + dir.string());
-            struct stat st{};
-            bool ok = (::fstat(dfd, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == ::geteuid() && ::fchmod(dfd, 0700) == 0);
-            ::close(dfd);
-            if (!ok) return std::unexpected("unsafe provider directory ownership or permissions: " + dir.string());
-#else
-            std::filesystem::permissions(dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace, ec);
-#endif
-            return {};
+            return platform::ensure_private_directory(dir);
         }
 
         auto write_file_0600(std::filesystem::path const& path, std::string_view data) -> std::expected<void, std::string> {
-#if !defined(_WIN32)
-            static std::atomic<std::uint64_t> seq{0};
-            auto parent = path.parent_path();
-            auto base = path.filename().string();
-            if (parent.empty() || base.empty()) return std::unexpected("invalid file path: " + path.string());
-            int dfd = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-            if (dfd < 0) return std::unexpected("cannot open parent directory: " + parent.string());
-            struct DirFd { int fd; ~DirFd() { if (fd >= 0) ::close(fd); } } d{dfd};
-            struct stat dst{};
-            if (::fstat(dfd, &dst) != 0 || !S_ISDIR(dst.st_mode) || dst.st_uid != ::geteuid())
-                return std::unexpected("unsafe parent directory: " + parent.string());
-            auto tmp = std::format(".{}.tmp.{}.{}", base, ::getpid(), seq.fetch_add(1, std::memory_order_relaxed));
-            int fd = ::openat(dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-            if (fd < 0) return std::unexpected("cannot create file: " + path.string());
-            auto drop = [&] { ::close(fd); (void)::unlinkat(dfd, tmp.c_str(), 0); };
-            if (::fchmod(fd, 0600) != 0) { drop(); return std::unexpected("cannot chmod file: " + path.string()); }
-            for (std::size_t off = 0; off < data.size();) {
-                auto n = ::write(fd, data.data() + off, data.size() - off);
-                if (n < 0) { if (errno == EINTR) continue; drop(); return std::unexpected("failed writing file: " + path.string()); }
-                off += static_cast<std::size_t>(n);
-            }
-            if (::close(fd) != 0 || ::renameat(dfd, tmp.c_str(), dfd, base.c_str()) != 0) {
-                (void)::unlinkat(dfd, tmp.c_str(), 0);
-                return std::unexpected("failed installing file: " + path.string());
-            }
-            return {};
-#else
-            std::ofstream out(path, std::ios::out | std::ios::binary | std::ios::trunc);
-            if (!out) return std::unexpected("cannot write file: " + path.string());
-            out.write(data.data(), static_cast<std::streamsize>(data.size()));
-            out.close();
-            if (!out) return std::unexpected("failed flushing file: " + path.string());
-            std::error_code ec;
-            std::filesystem::permissions(path,
-                std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-                std::filesystem::perm_options::replace, ec);
-            return {};
-#endif
+            return platform::write_private_file_atomic(path, data, false, true);
         }
 
         auto base_directory_for(std::string_view config_path) -> std::filesystem::path {

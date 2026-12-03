@@ -12,6 +12,7 @@ module;
 module relay;
 import std;
 import containers.flat_hash_map;
+import containers.flat_hash_set;
 import proxy.v4;
 import config;
 import crypto;
@@ -414,7 +415,7 @@ namespace relay {
             std::mutex mutex;
             containers::FlatHashMap<io::io_context*, std::shared_ptr<OpenVpnHost>> hosts;
             std::vector<std::pair<io::io_context*, std::shared_ptr<OpenVpnHost>>> retired;
-            std::set<io::io_context*> stopped_contexts;
+            containers::FlatHashSet<io::io_context*> stopped_contexts;
 
             OpenVpnProfile(config::OpenVpnClientEndpoint c, ovpn_detail::LoadedClientSecrets sec)
                 : cfg(std::move(c)), tls(std::move(sec.tls)), password(std::move(sec.password)),

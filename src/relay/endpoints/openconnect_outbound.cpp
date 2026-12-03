@@ -13,6 +13,7 @@ module;
 module relay;
 import std;
 import containers.flat_hash_map;
+import containers.flat_hash_set;
 import proxy.v4;
 import config;
 import crypto;
@@ -436,7 +437,7 @@ namespace relay {
             std::mutex mutex;
             containers::FlatHashMap<io::io_context*, std::shared_ptr<Host>> hosts;
             std::vector<std::pair<io::io_context*, std::shared_ptr<Host>>> retired;
-            std::set<io::io_context*> stopped_contexts;
+            containers::FlatHashSet<io::io_context*> stopped_contexts;
 
             ~OpenConnectProfile() {
                 auto wipe = [](std::string& s) { if (!s.empty()) crypto::cleanse(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(s.data()), s.size())); };

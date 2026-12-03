@@ -1,6 +1,7 @@
 export module config.kdl_common;
 import std;
 import glaze;
+import platform.platform_defaults;
 
 export namespace config::kdl {
     namespace g = ::glaze;
@@ -75,11 +76,7 @@ export namespace config::kdl {
         return !path.empty() && path.find('\0') == path.npos && path.front() == '/';
     }
     inline auto absolute_path(std::string_view path) noexcept -> bool {
-#if defined(_WIN32)
-        return is_windows_absolute_path(path);
-#else
-        return is_posix_absolute_path(path);
-#endif
+        return platform::kIsWindows ? is_windows_absolute_path(path) : is_posix_absolute_path(path);
     }
     inline auto endpoint_name(std::string_view name) -> bool {
         return !name.empty() && name.size() <= 253 && std::all_of(name.begin(), name.end(),

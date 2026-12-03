@@ -1,5 +1,7 @@
 module tailscale.packet_filter;
 import std;
+import containers.flat_hash_map;
+import containers.flat_hash_set;
 import containers.inplace_vector;
 import glaze;
 import corosio;
@@ -32,7 +34,7 @@ namespace tailscale::packet_filter {
             auto trimmed=trim(json);if(trimmed.size()<2 || trimmed.front()!='{' || trimmed.back()!='}')return fail(Error::schema);
             if(!read(fields,json))return fail(Error::json);
             if(fields.size()>max_fields)return fail(Error::limit);
-            std::unordered_set<std::string_view> seen;
+            containers::FlatHashSet<std::string_view, containers::FlatStringHash, std::equal_to<>> seen;
             seen.reserve(fields.size());
             for(auto const& [k,v]:fields) {
                 (void)v;

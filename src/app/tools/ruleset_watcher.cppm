@@ -3,9 +3,6 @@ module;
 #if defined(__linux__)
 #include <poll.h>
 #include <sys/inotify.h>
-#endif
-#if !defined(_WIN32)
-#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -15,43 +12,23 @@ import cli.route_files;
 import config;
 import logging;
 import logging.cli;
+import platform.os_fs;
 
 export namespace cli::run_detail {
     struct RulesetFileStamp {
         bool exists = false;
         std::uint64_t size = 0;
-        std::int64_t mtime_ns = 0;
+        std::int64_t mtime_sec = 0;
+        std::int64_t mtime_nsec = 0;
         std::uint64_t dev = 0;
         std::uint64_t ino = 0;
         auto operator==(RulesetFileStamp const&) const -> bool = default;
     };
 
     [[nodiscard]] inline auto stat_ruleset_file(std::string const& path) noexcept -> RulesetFileStamp {
-        RulesetFileStamp out{};
-#if !defined(_WIN32)
-        struct ::stat st{};
-        if (::stat(path.c_str(), &st) != 0) return out;
-        out.exists = true;
-        out.size = static_cast<std::uint64_t>(st.st_size);
-        out.dev = static_cast<std::uint64_t>(st.st_dev);
-        out.ino = static_cast<std::uint64_t>(st.st_ino);
-#if defined(__APPLE__)
-        out.mtime_ns = static_cast<std::int64_t>(st.st_mtimespec.tv_sec) * 1000000000LL + st.st_mtimespec.tv_nsec;
-#else
-        out.mtime_ns = static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1000000000LL + st.st_mtim.tv_nsec;
-#endif
-#else
-        std::error_code ec;
-        auto sz = std::filesystem::file_size(path, ec);
-        if (ec) return out;
-        auto mt = std::filesystem::last_write_time(path, ec);
-        if (ec) return out;
-        out.exists = true;
-        out.size = static_cast<std::uint64_t>(sz);
-        out.mtime_ns = static_cast<std::int64_t>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(mt.time_since_epoch()).count());
-#endif
-        return out;
+        auto st = platform::stat_file(path, true);
+        if (!st.exists) return {};
+        return {true, st.size, st.mtime_sec, st.mtime_nsec, st.dev, st.ino};
     }
 
     [[nodiscard]] inline auto resolve_local_ruleset_path(std::string_view config_path, std::string_view path)

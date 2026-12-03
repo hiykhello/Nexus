@@ -1,9 +1,7 @@
 // Adapts the CLI runtimes to the shared proxy host lifecycle.
-module;
-#include <csignal>
-
 export module cli.proxy_host;
 import std;
+import platform.os_fs;
 import cli.dns_message_runtime;
 import cli.dns_transports;
 import cli.endpoint_system_tun;
@@ -30,9 +28,7 @@ export namespace cli::run_detail {
     }
 
     inline auto configure_splice(auto& listeners, std::size_t maximum) -> bool {
-#if defined(SIGPIPE) && !defined(_WIN32)
-        if (std::signal(SIGPIPE, SIG_IGN) == SIG_ERR) return false;
-#endif
+        if (!platform::ignore_sigpipe()) return false;
         return std::ranges::all_of(listeners, [maximum](auto& listener) {
             return listener.server->set_tcp_splice_pipes(maximum);
         });

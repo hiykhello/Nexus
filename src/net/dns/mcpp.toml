@@ -31,7 +31,7 @@ fakeip = { defines = ["NEXUS_DNS_FAKEIP"], sources = [
 # requesting either hook must supply its matching external function.
 test-dns-lifetime = { defines = ["NEXUS_TEST_DNS_RECEIVE"] }
 test-fakeip = { defines = ["NEXUS_TEST_FAKEIP"] }
-dhcp = { sources = ["dhcp_upstream.cppm", "dhcp_upstream.cpp"] }
+dhcp = { sources = ["dhcp_upstream.cppm", "dhcp_upstream.cpp", "dhcp_upstream_posix.cpp", "dhcp_upstream_windows.cpp"] }
 mdns = { sources = ["mdns.cppm", "mdns.cpp"] }
 
 [build]
@@ -47,5 +47,8 @@ sources = ["local_config_io_posix.cpp"]
 [target.'cfg(any(os = "macos", os = "ios"))'.build]
 sources = ["local_config_io_darwin.cpp"]
 
+[target.'cfg(not(os = "windows"))'.build]
+sources = ["!dhcp_upstream_windows.cpp"]
+
 [target.'cfg(os = "windows")'.build]
-sources = ["local_config_io_windows.cpp"]
+sources = ["local_config_io_windows.cpp", "!dhcp_upstream_posix.cpp"]

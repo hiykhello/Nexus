@@ -1,15 +1,8 @@
 // CLI subcommands: `nexus workspace {compose|refresh-subscription|export-share|import-share|seal-sync|open-sync}`.
-#if !defined(_WIN32)
-#include <cerrno>
-#include <cstdio>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
 import std;
 import cli.route_files;
 import crypto;
+import platform.os_fs;
 import provider.workspace_compose;
 import rulefile;
 
@@ -38,46 +31,7 @@ namespace {
     }
 
     auto write_file_atomic(std::filesystem::path const& target, std::string_view content) -> std::expected<void, std::string> {
-        std::error_code ec;
-        auto parent = target.has_parent_path() ? target.parent_path() : std::filesystem::current_path(ec);
-        if (ec) return std::unexpected("cannot resolve output directory: " + ec.message());
-        std::filesystem::create_directories(parent, ec);
-        if (ec) return std::unexpected("cannot create output directory: " + ec.message());
-#if !defined(_WIN32)
-        auto canon_parent = std::filesystem::weakly_canonical(parent, ec);
-        if (ec) return std::unexpected("cannot canonicalize output directory: " + ec.message());
-        int dfd = ::open(canon_parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-        if (dfd < 0) return std::unexpected("cannot open output directory safely: " + canon_parent.string());
-        struct DirFd { int fd; ~DirFd() { if (fd >= 0) ::close(fd); } } d{dfd};
-        struct stat st{};
-        if (::fstat(dfd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid())
-            return std::unexpected("output directory ownership check failed: " + canon_parent.string());
-        auto base = target.filename().string();
-        if (base.empty() || base == "." || base == "..") return std::unexpected("invalid output filename");
-        static std::atomic<std::uint64_t> seq{0};
-        auto tmp = std::format(".{}.tmp.{}.{}", base, ::getpid(), seq.fetch_add(1, std::memory_order_relaxed));
-        int fd = ::openat(dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (fd < 0) return std::unexpected("cannot create output file: " + target.string());
-        auto drop = [&] { ::close(fd); (void)::unlinkat(dfd, tmp.c_str(), 0); };
-        if (::fchmod(fd, 0600) != 0) { drop(); return std::unexpected("cannot chmod output file: " + target.string()); }
-        for (std::size_t off = 0; off < content.size();) {
-            auto n = ::write(fd, content.data() + off, content.size() - off);
-            if (n <= 0) { if (n < 0 && errno == EINTR) continue; drop(); return std::unexpected("write failed: " + target.string()); }
-            off += static_cast<std::size_t>(n);
-        }
-        if (::close(fd) != 0 || ::renameat(dfd, tmp.c_str(), dfd, base.c_str()) != 0) {
-            (void)::unlinkat(dfd, tmp.c_str(), 0);
-            return std::unexpected("cannot replace output file: " + target.string());
-        }
-        return {};
-#else
-        std::ofstream out(target, std::ios::out | std::ios::binary | std::ios::trunc);
-        if (!out) return std::unexpected("cannot write " + target.string());
-        out.write(content.data(), static_cast<std::streamsize>(content.size()));
-        out.close();
-        if (!out) return std::unexpected("write failed for " + target.string());
-        return {};
-#endif
+        return platform::write_private_file_atomic(target, content, true, false);
     }
 
     auto read_passphrase(std::string const& file, std::string const& env_var) -> std::expected<std::string, std::string> {

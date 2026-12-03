@@ -236,6 +236,7 @@ sources = [
 [target.'cfg(not(os = "windows"))'.build]
 sources = [
     "net/socket/udp_socket_posix.cpp", "net/socket/tcp_connect_posix.cpp",
+    "!net/tls/certificate_trust_os_windows.cpp",
     "!net/socket/datagram_driver_windows.cpp",
     "!base/memory/watchdog_windows.cpp",
     "!protocols/service/ntp/sntp_windows.cpp",
@@ -247,6 +248,7 @@ sources = [
 [target.'cfg(os = "windows")'.build]
 sources = [
     "net/socket/udp_socket_windows.cpp", "net/socket/tcp_connect_windows.cpp",
+    "!net/tls/certificate_trust_os_posix.cpp",
     "!net/socket/datagram_driver_posix.cpp",
     "!base/memory/watchdog_posix.cpp",
     "!protocols/service/ntp/sntp_posix.cpp",

@@ -1,18 +1,9 @@
-module;
-#if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <sys/socket.h>
-#endif
-
 export module tls.outbound_fragment;
 import std;
 import crypto;
 import capy;
 import corosio;
+import platform.os_socket;
 
 export namespace tls {
     struct OutboundFragmentOptions {
@@ -82,18 +73,7 @@ export namespace tls {
         template<class Socket>
         auto enable_tcp_nodelay(Socket& socket) noexcept -> void {
             if constexpr (requires(Socket& s) { s.native_handle(); }) {
-                auto fd = socket.native_handle();
-#if defined(_WIN32)
-                if (fd != INVALID_SOCKET) {
-                    BOOL one = TRUE;
-                    ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<char const*>(&one), sizeof(one));
-                }
-#else
-                if (fd >= 0) {
-                    int one = 1;
-                    ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-                }
-#endif
+                platform::enable_tcp_nodelay(platform::to_socket_handle(socket.native_handle()));
             }
         }
 

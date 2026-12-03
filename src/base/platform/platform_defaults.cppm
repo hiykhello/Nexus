@@ -78,6 +78,16 @@ export namespace platform {
         return ipv6 ? ifindex : host_to_net32(ifindex);
     }
 
+    [[nodiscard]] constexpr auto is_windows_host() noexcept -> bool {
+#if defined(_WIN32)
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    inline constexpr bool kIsWindows = is_windows_host();
+
     [[nodiscard]] constexpr auto host_os_name() noexcept -> std::string_view {
 #if defined(_WIN32)
         return "windows";

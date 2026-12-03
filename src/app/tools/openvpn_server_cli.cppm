@@ -1,6 +1,7 @@
 // Feature-selected CLI runtime host for top-level EndpointKind::openvpn_server endpoints.
 export module cli.openvpn_server;
 import std;
+import containers.flat_hash_map;
 import config;
 import functional;
 import logging.cli;
@@ -72,8 +73,8 @@ export namespace cli::openvpn_server_detail {
     struct PeerSourceGuard {
         std::mutex mu;
         std::vector<ServerPoolPrefix> pools;
-        std::unordered_map<std::uint32_t, std::array<std::uint8_t, 4>> peer_v4;
-        std::unordered_map<std::uint32_t, std::array<std::uint8_t, 16>> peer_v6;
+        containers::FlatHashMap<std::uint32_t, std::array<std::uint8_t, 4>> peer_v4;
+        containers::FlatHashMap<std::uint32_t, std::array<std::uint8_t, 16>> peer_v6;
 
         explicit PeerSourceGuard(std::vector<ServerPoolPrefix> p) : pools(std::move(p)) {}
 

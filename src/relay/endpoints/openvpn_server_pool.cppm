@@ -1,6 +1,9 @@
 // OpenVPN server IPv4/IPv6 lease pool, constant-time user store, and shared config.
 export module relay.endpoints.openvpn_server_pool;
 import std;
+import containers.flat_hash_map;
+import containers.flat_hash_set;
+import containers.swiss_group;
 import config.endpoint_types;
 import crypto;
 import platform.ip_address;
@@ -87,22 +90,29 @@ export namespace relay::endpoints::ovpn_srv_detail {
     }
 
     class IpLeasePool {
+        struct Ip16Hash {
+            using is_avalanching = void;
+            [[nodiscard]] auto operator()(std::array<std::uint8_t, 16> const& a) const noexcept -> std::size_t {
+                return static_cast<std::size_t>(containers::fast_hash_bytes(
+                    std::span<std::uint8_t const>{a.data(), a.size()}));
+            }
+        };
         mutable std::unique_ptr<std::mutex> mutex_ = std::make_unique<std::mutex>();
         bool has_v4_ = false;
         std::uint32_t v4_net_ = 0, v4_mask_ = 0, v4_bcast_ = 0, v4_gw_ = 0;
-        std::set<std::uint32_t> leased_v4_;
-        std::map<std::uint32_t, std::uint32_t> v4_to_peer_;
+        containers::FlatHashSet<std::uint32_t> leased_v4_;
+        containers::FlatHashMap<std::uint32_t, std::uint32_t> v4_to_peer_;
 
         bool has_v6_ = false;
         std::array<std::uint8_t, 16> v6_net_{};
         std::array<std::uint8_t, 16> v6_gw_{};
         std::uint8_t v6_prefix_ = 64;
-        std::set<std::uint32_t> leased_v6_ids_;
-        std::map<std::array<std::uint8_t, 16>, std::uint32_t> v6_to_peer_;
+        containers::FlatHashSet<std::uint32_t> leased_v6_ids_;
+        containers::FlatHashMap<std::array<std::uint8_t, 16>, std::uint32_t, Ip16Hash> v6_to_peer_;
 
         std::uint32_t max_clients_ = 256;
         std::uint32_t next_peer_id_ = 1;
-        std::set<std::uint32_t> active_peers_;
+        containers::FlatHashSet<std::uint32_t> active_peers_;
 
     public:
         [[nodiscard]] auto init(std::span<std::string const> cidrs, std::uint32_t max_clients)

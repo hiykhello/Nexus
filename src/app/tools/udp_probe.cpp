@@ -1,101 +1,12 @@
 // UDP protocol probe suite (NTP / DNS / STUN) over direct UDP or RFC 1928 SOCKS5 UDP ASSOCIATE.
-module;
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#ifdef _MSC_VER
-#pragma comment(lib, "ws2_32.lib")
-#endif
-#else
-#include <arpa/inet.h>
-#include <cerrno>
-#include <fcntl.h>
-#include <netdb.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
-#endif
-
 module cli.gen_tools;
 import std;
 import crypto;
 import platform.ip_address;
-import platform.unique_fd;
+import platform.os_socket;
 
 namespace cli {
     namespace {
-#ifdef _WIN32
-        using SockFd = SOCKET;
-        constexpr SockFd kInvalidSock = INVALID_SOCKET;
-        auto close_sock(SockFd fd) noexcept -> void { if (fd != INVALID_SOCKET) ::closesocket(fd); }
-        auto ensure_wsa() noexcept -> void {
-            static bool ok = []() noexcept { WSADATA d{}; return ::WSAStartup(MAKEWORD(2, 2), &d) == 0; }();
-            (void)ok;
-        }
-        struct SockGuard {
-            SockFd fd = kInvalidSock;
-            explicit SockGuard(SockFd f = kInvalidSock) noexcept : fd(f) {}
-            ~SockGuard() { close_sock(fd); }
-            SockGuard(SockGuard const&) = delete;
-            auto operator=(SockGuard const&) -> SockGuard& = delete;
-            SockGuard(SockGuard&& o) noexcept : fd(std::exchange(o.fd, kInvalidSock)) {}
-            auto operator=(SockGuard&& o) noexcept -> SockGuard& {
-                if (this != &o) { close_sock(fd); fd = std::exchange(o.fd, kInvalidSock); }
-                return *this;
-            }
-            [[nodiscard]] auto get() const noexcept -> SockFd { return fd; }
-        };
-        auto wait_sock(SockFd fd, bool for_write, std::uint32_t ms) -> bool {
-            fd_set fds, efds;
-            FD_ZERO(&fds); FD_SET(fd, &fds);
-            FD_ZERO(&efds); FD_SET(fd, &efds);
-            timeval tv{static_cast<long>(ms / 1000u), static_cast<long>((ms % 1000u) * 1000u)};
-            return ::select(0, for_write ? nullptr : &fds, for_write ? &fds : nullptr, &efds, &tv) > 0 && !FD_ISSET(fd, &efds);
-        }
-        auto set_nonblock(SockFd fd, bool nb) -> void { u_long v = nb ? 1 : 0; ::ioctlsocket(fd, FIONBIO, &v); }
-        auto is_connect_pending() noexcept -> bool { return ::WSAGetLastError() == WSAEWOULDBLOCK; }
-        auto is_retry_io() noexcept -> bool { auto e = ::WSAGetLastError(); return e == WSAEWOULDBLOCK || e == WSAEINTR; }
-        constexpr int kSendFlags = 0;
-#else
-        using SockFd = int;
-        constexpr SockFd kInvalidSock = -1;
-        struct SockGuard {
-            platform::UniqueFd inner;
-            explicit SockGuard(int raw = -1) noexcept : inner(raw) {}
-            [[nodiscard]] auto get() const noexcept -> int { return inner.get(); }
-        };
-        auto wait_sock(SockFd fd, bool for_write, std::uint32_t ms) -> bool {
-            auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
-            short ev = static_cast<short>(for_write ? POLLOUT : POLLIN);
-            while (true) {
-                auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(end - std::chrono::steady_clock::now()).count();
-                if (rem < 0) rem = 0;
-                pollfd pfd{fd, ev, 0};
-                int rc = ::poll(&pfd, 1, static_cast<int>(rem));
-                if (rc < 0 && errno == EINTR) continue;
-                return rc > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) == 0 && (pfd.revents & ev) != 0;
-            }
-        }
-        auto set_nonblock(SockFd fd, bool nb) -> void {
-            int f = ::fcntl(fd, F_GETFL, 0);
-            if (f >= 0) (void)::fcntl(fd, F_SETFL, nb ? (f | O_NONBLOCK) : (f & ~O_NONBLOCK));
-        }
-        auto is_connect_pending() noexcept -> bool { return errno == EINPROGRESS; }
-        auto is_retry_io() noexcept -> bool { return errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK; }
-#ifdef MSG_NOSIGNAL
-        constexpr int kSendFlags = MSG_NOSIGNAL;
-#else
-        constexpr int kSendFlags = 0;
-#endif
-#endif
-        struct AddrInfoGuard {
-            addrinfo* ptr = nullptr;
-            ~AddrInfoGuard() { if (ptr) ::freeaddrinfo(ptr); }
-        };
 
         auto json_escape(std::string_view s) -> std::string {
             std::string out = "\"";
@@ -134,59 +45,6 @@ namespace cli {
             std::string out(s);
             for (char& c : out) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
             return out;
-        }
-
-        auto tcp_connect_timed(std::string_view host, std::uint16_t port, std::uint32_t timeout_ms,
-                               sockaddr_storage& connected_addr) -> std::expected<SockGuard, std::string> {
-            addrinfo hints{};
-            hints.ai_socktype = SOCK_STREAM;
-            AddrInfoGuard res{};
-            std::string h(host), p = std::to_string(port);
-            if (::getaddrinfo(h.c_str(), p.c_str(), &hints, &res.ptr) != 0 || !res.ptr)
-                return std::unexpected("failed to resolve SOCKS5 proxy host");
-            for (auto* ai = res.ptr; ai != nullptr; ai = ai->ai_next) {
-                SockGuard sock{::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol)};
-                if (sock.get() == kInvalidSock) continue;
-                set_nonblock(sock.get(), true);
-                int rc = ::connect(sock.get(), ai->ai_addr, static_cast<int>(ai->ai_addrlen));
-                if (rc != 0 && !is_connect_pending()) continue;
-                if (rc != 0) {
-                    if (!wait_sock(sock.get(), true, timeout_ms)) continue;
-                    int so_err = 0;
-                    socklen_t slen = sizeof(so_err);
-                    if (::getsockopt(sock.get(), SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so_err), &slen) != 0 || so_err != 0)
-                        continue;
-                }
-                std::memcpy(&connected_addr, ai->ai_addr, ai->ai_addrlen);
-                return sock;
-            }
-            return std::unexpected("SOCKS5 TCP connect failed or timed out");
-        }
-
-        auto tcp_write_all(SockFd fd, std::span<std::uint8_t const> buf, std::uint32_t timeout_ms) -> bool {
-            auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-            for (std::size_t off = 0; off < buf.size();) {
-                auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-                if (rem <= 0 || !wait_sock(fd, true, static_cast<std::uint32_t>(rem))) return false;
-                auto n = ::send(fd, reinterpret_cast<char const*>(buf.data() + off), static_cast<int>(buf.size() - off), kSendFlags);
-                if (n < 0 && is_retry_io()) continue;
-                if (n <= 0) return false;
-                off += static_cast<std::size_t>(n);
-            }
-            return true;
-        }
-
-        auto tcp_read_exact(SockFd fd, std::span<std::uint8_t> buf, std::uint32_t timeout_ms) -> bool {
-            auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-            for (std::size_t off = 0; off < buf.size();) {
-                auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-                if (rem <= 0 || !wait_sock(fd, false, static_cast<std::uint32_t>(rem))) return false;
-                auto n = ::recv(fd, reinterpret_cast<char*>(buf.data() + off), static_cast<int>(buf.size() - off), 0);
-                if (n < 0 && is_retry_io()) continue;
-                if (n <= 0) return false;
-                off += static_cast<std::size_t>(n);
-            }
-            return true;
         }
 
         auto build_socks5_udp_packet(std::string_view host, std::uint16_t port,
@@ -265,22 +123,16 @@ namespace cli {
                     if (fam == 0x01 && len >= 8u) {
                         std::array<std::uint8_t, 4> a{pkt[off + 4], pkt[off + 5], pkt[off + 6], pkt[off + 7]};
                         if (xored) { a[0] ^= 0x21; a[1] ^= 0x12; a[2] ^= 0xa4; a[3] ^= 0x42; }
-                        char buf[INET_ADDRSTRLEN]{};
-                        if (::inet_ntop(AF_INET, a.data(), buf, sizeof(buf))) {
-                            auto s = std::format("{}:{}", buf, port);
-                            if (xored) return s;
-                            fallback = std::move(s);
-                        }
+                        auto s = std::format("{}:{}", platform::format_ipv4(a), port);
+                        if (xored) return s;
+                        fallback = std::move(s);
                     } else if (fam == 0x02 && len >= 20u) {
                         std::array<std::uint8_t, 16> a{};
                         std::copy_n(pkt.begin() + static_cast<std::ptrdiff_t>(off + 4u), 16, a.begin());
                         if (xored) for (std::size_t i = 0; i < 16u; ++i) a[i] ^= pkt[4u + i];
-                        char buf[INET6_ADDRSTRLEN]{};
-                        if (::inet_ntop(AF_INET6, a.data(), buf, sizeof(buf))) {
-                            auto s = std::format("[{}]:{}", buf, port);
-                            if (xored) return s;
-                            fallback = std::move(s);
-                        }
+                        auto s = std::format("[{}]:{}", platform::format_ipv6(a), port);
+                        if (xored) return s;
+                        fallback = std::move(s);
                     }
                 }
                 off += (len + 3u) & ~3u;
@@ -316,16 +168,10 @@ namespace cli {
             return std::nullopt;
         }
 
-        auto resolve_udp_endpoint(std::string_view host, std::uint16_t port,
-                                  sockaddr_storage& out_addr, socklen_t& out_len) -> bool {
-            addrinfo hints{};
-            hints.ai_socktype = SOCK_DGRAM;
-            AddrInfoGuard res{};
-            std::string h(host), p = std::to_string(port);
-            if (::getaddrinfo(h.c_str(), p.c_str(), &hints, &res.ptr) != 0 || !res.ptr) return false;
-            std::memcpy(&out_addr, res.ptr->ai_addr, res.ptr->ai_addrlen);
-            out_len = static_cast<socklen_t>(res.ptr->ai_addrlen);
-            return true;
+        auto resolve_udp_endpoint(std::string_view host, std::uint16_t port) -> std::optional<platform::SocketPeer> {
+            auto eps = platform::resolve_socket_endpoints(host, port, true);
+            if (eps.empty()) return std::nullopt;
+            return eps.front();
         }
     }
 
@@ -333,9 +179,6 @@ namespace cli {
         UdpProbeResult res{};
         res.kind = lower_ascii(opts.kind);
         res.via_socks5 = !opts.socks5_proxy.empty();
-#ifdef _WIN32
-        ensure_wsa();
-#endif
         if (res.kind != "ntp" && res.kind != "dns" && res.kind != "stun") { res.error = "unsupported --kind (expected ntp, dns, or stun)"; return res; }
         std::string target_spec = opts.target;
         if (target_spec.empty()) target_spec = (res.kind == "ntp") ? "time.cloudflare.com:123" : (res.kind == "dns" ? "1.1.1.1:53" : "stun.cloudflare.com:3478");
@@ -344,61 +187,66 @@ namespace cli {
         std::uint32_t timeout_ms = std::clamp<std::uint32_t>(opts.timeout_ms ? opts.timeout_ms : 3000u, 100u, 30000u);
         std::uint32_t attempts = std::clamp<std::uint32_t>(opts.attempts ? opts.attempts : 2u, 1u, 10u);
 
-        SockGuard ctrl_sock{};
-        sockaddr_storage send_addr{};
-        socklen_t send_len = 0;
+        platform::OwnedSocket ctrl_sock{};
+        platform::SocketPeer send_peer{};
 
         if (res.via_socks5) {
             auto proxy_hp = platform::split_host_port(opts.socks5_proxy, true);
             if (!proxy_hp) { res.error = "invalid --socks5 host:port"; return res; }
-            sockaddr_storage proxy_addr{};
-            auto conn = tcp_connect_timed(proxy_hp->host, proxy_hp->port, timeout_ms, proxy_addr);
-            if (!conn) { res.error = conn.error(); return res; }
+            platform::SocketPeer proxy_peer{};
+            auto conn = platform::tcp_connect_timed(proxy_hp->host, proxy_hp->port, timeout_ms, &proxy_peer);
+            if (!conn) { res.error = "SOCKS5 TCP connect failed or timed out"; return res; }
             ctrl_sock = std::move(*conn);
 
             std::array<std::uint8_t, 3> hello{0x05, 0x01, 0x00};
             std::array<std::uint8_t, 2> hrep{};
-            if (!tcp_write_all(ctrl_sock.get(), hello, timeout_ms) || !tcp_read_exact(ctrl_sock.get(), hrep, timeout_ms) || hrep[0] != 0x05 || hrep[1] != 0x00) {
+            if (!platform::tcp_write_all_timed(ctrl_sock.get(), hello, timeout_ms) ||
+                !platform::tcp_read_exact_timed(ctrl_sock.get(), hrep, timeout_ms) ||
+                hrep[0] != 0x05 || hrep[1] != 0x00) {
                 res.error = "SOCKS5 greeting failed"; return res;
             }
             std::array<std::uint8_t, 10> assoc{0x05, 0x03, 0x00, 0x01, 0, 0, 0, 0, 0, 0};
             std::array<std::uint8_t, 4> rep_hdr{};
-            if (!tcp_write_all(ctrl_sock.get(), assoc, timeout_ms) || !tcp_read_exact(ctrl_sock.get(), rep_hdr, timeout_ms) || rep_hdr[0] != 0x05 || rep_hdr[1] != 0x00) {
+            if (!platform::tcp_write_all_timed(ctrl_sock.get(), assoc, timeout_ms) ||
+                !platform::tcp_read_exact_timed(ctrl_sock.get(), rep_hdr, timeout_ms) ||
+                rep_hdr[0] != 0x05 || rep_hdr[1] != 0x00) {
                 res.error = "SOCKS5 UDP ASSOCIATE rejected"; return res;
             }
             if (rep_hdr[3] == 0x01) {
                 std::array<std::uint8_t, 6> bnd{};
-                if (!tcp_read_exact(ctrl_sock.get(), bnd, timeout_ms)) { res.error = "SOCKS5 truncated reply"; return res; }
-                sockaddr_in sin{}; sin.sin_family = AF_INET;
-                std::memcpy(&sin.sin_addr, bnd.data(), 4);
-                sin.sin_port = htons(static_cast<std::uint16_t>((bnd[4] << 8) | bnd[5]));
-                if (sin.sin_addr.s_addr == 0 && proxy_addr.ss_family == AF_INET) sin.sin_addr = reinterpret_cast<sockaddr_in const*>(&proxy_addr)->sin_addr;
-                std::memcpy(&send_addr, &sin, sizeof(sin)); send_len = sizeof(sin);
+                if (!platform::tcp_read_exact_timed(ctrl_sock.get(), bnd, timeout_ms)) { res.error = "SOCKS5 truncated reply"; return res; }
+                send_peer.family = 4;
+                std::memcpy(send_peer.address.data(), bnd.data(), 4);
+                send_peer.port = static_cast<std::uint16_t>((bnd[4] << 8) | bnd[5]);
+                if (std::ranges::all_of(std::span(bnd).first<4>(), [](auto b) { return b == 0; }) && proxy_peer.family == 4)
+                    std::memcpy(send_peer.address.data(), proxy_peer.address.data(), 4);
             } else if (rep_hdr[3] == 0x04) {
                 std::array<std::uint8_t, 18> bnd{};
-                if (!tcp_read_exact(ctrl_sock.get(), bnd, timeout_ms)) { res.error = "SOCKS5 truncated reply"; return res; }
-                sockaddr_in6 sin6{}; sin6.sin6_family = AF_INET6;
-                std::memcpy(&sin6.sin6_addr, bnd.data(), 16);
-                sin6.sin6_port = htons(static_cast<std::uint16_t>((bnd[16] << 8) | bnd[17]));
-                if (std::ranges::all_of(std::span(bnd).first<16>(), [](auto b) { return b == 0; }) && proxy_addr.ss_family == AF_INET6)
-                    sin6.sin6_addr = reinterpret_cast<sockaddr_in6 const*>(&proxy_addr)->sin6_addr;
-                std::memcpy(&send_addr, &sin6, sizeof(sin6)); send_len = sizeof(sin6);
+                if (!platform::tcp_read_exact_timed(ctrl_sock.get(), bnd, timeout_ms)) { res.error = "SOCKS5 truncated reply"; return res; }
+                send_peer.family = 6;
+                std::memcpy(send_peer.address.data(), bnd.data(), 16);
+                send_peer.port = static_cast<std::uint16_t>((bnd[16] << 8) | bnd[17]);
+                if (std::ranges::all_of(std::span(bnd).first<16>(), [](auto b) { return b == 0; }) && proxy_peer.family == 6)
+                    std::memcpy(send_peer.address.data(), proxy_peer.address.data(), 16);
             } else if (rep_hdr[3] == 0x03) {
                 std::array<std::uint8_t, 1> dlen{};
-                if (!tcp_read_exact(ctrl_sock.get(), dlen, timeout_ms)) { res.error = "SOCKS5 truncated reply"; return res; }
+                if (!platform::tcp_read_exact_timed(ctrl_sock.get(), dlen, timeout_ms)) { res.error = "SOCKS5 truncated reply"; return res; }
                 std::vector<std::uint8_t> dbuf(dlen[0] + 2u);
-                if (!tcp_read_exact(ctrl_sock.get(), dbuf, timeout_ms)) { res.error = "SOCKS5 truncated reply"; return res; }
+                if (!platform::tcp_read_exact_timed(ctrl_sock.get(), dbuf, timeout_ms)) { res.error = "SOCKS5 truncated reply"; return res; }
                 std::string bhost(reinterpret_cast<char const*>(dbuf.data()), dlen[0]);
                 std::uint16_t bport = static_cast<std::uint16_t>((dbuf[dlen[0]] << 8) | dbuf[dlen[0] + 1]);
-                if (!resolve_udp_endpoint(bhost, bport, send_addr, send_len)) { res.error = "failed to resolve SOCKS5 relay host"; return res; }
+                auto ep = resolve_udp_endpoint(bhost, bport);
+                if (!ep) { res.error = "failed to resolve SOCKS5 relay host"; return res; }
+                send_peer = *ep;
             } else { res.error = "SOCKS5 unknown BND.ATYP"; return res; }
-        } else if (!resolve_udp_endpoint(target_hp->host, target_hp->port, send_addr, send_len)) {
+        } else if (auto ep = resolve_udp_endpoint(target_hp->host, target_hp->port)) {
+            send_peer = *ep;
+        } else {
             res.error = "failed to resolve UDP probe target"; return res;
         }
 
-        SockGuard udp{::socket(send_addr.ss_family, SOCK_DGRAM, 0)};
-        if (udp.get() == kInvalidSock) { res.error = "UDP socket creation failed"; return res; }
-        set_nonblock(udp.get(), true);
+        auto udp = platform::open_udp_probe_socket(send_peer.family, true);
+        if (!udp) { res.error = "UDP socket creation failed"; return res; }
 
         for (std::uint32_t att = 1; att <= attempts; ++att) {
             res.attempts = att;
@@ -411,13 +259,12 @@ namespace cli {
             } else wire = req;
             auto t0 = std::chrono::steady_clock::now();
             auto deadline = t0 + std::chrono::milliseconds(timeout_ms);
-            if (::sendto(udp.get(), reinterpret_cast<char const*>(wire.data()), static_cast<int>(wire.size()), 0,
-                         reinterpret_cast<sockaddr const*>(&send_addr), send_len) < 0) { res.error = "UDP sendto failed"; continue; }
+            if (!platform::socket_sendto_peer(udp.get(), send_peer, wire)) { res.error = "UDP sendto failed"; continue; }
             std::array<std::uint8_t, 2048> rx{};
             while (true) {
                 auto rem = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-                if (rem <= 0 || !wait_sock(udp.get(), false, static_cast<std::uint32_t>(rem))) break;
-                auto n = ::recvfrom(udp.get(), reinterpret_cast<char*>(rx.data()), static_cast<int>(rx.size()), 0, nullptr, nullptr);
+                if (rem <= 0 || !platform::wait_socket_ready(udp.get(), false, static_cast<std::uint32_t>(rem))) break;
+                auto n = platform::socket_recvfrom_bytes(udp.get(), rx);
                 if (n <= 0) continue;
                 auto span = std::span<std::uint8_t const>(rx.data(), static_cast<std::size_t>(n));
                 if (res.via_socks5) { auto inner = unwrap_socks5_udp_packet(span); if (!inner) continue; span = *inner; }
