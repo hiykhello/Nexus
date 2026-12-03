@@ -112,7 +112,7 @@ namespace openvpn {
         return handshake_started_ && !soft_reset_in_progress_ && dc.needs_renegotiation(now_ms);
     }
 
-    auto ControlChannel::on_packet(ControlPacket const& pkt, std::uint64_t now_ms)
+    auto ControlChannel::on_packet(ControlPacket const& pkt, std::uint64_t now_ms, bool allow_new_soft_reset)
         -> std::expected<std::vector<std::uint8_t>, std::string> {
         (void)now_ms;
         if (pkt.session_id == 0) return std::unexpected("invalid zero OpenVPN session_id");
@@ -160,6 +160,8 @@ namespace openvpn {
             if (pkt.key_id == 0 || pkt.key_id > 7)
                 return std::unexpected("invalid OpenVPN soft-reset key_id");
             if (pkt.key_id != key_id_) {
+                if (!allow_new_soft_reset || soft_reset_in_progress_)
+                    return std::unexpected("OpenVPN soft-reset rejected in current phase");
                 if (key_id_ != 0) {
                     std::uint8_t const fwd = (pkt.key_id >= key_id_)
                         ? static_cast<std::uint8_t>(pkt.key_id - key_id_)

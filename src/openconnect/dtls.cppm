@@ -62,6 +62,10 @@ export namespace openconnect {
         std::array<std::uint8_t, 32> client_random_{};
         std::array<std::uint8_t, 32> server_random_{};
         std::vector<std::uint8_t> handshake_transcript_;
+        std::size_t client_hello_hs_len_ = 0;
+        std::vector<std::vector<std::uint8_t>> last_flight_;
+        std::vector<std::uint8_t> peer_finished_record_;
+        std::vector<std::uint8_t> server_verify_data_;
 
         std::vector<std::uint8_t> tx_key_, rx_key_;
         std::vector<std::uint8_t> tx_iv_, rx_iv_;
@@ -98,16 +102,22 @@ export namespace openconnect {
         [[nodiscard]] auto seal_tunnel_frame(CstpType type, std::span<std::uint8_t const> payload)
             -> std::expected<std::vector<std::uint8_t>, std::string>;
 
-        // Open and authenticate an incoming DTLS application datagram into a CstpFrame.
+        // Open and authenticate an incoming DTLS application datagram into one or more CstpFrames.
+        [[nodiscard]] auto open_tunnel_frames(std::span<std::uint8_t const> datagram)
+            -> std::expected<std::vector<CstpFrame>, std::string>;
         [[nodiscard]] auto open_tunnel_frame(std::span<std::uint8_t const> datagram)
             -> std::expected<CstpFrame, std::string>;
 
         auto reset() noexcept -> void;
+        auto clear_final_flight() noexcept -> void { last_flight_.clear(); peer_finished_record_.clear(); }
 
         [[nodiscard]] auto state() const noexcept -> DtlsState { return state_; }
         [[nodiscard]] auto established() const noexcept -> bool { return state_ == DtlsState::established; }
         [[nodiscard]] auto client_hello_acked() const noexcept -> bool {
-            return keys_ready_ || state_ == DtlsState::established;
+            return state_ == DtlsState::established;
+        }
+        [[nodiscard]] auto final_flight() const noexcept -> std::span<std::vector<std::uint8_t> const> {
+            return last_flight_;
         }
         [[nodiscard]] auto version() const noexcept -> DtlsVersion { return version_; }
         [[nodiscard]] auto cipher() const noexcept -> DtlsCipher { return cipher_; }
@@ -151,7 +161,7 @@ export namespace openconnect {
         [[nodiscard]] auto missed_dpd() const noexcept -> std::uint32_t { return missed_dpd_; }
     };
 
-    [[nodiscard]] auto parse_dtls_cipher_name(std::string_view name) noexcept -> DtlsCipher;
+    [[nodiscard]] auto parse_dtls_cipher_name(std::string_view name) noexcept -> std::optional<DtlsCipher>;
 }
 
 namespace openconnect::detail {
@@ -159,10 +169,12 @@ namespace openconnect::detail {
     auto append_supported_versions_sh(std::vector<std::uint8_t>& body, DtlsVersion version) -> void;
     [[nodiscard]] auto validate_client_hello_version(std::span<std::uint8_t const> body,
                                                      std::size_t after_session_id,
-                                                     DtlsVersion expected) noexcept
+                                                     DtlsVersion expected,
+                                                     std::uint16_t expected_cipher_suite) noexcept
         -> std::expected<void, std::string>;
     [[nodiscard]] auto validate_server_hello_version(std::span<std::uint8_t const> body,
                                                      std::size_t after_session_id,
-                                                     DtlsVersion expected) noexcept
+                                                     DtlsVersion expected,
+                                                     std::uint16_t expected_cipher_suite) noexcept
         -> std::expected<void, std::string>;
 }

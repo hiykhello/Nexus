@@ -127,25 +127,31 @@ namespace openconnect {
         return FallbackAction::none;
     }
 
-    auto parse_dtls_cipher_name(std::string_view name) noexcept -> DtlsCipher {
-        auto has = [&](std::string_view needle) noexcept {
-            if (name.size() < needle.size()) return false;
-            for (std::size_t i = 0; i + needle.size() <= name.size(); ++i) {
-                bool ok = true;
-                for (std::size_t j = 0; j < needle.size(); ++j) {
-                    auto ca = static_cast<unsigned char>(name[i + j]);
-                    auto cb = static_cast<unsigned char>(needle[j]);
-                    if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
-                    if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
-                    if (ca != cb) { ok = false; break; }
-                }
-                if (ok) return true;
+    auto parse_dtls_cipher_name(std::string_view name) noexcept -> std::optional<DtlsCipher> {
+        while (!name.empty() && (name.front() == ' ' || name.front() == '\t' || name.front() == '\r' || name.front() == '\n'))
+            name.remove_prefix(1);
+        while (!name.empty() && (name.back() == ' ' || name.back() == '\t' || name.back() == '\r' || name.back() == '\n'))
+            name.remove_suffix(1);
+        auto eq_ci = [](std::string_view a, std::string_view b) noexcept {
+            if (a.size() != b.size()) return false;
+            for (std::size_t i = 0; i < a.size(); ++i) {
+                auto ca = static_cast<unsigned char>(a[i]), cb = static_cast<unsigned char>(b[i]);
+                if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
+                if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
+                if (ca != cb) return false;
             }
-            return false;
+            return true;
         };
-        if (has("chacha20")) return DtlsCipher::chacha20_poly1305;
-        if (has("aes128") || has("aes_128") || has("aes-128")) return DtlsCipher::aes_128_gcm;
-        return DtlsCipher::aes_256_gcm;
+        if (eq_ci(name, "ECDHE-RSA-AES256-GCM-SHA384") ||
+            eq_ci(name, "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"))
+            return DtlsCipher::aes_256_gcm;
+        if (eq_ci(name, "ECDHE-RSA-AES128-GCM-SHA256") ||
+            eq_ci(name, "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"))
+            return DtlsCipher::aes_128_gcm;
+        if (eq_ci(name, "ECDHE-RSA-CHACHA20-POLY1305") ||
+            eq_ci(name, "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256"))
+            return DtlsCipher::chacha20_poly1305;
+        return std::nullopt;
     }
 }
 
@@ -169,7 +175,8 @@ namespace openconnect::detail {
 
     auto validate_client_hello_version(std::span<std::uint8_t const> body,
                                        std::size_t after_session_id,
-                                       DtlsVersion expected) noexcept -> std::expected<void, std::string> {
+                                       DtlsVersion expected,
+                                       std::uint16_t expected_cipher_suite) noexcept -> std::expected<void, std::string> {
         if (expected != DtlsVersion::dtls1_2)
             return std::unexpected("unsupported DTLS version (DTLS 1.2 only)");
         if (body.size() < 2u || read_u16(body, 0) != kDtlsLegacy12)
@@ -183,6 +190,11 @@ namespace openconnect::detail {
         pos += 2u;
         if (cs_len < 2u || (cs_len % 2u) != 0u || pos + cs_len + 1u > body.size())
             return std::unexpected("invalid DTLS ClientHello cipher suites");
+        bool offered_expected = false;
+        for (std::size_t i = 0; i < cs_len; i += 2u) {
+            if (read_u16(body, pos + i) == expected_cipher_suite) offered_expected = true;
+        }
+        if (!offered_expected) return std::unexpected("DTLS ClientHello missing expected cipher suite");
         pos += cs_len;
         std::size_t cm_len = body[pos++];
         if (cm_len == 0u || pos + cm_len > body.size())
@@ -222,7 +234,8 @@ namespace openconnect::detail {
 
     auto validate_server_hello_version(std::span<std::uint8_t const> body,
                                        std::size_t after_session_id,
-                                       DtlsVersion expected) noexcept -> std::expected<void, std::string> {
+                                       DtlsVersion expected,
+                                       std::uint16_t expected_cipher_suite) noexcept -> std::expected<void, std::string> {
         if (expected != DtlsVersion::dtls1_2)
             return std::unexpected("unsupported DTLS version (DTLS 1.2 only)");
         if (body.size() < 2u || read_u16(body, 0) != kDtlsLegacy12)
@@ -230,6 +243,8 @@ namespace openconnect::detail {
         std::size_t pos = after_session_id;
         if (pos + 3u > body.size() || body[pos + 2u] != 0u)
             return std::unexpected("invalid DTLS ServerHello cipher or compression");
+        if (read_u16(body, pos) != expected_cipher_suite)
+            return std::unexpected("DTLS ServerHello cipher suite mismatch");
         pos += 3u;
         std::optional<std::uint16_t> selected;
         if (pos < body.size()) {

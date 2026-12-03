@@ -227,6 +227,10 @@ export namespace relay::endpoints::ovpn_srv_detail {
             std::lock_guard lock(*mutex_);
             return active_peers_.size();
         }
+        [[nodiscard]] auto has_peer(std::uint32_t peer_id) const -> bool {
+            std::lock_guard lock(*mutex_);
+            return active_peers_.contains(peer_id);
+        }
 
         [[nodiscard]] auto lookup_destination_peer(std::span<std::uint8_t const> ip_packet) const noexcept
             -> std::optional<std::uint32_t> {

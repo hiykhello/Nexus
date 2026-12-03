@@ -55,4 +55,20 @@ export namespace rulefile {
     [[nodiscard]] auto read_password_file(std::string_view path) -> std::expected<std::string, std::string>;
     [[nodiscard]] auto publish_new_file(std::string_view path, std::string_view data) -> std::expected<void, std::string>;
     [[nodiscard]] auto replace_file(std::string_view path, std::string_view data) -> std::expected<void, std::string>;
+
+    // Advisory exclusive lock bound to a private regular lockfile path.
+    class ExclusiveFileLock {
+        std::uintptr_t handle_ = 0;
+        bool valid_ = false;
+        explicit ExclusiveFileLock(std::uintptr_t handle) noexcept;
+        friend auto acquire_exclusive_file_lock(std::string_view path) -> std::expected<ExclusiveFileLock, std::string>;
+    public:
+        ExclusiveFileLock() = default;
+        ~ExclusiveFileLock();
+        ExclusiveFileLock(ExclusiveFileLock const&) = delete;
+        auto operator=(ExclusiveFileLock const&) -> ExclusiveFileLock& = delete;
+        ExclusiveFileLock(ExclusiveFileLock&&) noexcept;
+        auto operator=(ExclusiveFileLock&&) noexcept -> ExclusiveFileLock&;
+    };
+    [[nodiscard]] auto acquire_exclusive_file_lock(std::string_view path) -> std::expected<ExclusiveFileLock, std::string>;
 }

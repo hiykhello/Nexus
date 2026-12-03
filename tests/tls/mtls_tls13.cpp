@@ -66,7 +66,6 @@ namespace {
             if (!progress) break;
         }
         if (!client.complete() || !server.complete()) return out;
-        if (auto const* pc = server.peer_certificate()) out.peer_cert = *pc;
         if (exchange_data) {
             auto capp = client.take_application_records();
             auto sapp = server.take_application_records();
@@ -82,6 +81,7 @@ namespace {
             auto dec2 = capp->open(*enc2);
             if (!dec2 || *dec2 != pong) return out;
         }
+        out.peer_cert = server.take_peer_certificate();
         out.ok = true;
         return out;
     }
@@ -192,7 +192,9 @@ namespace {
             auto expected_fp = c::digest(c::Hash::sha256, tc.cert->cert_der);
             if (!expected_fp || !std::ranges::equal(res.peer_cert->sha256_fingerprint, *expected_fp)) return false;
             if (res.peer_cert->subject_der.empty()) return false;
-            // After taking app records inside drive_pair, budget must return to 0!
+            // While res.peer_cert is still live, its budget charge must remain reserved; releasing it returns budget to 0.
+            if (budget->reserved() != t::peer_certificate_charge(*res.peer_cert)) return false;
+            res.peer_cert.reset();
             if (budget->reserved() != 0) return false;
         }
 

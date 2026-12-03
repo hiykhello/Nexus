@@ -32,7 +32,6 @@ export namespace tls {
         std::array<char,253> negotiated_sni_buf_{};
         std::uint8_t negotiated_sni_len_=0;
         ServerClientAuthConfig client_auth_{};
-        std::optional<memory::Budget::Reservation> peer_cert_reservation_;
         std::optional<VerifiedPeerCertificate> peer_certificate_{};
         std::array<std::uint8_t,32> fatal_alert_{};
         std::uint8_t fatal_alert_len_=0;
@@ -111,9 +110,7 @@ export namespace tls {
         }
         [[nodiscard]] auto take_peer_certificate() noexcept -> std::optional<VerifiedPeerCertificate> {
             if (!complete()) return std::nullopt;
-            auto cert=std::exchange(peer_certificate_,std::nullopt);
-            peer_cert_reservation_.reset();
-            return cert;
+            return std::exchange(peer_certificate_,std::nullopt);
         }
         [[nodiscard]] auto take_fatal_alert() -> std::optional<crypto::Bytes> {
             if (!fatal_alert_len_) return std::nullopt;
@@ -350,7 +347,7 @@ export namespace tls {
             fatal_alert_=alert_buf; fatal_alert_len_=alert_len;
             return failed;
         }
-        if (*result) { peer_cert_reservation_=flight_->take_peer_certificate_reservation(); peer_certificate_=flight_->take_peer_certificate(); finished_decoder_reservation_.reset(); finished_keys_reservation_.reset(); state_=State::complete; }
+        if (*result) { peer_certificate_=flight_->take_peer_certificate(); finished_decoder_reservation_.reset(); finished_keys_reservation_.reset(); state_=State::complete; }
         return ServerHandshakeIoFeed{consumed};
         } catch (...) { (void)fail(ServerHandshakeIoError::protocol_error); throw; }
         }

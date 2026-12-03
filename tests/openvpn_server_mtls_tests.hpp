@@ -190,7 +190,7 @@ namespace ovpn_srv_mtls_tests {
         std::uint16_t const dead_port = ntohs(da.sin_port);
 
         config::OpenVpnClientEndpoint ccfg{};
-        ccfg.l3 = {.interface_name = "ovpn-mtls-e2e", .mtu = 1400};
+        ccfg.l3 = {.interface_name = "ovpn-mtls-e2e", .mtu = 1400, .tag = "ovpn-mtls-e2e"};
         ccfg.transport = config::OpenVpnTransport::udp;
         ccfg.cipher = config::OpenVpnCipher::aes_128_gcm;
         ccfg.data_ciphers = {config::OpenVpnCipher::aes_128_gcm};
@@ -216,7 +216,7 @@ namespace ovpn_srv_mtls_tests {
         ccfg.keepalive_s = 10;
         ccfg.connect_timeout_ms = 3200;
 
-        relay::endpoints::clear_vpn_dns("ovpn-mtls-e2e");
+        relay::endpoints::clear_vpn_dns(relay::endpoints::VpnDnsKind::openvpn, "ovpn-mtls-e2e");
         relay::Server relay_srv;
         auto out_idx = relay_srv.add_openvpn(ccfg);
         require(out_idx.has_value() && relay_srv.set_indexed_routes({}, *out_idx).has_value(),
@@ -230,9 +230,9 @@ namespace ovpn_srv_mtls_tests {
         require(socks5_echo_test(*s5, "mtls-v2-1"), "UDP mTLS+tls-crypt-v2 echo #1");
 
         // Verify pushed DNS snapshot while tunnel is alive!
-        auto dns_snap = relay::endpoints::lookup_vpn_dns("ovpn-mtls-e2e");
+        auto dns_snap = relay::endpoints::lookup_vpn_dns(relay::endpoints::VpnDnsKind::openvpn, "ovpn-mtls-e2e");
         require(dns_snap.has_value() && dns_snap->servers == std::vector<std::string>{"10.42.0.53", "9.9.9.9"} &&
-                dns_snap->search_domains == std::vector<std::string>{"corp.internal"},
+                dns_snap->search_domains == std::vector<std::string>{"corp.internal"} && !dns_snap->is_default,
                 "VpnDnsSnapshot matches PUSH_REPLY DNS + search domains");
 
         // Verify client-side MSS clamping (1320 - 40 = 1280) + valid TCP checksum!
@@ -264,7 +264,7 @@ namespace ovpn_srv_mtls_tests {
         // Clean shutdown must emit OCC_EXIT and clear VpnDnsSnapshot!
         rstop = true;
         relay_thr.join();
-        require(!relay::endpoints::lookup_vpn_dns("ovpn-mtls-e2e").has_value(), "VpnDnsSnapshot cleared on stop");
+        require(!relay::endpoints::lookup_vpn_dns(relay::endpoints::VpnDnsKind::openvpn, "ovpn-mtls-e2e").has_value(), "VpnDnsSnapshot cleared on stop");
         auto exit_wait = std::chrono::steady_clock::now() + 1s;
         while (host->stats().exit_notifies_received == 0 && std::chrono::steady_clock::now() < exit_wait) {
             std::this_thread::yield();

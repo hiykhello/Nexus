@@ -19,12 +19,16 @@ import corosio;
 import :snell_common;
 
 namespace relay::snell_detail {
+    auto acquire_snell_replay_pair(SnellReplayRegistry& registry, snell::View key, std::uint32_t window)
+        -> std::expected<std::pair<std::shared_ptr<snell::ReplayCache<4096>>, std::shared_ptr<snell::ReplayCache<256>>>, std::string>;
+
     namespace {
         struct V6Profile {
             snell::v6::ServerOwner<4096> owner;
             V6Profile(snell::v6::ServerCredential cred, std::uint32_t window,
-                      std::shared_ptr<snell::ReplayCache<4096>> replay)
-                : owner(std::move(cred), std::chrono::seconds(window), std::move(replay)) {}
+                      std::shared_ptr<snell::ReplayCache<4096>> replay,
+                      std::shared_ptr<snell::ReplayCache<256>> ping_replay)
+                : owner(std::move(cred), std::chrono::seconds(window), std::move(replay), std::move(ping_replay)) {}
         };
 
         struct V6Stream {
@@ -223,9 +227,10 @@ namespace relay::snell_detail {
         if (!registry) return std::unexpected("Snell replay registry is required");
         auto cred = load_v6_server_credential(cfg);
         if (!cred) return std::unexpected(cred.error());
-        auto replay = acquire_snell_replay(*registry, cred->psk(), cfg.replay_window_seconds);
-        if (!replay) return std::unexpected(replay.error());
-        auto profile = std::make_unique<V6Profile>(std::move(*cred), cfg.replay_window_seconds, std::move(*replay));
+        auto caches = acquire_snell_replay_pair(*registry, cred->psk(), cfg.replay_window_seconds);
+        if (!caches) return std::unexpected(caches.error());
+        auto profile = std::make_unique<V6Profile>(
+            std::move(*cred), cfg.replay_window_seconds, std::move(caches->first), std::move(caches->second));
         return InboundFactory{[profile = std::move(profile)](
                                   Session& session, corosio::io_context& context, rules::RouteProgram const& policy) {
             return serve_v6(session, context, policy, *profile);

@@ -1,4 +1,6 @@
 #pragma once
+#include "openvpn_r2_oc_runtime_tests.hpp"
+#include "openvpn_r2_runtime_tests.hpp"
 
 namespace ovpn_pass_a_tests {
     namespace io = ::corosio;
@@ -267,8 +269,8 @@ namespace ovpn_pass_a_tests {
         std::jthread mthr([&] { mctx.run_for(5s); });
 
         constexpr std::string_view kIface = "oc-strict-fail-dns";
-        relay::endpoints::clear_vpn_dns(kIface);
-        config::OpenConnectEndpoint cfg{.l3 = {.interface_name = std::string(kIface), .mtu = 1380},
+        relay::endpoints::clear_vpn_dns(relay::endpoints::VpnDnsKind::openconnect, kIface);
+        config::OpenConnectEndpoint cfg{.l3 = {.interface_name = std::string(kIface), .mtu = 1380, .tag = std::string(kIface)},
             .host = "127.0.0.1", .port = port, .server_name = "localhost", .ca_file = pki.ca_crt.string(),
             .username = "alice", .group = "eng", .password_file = pw.string(),
             .dtls = true, .dtls_fallback = false, .connect_timeout_ms = 500};
@@ -280,7 +282,7 @@ namespace ovpn_pass_a_tests {
         std::jthread rthr([&] { while (!rstop) srv.poll(5ms); srv.stop(); });
         require(!socks5_echo_test(*s5, "a-m11-strict-fail"), "A-M11 strict DTLS startup fails");
         // Crucial check BEFORE stopping relay::Server: VPN DNS MUST NOT be left published!
-        require(!relay::endpoints::lookup_vpn_dns(kIface).has_value(), "A-M11 failed strict DTLS startup left ZERO VPN DNS published");
+        require(!relay::endpoints::lookup_vpn_dns(relay::endpoints::VpnDnsKind::openconnect, kIface).has_value(), "A-M11 failed strict DTLS startup left ZERO VPN DNS published");
         rstop = true; rthr.join();
         stop = true; silent_udp.close(); acc.close(); mctx.stop(); mthr.join();
     }
@@ -291,5 +293,6 @@ namespace ovpn_pass_a_tests {
         test_inner_source_ip_validation_a_h2();
         test_openvpn_server_pass_a_hardening(pki, pw);
         test_openconnect_strict_dtls_no_dns_leak_a_m11(pki, pw);
+        ovpn_r2_runtime_tests::run_all(pki, pw);
     }
 }

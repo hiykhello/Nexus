@@ -12,10 +12,8 @@ export namespace tls {
     class ServerFlight {
         // Declared before raw_ and decoder_ so allocations free before budget release.
         std::shared_ptr<memory::Budget> budget_;
-        std::optional<memory::Budget::Reservation> peer_cert_reservation_;
         RawServerFlight raw_;
         std::optional<RecordLayer> read_;
-        std::optional<RecordLayer> write_;
         std::optional<ApplicationRecords> application_;
         std::vector<crypto::Bytes> records_;
         std::optional<HandshakeDecoder> decoder_;
@@ -47,12 +45,7 @@ export namespace tls {
         // An exception while processing input invalidates the flight.
         [[nodiscard]] auto peer_certificate() const noexcept -> VerifiedPeerCertificate const* { return raw_.peer_certificate(); }
         [[nodiscard]] auto take_peer_certificate() noexcept -> std::optional<VerifiedPeerCertificate> {
-            auto cert=raw_.take_peer_certificate();
-            peer_cert_reservation_.reset();
-            return cert;
-        }
-        [[nodiscard]] auto take_peer_certificate_reservation() noexcept -> std::optional<memory::Budget::Reservation> {
-            return std::exchange(peer_cert_reservation_,std::nullopt);
+            return raw_.take_peer_certificate();
         }
         [[nodiscard]] auto take_alert_record() noexcept -> std::pair<std::array<std::uint8_t,32>,std::uint8_t> {
             auto len=std::exchange(alert_record_len_,0);
@@ -122,7 +115,6 @@ export namespace tls {
         flight.decoder_.emplace(std::move(*decoder));
         flight.client_auth_enabled_=mtls_active;
         if (mtls_active) {
-            flight.write_.emplace(std::move(keys.write));
             flight.budget_=std::move(budget);
         }
         return flight;
@@ -134,7 +126,7 @@ export namespace tls {
         std::vector<HandshakeMessage> decoded;
         auto fail=[this,&decoded](ServerFlightError error) -> std::unexpected<ServerFlightError> {
             decoded.clear(); decoded.shrink_to_fit();
-            raw_.cancel(); read_.reset(); write_.reset(); decoder_.reset(); application_.reset(); peer_cert_reservation_.reset(); return std::unexpected(error);
+            raw_.cancel(); read_.reset(); decoder_.reset(); application_.reset(); return std::unexpected(error);
         };
         try {
             auto plain=read_->open(record);
@@ -160,7 +152,7 @@ export namespace tls {
                         scratch_res=memory::Budget::reserve(budget_,message.body.size()+4+message.body.size());
                         if (!scratch_res) return fail(ServerFlightError::budget_exceeded);
                         if (message.body.size()>4) {
-                            cert_res=memory::Budget::reserve(budget_,2*message.body.size()+64);
+                            cert_res=memory::Budget::reserve(budget_,3*message.body.size()+512);
                             if (!cert_res) return fail(ServerFlightError::budget_exceeded);
                         }
                     } else if (message.type==15) {
@@ -170,9 +162,8 @@ export namespace tls {
                 }
                 auto result=raw_.client_message(message.type,message.body,recovery...);
                 if (!result) {
-                    if (client_auth_enabled_ && write_ && result.error().kind!=ServerFlightError::crypto_error) {
-                        std::array<std::uint8_t,2> alert_body{2,result.error().alert};
-                        if (auto sealed=write_->seal(ContentType::alert,alert_body); sealed && sealed->size()<=alert_record_.size()) {
+                    if (client_auth_enabled_ && application_ && result.error().kind!=ServerFlightError::crypto_error) {
+                        if (auto sealed=application_->fatal_alert(result.error().alert); sealed && sealed->size()<=alert_record_.size()) {
                             std::ranges::copy(*sealed,alert_record_.begin());
                             alert_record_len_=static_cast<std::uint8_t>(sealed->size());
                         }
@@ -184,8 +175,12 @@ export namespace tls {
                     if (auto const* pc=raw_.pending_peer_certificate()) {
                         auto actual=peer_certificate_charge(*pc);
                         if (actual==0) cert_res.reset();
-                        else if (actual<=cert_res->size()) (void)cert_res->shrink(actual);
-                        peer_cert_reservation_=std::move(cert_res);
+                        else if (actual>cert_res->size()) return fail(ServerFlightError::budget_exceeded);
+                        else {
+                            (void)cert_res->shrink(actual);
+                            (void)raw_.attach_pending_peer_certificate_reservation(std::move(*cert_res));
+                            cert_res.reset();
+                        }
                     } else {
                         cert_res.reset();
                     }
@@ -193,7 +188,7 @@ export namespace tls {
                 if (raw_.complete()) {
                     if (i+1!=decoded.size() || decoder_->pending_bytes()) return fail(ServerFlightError::invalid_finished);
                     decoded.clear(); decoded.shrink_to_fit();
-                    read_.reset(); write_.reset(); decoder_.reset(); return true;
+                    read_.reset(); decoder_.reset(); return true;
                 }
             }
             return false;

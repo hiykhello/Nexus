@@ -97,19 +97,18 @@ namespace relay {
                 oc_detail::OcArmedTimer timer;
                 std::stop_source stop_src;
                 std::uint64_t last_tx_ms = 0, last_rx_ms = 0, last_dpd_tx_ms = 0;
-                std::string dns_key;
+                std::string dns_tag;
                 std::uint64_t dns_gen = 0;
                 bool started = false, connecting = false, stopped = false, loop_active = false;
 
                 Host(io::io_context& ctx, OpenConnectProfile const& p, platform::TcpSocketOptions opts, TunnelFactory const* d)
                     : context(ctx), profile(p), options(std::move(opts)), via(d),
                       mux(L3Endpoint{p.cfg.has_v4, p.cfg.local_v4, p.cfg.has_v6, p.cfg.local_v6, p.cfg.l3.mtu}, &Host::send_ip, this),
-                      dpd_s(p.cfg.dpd_s), keepalive_s(p.cfg.keepalive_s),
-                      dns_key(!p.cfg.l3.tag.empty() ? endpoints::keyed_vpn_dns_id(endpoints::VpnDnsKind::openconnect, p.cfg.l3.tag) : endpoints::endpoint_dns_key(p.cfg.l3.interface_name, p.cfg.server_name, p.cfg.host)) {
+                      dpd_s(p.cfg.dpd_s), keepalive_s(p.cfg.keepalive_s), dns_tag(p.cfg.l3.tag) {
                     dtls.allow_fallback = !p.cfg.dtls || p.cfg.dtls_fallback;
                 }
 
-                ~Host() { if (dns_gen != 0) endpoints::clear_vpn_dns_if_generation(dns_key, dns_gen); }
+                ~Host() { if (dns_gen != 0 && !dns_tag.empty()) endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openconnect, dns_tag, dns_gen); }
 
                 static auto send_ip(void* ctx, std::span<std::uint8_t const> pkt) -> bool {
                     auto* h = static_cast<Host*>(ctx);
@@ -151,49 +150,36 @@ namespace relay {
                     while (!h->stopped && !h->stop_src.stop_requested()) {
                         for (;;) {
                             auto dec = openconnect::decode_cstp_frame(std::span(h->rx_buf).subspan(h->rx_head));
-                            if (!dec) {
-                                if (dec.error() == "incomplete") break;
-                                h->stop(); co_return capy::results<>{};
-                            }
-                            auto [frame, consumed] = std::move(*dec);
-                            h->rx_head += consumed;
+                            if (!dec) { if (dec.error() == "incomplete") break; h->stop(); co_return capy::results<>{}; }
+                            auto [frame, consumed] = std::move(*dec); h->rx_head += consumed;
                             if (h->rx_head == h->rx_buf.size()) { h->rx_buf.clear(); h->rx_head = 0; }
                             else if (h->rx_head >= 4096 && h->rx_head * 2 >= h->rx_buf.size()) {
-                                h->rx_buf.erase(h->rx_buf.begin(), h->rx_buf.begin() + static_cast<std::ptrdiff_t>(h->rx_head));
-                                h->rx_head = 0;
+                                h->rx_buf.erase(h->rx_buf.begin(), h->rx_buf.begin() + static_cast<std::ptrdiff_t>(h->rx_head)); h->rx_head = 0;
                             }
-                            auto ms = oc_now_ms();
-                            h->last_rx_ms = ms;
+                            auto ms = oc_now_ms(); h->last_rx_ms = ms;
                             if (frame.type == openconnect::CstpType::data) {
-                                h->mux.on_ip_packet(frame.payload, ms);
-                                h->timer.maybe_wake(false, h->mux.next_tick_ms(ms));
+                                h->mux.on_ip_packet(frame.payload, ms); h->timer.maybe_wake(false, h->mux.next_tick_ms(ms));
                             } else if (auto resp = h->oc_session.handle_frame(frame)) {
                                 if (auto enc = openconnect::encode_cstp_frame(resp->type, resp->payload); enc && h->tx_queue.size() < 256) {
-                                    h->tx_queue.push_back(std::move(*enc));
-                                    h->tx_event.set();
+                                    h->tx_queue.push_back(std::move(*enc)); h->tx_event.set();
                                 }
-                            } else if (frame.type == openconnect::CstpType::disconnect) {
-                                h->stop(); co_return capy::results<>{};
-                            }
+                            } else if (frame.type == openconnect::CstpType::disconnect) { h->stop(); co_return capy::results<>{}; }
                         }
                         auto r = co_await h->tls_stream->read(buf);
                         if (!r || *r == 0) break;
                         h->rx_buf.insert(h->rx_buf.end(), buf.begin(), buf.begin() + static_cast<std::ptrdiff_t>(*r));
                     }
-                    h->stop();
-                    co_return capy::results<>{};
+                    h->stop(); co_return capy::results<>{};
                 }
 
                 static auto tx_loop(Host* h) -> capy::task<capy::results<>> {
                     while (!h->stopped && !h->stop_src.stop_requested()) {
                         h->tx_event.clear();
                         if (h->tx_queue.empty()) { auto [ec] = co_await h->tx_event.wait(); if (ec) break; continue; }
-                        auto frame = std::move(h->tx_queue.front());
-                        h->tx_queue.pop_front();
+                        auto frame = std::move(h->tx_queue.front()); h->tx_queue.pop_front();
                         if (!co_await h->tls_stream->send(frame)) break;
                     }
-                    h->stop();
-                    co_return capy::results<>{};
+                    h->stop(); co_return capy::results<>{};
                 }
 
                 static auto dtls_rx_loop(Host* h) -> capy::task<capy::results<>> {
@@ -313,14 +299,14 @@ namespace relay {
                         Host& h;
                         ~Fin() {
                             if (!h.started) {
-                                if (h.dns_gen != 0) { endpoints::clear_vpn_dns_if_generation(h.dns_key, h.dns_gen); h.dns_gen = 0; }
+                                if (h.dns_gen != 0 && !h.dns_tag.empty()) { endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openconnect, h.dns_tag, h.dns_gen); h.dns_gen = 0; }
+                                h.rx_buf.clear(); h.rx_head = 0; h.tx_queue.clear();
                                 h.dtls.close();
                                 if (h.tls_stream) h.tls_stream->cancel();
                                 if (h.conn) h.conn->cancel();
                                 h.tls_stream.reset(); h.conn.reset();
                             }
-                            h.connecting = false;
-                            h.ready_event.set();
+                            h.connecting = false; h.ready_event.set();
                         }
                     } fin{*this};
 
@@ -386,9 +372,10 @@ namespace relay {
                         if (auto p = hdrs.find("\r\n\r\n"); p != hdrs.npos) { hdr_end = p + 4; break; }
                     }
                     if (hdr_end == std::string::npos) co_return false;
+                    std::vector<std::uint8_t> pending_rx;
                     if (hdr_end < hdrs.size()) {
-                        rx_buf.assign(reinterpret_cast<std::uint8_t const*>(hdrs.data() + hdr_end),
-                                      reinterpret_cast<std::uint8_t const*>(hdrs.data() + hdrs.size()));
+                        pending_rx.assign(reinterpret_cast<std::uint8_t const*>(hdrs.data() + hdr_end),
+                                          reinterpret_cast<std::uint8_t const*>(hdrs.data() + hdrs.size()));
                     }
                     auto raw_hdrs = std::string_view(hdrs).substr(0, hdr_end);
                     auto parsed = openconnect::parse_cstp_connect_headers(raw_hdrs);
@@ -414,14 +401,17 @@ namespace relay {
                                 co_return false;
                         }
                     }
+                    rx_buf = std::move(pending_rx); rx_head = 0;
                     oc_session.on_connected(dtls_started);
                     last_tx_ms = last_rx_ms = last_dpd_tx_ms = oc_now_ms(); loop_active = true;
                     try {
                         auto keep = shared_from_this();
                         capy::run_async(context.get_executor(), []() noexcept {}, [keep](std::exception_ptr) noexcept { keep->stop(); })(run(keep));
                     } catch (...) { loop_active = false; stop(); co_return false; }
-                    if (!stopped && (!parsed->dns_servers.empty() || !search_domains.empty()))
-                        dns_gen = endpoints::publish_vpn_dns(dns_key, parsed->dns_servers, std::move(search_domains));
+                    if (!stopped && !dns_tag.empty() && (!parsed->dns_servers.empty() || !search_domains.empty())) {
+                        bool const is_default = search_domains.empty();
+                        dns_gen = endpoints::publish_vpn_dns(endpoints::VpnDnsKind::openconnect, dns_tag, parsed->dns_servers, std::move(search_domains), is_default);
+                    }
                     started = !stopped; co_return started;
                 }
 
@@ -429,7 +419,7 @@ namespace relay {
                     if (stopped) return;
                     stopped = true; stop_src.request_stop(); ready_event.set(); tx_event.set(); timer.wake_unconditional();
                     mux.reset_flows(); dtls.cancel();
-                    if (dns_gen != 0) { endpoints::clear_vpn_dns_if_generation(dns_key, dns_gen); dns_gen = 0; }
+                    if (dns_gen != 0 && !dns_tag.empty()) { endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openconnect, dns_tag, dns_gen); dns_gen = 0; }
                     if (tls_stream) tls_stream->cancel();
                     if (conn) conn->cancel();
                     if (conn_session) conn_session->close();
@@ -439,7 +429,7 @@ namespace relay {
             std::mutex mutex;
             containers::FlatHashMap<io::io_context*, std::shared_ptr<Host>> hosts;
             std::vector<std::pair<io::io_context*, std::shared_ptr<Host>>> retired;
-            bool shutting_down = false;
+            std::set<io::io_context*> stopped_contexts;
 
             ~OpenConnectProfile() {
                 auto wipe = [](std::string& s) { if (!s.empty()) crypto::cleanse(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(s.data()), s.size())); };
@@ -454,7 +444,7 @@ namespace relay {
                     if (!it->second->stopped) return it->second;
                     if (it->second->loop_active || it->second->connecting) retired.emplace_back(&ctx, std::move(it->second));
                 }
-                if (shutting_down) return nullptr;
+                if (stopped_contexts.contains(&ctx)) return nullptr;
                 auto h = std::make_shared<Host>(ctx, *this, opts, via);
                 hosts[&ctx] = h;
                 return h;
@@ -483,7 +473,8 @@ namespace relay {
         };
         TunnelFactory factory{std::move(connect_auth), cfg.connect_timeout_ms, std::move(connect_detour), std::nullopt, cfg.tcp_options.configured()};
         factory.stop_context = [profile](io::io_context& ctx) noexcept {
-            std::lock_guard lock(profile->mutex); profile->shutting_down = true;
+            std::lock_guard lock(profile->mutex);
+            try { profile->stopped_contexts.insert(&ctx); } catch (...) {}
             if (auto it = profile->hosts.find(&ctx); it != profile->hosts.end()) it->second->stop();
             for (auto const& [c, h] : profile->retired) if (c == &ctx && h) h->stop();
         };
@@ -494,7 +485,7 @@ namespace relay {
             for (auto const& [c, h] : profile->retired) if (c == &ctx && h && (h->loop_active || h->connecting)) ok = false;
             return ok;
         };
-        factory.finish_context = [profile](io::io_context& ctx) noexcept { std::lock_guard lock(profile->mutex); profile->hosts.erase(&ctx); std::erase_if(profile->retired, [&](auto const& e) { return e.first == &ctx; }); };
+        factory.finish_context = [profile](io::io_context& ctx) noexcept { std::lock_guard lock(profile->mutex); profile->stopped_contexts.erase(&ctx); profile->hosts.erase(&ctx); std::erase_if(profile->retired, [&](auto const& e) { return e.first == &ctx; }); };
         return factory;
     }
 }

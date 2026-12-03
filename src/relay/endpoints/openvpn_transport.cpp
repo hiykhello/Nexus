@@ -38,7 +38,7 @@ namespace relay::ovpn_detail {
           allowed_ciphers(build_allowed_ciphers(c)), binding(std::move(b)), via(d),
           exit_notify_count(c.explicit_exit_notify),
           mss_v4_cap(effective_mss_v4_cap(c.mss_fix)),
-          dns_key(!c.l3.tag.empty() ? endpoints::keyed_vpn_dns_id(endpoints::VpnDnsKind::openvpn, c.l3.tag) : endpoints::endpoint_dns_key(c.l3.interface_name, c.server_name, c.host)),
+          dns_tag(c.l3.tag),
           active_cipher(allowed_ciphers.empty() ? openvpn::Cipher::aes_256_gcm : allowed_ciphers.front()),
           ping_s(c.keepalive_s), ping_restart_s(c.keepalive_timeout_s),
           mux(L3Endpoint{c.has_v4, c.local_v4, c.has_v6, c.local_v6, c.l3.mtu}, &HostState::send_ip, this),
@@ -52,7 +52,7 @@ namespace relay::ovpn_detail {
                 reinterpret_cast<std::uint8_t*>(reneg_password.data()), reneg_password.size()));
         }
         reneg.reset();
-        if (dns_gen != 0) endpoints::clear_vpn_dns_if_generation(dns_key, dns_gen);
+        if (dns_gen != 0 && !dns_tag.empty()) endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openvpn, dns_tag, dns_gen);
     }
 
     auto HostState::init_control_codec() -> void {
@@ -213,59 +213,6 @@ namespace relay::ovpn_detail {
         co_return true;
     }
 
-    auto HostState::pump_app_send(tls::ApplicationIo& app, openvpn::ControlChannel& ch, std::span<std::uint8_t const> msg) -> capy::task<bool> {
-        if (!app.send(msg)) co_return false;
-        while (!app.pending_output().empty()) {
-            auto out = app.pending_output();
-            std::size_t n = out.size();
-            auto pkts = ch.enqueue_tls_bytes(out, now_ms());
-            if (pkts.empty() || !co_await send_ctrl_packets(pkts) || !app.written(n)) co_return false;
-        }
-        co_return true;
-    }
-
-    auto HostState::pump_app_recv(tls::ApplicationIo& app, openvpn::ControlChannel& ch, std::vector<std::uint8_t>& tls_rx,
-                                  std::vector<std::uint8_t>& plain_out, Clock::time_point dl) -> capy::task<bool> {
-        std::size_t const before = plain_out.size();
-        for (;;) {
-            if (stopped || Clock::now() >= dl) co_return false;
-            while (!tls_rx.empty()) {
-                auto fed = app.feed(tls_rx);
-                if (!fed) co_return false;
-                tls_rx.erase(tls_rx.begin(), tls_rx.begin() + static_cast<std::ptrdiff_t>(fed->consumed));
-                while (!app.pending_output().empty()) {
-                    auto out = app.pending_output();
-                    std::size_t n = out.size();
-                    auto pkts = ch.enqueue_tls_bytes(out, now_ms());
-                    if (pkts.empty() || !co_await send_ctrl_packets(pkts) || !app.written(n)) co_return false;
-                }
-                if (fed->event && fed->event->kind == tls::ApplicationEventKind::data)
-                    plain_out.insert(plain_out.end(), fed->event->data.begin(), fed->event->data.end());
-                else if (fed->event && (fed->event->kind == tls::ApplicationEventKind::close_notify ||
-                                        fed->event->kind == tls::ApplicationEventKind::fatal_alert))
-                    co_return false;
-                if (!fed->consumed) break;
-            }
-            if (plain_out.size() > before) co_return true;
-            auto slice_dl = std::min(dl, Clock::now() + std::chrono::milliseconds(400));
-            auto pkt = co_await recv_wire(slice_dl);
-            if (!pkt) {
-                if (Clock::now() >= dl) co_return false;
-                if (!co_await send_ctrl_packets(ch.retransmit_due(now_ms(), 350))) co_return false;
-                continue;
-            }
-            auto cp = decode_ctrl(*pkt);
-            if (!cp) continue;
-            auto tls_chunk = ch.on_packet(*cp, now_ms());
-            if (!tls_chunk) co_return false;
-            if (auto ack = ch.take_ack()) {
-                auto aw = encode_ctrl(*ack);
-                if (!aw || !co_await send_wire(*aw)) co_return false;
-            }
-            tls_rx.insert(tls_rx.end(), tls_chunk->begin(), tls_chunk->end());
-        }
-    }
-
     auto HostState::handle_wire_data(std::span<std::uint8_t const> wire, std::uint64_t ms) -> void {
         if (wire.empty()) return;
         auto op = static_cast<std::uint8_t>((wire[0] >> 3) & 0x1fu);
@@ -297,7 +244,14 @@ namespace relay::ovpn_detail {
         }
         auto cp = decode_ctrl(wire);
         if (!cp || !ctrl) return;
-        auto chunk = ctrl->on_packet(*cp, ms);
+        if (reneg.phase != RenegState::Phase::idle && reneg.deadline_ms > 0 && ms >= reneg.deadline_ms) {
+            auto const expired_kid = reneg.new_key_id;
+            abort_reneg();
+            if (cp->key_id == expired_kid) return;
+        }
+        bool const allow_new_sr = (reneg.phase == RenegState::Phase::idle && data.ready() && !ctrl->soft_reset_in_progress());
+        if (cp->opcode == openvpn::Opcode::control_soft_reset_v1 && cp->key_id != ctrl->key_id() && !allow_new_sr) return;
+        auto chunk = ctrl->on_packet(*cp, ms, allow_new_sr);
         if (!chunk) return;
         maybe_wake_timer(true, std::nullopt);
         if (auto ack = ctrl->take_ack()) (void)enqueue_ctrl(*ack);
@@ -326,7 +280,7 @@ namespace relay::ovpn_detail {
         while (!h->stopped && !h->stop_src.stop_requested() && h->udp && h->udp->is_open()) {
             io::endpoint src{};
             auto [ec, n] = co_await h->udp->recv_from(capy::mutable_buffer(buf.data(), buf.size()), src);
-            if (ec) break;
+            if (ec || h->stopped) break;
             if (n > 0 && endpoints_match(src, h->udp_target)) h->handle_wire_data(std::span(buf).first(n), now_ms());
         }
         h->stop();
@@ -334,26 +288,38 @@ namespace relay::ovpn_detail {
     }
 
     auto HostState::udp_tx_loop(HostState* h) -> capy::task<capy::results<>> {
+        struct FinishGuard { HostState* h; ~FinishGuard() { h->udp_tx_finished = true; h->udp_tx_draining = false; h->exit_notify_pkts.clear(); if (h->stopped && h->udp) h->udp->cancel(); } } guard{h};
         bool const fast = platform::has_nonblock_udp_sendto();
         auto const peer = to_socket_peer(h->udp_target);
+        auto send_one = [&](std::vector<std::uint8_t> const& pkt, std::optional<Clock::time_point> dl) -> capy::task<bool> {
+            if (fast) {
+                auto const r = platform::try_sendto_nonblock(platform::to_socket_handle(h->udp->native_handle()), peer, std::as_bytes(std::span(pkt)));
+                if (r.status == platform::FastIoStatus::ok) co_return true;
+                if (r.status == platform::FastIoStatus::error) co_return false;
+            }
+            h->udp_tx_in_flight = true;
+            struct TxGuard { bool& f; ~TxGuard() { f = false; } } tx_guard{h->udp_tx_in_flight};
+            auto [ec, n] = dl ? co_await io::timeout(h->udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), h->udp_target), *dl)
+                              : co_await h->udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), h->udp_target);
+            (void)n; co_return !ec;
+        };
         while (!h->stopped && !h->stop_src.stop_requested() && h->udp && h->udp->is_open()) {
             h->tx_event.clear();
             if (h->tx_ring.empty()) { auto [ec] = co_await h->tx_event.wait(); if (ec) break; continue; }
             while (!h->tx_ring.empty() && !h->stopped && !h->stop_src.stop_requested() && h->udp && h->udp->is_open()) {
-                auto const idx = h->tx_ring.front();
-                auto pkt = std::move(h->tx_slots[idx]);
-                h->tx_ring.consume();
-                if (fast) {
-                    auto const r = platform::try_sendto_nonblock(
-                        platform::to_socket_handle(h->udp->native_handle()), peer, std::as_bytes(std::span(pkt)));
-                    if (r.status == platform::FastIoStatus::ok) continue;
-                    if (r.status == platform::FastIoStatus::error) { h->stop(); co_return capy::results<>{}; }
-                }
-                h->udp_tx_in_flight = true;
-                struct TxGuard { bool& f; ~TxGuard() { f = false; } } tx_guard{h->udp_tx_in_flight};
-                auto [ec, n] = co_await h->udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), h->udp_target);
-                (void)n;
-                if (ec) { h->stop(); co_return capy::results<>{}; }
+                auto const idx = h->tx_ring.front(); auto pkt = std::move(h->tx_slots[idx]); h->tx_ring.consume();
+                if (!co_await send_one(pkt, std::nullopt)) { h->stop(); co_return capy::results<>{}; }
+            }
+        }
+        if (h->udp_tx_draining && h->udp && h->udp->is_open()) {
+            auto const dl = Clock::now() + std::chrono::milliseconds(200);
+            while (!h->tx_ring.empty() && Clock::now() < dl && h->udp && h->udp->is_open()) {
+                auto const idx = h->tx_ring.front(); auto pkt = std::move(h->tx_slots[idx]); h->tx_ring.consume();
+                if (!co_await send_one(pkt, dl)) break;
+            }
+            for (auto const& epkt : h->exit_notify_pkts) {
+                if (Clock::now() >= dl || !h->udp || !h->udp->is_open()) break;
+                if (!co_await send_one(epkt, dl)) break;
             }
         }
         h->stop();
@@ -460,27 +426,23 @@ namespace relay::ovpn_detail {
 
     auto HostState::stop() noexcept -> void {
         if (stopped) return;
-        if (!use_tcp && started && data.ready() && exit_notify_count > 0 && udp && udp->is_open()) {
-            auto const occ = make_occ_exit_payload();
-            auto const peer = to_socket_peer(udp_target);
-            auto const handle = platform::to_socket_handle(udp->native_handle());
-            unsigned const copies = std::min<unsigned>(exit_notify_count, 5u);
-            for (unsigned i = 0; i < copies; ++i) {
-                if (auto sealed = data.seal_data_v2(occ))
-                    (void)platform::send_raw_datagram(handle, peer, std::as_bytes(std::span(*sealed)));
-            }
+        bool defer_udp_cancel = false;
+        if (!use_tcp && started && loop_active && !udp_tx_finished && data.ready() && exit_notify_count > 0 && udp && udp->is_open()) {
+            try {
+                auto const occ = make_occ_exit_payload();
+                unsigned const copies = std::min<unsigned>(exit_notify_count, 5u);
+                exit_notify_pkts.clear();
+                for (unsigned i = 0; i < copies; ++i)
+                    if (auto sealed = data.seal_data_v2(occ)) exit_notify_pkts.push_back(std::move(*sealed));
+                if (!exit_notify_pkts.empty()) { udp_tx_draining = true; defer_udp_cancel = true; }
+            } catch (...) { exit_notify_pkts.clear(); udp_tx_draining = false; defer_udp_cancel = false; }
         }
-        stopped = true;
-        stop_src.request_stop();
-        ready_event.set();
-        tx_event.set();
-        timer_wake.set();
-        mux.reset_flows();
-        reneg.reset();
-        if (dns_gen != 0) { endpoints::clear_vpn_dns_if_generation(dns_key, dns_gen); dns_gen = 0; }
+        stopped = true; stop_src.request_stop(); ready_event.set(); tx_event.set(); timer_wake.set();
+        mux.reset_flows(); reneg.reset();
+        if (dns_gen != 0 && !dns_tag.empty()) { endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openvpn, dns_tag, dns_gen); dns_gen = 0; }
         if (detour_tunnel) detour_tunnel->cancel();
         if (detour_session) detour_session->close();
         if (tcp) tcp->cancel();
-        if (udp) udp->cancel();
+        if (udp && !defer_udp_cancel) udp->cancel();
     }
 }

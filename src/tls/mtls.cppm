@@ -1,5 +1,6 @@
 export module tls.mtls;
 export import crypto;
+export import memory.budget;
 export import tls.certificate_trust;
 export import functional;
 import std;
@@ -11,11 +12,33 @@ export namespace tls {
         functional::copyable_function<bool(std::span<std::span<std::uint8_t const> const>) const>;
 
     struct VerifiedPeerCertificate {
+        // Declared first so buffers free before releasing budget_reservation.
+        std::optional<memory::Budget::Reservation> budget_reservation;
         crypto::Bytes leaf_der;
         std::vector<crypto::Bytes> chain_der;
         std::array<std::uint8_t, 32> sha256_fingerprint{};
         std::string common_name;
         crypto::Bytes subject_der;
+
+        VerifiedPeerCertificate() noexcept = default;
+        VerifiedPeerCertificate(VerifiedPeerCertificate const&) = delete;
+        auto operator=(VerifiedPeerCertificate const&) -> VerifiedPeerCertificate& = delete;
+        VerifiedPeerCertificate(VerifiedPeerCertificate&&) noexcept = default;
+        auto operator=(VerifiedPeerCertificate&& other) noexcept -> VerifiedPeerCertificate& {
+            if (this != &other) {
+                crypto::Bytes{}.swap(leaf_der);
+                std::vector<crypto::Bytes>{}.swap(chain_der);
+                std::string{}.swap(common_name);
+                crypto::Bytes{}.swap(subject_der);
+                budget_reservation = std::move(other.budget_reservation);
+                leaf_der = std::move(other.leaf_der);
+                chain_der = std::move(other.chain_der);
+                sha256_fingerprint = other.sha256_fingerprint;
+                common_name = std::move(other.common_name);
+                subject_der = std::move(other.subject_der);
+            }
+            return *this;
+        }
     };
 
     struct ServerClientAuthConfig {
@@ -82,7 +105,7 @@ export namespace tls {
         std::span<std::array<std::uint8_t, 32> const> pins = {})
         -> std::expected<void, CertificateTrustError>;
 
-    // Verifies that at least one certificate or SPKI in chain matches one of the SHA-256 pins.
+    // Verifies that the leaf certificate (chain[0]) DER or SPKI matches one of the SHA-256 pins.
     [[nodiscard]] auto verify_client_certificate_pins(
         std::span<std::span<std::uint8_t const> const> chain,
         std::span<std::array<std::uint8_t, 32> const> pins)

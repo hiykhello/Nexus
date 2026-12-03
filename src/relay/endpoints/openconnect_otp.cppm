@@ -24,24 +24,12 @@ export namespace relay::endpoints {
         ~OtpConfig() { crypto::cleanse(secret); }
         OtpConfig(OtpConfig const&) = default;
         auto operator=(OtpConfig const& o) -> OtpConfig& {
-            if (this != &o) {
-                crypto::cleanse(secret);
-                mode = o.mode; hash = o.hash; secret = o.secret;
-                digits = o.digits; period_s = o.period_s; counter = o.counter; counter_file = o.counter_file;
-            }
+            if (this != &o) { crypto::cleanse(secret); mode = o.mode; hash = o.hash; secret = o.secret; digits = o.digits; period_s = o.period_s; counter = o.counter; counter_file = o.counter_file; }
             return *this;
         }
-        OtpConfig(OtpConfig&& o) noexcept
-            : mode(std::exchange(o.mode, config::OpenConnectTokenMode::none)), hash(o.hash),
-              secret(std::move(o.secret)), digits(o.digits), period_s(o.period_s),
-              counter(o.counter), counter_file(std::move(o.counter_file)) {}
+        OtpConfig(OtpConfig&& o) noexcept : mode(std::exchange(o.mode, config::OpenConnectTokenMode::none)), hash(o.hash), secret(std::move(o.secret)), digits(o.digits), period_s(o.period_s), counter(o.counter), counter_file(std::move(o.counter_file)) {}
         auto operator=(OtpConfig&& o) noexcept -> OtpConfig& {
-            if (this != &o) {
-                crypto::cleanse(secret);
-                mode = std::exchange(o.mode, config::OpenConnectTokenMode::none);
-                hash = o.hash; secret = std::move(o.secret); digits = o.digits;
-                period_s = o.period_s; counter = o.counter; counter_file = std::move(o.counter_file);
-            }
+            if (this != &o) { crypto::cleanse(secret); mode = std::exchange(o.mode, config::OpenConnectTokenMode::none); hash = o.hash; secret = std::move(o.secret); digits = o.digits; period_s = o.period_s; counter = o.counter; counter_file = std::move(o.counter_file); }
             return *this;
         }
         [[nodiscard]] auto active() const noexcept -> bool { return mode != config::OpenConnectTokenMode::none && !secret.empty(); }
@@ -357,9 +345,18 @@ export namespace relay::endpoints {
 
     [[nodiscard]] inline auto next_hotp_counter(std::uint64_t& counter, std::string_view counter_path = {})
         -> std::expected<std::uint64_t, std::string> {
-        if (counter == std::numeric_limits<std::uint64_t>::max())
+        std::optional<rulefile::ExclusiveFileLock> file_lock;
+        std::uint64_t current = counter;
+        if (!counter_path.empty()) {
+            auto lk = rulefile::acquire_exclusive_file_lock(std::string(counter_path) + ".lock");
+            if (!lk) return std::unexpected("lock HOTP counter: " + lk.error());
+            file_lock.emplace(std::move(*lk));
+            auto persisted = load_hotp_counter(counter_path);
+            if (!persisted) return std::unexpected("reload HOTP counter: " + persisted.error());
+            if (*persisted && **persisted > current) current = **persisted;
+        }
+        if (current == std::numeric_limits<std::uint64_t>::max())
             return std::unexpected("HOTP counter exhausted");
-        std::uint64_t const current = counter;
         std::uint64_t const next = current + 1u;
         if (!counter_path.empty()) {
             if (auto saved = save_hotp_counter(counter_path, next); !saved)
@@ -469,12 +466,12 @@ export namespace relay::endpoints {
         std::string esc_pw = otp_detail::escape_xml(req.password), esc_otp = otp_detail::escape_xml(otp_code), auth_fields;
         otp_detail::StrWipe pw_wipe{esc_pw}, otp_wipe{esc_otp}, fields_wipe{auth_fields};
         if (!req.username.empty()) auth_fields += std::format("    <username>{}</username>\n", otp_detail::escape_xml(req.username));
-        if (hints.has_secondary_password) {
-            if (!req.password.empty()) auth_fields += std::format("    <password>{}</password>\n", esc_pw);
+        if ((hints.has_password || hints.has_secondary_password) && !req.password.empty())
+            auth_fields += std::format("    <password>{}</password>\n", esc_pw);
+        if (hints.has_secondary_password)
             auth_fields += std::format("    <secondary_password>{}</secondary_password>\n", esc_otp);
-        } else {
+        if (hints.has_answer)
             auth_fields += std::format("    <answer>{}</answer>\n", esc_otp);
-        }
         std::string opaque_block = req.opaque.empty() ? std::string{} : std::format("  <opaque>{}</opaque>\n", req.opaque);
         std::string body = std::format(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<config-auth client=\"vpn\" type=\"auth-reply\">\n"

@@ -57,6 +57,7 @@ export namespace tls {
         [[nodiscard]] auto awaiting_client_flight() const noexcept -> bool;
         [[nodiscard]] auto peer_certificate() const noexcept -> VerifiedPeerCertificate const*;
         [[nodiscard]] auto pending_peer_certificate() const noexcept -> VerifiedPeerCertificate const*;
+        [[nodiscard]] auto attach_pending_peer_certificate_reservation(memory::Budget::Reservation&& reservation) noexcept -> bool;
         [[nodiscard]] auto take_peer_certificate() noexcept -> std::optional<VerifiedPeerCertificate>;
 
         template<class... Recovery>

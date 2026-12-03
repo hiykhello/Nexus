@@ -1,6 +1,7 @@
 // OpenVPN client live soft-reset renegotiation state machine implementation.
 module;
 #include <boost/capy/ex/async_event.hpp>
+#include <boost/capy/task.hpp>
 
 module relay;
 import std;
@@ -13,10 +14,79 @@ import openvpn.types;
 import openvpn.wire;
 import openvpn.control;
 import openvpn.session;
+import capy;
 import :openvpn_rekey;
 import :openvpn_transport;
 
 namespace relay::ovpn_detail {
+    auto HostState::pump_app_send(tls::ApplicationIo& app, openvpn::ControlChannel& ch, std::span<std::uint8_t const> msg) -> capy::task<bool> {
+        if (!app.send(msg)) co_return false;
+        while (!app.pending_output().empty()) {
+            auto const avail = ch.available_tx_bytes();
+            if (avail == 0) co_return false;
+            auto out = app.pending_output().first(std::min(app.pending_output().size(), avail));
+            std::size_t const n = out.size();
+            auto pkts = ch.enqueue_tls_bytes(out, now_ms());
+            if (pkts.empty() || !co_await send_ctrl_packets(pkts) || !app.written(n)) co_return false;
+        }
+        co_return true;
+    }
+
+    auto HostState::pump_app_recv(tls::ApplicationIo& app, openvpn::ControlChannel& ch, std::vector<std::uint8_t>& tls_rx,
+                                  std::vector<std::uint8_t>& plain_out, Clock::time_point dl) -> capy::task<bool> {
+        static constexpr std::size_t kMaxTlsRxBytes = 65536u;
+        std::size_t const before = plain_out.size();
+        for (;;) {
+            if (stopped || Clock::now() >= dl) co_return false;
+            while (!app.pending_output().empty()) {
+                auto const avail = ch.available_tx_bytes();
+                if (avail == 0) break;
+                auto out = app.pending_output().first(std::min(app.pending_output().size(), avail));
+                std::size_t const n = out.size();
+                auto pkts = ch.enqueue_tls_bytes(out, now_ms());
+                if (pkts.empty() || !co_await send_ctrl_packets(pkts) || !app.written(n)) co_return false;
+            }
+            while (!tls_rx.empty()) {
+                auto fed = app.feed(tls_rx);
+                if (!fed) co_return false;
+                tls_rx.erase(tls_rx.begin(), tls_rx.begin() + static_cast<std::ptrdiff_t>(fed->consumed));
+                while (!app.pending_output().empty()) {
+                    auto const avail = ch.available_tx_bytes();
+                    if (avail == 0) break;
+                    auto out = app.pending_output().first(std::min(app.pending_output().size(), avail));
+                    std::size_t const n = out.size();
+                    auto pkts = ch.enqueue_tls_bytes(out, now_ms());
+                    if (pkts.empty() || !co_await send_ctrl_packets(pkts) || !app.written(n)) co_return false;
+                }
+                if (fed->event && fed->event->kind == tls::ApplicationEventKind::data) {
+                    if (fed->event->data.size() > 16384u || plain_out.size() > 16384u - fed->event->data.size()) co_return false;
+                    plain_out.insert(plain_out.end(), fed->event->data.begin(), fed->event->data.end());
+                } else if (fed->event && (fed->event->kind == tls::ApplicationEventKind::close_notify ||
+                                          fed->event->kind == tls::ApplicationEventKind::fatal_alert))
+                    co_return false;
+                if (!fed->consumed) break;
+            }
+            if (plain_out.size() > before) co_return true;
+            auto slice_dl = std::min(dl, Clock::now() + std::chrono::milliseconds(400));
+            auto pkt = co_await recv_wire(slice_dl);
+            if (!pkt) {
+                if (Clock::now() >= dl) co_return false;
+                if (!co_await send_ctrl_packets(ch.retransmit_due(now_ms(), 350))) co_return false;
+                continue;
+            }
+            auto cp = decode_ctrl(*pkt);
+            if (!cp) continue;
+            auto tls_chunk = ch.on_packet(*cp, now_ms(), false);
+            if (!tls_chunk) co_return false;
+            if (auto ack = ch.take_ack()) {
+                auto aw = encode_ctrl(*ack);
+                if (!aw || !co_await send_wire(*aw)) co_return false;
+            }
+            if (tls_chunk->size() > kMaxTlsRxBytes || tls_rx.size() > kMaxTlsRxBytes - tls_chunk->size()) co_return false;
+            tls_rx.insert(tls_rx.end(), tls_chunk->begin(), tls_chunk->end());
+        }
+    }
+
     auto HostState::abort_reneg() noexcept -> void {
         data.abort_staged_key();
         if (ctrl) ctrl->complete_soft_reset();
@@ -37,7 +107,8 @@ namespace relay::ovpn_detail {
     }
 
     auto HostState::begin_reneg_tls(std::uint8_t new_kid, bool peer_init, std::uint64_t ms) -> bool {
-        auto dl_ms = ms + std::max<std::uint64_t>(cfg.connect_timeout_ms, 5000u);
+        auto const dl_ms = (!peer_init && reneg.deadline_ms > ms)
+            ? reneg.deadline_ms : (ms + std::max<std::uint64_t>(cfg.connect_timeout_ms, 5000u));
         auto wall_s = std::chrono::duration_cast<std::chrono::seconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
         auto hs = tls.handshake(ms, dl_ms, wall_s);
@@ -56,8 +127,10 @@ namespace relay::ovpn_detail {
     auto HostState::flush_reneg_app_output(std::uint64_t ms) -> bool {
         if (!reneg.app || !ctrl) return false;
         while (!reneg.app->pending_output().empty()) {
-            auto out = reneg.app->pending_output();
-            std::size_t n = out.size();
+            auto const avail = ctrl->available_tx_bytes();
+            if (avail == 0) return true;
+            auto out = reneg.app->pending_output().first(std::min(reneg.app->pending_output().size(), avail));
+            std::size_t const n = out.size();
             auto pkts = ctrl->enqueue_tls_bytes(out, ms);
             if (pkts.empty()) return false;
             for (auto const& p : pkts) if (!enqueue_ctrl(p)) return false;
@@ -72,8 +145,10 @@ namespace relay::ovpn_detail {
             if (!reneg.hs || !reneg.hs->tick(ms)) { abort_reneg(); return; }
             for (;;) {
                 while (!reneg.hs->pending_output().empty()) {
-                    auto out = reneg.hs->pending_output();
-                    std::size_t n = out.size();
+                    auto const avail = ctrl->available_tx_bytes();
+                    if (avail == 0) break;
+                    auto out = reneg.hs->pending_output().first(std::min(reneg.hs->pending_output().size(), avail));
+                    std::size_t const n = out.size();
                     auto pkts = ctrl->enqueue_tls_bytes(out, ms);
                     if (pkts.empty() || !reneg.hs->written(n, ms)) { abort_reneg(); return; }
                     for (auto const& p : pkts) (void)enqueue_ctrl(p);
@@ -84,7 +159,7 @@ namespace relay::ovpn_detail {
                     if (fed->consumed == 0) break;
                     reneg.tls_rx.erase(reneg.tls_rx.begin(), reneg.tls_rx.begin() + static_cast<std::ptrdiff_t>(fed->consumed));
                 }
-                if (reneg.hs->pending_output().empty()) break;
+                if (reneg.hs->pending_output().empty() || ctrl->available_tx_bytes() == 0) break;
             }
             if (!reneg.hs->complete()) return;
             auto recs = reneg.hs->take_application_records();
@@ -108,6 +183,7 @@ namespace relay::ovpn_detail {
             reneg.phase = RenegState::Phase::key_method2;
         }
         if (reneg.phase == RenegState::Phase::key_method2 && reneg.app) {
+            if (!flush_reneg_app_output(ms)) { abort_reneg(); return; }
             while (!reneg.tls_rx.empty()) {
                 auto fed = reneg.app->feed(reneg.tls_rx);
                 if (!fed) { abort_reneg(); return; }

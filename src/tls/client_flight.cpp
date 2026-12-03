@@ -87,6 +87,16 @@ namespace tls {
             write_closed_=true; return std::move(*record);
         } catch (...) { active_=false; throw; }
     }
+    auto ApplicationRecords::fatal_alert(std::uint8_t description) -> std::expected<crypto::Bytes,RecordError> {
+        if (!active_ || write_closed_) return std::unexpected(RecordError::invalid_state);
+        try {
+            std::array<std::uint8_t,2> alert{2,description};
+            auto record=write_.seal(ContentType::alert,alert);
+            active_=false; write_closed_=true;
+            if (!record) return std::unexpected(record.error());
+            return std::move(*record);
+        } catch (...) { active_=false; write_closed_=true; throw; }
+    }
     auto ApplicationRecords::finish_input() -> std::expected<void,RecordError> {
         if (!active_) return std::unexpected(RecordError::invalid_state);
         if (!read_closed_) { active_=false; return std::unexpected(RecordError::invalid_record); }

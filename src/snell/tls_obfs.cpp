@@ -83,6 +83,11 @@ namespace snell {
         return "none";
     }
 
+    auto validate_tls_obfs_client_hello_trailer(View trailer) noexcept -> bool {
+        return trailer.size() == tls_obfs_client_hello_trailer_len &&
+               std::ranges::equal(trailer, client_hello_trailer);
+    }
+
     auto append_tls_obfs_records(Bytes& out, View payload) -> void {
         while (!payload.empty()) {
             auto const chunk = std::min(payload.size(), tls_obfs_record_payload_len);

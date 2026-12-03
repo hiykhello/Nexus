@@ -19,7 +19,11 @@ import config;
 import crypto;
 import relay;
 import snell.record;
+import snell.kdf;
+import snell.cipher;
 import snell.v6_profile;
+import snell.v6_record;
+import snell.v6_async;
 import snell.v6_client;
 import tls.server_credential;
 import tls.server_handshake_io;
@@ -374,29 +378,20 @@ namespace {
         write_private(snell_psk, "snell-v6-over-shadowtls-psk-99");
         write_private(snell_user, "detour-alice-key");
         auto cb = read_bytes(cert); auto kb = read_bytes(key);
-        auto cover_cred = tls::ServerCredential::create_file_contents(cb, kb); crypto::cleanse(kb);
-        require(cover_cred.has_value(), "load cover cert");
-
-        auto shared = relay::make_shared_io_context(); require(shared.has_value(), "io_context");
-        auto& ctx = **shared;
+        auto cover_cred = tls::ServerCredential::create_file_contents(cb, kb); crypto::cleanse(kb); require(cover_cred.has_value(), "load cover cert");
+        auto shared = relay::make_shared_io_context(); require(shared.has_value(), "io_context"); auto& ctx = **shared;
         io::tcp_acceptor cover_acc(ctx), tcp_echo(ctx);
         auto const cover_port = open_tcp_listener(cover_acc), echo_port = open_tcp_listener(tcp_echo);
         auto snell_srv = relay::Server::create_shared(ctx), stls_srv = relay::Server::create_shared(ctx), cli_srv = relay::Server::create_shared(ctx);
         require(snell_srv && stls_srv && cli_srv, "create detour servers");
-
-        config::SnellInbound in_cfg{.psk_file = snell_psk.string(), .version = 6, .mode = config::SnellV6Mode::default_shaped,
-            .users = {{"alice", snell_user.string()}}};
+        config::SnellInbound in_cfg{.psk_file = snell_psk.string(), .version = 6, .mode = config::SnellV6Mode::default_shaped, .users = {{"alice", snell_user.string()}}};
         require((*snell_srv)->prepare_snell_inbound(in_cfg, relay::create_snell_replay_registry()).has_value(), "prepare detour snell v6");
         auto snell_port = (*snell_srv)->start(0, relay::Inbound::snell, 1, false); require(snell_port.has_value(), "start detour snell v6");
-
         std::array<std::string, 1> pass_files{stls_pass.string()}, pass_names{"stls-user"};
         require((*stls_srv)->prepare_shadowtls_inbound("127.0.0.1", cover_port, "127.0.0.1", *snell_port, pass_files, pass_names, true).has_value(), "prepare stls");
         auto stls_port = (*stls_srv)->start(0, relay::Inbound::shadowtls, 1, false); require(stls_port.has_value(), "start stls");
-
-        auto stls_idx = (*cli_srv)->add_shadowtls("127.0.0.1", *stls_port, stls_pass.string(), "stls.local", cert.string());
-        require(stls_idx.has_value(), "add stls outbound");
-        config::SnellOutbound snell_out{.host = "127.0.0.1", .psk_file = snell_psk.string(), .port = *snell_port, .version = 6,
-            .mode = config::SnellV6Mode::default_shaped, .user_file = snell_user.string(), .reuse = true};
+        auto stls_idx = (*cli_srv)->add_shadowtls("127.0.0.1", *stls_port, stls_pass.string(), "stls.local", cert.string()); require(stls_idx.has_value(), "add stls outbound");
+        config::SnellOutbound snell_out{.host = "127.0.0.1", .psk_file = snell_psk.string(), .port = *snell_port, .version = 6, .mode = config::SnellV6Mode::default_shaped, .user_file = snell_user.string(), .reuse = true};
         auto snell_idx = (*cli_srv)->add_snell(snell_out); require(snell_idx.has_value(), "add detour snell v6");
         std::array<relay::OutboundDetour, 1> detours{{{*snell_idx, *stls_idx}}};
         require((*cli_srv)->set_outbound_detours(detours).has_value() && (*cli_srv)->set_indexed_routes({}, *snell_idx).has_value(), "set detour route");
@@ -434,17 +429,69 @@ namespace {
         require(cover_hits == 1, "ShadowTLS cover handshake executed once for reused layered Snell v6 pool");
         std::println("  [PASS] Snell v6 over ShadowTLS v3 detour chain");
     }
+
+    auto test_shared_ping_replay_across_listeners(TempDir const& tmp) -> void {
+        auto psk_f = tmp.path / "ping_shared.psk";
+        std::string_view psk_s = "snell-shared-ping-replay-psk-0123";
+        write_private(psk_f, psk_s);
+        auto shared = relay::make_shared_io_context(); require(shared.has_value(), "io_context");
+        auto& ctx = **shared;
+        auto reg = relay::create_snell_replay_registry();
+        auto s1 = relay::Server::create_shared(ctx), s2 = relay::Server::create_shared(ctx);
+        auto v5a = relay::Server::create_shared(ctx), v5b = relay::Server::create_shared(ctx);
+        require(s1 && s2 && v5a && v5b, "create shared-ping servers");
+        config::SnellInbound v6c{.psk_file = psk_f.string(), .version = 6, .mode = config::SnellV6Mode::default_shaped, .replay_window_seconds = 60};
+        config::SnellInbound v5c{.psk_file = psk_f.string(), .version = 5, .replay_window_seconds = 60};
+        require((*s1)->prepare_snell_inbound(v6c, reg).has_value() && (*s2)->prepare_snell_inbound(v6c, reg).has_value(), "prep v6 ping pair");
+        require((*v5a)->prepare_snell_inbound(v5c, reg).has_value() && (*v5b)->prepare_snell_inbound(v5c, reg).has_value(), "prep v5 ping pair");
+        auto p6a = (*s1)->start(0, relay::Inbound::snell, 1, false), p6b = (*s2)->start(0, relay::Inbound::snell, 1, false);
+        auto p5a = (*v5a)->start(0, relay::Inbound::snell, 1, false), p5b = (*v5b)->start(0, relay::Inbound::snell, 1, false);
+        require(p6a && p6b && p5a && p5b, "start ping pair listeners");
+
+        bool done = false;
+        auto run = [&]() -> capy::task<> {
+            auto cred = snell::v6::ClientCredential::create(snell::Bytes(psk_s.begin(), psk_s.end()), snell::v6::Mode::default_shaped);
+            require(cred.has_value(), "v6 ping cred");
+            snell::v6::ClientOwner own(std::move(*cred));
+            std::array<std::uint8_t, snell::v6::salt_len> salt6{}; salt6.fill(0x5a);
+            auto ping_v6 = [&](std::uint16_t port, bool expect_pong) -> capy::task<> {
+                auto dl = Clock::now() + 3s; io::tcp_socket s(ctx); require(!s.open(io::family::v4), "open v6 ping");
+                auto [ce] = co_await io::timeout(s.connect(io::endpoint(io::ipv4_address::loopback(), port)), dl); require(!ce, "conn v6 ping");
+                require((co_await own.start_with_salt(s, snell::Request{0, {}, {}, 0}, {}, salt6, dl)).has_value(), "send v6 ping");
+                auto rdr = snell::v6::RecordReader::create(own.credential().mode(), own.credential().profile()); require(rdr.has_value(), "v6 rdr");
+                auto rec = co_await snell::v6::receive_record(s, *rdr, own.credential().psk(), dl);
+                require((rec.has_value() && rec->size() == 1 && (*rec)[0] == 0x01) == expect_pong, expect_pong ? "v6 ping #1 pong" : "v6 ping replay across listeners rejected");
+                s.close();
+            };
+            co_await ping_v6(*p6a, true); co_await ping_v6(*p6b, false);
+            std::array<std::uint8_t, 16> salt5{}; salt5.fill(0x7c);
+            auto k5 = snell::Key::derive(snell::Bytes(psk_s.begin(), psk_s.end()), salt5);
+            auto rq5 = snell::encode_request(snell::Request{0, {}, {}, 0}); require(k5 && rq5, "v5 ping req");
+            snell::Record<snell::Cipher> w5{snell::Cipher(std::move(*k5))};
+            auto fr5 = w5.encode(*rq5, snell::Bytes(32, 0)); require(fr5.has_value(), "v5 enc");
+            snell::Bytes wire5(salt5.begin(), salt5.end()); wire5.insert(wire5.end(), fr5->begin(), fr5->end());
+            auto ping_v5 = [&](std::uint16_t port, bool expect_pong) -> capy::task<> {
+                auto dl = Clock::now() + 3s; io::tcp_socket s(ctx); require(!s.open(io::family::v4), "open v5 ping");
+                auto [ce] = co_await io::timeout(s.connect(io::endpoint(io::ipv4_address::loopback(), port)), dl); require(!ce, "conn v5 ping");
+                require(co_await write_all(s, wire5, dl), "send v5 ping");
+                std::array<std::uint8_t, 64> rx{}; auto [re, n] = co_await io::timeout(s.read_some(capy::mutable_buffer(rx.data(), rx.size())), dl);
+                require((!re && n > 0) == expect_pong, expect_pong ? "v5 ping #1 pong" : "v5 ping replay across listeners rejected");
+                s.close();
+            };
+            co_await ping_v5(*p5a, true); co_await ping_v5(*p5b, false);
+        };
+        capy::run_async(ctx.get_executor(), [&] { done = true; }, [](std::exception_ptr) noexcept { std::exit(6); })(run());
+        drive_until(ctx, done); (*s1)->stop(); (*s2)->stop(); (*v5a)->stop(); (*v5b)->stop();
+        std::println("  [PASS] R2 M-13 Snell v5 & v6 shared ping replay cache across listeners");
+    }
 }
 
 auto main() -> int {
     auto tmp = make_temp_dir("nexus-w4b2-snell-v6");
-    test_v6_validation(tmp);
-    test_v6_mode_loopback(tmp, config::SnellV6Mode::default_shaped, "default");
-    test_v6_mode_loopback(tmp, config::SnellV6Mode::unshaped, "unshaped");
-    test_v6_mode_loopback(tmp, config::SnellV6Mode::unsafe_raw, "unsafe-raw");
-    test_v6_multi_user_and_replay(tmp);
-    test_v4_v5_tls_obfs_multi_user(tmp);
-    test_v6_over_shadowtls_detour(tmp);
+    test_v6_validation(tmp); test_v6_mode_loopback(tmp, config::SnellV6Mode::default_shaped, "default");
+    test_v6_mode_loopback(tmp, config::SnellV6Mode::unshaped, "unshaped"); test_v6_mode_loopback(tmp, config::SnellV6Mode::unsafe_raw, "unsafe-raw");
+    test_v6_multi_user_and_replay(tmp); test_v4_v5_tls_obfs_multi_user(tmp); test_v6_over_shadowtls_detour(tmp);
+    test_shared_ping_replay_across_listeners(tmp);
     std::println("ALL WAVE 4B-2 SNELL V6 + TLS OBFS + SHADOWTLS DETOUR TESTS PASSED");
     return 0;
 }

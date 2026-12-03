@@ -64,8 +64,12 @@ export namespace openvpn {
         auto complete_soft_reset() noexcept -> void;
         [[nodiscard]] auto should_trigger_soft_reset(DataChannel const& dc, std::uint64_t now_ms) const noexcept -> bool;
 
-        [[nodiscard]] auto on_packet(ControlPacket const& pkt, std::uint64_t now_ms)
+        [[nodiscard]] auto on_packet(ControlPacket const& pkt, std::uint64_t now_ms,
+                                     bool allow_new_soft_reset = true)
             -> std::expected<std::vector<std::uint8_t>, std::string>;
+        [[nodiscard]] auto available_tx_bytes() const noexcept -> std::size_t {
+            return unacked_.size() < 64u ? (64u - unacked_.size()) * 1000u : 0u;
+        }
         [[nodiscard]] auto enqueue_tls_bytes(std::span<std::uint8_t const> data, std::uint64_t now_ms)
             -> std::vector<ControlPacket>;
         [[nodiscard]] auto take_ack() -> std::optional<ControlPacket>;

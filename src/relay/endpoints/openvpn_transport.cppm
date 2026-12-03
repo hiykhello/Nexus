@@ -76,7 +76,7 @@ export namespace relay::ovpn_detail {
         bool auth_nocache = false;
         std::uint8_t exit_notify_count = 0;
         std::uint16_t mss_v4_cap = 0;
-        std::string dns_key;
+        std::string dns_tag;
         std::uint64_t dns_gen = 0;
 
         std::uint32_t session_epoch_s = 0;
@@ -98,6 +98,8 @@ export namespace relay::ovpn_detail {
         std::stop_source stop_src;
         bool started = false, connecting = false, stopped = false, loop_active = false;
         bool use_tcp = false, ctrl_codec_failed = false, udp_tx_in_flight = false;
+        bool udp_tx_draining = false, udp_tx_finished = false;
+        std::vector<std::vector<std::uint8_t>> exit_notify_pkts;
 
         HostState(io::io_context& ctx, config::OpenVpnClientEndpoint const& c, tls::ShapedClientProfile const& t,
                   std::string const& pw, std::optional<std::array<std::uint8_t, 256>> const& static_key,

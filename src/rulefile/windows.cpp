@@ -2,6 +2,9 @@ module;
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #include <aclapi.h>
 #ifdef _MSC_VER
@@ -310,5 +313,47 @@ namespace rulefile {
     }
     auto replace_file(std::string_view path, std::string_view data) -> std::expected<void, std::string> {
         return publish(path, data, true);
+    }
+
+    ExclusiveFileLock::ExclusiveFileLock(std::uintptr_t handle) noexcept : handle_(handle), valid_(true) {}
+    ExclusiveFileLock::~ExclusiveFileLock() {
+        if (valid_) {
+            HANDLE h = reinterpret_cast<HANDLE>(handle_);
+            OVERLAPPED ol{};
+            (void)::UnlockFileEx(h, 0, MAXDWORD, MAXDWORD, &ol);
+            (void)::CloseHandle(h);
+        }
+    }
+    ExclusiveFileLock::ExclusiveFileLock(ExclusiveFileLock&& other) noexcept
+        : handle_(std::exchange(other.handle_, 0)), valid_(std::exchange(other.valid_, false)) {}
+    auto ExclusiveFileLock::operator=(ExclusiveFileLock&& other) noexcept -> ExclusiveFileLock& {
+        if (this != &other) {
+            if (valid_) {
+                HANDLE h = reinterpret_cast<HANDLE>(handle_);
+                OVERLAPPED ol{};
+                (void)::UnlockFileEx(h, 0, MAXDWORD, MAXDWORD, &ol);
+                (void)::CloseHandle(h);
+            }
+            handle_ = std::exchange(other.handle_, 0);
+            valid_ = std::exchange(other.valid_, false);
+        }
+        return *this;
+    }
+
+    auto acquire_exclusive_file_lock(std::string_view path) -> std::expected<ExclusiveFileLock, std::string> {
+        if (!is_absolute_win_path(path)) return std::unexpected("lock file path must be absolute");
+        std::filesystem::path p{std::string(path)};
+        if (auto sym = platform::is_reparse_or_symlink(p); sym && *sym)
+            return std::unexpected("lock file must be a regular file");
+        WinHandle lock_h(::CreateFileW(p.c_str(), GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (lock_h.value == INVALID_HANDLE_VALUE) return win_error("open lock file");
+        if (!is_regular_non_reparse(lock_h.value))
+            return std::unexpected("lock file must be a regular file");
+        OVERLAPPED ol{};
+        if (!::LockFileEx(lock_h.value, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &ol))
+            return win_error("lock file");
+        return ExclusiveFileLock(reinterpret_cast<std::uintptr_t>(std::exchange(lock_h.value, INVALID_HANDLE_VALUE)));
     }
 }

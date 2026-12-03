@@ -21,6 +21,7 @@ export namespace snell {
     // Pure wire-framing helpers matching Surge / sing-snell TLS obfs format.
     [[nodiscard]] auto build_tls_obfs_client_hello(std::string_view host, View payload) -> std::optional<Bytes>;
     [[nodiscard]] auto build_tls_obfs_server_hello(View payload) -> std::optional<Bytes>;
+    [[nodiscard]] auto validate_tls_obfs_client_hello_trailer(View trailer) noexcept -> bool;
     auto append_tls_obfs_records(Bytes& out, View payload) -> void;
 
     // Snell v4/v5 TLS obfuscation stream adapter matching sing-snell obfs_mode="tls".
@@ -32,10 +33,11 @@ export namespace snell {
         bool server_;
         bool hello_sent_ = false;
         bool hello_received_ = false;
-        bool session_name_skipped_ = false;
         bool failed_ = false;
         std::size_t read_remaining_ = 0;
         std::uint16_t expected_host_len_ = 0;
+        Bytes hello_payload_;
+        std::size_t hello_payload_offset_ = 0;
 
         static auto read_be16(std::span<std::uint8_t const> b, std::size_t off) noexcept -> std::uint16_t {
             return static_cast<std::uint16_t>((static_cast<unsigned>(b[off]) << 8) | b[off + 1]);
@@ -49,6 +51,8 @@ export namespace snell {
 
         auto fail(std::error_code error = {}) noexcept -> std::error_code {
             failed_ = true;
+            hello_payload_.clear();
+            hello_payload_offset_ = 0;
             socket_.cancel();
             return error ? error : std::make_error_code(std::errc::protocol_error);
         }
@@ -141,6 +145,39 @@ export namespace snell {
             co_return {ReadExactResult{{}, false}, host_len};
         }
 
+        auto read_and_validate_client_hello() -> capy::task<ReadExactResult> {
+            auto [hdr_res, payload_len] = co_await read_client_hello_header();
+            if (hdr_res.error) co_return hdr_res;
+            Bytes payload(payload_len);
+            auto pay_res = co_await read_exact(payload, false);
+            if (pay_res.error) co_return pay_res;
+            auto [sni_res, host_len] = co_await read_client_hello_sni_header();
+            if (sni_res.error) co_return sni_res;
+            if (host_len > 0) {
+                std::array<std::uint8_t, 256> host_buf{};
+                std::size_t left = host_len;
+                while (left > 0) {
+                    auto const chunk = std::min(left, host_buf.size());
+                    auto hres = co_await read_exact(std::span(host_buf).first(chunk), false);
+                    if (hres.error) co_return hres;
+                    for (std::size_t i = 0; i < chunk; ++i) {
+                        if (host_buf[i] <= 0x20u || host_buf[i] >= 0x7fu)
+                            co_return ReadExactResult{fail(), false};
+                    }
+                    left -= chunk;
+                }
+            }
+            std::array<std::uint8_t, tls_obfs_client_hello_trailer_len> trailer{};
+            auto tres = co_await read_exact(trailer, false);
+            if (tres.error) co_return tres;
+            if (!validate_tls_obfs_client_hello_trailer(trailer))
+                co_return ReadExactResult{fail(), false};
+            hello_payload_ = std::move(payload);
+            hello_payload_offset_ = 0;
+            hello_received_ = true;
+            co_return ReadExactResult{{}, false};
+        }
+
         auto read_server_hello_header() -> capy::task<std::pair<ReadExactResult, std::uint16_t>> {
             std::array<std::uint8_t, tls_obfs_server_hello_payload_offset> hdr{};
             auto res = co_await read_exact(hdr, false);
@@ -181,6 +218,8 @@ export namespace snell {
 
         auto cancel() noexcept -> void {
             failed_ = true;
+            hello_payload_.clear();
+            hello_payload_offset_ = 0;
             socket_.cancel();
         }
 
@@ -201,22 +240,32 @@ export namespace snell {
                 co_return capy::results<std::size_t>{error, count};
             }
 
+            if (server_ && !hello_received_) {
+                auto res = co_await read_and_validate_client_hello();
+                if (res.error) co_return capy::results<std::size_t>{res.error, 0};
+            }
+            if (hello_payload_offset_ < hello_payload_.size()) {
+                auto const avail = hello_payload_.size() - hello_payload_offset_;
+                auto const n = std::min(out.size(), avail);
+                std::memcpy(out.data(), hello_payload_.data() + hello_payload_offset_, n);
+                hello_payload_offset_ += n;
+                if (hello_payload_offset_ == hello_payload_.size()) {
+                    hello_payload_.clear();
+                    hello_payload_.shrink_to_fit();
+                    hello_payload_offset_ = 0;
+                }
+                guard.done = true;
+                co_return capy::results<std::size_t>{std::error_code{}, n};
+            }
+
             while (read_remaining_ == 0) {
                 ReadExactResult len_res{};
                 std::uint16_t payload_len = 0;
                 if (!hello_received_) {
                     hello_received_ = true;
-                    auto r = server_ ? co_await read_client_hello_header() : co_await read_server_hello_header();
+                    auto r = co_await read_server_hello_header();
                     len_res = r.first; payload_len = r.second;
                 } else {
-                    if (server_ && !session_name_skipped_) {
-                        session_name_skipped_ = true;
-                        auto [sni_res, host_len] = co_await read_client_hello_sni_header();
-                        if (sni_res.error) co_return capy::results<std::size_t>{sni_res.error, 0};
-                        auto tail = co_await skip_exact(
-                            static_cast<std::size_t>(host_len) + tls_obfs_client_hello_trailer_len, false);
-                        if (tail.error) co_return capy::results<std::size_t>{tail.error, 0};
-                    }
                     auto r = co_await read_app_record_header();
                     len_res = r.first; payload_len = r.second;
                 }

@@ -218,9 +218,9 @@ namespace oc_mtls_otp_tests {
         std::jthread mock_thr([&] { mock_ctx.run_for(6s); });
 
         std::string const iface = token_mode == config::OpenConnectTokenMode::totp ? "oc-mtls-totp" : "oc-mtls-hotp";
-        relay::endpoints::clear_vpn_dns(iface);
+        relay::endpoints::clear_vpn_dns(relay::endpoints::VpnDnsKind::openconnect, iface);
         config::OpenConnectEndpoint cfg{};
-        cfg.l3 = {.interface_name = iface, .mtu = 1380};
+        cfg.l3 = {.interface_name = iface, .mtu = 1380, .tag = iface};
         cfg.host = "127.0.0.1"; cfg.port = oc_port; cfg.server_name = "localhost";
         cfg.ca_file = pki.ca_crt.string(); cfg.certificate_sha256 = {pki.srv_sha256};
         cfg.client_cert_file = pki.cli_crt.string(); cfg.client_key_file = pki.cli_key.string();
@@ -237,12 +237,12 @@ namespace oc_mtls_otp_tests {
         std::jthread relay_thr([&] { while (!rstop) srv.poll(5ms); srv.stop(); });
 
         require(socks5_echo_test(*s5, iface), iface + " live echo");
-        auto snap = relay::endpoints::lookup_vpn_dns(iface);
+        auto snap = relay::endpoints::lookup_vpn_dns(relay::endpoints::VpnDnsKind::openconnect, iface);
         require(snap.has_value() && snap->servers == std::vector<std::string>{"10.99.0.53", "1.1.1.1"} &&
-                snap->search_domains == std::vector<std::string>{"oc.corp.local", "dev.corp.local"},
+                snap->search_domains == std::vector<std::string>{"oc.corp.local", "dev.corp.local"} && !snap->is_default,
                 iface + " VpnDnsSnapshot");
         rstop = true; relay_thr.join();
-        require(!relay::endpoints::lookup_vpn_dns(iface).has_value(), iface + " VpnDnsSnapshot cleared on stop");
+        require(!relay::endpoints::lookup_vpn_dns(relay::endpoints::VpnDnsKind::openconnect, iface).has_value(), iface + " VpnDnsSnapshot cleared on stop");
         stop = true; mock_ctx.stop(); mock_thr.join(); acc.close();
         require(verified_cn_ok.load() && verified_otp_ok.load(), iface + " verified mTLS CN + OTP");
     }

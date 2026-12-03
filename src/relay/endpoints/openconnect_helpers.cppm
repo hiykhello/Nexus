@@ -207,6 +207,134 @@ export namespace relay::oc_detail {
         co_return true;
     }
 
+    struct HttpBodyFraming {
+        std::optional<std::size_t> content_length;
+        bool chunked = false;
+    };
+
+    inline auto parse_http_body_framing(std::string_view hdrs) -> std::expected<HttpBodyFraming, std::string> {
+        auto trim_ows = [](std::string_view s) noexcept {
+            while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+            while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
+            return s;
+        };
+        auto eq_ci = [](std::string_view a, std::string_view b) noexcept {
+            if (a.size() != b.size()) return false;
+            for (std::size_t i = 0; i < a.size(); ++i) {
+                auto ca = static_cast<unsigned char>(a[i]), cb = static_cast<unsigned char>(b[i]);
+                if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
+                if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
+                if (ca != cb) return false;
+            }
+            return true;
+        };
+        HttpBodyFraming out{};
+        std::vector<std::string_view> te_codings;
+        bool saw_te = false;
+        std::size_t pos = 0;
+        if (auto first_nl = hdrs.find('\n'); first_nl != hdrs.npos) pos = first_nl + 1;
+        else pos = hdrs.size();
+        while (pos < hdrs.size()) {
+            auto nl = hdrs.find('\n', pos);
+            auto line = (nl == hdrs.npos) ? hdrs.substr(pos) : hdrs.substr(pos, nl - pos);
+            pos = (nl == hdrs.npos) ? hdrs.size() : nl + 1;
+            auto colon = line.find(':');
+            if (colon == line.npos) continue;
+            auto k = trim_ows(line.substr(0, colon));
+            auto v = trim_ows(line.substr(colon + 1));
+            if (eq_ci(k, "content-length")) {
+                if (v.empty() || !std::ranges::all_of(v, [](char c) { return c >= '0' && c <= '9'; }))
+                    return std::unexpected("invalid Content-Length header");
+                std::size_t len = 0;
+                auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), len);
+                if (ec != std::errc{} || end != v.data() + v.size())
+                    return std::unexpected("Content-Length overflow");
+                if (out.content_length && *out.content_length != len)
+                    return std::unexpected("conflicting Content-Length headers");
+                out.content_length = len;
+            } else if (eq_ci(k, "transfer-encoding")) {
+                saw_te = true;
+                std::size_t tp = 0;
+                bool any_tok = false;
+                while (tp <= v.size()) {
+                    auto comma = v.find(',', tp);
+                    auto tok = trim_ows(comma == v.npos ? v.substr(tp) : v.substr(tp, comma - tp));
+                    if (!tok.empty()) { any_tok = true; te_codings.push_back(tok); }
+                    if (comma == v.npos) break;
+                    tp = comma + 1;
+                }
+                if (!any_tok) return std::unexpected("invalid Transfer-Encoding header");
+            }
+        }
+        if (saw_te) {
+            if (out.content_length)
+                return std::unexpected("conflicting Content-Length and Transfer-Encoding headers");
+            if (te_codings.size() == 1u && eq_ci(te_codings[0], "chunked")) {
+                out.chunked = true;
+            } else {
+                return std::unexpected("unsupported HTTP Transfer-Encoding");
+            }
+        }
+        return out;
+    }
+
+    enum class ChunkDecodeState : std::uint8_t { incomplete, complete, error };
+    struct ChunkDecodeResult {
+        ChunkDecodeState state = ChunkDecodeState::incomplete;
+        std::string body;
+        std::string error;
+    };
+
+    inline auto try_decode_chunked_body(std::string_view raw, std::size_t max_bytes) -> ChunkDecodeResult {
+        ChunkDecodeResult res{};
+        std::size_t pos = 0;
+        for (;;) {
+            auto crlf = raw.find("\r\n", pos);
+            if (crlf == raw.npos) {
+                if (raw.size() - pos > 1024u) return {ChunkDecodeState::error, {}, "HTTP chunk header too long"};
+                return {ChunkDecodeState::incomplete, {}, {}};
+            }
+            auto size_line = raw.substr(pos, crlf - pos);
+            auto semi = size_line.find(';');
+            auto size_hex = (semi == size_line.npos) ? size_line : size_line.substr(0, semi);
+            while (!size_hex.empty() && (size_hex.back() == ' ' || size_hex.back() == '\t')) size_hex.remove_suffix(1);
+            if (size_hex.empty() || size_hex.size() > 16u ||
+                !std::ranges::all_of(size_hex, [](char c) {
+                    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                })) {
+                return {ChunkDecodeState::error, {}, "invalid HTTP chunk size"};
+            }
+            if (semi != size_line.npos && size_line.substr(semi).find('\0') != size_line.npos)
+                return {ChunkDecodeState::error, {}, "invalid HTTP chunk extension"};
+            std::size_t chunk_len = 0;
+            auto [end, ec] = std::from_chars(size_hex.data(), size_hex.data() + size_hex.size(), chunk_len, 16);
+            if (ec != std::errc{} || end != size_hex.data() + size_hex.size())
+                return {ChunkDecodeState::error, {}, "HTTP chunk size overflow"};
+            pos = crlf + 2u;
+            if (chunk_len == 0u) {
+                for (;;) {
+                    auto t_end = raw.find("\r\n", pos);
+                    if (t_end == raw.npos) {
+                        if (raw.size() - pos > 4096u) return {ChunkDecodeState::error, {}, "HTTP chunk trailer too long"};
+                        return {ChunkDecodeState::incomplete, {}, {}};
+                    }
+                    if (t_end == pos) { res.state = ChunkDecodeState::complete; return res; }
+                    if (raw.substr(pos, t_end - pos).find('\0') != raw.npos)
+                        return {ChunkDecodeState::error, {}, "invalid HTTP chunk trailer"};
+                    pos = t_end + 2u;
+                }
+            }
+            if (chunk_len > max_bytes || res.body.size() > max_bytes - chunk_len)
+                return {ChunkDecodeState::error, {}, "OpenConnect chunked HTTP auth response exceeds size limit"};
+            if (raw.size() - pos < chunk_len + 2u) return {ChunkDecodeState::incomplete, {}, {}};
+            res.body.append(raw.data() + pos, chunk_len);
+            pos += chunk_len;
+            if (raw[pos] != '\r' || raw[pos + 1] != '\n')
+                return {ChunkDecodeState::error, {}, "missing CRLF after HTTP chunk payload"};
+            pos += 2u;
+        }
+    }
+
     inline auto oc_authenticate_wire(
         io::io_context& context, Session& parent, tls::ShapedClientProfile const& tls_profile,
         platform::TcpSocketOptions const& options, TunnelFactory const* via,
@@ -223,11 +351,12 @@ export namespace relay::oc_detail {
         auto req_span = std::span(reinterpret_cast<std::uint8_t const*>(wire_req.data()), wire_req.size());
         if (!co_await stream->send(req_span, dl)) co_return std::unexpected("OpenConnect auth request send failed");
         constexpr std::size_t kMaxAuthResponseBytes = 131072u;
-        std::string acc;
-        StrWipe acc_wipe{acc};
+        std::string acc, decoded_chunked;
+        StrWipe acc_wipe{acc}, chunked_wipe{decoded_chunked};
         std::array<std::uint8_t, 4096> buf{};
-        std::optional<std::size_t> hdr_end, clen;
-        bool eof = false;
+        std::optional<std::size_t> hdr_end;
+        HttpBodyFraming framing{};
+        bool eof = false, chunked_done = false;
         while (acc.size() < kMaxAuthResponseBytes) {
             auto const room = std::min(buf.size(), kMaxAuthResponseBytes - acc.size());
             auto r = co_await stream->read(std::span(buf).first(room), dl);
@@ -237,23 +366,41 @@ export namespace relay::oc_detail {
             if (!hdr_end) {
                 if (auto p = acc.find("\r\n\r\n"); p != acc.npos) {
                     hdr_end = p + 4;
-                    auto cl = parse_content_length(std::string_view(acc).substr(0, p));
-                    if (!cl) { stream->cancel(); co_return std::unexpected(cl.error()); }
-                    clen = *cl;
-                    if (clen && *clen > kMaxAuthResponseBytes - *hdr_end) {
+                    auto fr = parse_http_body_framing(std::string_view(acc).substr(0, p));
+                    if (!fr) { stream->cancel(); co_return std::unexpected(fr.error()); }
+                    framing = *fr;
+                    if (framing.content_length && *framing.content_length > kMaxAuthResponseBytes - *hdr_end) {
                         stream->cancel();
                         co_return std::unexpected("OpenConnect HTTP auth response exceeds size limit");
                     }
                 }
             }
-            if (hdr_end && clen && (acc.size() - *hdr_end) >= *clen) break;
+            if (hdr_end) {
+                if (framing.chunked) {
+                    auto dec = try_decode_chunked_body(std::string_view(acc).substr(*hdr_end), kMaxAuthResponseBytes);
+                    if (dec.state == ChunkDecodeState::error) {
+                        stream->cancel();
+                        co_return std::unexpected(dec.error);
+                    }
+                    if (dec.state == ChunkDecodeState::complete) {
+                        decoded_chunked = std::move(dec.body);
+                        chunked_done = true;
+                        break;
+                    }
+                } else if (framing.content_length && (acc.size() - *hdr_end) >= *framing.content_length) {
+                    break;
+                }
+            }
         }
         stream->cancel();
         if (!hdr_end) co_return std::unexpected("malformed OpenConnect HTTP auth response");
-        if (clen && (acc.size() - *hdr_end) < *clen)
+        if (framing.chunked) {
+            if (!chunked_done) co_return std::unexpected("truncated chunked OpenConnect HTTP auth response");
+        } else if (framing.content_length && (acc.size() - *hdr_end) < *framing.content_length) {
             co_return std::unexpected("truncated OpenConnect HTTP auth response");
-        if (!clen && !eof && acc.size() >= kMaxAuthResponseBytes)
+        } else if (!framing.content_length && !eof && acc.size() >= kMaxAuthResponseBytes) {
             co_return std::unexpected("OpenConnect HTTP auth response exceeds size limit");
+        }
         auto hdrs_sv = std::string_view(acc).substr(0, *hdr_end);
         auto first_nl = hdrs_sv.find('\n');
         auto status_line = (first_nl == hdrs_sv.npos) ? hdrs_sv : hdrs_sv.substr(0, first_nl);
@@ -262,8 +409,10 @@ export namespace relay::oc_detail {
               (status_line.size() == 12 || status_line[12] == ' '))) {
             co_return std::unexpected("OpenConnect HTTP auth rejected");
         }
-        auto body = clen ? std::string_view(acc).substr(*hdr_end, *clen)
-                         : std::string_view(acc).substr(*hdr_end);
+        std::string_view body = framing.chunked
+            ? std::string_view(decoded_chunked)
+            : (framing.content_length ? std::string_view(acc).substr(*hdr_end, *framing.content_length)
+                                      : std::string_view(acc).substr(*hdr_end));
         auto parsed = openconnect::parse_config_auth_response(body);
         if (!parsed) co_return std::unexpected(parsed.error());
         co_return AuthStepOutput{std::move(*parsed), endpoints::analyze_auth_form(body)};

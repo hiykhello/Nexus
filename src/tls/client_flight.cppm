@@ -181,6 +181,7 @@ export namespace tls {
         // Enqueue this returned record before any record generated with the new key.
         [[nodiscard]] auto key_update(bool request_peer_update) -> std::expected<crypto::Bytes,RecordError>;
         [[nodiscard]] auto close_notify() -> std::expected<crypto::Bytes,RecordError>;
+        [[nodiscard]] auto fatal_alert(std::uint8_t description) -> std::expected<crypto::Bytes,RecordError>;
         // The enabled server's caller publishes its pending cache entry only
         // after this complete authenticated record has been sent.
         [[nodiscard]] auto session_ticket(std::span<std::uint8_t const> body) -> std::expected<crypto::Bytes,RecordError>;

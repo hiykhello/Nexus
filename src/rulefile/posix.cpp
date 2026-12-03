@@ -2,6 +2,7 @@ module;
 #include <cerrno>
 #include <cstdio>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -264,6 +265,10 @@ namespace rulefile {
         if (replace) {
             if (::renameat(temp.dir.get(),"result",parent.get(),filename.c_str())<0)
                 return system_error("replace output");
+            while (::fsync(parent.get()) < 0) {
+                if (errno == EINTR) continue;
+                return system_error("synchronize output directory");
+            }
             return {};
         }
         if (::linkat(temp.dir.get(), "result", parent.get(), filename.c_str(), 0) < 0)
@@ -277,4 +282,39 @@ namespace rulefile {
         return publish(path,data,true);
     }
 
+    ExclusiveFileLock::ExclusiveFileLock(std::uintptr_t handle) noexcept : handle_(handle), valid_(true) {}
+    ExclusiveFileLock::~ExclusiveFileLock() {
+        if (valid_) (void)::close(static_cast<int>(handle_));
+    }
+    ExclusiveFileLock::ExclusiveFileLock(ExclusiveFileLock&& other) noexcept
+        : handle_(std::exchange(other.handle_, 0)), valid_(std::exchange(other.valid_, false)) {}
+    auto ExclusiveFileLock::operator=(ExclusiveFileLock&& other) noexcept -> ExclusiveFileLock& {
+        if (this != &other) {
+            if (valid_) (void)::close(static_cast<int>(handle_));
+            handle_ = std::exchange(other.handle_, 0);
+            valid_ = std::exchange(other.valid_, false);
+        }
+        return *this;
+    }
+
+    auto acquire_exclusive_file_lock(std::string_view path) -> std::expected<ExclusiveFileLock, std::string> {
+        if (path.empty() || path.front() != '/' || path.find('\0') != path.npos)
+            return std::unexpected("lock file path must be absolute");
+        std::string name(path);
+        int raw_fd = -1;
+        do {
+            raw_fd = ::open(name.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+        } while (raw_fd < 0 && errno == EINTR);
+        if (raw_fd < 0) return system_error("open lock file");
+        Fd lock_fd(raw_fd);
+        struct stat info{};
+        if (::fstat(lock_fd.get(), &info) < 0) return system_error("inspect lock file");
+        if (!S_ISREG(info.st_mode) || info.st_uid != ::geteuid() || (info.st_mode & 07077) != 0)
+            return std::unexpected("lock file must be a private regular file owned by the current user");
+        while (::flock(lock_fd.get(), LOCK_EX) < 0) {
+            if (errno == EINTR) continue;
+            return system_error("lock file");
+        }
+        return ExclusiveFileLock(static_cast<std::uintptr_t>(lock_fd.release()));
+    }
 }

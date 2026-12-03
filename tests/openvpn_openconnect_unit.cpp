@@ -18,6 +18,7 @@ import relay.endpoints.openconnect_otp;
 #include "openvpn_v2_crypto_tests.hpp"
 #include "openvpn_v2_proto_tests.hpp"
 #include "openvpn_otp_dns_tests.hpp"
+#include "openvpn_r2_proto_tests.hpp"
 
 namespace {
     auto require(bool cond, std::string_view msg) -> void {
@@ -413,6 +414,7 @@ int main() {
     test_openvpn_push_mtls_and_server();
     ovpn_v2_tests::run_all();
     ovpn_otp_dns_tests::run_all();
+    ovpn_r2_proto_tests::run_all();
     test_openconnect_dtls_and_fallback();
     test_kdl_openvpn_and_openconnect_config();
     std::cout << "openvpn_openconnect_unit: ALL PASSED\n";

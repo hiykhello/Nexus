@@ -24,31 +24,40 @@ import :snell_common;
 
 namespace relay {
     struct SnellReplayRegistry {
+        using CachePair = std::pair<std::shared_ptr<snell::ReplayCache<4096>>, std::shared_ptr<snell::ReplayCache<256>>>;
         struct Entry {
             std::shared_ptr<snell::ReplayCache<4096>> replay;
+            std::shared_ptr<snell::ReplayCache<256>> ping_replay;
             std::uint32_t window;
             snell::Bytes psk;
             Entry(snell::View key, std::uint32_t seconds)
-                : replay(std::make_shared<snell::ReplayCache<4096>>()), window(seconds), psk(key.begin(), key.end()) {}
+                : replay(std::make_shared<snell::ReplayCache<4096>>()),
+                  ping_replay(std::make_shared<snell::ReplayCache<256>>()),
+                  window(seconds), psk(key.begin(), key.end()) {}
             ~Entry() { crypto::cleanse(psk); }
         };
         std::mutex mutex;
         std::vector<std::unique_ptr<Entry>> entries;
-        auto acquire(snell::View key, std::uint32_t window)
-            -> std::expected<std::shared_ptr<snell::ReplayCache<4096>>, std::string> {
+        auto acquire_caches(snell::View key, std::uint32_t window) -> std::expected<CachePair, std::string> {
             std::lock_guard lock(mutex);
             for (auto const& entry : entries) {
                 if (crypto::constant_time_equal(entry->psk, key)) {
                     if (entry->window != window)
                         return std::unexpected("Snell listeners sharing a PSK require the same replay window");
-                    return entry->replay;
+                    return CachePair{entry->replay, entry->ping_replay};
                 }
             }
             if (entries.size() >= 16) return std::unexpected("too many Snell credential generations");
             auto entry = std::make_unique<Entry>(key, window);
-            auto replay = entry->replay;
+            CachePair pair{entry->replay, entry->ping_replay};
             entries.push_back(std::move(entry));
-            return replay;
+            return pair;
+        }
+        auto acquire(snell::View key, std::uint32_t window)
+            -> std::expected<std::shared_ptr<snell::ReplayCache<4096>>, std::string> {
+            auto pair = acquire_caches(key, window);
+            if (!pair) return std::unexpected(pair.error());
+            return std::move(pair->first);
         }
     };
 
@@ -60,6 +69,10 @@ namespace relay {
         auto acquire_snell_replay(SnellReplayRegistry& registry, snell::View key, std::uint32_t window)
             -> std::expected<std::shared_ptr<snell::ReplayCache<4096>>, std::string> {
             return registry.acquire(key, window);
+        }
+        auto acquire_snell_replay_pair(SnellReplayRegistry& registry, snell::View key, std::uint32_t window)
+            -> std::expected<std::pair<std::shared_ptr<snell::ReplayCache<4096>>, std::shared_ptr<snell::ReplayCache<256>>>, std::string> {
+            return registry.acquire_caches(key, window);
         }
     }
 
@@ -74,8 +87,9 @@ namespace relay {
             std::vector<std::string> user_names;
             Profile(snell::Credential c, std::uint32_t window,
                     std::shared_ptr<snell::ReplayCache<4096>> replay,
+                    std::shared_ptr<snell::ReplayCache<256>> ping_replay,
                     snell::ObfsMode obfs, std::vector<std::string> names)
-                : owner(std::move(c), std::chrono::seconds(window), std::move(replay)),
+                : owner(std::move(c), std::chrono::seconds(window), std::move(replay), std::move(ping_replay)),
                   obfs_mode(obfs), user_names(std::move(names)) {}
         };
 
@@ -305,13 +319,14 @@ namespace relay {
         auto obfs = snell_detail::effective_obfs(cfg.obfs_mode, cfg.http_obfs);
         auto credential = snell_detail::load_v5_server_credential(cfg);
         if (!credential) return std::unexpected(credential.error());
-        auto replay = registry->acquire(credential->psk(), cfg.replay_window_seconds);
-        if (!replay) return std::unexpected(replay.error());
+        auto caches = registry->acquire_caches(credential->psk(), cfg.replay_window_seconds);
+        if (!caches) return std::unexpected(caches.error());
         std::vector<std::string> names;
         names.reserve(cfg.users.size());
         for (auto const& u : cfg.users) names.push_back(u.name);
         auto profile = std::make_unique<Profile>(
-            std::move(*credential), cfg.replay_window_seconds, std::move(*replay), obfs, std::move(names));
+            std::move(*credential), cfg.replay_window_seconds,
+            std::move(caches->first), std::move(caches->second), obfs, std::move(names));
         return InboundFactory{[profile = std::move(profile)](
                                   Session& session, corosio::io_context& context, rules::RouteProgram const& policy) {
             return serve(session, context, policy, *profile);

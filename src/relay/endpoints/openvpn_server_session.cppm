@@ -58,10 +58,13 @@ export namespace relay::endpoints::ovpn_srv_detail {
         bool codec_ok_ = false;
 
         Phase phase_ = Phase::init;
+        bool established_ = false;
         std::optional<tls::ServerHandshakeIo> hs_;
         std::optional<tls::ApplicationIo> app_;
         std::vector<std::uint8_t> tls_rx_;
         std::vector<std::uint8_t> app_plain_;
+        openvpn::Cipher pending_init_cipher_ = openvpn::Cipher::aes_256_gcm;
+        std::optional<openvpn::KeyMaterial> pending_init_keys_;
         openvpn::PushConfig effective_push_{};
         std::optional<tls::VerifiedPeerCertificate> peer_cert_;
         std::string authenticated_user_;
@@ -81,7 +84,9 @@ export namespace relay::endpoints::ovpn_srv_detail {
         auto decode_ctrl(std::span<std::uint8_t const> wire) -> std::expected<openvpn::ControlPacket, std::string>;
         auto emit_ctrl(openvpn::ControlPacket const& pkt, SessionOutcome& out) -> bool;
         auto flush_app_tx(std::uint64_t ms, SessionOutcome& out) -> bool;
-        auto start_tls_handshake(std::uint64_t ms) -> bool;
+        auto start_tls_handshake(std::uint64_t ms, std::uint64_t deadline_ms) -> bool;
+        auto clear_pending_init_keys() noexcept -> void;
+        auto close_session(SessionOutcome& out) noexcept -> void;
         auto build_server_hs_cfg(bool include_auth_token) -> openvpn::ServerHandshakeConfig;
         auto pump_tls(std::uint64_t ms, SessionOutcome& out) -> void;
         auto pump_app(std::uint64_t ms, SessionOutcome& out) -> void;
@@ -102,8 +107,11 @@ export namespace relay::endpoints::ovpn_srv_detail {
         [[nodiscard]] auto phase() const noexcept -> Phase { return phase_; }
         [[nodiscard]] auto created_ms() const noexcept -> std::uint64_t { return created_ms_; }
         [[nodiscard]] auto tls_rx_size() const noexcept -> std::size_t { return tls_rx_.size(); }
-        [[nodiscard]] auto established() const noexcept -> bool { return data_.ready(); }
+        [[nodiscard]] auto established() const noexcept -> bool { return established_ && data_.ready() && phase_ != Phase::closed; }
         [[nodiscard]] auto closed() const noexcept -> bool { return phase_ == Phase::closed; }
+        [[nodiscard]] auto has_pending_tls_tx() const noexcept -> bool {
+            return (hs_ && !hs_->pending_output().empty()) || (app_ && !app_->pending_output().empty());
+        }
         [[nodiscard]] auto active_cipher() const noexcept -> openvpn::Cipher { return data_.active_cipher(); }
         [[nodiscard]] auto active_key_id() const noexcept -> std::uint8_t { return data_.active_key_id(); }
         [[nodiscard]] auto username() const noexcept -> std::string_view { return authenticated_user_; }

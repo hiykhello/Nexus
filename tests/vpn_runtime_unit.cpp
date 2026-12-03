@@ -16,6 +16,7 @@ import relay;
 import rules;
 import tls.profiles;
 import tls.mtls;
+import tls.client_handshake_io;
 import tls.server_handshake_io;
 import tls.application_io;
 import tls.corosio_server_handshake;
@@ -492,8 +493,7 @@ int main(int argc, char** argv) {
     }
     test_protocol_units(tmp); auto cred = tls::load_server_credential(ca.string(), key.string());
     require(cred.has_value(), cred ? "" : "load server cred: " + cred.error());
-    test_live_openvpn_tcp(ca, pw, *cred); test_live_openvpn_udp(ca, pw, *cred);
-    test_live_openconnect(ca, pw, *cred, OcMode::cstp); test_live_openconnect(ca, pw, *cred, OcMode::strict_dtls); test_live_openconnect(ca, pw, *cred, OcMode::strict_dtls_timeout);
+    test_live_openvpn_tcp(ca, pw, *cred); test_live_openvpn_udp(ca, pw, *cred); test_live_openconnect(ca, pw, *cred, OcMode::cstp); test_live_openconnect(ca, pw, *cred, OcMode::strict_dtls); test_live_openconnect(ca, pw, *cred, OcMode::strict_dtls_timeout);
     auto pki = ovpn_srv_mtls_tests::generate_test_pki(tmp);
     ovpn_srv_mtls_tests::test_live_openvpn_server_udp_full(pki, pw); ovpn_srv_mtls_tests::test_live_openvpn_server_tcp_rekey(pki, pw); ovpn_srv_mtls_tests::test_live_openvpn_security_rejections(pki, pw);
     oc_mtls_otp_tests::test_live_openconnect_mtls_otp_and_dns(pki, tmp, pw, config::OpenConnectTokenMode::totp); oc_mtls_otp_tests::test_live_openconnect_mtls_otp_and_dns(pki, tmp, pw, config::OpenConnectTokenMode::hotp);

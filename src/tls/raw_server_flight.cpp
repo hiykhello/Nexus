@@ -34,6 +34,11 @@ namespace tls {
     auto RawServerFlight::pending_peer_certificate() const noexcept -> VerifiedPeerCertificate const* {
         return client_auth_ && client_auth_->pending_cert ? &*client_auth_->pending_cert : nullptr;
     }
+    auto RawServerFlight::attach_pending_peer_certificate_reservation(memory::Budget::Reservation&& reservation) noexcept -> bool {
+        if (!client_auth_ || !client_auth_->pending_cert || client_auth_->pending_cert->budget_reservation) return false;
+        client_auth_->pending_cert->budget_reservation = std::move(reservation);
+        return true;
+    }
     auto RawServerFlight::take_peer_certificate() noexcept -> std::optional<VerifiedPeerCertificate> {
         return state_==State::complete ? std::exchange(verified_peer_cert_,std::nullopt) : std::nullopt;
     }
@@ -86,7 +91,7 @@ namespace tls {
                         static_cast<std::uint8_t>(crypto_err ? 80 : 42)});
                 }
             } else if (!cfg.certificate_pins.empty()) {
-                auto pinned=verify_client_certificate_pins(chain,cfg.certificate_pins);
+                auto pinned=verify_client_certificate_pins(std::span{chain}.first(1),cfg.certificate_pins);
                 if (!pinned) {
                     bool const crypto_err=pinned.error()==CertificateTrustError::crypto_error;
                     return fail({crypto_err ? ServerFlightError::crypto_error : ServerFlightError::invalid_certificate,

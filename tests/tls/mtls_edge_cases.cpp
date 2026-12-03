@@ -1,4 +1,5 @@
 #include "mtls_test_pki.hpp"
+#include "mtls_r2_tests.hpp"
 
 import std;
 import capy;
@@ -412,7 +413,7 @@ namespace {
         }
 
         // L1: Required mTLS failure seals an encrypted TLS 1.3 fatal alert record (level=2, desc=116 certificate_required)
-        // decryptable by the client's handshake read key!
+        // under the server application write epoch (NOT handshake write keys)!
         {
             auto env = setup_tls13_raw(server_leaf);
             if (!env) return false;
@@ -433,9 +434,8 @@ namespace {
             if (r || r.error() != t::ServerFlightError::invalid_certificate) return false;
             auto [abuf, alen] = sflight->take_alert_record();
             if (alen == 0) return false;
-            auto opened = env->ckeys.read.open(std::span<std::uint8_t const>(abuf.data(), alen));
-            if (!opened || opened->type != t::ContentType::alert || opened->content.size() != 2 ||
-                opened->content[0] != 2 || opened->content[1] != 116) return false;
+            // Handshake read key MUST NOT decrypt a post-ServerFinished fatal alert.
+            if (env->ckeys.read.open(std::span<std::uint8_t const>(abuf.data(), alen))) return false;
         }
         return true;
     }
@@ -451,5 +451,6 @@ auto main() -> int {
     if (!test_client_tls13_cr_rules(server_ca, server_leaf, client_p256)) return 2;
     if (!test_tls12_edge_cases(server_ca, server_leaf, client_p256)) return 3;
     if (!test_pass_a_mtls_budget_pins_and_alert(server_ca, server_leaf, client_ca, client_p256)) return 4;
+    if (!mtls_r2_test::test_r2_mtls_security_and_budget(server_ca, server_leaf, client_ca, client_p256)) return 5;
     std::println("mTLS protocol edge cases and fragmentation tests passed");
 }

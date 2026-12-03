@@ -12,50 +12,16 @@ namespace openconnect {
             }
         };
 
-        [[nodiscard]] auto escape_xml(std::string_view text) -> std::string {
-            std::string out;
-            out.reserve(text.size());
-            for (char c : text) {
-                switch (c) {
-                case '&': out += "&amp;"; break;
-                case '<': out += "&lt;"; break;
-                case '>': out += "&gt;"; break;
-                case '"': out += "&quot;"; break;
-                case '\'': out += "&apos;"; break;
-                default: out.push_back(c); break;
-                }
-            }
-            return out;
+        [[nodiscard]] auto is_ws(char c) noexcept -> bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+        [[nodiscard]] auto is_xml_name_char(char c) noexcept -> bool {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                   c == '_' || c == '-' || c == ':' || c == '.';
         }
-
-        [[nodiscard]] auto extract_xml_tag(std::string_view xml, std::string_view tag) -> std::optional<std::string_view> {
-            auto open = "<" + std::string(tag);
-            std::size_t pos = 0;
-            while (pos < xml.size()) {
-                auto start = xml.find(open, pos);
-                if (start == std::string_view::npos) return std::nullopt;
-                std::size_t after = start + open.size();
-                if (after < xml.size() && xml[after] != '>' && xml[after] != ' ' && xml[after] != '\t' && xml[after] != '/') {
-                    pos = after;
-                    continue;
-                }
-                auto gt = xml.find('>', after);
-                if (gt == std::string_view::npos) return std::nullopt;
-                if (gt > after && xml[gt - 1] == '/') return std::string_view{};
-                auto close = "</" + std::string(tag) + ">";
-                auto end = xml.find(close, gt + 1);
-                if (end == std::string_view::npos) return std::nullopt;
-                return xml.substr(gt + 1, end - (gt + 1));
-            }
-            return std::nullopt;
-        }
-
         [[nodiscard]] auto trim(std::string_view sv) noexcept -> std::string_view {
-            while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n')) sv.remove_prefix(1);
-            while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r' || sv.back() == '\n')) sv.remove_suffix(1);
+            while (!sv.empty() && is_ws(sv.front())) sv.remove_prefix(1);
+            while (!sv.empty() && is_ws(sv.back())) sv.remove_suffix(1);
             return sv;
         }
-
         [[nodiscard]] auto eq_icase(std::string_view a, std::string_view b) noexcept -> bool {
             if (a.size() != b.size()) return false;
             for (std::size_t i = 0; i < a.size(); ++i) {
@@ -66,15 +32,37 @@ namespace openconnect {
             }
             return true;
         }
-
-        [[nodiscard]] auto contains_icase(std::string_view hay, std::string_view needle) noexcept -> bool {
-            if (needle.empty() || hay.size() < needle.size()) return false;
-            for (std::size_t i = 0; i + needle.size() <= hay.size(); ++i) {
-                if (eq_icase(hay.substr(i, needle.size()), needle)) return true;
-            }
-            return false;
+        [[nodiscard]] auto is_supported_dtls12_cipher(std::string_view val) noexcept -> bool {
+            return eq_icase(val, "ECDHE-RSA-AES256-GCM-SHA384") ||
+                   eq_icase(val, "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384") ||
+                   eq_icase(val, "ECDHE-RSA-AES128-GCM-SHA256") ||
+                   eq_icase(val, "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256") ||
+                   eq_icase(val, "ECDHE-RSA-CHACHA20-POLY1305") ||
+                   eq_icase(val, "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256");
         }
-
+        [[nodiscard]] auto escape_xml(std::string_view text) -> std::string {
+            std::string out; out.reserve(text.size());
+            for (char c : text) {
+                switch (c) {
+                case '&': out += "&amp;"; break; case '<': out += "&lt;"; break; case '>': out += "&gt;"; break;
+                case '"': out += "&quot;"; break; case '\'': out += "&apos;"; break; default: out.push_back(c); break;
+                }
+            }
+            return out;
+        }
+        auto append_unescaped_xml(std::string& dst, std::string_view text) -> void {
+            for (std::size_t i = 0; i < text.size(); ++i) {
+                if (text[i] == '&') {
+                    auto rest = text.substr(i);
+                    if (rest.starts_with("&amp;")) { dst.push_back('&'); i += 4; continue; }
+                    if (rest.starts_with("&lt;")) { dst.push_back('<'); i += 3; continue; }
+                    if (rest.starts_with("&gt;")) { dst.push_back('>'); i += 3; continue; }
+                    if (rest.starts_with("&quot;")) { dst.push_back('"'); i += 5; continue; }
+                    if (rest.starts_with("&apos;")) { dst.push_back('\''); i += 5; continue; }
+                }
+                dst.push_back(text[i]);
+            }
+        }
         [[nodiscard]] auto has_ctl_or_nul(std::string_view sv, bool allow_sp_tab) noexcept -> bool {
             for (unsigned char c : sv) {
                 if (c == '\r' || c == '\n' || c == '\0' || c == 0x7f) return true;
@@ -83,18 +71,45 @@ namespace openconnect {
             }
             return false;
         }
-
         [[nodiscard]] auto parse_u16(std::string_view val, unsigned min_v, unsigned max_v) noexcept -> std::optional<std::uint16_t> {
             unsigned parsed = 0;
             auto [p, ec] = std::from_chars(val.data(), val.data() + val.size(), parsed);
             if (ec != std::errc{} || p != val.data() + val.size() || parsed < min_v || parsed > max_v) return std::nullopt;
             return static_cast<std::uint16_t>(parsed);
         }
-
-        // Cisco ASA sends "disabled" for a timer that is turned off.
         [[nodiscard]] auto parse_timer_s(std::string_view val) noexcept -> std::optional<std::uint16_t> {
             if (eq_icase(val, "disabled")) return std::uint16_t{0};
             return parse_u16(val, 0, 3600);
+        }
+
+        struct XmlAttr { std::string_view name; std::string_view value; };
+
+        auto parse_open_tag_attrs(std::string_view xml, std::size_t& i, bool& self_closing,
+                                  std::vector<XmlAttr>& attrs) -> bool {
+            attrs.clear(); self_closing = false;
+            while (i < xml.size()) {
+                while (i < xml.size() && is_ws(xml[i])) ++i;
+                if (i >= xml.size()) return false;
+                if (xml[i] == '>') { ++i; return true; }
+                if (xml[i] == '/' && i + 1 < xml.size() && xml[i + 1] == '>') { self_closing = true; i += 2; return true; }
+                if (attrs.size() >= 32u) return false;
+                std::size_t const ns = i;
+                while (i < xml.size() && is_xml_name_char(xml[i])) ++i;
+                auto const aname = xml.substr(ns, i - ns);
+                if (aname.empty()) return false;
+                while (i < xml.size() && is_ws(xml[i])) ++i;
+                if (i >= xml.size() || xml[i] != '=') return false;
+                ++i;
+                while (i < xml.size() && is_ws(xml[i])) ++i;
+                if (i >= xml.size() || (xml[i] != '"' && xml[i] != '\'')) return false;
+                char const q = xml[i++];
+                std::size_t const vs = i;
+                auto const ve = xml.find(q, i);
+                if (ve == xml.npos) return false;
+                attrs.push_back(XmlAttr{aname, xml.substr(vs, ve - vs)});
+                i = ve + 1;
+            }
+            return false;
         }
     }
 
@@ -103,9 +118,7 @@ namespace openconnect {
             has_ctl_or_nul(req.group, true) || req.password.find('\0') != std::string::npos ||
             req.opaque.find('\0') != std::string::npos || has_ctl_or_nul(req.client_cert_fingerprint_hex, false))
             return {};
-        std::string opaque_block = req.opaque.empty()
-            ? std::string{}
-            : std::format("  <opaque>{}</opaque>\n", req.opaque);
+        std::string opaque_block = req.opaque.empty() ? std::string{} : std::format("  <opaque>{}</opaque>\n", req.opaque);
         if (req.client_cert_auth && req.username.empty() && req.password.empty()) {
             return std::format(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -161,41 +174,133 @@ namespace openconnect {
                 extra_headers += std::format("X-Client-Cert-SHA256: {}\r\n", req.client_cert_fingerprint_hex);
         }
         return std::format(
-            "POST / HTTP/1.1\r\n"
-            "Host: {}\r\n"
-            "User-Agent: {}\r\n"
-            "X-Aggregate-Auth: 1\r\n"
-            "X-Transcend-Version: 1\r\n"
-            "{}"
-            "Content-Type: application/xml; charset=utf-8\r\n"
-            "Content-Length: {}\r\n"
-            "Connection: close\r\n"
-            "\r\n"
-            "{}",
+            "POST / HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nX-Aggregate-Auth: 1\r\nX-Transcend-Version: 1\r\n"
+            "{}Content-Type: application/xml; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             host, req.user_agent, extra_headers, body.size(), body);
     }
 
     auto parse_config_auth_response(std::string_view xml) -> std::expected<AuthResult, std::string> {
-        if (!xml.contains("<config-auth")) return std::unexpected("missing <config-auth> root");
+        if (xml.size() > 262144u) return std::unexpected("OpenConnect XML auth response too large");
+        std::vector<std::string_view> stack;
+        std::vector<XmlAttr> attrs;
+        bool saw_root = false, root_closed = false, is_complete_type = false;
+        bool has_client_cert_fail = false, has_auth_main = false;
+        std::optional<std::string> session_token, session_id, banner, opaque;
+        std::optional<std::size_t> opaque_content_start;
+
+        auto direct_child = [&](std::string_view name) noexcept {
+            return stack.size() == 2u && stack[0] == "config-auth" && stack[1] == name;
+        };
+        auto in_banner = [&]() noexcept {
+            return (stack.size() == 2u && stack[0] == "config-auth" && stack[1] == "banner") ||
+                   (stack.size() == 3u && stack[0] == "config-auth" && stack[1] == "auth" && stack[2] == "banner");
+        };
+        auto append_text = [&](std::string_view chunk, bool cdata) {
+            if (direct_child("session-token")) {
+                if (!session_token) session_token.emplace();
+                if (cdata) session_token->append(chunk); else append_unescaped_xml(*session_token, chunk);
+            } else if (direct_child("session-id")) {
+                if (!session_id) session_id.emplace();
+                if (cdata) session_id->append(chunk); else append_unescaped_xml(*session_id, chunk);
+            } else if (in_banner()) {
+                if (!banner) banner.emplace();
+                if (cdata) banner->append(chunk); else append_unescaped_xml(*banner, chunk);
+            }
+        };
+
+        std::size_t i = 0;
+        while (i < xml.size()) {
+            if (xml[i] != '<') {
+                auto next = xml.find('<', i);
+                auto chunk = (next == xml.npos) ? xml.substr(i) : xml.substr(i, next - i);
+                if (!stack.empty()) append_text(chunk, false);
+                else if (!trim(chunk).empty()) return std::unexpected("unexpected text outside <config-auth>");
+                i = (next == xml.npos) ? xml.size() : next;
+                continue;
+            }
+            if (xml.substr(i).starts_with("<!--")) {
+                auto end = xml.find("-->", i + 4);
+                if (end == xml.npos) return std::unexpected("unterminated XML comment");
+                i = end + 3; continue;
+            }
+            if (xml.substr(i).starts_with("<![CDATA[")) {
+                auto end = xml.find("]]>", i + 9);
+                if (end == xml.npos) return std::unexpected("unterminated XML CDATA section");
+                if (!stack.empty()) append_text(xml.substr(i + 9, end - (i + 9)), true);
+                i = end + 3; continue;
+            }
+            if (i + 1 < xml.size() && xml[i + 1] == '?') {
+                auto end = xml.find("?>", i + 2);
+                if (end == xml.npos) return std::unexpected("unterminated XML processing instruction");
+                i = end + 2; continue;
+            }
+            if (i + 1 < xml.size() && xml[i + 1] == '!') {
+                auto end = xml.find('>', i + 2);
+                if (end == xml.npos) return std::unexpected("unterminated XML declaration");
+                i = end + 1; continue;
+            }
+            std::size_t const tag_open_pos = i;
+            ++i;
+            bool const closing = (i < xml.size() && xml[i] == '/');
+            if (closing) ++i;
+            std::size_t const ns = i;
+            while (i < xml.size() && is_xml_name_char(xml[i])) ++i;
+            auto const tag = xml.substr(ns, i - ns);
+            if (tag.empty()) return std::unexpected("malformed XML tag name");
+            if (closing) {
+                while (i < xml.size() && is_ws(xml[i])) ++i;
+                if (i >= xml.size() || xml[i] != '>') return std::unexpected("malformed XML closing tag");
+                ++i;
+                if (stack.empty() || stack.back() != tag) return std::unexpected("mismatched XML closing tag");
+                if (stack.size() == 2u && stack[0] == "config-auth" && tag == "opaque" && opaque_content_start) {
+                    if (!opaque) opaque = std::string(xml.substr(*opaque_content_start, tag_open_pos - *opaque_content_start));
+                    opaque_content_start.reset();
+                }
+                stack.pop_back();
+                if (stack.empty()) root_closed = true;
+                continue;
+            }
+            bool self_closing = false;
+            if (!parse_open_tag_attrs(xml, i, self_closing, attrs))
+                return std::unexpected("malformed XML element attributes");
+            if (!saw_root) {
+                if (tag != "config-auth") return std::unexpected("missing <config-auth> root");
+                saw_root = true;
+                for (auto const& a : attrs)
+                    if (a.name == "type" && trim(a.value) == "complete") is_complete_type = true;
+                if (self_closing) root_closed = true;
+                else stack.push_back(tag);
+                continue;
+            }
+            if (root_closed) return std::unexpected("unexpected trailing XML element after </config-auth>");
+            if (stack.size() >= 32u) return std::unexpected("OpenConnect XML nesting depth exceeded");
+            bool const is_root_child = (stack.size() == 1u && stack[0] == "config-auth");
+            bool const is_auth_child = (stack.size() == 2u && stack[0] == "config-auth" && stack[1] == "auth");
+            if (is_root_child && tag == "auth") {
+                for (auto const& a : attrs)
+                    if (a.name == "id" && trim(a.value) == "main") has_auth_main = true;
+            } else if ((is_root_child || is_auth_child) && tag == "client-cert-fail") {
+                has_client_cert_fail = true;
+            } else if (is_root_child && tag == "opaque" && !self_closing && !opaque_content_start) {
+                opaque_content_start = i;
+            }
+            if (!self_closing) stack.push_back(tag);
+        }
+        if (!saw_root || !root_closed || !stack.empty())
+            return std::unexpected("incomplete or missing <config-auth> root");
+
         AuthResult res;
-        if (auto token = extract_xml_tag(xml, "session-token")) res.cookie = std::string(trim(*token));
-        else if (auto cookie = extract_xml_tag(xml, "session-id")) res.cookie = std::string(trim(*cookie));
-        if (auto banner = extract_xml_tag(xml, "banner")) res.banner = std::string(trim(*banner));
-        if (auto opq = extract_xml_tag(xml, "opaque")) res.opaque = std::string(trim(*opq));
-        if (xml.contains("type=\"complete\"") && !xml.contains("<client-cert-fail"))
-            res.cert_auth_accepted = true;
+        if (session_token) res.cookie = std::string(trim(*session_token));
+        else if (session_id) res.cookie = std::string(trim(*session_id));
+        if (banner) res.banner = std::string(trim(*banner));
+        if (opaque) res.opaque = std::string(trim(*opaque));
+        if (is_complete_type && !has_client_cert_fail) res.cert_auth_accepted = true;
         if (!res.cookie.empty() && has_ctl_or_nul(res.cookie, false))
             return std::unexpected("invalid control character in OpenConnect session token");
         if (res.opaque.find('\0') != std::string::npos)
             return std::unexpected("invalid NUL character in OpenConnect opaque field");
-        if (!res.cookie.empty()) {
-            res.authenticated = true;
-            return res;
-        }
-        if (xml.contains("<auth id=\"main\"") || !res.opaque.empty()) {
-            res.needs_auth_reply = true;
-            return res;
-        }
+        if (!res.cookie.empty()) { res.authenticated = true; return res; }
+        if (has_auth_main || !res.opaque.empty()) { res.needs_auth_reply = true; return res; }
         return std::unexpected("OpenConnect authentication failed or missing session-token");
     }
 
@@ -207,25 +312,14 @@ namespace openconnect {
             has_ctl_or_nul(dtls_master_secret_hex, false) || has_ctl_or_nul(user_agent, true))
             return {};
         std::string_view dtls = dtls_master_secret_hex.empty() ? std::string_view{"supported"} : dtls_master_secret_hex;
-        // Advertise DTLS 1.2 cipher suites only; DTLS 1.3 is disabled until RFC 9147 compliant.
+        // Advertise ONLY exact DTLS 1.2 cipher suites implemented by DtlsTransport.
         constexpr std::string_view dtls_ciphers =
-            "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"
-            "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
-            "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
-            "PSK-AES256-GCM-SHA384:PSK-AES128-GCM-SHA256";
+            "ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-GCM-SHA256";
         return std::format(
-            "CONNECT /CSCOSSLC/tunnel HTTP/1.1\r\n"
-            "Host: {}\r\n"
-            "User-Agent: {}\r\n"
-            "Cookie: webvpn={}\r\n"
-            "X-CSTP-Version: 1\r\n"
-            "X-CSTP-MTU: {}\r\n"
-            "X-CSTP-Base-MTU: {}\r\n"
-            "X-CSTP-Accept-Encoding: identity\r\n"
-            "X-DTLS-Accept-Encoding: identity\r\n"
-            "X-DTLS-Master-Secret: {}\r\n"
-            "X-DTLS12-CipherSuite: {}\r\n"
-            "\r\n",
+            "CONNECT /CSCOSSLC/tunnel HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nCookie: webvpn={}\r\n"
+            "X-CSTP-Version: 1\r\nX-CSTP-MTU: {}\r\nX-CSTP-Base-MTU: {}\r\n"
+            "X-CSTP-Accept-Encoding: identity\r\nX-DTLS-Accept-Encoding: identity\r\n"
+            "X-DTLS-Master-Secret: {}\r\nX-DTLS12-CipherSuite: {}\r\n\r\n",
             host, user_agent, cookie, mtu, mtu, dtls, dtls_ciphers);
     }
 
@@ -255,12 +349,12 @@ namespace openconnect {
             else if (eq_icase(key, "X-DTLS-App-ID")) res.dtls_app_id = std::string(val);
             else if (eq_icase(key, "X-DTLS12-CipherSuite") || eq_icase(key, "X-DTLS-CipherSuite")) {
                 res.dtls_cipher = std::string(val);
-                if (contains_icase(val, "TLS_AES_") || contains_icase(val, "TLS_CHACHA20_")) {
-                    res.dtls_version = DtlsVersion::none;
-                    saw_unsupported_dtls = true;
-                } else if (!val.empty()) {
+                if (is_supported_dtls12_cipher(val)) {
                     res.dtls_version = DtlsVersion::dtls1_2;
                     saw_unsupported_dtls = false;
+                } else {
+                    res.dtls_version = DtlsVersion::none;
+                    saw_unsupported_dtls = true;
                 }
             } else if (eq_icase(key, "X-DTLS-Port")) {
                 if (auto p = parse_u16(val, 1, 65535)) res.dtls_port = *p;

@@ -134,7 +134,7 @@ namespace relay {
                     }
                     auto cp = decode_ctrl(*pkt);
                     if (!cp) continue;
-                    if (!ctrl->on_packet(*cp, now_ms())) co_return false;
+                    if (!ctrl->on_packet(*cp, now_ms(), false)) co_return false;
                     if (auto ack = ctrl->take_ack()) {
                         auto aw = encode_ctrl(*ack);
                         if (!aw || !co_await send_wire(*aw)) co_return false;
@@ -150,14 +150,18 @@ namespace relay {
                 auto hs = tls.handshake(cur_ms, dl_ms, wall_s);
                 if (!hs) co_return false;
 
+                static constexpr std::size_t kMaxTlsRxBytes = 65536u;
                 while (!hs->complete() && !stopped) {
                     if (!hs->tick(now_ms())) co_return false;
                     if (!hs->pending_output().empty()) {
-                        auto out = hs->pending_output();
-                        std::size_t n = out.size();
-                        auto pkts = ctrl->enqueue_tls_bytes(out, now_ms());
-                        if (pkts.empty() || !co_await send_ctrl_packets(pkts) || !hs->written(n, now_ms())) co_return false;
-                        continue;
+                        auto const avail = ctrl->available_tx_bytes();
+                        if (avail > 0) {
+                            auto out = hs->pending_output().first(std::min(hs->pending_output().size(), avail));
+                            std::size_t const n = out.size();
+                            auto pkts = ctrl->enqueue_tls_bytes(out, now_ms());
+                            if (pkts.empty() || !co_await send_ctrl_packets(pkts) || !hs->written(n, now_ms())) co_return false;
+                            continue;
+                        }
                     }
                     while (!tls_rx.empty() && hs->pending_output().empty() && !hs->complete()) {
                         auto fed = hs->feed(tls_rx, now_ms());
@@ -165,7 +169,7 @@ namespace relay {
                         if (fed->consumed == 0) break;
                         tls_rx.erase(tls_rx.begin(), tls_rx.begin() + static_cast<std::ptrdiff_t>(fed->consumed));
                     }
-                    if (hs->complete() || !hs->pending_output().empty()) continue;
+                    if (hs->complete() || (!hs->pending_output().empty() && ctrl->available_tx_bytes() > 0)) continue;
                     auto slice_dl = std::min(deadline, Clock::now() + std::chrono::milliseconds(400));
                     auto pkt = co_await recv_wire(slice_dl);
                     if (!pkt) {
@@ -175,12 +179,13 @@ namespace relay {
                     }
                     auto cp = decode_ctrl(*pkt);
                     if (!cp) continue;
-                    auto chunk = ctrl->on_packet(*cp, now_ms());
+                    auto chunk = ctrl->on_packet(*cp, now_ms(), false);
                     if (!chunk) co_return false;
                     if (auto ack = ctrl->take_ack()) {
                         auto aw = encode_ctrl(*ack);
                         if (!aw || !co_await send_wire(*aw)) co_return false;
                     }
+                    if (chunk->size() > kMaxTlsRxBytes || tls_rx.size() > kMaxTlsRxBytes - chunk->size()) co_return false;
                     tls_rx.insert(tls_rx.end(), chunk->begin(), chunk->end());
                 }
                 if (!hs->complete()) co_return false;
@@ -310,8 +315,12 @@ namespace relay {
 
                 auto dns_servers = pushed->effective_dns_servers();
                 auto dns_domains = pushed->effective_search_domains();
-                if (!dns_servers.empty() || !dns_domains.empty())
-                    dns_gen = endpoints::publish_vpn_dns(dns_key, std::move(dns_servers), std::move(dns_domains));
+                if (!dns_tag.empty() && (!dns_servers.empty() || !dns_domains.empty())) {
+                    bool const is_default = dns_domains.empty();
+                    dns_gen = endpoints::publish_vpn_dns(
+                        endpoints::VpnDnsKind::openvpn, dns_tag,
+                        std::move(dns_servers), std::move(dns_domains), is_default);
+                }
                 co_return true;
             }
 
@@ -371,7 +380,7 @@ namespace relay {
             std::mutex mutex;
             containers::FlatHashMap<io::io_context*, std::shared_ptr<OpenVpnHost>> hosts;
             std::vector<std::pair<io::io_context*, std::shared_ptr<OpenVpnHost>>> retired;
-            bool shutting_down = false;
+            std::set<io::io_context*> stopped_contexts;
 
             OpenVpnProfile(config::OpenVpnClientEndpoint c, ovpn_detail::LoadedClientSecrets sec)
                 : cfg(std::move(c)), tls(std::move(sec.tls)), password(std::move(sec.password)),
@@ -392,7 +401,7 @@ namespace relay {
                     if (!it->second->stopped) return it->second;
                     if (it->second->loop_active || it->second->connecting) retired.emplace_back(&ctx, std::move(it->second));
                 }
-                if (shutting_down) return nullptr;
+                if (stopped_contexts.contains(&ctx)) return nullptr;
                 auto h = std::make_shared<OpenVpnHost>(ctx, cfg, tls, password, static_key, v2_key, binding, via, &remote_cursor);
                 hosts[&ctx] = h;
                 return h;
@@ -420,7 +429,7 @@ namespace relay {
         };
         factory.stop_context = [profile](io::io_context& ctx) noexcept {
             std::lock_guard lock(profile->mutex);
-            profile->shutting_down = true;
+            try { profile->stopped_contexts.insert(&ctx); } catch (...) {}
             if (auto it = profile->hosts.find(&ctx); it != profile->hosts.end()) it->second->stop();
             for (auto const& [c, h] : profile->retired) if (c == &ctx && h) h->stop();
         };
@@ -433,6 +442,7 @@ namespace relay {
         };
         factory.finish_context = [profile](io::io_context& ctx) noexcept {
             std::lock_guard lock(profile->mutex);
+            profile->stopped_contexts.erase(&ctx);
             profile->hosts.erase(&ctx);
             std::erase_if(profile->retired, [&](auto const& e) { return e.first == &ctx; });
         };

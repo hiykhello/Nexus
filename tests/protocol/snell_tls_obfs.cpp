@@ -262,6 +262,39 @@ namespace {
             if (!co_await expect_read_fail(std::move(bad_sh_zero), false)) co_return;
         }
 
+        // 8. R2 L-3: Outer TLS ClientHello must be completely validated BEFORE exposing ANY inner payload bytes.
+        {
+            auto expect_zero_bytes_exposed = [](snell::Bytes wire) -> capy::task<bool> {
+                FakeSocket s;
+                s.input = std::move(wire);
+                s.read_chunk = 7;
+                snell::TlsObfs srv(s, true, true);
+                std::array<std::uint8_t, 32> buf{};
+                auto [ec, n] = co_await srv.read_some(capy::mutable_buffer(buf.data(), buf.size()));
+                co_return static_cast<bool>(ec) && n == 0 && s.canceled;
+            };
+            auto base_ch = snell::build_tls_obfs_client_hello("cdn.example.net", to_bytes("SECRET_INNER_BYTES"));
+            if (!base_ch) co_return;
+            // Truncate right after payload (missing SNI + trailer) -> 0 bytes returned!
+            auto trunc_after_payload = snell::Bytes(base_ch->begin(), base_ch->begin() + 0x8e + 18);
+            if (!co_await expect_zero_bytes_exposed(std::move(trunc_after_payload))) co_return;
+            // Truncate in the middle of the extension trailer -> 0 bytes returned!
+            auto trunc_trailer = snell::Bytes(base_ch->begin(), base_ch->end() - 4);
+            if (!co_await expect_zero_bytes_exposed(std::move(trunc_trailer))) co_return;
+            // Corrupt SNI header host_len -> 0 bytes returned on FIRST read_some!
+            auto bad_sni = *base_ch;
+            bad_sni[0x8e + 18 + 8] ^= 0x01;
+            if (!co_await expect_zero_bytes_exposed(std::move(bad_sni))) co_return;
+            // Corrupt SNI host byte with NUL -> 0 bytes returned!
+            auto bad_host = *base_ch;
+            bad_host[0x8e + 18 + 9] = 0x00;
+            if (!co_await expect_zero_bytes_exposed(std::move(bad_host))) co_return;
+            // Corrupt extension trailer byte -> 0 bytes returned!
+            auto bad_trailer = *base_ch;
+            bad_trailer.back() ^= 0xff;
+            if (!co_await expect_zero_bytes_exposed(std::move(bad_trailer))) co_return;
+        }
+
         ok = true;
     }
 }
