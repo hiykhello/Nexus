@@ -78,6 +78,7 @@ export namespace relay::ovpn_detail {
         std::uint16_t mss_v4_cap = 0;
         std::string dns_tag;
         std::uint64_t dns_gen = 0;
+        std::uint64_t dns_config_gen = 0;
 
         std::uint32_t session_epoch_s = 0;
         openvpn::Cipher active_cipher;

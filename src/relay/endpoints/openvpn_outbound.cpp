@@ -46,8 +46,11 @@ namespace relay {
             OpenVpnHost(io::io_context& ctx, config::OpenVpnClientEndpoint const& c, tls::ShapedClientProfile const& t,
                         std::string const& pw, std::optional<std::array<std::uint8_t, 256>> const& static_key,
                         std::optional<openvpn::TlsCryptV2ClientKey> const& v2_key,
-                        platform::SocketBinding b, TunnelFactory const* d, std::atomic<std::size_t>* cursor)
-                : HostState(ctx, c, t, pw, static_key, v2_key, std::move(b), d), remote_cursor(cursor) {}
+                        platform::SocketBinding b, TunnelFactory const* d, std::atomic<std::size_t>* cursor,
+                        std::uint64_t cfg_gen)
+                : HostState(ctx, c, t, pw, static_key, v2_key, std::move(b), d), remote_cursor(cursor) {
+                dns_config_gen = cfg_gen;
+            }
 
             static auto run(std::shared_ptr<HostState> h) -> capy::task<> {
                 struct Guard {
@@ -319,7 +322,7 @@ namespace relay {
                     bool const is_default = dns_domains.empty();
                     dns_gen = endpoints::publish_vpn_dns(
                         endpoints::VpnDnsKind::openvpn, dns_tag,
-                        std::move(dns_servers), std::move(dns_domains), is_default);
+                        std::move(dns_servers), std::move(dns_domains), is_default, dns_config_gen);
                 }
                 co_return true;
             }
@@ -376,6 +379,7 @@ namespace relay {
             std::string password;
             std::optional<std::array<std::uint8_t, 256>> static_key;
             std::optional<openvpn::TlsCryptV2ClientKey> v2_key;
+            std::uint64_t dns_config_gen = 0;
             std::atomic<std::size_t> remote_cursor{0};
             std::mutex mutex;
             containers::FlatHashMap<io::io_context*, std::shared_ptr<OpenVpnHost>> hosts;
@@ -384,7 +388,8 @@ namespace relay {
 
             OpenVpnProfile(config::OpenVpnClientEndpoint c, ovpn_detail::LoadedClientSecrets sec)
                 : cfg(std::move(c)), tls(std::move(sec.tls)), password(std::move(sec.password)),
-                  static_key(std::move(sec.static_key)), v2_key(std::move(sec.v2_key)) {}
+                  static_key(std::move(sec.static_key)), v2_key(std::move(sec.v2_key)),
+                  dns_config_gen(endpoints::current_vpn_dns_config_generation()) {}
 
             ~OpenVpnProfile() {
                 if (!password.empty())
@@ -402,7 +407,7 @@ namespace relay {
                     if (it->second->loop_active || it->second->connecting) retired.emplace_back(&ctx, std::move(it->second));
                 }
                 if (stopped_contexts.contains(&ctx)) return nullptr;
-                auto h = std::make_shared<OpenVpnHost>(ctx, cfg, tls, password, static_key, v2_key, binding, via, &remote_cursor);
+                auto h = std::make_shared<OpenVpnHost>(ctx, cfg, tls, password, static_key, v2_key, binding, via, &remote_cursor, dns_config_gen);
                 hosts[&ctx] = h;
                 return h;
             }

@@ -17,11 +17,20 @@ namespace cli::tailscale_outbound {
 
     auto dns_metadata(std::string_view) -> DnsMetadata { return {}; }
     auto all_dns_metadata() -> DnsMetadata { return {}; }
+    auto dns_metadata_epoch() noexcept -> std::uint64_t { return 1; }
+    auto endpoint_status(std::string_view) noexcept -> EndpointStatus { return {}; }
+    auto endpoint_generation(std::string_view) noexcept -> std::uint64_t { return 0; }
 
     struct ScopedRegistryStaging::Impl {};
     ScopedRegistryStaging::ScopedRegistryStaging() = default;
     ScopedRegistryStaging::~ScopedRegistryStaging() = default;
+    auto ScopedRegistryStaging::prepare_commit() -> std::expected<void, std::string> { return {}; }
+    auto ScopedRegistryStaging::commit_prepared() noexcept -> void {}
     auto ScopedRegistryStaging::commit() -> void {}
+
+    struct ScopedRegistryBypass::Impl {};
+    ScopedRegistryBypass::ScopedRegistryBypass() noexcept = default;
+    ScopedRegistryBypass::~ScopedRegistryBypass() = default;
 
     auto cert_state_dir(std::string_view) -> std::string { return {}; }
     auto cert_domains(std::string_view) -> std::vector<std::string> { return {}; }
@@ -29,6 +38,10 @@ namespace cli::tailscale_outbound {
         return std::nullopt;
     }
     auto cert_store(std::string_view, std::string_view, CertPem) -> std::expected<void, std::string> {
+        return std::unexpected("Tailscale endpoint is unavailable on this platform");
+    }
+    auto cert_store_for_generation(std::string_view, std::uint64_t, std::string_view, CertPem)
+        -> std::expected<void, std::string> {
         return std::unexpected("Tailscale endpoint is unavailable on this platform");
     }
     auto cert_set_dns_txt(std::string_view, std::string_view, std::string_view,

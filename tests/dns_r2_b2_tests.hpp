@@ -239,7 +239,6 @@ namespace dns_r2_b2_detail {
                     "R2 start OpenVPN server for H-2/M-1/M-2");
 
             relay::endpoints::clear_vpn_dns(relay::endpoints::VpnDnsKind::openvpn, "ovpn-r2");
-            relay::endpoints::clear_vpn_dns("ovpn-r2-if");
 
             auto cfg = config::parse_kdl(std::format(
                 "schema-version 1\nrole \"client\"\n"
@@ -309,7 +308,6 @@ namespace dns_r2_b2_detail {
             rt.begin_drain();
             rt.stop();
             relay::endpoints::clear_vpn_dns(relay::endpoints::VpnDnsKind::openvpn, "ovpn-r2");
-            relay::endpoints::clear_vpn_dns("ovpn-r2-if");
             auto const ep0 = cli::endpoint_dns_metadata_epoch();
             require(ep0 != 0 && cli::endpoint_dns_metadata_epoch() == ep0, "L-2 bridge epoch stable");
             require(relay::endpoints::publish_vpn_dns(

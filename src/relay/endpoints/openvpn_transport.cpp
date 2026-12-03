@@ -52,7 +52,7 @@ namespace relay::ovpn_detail {
                 reinterpret_cast<std::uint8_t*>(reneg_password.data()), reneg_password.size()));
         }
         reneg.reset();
-        if (dns_gen != 0 && !dns_tag.empty()) endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openvpn, dns_tag, dns_gen);
+        if (dns_gen != 0 && !dns_tag.empty()) endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openvpn, dns_tag, dns_gen, dns_config_gen);
     }
 
     auto HostState::init_control_codec() -> void {
@@ -439,7 +439,7 @@ namespace relay::ovpn_detail {
         }
         stopped = true; stop_src.request_stop(); ready_event.set(); tx_event.set(); timer_wake.set();
         mux.reset_flows(); reneg.reset();
-        if (dns_gen != 0 && !dns_tag.empty()) { endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openvpn, dns_tag, dns_gen); dns_gen = 0; }
+        if (dns_gen != 0 && !dns_tag.empty()) { endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openvpn, dns_tag, dns_gen, dns_config_gen); dns_gen = 0; }
         if (detour_tunnel) detour_tunnel->cancel();
         if (detour_session) detour_session->close();
         if (tcp) tcp->cancel();

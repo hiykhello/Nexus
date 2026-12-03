@@ -298,7 +298,7 @@ namespace {
         require(ports && ports->size() == 1 && (*ports)[0] > 0 && ovpn_rt.healthy() && ovpn_rt.bound_port(0) == (*ports)[0],
                 ports ? "ovpn srv bound" : "start ovpn srv: " + ports.error());
 
-        relay::endpoints::clear_vpn_dns("ovpn-live-if");
+        relay::endpoints::clear_vpn_dns(relay::endpoints::VpnDnsKind::openvpn, "ovpn-cli");
         auto cli_cfg = config::parse_kdl(std::format(
             "schema-version 1\nrole \"client\"\n"
             "dns {{ servers {{ openvpn \"ovpn-dns\" endpoint=\"ovpn-cli\" accept-search-domain=#true; openconnect \"oc-dns\" endpoint=\"oc-cli\" accept-search-domain=#true; }}\nfinal \"ovpn-dns\"; }}\n"
@@ -405,12 +405,10 @@ namespace {
                     cli::lookup_vpn_dns(config::DnsServerKind::openvpn, "ovpn-a", 20).has_value(),
                     "M-8 retiring gen 10 leaves gen 20 untouched");
             cli::retire_vpn_dns_generation(20);
-            // #419#1: unkeyed/legacy alias key must NEVER leak into canonical bridge lookup
-            (void)relay::endpoints::publish_vpn_dns("shared-if", {"10.9.0.53:53"}, {"leak.corp"});
+            // #419#1: canonical bridge lookup requires matching (kind, tag, config_generation)
             require(!cli::lookup_vpn_dns(config::DnsServerKind::openvpn, "ovpn-a").has_value() &&
                     !cli::lookup_vpn_dns(config::DnsServerKind::openvpn, "shared-if").has_value(),
                     "#419#1 zero legacy alias fallback in vpn_dns_bridge");
-            relay::endpoints::clear_vpn_dns("shared-if");
         }
         MockDnsResponder mock_dns;
         mock_dns.start();
@@ -481,7 +479,6 @@ namespace {
         require(dns_ovpn_rt.drained() && dns_ovpn_rt.healthy() && dns_ovpn_rt.bound_port(0) == 0, "dns ovpn srv drained & stopped");
         relay::endpoints::clear_vpn_dns(relay::endpoints::VpnDnsKind::openvpn, "ovpn-cli");
         relay::endpoints::clear_vpn_dns(relay::endpoints::VpnDnsKind::openconnect, "oc-cli");
-        relay::endpoints::clear_vpn_dns("ovpn-live-if");
         auto cleared = cli::collect_active_dns_context(*cli_cfg->dns);
         require(cleared.server_addresses.empty() && cleared.search_domains.empty(), "cleared VpnDnsRegistry empties context");
         mock_dns.shutdown();

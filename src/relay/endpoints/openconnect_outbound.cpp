@@ -56,6 +56,7 @@ namespace relay {
             std::optional<endpoints::OtpConfig> otp;
             mutable std::mutex hotp_mutex;
             mutable std::uint64_t hotp_counter = 0;
+            std::uint64_t dns_config_gen = endpoints::current_vpn_dns_config_generation();
 
             OpenConnectProfile(config::OpenConnectEndpoint c, tls::ShapedClientProfile t,
                                std::string pw, std::string ck, std::string cert_fp, bool has_cert,
@@ -108,7 +109,7 @@ namespace relay {
                     dtls.allow_fallback = !p.cfg.dtls || p.cfg.dtls_fallback;
                 }
 
-                ~Host() { if (dns_gen != 0 && !dns_tag.empty()) endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openconnect, dns_tag, dns_gen); }
+                ~Host() { if (dns_gen != 0 && !dns_tag.empty()) endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openconnect, dns_tag, dns_gen, profile.dns_config_gen); }
 
                 static auto send_ip(void* ctx, std::span<std::uint8_t const> pkt) -> bool {
                     auto* h = static_cast<Host*>(ctx);
@@ -299,7 +300,7 @@ namespace relay {
                         Host& h;
                         ~Fin() {
                             if (!h.started) {
-                                if (h.dns_gen != 0 && !h.dns_tag.empty()) { endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openconnect, h.dns_tag, h.dns_gen); h.dns_gen = 0; }
+                                if (h.dns_gen != 0 && !h.dns_tag.empty()) { endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openconnect, h.dns_tag, h.dns_gen, h.profile.dns_config_gen); h.dns_gen = 0; }
                                 h.rx_buf.clear(); h.rx_head = 0; h.tx_queue.clear();
                                 h.dtls.close();
                                 if (h.tls_stream) h.tls_stream->cancel();
@@ -410,7 +411,7 @@ namespace relay {
                     } catch (...) { loop_active = false; stop(); co_return false; }
                     if (!stopped && !dns_tag.empty() && (!parsed->dns_servers.empty() || !search_domains.empty())) {
                         bool const is_default = search_domains.empty();
-                        dns_gen = endpoints::publish_vpn_dns(endpoints::VpnDnsKind::openconnect, dns_tag, parsed->dns_servers, std::move(search_domains), is_default);
+                        dns_gen = endpoints::publish_vpn_dns(endpoints::VpnDnsKind::openconnect, dns_tag, parsed->dns_servers, std::move(search_domains), is_default, profile.dns_config_gen);
                     }
                     started = !stopped; co_return started;
                 }
@@ -419,7 +420,7 @@ namespace relay {
                     if (stopped) return;
                     stopped = true; stop_src.request_stop(); ready_event.set(); tx_event.set(); timer.wake_unconditional();
                     mux.reset_flows(); dtls.cancel();
-                    if (dns_gen != 0 && !dns_tag.empty()) { endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openconnect, dns_tag, dns_gen); dns_gen = 0; }
+                    if (dns_gen != 0 && !dns_tag.empty()) { endpoints::clear_vpn_dns_if_generation(endpoints::VpnDnsKind::openconnect, dns_tag, dns_gen, profile.dns_config_gen); dns_gen = 0; }
                     if (tls_stream) tls_stream->cancel();
                     if (conn) conn->cancel();
                     if (conn_session) conn_session->close();
