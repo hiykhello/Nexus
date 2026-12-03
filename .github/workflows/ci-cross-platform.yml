@@ -82,8 +82,8 @@ jobs:
           node-version: "22"
           cache: "pnpm"
           cache-dependency-path: "web/pnpm-lock.yaml"
-      - name: Install, type-check & build Web Dashboard
-        run: pnpm --dir web install --frozen-lockfile && pnpm --dir web exec tsc --noEmit && pnpm --dir web build
+      - name: Install, type-check, test & build Web Dashboard
+        run: pnpm --dir web install --frozen-lockfile && pnpm --dir web exec tsc --noEmit && pnpm --dir web test && pnpm --dir web build
       - uses: actions/upload-artifact@v7
         with:
           name: nexus-web-dist
@@ -162,7 +162,7 @@ jobs:
             ~/.mcpp/registry
             ~/.mcpp/cache
             ~/.mcpp/indices
-          key: desktop-win-mcpp-v2026.11.27.1-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/sqlite3/mcpp.toml', 'desktop/slint-plugin/mcpp.toml') }}
+          key: desktop-win-mcpp-v2026.11.27.1-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', 'desktop/sqlite3/mcpp.toml', 'desktop/slint-plugin/mcpp.toml') }}
           restore-keys: |
             desktop-win-mcpp-v2026.11.27.1-
       - name: Cache Desktop Windows incremental mcpp build
@@ -171,7 +171,7 @@ jobs:
           path: |
             ~/.mcpp/build-cache
             desktop/target
-          key: desktop-win-build-v2026.11.27.1-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/sqlite3/**', 'desktop/slint-plugin/**', 'desktop/src/**', 'desktop/tests/**') }}
+          key: desktop-win-build-v2026.11.27.1-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', 'desktop/sqlite3/**', 'desktop/slint-plugin/**', 'desktop/src/**', 'desktop/tests/**') }}
           restore-keys: |
             desktop-win-build-v2026.11.27.1-
       - name: Build & test Desktop C++26 Bridge + TUN helper (mcpp + llvm@23.1.6)
@@ -202,13 +202,19 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      - name: Detect Swift & Xcode toolchain version
+        id: swift-env
+        run: |
+          SWIFT_VER="$(swift --version | head -n 1 | tr -cs 'A-Za-z0-9._-' '-')"
+          XCODE_VER="$(xcodebuild -version 2>/dev/null | tr '\n' ' ' | tr -cs 'A-Za-z0-9._-' '-' || echo 'no-xcode')"
+          echo "id=${SWIFT_VER}-${XCODE_VER}" >> "$GITHUB_OUTPUT"
       - name: Cache Apple SwiftPM build
         uses: actions/cache@v6
         with:
           path: apple/.build
-          key: apple-swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apple/Package.swift', 'apple/Package.resolved', 'apple/Sources/**', 'apple/Tests/**') }}
+          key: apple-swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-env.outputs.id }}-${{ hashFiles('apple/Package.swift', 'apple/Package.resolved', 'apple/Sources/**', 'apple/Tests/**') }}
           restore-keys: |
-            apple-swiftpm-${{ runner.os }}-${{ runner.arch }}-
+            apple-swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-env.outputs.id }}-
       - name: Build & test NexusCoreBridge (Swift 6 strict concurrency)
         working-directory: apple
         run: |
@@ -262,14 +268,14 @@ jobs:
             ~/.mcpp/cache
             ~/.mcpp/indices
             ~/.mcpp/musl-xpkgs
-          key: musl-mcpp-v2026.11.27.1-${{ hashFiles('mcpp.lock', 'mcpp/linux-musl-mimalloc/mcpp.lock', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**', 'mcpp/linux-musl-mimalloc/mcpp.toml') }}
+          key: musl-mcpp-v2026.11.27.1-${{ hashFiles('mcpp.lock', 'mcpp/linux-musl-mimalloc/**', 'scripts/build-linux-musl-mimalloc.sh', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**') }}
           restore-keys: |
             musl-mcpp-v2026.11.27.1-
       - name: Cache Linux musl incremental mcpp build
         uses: actions/cache@v6
         with:
           path: ~/.mcpp/musl-build-cache
-          key: musl-build-v2026.11.27.1-${{ hashFiles('mcpp.toml', 'mcpp.lock', 'mcpp/linux-musl-mimalloc/mcpp.toml', '3rdparty/**', 'src/**') }}
+          key: musl-build-v2026.11.27.1-${{ hashFiles('mcpp.toml', 'mcpp.lock', 'mcpp/linux-musl-mimalloc/**', 'scripts/build-linux-musl-mimalloc.sh', '3rdparty/**', 'src/**') }}
           restore-keys: |
             musl-build-v2026.11.27.1-
       - name: Build static musl + mimalloc + io_uring full & client-only binaries
@@ -360,7 +366,7 @@ jobs:
             ~/.mcpp/registry
             ~/.mcpp/cache
             ~/.mcpp/indices
-          key: desktop-linux-mcpp-v2026.11.27.1-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', '3rdparty/mcpp-index/pkgs/n/nexus.slint-cpp-sdk.lua') }}
+          key: desktop-linux-mcpp-v2026.11.27.1-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', '3rdparty/mcpp-index/pkgs/n/nexus.slint-cpp-sdk.lua') }}
           restore-keys: |
             desktop-linux-mcpp-v2026.11.27.1-
             musl-mcpp-v2026.11.27.1-
@@ -370,7 +376,7 @@ jobs:
           path: |
             ~/.mcpp/build-cache
             desktop/target
-          key: desktop-linux-build-v2026.11.27.1-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/sqlite3/**', 'desktop/slint-plugin/**', 'desktop/src/**', 'desktop/ui/**', 'desktop/tests/**') }}
+          key: desktop-linux-build-v2026.11.27.1-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', 'desktop/sqlite3/**', 'desktop/slint-plugin/**', 'desktop/src/**', 'desktop/ui/**', 'desktop/tests/**') }}
           restore-keys: |
             desktop-linux-build-v2026.11.27.1-
       - name: Build Linux nexus-desktop GUI & run live Workspace v2 mcpp tests
