@@ -32,13 +32,14 @@
 
 ## 三、首批上游对照台账
 
-| 上游 | 基线日期 | 已落地对照基线 | 待追踪候选项（验证稳定后直修接入） |
-| --- | --- | --- | --- |
-| **sing-box** | 2026-12 | 7 类顶层 `endpoints`、用户态 + 全平台 `system #true` TUN、Snell v6、VLESS/Hy2/TUIC/MASQUE、TLS 证书固定 | 新版 Android/Apple NE 睡眠恢复、DNS 负缓存与系统路由表竞争边界 |
-| **Xray-core** | 2026-12 | VLESS Vision/REALITY/XHTTP/XUDP、出站 TLS ClientHello 分片；底层已备 `ML-KEM-768` 与 `ML-DSA-44/65/87` 原语 | `FinalMask` 正交外层流量遮罩、REALITY `ML-DSA-65`、`VLESS Encryption`（`mlkem768x25519plus`） |
-| **mihomo** | 2026-12 | Clash YAML 导入、Provider 刷新、Sniffer、`/v1/*` 控制面与系统代理 | 异常订阅容错、健康检查并发取消与桌面代理绕过列表边角 |
-| **Tailscale** | 2026-12 | 零静态 Pin `/key` 引导、动态 `DERPMap`、MagicDNS、Exit Node | 漫游切换（Roaming）快速重绑定、多 Home DERP 抖动抑制 |
-| **Hysteria 2** | 2026-12 | Salamander、`ngtcp2` / `nghttp3` 承载与端口跳跃 | 上游拥塞窗口弱网调参、QUIC 0-RTT/1-RTT 与 MTU PMTU 边界 |
+| 上游仓库 | 跟踪分支 | Round 1 水位 Commit | 已落地对照基线 | 待追踪候选项（验证稳定后直修接入） |
+| --- | --- | --- | --- | --- |
+| **SagerNet/sing-box** | `testing`（`v1.15.0-alpha.x` / dev） | `59097144`（2026-12-03） | 7 类顶层 `endpoints`、用户态 + 全平台 `system #true` TUN、Snell v6、VLESS/Hy2/TUIC/MASQUE、TLS 证书固定 | 新版 Android/Apple NE 睡眠恢复、FakeIP 瞬时写入重试、HTTP/2&3 池化连接稳定性 |
+| **SagerNet/sing-tun** | `dev` | `f1dd9d4d`（2026-11-30） | 全平台 TUN（Linux/Darwin/Wintun）、`ENOBUFS`/`ENOMEM` 退避、UDP NAT 续期 | `nftables` 掩码保留 `fwmark` 与端口 53 劫持规则顺序优化 |
+| **XTLS/Xray-core** | `main` | `919d0ae8`（2026-11-30） | VLESS Vision/REALITY/XHTTP/XUDP、出站 TLS ClientHello 分片；底层已备 `ML-KEM-768` 与 `ML-DSA-44/65/87` 原语 | `FinalMask` 正交外层流量遮罩、REALITY `ML-DSA-65`、`VLESS Encryption`（`mlkem768x25519plus`） |
+| **MetaCubeX/mihomo** | `Alpha`（当前 HEAD `faf5a5e0`） | `f7ec2b9a`（Round 1 已核验 `Meta` 至 `f7ec2b9a`；Round 2 起按 `f7ec2b9a..Alpha` 增量对照） | Clash YAML 导入、Provider 刷新、FakeIP 热重载保活、Sniffer、`/v1/*` 控制面与系统代理 | `Alpha` 分支增量、异常订阅容错与桌面代理绕过列表边角 |
+| **tailscale/tailscale** | `main` | `945494e3`（2026-12-03） | 零静态 Pin `/key` 引导、动态 `DERPMap`、MagicDNS、DoQ IP-SAN、Exit Node | 漫游切换（Roaming）快速重绑定、多 Home DERP 抖动抑制 |
+| **apernet/hysteria** | `master` | `383bf22f`（2026-11-28） | Salamander、`ngtcp2` / `nghttp3` 承载与端口跳跃 | TUN 多包 QUIC Initial 嗅探、直连 UDP 每会话域名缓存、MTU PMTU 边界 |
 
 ---
 
