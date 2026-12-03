@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Base64
+import java.util.UUID
 
 /**
  * Focused POSIX 0600/0700 secret file I/O, bounded stream reader, ID sanitizer,
@@ -96,6 +97,60 @@ object SecretFileIO {
         } catch (t: Throwable) {
             runCatching { tmp.delete() }
             throw t
+        }
+    }
+
+    fun createUniquePrivateSubdir(parentDir: File, prefix: String = "import"): File {
+        parentDir.mkdirs()
+        restrictDir0700(parentDir)
+        val cleanPrefix = sanitizeId(prefix).ifEmpty { "import" }
+        repeat(16) {
+            val candidate = File(parentDir, "$cleanPrefix-${UUID.randomUUID()}")
+            val created = runCatching {
+                Files.createDirectory(
+                    candidate.toPath(),
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
+                )
+                true
+            }.getOrElse {
+                if (candidate.exists()) false else candidate.mkdir().also { ok ->
+                    if (ok) restrictDir0700(candidate)
+                }
+            }
+            if (created) {
+                restrictDir0700(candidate)
+                return candidate
+            }
+        }
+        throw java.io.IOException("Failed to create unique subdirectory under ${parentDir.path}")
+    }
+
+    fun wipeAndDeleteDir(dir: File) {
+        if (!dir.exists() || Files.isSymbolicLink(dir.toPath())) return
+        runCatching {
+            dir.walkBottomUp().forEach { f ->
+                if (Files.isSymbolicLink(f.toPath())) {
+                    f.delete()
+                } else if (f.isFile) {
+                    runCatching {
+                        val len = f.length()
+                        if (len in 1L..(16L * 1024L * 1024L)) {
+                            java.io.RandomAccessFile(f, "rw").use { raf ->
+                                val zeros = ByteArray(minOf(len, 4096L).toInt())
+                                var rem = len
+                                while (rem > 0L) {
+                                    val chunk = minOf(rem, zeros.size.toLong()).toInt()
+                                    raf.write(zeros, 0, chunk)
+                                    rem -= chunk
+                                }
+                            }
+                        }
+                    }
+                    f.delete()
+                } else {
+                    f.delete()
+                }
+            }
         }
     }
 }

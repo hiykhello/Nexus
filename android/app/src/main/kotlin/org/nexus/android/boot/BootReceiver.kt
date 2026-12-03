@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import org.nexus.android.bridge.core.CoreProcessSupervisor
 import org.nexus.android.bridge.model.AndroidStoragePaths
 import org.nexus.android.bridge.model.RuntimeSocketPaths
+import org.nexus.android.bridge.profile.SecretFileIO
 import org.nexus.android.bridge.vpn.NexusVpnService
 import org.nexus.android.bridge.workspace.AndroidHostConfig
 import org.nexus.android.bridge.workspace.AndroidHostConfigStore
@@ -20,6 +21,7 @@ import org.nexus.android.bridge.workspace.WorkspaceComposer
 import org.nexus.android.bridge.workspace.WorkspaceStore
 import org.nexus.android.bridge.workspace.WorkspaceSyncBridge
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.Executors
 
 enum class BootLaunchDecision {
@@ -141,37 +143,45 @@ class BootReceiver : BroadcastReceiver() {
     ): Boolean = runCatching {
         val doc = workspaceStore.loadOrInit()
         val composer = WorkspaceComposer(CoreProcessSupervisor(context))
+        val runId = UUID.randomUUID().toString()
+        paths.runtimeDir.mkdirs()
+        val bootWsFile = File(paths.runtimeDir, ".boot-ws-$runId.json")
+        val bootHostFile = File(paths.runtimeDir, ".boot-host-$runId.json")
+        val bootOutFile = File(paths.runtimeDir, ".boot-cfg-$runId.kdl")
         try {
-            hostStore.writeCoreHostFile(paths.composeHostFile, paths)
+            hostStore.writeCoreHostFile(bootHostFile, paths)
             val activeRaw = doc.activeRawConfig()
             val res = if (activeRaw != null) {
-                if (activeRaw.overrideDns) workspaceStore.writeCoreInputFile(paths.composeWorkspaceFile, doc)
+                if (activeRaw.overrideDns) workspaceStore.writeCoreInputFile(bootWsFile, doc)
                 runBlocking {
                     composer.composeRawKdlOverride(
                         rawKdlContent = activeRaw.kdl,
-                        hostFile = paths.composeHostFile,
+                        hostFile = bootHostFile,
                         secretsDir = paths.secretsDir,
-                        workspaceDnsFile = if (activeRaw.overrideDns) paths.composeWorkspaceFile else null,
+                        workspaceDnsFile = if (activeRaw.overrideDns) bootWsFile else null,
                         untrusted = activeRaw.untrusted,
                         overrideDns = activeRaw.overrideDns,
-                        emitKdlFile = paths.composedConfigFile,
+                        emitKdlFile = bootOutFile,
                     )
                 }
             } else {
-                workspaceStore.writeCoreInputFile(paths.composeWorkspaceFile, doc)
+                workspaceStore.writeCoreInputFile(bootWsFile, doc)
                 runBlocking {
                     composer.composeWorkspace(
-                        workspaceFile = paths.composeWorkspaceFile,
-                        hostFile = paths.composeHostFile,
+                        workspaceFile = bootWsFile,
+                        hostFile = bootHostFile,
                         secretsDir = paths.secretsDir,
-                        emitKdlFile = paths.composedConfigFile,
+                        emitKdlFile = bootOutFile,
                     )
                 }
             }
-            res.ok && paths.composedConfigFile.isFile
+            if (!res.ok || !bootOutFile.isFile) return@runCatching false
+            SecretFileIO.atomicWriteSecret0600(paths.composedConfigFile, bootOutFile.readText(Charsets.UTF_8))
+            paths.composedConfigFile.isFile
         } finally {
-            WorkspaceSyncBridge.wipeAndDelete(paths.composeWorkspaceFile)
-            WorkspaceSyncBridge.wipeAndDelete(paths.composeHostFile)
+            WorkspaceSyncBridge.wipeAndDelete(bootWsFile)
+            WorkspaceSyncBridge.wipeAndDelete(bootHostFile)
+            WorkspaceSyncBridge.wipeAndDelete(bootOutFile)
         }
     }.getOrDefault(false)
 

@@ -66,10 +66,11 @@ class WorkspaceComposer(
         secretsDir: File,
         activeTargetId: String = "",
         emitKdlFile: File,
+        gcSecrets: Boolean = true,
     ): ComposeResult {
         secretsDir.mkdirs()
         emitKdlFile.parentFile?.mkdirs()
-        val prevSecrets = previousSecretFiles
+        val prevSecrets = if (gcSecrets) previousSecretFiles else emptyList()
         val raw = supervisor.composeWorkspace(
             workspaceFile = workspaceFile,
             hostFile = hostFile,
@@ -77,10 +78,10 @@ class WorkspaceComposer(
             activeTargetId = activeTargetId,
             emitKdlFile = emitKdlFile,
             previousSecretFiles = prevSecrets,
-            gcSecrets = true,
+            gcSecrets = gcSecrets,
         )
         val parsed = parseComposeResultJson(raw.output, fallbackOk = raw.ok)
-        if (parsed.ok) {
+        if (parsed.ok && gcSecrets) {
             ProfileReplacement.gcOrphanSecretFiles(
                 secretsDir = secretsDir,
                 activeSecretFiles = parsed.secretFiles,

@@ -33,6 +33,7 @@ import org.nexus.android.bridge.workspace.WorkspaceSyncBridge
 import org.nexus.android.bridge.workspace.WorkspaceTags
 import java.io.File
 import java.net.URL
+import java.util.UUID
 
 /**
  * Coordinates unified SQLite 3 (WAL) Workspace v2 storage (`NexusClientDatabase`), Core
@@ -100,20 +101,12 @@ class WorkspaceCoordinator(
             val host = hostMutex.withLock { hostStore.load(socketPaths) }
             val telemetry = telemetryStore.load()
             storageBlockReason = ""
-            val storageInfo = if (storagePaths != null) {
-                StorageInfoUi(
-                    dataPath = storagePaths.dataDir.absolutePath,
-                    cachePath = storagePaths.cacheDir.absolutePath,
-                    logsPath = storagePaths.logsDir.absolutePath,
-                    usage = storagePaths.computeUsage(),
-                )
-            } else {
-                StorageInfoUi(
-                    dataPath = dataDir.absolutePath,
-                    cachePath = socketPaths.cacheDir.absolutePath,
-                    logsPath = socketPaths.logsDir.absolutePath,
-                )
-            }
+            val storageInfo = StorageInfoUi(
+                dataPath = (storagePaths?.dataDir ?: dataDir).absolutePath,
+                cachePath = (storagePaths?.cacheDir ?: socketPaths.cacheDir).absolutePath,
+                logsPath = (storagePaths?.logsDir ?: socketPaths.logsDir).absolutePath,
+                usage = storagePaths?.computeUsage() ?: org.nexus.android.bridge.model.StorageUsageBreakdown(0L, 0L, 0L),
+            )
             WorkspaceUiState(
                 document = doc,
                 host = host,
@@ -134,9 +127,14 @@ class WorkspaceCoordinator(
         composeMutex.withLock { composeForLaunchLocked() }
     }
 
-    internal suspend fun composeForLaunchLocked(): ComposeResult {
-        val composeWsFile = socketPaths.composeWorkspaceFile
-        val composeHostFile = socketPaths.composeHostFile
+    internal suspend fun composeForLaunchLocked(
+        emitKdlFile: File = socketPaths.composedConfigFile,
+        updateLastCompose: Boolean = true,
+    ): ComposeResult {
+        val runId = UUID.randomUUID().toString()
+        socketPaths.runtimeDir.mkdirs()
+        val composeWsFile = File(socketPaths.runtimeDir, ".compose-ws-$runId.json")
+        val composeHostFile = File(socketPaths.runtimeDir, ".compose-host-$runId.json")
         return try {
             runStorageGuarded(onBlocked = { ComposeResult(ok = false, errors = listOf(it)) }) {
                 val doc = workspaceStore.loadOrInit()
@@ -154,7 +152,7 @@ class WorkspaceCoordinator(
                         workspaceDnsFile = if (activeRaw.overrideDns) composeWsFile else null,
                         untrusted = activeRaw.untrusted,
                         overrideDns = activeRaw.overrideDns,
-                        emitKdlFile = socketPaths.composedConfigFile,
+                        emitKdlFile = emitKdlFile,
                     )
                 } else {
                     workspaceStore.writeCoreInputFile(composeWsFile, doc)
@@ -162,10 +160,11 @@ class WorkspaceCoordinator(
                         workspaceFile = composeWsFile,
                         hostFile = composeHostFile,
                         secretsDir = socketPaths.secretsDir,
-                        emitKdlFile = socketPaths.composedConfigFile,
+                        emitKdlFile = emitKdlFile,
+                        gcSecrets = updateLastCompose,
                     )
                 }
-                rawResult.copy(activeInboundTag = inboundTag).also { if (it.ok) lastCompose = it }
+                rawResult.copy(activeInboundTag = inboundTag).also { if (updateLastCompose && it.ok) lastCompose = it }
             }
         } finally {
             WorkspaceSyncBridge.wipeAndDelete(composeWsFile)

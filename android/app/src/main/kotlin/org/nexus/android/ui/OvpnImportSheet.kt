@@ -38,9 +38,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.nexus.android.R
+import org.nexus.android.bridge.profile.SecretFileIO
 import org.nexus.android.ui.theme.NexusTheme
+import java.io.InputStream
 
 /**
  * OpenVPN `.ovpn` profile importer sheet (delegates to Core `convert-config --from ovpn`).
@@ -61,27 +65,43 @@ internal fun OvpnImportSheet(
     var nameHint by remember { mutableStateOf("") }
     var rawText by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf("") }
+    var loadingFile by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            val content = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            val displayName = queryFileDisplayName(context, uri).substringBeforeLast('.')
-            if (content.isBlank()) {
-                errorMsg = "所选 .ovpn 文件为空"
-            } else {
-                rawText = content
-                if (nameHint.isBlank() && displayName.isNotBlank()) nameHint = displayName
-                errorMsg = ""
+        if (uri == null || loadingFile || importing) return@rememberLauncherForActivityResult
+        loadingFile = true
+        errorMsg = ""
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val (displayName, reportedSize) = queryFileMeta(context, uri)
+                    if (reportedSize > MAX_OVPN_IMPORT_BYTES.toLong()) {
+                        throw IllegalArgumentException("所选 .ovpn 文件超过 1 MiB 上限")
+                    }
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("无法打开所选文件")
+                    val content = stream.use { readBoundedOvpnText(it, MAX_OVPN_IMPORT_BYTES) }
+                    content to displayName.substringBeforeLast('.')
+                }
             }
-        }.onFailure { err ->
-            errorMsg = "读取失败: ${err.message ?: err.javaClass.simpleName}"
+            loadingFile = false
+            result.onSuccess { (content, displayName) ->
+                if (content.isBlank()) {
+                    errorMsg = "所选 .ovpn 文件为空"
+                } else {
+                    rawText = content
+                    if (nameHint.isBlank() && displayName.isNotBlank()) nameHint = displayName
+                    errorMsg = ""
+                }
+            }.onFailure { err ->
+                errorMsg = "读取失败: ${err.message ?: err.javaClass.simpleName}"
+            }
         }
     }
 
     ModalBottomSheet(
-        onDismissRequest = { if (!importing) onDismiss() },
+        onDismissRequest = { if (!importing && !loadingFile) onDismiss() },
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -108,12 +128,12 @@ internal fun OvpnImportSheet(
             }
 
             OutlinedButton(
-                enabled = !importing,
+                enabled = !importing && !loadingFile,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.fillMaxWidth(),
                 onClick = { filePicker.launch(arrayOf("*/*")) },
             ) {
-                Text("选择本地 .ovpn 文件", fontWeight = FontWeight.SemiBold)
+                Text(if (loadingFile) "正在读取文件…" else "选择本地 .ovpn 文件", fontWeight = FontWeight.SemiBold)
             }
 
             OutlinedTextField(
@@ -144,10 +164,14 @@ internal fun OvpnImportSheet(
             }
 
             Button(
-                enabled = !importing && rawText.isNotBlank(),
+                enabled = !importing && !loadingFile && rawText.isNotBlank(),
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                 onClick = {
+                    if (rawText.toByteArray(Charsets.UTF_8).size > MAX_OVPN_IMPORT_BYTES) {
+                        errorMsg = ".ovpn 内容超过 1 MiB 上限"
+                        return@Button
+                    }
                     importing = true
                     errorMsg = ""
                     scope.launch {
@@ -168,9 +192,24 @@ internal fun OvpnImportSheet(
     }
 }
 
-private fun queryFileDisplayName(context: android.content.Context, uri: Uri): String =
+internal const val MAX_OVPN_IMPORT_BYTES = 1024 * 1024
+
+internal fun readBoundedOvpnText(input: InputStream, maxBytes: Int = MAX_OVPN_IMPORT_BYTES): String =
+    SecretFileIO.readBoundedBytes(input, maxBytes).toString(Charsets.UTF_8)
+
+private fun queryFileMeta(context: android.content.Context, uri: Uri): Pair<String, Long> =
     runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0).orEmpty() else ""
-        }.orEmpty()
-    }.getOrDefault("")
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                val name = if (!c.isNull(0)) c.getString(0).orEmpty() else ""
+                val size = if (!c.isNull(1)) c.getLong(1) else -1L
+                name to size
+            } else "" to -1L
+        } ?: ("" to -1L)
+    }.getOrDefault("" to -1L)

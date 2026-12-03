@@ -62,6 +62,9 @@ internal fun ProfileEditorSheet(
     onDismiss: () -> Unit,
 ) {
     val isEdit = editingOutbound != null
+    val isCustomKdl = editingOutbound != null &&
+        editingOutbound.kind == OutboundKind.CUSTOM_KDL &&
+        editingOutbound.customKdl.isNotBlank()
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val ext = NexusTheme.colors
@@ -145,11 +148,46 @@ internal fun ProfileEditorSheet(
                 onClick = { showDetourPicker = true },
             )
 
-            NodeProtocolFields(
-                node = nodeDraft,
-                onChange = { nodeDraft = it; errorMsg = "" },
-                onRequestImportOvpn = { showOvpnImport = true },
-            )
+            if (isCustomKdl) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "自定义 KDL / 导入的 .ovpn 端点",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        val epSummary = listOfNotNull(
+                            nodeDraft.protocol.takeIf { it.isNotBlank() },
+                            nodeDraft.server.takeIf { it.isNotBlank() }?.let { "$it:${nodeDraft.port}" },
+                        ).joinToString(" · ")
+                        if (epSummary.isNotBlank()) {
+                            Text(
+                                text = epSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            text = "完整 TLS 与认证配置已原样保留。此处仅修改名称、所属订阅与前置代理；如需修改协议参数请重新导入 .ovpn 或使用高级原始配置。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                NodeProtocolFields(
+                    node = nodeDraft,
+                    onChange = { nodeDraft = it; errorMsg = "" },
+                    onRequestImportOvpn = { showOvpnImport = true },
+                )
+            }
 
             if (errorMsg.isNotEmpty()) {
                 Surface(shape = RoundedCornerShape(8.dp), color = ext.dangerContainer, modifier = Modifier.fillMaxWidth()) {
@@ -163,49 +201,20 @@ internal fun ProfileEditorSheet(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                 onClick = {
-                    val proto = nodeDraft.protocol.trim().lowercase()
-                    val normalizedNode = if (proto == "tor") {
-                        nodeDraft.copy(
-                            server = nodeDraft.server.ifBlank { "127.0.0.1" },
-                            port = if (nodeDraft.port in 1..65535) nodeDraft.port else 9050,
-                        )
-                    } else nodeDraft
-                    val isTailscale = proto == "tailscale"
-                    if (isTailscale) {
-                        val hasTsConfig = normalizedNode.extra.tsAuthKey.isNotBlank() ||
-                            normalizedNode.extra.tsControlUrl.isNotBlank() ||
-                            normalizedNode.extra.tsHostname.isNotBlank() ||
-                            normalizedNode.server.isNotBlank()
-                        if (!hasTsConfig) {
-                            errorMsg = "请填写 Tailscale Auth Key 或 Control URL"
-                            return@Button
-                        }
-                    } else if (normalizedNode.server.isBlank() || normalizedNode.port !in 1..65535) {
-                        errorMsg = "地址或端口无效"
-                        return@Button
-                    }
-                    val targetId = editingOutbound?.id ?: WorkspaceStore.newOutboundId()
-                    if (detourTarget.isNotBlank() && workspaceState.document.hasDetourCycle(targetId, detourTarget)) {
-                        errorMsg = "前置代理成环"
+                    val result = buildEditedOutbound(
+                        editingOutbound = editingOutbound,
+                        name = name,
+                        subId = subId,
+                        detourTarget = detourTarget,
+                        nodeDraft = nodeDraft,
+                        document = workspaceState.document,
+                    )
+                    val built = result.getOrElse { err ->
+                        errorMsg = err.message ?: "配置无效"
                         return@Button
                     }
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     saving = true
-                    val fallbackHost = normalizedNode.server.ifBlank { normalizedNode.extra.tsHostname.ifBlank { proto } }
-                    val finalName = name.trim().ifEmpty { "${normalizedNode.protocol.uppercase()}-$fallbackHost" }
-                    val built = WorkspaceOutbound(
-                        id = targetId,
-                        tag = editingOutbound?.tag ?: WorkspaceTags.makeCollisionFreeTag("ob_", targetId),
-                        name = finalName,
-                        subscriptionId = subId,
-                        kind = OutboundKind.PROTOCOL,
-                        node = normalizedNode,
-                        customKdl = "",
-                        detourTarget = detourTarget,
-                        detourBroken = false,
-                        pinned = editingOutbound?.pinned ?: false,
-                        sortOrder = editingOutbound?.sortOrder ?: workspaceState.document.outbounds.size,
-                    )
                     scope.launch {
                         val msg = workspaceActions.onSaveOutbound(built, isEdit)
                         saving = false
@@ -241,4 +250,68 @@ internal fun ProfileEditorSheet(
             onDismiss = { showOvpnImport = false },
         )
     }
+}
+
+internal fun buildEditedOutbound(
+    editingOutbound: WorkspaceOutbound?,
+    name: String,
+    subId: String,
+    detourTarget: String,
+    nodeDraft: NodeConfig,
+    document: org.nexus.android.bridge.workspace.WorkspaceDocument,
+): Result<WorkspaceOutbound> {
+    val targetId = editingOutbound?.id ?: WorkspaceStore.newOutboundId()
+    if (detourTarget.isNotBlank() && document.hasDetourCycle(targetId, detourTarget)) {
+        return Result.failure(IllegalArgumentException("前置代理成环"))
+    }
+    if (editingOutbound != null && editingOutbound.kind == OutboundKind.CUSTOM_KDL && editingOutbound.customKdl.isNotBlank()) {
+        if (nodeDraft != editingOutbound.node) {
+            return Result.failure(IllegalArgumentException("自定义 KDL 节点仅支持修改名称/订阅/前置代理，请重新导入 .ovpn 或使用高级原始配置"))
+        }
+        val finalName = name.trim().ifEmpty { editingOutbound.name.ifBlank { editingOutbound.id } }
+        return Result.success(
+            editingOutbound.copy(
+                name = finalName,
+                subscriptionId = subId,
+                detourTarget = detourTarget,
+                detourBroken = false,
+            ),
+        )
+    }
+    val proto = nodeDraft.protocol.trim().lowercase()
+    val normalizedNode = if (proto == "tor") {
+        nodeDraft.copy(
+            server = nodeDraft.server.ifBlank { "127.0.0.1" },
+            port = if (nodeDraft.port in 1..65535) nodeDraft.port else 9050,
+        )
+    } else nodeDraft
+    val isTailscale = proto == "tailscale"
+    if (isTailscale) {
+        val hasTsConfig = normalizedNode.extra.tsAuthKey.isNotBlank() ||
+            normalizedNode.extra.tsControlUrl.isNotBlank() ||
+            normalizedNode.extra.tsHostname.isNotBlank() ||
+            normalizedNode.server.isNotBlank()
+        if (!hasTsConfig) {
+            return Result.failure(IllegalArgumentException("请填写 Tailscale Auth Key 或 Control URL"))
+        }
+    } else if (normalizedNode.server.isBlank() || normalizedNode.port !in 1..65535) {
+        return Result.failure(IllegalArgumentException("地址或端口无效"))
+    }
+    val fallbackHost = normalizedNode.server.ifBlank { normalizedNode.extra.tsHostname.ifBlank { proto } }
+    val finalName = name.trim().ifEmpty { "${normalizedNode.protocol.uppercase()}-$fallbackHost" }
+    return Result.success(
+        WorkspaceOutbound(
+            id = targetId,
+            tag = editingOutbound?.tag ?: WorkspaceTags.makeCollisionFreeTag("ob_", targetId),
+            name = finalName,
+            subscriptionId = subId,
+            kind = OutboundKind.PROTOCOL,
+            node = normalizedNode,
+            customKdl = "",
+            detourTarget = detourTarget,
+            detourBroken = false,
+            pinned = editingOutbound?.pinned ?: false,
+            sortOrder = editingOutbound?.sortOrder ?: document.outbounds.size,
+        ),
+    )
 }
