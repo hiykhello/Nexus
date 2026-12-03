@@ -39,8 +39,10 @@ export namespace openvpn {
         std::uint32_t next_tx_pid_ = 1;
         std::uint32_t expected_rx_pid_ = 1;
         std::vector<std::uint32_t> pending_acks_;
+        static constexpr std::size_t kMaxReorderBytes = 65536u;
         std::deque<Unacked> unacked_;
         std::map<std::uint32_t, std::vector<std::uint8_t>> rx_reorder_;
+        std::size_t rx_reorder_bytes_ = 0;
 
         auto retire_acks(ControlPacket const& pkt) -> void;
         auto reset_epoch(std::uint8_t new_key_id) -> void;

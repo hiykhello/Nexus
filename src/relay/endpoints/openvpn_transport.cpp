@@ -80,7 +80,7 @@ namespace relay::ovpn_detail {
             auto framed = openvpn::encode_tcp_frame(pkt);
             if (!framed || !tx_push(std::move(*framed))) return false;
         } else {
-            if (tx_ring.empty() && udp && udp->is_open() && platform::has_nonblock_udp_sendto()) {
+            if (tx_ring.empty() && !udp_tx_in_flight && udp && udp->is_open() && platform::has_nonblock_udp_sendto()) {
                 auto const r = platform::try_sendto_nonblock(
                     platform::to_socket_handle(udp->native_handle()), to_socket_peer(udp_target),
                     std::as_bytes(std::span(pkt)));
@@ -111,7 +111,7 @@ namespace relay::ovpn_detail {
             payload = mut;
         }
         bool ok = false;
-        if (!h->use_tcp && h->tx_ring.empty() && h->udp && h->udp->is_open() && platform::has_nonblock_udp_sendto() &&
+        if (!h->use_tcp && h->tx_ring.empty() && !h->udp_tx_in_flight && h->udp && h->udp->is_open() && platform::has_nonblock_udp_sendto() &&
             payload.size() <= 4096u - openvpn::kDataV2Overhead) {
             std::array<std::uint8_t, 4096> wire{};
             auto n = h->data.seal_data_v2_to(wire, payload);
@@ -313,7 +313,10 @@ namespace relay::ovpn_detail {
             return;
         }
         if (reneg.phase != RenegState::Phase::idle) {
-            if (!chunk->empty()) reneg.tls_rx.insert(reneg.tls_rx.end(), chunk->begin(), chunk->end());
+            if (!chunk->empty()) {
+                if (chunk->size() > 65536u || reneg.tls_rx.size() > 65536u - chunk->size()) { abort_reneg(); return; }
+                reneg.tls_rx.insert(reneg.tls_rx.end(), chunk->begin(), chunk->end());
+            }
             pump_reneg(ms);
         }
     }
@@ -346,6 +349,8 @@ namespace relay::ovpn_detail {
                     if (r.status == platform::FastIoStatus::ok) continue;
                     if (r.status == platform::FastIoStatus::error) { h->stop(); co_return capy::results<>{}; }
                 }
+                h->udp_tx_in_flight = true;
+                struct TxGuard { bool& f; ~TxGuard() { f = false; } } tx_guard{h->udp_tx_in_flight};
                 auto [ec, n] = co_await h->udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), h->udp_target);
                 (void)n;
                 if (ec) { h->stop(); co_return capy::results<>{}; }

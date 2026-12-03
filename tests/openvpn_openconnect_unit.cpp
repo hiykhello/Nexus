@@ -171,6 +171,24 @@ namespace {
             require(enc_dirty.contains("1.1.1.1") && !enc_dirty.contains("redirect-gateway") && !enc_dirty.contains("bad\nline") &&
                     !enc_dirty.contains("ping"), "P2-7 strip injected + R8 P2-3 omit unset ping");
         }
+        // A-H3: ControlChannel reorder buffer must enforce strict 64 KiB byte cap.
+        {
+            ControlChannel cc(0x1111, true);
+            ControlPacket rst{.opcode = Opcode::control_hard_reset_client_v2, .key_id = 0,
+                              .session_id = 0x2222, .packet_id = 0};
+            require(cc.on_packet(rst, 100).has_value(), "A-H3 server reset accepted");
+            std::vector<std::uint8_t> big_payload(20000, 0x41);
+            // Send out-of-order pids 2, 3, 4 (missing pid 1) -> 60 KiB buffered ok; pid 5 pushes > 64 KiB -> rejected!
+            for (std::uint32_t pid = 2; pid <= 4; ++pid) {
+                ControlPacket cp{.opcode = Opcode::control_v1, .key_id = 0, .session_id = 0x2222,
+                                 .remote_session_id = 0x1111, .packet_id = pid, .payload = big_payload};
+                auto r = cc.on_packet(cp, 100);
+                require(r.has_value(), "A-H3 reorder <= 64KiB accepted");
+            }
+            ControlPacket over{.opcode = Opcode::control_v1, .key_id = 0, .session_id = 0x2222,
+                               .remote_session_id = 0x1111, .packet_id = 5, .payload = big_payload};
+            require(!cc.on_packet(over, 100).has_value(), "A-H3 reorder > 64KiB rejected");
+        }
         require(!parse_push_reply("PUSH_REPLYbogus").has_value(), "P2-7 PUSH_REPLY delimiter");
     }
 
@@ -189,47 +207,83 @@ namespace {
         require(auth_ok && auth_ok->authenticated && auth_ok->cert_auth_accepted && auth_ok->cookie == "tok-mtls-123",
                 "mTLS auth response parsed");
 
+        // A-M8: CSTP CONNECT advertises DTLS 1.2 ciphers only (never DTLS 1.3).
         auto cstp_req = build_cstp_connect_headers("vpn.example.com", auth_ok->cookie, 1400, "00112233", "AnyConnect 5.0", true);
-        require(cstp_req.contains("X-DTLS12-CipherSuite:") && cstp_req.contains("TLS_AES_256_GCM_SHA384"),
-                "CSTP CONNECT advertises DTLS 1.2/1.3 ciphers");
+        require(cstp_req.contains("X-DTLS12-CipherSuite:") && cstp_req.contains("ECDHE-RSA-AES256-GCM-SHA384") &&
+                !cstp_req.contains("TLS_AES_") && !cstp_req.contains("TLS_CHACHA20_"),
+                "A-M8 CSTP CONNECT advertises DTLS 1.2 ciphers only");
+        auto parsed_hdr13 = parse_cstp_connect_headers(
+            "HTTP/1.1 200 OK\r\nX-CSTP-Address: 10.77.0.5\r\nX-DTLS-Session-ID: aabbccdd\r\n"
+            "X-DTLS12-CipherSuite: TLS_AES_256_GCM_SHA384\r\nX-DTLS-Port: 443\r\n\r\n");
+        require(parsed_hdr13 && parsed_hdr13->dtls_version == DtlsVersion::none,
+                "A-M8 DTLS 1.3 cipher response not negotiated");
         auto parsed_hdr = parse_cstp_connect_headers(
             "HTTP/1.1 200 OK\r\n"
             "X-CSTP-Address: 10.77.0.5\r\n"
             "X-DTLS-Session-ID: aabbccdd\r\n"
-            "X-DTLS12-CipherSuite: TLS_AES_256_GCM_SHA384\r\n"
+            "X-DTLS12-CipherSuite: ECDHE-RSA-AES256-GCM-SHA384\r\n"
             "X-DTLS-Port: 443\r\n"
             "X-DTLS-MTU: 1380\r\n"
             "X-DTLS-DPD: 25\r\n\r\n");
-        require(parsed_hdr && parsed_hdr->dtls_version == DtlsVersion::dtls1_3 && parsed_hdr->dtls_mtu == 1380 && parsed_hdr->dtls_dpd_s == 25,
-                "parsed DTLS 1.3 negotiation headers");
+        require(parsed_hdr && parsed_hdr->dtls_version == DtlsVersion::dtls1_2 && parsed_hdr->dtls_mtu == 1380 && parsed_hdr->dtls_dpd_s == 25,
+                "parsed DTLS 1.2 negotiation headers");
 
-        // 2. Full DTLS 1.2 (AES-256-GCM + ChaCha20-Poly1305) & DTLS 1.3 (RFC 9147 short header) tunnel round-trips!
-        auto run_dtls_suite = [](DtlsVersion ver, DtlsCipher cipher) {
+        // 2. Full DTLS 1.2 (AES-256-GCM, AES-128-GCM, ChaCha20-Poly1305) tunnel round-trips (split & coalesced)!
+        auto run_dtls_suite = [](DtlsCipher cipher, bool coalesce) {
             std::array<std::uint8_t, 48> master{};
             require(crypto::random_bytes(master).has_value(), "dtls master secret rng");
             std::vector<std::uint8_t> sid{0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04};
 
-            DtlsConfig c_cfg{ver, cipher, false, sid, master, 1400};
-            DtlsConfig s_cfg{ver, cipher, true, sid, master, 1400};
+            DtlsConfig c_cfg{DtlsVersion::dtls1_2, cipher, false, sid, master, 1400};
+            DtlsConfig s_cfg{DtlsVersion::dtls1_2, cipher, true, sid, master, 1400};
             DtlsTransport client, server;
             require(client.init(c_cfg).has_value() && server.init(s_cfg).has_value(), "DTLS init");
 
             auto ch = client.build_client_hello();
-            require(ch.has_value(), "DTLS ClientHello");
+            require(ch.has_value() && !client.client_hello_acked(), "DTLS ClientHello");
             auto s_flight = server.on_handshake_datagram(*ch);
-            require(s_flight && !s_flight->empty(), "DTLS ServerHello flight");
+            require(s_flight && s_flight->size() == 3, "DTLS 1.2 ServerHello+CCS+Finished flight");
+
+            // A-M9: Spoofed/corrupt datagram must not advance client_hello_acked().
+            std::vector<std::uint8_t> junk{22, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 1, 2, 3, 4};
+            require(!client.on_handshake_datagram(junk).has_value() && !client.client_hello_acked(),
+                    "A-M9 corrupt datagram keeps ClientHello unacked");
+            // A-M9: Coalesced ServerHello + tampered Finished must rollback cleanly and keep ClientHello unacked.
+            {
+                std::vector<std::uint8_t> bad_coal = (*s_flight)[0];
+                auto bad_fin = (*s_flight)[2];
+                bad_fin.back() ^= 0xff;
+                bad_coal.insert(bad_coal.end(), (*s_flight)[1].begin(), (*s_flight)[1].end());
+                bad_coal.insert(bad_coal.end(), bad_fin.begin(), bad_fin.end());
+                require(!client.on_handshake_datagram(bad_coal).has_value() && !client.client_hello_acked(),
+                        "A-M9 bad coalesced Finished rolls back state");
+            }
 
             std::vector<std::vector<std::uint8_t>> c_flight;
-            for (auto const& dgram : *s_flight) {
-                auto r = client.on_handshake_datagram(dgram);
-                require(r.has_value(), "client process server flight");
-                for (auto& out : *r) c_flight.push_back(std::move(out));
+            if (coalesce) {
+                std::vector<std::uint8_t> combined;
+                for (auto const& d : *s_flight) combined.insert(combined.end(), d.begin(), d.end());
+                auto r = client.on_handshake_datagram(combined);
+                require(r.has_value(), "A-M9 client processes coalesced ServerHello+CCS+Finished in 1 UDP datagram");
+                c_flight = std::move(*r);
+            } else {
+                for (auto const& dgram : *s_flight) {
+                    auto r = client.on_handshake_datagram(dgram);
+                    require(r.has_value(), "client process server flight");
+                    for (auto& out : *r) c_flight.push_back(std::move(out));
+                }
             }
-            require(client.established() && !c_flight.empty(), "DTLS client established");
+            require(client.established() && client.client_hello_acked() && !c_flight.empty(), "DTLS client established");
 
-            for (auto const& dgram : c_flight) {
-                auto r = server.on_handshake_datagram(dgram);
-                require(r.has_value(), "server process client flight");
+            if (coalesce) {
+                std::vector<std::uint8_t> combined;
+                for (auto const& d : c_flight) combined.insert(combined.end(), d.begin(), d.end());
+                require(server.on_handshake_datagram(combined).has_value(), "A-M9 server processes coalesced CCS+Finished");
+            } else {
+                for (auto const& dgram : c_flight) {
+                    auto r = server.on_handshake_datagram(dgram);
+                    require(r.has_value(), "server process client flight");
+                }
             }
             require(server.established(), "DTLS server established");
 
@@ -239,18 +293,14 @@ namespace {
             require(dg1.has_value(), "DTLS seal DATA");
             auto dec1 = server.open_tunnel_frame(*dg1);
             require(dec1 && dec1->type == CstpType::data && dec1->payload == payload, "DTLS open DATA");
-            // Replay rejected!
             require(!server.open_tunnel_frame(*dg1).has_value(), "DTLS replay rejected");
-            // Tamper rejected!
-            auto bad = *dg1;
-            bad.back() ^= 0xff;
+            auto bad = *dg1; bad.back() ^= 0xff;
             require(!server.open_tunnel_frame(bad).has_value(), "DTLS tamper rejected");
 
             auto dpd = server.seal_tunnel_frame(CstpType::dpd_req, {});
             require(dpd.has_value(), "DTLS server seal DPD_REQ");
             auto dec_dpd = client.open_tunnel_frame(*dpd);
             require(dec_dpd && dec_dpd->type == CstpType::dpd_req, "DTLS client open DPD_REQ");
-            // P1-3: Enforce RFC 6347 / RFC 9147 16384-byte plaintext cap (16383-byte payload + 1-byte type).
             std::vector<std::uint8_t> max_ok(16383, 0x22);
             auto ok_dg = client.seal_tunnel_frame(CstpType::data, max_ok);
             require(ok_dg.has_value(), "P1-3 16383B DTLS payload allowed");
@@ -260,63 +310,19 @@ namespace {
             require(!client.seal_tunnel_frame(CstpType::data, too_big).has_value(), "P1-3 >16383B DTLS payload rejected");
         };
 
-        run_dtls_suite(DtlsVersion::dtls1_2, DtlsCipher::aes_256_gcm);
-        run_dtls_suite(DtlsVersion::dtls1_2, DtlsCipher::aes_128_gcm);
-        run_dtls_suite(DtlsVersion::dtls1_2, DtlsCipher::chacha20_poly1305);
-        run_dtls_suite(DtlsVersion::dtls1_3, DtlsCipher::aes_256_gcm);
-        run_dtls_suite(DtlsVersion::dtls1_3, DtlsCipher::chacha20_poly1305);
+        run_dtls_suite(DtlsCipher::aes_256_gcm, false);
+        run_dtls_suite(DtlsCipher::aes_128_gcm, false);
+        run_dtls_suite(DtlsCipher::chacha20_poly1305, false);
+        run_dtls_suite(DtlsCipher::aes_256_gcm, true);
+        run_dtls_suite(DtlsCipher::chacha20_poly1305, true);
 
-        // P1-4: Verify DTLS 1.3 RFC 9147 §5.3 raw wire format (legacy_version == 0xfefd + supported_versions 0x002b -> 0xfefc) & strict rejections.
+        // A-M8: DTLS 1.3 must be rejected by DtlsTransport::init until RFC 9147 compliant.
         {
-            auto u16 = [](std::span<std::uint8_t const> s, std::size_t o) {
-                return static_cast<std::uint16_t>((std::uint16_t(s[o]) << 8) | s[o + 1]);
-            };
             std::array<std::uint8_t, 48> ms{};
-            require(crypto::random_bytes(ms).has_value(), "P1-4 rng");
             std::vector<std::uint8_t> sid{0xde, 0xad, 0xbe, 0xef, 1, 2, 3, 4};
-            DtlsConfig cc{DtlsVersion::dtls1_3, DtlsCipher::aes_256_gcm, false, sid, ms, 1400};
-            DtlsConfig sc{DtlsVersion::dtls1_3, DtlsCipher::aes_256_gcm, true, sid, ms, 1400};
-            DtlsTransport cli, srv;
-            require(cli.init(cc).has_value() && srv.init(sc).has_value(), "P1-4 init");
-            auto ch = cli.build_client_hello();
-            require(ch && ch->size() >= 25 + 35 && (*ch)[0] == 22 && u16(*ch, 1) == 0xfefd && (*ch)[13] == 1, "P1-4 CH record/hs hdr");
-            auto body = std::span<std::uint8_t const>(*ch).subspan(25);
-            require(u16(body, 0) == 0xfefd, "P1-4 CH legacy_version == 0xfefd");
-            std::size_t pos = 35u + body[34];
-            pos += 1u + body[pos]; // cookie
-            std::size_t cs_len = u16(body, pos); pos += 2u;
-            require(cs_len == 2u && u16(body, pos) == 0x1302u, "P1-4 CH TLS 1.3 cipher suite");
-            pos += cs_len; pos += 1u + body[pos]; // compression
-            require(pos + 9u == body.size() && u16(body, pos) == 7u && u16(body, pos + 2u) == 0x002bu &&
-                    u16(body, pos + 4u) == 3u && body[pos + 6u] == 2u && u16(body, pos + 7u) == 0xfefcu,
-                    "P1-4 CH supported_versions (0x002b) advertises 0xfefc");
-            auto sfl = srv.on_handshake_datagram(*ch);
-            require(sfl && sfl->size() >= 2 && (*sfl)[0].size() >= 25 + 35, "P1-4 SH flight");
-            auto sh_body = std::span<std::uint8_t const>((*sfl)[0]).subspan(25);
-            std::size_t spos = 35u + sh_body[34];
-            require(u16(sh_body, 0) == 0xfefd && u16(sh_body, spos) == 0x1302u && sh_body[spos + 2u] == 0u &&
-                    spos + 11u == sh_body.size() && u16(sh_body, spos + 3u) == 6u && u16(sh_body, spos + 5u) == 0x002bu &&
-                    u16(sh_body, spos + 7u) == 2u && u16(sh_body, spos + 9u) == 0xfefcu,
-                    "P1-4 SH legacy_version == 0xfefd + supported_versions selects 0xfefc");
-            // Reject raw 0xfefc in legacy_version or stripped supported_versions on both sides.
-            auto patch_strip = [](std::vector<std::uint8_t> d, std::size_t trim) {
-                d.resize(d.size() - trim);
-                auto set16 = [&](std::size_t o, std::uint16_t v) { d[o] = static_cast<std::uint8_t>(v >> 8); d[o + 1] = static_cast<std::uint8_t>(v); };
-                auto set24 = [&](std::size_t o, std::uint32_t v) { d[o] = static_cast<std::uint8_t>(v >> 16); d[o + 1] = static_cast<std::uint8_t>(v >> 8); d[o + 2] = static_cast<std::uint8_t>(v); };
-                set16(11, static_cast<std::uint16_t>(d.size() - 13));
-                set24(14, static_cast<std::uint32_t>(d.size() - 25));
-                set24(22, static_cast<std::uint32_t>(d.size() - 25));
-                return d;
-            };
-            auto bad_ch_ver = *ch; bad_ch_ver[25] = 0xfe; bad_ch_ver[26] = 0xfc;
-            DtlsTransport s_bad1, s_bad2, c_bad1, c_bad2;
-            require(s_bad1.init(sc).has_value() && !s_bad1.on_handshake_datagram(bad_ch_ver).has_value(), "P1-4 reject CH legacy_version 0xfefc");
-            require(s_bad2.init(sc).has_value() && !s_bad2.on_handshake_datagram(patch_strip(*ch, 9)).has_value(), "P1-4 reject CH missing 0x002b");
-            auto bad_sh_ver = (*sfl)[0]; bad_sh_ver[25] = 0xfe; bad_sh_ver[26] = 0xfc;
-            require(c_bad1.init(cc).has_value() && c_bad1.build_client_hello().has_value() &&
-                    !c_bad1.on_handshake_datagram(bad_sh_ver).has_value(), "P1-4 reject SH legacy_version 0xfefc");
-            require(c_bad2.init(cc).has_value() && c_bad2.build_client_hello().has_value() &&
-                    !c_bad2.on_handshake_datagram(patch_strip((*sfl)[0], 8)).has_value(), "P1-4 reject SH missing 0x002b");
+            DtlsTransport dtls13;
+            require(!dtls13.init({DtlsVersion::dtls1_3, DtlsCipher::aes_256_gcm, false, sid, ms, 1400}).has_value(),
+                    "A-M8 DtlsTransport::init rejects DTLS 1.3");
         }
 
         // Verify DTLS 1.3 RFC 9147 16-bit sequence wraparound reconstruction (65535 -> 65536).
@@ -344,6 +350,9 @@ namespace {
         {
             Session s; s.on_connected(true);
             DtlsFallbackController fb(5000, 10000, 3, 2); fb.begin_handshake(0); fb.on_established(100);
+            // A-M10: Invalid/replayed UDP datagrams must NOT increment transport errors or kill DTLS.
+            for (int i = 0; i < 20; ++i)
+                require(fb.on_invalid_datagram() == FallbackAction::none && s.dtls_active(), "A-M10 invalid datagrams never kill DTLS");
             require(fb.on_transport_error(s) == FallbackAction::none && s.dtls_active(), "error #1 tolerated");
             require(fb.on_transport_error(s) == FallbackAction::fallback_to_cstp && !s.dtls_active() &&
                     fb.reason() == FallbackReason::transport_error, "consecutive UDP errors trigger CSTP fallback");

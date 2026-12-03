@@ -134,6 +134,13 @@ export namespace relay::oc_detail {
             auto parsed_otp = endpoints::parse_otp_secret_file(
                 std::string_view(f->bytes().data(), f->bytes().size()), cfg.token_mode);
             if (!parsed_otp) return std::unexpected("OpenConnect token-secret-file: " + parsed_otp.error());
+            if (cfg.token_mode == config::OpenConnectTokenMode::hotp) {
+                auto counter_path = endpoints::hotp_counter_file_path(*cfg.token_secret_file);
+                auto persisted = endpoints::load_hotp_counter(counter_path);
+                if (!persisted) return std::unexpected("OpenConnect HOTP counter file: " + persisted.error());
+                if (*persisted && **persisted > parsed_otp->counter) parsed_otp->counter = **persisted;
+                parsed_otp->counter_file = std::move(counter_path);
+            }
             otp_cfg.emplace(std::move(*parsed_otp));
         }
         auto fp = tls::parse_fingerprint(config::tls_fingerprint_name(cfg.fingerprint));
@@ -215,25 +222,38 @@ export namespace relay::oc_detail {
         }
         auto req_span = std::span(reinterpret_cast<std::uint8_t const*>(wire_req.data()), wire_req.size());
         if (!co_await stream->send(req_span, dl)) co_return std::unexpected("OpenConnect auth request send failed");
+        constexpr std::size_t kMaxAuthResponseBytes = 131072u;
         std::string acc;
         StrWipe acc_wipe{acc};
         std::array<std::uint8_t, 4096> buf{};
         std::optional<std::size_t> hdr_end, clen;
-        while (acc.size() < 131072) {
-            auto r = co_await stream->read(buf, dl);
+        bool eof = false;
+        while (acc.size() < kMaxAuthResponseBytes) {
+            auto const room = std::min(buf.size(), kMaxAuthResponseBytes - acc.size());
+            auto r = co_await stream->read(std::span(buf).first(room), dl);
             if (!r) co_return std::unexpected("OpenConnect auth read failed");
-            if (*r == 0) break;
+            if (*r == 0) { eof = true; break; }
             acc.append(reinterpret_cast<char const*>(buf.data()), *r);
             if (!hdr_end) {
                 if (auto p = acc.find("\r\n\r\n"); p != acc.npos) {
                     hdr_end = p + 4;
-                    clen = parse_content_length(std::string_view(acc).substr(0, p));
+                    auto cl = parse_content_length(std::string_view(acc).substr(0, p));
+                    if (!cl) { stream->cancel(); co_return std::unexpected(cl.error()); }
+                    clen = *cl;
+                    if (clen && *clen > kMaxAuthResponseBytes - *hdr_end) {
+                        stream->cancel();
+                        co_return std::unexpected("OpenConnect HTTP auth response exceeds size limit");
+                    }
                 }
             }
-            if (hdr_end && clen && acc.size() >= *hdr_end + *clen) break;
+            if (hdr_end && clen && (acc.size() - *hdr_end) >= *clen) break;
         }
         stream->cancel();
         if (!hdr_end) co_return std::unexpected("malformed OpenConnect HTTP auth response");
+        if (clen && (acc.size() - *hdr_end) < *clen)
+            co_return std::unexpected("truncated OpenConnect HTTP auth response");
+        if (!clen && !eof && acc.size() >= kMaxAuthResponseBytes)
+            co_return std::unexpected("OpenConnect HTTP auth response exceeds size limit");
         auto hdrs_sv = std::string_view(acc).substr(0, *hdr_end);
         auto first_nl = hdrs_sv.find('\n');
         auto status_line = (first_nl == hdrs_sv.npos) ? hdrs_sv : hdrs_sv.substr(0, first_nl);
@@ -242,7 +262,7 @@ export namespace relay::oc_detail {
               (status_line.size() == 12 || status_line[12] == ' '))) {
             co_return std::unexpected("OpenConnect HTTP auth rejected");
         }
-        auto body = clen ? std::string_view(acc).substr(*hdr_end, std::min(*clen, acc.size() - *hdr_end))
+        auto body = clen ? std::string_view(acc).substr(*hdr_end, *clen)
                          : std::string_view(acc).substr(*hdr_end);
         auto parsed = openconnect::parse_config_auth_response(body);
         if (!parsed) co_return std::unexpected(parsed.error());

@@ -48,8 +48,8 @@ export namespace openconnect {
         fallback_to_cstp,
     };
 
-    // Pure BoringSSL-libcrypto DTLS 1.2 (RFC 6347) and DTLS 1.3 (RFC 9147) UDP
-    // datagram tunnel engine with AnyConnect 1-byte payload framing.
+    // Pure BoringSSL-libcrypto DTLS 1.2 (RFC 6347) UDP datagram tunnel engine
+    // with AnyConnect 1-byte payload framing.
     class DtlsTransport {
         DtlsVersion version_ = DtlsVersion::dtls1_2;
         DtlsCipher cipher_ = DtlsCipher::aes_256_gcm;
@@ -106,6 +106,9 @@ export namespace openconnect {
 
         [[nodiscard]] auto state() const noexcept -> DtlsState { return state_; }
         [[nodiscard]] auto established() const noexcept -> bool { return state_ == DtlsState::established; }
+        [[nodiscard]] auto client_hello_acked() const noexcept -> bool {
+            return keys_ready_ || state_ == DtlsState::established;
+        }
         [[nodiscard]] auto version() const noexcept -> DtlsVersion { return version_; }
         [[nodiscard]] auto cipher() const noexcept -> DtlsCipher { return cipher_; }
         [[nodiscard]] auto mtu() const noexcept -> std::uint16_t { return mtu_; }
@@ -138,6 +141,7 @@ export namespace openconnect {
         auto on_established(std::uint64_t now_ms) noexcept -> void;
         auto on_rx_valid(std::uint64_t now_ms) noexcept -> void;
         auto on_dpd_response(std::uint64_t now_ms) noexcept -> void;
+        auto on_invalid_datagram() noexcept -> FallbackAction;
         auto on_transport_error(Session& session) noexcept -> FallbackAction;
         auto on_unsupported(Session& session) noexcept -> FallbackAction;
         auto poll(std::uint64_t now_ms, Session& session) noexcept -> FallbackAction;

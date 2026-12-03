@@ -125,8 +125,7 @@ export namespace snell::v6 {
         }
 
         [[nodiscard]] auto accepts(Request const& request) const noexcept -> bool {
-            if (users_) return request.command == 0 || users_->authenticate(request.client_id).has_value();
-            if (request.command == 0) return true;
+            if (users_) return users_->authenticate(request.client_id).has_value();
             return !user_ || crypto::constant_time_equal(*user_, request.client_id);
         }
     };
@@ -171,6 +170,7 @@ export namespace snell::v6 {
 
         ServerCredential credential_;
         std::shared_ptr<ReplayCache<Capacity>> replay_;
+        std::shared_ptr<ReplayCache<256>> ping_replay_;
         std::chrono::steady_clock::duration window_;
 
         template<class Socket>
@@ -202,22 +202,27 @@ export namespace snell::v6 {
 
             std::optional<std::size_t> user_index;
             std::string user_name;
-            if (parsed->request.command != 0) {
-                if (credential_.is_multi_user()) {
-                    auto matched = credential_.authenticate(parsed->request);
-                    if (!matched) co_return std::unexpected(StartError::unauthorized);
-                    user_index = matched->index;
-                    user_name = std::string(matched->name);
-                } else if (!credential_.accepts(parsed->request)) {
-                    co_return std::unexpected(StartError::unauthorized);
-                }
+            if (credential_.is_multi_user()) {
+                auto matched = credential_.authenticate(parsed->request);
+                if (!matched) co_return std::unexpected(StartError::unauthorized);
+                user_index = matched->index;
+                user_name = std::string(matched->name);
+            } else if (!credential_.accepts(parsed->request)) {
+                co_return std::unexpected(StartError::unauthorized);
             }
 
             // Publish salt to replay cache strictly after authentication succeeds (encrypted modes only).
+            // Isolate ping salts into ping_replay_ so pings cannot exhaust tunnel replay capacity.
             if (check_replay && reader.salt().has_value()) {
-                auto pub = replay_->publish(*reader.salt(), std::chrono::steady_clock::now(), window_);
-                if (pub == ReplayCache<Capacity>::Result::replay) co_return std::unexpected(StartError::replay);
-                if (pub != ReplayCache<Capacity>::Result::accepted) co_return std::unexpected(StartError::capacity);
+                if (parsed->request.command == 0) {
+                    auto pub = ping_replay_->publish(*reader.salt(), std::chrono::steady_clock::now(), window_);
+                    if (pub == ReplayCache<256>::Result::replay) co_return std::unexpected(StartError::replay);
+                    if (pub != ReplayCache<256>::Result::accepted) co_return std::unexpected(StartError::capacity);
+                } else {
+                    auto pub = replay_->publish(*reader.salt(), std::chrono::steady_clock::now(), window_);
+                    if (pub == ReplayCache<Capacity>::Result::replay) co_return std::unexpected(StartError::replay);
+                    if (pub != ReplayCache<Capacity>::Result::accepted) co_return std::unexpected(StartError::capacity);
+                }
             }
 
             Bytes early(plain.begin() + static_cast<std::ptrdiff_t>(parsed->consumed), plain.end());
@@ -229,9 +234,11 @@ export namespace snell::v6 {
     public:
         ServerOwner(
             ServerCredential credential, std::chrono::steady_clock::duration window,
-            std::shared_ptr<ReplayCache<Capacity>> replay)
-            : credential_(std::move(credential)), replay_(std::move(replay)), window_(window) {
-            if (!replay_ || window <= std::chrono::steady_clock::duration::zero())
+            std::shared_ptr<ReplayCache<Capacity>> replay,
+            std::shared_ptr<ReplayCache<256>> ping_replay = std::make_shared<ReplayCache<256>>())
+            : credential_(std::move(credential)), replay_(std::move(replay)),
+              ping_replay_(std::move(ping_replay)), window_(window) {
+            if (!replay_ || !ping_replay_ || window <= std::chrono::steady_clock::duration::zero())
                 throw std::invalid_argument("invalid Snell v6 replay window");
         }
         ServerOwner(ServerOwner const&) = delete;

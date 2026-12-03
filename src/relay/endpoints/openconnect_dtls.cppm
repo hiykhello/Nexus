@@ -1,4 +1,4 @@
-// Event-driven OpenConnect DTLS 1.2/1.3 UDP transport + automatic CSTP fallback helper.
+// Event-driven OpenConnect DTLS 1.2 UDP transport + automatic CSTP fallback helper.
 module;
 #include <boost/capy/buffers.hpp>
 #include <boost/capy/ex/async_event.hpp>
@@ -35,7 +35,8 @@ export namespace relay::oc_detail {
         while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
     }
 
-    inline auto parse_content_length(std::string_view hdrs) -> std::optional<std::size_t> {
+    inline auto parse_content_length(std::string_view hdrs) -> std::expected<std::optional<std::size_t>, std::string> {
+        std::optional<std::size_t> seen;
         std::size_t pos = 0;
         while (pos < hdrs.size()) {
             auto nl = hdrs.find('\n', pos);
@@ -43,6 +44,8 @@ export namespace relay::oc_detail {
             pos = (nl == hdrs.npos) ? hdrs.size() : nl + 1;
             if (auto colon = line.find(':'); colon != line.npos) {
                 auto k = line.substr(0, colon);
+                while (!k.empty() && (k.front() == ' ' || k.front() == '\t')) k.remove_prefix(1);
+                while (!k.empty() && (k.back() == ' ' || k.back() == '\t')) k.remove_suffix(1);
                 bool match = k.size() == 14 && [&] {
                     constexpr std::string_view cl = "content-length";
                     for (std::size_t i = 0; i < 14; ++i) {
@@ -56,13 +59,18 @@ export namespace relay::oc_detail {
                     auto v = line.substr(colon + 1);
                     while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.remove_prefix(1);
                     while (!v.empty() && (v.back() == ' ' || v.back() == '\t' || v.back() == '\r')) v.remove_suffix(1);
+                    if (v.empty() || !std::ranges::all_of(v, [](char c) { return c >= '0' && c <= '9'; }))
+                        return std::unexpected("invalid Content-Length header");
                     std::size_t len = 0;
                     auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), len);
-                    if (ec == std::errc{} && end == v.data() + v.size()) return len;
+                    if (ec != std::errc{} || end != v.data() + v.size())
+                        return std::unexpected("Content-Length overflow");
+                    if (seen && *seen != len) return std::unexpected("conflicting Content-Length headers");
+                    seen = len;
                 }
             }
         }
-        return std::nullopt;
+        return seen;
     }
 
     inline auto extract_cstp_search_domains(std::string_view raw_headers) -> std::vector<std::string> {
@@ -207,6 +215,7 @@ export namespace relay::oc_detail {
         bool enabled = false;
         bool allow_fallback = true;
         bool failed_hard = false;
+        bool tx_in_flight = false;
 
         [[nodiscard]] auto established() const noexcept -> bool {
             return enabled && udp.has_value() && dtls.established();
@@ -216,7 +225,7 @@ export namespace relay::oc_detail {
 
         auto enqueue_tx(std::vector<std::uint8_t> pkt) -> bool {
             if (!enabled || !udp) return false;
-            if (tx_queue.empty() && udp->is_open() && platform::has_nonblock_udp_sendto()) {
+            if (tx_queue.empty() && !tx_in_flight && udp->is_open() && platform::has_nonblock_udp_sendto()) {
                 auto const r = platform::try_sendto_nonblock(
                     platform::to_socket_handle(udp->native_handle()), target_sock_peer, std::as_bytes(std::span(pkt)));
                 if (r.status == platform::FastIoStatus::ok) return true;
@@ -233,7 +242,9 @@ export namespace relay::oc_detail {
             close();
             allow_fallback = allow_fb;
             failed_hard = false;
-            if (!peer.family || !peer.port || parsed.dtls_session_id.empty()) return false;
+            if (!peer.family || !peer.port || parsed.dtls_session_id.empty() ||
+                parsed.dtls_version != openconnect::DtlsVersion::dtls1_2)
+                return false;
             auto target_peer = peer;
             if (parsed.dtls_port) target_peer.port = parsed.dtls_port;
             target = to_corosio_endpoint(target_peer);
@@ -245,8 +256,7 @@ export namespace relay::oc_detail {
                 return false;
             }
             openconnect::DtlsConfig cfg{};
-            cfg.version = (parsed.dtls_version == openconnect::DtlsVersion::dtls1_3)
-                ? openconnect::DtlsVersion::dtls1_3 : openconnect::DtlsVersion::dtls1_2;
+            cfg.version = openconnect::DtlsVersion::dtls1_2;
             cfg.cipher = openconnect::parse_dtls_cipher_name(parsed.dtls_cipher);
             cfg.server_role = false;
             cfg.session_id = decode_session_id(parsed.dtls_session_id);
@@ -288,13 +298,15 @@ export namespace relay::oc_detail {
                 if (!ec && n > 0 && oc_endpoints_match(src, target)) {
                     auto out = dtls.on_handshake_datagram(std::span(buf).first(n));
                     if (!out) {
-                        if (fallback.on_transport_error(sess) == openconnect::FallbackAction::fallback_to_cstp) {
-                            failed_hard = !allow_fallback; close(); co_return false;
-                        }
+                        (void)fallback.on_invalid_datagram();
                     } else {
-                        client_hello_wire.clear();
+                        if (dtls.client_hello_acked()) client_hello_wire.clear();
                         for (auto const& pkt : *out) {
-                            (void)co_await udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), target);
+                            auto [sec, sent] = co_await udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), target);
+                            (void)sent;
+                            if (sec && fallback.on_transport_error(sess) == openconnect::FallbackAction::fallback_to_cstp) {
+                                failed_hard = !allow_fallback; close(); co_return false;
+                            }
                         }
                         if (dtls.established()) {
                             fallback.on_established(after_ms);
@@ -308,8 +320,12 @@ export namespace relay::oc_detail {
                     }
                 }
                 if (!dtls.established() && !client_hello_wire.empty() && after_ms >= last_ch_tx_ms + 250u) {
-                    (void)co_await udp->send_to(capy::const_buffer(client_hello_wire.data(), client_hello_wire.size()), target);
+                    auto [sec, sent] = co_await udp->send_to(capy::const_buffer(client_hello_wire.data(), client_hello_wire.size()), target);
+                    (void)sent;
                     last_ch_tx_ms = after_ms;
+                    if (sec && fallback.on_transport_error(sess) == openconnect::FallbackAction::fallback_to_cstp) {
+                        failed_hard = !allow_fallback; close(); co_return false;
+                    }
                 }
                 if (fallback.poll(after_ms, sess) == openconnect::FallbackAction::fallback_to_cstp) {
                     failed_hard = !allow_fallback; close(); co_return false;
@@ -338,30 +354,26 @@ export namespace relay::oc_detail {
 
         template<class OnData>
         auto on_datagram(std::span<std::uint8_t const> dg, openconnect::Session& sess,
-                         std::uint64_t now_ms, OnData&& on_data) -> void {
-            if (!enabled || !udp) return;
+                         std::uint64_t now_ms, OnData&& on_data) -> bool {
+            if (!enabled || !udp) return false;
             if (!dtls.established()) {
                 auto out = dtls.on_handshake_datagram(dg);
                 if (!out) {
-                    if (fallback.on_transport_error(sess) == openconnect::FallbackAction::fallback_to_cstp) {
-                        failed_hard = !allow_fallback; cancel();
-                    }
-                    return;
+                    (void)fallback.on_invalid_datagram();
+                    return false;
                 }
-                client_hello_wire.clear();
+                if (dtls.client_hello_acked()) client_hello_wire.clear();
                 for (auto& pkt : *out) (void)enqueue_tx(std::move(pkt));
                 if (dtls.established()) {
                     fallback.on_established(now_ms);
                     last_rx_ms = last_dpd_tx_ms = now_ms;
                 }
-                return;
+                return true;
             }
             auto frame = dtls.open_tunnel_frame(dg);
             if (!frame) {
-                if (fallback.on_transport_error(sess) == openconnect::FallbackAction::fallback_to_cstp) {
-                    failed_hard = !allow_fallback; cancel();
-                }
-                return;
+                (void)fallback.on_invalid_datagram();
+                return false;
             }
             if (frame->type == openconnect::CstpType::data) {
                 fallback.on_rx_valid(now_ms); last_rx_ms = now_ms;
@@ -379,6 +391,7 @@ export namespace relay::oc_detail {
                 failed_hard = !allow_fallback;
                 cancel();
             }
+            return true;
         }
 
         auto tick(openconnect::Session& sess, std::uint64_t now_ms) -> void {
@@ -407,6 +420,7 @@ export namespace relay::oc_detail {
 
         auto cancel() noexcept -> void {
             enabled = false;
+            tx_in_flight = false;
             client_hello_wire.clear();
             tx_event.set();
             if (udp) udp->cancel();
@@ -414,6 +428,7 @@ export namespace relay::oc_detail {
 
         auto close() noexcept -> void {
             enabled = false;
+            tx_in_flight = false;
             client_hello_wire.clear();
             tx_queue.clear();
             tx_event.set();

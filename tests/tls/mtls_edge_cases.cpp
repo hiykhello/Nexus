@@ -1,12 +1,16 @@
 #include "mtls_test_pki.hpp"
 
 import std;
+import capy;
+import corosio;
 import crypto;
+import memory.budget;
 import tls.certificate_verify;
 import tls.client_credential;
 import tls.client_handshake;
 import tls.client_handshake_io;
 import tls.client_keys;
+import tls.corosio_server_handshake;
 import tls.fingerprint;
 import tls.handshake;
 import tls.hello;
@@ -15,6 +19,7 @@ import tls.mtls;
 import tls.profiles;
 import tls.record;
 import tls.server_flight;
+import tls.server_handshake_io;
 import tls.server_keys;
 import tls.tls12_client;
 import tls.tls12_peer_auth;
@@ -328,6 +333,112 @@ namespace {
         auto bad = client->feed(plain_record(22, *cr_wire));
         return !bad && bad.error() == t::Tls12ClientError::protocol;
     }
+
+    // Pass A regressions: A-M1 (mTLS budget charging), A-M2 (verifier-only pins), L1 (encrypted fatal alert on mTLS failure).
+    auto test_pass_a_mtls_budget_pins_and_alert(TestCert const& server_ca, TestCert const& server_leaf,
+        TestCert const& client_ca, TestCert const& client_p256) -> bool {
+        auto scred = t::ServerCredential::create_file_contents(
+            {reinterpret_cast<std::uint8_t const*>(server_leaf.cert_pem.data()), server_leaf.cert_pem.size()},
+            {reinterpret_cast<std::uint8_t const*>(server_leaf.key_pem.data()), server_leaf.key_pem.size()});
+        auto cc = t::ClientCredential::create_pem(client_p256.cert_pem, client_p256.key_pem);
+        if (!scred || !cc) return false;
+        auto shared_cc = t::make_shared_client_credential(std::move(*cc));
+        auto srv_anchors = t::make_shared_trust_anchors(std::vector<c::Bytes>{server_ca.cert_der});
+        auto now_sec = server_leaf.valid_time;
+
+        // A-M2: Verifier-only (NO client_ca_anchors) + certificate_pins MUST still enforce pins!
+        auto run_pin_case = [&](std::array<std::uint8_t, 32> pin, bool expect_ok) -> bool {
+            t::ClientProfile cprof{"server.example", srv_anchors, 0x001d, false, {"h2"}};
+            cprof.client_credential = shared_cc;
+            auto client = cprof.handshake(100, 10000, now_sec);
+            t::ServerClientAuthConfig auth;
+            auth.mode = t::ClientCertMode::require;
+            auth.verifier = [](std::span<std::span<std::uint8_t const> const> chain) { return !chain.empty(); };
+            auth.certificate_pins = {pin};
+            auto server = t::make_server_handshake(*scred, 100, 10000, {}, "h2", {}, std::move(auth));
+            if (!client || !server) return false;
+            c::Bytes c2s, s2c;
+            for (int iter = 0; iter < 128 && (!client->complete() || !server->complete()); ++iter) {
+                while (!client->pending_output().empty()) {
+                    auto p = client->pending_output(); c2s.insert(c2s.end(), p.begin(), p.end());
+                    if (!client->written(p.size(), 100)) return false;
+                }
+                while (!server->pending_output().empty()) {
+                    auto p = server->pending_output(); s2c.insert(s2c.end(), p.begin(), p.end());
+                    if (!server->written(p.size(), 100)) return false;
+                }
+                if (!c2s.empty() && !server->complete() && server->pending_output().empty()) {
+                    auto r = server->feed(c2s, 100);
+                    if (!r) return !expect_ok && r.error() == t::ServerHandshakeIoError::authentication_failed;
+                    c2s.erase(c2s.begin(), c2s.begin() + static_cast<std::ptrdiff_t>(r->consumed));
+                }
+                if (!s2c.empty() && !client->complete() && client->pending_output().empty()) {
+                    auto r = client->feed(s2c, 100);
+                    if (!r) return false;
+                    s2c.erase(s2c.begin(), s2c.begin() + static_cast<std::ptrdiff_t>(r->consumed));
+                }
+            }
+            return expect_ok && client->complete() && server->complete();
+        };
+        auto fp = c::digest(c::Hash::sha256, client_p256.cert_der);
+        if (!fp || fp->size() != 32) return false;
+        std::array<std::uint8_t, 32> good_pin{}, bad_pin{};
+        std::ranges::copy(*fp, good_pin.begin());
+        bad_pin = good_pin; bad_pin[0] ^= 0xff;
+        if (!run_pin_case(good_pin, true)) return false;
+        if (!run_pin_case(bad_pin, false)) return false;
+
+        // A-M1: Tight budget on mTLS client certificate reassembly/decoded cert storage fails closed with budget_exceeded and returns to 0.
+        {
+            auto env = setup_tls13_raw(server_leaf);
+            if (!env) return false;
+            t::ServerClientAuthConfig auth;
+            auth.mode = t::ClientCertMode::require;
+            auth.client_ca_anchors = t::make_shared_trust_anchors(std::vector<c::Bytes>{client_ca.cert_der});
+            auth.verification_time = client_p256.valid_time;
+            // Budget large enough for initial 4096-byte HandshakeDecoder capacity, too small for 64 KiB reassembly.
+            auto tight = std::make_shared<memory::Budget>(8192);
+            {
+                auto sflight = t::ServerFlight::create_with_client_auth_budget(
+                    std::move(env->skeys), env->scred, {}, {}, &auth, tight);
+                if (!sflight || tight->reserved() == 0) return false;
+                c::Bytes huge_hdr{11, 0x01, 0x00, 0x00, 0, 0, 0, 0}; // 65536-byte Certificate message
+                auto enc = env->ckeys.write.seal(t::ContentType::handshake, huge_hdr);
+                if (!enc) return false;
+                auto r = sflight->client_finished(*enc);
+                if (r || r.error() != t::ServerFlightError::budget_exceeded) return false;
+            }
+            if (tight->reserved() != 0) return false;
+        }
+
+        // L1: Required mTLS failure seals an encrypted TLS 1.3 fatal alert record (level=2, desc=116 certificate_required)
+        // decryptable by the client's handshake read key!
+        {
+            auto env = setup_tls13_raw(server_leaf);
+            if (!env) return false;
+            t::ServerClientAuthConfig auth;
+            auth.mode = t::ClientCertMode::require;
+            auth.client_ca_anchors = t::make_shared_trust_anchors(std::vector<c::Bytes>{client_ca.cert_der});
+            auth.verification_time = client_p256.valid_time;
+            auto sflight = t::ServerFlight::create_with_client_auth(std::move(env->skeys), env->scred, {}, {}, &auth);
+            if (!sflight) return false;
+            for (auto const& rec : sflight->records()) {
+                if (!env->ckeys.read.open(rec)) return false;
+            }
+            auto empty_cert = t::encode_empty_tls13_certificate({});
+            if (!empty_cert) return false;
+            auto enc = env->ckeys.write.seal(t::ContentType::handshake, *empty_cert);
+            if (!enc) return false;
+            auto r = sflight->client_finished(*enc);
+            if (r || r.error() != t::ServerFlightError::invalid_certificate) return false;
+            auto [abuf, alen] = sflight->take_alert_record();
+            if (alen == 0) return false;
+            auto opened = env->ckeys.read.open(std::span<std::uint8_t const>(abuf.data(), alen));
+            if (!opened || opened->type != t::ContentType::alert || opened->content.size() != 2 ||
+                opened->content[0] != 2 || opened->content[1] != 116) return false;
+        }
+        return true;
+    }
 }
 
 auto main() -> int {
@@ -339,5 +450,6 @@ auto main() -> int {
     if (!test_server_mtls_rejections_and_fragmentation(server_leaf, client_ca, client_p256)) return 1;
     if (!test_client_tls13_cr_rules(server_ca, server_leaf, client_p256)) return 2;
     if (!test_tls12_edge_cases(server_ca, server_leaf, client_p256)) return 3;
+    if (!test_pass_a_mtls_budget_pins_and_alert(server_ca, server_leaf, client_ca, client_p256)) return 4;
     std::println("mTLS protocol edge cases and fragmentation tests passed");
 }

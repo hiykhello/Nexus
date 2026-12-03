@@ -370,21 +370,42 @@ namespace {
             }
         }
 
-        // 5. v5 ServerOwner multi-user + replay integration check.
+        // 5. v5 ServerOwner multi-user + ping auth & replay isolation check (A-M12).
         {
             auto v5_psk = to_bytes("snell-v5-multi-psk");
             auto v5_cred = snell::Credential::create_multi(v5_psk, {{"u0", to_bytes("k0")}, {"u1", to_bytes("k1")}});
             auto v5_cli_cred = snell::Credential::create(v5_psk, to_bytes("k1"));
-            if (!v5_cred || !v5_cli_cred) co_return false;
-            snell::ServerOwner<32> srv_owner(std::move(*v5_cred), 60s, std::make_shared<snell::ReplayCache<32>>());
-            snell::ClientOwner cli_owner(std::move(*v5_cli_cred));
-            auto [c, s] = make_pipe(128);
-            std::expected<snell::Record<snell::Cipher>, snell::IoError> w = std::unexpected(snell::IoError::state);
-            std::expected<snell::ServerStart, snell::StartError> st = std::unexpected(snell::StartError::request);
-            co_await run_pair(
-                [&]() -> capy::task<> { w = co_await cli_owner.start(c, snell::Request{5, {}, "v5.test", 443}, to_bytes("hi"), dl); },
-                [&]() -> capy::task<> { st = co_await srv_owner.start(s, dl); });
-            if (!w || !st || st->user_index != 1 || st->user_name != "u1" || st->early != to_bytes("hi")) co_return false;
+            auto v5_no_user = snell::Credential::create(v5_psk, std::nullopt);
+            if (!v5_cred || !v5_cli_cred || !v5_no_user) co_return false;
+            snell::ServerOwner<2> srv_owner(std::move(*v5_cred), 60s, std::make_shared<snell::ReplayCache<2>>());
+            snell::ClientOwner cli_owner(std::move(*v5_cli_cred)), unauth_cli(std::move(*v5_no_user));
+            // Unauthenticated ping rejected on multi-user v5 server.
+            {
+                auto [c, s] = make_pipe(128);
+                std::expected<snell::ServerStart, snell::StartError> st = std::unexpected(snell::StartError::request);
+                co_await run_pair(
+                    [&]() -> capy::task<> { (void)co_await unauth_cli.start(c, snell::Request{0, {}, {}, 0}, {}, dl); },
+                    [&]() -> capy::task<> { st = co_await srv_owner.start(s, dl); });
+                if (st.has_value() || st.error() != snell::StartError::unauthorized) co_return false;
+            }
+            // Authenticated pings use dedicated ping_replay_ and do NOT exhaust the 2-slot tunnel replay cache!
+            for (int i = 0; i < 4; ++i) {
+                auto [c, s] = make_pipe(128);
+                std::expected<snell::ServerStart, snell::StartError> st = std::unexpected(snell::StartError::request);
+                co_await run_pair(
+                    [&]() -> capy::task<> { (void)co_await cli_owner.start(c, snell::Request{0, {}, {}, 0}, {}, dl); },
+                    [&]() -> capy::task<> { st = co_await srv_owner.start(s, dl); });
+                if (!st || st->request.command != 0 || st->user_name != "u1") co_return false;
+            }
+            for (int i = 0; i < 2; ++i) {
+                auto [c, s] = make_pipe(128);
+                std::expected<snell::Record<snell::Cipher>, snell::IoError> w = std::unexpected(snell::IoError::state);
+                std::expected<snell::ServerStart, snell::StartError> st = std::unexpected(snell::StartError::request);
+                co_await run_pair(
+                    [&]() -> capy::task<> { w = co_await cli_owner.start(c, snell::Request{5, {}, "v5.test", 443}, to_bytes("hi"), dl); },
+                    [&]() -> capy::task<> { st = co_await srv_owner.start(s, dl); });
+                if (!w || !st || st->user_index != 1 || st->user_name != "u1" || st->early != to_bytes("hi")) co_return false;
+            }
         }
         // 6. Multi-record encode_stream single pre-reserve accuracy & round-trip across all 3 modes (~200 KiB payload).
         {

@@ -49,22 +49,25 @@ export namespace snell {
             return users_->authenticate(request.client_id);
         }
         [[nodiscard]] auto accepts(Request const& request) const noexcept ->bool {
-            if(users_) return request.command==0 || users_->authenticate(request.client_id).has_value();
+            if(users_) return users_->authenticate(request.client_id).has_value();
             return !user_ || crypto::constant_time_equal(*user_,request.client_id);
         }
     };
     // Shared across workers for one credential generation. Owner must outlive
     // every pending handshake; retirement waits for all streams to drain.
     template<std::size_t Capacity> class ServerOwner {
-        Credential credential_;std::shared_ptr<ReplayCache<Capacity>> replay_;std::chrono::steady_clock::duration window_;
+        Credential credential_;std::shared_ptr<ReplayCache<Capacity>> replay_;std::shared_ptr<ReplayCache<256>> ping_replay_;std::chrono::steady_clock::duration window_;
     public:
-        ServerOwner(Credential credential,std::chrono::steady_clock::duration window,std::shared_ptr<ReplayCache<Capacity>> replay):credential_(std::move(credential)),replay_(std::move(replay)),window_(window){if(!replay_ || window<=std::chrono::steady_clock::duration::zero())throw std::invalid_argument("invalid Snell replay window");}
+        ServerOwner(Credential credential,std::chrono::steady_clock::duration window,std::shared_ptr<ReplayCache<Capacity>> replay,
+                    std::shared_ptr<ReplayCache<256>> ping_replay=std::make_shared<ReplayCache<256>>())
+            :credential_(std::move(credential)),replay_(std::move(replay)),ping_replay_(std::move(ping_replay)),window_(window){
+            if(!replay_ || !ping_replay_ || window<=std::chrono::steady_clock::duration::zero())throw std::invalid_argument("invalid Snell replay window");
+        }
         ServerOwner(ServerOwner const&)=delete;auto operator=(ServerOwner const&)->ServerOwner& =delete;
         template<class Socket> auto start(Socket& socket,Deadline deadline)->capy::task<std::expected<ServerStart,StartError>> {
             std::optional<UserMatch> matched;
-            auto started=co_await server_start(socket,credential_.psk(),*replay_,window_,deadline,[this,&matched](Request const& request){
+            auto started=co_await server_start(socket,credential_.psk(),*replay_,*ping_replay_,window_,deadline,[this,&matched](Request const& request){
                 if(credential_.is_multi_user()){
-                    if(request.command==0)return true;
                     matched=credential_.authenticate(request);
                     return matched.has_value();
                 }

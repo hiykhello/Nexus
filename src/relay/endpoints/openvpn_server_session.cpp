@@ -10,9 +10,23 @@ import tls.profiles;
 import openvpn.mssfix;
 
 namespace relay::endpoints::ovpn_srv_detail {
-    ServerClientSession::ServerClientSession(ServerSharedConfig const& shared, ClientLease lease,
+    namespace {
+        auto cleanse_clear(std::vector<std::uint8_t>& buf) noexcept -> void {
+            if (!buf.empty()) crypto::cleanse(buf);
+            buf.clear();
+        }
+        auto cleanse_erase_prefix(std::vector<std::uint8_t>& buf, std::size_t n) noexcept -> void {
+            if (n >= buf.size()) { cleanse_clear(buf); return; }
+            std::size_t const rem = buf.size() - n;
+            std::memmove(buf.data(), buf.data() + n, rem);
+            crypto::cleanse(std::span<std::uint8_t>(buf.data() + rem, n));
+            buf.resize(rem);
+        }
+    }
+
+    ServerClientSession::ServerClientSession(ServerSharedConfig const& shared, IpLeasePool& pool,
                                              std::uint64_t local_sid, std::uint64_t now_ms)
-        : shared_(shared), lease_(lease), ctrl_(local_sid, true), last_rx_ms_(now_ms), last_tx_ms_(now_ms) {
+        : shared_(shared), pool_(pool), ctrl_(local_sid, true), created_ms_(now_ms), last_rx_ms_(now_ms), last_tx_ms_(now_ms) {
         epoch_s_ = static_cast<std::uint32_t>(
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
         if (shared_.cfg.tls_auth_mode == config::OpenVpnTlsAuthMode::none) {
@@ -34,7 +48,12 @@ namespace relay::endpoints::ovpn_srv_detail {
             crypto::cleanse(std::span<std::uint8_t>(
                 reinterpret_cast<std::uint8_t*>(auth_token_secret_.data()), auth_token_secret_.size()));
         }
-        crypto::cleanse(app_plain_);
+        if (!auth_token_user_plain_.empty()) {
+            crypto::cleanse(std::span<std::uint8_t>(
+                reinterpret_cast<std::uint8_t*>(auth_token_user_plain_.data()), auth_token_user_plain_.size()));
+        }
+        cleanse_clear(app_plain_);
+        if (lease_) { pool_.release(*lease_); lease_.reset(); }
     }
 
     auto ServerClientSession::encode_ctrl(openvpn::ControlPacket const& pkt) -> std::expected<std::vector<std::uint8_t>, std::string> {
@@ -49,21 +68,13 @@ namespace relay::endpoints::ovpn_srv_detail {
 
     auto ServerClientSession::decode_ctrl(std::span<std::uint8_t const> wire) -> std::expected<openvpn::ControlPacket, std::string> {
         if (!codec_ok_) return std::unexpected("server codec not initialized");
-        if (tls_crypt_v2_.active()) {
-            auto plain = tls_crypt_v2_.unwrap(wire);
-            if (!plain) return std::unexpected(plain.error());
-            return openvpn::decode_control_packet(*plain);
-        }
-        if (tls_crypt_.active()) {
-            auto plain = tls_crypt_.unwrap(wire);
-            if (!plain) return std::unexpected(plain.error());
-            return openvpn::decode_control_packet(*plain);
-        }
-        if (tls_auth_.active()) {
-            auto plain = tls_auth_.unwrap(wire);
-            if (!plain) return std::unexpected(plain.error());
-            return openvpn::decode_control_packet(*plain);
-        }
+        auto unwrap = [&](auto& codec) -> std::expected<openvpn::ControlPacket, std::string> {
+            auto plain = codec.unwrap(wire);
+            return plain ? openvpn::decode_control_packet(*plain) : std::unexpected(plain.error());
+        };
+        if (tls_crypt_v2_.active()) return unwrap(tls_crypt_v2_);
+        if (tls_crypt_.active()) return unwrap(tls_crypt_);
+        if (tls_auth_.active()) return unwrap(tls_auth_);
         return openvpn::decode_control_packet(wire);
     }
 
@@ -78,9 +89,8 @@ namespace relay::endpoints::ovpn_srv_detail {
         if (!app_) return false;
         while (!app_->pending_output().empty()) {
             auto bytes = app_->pending_output();
-            std::size_t n = bytes.size();
             auto pkts = ctrl_.enqueue_tls_bytes(bytes, ms);
-            if (pkts.empty() || !app_->written(n)) return false;
+            if (pkts.empty() || !app_->written(bytes.size())) return false;
             for (auto const& p : pkts) if (!emit_ctrl(p, out)) return false;
         }
         return true;
@@ -88,7 +98,7 @@ namespace relay::endpoints::ovpn_srv_detail {
 
     auto ServerClientSession::start_tls_handshake(std::uint64_t ms) -> bool {
         tls_rx_.clear();
-        app_plain_.clear();
+        cleanse_clear(app_plain_);
         app_.reset();
         auto hs = tls::make_server_handshake(
             shared_.server_cred, ms, ms + 10000u, {}, std::string_view{}, {}, shared_.client_auth);
@@ -98,39 +108,7 @@ namespace relay::endpoints::ovpn_srv_detail {
     }
 
     auto ServerClientSession::build_server_hs_cfg(bool include_auth_token) -> openvpn::ServerHandshakeConfig {
-        openvpn::ServerHandshakeConfig sc{};
-        sc.data_ciphers = shared_.data_ciphers;
-        sc.tun_mtu = shared_.cfg.l3.mtu;
-        sc.transport = shared_.cfg.transport == config::OpenVpnTransport::tcp
-            ? openvpn::Transport::tcp : openvpn::Transport::udp;
-        sc.tls_auth_enabled = shared_.cfg.tls_auth_mode != config::OpenVpnTlsAuthMode::none;
-        sc.peer_id = lease_.peer_id;
-        sc.push_config.topology_subnet = true;
-        sc.push_config.local_v4 = lease_.v4;
-        sc.push_config.netmask_v4 = lease_.netmask_v4;
-        sc.push_config.gateway_v4 = lease_.gateway_v4;
-        sc.push_config.local_v6 = lease_.v6;
-        sc.push_config.prefix_v6 = lease_.prefix_v6;
-        sc.push_config.gateway_v6 = lease_.gateway_v6;
-        sc.push_config.routes_v4 = shared_.push_routes_v4;
-        sc.push_config.routes_v6 = shared_.push_routes_v6;
-        sc.push_config.dns_servers = shared_.cfg.push.dns;
-        sc.push_config.search_domains = shared_.cfg.push.search_domains;
-        sc.push_config.redirect_gateway = shared_.cfg.push.redirect_gateway;
-        sc.push_config.redirect_gateway_v6 = shared_.cfg.push.redirect_gateway && lease_.v6.has_value();
-        sc.push_config.ping_s = shared_.cfg.push.ping_s;
-        sc.push_config.ping_restart_s = shared_.cfg.push.ping_restart_s;
-        sc.push_config.mtu = shared_.cfg.l3.mtu;
-        if (include_auth_token && !auth_token_secret_.empty()) {
-            sc.push_config.auth_token = auth_token_secret_;
-            if (!auth_token_user_plain_.empty()) {
-                sc.push_config.auth_token_user = encoding::encode_base64(
-                    std::span<std::uint8_t const>(
-                        reinterpret_cast<std::uint8_t const*>(auth_token_user_plain_.data()),
-                        auth_token_user_plain_.size()), false, true);
-            }
-        }
-        return sc;
+        return build_server_handshake_config(shared_, lease_, auth_token_secret_, auth_token_user_plain_, include_auth_token);
     }
 
     auto ServerClientSession::pump_tls(std::uint64_t ms, SessionOutcome& out) -> void {
@@ -146,7 +124,16 @@ namespace relay::endpoints::ovpn_srv_detail {
             }
             while (!tls_rx_.empty() && hs_->pending_output().empty() && !hs_->complete()) {
                 auto fed = hs_->feed(tls_rx_, ms);
-                if (!fed) { phase_ = Phase::closed; out.closed = true; return; }
+                if (!fed) {
+                    if (auto alert = hs_->take_fatal_alert(); alert && !alert->empty()) {
+                        for (auto const& p : ctrl_.enqueue_tls_bytes(*alert, ms)) (void)emit_ctrl(p, out);
+                    }
+                    if (phase_ == Phase::reneg_tls && fed.error() != tls::ServerHandshakeIoError::authentication_failed) {
+                        abort_rekey();
+                        return;
+                    }
+                    tls_rx_.clear(); phase_ = Phase::closed; out.closed = true; return;
+                }
                 if (fed->consumed == 0) break;
                 tls_rx_.erase(tls_rx_.begin(), tls_rx_.begin() + static_cast<std::ptrdiff_t>(fed->consumed));
             }
@@ -166,18 +153,17 @@ namespace relay::endpoints::ovpn_srv_detail {
         if (!app_) return;
         while (!tls_rx_.empty()) {
             auto fed = app_->feed(tls_rx_);
-            if (!fed) { phase_ = Phase::closed; out.closed = true; return; }
+            if (!fed) { tls_rx_.clear(); phase_ = Phase::closed; out.closed = true; return; }
             tls_rx_.erase(tls_rx_.begin(), tls_rx_.begin() + static_cast<std::ptrdiff_t>(fed->consumed));
             if (!flush_app_tx(ms, out)) { phase_ = Phase::closed; out.closed = true; return; }
             if (fed->event && fed->event->kind == tls::ApplicationEventKind::data) {
                 app_plain_.insert(app_plain_.end(), fed->event->data.begin(), fed->event->data.end());
-                if (app_plain_.size() > 16384) { phase_ = Phase::closed; out.closed = true; return; }
+                if (app_plain_.size() > 16384) { cleanse_clear(app_plain_); phase_ = Phase::closed; out.closed = true; return; }
             } else if (fed->event && (fed->event->kind == tls::ApplicationEventKind::close_notify ||
                                       fed->event->kind == tls::ApplicationEventKind::fatal_alert)) {
-                if (phase_ == Phase::wait_km2 || phase_ == Phase::wait_push_req) {
-                    phase_ = Phase::closed;
-                    out.closed = true;
-                }
+                cleanse_clear(app_plain_);
+                if (phase_ == Phase::reneg_wait_km2) { abort_rekey(); return; }
+                if (phase_ == Phase::wait_km2 || phase_ == Phase::wait_push_req) { phase_ = Phase::closed; out.closed = true; }
                 return;
             }
             if (!fed->consumed) break;
@@ -198,6 +184,7 @@ namespace relay::endpoints::ovpn_srv_detail {
                 authed = shared_.verify_user_pass(cli_km->username, cli_km->password);
             }
             if (!authed) {
+                cleanse_clear(app_plain_);
                 auto af = openvpn::encode_control_message(openvpn::encode_auth_failed("authentication failed"));
                 if (app_->send(af)) (void)flush_app_tx(ms, out);
                 phase_ = Phase::closed;
@@ -205,6 +192,16 @@ namespace relay::endpoints::ovpn_srv_detail {
                 return;
             }
             if (!is_reneg) {
+                if (!lease_) {
+                    auto allocated = pool_.allocate();
+                    if (!allocated) {
+                        cleanse_clear(app_plain_);
+                        auto af = openvpn::encode_control_message(openvpn::encode_auth_failed("address pool exhausted"));
+                        if (app_->send(af)) (void)flush_app_tx(ms, out);
+                        tls_rx_.clear(); phase_ = Phase::closed; out.closed = true; return;
+                    }
+                    lease_.emplace(std::move(*allocated));
+                }
                 authenticated_user_ = cli_km->username.empty() && peer_cert_ ? peer_cert_->common_name : cli_km->username;
                 if (shared_.issue_auth_token && !shared_.users.empty()) {
                     std::array<std::uint8_t, 24> tok_bytes{};
@@ -217,11 +214,11 @@ namespace relay::endpoints::ovpn_srv_detail {
             }
             auto sh_cfg = build_server_hs_cfg(!is_reneg);
             auto sh = ctrl_.server_process_key_method2(app_plain_, sh_cfg);
-            app_plain_.clear();
+            cleanse_clear(app_plain_);
             if (!sh) { phase_ = Phase::closed; out.closed = true; return; }
             if (!is_reneg) {
-                if (!data_.init(sh->negotiated_cipher, sh->keys, lease_.peer_id, 0, ms)) {
-                    phase_ = Phase::closed; out.closed = true; return;
+                if (!lease_ || !data_.init(sh->negotiated_cipher, sh->keys, lease_->peer_id, 0, ms)) {
+                    tls_rx_.clear(); phase_ = Phase::closed; out.closed = true; return;
                 }
                 openvpn::RenegotiationPolicy pol{};
                 pol.interval_ms = static_cast<std::uint64_t>(shared_.cfg.reneg_sec) * 1000ull;
@@ -229,23 +226,15 @@ namespace relay::endpoints::ovpn_srv_detail {
                 data_.set_renegotiation_policy(pol);
                 effective_push_ = std::move(sh->effective_push);
                 if (!app_->send(sh->server_km_wire) || !flush_app_tx(ms, out)) {
-                    phase_ = Phase::closed; out.closed = true; return;
+                    tls_rx_.clear(); phase_ = Phase::closed; out.closed = true; return;
                 }
                 phase_ = Phase::wait_push_req;
             } else {
-                if (!data_.stage_key(sh->negotiated_cipher, sh->keys, pending_reneg_kid_, ms)) {
-                    ctrl_.complete_soft_reset();
-                    phase_ = Phase::established;
-                    return;
-                }
+                if (!data_.stage_key(sh->negotiated_cipher, sh->keys, pending_reneg_kid_, ms)) { abort_rekey(); return; }
                 pending_reneg_used_token_ = used_token;
                 reneg_staged_ms_ = ms;
-                if (!app_->send(sh->server_km_wire) || !flush_app_tx(ms, out)) {
-                    data_.abort_staged_key();
-                    ctrl_.complete_soft_reset();
-                    phase_ = Phase::established;
-                    return;
-                }
+                if (!app_->send(sh->server_km_wire) || !flush_app_tx(ms, out)) { abort_rekey(); return; }
+                reneg_deadline_ms_ = 0;
                 phase_ = Phase::reneg_staged;
             }
         }
@@ -254,30 +243,33 @@ namespace relay::endpoints::ovpn_srv_detail {
             if (auto nul = sv.find('\0'); nul != sv.npos) {
                 auto msg = sv.substr(0, nul);
                 auto reply = ctrl_.server_handle_control_message(msg, effective_push_);
-                app_plain_.erase(app_plain_.begin(), app_plain_.begin() + static_cast<std::ptrdiff_t>(nul + 1));
+                cleanse_erase_prefix(app_plain_, nul + 1);
                 if (!reply) { phase_ = Phase::closed; out.closed = true; return; }
                 if (!*reply) { out.received_exit_notify = true; phase_ = Phase::closed; out.closed = true; return; }
                 if (!app_->send(**reply) || !flush_app_tx(ms, out)) { phase_ = Phase::closed; out.closed = true; return; }
                 active_key_activated_ms_ = ms;
                 last_rx_ms_ = last_tx_ms_ = ms;
+                tls_rx_.clear();
+                cleanse_clear(app_plain_);
                 phase_ = Phase::established;
                 out.just_established = true;
             }
         }
     }
 
+    auto ServerClientSession::abort_rekey() noexcept -> void {
+        data_.abort_staged_key(); ctrl_.complete_soft_reset();
+        hs_.reset(); app_.reset(); tls_rx_.clear(); cleanse_clear(app_plain_);
+        reneg_deadline_ms_ = 0; pending_reneg_used_token_ = false; phase_ = Phase::established;
+    }
+
     auto ServerClientSession::promote_staged(std::uint64_t ms, SessionOutcome& out) -> void {
         if (phase_ != Phase::reneg_staged) return;
         if (data_.promote_staged_key(ms)) {
-            active_key_activated_ms_ = ms;
-            out.rekey_promoted = true;
-            out.rekey_used_auth_token = pending_reneg_used_token_;
+            active_key_activated_ms_ = ms; out.rekey_promoted = true; out.rekey_used_auth_token = pending_reneg_used_token_;
         }
-        pending_reneg_used_token_ = false;
-        ctrl_.complete_soft_reset();
-        app_.reset();
-        tls_rx_.clear();
-        app_plain_.clear();
+        pending_reneg_used_token_ = false; reneg_deadline_ms_ = 0;
+        ctrl_.complete_soft_reset(); app_.reset(); tls_rx_.clear(); cleanse_clear(app_plain_);
         phase_ = Phase::established;
     }
 
@@ -308,6 +300,10 @@ namespace relay::endpoints::ovpn_srv_detail {
             return res;
         }
         if (plain.size() == openvpn::ping_magic.size() && std::ranges::equal(plain, openvpn::ping_magic)) return res;
+        if (!lease_) return res;
+        auto const valid_len = validate_leased_inner_ip(plain, *lease_);
+        if (!valid_len) return res;
+        plain = plain.first(*valid_len);
         if (shared_.mss_v4_cap > 0 && openvpn::is_tcp_syn_packet(plain))
             (void)openvpn::mssfix_clamp_for_ipv4_budget(plain, shared_.mss_v4_cap);
         res.rx_ip = plain;
@@ -334,8 +330,17 @@ namespace relay::endpoints::ovpn_srv_detail {
             return out;
         }
 
+        if (phase_ == Phase::init && !is_initial_client_reset(wire, shared_.cfg.tls_auth_mode)) return out;
         auto cp = decode_ctrl(wire);
         if (!cp) return out;
+        if (phase_ == Phase::init) {
+            bool const valid_reset = (cp->key_id == 0 && cp->session_id != 0) &&
+                (shared_.cfg.tls_auth_mode == config::OpenVpnTlsAuthMode::tls_crypt_v2
+                    ? cp->opcode == openvpn::Opcode::control_hard_reset_client_v3
+                    : (cp->opcode == openvpn::Opcode::control_hard_reset_client_v2 ||
+                       cp->opcode == openvpn::Opcode::control_hard_reset_client_v3));
+            if (!valid_reset) return out;
+        }
         bool const was_started = ctrl_.handshake_started();
         auto chunk = ctrl_.on_packet(*cp, ms);
         if (!chunk) return out;
@@ -351,11 +356,23 @@ namespace relay::endpoints::ovpn_srv_detail {
             if (data_.ready()) {
                 pending_reneg_kid_ = *peer_kid;
                 if (auto rep = ctrl_.make_soft_reset_reply(ms)) (void)emit_ctrl(*rep, out);
-                if (start_tls_handshake(ms)) phase_ = Phase::reneg_tls;
+                if (start_tls_handshake(ms)) { reneg_deadline_ms_ = ms + kRekeyTimeoutMs; phase_ = Phase::reneg_tls; }
+                else { ctrl_.complete_soft_reset(); }
             }
             return out;
         }
-        if (!chunk->empty()) tls_rx_.insert(tls_rx_.end(), chunk->begin(), chunk->end());
+        bool const consumes_tls = (phase_ == Phase::tls_handshake || phase_ == Phase::reneg_tls ||
+            phase_ == Phase::wait_km2 || phase_ == Phase::wait_push_req || phase_ == Phase::reneg_wait_km2);
+        if (!chunk->empty() && consumes_tls) {
+            if (chunk->size() > kMaxTlsRxBytes || tls_rx_.size() > kMaxTlsRxBytes - chunk->size()) {
+                tls_rx_.clear();
+                cleanse_clear(app_plain_);
+                phase_ = Phase::closed;
+                out.closed = true;
+                return out;
+            }
+            tls_rx_.insert(tls_rx_.end(), chunk->begin(), chunk->end());
+        }
         if (phase_ == Phase::tls_handshake || phase_ == Phase::reneg_tls) pump_tls(ms, out);
         else if (phase_ == Phase::wait_km2 || phase_ == Phase::wait_push_req || phase_ == Phase::reneg_wait_km2)
             pump_app(ms, out);
@@ -369,6 +386,7 @@ namespace relay::endpoints::ovpn_srv_detail {
         if (!sr) return out;
         pending_reneg_kid_ = ctrl_.key_id();
         if (!start_tls_handshake(ms)) { ctrl_.complete_soft_reset(); return out; }
+        reneg_deadline_ms_ = ms + kRekeyTimeoutMs;
         phase_ = Phase::reneg_tls;
         (void)emit_ctrl(*sr, out);
         return out;
@@ -416,13 +434,14 @@ namespace relay::endpoints::ovpn_srv_detail {
         if (ctrl_.has_unacked()) {
             for (auto const& rp : ctrl_.retransmit_due(ms, 350)) (void)emit_ctrl(rp, out);
         }
+        if ((phase_ == Phase::reneg_tls || phase_ == Phase::reneg_wait_km2) &&
+            reneg_deadline_ms_ > 0 && ms >= reneg_deadline_ms_) {
+            abort_rekey();
+        }
         if (phase_ == Phase::tls_handshake || phase_ == Phase::reneg_tls) {
             if (hs_ && !hs_->tick(ms)) {
                 if (phase_ == Phase::tls_handshake) { phase_ = Phase::closed; out.closed = true; return out; }
-                data_.abort_staged_key();
-                ctrl_.complete_soft_reset();
-                hs_.reset();
-                phase_ = Phase::established;
+                abort_rekey();
             }
         }
         if (data_.ready()) {
@@ -444,7 +463,7 @@ namespace relay::endpoints::ovpn_srv_detail {
                 phase_ = Phase::closed;
                 out.closed = true;
             }
-        } else if (ms >= last_rx_ms_ + 15000u) {
+        } else if (ms >= created_ms_ + kPendingHandshakeTimeoutMs) {
             phase_ = Phase::closed;
             out.closed = true;
         }
@@ -457,13 +476,18 @@ namespace relay::endpoints::ovpn_srv_detail {
         auto clamp = [&](std::uint64_t t) noexcept { if (!next || t < *next) next = t; };
         if (ctrl_.has_unacked()) clamp(ms + 350u);
         if (phase_ == Phase::reneg_staged) clamp(reneg_staged_ms_ + 300u);
+        if (phase_ == Phase::reneg_tls || phase_ == Phase::reneg_wait_km2) {
+            if (reneg_deadline_ms_ > 0) clamp(reneg_deadline_ms_);
+            if (hs_) clamp(hs_->deadline());
+        }
         if (data_.ready()) {
             if (shared_.cfg.push.ping_s > 0) clamp(last_tx_ms_ + static_cast<std::uint64_t>(shared_.cfg.push.ping_s) * 1000u);
             if (shared_.cfg.push.ping_restart_s > 0) clamp(last_rx_ms_ + static_cast<std::uint64_t>(shared_.cfg.push.ping_restart_s) * 1000u);
             if (shared_.cfg.reneg_sec > 0 && active_key_activated_ms_ > 0 && phase_ == Phase::established)
                 clamp(active_key_activated_ms_ + static_cast<std::uint64_t>(shared_.cfg.reneg_sec) * 1000ull);
         } else {
-            clamp(last_rx_ms_ + 15000u);
+            clamp(created_ms_ + kPendingHandshakeTimeoutMs);
+            if (hs_) clamp(hs_->deadline());
         }
         return next;
     }

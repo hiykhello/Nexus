@@ -54,7 +54,8 @@ namespace relay {
             std::string client_cert_fp_hex;
             bool has_client_cert = false;
             std::optional<endpoints::OtpConfig> otp;
-            mutable std::atomic<std::uint64_t> hotp_counter{0};
+            mutable std::mutex hotp_mutex;
+            mutable std::uint64_t hotp_counter = 0;
 
             OpenConnectProfile(config::OpenConnectEndpoint c, tls::ShapedClientProfile t,
                                std::string pw, std::string ck, std::string cert_fp, bool has_cert,
@@ -66,8 +67,10 @@ namespace relay {
             [[nodiscard]] auto generate_otp() const -> std::expected<std::string, std::string> {
                 if (!otp || !otp->active()) return std::unexpected("OTP not configured");
                 if (otp->mode == config::OpenConnectTokenMode::hotp) {
-                    auto const cnt = hotp_counter.fetch_add(1, std::memory_order_acq_rel);
-                    return endpoints::generate_hotp(otp->secret, cnt, otp->digits, otp->hash);
+                    std::lock_guard lock(hotp_mutex);
+                    auto cnt = endpoints::next_hotp_counter(hotp_counter, otp->counter_file);
+                    if (!cnt) return std::unexpected(cnt.error());
+                    return endpoints::generate_hotp(otp->secret, *cnt, otp->digits, otp->hash);
                 }
                 auto const now_s = std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count();
@@ -208,13 +211,15 @@ namespace relay {
                         if (n > 0 && oc_detail::oc_endpoints_match(src, h->dtls.target)) {
                             auto const ms = oc_now_ms();
                             bool const was_est = h->dtls.established(); bool got_data = false;
-                            h->dtls.on_datagram(std::span(buf).first(n), h->oc_session, ms, [&](std::span<std::uint8_t const> ip) {
+                            bool const ok = h->dtls.on_datagram(std::span(buf).first(n), h->oc_session, ms, [&](std::span<std::uint8_t const> ip) {
                                 h->last_rx_ms = ms; h->mux.on_ip_packet(ip, ms); got_data = true;
                             });
                             if (h->dtls.failed_hard) { h->stop(); break; }
-                            auto needed = h->mux.next_tick_ms(ms);
-                            if (auto dt = h->dtls.next_timer_ms(); dt && (!needed || *dt < *needed)) needed = *dt;
-                            h->timer.maybe_wake(!was_est || !h->dtls.established() || !got_data, needed);
+                            if (ok) {
+                                auto needed = h->mux.next_tick_ms(ms);
+                                if (auto dt = h->dtls.next_timer_ms(); dt && (!needed || *dt < *needed)) needed = *dt;
+                                h->timer.maybe_wake(!was_est || !h->dtls.established() || !got_data, needed);
+                            }
                         }
                     }
                     co_return capy::results<>{};
@@ -234,7 +239,12 @@ namespace relay {
                                 if (r.status == platform::FastIoStatus::ok) continue;
                                 if (r.status == platform::FastIoStatus::error) tx_err = true;
                             }
-                            if (!tx_err) { auto [ec, n] = co_await h->dtls.udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), h->dtls.target); (void)n; tx_err = static_cast<bool>(ec); }
+                            if (!tx_err) {
+                                h->dtls.tx_in_flight = true;
+                                struct InFlight { bool& f; ~InFlight() { f = false; } } guard{h->dtls.tx_in_flight};
+                                auto [ec, n] = co_await h->dtls.udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), h->dtls.target);
+                                (void)n; tx_err = static_cast<bool>(ec);
+                            }
                             if (tx_err && !h->stopped && h->dtls.enabled &&
                                 h->dtls.fallback.on_transport_error(h->oc_session) == openconnect::FallbackAction::fallback_to_cstp) {
                                 h->dtls.failed_hard = !h->dtls.allow_fallback; h->dtls.cancel();
@@ -303,6 +313,7 @@ namespace relay {
                         Host& h;
                         ~Fin() {
                             if (!h.started) {
+                                if (h.dns_gen != 0) { endpoints::clear_vpn_dns_if_generation(h.dns_key, h.dns_gen); h.dns_gen = 0; }
                                 h.dtls.close();
                                 if (h.tls_stream) h.tls_stream->cancel();
                                 if (h.conn) h.conn->cancel();
@@ -330,14 +341,13 @@ namespace relay {
                                 profile.cfg.user_agent, profile.has_client_cert, profile.client_cert_fp_hex};
                             std::string otp_code; StrWipe otp_wipe{otp_code};
                             bool const has_otp = profile.otp && profile.otp->active();
-                            bool const send_otp_as_pw = has_otp && (profile.password.empty() ||
-                                (step > 0 && (last_hints.looks_like_otp_prompt || (sent_primary_pw && !last_hints.has_secondary_password))));
+                            bool const send_otp_as_pw = has_otp && !last_hints.has_secondary_password && !last_hints.has_answer &&
+                                (profile.password.empty() || (step > 0 && (last_hints.looks_like_otp_prompt || sent_primary_pw)));
                             if (has_otp && (send_otp_as_pw || last_hints.has_secondary_password || last_hints.has_answer)) {
                                 auto gen = profile.generate_otp();
                                 if (!gen) co_return false;
                                 otp_code = std::move(*gen);
-                                if (send_otp_as_pw && !last_hints.has_secondary_password && !last_hints.has_answer)
-                                    req.password = otp_code;
+                                if (send_otp_as_pw) req.password = otp_code;
                             }
                             std::string wire_req = (!otp_code.empty() && (last_hints.has_secondary_password || last_hints.has_answer))
                                 ? endpoints::build_otp_http_auth_request(profile.cfg.server_name, req, otp_code, last_hints)
@@ -362,7 +372,7 @@ namespace relay {
                     }
                     cstp_req = openconnect::build_cstp_connect_headers(
                         profile.cfg.server_name, cookie, profile.cfg.l3.mtu,
-                        dtls_secret_hex, profile.cfg.user_agent, try_dtls);
+                        dtls_secret_hex, profile.cfg.user_agent, false);
                     if (!co_await tls_stream->send(std::span(reinterpret_cast<std::uint8_t const*>(cstp_req.data()), cstp_req.size()), deadline))
                         co_return false;
 
@@ -392,8 +402,6 @@ namespace relay {
                     ep_l3.mtu = parsed->mtu; mux.set_endpoint(ep_l3);
                     dpd_s = parsed->dpd_s; keepalive_s = parsed->keepalive_s;
                     auto search_domains = oc_detail::extract_cstp_search_domains(raw_hdrs);
-                    if (!parsed->dns_servers.empty() || !search_domains.empty())
-                        dns_gen = endpoints::publish_vpn_dns(dns_key, parsed->dns_servers, std::move(search_domains));
 
                     bool dtls_started = false;
                     if (profile.cfg.dtls) {
@@ -412,6 +420,8 @@ namespace relay {
                         auto keep = shared_from_this();
                         capy::run_async(context.get_executor(), []() noexcept {}, [keep](std::exception_ptr) noexcept { keep->stop(); })(run(keep));
                     } catch (...) { loop_active = false; stop(); co_return false; }
+                    if (!stopped && (!parsed->dns_servers.empty() || !search_domains.empty()))
+                        dns_gen = endpoints::publish_vpn_dns(dns_key, parsed->dns_servers, std::move(search_domains));
                     started = !stopped; co_return started;
                 }
 

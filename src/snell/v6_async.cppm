@@ -14,18 +14,17 @@ export namespace snell::v6 {
     enum class RequestParseState { complete, incomplete, invalid };
 
     // Matches snell-server v6.0.0b4 request framing:
-    // - CommandPing (0x00) consumes only the 3-byte prefix without reading client-id bytes.
+    // - CommandPing (0x00) carries optional client-id (id_len=0 is a 3-byte ping).
     // - CommandConnect (0x01) / CommandConnectV2 (0x05) carry client-id + host + u16be port.
     // - CommandUDP (0x06) carries client-id only.
     [[nodiscard]] inline auto inspect_request(View b) noexcept -> RequestParseState {
         if (b.size() < 3) return RequestParseState::incomplete;
         if (b[0] != 1) return RequestParseState::invalid;
         auto const cmd = b[1];
-        if (cmd == 0) return RequestParseState::complete;
-        if (cmd != 1 && cmd != 5 && cmd != 6) return RequestParseState::invalid;
+        if (cmd != 0 && cmd != 1 && cmd != 5 && cmd != 6) return RequestParseState::invalid;
         auto const id_len = static_cast<std::size_t>(b[2]);
         if (b.size() < 3 + id_len) return RequestParseState::incomplete;
-        if (cmd == 6) return RequestParseState::complete;
+        if (cmd == 0 || cmd == 6) return RequestParseState::complete;
         std::size_t pos = 3 + id_len;
         if (pos == b.size()) return RequestParseState::incomplete;
         auto const host_len = static_cast<std::size_t>(b[pos++]);
@@ -40,8 +39,7 @@ export namespace snell::v6 {
         if (b.size() < 3) return std::unexpected(Error::invalid_request);
         if (b[0] != 1) return std::unexpected(Error::bad_version);
         auto const cmd = b[1];
-        if (cmd == 0) return ParsedRequest{Request{0, {}, {}, 0}, 3};
-        if (cmd != 1 && cmd != 5 && cmd != 6) return std::unexpected(Error::invalid_request);
+        if (cmd != 0 && cmd != 1 && cmd != 5 && cmd != 6) return std::unexpected(Error::invalid_request);
         auto const id_len = static_cast<std::size_t>(b[2]);
         if (b.size() < 3 + id_len) return std::unexpected(Error::invalid_request);
         Request req{cmd, {}, {}, 0};

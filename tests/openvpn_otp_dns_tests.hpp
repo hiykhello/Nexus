@@ -61,12 +61,23 @@ namespace ovpn_otp_dns_tests {
 
     inline auto test_otp_parsing_and_xml() -> void {
         using namespace relay::endpoints;
-        // Base32 of "12345678901234567890" is GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ.
-        auto b32 = parse_otp_secret_file("gezd-gnbv gy3t qojq gezd gnbv gy3t qojq==\n", config::OpenConnectTokenMode::totp);
+        // Base32 of "12345678901234567890" is GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ (32 chars, no padding).
+        auto b32 = parse_otp_secret_file("gezd-gnbv gy3t qojq gezd gnbv gy3t qojq\n", config::OpenConnectTokenMode::totp);
         check(b32 && b32->secret.size() == 20 && b32->digits == 6 && b32->period_s == 30 && b32->hash == OtpHash::sha1,
               "parse Base32 secret");
         auto code = generate_hotp(b32->secret, 0, 6, b32->hash);
         check(code && *code == "755224", "Base32 secret matches RFC 4226 C=0");
+        // L3: Valid padded Base32 accepted; invalid padding/length/trailing bits strictly rejected.
+        auto pad1 = decode_base32_secret("mzxw6yq=");
+        check(pad1 && pad1->size() == 4 && std::string_view(reinterpret_cast<char const*>(pad1->data()), 4) == "foob", "L3 valid 1-pad base32");
+        auto pad3 = decode_base32_secret("MZXW6===");
+        check(pad3 && pad3->size() == 3 && std::string_view(reinterpret_cast<char const*>(pad3->data()), 3) == "foo", "L3 valid 3-pad base32");
+        check(!decode_base32_secret("gezd-gnbv gy3t qojq gezd gnbv gy3t qojq==").has_value(), "L3 reject trailing == on full quantum");
+        check(!decode_base32_secret("MZXW6==").has_value(), "L3 reject wrong pad count");
+        check(!decode_base32_secret("MZXW7===").has_value(), "L3 reject non-zero trailing padding bits");
+        check(!decode_base32_secret("A=======").has_value(), "L3 reject rem==1 base32");
+        check(!decode_base32_secret("ABC=====").has_value(), "L3 reject rem==3 base32");
+        check(!decode_base32_secret("ABCDEF==").has_value(), "L3 reject rem==6 base32");
 
         auto uri = parse_otp_secret_file(
             "otpauth://totp/Corp:alice?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=SHA256&digits=8&period=60",
@@ -85,10 +96,54 @@ namespace ovpn_otp_dns_tests {
 
         check(!parse_otp_secret_file("INVALID!@#", config::OpenConnectTokenMode::totp).has_value(), "reject invalid base32");
         check(!parse_otp_secret_file("GEZD==GNBV", config::OpenConnectTokenMode::totp).has_value(), "reject mid-padding base32");
+        // A-M13: HOTP counter exhaustion at UINT64_MAX fails closed + atomic 0600 counter persistence across reloads.
+        check(!parse_otp_secret_file("secret=GEZDGNBVGY3TQOJQ\ncounter=18446744073709551615\n",
+                                     config::OpenConnectTokenMode::hotp).has_value(), "A-M13 reject UINT64_MAX counter in file");
+        {
+            std::uint64_t near_max = std::numeric_limits<std::uint64_t>::max() - 1u;
+            auto c1 = next_hotp_counter(near_max);
+            check(c1 && *c1 == std::numeric_limits<std::uint64_t>::max() - 1u &&
+                  near_max == std::numeric_limits<std::uint64_t>::max(), "A-M13 allow UINT64_MAX-1");
+            check(!next_hotp_counter(near_max).has_value() && near_max == std::numeric_limits<std::uint64_t>::max(),
+                  "A-M13 fail closed at UINT64_MAX without wraparound");
 
-        // Auth form analysis & XML request construction.
+            auto tmp_dir = std::filesystem::canonical(std::filesystem::temp_directory_path()) /
+                           ("nexus-hotp-persist-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            std::filesystem::create_directories(tmp_dir);
+            struct Clean { std::filesystem::path d; ~Clean() { std::error_code ec; std::filesystem::remove_all(d, ec); } } clean{tmp_dir};
+            auto cpath = hotp_counter_file_path((tmp_dir / "token.sec").string());
+            auto init_load = load_hotp_counter(cpath);
+            check(init_load && !init_load->has_value(), "A-M13 missing counter file returns nullopt");
+            std::uint64_t ctr = 5;
+            auto u0 = next_hotp_counter(ctr, cpath);
+            check(u0 && *u0 == 5 && ctr == 6, "A-M13 first HOTP persists next=6");
+            auto reload1 = load_hotp_counter(cpath);
+            check(reload1 && *reload1 == 6u, "A-M13 reload reads persisted counter=6");
+            std::uint64_t ctr2 = **reload1;
+            auto u1 = next_hotp_counter(ctr2, cpath);
+            check(u1 && *u1 == 6 && ctr2 == 7, "A-M13 reloaded HOTP advances 6->7");
+            auto reload2 = load_hotp_counter(cpath);
+            check(reload2 && *reload2 == 7u, "A-M13 second reload reads persisted counter=7");
+        }
+
+        // Auth form analysis & XML request construction (including L6 hardened XML scanner cases).
         auto h1 = analyze_auth_form("<config-auth><form><input type=\"password\" name=\"password\"/><input type=\"password\" name=\"secondary_password\"/></form></config-auth>");
         check(h1.has_password && h1.has_secondary_password && h1.looks_like_otp_prompt, "analyze secondary_password form");
+        auto h_ws = analyze_auth_form(
+            "<config-auth><!-- <input name=\"secondary_password\"/> Enter OTP token -->"
+            "<banner>Hardware token supported</banner><session-token>ignored</session-token>"
+            "<form><INPUT myname=\"secondary_password\" type = \"password\"  name = 'password' /></form></config-auth>");
+        check(h_ws.has_password && !h_ws.has_secondary_password && !h_ws.has_answer && !h_ws.looks_like_otp_prompt,
+              "L6 ignore comments/banner/myname and handle whitespace around =");
+        auto h_sec_ws = analyze_auth_form(
+            "<config-auth><form><input type = 'password' name = \"secondary_password\" /></form></config-auth>");
+        check(h_sec_ws.has_secondary_password && h_sec_ws.looks_like_otp_prompt, "L6 spaced secondary_password attr");
+        auto h_lbl = analyze_auth_form(
+            "<config-auth><form><input type=\"text\" name=\"password\" label=\"Enter Passcode\"/></form></config-auth>");
+        check(h_lbl.has_password && !h_lbl.has_secondary_password && h_lbl.looks_like_otp_prompt, "L6 label OTP hint");
+        auto h_cdata = analyze_auth_form(
+            "<config-auth><message><![CDATA[Enter your TOTP code]]></message><form><input name=\"password\"/></form></config-auth>");
+        check(h_cdata.has_password && h_cdata.looks_like_otp_prompt, "L6 CDATA OTP hint");
         openconnect::AuthRequest req{.username = "alice", .password = "p&w", .group = "eng", .opaque = "op1", .client_cert_auth = true, .client_cert_fingerprint_hex = std::string(64, 'a')};
         auto xml1 = build_otp_http_auth_request("gw.example", req, "755224", h1);
         check(xml1.contains("<password>p&amp;w</password>") && xml1.contains("<secondary_password>755224</secondary_password>") &&

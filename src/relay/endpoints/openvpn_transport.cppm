@@ -97,7 +97,7 @@ export namespace relay::ovpn_detail {
         bool timer_wake_pending = false, in_timer_loop = false;
         std::stop_source stop_src;
         bool started = false, connecting = false, stopped = false, loop_active = false;
-        bool use_tcp = false, ctrl_codec_failed = false;
+        bool use_tcp = false, ctrl_codec_failed = false, udp_tx_in_flight = false;
 
         HostState(io::io_context& ctx, config::OpenVpnClientEndpoint const& c, tls::ShapedClientProfile const& t,
                   std::string const& pw, std::optional<std::array<std::uint8_t, 256>> const& static_key,

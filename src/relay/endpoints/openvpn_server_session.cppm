@@ -36,6 +36,10 @@ export namespace relay::endpoints::ovpn_srv_detail {
 
     class ServerClientSession {
     public:
+        static constexpr std::size_t kMaxTlsRxBytes = 65536u;
+        static constexpr std::uint64_t kPendingHandshakeTimeoutMs = 8000u;
+        static constexpr std::uint64_t kRekeyTimeoutMs = 15000u;
+
         enum class Phase : std::uint8_t {
             init, tls_handshake, wait_km2, wait_push_req, established,
             reneg_tls, reneg_wait_km2, reneg_staged, closed
@@ -43,7 +47,8 @@ export namespace relay::endpoints::ovpn_srv_detail {
 
     private:
         ServerSharedConfig const& shared_;
-        ClientLease lease_;
+        IpLeasePool& pool_;
+        std::optional<ClientLease> lease_;
         openvpn::ControlChannel ctrl_;
         openvpn::DataChannel data_;
         openvpn::TlsAuthCodec tls_auth_;
@@ -62,8 +67,11 @@ export namespace relay::endpoints::ovpn_srv_detail {
         std::string authenticated_user_;
         std::string auth_token_secret_;
         std::string auth_token_user_plain_;
+
         std::uint8_t pending_reneg_kid_ = 0;
         bool pending_reneg_used_token_ = false;
+        std::uint64_t created_ms_ = 0;
+        std::uint64_t reneg_deadline_ms_ = 0;
         std::uint64_t reneg_staged_ms_ = 0;
         std::uint64_t active_key_activated_ms_ = 0;
         std::uint64_t last_rx_ms_ = 0;
@@ -78,15 +86,22 @@ export namespace relay::endpoints::ovpn_srv_detail {
         auto pump_tls(std::uint64_t ms, SessionOutcome& out) -> void;
         auto pump_app(std::uint64_t ms, SessionOutcome& out) -> void;
         auto promote_staged(std::uint64_t ms, SessionOutcome& out) -> void;
+        auto abort_rekey() noexcept -> void;
 
     public:
-        ServerClientSession(ServerSharedConfig const& shared, ClientLease lease, std::uint64_t local_sid, std::uint64_t now_ms);
+        ServerClientSession(ServerSharedConfig const& shared, IpLeasePool& pool, std::uint64_t local_sid, std::uint64_t now_ms);
         ~ServerClientSession();
         ServerClientSession(ServerClientSession const&) = delete;
         auto operator=(ServerClientSession const&) -> ServerClientSession& = delete;
 
-        [[nodiscard]] auto lease() const noexcept -> ClientLease const& { return lease_; }
-        [[nodiscard]] auto peer_id() const noexcept -> std::uint32_t { return lease_.peer_id; }
+        [[nodiscard]] auto has_lease() const noexcept -> bool { return lease_.has_value(); }
+        [[nodiscard]] auto lease() const noexcept -> std::optional<ClientLease> const& { return lease_; }
+        [[nodiscard]] auto take_lease() noexcept -> std::optional<ClientLease> { return std::exchange(lease_, std::nullopt); }
+        [[nodiscard]] auto peer_id() const noexcept -> std::uint32_t { return lease_ ? lease_->peer_id : 0u; }
+        [[nodiscard]] auto handshake_started() const noexcept -> bool { return ctrl_.handshake_started(); }
+        [[nodiscard]] auto phase() const noexcept -> Phase { return phase_; }
+        [[nodiscard]] auto created_ms() const noexcept -> std::uint64_t { return created_ms_; }
+        [[nodiscard]] auto tls_rx_size() const noexcept -> std::size_t { return tls_rx_.size(); }
         [[nodiscard]] auto established() const noexcept -> bool { return data_.ready(); }
         [[nodiscard]] auto closed() const noexcept -> bool { return phase_ == Phase::closed; }
         [[nodiscard]] auto active_cipher() const noexcept -> openvpn::Cipher { return data_.active_cipher(); }

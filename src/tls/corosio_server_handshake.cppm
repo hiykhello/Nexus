@@ -90,7 +90,17 @@ export namespace tls::detail {
                 begin=0; end=n;
             }
             auto result=handshake.feed(initial.empty() ? std::span<std::uint8_t const>{buffer}.subspan(begin,end-begin) : initial,now());
-            if (!result) co_return std::unexpected(io_error(result.error()));
+            if (!result) {
+                if (auto alert=handshake.take_fatal_alert(); alert && !alert->empty()) {
+                    std::span<std::uint8_t const> rest=*alert;
+                    while (!rest.empty()) {
+                        auto [we,wn]=co_await corosio::timeout(socket.write_some(capy::const_buffer(rest.data(),rest.size())),deadline);
+                        if (we || !wn || wn>rest.size()) break;
+                        rest=rest.subspan(wn);
+                    }
+                }
+                co_return std::unexpected(io_error(result.error()));
+            }
             if (!result->consumed) { (void)handshake.cancel(); co_return std::unexpected(ServerAsyncError::protocol); }
             if (initial.empty()) begin+=result->consumed;
             else initial=initial.subspan(result->consumed);

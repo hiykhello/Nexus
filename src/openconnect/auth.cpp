@@ -202,20 +202,17 @@ namespace openconnect {
     auto build_cstp_connect_headers(std::string_view host, std::string_view cookie, std::uint16_t mtu,
                                     std::string_view dtls_master_secret_hex, std::string_view user_agent,
                                     bool offer_dtls13) -> std::string {
+        (void)offer_dtls13;
         if (host.empty() || has_ctl_or_nul(host, false) || cookie.empty() || has_ctl_or_nul(cookie, true) ||
             has_ctl_or_nul(dtls_master_secret_hex, false) || has_ctl_or_nul(user_agent, true))
             return {};
         std::string_view dtls = dtls_master_secret_hex.empty() ? std::string_view{"supported"} : dtls_master_secret_hex;
-        std::string_view dtls_ciphers = offer_dtls13
-            ? "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:"
-              "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"
-              "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
-              "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
-              "PSK-AES256-GCM-SHA384:PSK-AES128-GCM-SHA256"
-            : "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"
-              "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
-              "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
-              "PSK-AES256-GCM-SHA384:PSK-AES128-GCM-SHA256";
+        // Advertise DTLS 1.2 cipher suites only; DTLS 1.3 is disabled until RFC 9147 compliant.
+        constexpr std::string_view dtls_ciphers =
+            "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:"
+            "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
+            "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
+            "PSK-AES256-GCM-SHA384:PSK-AES128-GCM-SHA256";
         return std::format(
             "CONNECT /CSCOSSLC/tunnel HTTP/1.1\r\n"
             "Host: {}\r\n"
@@ -240,6 +237,7 @@ namespace openconnect {
                          (status_line.size() == 12 || status_line[12] == ' ');
         if (!status_ok) return std::unexpected("CSTP CONNECT rejected");
         AuthResult res{.authenticated = true};
+        bool saw_unsupported_dtls = false;
         std::size_t pos = (first_nl == std::string_view::npos) ? raw_headers.size() : first_nl + 1;
         while (pos < raw_headers.size()) {
             auto nl = raw_headers.find('\n', pos);
@@ -257,10 +255,13 @@ namespace openconnect {
             else if (eq_icase(key, "X-DTLS-App-ID")) res.dtls_app_id = std::string(val);
             else if (eq_icase(key, "X-DTLS12-CipherSuite") || eq_icase(key, "X-DTLS-CipherSuite")) {
                 res.dtls_cipher = std::string(val);
-                if (contains_icase(val, "TLS_AES_") || contains_icase(val, "TLS_CHACHA20_"))
-                    res.dtls_version = DtlsVersion::dtls1_3;
-                else if (!val.empty())
+                if (contains_icase(val, "TLS_AES_") || contains_icase(val, "TLS_CHACHA20_")) {
+                    res.dtls_version = DtlsVersion::none;
+                    saw_unsupported_dtls = true;
+                } else if (!val.empty()) {
                     res.dtls_version = DtlsVersion::dtls1_2;
+                    saw_unsupported_dtls = false;
+                }
             } else if (eq_icase(key, "X-DTLS-Port")) {
                 if (auto p = parse_u16(val, 1, 65535)) res.dtls_port = *p;
             } else if (eq_icase(key, "X-DTLS-MTU")) {
@@ -279,7 +280,7 @@ namespace openconnect {
                 res.dns_servers.emplace_back(val);
             }
         }
-        if (res.dtls_version == DtlsVersion::none && !res.dtls_session_id.empty())
+        if (!saw_unsupported_dtls && res.dtls_version == DtlsVersion::none && !res.dtls_session_id.empty())
             res.dtls_version = DtlsVersion::dtls1_2;
         return res;
     }

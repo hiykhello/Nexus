@@ -7,9 +7,14 @@ namespace tls {
     ServerFlight::ServerFlight(RawServerFlight&& raw,RecordLayer&& read,ApplicationRecords&& application,std::vector<crypto::Bytes>&& records) noexcept
         : raw_(std::move(raw)),read_(std::move(read)),application_(std::move(application)),records_(std::move(records)) {}
     ServerFlight::ServerFlight(ServerFlight&& other) noexcept
-        : raw_(std::move(other.raw_)),read_(std::move(other.read_)),application_(std::move(other.application_)),records_(std::move(other.records_)),decoder_(std::move(other.decoder_)),client_auth_enabled_(std::exchange(other.client_auth_enabled_,false)) {}
+        : budget_(std::move(other.budget_)),peer_cert_reservation_(std::move(other.peer_cert_reservation_)),raw_(std::move(other.raw_)),read_(std::move(other.read_)),write_(std::move(other.write_)),application_(std::move(other.application_)),records_(std::move(other.records_)),decoder_(std::move(other.decoder_)),client_auth_enabled_(std::exchange(other.client_auth_enabled_,false)),alert_record_(other.alert_record_),alert_record_len_(std::exchange(other.alert_record_len_,0)) {}
     auto ServerFlight::operator=(ServerFlight&& other) noexcept -> ServerFlight& {
-        if (this!=&other) { raw_=std::move(other.raw_); read_=std::move(other.read_); application_=std::move(other.application_); records_=std::move(other.records_); decoder_=std::move(other.decoder_); client_auth_enabled_=std::exchange(other.client_auth_enabled_,false); } return *this;
+        if (this!=&other) {
+            raw_.cancel(); read_.reset(); write_.reset(); decoder_.reset(); application_.reset(); std::vector<crypto::Bytes>{}.swap(records_);
+            peer_cert_reservation_.reset();
+            budget_=std::move(other.budget_); peer_cert_reservation_=std::move(other.peer_cert_reservation_);
+            raw_=std::move(other.raw_); read_=std::move(other.read_); write_=std::move(other.write_); application_=std::move(other.application_); records_=std::move(other.records_); decoder_=std::move(other.decoder_); client_auth_enabled_=std::exchange(other.client_auth_enabled_,false); alert_record_=other.alert_record_; alert_record_len_=std::exchange(other.alert_record_len_,0);
+        } return *this;
     }
     auto ServerFlight::release_record(std::size_t index) noexcept -> void { if (index<records_.size()) crypto::Bytes{}.swap(records_[index]); }
     auto ServerFlight::release_records() noexcept -> void { std::vector<crypto::Bytes>{}.swap(records_); }

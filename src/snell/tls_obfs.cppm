@@ -35,6 +35,17 @@ export namespace snell {
         bool session_name_skipped_ = false;
         bool failed_ = false;
         std::size_t read_remaining_ = 0;
+        std::uint16_t expected_host_len_ = 0;
+
+        static auto read_be16(std::span<std::uint8_t const> b, std::size_t off) noexcept -> std::uint16_t {
+            return static_cast<std::uint16_t>((static_cast<unsigned>(b[off]) << 8) | b[off + 1]);
+        }
+
+        static auto read_be24(std::span<std::uint8_t const> b, std::size_t off) noexcept -> std::uint32_t {
+            return (static_cast<std::uint32_t>(b[off]) << 16) |
+                   (static_cast<std::uint32_t>(b[off + 1]) << 8) |
+                   static_cast<std::uint32_t>(b[off + 2]);
+        }
 
         auto fail(std::error_code error = {}) noexcept -> std::error_code {
             failed_ = true;
@@ -93,15 +104,68 @@ export namespace snell {
             co_return ReadExactResult{{}, false};
         }
 
-        auto read_record_length(std::size_t header_len, bool allow_clean_eof_at_start)
-            -> capy::task<std::pair<ReadExactResult, std::uint16_t>> {
-            auto skipped = co_await skip_exact(header_len - 2, allow_clean_eof_at_start);
-            if (skipped.clean_eof || skipped.error) co_return {skipped, 0};
-            std::array<std::uint8_t, 2> len_bytes{};
-            auto read_len = co_await read_exact(len_bytes, false);
-            if (read_len.error) co_return {read_len, 0};
-            auto const payload_len = static_cast<std::uint16_t>(
-                (static_cast<unsigned>(len_bytes[0]) << 8) | len_bytes[1]);
+        auto read_client_hello_header() -> capy::task<std::pair<ReadExactResult, std::uint16_t>> {
+            std::array<std::uint8_t, tls_obfs_client_hello_payload_offset> hdr{};
+            auto res = co_await read_exact(hdr, false);
+            if (res.error) co_return {res, 0};
+            auto const rec_len = read_be16(hdr, 3);
+            auto const hs_len = read_be24(hdr, 6);
+            auto const ext_len = read_be16(hdr, 136);
+            auto const payload_len = read_be16(hdr, 140);
+            bool const ok = hdr[0] == 0x16 && hdr[1] == 0x03 && (hdr[2] == 0x01 || hdr[2] == 0x03) &&
+                            rec_len >= 0xd4u && rec_len <= tls_obfs_record_payload_len &&
+                            hdr[5] == 0x01 && static_cast<std::uint32_t>(rec_len) == hs_len + 4u &&
+                            hdr[9] == 0x03 && hdr[10] == 0x03 && hdr[43] == 0x20 &&
+                            read_be16(hdr, 76) == 0x0038u && hdr[134] == 0x01 && hdr[135] == 0x00 &&
+                            hs_len == 0x81u + static_cast<std::uint32_t>(ext_len) &&
+                            read_be16(hdr, 138) == 0x0023u &&
+                            payload_len > 0 && payload_len <= tls_obfs_record_payload_len &&
+                            ext_len >= static_cast<std::size_t>(0x4fu) + payload_len;
+            if (!ok) co_return {ReadExactResult{fail(), false}, 0};
+            expected_host_len_ = static_cast<std::uint16_t>(ext_len - 0x4fu - payload_len);
+            co_return {ReadExactResult{{}, false}, payload_len};
+        }
+
+        auto read_client_hello_sni_header() -> capy::task<std::pair<ReadExactResult, std::uint16_t>> {
+            std::array<std::uint8_t, tls_obfs_client_hello_name_header_len> hdr{};
+            auto res = co_await read_exact(hdr, false);
+            if (res.error) co_return {res, 0};
+            auto const ext_len = read_be16(hdr, 2);
+            auto const list_len = read_be16(hdr, 4);
+            auto const host_len = read_be16(hdr, 7);
+            bool const ok = hdr[0] == 0x00 && hdr[1] == 0x00 && hdr[6] == 0x00 &&
+                            host_len == expected_host_len_ &&
+                            static_cast<std::size_t>(ext_len) == static_cast<std::size_t>(host_len) + 5u &&
+                            static_cast<std::size_t>(list_len) == static_cast<std::size_t>(host_len) + 3u;
+            if (!ok) co_return {ReadExactResult{fail(), false}, 0};
+            co_return {ReadExactResult{{}, false}, host_len};
+        }
+
+        auto read_server_hello_header() -> capy::task<std::pair<ReadExactResult, std::uint16_t>> {
+            std::array<std::uint8_t, tls_obfs_server_hello_payload_offset> hdr{};
+            auto res = co_await read_exact(hdr, false);
+            if (res.error) co_return {res, 0};
+            auto const payload_len = read_be16(hdr, 105);
+            bool const ok = hdr[0] == 0x16 && hdr[1] == 0x03 && (hdr[2] == 0x01 || hdr[2] == 0x03) &&
+                            read_be16(hdr, 3) == 91u && hdr[5] == 0x02 && read_be24(hdr, 6) == 87u &&
+                            hdr[9] == 0x03 && hdr[10] == 0x03 && hdr[43] == 0x20 &&
+                            hdr[96] == 0x14 && hdr[97] == 0x03 && hdr[98] == 0x03 &&
+                            hdr[99] == 0x00 && hdr[100] == 0x01 && hdr[101] == 0x01 &&
+                            hdr[102] == 0x16 && hdr[103] == 0x03 && hdr[104] == 0x03 &&
+                            payload_len > 0 && payload_len <= tls_obfs_record_payload_len;
+            if (!ok) co_return {ReadExactResult{fail(), false}, 0};
+            co_return {ReadExactResult{{}, false}, payload_len};
+        }
+
+        auto read_app_record_header() -> capy::task<std::pair<ReadExactResult, std::uint16_t>> {
+            std::array<std::uint8_t, tls_obfs_record_header_len> hdr{};
+            auto res = co_await read_exact(hdr, true);
+            if (res.clean_eof || res.error) co_return {res, 0};
+            auto const payload_len = read_be16(hdr, 3);
+            if (hdr[0] != 0x17 || hdr[1] != 0x03 || hdr[2] != 0x03 ||
+                payload_len == 0 || payload_len > tls_obfs_record_payload_len) {
+                co_return {ReadExactResult{fail(), false}, 0};
+            }
             co_return {ReadExactResult{{}, false}, payload_len};
         }
 
@@ -138,23 +202,24 @@ export namespace snell {
             }
 
             while (read_remaining_ == 0) {
-                std::size_t header_len = tls_obfs_record_header_len;
-                bool allow_clean_eof = true;
+                ReadExactResult len_res{};
+                std::uint16_t payload_len = 0;
                 if (!hello_received_) {
                     hello_received_ = true;
-                    allow_clean_eof = false;
-                    header_len = server_ ? tls_obfs_client_hello_payload_offset
-                                         : tls_obfs_server_hello_payload_offset;
-                } else if (server_ && !session_name_skipped_) {
-                    session_name_skipped_ = true;
-                    auto [sni_res, host_len] = co_await read_record_length(
-                        tls_obfs_client_hello_name_header_len, false);
-                    if (sni_res.error) co_return capy::results<std::size_t>{sni_res.error, 0};
-                    auto tail = co_await skip_exact(
-                        static_cast<std::size_t>(host_len) + tls_obfs_client_hello_trailer_len, false);
-                    if (tail.error) co_return capy::results<std::size_t>{tail.error, 0};
+                    auto r = server_ ? co_await read_client_hello_header() : co_await read_server_hello_header();
+                    len_res = r.first; payload_len = r.second;
+                } else {
+                    if (server_ && !session_name_skipped_) {
+                        session_name_skipped_ = true;
+                        auto [sni_res, host_len] = co_await read_client_hello_sni_header();
+                        if (sni_res.error) co_return capy::results<std::size_t>{sni_res.error, 0};
+                        auto tail = co_await skip_exact(
+                            static_cast<std::size_t>(host_len) + tls_obfs_client_hello_trailer_len, false);
+                        if (tail.error) co_return capy::results<std::size_t>{tail.error, 0};
+                    }
+                    auto r = co_await read_app_record_header();
+                    len_res = r.first; payload_len = r.second;
                 }
-                auto [len_res, payload_len] = co_await read_record_length(header_len, allow_clean_eof);
                 if (len_res.clean_eof) {
                     guard.done = true;
                     co_return capy::results<std::size_t>{len_res.error, 0};

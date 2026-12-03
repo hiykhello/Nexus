@@ -153,9 +153,7 @@ export namespace snell::v6 {
 
         auto encode_client_request(Request& request, View early) const -> std::expected<Bytes, IoError> {
             if (!request.client_id.empty()) return std::unexpected(IoError::state);
-            if (request.command != 0) {
-                if (auto user = credential_.user()) request.client_id.assign(user->begin(), user->end());
-            }
+            if (auto user = credential_.user()) request.client_id.assign(user->begin(), user->end());
             auto plain = encode_request(request);
             if (!plain) return std::unexpected(IoError::record);
             if (!early.empty()) {

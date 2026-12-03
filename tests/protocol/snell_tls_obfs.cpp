@@ -215,6 +215,53 @@ namespace {
             if (!capy::is_timeout(ec) || n != 0 || !s.canceled) co_return;
         }
 
+        // 7. L2: Strict outer TLS record/handshake framing validation rejects malformed frames.
+        {
+            auto expect_read_fail = [](snell::Bytes wire, bool server_role) -> capy::task<bool> {
+                FakeSocket s;
+                s.input = std::move(wire);
+                s.read_chunk = 32;
+                snell::TlsObfs obfs(s, true, server_role);
+                auto res = co_await read_all_obfs(obfs, 64);
+                co_return !res.has_value() && s.canceled;
+            };
+
+            auto base_ch = snell::build_tls_obfs_client_hello("cdn.example.net", to_bytes("HELLO"));
+            if (!base_ch) co_return;
+            // Bad record type, bad record version, mismatched hs_len, zero ticket payload, bad SNI length.
+            auto bad_ch_ct = *base_ch; bad_ch_ct[0] = 0x17;
+            if (!co_await expect_read_fail(std::move(bad_ch_ct), true)) co_return;
+            auto bad_ch_ver = *base_ch; bad_ch_ver[1] = 0x02;
+            if (!co_await expect_read_fail(std::move(bad_ch_ver), true)) co_return;
+            auto bad_ch_len = *base_ch; bad_ch_len[4] ^= 0x01;
+            if (!co_await expect_read_fail(std::move(bad_ch_len), true)) co_return;
+            auto bad_ch_sni = *base_ch; bad_ch_sni[0x8e + 5 + 8] ^= 0x01; // corrupt SNI host_len
+            if (!co_await expect_read_fail(std::move(bad_ch_sni), true)) co_return;
+
+            // Bad app-data record after valid ClientHello: wrong content type, zero length, >0x4000 length.
+            {
+                auto bad_app_ct = *base_ch;
+                bad_app_ct.insert(bad_app_ct.end(), {0x16, 0x03, 0x03, 0x00, 0x02, 'O', 'K'});
+                if (!co_await expect_read_fail(std::move(bad_app_ct), true)) co_return;
+                auto bad_app_zero = *base_ch;
+                bad_app_zero.insert(bad_app_zero.end(), {0x17, 0x03, 0x03, 0x00, 0x00});
+                if (!co_await expect_read_fail(std::move(bad_app_zero), true)) co_return;
+                auto bad_app_big = *base_ch;
+                bad_app_big.insert(bad_app_big.end(), {0x17, 0x03, 0x03, 0x40, 0x01, 0x00});
+                if (!co_await expect_read_fail(std::move(bad_app_big), true)) co_return;
+            }
+
+            // ServerHello framing checks (client reading): bad type, bad CCS marker, zero payload.
+            auto base_sh = snell::build_tls_obfs_server_hello(to_bytes("REPLY"));
+            if (!base_sh) co_return;
+            auto bad_sh_ct = *base_sh; bad_sh_ct[0] = 0x15;
+            if (!co_await expect_read_fail(std::move(bad_sh_ct), false)) co_return;
+            auto bad_sh_ccs = *base_sh; bad_sh_ccs[96] = 0x17;
+            if (!co_await expect_read_fail(std::move(bad_sh_ccs), false)) co_return;
+            auto bad_sh_zero = *base_sh; bad_sh_zero[105] = 0; bad_sh_zero[106] = 0;
+            if (!co_await expect_read_fail(std::move(bad_sh_zero), false)) co_return;
+        }
+
         ok = true;
     }
 }

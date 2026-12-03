@@ -22,6 +22,7 @@ namespace openvpn {
         pending_acks_.clear();
         unacked_.clear();
         rx_reorder_.clear();
+        rx_reorder_bytes_ = 0;
     }
 
     auto ControlChannel::begin_client_reset(std::uint64_t now_ms) -> ControlPacket {
@@ -183,16 +184,27 @@ namespace openvpn {
                 return std::vector<std::uint8_t>{};
             }
             retire_acks(pkt);
-            record_ack(*pkt.packet_id);
+            if (pkt.payload.size() > kMaxReorderBytes)
+                return std::unexpected("OpenVPN control payload exceeds byte cap");
             std::uint32_t pid = *pkt.packet_id;
-            if (pid >= expected_rx_pid_) {
-                if (pid != expected_rx_pid_ && rx_reorder_.size() >= 32 && !rx_reorder_.contains(pid))
-                    return std::unexpected("OpenVPN control reorder buffer full");
-                rx_reorder_.try_emplace(pid, pkt.payload);
-            }
             std::vector<std::uint8_t> delivered;
+            if (pid == expected_rx_pid_) {
+                delivered.assign(pkt.payload.begin(), pkt.payload.end());
+                ++expected_rx_pid_;
+            } else if (pid > expected_rx_pid_) {
+                if (!rx_reorder_.contains(pid)) {
+                    if (rx_reorder_.size() >= 32)
+                        return std::unexpected("OpenVPN control reorder buffer full");
+                    if (pkt.payload.size() > kMaxReorderBytes - rx_reorder_bytes_)
+                        return std::unexpected("OpenVPN control reorder buffer byte cap exceeded");
+                    rx_reorder_bytes_ += pkt.payload.size();
+                    rx_reorder_.emplace(pid, pkt.payload);
+                }
+            }
+            record_ack(pid);
             for (auto it = rx_reorder_.find(expected_rx_pid_); it != rx_reorder_.end();
                  it = rx_reorder_.find(expected_rx_pid_)) {
+                rx_reorder_bytes_ -= it->second.size();
                 delivered.insert(delivered.end(), it->second.begin(), it->second.end());
                 rx_reorder_.erase(it);
                 ++expected_rx_pid_;

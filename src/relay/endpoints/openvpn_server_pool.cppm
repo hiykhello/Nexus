@@ -7,6 +7,7 @@ import platform.ip_address;
 import tls.profiles;
 import tls.mtls;
 import openvpn.types;
+import openvpn.control;
 import openvpn.tls_crypt;
 
 export namespace relay::endpoints::ovpn_srv_detail {
@@ -44,6 +45,7 @@ export namespace relay::endpoints::ovpn_srv_detail {
         std::optional<std::array<std::uint8_t, 4>> netmask_v4;
         std::optional<std::array<std::uint8_t, 4>> gateway_v4;
         std::optional<std::array<std::uint8_t, 16>> v6;
+        std::optional<std::uint32_t> v6_host_id;
         std::uint8_t prefix_v6 = 64;
         std::optional<std::array<std::uint8_t, 16>> gateway_v6;
     };
@@ -85,6 +87,7 @@ export namespace relay::endpoints::ovpn_srv_detail {
     }
 
     class IpLeasePool {
+        mutable std::unique_ptr<std::mutex> mutex_ = std::make_unique<std::mutex>();
         bool has_v4_ = false;
         std::uint32_t v4_net_ = 0, v4_mask_ = 0, v4_bcast_ = 0, v4_gw_ = 0;
         std::set<std::uint32_t> leased_v4_;
@@ -126,7 +129,7 @@ export namespace relay::endpoints::ovpn_srv_detail {
                     v4_gw_ = (raw > v4_net_ && raw < v4_bcast_) ? raw : (v4_net_ + 1u);
                     has_v4_ = true;
                 } else {
-                    if (pfx < 1 || pfx > 126) return std::unexpected("OpenVPN server IPv6 pool prefix must be /1../126");
+                    if (pfx < 1 || pfx > 127) return std::unexpected("OpenVPN server IPv6 pool prefix must be /1../127");
                     std::array<std::uint8_t, 16> raw{};
                     std::ranges::copy(ip->view(), raw.begin());
                     v6_net_ = raw;
@@ -134,7 +137,7 @@ export namespace relay::endpoints::ovpn_srv_detail {
                         v6_net_[bit / 8] &= static_cast<std::uint8_t>(~(1u << (7u - (bit % 8))));
                     }
                     v6_gw_ = raw;
-                    if (v6_gw_ == v6_net_) v6_gw_[15] |= 1u;
+                    if (pfx <= 126 && v6_gw_ == v6_net_) v6_gw_[15] |= 1u;
                     v6_prefix_ = static_cast<std::uint8_t>(pfx);
                     has_v6_ = true;
                 }
@@ -146,6 +149,7 @@ export namespace relay::endpoints::ovpn_srv_detail {
         [[nodiscard]] auto has_v6() const noexcept -> bool { return has_v6_; }
 
         [[nodiscard]] auto allocate() -> std::optional<ClientLease> {
+            std::lock_guard lock(*mutex_);
             if (active_peers_.size() >= max_clients_) return std::nullopt;
             std::uint32_t pid = 0;
             for (std::uint32_t tries = 0; tries < 0x00fffffeu; ++tries) {
@@ -170,17 +174,24 @@ export namespace relay::endpoints::ovpn_srv_detail {
             }
             std::optional<std::uint32_t> picked_v6_id;
             if (has_v6_) {
-                std::uint32_t limit = std::min<std::uint32_t>(max_clients_ + 8u, 65530u);
-                for (std::uint32_t id = 2u; id <= limit; ++id) {
-                    if (leased_v6_ids_.contains(id)) continue;
+                unsigned const host_bits = 128u - v6_prefix_;
+                std::uint64_t const max_host = (host_bits >= 32u)
+                    ? 0xfffffffeull : ((std::uint64_t{1} << host_bits) - 1ull);
+                std::uint64_t const search_cap = std::min<std::uint64_t>(
+                    max_host, std::max<std::uint64_t>(static_cast<std::uint64_t>(max_clients_) + 8u, 4u));
+                std::uint64_t const start_id = (v6_prefix_ == 127u) ? 0ull : 1ull;
+                for (std::uint64_t id = start_id; id <= search_cap; ++id) {
+                    auto const id32 = static_cast<std::uint32_t>(id);
+                    if (leased_v6_ids_.contains(id32)) continue;
                     auto addr = v6_net_;
-                    addr[12] |= static_cast<std::uint8_t>((id >> 24) & 0xffu);
-                    addr[13] |= static_cast<std::uint8_t>((id >> 16) & 0xffu);
-                    addr[14] |= static_cast<std::uint8_t>((id >> 8) & 0xffu);
-                    addr[15] |= static_cast<std::uint8_t>(id & 0xffu);
+                    addr[12] |= static_cast<std::uint8_t>((id32 >> 24) & 0xffu);
+                    addr[13] |= static_cast<std::uint8_t>((id32 >> 16) & 0xffu);
+                    addr[14] |= static_cast<std::uint8_t>((id32 >> 8) & 0xffu);
+                    addr[15] |= static_cast<std::uint8_t>(id32 & 0xffu);
                     if (addr == v6_gw_ || v6_to_peer_.contains(addr)) continue;
-                    picked_v6_id = id;
+                    picked_v6_id = id32;
                     lease.v6 = addr;
+                    lease.v6_host_id = id32;
                     lease.prefix_v6 = v6_prefix_;
                     lease.gateway_v6 = v6_gw_;
                     break;
@@ -201,32 +212,39 @@ export namespace relay::endpoints::ovpn_srv_detail {
         }
 
         auto release(ClientLease const& lease) -> void {
+            std::lock_guard lock(*mutex_);
             active_peers_.erase(lease.peer_id);
             if (lease.v4) {
                 auto u = read_be32(*lease.v4);
                 leased_v4_.erase(u);
                 v4_to_peer_.erase(u);
             }
-            if (lease.v6) {
-                v6_to_peer_.erase(*lease.v6);
-                std::uint32_t id = (std::uint32_t((*lease.v6)[12]) << 24) |
-                                   (std::uint32_t((*lease.v6)[13]) << 16) |
-                                   (std::uint32_t((*lease.v6)[14]) << 8) |
-                                   std::uint32_t((*lease.v6)[15]);
-                leased_v6_ids_.erase(id);
-            }
+            if (lease.v6) v6_to_peer_.erase(*lease.v6);
+            if (lease.v6_host_id) leased_v6_ids_.erase(*lease.v6_host_id);
+        }
+
+        [[nodiscard]] auto active_count() const -> std::size_t {
+            std::lock_guard lock(*mutex_);
+            return active_peers_.size();
         }
 
         [[nodiscard]] auto lookup_destination_peer(std::span<std::uint8_t const> ip_packet) const noexcept
             -> std::optional<std::uint32_t> {
             if (ip_packet.empty()) return std::nullopt;
-            auto ver = ip_packet[0] >> 4;
+            auto const ver = ip_packet[0] >> 4;
             if (ver == 4 && ip_packet.size() >= 20) {
+                std::size_t const ihl = static_cast<std::size_t>(ip_packet[0] & 0x0fu) * 4u;
+                std::size_t const total = (std::size_t(ip_packet[2]) << 8) | ip_packet[3];
+                if (ihl < 20 || total < ihl || total > ip_packet.size()) return std::nullopt;
                 std::array<std::uint8_t, 4> dst{ip_packet[16], ip_packet[17], ip_packet[18], ip_packet[19]};
+                std::lock_guard lock(*mutex_);
                 if (auto it = v4_to_peer_.find(read_be32(dst)); it != v4_to_peer_.end()) return it->second;
             } else if (ver == 6 && ip_packet.size() >= 40) {
+                std::size_t const payload = (std::size_t(ip_packet[4]) << 8) | ip_packet[5];
+                if (40u + payload > ip_packet.size()) return std::nullopt;
                 std::array<std::uint8_t, 16> dst{};
                 std::copy_n(ip_packet.begin() + 24, 16, dst.begin());
+                std::lock_guard lock(*mutex_);
                 if (auto it = v6_to_peer_.find(dst); it != v6_to_peer_.end()) return it->second;
             }
             return std::nullopt;
@@ -297,6 +315,15 @@ export namespace relay::endpoints::ovpn_srv_detail {
         auto operator<=>(ServerEndpointKey const&) const = default;
     };
 
+    [[nodiscard]] auto build_server_handshake_config(ServerSharedConfig const& shared,
+                                                     std::optional<ClientLease> const& lease,
+                                                     std::string_view auth_token_secret,
+                                                     std::string_view auth_token_user_plain,
+                                                     bool include_auth_token) -> openvpn::ServerHandshakeConfig;
+    [[nodiscard]] auto is_initial_client_reset(std::span<std::uint8_t const> wire,
+                                               config::OpenVpnTlsAuthMode mode) noexcept -> bool;
+    [[nodiscard]] auto validate_leased_inner_ip(std::span<std::uint8_t const> pkt,
+                                                ClientLease const& lease) noexcept -> std::optional<std::size_t>;
     [[nodiscard]] auto load_server_shared_config(config::OpenVpnServerEndpoint cfg, bool issue_auth_token)
         -> std::expected<std::pair<ServerSharedConfig, IpLeasePool>, std::string>;
 }

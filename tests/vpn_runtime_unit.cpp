@@ -31,6 +31,8 @@ import openconnect.auth;
 import openconnect.cstp;
 import openconnect.dtls;
 import relay.endpoints.openvpn_server;
+import relay.endpoints.openvpn_server_pool;
+import relay.endpoints.openvpn_server_session;
 import relay.endpoints.vpn_dns_registry;
 import relay.endpoints.openconnect_otp;
 
@@ -408,11 +410,11 @@ namespace {
                     std::string ok_h = "HTTP/1.1 200 OK\r\nX-CSTP-Version: 1\r\nX-CSTP-Address: 10.99.0.55\r\nX-CSTP-MTU: 1380\r\nX-CSTP-DPD: 30\r\nX-CSTP-Keepalive: 20\r\n";
                     if (mode != OcMode::cstp) {
                         auto sec = parse_dtls_secret_hdr(req); if (!sec) co_return;
-                        ok_h += std::format("X-DTLS-Session-ID: deadbeef01020304\r\nX-DTLS12-CipherSuite: TLS_AES_256_GCM_SHA384\r\nX-DTLS-Port: {}\r\nX-DTLS-MTU: 1380\r\n", dtls_port);
+                        ok_h += std::format("X-DTLS-Session-ID: deadbeef01020304\r\nX-DTLS12-CipherSuite: ECDHE-RSA-AES256-GCM-SHA384\r\nX-DTLS-Port: {}\r\nX-DTLS-MTU: 1380\r\n", dtls_port);
                         if (mode == OcMode::strict_dtls) {
                             capy::run_async(mock_ctx.get_executor())([](int fd, std::array<std::uint8_t, 48> sec, std::atomic<bool>& stop, std::atomic<int>& dtls_data_rx) -> capy::task<> {
                                 openconnect::DtlsTransport dsrv;
-                                if (!dsrv.init({openconnect::DtlsVersion::dtls1_3, openconnect::DtlsCipher::aes_256_gcm, true, {0xde,0xad,0xbe,0xef,1,2,3,4}, sec, 1380})) co_return;
+                                if (!dsrv.init({openconnect::DtlsVersion::dtls1_2, openconnect::DtlsCipher::aes_256_gcm, true, {0xde,0xad,0xbe,0xef,1,2,3,4}, sec, 1380})) co_return;
                                 std::array<std::uint8_t, 4096> ub{}; sockaddr_in cli{}; socklen_t cl = sizeof(cli); MockL3Peer l3;
                                 bool delayed = false;
                                 while (!stop) {
@@ -477,6 +479,7 @@ namespace {
 }
 #include "openvpn_server_mtls_tests.hpp"
 #include "openconnect_mtls_otp_tests.hpp"
+#include "openvpn_pass_a_tests.hpp"
 int main(int argc, char** argv) {
     fs::path tmp = fs::canonical(fs::temp_directory_path()) / ("nexus-vpn-unit-" + std::to_string(::getpid()));
     fs::create_directories(tmp); struct Clean { fs::path p; ~Clean() { std::error_code ec; fs::remove_all(p, ec); } } clean{tmp};
@@ -490,11 +493,8 @@ int main(int argc, char** argv) {
     test_protocol_units(tmp); auto cred = tls::load_server_credential(ca.string(), key.string());
     require(cred.has_value(), cred ? "" : "load server cred: " + cred.error());
     test_live_openvpn_tcp(ca, pw, *cred); test_live_openvpn_udp(ca, pw, *cred);
-    test_live_openconnect(ca, pw, *cred, OcMode::cstp); test_live_openconnect(ca, pw, *cred, OcMode::strict_dtls);
-    test_live_openconnect(ca, pw, *cred, OcMode::strict_dtls_timeout);
+    test_live_openconnect(ca, pw, *cred, OcMode::cstp); test_live_openconnect(ca, pw, *cred, OcMode::strict_dtls); test_live_openconnect(ca, pw, *cred, OcMode::strict_dtls_timeout);
     auto pki = ovpn_srv_mtls_tests::generate_test_pki(tmp);
-    ovpn_srv_mtls_tests::test_live_openvpn_server_udp_full(pki, pw); ovpn_srv_mtls_tests::test_live_openvpn_server_tcp_rekey(pki, pw);
-    ovpn_srv_mtls_tests::test_live_openvpn_security_rejections(pki, pw);
-    oc_mtls_otp_tests::test_live_openconnect_mtls_otp_and_dns(pki, tmp, pw, config::OpenConnectTokenMode::totp);
-    oc_mtls_otp_tests::test_live_openconnect_mtls_otp_and_dns(pki, tmp, pw, config::OpenConnectTokenMode::hotp);
-    oc_mtls_otp_tests::test_live_openconnect_neg_and_dtls12_fallback(pki, pw); std::cout << "VPN RUNTIME UNIT AND LIVE E2E TESTS PASSED\n"; return 0; }
+    ovpn_srv_mtls_tests::test_live_openvpn_server_udp_full(pki, pw); ovpn_srv_mtls_tests::test_live_openvpn_server_tcp_rekey(pki, pw); ovpn_srv_mtls_tests::test_live_openvpn_security_rejections(pki, pw);
+    oc_mtls_otp_tests::test_live_openconnect_mtls_otp_and_dns(pki, tmp, pw, config::OpenConnectTokenMode::totp); oc_mtls_otp_tests::test_live_openconnect_mtls_otp_and_dns(pki, tmp, pw, config::OpenConnectTokenMode::hotp);
+    oc_mtls_otp_tests::test_live_openconnect_neg_and_dtls12_fallback(pki, pw); ovpn_pass_a_tests::run_all(pki, tmp, pw); std::cout << "VPN RUNTIME UNIT AND LIVE E2E TESTS PASSED\n"; return 0; }

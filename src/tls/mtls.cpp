@@ -310,6 +310,46 @@ namespace tls {
         return {};
     }
 
+    auto verify_client_certificate_pins(
+        std::span<std::span<std::uint8_t const> const> chain,
+        std::span<std::array<std::uint8_t, 32> const> pins)
+        -> std::expected<void, CertificateTrustError> {
+        if (pins.empty()) return {};
+        constexpr std::size_t max_cert = 1048576, max_total = 4194304;
+        if (chain.empty() || chain.size() > 16)
+            return std::unexpected(CertificateTrustError::invalid_input);
+        std::size_t total = 0;
+        for (auto der : chain) {
+            if (der.empty() || der.size() > max_cert || der.size() > max_total - total)
+                return std::unexpected(CertificateTrustError::invalid_input);
+            total += der.size();
+        }
+        crypto::BackendErrors backend_errors;
+        bool matched = false;
+        auto match_hash = [&](auto encode, auto* value) -> bool {
+            std::uint8_t* bytes = nullptr;
+            auto size = encode(value, &bytes);
+            std::unique_ptr<std::uint8_t, decltype(&OPENSSL_free)> memory(bytes, OPENSSL_free);
+            if (size <= 0 || !bytes) return false;
+            auto hash = crypto::digest(crypto::Hash::sha256, {bytes, static_cast<std::size_t>(size)});
+            if (!hash) return false;
+            for (auto const& pin : pins) matched |= crypto::constant_time_equal(pin, *hash);
+            return true;
+        };
+        for (auto der : chain) {
+            auto cursor = der.data();
+            std::unique_ptr<X509, decltype(&X509_free)> cert(
+                d2i_X509(nullptr, &cursor, static_cast<long>(der.size())), X509_free);
+            if (backend_errors.allocation_failed()) return std::unexpected(CertificateTrustError::crypto_error);
+            if (!cert || cursor != der.data() + der.size())
+                return std::unexpected(CertificateTrustError::invalid_certificate);
+            if (!match_hash(i2d_X509, cert.get()) || !match_hash(i2d_X509_PUBKEY, X509_get_X509_PUBKEY(cert.get())))
+                return std::unexpected(CertificateTrustError::crypto_error);
+        }
+        if (!matched) return std::unexpected(CertificateTrustError::verification_failed);
+        return {};
+    }
+
     auto extract_peer_certificate_info(std::span<std::span<std::uint8_t const> const> chain)
         -> std::expected<VerifiedPeerCertificate, CertificateTrustError> {
         if (chain.empty() || chain[0].empty() || chain[0].size() > 1048576)

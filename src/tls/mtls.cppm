@@ -82,6 +82,20 @@ export namespace tls {
         std::span<std::array<std::uint8_t, 32> const> pins = {})
         -> std::expected<void, CertificateTrustError>;
 
+    // Verifies that at least one certificate or SPKI in chain matches one of the SHA-256 pins.
+    [[nodiscard]] auto verify_client_certificate_pins(
+        std::span<std::span<std::uint8_t const> const> chain,
+        std::span<std::array<std::uint8_t, 32> const> pins)
+        -> std::expected<void, CertificateTrustError>;
+
+    // Logical retained byte size of a decoded VerifiedPeerCertificate for memory budget accounting.
+    [[nodiscard]] inline auto peer_certificate_charge(VerifiedPeerCertificate const& cert) noexcept -> std::size_t {
+        std::size_t total = cert.leaf_der.size() + cert.subject_der.size() + cert.common_name.size()
+            + cert.chain_der.size() * sizeof(crypto::Bytes);
+        for (auto const& item : cert.chain_der) total += item.size();
+        return total;
+    }
+
     // Extracts DER chain, SHA-256 fingerprint, Subject DER, and Subject CN from a verified client certificate chain.
     [[nodiscard]] auto extract_peer_certificate_info(std::span<std::span<std::uint8_t const> const> chain)
         -> std::expected<VerifiedPeerCertificate, CertificateTrustError>;

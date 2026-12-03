@@ -32,7 +32,10 @@ export namespace tls {
         std::array<char,253> negotiated_sni_buf_{};
         std::uint8_t negotiated_sni_len_=0;
         ServerClientAuthConfig client_auth_{};
+        std::optional<memory::Budget::Reservation> peer_cert_reservation_;
         std::optional<VerifiedPeerCertificate> peer_certificate_{};
+        std::array<std::uint8_t,32> fatal_alert_{};
+        std::uint8_t fatal_alert_len_=0;
         auto set_negotiated_sni(std::string_view sni) noexcept -> void {
             negotiated_sni_len_=static_cast<std::uint8_t>(std::min(sni.size(),negotiated_sni_buf_.size()));
             if (negotiated_sni_len_) std::copy_n(sni.data(),negotiated_sni_len_,negotiated_sni_buf_.data());
@@ -107,7 +110,15 @@ export namespace tls {
             return complete() && peer_certificate_ ? &*peer_certificate_ : nullptr;
         }
         [[nodiscard]] auto take_peer_certificate() noexcept -> std::optional<VerifiedPeerCertificate> {
-            return complete() ? std::exchange(peer_certificate_,std::nullopt) : std::nullopt;
+            if (!complete()) return std::nullopt;
+            auto cert=std::exchange(peer_certificate_,std::nullopt);
+            peer_cert_reservation_.reset();
+            return cert;
+        }
+        [[nodiscard]] auto take_fatal_alert() -> std::optional<crypto::Bytes> {
+            if (!fatal_alert_len_) return std::nullopt;
+            auto len=std::exchange(fatal_alert_len_,0);
+            return crypto::Bytes(fatal_alert_.begin(),fatal_alert_.begin()+len);
         }
         [[nodiscard]] auto ech_accepted() const noexcept -> bool { return ech_.accepted(); }
         [[nodiscard]] auto negotiated_sni() const noexcept -> std::string_view { return {negotiated_sni_buf_.data(),negotiated_sni_len_}; }
@@ -282,8 +293,10 @@ export namespace tls {
                 auto scratch=2*(certificate+8)+16384+flight_seal_scratch_charge+flight_key_scratch_charge+(8+*signature)+(required_alpn_.empty() ? 6 : 13+required_alpn_.size())+ech_ext_bytes+2*cert_req_bytes+52;
                 flight_scratch=memory::Budget::reserve(budget_,scratch);
                 if (!flight_scratch) return fail(ServerHandshakeIoError::budget_exceeded);
-                finished_decoder_reservation_=memory::Budget::reserve(budget_,ServerFlight::finished_decoder_charge);
-                if (!finished_decoder_reservation_) return fail(ServerHandshakeIoError::budget_exceeded);
+                if (!client_auth_.enabled()) {
+                    finished_decoder_reservation_=memory::Budget::reserve(budget_,ServerFlight::finished_decoder_charge);
+                    if (!finished_decoder_reservation_) return fail(ServerHandshakeIoError::budget_exceeded);
+                }
                 application_keys=memory::Budget::reserve(budget_,ApplicationRecords::key_charge);
                 if (!application_keys) return fail(ServerHandshakeIoError::budget_exceeded);
             }
@@ -291,7 +304,8 @@ export namespace tls {
             server_hello_[0]=22; server_hello_[1]=3; server_hello_[2]=3;
             server_hello_[3]=static_cast<std::uint8_t>(hello.size()>>8); server_hello_[4]=static_cast<std::uint8_t>(hello.size());
             std::ranges::copy(hello,server_hello_.begin()+5);
-            auto flight=ServerFlight::create_with_client_auth(std::move(*keys),*credential_,required_alpn_,retry_configs,client_auth_.enabled() ? &client_auth_ : nullptr,recovery...); if (!flight) return fail(flight.error()==ServerFlightError::crypto_error ? ServerHandshakeIoError::crypto_error : ServerHandshakeIoError::protocol_error);
+            auto flight=ServerFlight::create_with_client_auth_budget(std::move(*keys),*credential_,required_alpn_,retry_configs,client_auth_.enabled() ? &client_auth_ : nullptr,client_auth_.enabled() ? budget_ : std::shared_ptr<memory::Budget>{},recovery...);
+            if (!flight) return fail(flight.error()==ServerFlightError::budget_exceeded ? ServerHandshakeIoError::budget_exceeded : flight.error()==ServerFlightError::crypto_error ? ServerHandshakeIoError::crypto_error : ServerHandshakeIoError::protocol_error);
             handshake_keys_local.reset();
             if (application_keys && !flight->retain_application_key_reservation(std::move(*application_keys))) return fail(ServerHandshakeIoError::protocol_error);
             generated_hello_reservation.reset();
@@ -326,10 +340,17 @@ export namespace tls {
         }
         encrypted_seen_=true; auto result=flight_->client_finished(bytes,recovery...);
         record->record.reset(); finished_input_reservation_.reset();
-        if (!result) return fail(result.error()==ServerFlightError::crypto_error ? ServerHandshakeIoError::crypto_error :
-            (result.error()==ServerFlightError::invalid_certificate || result.error()==ServerFlightError::invalid_signature)
-                ? ServerHandshakeIoError::authentication_failed : ServerHandshakeIoError::protocol_error);
-        if (*result) { peer_certificate_=flight_->take_peer_certificate(); finished_decoder_reservation_.reset(); finished_keys_reservation_.reset(); state_=State::complete; }
+        if (!result) {
+            auto [alert_buf,alert_len]=flight_->take_alert_record();
+            auto err=result.error()==ServerFlightError::budget_exceeded ? ServerHandshakeIoError::budget_exceeded :
+                result.error()==ServerFlightError::crypto_error ? ServerHandshakeIoError::crypto_error :
+                (result.error()==ServerFlightError::invalid_certificate || result.error()==ServerFlightError::invalid_signature)
+                    ? ServerHandshakeIoError::authentication_failed : ServerHandshakeIoError::protocol_error;
+            auto failed=fail(err);
+            fatal_alert_=alert_buf; fatal_alert_len_=alert_len;
+            return failed;
+        }
+        if (*result) { peer_cert_reservation_=flight_->take_peer_certificate_reservation(); peer_certificate_=flight_->take_peer_certificate(); finished_decoder_reservation_.reset(); finished_keys_reservation_.reset(); state_=State::complete; }
         return ServerHandshakeIoFeed{consumed};
         } catch (...) { (void)fail(ServerHandshakeIoError::protocol_error); throw; }
         }

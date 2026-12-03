@@ -1,8 +1,9 @@
 export module tls.handshake;
+export import memory.budget;
 import std;
 
 export namespace tls {
-    enum class HandshakeError { invalid_type, message_too_large, input_too_large, truncated, invalid_state, too_many_messages };
+    enum class HandshakeError { invalid_type, message_too_large, input_too_large, truncated, invalid_state, too_many_messages, budget_exceeded };
     struct HandshakeMessage {
         std::uint8_t type = 0;
         std::vector<std::uint8_t> body;
@@ -13,14 +14,22 @@ export namespace tls {
     // It owns at most max_message_size + four bytes of incomplete input.
     // Moving transfers partial input and permanently invalidates the source.
     class HandshakeDecoder {
+        // Reservations are declared before pending_ so pending_ frees before budget release.
+        std::shared_ptr<memory::Budget> budget_;
+        std::optional<memory::Budget::Reservation> initial_reservation_;
+        std::optional<memory::Budget::Reservation> reassembly_reservation_;
+        std::vector<memory::Budget::Reservation> output_reservations_;
         std::vector<std::uint8_t> pending_;
+        std::size_t initial_capacity_ = 0;
         std::size_t expected_ = 0;
         std::size_t max_message_size_;
         bool failed_ = false;
-        explicit HandshakeDecoder(std::size_t max_message_size);
+        HandshakeDecoder(std::size_t max_message_size, std::shared_ptr<memory::Budget> budget,
+                         std::optional<memory::Budget::Reservation> initial_reservation, std::size_t initial_capacity);
         auto fail(HandshakeError error) -> std::expected<std::vector<HandshakeMessage>, HandshakeError>;
     public:
-        [[nodiscard]] static auto create(std::size_t max_message_size = 1u << 20)
+        [[nodiscard]] static auto create(std::size_t max_message_size = 1u << 20,
+                                         std::shared_ptr<memory::Budget> budget = {})
             -> std::expected<HandshakeDecoder, HandshakeError>;
         HandshakeDecoder(HandshakeDecoder&&) noexcept;
         auto operator=(HandshakeDecoder&&) noexcept -> HandshakeDecoder&;
@@ -33,6 +42,8 @@ export namespace tls {
         // A finite message limit rejects additional messages before allocating them.
         [[nodiscard]] auto feed(std::span<std::uint8_t const> input, std::size_t max_messages = std::numeric_limits<std::size_t>::max())
             -> std::expected<std::vector<HandshakeMessage>, HandshakeError>;
+        // Release decoded message body reservations after the caller destroys them.
+        auto release_output_budget() noexcept -> void { output_reservations_.clear(); }
         // End of the enclosing byte stream. A partial message permanently fails the decoder.
         [[nodiscard]] auto finish() -> std::expected<void, HandshakeError>;
         [[nodiscard]] auto failed() const noexcept -> bool { return failed_; }

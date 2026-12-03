@@ -157,7 +157,7 @@ namespace relay::snell_detail {
                     session.touched = Clock::now();
                     auto next = co_await profile.owner.next_request(session.client, *reader, Clock::now() + 300s);
                     if (!next || session.closed) { fail(); co_return; }
-                    if (profile.owner.credential().is_multi_user() && next->request.command != 0) {
+                    if (profile.owner.credential().is_multi_user()) {
                         if (!next->user_index) { fail(); co_return; }
                         if (initial_user && *initial_user != *next->user_index) { fail(); co_return; }
                         if (!initial_user) {

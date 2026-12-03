@@ -21,8 +21,8 @@ export namespace snell {
     // One cache is shared for a credential epoch across all workers. Failed
     // authentication never inserts salt; authenticated duplicate claims race
     // atomically and at most one can release request/early application data.
-    template<class Socket,std::size_t N,class Authenticate>
-    auto server_start(Socket& socket,View psk,ReplayCache<N>& cache,std::chrono::steady_clock::duration replay_window,Deadline deadline,Authenticate authenticate)
+    template<class Socket,std::size_t N,std::size_t PingN,class Authenticate>
+    auto server_start(Socket& socket,View psk,ReplayCache<N>& cache,ReplayCache<PingN>& ping_cache,std::chrono::steady_clock::duration replay_window,Deadline deadline,Authenticate authenticate)
       -> capy::task<std::expected<ServerStart,StartError>> {
         struct Guard {Socket& s;bool done=false;~Guard(){if(!done)s.cancel();}} guard{socket};
         auto read=[&](std::span<std::uint8_t> out)->capy::task<std::expected<void,StartError>> {
@@ -47,10 +47,21 @@ export namespace snell {
         auto parsed=parse_request(*plain);if(!parsed)co_return std::unexpected(StartError::request);
         struct EraseIdentity {Request& request;~EraseIdentity(){crypto::cleanse(request.client_id);}} erase_identity{parsed->request};
         if(!authenticate(parsed->request))co_return std::unexpected(StartError::unauthorized);
-        auto result=cache.publish(salt,std::chrono::steady_clock::now(),replay_window);
-        if(result==ReplayCache<N>::Result::replay)co_return std::unexpected(StartError::replay);
-        if(result!=ReplayCache<N>::Result::accepted)co_return std::unexpected(StartError::capacity);
+        if(parsed->request.command==0){
+            auto result=ping_cache.publish(salt,std::chrono::steady_clock::now(),replay_window);
+            if(result==ReplayCache<PingN>::Result::replay)co_return std::unexpected(StartError::replay);
+            if(result!=ReplayCache<PingN>::Result::accepted)co_return std::unexpected(StartError::capacity);
+        } else {
+            auto result=cache.publish(salt,std::chrono::steady_clock::now(),replay_window);
+            if(result==ReplayCache<N>::Result::replay)co_return std::unexpected(StartError::replay);
+            if(result!=ReplayCache<N>::Result::accepted)co_return std::unexpected(StartError::capacity);
+        }
         Bytes early(plain->begin()+parsed->consumed,plain->end());crypto::cleanse(parsed->request.client_id);parsed->request.client_id.clear();guard.done=true;
         co_return ServerStart(std::move(parsed->request),std::move(early),std::move(reader));
+    }
+    template<class Socket,std::size_t N,class Authenticate>
+    auto server_start(Socket& socket,View psk,ReplayCache<N>& cache,std::chrono::steady_clock::duration replay_window,Deadline deadline,Authenticate authenticate)
+      -> capy::task<std::expected<ServerStart,StartError>> {
+        co_return co_await server_start(socket,psk,cache,cache,replay_window,deadline,std::move(authenticate));
     }
 }

@@ -225,14 +225,12 @@ namespace relay {
                     if (!parsed) { fail(); co_return; }
                     struct EraseIdentity { snell::Request& req; ~EraseIdentity() { crypto::cleanse(req.client_id); } } erase_id{parsed->request};
                     if (profile.owner.is_multi_user()) {
-                        if (parsed->request.command != 0) {
-                            auto matched = profile.owner.authenticate(parsed->request);
-                            if (!matched) { fail(); co_return; }
-                            if (initial_user && *initial_user != matched->index) { fail(); co_return; }
-                            if (!initial_user) {
-                                initial_user = matched->index;
-                                if (!admit_user(session, profile, initial_user)) { fail(); co_return; }
-                            }
+                        auto matched = profile.owner.authenticate(parsed->request);
+                        if (!matched) { fail(); co_return; }
+                        if (initial_user && *initial_user != matched->index) { fail(); co_return; }
+                        if (!initial_user) {
+                            initial_user = matched->index;
+                            if (!admit_user(session, profile, initial_user)) { fail(); co_return; }
                         }
                     } else if (!profile.owner.accepts(parsed->request)) {
                         fail();

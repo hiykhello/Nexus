@@ -4,6 +4,7 @@ import snell.users;
 import snell.replay;
 import snell.packet;
 import snell.client_start;
+import snell.server_start;
 import snell.client_pool;
 import snell.v6_profile;
 import snell.v6_record;
@@ -87,13 +88,13 @@ namespace {
         snell::v6::ServerOwner<128> srv_owner(std::move(*srv_cred), 60s, std::make_shared<snell::ReplayCache<128>>());
         snell::v6::ClientOwner cli_owner(std::move(*cli_cred));
 
-        // 1. Ping/Pong (allowed without userkey).
+        // 1. Authenticated Ping/Pong (carries configured userkey).
         {
             auto [c_end, s_end] = make_pipe(64);
             bool srv_ok = false, cli_ok = false;
             auto s_task = [&]() -> capy::task<> {
                 auto st = co_await srv_owner.start(s_end, dl);
-                if (!st || st->request.command != 0) co_return;
+                if (!st || st->request.command != 0 || st->user_name != "bob") co_return;
                 if (!co_await srv_owner.reply_pong(s_end, dl)) co_return;
                 s_end.close_tx();
                 srv_ok = true;
@@ -366,6 +367,105 @@ namespace {
         co_return srv_ok && cli_ok && pool.drained();
     }
 
+    // A-M12: Multi-user pings require valid user authentication, and ping replay tracking is isolated
+    // from the main tunnel replay cache so pings cannot evict or exhaust tunnel replay capacity.
+    auto test_ping_auth_and_replay_isolation() -> capy::task<bool> {
+        auto dl = std::chrono::steady_clock::now() + 5s;
+        auto const psk = to_bytes("snell-v6-ping-iso-psk-0123456789");
+        auto const alice_key = to_bytes("alice-ping-key");
+        auto const wrong_key = to_bytes("mallory-ping-key");
+
+        auto sc = snell::v6::ServerCredential::create_multi(
+            psk, snell::v6::Mode::default_shaped, {{"alice", alice_key}});
+        auto cc_none = snell::v6::ClientCredential::create(psk, snell::v6::Mode::default_shaped);
+        auto cc_wrong = snell::v6::ClientCredential::create(psk, snell::v6::Mode::default_shaped, wrong_key);
+        auto cc_ok = snell::v6::ClientCredential::create(psk, snell::v6::Mode::default_shaped, alice_key);
+        if (!sc || !cc_none || !cc_wrong || !cc_ok) co_return false;
+
+        // Main tunnel replay capacity is tiny (4); ping replay cache is separate (256).
+        snell::v6::ServerOwner<4> srv_owner(std::move(*sc), 60s, std::make_shared<snell::ReplayCache<4>>());
+        snell::v6::ClientOwner cli_none(std::move(*cc_none)), cli_wrong(std::move(*cc_wrong)), cli_ok(std::move(*cc_ok));
+
+        // 1. Unauthenticated & wrong-user pings must be rejected with StartError::unauthorized.
+        for (auto const* bad_cli : {&cli_none, &cli_wrong}) {
+            auto [c_end, s_end] = make_pipe(64);
+            std::optional<snell::StartError> err;
+            auto s_task = [&]() -> capy::task<> {
+                auto st = co_await srv_owner.start(s_end, dl);
+                if (!st) err = st.error();
+            };
+            auto c_task = [&]() -> capy::task<> { (void)co_await bad_cli->ping(c_end, dl); };
+            co_await run_pair(s_task, c_task);
+            if (!err || *err != snell::StartError::unauthorized) co_return false;
+        }
+
+        // 2. Replayed authenticated ping rejected with StartError::replay.
+        {
+            std::array<std::uint8_t, snell::v6::salt_len> fixed_salt{};
+            fixed_salt.fill(0x7a);
+            for (int i = 0; i < 2; ++i) {
+                auto [c_end, s_end] = make_pipe(64);
+                bool ok_step = false;
+                auto s_task = [&]() -> capy::task<> {
+                    auto st = co_await srv_owner.start(s_end, dl);
+                    if (i == 0) {
+                        if (st && st->request.command == 0 && st->user_name == "alice") {
+                            (void)co_await srv_owner.reply_pong(s_end, dl);
+                            ok_step = true;
+                        }
+                    } else {
+                        ok_step = (!st && st.error() == snell::StartError::replay);
+                    }
+                    s_end.close_tx();
+                };
+                auto c_task = [&]() -> capy::task<> {
+                    (void)co_await cli_ok.start_with_salt(c_end, snell::Request{0, {}, {}, 0}, {}, fixed_salt, dl);
+                    c_end.close_tx();
+                };
+                co_await run_pair(s_task, c_task);
+                if (!ok_step) co_return false;
+            }
+        }
+
+        // 3. Exhausting ping replay cache (remaining 255 slots + 1 overflow -> StartError::capacity)
+        // must leave all 4 slots of the main tunnel replay cache completely intact!
+        for (int i = 0; i < 256; ++i) {
+            auto [c_end, s_end] = make_pipe(64);
+            bool ok_step = false;
+            auto s_task = [&]() -> capy::task<> {
+                auto st = co_await srv_owner.start(s_end, dl);
+                if (i < 255) {
+                    if (st && st->request.command == 0) {
+                        (void)co_await srv_owner.reply_pong(s_end, dl);
+                        ok_step = true;
+                    }
+                } else {
+                    ok_step = (!st && st.error() == snell::StartError::capacity);
+                }
+                s_end.close_tx();
+            };
+            auto c_task = [&]() -> capy::task<> { (void)co_await cli_ok.ping(c_end, dl); c_end.close_tx(); };
+            co_await run_pair(s_task, c_task);
+            if (!ok_step) co_return false;
+        }
+        for (int i = 0; i < 4; ++i) {
+            auto [c_end, s_end] = make_pipe(64);
+            bool ok_step = false;
+            auto s_task = [&]() -> capy::task<> {
+                auto st = co_await srv_owner.start(s_end, dl);
+                if (st && st->request.command == 5 && st->user_name == "alice") ok_step = true;
+                s_end.close_tx();
+            };
+            auto c_task = [&]() -> capy::task<> {
+                (void)co_await cli_ok.start(c_end, snell::Request{5, {}, "ok.example", 443}, {}, dl);
+                c_end.close_tx();
+            };
+            co_await run_pair(s_task, c_task);
+            if (!ok_step) co_return false;
+        }
+        co_return true;
+    }
+
     auto run_all(io::io_context& ctx, bool& ok) -> capy::task<> {
         ok = false;
         for (auto mode : {snell::v6::Mode::default_shaped, snell::v6::Mode::unshaped, snell::v6::Mode::unsafe_raw}) {
@@ -373,6 +473,7 @@ namespace {
             if (!co_await test_udp_mode(mode)) co_return;
         }
         if (!co_await test_pool_integration(ctx)) co_return;
+        if (!co_await test_ping_auth_and_replay_isolation()) co_return;
         ok = true;
     }
 }
