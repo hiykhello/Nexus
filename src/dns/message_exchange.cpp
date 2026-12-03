@@ -137,8 +137,7 @@ namespace dns {
         if(canceled_)co_return std::unexpected(Error::canceled);
         if(Clock::now()>=until)co_return std::unexpected(Error::timeout);
         if(cache_ && !disabled) {
-            auto cache_scope=independent_cache_ ? static_cast<std::uint32_t>(step_.rule+1) : 0u;
-            MessageCache::View view(server,endpoint,tcp,snapshot,policy_view_,cache_scope);
+            MessageCache::View view(server,endpoint,tcp,snapshot,policy_view_,0u);
             auto now=Clock::now();
             if (auto cached=cache_->lookup(view,query,now)) co_return std::move(*cached);
             if (cache_->optimistic()) {

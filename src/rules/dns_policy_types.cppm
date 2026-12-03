@@ -60,6 +60,8 @@ export namespace policy {
         std::optional<rules::MacAddress> wifi_bssid{};
         std::span<rules::ProgramAddress const> default_interface_addresses{};
         std::span<rules::NetworkInterfaceAddress const> network_interface_addresses{};
+        std::optional<std::span<rules::DnsServerAddress const>> dns_server_addresses{};
+        std::optional<std::span<rules::DnsSearchDomain const>> dns_search_domains{};
         std::optional<std::uint32_t> source_uid{};
         std::optional<std::uint32_t> source_gid{};
         std::optional<std::string_view> source_user{};

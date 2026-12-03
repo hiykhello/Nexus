@@ -106,7 +106,8 @@ export namespace config::desugar_detail {
                kw == "network-interface-address" || kw == "source-uid" || kw == "source-gid" ||
                kw == "source-user" || kw == "process-name" || kw == "process-path" ||
                kw == "process-path-regex" || kw == "package-name" || kw == "package-name-regex" ||
-               kw == "route-mode" || kw == "client";
+               kw == "route-mode" || kw == "client" ||
+               kw == "dns-server-address" || kw == "dns-search-domain";
     }
 
     inline auto desugar_dns_predicate_child(Node& node) -> std::expected<void, std::string> {
@@ -262,8 +263,9 @@ export namespace config::desugar_detail {
         bool default_seen = false;
         std::vector<Node> children;
         children.reserve(dns.children.size());
-        constexpr std::array<std::string_view, 10> server_types{
-            "local", "hosts", "udp", "tcp", "tls", "https", "quic", "https3", "dhcp", "mdns"
+        constexpr std::array<std::string_view, 13> server_types{
+            "local", "hosts", "udp", "tcp", "tls", "https", "quic", "https3", "dhcp", "mdns",
+            "tailscale", "openvpn", "openconnect"
         };
         for (auto& child : dns.children) {
             if (child.name == "servers") {

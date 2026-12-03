@@ -30,10 +30,12 @@ export namespace rules {
             port, source_port, source_uid, source_gid, source_user, package_name,
             network, network_type, network_is_expensive, network_is_constrained,
             wifi_ssid, wifi_bssid, default_interface_ip, network_interface_ip,
+            dns_server_address, dns_search_domain,
             query_type, protocol, client, tls_ech, dscp, source_mac, gateway_mac, route_mode,
             all, any, negate
         };
         struct IpPredicate { std::array<std::uint8_t, 16> address; unsigned prefix, family; };
+        struct DnsServerAddrEntry { std::string server; IpPredicate ip; };
         struct NetworkInterfaceIp { std::array<std::uint8_t, 16> address; std::uint8_t prefix, family; NetworkType type; };
         struct PortPredicate { std::uint16_t first, last; };
         struct ChildRange { std::uint32_t first, count, any_index = std::numeric_limits<std::uint32_t>::max(); };
@@ -52,6 +54,7 @@ export namespace rules {
                 std::uint16_t query_type;
                 std::uint32_t source_uid;
                 std::uint32_t regex;
+                std::uint32_t dns_server_addr;
                 bool offered;
                 std::uint64_t dscp_mask;
                 MacAddress mac;
@@ -87,13 +90,14 @@ export namespace rules {
                 kind == Kind::wildcard || kind == Kind::inbound || kind == Kind::auth_user ||
                 kind == Kind::process_name || kind == Kind::process_path || kind == Kind::source_interface ||
                 kind == Kind::wifi_ssid || kind == Kind::source_user || kind == Kind::package_name ||
-                kind == Kind::client;
+                kind == Kind::client || kind == Kind::dns_search_domain;
         }
         bool uses_source_uid_ = false, uses_process_ = false;
         std::vector<Entry> entries_;
         std::string text_arena_;
         std::vector<std::pair<std::uint32_t, std::uint32_t>> text_spans_;
         std::vector<BoundedRegex> regexes_;
+        std::vector<DnsServerAddrEntry> dns_server_addrs_;
         std::vector<std::uint32_t> children_;
         std::vector<std::size_t> roots_;
         std::vector<IndexedDomain> domains_, suffixes_;

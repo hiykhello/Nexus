@@ -152,18 +152,18 @@ namespace config {
         auto strip_reload_base(auto& doc) -> void {
             std::erase_if(doc, [](auto const& node) { return node.name == "log"; });
             auto strip_outbound = [](Node& outbound) {
-                if (outbound.name != "outbound") return;
+                if (outbound.name != "outbound" && outbound.name != "endpoint") return;
                 std::erase_if(outbound.properties, [](auto const& kv) { return kv.first == "display-name"; });
                 auto type = text_property(outbound, "type");
-                bool is_sel = type && *type == "selector";
+                bool is_sel = outbound.name == "outbound" && type && *type == "selector";
                 std::erase_if(outbound.children, [is_sel](auto const& field) {
                     return field.name == "display-name" || (is_sel && field.name == "selected");
                 });
             };
             for (auto& node : doc) {
-                if (node.name == "outbounds")
+                if (node.name == "outbounds" || node.name == "endpoints")
                     for (auto& child : node.children) strip_outbound(child);
-                else if (node.name == "outbound")
+                else if (node.name == "outbound" || node.name == "endpoint")
                     strip_outbound(node);
             }
         }

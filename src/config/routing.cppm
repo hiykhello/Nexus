@@ -32,7 +32,7 @@ export namespace config::routing_detail {
         bool udp_adaptive_timeout = false;
         std::optional<std::string> override_address{};
         std::uint16_t override_port = 0;
-        std::uint32_t tls_fragment_fallback_delay_ms = 0;
+        std::uint32_t tls_fragment_fallback_delay_ms = 0, fallback_delay_ms = 0;
         OrderedTcpActionExtra extra{};
     };
     struct PendingOrderedTcp { std::uint32_t timeout; bool skip; bool udp; std::vector<PendingOrderedTcpRule> rules; };
@@ -65,8 +65,10 @@ export namespace config::routing_detail {
         add_detour(config.vless_outbounds); add_detour(config.shadowsocks_outbounds); add_detour(config.trojan_outbounds);
         add_conn_detour(config.anytls_outbounds); add_conn_detour(config.hysteria2_outbounds); add_detour(config.snell_outbounds);
         add_conn_detour(config.shadowtls_outbounds); add_detour(config.tuic_outbounds); add_detour(config.masque_outbounds);
-        add_detour(config.wireguard_outbounds); add_detour(config.ssh_outbounds); add_detour(config.naive_outbounds);
-        add_detour(config.openvpn_outbounds); add_detour(config.openconnect_outbounds); add_detour(config.tcp_proxy_outbounds);
+        add_detour(config.ssh_outbounds); add_detour(config.naive_outbounds); add_detour(config.tcp_proxy_outbounds);
+        for (auto const& ep : config.endpoints) std::visit([&](auto const& c) {
+            if constexpr (requires { c.detour; }) if (c.detour) refs.insert(*c.detour);
+        }, ep.config);
         return refs;
     }
 
@@ -76,7 +78,7 @@ export namespace config::routing_detail {
                 return inbound.type != Inbound::socks5 && inbound.type != Inbound::mixed && inbound.type != Inbound::http &&
                     inbound.type != Inbound::naive && inbound.type != Inbound::redirect &&
                     inbound.type != Inbound::tproxy &&
-                    !(inbound.tun && !inbound.tun->connect_ip_outbound && !inbound.tun->endpoint_independent_nat);
+                    !(inbound.tun && inbound.tun->udp_mapping != UdpNatBehavior::endpoint_independent);
             })) return error("fake-ip requires SOCKS5, Mixed, HTTP, REDIRECT, TPROXY or routed TUN with endpoint-dependent UDP");
         } else if (route.ordered_tcp && std::ranges::any_of(route.ordered_tcp->rules, [](auto const& rule) {
             return rule.domain == OrderedTcpDomain::fakeip;
@@ -229,6 +231,7 @@ export namespace config::routing_detail {
                     auto ov_port = ov_port_val ? integer(*ov_port_val) : std::nullopt;
                     auto fdelay_val = property(item, "tls-fragment-fallback-delay-ms");
                     auto fdelay = fdelay_val ? integer(*fdelay_val) : std::nullopt;
+                    auto fb_delay_val = property(item, "fallback-delay");
                     auto strat_val = property(item, "strategy");
                     auto srv_val = property(item, "server");
                     auto dcache_val = property(item, "disable-cache");
@@ -242,7 +245,7 @@ export namespace config::routing_detail {
                     auto expected_props = property_action + bool(set) + bool(outbound) + bool(source) + bool(ip_source_value) +
                         bool(timeout_value) + bool(route_only_value) + bool(method_prop) + bool(no_drop_val) + bool(frag_val) +
                         bool(fmin_val) + bool(fmax_val) + bool(prefix_prop) + bool(udp_to_val) + bool(udp_ad_val) +
-                        bool(ov_addr) + bool(ov_port_val) + bool(fdelay_val) +
+                        bool(ov_addr) + bool(ov_port_val) + bool(fdelay_val) + bool(fb_delay_val) +
                         bool(strat_val) + bool(srv_val) + bool(dcache_val) + bool(rttl_val) + bool(csub_val) +
                         bool(sniffer_val) + bool(ovdest_val) + bool(sniffto_val) + bool(udpunmap_val);
                     if (item.name != "-" || item.tag || !item.arguments.empty() ||
@@ -309,8 +312,15 @@ export namespace config::routing_detail {
                         if (!parsed_len) return error("tcp-prefix requires valid hex bytes up to 64 bytes");
                         tcp_prefix_len = static_cast<std::uint8_t>(*parsed_len);
                     }
+                    std::uint32_t fb_delay_ms = 0;
+                    if (fb_delay_val) {
+                        auto s = string(*fb_delay_val);
+                        auto parsed_ms = s ? parse_duration_ms(*s) : std::nullopt;
+                        if (!parsed_ms || *parsed_ms > 60000) return error("fallback-delay must be a duration string <= 60s");
+                        fb_delay_ms = *parsed_ms;
+                    }
                     bool has_evasion = tls_frag || tcp_prefix_len > 0;
-                    bool has_override = bool(ov_addr) || bool(ov_port_val);
+                    bool has_override = bool(ov_addr) || bool(ov_port_val) || fb_delay_ms > 0;
                     bool udp_adaptive = udp_ad_flag && *udp_ad_flag;
                     if (udp_to_val && (!udp_to || *udp_to < 1000 || *udp_to > 3600000))
                         return error("udp-timeout-ms must be 1000..3600000");
@@ -407,7 +417,7 @@ export namespace config::routing_detail {
                         std::move(*normalized), reject_method, no_drop_flag && *no_drop_flag, tls_frag, frag_min, frag_max,
                         tcp_prefix, tcp_prefix_len, static_cast<std::uint32_t>(udp_to.value_or(0)), udp_adaptive,
                         ov_addr ? std::optional(*ov_addr) : std::nullopt, static_cast<std::uint16_t>(ov_port.value_or(0)),
-                        static_cast<std::uint32_t>(fdelay.value_or(0)), std::move(extra)});
+                        static_cast<std::uint32_t>(fdelay.value_or(0)), fb_delay_ms, std::move(extra)});
                 }
                 route.ordered_tcp = std::move(program);
             } else if (child.name == "final") {

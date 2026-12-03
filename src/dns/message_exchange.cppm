@@ -38,7 +38,7 @@ export namespace dns {
         std::optional<detail::MessageQuery> active_;
         std::optional<detail::AddressResolver> bootstrap_;
         MessageCache::QueryFlight* flight_=nullptr;
-        bool started_=false,canceled_=false,local_synthetic_=false,independent_cache_=false,stale_cache_=false;
+        bool started_=false,canceled_=false,local_synthetic_=false,stale_cache_=false;
         // A refresh owns its cache generation and transport. Retiring the
         // listener cancels that generation before the executor is drained.
         static auto refresh(corosio::io_context& context,std::shared_ptr<MessageCache> cache,MessageCache::Ticket ticket,
@@ -63,14 +63,14 @@ export namespace dns {
     public:
         MessageExchange(corosio::io_context& context,std::span<MessageUpstream const> upstreams,
             MessageCache* cache,QueryMessage const& query,ResponseStep step,Clock::time_point until,
-            InputBudget* override_budget=nullptr,std::uint64_t policy_view=0,bool independent_cache=false)
+            InputBudget* override_budget=nullptr,std::uint64_t policy_view=0)
             :context_(context),upstreams_(upstreams),cache_(cache),query_(query),
              override_budget_(override_budget ? *override_budget : default_message_override_budget()),
-             step_(step),until_(until),policy_view_(policy_view),independent_cache_(independent_cache) {}
+             step_(step),until_(until),policy_view_(policy_view) {}
         MessageExchange(corosio::io_context&,std::span<MessageUpstream const>,MessageCache*,QueryMessage&&,
-            ResponseStep,Clock::time_point,InputBudget* =nullptr,std::uint64_t=0,bool=false)=delete;
+            ResponseStep,Clock::time_point,InputBudget* =nullptr,std::uint64_t=0)=delete;
         MessageExchange(corosio::io_context&,std::span<MessageUpstream const>,MessageCache*,QueryMessage const&&,
-            ResponseStep,Clock::time_point,InputBudget* =nullptr,std::uint64_t=0,bool=false)=delete;
+            ResponseStep,Clock::time_point,InputBudget* =nullptr,std::uint64_t=0)=delete;
         MessageExchange(MessageExchange const&)=delete;
         auto operator=(MessageExchange const&) -> MessageExchange& = delete;
         auto cancel() noexcept -> void {
@@ -112,12 +112,12 @@ export namespace dns {
     public:
         EvaluatedMessageExchange(corosio::io_context& context,std::span<MessageUpstream const> upstreams,
             MessageCache* cache,QueryMessage const& query,ResponseStep step,std::chrono::steady_clock::time_point until,
-            InputBudget* override_budget=nullptr,std::uint64_t policy_view=0,bool independent_cache=false)
-            :exchange_(context,upstreams,cache,query,step,until,override_budget,policy_view,independent_cache) {}
+            InputBudget* override_budget=nullptr,std::uint64_t policy_view=0)
+            :exchange_(context,upstreams,cache,query,step,until,override_budget,policy_view) {}
         EvaluatedMessageExchange(corosio::io_context&,std::span<MessageUpstream const>,MessageCache*,QueryMessage&&,
-            ResponseStep,std::chrono::steady_clock::time_point,InputBudget* =nullptr,std::uint64_t=0,bool=false)=delete;
+            ResponseStep,std::chrono::steady_clock::time_point,InputBudget* =nullptr,std::uint64_t=0)=delete;
         EvaluatedMessageExchange(corosio::io_context&,std::span<MessageUpstream const>,MessageCache*,QueryMessage const&&,
-            ResponseStep,std::chrono::steady_clock::time_point,InputBudget* =nullptr,std::uint64_t=0,bool=false)=delete;
+            ResponseStep,std::chrono::steady_clock::time_point,InputBudget* =nullptr,std::uint64_t=0)=delete;
         EvaluatedMessageExchange(EvaluatedMessageExchange const&)=delete;
         auto operator=(EvaluatedMessageExchange const&) -> EvaluatedMessageExchange& = delete;
         auto cancel() noexcept -> void {exchange_.cancel();}

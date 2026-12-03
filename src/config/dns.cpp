@@ -77,7 +77,7 @@ namespace config {
         std::vector<std::pair<std::size_t,std::pair<std::string,bool>>> rule_references;
         std::vector<std::pair<std::size_t,std::string>> dependencies;
         std::optional<std::string> final, fakeip_server;
-        bool strategy_seen=false, cache_seen=false, independent_cache_seen=false, edns_seen=false, reverse_seen=false, flush_seen=false;
+        bool strategy_seen=false, cache_seen=false, edns_seen=false, reverse_seen=false, flush_seen=false;
         std::vector<Node const*> children;
         std::vector<std::pair<std::string,std::string>> views;
         bool servers_seen=false; for (auto const& child : node.children) {
@@ -114,7 +114,8 @@ namespace config {
             } else if (child.name=="server") {
                 auto name=argument(child);
                 auto type=text_property(child,"type");
-                if (!name || !valid_name(*name) || !type || (!child.children.empty() && *type!="hosts") || result.servers.size()>=64 ||
+                bool allows_children = *type=="hosts" || *type=="tailscale" || *type=="openvpn" || *type=="openconnect";
+                if (!name || !valid_name(*name) || !type || (!child.children.empty() && !allows_children) || result.servers.size()>=64 ||
                     std::ranges::any_of(result.servers,[&](auto const& server) { return server.name==*name; }))
                     return error("invalid or duplicate DNS server name");
                 std::optional<DnsUpstream> upstream;
@@ -170,6 +171,40 @@ namespace config {
                         return error("invalid DNS dhcp/mdns server properties");
                     server_entry.kind = (*type=="dhcp") ? DnsServerKind::dhcp : DnsServerKind::mdns;
                     if (iface) server_entry.interface_name = *iface;
+                } else if (*type=="tailscale" || *type=="openvpn" || *type=="openconnect") {
+                    server_entry.kind = *type=="tailscale" ? DnsServerKind::tailscale :
+                                        *type=="openvpn" ? DnsServerKind::openvpn : DnsServerKind::openconnect;
+                    bool ep_s=false, def_s=false, sd_s=false;
+                    std::size_t exp=1u;
+                    if (auto ep=text_property(child,"endpoint")) {
+                        if (!valid_name(*ep)) return error("invalid DNS endpoint tag");
+                        server_entry.endpoint_tag=*ep; ep_s=true; ++exp;
+                    }
+                    if (auto p=property(child,"accept-default-resolvers")) {
+                        if (p->tag || !std::holds_alternative<bool>(p->data)) return error("invalid accept-default-resolvers");
+                        server_entry.accept_default_resolvers=std::get<bool>(p->data); def_s=true; ++exp;
+                    }
+                    if (auto p=property(child,"accept-search-domain")) {
+                        if (p->tag || !std::holds_alternative<bool>(p->data)) return error("invalid accept-search-domain");
+                        server_entry.accept_search_domain=std::get<bool>(p->data); sd_s=true; ++exp;
+                    }
+                    if (child.properties.size()!=exp) return error("invalid DNS endpoint server properties");
+                    for (auto const& sub : child.children) {
+                        if (sub.name=="endpoint") {
+                            auto v=scalar(sub);
+                            if (ep_s || !v || !valid_name(*v)) return error("invalid or duplicate DNS endpoint tag");
+                            server_entry.endpoint_tag=*v; ep_s=true;
+                        } else if (sub.name=="accept-default-resolvers") {
+                            auto v=boolean(sub);
+                            if (def_s || !v) return error("invalid or duplicate accept-default-resolvers");
+                            server_entry.accept_default_resolvers=*v; def_s=true;
+                        } else if (sub.name=="accept-search-domain") {
+                            auto v=boolean(sub);
+                            if (sd_s || !v) return error("invalid or duplicate accept-search-domain");
+                            server_entry.accept_search_domain=*v; sd_s=true;
+                        } else return error("unsupported DNS endpoint server field: "+sub.name);
+                    }
+                    if (!ep_s) return error("DNS "+*type+" server requires endpoint");
                 } else if (*type=="udp" || *type=="tcp" || *type=="tls" || *type=="https" || *type=="quic" || *type=="https3") {
                     auto https3=*type=="https3";
                     auto https=*type=="https" || https3;
@@ -272,12 +307,6 @@ namespace config {
                     return error("disable-cache requires one boolean");
                 result.disable_cache=std::get<bool>(child.arguments[0].data);
                 cache_seen=true;
-            } else if (child.name=="independent-cache") {
-                if (independent_cache_seen || child.tag || !child.properties.empty() || !child.children.empty() ||
-                    child.arguments.size()!=1 || child.arguments[0].tag || !std::holds_alternative<bool>(child.arguments[0].data))
-                    return error("independent-cache requires one boolean");
-                result.independent_cache=std::get<bool>(child.arguments[0].data);
-                independent_cache_seen=true;
             } else if (child.name=="edns") {
                 if (edns_seen || child.tag || !child.properties.empty() || !child.children.empty() ||
                     child.arguments.size()!=1 || child.arguments[0].tag || !std::holds_alternative<bool>(child.arguments[0].data))

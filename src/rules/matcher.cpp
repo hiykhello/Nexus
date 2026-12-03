@@ -30,7 +30,7 @@ namespace rules {
     Matcher::Matcher(Matcher const& other)
         : uses_source_uid_(other.uses_source_uid_), uses_process_(other.uses_process_),
           entries_(other.entries_), text_arena_(other.text_arena_), text_spans_(other.text_spans_),
-          regexes_(other.regexes_), children_(other.children_), roots_(other.roots_),
+          regexes_(other.regexes_), dns_server_addrs_(other.dns_server_addrs_), children_(other.children_), roots_(other.roots_),
           domains_(other.domains_), suffixes_(other.suffixes_), ipv4_(other.ipv4_), ipv6_(other.ipv6_),
           any_indexes_(other.any_indexes_), unindexed_(other.unindexed_),
           ip_roots_(other.ip_roots_), domain_roots_(other.domain_roots_), mmap_(other.mmap_) {
@@ -40,7 +40,7 @@ namespace rules {
         : uses_source_uid_(other.uses_source_uid_), uses_process_(other.uses_process_),
           entries_(std::move(other.entries_)), text_arena_(std::move(other.text_arena_)),
           text_spans_(std::move(other.text_spans_)), regexes_(std::move(other.regexes_)),
-          children_(std::move(other.children_)), roots_(std::move(other.roots_)),
+          dns_server_addrs_(std::move(other.dns_server_addrs_)), children_(std::move(other.children_)), roots_(std::move(other.roots_)),
           domains_(std::move(other.domains_)), suffixes_(std::move(other.suffixes_)),
           ipv4_(std::move(other.ipv4_)), ipv6_(std::move(other.ipv6_)),
           any_indexes_(std::move(other.any_indexes_)), unindexed_(std::move(other.unindexed_)),
@@ -60,6 +60,7 @@ namespace rules {
             text_arena_ = std::move(other.text_arena_);
             text_spans_ = std::move(other.text_spans_);
             regexes_ = std::move(other.regexes_);
+            dns_server_addrs_ = std::move(other.dns_server_addrs_);
             children_ = std::move(other.children_);
             roots_ = std::move(other.roots_);
             domains_ = std::move(other.domains_);
@@ -98,6 +99,7 @@ namespace rules {
         if (type == "source-user") return Kind::source_user;
         if (type == "package-name") return Kind::package_name;
         if (type == "client") return Kind::client;
+        if (type == "dns-search-domain") return Kind::dns_search_domain;
         return {};
     }
 
@@ -165,6 +167,13 @@ namespace rules {
             } else if (rule.type == "network-interface-address") {
                 entry.kind = Kind::network_interface_ip;
                 entry.net_if_ip = parse_net_if_cidr(rule.value);
+            } else if (rule.type == "dns-server-address") {
+                entry.kind = Kind::dns_server_address;
+                auto eq = rule.value.find('=');
+                std::string srv = eq == std::string::npos ? std::string{} : rule.value.substr(0, eq);
+                auto cidr = eq == std::string::npos ? std::string_view(rule.value) : std::string_view(rule.value).substr(eq + 1);
+                entry.dns_server_addr = static_cast<std::uint32_t>(result.dns_server_addrs_.size());
+                result.dns_server_addrs_.push_back({std::move(srv), parse_cidr_entry(cidr)});
             } else if (rule.type == "ip-version") {
                 entry.kind = Kind::ip_version;
                 entry.ip_version = rule.value == "4" ? 4 : 6;

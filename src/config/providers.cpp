@@ -29,11 +29,10 @@ namespace config {
     auto parse_shadowtls_outbound(kdl::Node const&) -> std::expected<ShadowTlsOutbound, std::string>;
     auto parse_tuic_outbound(kdl::Node const&) -> std::expected<TuicOutbound, std::string>;
     auto parse_masque_outbound(kdl::Node const&) -> std::expected<MasqueOutbound, std::string>;
-    auto parse_wireguard_outbound(kdl::Node const&) -> std::expected<WireGuardOutbound, std::string>;
     auto parse_ssh_outbound(kdl::Node const&) -> std::expected<SshOutbound, std::string>;
     auto parse_naive_outbound(kdl::Node const&) -> std::expected<NaiveOutbound, std::string>;
-    auto parse_openvpn_outbound(kdl::Node const&) -> std::expected<OpenVpnOutbound, std::string>;
-    auto parse_openconnect_outbound(kdl::Node const&) -> std::expected<OpenConnectOutbound, std::string>;
+    auto parse_endpoint_node(kdl::Node const&) -> std::expected<NamedEndpoint, std::string>;
+    auto parse_certificate_providers_node(kdl::Node const&, std::vector<CertificateProviderConfig>&) -> std::expected<void, std::string>;
 
     namespace {
         auto parse_provider_format(std::string_view s) -> std::optional<provider::ProviderFormat> {
@@ -173,11 +172,13 @@ namespace config {
     }
 
     auto is_extra_top_level(std::string_view name) noexcept -> bool {
-        return name == "services" || name == "proxy-providers";
+        return name == "services" || name == "proxy-providers" || name == "certificate-providers";
     }
 
     auto parse_extra_top_level(Node const& node, Config& result) -> std::expected<void, std::string> {
         if (node.name == "services") return parse_services_node(node, result.services);
+        if (node.name == "certificate-providers")
+            return parse_certificate_providers_node(node, result.certificate_providers);
         if (node.tag || !node.arguments.empty() || !node.properties.empty())
             return error("proxy-providers accepts only child provider nodes");
         for (auto const& c : node.children) {
@@ -289,29 +290,16 @@ namespace config {
             } else if (*t == "masque" && out.masque_outbounds.size() < max_tunnel_outbounds) {
                 auto p = parse_masque_outbound(ob); if (!p) return std::unexpected(p.error());
                 out.masque_outbounds.push_back({*n, std::move(*p)});
-            } else if (*t == "wireguard" && out.wireguard_outbounds.size() < max_tunnel_outbounds) {
-                auto p = parse_wireguard_outbound(ob); if (!p) return std::unexpected(p.error());
-                out.wireguard_outbounds.push_back({*n, std::move(*p)});
             } else if (*t == "ssh" && out.ssh_outbounds.size() < max_tunnel_outbounds) {
                 auto p = parse_ssh_outbound(ob); if (!p) return std::unexpected(p.error());
                 out.ssh_outbounds.push_back({*n, std::move(*p)});
             } else if (*t == "naive" && out.naive_outbounds.size() < max_tunnel_outbounds) {
                 auto p = parse_naive_outbound(ob); if (!p) return std::unexpected(p.error());
                 out.naive_outbounds.push_back({*n, std::move(*p)});
-            } else if (*t == "openvpn" && out.openvpn_outbounds.size() < max_tunnel_outbounds) {
-                auto p = parse_openvpn_outbound(ob); if (!p) return std::unexpected(p.error());
-                out.openvpn_outbounds.push_back({*n, std::move(*p)});
-            } else if (*t == "openconnect" && out.openconnect_outbounds.size() < max_tunnel_outbounds) {
-                auto p = parse_openconnect_outbound(ob); if (!p) return std::unexpected(p.error());
-                out.openconnect_outbounds.push_back({*n, std::move(*p)});
-            } else if (*t == "tailscale" && out.tailscale_outbounds.empty() && ob.children.size() == 1 &&
-                       ob.children[0].name == "endpoint-file") {
-                if (auto f = scalar(ob.children[0]); f && absolute_path(*f))
-                    out.tailscale_outbounds.push_back({*n, std::move(*f)});
             }
             return {};
         };
-        std::vector<Node const*> outbound_blocks;
+        std::vector<Node const*> outbound_blocks, endpoint_blocks;
         for (auto const& node : *doc) {
             if (node.name == "proxy-providers") {
                 if (auto ok = parse_extra_top_level(node, out); !ok) return std::unexpected(ok.error());
@@ -337,6 +325,8 @@ namespace config {
                 out.certificate = std::move(*cert);
             } else if (node.name == "outbounds") {
                 outbound_blocks.push_back(&node);
+            } else if (node.name == "endpoints") {
+                endpoint_blocks.push_back(&node);
             } else if (node.name == "routing") {
                 for (auto const& child : node.children) {
                     if (child.name == "default-http-client") {
@@ -357,6 +347,14 @@ namespace config {
         for (auto const* block_node : outbound_blocks)
             for (auto const& c : block_node->children)
                 if (auto ok = parse_manifest_outbound(c, parse_physical); !ok) return std::unexpected(ok.error());
+        if (parse_physical) {
+            for (auto const* block_node : endpoint_blocks)
+                for (auto const& c : block_node->children) {
+                    auto ep = parse_endpoint_node(c);
+                    if (!ep) return std::unexpected(ep.error());
+                    out.endpoints.push_back(std::move(*ep));
+                }
+        }
         out.direct_outbound_name = direct.value_or("direct");
         out.block_outbound_name = block;
         if (auto ok = apply_state_options(out); !ok) return std::unexpected(ok.error());

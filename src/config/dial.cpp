@@ -340,12 +340,23 @@ namespace config {
         inherit_outbound(config.shadowtls_outbounds);
         inherit_outbound(config.tuic_outbounds);
         inherit_outbound(config.masque_outbounds);
-        inherit_outbound(config.wireguard_outbounds);
         inherit_outbound(config.ssh_outbounds);
         inherit_outbound(config.naive_outbounds);
-        inherit_outbound(config.openvpn_outbounds);
-        inherit_outbound(config.openconnect_outbounds);
         inherit_outbound(config.tcp_proxy_outbounds);
+        for (auto& ep : config.endpoints) {
+            std::visit([&](auto& ob) {
+                if constexpr (requires { ob.detour; ob.tcp_options; ob.bootstrap_resolver; ob.bootstrap_index; }) {
+                    if (!ob.detour) inherit_binding(ob.tcp_options.binding, false);
+                    if constexpr (requires { ob.host; }) {
+                        if (d.default_domain_resolver && d.default_domain_resolver_index && !ob.bootstrap_resolver &&
+                            dns_hostname(ob.host) && !platform::parse_ip_address(ob.host)) {
+                            ob.bootstrap_resolver = *d.default_domain_resolver;
+                            ob.bootstrap_index = *d.default_domain_resolver_index;
+                        }
+                    }
+                }
+            }, ep.config);
+        }
         return {};
     }
 }

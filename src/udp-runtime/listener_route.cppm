@@ -155,15 +155,11 @@ export namespace shadowsocks::detail {
                     cache_policy.emplace();
                     (*cache_policy)[types[0] == 1 ? 0 : 1] = selected.disable_cache;
                     if (count == 2) (*cache_policy)[types[1] == 1 ? 0 : 1] = second.disable_cache;
-                    auto scope0 = owner.dns_routing_->independent_cache && selected.rule
-                        ? static_cast<std::uint32_t>(*selected.rule + 1) : 0u;
-                    auto scope1 = owner.dns_routing_->independent_cache && second.rule
-                        ? static_cast<std::uint32_t>(*second.rule + 1) : 0u;
                     plan = owner.dns_plan(selected.server);
-                    plan.rule_scope = scope0;
-                    if (count == 2 && (second.server != selected.server || scope1 != scope0)) {
+                    plan.rule_scope = 0u;
+                    if (count == 2 && second.server != selected.server) {
                         alternate = owner.dns_plan(second.server);
-                        alternate->rule_scope = scope1;
+                        alternate->rule_scope = 0u;
                     }
 #ifdef NEXUS_DNS_RESPONSE
                 }

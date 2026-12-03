@@ -147,7 +147,8 @@ namespace provider {
              p.protocol == ProxyProtocol::wireguard) && !p.certificate_sha256.empty())
             return std::unexpected("certificate-sha256 is not supported for " + std::string(proto_str) + " on " + p.tag);
         std::ostringstream os;
-        os << "  outbound " << kdl_escape(p.tag) << " type=" << kdl_escape(proto_str) << " {\n";
+        bool is_ep = (p.protocol == ProxyProtocol::wireguard);
+        os << (is_ep ? "  endpoint " : "  outbound ") << kdl_escape(p.tag) << " type=" << kdl_escape(proto_str) << " {\n";
         if (!p.display_name.empty() && p.display_name != p.tag)
             os << "    display-name " << kdl_escape(p.display_name) << '\n';
         os << "    server host=" << kdl_escape(p.host) << " port=" << p.port << '\n';
@@ -234,10 +235,12 @@ namespace provider {
             if (p.secret.empty()) return std::unexpected("Snell missing PSK: " + p.tag);
             auto kf = write_secret(p.tag + "-psk", p.secret);
             if (!kf) return std::unexpected(kf.error());
-            os << "    version " << (p.snell_version == 4 ? 4 : 5) << '\n';
+            int ver = (p.snell_version == 6) ? 6 : 4;
+            os << "    version " << ver << '\n';
             os << "    psk-file " << kdl_escape(*kf) << '\n';
-            if (lower_ascii(p.obfs) == "http") {
-                os << "    obfs \"http\"\n";
+            auto obfs = lower_ascii(p.obfs);
+            if (ver == 4 && (obfs == "http" || obfs == "tls")) {
+                os << "    obfs " << kdl_escape(obfs) << '\n';
                 if (!p.host_header.empty()) os << "    obfs-host " << kdl_escape(p.host_header) << '\n';
             }
             if (auto ok = emit_multiplex_block(os, p); !ok) return std::unexpected(ok.error());
@@ -372,7 +375,11 @@ namespace provider {
             << kdl_escape(in_host) << " port=" << in_port << "\n    authentication \"none\"\n  }\n}\n";
 
         out << "outbounds {\n  direct \"direct\"\n  block \"block\"\n";
-        for (auto const& [tag, node_kdl] : emitted) out << node_kdl;
+        std::vector<std::string> emitted_eps;
+        for (auto const& [tag, node_kdl] : emitted) {
+            if (node_kdl.starts_with("  endpoint ")) emitted_eps.push_back(node_kdl);
+            else out << node_kdl;
+        }
 
         struct ResolvedGroup {
             ParsedGroup const* group = nullptr;
@@ -456,6 +463,11 @@ namespace provider {
         }
         for (auto const& gk : group_kdl) out << gk;
         out << "}\n";
+        if (!emitted_eps.empty()) {
+            out << "endpoints {\n";
+            for (auto const& ek : emitted_eps) out << ek;
+            out << "}\n";
+        }
 
         bool has_provider_groups = std::ranges::any_of(group_candidates, [](auto const& rg) {
             return rg.alive && !rg.group->use_providers.empty();

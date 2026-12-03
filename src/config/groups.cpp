@@ -61,24 +61,28 @@ namespace config {
         bool routing_seen = false;
         bool http_clients_seen = false;
         for (auto& node : document) {
-            if (node.name == "inbounds" || node.name == "outbounds") {
+            if (node.name == "inbounds" || node.name == "outbounds" || node.name == "endpoints") {
                 if (node.name == "outbounds") {
                     if (auto ok = desugar_detail::extract_outbound_defaults(node, hoisted, hoisted_keys); !ok)
                         return ok;
                 }
                 auto result = node.name == "inbounds" ?
                     typed(node, "inbound", {"socks5", "mixed", "http", "fixed-tcp", "fixed-udp", "vless", "shadowsocks", "trojan", "anytls", "hysteria2", "snell", "masque", "redirect", "tproxy", "tun", "naive", "shadowtls", "tuic"}) :
-                    typed(node, "outbound", {"direct", "block", "vless", "shadowsocks", "trojan", "anytls", "hysteria2", "snell", "socks5", "http-connect", "selector", "fallback", "url-test", "load-balance", "naive", "shadowtls", "tuic", "masque", "wireguard", "ssh", "openvpn", "openconnect", "tailscale"});
+                    node.name == "endpoints" ?
+                    typed(node, "endpoint", {"wireguard", "tailscale", "openvpn-client", "openvpn-server", "openconnect", "masque-client", "masque-server"}) :
+                    typed(node, "outbound", {"direct", "block", "vless", "shadowsocks", "trojan", "anytls", "hysteria2", "snell", "socks5", "http-connect", "selector", "fallback", "url-test", "load-balance", "naive", "shadowtls", "tuic", "masque", "ssh"});
                 if (!result) return result;
                 if (auto ok = desugar_detail::desugar_endpoints(node); !ok) return ok;
-                if (node.name == "outbounds") {
+                if (node.name == "outbounds" || node.name == "endpoints") {
                     for (auto& child : node.children) {
                         if (auto ok = hoist_display_name(child); !ok) return ok;
-                        if (auto ok = desugar_detail::desugar_group_members(child); !ok) return ok;
-                        if (auto ok = desugar_detail::desugar_vless_outbound_auth(child); !ok) return ok;
+                        if (node.name == "outbounds") {
+                            if (auto ok = desugar_detail::desugar_group_members(child); !ok) return ok;
+                            if (auto ok = desugar_detail::desugar_vless_outbound_auth(child); !ok) return ok;
+                        }
                     }
                 }
-            } else if (node.name == "outbound") {
+            } else if (node.name == "outbound" || node.name == "endpoint") {
                 if (auto ok = hoist_display_name(node); !ok) return ok;
             } else if (node.name == "http-clients") {
                 if (std::exchange(http_clients_seen, true)) return error("duplicate http-clients block");

@@ -99,8 +99,20 @@ namespace config {
             if (e.config.remote_public_key_spki.empty())
                 if (auto ok = fill(e.config.ca_file, "MASQUE"); !ok) return ok;
         for (auto& e : config.naive_outbounds) if (auto ok = fill(e.config.ca_file, "NaiveProxy"); !ok) return ok;
-        for (auto& e : config.openvpn_outbounds) if (auto ok = fill(e.config.ca_file, "OpenVPN"); !ok) return ok;
-        for (auto& e : config.openconnect_outbounds) if (auto ok = fill(e.config.ca_file, "OpenConnect"); !ok) return ok;
+        for (auto& ep : config.endpoints) {
+            auto ok = std::visit([&](auto& c) -> std::expected<void, std::string> {
+                using T = std::remove_cvref_t<decltype(c)>;
+                if constexpr (std::same_as<T, OpenVpnClientEndpoint>) { return fill(c.ca_file, "OpenVPN"); }
+                else if constexpr (std::same_as<T, OpenConnectEndpoint>) { return fill(c.ca_file, "OpenConnect"); }
+                else if constexpr (std::same_as<T, MasqueClientEndpoint>) {
+                    if (c.remote_public_key_spki.empty()) return fill(c.ca_file, "MASQUE");
+                } else if constexpr (std::same_as<T, TailscaleEndpoint>) {
+                    if (!c.ca_file && !fallback.empty()) c.ca_file = std::string(fallback);
+                }
+                return {};
+            }, ep.config);
+            if (!ok) return ok;
+        }
         for (auto& e : config.tcp_proxy_outbounds)
             if (e.config.tls) if (auto ok = fill(e.config.tls->ca_file, "HTTP CONNECT"); !ok) return ok;
         for (auto& e : config.http_clients)

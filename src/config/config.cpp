@@ -47,12 +47,10 @@ namespace config {
     auto configure_tun_strict_route(Config&) -> std::expected<void,std::string>;
     auto validate_tun_rule_set_refs(Config const&,std::span<std::string const>,bool,std::span<std::string const>) -> std::expected<void,std::string>;
     auto parse_masque_outbound(g::KdlNode const&) -> std::expected<MasqueOutbound,std::string>;
-    auto parse_wireguard_outbound(g::KdlNode const&) -> std::expected<WireGuardOutbound,std::string>;
     auto parse_ssh_outbound(g::KdlNode const&) -> std::expected<SshOutbound,std::string>;
     auto parse_naive_inbound(g::KdlNode const&) -> std::expected<InboundConfig,std::string>;
     auto parse_naive_outbound(g::KdlNode const&) -> std::expected<NaiveOutbound,std::string>;
-    auto parse_openvpn_outbound(g::KdlNode const&) -> std::expected<OpenVpnOutbound,std::string>;
-    auto parse_openconnect_outbound(g::KdlNode const&) -> std::expected<OpenConnectOutbound,std::string>;
+    auto parse_endpoint_node(g::KdlNode const&) -> std::expected<NamedEndpoint,std::string>;
     auto validate_naive_outbounds(Config&,std::string_view,std::optional<std::string> const&,
                                   bool (*)(void const*,std::string_view),void const*) -> std::expected<void,std::string>;
     auto validate_extra_outbounds(Config&,std::string_view,std::optional<std::string> const&,
@@ -91,19 +89,19 @@ namespace config {
         std::optional<std::string> direct, block;
         std::optional<Route> route;
         std::vector<Node const*> nodes;
-        bool inbounds_block=false, outbounds_block=false;
+        bool inbounds_block=false, outbounds_block=false, endpoints_block=false;
         for (auto const& node : *document) {
-            if (node.name=="inbounds" || node.name=="outbounds") {
-                bool is_inbound=node.name=="inbounds";
-                auto& seen=is_inbound ? inbounds_block : outbounds_block;
+            if (node.name=="inbounds" || node.name=="outbounds" || node.name=="endpoints") {
+                auto& seen = node.name=="inbounds" ? inbounds_block : node.name=="outbounds" ? outbounds_block : endpoints_block;
+                auto expected = node.name=="inbounds" ? "inbound" : node.name=="outbounds" ? "outbound" : "endpoint";
                 if (seen || node.tag || !node.arguments.empty() || !node.properties.empty())
                     return error("invalid or duplicate " + node.name + " block");
                 seen=true;
                 for (auto const& child : node.children) {
-                    if (child.name!=(is_inbound ? "inbound" : "outbound")) return error("invalid child in " + node.name);
+                    if (child.name!=expected) return error("invalid child in " + node.name);
                     nodes.push_back(&child);
                 }
-            } else if (node.name=="inbound" || node.name=="outbound") {
+            } else if (node.name=="inbound" || node.name=="outbound" || node.name=="endpoint") {
                 return error("top-level " + node.name + " is removed; wrap in " + node.name + "s { ... }");
             } else {
                 nodes.push_back(&node);
@@ -229,31 +227,19 @@ namespace config {
                     auto parsed=parse_masque_outbound(node);if(!parsed)return std::unexpected(parsed.error());
                     result.masque_outbounds.push_back({*name,std::move(*parsed)});
                 }
-                else if(*type=="wireguard" && result.wireguard_outbounds.size()<max_tunnel_outbounds) {
-                    auto parsed=parse_wireguard_outbound(node);if(!parsed)return std::unexpected(parsed.error());
-                    result.wireguard_outbounds.push_back({*name,std::move(*parsed)});
-                }
                 else if(*type=="ssh" && result.ssh_outbounds.size()<max_tunnel_outbounds) {
                     auto parsed=parse_ssh_outbound(node);if(!parsed)return std::unexpected(parsed.error());
                     result.ssh_outbounds.push_back({*name,std::move(*parsed)});
                 } else if(*type=="naive" && result.naive_outbounds.size()<max_tunnel_outbounds) {
                     auto parsed=parse_naive_outbound(node);if(!parsed)return std::unexpected(parsed.error());
                     result.naive_outbounds.push_back({*name,std::move(*parsed)});
-                } else if(*type=="openvpn" && result.openvpn_outbounds.size()<max_tunnel_outbounds) {
-                    auto parsed=parse_openvpn_outbound(node);if(!parsed)return std::unexpected(parsed.error());
-                    result.openvpn_outbounds.push_back({*name,std::move(*parsed)});
-                } else if(*type=="openconnect" && result.openconnect_outbounds.size()<max_tunnel_outbounds) {
-                    auto parsed=parse_openconnect_outbound(node);if(!parsed)return std::unexpected(parsed.error());
-                    result.openconnect_outbounds.push_back({*name,std::move(*parsed)});
-                }
-                else if(*type=="tailscale" && result.tailscale_outbounds.empty()) {
-                    if(node.children.size()!=1 || node.children[0].name!="endpoint-file")
-                        return error("Tailscale outbound requires one endpoint-file");
-                    auto file=scalar(node.children[0]);
-                    if(!file || !absolute_path(*file))return error("Tailscale endpoint-file must be absolute");
-                    result.tailscale_outbounds.push_back({*name,std::move(*file)});
                 }
                 else return error("unsupported or duplicate outbound type");
+            } else if (node.name == "endpoint") {
+                if (result.endpoints.size() >= max_tunnel_outbounds) return error("too many endpoints");
+                auto parsed = parse_endpoint_node(node);
+                if (!parsed) return std::unexpected(parsed.error());
+                result.endpoints.push_back(std::move(*parsed));
             } else if (node.name == "routing") {
                 if (route) return error("only one routing node is supported");
                 auto parsed = routing(node);
@@ -261,11 +247,13 @@ namespace config {
                 route = std::move(*parsed);
             } else return error("unsupported configuration node: " + node.name);
         }
+        if (result.workers > 16 && std::ranges::any_of(result.endpoints, [](auto const& ep) { return ep.kind == EndpointKind::tailscale; }))
+            return error("Tailscale endpoint supports at most 16 workers");
         if (auto applied=apply_state_options(result); !applied) return std::unexpected(applied.error());
         if (auto certs=apply_certificate_defaults(result); !certs) return std::unexpected(certs.error());
         if (result.log) result.log_protected_paths = logging_paths(*document);
-        if (!version_seen || !role_seen || !inbound_seen || !direct || !route)
-            return error("schema-version, role, inbound, direct outbound and routing are required");
+        if (!version_seen || !role_seen || (!inbound_seen && result.endpoints.empty()) || !direct || !route)
+            return error("schema-version, role, inbound or endpoint, direct outbound and routing are required");
         {
             bool ss_native_udp = !route->ordered_tcp || route->ordered_tcp->udp;
             auto listen_address=[](InboundConfig const& entry) {
@@ -427,10 +415,6 @@ namespace config {
             return outbound_index(result,*direct,block,name);
         };
         if (auto valid=bind_outbound_dependencies(result,*direct,block); !valid) return std::unexpected(valid.error());
-        if(!result.tailscale_outbounds.empty() &&
-           (result.workers==0 || result.workers>16 || result.inbounds.size()!=1 ||
-            (result.inbounds.front().type!=Inbound::socks5 && result.inbounds.front().type!=Inbound::mixed)))
-            return error("Tailscale outbound requires 1..16 workers and one SOCKS5 or mixed inbound");
         if (auto valid=configure_tun_strict_route(result); !valid) return std::unexpected(valid.error());
         auto fallback=outbound(*route->default_outbound);
         if (!fallback || *fallback==1) return error("routing final must name a direct or tunnel outbound");
@@ -464,7 +448,7 @@ namespace config {
             if (auto ok=validate_tun_rule_set_refs(result,avail,check_unused,used_r); !ok) return std::unexpected(ok.error());
         }
         if(route->ordered_tcp) {
-            auto dns_udp_in=[](auto const& e){return e.type==Inbound::socks5||e.type==Inbound::mixed||e.type==Inbound::fixed_udp||e.type==Inbound::trojan||e.type==Inbound::vless||e.type==Inbound::anytls||e.type==Inbound::snell||(e.type==Inbound::tproxy&&e.transparent_udp)||(e.tun&&!e.tun->connect_ip_outbound);};
+            auto dns_udp_in=[](auto const& e){return e.type==Inbound::socks5||e.type==Inbound::mixed||e.type==Inbound::fixed_udp||e.type==Inbound::trojan||e.type==Inbound::vless||e.type==Inbound::anytls||e.type==Inbound::snell||(e.type==Inbound::tproxy&&e.transparent_udp)||e.tun.has_value();};
             auto dns_udp_inbounds=std::ranges::all_of(result.inbounds,dns_udp_in);
             if (dns_hijack && (!result.dns || (!route->ordered_tcp->udp && !tun_dns_tcp) ||
                 (route->ordered_tcp->udp && !dns_udp_inbounds)))
@@ -476,7 +460,7 @@ namespace config {
                 if(rule.set) {file=std::ranges::find(route->files,*rule.set,&NamedRouteFile::name)->file;file->ip_cidr_match_source=rule.ip_cidr_match_source;}
                 std::size_t index=0;
                 if(rule.outbound) {auto selected=outbound(*rule.outbound);if(!selected)return error("routing rule outbound not found");index=*selected;}
-                program.rules.push_back({std::move(file),rule.action,rule.domain,index,rule.connect_timeout_ms,rule.outbound,rule.route_only,rule.predicates,rule.set,rule.reject_method,rule.reject_no_drop,rule.tls_record_fragment,rule.tls_fragment_min,rule.tls_fragment_max,rule.tcp_prefix,rule.tcp_prefix_len,rule.udp_timeout_ms,rule.udp_adaptive_timeout,rule.override_address,rule.override_port,rule.tls_fragment_fallback_delay_ms,rule.extra});
+                program.rules.push_back({std::move(file),rule.action,rule.domain,index,rule.connect_timeout_ms,rule.outbound,rule.route_only,rule.predicates,rule.set,rule.reject_method,rule.reject_no_drop,rule.tls_record_fragment,rule.tls_fragment_min,rule.tls_fragment_max,rule.tcp_prefix,rule.tcp_prefix_len,rule.udp_timeout_ms,rule.udp_adaptive_timeout,rule.override_address,rule.override_port,rule.tls_fragment_fallback_delay_ms,rule.fallback_delay_ms,rule.extra});
             }
             result.ordered_tcp=std::move(program);
             if (auto bound=routing_detail::bind_ordered_resolve_servers(result); !bound) return error(std::move(bound.error()));

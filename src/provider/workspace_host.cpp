@@ -329,7 +329,7 @@ namespace provider::ws_detail {
                 if (auto_r) ins << "    auto-route #true\n";
                 if (is_linux && in.strict_route) ins << "    strict-route #true\n";
                 bool eim = in.endpoint_independent_nat.value_or(true);
-                if (ctx.fake_ip_active || !eim) ins << "    endpoint-independent-nat #false\n";
+                if (ctx.fake_ip_active || !eim) ins << "    udp-mapping \"address-port-dependent\"\n";
                 if (is_linux ? in.strict_route : auto_r) {
                     if (in.route_exclude_private) ins << "    route-exclude-private #true\n";
                     for (auto const& ex : in.route_exclude)

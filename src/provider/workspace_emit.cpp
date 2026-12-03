@@ -288,7 +288,8 @@ namespace provider::ws_detail {
         ctx.note_protect_host(n.server);
 
         std::ostringstream os;
-        os << "  outbound " << kdl_quote(tag) << " type=" << kdl_quote(proto) << " {\n";
+        bool is_ep = (proto == "wireguard");
+        os << (is_ep ? "  endpoint " : "  outbound ") << kdl_quote(tag) << " type=" << kdl_quote(proto) << " {\n";
         if (!display_name.empty()) os << "    display-name " << kdl_quote(display_name) << '\n';
         os << "    server host=" << kdl_quote(n.server) << " port=" << n.port << '\n';
 
@@ -381,10 +382,12 @@ namespace provider::ws_detail {
             if (n.password.empty()) return std::unexpected("Snell missing PSK on " + std::string(tag));
             auto kf = ctx.write_hashed_secret("snell-psk", n.password);
             if (!kf) return std::unexpected(kf.error());
-            os << "    version " << (n.extra.snell_version == 4 ? 4 : 5) << '\n';
+            int ver = (n.extra.snell_version == 6) ? 6 : 4;
+            os << "    version " << ver << '\n';
             os << "    psk-file " << kdl_quote(*kf) << '\n';
-            if (lower_ascii(n.extra.snell_obfs) == "http") {
-                os << "    obfs \"http\"\n";
+            auto obfs = lower_ascii(n.extra.snell_obfs);
+            if (ver == 4 && (obfs == "http" || obfs == "tls")) {
+                os << "    obfs " << kdl_quote(obfs) << '\n';
                 if (!n.extra.snell_obfs_host.empty()) os << "    obfs-host " << kdl_quote(n.extra.snell_obfs_host) << '\n';
             }
             if (auto ok = emit_multiplex(os, n.multiplex, tag); !ok) return std::unexpected(ok.error());

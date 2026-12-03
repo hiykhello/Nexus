@@ -9,13 +9,15 @@ import :detail;
 namespace provider::ws_detail {
     namespace {
         auto is_forbidden_local_file_key(std::string_view key) noexcept -> bool {
-            constexpr std::array<std::string_view, 22> kForbidden{
+            constexpr std::array<std::string_view, 30> kForbidden{
                 "key-file", "private-key-file", "peer-public-key-file", "preshared-key-file",
                 "password-file", "uuid-file", "psk-file", "bearer-file",
                 "salamander-password-file", "ech-config-file", "ech-key-file",
                 "cert-file", "certificate-file", "endpoint-file", "auth-file",
                 "token-file", "bearer-token-file", "identity-key-file", "user-file",
-                "ca-file", "probe-ca-file", "protect-path"
+                "ca-file", "probe-ca-file", "protect-path",
+                "static-key-file", "client-cert-file", "client-key-file", "client-ca-file",
+                "cookie-file", "token-secret-file", "auth-key-file", "state-dir"
             };
             return std::ranges::contains(kForbidden, key);
         }

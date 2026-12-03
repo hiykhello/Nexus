@@ -36,7 +36,6 @@ export namespace shadowsocks::detail {
         std::vector<UdpResponseServer> servers;
         std::vector<policy::DnsRule> rules;
         std::size_t fallback = 0;
-        bool independent_cache = false;
     };
     struct UdpResponseContext {
         std::array<std::uint8_t, 16> source{};
@@ -254,11 +253,10 @@ export namespace shadowsocks::detail {
                 using Error = dns::detail::ResolveError;
                 if (canceled_) co_return std::unexpected(Error::canceled);
                 auto candidate = candidate_ ? std::optional<std::string_view>(*candidate_) : std::nullopt;
-                auto sc = owner_.response_routing_->independent_cache ? static_cast<std::uint32_t>(step_.rule + 1) : 0u;
                 if (step_.action == policy::DnsAction::evaluate) {
                     auto response = co_await select_response_server(owner_, lookup_, canceled_, rotation_,
                         snapshot_, step_.server, name_, type_, deadline_, step_.disable_cache || rewrite_possible_,
-                        candidate, step_.subnet.value_or(std::nullopt), sc);
+                        candidate, step_.subnet.value_or(std::nullopt), 0u);
                     if (canceled_) co_return std::unexpected(Error::canceled);
                     if (!response) co_return std::unexpected(response.error());
                     co_return dns::AddressRaceValue{std::move(*response)};
@@ -272,7 +270,7 @@ export namespace shadowsocks::detail {
                 auto name = local && candidate_ ? *candidate_ + "." : name_;
                 auto answer = co_await route_response_server_owned(owner_, lookup_, canceled_, rotation_,
                     snapshot_, step_.server, name, type_, deadline_, step_.disable_cache || rewrite_possible_,
-                    step_.subnet.value_or(std::nullopt), sc);
+                    step_.subnet.value_or(std::nullopt), 0u);
                 if (canceled_) co_return std::unexpected(Error::canceled);
                 if (!answer) co_return std::unexpected(answer.error());
                 co_return dns::AddressRaceValue{std::move(*answer)};
@@ -351,9 +349,8 @@ export namespace shadowsocks::detail {
                         }
                         auto route_name = local && candidate ? std::string(*candidate) + "." : name;
                         auto until = step.timeout_ms ? std::min(deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(*step.timeout_ms)) : deadline;
-                        auto sc = owner.response_routing_->independent_cache ? static_cast<std::uint32_t>(step.rule + 1) : 0u;
                         co_return co_await route_server(step.server, route_name, until,
-                            step.disable_cache || rewrite_possible, step.subnet.value_or(std::nullopt), sc);
+                            step.disable_cache || rewrite_possible, step.subnet.value_or(std::nullopt), 0u);
                     }
                     if (step.action != policy::DnsAction::respond || !decision->response || !decision->metadata)
                         co_return std::unexpected(Error::state);
@@ -392,20 +389,18 @@ export namespace shadowsocks::detail {
                         co_return std::unexpected(Error::no_data);
                     local = !owner.response_routing_->servers[step->server].endpoint.port();
                     auto route_name = local && candidate ? std::string(*candidate) + "." : name;
-                    auto sc = owner.response_routing_->independent_cache ? static_cast<std::uint32_t>(step->rule + 1) : 0u;
                     auto answer = co_await route_server(step->server, route_name, action_deadline,
-                        step->disable_cache || rewrite_possible, step->subnet.value_or(std::nullopt), sc);
+                        step->disable_cache || rewrite_possible, step->subnet.value_or(std::nullopt), 0u);
                     co_return answer;
                 }
                 if (step->action == policy::DnsAction::evaluate) {
                     auto fixed = candidate ? candidate : owner.local_candidate_ && owner.local_candidate_->first == step->server ?
                         std::optional<std::string_view>{owner.local_candidate_->second} : std::nullopt;
                     auto evaluation_subnet = step->subnet.value_or(std::nullopt);
-                    auto sc = owner.response_routing_->independent_cache ? static_cast<std::uint32_t>(step->rule + 1) : 0u;
                     std::expected<ResponseSelection, Error> result = std::unexpected(Error::state);
                     if constexpr (requires(Lookup& l) { l.fork(); }) {
                         ResponseOperation<Operation, Lookup> operation(owner, owner.lookup_, step->server, name, type,
-                            action_deadline, step->disable_cache || rewrite_possible, fixed, evaluation_subnet, sc);
+                            action_deadline, step->disable_cache || rewrite_possible, fixed, evaluation_subnet, 0u);
                         struct Registration {
                             Operation& owner;
                             ~Registration() { owner.cancel_response_operation_ = nullptr; owner.response_operation_ = nullptr; }
@@ -418,7 +413,7 @@ export namespace shadowsocks::detail {
                     } else {
                         result = co_await select_response_server(owner, owner.lookup_, owner.canceled_,
                             owner.response_rotation_, owner.local_snapshot_, step->server, name, type, action_deadline,
-                            step->disable_cache || rewrite_possible, fixed, evaluation_subnet, sc);
+                            step->disable_cache || rewrite_possible, fixed, evaluation_subnet, 0u);
                     }
                     if (!result) {
                         if (result.error() == Error::canceled || owner.canceled_) co_return std::unexpected(Error::canceled);

@@ -109,6 +109,8 @@ export namespace rules {
 
     struct ProgramAddress { std::array<std::uint8_t, 16> bytes{}; std::uint8_t size = 0; };
     struct NetworkInterfaceAddress { NetworkType type = NetworkType::other; ProgramAddress address{}; };
+    struct DnsServerAddress { std::string_view server{}; ProgramAddress address{}; };
+    struct DnsSearchDomain { std::string_view server{}; std::string_view domain{}; };
 
     struct MatchInput {
         std::optional<std::string_view> domain;
@@ -139,6 +141,8 @@ export namespace rules {
         std::optional<MacAddress> wifi_bssid;
         std::optional<std::span<ProgramAddress const>> default_interface_addresses;
         std::optional<std::span<NetworkInterfaceAddress const>> network_interface_addresses;
+        std::optional<std::span<DnsServerAddress const>> dns_server_addresses;
+        std::optional<std::span<DnsSearchDomain const>> dns_search_domains;
         std::optional<std::uint32_t> source_gid;
         std::optional<std::string_view> source_user;
         std::optional<std::string_view> package_name;
@@ -173,6 +177,7 @@ export namespace rules {
         std::optional<std::string> override_address{};
         std::uint16_t override_port = 0;
         std::uint32_t tls_fragment_fallback_delay_ms = 0;
+        std::uint32_t fallback_delay_ms = 0;
         std::optional<DnsRuleStrategy> resolve_strategy{};
         std::optional<std::size_t> resolve_server{};
         std::optional<bool> resolve_disable_cache{};
@@ -234,6 +239,8 @@ export namespace rules {
         std::optional<MacAddress> wifi_bssid;
         std::optional<std::span<ProgramAddress const>> default_interface_addresses;
         std::optional<std::span<NetworkInterfaceAddress const>> network_interface_addresses;
+        std::optional<std::span<DnsServerAddress const>> dns_server_addresses;
+        std::optional<std::span<DnsSearchDomain const>> dns_search_domains;
         std::optional<std::uint32_t> source_gid;
         std::optional<std::string_view> source_user;
         std::optional<std::string_view> package_name;

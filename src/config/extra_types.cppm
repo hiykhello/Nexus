@@ -112,64 +112,12 @@ export namespace config {
         auto operator==(InboundMultiplexConfig const&) const -> bool = default;
     };
 
-    enum class OpenVpnTransport : std::uint8_t { udp, tcp };
-    enum class OpenVpnCipher : std::uint8_t { aes_256_gcm, chacha20_poly1305 };
-    enum class OpenVpnTlsAuthMode : std::uint8_t { none, tls_auth, tls_crypt };
-
-    struct OpenVpnOutbound {
-        OpenVpnTransport transport = OpenVpnTransport::udp;
-        OpenVpnCipher cipher = OpenVpnCipher::aes_256_gcm;
-        std::string host;
-        std::uint16_t port = 1194;
-        std::string server_name, ca_file;
-        std::vector<std::array<std::uint8_t, 32>> certificate_sha256;
-        TlsKeyExchange key_exchange = TlsKeyExchange::x25519;
-        TlsFingerprint fingerprint = TlsFingerprint::native;
-        std::string username;
-        std::optional<std::string> password_file, static_key_file;
-        OpenVpnTlsAuthMode tls_auth_mode = OpenVpnTlsAuthMode::none;
-        std::int8_t key_direction = -1;
-        bool tls_auth_sha1 = false;
-        std::optional<std::string> client_cert_file, client_key_file;
-        bool has_v4 = true;
-        std::array<std::uint8_t, 4> local_v4{10, 8, 0, 2};
-        bool has_v6 = false;
-        std::array<std::uint8_t, 16> local_v6{};
-        std::uint16_t mtu = 1400, keepalive_s = 10;
-        std::optional<std::string> bootstrap_resolver, detour;
-        std::optional<std::size_t> bootstrap_index, detour_index;
-        std::uint32_t connect_timeout_ms = 10000;
-        platform::TcpSocketOptions tcp_options;
-        OutboundTlsFragment tls_fragment{};
-        std::vector<std::string> alpn;
+    enum class SnellObfsMode : std::uint8_t { none, http, tls };
+    enum class SnellV6Mode : std::uint8_t { default_shaped, unshaped, unsafe_raw };
+    struct SnellInboundUser {
+        std::string name, user_file;
+        auto operator==(SnellInboundUser const&) const -> bool = default;
     };
-    struct NamedOpenVpnOutbound { std::string name; OpenVpnOutbound config; };
-
-    struct OpenConnectOutbound {
-        std::string host;
-        std::uint16_t port = 443;
-        std::string server_name, ca_file;
-        std::vector<std::array<std::uint8_t, 32>> certificate_sha256;
-        TlsKeyExchange key_exchange = TlsKeyExchange::x25519;
-        TlsFingerprint fingerprint = TlsFingerprint::native;
-        std::string username, group, user_agent{"AnyConnect Linux_64 5.0"};
-        std::optional<std::string> password_file, cookie_file;
-        std::optional<std::string> client_cert_file, client_key_file;
-        bool dtls = true;
-        bool dtls_fallback = true;
-        bool has_v4 = true;
-        std::array<std::uint8_t, 4> local_v4{10, 99, 0, 2};
-        bool has_v6 = false;
-        std::array<std::uint8_t, 16> local_v6{};
-        std::uint16_t mtu = 1400, dpd_s = 30, keepalive_s = 20;
-        std::optional<std::string> bootstrap_resolver, detour;
-        std::optional<std::size_t> bootstrap_index, detour_index;
-        std::uint32_t connect_timeout_ms = 10000;
-        platform::TcpSocketOptions tcp_options;
-        OutboundTlsFragment tls_fragment{};
-        std::vector<std::string> alpn;
-    };
-    struct NamedOpenConnectOutbound { std::string name; OpenConnectOutbound config; };
 
     struct OrderedTcpActionExtra {
         std::optional<rules::DnsRuleStrategy> resolve_strategy{};

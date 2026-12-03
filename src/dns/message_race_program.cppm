@@ -41,7 +41,7 @@ export namespace dns {
         MessageCache* cache_;
         InputBudget* override_budget_;
         std::optional<std::uint64_t> view_;
-        bool disabled_,started_=false,canceled_=false,independent_cache_=false,record_reverse_=false;
+        bool disabled_,started_=false,canceled_=false,record_reverse_=false;
         Owner* owner_=nullptr;
         MessageExchange* active_=nullptr;
         std::array<Slot,32> slots_{};
@@ -53,7 +53,7 @@ export namespace dns {
             if(ticket.index>=slots_.size() || step.server>=upstreams_.size())return std::unexpected(Error::state);
             auto until=step.timeout_ms ? std::min(deadline,Clock::now()+std::chrono::milliseconds(*step.timeout_ms)) : deadline;
             auto operation=std::make_unique<EvaluatedMessageExchange>(context_,upstreams_,cache_,query,step,until,
-                override_budget_,view_.value_or(0),independent_cache_);
+                override_budget_,view_.value_or(0));
             auto handle=owner.start(std::move(operation));if(!handle)return std::unexpected(
                 handle.error()==Owner::StartError::full || handle.error()==Owner::StartError::allocation ? Error::limit : Error::state);
             auto& slot=slots_[ticket.index];slot.ticket=ticket;slot.handle=*handle;slot.step=step;
@@ -208,7 +208,7 @@ export namespace dns {
                 }
                 if(step.action!=policy::DnsAction::route || step.server>=upstreams_.size())co_return std::unexpected(Error::state);
                 auto until=step.timeout_ms ? std::min(deadline,Clock::now()+std::chrono::milliseconds(*step.timeout_ms)) : deadline;
-                MessageExchange operation(context_,upstreams_,cache_,query,step,until,override_budget_,view_.value_or(0),independent_cache_);
+                MessageExchange operation(context_,upstreams_,cache_,query,step,until,override_budget_,view_.value_or(0));
                 struct Guard {MessageExchange*& active;~Guard(){active=nullptr;}} guard{active_};active_=&operation;
                 auto wire=co_await operation.run();
                 if(canceled_)co_return std::unexpected(Error::canceled);
@@ -222,9 +222,9 @@ export namespace dns {
         MessageRaceProgram(corosio::io_context& context,std::span<policy::DnsRule const> rules,
             std::span<ResponseRaceMode const> modes,std::span<MessageUpstream const> upstreams,std::size_t fallback,
             MessageCache* cache=nullptr,bool disabled=false,InputBudget* override_budget=nullptr,
-            std::optional<std::uint64_t> policy_view={},bool independent_cache=false) noexcept
+            std::optional<std::uint64_t> policy_view={}) noexcept
             :context_(context),rules_(rules),modes_(modes),upstreams_(upstreams),fallback_(fallback),cache_(cache),
-             override_budget_(override_budget),view_(policy_view),disabled_(disabled),independent_cache_(independent_cache) {}
+             override_budget_(override_budget),view_(policy_view),disabled_(disabled) {}
         MessageRaceProgram(MessageRaceProgram const&)=delete;
         auto operator=(MessageRaceProgram const&) -> MessageRaceProgram& = delete;
 #ifdef NEXUS_DNS_FAKEIP

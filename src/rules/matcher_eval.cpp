@@ -278,6 +278,26 @@ namespace rules {
             }
             return Truth::no;
         }
+        case Kind::dns_server_address: {
+            if (!input.input.dns_server_addresses) return Truth::unknown;
+            auto const& p = dns_server_addrs_[entry.dns_server_addr];
+            for (auto const& it : *input.input.dns_server_addresses)
+                if ((p.server.empty() || it.server == p.server) &&
+                    cidr_matches_addr(p.ip.address, p.ip.prefix, p.ip.family, it.address.bytes, it.address.size == 4 ? af_inet : af_inet6, input.match_mapped_ipv4))
+                    return Truth::yes;
+            return Truth::no;
+        }
+        case Kind::dns_search_domain: {
+            if (!input.input.dns_search_domains) return Truth::unknown;
+            auto eq = entry.text.find('=');
+            auto rs = eq == std::string_view::npos ? std::string_view{} : entry.text.substr(0, eq);
+            auto rd = eq == std::string_view::npos ? entry.text : entry.text.substr(eq + 1);
+            for (auto const& it : *input.input.dns_search_domains) {
+                auto d = it.domain; if (d.ends_with('.')) d.remove_suffix(1);
+                if ((rs.empty() || it.server == rs) && iequals_ascii(d, rd)) return Truth::yes;
+            }
+            return Truth::no;
+        }
         case Kind::ip_accept_any:
             if (input.candidates) return input.candidates->empty() ? Truth::no : Truth::yes;
             return input.input.ip ? Truth::yes : Truth::unknown;

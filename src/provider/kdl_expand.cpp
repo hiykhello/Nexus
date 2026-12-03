@@ -219,6 +219,7 @@ namespace provider {
         };
         std::set<std::string> static_outbounds;
         glaze::KdlNode* outbounds_node = nullptr;
+        glaze::KdlNode* endpoints_node = nullptr;
         auto scan_existing = [&](glaze::KdlNode const& n) {
             if (is_outbound_dial_default(n.name)) return;
             auto tag = outbound_name(n);
@@ -228,6 +229,9 @@ namespace provider {
         for (auto& top : *doc) {
             if (top.name == "outbounds") {
                 if (!outbounds_node) outbounds_node = &top;
+                for (auto const& ch : top.children) scan_existing(ch);
+            } else if (top.name == "endpoints") {
+                if (!endpoints_node) endpoints_node = &top;
                 for (auto const& ch : top.children) scan_existing(ch);
             }
         }
@@ -276,7 +280,7 @@ namespace provider {
                 auto sub = glaze::read_kdl<glaze::KdlDocument>(kdl);
                 if (!sub || sub->empty()) return std::unexpected("internal error parsing provider outbound " + orig_tag);
                 for (auto& ob : *sub) {
-                    if (eff_tag != orig_tag && ob.name == "outbound" && !ob.arguments.empty())
+                    if (eff_tag != orig_tag && (ob.name == "outbound" || ob.name == "endpoint") && !ob.arguments.empty())
                         ob.arguments.front().data = eff_tag;
                     if (!local_rename.empty()) {
                         for (auto& ch : ob.children) {
@@ -288,7 +292,17 @@ namespace provider {
                             }
                         }
                     }
-                    outbounds_node->children.push_back(std::move(ob));
+                    if (ob.name == "endpoint") {
+                        if (!endpoints_node) {
+                            std::size_t ob_idx = static_cast<std::size_t>(outbounds_node - doc->data());
+                            doc->push_back(glaze::KdlNode{.name = "endpoints"});
+                            outbounds_node = &(*doc)[ob_idx];
+                            endpoints_node = &doc->back();
+                        }
+                        endpoints_node->children.push_back(std::move(ob));
+                    } else {
+                        outbounds_node->children.push_back(std::move(ob));
+                    }
                 }
             }
             provider_effective_tags.emplace(pname, std::move(eff_tags));

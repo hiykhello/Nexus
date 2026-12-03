@@ -14,6 +14,7 @@ export import config.group_types;
 export import config.tun_types;
 export import config.listen_types;
 export import config.routing_defaults_types;
+export import config.endpoint_types;
 export namespace config {
     struct TransparentStringHash {
         using is_transparent = void;
@@ -38,7 +39,7 @@ export namespace config {
     };
     enum class OrderedTcpAction { sniff,resolve,route,reject,route_options,hijack_dns,bypass };
     enum class OrderedTcpDomain { explicit_target,fakeip,reverse_dns,sniffed };
-    struct OrderedTcpRule { std::optional<BlockRules> file; OrderedTcpAction action; OrderedTcpDomain domain; std::size_t outbound=0; std::uint32_t connect_timeout_ms=0; std::optional<std::string> outbound_name{}; bool route_only=false; rules::RuleSet predicates{}; std::optional<std::string> set_tag{}; rules::RejectMethod reject_method=rules::RejectMethod::default_rst; bool reject_no_drop=false, tls_record_fragment=false; std::uint16_t tls_fragment_min=0, tls_fragment_max=0; std::array<std::uint8_t,64> tcp_prefix{}; std::uint8_t tcp_prefix_len=0; std::uint32_t udp_timeout_ms=0; bool udp_adaptive_timeout=false; std::optional<std::string> override_address{}; std::uint16_t override_port=0; std::uint32_t tls_fragment_fallback_delay_ms=0; OrderedTcpActionExtra extra{}; };
+    struct OrderedTcpRule { std::optional<BlockRules> file; OrderedTcpAction action; OrderedTcpDomain domain; std::size_t outbound=0; std::uint32_t connect_timeout_ms=0; std::optional<std::string> outbound_name{}; bool route_only=false; rules::RuleSet predicates{}; std::optional<std::string> set_tag{}; rules::RejectMethod reject_method=rules::RejectMethod::default_rst; bool reject_no_drop=false, tls_record_fragment=false; std::uint16_t tls_fragment_min=0, tls_fragment_max=0; std::array<std::uint8_t,64> tcp_prefix{}; std::uint8_t tcp_prefix_len=0; std::uint32_t udp_timeout_ms=0; bool udp_adaptive_timeout=false; std::optional<std::string> override_address{}; std::uint16_t override_port=0; std::uint32_t tls_fragment_fallback_delay_ms=0, fallback_delay_ms=0; OrderedTcpActionExtra extra{}; };
     struct OrderedTcpConfig { std::uint32_t sniff_timeout_ms; bool skip_unknown; bool udp; std::vector<OrderedTcpRule> rules; std::vector<std::pair<std::string,BlockRules>> sets; };
     struct OutboundTlsExtras {
         std::vector<std::array<std::uint8_t,32>> certificate_sha256;
@@ -143,7 +144,9 @@ export namespace config {
     struct AnyTlsOutbound { PasswordTlsOutbound connection; AnyTlsPool pool; };
     struct NamedAnyTlsOutbound { std::string name; AnyTlsOutbound config; };
     struct SnellOutbound {
-        std::string host,psk_file;std::uint16_t port=0;std::uint8_t version=4;std::optional<std::string> user_file,bootstrap_resolver,detour;
+        std::string host,psk_file;std::uint16_t port=0;std::uint8_t version=4;
+        SnellV6Mode mode=SnellV6Mode::default_shaped;SnellObfsMode obfs_mode=SnellObfsMode::none;
+        std::optional<std::string> user_file,bootstrap_resolver,detour;
         std::optional<std::size_t> bootstrap_index,detour_index;std::uint32_t connect_timeout_ms=10000;TcpSocketOptions tcp_options;
         std::optional<bool> tcp_fast_open;bool http_obfs=false,reuse=false;std::string obfs_host,obfs_uri; std::optional<MultiplexConfig> multiplex;
     };
@@ -194,34 +197,6 @@ export namespace config {
         std::vector<std::string> alpn;
     };
     struct NamedMasqueOutbound {std::string name;MasqueOutbound config;};
-    struct WireGuardPeer {
-        std::string host; std::uint16_t port=51820;
-        std::string peer_public_key_file;
-        std::optional<std::string> preshared_key_file;
-        std::vector<std::string> allowed_ips;
-        std::array<std::uint8_t,3> reserved{};
-        bool warp=false;
-        std::uint16_t keepalive_s=0;
-    };
-    struct WireGuardOutbound {
-        std::string host; std::uint16_t port=51820;
-        std::string private_key_file,peer_public_key_file;
-        std::optional<std::string> preshared_key_file;
-        std::array<std::uint8_t,4> local_v4{10,0,0,2}; bool has_v4=true;
-        std::array<std::uint8_t,16> local_v6{}; bool has_v6=false;
-        std::array<std::uint8_t,3> reserved{};
-        bool warp=false;
-        std::uint16_t mtu=1420,keepalive_s=0;
-        std::uint32_t connect_timeout_ms=10000;
-        std::optional<std::string> bootstrap_resolver,detour;
-        std::optional<std::size_t> bootstrap_index,detour_index;
-        TcpSocketOptions tcp_options;
-        std::vector<WireGuardPeer> peers;
-        bool on_demand=false;
-        std::uint16_t idle_timeout_s=120;
-    };
-    struct NamedWireGuardOutbound {std::string name;WireGuardOutbound config;};
-    struct NamedTailscaleOutbound { std::string name, endpoint_file; };
     enum class TcpProxyProtocol { socks5, http_connect };
     struct TcpProxyTls { std::string server_name,ca_file; std::vector<std::array<std::uint8_t,32>> certificate_sha256; TlsFingerprint fingerprint = TlsFingerprint::native; QuicEchOptions ech{}; OutboundTlsFragment tls_fragment{}; std::vector<std::string> alpn; };
     struct TcpProxyOutbound {
@@ -265,6 +240,8 @@ export namespace config {
         std::string name; std::optional<DnsUpstream> upstream;
         DnsServerKind kind=DnsServerKind::standard; std::string hosts_file, interface_name;
         std::vector<DnsHostEntry> hosts_entries;
+        std::string endpoint_tag;
+        bool accept_default_resolvers = false, accept_search_domain = false;
         auto operator==(DnsServer const&) const -> bool = default;
     };
     using DnsRule=policy::DnsRule;
@@ -287,7 +264,7 @@ export namespace config {
         std::vector<DnsRuleFile> rule_files;
         std::size_t final;
         DnsStrategy strategy = DnsStrategy::automatic;
-        bool disable_cache = false, independent_cache = false;
+        bool disable_cache = false;
         bool edns = false;
         bool reverse_mapping = false;
         std::uint32_t cache_flush_interval_ms = 60000;
@@ -357,10 +334,11 @@ export namespace config {
         std::vector<NamedShadowTlsOutbound> shadowtls_outbounds;
         std::vector<NamedTuicOutbound> tuic_outbounds;
         std::vector<NamedMasqueOutbound> masque_outbounds;
-        std::vector<NamedWireGuardOutbound> wireguard_outbounds; std::vector<NamedSshOutbound> ssh_outbounds;
-        std::vector<NamedNaiveOutbound> naive_outbounds; std::vector<NamedOpenVpnOutbound> openvpn_outbounds; std::vector<NamedOpenConnectOutbound> openconnect_outbounds;
-        std::vector<NamedTailscaleOutbound> tailscale_outbounds;
+        std::vector<NamedSshOutbound> ssh_outbounds;
+        std::vector<NamedNaiveOutbound> naive_outbounds;
         std::vector<NamedTcpProxyOutbound> tcp_proxy_outbounds;
+        std::vector<NamedEndpoint> endpoints;
+        std::vector<CertificateProviderConfig> certificate_providers;
         std::vector<OutboundSelector> selectors;
         FlatNameMap<std::uint32_t> physical_index;
         FlatNameMap<std::uint32_t> selector_index;
@@ -369,12 +347,17 @@ export namespace config {
             auto it = outbound_display_names.find(tag);
             return it == outbound_display_names.end() ? std::string_view{} : std::string_view(it->second);
         }
+        [[nodiscard]] auto routable_endpoint_count() const noexcept -> std::size_t {
+            std::size_t n = 0;
+            for (auto const& ep : endpoints) if (ep.is_routable()) ++n;
+            return n;
+        }
         [[nodiscard]] auto tunnel_count() const noexcept -> std::size_t {
             return vless_outbounds.size()+shadowsocks_outbounds.size()+trojan_outbounds.size()+
                 anytls_outbounds.size()+hysteria2_outbounds.size()+snell_outbounds.size()+
                 shadowtls_outbounds.size()+tuic_outbounds.size()+masque_outbounds.size()+
-                wireguard_outbounds.size()+ssh_outbounds.size()+naive_outbounds.size()+openvpn_outbounds.size()+openconnect_outbounds.size()+
-                tailscale_outbounds.size()+tcp_proxy_outbounds.size();
+                ssh_outbounds.size()+naive_outbounds.size()+tcp_proxy_outbounds.size()+
+                routable_endpoint_count();
         }
         std::optional<DnsRouting> dns;
         std::optional<CertificateConfig> certificate; std::optional<NtpConfig> ntp; ServicesConfig services; std::vector<ProxyProviderConfig> proxy_providers;

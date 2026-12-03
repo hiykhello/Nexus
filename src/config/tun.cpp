@@ -86,9 +86,9 @@ namespace config {
         InboundConfig result{*tag, 0, Inbound::tun};
         TunInbound cfg;
         bool if_seen=false,v4_seen=false,v6_seen=false,mtu_seen=false,auto_seen=false,strict_seen=false;
-        bool flows_seen=false,buf_seen=false,udp_seen=false,mark_seen=false,nat_seen=false,filter_seen=false;
+        bool flows_seen=false,buf_seen=false,udp_seen=false,mark_seen=false,map_seen=false,filter_seen=false;
         bool reject_seen=false,dns_tcp_seen=false,reply_fragment_seen=false,private_seen=false,redirect_seen=false;
-        bool mptcp_seen=false,mq_seen=false,mode_seen=false,gso_seen=false;
+        bool mptcp_seen=false,mq_seen=false,mode_seen=false;
         std::unordered_set<std::array<std::uint8_t,18>,CidrKeyHash> seen_includes, seen_excludes;
 
         for (auto const& child : node.children) {
@@ -115,15 +115,6 @@ namespace config {
                     return error("TUN device-fd requires an fd >= 3 and optional borrow or adopt ownership");
                 cfg.device_fd = TunInbound::DeviceFd{static_cast<int>(*value), ownership && *ownership == "adopt"};
                 cfg.extra.device_fd_skip_ioctl = skip_ioctl && std::get<bool>(skip_ioctl->data);
-            } else if (child.name == "connect-ip-outbound") {
-                auto v = scalar(child);
-                if (cfg.connect_ip_outbound || !v || !valid_name(*v)) return error("invalid TUN connect-ip-outbound");
-                cfg.connect_ip_outbound = *v;
-            } else if (child.name == "connect-ip-route") {
-                auto v = scalar(child);
-                if (!v || cfg.connect_ip_routes.size() == 16 ||
-                    !valid_cidr(*v, v->find(':') != std::string::npos)) return error("invalid TUN connect-ip-route");
-                cfg.connect_ip_routes.push_back(*v);
             } else if (child.name=="include-routing-mark" || child.name=="exclude-routing-mark") {
                 auto& filter=child.name=="include-routing-mark" ? cfg.include_routing_mark : cfg.exclude_routing_mark;
                 auto mark=child.arguments.size()==1 ? integer(child.arguments.front()) : std::nullopt;
@@ -209,10 +200,14 @@ namespace config {
                     !v || *v > 0xffffffffULL)
                     return error("invalid TUN socket-mark");
                 cfg.socket_mark = static_cast<std::uint32_t>(*v); mark_seen = true;
-            } else if (child.name == "endpoint-independent-nat") {
-                auto v = boolean(child);
-                if (nat_seen || !v) return error("invalid TUN endpoint-independent-nat");
-                cfg.endpoint_independent_nat = *v; nat_seen = true;
+            } else if (child.name == "udp-mapping") {
+                auto value = scalar(child);
+                if (map_seen || !value) return error("invalid TUN udp-mapping");
+                if (*value == "endpoint-independent") cfg.udp_mapping = UdpNatBehavior::endpoint_independent;
+                else if (*value == "address-dependent") cfg.udp_mapping = UdpNatBehavior::address_dependent;
+                else if (*value == "address-port-dependent") cfg.udp_mapping = UdpNatBehavior::address_port_dependent;
+                else return error("invalid TUN udp-mapping");
+                map_seen = true;
             } else if (child.name=="dns-hijack-tcp") {
                 auto value=boolean(child);
                 if (dns_tcp_seen || !value) return error("invalid TUN dns-hijack-tcp");
@@ -244,10 +239,6 @@ namespace config {
                 auto value=boolean(child);
                 if (mq_seen || !value) return error("invalid TUN multi-queue");
                 cfg.multi_queue=*value; mq_seen=true;
-            } else if (child.name=="gso" || child.name=="vnet-hdr") {
-                auto value=boolean(child);
-                if (gso_seen || !value) return error("invalid TUN "+child.name);
-                cfg.gso=*value; gso_seen=true;
             } else if (child.name=="exclude-package" || child.name=="include-package") {
                 auto& dst = child.name=="include-package" ? cfg.include_packages : cfg.exclude_packages;
                 auto value=scalar(child);
@@ -306,7 +297,7 @@ namespace config {
                 return error("unsupported TUN inbound field: " + child.name);
             }
         }
-        if (cfg.extra.bridge_mode && (cfg.strict_route || cfg.auto_route || cfg.connect_ip_outbound || cfg.device_fd || cfg.auto_redirect))
+        if (cfg.extra.bridge_mode && (cfg.strict_route || cfg.auto_route || cfg.device_fd || cfg.auto_redirect))
             return error("TUN device-mode bridge cannot be combined with system routing or device-fd");
         if ((cfg.extra.auto_redirect_input_mark || cfg.extra.auto_redirect_output_mark ||
              cfg.extra.auto_redirect_reset_mark || cfg.extra.auto_redirect_tproxy_mark ||
@@ -327,25 +318,19 @@ namespace config {
         if ((!cfg.exclude_packages.empty() || !cfg.include_packages.empty()) && cfg.strict_route)
             return error("TUN strict-route is not supported on mobile package-filter configurations");
         if (cfg.auto_redirect) {
-            if (!cfg.auto_route || cfg.device_fd || cfg.connect_ip_outbound || (strict_seen && !cfg.strict_route))
+            if (!cfg.auto_route || cfg.device_fd || (strict_seen && !cfg.strict_route))
                 return error("TUN auto-redirect requires auto-route and managed routed TUN strict-route");
             cfg.strict_route=true;
         }
         if (cfg.device_fd) {
             if (cfg.strict_route) return error("TUN strict-route is not permitted with external mobile/platform device-fd");
-            if (cfg.connect_ip_outbound || v4_seen || v6_seen || cfg.auto_route)
+            if (v4_seen || v6_seen || cfg.auto_route)
                 return error("TUN device-fd requires host-managed addresses and routes on a routed TUN inbound");
             if (!if_seen) cfg.interface_name.clear();
         }
 #if !defined(__linux__)
         if (cfg.strict_route) return error("TUN strict-route is only supported on Linux hosts");
 #endif
-        if (cfg.connect_ip_outbound) {
-            if (cfg.connect_ip_routes.empty() || v4_seen || v6_seen || auto_seen || strict_seen ||
-                flows_seen || buf_seen || udp_seen || nat_seen || filter_seen || reject_seen || dns_tcp_seen || reply_fragment_seen)
-                return error("CONNECT-IP TUN requires explicit connect-ip-route entries and uses peer address assignment");
-            if (!mtu_seen) cfg.mtu = 1280;
-        } else if (!cfg.connect_ip_routes.empty()) return error("connect-ip-route requires connect-ip-outbound");
         if (cfg.strict_route && !cfg.auto_route) return error("TUN strict-route requires auto-route");
         if (cfg.host_dns_resolved && !cfg.strict_route) return error("TUN host-dns requires strict-route");
 #if defined(__linux__)
@@ -353,10 +338,10 @@ namespace config {
 #else
         constexpr bool kExcludeNeedsStrict = false;
 #endif
-        bool route_ok = !cfg.connect_ip_outbound && (kExcludeNeedsStrict ? cfg.strict_route : cfg.auto_route);
+        bool route_ok = kExcludeNeedsStrict ? cfg.strict_route : cfg.auto_route;
         if (!cfg.route_excludes.empty() && !route_ok) return error("TUN route-exclude requires routed TUN strict-route");
         if (!cfg.route_exclude_address_sets.empty() && !route_ok) return error("TUN route-exclude-address-set requires routed TUN strict-route");
-        if ((!cfg.route_address_sets.empty() || !cfg.route_includes.empty()) && (!cfg.auto_route || cfg.connect_ip_outbound))
+        if ((!cfg.route_address_sets.empty() || !cfg.route_includes.empty()) && !cfg.auto_route)
             return error("TUN route-address requires routed TUN auto-route");
         if ((private_seen || cfg.include_routing_mark || cfg.exclude_routing_mark) && !route_ok)
             return error("TUN mark filters and route-exclude-private require routed TUN strict-route");
@@ -459,9 +444,20 @@ namespace config {
         if (!apply(config.vless_outbounds, config.shadowsocks_outbounds, config.trojan_outbounds,
                 config.anytls_outbounds, config.hysteria2_outbounds, config.snell_outbounds,
                 config.shadowtls_outbounds, config.tuic_outbounds, config.masque_outbounds,
-                config.wireguard_outbounds, config.ssh_outbounds, config.naive_outbounds,
-                config.openvpn_outbounds, config.openconnect_outbounds, config.tcp_proxy_outbounds))
+                config.ssh_outbounds, config.naive_outbounds, config.tcp_proxy_outbounds))
             return result;
+        for (auto& ep : config.endpoints) {
+            auto ok = std::visit([&](auto& cfg) -> std::expected<void, std::string> {
+                if constexpr (requires { cfg.host; cfg.detour_index; cfg.tcp_options; }) {
+                    if (cfg.detour_index && *cfg.detour_index >= 2) return {};
+                    if ((!dns_ipv4(cfg.host) && !dns_ipv6(cfg.host)) ||
+                        (!cfg.detour_index && !apply_mark(cfg.tcp_options.binding)))
+                        return std::unexpected("TUN strict-route requires a numeric server and matching routing mark for " + ep.name);
+                }
+                return {};
+            }, ep.config);
+            if (!ok) return ok;
+        }
         if (auto host_dns=configure_tun_host_dns(config,tun); !host_dns) return host_dns;
         tun.socket_mark = mark;
         return {};

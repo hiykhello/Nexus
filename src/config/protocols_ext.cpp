@@ -13,7 +13,6 @@ namespace config {
     auto parse_password_tls_outbound(glaze::KdlNode const&,std::string_view,std::string_view) -> std::expected<PasswordTlsOutbound,std::string>;
     auto validate_password_tls_outbound(PasswordTlsOutbound&,Config const&,std::string_view) -> std::expected<void,std::string>;
     auto validate_naive_outbounds(Config&,std::string_view,std::optional<std::string> const&,bool (*)(void const*,std::string_view),void const*) -> std::expected<void,std::string>;
-    auto validate_vpn_outbounds(Config&,std::string_view,std::optional<std::string> const&,bool (*)(void const*,std::string_view),void const*) -> std::expected<void,std::string>;
     auto validate_proxy_providers(Config&) -> std::expected<void,std::string>;
 
     auto parse_quic_ech_field(kdl::Node const& field, QuicEchOptions& options) -> bool {
@@ -329,10 +328,8 @@ namespace config {
                    any(config.hysteria2_outbounds) || any(config.snell_outbounds) ||
                    any(config.tcp_proxy_outbounds) ||
                    any(config.shadowtls_outbounds) || any(config.tuic_outbounds) ||
-                   any(config.masque_outbounds) || any(config.wireguard_outbounds) ||
-                   any(config.ssh_outbounds) || any(config.naive_outbounds) ||
-                   any(config.openvpn_outbounds) || any(config.openconnect_outbounds) ||
-                   any(config.tailscale_outbounds);
+                   any(config.masque_outbounds) || any(config.ssh_outbounds) ||
+                   any(config.naive_outbounds) || any(config.endpoints);
         };
         for (std::size_t index=0;index<config.tcp_proxy_outbounds.size();++index) {
             auto& entry=config.tcp_proxy_outbounds[index];
@@ -356,34 +353,13 @@ namespace config {
             auto const& value = config.tuic_outbounds[i].config;
             if (auto ok = validate_quic_ech(value.ech, value.server_name, config.dns.has_value()); !ok) return ok;
         }
-        for (auto const& entry : config.inbounds) {
-            if (!entry.tun || !entry.tun->connect_ip_outbound) continue;
-            auto found = std::ranges::find(config.masque_outbounds, *entry.tun->connect_ip_outbound, &NamedMasqueOutbound::name);
-            if (found == config.masque_outbounds.end() || !found->config.connect_ip)
-                return error("TUN connect-ip-outbound must name a MASQUE CONNECT-IP outbound");
-            if (found->config.ech.dns) return error("CONNECT-IP TUN uses ech-config-file for ECH");
-        }
         for (std::size_t i = 0; i < config.masque_outbounds.size(); ++i) {
             auto const& name = config.masque_outbounds[i].name;
             if (name_exists(name, config.masque_outbounds, i)) return error("outbound names must be unique");
             auto const& value = config.masque_outbounds[i].config;
             if (auto ok = validate_quic_ech(value.ech, value.server_name, config.dns.has_value()); !ok) return ok;
-            bool tun_ref = std::ranges::any_of(config.inbounds, [&](auto const& entry) {
-                return entry.tun && entry.tun->connect_ip_outbound == name;
-            });
-            if (!tun_ref && !check_ref(ref_ctx, name)) return error("MASQUE outbound must be referenced by routing, a detour or CONNECT-IP TUN");
+            if (!check_ref(ref_ctx, name)) return error("MASQUE outbound must be referenced by routing or a detour");
             if (auto ok = check_boot(config.masque_outbounds[i].config, "MASQUE"); !ok) return ok;
-        }
-        for (std::size_t i = 0; i < config.tailscale_outbounds.size(); ++i) {
-            auto const& name = config.tailscale_outbounds[i].name;
-            if (name_exists(name, config.tailscale_outbounds, i)) return error("outbound names must be unique");
-            if (!check_ref(ref_ctx, name)) return error("Tailscale must be referenced by routing or a detour");
-        }
-        for (std::size_t i = 0; i < config.wireguard_outbounds.size(); ++i) {
-            auto const& name = config.wireguard_outbounds[i].name;
-            if (name_exists(name, config.wireguard_outbounds, i)) return error("outbound names must be unique");
-            if (!check_ref(ref_ctx, name)) return error("WireGuard outbound must be referenced by routing or a detour");
-            if (auto ok = check_boot(config.wireguard_outbounds[i].config, "WireGuard"); !ok) return ok;
         }
         for (std::size_t i = 0; i < config.ssh_outbounds.size(); ++i) {
             auto const& name = config.ssh_outbounds[i].name;
@@ -391,8 +367,28 @@ namespace config {
             if (!check_ref(ref_ctx, name)) return error("SSH outbound must be referenced by routing or a detour");
             if (auto ok = check_boot(config.ssh_outbounds[i].config, "SSH"); !ok) return ok;
         }
+        for (std::size_t i = 0; i < config.endpoints.size(); ++i) {
+            auto& ep = config.endpoints[i];
+            if (name_exists(ep.name, config.endpoints, i)) return error("outbound and endpoint names must be unique");
+            auto ok = std::visit([&](auto& c) -> std::expected<void, std::string> {
+                using T = std::remove_cvref_t<decltype(c)>;
+                if constexpr (requires { c.bootstrap_resolver; c.bootstrap_index; c.host; }) {
+                    if (auto b = check_boot(c, endpoint_kind_name(ep.kind)); !b) return b;
+                } else if constexpr (std::same_as<T, TailscaleEndpoint>) {
+                    if (c.bootstrap_resolver) {
+                        if (!config.dns) return error("tailscale bootstrap-resolver requires DNS");
+                        c.bootstrap_index = config.dns->resolver_index(*c.bootstrap_resolver);
+                        if (!c.bootstrap_index) return error("tailscale domain-resolver references unknown DNS server or view: " + *c.bootstrap_resolver);
+                    }
+                }
+                if constexpr (std::same_as<T, MasqueClientEndpoint>) {
+                    if (auto e = validate_quic_ech(c.ech, c.server_name, config.dns.has_value()); !e) return e;
+                }
+                return {};
+            }, ep.config);
+            if (!ok) return ok;
+        }
         if (auto ok = validate_naive_outbounds(config, direct, block, check_ref, ref_ctx); !ok) return ok;
-        if (auto ok = validate_proxy_providers(config); !ok) return ok;
-        return validate_vpn_outbounds(config, direct, block, check_ref, ref_ctx);
+        return validate_proxy_providers(config);
     }
 }

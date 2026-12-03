@@ -97,4 +97,42 @@ export namespace config::kdl {
         }
         return text.size()/2;
     }
+    inline auto parse_duration_ms(std::string_view text) -> std::optional<std::uint32_t> {
+        if (text.empty() || text.size() > 32) return {};
+        std::uint64_t total_ms = 0;
+        std::size_t pos = 0;
+        while (pos < text.size()) {
+            if (text[pos] < '0' || text[pos] > '9') return {};
+            std::uint64_t whole = 0;
+            while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
+                if (whole > 1000000000ull) return {};
+                whole = whole * 10 + static_cast<std::uint64_t>(text[pos++] - '0');
+            }
+            double frac = 0.0;
+            if (pos < text.size() && text[pos] == '.') {
+                ++pos;
+                if (pos >= text.size() || text[pos] < '0' || text[pos] > '9') return {};
+                double scale = 0.1;
+                while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
+                    frac += static_cast<double>(text[pos++] - '0') * scale;
+                    scale *= 0.1;
+                }
+            }
+            auto ustart = pos;
+            while (pos < text.size() && ((text[pos] >= 'a' && text[pos] <= 'z') || (text[pos] >= 'A' && text[pos] <= 'Z'))) ++pos;
+            auto unit = text.substr(ustart, pos - ustart);
+            double mult = 0.0;
+            if (unit == "ms") mult = 1.0;
+            else if (unit == "s") mult = 1000.0;
+            else if (unit == "m") mult = 60000.0;
+            else if (unit == "h") mult = 3600000.0;
+            else return {};
+            double seg = (static_cast<double>(whole) + frac) * mult;
+            if (seg < 0.0 || seg > 360000000.0) return {};
+            total_ms += static_cast<std::uint64_t>(seg + 0.5);
+            if (total_ms > 360000000ull) return {};
+        }
+        if (total_ms == 0 || total_ms > std::numeric_limits<std::uint32_t>::max()) return {};
+        return static_cast<std::uint32_t>(total_ms);
+    }
 }

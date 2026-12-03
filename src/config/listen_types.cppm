@@ -138,9 +138,13 @@ export namespace config {
     using AnyTlsInbound = PasswordTlsInbound;
     struct SnellInbound {
         std::string psk_file;
+        std::uint8_t version = 5;
+        SnellV6Mode mode = SnellV6Mode::default_shaped;
+        SnellObfsMode obfs_mode = SnellObfsMode::none;
         bool http_obfs = false;
         std::optional<std::string> user_file;
-        std::uint32_t replay_window_seconds = 0;
+        std::vector<SnellInboundUser> users;
+        std::uint32_t replay_window_seconds = 60;
         std::string listen_host;
         std::array<std::uint8_t, 16> listen_address{};
         ListenOptions listen{};

@@ -296,10 +296,8 @@ namespace config {
                    any(config.trojan_outbounds) || any(config.anytls_outbounds) ||
                    any(config.hysteria2_outbounds) || any(config.snell_outbounds) ||
                    any(config.shadowtls_outbounds) || any(config.tuic_outbounds) ||
-                   any(config.masque_outbounds) || any(config.wireguard_outbounds) ||
-                   any(config.ssh_outbounds) || any(config.openvpn_outbounds) ||
-                   any(config.openconnect_outbounds) || any(config.tailscale_outbounds) ||
-                   any(config.tcp_proxy_outbounds);
+                   any(config.masque_outbounds) || any(config.ssh_outbounds) ||
+                   any(config.tcp_proxy_outbounds) || any(config.endpoints);
         };
         for (std::size_t i = 0; i < config.naive_outbounds.size(); ++i) {
             auto& entry = config.naive_outbounds[i];

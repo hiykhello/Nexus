@@ -194,6 +194,33 @@ namespace rules {
                 if (state.programs) state.programs->push_back(std::move(*program));
             } else if (rule.type=="ip-cidr" || rule.type=="source-ip-cidr" || rule.type=="default-interface-address") {
                 if (!valid_cidr(rule.value)) return invalid("invalid IPv4/IPv6 CIDR");
+            } else if (rule.type=="dns-server-address") {
+                auto eq = rule.value.find('=');
+                std::string server, target = rule.value;
+                if (eq != std::string::npos) {
+                    server = rule.value.substr(0, eq); target = rule.value.substr(eq + 1);
+                    if (server.empty() || server.size() > 128 || !std::ranges::all_of(server, [](unsigned char c) {
+                            return std::isalnum(c) || c == '-' || c == '_' || c == '.'; }))
+                        return invalid("invalid dns-server-address server tag");
+                }
+                if (!valid_cidr(target)) {
+                    auto parsed = platform::parse_ip_address(target);
+                    if (!parsed) return invalid("invalid dns-server-address IP/CIDR");
+                    target += parsed->size == 4 ? "/32" : "/128";
+                }
+                rule.value = server.empty() ? std::move(target) : (server + "=" + target);
+            } else if (rule.type=="dns-search-domain") {
+                auto eq = rule.value.find('=');
+                std::string server, dom = rule.value;
+                if (eq != std::string::npos) {
+                    server = rule.value.substr(0, eq); dom = rule.value.substr(eq + 1);
+                    if (server.empty() || server.size() > 128 || !std::ranges::all_of(server, [](unsigned char c) {
+                            return std::isalnum(c) || c == '-' || c == '_' || c == '.'; }))
+                        return invalid("invalid dns-search-domain server tag");
+                }
+                if (dom.ends_with('.')) dom.pop_back();
+                if (!normalize_domain(dom)) return invalid("invalid dns-search-domain");
+                rule.value = server.empty() ? std::move(dom) : (server + "=" + dom);
             } else if (rule.type=="network-interface-address") {
                 auto colon=rule.value.find(':');
                 if (colon==std::string::npos || !parse_network_type(std::string_view(rule.value).substr(0,colon)) ||

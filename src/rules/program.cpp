@@ -51,6 +51,8 @@ namespace rules {
                 .wifi_bssid = input.wifi_bssid,
                 .default_interface_addresses = input.default_interface_addresses,
                 .network_interface_addresses = input.network_interface_addresses,
+                .dns_server_addresses = input.dns_server_addresses,
+                .dns_search_domains = input.dns_search_domains,
                 .source_gid = input.source_gid,
                 .source_user = input.source_user,
                 .package_name = input.package_name,
@@ -141,7 +143,7 @@ namespace rules {
             auto timeout = act.connect_timeout_ms;
             bool has_evasion = act.tls_record_fragment || act.tcp_prefix_len > 0;
             bool has_udp_opt = act.udp_timeout_ms > 0 || act.udp_adaptive_timeout || act.udp_disable_domain_unmapping;
-            bool has_override = act.override_address.has_value() || act.override_port > 0;
+            bool has_override = act.override_address.has_value() || act.override_port > 0 || act.fallback_delay_ms > 0;
             bool has_reject_opts = act.reject_method != RejectMethod::default_rst || act.reject_no_drop;
             bool has_resolve_opts = act.route_only || act.resolve_strategy.has_value() ||
                 act.resolve_server.has_value() || act.resolve_disable_cache.has_value() ||
@@ -159,6 +161,8 @@ namespace rules {
                 return std::unexpected(Error{ErrorCode::invalid_rule, "reject options require reject action"});
             if (act.tcp_prefix_len > act.tcp_prefix.size())
                 return std::unexpected(Error{ErrorCode::invalid_rule, "tcp-prefix exceeds 64 bytes"});
+            if (act.fallback_delay_ms > 60000)
+                return std::unexpected(Error{ErrorCode::invalid_rule, "fallback-delay must be <= 60s"});
             if (act.tls_fragment_fallback_delay_ms > 10000 ||
                 (act.tls_fragment_fallback_delay_ms && !act.tls_record_fragment))
                 return std::unexpected(Error{ErrorCode::invalid_rule, "invalid tls-fragment-fallback-delay-ms"});

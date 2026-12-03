@@ -16,9 +16,10 @@ namespace config {
         add(config.vless_outbounds); add(config.shadowsocks_outbounds); add(config.trojan_outbounds);
         add(config.anytls_outbounds); add(config.hysteria2_outbounds); add(config.snell_outbounds);
         add(config.shadowtls_outbounds); add(config.tuic_outbounds); add(config.masque_outbounds);
-        add(config.wireguard_outbounds); add(config.ssh_outbounds); add(config.naive_outbounds);
-        add(config.openvpn_outbounds); add(config.openconnect_outbounds);
-        add(config.tailscale_outbounds); add(config.tcp_proxy_outbounds);
+        add(config.ssh_outbounds); add(config.naive_outbounds);
+        add(config.tcp_proxy_outbounds);
+        for (auto const& ep : config.endpoints)
+            if (ep.is_routable()) config.physical_index.emplace(ep.name, idx++);
     }
 
     static auto populate_selector_index(Config& config) -> void {
@@ -66,23 +67,21 @@ namespace config {
         if(tuic!=config.tuic_outbounds.end())return static_cast<std::size_t>(tuic-config.tuic_outbounds.begin())+base+config.shadowtls_outbounds.size();
         auto masque=std::ranges::find(config.masque_outbounds,name,&NamedMasqueOutbound::name);
         if(masque!=config.masque_outbounds.end())return static_cast<std::size_t>(masque-config.masque_outbounds.begin())+base+config.shadowtls_outbounds.size()+config.tuic_outbounds.size();
-        auto wg=std::ranges::find(config.wireguard_outbounds,name,&NamedWireGuardOutbound::name);
-        if(wg!=config.wireguard_outbounds.end())return static_cast<std::size_t>(wg-config.wireguard_outbounds.begin())+base+config.shadowtls_outbounds.size()+config.tuic_outbounds.size()+config.masque_outbounds.size();
+        auto ssh_base=base+config.shadowtls_outbounds.size()+config.tuic_outbounds.size()+config.masque_outbounds.size();
         auto ssh=std::ranges::find(config.ssh_outbounds,name,&NamedSshOutbound::name);
-        if(ssh!=config.ssh_outbounds.end())return static_cast<std::size_t>(ssh-config.ssh_outbounds.begin())+base+config.shadowtls_outbounds.size()+config.tuic_outbounds.size()+config.masque_outbounds.size()+config.wireguard_outbounds.size();
+        if(ssh!=config.ssh_outbounds.end())return static_cast<std::size_t>(ssh-config.ssh_outbounds.begin())+ssh_base;
         auto naive=std::ranges::find(config.naive_outbounds,name,&NamedNaiveOutbound::name);
-        if(naive!=config.naive_outbounds.end())return static_cast<std::size_t>(naive-config.naive_outbounds.begin())+base+config.shadowtls_outbounds.size()+config.tuic_outbounds.size()+config.masque_outbounds.size()+config.wireguard_outbounds.size()+config.ssh_outbounds.size();
-        auto ovpn=std::ranges::find(config.openvpn_outbounds,name,&NamedOpenVpnOutbound::name);
-        if(ovpn!=config.openvpn_outbounds.end())return static_cast<std::size_t>(ovpn-config.openvpn_outbounds.begin())+base+config.shadowtls_outbounds.size()+config.tuic_outbounds.size()+config.masque_outbounds.size()+config.wireguard_outbounds.size()+config.ssh_outbounds.size()+config.naive_outbounds.size();
-        auto oc=std::ranges::find(config.openconnect_outbounds,name,&NamedOpenConnectOutbound::name);
-        if(oc!=config.openconnect_outbounds.end())return static_cast<std::size_t>(oc-config.openconnect_outbounds.begin())+base+config.shadowtls_outbounds.size()+config.tuic_outbounds.size()+config.masque_outbounds.size()+config.wireguard_outbounds.size()+config.ssh_outbounds.size()+config.naive_outbounds.size()+config.openvpn_outbounds.size();
-        auto tailscale=std::ranges::find(config.tailscale_outbounds,name,&NamedTailscaleOutbound::name);
-        auto tcp_base=config.tunnel_count()+2-config.tcp_proxy_outbounds.size();
-        if (tailscale!=config.tailscale_outbounds.end())
-            return static_cast<std::size_t>(tailscale-config.tailscale_outbounds.begin())+tcp_base-config.tailscale_outbounds.size();
+        if(naive!=config.naive_outbounds.end())return static_cast<std::size_t>(naive-config.naive_outbounds.begin())+ssh_base+config.ssh_outbounds.size();
+        auto tcp_base=ssh_base+config.ssh_outbounds.size()+config.naive_outbounds.size();
         auto tcp=std::ranges::find(config.tcp_proxy_outbounds,name,&NamedTcpProxyOutbound::name);
         if (tcp!=config.tcp_proxy_outbounds.end())
             return static_cast<std::size_t>(tcp-config.tcp_proxy_outbounds.begin())+tcp_base;
+        auto ep_idx=tcp_base+config.tcp_proxy_outbounds.size();
+        for (auto const& ep : config.endpoints) {
+            if (!ep.is_routable()) continue;
+            if (ep.name == name) return ep_idx;
+            ++ep_idx;
+        }
         return {};
     }
 
@@ -142,6 +141,7 @@ namespace config {
         for (std::uint32_t index=0;index<config.selectors.size();++index) {
             auto const& selector=config.selectors[index];
             if (config.physical_index.contains(selector.name) ||
+                std::ranges::any_of(config.endpoints, [&](auto const& ep) { return ep.name == selector.name; }) ||
                 !config.selector_index.emplace(selector.name,index).second)
                 return std::unexpected("outbound names must be unique");
         }
@@ -203,7 +203,14 @@ namespace config {
         };
         if (!stable_detours(next.vless_outbounds,next.shadowsocks_outbounds,next.trojan_outbounds,
             next.anytls_outbounds,next.hysteria2_outbounds,next.snell_outbounds,next.shadowtls_outbounds,
-            next.tuic_outbounds,next.masque_outbounds,next.wireguard_outbounds,next.ssh_outbounds,next.naive_outbounds,next.openvpn_outbounds,next.openconnect_outbounds,next.tcp_proxy_outbounds))
+            next.tuic_outbounds,next.masque_outbounds,next.ssh_outbounds,next.naive_outbounds,next.tcp_proxy_outbounds) ||
+            !std::ranges::all_of(next.endpoints, [&](auto const& ep) {
+                return std::visit([&](auto const& c) {
+                    if constexpr (requires { c.detour; })
+                        return !c.detour || selected_outbound(running, *c.detour) == selected_outbound(next, *c.detour);
+                    else return true;
+                }, ep.config);
+            }))
             return std::unexpected("selector change alters a running detour and requires restart");
 
         auto lookup=[&](std::string_view name) {return *outbound_index(next,direct,block,name);};
@@ -276,29 +283,31 @@ namespace config {
         for(std::size_t i=0;i<config.masque_outbounds.size();++i)
             if(!bind(config.masque_outbounds[i].config,i+extra_base+config.shadowtls_outbounds.size()+config.tuic_outbounds.size()))
                 return std::unexpected("invalid MASQUE detour or socket settings on a layered node");
-        for(std::size_t i=0;i<config.wireguard_outbounds.size();++i)
-            if(!bind(config.wireguard_outbounds[i].config,i+extra_base+config.shadowtls_outbounds.size()+config.tuic_outbounds.size()+config.masque_outbounds.size()))
-                return std::unexpected("invalid WireGuard bootstrap or socket settings on a layered node");
+        auto ssh_base=extra_base+config.shadowtls_outbounds.size()+config.tuic_outbounds.size()+config.masque_outbounds.size();
         for(std::size_t i=0;i<config.ssh_outbounds.size();++i)
-            if(!bind(config.ssh_outbounds[i].config,i+extra_base+config.shadowtls_outbounds.size()+config.tuic_outbounds.size()+config.masque_outbounds.size()+config.wireguard_outbounds.size()))
+            if(!bind(config.ssh_outbounds[i].config,i+ssh_base))
                 return std::unexpected("invalid SSH detour or socket settings on a layered node");
         for(std::size_t i=0;i<config.naive_outbounds.size();++i)
-            if(!bind(config.naive_outbounds[i].config,i+extra_base+config.shadowtls_outbounds.size()+config.tuic_outbounds.size()+config.masque_outbounds.size()+config.wireguard_outbounds.size()+config.ssh_outbounds.size()))
+            if(!bind(config.naive_outbounds[i].config,i+ssh_base+config.ssh_outbounds.size()))
                 return std::unexpected("invalid NaiveProxy detour or socket settings on a layered node");
-        auto vpn_base=extra_base+config.shadowtls_outbounds.size()+config.tuic_outbounds.size()+config.masque_outbounds.size()+config.wireguard_outbounds.size()+config.ssh_outbounds.size()+config.naive_outbounds.size();
-        for(std::size_t i=0;i<config.openvpn_outbounds.size();++i)
-            if(!bind(config.openvpn_outbounds[i].config,i+vpn_base))
-                return std::unexpected("invalid OpenVPN detour or socket settings on a layered node");
-        for(std::size_t i=0;i<config.openconnect_outbounds.size();++i)
-            if(!bind(config.openconnect_outbounds[i].config,i+vpn_base+config.openvpn_outbounds.size()))
-                return std::unexpected("invalid OpenConnect detour or socket settings on a layered node");
-        auto tcp_base=group_base-config.tcp_proxy_outbounds.size();
+        auto tcp_base=ssh_base+config.ssh_outbounds.size()+config.naive_outbounds.size();
         for (std::size_t index=0;index<config.tcp_proxy_outbounds.size();++index) {
             auto& outbound=config.tcp_proxy_outbounds[index].config;
             if (!bind(outbound,tcp_base+index))
                 return std::unexpected("invalid TCP proxy detour or socket settings on a layered node");
             if (outbound.udp && outbound.protocol!=TcpProxyProtocol::http_connect && outbound.detour_index.value_or(0))
                 return std::unexpected("SOCKS5 UDP requires a physical or direct detour outbound");
+        }
+        auto ep_idx = tcp_base + config.tcp_proxy_outbounds.size();
+        for (auto& ep : config.endpoints) {
+            if (!ep.is_routable()) continue;
+            auto ok = std::visit([&](auto& c) {
+                if constexpr (requires { c.detour; c.detour_index; c.bootstrap_index; c.tcp_options; })
+                    return bind(c, ep_idx);
+                else return true;
+            }, ep.config);
+            if (!ok) return std::unexpected("invalid endpoint detour or socket settings on " + ep.name);
+            ++ep_idx;
         }
         auto packet_capable=[&](std::string_view name) {
             name=selected_outbound(config,name);
@@ -328,7 +337,22 @@ namespace config {
         for(auto const& entry:config.masque_outbounds)
             if(entry.config.detour && !packet_capable(*entry.config.detour))
                 return std::unexpected("MASQUE detour requires a datagram-capable outbound");
+        for (auto const& ep : config.endpoints) {
+            if (auto const* mc = std::get_if<MasqueClientEndpoint>(&ep.config); mc && mc->detour && !packet_capable(*mc->detour))
+                return std::unexpected("MASQUE client endpoint detour requires a datagram-capable outbound");
+            if (auto const* oc = std::get_if<OpenConnectEndpoint>(&ep.config); oc && oc->dtls && !oc->dtls_fallback && oc->detour_index && *oc->detour_index != 0)
+                return std::unexpected("OpenConnect strict DTLS cannot use non-direct TCP detour");
+        }
         if (config.dns) {
+            for (auto const& srv : config.dns->servers) {
+                if (srv.kind != DnsServerKind::tailscale && srv.kind != DnsServerKind::openvpn && srv.kind != DnsServerKind::openconnect)
+                    continue;
+                auto expected = srv.kind == DnsServerKind::tailscale ? EndpointKind::tailscale :
+                                srv.kind == DnsServerKind::openvpn ? EndpointKind::openvpn_client : EndpointKind::openconnect;
+                auto ep = std::ranges::find(config.endpoints, srv.endpoint_tag, &NamedEndpoint::name);
+                if (ep == config.endpoints.end() || ep->kind != expected)
+                    return std::unexpected("DNS server '" + srv.name + "' references missing or mismatched endpoint '" + srv.endpoint_tag + "'");
+            }
             auto distribution=make_outbound_distribution(config,direct,block);
             for (std::size_t i=0;i<config.dns->servers.size();++i) {
                 auto& upstream=config.dns->servers[i].upstream;
@@ -414,11 +438,19 @@ namespace config {
         }
         if (!inbound_edges.empty() && !policy::dependency_order(config.inbounds.size(),inbound_edges))
             return std::unexpected("inbound detour cycle");
+        for (auto const& cp : config.certificate_providers) {
+            if (cp.kind == CertificateProviderKind::tailscale) {
+                auto ep = std::ranges::find(config.endpoints, cp.endpoint_tag, &NamedEndpoint::name);
+                if (ep == config.endpoints.end() || ep->kind != EndpointKind::tailscale)
+                    return std::unexpected("certificate-provider '" + cp.name + "' requires a tailscale endpoint: " + cp.endpoint_tag);
+            }
+        }
         auto check_cert_provider = [&](std::string_view provider) -> std::expected<void, std::string> {
             if (provider.empty()) return {};
-            if (provider != "acme" || !config.services.acme.has_value())
-                return std::unexpected("TLS certificate-provider references unconfigured ACME service: " + std::string(provider));
-            return {};
+            if (provider == "acme" && config.services.acme.has_value()) return {};
+            if (std::ranges::any_of(config.certificate_providers, [&](auto const& p) { return p.name == provider; }))
+                return {};
+            return std::unexpected("TLS certificate-provider references unconfigured provider: " + std::string(provider));
         };
         auto check_quic_tls = [&](std::string_view kind, std::string_view provider,
             std::vector<std::string> const& alpn) -> std::expected<void, std::string> {
@@ -454,6 +486,13 @@ namespace config {
                 if (auto ok = check_cert_provider(in.naive->certificate_provider); !ok) return ok;
                 if (in.naive->protocol != NaiveProtocol::h2 && !in.naive->ech_key_file.empty())
                     return std::unexpected("NaiveProxy HTTP/3 inbound does not support TLS ech-key-file");
+            }
+        }
+        for (auto const& ep : config.endpoints) {
+            if (auto const* os = std::get_if<OpenVpnServerEndpoint>(&ep.config)) {
+                if (auto ok = check_cert_provider(os->certificate_provider); !ok) return ok;
+            } else if (auto const* ms = std::get_if<MasqueServerEndpoint>(&ep.config)) {
+                if (auto ok = check_cert_provider(ms->certificate_provider); !ok) return ok;
             }
         }
         return {};

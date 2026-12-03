@@ -20,7 +20,8 @@ export namespace config {
         bool device_fd_skip_ioctl = false, bridge_mode = false;
     };
 
-    enum class TunUdpFiltering { address_port_dependent, address_dependent, endpoint_independent };
+    enum class UdpNatBehavior : std::uint8_t { endpoint_independent, address_dependent, address_port_dependent };
+    using TunUdpFiltering = UdpNatBehavior;
 
     struct TunInbound {
         struct DeviceFd {
@@ -29,8 +30,6 @@ export namespace config {
         };
         std::string interface_name = "nexus0";
         std::optional<DeviceFd> device_fd;
-        std::optional<std::string> connect_ip_outbound;
-        std::vector<std::string> connect_ip_routes;
         std::vector<std::string> route_excludes;
         std::optional<platform::RoutingMarkFilter> include_routing_mark, exclude_routing_mark;
         bool route_exclude_private = false;
@@ -42,9 +41,9 @@ export namespace config {
         std::size_t tcp_flows = 256, tcp_buffer = 262144;
         std::uint32_t udp_idle_ms = 60000;
         std::optional<std::uint32_t> socket_mark;
-        bool endpoint_independent_nat = true;
-        TunUdpFiltering udp_filtering = TunUdpFiltering::address_port_dependent;
-        bool udp_reject_icmp = false, dns_hijack_tcp = false, udp_reply_fragment = false, exclude_mptcp = false, multi_queue = false, gso = false;
+        UdpNatBehavior udp_mapping = UdpNatBehavior::endpoint_independent;
+        UdpNatBehavior udp_filtering = UdpNatBehavior::address_port_dependent;
+        bool udp_reject_icmp = false, dns_hijack_tcp = false, udp_reply_fragment = false, exclude_mptcp = false, multi_queue = false;
         std::vector<std::string> include_packages, exclude_packages, route_address_sets, route_exclude_address_sets, route_includes;
         TunInboundExtra extra{};
     };

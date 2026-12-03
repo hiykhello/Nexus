@@ -30,7 +30,6 @@ export namespace relay::detail {
         }
         result.options.disable_cache=source.disable_cache; result.options.edns=source.edns;
         result.routing.fallback=source.final;
-        result.routing.independent_cache=source.independent_cache;
         result.routing.servers.reserve(source.servers.size());
         for (auto const& server:source.servers) {
             shadowsocks::detail::udp_io::endpoint endpoint;
@@ -55,7 +54,7 @@ export namespace relay::udp_runtime {
     auto udp_dns_config(config::Config const& config) -> relay::DnsRouting {
         relay::DnsRouting result;
         if (config.dns) {
-            auto const& dns=*config.dns; result.final=dns.final; result.disable_cache=dns.disable_cache; result.independent_cache=dns.independent_cache; result.edns=dns.edns;
+            auto const& dns=*config.dns; result.final=dns.final; result.disable_cache=dns.disable_cache; result.edns=dns.edns;
             result.optimistic_cache_seconds=dns.optimistic_cache_seconds;
             switch (dns.strategy) {
             case config::DnsStrategy::automatic: break;

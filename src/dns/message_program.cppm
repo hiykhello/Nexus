@@ -62,7 +62,6 @@ export namespace dns {
         MessageCache* cache;
         bool disable_cache;
         ReverseCache* reverse_cache = nullptr;
-        bool independent_cache = false;
         ExchangeFailureObserver on_exchange_failure{};
     };
 
@@ -91,7 +90,6 @@ export namespace dns {
         InputBudget* override_budget_;
         std::optional<std::uint64_t> view_;
         bool disable_cache_;
-        bool independent_cache_=false;
         ReverseCache* reverse_cache_=nullptr;
         ExchangeFailureObserver on_exchange_failure_{};
         std::optional<std::size_t> last_failed_server_;
@@ -273,13 +271,13 @@ export namespace dns {
         MessageProgram(corosio::io_context& context,std::span<policy::DnsRule const> rules,
             std::span<MessageUpstream const> upstreams,std::size_t fallback,MessageCache* cache=nullptr,bool disable_cache=false,
             std::span<ResponseRaceMode const> modes={},InputBudget* override_budget=nullptr,
-            std::optional<std::uint64_t> policy_view={},ReverseCache* reverse_cache=nullptr,bool independent_cache=false) noexcept
+            std::optional<std::uint64_t> policy_view={},ReverseCache* reverse_cache=nullptr) noexcept
             :context_(context),rules_(rules),upstreams_(upstreams),fallback_(fallback),cache_(cache),override_budget_(override_budget),
-             view_(policy_view),disable_cache_(disable_cache),independent_cache_(independent_cache),reverse_cache_(reverse_cache),modes_(modes) {}
+             view_(policy_view),disable_cache_(disable_cache),reverse_cache_(reverse_cache),modes_(modes) {}
         MessageProgram(corosio::io_context& context,std::span<policy::DnsRule const> rules,
             MessageUpstreamSnapshot const& resolver,std::optional<std::uint64_t> policy_view)
             :MessageProgram(context,rules,resolver.upstreams,resolver.fallback,resolver.cache,
-                resolver.disable_cache,{},nullptr,policy_view,resolver.reverse_cache,resolver.independent_cache) {
+                resolver.disable_cache,{},nullptr,policy_view,resolver.reverse_cache) {
             on_exchange_failure_=resolver.on_exchange_failure;
         }
         MessageProgram(MessageProgram const&)=delete;
@@ -323,7 +321,7 @@ export namespace dns {
                 || policy::dns_has_concurrent_rules(rules_)
 #endif
             ) {
-                MessageRaceProgram operation(context_,rules_,modes_,upstreams_,fallback_,cache_,disable_cache_,override_budget_,view_,independent_cache_);
+                MessageRaceProgram operation(context_,rules_,modes_,upstreams_,fallback_,cache_,disable_cache_,override_budget_,view_);
                 struct Registration {MessageRaceProgram*& active;~Registration(){active=nullptr;}} registration{racing_};
 #ifdef NEXUS_DNS_FAKEIP
                 operation.set_fakeip_publication(publication_);
@@ -428,7 +426,7 @@ export namespace dns {
                 }
 #endif
                 auto until=step->timeout_ms ? std::min(deadline,Clock::now()+std::chrono::milliseconds(*step->timeout_ms)) : deadline;
-                MessageExchange operation(context_,upstreams_,cache_,query,*step,until,override_budget_,view_.value_or(0),independent_cache_);
+                MessageExchange operation(context_,upstreams_,cache_,query,*step,until,override_budget_,view_.value_or(0));
                 struct Registration {MessageExchange*& active;~Registration(){active=nullptr;}} registration{active_};
                 active_=&operation;
                 auto wire=co_await operation.run();

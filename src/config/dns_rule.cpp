@@ -336,7 +336,8 @@ namespace config {
             "source-port","source-port-range","source-interface","inbound","auth-user",
             "network-type","network-is-expensive","network-is-constrained","wifi-ssid","wifi-bssid",
             "default-interface-address","source-uid","source-gid","source-user",
-            "process-name","process-path","process-path-regex","package-name","route-mode","client"}) {
+            "process-name","process-path","process-path-regex","package-name","route-mode","client",
+            "dns-server-address","dns-search-domain"}) {
             auto value=property(child,field);
             if (!value) continue;
             std::string text;

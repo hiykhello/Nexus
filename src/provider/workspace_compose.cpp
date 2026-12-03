@@ -330,8 +330,8 @@ namespace provider {
                             kept_obs.size(), closure_obs.size()));
         }
 
-        // 5. Emit kept physical outbounds ONCE in topological detour order (zero map copies!)
-        std::vector<std::string> emitted_ob_kdl;
+        // 5. Emit kept physical outbounds & endpoints ONCE in topological detour order (zero map copies!)
+        std::vector<std::string> emitted_ob_kdl, emitted_ep_kdl;
         emitted_ob_kdl.reserve(kept_obs.size());
         std::unordered_set<std::string> failed_ob_ids;
         std::string active_ob_error;
@@ -359,10 +359,11 @@ namespace provider {
             ctx.target_tag_by_id.emplace(ob.id, ob.tag);
             ctx.emitted_outbound_tags.push_back(ob.tag);
             if (ob.kind == "custom_kdl" || node_is_datagram_capable(ob.node)) ctx.datagram_capable_tags.insert(ob.tag);
-            emitted_ob_kdl.push_back(std::move(*kdl));
+            if (kdl->starts_with("  endpoint ") || kdl->starts_with("endpoint ")) emitted_ep_kdl.push_back(std::move(*kdl));
+            else emitted_ob_kdl.push_back(std::move(*kdl));
         }
         if (!active_ob_error.empty()) return fail(active_ob_error);
-        if (!closure_obs.empty() && emitted_ob_kdl.empty()) {
+        if (!closure_obs.empty() && emitted_ob_kdl.empty() && emitted_ep_kdl.empty()) {
             std::string reason = ctx.warnings.empty() ? "no valid outbounds could be emitted" : ctx.warnings.back();
             return fail(reason);
         }
@@ -421,6 +422,11 @@ namespace provider {
         for (auto const& k : emitted_ob_kdl) full << k;
         for (auto const& k : emitted_grp_kdl) full << k;
         full << "}\n";
+        if (!emitted_ep_kdl.empty()) {
+            full << "endpoints {\n";
+            for (auto const& k : emitted_ep_kdl) full << k;
+            full << "}\n";
+        }
         full << dns_os.str() << http_clients_os.str() << routing_os.str();
         std::string final_kdl = full.str();
 

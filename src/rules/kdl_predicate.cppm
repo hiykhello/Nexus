@@ -49,18 +49,25 @@ export namespace rules {
                 rule.value=std::move(*text);
             }
         } else {
-            if (!node.properties.empty() || (node.name!="dscp" && node.arguments.size()>1)) return invalid("invalid inline predicate");
-            rule.type=node.name;
-            for (auto const& argument:node.arguments) {
-                auto value=value_string(argument,rule.type!="rule-set" && rule.type!="protocol" &&
-                    rule.type!="source-mac" && rule.type!="gateway-mac" && rule.type!="wifi-bssid" &&
-                    rule.type!="wifi-ssid" && rule.type!="source-user" && rule.type!="package-name" &&
-                    rule.type!="package-name-regex" && rule.type!="client" && rule.type!="network-type" &&
-                    rule.type!="default-interface-address" && rule.type!="network-interface-address");
+            bool dns_tagged = node.name == "dns-server-address" || node.name == "dns-search-domain";
+            std::optional<std::string> server_tag;
+            if (dns_tagged && node.properties.size() == 1 && node.properties.front().first == "server") {
+                server_tag = value_string(node.properties.front().second, false);
+                if (!server_tag || server_tag->empty()) return invalid("invalid server tag in predicate");
+            } else if (!node.properties.empty()) return invalid("invalid inline predicate");
+            if (node.name != "dscp" && node.arguments.size() > 1) return invalid("invalid inline predicate");
+            rule.type = node.name;
+            for (auto const& argument : node.arguments) {
+                auto value = value_string(argument, rule.type != "rule-set" && rule.type != "protocol" &&
+                    rule.type != "source-mac" && rule.type != "gateway-mac" && rule.type != "wifi-bssid" &&
+                    rule.type != "wifi-ssid" && rule.type != "source-user" && rule.type != "package-name" &&
+                    rule.type != "package-name-regex" && rule.type != "client" && rule.type != "network-type" &&
+                    rule.type != "default-interface-address" && rule.type != "network-interface-address" &&
+                    rule.type != "dns-server-address" && rule.type != "dns-search-domain");
                 if (!value) return invalid("invalid inline predicate value");
                 if (has_value) rule.value.push_back(',');
-                rule.value+=*value;
-                has_value=true;
+                rule.value += server_tag ? (*server_tag + "=" + *value) : *value;
+                has_value = true;
             }
         }
         if (rule.type=="all") rule.type="and";

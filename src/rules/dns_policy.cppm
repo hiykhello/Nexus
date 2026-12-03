@@ -59,7 +59,8 @@ export namespace policy {
             type=="network-interface-address" || type=="source-uid" || type=="source-gid" ||
             type=="source-user" || type=="process-name" || type=="process-path" ||
             type=="process-path-regex" || type=="package-name" || type=="package-name-regex" ||
-            type=="route-mode" || type=="client";
+            type=="route-mode" || type=="client" ||
+            type=="dns-server-address" || type=="dns-search-domain";
     }
 
     inline auto dns_context_requirements(std::span<DnsRule const> entries) noexcept -> DnsContextRequirements {
@@ -305,6 +306,8 @@ export namespace policy {
             .network_interface_addresses=context.network_interface_addresses.empty() ?
                 std::optional<std::span<rules::NetworkInterfaceAddress const>>{} :
                 std::optional<std::span<rules::NetworkInterfaceAddress const>>{context.network_interface_addresses},
+            .dns_server_addresses=context.dns_server_addresses,
+            .dns_search_domains=context.dns_search_domains,
             .source_gid=context.source_gid, .source_user=context.source_user,
             .package_name=context.package_name, .client=context.client,
             .process_paths=context.process_paths,
