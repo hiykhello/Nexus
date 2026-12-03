@@ -1,5 +1,7 @@
 module provider;
 import std;
+import crypto;
+import encoding.hex;
 import glaze;
 import provider.kdl_escape;
 import provider.secret_file;
@@ -13,22 +15,35 @@ namespace provider {
             std::vector<StagedSecret>& staged, std::string_view hint, std::string_view content)
             -> std::expected<std::string, std::string> {
             std::string clean = sanitize_tag(hint, "secret");
-            std::string unique = clean;
-            for (std::size_t n = 2; committed_secrets.contains(unique) || pending_secrets.contains(unique); ++n)
-                unique = clean + "-" + std::to_string(n);
-            pending_secrets.insert(unique);
             if (opts.inline_placeholders || opts.secrets_dir.empty()) {
+                std::string unique = clean;
+                for (std::size_t n = 2; committed_secrets.contains(unique) || pending_secrets.contains(unique); ++n)
+                    unique = clean + "-" + std::to_string(n);
+                pending_secrets.insert(unique);
                 auto path = "/etc/nexus/secrets/" + unique + ".secret";
                 staged.push_back({std::move(unique), path, {}});
                 return path;
             }
-            std::error_code ec;
-            auto dir = std::filesystem::weakly_canonical(opts.secrets_dir, ec);
-            if (ec) dir = std::filesystem::absolute(opts.secrets_dir, ec);
-            if (ec) return std::unexpected("cannot resolve secrets-dir: " + ec.message());
-            auto path = (dir / (unique + ".secret")).string();
+            if (clean.size() > 32u) clean.resize(32u);
+            auto digest = crypto::digest(crypto::Hash::sha256, std::span<std::uint8_t const>(
+                reinterpret_cast<std::uint8_t const*>(content.data()), content.size()));
+            if (!digest || digest->size() < 16u)
+                return std::unexpected("SHA-256 digest failed for provider secret");
+            std::string unique = clean + "-" + encoding::hex_encode(std::span<std::uint8_t const>(digest->data(), 16u));
+
+            auto dir_r = resolve_secrets_dir_lexical(opts.secrets_dir);
+            if (!dir_r) return std::unexpected(dir_r.error());
+            auto path = (*dir_r / (unique + ".secret")).string();
             if (!is_host_absolute_path(path))
                 return std::unexpected("resolved secret path is not absolute: " + path);
+            for (auto const& existing : staged) {
+                if (existing.unique == unique) {
+                    if (existing.content != content)
+                        return std::unexpected("content-addressed secret collision for: " + path);
+                    return existing.path;
+                }
+            }
+            pending_secrets.insert(unique);
             staged.push_back({std::move(unique), path, std::string(content)});
             return path;
         }
@@ -42,14 +57,12 @@ namespace provider {
                 for (auto const& s : staged) committed_secrets.insert(s.unique);
                 return {};
             }
-            std::error_code ec;
-            auto dir = std::filesystem::weakly_canonical(opts.secrets_dir, ec);
-            if (ec) dir = std::filesystem::absolute(opts.secrets_dir, ec);
-            if (ec) return std::unexpected("cannot resolve secrets-dir: " + ec.message());
+            auto dir_r = resolve_secrets_dir_lexical(opts.secrets_dir);
+            if (!dir_r) return std::unexpected(dir_r.error());
             std::vector<SecretFileWrite> writes;
             writes.reserve(staged.size());
             for (auto const& s : staged) writes.push_back({s.unique + ".secret", s.content, s.path});
-            if (auto ok = write_secret_files_batch(dir, writes); !ok) return std::unexpected(ok.error());
+            if (auto ok = write_secret_files_batch(*dir_r, writes); !ok) return std::unexpected(ok.error());
             for (auto const& s : staged) {
                 committed_secrets.insert(s.unique);
                 if (written_paths) written_paths->push_back(s.path);
@@ -88,10 +101,15 @@ namespace provider {
         bool any_insecure = false;
         for (auto const& p : doc.proxies) {
             if (p.skip_cert_verify) any_insecure = true;
+            // Decide structured vs custom_kdl BEFORE writing files to secrets_dir so structured-only
+            // imports never leave unused duplicate secret files on disk (and honor fallback --ca-file).
+            bool structured = can_emit_lossless_structured_node(p, fallback_ca);
+            ConvertOptions node_opts = opts;
+            if (structured) node_opts.inline_placeholders = true;
             std::set<std::string> pending_secrets;
             std::vector<detail::StagedSecret> staged_secrets;
             SecretWriter writer = [&](std::string_view hint, std::string_view content) -> std::expected<std::string, std::string> {
-                return detail::stage_provider_secret(opts, used_secrets, pending_secrets, staged_secrets, hint, content);
+                return detail::stage_provider_secret(node_opts, used_secrets, pending_secrets, staged_secrets, hint, content);
             };
             auto kdl = emit_outbound_kdl(p, writer, fallback_ca);
             if (!kdl) {
@@ -99,14 +117,15 @@ namespace provider {
                 continue;
             }
             std::vector<std::string> node_secrets;
-            if (auto committed = detail::commit_provider_secrets(opts, used_secrets, staged_secrets, &node_secrets); !committed) {
-                doc.warnings.push_back(committed.error());
-                continue;
+            if (!structured) {
+                if (auto committed = detail::commit_provider_secrets(opts, used_secrets, staged_secrets, &node_secrets); !committed) {
+                    doc.warnings.push_back(committed.error());
+                    continue;
+                }
             }
             if (emitted++) json.push_back(',');
             auto standalone = dedent_two(*kdl);
             std::string_view primary_secret = node_secrets.empty() ? std::string_view{} : std::string_view(node_secrets.front());
-            bool structured = can_emit_lossless_structured_node(p);
             std::string_view disp = p.display_name.empty() ? std::string_view(p.tag) : std::string_view(p.display_name);
             json += "{\"tag\":";
             json += detail::json_escape(p.tag);

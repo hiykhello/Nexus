@@ -369,10 +369,8 @@ namespace provider::ws_detail {
                     return std::unexpected("OpenVPN client missing server or port on " + std::string(tag));
                 ctx.note_protect_host(host);
                 os << "    server host=" << kdl_quote(host) << " port=" << port;
-                if (remotes.size() == 1 && (remotes[0].transport == "udp" || remotes[0].transport == "tcp")) {
+                if (remotes.size() == 1 && (remotes[0].transport == "udp" || remotes[0].transport == "tcp"))
                     os << " transport=" << kdl_quote(remotes[0].transport);
-                    eff_tr = remotes[0].transport;
-                }
                 os << '\n';
             }
             os << "    transport " << kdl_quote(eff_tr == "tcp" ? "tcp" : "udp") << '\n';
@@ -413,8 +411,9 @@ namespace provider::ws_detail {
             if (ex.ovpn_reneg_pkts > 0) os << "    reneg-pkts " << ex.ovpn_reneg_pkts << '\n';
             for (auto const& pf : ex.ovpn_pull_filters) {
                 auto act = lower_ascii(trim(pf.action));
-                if ((act == "accept" || act == "ignore" || act == "reject") && !pf.prefix.empty())
-                    os << "    pull-filter " << kdl_quote(act) << ' ' << kdl_quote(pf.prefix) << '\n';
+                if ((act != "accept" && act != "ignore" && act != "reject") || pf.prefix.empty())
+                    return std::unexpected("OpenVPN pull-filter requires valid action and non-empty prefix on " + std::string(tag));
+                os << "    pull-filter " << kdl_quote(act) << ' ' << kdl_quote(pf.prefix) << '\n';
             }
             if (ex.ovpn_route_no_pull) os << "    route-no-pull #true\n";
             if (ex.ovpn_explicit_exit_notify >= 1 && ex.ovpn_explicit_exit_notify <= 10)

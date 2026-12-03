@@ -447,6 +447,7 @@ corp-secret-pass
 }
 
 #include "provider_c1_audit_tests.hpp"
+#include "provider_r2_audit_tests.hpp"
 
 int main() {
     TempDir tmp("nexus-provider-sb-ovpn");
@@ -457,6 +458,9 @@ int main() {
     test_c1_secret_files_and_abs_paths(tmp);
     test_c1_ovpn_hardening(tmp);
     test_c1_singbox_and_kdl_escape(tmp);
+    test_r2_secret_files_and_content_addressing(tmp);
+    test_r2_singbox_routes_http_clients_and_json(tmp);
+    test_r2_ovpn_and_l3_import(tmp);
     if (g_failures != 0) {
         std::cerr << g_failures << " test(s) failed\n";
         return 1;

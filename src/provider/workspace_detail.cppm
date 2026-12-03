@@ -235,8 +235,12 @@ namespace provider::ws_detail {
         std::vector<std::string> errors;
         std::vector<std::string> secret_files;
         std::unordered_set<std::string> secret_file_set;
+        struct CachedSecretEntry {
+            std::string path;
+            SecretFileIdentity identity{};
+        };
         std::vector<std::pair<std::string, std::string>> created_secrets; // {cache_key, full_path}
-        std::unordered_map<std::string, std::string> secret_path_cache;
+        std::unordered_map<std::string, CachedSecretEntry> secret_path_cache;
         std::filesystem::path cached_secrets_dir;
         bool secrets_dir_ready = false;
         std::vector<std::string> emitted_outbound_tags;
@@ -248,6 +252,7 @@ namespace provider::ws_detail {
         std::string resolved_ca_file;
         std::string direct_dns_primary;
         std::string remote_dns_primary;
+        std::unordered_set<std::string> emitted_dns_server_tags;
 
         struct Checkpoint {
             std::size_t created_n, secret_n, protect_n;
@@ -260,8 +265,10 @@ namespace provider::ws_detail {
         auto rollback_to(Checkpoint const& cp) noexcept -> void {
             std::error_code ec;
             while (created_secrets.size() > cp.created_n) {
-                secret_path_cache.erase(created_secrets.back().first);
-                std::filesystem::remove(created_secrets.back().second, ec);
+                auto const& [fname, full] = created_secrets.back();
+                secret_path_cache.erase(fname);
+                if (secrets_dir_ready) (void)remove_safe_secret_file(cached_secrets_dir, fname);
+                else std::filesystem::remove(full, ec);
                 created_secrets.pop_back();
             }
             while (secret_files.size() > cp.secret_n) {
@@ -297,7 +304,10 @@ namespace provider::ws_detail {
 
         auto rollback_secrets() noexcept -> void {
             std::error_code ec;
-            for (auto const& [_, path] : created_secrets) std::filesystem::remove(path, ec);
+            for (auto const& [fname, path] : created_secrets) {
+                if (secrets_dir_ready) (void)remove_safe_secret_file(cached_secrets_dir, fname);
+                else std::filesystem::remove(path, ec);
+            }
             created_secrets.clear();
             secret_files.clear();
             secret_file_set.clear();
@@ -337,6 +347,15 @@ namespace provider::ws_detail {
     auto compose_raw_kdl_with_host_override(ComposeContext& ctx, std::string_view raw_kdl,
                                             bool untrusted, bool override_dns)
         -> std::expected<std::string, std::string>;
+    auto bundle_custom_kdl_secrets(
+        Workspace& ws, std::string_view secrets_dir,
+        std::map<std::string, std::string>& bundled_secrets,
+        std::vector<std::string>& warnings) -> std::expected<void, std::string>;
+    auto restore_custom_kdl_secrets(
+        Workspace& ws,
+        std::map<std::string, std::string> const& bundled_secrets,
+        std::string_view secrets_dir,
+        std::vector<std::string>& restored_paths) -> std::expected<void, std::string>;
 
     struct DomainAtom { std::string kind, value; };
     auto parse_domain_expr(std::string_view raw) -> std::optional<DomainAtom>;

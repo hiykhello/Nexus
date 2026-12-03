@@ -2,6 +2,9 @@
 module provider.workspace_compose;
 import std;
 import config;
+import crypto;
+import encoding.base64;
+import encoding.hex;
 import glaze;
 import platform.ip_address;
 import provider.secret_file;
@@ -261,5 +264,203 @@ namespace provider {
         res.secret_files = std::move(ctx.secret_files);
         res.kdl = std::move(*overridden);
         return res;
+    }
+}
+
+namespace provider::ws_detail {
+    namespace {
+        constexpr std::size_t kMaxSingleSyncSecretBytes = 1024u * 1024u;
+        constexpr std::size_t kMaxTotalSyncSecretBytes = 4u * 1024u * 1024u;
+        constexpr std::size_t kMaxSyncSecretCount = 256u;
+        constexpr std::string_view kSyncSecretPrefix = "nexus-sync-secret://";
+
+        auto managed_secret_ext(std::string_view fname) noexcept -> std::string_view {
+            if (fname.ends_with(".secret")) return ".secret";
+            if (fname.ends_with(".pem")) return ".pem";
+            if (fname.ends_with(".ech")) return ".ech";
+            return {};
+        }
+
+        auto valid_bundled_secret_key(std::string_view key) noexcept -> bool {
+            if (key.empty() || key.size() > 128u || key == "." || key == ".." || managed_secret_ext(key).empty())
+                return false;
+            return std::ranges::all_of(key, [](unsigned char c) noexcept {
+                return std::isalnum(c) || c == '-' || c == '_' || c == '.';
+            });
+        }
+
+        auto lexical_relative_under(std::filesystem::path const& base_dir, std::filesystem::path const& target)
+            -> std::optional<std::filesystem::path> {
+            std::vector<std::filesystem::path> bp, tp;
+            for (auto const& c : base_dir) { if (c.empty() || c == ".") continue; if (c == "..") return std::nullopt; bp.push_back(c); }
+            for (auto const& c : target) { if (c.empty() || c == ".") continue; if (c == "..") return std::nullopt; tp.push_back(c); }
+            if (bp.empty() || tp.size() <= bp.size()) return std::nullopt;
+            for (std::size_t i = 0; i < bp.size(); ++i) if (tp[i] != bp[i]) return std::nullopt;
+            std::filesystem::path rel;
+            for (std::size_t i = bp.size(); i < tp.size(); ++i) rel /= tp[i];
+            return rel;
+        }
+
+        auto walk_kdl_file_refs(glaze::KdlNode& node,
+            std::function<std::expected<bool, std::string>(std::string&)> const& visit)
+            -> std::expected<bool, std::string> {
+            bool mod = false;
+            if (node.name.ends_with("-file") && !node.arguments.empty())
+                if (auto* s = std::get_if<std::string>(&node.arguments.front().data)) {
+                    auto r = visit(*s); if (!r) return std::unexpected(r.error()); mod = mod || *r;
+                }
+            for (auto& [k, v] : node.properties)
+                if (k.ends_with("-file"))
+                    if (auto* s = std::get_if<std::string>(&v.data)) {
+                        auto r = visit(*s); if (!r) return std::unexpected(r.error()); mod = mod || *r;
+                    }
+            for (auto& ch : node.children) {
+                auto r = walk_kdl_file_refs(ch, visit); if (!r) return std::unexpected(r.error()); mod = mod || *r;
+            }
+            return mod;
+        }
+    }
+
+    auto bundle_custom_kdl_secrets(
+        Workspace& ws, std::string_view secrets_dir,
+        std::map<std::string, std::string>& bundled_secrets,
+        std::vector<std::string>& warnings) -> std::expected<void, std::string> {
+        std::optional<std::filesystem::path> abs_base;
+        if (!secrets_dir.empty()) {
+            auto base_r = resolve_secrets_dir_lexical(secrets_dir);
+            if (!base_r) return std::unexpected(base_r.error());
+            abs_base = std::move(*base_r);
+        }
+        std::size_t total_bytes = 0;
+        for (auto& ob : ws.outbounds) {
+            if (ob.kind != "custom_kdl" || ob.custom_kdl.empty()) continue;
+            auto doc = glaze::read_kdl<glaze::KdlDocument>(ob.custom_kdl);
+            if (!doc) continue;
+            bool changed = false;
+            auto visit = [&](std::string& ref) -> std::expected<bool, std::string> {
+                if (ref.starts_with(kSyncSecretPrefix))
+                    return std::unexpected("unexpected unresolved sync-secret token in custom_kdl on '" + ob.id + "'");
+                if (!is_host_absolute_path(ref)) return false;
+                std::filesystem::path target_p(ref);
+                auto ext = managed_secret_ext(target_p.filename().string());
+                if (ext.empty()) return false;
+                if (!abs_base) {
+                    warnings.push_back("custom_kdl on '" + ob.id + "' references managed secret '" +
+                                       ref + "' which cannot be bundled without secrets_dir");
+                    return false;
+                }
+                auto rel = lexical_relative_under(*abs_base, target_p);
+                if (!rel) return false;
+                auto content = read_safe_secret_file(*abs_base, *rel, kMaxSingleSyncSecretBytes);
+                if (!content)
+                    return std::unexpected("cannot bundle managed secret '" + ref + "' on '" + ob.id + "': " + content.error());
+                struct Wipe { std::string& s; ~Wipe() { if (!s.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(s.data()), s.size()}); } } w{*content};
+                auto d = crypto::digest(crypto::Hash::sha256, std::span<std::uint8_t const>(
+                    reinterpret_cast<std::uint8_t const*>(content->data()), content->size()));
+                if (!d || d->size() < 16u) return std::unexpected("SHA-256 digest failed");
+                std::string key = "sec-" + encoding::hex_encode(std::span<std::uint8_t const>(d->data(), 16u)) + std::string(ext);
+                if (!bundled_secrets.contains(key)) {
+                    if (bundled_secrets.size() >= kMaxSyncSecretCount || total_bytes + content->size() > kMaxTotalSyncSecretBytes)
+                        return std::unexpected("bundled custom_kdl secrets exceed sync size or count limit");
+                    total_bytes += content->size();
+                    bundled_secrets.emplace(key, encoding::encode_base64(
+                        std::span<std::uint8_t const>(reinterpret_cast<std::uint8_t const*>(content->data()), content->size()),
+                        false, true));
+                }
+                ref = std::string(kSyncSecretPrefix) + key;
+                return true;
+            };
+            for (auto& node : *doc) {
+                auto r = walk_kdl_file_refs(node, visit);
+                if (!r) return std::unexpected(r.error());
+                changed = changed || *r;
+            }
+            if (changed) {
+                auto rewritten = glaze::write_kdl(*doc);
+                if (!rewritten) return std::unexpected("failed to rewrite custom_kdl on '" + ob.id + "'");
+                ob.custom_kdl = std::move(*rewritten);
+            }
+        }
+        return {};
+    }
+
+    auto restore_custom_kdl_secrets(
+        Workspace& ws, std::map<std::string, std::string> const& bundled_secrets,
+        std::string_view secrets_dir, std::vector<std::string>& restored_paths) -> std::expected<void, std::string> {
+        bool any_token = std::ranges::any_of(ws.outbounds, [](auto const& ob) {
+            return ob.kind == "custom_kdl" && ob.custom_kdl.contains(kSyncSecretPrefix);
+        });
+        if (bundled_secrets.empty() && !any_token) return {};
+        if (bundled_secrets.size() > kMaxSyncSecretCount)
+            return std::unexpected("sync envelope exceeds maximum bundled secret count");
+        if (secrets_dir.empty())
+            return std::unexpected("sync envelope contains bundled custom_kdl secrets; destination secrets_dir is required");
+        auto abs_dest_r = resolve_secrets_dir_lexical(secrets_dir);
+        if (!abs_dest_r) return std::unexpected(abs_dest_r.error());
+        auto const& abs_dest = *abs_dest_r;
+
+        struct DecodedSecret { std::string key, dest_path, raw; };
+        std::vector<DecodedSecret> decoded;
+        decoded.reserve(bundled_secrets.size());
+        struct WipeAll {
+            std::vector<DecodedSecret>& v;
+            ~WipeAll() { for (auto& d : v) if (!d.raw.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(d.raw.data()), d.raw.size()}); }
+        } wipe_decoded{decoded};
+
+        std::size_t total_bytes = 0;
+        std::unordered_map<std::string, std::string> key_to_dest;
+        for (auto const& [key, b64] : bundled_secrets) {
+            if (!valid_bundled_secret_key(key))
+                return std::unexpected("invalid bundled secret key in sync envelope: " + key);
+            std::vector<std::uint8_t> raw_bytes;
+            struct WipeB { std::vector<std::uint8_t>& b; ~WipeB() { crypto::cleanse(b); } } wb{raw_bytes};
+            if (!encoding::decode_base64_strict(b64, raw_bytes))
+                return std::unexpected("invalid base64 payload for bundled secret: " + key);
+            if (raw_bytes.size() > kMaxSingleSyncSecretBytes || total_bytes + raw_bytes.size() > kMaxTotalSyncSecretBytes)
+                return std::unexpected("bundled secret payload exceeds sync size limit");
+            total_bytes += raw_bytes.size();
+            auto dest = (abs_dest / key).string();
+            if (!is_host_absolute_path(dest))
+                return std::unexpected("destination secret path is not host-absolute: " + dest);
+            key_to_dest.emplace(key, dest);
+            decoded.push_back({key, std::move(dest), std::string(reinterpret_cast<char const*>(raw_bytes.data()), raw_bytes.size())});
+        }
+
+        std::vector<std::pair<std::size_t, std::string>> rewritten_kdl;
+        for (std::size_t i = 0; i < ws.outbounds.size(); ++i) {
+            auto const& ob = ws.outbounds[i];
+            if (ob.kind != "custom_kdl" || !ob.custom_kdl.contains(kSyncSecretPrefix)) continue;
+            auto doc = glaze::read_kdl<glaze::KdlDocument>(ob.custom_kdl);
+            if (!doc) return std::unexpected("invalid custom_kdl in sync envelope on '" + ob.id + "'");
+            bool changed = false;
+            auto visit = [&](std::string& ref) -> std::expected<bool, std::string> {
+                if (!ref.starts_with(kSyncSecretPrefix)) return false;
+                auto key = ref.substr(kSyncSecretPrefix.size());
+                auto it = key_to_dest.find(key);
+                if (it == key_to_dest.end())
+                    return std::unexpected("custom_kdl on '" + ob.id + "' references missing bundled secret '" + key + "'");
+                ref = it->second;
+                return true;
+            };
+            for (auto& node : *doc) {
+                auto r = walk_kdl_file_refs(node, visit);
+                if (!r) return std::unexpected(r.error());
+                changed = changed || *r;
+            }
+            if (!changed)
+                return std::unexpected("custom_kdl on '" + ob.id + "' contains unresolved sync-secret reference");
+            auto out_kdl = glaze::write_kdl(*doc);
+            if (!out_kdl) return std::unexpected("failed to serialize restored custom_kdl on '" + ob.id + "'");
+            if (out_kdl->contains(kSyncSecretPrefix))
+                return std::unexpected("custom_kdl on '" + ob.id + "' retains unresolved sync-secret token");
+            rewritten_kdl.emplace_back(i, std::move(*out_kdl));
+        }
+        std::vector<SecretFileWrite> writes;
+        writes.reserve(decoded.size());
+        for (auto const& d : decoded) writes.push_back({d.key, d.raw, d.dest_path});
+        if (auto ok = write_secret_files_batch(abs_dest, writes); !ok) return std::unexpected(ok.error());
+        for (auto& [idx, kdl] : rewritten_kdl) ws.outbounds[idx].custom_kdl = std::move(kdl);
+        for (auto const& d : decoded) restored_paths.push_back(d.dest_path);
+        return {};
     }
 }

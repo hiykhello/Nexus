@@ -145,7 +145,7 @@ namespace provider::ws_detail {
             });
         }
 
-        auto extract_raw_dns_server(glaze::KdlDocument const& doc) -> std::string {
+        auto extract_raw_dns_servers(glaze::KdlDocument const& doc, std::unordered_set<std::string>& all_tags) -> std::string {
             auto const& nodes = (doc.size() == 1 && doc.front().name == "dns") ? doc.front().children : doc;
             auto arg0 = [](glaze::KdlNode const& n) -> std::string {
                 if (!n.arguments.empty()) if (auto* s = std::get_if<std::string>(&n.arguments[0].data)) return *s;
@@ -155,8 +155,15 @@ namespace provider::ws_detail {
             for (auto const& n : nodes) {
                 if (n.name == "default" && def_srv.empty()) def_srv = arg0(n);
                 else if (n.name == "final" && final_srv.empty()) final_srv = arg0(n);
-                else if (n.name == "servers" && first_srv.empty())
-                    for (auto const& ch : n.children) { first_srv = arg0(ch); if (!first_srv.empty()) break; }
+                else if (n.name == "servers") {
+                    for (auto const& ch : n.children) {
+                        auto t = arg0(ch);
+                        if (!t.empty()) {
+                            all_tags.insert(t);
+                            if (first_srv.empty()) first_srv = std::move(t);
+                        }
+                    }
+                }
             }
             return !def_srv.empty() ? def_srv : (!final_srv.empty() ? final_srv : first_srv);
         }
@@ -185,7 +192,21 @@ namespace provider::ws_detail {
         if (lower_ascii(a.source_type) == "remote") {
             if (!a.url.starts_with("https://") || a.url.size() > 2048) { why = "remote rule-set requires https:// URL"; return false; }
             if (!a.sha256.empty() && !valid_hex64(a.sha256)) { why = "invalid sha256 hex"; return false; }
-            if (ctx.resolved_ca_file.empty() || ctx.direct_dns_primary.empty()) { why = "remote rule-set requires CA file and DNS resolver"; return false; }
+            bool has_ca = !ctx.resolved_ca_file.empty();
+            bool has_dr = !ctx.direct_dns_primary.empty();
+            auto eff_hc = !a.http_client.empty() ? a.http_client : ctx.ws.default_http_client;
+            if (!eff_hc.empty()) {
+                auto htag = sanitize_tag(eff_hc, {});
+                for (auto const& hc : ctx.ws.http_clients) {
+                    if (sanitize_tag(hc.tag, {}) == htag) {
+                        if (!hc.ca_file.empty() && is_host_absolute_path(hc.ca_file)) has_ca = true;
+                        if (!hc.domain_resolver.empty() && ctx.emitted_dns_server_tags.contains(sanitize_tag(hc.domain_resolver, {})))
+                            has_dr = true;
+                        break;
+                    }
+                }
+            }
+            if (!has_ca || !has_dr) { why = "remote rule-set requires CA file and DNS resolver"; return false; }
             return true;
         }
         if (a.path.empty()) { why = "local rule-set missing path"; return false; }
@@ -198,7 +219,7 @@ namespace provider::ws_detail {
         if (lower_ascii(a.source_type) == "remote") {
             has_remote = true;
             os << "    " << kdl_quote(a.tag) << " type=\"remote\" url=" << kdl_quote(a.url) << " format=" << kdl_quote(fmt);
-            std::string hc = !a.http_client.empty() ? sanitize_tag(a.http_client, "ruleset-http") : std::string{};
+            std::string hc = !a.http_client.empty() ? sanitize_tag(a.http_client, {}) : std::string{};
             if (!hc.empty()) os << " http-client=" << kdl_quote(hc);
             (void)is_dns;
             if (!a.sha256.empty()) os << " sha256=" << kdl_quote(a.sha256);
@@ -223,7 +244,7 @@ namespace provider::ws_detail {
                 dns_out << ctx.ws.dns.raw_kdl << (ctx.ws.dns.raw_kdl.ends_with('\n') ? "" : "\n");
             else dns_out << "dns {\n" << ctx.ws.dns.raw_kdl << "\n}\n";
             ctx.dns_emitted = true;
-            ctx.direct_dns_primary = extract_raw_dns_server(*doc);
+            ctx.direct_dns_primary = extract_raw_dns_servers(*doc, ctx.emitted_dns_server_tags);
             return {};
         }
 
@@ -233,6 +254,7 @@ namespace provider::ws_detail {
         auto boot_srv = parse_dns_url(sd.bootstrap_dns.empty() ? std::string_view("223.5.5.5") : std::string_view(sd.bootstrap_dns));
         if (!boot_srv || !boot_srv->is_ip) boot_srv = ParsedDnsServer{.type = "udp", .host = "223.5.5.5", .port = 53, .is_ip = true};
         emit_dns_server_node(ctx, dns_servers_os, "bootstrap", *boot_srv, (android_protect && boot_srv->encrypted) ? "direct" : "", "");
+        ctx.emitted_dns_server_tags.insert("bootstrap");
 
         std::vector<std::string> host_rules;
         if (!sd.hosts.empty() || sd.use_system_hosts) {
@@ -271,6 +293,7 @@ namespace provider::ws_detail {
                 }
             }
             if (sys_hosts || entries > 0) {
+                ctx.emitted_dns_server_tags.insert("static-hosts");
                 dns_servers_os << "    server \"static-hosts\" type=\"hosts\"" << (sys_hosts ? " file=\"/etc/hosts\"" : "");
                 if (entries > 0) dns_servers_os << " {\n" << hos.str() << "    }\n"; else dns_servers_os << '\n';
             }
@@ -283,12 +306,14 @@ namespace provider::ws_detail {
             if (!parsed) { ctx.warnings.push_back("skipped invalid direct_dns: " + raw); continue; }
             std::string sname = "direct-dns-" + std::to_string(didx++);
             used_server_names.insert(sname);
+            ctx.emitted_dns_server_tags.insert(sname);
             if (ctx.direct_dns_primary.empty()) ctx.direct_dns_primary = sname;
             emit_dns_server_node(ctx, dns_servers_os, sname, *parsed, (android_protect && parsed->encrypted) ? "direct" : "", "bootstrap");
         }
         if (ctx.direct_dns_primary.empty()) {
             ctx.direct_dns_primary = "direct-dns-0";
             used_server_names.insert(ctx.direct_dns_primary);
+            ctx.emitted_dns_server_tags.insert(ctx.direct_dns_primary);
             emit_dns_server_node(ctx, dns_servers_os, "direct-dns-0",
                                  ParsedDnsServer{.type = "udp", .host = "223.5.5.5", .port = 53, .is_ip = true}, "", "bootstrap");
         }
@@ -305,12 +330,14 @@ namespace provider::ws_detail {
             if (!parsed) { ctx.warnings.push_back("skipped invalid remote_dns: " + raw); continue; }
             std::string sname = "remote-dns-" + std::to_string(ridx++);
             used_server_names.insert(sname);
+            ctx.emitted_dns_server_tags.insert(sname);
             if (ctx.remote_dns_primary.empty()) ctx.remote_dns_primary = sname;
             emit_dns_server_node(ctx, dns_servers_os, sname, *parsed, remote_detour, "bootstrap");
         }
         if (ctx.remote_dns_primary.empty()) {
             ctx.remote_dns_primary = "remote-dns-0";
             used_server_names.insert(ctx.remote_dns_primary);
+            ctx.emitted_dns_server_tags.insert(ctx.remote_dns_primary);
             emit_dns_server_node(ctx, dns_servers_os, "remote-dns-0",
                                  ParsedDnsServer{.type = "https", .host = "1.1.1.1", .port = 443, .path = "/dns-query", .is_ip = true, .encrypted = true},
                                  remote_detour, "bootstrap");
@@ -331,6 +358,7 @@ namespace provider::ws_detail {
             } else if (android_protect && parsed->encrypted) dt = "direct";
             std::string stag = sanitize_tag(cs.tag.empty() ? ("custom-dns-" + std::to_string(ci)) : cs.tag, "custom-dns");
             for (unsigned n = 2; !used_server_names.insert(stag).second; ++n) stag += "-" + std::to_string(n);
+            ctx.emitted_dns_server_tags.insert(stag);
             emit_dns_server_node(ctx, dns_servers_os, stag, *parsed, dt, "bootstrap");
             custom_active.emplace_back(std::move(stag), &cs);
         }
@@ -389,7 +417,7 @@ namespace provider::ws_detail {
         for (auto const& [stag, cs] : custom_active)
             emit_dns_domain_and_rs(cs->domains, cs->rule_sets, " to=" + kdl_quote(stag) + "\n");
         for (auto const& r : scheme.rules) {
-            if (!r.enabled || r.target_missing) continue;
+            if (!r.enabled || r.target_missing || r.invert || !r.predicate_groups.empty()) continue;
             auto sc = lower_ascii(r.scope);
             if (sc != "both" && sc != "dns_only") continue;
             auto tgt = ctx.resolve_target_tag(r.target);

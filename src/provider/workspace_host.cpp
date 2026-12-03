@@ -19,21 +19,25 @@ namespace provider::ws_detail {
         -> std::expected<std::string, std::string> {
         std::string hash = sha256_hex_16(content);
         std::string filename = sanitize_tag(kind, "sec") + "-" + hash + std::string(ext);
-        if (auto it = secret_path_cache.find(filename); it != secret_path_cache.end()) {
-            if (secret_file_set.insert(it->second).second) secret_files.push_back(it->second);
-            return it->second;
-        }
         if (opts.secrets_dir.empty()) {
+            if (auto it = secret_path_cache.find(filename); it != secret_path_cache.end())
+                return it->second.path;
             auto p = "/etc/nexus/secrets/" + filename;
-            secret_path_cache.emplace(filename, p);
+            secret_path_cache.emplace(filename, CachedSecretEntry{p, {}});
             return p;
         }
-        std::error_code ec;
         if (!secrets_dir_ready) {
-            cached_secrets_dir = std::filesystem::weakly_canonical(opts.secrets_dir, ec);
-            if (ec) cached_secrets_dir = std::filesystem::absolute(opts.secrets_dir, ec);
-            if (ec) return std::unexpected("cannot resolve secrets-dir: " + ec.message());
+            auto dir_r = resolve_secrets_dir_lexical(opts.secrets_dir);
+            if (!dir_r) return std::unexpected(dir_r.error());
+            cached_secrets_dir = std::move(*dir_r);
             secrets_dir_ready = true;
+        }
+        if (auto it = secret_path_cache.find(filename); it != secret_path_cache.end()) {
+            if (verify_secret_file_identity(cached_secrets_dir, filename, it->second.identity)) {
+                if (secret_file_set.insert(it->second.path).second) secret_files.push_back(it->second.path);
+                return it->second.path;
+            }
+            secret_path_cache.erase(it);
         }
         auto path_str = (cached_secrets_dir / filename).string();
         if (!is_host_absolute_path(path_str))
@@ -41,7 +45,7 @@ namespace provider::ws_detail {
         auto written = write_secret_file_memoized(cached_secrets_dir, filename, content);
         if (!written) return std::unexpected(written.error());
         if (written->created) created_secrets.emplace_back(filename, path_str);
-        secret_path_cache.emplace(filename, path_str);
+        secret_path_cache.emplace(filename, CachedSecretEntry{path_str, written->identity});
         if (secret_file_set.insert(path_str).second) secret_files.push_back(path_str);
         return path_str;
     }
@@ -294,18 +298,18 @@ namespace provider {
         std::vector<std::string> const& extra_protected_kdl) -> SecretGcResult {
         SecretGcResult res{};
         if (secrets_dir.empty()) return res;
+        auto dir_r = resolve_secrets_dir_lexical(secrets_dir);
+        if (!dir_r) { res.errors.push_back(dir_r.error()); return res; }
+        auto const& dir = *dir_r;
         std::error_code ec;
-        auto dir = std::filesystem::weakly_canonical(secrets_dir, ec);
-        if (ec) dir = std::filesystem::absolute(secrets_dir, ec);
-        if (ec || !std::filesystem::is_directory(dir, ec)) return res;
+        if (std::filesystem::is_symlink(dir, ec) || ec || !std::filesystem::is_directory(dir, ec) || ec)
+            return res;
 
         std::unordered_set<std::string> keep;
         auto add_keep = [&](std::vector<std::string> const& list) {
             for (auto const& p : list) {
                 if (p.empty()) continue;
-                std::error_code pec;
-                auto canon = std::filesystem::weakly_canonical(p, pec);
-                keep.insert(pec ? p : canon.string());
+                keep.insert(p);
                 keep.insert(std::filesystem::path(p).filename().string());
             }
         };
@@ -313,7 +317,7 @@ namespace provider {
         add_keep(previous_generation_secrets);
 
         for (auto const& ent : std::filesystem::directory_iterator(dir, ec)) {
-            if (ec || !ent.is_regular_file(ec)) continue;
+            if (ec || ent.is_symlink(ec) || !ent.is_regular_file(ec)) continue;
             auto fname = ent.path().filename().string();
             if (!fname.ends_with(".secret") && !fname.ends_with(".pem") && !fname.ends_with(".ech")) continue;
             ++res.scanned;
@@ -321,12 +325,11 @@ namespace provider {
             if (keep.contains(full) || keep.contains(fname)) continue;
             bool in_extra = std::ranges::any_of(extra_protected_kdl, [&](std::string const& k) { return k.contains(fname); });
             if (in_extra) continue;
-            std::error_code rm_ec;
-            if (std::filesystem::remove(ent.path(), rm_ec) && !rm_ec) {
+            if (remove_safe_secret_file(dir, fname)) {
                 ++res.removed;
                 res.removed_files.push_back(std::move(full));
-            } else if (rm_ec) {
-                res.errors.push_back("failed to remove orphan secret '" + full + "': " + rm_ec.message());
+            } else {
+                res.errors.push_back("failed to safely remove orphan secret '" + full + "'");
             }
         }
         return res;

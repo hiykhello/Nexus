@@ -4,9 +4,14 @@
 // - tls.fragment, tls.record_fragment, tls.ech_query_server_name (and QUIC non-TCP suppression)
 // - transport WS max_early_data / early_data_header_name & gRPC keepalive fields
 // - minimal v2 workspace defaults + share bundle round-trip
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
+
 import std;
 import config;
 import provider;
+import provider.secret_file;
 import provider.workspace_compose;
 
 namespace {
@@ -395,6 +400,7 @@ namespace {
 }
 
 #include "workspace_c1_audit_tests.hpp"
+#include "workspace_r2_audit_tests.hpp"
 
 auto main() -> int {
     test_h2mux_preservation();
@@ -405,6 +411,9 @@ auto main() -> int {
     test_c1_workspace_http_clients_and_direct_alias();
     test_c1_workspace_ovpn_wg_tailscale_roundtrip();
     test_c1_secret_rollback_and_apple_schema_and_kdl_escape();
+    test_r2_workspace_predicates_and_http_clients();
+    test_r2_workspace_ovpn_and_explicit_direct_detour();
+    test_r2_workspace_sync_custom_kdl_secrets_and_parent_symlink();
     std::cout << "workspace_schema_unit OK\n";
     return 0;
 }

@@ -116,27 +116,40 @@ namespace provider {
             if (dns_tags_out.empty()) return {};
             std::string boot_dr = dns_tags_out.contains(doc.default_domain_resolver) ? doc.default_domain_resolver : first_dns;
             std::vector<ParsedHttpClient> clients;
+            std::set<std::string> declared_hc_tags;
             for (auto const& hc : doc.http_clients) {
-                if (hc.tag.empty() || hc_tags_out.contains(hc.tag)) continue;
+                if (hc.tag.empty() || declared_hc_tags.contains(hc.tag)) continue;
+                declared_hc_tags.insert(hc.tag);
                 hc_tags_out.insert(hc.tag);
                 clients.push_back(hc);
             }
-            if (!doc.default_http_client.empty() && !hc_tags_out.contains(doc.default_http_client))
+            // Validate ALL explicit http_client references strictly against declared clients BEFORE
+            // generating any implicit default client for omitted references.
+            if ((doc.has_default_http_client || !doc.default_http_client.empty()) &&
+                !declared_hc_tags.contains(doc.default_http_client))
                 return std::unexpected("route.default_http_client references undefined http_client '" + doc.default_http_client + "'");
+            bool any_omitted_hc = false;
             if (any_remote_rs) {
                 for (auto const& rs : doc.rule_sets) {
                     if (rs.source_type != "remote" || !rs.url.starts_with("https://") || !is_supported_rs_fmt(rs.format)) continue;
-                    if (!rs.http_client.empty() && !hc_tags_out.contains(rs.http_client)) {
-                        return std::unexpected("route.rule_set '" + rs.tag + "' references undefined http_client '" + rs.http_client + "'");
-                    } else if (rs.http_client.empty() && def_hc_out.empty()) {
-                        def_hc_out = hc_tags_out.contains(doc.default_http_client) ? doc.default_http_client : std::string("ruleset-http");
-                        if (hc_tags_out.insert(def_hc_out).second)
-                            clients.push_back(ParsedHttpClient{.tag = def_hc_out, .detour = "direct", .domain_resolver = boot_dr});
+                    if (rs.has_http_client || !rs.http_client.empty()) {
+                        if (!declared_hc_tags.contains(rs.http_client))
+                            return std::unexpected("route.rule_set '" + rs.tag + "' references undefined http_client '" + rs.http_client + "'");
+                    } else {
+                        any_omitted_hc = true;
                     }
                 }
             }
-            if (def_hc_out.empty() && !doc.default_http_client.empty() && hc_tags_out.contains(doc.default_http_client))
+            if (!doc.default_http_client.empty()) {
                 def_hc_out = doc.default_http_client;
+            } else if (any_omitted_hc) {
+                def_hc_out = declared_hc_tags.contains("ruleset-http")
+                    ? std::string("ruleset-http-default") : std::string("ruleset-http");
+                for (unsigned n = 2; declared_hc_tags.contains(def_hc_out); ++n)
+                    def_hc_out = "ruleset-http-default-" + std::to_string(n);
+                hc_tags_out.insert(def_hc_out);
+                clients.push_back(ParsedHttpClient{.tag = def_hc_out, .detour = "direct", .domain_resolver = boot_dr});
+            }
             if (!clients.empty()) {
                 out << "http-clients {\n";
                 if (!def_hc_out.empty()) out << "  default " << kdl_escape(def_hc_out) << '\n';
@@ -156,8 +169,13 @@ namespace provider {
                         }
                         ob = std::move(resolved);
                     }
-                    std::string dr = (!hc.domain_resolver.empty() && dns_tags_out.contains(hc.domain_resolver))
-                        ? hc.domain_resolver : boot_dr;
+                    std::string dr = boot_dr;
+                    if (!hc.domain_resolver.empty()) {
+                        if (!dns_tags_out.contains(hc.domain_resolver))
+                            return std::unexpected("http-client '" + hc.tag + "' domain_resolver '" +
+                                                   hc.domain_resolver + "' is not a defined DNS server");
+                        dr = hc.domain_resolver;
+                    }
                     out << "  " << kdl_escape(hc.tag) << " {\n    outbound " << kdl_escape(ob)
                         << "\n    domain-resolver " << kdl_escape(dr) << '\n';
                     std::string_view ca = fallback_ca;
@@ -173,6 +191,47 @@ namespace provider {
             }
             return {};
         }
+    }
+
+    auto parse_subscription(std::string_view body, ProviderFormat fmt, bool allow_external_files)
+        -> std::expected<ParsedDocument, std::string> {
+        if (body.size() >= 3 && body.substr(0, 3) == "\xef\xbb\xbf") body.remove_prefix(3);
+        std::string_view raw_body = body;
+        if (fmt == ProviderFormat::singbox_json || fmt == ProviderFormat::sip008_json) {
+            if (raw_body.empty()) return std::unexpected("empty subscription input");
+            return detail::parse_singbox_or_sip008(raw_body, fmt);
+        }
+        auto trimmed = detail::trim(raw_body);
+        if (trimmed.empty()) return std::unexpected("empty subscription input");
+        if (fmt == ProviderFormat::ovpn) return detail::parse_ovpn_document(trimmed, allow_external_files);
+        if (fmt == ProviderFormat::uri_list) return detail::parse_uri_list(trimmed, false);
+        if (fmt == ProviderFormat::clash_yaml) return detail::parse_clash_yaml(trimmed);
+        if (fmt == ProviderFormat::base64_uri) {
+            auto dec = detail::base64_decode(trimmed);
+            if (!dec) return std::unexpected("invalid base64 subscription payload");
+            return detail::parse_uri_list(*dec, true);
+        }
+        // Pass raw_body (after optional BOM strip only) so JSON parser alone enforces RFC 8259 whitespace.
+        if (trimmed.starts_with('{') || trimmed.starts_with('['))
+            return detail::parse_singbox_or_sip008(raw_body, ProviderFormat::auto_detect);
+        auto looks_clash_yaml = [](std::string_view sv) {
+            return sv.starts_with("proxies:") || sv.starts_with("proxy-groups:") || sv.starts_with("mixed-port:") ||
+                   sv.contains("\nproxies:") || sv.contains("\nproxy-groups:");
+        };
+        if (looks_clash_yaml(trimmed)) return detail::parse_clash_yaml(trimmed);
+        if (detail::looks_like_ovpn(trimmed)) return detail::parse_ovpn_document(trimmed, allow_external_files);
+        if (trimmed.contains("://")) return detail::parse_uri_list(trimmed, false);
+        if (auto dec = detail::base64_decode(trimmed)) {
+            std::string_view dec_raw = *dec;
+            if (dec_raw.size() >= 3 && dec_raw.substr(0, 3) == "\xef\xbb\xbf") dec_raw.remove_prefix(3);
+            auto dec_sv = detail::trim(dec_raw);
+            if (dec_sv.starts_with('{') || dec_sv.starts_with('['))
+                return detail::parse_singbox_or_sip008(dec_raw, ProviderFormat::auto_detect);
+            if (looks_clash_yaml(dec_sv)) return detail::parse_clash_yaml(dec_sv);
+            if (detail::looks_like_ovpn(dec_sv)) return detail::parse_ovpn_document(dec_sv, allow_external_files);
+            if (dec_sv.contains("://")) return detail::parse_uri_list(dec_sv, true);
+        }
+        return std::unexpected("unrecognized subscription or configuration format");
     }
 
     auto convert_config_to_kdl(std::string_view input, ConvertOptions const& opts)

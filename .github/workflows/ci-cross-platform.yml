@@ -162,19 +162,20 @@ jobs:
             ~/.mcpp/registry
             ~/.mcpp/cache
             ~/.mcpp/indices
-          key: desktop-win-mcpp-v2026.11.27.1-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', 'desktop/sqlite3/mcpp.toml', 'desktop/slint-plugin/mcpp.toml') }}
+          key: desktop-win-mcpp-v2026.11.27.1-${{ hashFiles('mcpp.lock', 'mcpp/windows-x64/mcpp.toml', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**', 'desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', 'desktop/sqlite3/mcpp.toml', 'desktop/slint-plugin/mcpp.toml') }}
           restore-keys: |
             desktop-win-mcpp-v2026.11.27.1-
-      - name: Cache Desktop Windows incremental mcpp build
+      - name: Cache Desktop & Core Windows incremental mcpp build
         uses: actions/cache@v6
         with:
           path: |
             ~/.mcpp/build-cache
             desktop/target
-          key: desktop-win-build-v2026.11.27.1-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', 'desktop/sqlite3/**', 'desktop/slint-plugin/**', 'desktop/src/**', 'desktop/tests/**') }}
+            mcpp/windows-x64/target
+          key: desktop-win-build-v2026.11.27.1-${{ hashFiles('mcpp.toml', 'mcpp.lock', 'mcpp/windows-x64/mcpp.toml', 'src/**', 'desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/build.mcpp', 'desktop/sqlite3/**', 'desktop/slint-plugin/**', 'desktop/src/**', 'desktop/tests/**') }}
           restore-keys: |
             desktop-win-build-v2026.11.27.1-
-      - name: Build & test Desktop C++26 Bridge + TUN helper (mcpp + llvm@23.1.6)
+      - name: Build & link Windows Core (profile-sidecar) + Desktop Bridge & TUN helper (mcpp + llvm@23.1.6)
         shell: cmd
         run: |
           set "VSWHERE_DIR=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"
@@ -191,6 +192,9 @@ jobs:
           echo Using MSVC environment: %VCVARS%
           call "%VCVARS%" x64 || exit /b 1
           mcpp --version || exit /b 1
+          pushd mcpp\windows-x64 || exit /b 1
+          mcpp build --profile pgo-gen --strict nexus || exit /b 1
+          popd || exit /b 1
           set "NEXUS_DISABLE_NATIVE_TRAY=1"
           cd desktop || exit /b 1
           mcpp --locked build --profile release --strict --features tun-helper-win nexus-desktop-bridge nexus-tun-helper || exit /b 1

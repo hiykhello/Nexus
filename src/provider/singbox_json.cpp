@@ -54,11 +54,47 @@ namespace provider::detail {
             auto read_string() -> std::expected<std::string, std::string> {
                 if (!take('"')) return std::unexpected("expected JSON string");
                 std::string out;
+                auto is_cont = [](unsigned char b) noexcept { return (b & 0xc0u) == 0x80u; };
                 while (pos < src.size()) {
-                    char c = src[pos++];
-                    if (c == '"') return out;
-                    if (static_cast<unsigned char>(c) < 0x20) return std::unexpected("unescaped JSON control character");
-                    if (c != '\\') { out.push_back(c); continue; }
+                    auto uc = static_cast<unsigned char>(src[pos++]);
+                    if (uc == '"') return out;
+                    if (uc < 0x20u) return std::unexpected("unescaped JSON control character");
+                    if (uc >= 0x80u) {
+                        if (uc >= 0xc2u && uc <= 0xdfu) {
+                            if (pos >= src.size() || !is_cont(static_cast<unsigned char>(src[pos])))
+                                return std::unexpected("invalid UTF-8 sequence in JSON string");
+                            out.push_back(static_cast<char>(uc));
+                            out.push_back(src[pos++]);
+                        } else if (uc >= 0xe0u && uc <= 0xefu) {
+                            if (pos + 2u > src.size()) return std::unexpected("truncated UTF-8 sequence in JSON string");
+                            auto b1 = static_cast<unsigned char>(src[pos]);
+                            auto b2 = static_cast<unsigned char>(src[pos + 1u]);
+                            if (!is_cont(b1) || !is_cont(b2) ||
+                                (uc == 0xe0u && b1 < 0xa0u) || (uc == 0xedu && b1 >= 0xa0u))
+                                return std::unexpected("invalid UTF-8 sequence in JSON string");
+                            out.push_back(static_cast<char>(uc));
+                            out.push_back(static_cast<char>(b1));
+                            out.push_back(static_cast<char>(b2));
+                            pos += 2u;
+                        } else if (uc >= 0xf0u && uc <= 0xf4u) {
+                            if (pos + 3u > src.size()) return std::unexpected("truncated UTF-8 sequence in JSON string");
+                            auto b1 = static_cast<unsigned char>(src[pos]);
+                            auto b2 = static_cast<unsigned char>(src[pos + 1u]);
+                            auto b3 = static_cast<unsigned char>(src[pos + 2u]);
+                            if (!is_cont(b1) || !is_cont(b2) || !is_cont(b3) ||
+                                (uc == 0xf0u && b1 < 0x90u) || (uc == 0xf4u && b1 >= 0x90u))
+                                return std::unexpected("invalid UTF-8 sequence in JSON string");
+                            out.push_back(static_cast<char>(uc));
+                            out.push_back(static_cast<char>(b1));
+                            out.push_back(static_cast<char>(b2));
+                            out.push_back(static_cast<char>(b3));
+                            pos += 3u;
+                        } else {
+                            return std::unexpected("invalid UTF-8 lead byte in JSON string");
+                        }
+                        continue;
+                    }
+                    if (uc != '\\') { out.push_back(static_cast<char>(uc)); continue; }
                     if (pos >= src.size()) return std::unexpected("truncated JSON escape");
                     char e = src[pos++];
                     switch (e) {
@@ -74,13 +110,17 @@ namespace provider::detail {
                         auto [end, ec] = std::from_chars(src.data() + pos, src.data() + pos + 4, cp, 16);
                         if (ec != std::errc{} || end != src.data() + pos + 4) return std::unexpected("invalid JSON unicode escape");
                         pos += 4;
-                        if (cp >= 0xd800 && cp <= 0xdbff && pos + 6 <= src.size() && src[pos] == '\\' && src[pos + 1] == 'u') {
+                        if (cp >= 0xd800u && cp <= 0xdbffu) {
+                            if (pos + 6 > src.size() || src[pos] != '\\' || src[pos + 1] != 'u')
+                                return std::unexpected("unpaired high surrogate in JSON unicode escape");
                             unsigned lo = 0;
                             auto [e2, ec2] = std::from_chars(src.data() + pos + 2, src.data() + pos + 6, lo, 16);
-                            if (ec2 == std::errc{} && e2 == src.data() + pos + 6 && lo >= 0xdc00 && lo <= 0xdfff) {
-                                cp = 0x10000u + (((cp - 0xd800u) << 10) | (lo - 0xdc00u));
-                                pos += 6;
-                            }
+                            if (ec2 != std::errc{} || e2 != src.data() + pos + 6 || lo < 0xdc00u || lo > 0xdfffu)
+                                return std::unexpected("invalid low surrogate in JSON unicode escape");
+                            cp = 0x10000u + (((cp - 0xd800u) << 10) | (lo - 0xdc00u));
+                            pos += 6;
+                        } else if (cp >= 0xdc00u && cp <= 0xdfffu) {
+                            return std::unexpected("unpaired low surrogate in JSON unicode escape");
                         }
                         append_utf8(out, cp);
                         break;
@@ -175,17 +215,19 @@ namespace provider::detail {
             return (iv && *iv > 0 && *iv <= 65535) ? std::optional(static_cast<std::uint16_t>(*iv)) : std::nullopt;
         }
 
-        auto is_direct_alias(std::string_view clean, std::set<std::string> const& direct_aliases) -> bool {
-            if (lower_ascii(clean) == "direct" || direct_aliases.contains(std::string(clean))) return true;
-            auto san = sanitize_tag(clean, {});
-            return !san.empty() && direct_aliases.contains(san);
+        auto is_direct_alias(std::string_view raw, std::set<std::string> const& direct_aliases) -> bool {
+            return lower_ascii(raw) == "direct" || direct_aliases.contains(std::string(raw));
         }
 
         auto parse_dial_common(JsonVal const& ob, ParsedProxy& p, std::set<std::string> const& direct_aliases) -> void {
-            if (auto* dt = ob.get("detour")) {
-                p.detour_raw = clean_display_name(dt->as_str());
-                if (is_direct_alias(p.detour_raw, direct_aliases)) p.detour_raw.clear();
-                else p.detour = sanitize_tag(p.detour_raw, {});
+            if (auto* dt = ob.get("detour"); dt && dt->kind == JsonVal::Kind::str_v && !dt->sval.empty()) {
+                if (is_direct_alias(dt->sval, direct_aliases)) {
+                    p.detour_raw = "direct";
+                    p.detour.clear();
+                } else {
+                    p.detour_raw = clean_display_name(dt->sval);
+                    p.detour = sanitize_tag(p.detour_raw, {});
+                }
             }
             if (auto const* dr = ob.get("domain_resolver"); dr && dr->kind != JsonVal::Kind::null_v) {
                 if (dr->kind == JsonVal::Kind::str_v) p.domain_resolver = sanitize_tag(dr->sval, {});
@@ -385,14 +427,11 @@ namespace provider::detail {
         if (auto* obs = root->get("outbounds"); obs && obs->kind == JsonVal::Kind::arr_v) {
             for (auto const& ob : obs->arr) {
                 if (ob.kind != JsonVal::Kind::obj_v || lower_ascii(get_str(ob, "type")) != "direct") continue;
-                if (auto raw_tag = clean_display_name(get_str(ob, "tag")); !raw_tag.empty()) {
-                    doc.direct_aliases.insert(raw_tag);
-                    if (auto san = sanitize_tag(raw_tag, {}); !san.empty())
-                        doc.direct_aliases.insert(std::move(san));
-                }
+                if (auto* tv = ob.get("tag"); tv && tv->kind == JsonVal::Kind::str_v && !tv->sval.empty())
+                    doc.direct_aliases.insert(tv->sval);
             }
         }
-        parse_singbox_dns_and_http(*root, doc);
+        if (auto ok = parse_singbox_dns_and_http(*root, doc); !ok) return std::unexpected(ok.error());
         if (auto* obs = root->get("outbounds"); obs && obs->kind == JsonVal::Kind::arr_v) {
             for (auto const& ob : obs->arr) {
                 auto type = lower_ascii(get_str(ob, "type"));
@@ -408,17 +447,19 @@ namespace provider::detail {
                     if (auto* mems = ob.get("outbounds"); mems && mems->kind == JsonVal::Kind::arr_v) {
                         std::unordered_set<std::string> seen;
                         for (auto const& m : mems->arr) {
-                            auto ms = clean_display_name(m.as_str());
+                            auto raw_m = m.as_str();
+                            auto ms = clean_display_name(raw_m);
                             auto ml = lower_ascii(ms);
-                            std::string norm = is_direct_alias(ms, doc.direct_aliases) ? "direct"
+                            std::string norm = is_direct_alias(raw_m, doc.direct_aliases) ? "direct"
                                 : (ml == "block" || ml == "reject") ? "block" : ms;
                             if (!norm.empty() && seen.insert(norm).second) g.members.push_back(std::move(norm));
                         }
                     }
                     if (auto* df = ob.get("default"); df && !df->as_str().empty()) {
-                        auto ds = clean_display_name(df->as_str());
+                        auto raw_d = df->as_str();
+                        auto ds = clean_display_name(raw_d);
                         auto dl = lower_ascii(ds);
-                        g.selected = is_direct_alias(ds, doc.direct_aliases) ? "direct"
+                        g.selected = is_direct_alias(raw_d, doc.direct_aliases) ? "direct"
                             : (dl == "block" || dl == "reject") ? "block" : ds;
                     }
                     if (auto* iec = ob.get("interrupt_exist_connections")) g.interrupt_exist_connections = iec->as_bool(false);

@@ -168,7 +168,9 @@ namespace provider::detail {
         if (cfg.key_direction) p.ovpn_key_direction = static_cast<int>(*cfg.key_direction);
         if (cfg.auth == "SHA1") p.ovpn_tls_auth_sha1 = true;
 
-        if (!cfg.inline_username.empty() && !cfg.inline_password.empty()) {
+        if (!cfg.inline_username.empty() || !cfg.inline_password.empty()) {
+            if (cfg.inline_username.empty() || cfg.inline_password.empty())
+                return std::unexpected(".ovpn inline <auth-user-pass> requires both non-empty username and password");
             p.username = cfg.inline_username;
             p.secret = cfg.inline_password;
         } else if (cfg.auth_user_pass) {
@@ -189,8 +191,11 @@ namespace provider::detail {
         if (cfg.explicit_exit_notify)
             p.ovpn_explicit_exit_notify = static_cast<std::uint8_t>(std::min<std::uint16_t>(*cfg.explicit_exit_notify, 10));
         p.ovpn_route_no_pull = cfg.route_nopull;
-        for (auto const& pf : cfg.pull_filters)
+        for (auto const& pf : cfg.pull_filters) {
+            if (pf.prefix.empty())
+                return std::unexpected(".ovpn pull-filter requires non-empty prefix");
             p.ovpn_pull_filters.push_back({std::string(ovpn_pull_action_kdl(pf.action)), pf.prefix});
+        }
 
         doc.default_outbound = p.tag;
         doc.default_outbound_raw = p.tag;

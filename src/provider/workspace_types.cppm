@@ -216,6 +216,12 @@ export namespace provider {
     };
 
     // 4. Routing schemes (orthogonal to Core Rule | Global | Direct mode).
+    struct WorkspaceRulePredicateGroup {
+        std::string kind;
+        std::vector<std::string> values;
+        auto operator==(WorkspaceRulePredicateGroup const&) const -> bool = default;
+    };
+
     struct WorkspaceRoutingRule {
         std::string id;
         bool enabled = true;
@@ -234,6 +240,7 @@ export namespace provider {
         std::vector<std::string> protocols;
         std::vector<std::string> desktop_process;
         std::vector<std::string> android_packages;
+        std::vector<WorkspaceRulePredicateGroup> predicate_groups;
         bool tls_fragment = false;
     };
 
@@ -480,6 +487,7 @@ export namespace provider {
         std::string device_label;
         std::vector<std::string> warnings;
         std::vector<std::string> errors;
+        std::vector<std::string> restored_secret_files;
         std::string workspace_json;
     };
 }

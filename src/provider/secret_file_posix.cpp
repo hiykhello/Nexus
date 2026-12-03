@@ -1,4 +1,5 @@
-// POSIX hardened secret file writer (O_CREAT|O_EXCL 0600 + O_NOFOLLOW + atomic renameat).
+// POSIX hardened secret file writer (component-wise O_NOFOLLOW walk, O_NONBLOCK probe,
+// O_CREAT|O_EXCL 0600, atomic no-replace linkat + batch rollback, dev/ino cache revalidation).
 module;
 #include <cerrno>
 #include <fcntl.h>
@@ -18,6 +19,14 @@ namespace provider {
             explicit FdGuard(int f = -1) noexcept : fd(f) {}
             FdGuard(FdGuard const&) = delete;
             auto operator=(FdGuard const&) -> FdGuard& = delete;
+            FdGuard(FdGuard&& o) noexcept : fd(std::exchange(o.fd, -1)) {}
+            auto operator=(FdGuard&& o) noexcept -> FdGuard& {
+                if (this != &o) {
+                    if (fd >= 0) ::close(fd);
+                    fd = std::exchange(o.fd, -1);
+                }
+                return *this;
+            }
             ~FdGuard() { if (fd >= 0) ::close(fd); }
             auto close_checked() noexcept -> bool {
                 int f = std::exchange(fd, -1);
@@ -25,18 +34,60 @@ namespace provider {
             }
         };
 
-        auto open_safe_secrets_dir(std::filesystem::path const& dir) -> std::expected<int, std::string> {
-            std::error_code ec;
-            std::filesystem::create_directories(dir, ec);
-            if (ec) return std::unexpected("cannot create secrets-dir: " + ec.message());
-            int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-            if (dfd < 0) return std::unexpected("cannot open secrets-dir safely: " + dir.string());
-            struct stat st{};
-            if (::fstat(dfd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid() || ::fchmod(dfd, 0700) != 0) {
-                ::close(dfd);
-                return std::unexpected("unsafe secrets-dir ownership or permissions: " + dir.string());
+        auto valid_secret_leaf_name(std::string_view name) noexcept -> bool {
+            return !name.empty() && name != "." && name != ".." &&
+                   !name.contains('/') && !name.contains('\0');
+        }
+
+        auto stat_to_identity(struct stat const& st) noexcept -> SecretFileIdentity {
+            return {static_cast<std::uint64_t>(st.st_dev), static_cast<std::uint64_t>(st.st_ino), true};
+        }
+
+        // Walks every directory component from '/' with O_DIRECTORY | O_NOFOLLOW so parent symlinks
+        // cannot redirect writes, and returns the pinned directory fd.
+        auto open_safe_secrets_dir(std::filesystem::path const& dir, bool create_missing)
+            -> std::expected<FdGuard, std::string> {
+            auto abs_r = resolve_secrets_dir_lexical(dir);
+            if (!abs_r) return std::unexpected(abs_r.error());
+            auto const& abs = *abs_r;
+
+            int root_fd = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            if (root_fd < 0) return std::unexpected("cannot open filesystem root");
+            FdGuard cur(root_fd);
+
+            std::vector<std::string> parts;
+            for (auto const& comp : abs.relative_path()) {
+                auto s = comp.string();
+                if (s.empty() || s == ".") continue;
+                if (s == ".." || s.contains('/') || s.contains('\0'))
+                    return std::unexpected("invalid component in secrets-dir: " + dir.string());
+                parts.push_back(std::move(s));
             }
-            return dfd;
+            if (parts.empty()) return std::unexpected("refusing to use filesystem root as secrets-dir");
+
+            for (std::size_t i = 0; i < parts.size(); ++i) {
+                auto const& name = parts[i];
+                int next = ::openat(cur.fd, name.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+                if (next < 0 && errno == ENOENT && create_missing) {
+                    if (::mkdirat(cur.fd, name.c_str(), 0700) != 0 && errno != EEXIST)
+                        return std::unexpected("cannot create secrets-dir component: " + dir.string());
+                    next = ::openat(cur.fd, name.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+                }
+                if (next < 0)
+                    return std::unexpected("cannot open secrets-dir safely (symlink or invalid directory): " + dir.string());
+                FdGuard next_guard(next);
+                struct stat st{};
+                if (::fstat(next_guard.fd, &st) != 0 || !S_ISDIR(st.st_mode))
+                    return std::unexpected("secrets-dir component is not a directory: " + dir.string());
+                cur = std::move(next_guard);
+            }
+
+            struct stat st{};
+            if (::fstat(cur.fd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid())
+                return std::unexpected("unsafe secrets-dir ownership: " + dir.string());
+            if (create_missing && ::fchmod(cur.fd, 0700) != 0)
+                return std::unexpected("cannot enforce 0700 permissions on secrets-dir: " + dir.string());
+            return cur;
         }
 
         auto make_unique_temp_name(std::string_view base) -> std::string {
@@ -52,8 +103,13 @@ namespace provider {
                                seq.fetch_add(1, std::memory_order_relaxed), suffix);
         }
 
+        struct TempFileResult {
+            std::string name;
+            SecretFileIdentity identity{};
+        };
+
         auto write_temp_secret_at(int dfd, std::string_view filename, std::string_view content,
-                                  std::string_view display_path) -> std::expected<std::string, std::string> {
+                                  std::string_view display_path) -> std::expected<TempFileResult, std::string> {
             auto tmp = make_unique_temp_name(filename);
             int raw_fd = ::openat(dfd, tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
             if (raw_fd < 0) return std::unexpected("cannot create secret file: " + std::string(display_path));
@@ -75,15 +131,22 @@ namespace provider {
                 }
                 off += static_cast<std::size_t>(n);
             }
+            struct stat st{};
+            if (::fstat(fd.fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+                drop();
+                return std::unexpected("cannot stat secret file: " + std::string(display_path));
+            }
+            auto id = stat_to_identity(st);
             if (!fd.close_checked()) {
                 (void)::unlinkat(dfd, tmp.c_str(), 0);
                 return std::unexpected("cannot close secret file: " + std::string(display_path));
             }
-            return tmp;
+            return TempFileResult{std::move(tmp), id};
         }
 
-        auto existing_secret_matches(int dfd, std::string const& filename, std::string_view content) -> bool {
-            int raw_fd = ::openat(dfd, filename.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        auto existing_secret_matches(int dfd, std::string const& filename, std::string_view content,
+                                     SecretFileIdentity* id_out = nullptr) -> bool {
+            int raw_fd = ::openat(dfd, filename.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
             if (raw_fd < 0) return false;
             FdGuard fd(raw_fd);
             struct stat st{};
@@ -97,7 +160,9 @@ namespace provider {
                 if (n == 0) return false;
                 off += static_cast<std::size_t>(n);
             }
-            return existing == content;
+            if (existing != content) return false;
+            if (id_out) *id_out = stat_to_identity(st);
+            return true;
         }
     }
 
@@ -109,39 +174,94 @@ namespace provider {
         std::filesystem::path const& dir,
         std::span<SecretFileWrite const> items) -> std::expected<void, std::string> {
         if (items.empty()) return {};
-        auto dfd_r = open_safe_secrets_dir(dir);
+        auto dfd_r = open_safe_secrets_dir(dir, true);
         if (!dfd_r) return std::unexpected(dfd_r.error());
-        FdGuard dfd(*dfd_r);
+        FdGuard dfd = std::move(*dfd_r);
 
-        std::vector<std::pair<std::string, std::string>> temps;
-        temps.reserve(items.size());
-        auto cleanup_temps = [&](std::size_t from = 0) noexcept {
-            for (std::size_t i = from; i < temps.size(); ++i)
-                (void)::unlinkat(dfd.fd, temps[i].first.c_str(), 0);
+        struct PendingInstall {
+            std::string tmp_name;
+            std::string final_name;
+            std::string_view content;
+            std::string display_path;
         };
+        std::vector<PendingInstall> pending;
+        pending.reserve(items.size());
+        std::unordered_map<std::string, std::string_view> seen_batch;
+
+        auto cleanup_temps = [&](std::size_t from = 0) noexcept {
+            for (std::size_t i = from; i < pending.size(); ++i)
+                (void)::unlinkat(dfd.fd, pending[i].tmp_name.c_str(), 0);
+        };
+
         for (auto const& item : items) {
-            if (item.filename.empty() || item.filename.contains('/') || item.filename.contains('\0')) {
+            if (!valid_secret_leaf_name(item.filename)) {
                 cleanup_temps();
                 return std::unexpected("invalid secret filename: " + item.display_path);
             }
-            struct stat target_st{};
-            if (::fstatat(dfd.fd, item.filename.c_str(), &target_st, AT_SYMLINK_NOFOLLOW) == 0 &&
-                !S_ISREG(target_st.st_mode)) {
+            if (auto it = seen_batch.find(item.filename); it != seen_batch.end()) {
+                if (it->second == item.content) continue;
                 cleanup_temps();
-                return std::unexpected("refusing to replace non-regular secret path: " + item.display_path);
+                return std::unexpected("conflicting duplicate secret filename in batch: " + item.display_path);
+            }
+            seen_batch.emplace(item.filename, item.content);
+
+            if (existing_secret_matches(dfd.fd, item.filename, item.content))
+                continue;
+
+            struct stat target_st{};
+            if (::fstatat(dfd.fd, item.filename.c_str(), &target_st, AT_SYMLINK_NOFOLLOW) == 0) {
+                cleanup_temps();
+                if (!S_ISREG(target_st.st_mode))
+                    return std::unexpected("refusing to replace non-regular secret path: " + item.display_path);
+                return std::unexpected("refusing to overwrite existing secret file with different content: " + item.display_path);
             }
             auto tmp = write_temp_secret_at(dfd.fd, item.filename, item.content, item.display_path);
             if (!tmp) {
                 cleanup_temps();
                 return std::unexpected(tmp.error());
             }
-            temps.emplace_back(std::move(*tmp), item.filename);
+            pending.push_back({std::move(tmp->name), item.filename, item.content, item.display_path});
         }
-        for (std::size_t i = 0; i < temps.size(); ++i) {
-            if (::renameat(dfd.fd, temps[i].first.c_str(), dfd.fd, temps[i].second.c_str()) != 0) {
-                cleanup_temps(i);
-                return std::unexpected("cannot install secret file: " + items[i].display_path);
+
+        std::vector<std::string> newly_installed;
+        newly_installed.reserve(pending.size());
+        auto rollback_all = [&](std::size_t temp_from) noexcept {
+            cleanup_temps(temp_from);
+            for (auto const& installed : newly_installed)
+                (void)::unlinkat(dfd.fd, installed.c_str(), 0);
+        };
+
+        for (std::size_t i = 0; i < pending.size(); ++i) {
+            auto const& p = pending[i];
+            int rc = ::linkat(dfd.fd, p.tmp_name.c_str(), dfd.fd, p.final_name.c_str(), 0);
+            if (rc == 0) {
+                (void)::unlinkat(dfd.fd, p.tmp_name.c_str(), 0);
+                newly_installed.push_back(p.final_name);
+                continue;
             }
+            int err = errno;
+            if (err == EEXIST) {
+                (void)::unlinkat(dfd.fd, p.tmp_name.c_str(), 0);
+                if (existing_secret_matches(dfd.fd, p.final_name, p.content))
+                    continue; // Concurrent identical content-addressed install; do not rollback.
+                rollback_all(i + 1u);
+                return std::unexpected("refusing to overwrite existing secret file: " + p.display_path);
+            }
+            if (err == EPERM || err == EOPNOTSUPP || err == ENOSYS || err == EXDEV) {
+                struct stat st{};
+                if (::fstatat(dfd.fd, p.final_name.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) {
+                    (void)::unlinkat(dfd.fd, p.tmp_name.c_str(), 0);
+                    if (existing_secret_matches(dfd.fd, p.final_name, p.content)) continue;
+                    rollback_all(i + 1u);
+                    return std::unexpected("refusing to overwrite existing secret file: " + p.display_path);
+                }
+                if (::renameat(dfd.fd, p.tmp_name.c_str(), dfd.fd, p.final_name.c_str()) == 0) {
+                    newly_installed.push_back(p.final_name);
+                    continue;
+                }
+            }
+            rollback_all(i);
+            return std::unexpected("cannot install secret file: " + p.display_path);
         }
         return {};
     }
@@ -150,16 +270,17 @@ namespace provider {
         std::filesystem::path const& dir,
         std::string_view filename,
         std::string_view content) -> std::expected<WriteSecretResult, std::string> {
-        if (filename.empty() || filename.contains('/') || filename.contains('\0'))
+        if (!valid_secret_leaf_name(filename))
             return std::unexpected("invalid secret filename");
-        auto dfd_r = open_safe_secrets_dir(dir);
+        auto dfd_r = open_safe_secrets_dir(dir, true);
         if (!dfd_r) return std::unexpected(dfd_r.error());
-        FdGuard dfd(*dfd_r);
+        FdGuard dfd = std::move(*dfd_r);
 
         std::string fname(filename);
         auto display = (dir / fname).string();
-        if (existing_secret_matches(dfd.fd, fname, content))
-            return WriteSecretResult{.created = false};
+        SecretFileIdentity existing_id{};
+        if (existing_secret_matches(dfd.fd, fname, content, &existing_id))
+            return WriteSecretResult{.created = false, .identity = existing_id};
 
         struct stat st{};
         bool existed = false;
@@ -170,10 +291,108 @@ namespace provider {
         }
         auto tmp = write_temp_secret_at(dfd.fd, fname, content, display);
         if (!tmp) return std::unexpected(tmp.error());
-        if (::renameat(dfd.fd, tmp->c_str(), dfd.fd, fname.c_str()) != 0) {
-            (void)::unlinkat(dfd.fd, tmp->c_str(), 0);
+        if (!existed) {
+            int rc = ::linkat(dfd.fd, tmp->name.c_str(), dfd.fd, fname.c_str(), 0);
+            if (rc == 0) {
+                (void)::unlinkat(dfd.fd, tmp->name.c_str(), 0);
+                return WriteSecretResult{.created = true, .identity = tmp->identity};
+            }
+            if (errno == EEXIST) {
+                (void)::unlinkat(dfd.fd, tmp->name.c_str(), 0);
+                if (existing_secret_matches(dfd.fd, fname, content, &existing_id))
+                    return WriteSecretResult{.created = false, .identity = existing_id};
+                return std::unexpected("refusing to overwrite conflicting secret file: " + display);
+            }
+        }
+        if (::renameat(dfd.fd, tmp->name.c_str(), dfd.fd, fname.c_str()) != 0) {
+            (void)::unlinkat(dfd.fd, tmp->name.c_str(), 0);
             return std::unexpected("cannot install secret file: " + display);
         }
-        return WriteSecretResult{.created = !existed};
+        return WriteSecretResult{.created = !existed, .identity = tmp->identity};
+    }
+
+    auto verify_secret_file_identity(
+        std::filesystem::path const& dir,
+        std::string_view filename,
+        SecretFileIdentity const& expected) -> bool {
+        if (!expected.valid || !valid_secret_leaf_name(filename)) return false;
+        auto dfd_r = open_safe_secrets_dir(dir, false);
+        if (!dfd_r) return false;
+        std::string fname(filename);
+        int raw_fd = ::openat(dfd_r->fd, fname.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        if (raw_fd < 0) return false;
+        FdGuard fd(raw_fd);
+        struct stat st{};
+        if (::fstat(fd.fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid() ||
+            (st.st_mode & 0777) != 0600)
+            return false;
+        return stat_to_identity(st) == expected;
+    }
+
+    auto read_safe_secret_file(
+        std::filesystem::path const& base_dir,
+        std::filesystem::path const& rel_path,
+        std::size_t max_bytes) -> std::expected<std::string, std::string> {
+        if (rel_path.empty() || rel_path.is_absolute())
+            return std::unexpected("secret path must be relative to secrets-dir");
+        auto cur_r = open_safe_secrets_dir(base_dir, false);
+        if (!cur_r) return std::unexpected(cur_r.error());
+        FdGuard cur = std::move(*cur_r);
+
+        std::vector<std::string> parts;
+        for (auto const& comp : rel_path) {
+            auto s = comp.string();
+            if (s.empty() || s == ".") continue;
+            if (!valid_secret_leaf_name(s))
+                return std::unexpected("invalid relative secret path component");
+            parts.push_back(std::move(s));
+        }
+        if (parts.empty()) return std::unexpected("empty relative secret path");
+
+        for (std::size_t i = 0; i + 1u < parts.size(); ++i) {
+            int next = ::openat(cur.fd, parts[i].c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+            if (next < 0) return std::unexpected("cannot open secret subdirectory safely");
+            FdGuard next_g(next);
+            struct stat dst{};
+            if (::fstat(next_g.fd, &dst) != 0 || !S_ISDIR(dst.st_mode) || dst.st_uid != ::geteuid())
+                return std::unexpected("unsafe secret subdirectory");
+            cur = std::move(next_g);
+        }
+
+        int raw_fd = ::openat(cur.fd, parts.back().c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        if (raw_fd < 0) return std::unexpected("cannot open managed secret file safely");
+        FdGuard fd(raw_fd);
+        struct stat st{};
+        if (::fstat(fd.fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid())
+            return std::unexpected("managed secret file is not an owned regular file");
+        if (st.st_size < 0 || static_cast<std::uint64_t>(st.st_size) > max_bytes)
+            return std::unexpected("managed secret file exceeds maximum size");
+        std::string data;
+        data.reserve(static_cast<std::size_t>(st.st_size));
+        std::array<char, 8192> buf{};
+        for (;;) {
+            auto n = ::read(fd.fd, buf.data(), buf.size());
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                return std::unexpected("failed reading managed secret file");
+            }
+            if (n == 0) break;
+            if (data.size() + static_cast<std::size_t>(n) > max_bytes)
+                return std::unexpected("managed secret file grew beyond maximum size");
+            data.append(buf.data(), static_cast<std::size_t>(n));
+        }
+        return data;
+    }
+
+    auto remove_safe_secret_file(std::filesystem::path const& dir, std::string_view filename) noexcept -> bool {
+        if (!valid_secret_leaf_name(filename)) return false;
+        auto dfd_r = open_safe_secrets_dir(dir, false);
+        if (!dfd_r) return false;
+        std::string fname(filename);
+        struct stat st{};
+        if (::fstatat(dfd_r->fd, fname.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+            !S_ISREG(st.st_mode) || st.st_uid != ::geteuid())
+            return false;
+        return ::unlinkat(dfd_r->fd, fname.c_str(), 0) == 0;
     }
 }

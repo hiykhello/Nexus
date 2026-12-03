@@ -97,9 +97,12 @@ def test_workspace_v2_compose_and_platforms(nexus: str, root: Path) -> None:
             "rules": [
                 {"id": "r-priv", "enabled": True, "scope": "routing_only", "target": "direct", "ips": ["private"]},
                 {"id": "r-cn", "enabled": True, "scope": "both", "target": "direct", "domains": ["domain:cn.example.test"]},
-                {"id": "r-proc", "enabled": True, "scope": "routing_only", "target": "ob_n3",
-                 "desktop_process": ["curl", "/usr/bin/git"],
-                 "android_packages": ["com.example.app"], "tls_fragment": True},
+                {"id": "r-proc-desk", "enabled": True, "scope": "routing_only", "target": "ob_n3",
+                 "desktop_process": ["curl", "/usr/bin/git"], "tls_fragment": True},
+                {"id": "r-proc-and", "enabled": True, "scope": "routing_only", "target": "ob_n3",
+                 "android_packages": ["com.example.app"]},
+                {"id": "r-proc-mixed", "enabled": True, "scope": "routing_only", "target": "ob_n3",
+                 "desktop_process": ["curl"], "android_packages": ["com.example.app"]},
                 {"id": "r-bad-tgt", "enabled": True, "scope": "routing_only", "target": "deleted-profile",
                  "domains": ["full:fallback.example.test"]},
             ],
@@ -138,7 +141,7 @@ def test_workspace_v2_compose_and_platforms(nexus: str, root: Path) -> None:
     assert res["selector_tag"] == "proxy" and res["active_tag"] == "ob_n1", res
     assert {"ob_n1", "ob_n2", "ob_n3"}.issubset(set(res["selector_members"])), res
     assert any("/15" in w and "/16" in w for w in res["warnings"]) and any("deleted-profile" in w for w in res["warnings"]), res["warnings"]
-    assert "r-bad-tgt" in res["quarantined_rule_ids"], res
+    assert "r-bad-tgt" in res["quarantined_rule_ids"] and "r-proc-mixed" in res["quarantined_rule_ids"], res
     kdl = res["kdl"]
     assert all(s in kdl for s in ('display-name "HK-1"', 'display-name "JP-2"', 'display-name "US-3"', 'selected "ob_n1"')), kdl
     assert 'ipv4-pool="198.18.0.0/16"' in kdl and 'strategy "prefer_ipv4"' in kdl, kdl
@@ -174,6 +177,7 @@ def test_workspace_v2_compose_and_platforms(nexus: str, root: Path) -> None:
     assert 'inbound "tun-in" type="tun"' in akdl and 'udp-mapping "address-port-dependent"' in akdl, akdl
     assert "auto-route" not in akdl and "strict-route" not in akdl and "inet4-address" not in akdl, akdl
     assert 'package-name "com.example.app"' in akdl and "process-name" not in akdl, akdl
+    assert "r-proc-mixed" in res_and["quarantined_rule_ids"] and "r-proc-desk" in res_and["quarantined_rule_ids"], res_and
 
     # 4. Android proxy_only mode emits mixed only (no TUN)
     host_po = {
@@ -391,6 +395,8 @@ def test_review_kernel_regressions(nexus: str, root: Path) -> None:
             "rules": [
                 {"id": "r1", "enabled": True, "scope": "both", "target": "direct", "domains": ["domain:pure.test"]},
                 {"id": "r2", "enabled": True, "scope": "both", "target": "direct",
+                 "rule_sets": ["good-rem"], "ips": ["private"]},
+                {"id": "r3-mixed-rs", "enabled": True, "scope": "both", "target": "direct",
                  "rule_sets": ["bad-http", "bad-sha", "bad-loc", "good-rem"], "ips": ["private"]},
             ],
         }],
@@ -398,6 +404,7 @@ def test_review_kernel_regressions(nexus: str, root: Path) -> None:
     }
     rc, r_rs, _, _ = compose(nexus, root, "p1-rs", ws_rs, host, active="ob_p1", emit_kdl=True)
     assert rc == 0 and r_rs["ok"], r_rs
+    assert "r3-mixed-rs" in r_rs["quarantined_rule_ids"], r_rs
     kdl = r_rs["kdl"]
     assert 'domain-resolver "my-dns"' in kdl and "bad-http" not in kdl and "bad-sha" not in kdl and "bad-loc" not in kdl, kdl
     assert kdl.index('domain-suffix "pure.test"') < kdl.index('- "resolve" route-only=#true') < kdl.index("ip-is-private #true"), kdl

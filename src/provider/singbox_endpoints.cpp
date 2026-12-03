@@ -57,14 +57,40 @@ namespace provider::detail {
             return {};
         }
 
+        auto sb_is_direct_alias(std::string_view raw, std::set<std::string> const& direct_aliases) -> bool {
+            return lower_ascii(raw) == "direct" || direct_aliases.contains(std::string(raw));
+        }
+
         auto sb_sanitize_detour(std::string_view raw, std::set<std::string> const& direct_aliases) -> std::string {
+            if (raw.empty()) return {};
+            if (sb_is_direct_alias(raw, direct_aliases)) return "direct";
             auto clean = clean_display_name(raw);
-            if (clean.empty()) return {};
-            auto l = lower_ascii(clean);
-            if (l == "direct" || direct_aliases.contains(clean)) return "direct";
-            auto san = sanitize_tag(clean, {});
-            if (direct_aliases.contains(san)) return "direct";
-            return san;
+            return clean.empty() ? std::string{} : sanitize_tag(clean, {});
+        }
+
+        auto parse_l3_idle_timeout_s(JsonVal const& v) -> std::expected<std::uint32_t, std::string> {
+            if (v.kind == JsonVal::Kind::int_v) {
+                if (v.ival < 10 || v.ival > 86400)
+                    return std::unexpected("endpoint idle_timeout_s must be in 10..86400");
+                return static_cast<std::uint32_t>(v.ival);
+            }
+            if (v.kind == JsonVal::Kind::str_v) {
+                auto s = trim(v.sval);
+                std::int64_t num = 0;
+                auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), num);
+                if (ec != std::errc{} || num <= 0)
+                    return std::unexpected("invalid endpoint idle_timeout_s value '" + v.sval + "'");
+                auto unit = lower_ascii(trim(s.substr(static_cast<std::size_t>(ptr - s.data()))));
+                std::int64_t mult = 1;
+                if (unit.empty() || unit == "s" || unit == "sec") mult = 1;
+                else if (unit == "m" || unit == "min") mult = 60;
+                else if (unit == "h" || unit == "hr") mult = 3600;
+                else return std::unexpected("unsupported endpoint idle_timeout unit '" + v.sval + "'");
+                if (num > 86400 / mult || num * mult < 10 || num * mult > 86400)
+                    return std::unexpected("endpoint idle_timeout_s must be in 10..86400");
+                return static_cast<std::uint32_t>(num * mult);
+            }
+            return std::unexpected("invalid endpoint idle_timeout_s type");
         }
     }
 
@@ -120,11 +146,28 @@ namespace provider::detail {
         p.ep_interface_name = !sb_get_str(ep, "name").empty() ? sb_get_str(ep, "name") : sb_get_str(ep, "interface_name");
         p.ep_on_demand = ep.get("on_demand") && ep.get("on_demand")->as_bool(false);
         if (auto lp = sb_valid_port(ep.get("listen_port"))) p.ep_listen_port = *lp;
-        if (auto* dt = ep.get("detour")) {
-            p.detour_raw = clean_display_name(dt->as_str());
-            auto sd = sb_sanitize_detour(p.detour_raw, direct_aliases);
-            if (sd == "direct") p.detour_raw.clear();
-            else p.detour = std::move(sd);
+        if (auto raw_um = !sb_get_str(ep, "udp_mapping").empty() ? sb_get_str(ep, "udp_mapping") : sb_get_str(ep, "l3_udp_mapping");
+            !raw_um.empty()) {
+            auto um = lower_ascii(trim(raw_um));
+            if (um != "endpoint-independent" && um != "address-dependent" && um != "address-port-dependent")
+                return std::unexpected("invalid endpoint udp_mapping '" + raw_um + "'");
+            p.l3_udp_mapping = std::move(um);
+        }
+        if (auto const* ito = ep.get("idle_timeout_s") ? ep.get("idle_timeout_s")
+                            : (ep.get("l3_idle_timeout_s") ? ep.get("l3_idle_timeout_s") : ep.get("idle_timeout"));
+            ito && ito->kind != JsonVal::Kind::null_v) {
+            auto secs = parse_l3_idle_timeout_s(*ito);
+            if (!secs) return std::unexpected(secs.error());
+            p.l3_idle_timeout_s = *secs;
+        }
+        if (auto* dt = ep.get("detour"); dt && dt->kind == JsonVal::Kind::str_v && !dt->sval.empty()) {
+            if (sb_is_direct_alias(dt->sval, direct_aliases)) {
+                p.detour_raw = "direct";
+                p.detour.clear();
+            } else {
+                p.detour_raw = clean_display_name(dt->sval);
+                p.detour = sanitize_tag(p.detour_raw, {});
+            }
         }
         p.domain_resolver = sb_domain_resolver(ep);
 
@@ -154,7 +197,7 @@ namespace provider::detail {
                         for (auto const& a : aips->arr) if (auto s = a.as_str(); !s.empty()) peer.allowed_ips.push_back(std::move(s));
                     if (auto* ka = pe.get("persistent_keepalive_interval"); ka && ka->as_int() && *ka->as_int() > 0)
                         peer.keepalive_s = static_cast<std::uint16_t>(std::min<std::int64_t>(*ka->as_int(), 65535));
-                    if (auto* res = pe.get("reserved"); res && res->kind != JsonVal::Kind::null_v) {
+                    if (auto* res = pe.get("reserved")) {
                         if (res->kind != JsonVal::Kind::arr_v || res->arr.size() != 3)
                             return std::unexpected("WireGuard peer 'reserved' must be an array of 3 integers in [0, 255]");
                         for (std::size_t i = 0; i < 3; ++i) {
@@ -283,7 +326,8 @@ namespace provider::detail {
         return std::unexpected("unsupported sing-box endpoint type: " + type);
     }
 
-    auto parse_singbox_dns_and_http(JsonVal const& root, ParsedDocument& doc) -> void {
+    auto parse_singbox_dns_and_http(JsonVal const& root, ParsedDocument& doc)
+        -> std::expected<void, std::string> {
         if (auto* dns = root.get("dns"); dns && dns->kind == JsonVal::Kind::obj_v) {
             if (auto* srvs = dns->get("servers"); srvs && srvs->kind == JsonVal::Kind::arr_v) {
                 int idx = 0;
@@ -317,17 +361,27 @@ namespace provider::detail {
             for (auto const& hc : hcs->arr) {
                 if (hc.kind != JsonVal::Kind::obj_v) continue;
                 auto tag = sanitize_tag(sb_get_str(hc, "tag"), {});
-                if (tag.empty()) continue;
+                if (tag.empty()) return std::unexpected("http_clients[]: missing or invalid client tag");
                 ParsedHttpClient c{.tag = std::move(tag)};
-                if (auto raw_dt = clean_display_name(sb_get_str(hc, "detour")); !raw_dt.empty()) {
-                    c.detour = sb_sanitize_detour(raw_dt, doc.direct_aliases);
-                    c.detour_raw = (c.detour == "direct") ? std::string("direct") : std::move(raw_dt);
+                if (auto* dt = hc.get("detour"); dt && dt->kind == JsonVal::Kind::str_v && !dt->sval.empty()) {
+                    if (sb_is_direct_alias(dt->sval, doc.direct_aliases)) {
+                        c.detour = "direct";
+                        c.detour_raw = "direct";
+                    } else {
+                        c.detour_raw = clean_display_name(dt->sval);
+                        c.detour = sanitize_tag(c.detour_raw, {});
+                    }
                 }
-                c.domain_resolver = sb_domain_resolver(hc);
+                if (auto const* dr = hc.get("domain_resolver"); dr && dr->kind != JsonVal::Kind::null_v) {
+                    c.domain_resolver = sb_domain_resolver(hc);
+                    if (c.domain_resolver.empty())
+                        return std::unexpected("http_clients[" + c.tag + "]: invalid domain_resolver");
+                }
                 if (auto* tls = hc.get("tls"); tls && tls->kind == JsonVal::Kind::obj_v)
                     c.ca_file = sb_get_str(*tls, "certificate_path");
                 doc.http_clients.push_back(std::move(c));
             }
         }
+        return {};
     }
 }

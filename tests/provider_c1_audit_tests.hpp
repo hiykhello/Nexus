@@ -136,7 +136,9 @@ namespace {
             auto parsed = config::parse_kdl(sp->first);
             auto const* ov = (parsed && !parsed->endpoints.empty())
                 ? std::get_if<config::OpenVpnClientEndpoint>(&parsed->endpoints[0].config) : nullptr;
-            check(ov && ov->transport == config::OpenVpnTransport::tcp, "C-M2 single-remote tcp override honored");
+            check(ov && ov->transport == config::OpenVpnTransport::udp &&
+                  ov->servers.size() == 1 && ov->servers[0].transport == config::OpenVpnTransport::tcp,
+                  "C-M2 single-remote preserves profile udp default while applying per-remote tcp override");
         }
 
         // C-M3: Reject non-exact-hostname verify-x509-name modes cleanly

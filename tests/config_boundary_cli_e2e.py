@@ -244,16 +244,16 @@ def test_convert_nodes_json(nexus: str, root: Path) -> None:
     assert r.returncode == 0, (r.returncode, r.stderr)
     assert "BadReality" in r.stderr, r.stderr
     # Failed node must leave ZERO orphaned secret files in --secrets-dir
-    assert not list(sec_dir.glob("*BadReality*")), list(sec_dir.iterdir())
+    assert not sec_dir.exists() or not list(sec_dir.iterdir()), list(sec_dir.iterdir())
     payload = json.loads(r.stdout)
     assert isinstance(payload, dict) and "nodes" in payload and len(payload["nodes"]) == 6, payload
     protos = [n["protocol"] for n in payload["nodes"]]
     assert protos == ["vless", "trojan", "hysteria2", "tuic", "tuic", "vless"], protos
     by_tag = {n["tag"]: n for n in payload["nodes"]}
-    # Multi-secret protocols expose all written 0600 files in secret_files
-    assert len(by_tag["sub1-US-Hy2"]["secret_files"]) == 2, by_tag["sub1-US-Hy2"]
-    assert len(by_tag["sub1-TUIC-Quic"]["secret_files"]) == 2, by_tag["sub1-TUIC-Quic"]
-    assert by_tag["sub1-TUIC-Quic"]["secret_file"] == by_tag["sub1-TUIC-Quic"]["secret_files"][0]
+    # Structured kind=protocol nodes carry credentials in `node` and leave ZERO unused duplicate files in --secrets-dir
+    assert by_tag["sub1-US-Hy2"]["kind"] == "protocol" and by_tag["sub1-US-Hy2"]["secret_files"] == [], by_tag["sub1-US-Hy2"]
+    assert by_tag["sub1-TUIC-Quic"]["kind"] == "protocol" and by_tag["sub1-TUIC-Quic"]["secret_files"] == [], by_tag["sub1-TUIC-Quic"]
+    assert by_tag["sub1-TUIC-Quic"]["secret_file"] == ""
     # TUIC udp-over-stream mapping: quic -> #true, native -> #false
     assert "udp-over-stream #true" in by_tag["sub1-TUIC-Quic"]["kdl"], by_tag["sub1-TUIC-Quic"]["kdl"]
     assert "udp-over-stream #false" in by_tag["sub1-TUIC-Native"]["kdl"], by_tag["sub1-TUIC-Native"]["kdl"]
@@ -265,13 +265,8 @@ def test_convert_nodes_json(nexus: str, root: Path) -> None:
         assert node["tag"].startswith("sub1-"), node
         assert node["host"].startswith("198.51.100."), node
         assert node["port"] in (443, 8443), node
-        assert isinstance(node["secret_files"], list) and len(node["secret_files"]) >= 1, node
-        assert node["secret_file"] == node["secret_files"][0], node
-        for sfp in node["secret_files"]:
-            sf = Path(sfp)
-            assert sf.is_file(), node
-            mode = stat.S_IMODE(sf.stat().st_mode)
-            assert mode == 0o600, f"expected 0600, got {oct(mode)} for {sf}"
+        assert node["kind"] == "protocol" and isinstance(node.get("node"), dict), node
+        assert node["secret_files"] == [] and node["secret_file"] == "", node
         assert node["kdl"].startswith('outbound "'), node["kdl"]
         # Verify each standalone node KDL embeds cleanly in a full config
         probe = root / f"probe-{node['tag']}.kdl"
@@ -338,6 +333,7 @@ def test_convert_nodes_json(nexus: str, root: Path) -> None:
     assert len(ov_payload["nodes"]) == 1, ov_payload
     ov_n = ov_payload["nodes"][0]
     assert ov_n["kind"] == "protocol" and isinstance(ov_n.get("node"), dict), ov_n
+    assert ov_n["secret_files"] == [] and (not ovpn_sec.exists() or not list(ovpn_sec.iterdir())), ov_n
     assert ov_n["node"]["protocol"] == "openvpn-client" and ov_n["node"]["username"] == "alice", ov_n["node"]
     assert "MIIB" in ov_n["node"]["tls"]["ca_pem"] and "0011" in ov_n["node"]["extra"]["ovpn_static_key_pem"], ov_n["node"]
 
@@ -345,14 +341,30 @@ def test_convert_nodes_json(nexus: str, root: Path) -> None:
         "client\ndev tun\nproto udp\nremote a.vpn.test 443 tcp\nremote b.vpn.test 1194\n"
         "remote-random\npull-filter ignore \"redirect-gateway\"\n"
         "<ca>\n-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n</ca>\n"
+        "<auth-user-pass>\nalice\nadvpass\n</auth-user-pass>\n"
     )
+    ovpn_adv_sec = root / "ovpn-adv-sec"
     r_ov_adv = run_cli(
         nexus, "convert-config", "--emit-nodes-json", "--from", "ovpn",
-        "--inline-placeholders", "-", stdin_text=ovpn_adv,
+        "--secrets-dir", str(ovpn_adv_sec), "-", stdin_text=ovpn_adv,
     )
     assert r_ov_adv.returncode == 0, (r_ov_adv.returncode, r_ov_adv.stderr)
     ov_adv = json.loads(r_ov_adv.stdout)["nodes"][0]
     assert ov_adv["kind"] == "custom_kdl" and "node" not in ov_adv and "pull-filter" in ov_adv["kdl"], ov_adv
+    assert len(ov_adv["secret_files"]) == 2 and ov_adv["secret_file"] == ov_adv["secret_files"][0], ov_adv
+    for sfp in ov_adv["secret_files"]:
+        sf = Path(sfp)
+        assert sf.is_file() and stat.S_IMODE(sf.stat().st_mode) == 0o600, sf
+
+    # C-M18: Explicit --ca-file on .ovpn without <ca> forces custom_kdl so trust anchor is preserved
+    r_ov_ca = run_cli(
+        nexus, "convert-config", "--emit-nodes-json", "--from", "ovpn",
+        "--ca-file", "/etc/ssl/certs/ca-certificates.crt", "--inline-placeholders", "-",
+        stdin_text="client\ndev tun\nproto udp\nremote noca.vpn.test 1194\n",
+    )
+    assert r_ov_ca.returncode == 0, (r_ov_ca.returncode, r_ov_ca.stderr)
+    ov_ca = json.loads(r_ov_ca.stdout)["nodes"][0]
+    assert ov_ca["kind"] == "custom_kdl" and "node" not in ov_ca and "/etc/ssl/certs/ca-certificates.crt" in ov_ca["kdl"], ov_ca
 
 
 def test_run_host_override_and_hot_reload(nexus: str, root: Path) -> None:

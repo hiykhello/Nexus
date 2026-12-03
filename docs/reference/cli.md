@@ -244,7 +244,7 @@ nexus convert-config [options...] <input-file | ->
 | --- | --- |
 | `--from <fmt>` | 输入格式：`auto`（默认自动探测，含 `.ovpn` 自动识别）、`uri`、`base64`、`sip008`、`ovpn` 及主流第三方 YAML / JSON 导入格式（完整格式标识可通过 `nexus convert-config --help` 查询）。 |
 | `-o <file>`, `--output <file>` | 输出路径（省略或 `-` 输出至 `stdout`）。 |
-| `--emit-nodes-json` | 输出 JSON 对象封包 `{"nodes":[...]}`（而非完整 KDL 配置；转换告警仍输出到 `stderr`），供上层客户端或 `workspace` 消费；每个节点对象含 `tag`、`protocol`、`host`、`port`、`secret_file`、`secret_files`（字符串数组）与 `kdl`（独立出站或 `endpoint "<tag>" type="openvpn-client"` KDL 片段）。 |
+| `--emit-nodes-json` | 输出 JSON 对象封包 `{"nodes":[...]}`（而非完整 KDL 配置；转换告警仍输出到 `stderr`），供上层客户端或 `workspace` 消费；每个节点对象含 `tag`、`display_name`、`kind`（`"protocol"` 或 `"custom_kdl"`）、`protocol`、`host`、`port`、`secret_file`、`secret_files`（字符串数组）、`kdl`（独立出站或 `endpoint "<tag>" type="openvpn-client"` KDL 片段），以及仅在 `kind == "protocol"` 时附带的结构化 `node` 对象（当节点可无损映射为结构化 `WorkspaceNode` 且未使用外部路径、显式回退 `--ca-file` 或仅限 KDL 的高级特性时输出，此时不向 `--secrets-dir` 写出重复凭据文件）。**安全提示**：结构化 `node` 对象可包含明文密码、UUID、私钥与内联 PEM 密钥，必须将 `--emit-nodes-json` 输出视为敏感凭据载体妥善保护，切勿记录到日志或写入全局可读文件。 |
 | `--secrets-dir <dir>` | 将提取出的密码、UUID、私钥及 `.ovpn` 内联块（`<ca>` / `<cert>` / `<key>` / `<tls-auth>` / `<tls-crypt>` / `<tls-crypt-v2>` / `<auth-user-pass>`）按独立受限 `0600` 文件原子写入指定目录，并在 KDL 中生成对应的 `*-file` 引用。 |
 | `--inline-placeholders` | 在生成的 KDL 中为敏感字段写入占位符路径提示，而非内联明文。 |
 | `--inbound-listen <host:port>` | 生成配置时的默认本地入站监听地址（例如 `127.0.0.1:7890`）。 |

@@ -40,13 +40,42 @@ export namespace provider {
     // Returns true when clients consuming convert-config --emit-nodes-json can represent the node
     // losslessly as a structured kind="protocol" WorkspaceNode (without dropping external file paths
     // or advanced fields not yet modeled in all client local editors).
-    [[nodiscard]] inline auto can_emit_lossless_structured_node(ParsedProxy const& p) noexcept -> bool {
+    [[nodiscard]] inline auto can_emit_lossless_structured_node(
+        ParsedProxy const& p, std::string_view fallback_ca = {}) noexcept -> bool {
         if ((!p.ca_file.empty() && p.ca_pem.empty()) ||
             (!p.client_cert_file.empty() && p.client_cert_pem.empty()) ||
             (!p.client_key_file.empty() && p.client_key_pem.empty()) ||
             (!p.ovpn_static_key_file.empty() && p.ovpn_static_key_pem.empty()) ||
             (!p.ech_config_file.empty() && p.ech_config_pem.empty()))
             return false;
+        if (!fallback_ca.empty() && p.ca_pem.empty() && p.ca_file.empty()) {
+            bool uses_ca = false;
+            switch (p.protocol) {
+            case ProxyProtocol::openvpn_client:
+            case ProxyProtocol::openconnect:
+            case ProxyProtocol::tailscale:
+            case ProxyProtocol::trojan:
+            case ProxyProtocol::anytls:
+            case ProxyProtocol::shadowtls:
+            case ProxyProtocol::hysteria2:
+            case ProxyProtocol::tuic:
+            case ProxyProtocol::naive:
+                uses_ca = true;
+                break;
+            case ProxyProtocol::masque_client:
+                uses_ca = p.masque_remote_public_key.empty();
+                break;
+            case ProxyProtocol::vless:
+                uses_ca = (p.tls_enabled || p.transport != "xhttp") && p.reality_public_key.empty();
+                break;
+            case ProxyProtocol::http_connect:
+                uses_ca = p.tls_enabled;
+                break;
+            default:
+                break;
+            }
+            if (uses_ca) return false;
+        }
         if (p.protocol == ProxyProtocol::openvpn_client) {
             if (!p.ovpn_pull_filters.empty() || p.ovpn_remote_random ||
                 p.ovpn_reneg_bytes > 0 || p.ovpn_reneg_pkts > 0)
@@ -145,6 +174,8 @@ export namespace provider {
         n.extra.endpoint_system = p.ep_system;
         n.extra.endpoint_interface_name = p.ep_interface_name;
         n.extra.endpoint_on_demand = p.ep_on_demand;
+        n.extra.l3_udp_mapping = p.l3_udp_mapping;
+        n.extra.l3_idle_timeout_s = p.l3_idle_timeout_s;
         n.extra.ts_control_url = p.ts_control_url;
         n.extra.ts_auth_key = p.ts_auth_key;
         n.extra.ts_state_dir = p.ts_state_dir;

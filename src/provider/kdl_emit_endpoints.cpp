@@ -14,12 +14,24 @@ namespace provider::detail {
 
         auto emit_l3_common(std::ostringstream& os, ParsedProxy const& p,
                             std::uint16_t mtu, std::uint16_t min_mtu, std::uint16_t max_mtu,
-                            bool allow_on_demand) -> void {
+                            bool allow_on_demand) -> std::expected<void, std::string> {
             if (p.ep_system) os << "    system #true\n";
             if (!p.ep_interface_name.empty())
                 os << "    interface-name " << kdl_escape(p.ep_interface_name) << '\n';
             if (mtu >= min_mtu && mtu <= max_mtu) os << "    mtu " << mtu << '\n';
             if (p.ep_on_demand && allow_on_demand) os << "    on-demand #true\n";
+            if (!p.l3_udp_mapping.empty()) {
+                auto um = lower_ascii(trim(p.l3_udp_mapping));
+                if (um != "endpoint-independent" && um != "address-dependent" && um != "address-port-dependent")
+                    return std::unexpected("invalid l3_udp_mapping '" + p.l3_udp_mapping + "' on " + p.tag);
+                os << "    udp-mapping " << kdl_escape(um) << '\n';
+            }
+            if (p.l3_idle_timeout_s > 0) {
+                if (p.l3_idle_timeout_s < 10 || p.l3_idle_timeout_s > 86400)
+                    return std::unexpected("l3_idle_timeout_s must be in 10..86400 on " + p.tag);
+                os << "    idle-timeout-s " << p.l3_idle_timeout_s << '\n';
+            }
+            return {};
         }
 
         auto resolve_secret_or_abs(DetailSecretWriter& write_secret, std::string_view hint,
@@ -127,7 +139,8 @@ namespace provider::detail {
                 if (p.ep_listen_port > 0) os << "    listen-port " << p.ep_listen_port << '\n';
                 if (!p.wg_local_ipv4.empty()) os << "    local-address " << kdl_escape(p.wg_local_ipv4) << '\n';
                 if (!p.wg_local_ipv6.empty()) os << "    local-address " << kdl_escape(p.wg_local_ipv6) << '\n';
-                emit_l3_common(os, p, p.wg_mtu ? p.wg_mtu : 1420, 68, 1500, p.detour.empty() || p.detour == p.tag);
+                if (auto ok = emit_l3_common(os, p, p.wg_mtu ? p.wg_mtu : 1420, 68, 1500, p.detour.empty() || p.detour == p.tag); !ok)
+                    return ok;
                 os << "    peers {\n";
                 std::size_t idx = 0;
                 for (auto const& peer : p.wg_peers) {
@@ -182,7 +195,8 @@ namespace provider::detail {
             if (p.ep_listen_port > 0) os << "    listen-port " << p.ep_listen_port << '\n';
             if (!p.wg_local_ipv4.empty()) os << "    local-address " << kdl_escape(p.wg_local_ipv4) << '\n';
             if (!p.wg_local_ipv6.empty()) os << "    local-address " << kdl_escape(p.wg_local_ipv6) << '\n';
-            emit_l3_common(os, p, p.wg_mtu ? p.wg_mtu : 1420, 68, 1500, p.detour.empty() || p.detour == p.tag);
+            if (auto ok = emit_l3_common(os, p, p.wg_mtu ? p.wg_mtu : 1420, 68, 1500, p.detour.empty() || p.detour == p.tag); !ok)
+                return ok;
             if (res != std::array<std::uint8_t, 3>{})
                 os << "    reserved " << unsigned(res[0]) << ' ' << unsigned(res[1]) << ' ' << unsigned(res[2]) << '\n';
             if (ka > 0) os << "    keepalive-s " << ka << '\n';
@@ -220,8 +234,7 @@ namespace provider::detail {
             if (!ca) return std::unexpected(ca.error());
             if (!ca->empty()) os << "    ca-file " << kdl_escape(*ca) << '\n';
             else if (!fallback_ca.empty()) os << "    ca-file " << kdl_escape(fallback_ca) << '\n';
-            emit_l3_common(os, p, p.wg_mtu >= 1280 ? p.wg_mtu : 0, 1280, 1500, true);
-            return {};
+            return emit_l3_common(os, p, p.wg_mtu >= 1280 ? p.wg_mtu : 0, 1280, 1500, true);
         }
 
         auto emit_ovpn_endpoint(std::ostringstream& os, ParsedProxy const& p,
@@ -249,7 +262,6 @@ namespace provider::detail {
                 if (p.ovpn_remotes.size() == 1 &&
                     (p.ovpn_remotes[0].transport == "udp" || p.ovpn_remotes[0].transport == "tcp")) {
                     os << " transport=" << kdl_escape(p.ovpn_remotes[0].transport);
-                    eff_tr = p.ovpn_remotes[0].transport;
                 }
                 os << '\n';
             }
@@ -294,14 +306,16 @@ namespace provider::detail {
             if (p.ovpn_reneg_bytes > 0) os << "    reneg-bytes " << p.ovpn_reneg_bytes << '\n';
             if (p.ovpn_reneg_pkts > 0) os << "    reneg-pkts " << p.ovpn_reneg_pkts << '\n';
             for (auto const& pf : p.ovpn_pull_filters) {
-                if ((pf.action == "accept" || pf.action == "ignore" || pf.action == "reject") && !pf.prefix.empty())
-                    os << "    pull-filter " << kdl_escape(pf.action) << ' ' << kdl_escape(pf.prefix) << '\n';
+                if (pf.action != "accept" && pf.action != "ignore" && pf.action != "reject")
+                    return std::unexpected("invalid OpenVPN pull-filter action '" + pf.action + "' on " + p.tag);
+                if (pf.prefix.empty())
+                    return std::unexpected("OpenVPN pull-filter requires non-empty prefix on " + p.tag);
+                os << "    pull-filter " << kdl_escape(pf.action) << ' ' << kdl_escape(pf.prefix) << '\n';
             }
             if (p.ovpn_route_no_pull) os << "    route-no-pull #true\n";
             if (p.ovpn_explicit_exit_notify >= 1 && p.ovpn_explicit_exit_notify <= 10)
                 os << "    explicit-exit-notify " << unsigned(p.ovpn_explicit_exit_notify) << '\n';
-            emit_l3_common(os, p, p.ovpn_mtu, 576, 1500, true);
-            return {};
+            return emit_l3_common(os, p, p.ovpn_mtu, 576, 1500, true);
         }
 
         auto emit_oc_endpoint(std::ostringstream& os, ParsedProxy const& p,
@@ -342,8 +356,7 @@ namespace provider::detail {
             }
             if (!p.oc_dtls) os << "    dtls #false\n";
             if (!p.oc_user_agent.empty()) os << "    user-agent " << kdl_escape(p.oc_user_agent) << '\n';
-            emit_l3_common(os, p, p.oc_mtu, 576, 1500, true);
-            return {};
+            return emit_l3_common(os, p, p.oc_mtu, 576, 1500, true);
         }
 
         auto emit_masque_endpoint(std::ostringstream& os, ParsedProxy const& p,
@@ -378,8 +391,7 @@ namespace provider::detail {
                 for (auto const& r : p.masque_advertise_routes) os << ' ' << kdl_escape(r);
                 os << '\n';
             }
-            emit_l3_common(os, p, p.masque_mtu, 1280, 1500, true);
-            return {};
+            return emit_l3_common(os, p, p.masque_mtu, 1280, 1500, true);
         }
     }
 

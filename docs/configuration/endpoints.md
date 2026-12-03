@@ -65,7 +65,7 @@ Nexus 将所有具备双向 L3 / IP 隧道语义的 VPN 与 Mesh 能力统一收
 ### 2.4 `openvpn-server`（多客户端接入端点）
 
 - **监听与地址池**：`listen`（数值 IP + 端口）、`transport "udp"|"tcp"`、`max-clients`（`1..65535`，默认 `256`）、`address "<cidr>"`（客户端 IP 租约池）。
-- **认证与 TLS**：`tls`（`certificate-file` + `private-key-file` 或 `certificate-provider`，`client-ca-file`，`verify-client-certificate "require"|"optional"|"none"`）、`users` / `authentication`（`user "<name>" password-file="..."`）、`static-key-file`、`tls-auth-mode`、`key-direction`、`tls-auth-sha1`、`data-ciphers`。
+- **认证与 TLS**：`tls`（必填 `certificate-file` + `private-key-file`，不支持 `certificate-provider`；可选 `client-ca-file`、`verify-client-certificate "require"|"optional"|"none"`）、`users` / `authentication`（`user "<name>" password-file="..."`）、`static-key-file`、`tls-auth-mode`、`key-direction`、`tls-auth-sha1`、`data-ciphers`。
 - **推送与轮换**：`push { routes ...; dns ...; search-domains ...; redirect-gateway #bool; ping <s>; ping-restart <s>; }`、`reneg-sec`、`mss-fix`。
 
 ### 2.5 `openconnect`（HTTPS/CSTP + DTLS，可路由）
@@ -92,7 +92,7 @@ Nexus 将所有具备双向 L3 / IP 隧道语义的 VPN 与 Mesh 能力统一收
 
 ### `certificate-providers {}`（Tailscale 自动证书）
 
-通过顶层 `certificate-providers {}` 声明由 `tailscale` 端点托管签发的证书提供者（`acme` 为保留名，对应 `services.acme`），随后可在任意服务端入站或 `openvpn-server` / `masque-server` 的 `tls` 块中以 `certificate-provider "<tag>"` 引用（与 `certificate-file` / `private-key-file` / `cert-hot-reload` 互斥）：
+通过顶层 `certificate-providers {}` 声明由 `tailscale` 端点托管签发的证书提供者（`acme` 为保留名，对应 `services.acme`），随后可在任意服务端入站或 `masque-server` 的 `tls` 块中以 `certificate-provider "<tag>"` 引用（与 `certificate-file` / `private-key-file` / `cert-hot-reload` 互斥；注意 `openvpn-server` 仅支持显式 `certificate-file` + `private-key-file`）：
 
 ```kdl
 certificate-providers {

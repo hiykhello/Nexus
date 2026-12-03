@@ -50,15 +50,21 @@ export namespace provider {
         std::string_view target_subscription_id = {}) -> WorkspaceShareImportResult;
 
     /// Encrypts canonical Workspace v2 JSON into a nexus-sync-v1 E2EE envelope for nexus-workspace-v2.enc.
+    /// When secrets_dir is provided, managed secret files referenced by custom_kdl outbounds are bundled
+    /// inside the encrypted payload and rewritten to portable sync-secret references.
     [[nodiscard]] auto seal_workspace_sync(
         std::string_view workspace_json,
         std::string_view passphrase,
-        std::string_view device_label = {}) -> WorkspaceSyncSealResult;
+        std::string_view device_label = {},
+        std::string_view secrets_dir = {}) -> WorkspaceSyncSealResult;
 
     /// Decrypts and verifies a nexus-sync-v1 E2EE envelope back into canonical Workspace v2 JSON.
+    /// When the encrypted envelope bundles managed custom_kdl secrets, materializes them into secrets_dir
+    /// and rewrites references to the destination paths.
     [[nodiscard]] auto open_workspace_sync(
         std::string_view envelope_json,
-        std::string_view passphrase) -> WorkspaceSyncOpenResult;
+        std::string_view passphrase,
+        std::string_view secrets_dir = {}) -> WorkspaceSyncOpenResult;
 
     [[nodiscard]] auto serialize_compose_result_json(WorkspaceComposeResult const& result) -> std::string;
     [[nodiscard]] auto serialize_refresh_result_json(WorkspaceRefreshResult const& result) -> std::string;

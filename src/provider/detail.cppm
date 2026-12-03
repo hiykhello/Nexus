@@ -313,7 +313,8 @@ namespace provider::detail {
     [[nodiscard]] auto parse_singbox_tls_block(JsonVal const& ob, ParsedProxy& p) -> std::expected<void, std::string>;
     [[nodiscard]] auto parse_singbox_endpoint(JsonVal const& ep, std::set<std::string> const& direct_aliases)
         -> std::expected<ParsedProxy, std::string>;
-    auto parse_singbox_dns_and_http(JsonVal const& root, ParsedDocument& doc) -> void;
+    [[nodiscard]] auto parse_singbox_dns_and_http(JsonVal const& root, ParsedDocument& doc)
+        -> std::expected<void, std::string>;
     [[nodiscard]] auto parse_singbox_route(JsonVal const& route, ParsedDocument& doc) -> std::expected<void, std::string>;
     auto emit_converted_routing_kdl(std::ostringstream& out, ParsedDocument& doc,
         std::set<std::string> const& valid_tags,

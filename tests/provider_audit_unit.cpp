@@ -68,7 +68,13 @@ namespace {
 
         auto first = provider::convert_config_to_kdl(valid_uri, {.secrets_dir = sec_dir.string()});
         check(bool(first), first ? "first valid import succeeds" : first.error());
-        auto secret_file = sec_dir / "edge-uuid.secret";
+        auto first_parsed = first ? config::parse_kdl(first->first) : std::unexpected(std::string("no kdl"));
+        check(bool(first_parsed) && first_parsed->vless_outbounds.size() == 1, "first import parsed vless outbound");
+        std::filesystem::path secret_file = first_parsed && !first_parsed->vless_outbounds.empty()
+            ? std::filesystem::path(first_parsed->vless_outbounds[0].config.uuid_file.view()) : std::filesystem::path{};
+        check(secret_file.filename().string().starts_with("edge-uuid-") &&
+              secret_file.filename().string().ends_with(".secret"),
+              "C-H10: provider secret uses content-addressed filename");
         auto orig = rulefile::read_regular_file(secret_file.string());
         check(orig && *orig == "11111111-1111-1111-1111-111111111111", "initial secret file written with exact UUID");
 #if !defined(_WIN32)

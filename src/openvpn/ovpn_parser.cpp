@@ -135,15 +135,21 @@ namespace openvpn {
                 std::vector<std::string> lines;
                 for (std::size_t pos = 0; pos < content.size();) {
                     auto nl = content.find('\n', pos);
-                    auto ln = trim_ws(nl == std::string::npos ? std::string_view(content).substr(pos)
-                                                              : std::string_view(content).substr(pos, nl - pos));
+                    auto raw_ln = nl == std::string::npos ? std::string_view(content).substr(pos)
+                                                          : std::string_view(content).substr(pos, nl - pos);
                     pos = nl == std::string::npos ? content.size() : nl + 1;
-                    if (!ln.empty()) lines.emplace_back(ln);
+                    lines.emplace_back(trim_ws(raw_ln));
                 }
-                if (lines.empty()) return std::unexpected("empty inline <auth-user-pass> block");
+                while (!lines.empty() && lines.back().empty()) lines.pop_back();
+                if (lines.size() < 2 || lines[0].empty() || lines[1].empty()) {
+                    for (auto& l : lines) cleanse_string(l);
+                    cleanse_string(content);
+                    return std::unexpected("inline <auth-user-pass> block requires both non-empty username and password");
+                }
                 cfg.inline_username = std::move(lines[0]);
                 cleanse_string(cfg.inline_password);
-                if (lines.size() >= 2) cfg.inline_password = take_secret(lines[1]);
+                cfg.inline_password = take_secret(lines[1]);
+                for (std::size_t i = 2; i < lines.size(); ++i) cleanse_string(lines[i]);
                 cleanse_string(content);
             } else if (tag == "peer-fingerprint") {
                 for (std::size_t pos = 0; pos < content.size();) {
@@ -383,6 +389,7 @@ namespace openvpn {
                 else if (act == "ignore") action = PullFilterAction::ignore;
                 else if (act == "reject") action = PullFilterAction::reject;
                 else return std::unexpected("invalid .ovpn pull-filter action: " + t[1]);
+                if (t[2].empty()) return std::unexpected(".ovpn pull-filter requires non-empty prefix");
                 cfg.pull_filters.push_back(PullFilter{.action = action, .prefix = t[2]});
             } else if (dir == "tls-auth") {
                 if (t.size() < 2) return std::unexpected(".ovpn tls-auth requires key path");
@@ -439,7 +446,8 @@ namespace openvpn {
         if (need_inline_tls_auth && cfg.inline_tls_auth.empty()) return std::unexpected(".ovpn tls-auth [inline] missing <tls-auth> block");
         if (need_inline_tls_crypt && cfg.inline_tls_crypt.empty()) return std::unexpected(".ovpn tls-crypt [inline] missing <tls-crypt> block");
         if (need_inline_tls_crypt_v2 && cfg.inline_tls_crypt_v2.empty()) return std::unexpected(".ovpn tls-crypt-v2 [inline] missing <tls-crypt-v2> block");
-        if (need_inline_auth_user_pass && cfg.inline_username.empty()) return std::unexpected(".ovpn auth-user-pass [inline] missing <auth-user-pass> block");
+        if (need_inline_auth_user_pass && (cfg.inline_username.empty() || cfg.inline_password.empty()))
+            return std::unexpected(".ovpn auth-user-pass [inline] missing complete <auth-user-pass> block (requires username and password)");
         if (legacy_cipher.has_value()) {
             if (!data_ciphers_seen || cfg.data_ciphers.empty()) {
                 return std::unexpected("unsupported legacy OpenVPN cipher '" + *legacy_cipher +

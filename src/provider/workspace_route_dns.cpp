@@ -1,4 +1,5 @@
-// Stage 4b: Routing Schemes v2 emission, quarantine policy & stable http-clients across schemes.
+// Stage 4b: Routing Schemes v2 emission (preserving conjunctive predicate groups, fail-closed quarantine)
+// & stable http-clients across schemes (honoring per-client ca_file & domain_resolver).
 module provider.workspace_compose;
 import std;
 import platform.ip_address;
@@ -21,33 +22,232 @@ namespace provider::ws_detail {
             });
         }
 
-        auto append_ip_preds(std::vector<std::string> const& ips, std::string_view cidr_kw,
-                             std::string_view priv_kw, std::vector<std::string>& dst) -> void {
-            for (auto const& raw_ip : ips) {
-                auto t = lower_ascii(trim(raw_ip));
-                if (t == "private" || t == "geoip:private") dst.push_back(std::string(priv_kw) + " #true");
-                else if (t.contains('/')) dst.push_back(std::string(cidr_kw) + " " + kdl_quote(t));
-                else if (auto parsed = platform::parse_ip_address(t))
-                    dst.push_back(std::string(cidr_kw) + " " + kdl_quote(t + (parsed->size == 4 ? "/32" : "/128")));
-            }
+        auto format_ip_atom(std::string_view raw_ip, std::string_view cidr_kw, std::string_view priv_kw)
+            -> std::optional<std::string> {
+            auto t = lower_ascii(trim(raw_ip));
+            if (t.empty()) return std::nullopt;
+            if (t == "private" || t == "geoip:private") return std::string(priv_kw) + " #true";
+            if (t.contains('/')) return std::string(cidr_kw) + " " + kdl_quote(t);
+            if (auto parsed = platform::parse_ip_address(t))
+                return std::string(cidr_kw) + " " + kdl_quote(t + (parsed->size == 4 ? "/32" : "/128"));
+            return std::nullopt;
         }
 
-        auto append_port_preds(std::vector<std::string> const& ports, std::string_view port_kw,
-                               std::string_view range_kw, std::vector<std::string>& dst) -> void {
-            for (auto const& p : ports) {
-                auto t = trim(p);
-                if (t.contains('-') || t.contains(':')) {
-                    std::string rng(t);
-                    std::ranges::replace(rng, ':', '-');
-                    dst.push_back(std::string(range_kw) + " " + kdl_quote(rng));
+        auto format_port_atom(std::string_view raw_p, std::string_view port_kw, std::string_view range_kw)
+            -> std::optional<std::string> {
+            auto t = trim(raw_p);
+            if (t.empty()) return std::nullopt;
+            if (t.contains('-') || t.contains(':')) {
+                std::string rng(t);
+                std::ranges::replace(rng, ':', '-');
+                return std::string(range_kw) + " " + kdl_quote(rng);
+            }
+            unsigned pv = 0;
+            auto [e, ec] = std::from_chars(t.data(), t.data() + t.size(), pv);
+            if (ec == std::errc{} && e == t.data() + t.size() && pv >= 1 && pv <= 65535)
+                return std::string(port_kw) + " " + std::to_string(pv);
+            return std::nullopt;
+        }
+
+        auto is_valid_protocol_atom(std::string_view lp) noexcept -> bool {
+            return lp == "http" || lp == "tls" || lp == "tls-ech" || lp == "dns" || lp == "ssh" ||
+                   lp == "stun" || lp == "quic" || lp == "bittorrent" || lp == "dtls" || lp == "rdp" || lp == "ntp";
+        }
+
+        struct RuleBuildResult {
+            std::vector<std::vector<std::string>> groups;
+            std::set<std::string> rule_rsets;
+            bool needs_ip_resolve = false;
+            std::string error;
+        };
+
+        auto build_structured_group(
+            ComposeContext const& ctx, bool is_desktop, bool is_android,
+            WorkspaceRulePredicateGroup const& pg,
+            std::vector<std::string>& atoms, std::set<std::string>& rule_rsets,
+            bool& needs_ip_resolve, std::string& err) -> bool {
+            if (pg.values.empty()) { err = "empty predicate group '" + pg.kind + "'"; return false; }
+            auto const& k = pg.kind;
+            for (auto const& raw_v : pg.values) {
+                auto v = trim(raw_v);
+                if (v.empty()) { err = "empty value in predicate '" + k + "'"; return false; }
+                if (k == "domain" || k == "domain-suffix" || k == "domain-keyword" || k == "domain-regex" || k == "domain-wildcard") {
+                    std::string expr = (k == "domain") ? ("full:" + std::string(v))
+                                     : (k == "domain-suffix" ? ("domain:" + std::string(v))
+                                     : (k == "domain-keyword" ? ("keyword:" + std::string(v))
+                                     : (k == "domain-regex" ? ("regexp:" + std::string(v)) : std::string(v))));
+                    auto a = parse_domain_expr(expr);
+                    if (!a) { err = "invalid domain predicate '" + std::string(v) + "'"; return false; }
+                    atoms.push_back(a->kind + " " + kdl_quote(a->value));
+                } else if (k == "ip-cidr" || k == "ip-is-private") {
+                    auto atom = (k == "ip-is-private") ? std::optional<std::string>("ip-is-private #true")
+                                                       : format_ip_atom(v, "ip-cidr", "ip-is-private");
+                    if (!atom) { err = "invalid IP predicate '" + std::string(v) + "'"; return false; }
+                    atoms.push_back(std::move(*atom));
+                    needs_ip_resolve = true;
+                } else if (k == "source-ip-cidr" || k == "source-ip-is-private") {
+                    auto atom = (k == "source-ip-is-private") ? std::optional<std::string>("source-ip-is-private #true")
+                                                              : format_ip_atom(v, "source-ip-cidr", "source-ip-is-private");
+                    if (!atom) { err = "invalid source IP predicate '" + std::string(v) + "'"; return false; }
+                    atoms.push_back(std::move(*atom));
+                } else if (k == "rule-set") {
+                    auto it = ctx.asset_by_tag.find(std::string(v));
+                    std::string why;
+                    if (it == ctx.asset_by_tag.end()) { err = "unknown rule-set '" + std::string(v) + "'"; return false; }
+                    if (!valid_ruleset_asset(ctx, *it->second, false, why)) { err = "invalid rule-set '" + std::string(v) + "': " + why; return false; }
+                    rule_rsets.insert(std::string(v));
+                    atoms.push_back("rule-set " + kdl_quote(v));
+                    needs_ip_resolve = true;
+                } else if (k == "port" || k == "port-range") {
+                    auto atom = format_port_atom(v, "port", "port-range");
+                    if (!atom) { err = "invalid port predicate '" + std::string(v) + "'"; return false; }
+                    atoms.push_back(std::move(*atom));
+                } else if (k == "source-port" || k == "source-port-range") {
+                    auto atom = format_port_atom(v, "source-port", "source-port-range");
+                    if (!atom) { err = "invalid source-port predicate '" + std::string(v) + "'"; return false; }
+                    atoms.push_back(std::move(*atom));
+                } else if (k == "network") {
+                    auto ln = lower_ascii(v);
+                    if (ln != "tcp" && ln != "udp") { err = "invalid network predicate '" + std::string(v) + "'"; return false; }
+                    atoms.push_back("network " + kdl_quote(ln));
+                } else if (k == "protocol") {
+                    auto lp = lower_ascii(v);
+                    if (!is_valid_protocol_atom(lp)) { err = "invalid protocol predicate '" + std::string(v) + "'"; return false; }
+                    atoms.push_back("protocol " + kdl_quote(lp));
+                } else if (k == "process-name" || k == "process-path") {
+                    if (!is_desktop) { err = "desktop process predicate unavailable on platform '" + ctx.host.platform + "'"; return false; }
+                    atoms.push_back(std::string(k) + " " + kdl_quote(v));
+                } else if (k == "package-name") {
+                    if (!is_android) { err = "android package predicate unavailable on platform '" + ctx.host.platform + "'"; return false; }
+                    atoms.push_back("package-name " + kdl_quote(v));
                 } else {
-                    unsigned pv = 0;
-                    auto [e, ec] = std::from_chars(t.data(), t.data() + t.size(), pv);
-                    if (!t.empty() && ec == std::errc{} && e == t.data() + t.size() && pv >= 1 && pv <= 65535)
-                        dst.push_back(std::string(port_kw) + " " + std::to_string(pv));
+                    err = "unsupported routing predicate '" + k + "'";
+                    return false;
                 }
             }
+            return !atoms.empty();
         }
+
+        auto build_rule_predicates(ComposeContext const& ctx, WorkspaceRoutingRule const& r,
+                                   bool is_desktop, bool is_android) -> RuleBuildResult {
+            RuleBuildResult out{};
+            if (!r.predicate_groups.empty()) {
+                for (auto const& pg : r.predicate_groups) {
+                    std::vector<std::string> atoms;
+                    if (!build_structured_group(ctx, is_desktop, is_android, pg, atoms,
+                                                out.rule_rsets, out.needs_ip_resolve, out.error))
+                        return out;
+                    out.groups.push_back(std::move(atoms));
+                }
+                return out;
+            }
+            auto push_grp = [&](std::vector<std::string>&& g) { if (!g.empty()) out.groups.push_back(std::move(g)); };
+            if (!r.domains.empty()) {
+                std::vector<std::string> g;
+                for (auto const& d : r.domains) {
+                    auto a = parse_domain_expr(d);
+                    if (!a) { out.error = "invalid domain predicate '" + d + "'"; return out; }
+                    g.push_back(a->kind + " " + kdl_quote(a->value));
+                }
+                push_grp(std::move(g));
+            }
+            if (!r.ips.empty()) {
+                std::vector<std::string> g;
+                for (auto const& ip : r.ips) {
+                    auto a = format_ip_atom(ip, "ip-cidr", "ip-is-private");
+                    if (!a) { out.error = "invalid IP predicate '" + ip + "'"; return out; }
+                    g.push_back(std::move(*a));
+                }
+                out.needs_ip_resolve = true;
+                push_grp(std::move(g));
+            }
+            if (!r.source_ips.empty()) {
+                std::vector<std::string> g;
+                for (auto const& ip : r.source_ips) {
+                    auto a = format_ip_atom(ip, "source-ip-cidr", "source-ip-is-private");
+                    if (!a) { out.error = "invalid source IP predicate '" + ip + "'"; return out; }
+                    g.push_back(std::move(*a));
+                }
+                push_grp(std::move(g));
+            }
+            if (!r.rule_sets.empty()) {
+                std::vector<std::string> g;
+                for (auto const& rs : r.rule_sets) {
+                    auto it = ctx.asset_by_tag.find(rs);
+                    std::string why;
+                    if (it == ctx.asset_by_tag.end()) { out.error = "unknown rule-set '" + rs + "'"; return out; }
+                    if (!valid_ruleset_asset(ctx, *it->second, false, why)) { out.error = "invalid rule-set '" + rs + "': " + why; return out; }
+                    out.rule_rsets.insert(rs);
+                    g.push_back("rule-set " + kdl_quote(rs));
+                }
+                out.needs_ip_resolve = true;
+                push_grp(std::move(g));
+            }
+            if (!r.ports.empty()) {
+                std::vector<std::string> g;
+                for (auto const& p : r.ports) {
+                    auto a = format_port_atom(p, "port", "port-range");
+                    if (!a) { out.error = "invalid port predicate '" + p + "'"; return out; }
+                    g.push_back(std::move(*a));
+                }
+                push_grp(std::move(g));
+            }
+            if (!r.source_ports.empty()) {
+                std::vector<std::string> g;
+                for (auto const& p : r.source_ports) {
+                    auto a = format_port_atom(p, "source-port", "source-port-range");
+                    if (!a) { out.error = "invalid source-port predicate '" + p + "'"; return out; }
+                    g.push_back(std::move(*a));
+                }
+                push_grp(std::move(g));
+            }
+            if (!r.networks.empty()) {
+                std::vector<std::string> g;
+                for (auto const& net : r.networks) {
+                    auto ln = lower_ascii(trim(net));
+                    if (ln != "tcp" && ln != "udp") { out.error = "invalid network predicate '" + net + "'"; return out; }
+                    g.push_back("network " + kdl_quote(ln));
+                }
+                push_grp(std::move(g));
+            }
+            if (!r.protocols.empty()) {
+                std::vector<std::string> g;
+                for (auto const& pr : r.protocols) {
+                    auto lp = lower_ascii(trim(pr));
+                    if (!is_valid_protocol_atom(lp)) { out.error = "invalid protocol predicate '" + pr + "'"; return out; }
+                    g.push_back("protocol " + kdl_quote(lp));
+                }
+                push_grp(std::move(g));
+            }
+            if (!r.desktop_process.empty()) {
+                if (!is_desktop) { out.error = "desktop_process predicate unavailable on platform '" + ctx.host.platform + "'"; return out; }
+                std::vector<std::string> g;
+                for (auto const& proc : r.desktop_process) {
+                    auto tp = trim(proc);
+                    if (tp.empty()) { out.error = "empty desktop_process entry"; return out; }
+                    g.push_back((is_host_absolute_path(tp) ? "process-path " : "process-name ") + kdl_quote(tp));
+                }
+                push_grp(std::move(g));
+            }
+            if (!r.android_packages.empty()) {
+                if (!is_android) { out.error = "android_packages predicate unavailable on platform '" + ctx.host.platform + "'"; return out; }
+                std::vector<std::string> g;
+                for (auto const& pkg : r.android_packages) {
+                    auto tp = trim(pkg);
+                    if (tp.empty()) { out.error = "empty android_packages entry"; return out; }
+                    g.push_back("package-name " + kdl_quote(tp));
+                }
+                push_grp(std::move(g));
+            }
+            return out;
+        }
+
+        struct ResolvedHttpClient {
+            std::string tag;
+            std::string outbound;
+            std::string domain_resolver;
+            std::string ca_file;
+        };
     }
 
     auto emit_routing_and_dns(ComposeContext& ctx, WorkspaceRoutingScheme const& scheme,
@@ -79,7 +279,7 @@ namespace provider::ws_detail {
                 "routing scheme '" + scheme.id + "' default_target '" + scheme.default_target + "' unavailable and grp_proxy empty; fell back to block");
         }
 
-        // 2. Emit DNS first so fake_ip_active & direct_dns_primary are known
+        // 2. Emit DNS first so fake_ip_active, direct_dns_primary & emitted_dns_server_tags are known
         bool dns_has_remote = false, route_has_remote = false;
         if (auto ok = emit_dns_block(ctx, scheme, resolved_default, dns_out, dns_has_remote); !ok) return ok;
 
@@ -110,34 +310,17 @@ namespace provider::ws_detail {
                     "routing rule '" + r.id + "' quarantined: target '" + r.target + "' missing or empty");
                 continue;
             }
-            std::vector<std::string> dom_p, ip_p, sip_p, rs_p, port_p, sport_p, net_p, proto_p, proc_p, pkg_p;
-            for (auto const& d : r.domains) if (auto a = parse_domain_expr(d)) dom_p.push_back(a->kind + " " + kdl_quote(a->value));
-            append_ip_preds(r.ips, "ip-cidr", "ip-is-private", ip_p);
-            append_ip_preds(r.source_ips, "source-ip-cidr", "source-ip-is-private", sip_p);
-            for (auto const& rs : r.rule_sets) {
-                auto it = ctx.asset_by_tag.find(rs);
-                std::string why;
-                if (it == ctx.asset_by_tag.end()) ctx.warnings.push_back("routing rule skipped unknown rule-set: " + rs);
-                else if (!valid_ruleset_asset(ctx, *it->second, false, why)) ctx.warnings.push_back("routing rule skipped invalid rule-set '" + rs + "': " + why);
-                else { ref_route_sets.insert(rs); rs_p.push_back("rule-set " + kdl_quote(rs)); }
+            auto built = build_rule_predicates(ctx, r, is_desktop, is_android);
+            if (!built.error.empty()) {
+                ctx.quarantined_rule_ids.push_back(r.id);
+                ctx.add_diagnostic("rule_quarantined", r.id,
+                    "routing rule '" + r.id + "' quarantined: " + built.error);
+                continue;
             }
-            append_port_preds(r.ports, "port", "port-range", port_p);
-            append_port_preds(r.source_ports, "source-port", "source-port-range", sport_p);
-            for (auto const& net : r.networks) if (auto ln = lower_ascii(trim(net)); ln == "tcp" || ln == "udp") net_p.push_back("network " + kdl_quote(ln));
-            for (auto const& pr : r.protocols) {
-                auto lp = lower_ascii(trim(pr));
-                if (lp == "http" || lp == "tls" || lp == "tls-ech" || lp == "dns" || lp == "ssh" ||
-                    lp == "stun" || lp == "quic" || lp == "bittorrent" || lp == "dtls" || lp == "rdp" || lp == "ntp")
-                    proto_p.push_back("protocol " + kdl_quote(lp));
-            }
-            if (is_desktop) for (auto const& proc : r.desktop_process) if (auto tp = trim(proc); !tp.empty())
-                proc_p.push_back((is_host_absolute_path(tp) ? "process-path " : "process-name ") + kdl_quote(tp));
-            if (is_android) for (auto const& pkg : r.android_packages) if (auto tp = trim(pkg); !tp.empty())
-                pkg_p.push_back("package-name " + kdl_quote(tp));
-            if (dom_p.empty() && ip_p.empty() && sip_p.empty() && rs_p.empty() && port_p.empty() &&
-                sport_p.empty() && net_p.empty() && proto_p.empty() && proc_p.empty() && pkg_p.empty()) continue;
+            if (built.groups.empty()) continue;
+            ref_route_sets.insert(built.rule_rsets.begin(), built.rule_rsets.end());
 
-            if (ctx.dns_emitted && ds == "ip-if-non-match" && !resolve_emitted && (!ip_p.empty() || !rs_p.empty())) {
+            if (ctx.dns_emitted && ds == "ip-if-non-match" && !resolve_emitted && built.needs_ip_resolve) {
                 rules_os << "    - \"resolve\" route-only=#true\n";
                 resolve_emitted = true;
             }
@@ -145,21 +328,18 @@ namespace provider::ws_detail {
             if (target_tag == "block") rules_os << " action=\"reject\"";
             else { rules_os << " to=" << kdl_quote(target_tag); if (r.tls_fragment) rules_os << " tls-record-fragment=#true"; }
             rules_os << " {\n";
-            std::vector<std::vector<std::string> const*> active_grps;
-            for (auto const* grp : {&dom_p, &ip_p, &sip_p, &rs_p, &port_p, &sport_p, &net_p, &proto_p, &proc_p, &pkg_p})
-                if (!grp->empty()) active_grps.push_back(grp);
             if (r.invert) {
                 rules_os << "      not {\n";
-                if (active_grps.size() > 1) {
+                if (built.groups.size() > 1) {
                     rules_os << "        and {\n";
-                    for (auto const* grp : active_grps) emit_or_group(rules_os, *grp, "          ");
+                    for (auto const& grp : built.groups) emit_or_group(rules_os, grp, "          ");
                     rules_os << "        }\n";
                 } else {
-                    emit_or_group(rules_os, *active_grps.front(), "        ");
+                    emit_or_group(rules_os, built.groups.front(), "        ");
                 }
                 rules_os << "      }\n";
             } else {
-                for (auto const* grp : active_grps) emit_or_group(rules_os, *grp);
+                for (auto const& grp : built.groups) emit_or_group(rules_os, grp);
             }
             rules_os << "    }\n";
         }
@@ -175,8 +355,9 @@ namespace provider::ws_detail {
         }
         routing_out << "  rules sniff-timeout-ms=300 unknown=\"skip\" udp=#true {\n" << rules_os.str() << "  }\n  final " << kdl_quote(resolved_default) << "\n}\n";
 
-        // Stable http-clients {} whenever ANY workspace rule_sets[] asset is remote or http_clients[] is configured.
-        std::vector<std::pair<std::string, std::string>> resolved_clients; // {tag, outbound}
+        // Stable http-clients {} preserving per-client ca_file & domain_resolver and validating explicit references
+        // strictly against declared clients BEFORE generating implicit default for omitted references.
+        std::vector<ResolvedHttpClient> resolved_clients;
         std::unordered_set<std::string> configured_hc_tags;
         for (auto const& hc : ctx.ws.http_clients) {
             auto tag = sanitize_tag(hc.tag, {});
@@ -191,47 +372,79 @@ namespace provider::ws_detail {
                 if (ob == "block" || ctx.non_manual_group_tags.contains(ob))
                     return std::unexpected("http-client '" + hc.tag + "' detour_target '" + ob + "' must be 'direct', a leaf outbound, or a manual selector group");
             }
-            resolved_clients.emplace_back(std::move(tag), std::move(ob));
+            std::string dr;
+            if (!hc.domain_resolver.empty()) {
+                dr = sanitize_tag(hc.domain_resolver, {});
+                if (dr.empty() || !ctx.emitted_dns_server_tags.contains(dr))
+                    return std::unexpected("http-client '" + hc.tag + "' domain_resolver '" + hc.domain_resolver + "' is not a defined DNS server");
+            } else {
+                dr = ctx.direct_dns_primary;
+                if (dr.empty() || !ctx.dns_emitted)
+                    return std::unexpected("http-client '" + hc.tag + "' requires a DNS resolver");
+            }
+            std::string ca;
+            if (!hc.ca_file.empty()) {
+                if (!is_host_absolute_path(hc.ca_file))
+                    return std::unexpected("http-client '" + hc.tag + "' ca_file must be an absolute path: " + hc.ca_file);
+                ca = hc.ca_file;
+            } else {
+                ca = ctx.resolved_ca_file;
+            }
+            resolved_clients.push_back({std::move(tag), std::move(ob), std::move(dr), std::move(ca)});
         }
-        bool need_builtin_ruleset_http = false;
+
+        // Pass 1: validate ALL explicit references strictly against configured_hc_tags.
+        bool need_implicit_default = false;
+        if (!ctx.ws.default_http_client.empty()) {
+            auto dhc = sanitize_tag(ctx.ws.default_http_client, {});
+            if (dhc.empty() || !configured_hc_tags.contains(dhc))
+                return std::unexpected("default_http_client references undefined http_client '" + ctx.ws.default_http_client + "'");
+        }
         for (auto const& a : ctx.ws.rule_sets) {
             if (lower_ascii(a.source_type) != "remote" || !a.url.starts_with("https://")) continue;
             if (a.http_client.empty()) {
-                if (ctx.ws.default_http_client.empty()) need_builtin_ruleset_http = true;
+                if (ctx.ws.default_http_client.empty()) need_implicit_default = true;
             } else {
                 auto htag = sanitize_tag(a.http_client, {});
-                if (htag.empty())
-                    return std::unexpected("remote rule-set '" + a.tag + "' has invalid http_client '" + a.http_client + "'");
-                if (htag == "ruleset-http") need_builtin_ruleset_http = true;
-                else if (!configured_hc_tags.contains(htag))
+                if (htag.empty() || !configured_hc_tags.contains(htag))
                     return std::unexpected("remote rule-set '" + a.tag + "' references undefined http_client '" + a.http_client + "'");
             }
         }
-        std::string default_hc;
-        if (!ctx.ws.default_http_client.empty()) {
-            default_hc = sanitize_tag(ctx.ws.default_http_client, {});
-            if (default_hc.empty() || (default_hc != "ruleset-http" && !configured_hc_tags.contains(default_hc)))
-                return std::unexpected("default_http_client references undefined http_client '" + ctx.ws.default_http_client + "'");
-            if (default_hc == "ruleset-http") need_builtin_ruleset_http = true;
+
+        // Pass 2: generate implicit default direct client ONLY when omitted references need one.
+        std::string default_hc = !ctx.ws.default_http_client.empty()
+            ? sanitize_tag(ctx.ws.default_http_client, {}) : std::string{};
+        if (need_implicit_default) {
+            if (!ctx.dns_emitted || ctx.direct_dns_primary.empty())
+                return std::unexpected("remote rule-set requires a DNS resolver for implicit http-client");
+            std::string impl_tag = configured_hc_tags.contains("ruleset-http")
+                ? std::string("ruleset-http-default") : std::string("ruleset-http");
+            for (unsigned n = 2; configured_hc_tags.contains(impl_tag); ++n)
+                impl_tag = "ruleset-http-default-" + std::to_string(n);
+            resolved_clients.insert(resolved_clients.begin(),
+                {impl_tag, "direct", ctx.direct_dns_primary, ctx.resolved_ca_file});
+            default_hc = std::move(impl_tag);
         }
-        if (need_builtin_ruleset_http && !configured_hc_tags.contains("ruleset-http"))
-            resolved_clients.insert(resolved_clients.begin(), {"ruleset-http", "direct"});
         if (default_hc.empty() && !resolved_clients.empty())
-            default_hc = configured_hc_tags.contains("ruleset-http") || need_builtin_ruleset_http
-                ? std::string("ruleset-http") : resolved_clients.front().first;
+            default_hc = resolved_clients.front().tag;
 
         bool emit_http_clients = (ctx.any_workspace_remote_ruleset || route_has_remote || dns_has_remote || !resolved_clients.empty());
-        if (emit_http_clients && ctx.dns_emitted && !ctx.resolved_ca_file.empty() && !ctx.direct_dns_primary.empty()) {
+        if (emit_http_clients) {
+            if (!ctx.dns_emitted)
+                return std::unexpected("http-clients require an active DNS configuration");
             if (resolved_clients.empty()) {
-                resolved_clients.emplace_back("ruleset-http", "direct");
+                if (ctx.direct_dns_primary.empty())
+                    return std::unexpected("remote rule-set requires a DNS resolver for implicit http-client");
+                resolved_clients.push_back({"ruleset-http", "direct", ctx.direct_dns_primary, ctx.resolved_ca_file});
                 default_hc = "ruleset-http";
             }
             http_clients_out << "http-clients {\n";
             if (!default_hc.empty()) http_clients_out << "  default " << kdl_quote(default_hc) << '\n';
-            for (auto const& [hc_tag, hc_ob] : resolved_clients) {
-                http_clients_out << "  " << kdl_quote(hc_tag) << " {\n    outbound " << kdl_quote(hc_ob)
-                                 << "\n    domain-resolver " << kdl_quote(ctx.direct_dns_primary)
-                                 << "\n    ca-file " << kdl_quote(ctx.resolved_ca_file) << "\n  }\n";
+            for (auto const& hc : resolved_clients) {
+                http_clients_out << "  " << kdl_quote(hc.tag) << " {\n    outbound " << kdl_quote(hc.outbound)
+                                 << "\n    domain-resolver " << kdl_quote(hc.domain_resolver) << '\n';
+                if (!hc.ca_file.empty()) http_clients_out << "    ca-file " << kdl_quote(hc.ca_file) << '\n';
+                http_clients_out << "  }\n";
             }
             http_clients_out << "}\n";
         }

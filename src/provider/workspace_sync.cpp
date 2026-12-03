@@ -1,4 +1,5 @@
-// E2EE cross-device Workspace v2 sync envelope (nexus-sync-v1: scrypt + XChaCha20-Poly1305; v2.enc only).
+// E2EE cross-device Workspace v2 sync envelope (nexus-sync-v1: scrypt + XChaCha20-Poly1305; v2.enc only)
+// with encrypted managed secret bundling & destination rewrite for custom_kdl outbounds.
 module provider.workspace_compose;
 import std;
 import crypto;
@@ -6,6 +7,7 @@ import encoding.base64;
 import encoding.hex;
 import glaze;
 import provider.kdl_escape;
+import provider.secret_file;
 import :detail;
 
 namespace provider {
@@ -33,6 +35,16 @@ namespace provider {
             std::string device_label;
             std::string plaintext_sha256;
             std::string ciphertext_b64;
+        };
+
+        struct SyncBundleProbe {
+            int sync_bundle_version = 0;
+        };
+
+        struct SyncPlaintextBundle {
+            int sync_bundle_version = 1;
+            Workspace workspace{};
+            std::map<std::string, std::string> bundled_secrets;
         };
 
         struct BytesCleaner {
@@ -104,7 +116,8 @@ namespace provider {
     auto seal_workspace_sync(
         std::string_view workspace_json,
         std::string_view passphrase,
-        std::string_view device_label) -> WorkspaceSyncSealResult {
+        std::string_view device_label,
+        std::string_view secrets_dir) -> WorkspaceSyncSealResult {
         WorkspaceSyncSealResult res{};
         res.blob_name = std::string(kWorkspaceSyncBlobV2);
         if (passphrase.empty() || passphrase.size() > kMaxPassphraseBytes) {
@@ -119,8 +132,23 @@ namespace provider {
         auto& ws = *loaded;
         ws.schema_version = 2;
 
-        // Re-serialize strictly through canonical Layer 1 v2 schema so zero host/telemetry/cred keys leak.
-        auto canonical_pt = glaze::write_json(ws);
+        std::map<std::string, std::string> bundled_secrets;
+        struct MapCleaner {
+            std::map<std::string, std::string>& m;
+            ~MapCleaner() {
+                for (auto& [_, v] : m)
+                    if (!v.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(v.data()), v.size()});
+            }
+        } clean_map{bundled_secrets};
+        if (auto ok = bundle_custom_kdl_secrets(ws, secrets_dir, bundled_secrets, res.warnings); !ok) {
+            res.errors.push_back(ok.error());
+            return res;
+        }
+
+        // Re-serialize strictly through canonical Layer 1 v2 schema (with encrypted bundle when secrets exist).
+        auto canonical_pt = bundled_secrets.empty()
+            ? glaze::write_json(ws)
+            : glaze::write_json(SyncPlaintextBundle{1, ws, bundled_secrets});
         if (!canonical_pt) {
             res.errors.push_back("failed to canonicalize workspace.json");
             return res;
@@ -175,7 +203,8 @@ namespace provider {
 
     auto open_workspace_sync(
         std::string_view envelope_json,
-        std::string_view passphrase) -> WorkspaceSyncOpenResult {
+        std::string_view passphrase,
+        std::string_view secrets_dir) -> WorkspaceSyncOpenResult {
         WorkspaceSyncOpenResult res{};
         if (envelope_json.size() > kMaxEnvelopeBytes) {
             res.errors.push_back("sync envelope exceeds 16 MiB limit");
@@ -239,16 +268,54 @@ namespace provider {
             return res;
         }
 
-        // Strictly requires canonical Workspace v2 payload (nexus-workspace-v2.enc).
-        auto loaded = load_workspace_v2(pt_view);
-        if (!loaded) {
-            res.errors.push_back("decrypted payload is not valid Workspace v2 JSON: " + loaded.error());
+        SyncBundleProbe probe{};
+        (void)glaze::read<glaze::opts{.error_on_unknown_keys = false}>(probe, pt_view);
+        Workspace ws{};
+        if (probe.sync_bundle_version == 0) {
+            auto loaded = load_workspace_v2(pt_view);
+            if (!loaded) {
+                res.errors.push_back("decrypted payload is not valid Workspace v2 JSON: " + loaded.error());
+                return res;
+            }
+            ws = std::move(*loaded);
+            if (auto ok = restore_custom_kdl_secrets(ws, {}, secrets_dir, res.restored_secret_files); !ok) {
+                res.errors.push_back(ok.error());
+                return res;
+            }
+        } else if (probe.sync_bundle_version == 1) {
+            SyncPlaintextBundle bundle{};
+            struct BundleCleaner {
+                SyncPlaintextBundle& b;
+                ~BundleCleaner() {
+                    for (auto& [_, v] : b.bundled_secrets)
+                        if (!v.empty()) crypto::cleanse({reinterpret_cast<std::uint8_t*>(v.data()), v.size()});
+                }
+            } clean_bundle{bundle};
+            if (auto err = glaze::read<glaze::opts{.error_on_unknown_keys = false}>(bundle, pt_view)) {
+                res.errors.push_back("decrypted sync bundle JSON is invalid: " + format_json_error(
+                    static_cast<std::uint32_t>(err.ec), err.count, err.custom_error_message, pt_view));
+                return res;
+            }
+            auto ws_tmp = glaze::write_json(bundle.workspace);
+            if (!ws_tmp) { res.errors.push_back("failed to validate bundled workspace.json"); return res; }
+            auto loaded = load_workspace_v2(*ws_tmp);
+            if (!loaded) {
+                res.errors.push_back("decrypted bundle workspace is not valid Workspace v2 JSON: " + loaded.error());
+                return res;
+            }
+            ws = std::move(*loaded);
+            if (auto ok = restore_custom_kdl_secrets(ws, bundle.bundled_secrets, secrets_dir, res.restored_secret_files); !ok) {
+                res.errors.push_back(ok.error());
+                return res;
+            }
+        } else {
+            res.errors.push_back("unsupported sync bundle version");
             return res;
         }
-        res.source_schema_version = 2;
-        loaded->schema_version = 2;
 
-        auto sanitized = glaze::write_json(*loaded);
+        res.source_schema_version = 2;
+        ws.schema_version = 2;
+        auto sanitized = glaze::write_json(ws);
         if (!sanitized) { res.errors.push_back("failed to sanitize decrypted workspace.json"); return res; }
         *sanitized = sanitize_json_payload(*sanitized);
 
@@ -283,6 +350,7 @@ namespace provider {
         out += ",\"device_label\":"; out += json_quote(r.device_label);
         out += ",\"warnings\":"; append_json_string_array(out, r.warnings);
         out += ",\"errors\":"; append_json_string_array(out, r.errors);
+        out += ",\"restored_secret_files\":"; append_json_string_array(out, r.restored_secret_files);
         out += ",\"workspace_json\":"; out += json_quote(r.workspace_json);
         out += "}\n";
         return out;

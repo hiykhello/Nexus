@@ -90,6 +90,8 @@ export namespace provider {
         bool ep_system = false, ep_on_demand = false;
         std::string ep_interface_name;
         std::uint16_t ep_listen_port = 0;
+        std::string l3_udp_mapping;
+        std::uint32_t l3_idle_timeout_s = 0;
         // WireGuard endpoint fields
         std::string wg_private_key, wg_peer_public_key, wg_preshared_key;
         std::string wg_local_ipv4, wg_local_ipv6;
@@ -261,6 +263,7 @@ export namespace provider {
         std::string url;
         std::string sha256;
         std::string http_client;
+        bool has_http_client = false;
         std::uint32_t update_interval_ms = 3600000;
         auto operator==(ParsedRuleSet const&) const -> bool = default;
     };
@@ -332,6 +335,7 @@ export namespace provider {
         std::vector<ParsedHttpClient> http_clients;
         std::set<std::string> direct_aliases;
         std::string default_http_client;
+        bool has_default_http_client = false;
         std::string default_domain_resolver;
         std::string default_outbound = "direct";
         std::string default_outbound_raw = "direct";
