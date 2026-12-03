@@ -187,7 +187,11 @@ if [ "$MODE" = "native" ]; then
     if [ "$OFFLINE" -eq 1 ]; then
         MCPP_FLAGS=(--offline "${MCPP_FLAGS[@]}")
     fi
-    BUILD_ARGS=(build --profile "$PROFILE" --print-fingerprint --cache=off)
+    MCPP_CACHE_FLAG="--cache=off"
+    if [ "${NEXUS_USE_BUILD_CACHE:-0}" = "1" ]; then
+        MCPP_CACHE_FLAG="--cache=global"
+    fi
+    BUILD_ARGS=(build --profile "$PROFILE" --print-fingerprint "$MCPP_CACHE_FLAG")
     if [ -n "$FEATURES" ]; then
         BUILD_ARGS+=(--features "$FEATURES")
     fi
@@ -263,6 +267,13 @@ CONTAINER_ARGS=(
     -v "$ROOT:/work:ro"
     -v "$OUT_DIR_ABS:/out:rw"
 )
+USE_BUILD_CACHE="0"
+if [ -n "${NEXUS_MUSL_BUILD_CACHE:-}" ]; then
+    mkdir -p "$NEXUS_MUSL_BUILD_CACHE"
+    BUILD_CACHE_ABS="$(cd "$NEXUS_MUSL_BUILD_CACHE" && pwd)"
+    CONTAINER_ARGS+=(-v "$BUILD_CACHE_ABS:$HOST_MCPP_HOME/build-cache:rw")
+    USE_BUILD_CACHE="1"
+fi
 CONTAINER_PGO_PATH=""
 if [ "$PGO_MODE" = "generate" ]; then
     CONTAINER_PGO_PATH="$PGO_PATH"
@@ -284,7 +295,16 @@ echo "==> Building static Linux $ARCH musl + mimalloc ($PROFILE, client-only=$CL
     -e NEXUS_PGO_MODE="$PGO_MODE" \
     -e NEXUS_PGO_PATH="$CONTAINER_PGO_PATH" \
     -e NEXUS_OUT_NAME="$OUT_NAME" \
+    -e NEXUS_USE_BUILD_CACHE="$USE_BUILD_CACHE" \
+    -e NEXUS_HOST_UID="$(id -u)" \
+    -e NEXUS_HOST_GID="$(id -g)" \
     "$IMAGE" sh -euxc '
+cleanup_cache_perms() {
+    if [ "${NEXUS_USE_BUILD_CACHE:-0}" = "1" ] && [ -d "$MCPP_HOME/build-cache" ]; then
+        chown -R "${NEXUS_HOST_UID:-0}:${NEXUS_HOST_GID:-0}" "$MCPP_HOME/build-cache" 2>/dev/null || true
+    fi
+}
+trap cleanup_cache_perms EXIT
 apk add --no-cache \
     bash musl-dev linux-headers compiler-rt libc++-dev libc++-static \
     llvm-libunwind-dev llvm-libunwind-static liburing-dev zlib-dev zlib-static \

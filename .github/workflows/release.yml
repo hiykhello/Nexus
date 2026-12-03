@@ -155,7 +155,7 @@ jobs:
           git config --system --add safe.directory '*'
       - uses: actions/checkout@v7
       - name: Download PGO Linux binaries
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: release-linux-bins
           path: dist-linux-bins
@@ -406,7 +406,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: release-android-arm64-core
           path: dist-android-core
@@ -507,7 +507,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Download all platform release artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           pattern: release-assets-*
           merge-multiple: true

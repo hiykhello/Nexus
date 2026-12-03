@@ -165,6 +165,15 @@ jobs:
           key: desktop-win-mcpp-v2026.11.27.1-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/sqlite3/mcpp.toml', 'desktop/slint-plugin/mcpp.toml') }}
           restore-keys: |
             desktop-win-mcpp-v2026.11.27.1-
+      - name: Cache Desktop Windows incremental mcpp build
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.mcpp/build-cache
+            desktop/target
+          key: desktop-win-build-v2026.11.27.1-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/sqlite3/**', 'desktop/slint-plugin/**', 'desktop/src/**', 'desktop/tests/**') }}
+          restore-keys: |
+            desktop-win-build-v2026.11.27.1-
       - name: Build & test Desktop C++26 Bridge + TUN helper (mcpp + llvm@23.1.6)
         shell: cmd
         run: |
@@ -193,6 +202,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      - name: Cache Apple SwiftPM build
+        uses: actions/cache@v6
+        with:
+          path: apple/.build
+          key: apple-swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apple/Package.swift', 'apple/Package.resolved', 'apple/Sources/**', 'apple/Tests/**') }}
+          restore-keys: |
+            apple-swiftpm-${{ runner.os }}-${{ runner.arch }}-
       - name: Build & test NexusCoreBridge (Swift 6 strict concurrency)
         working-directory: apple
         run: |
@@ -249,9 +265,17 @@ jobs:
           key: musl-mcpp-v2026.11.27.1-${{ hashFiles('mcpp.lock', 'mcpp/linux-musl-mimalloc/mcpp.lock', '3rdparty/mcpp-index/**/*.lua', '3rdparty/patches/**', 'mcpp/linux-musl-mimalloc/mcpp.toml') }}
           restore-keys: |
             musl-mcpp-v2026.11.27.1-
+      - name: Cache Linux musl incremental mcpp build
+        uses: actions/cache@v6
+        with:
+          path: ~/.mcpp/musl-build-cache
+          key: musl-build-v2026.11.27.1-${{ hashFiles('mcpp.toml', 'mcpp.lock', 'mcpp/linux-musl-mimalloc/mcpp.toml', '3rdparty/**', 'src/**') }}
+          restore-keys: |
+            musl-build-v2026.11.27.1-
       - name: Build static musl + mimalloc + io_uring full & client-only binaries
         run: |
-          mkdir -p dist-musl
+          export NEXUS_MUSL_BUILD_CACHE="$HOME/.mcpp/musl-build-cache"
+          mkdir -p dist-musl "$NEXUS_MUSL_BUILD_CACHE"
           bash scripts/build-linux-musl-mimalloc.sh \
             --engine docker \
             --arch x86_64 \
@@ -295,7 +319,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Download static musl core binaries
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: nexus-linux-x86_64-musl-mimalloc
           path: dist-musl
@@ -340,6 +364,15 @@ jobs:
           restore-keys: |
             desktop-linux-mcpp-v2026.11.27.1-
             musl-mcpp-v2026.11.27.1-
+      - name: Cache Desktop Linux incremental mcpp build
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.mcpp/build-cache
+            desktop/target
+          key: desktop-linux-build-v2026.11.27.1-${{ hashFiles('desktop/mcpp.toml', 'desktop/mcpp.lock', 'desktop/sqlite3/**', 'desktop/slint-plugin/**', 'desktop/src/**', 'desktop/ui/**', 'desktop/tests/**') }}
+          restore-keys: |
+            desktop-linux-build-v2026.11.27.1-
       - name: Build Linux nexus-desktop GUI & run live Workspace v2 mcpp tests
         run: |
           mkdir -p target dist-desktop
@@ -414,11 +447,11 @@ jobs:
           git config --system --add safe.directory '*'
       - uses: actions/checkout@v7
       - name: Download static musl cores & Linux desktop binary
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: nexus-linux-x86_64-musl-mimalloc
           path: dist-musl
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           name: nexus-linux-desktop-bin
           path: dist-desktop
