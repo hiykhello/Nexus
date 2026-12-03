@@ -8,15 +8,15 @@ nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
 # The proxy owns session and server lifetimes; codecs, policy and DNS models
 # belong to separate members and are shared with non-proxy consumers.
 [dependencies]
-policy = { path = "../rules" }
-dns = { path = "../dns" }
+policy = { path = "../net/rules" }
+dns = { path = "../net/dns" }
 protocols = { path = ".." }
-containers = { path = "../containers" }
-functional = { path = "../functional" }
-utility = { path = "../utility" }
-encoding = { path = "../encoding" }
-platform = { path = "../platform" }
-dns-group-core = { path = "../dns-shared" }
+containers = { path = "../base/containers" }
+functional = { path = "../base/functional" }
+utility = { path = "../base/utility" }
+encoding = { path = "../base/encoding" }
+platform = { path = "../base/platform" }
+dns-group-core = { path = "../net/dns-shared" }
 nexus.ngcpp-proxy = "=0.1.0"
 
 [features]
@@ -92,19 +92,19 @@ reverse-tunnel = { sources = ["reverse_tunnel.cppm", "reverse_tunnel.cpp"] }
 tor = { defines = ["NEXUS_ENABLE_TOR"], sources = ["tor_outbound.cppm", "tor_outbound.cpp", "tor_tunnel.cpp"] }
 
 [feature-deps.wireguard]
-tun = { path = "../tun", default-features = false }
+tun = { path = "../net/tun", default-features = false }
 
 [feature-deps.l3-mux]
-tun = { path = "../tun", default-features = false }
+tun = { path = "../net/tun", default-features = false }
 
 [feature-deps.masque-outbound]
-tun = { path = "../tun", default-features = false }
+tun = { path = "../net/tun", default-features = false }
 
 [target.'cfg(os = "linux")'.feature-deps.host-dns]
-tun = { path = "../tun", features = ["network"] }
+tun = { path = "../net/tun", features = ["network"] }
 
 [target.'cfg(os = "linux")'.feature-deps.endpoints-system]
-tun = { path = "../tun", features = ["network", "default-network"] }
+tun = { path = "../net/tun", features = ["network", "default-network"] }
 
 [build]
 defines = ["BOOST_CAPY_NO_LIB", "BOOST_CAPY_STATIC_LINK",

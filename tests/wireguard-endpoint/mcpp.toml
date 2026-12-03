@@ -4,7 +4,7 @@ version = "0.1.0"
 
 [dependencies]
 relay-runtime = { path = "../../src/relay", features = ["endpoints-system"] }
-containers = { path = "../../src/containers" }
+containers = { path = "../../src/base/containers" }
 capy-corosio = { path = "../../3rdparty/mcpp-corosio" }
 
 [features]

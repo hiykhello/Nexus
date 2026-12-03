@@ -225,7 +225,7 @@ EOF
         tar -C "$ROOT" \
             --exclude='./target' \
             --exclude='./mcpp/linux-musl-mimalloc/target' \
-            --exclude='./src/target' --exclude='./src/*/target' --exclude='./3rdparty/*/target' --exclude='./.git' \
+            --exclude='./src/target' --exclude='./src/*/*/target' --exclude='./src/*/target' --exclude='./3rdparty/*/target' --exclude='./.git' \
             --exclude='./android' --exclude='./apple' --exclude='./desktop' \
             --exclude='./web' --exclude='./.mcpp' --exclude='./mcpp/linux-musl-mimalloc/.mcpp' \
             -cf - . | tar -C "$stage_dir" -xf -

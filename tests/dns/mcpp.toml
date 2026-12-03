@@ -5,7 +5,7 @@ version = "0.1.0"
 # The network fixtures exercise the same DNS and transport members as the
 # server, without pulling the proxy into each standalone test executable.
 [dependencies]
-dns = { path = "../../src/dns" }
+dns = { path = "../../src/net/dns" }
 protocols = { path = "../../src" }
 platform-tests = { path = "../platform" }
 

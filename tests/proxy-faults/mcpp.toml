@@ -47,7 +47,7 @@ protocols = { path = "../../src", features = ["vless", "ss2022"] }
 
 [targets.nexus-vless-relay-throw-fixture]
 kind = "bin"
-main = "../../src/tools/main.cpp"
+main = "../../src/app/tools/main.cpp"
 required_features = ["relay-throw"]
 
 [targets.proxy-vless-relay-abandon-test]

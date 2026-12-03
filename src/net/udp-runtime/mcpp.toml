@@ -3,19 +3,19 @@ name = "ss-udp-runtime"
 version = "0.1.0"
 
 [build-dependencies]
-nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
 
 # The SS UDP listener owns its executor, DNS operations and cache lifetime.
 # Protocol codecs and the proxy's routing model remain in their own members.
 [dependencies]
 policy = { path = "../rules" }
 dns = { path = "../dns" }
-platform = { path = "../platform", default-features = false }
-protocols = { path = "..", features = ["ss2022"] }
-relay-runtime = { path = "../relay", default-features = false }
-containers = { path = "../containers" }
-functional = { path = "../functional" }
-crypto = { path = "../crypto" }
+platform = { path = "../../base/platform", default-features = false }
+protocols = { path = "../..", features = ["ss2022"] }
+relay-runtime = { path = "../../relay", default-features = false }
+containers = { path = "../../base/containers" }
+functional = { path = "../../base/functional" }
+crypto = { path = "../../base/crypto" }
 
 [features]
 default = ["shared-proxy"]

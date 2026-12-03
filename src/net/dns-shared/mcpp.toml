@@ -3,14 +3,14 @@ name = "dns-group-core"
 version = "0.1.0"
 
 [build-dependencies]
-nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
 
 # The shared snapshot, views and coordinator depend on DNS primitives,
 # not on a proxy or an inbound. Both TCP and UDP adapters can consume them.
 [dependencies]
 dns = { path = "../dns" }
-functional = { path = "../functional" }
-protocols = { path = ".." }
+functional = { path = "../../base/functional" }
+protocols = { path = "../.." }
 
 [features]
 io-uring = ["protocols/io-uring"]
@@ -30,14 +30,14 @@ kind = "lib"
 
 [targets.shared-capacity-test]
 kind = "bin"
-main = "../../tests/dns/group_shared_capacity_test.cpp"
+main = "../../../tests/dns/group_shared_capacity_test.cpp"
 required_features = ["test-inspect"]
 
 [targets.shared-capacity-stress-test]
 kind = "bin"
-main = "../../tests/dns/group_shared_capacity_stress_test.cpp"
+main = "../../../tests/dns/group_shared_capacity_stress_test.cpp"
 required_features = ["test-inspect"]
 
 [targets.coordinator-module-test]
 kind = "bin"
-main = "../../tests/dns/group_coordinator_module_test.cpp"
+main = "../../../tests/dns/group_coordinator_module_test.cpp"

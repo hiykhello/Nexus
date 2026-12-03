@@ -315,6 +315,7 @@ tar -C /work \
     --exclude="./target" \
     --exclude="./mcpp/linux-musl-mimalloc/target" \
     --exclude="./src/target" \
+    --exclude="./src/*/*/target" \
     --exclude="./src/*/target" \
     --exclude="./3rdparty/*/target" \
     --exclude="./.git" \

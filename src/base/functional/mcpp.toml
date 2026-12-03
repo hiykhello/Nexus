@@ -3,7 +3,7 @@ name = "functional"
 version = "0.1.0"
 
 [build-dependencies]
-nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
 
 [dependencies]
 nexus.ngcpp-proxy = "=0.1.0"

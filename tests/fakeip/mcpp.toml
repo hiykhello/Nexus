@@ -5,7 +5,7 @@ version = "0.1.0"
 # FakeIP proxy tests opt into their implementation and callbacks; the default
 # workspace graph keeps the ordinary request provider.
 [dependencies]
-dns = { path = "../../src/dns", features = ["fakeip"] }
+dns = { path = "../../src/net/dns", features = ["fakeip"] }
 capy-corosio = { path = "../../3rdparty/mcpp-corosio" }
 
 [features]

@@ -132,7 +132,7 @@ def has_unguarded_linux_only(path: Path) -> str | None:
 
 
 def check_portable_sources() -> None:
-    for pkg_toml in ("src/platform/mcpp.toml", "src/tun/mcpp.toml"):
+    for pkg_toml in ("src/base/platform/mcpp.toml", "src/net/tun/mcpp.toml"):
         pkg_dir = (ROOT / pkg_toml).parent
         data = tomllib.loads((ROOT / pkg_toml).read_text(encoding="utf-8"))
         for pattern in data.get("build", {}).get("sources", []):

@@ -6,15 +6,15 @@ version = "0.1.0"
 
 [dependencies]
 nexus = { path = "../.." }
-policy = { path = "../../src/rules" }
-dns = { path = "../../src/dns" }
+policy = { path = "../../src/net/rules" }
+dns = { path = "../../src/net/dns" }
 protocols = { path = "../../src", features = ["logging", "state"] }
 relay-runtime = { path = "../../src/relay" }
-containers = { path = "../../src/containers" }
-functional = { path = "../../src/functional" }
-utility = { path = "../../src/utility" }
-encoding = { path = "../../src/encoding" }
-platform = { path = "../../src/platform" }
+containers = { path = "../../src/base/containers" }
+functional = { path = "../../src/base/functional" }
+utility = { path = "../../src/base/utility" }
+encoding = { path = "../../src/base/encoding" }
+platform = { path = "../../src/base/platform" }
 capy-corosio = { path = "../../3rdparty/mcpp-corosio" }
 "nexus.glaze-kdl" = "=0.1.2"
 "nexus.ngcpp-proxy" = "=0.1.0"
@@ -146,32 +146,32 @@ test-hy2-fixture = { implies = ["test-datagram-fixture", "hysteria2-application"
 test-hy2-resource = { implies = ["test-hy2-fixture"], sources = ["../support/hy2_resource_link.cppm", "../support/hy2_resource_link.cpp"] }
 
 [feature-deps.crypto-primitives]
-crypto = { path = "../../src/crypto" }
+crypto = { path = "../../src/base/crypto" }
 
 [feature-deps.ss2022]
-ss-udp-runtime = { path = "../../src/udp-runtime" }
-dns-group-udp = { path = "../../src/udp-shared", default-features = false }
+ss-udp-runtime = { path = "../../src/net/udp-runtime" }
+dns-group-udp = { path = "../../src/net/udp-shared", default-features = false }
 
 [target.'cfg(os = "linux")'.feature-deps.tun-inbound]
-tun = { path = "../../src/tun", features = ["default-network"] }
+tun = { path = "../../src/net/tun", features = ["default-network"] }
 
 [target.'cfg(not(os = "linux"))'.feature-deps.tun-inbound]
-tun = { path = "../../src/tun", default-features = false }
+tun = { path = "../../src/net/tun", default-features = false }
 
 [feature-deps.masque-outbound]
-tun = { path = "../../src/tun", default-features = false }
+tun = { path = "../../src/net/tun", default-features = false }
 
 [feature-deps.masque-ip-server]
-tun = { path = "../../src/tun", default-features = false, features = ["network"] }
+tun = { path = "../../src/net/tun", default-features = false, features = ["network"] }
 
 [feature-deps.bridge]
-tun = { path = "../../src/tun", default-features = false, features = ["bridge"] }
+tun = { path = "../../src/net/tun", default-features = false, features = ["bridge"] }
 
 [feature-deps.openvpn]
-tun = { path = "../../src/tun", default-features = false }
+tun = { path = "../../src/net/tun", default-features = false }
 
 [feature-deps.openconnect]
-tun = { path = "../../src/tun", default-features = false }
+tun = { path = "../../src/net/tun", default-features = false }
 
 [build]
 defines = ["BOOST_CAPY_NO_LIB", "BOOST_CAPY_STATIC_LINK",

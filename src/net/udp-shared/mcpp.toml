@@ -3,13 +3,13 @@ name = "dns-group-udp"
 version = "0.1.0"
 
 [build-dependencies]
-nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
 
 # Compile-time adapters connect the shared cache to the SS UDP runtime.
 [dependencies]
 dns-group-core = { path = "../dns-shared" }
 ss-udp-runtime = { path = "../udp-runtime", default-features = false }
-relay-runtime = { path = "../relay", default-features = false }
+relay-runtime = { path = "../../relay", default-features = false }
 
 [features]
 dns-response = { implies = ["relay-runtime/dns-response", "ss-udp-runtime/dns-response", "dns-group-core/dns-response"], defines = ["NEXUS_DNS_RESPONSE"] }

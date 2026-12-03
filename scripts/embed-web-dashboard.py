@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate compact C++26 #embed dashboard assets from web/dist into src/control_api/."""
+"""Generate compact C++26 #embed dashboard assets from web/dist into src/app/control_api/."""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +10,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEFAULT_DIST = ROOT / "web" / "dist"
-DEFAULT_OUT = ROOT / "src" / "control_api"
+DEFAULT_OUT = ROOT / "src" / "app" / "control_api"
 
 MIME_TYPES: dict[str, str] = {
     ".html": "text/html; charset=utf-8",

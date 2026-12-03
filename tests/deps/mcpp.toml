@@ -14,7 +14,7 @@ alignment = []
 crypto = []
 
 [feature-deps.crypto]
-crypto = { path = "../../src/crypto" }
+crypto = { path = "../../src/base/crypto" }
 
 [build]
 defines = ["BOOST_CAPY_NO_LIB", "BOOST_CAPY_STATIC_LINK",

@@ -3,7 +3,7 @@ name = "encoding"
 version = "0.1.0"
 
 [build-dependencies]
-nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
 
 [build]
 sources = ["base64.cppm", "base64_key.cppm", "endian.cppm", "hex.cppm", "json.cppm"]

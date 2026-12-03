@@ -1,4 +1,4 @@
-#include "../../include/nexus/core_c_api.h"
+#include "../../../include/nexus/core_c_api.h"
 
 import std;
 import corosio;

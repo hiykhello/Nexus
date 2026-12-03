@@ -3,7 +3,7 @@ name = "platform"
 version = "0.1.0"
 
 [build-dependencies]
-nexus-pgo-plugin = { path = "../../mcpp/pgo-plugin", host-module = true }
+nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
 
 [dependencies]
 containers = { path = "../containers" }
@@ -19,7 +19,7 @@ io-uring = { defines = ["NEXUS_ENABLE_IO_URING"], sources = ["uring_buf_ring.cpp
 test-random = { defines = ["NEXUS_TEST_LINUX_RANDOM"] }
 
 [feature-deps.io-uring]
-uring-system = { path = "../../3rdparty/mcpp-uring" }
+uring-system = { path = "../../../3rdparty/mcpp-uring" }
 
 [build]
 sources = ["process_owner.cppm", "linux_random.cppm", "platform_defaults.cppm", "socket_options.cppm", "socket_fast_io.cppm", "socket_protect.cpp", "wall_clock.cppm", "wall_clock.cpp", "tun_bridge.cppm", "system_proxy.cppm", "system_proxy.cpp", "service_manager.cppm", "service_manager.cpp", "ip_address.cppm", "stream_peer.cppm", "os_fs.cppm", "unique_fd.cppm", "network_state.cppm", "network_state_common.cpp", "network_selection.cppm", "uring_buf_ring_disabled.cppm", "worker_affinity.cppm"]

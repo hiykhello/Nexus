@@ -5,10 +5,10 @@ version = "0.1.0"
 # Only this graph injects exceptions in DNS receive. The callback lives in
 # the owner fixture and is not linked into ordinary SS UDP tests.
 [dependencies]
-ss-udp-runtime = { path = "../../src/udp-runtime" }
-dns = { path = "../../src/dns", features = ["test-dns-lifetime"] }
+ss-udp-runtime = { path = "../../src/net/udp-runtime" }
+dns = { path = "../../src/net/dns", features = ["test-dns-lifetime"] }
 protocols = { path = "../../src", features = ["ss2022"] }
-policy = { path = "../../src/rules" }
+policy = { path = "../../src/net/rules" }
 
 [features]
 default = ["io-uring"]

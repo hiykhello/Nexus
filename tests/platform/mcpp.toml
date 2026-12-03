@@ -4,7 +4,7 @@ version = "0.1.0"
 
 # Reusable test-only fault injection for the platform boundary.
 [dependencies]
-platform = { path = "../../src/platform" }
+platform = { path = "../../src/base/platform" }
 
 [features]
 test-random = { implies = ["platform/test-random"], defines = ["NEXUS_TEST_LINUX_RANDOM"] }

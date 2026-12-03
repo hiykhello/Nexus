@@ -5,7 +5,7 @@ version = "0.1.0"
 # Exercise real SOCKS and UoT modules with process-local socket faults.
 [dependencies]
 protocols = { path = "../../src" }
-policy = { path = "../../src/rules" }
+policy = { path = "../../src/net/rules" }
 
 [features]
 send = ["protocols/udp-direct"]

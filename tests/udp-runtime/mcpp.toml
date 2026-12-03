@@ -3,8 +3,8 @@ name = "ss-udp-tests"
 version = "0.1.0"
 
 [dependencies]
-ss-udp-runtime = { path = "../../src/udp-runtime" }
-policy = { path = "../../src/rules" }
+ss-udp-runtime = { path = "../../src/net/udp-runtime" }
+policy = { path = "../../src/net/rules" }
 relay-runtime = { path = "../../src/relay" }
 protocols = { path = "../../src", features = ["ss2022"] }
 
