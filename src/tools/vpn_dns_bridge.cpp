@@ -26,10 +26,12 @@ namespace cli {
         }
 
         auto lookup_bridged_vpn_dns(config::DnsServerKind kind, std::string_view endpoint_tag,
-                                    std::uint64_t config_generation) -> std::optional<VpnDnsSnapshotData> {
+                                    std::uint64_t config_generation, void const* executor_id,
+                                    bool allow_fallback) -> std::optional<VpnDnsSnapshotData> {
             auto vpn_kind = to_vpn_kind(kind);
             if (!vpn_kind || endpoint_tag.empty()) return std::nullopt;
-            auto snap = relay::endpoints::lookup_vpn_dns(*vpn_kind, endpoint_tag, config_generation);
+            auto snap = relay::endpoints::lookup_vpn_dns(
+                *vpn_kind, endpoint_tag, config_generation, executor_id, allow_fallback);
             if (!snap) return std::nullopt;
 
             VpnDnsSnapshotData out;
@@ -50,6 +52,7 @@ namespace cli {
     }
 
     auto install_vpn_dns_bridge() -> void {
+        relay::endpoints::set_vpn_dns_change_hook(&notify_endpoint_dns_metadata_changed);
         register_vpn_dns_bridge_lookup(VpnDnsGenLookup{&lookup_bridged_vpn_dns}, &bridge_revision);
     }
 
@@ -67,6 +70,11 @@ namespace cli {
     auto swap_vpn_dns_config_generation(std::uint64_t config_generation) noexcept -> std::uint64_t {
         auto& cur = relay::endpoints::vpn_dns_gen_detail::current();
         return std::exchange(cur, config_generation);
+    }
+
+    auto swap_vpn_dns_executor(void const* executor_id) noexcept -> void const* {
+        auto& cur = relay::endpoints::vpn_dns_gen_detail::current_executor();
+        return std::exchange(cur, executor_id);
     }
 
     auto vpn_dns_bridge_available() noexcept -> bool { return true; }

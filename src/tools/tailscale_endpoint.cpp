@@ -437,7 +437,7 @@ namespace cli::tailscale_endpoint {
         auto tag = config.tag.empty() ? config.name : config.tag;
         auto services = std::make_shared<EndpointServices>(tag, config.state_dir);
         auto reg = std::make_shared<EndpointRegistry::Registration>(
-            EndpointRegistry::instance().register_endpoint(tag, services));
+            EndpointRegistry::instance().register_endpoint(tag, services, config.config_generation));
         return pro::make_proxy_shared<relay::MeshLinkFacade, OutboundLink>(
             [config = std::move(config), services = std::move(services), reg = std::move(reg)](
                 std::stop_token stop, UserspaceLink& link) mutable {

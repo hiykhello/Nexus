@@ -181,11 +181,12 @@ namespace cli::tailscale_outbound {
     }
 
     auto prepare_one(relay::Server& server, config::TailscaleEndpoint const& cfg, std::string_view tag,
-                     config::DnsRouting const* dns) -> std::expected<void, std::string> {
+                     config::DnsRouting const* dns, std::uint64_t config_generation) -> std::expected<void, std::string> {
         if (cfg.l3.system)
             return std::unexpected("Tailscale endpoint '" + std::string(tag) + "' system TUN mode is unsupported in proxy runtime");
         auto opts = to_endpoint_config(cfg, tag, dns);
         if (!opts) return std::unexpected(opts.error());
+        opts->config_generation = config_generation;
         auto mtu = opts->mtu;
         if (auto added = server.add_mesh(tailscale_endpoint::make_userspace(std::move(*opts)), mtu); !added)
             return std::unexpected(added.error());
@@ -193,8 +194,9 @@ namespace cli::tailscale_outbound {
     }
 
     auto resolve_dns_query(std::string_view endpoint_tag, std::string_view qname, std::uint16_t qtype,
-                           bool accept_default_resolvers, bool accept_search_domain) -> DnsQueryPlan {
-        auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag);
+                           bool accept_default_resolvers, bool accept_search_domain,
+                           std::uint64_t config_generation) -> DnsQueryPlan {
+        auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag, config_generation);
         if (!svc) return DnsQueryPlan{.action = DnsAction::not_ready};
         auto engine = svc->dns_engine();
         if (!engine || !engine->ready()) return DnsQueryPlan{.action = DnsAction::not_ready};
@@ -234,9 +236,9 @@ namespace cli::tailscale_outbound {
         return convert_decision(engine->resolve_exact(norm, qtype, accept_default_resolvers));
     }
 
-    auto dns_metadata(std::string_view endpoint_tag) -> DnsMetadata {
+    auto dns_metadata(std::string_view endpoint_tag, std::uint64_t config_generation) -> DnsMetadata {
         DnsMetadata out;
-        auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag);
+        auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag, config_generation);
         if (!svc) return out;
         if (auto eng = svc->dns_engine(); eng && eng->ready()) {
             out.server_addresses = eng->server_addresses();
@@ -245,14 +247,14 @@ namespace cli::tailscale_outbound {
         return out;
     }
 
-    auto all_dns_metadata() -> DnsMetadata {
+    auto all_dns_metadata(std::uint64_t config_generation) -> DnsMetadata {
         DnsMetadata out;
         auto add_unique = [](std::vector<std::string>& dst, std::vector<std::string> const& src) {
             for (auto const& v : src) {
                 if (!v.empty() && std::ranges::find(dst, v) == dst.end()) dst.push_back(v);
             }
         };
-        for (auto const& svc : tailscale_endpoint::EndpointRegistry::instance().snapshot_all()) {
+        for (auto const& svc : tailscale_endpoint::EndpointRegistry::instance().snapshot_all(config_generation)) {
             if (auto eng = svc->dns_engine(); eng && eng->ready()) {
                 add_unique(out.server_addresses, eng->server_addresses());
                 add_unique(out.search_domains, eng->search_domains());
@@ -263,6 +265,10 @@ namespace cli::tailscale_outbound {
 
     auto dns_metadata_epoch() noexcept -> std::uint64_t {
         return tailscale_endpoint::EndpointRegistry::metadata_epoch();
+    }
+
+    auto set_dns_metadata_change_hook(void(*fn)() noexcept) noexcept -> void {
+        tailscale_endpoint::set_metadata_change_hook(fn);
     }
 
     auto endpoint_status(std::string_view endpoint_tag) noexcept -> EndpointStatus {
@@ -339,22 +345,47 @@ namespace cli::tailscale_outbound {
     }
 
     auto cert_store_for_generation(std::string_view endpoint_tag, std::uint64_t expected_generation,
+                                   std::string_view domain, CertPem cert, CertCommitFn on_authorized)
+        -> std::expected<void, std::string> {
+        return tailscale_endpoint::EndpointRegistry::instance().with_authorized_slot(
+            endpoint_tag, expected_generation,
+            [&](std::uint64_t, std::shared_ptr<tailscale_endpoint::EndpointServices> const& svc)
+                -> std::expected<void, std::string> {
+                if (!svc || !svc->cert_coordinator())
+                    return std::unexpected("Tailscale endpoint '" + std::string(endpoint_tag) + "' is not active");
+                cc::CachedCertificate cached;
+                cached.cert_pem = std::move(cert.cert_pem);
+                cached.key_pem = std::move(cert.key_pem);
+                cached.not_before_epoch = cert.not_before_epoch;
+                cached.not_after_epoch = cert.not_after_epoch;
+                cached.domains = std::move(cert.domains);
+                auto res = svc->cert_coordinator()->store_certificate(domain, std::move(cached));
+                if (!res) return std::unexpected(describe_cert_error(res.error()));
+                return on_authorized(svc->state_dir());
+            });
+    }
+
+    auto cert_store_for_generation(std::string_view endpoint_tag, std::uint64_t expected_generation,
                                    std::string_view domain, CertPem cert)
         -> std::expected<void, std::string> {
-        auto slot = tailscale_endpoint::EndpointRegistry::instance().find_slot(endpoint_tag);
-        if (!slot || !slot->services || !slot->services->cert_coordinator())
-            return std::unexpected("Tailscale endpoint '" + std::string(endpoint_tag) + "' is not active");
-        if (expected_generation != 0 && slot->generation != expected_generation)
-            return std::unexpected("Tailscale endpoint '" + std::string(endpoint_tag) + "' generation changed");
-        cc::CachedCertificate cached;
-        cached.cert_pem = std::move(cert.cert_pem);
-        cached.key_pem = std::move(cert.key_pem);
-        cached.not_before_epoch = cert.not_before_epoch;
-        cached.not_after_epoch = cert.not_after_epoch;
-        cached.domains = std::move(cert.domains);
-        auto res = slot->services->cert_coordinator()->store_certificate(domain, std::move(cached));
-        if (!res) return std::unexpected(describe_cert_error(res.error()));
-        return {};
+        auto noop = [](std::string_view) -> std::expected<void, std::string> { return {}; };
+        return cert_store_for_generation(endpoint_tag, expected_generation, domain, std::move(cert), noop);
+    }
+
+    auto cert_commit_cached_for_generation(std::string_view endpoint_tag, std::uint64_t expected_generation,
+                                           std::string_view domain, std::int64_t now_epoch,
+                                           CertCommitFn on_authorized)
+        -> std::expected<void, std::string> {
+        return tailscale_endpoint::EndpointRegistry::instance().with_authorized_slot(
+            endpoint_tag, expected_generation,
+            [&](std::uint64_t, std::shared_ptr<tailscale_endpoint::EndpointServices> const& svc)
+                -> std::expected<void, std::string> {
+                if (!svc || !svc->cert_coordinator())
+                    return std::unexpected("Tailscale endpoint '" + std::string(endpoint_tag) + "' is not active");
+                if (!svc->cert_coordinator()->get_certificate(domain, now_epoch))
+                    return std::unexpected("Tailscale certificate for '" + std::string(domain) + "' is no longer authorized");
+                return on_authorized(svc->state_dir());
+            });
     }
 
     auto cert_set_dns_txt(std::string_view endpoint_tag, std::string_view domain, std::string_view txt_value,

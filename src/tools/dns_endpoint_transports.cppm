@@ -284,18 +284,86 @@ export namespace cli {
         std::optional<VpnDnsSnapshotData>(config::DnsServerKind kind, std::string_view endpoint_tag)>;
     using VpnDnsGenLookup = functional::copyable_function<
         std::optional<VpnDnsSnapshotData>(config::DnsServerKind kind, std::string_view endpoint_tag,
-                                          std::uint64_t config_generation)>;
+                                          std::uint64_t config_generation, void const* executor_id,
+                                          bool allow_fallback)>;
     using VpnDnsRevisionFn = std::uint64_t(*)() noexcept;
+    using EndpointDnsMetadataObserver = functional::copyable_function<void()>;
 
     auto register_vpn_dns_lookup(VpnDnsLookup lookup) -> void;
     auto register_vpn_dns_bridge_lookup(VpnDnsGenLookup lookup, VpnDnsRevisionFn rev_fn) -> void;
     auto clear_vpn_dns_lookup() noexcept -> void;
     [[nodiscard]] auto lookup_vpn_dns(config::DnsServerKind kind, std::string_view endpoint_tag,
-                                      std::uint64_t config_generation = 0)
+                                      std::uint64_t config_generation = 0,
+                                      void const* executor_id = nullptr,
+                                      bool allow_fallback = true)
         -> std::optional<VpnDnsSnapshotData>;
     // Returns a non-zero monotonic epoch when built-in endpoint metadata sources can be cached safely,
     // or 0 when a custom/non-versioned lookup hook is installed (disabling cross-query caching).
     [[nodiscard]] auto endpoint_dns_metadata_epoch() noexcept -> std::uint64_t;
+    auto ensure_tailscale_dns_metadata_hook() noexcept -> void;
+
+    namespace endpoint_dns_observer_detail {
+        struct Hub {
+            std::mutex mu;
+            std::uint64_t next_id = 1;
+            std::vector<std::pair<std::uint64_t, EndpointDnsMetadataObserver>> observers;
+        };
+        inline auto hub() -> Hub& {
+            static Hub instance;
+            return instance;
+        }
+        inline auto remove(std::uint64_t id) noexcept -> void {
+            if (!id) return;
+            try {
+                auto& h = hub();
+                std::lock_guard lk(h.mu);
+                std::erase_if(h.observers, [id](auto const& item) { return item.first == id; });
+            } catch (...) {}
+        }
+    }
+
+    class EndpointDnsMetadataSubscription {
+        std::uint64_t id_ = 0;
+    public:
+        EndpointDnsMetadataSubscription() = default;
+        explicit EndpointDnsMetadataSubscription(std::uint64_t id) noexcept : id_(id) {}
+        ~EndpointDnsMetadataSubscription() { reset(); }
+        EndpointDnsMetadataSubscription(EndpointDnsMetadataSubscription&& o) noexcept
+            : id_(std::exchange(o.id_, 0)) {}
+        auto operator=(EndpointDnsMetadataSubscription&& o) noexcept -> EndpointDnsMetadataSubscription& {
+            if (this != &o) { reset(); id_ = std::exchange(o.id_, 0); }
+            return *this;
+        }
+        EndpointDnsMetadataSubscription(EndpointDnsMetadataSubscription const&) = delete;
+        auto operator=(EndpointDnsMetadataSubscription const&) -> EndpointDnsMetadataSubscription& = delete;
+        auto reset() noexcept -> void { endpoint_dns_observer_detail::remove(std::exchange(id_, 0)); }
+    };
+
+    inline auto notify_endpoint_dns_metadata_changed() noexcept -> void {
+        try {
+            std::vector<EndpointDnsMetadataObserver> snapshot;
+            {
+                auto& h = endpoint_dns_observer_detail::hub();
+                std::lock_guard lk(h.mu);
+                snapshot.reserve(h.observers.size());
+                for (auto const& [id, fn] : h.observers) if (fn) snapshot.push_back(fn);
+            }
+            for (auto& fn : snapshot) {
+                try { fn(); } catch (...) {}
+            }
+        } catch (...) {}
+    }
+
+    [[nodiscard]] inline auto subscribe_endpoint_dns_metadata(EndpointDnsMetadataObserver observer)
+        -> EndpointDnsMetadataSubscription {
+        ensure_tailscale_dns_metadata_hook();
+        if (!observer) return {};
+        auto& h = endpoint_dns_observer_detail::hub();
+        std::lock_guard lk(h.mu);
+        auto id = h.next_id++;
+        h.observers.emplace_back(id, std::move(observer));
+        return EndpointDnsMetadataSubscription{id};
+    }
 
     struct ActiveDnsContextSnapshot {
         std::vector<std::string> owned_strings;
@@ -307,60 +375,71 @@ export namespace cli {
                                                   std::uint64_t config_generation = 0)
         -> ActiveDnsContextSnapshot;
 
-    // Re-anchors answers obtained for a search-expanded FQDN onto the client's original question,
-    // preserving all RR types/classes/RDATA and rewriting only owner names matching expanded_qname.
+    // Re-anchors answers, authority, and additional records obtained for a search-expanded FQDN
+    // onto the client's original question, preserving all valid RR types/classes/RDATA and EDNS OPT
+    // while rewriting owner names matching expanded_qname.
     [[nodiscard]] inline auto reanchor_search_response(dns::Response const& upstream, std::string_view expanded_qname,
         dns::QueryMessage const& original, std::uint16_t id)
         -> std::expected<dns::Response, dns::detail::UdpError> {
         using namespace endpoint_dns_wire;
         auto wire = dns::make_query(id, original.question);
         if (!wire) return std::unexpected(dns::detail::UdpError::invalid_query);
-        (*wire)[2] = 0x81;
-        (*wire)[3] = static_cast<std::uint8_t>(0x80u | (upstream.rcode & 0x0fu));
+        auto const out_flags = static_cast<std::uint16_t>((upstream.flags & 0x859fu) | 0x8000u);
+        (*wire)[2] = static_cast<std::uint8_t>(out_flags >> 8);
+        (*wire)[3] = static_cast<std::uint8_t>(out_flags & 0xffu);
         auto const expanded_norm = normalize_label(expanded_qname);
-        std::uint16_t count = 0;
-        bool has_matching_qtype = false;
-        for (auto const& rr : upstream.records) {
-            if (rr.section != dns::Section::answer) continue;
-            std::vector<std::uint8_t> rdata;
-            if (!decompress_rr_rdata(rr.type, rr.klass, upstream.wire, rr.data_offset, rr.data_length, rdata) ||
-                rdata.size() > 65535u) return std::unexpected(dns::detail::UdpError::protocol);
-            if (normalize_label(rr.name) == expanded_norm) {
-                wire->insert(wire->end(), {0xc0, 0x0c});
-            } else if (!encode_dns_labels(rr.name, *wire)) {
-                return std::unexpected(dns::detail::UdpError::protocol);
-            }
-            append_be16(*wire, rr.type);
-            append_be16(*wire, rr.klass);
-            append_be32(*wire, rr.ttl);
-            append_be16(*wire, static_cast<std::uint16_t>(rdata.size()));
-            wire->insert(wire->end(), rdata.begin(), rdata.end());
-            if (wire->size() > 65535u) return std::unexpected(dns::detail::UdpError::protocol);
-            if (original.question.type == 255 || rr.type == original.question.type) has_matching_qtype = true;
-            ++count;
-        }
-        (*wire)[6] = static_cast<std::uint8_t>(count >> 8);
-        (*wire)[7] = static_cast<std::uint8_t>(count & 0xff);
-        std::uint16_t ns_count = 0;
-        if (!has_matching_qtype) {
+        std::uint16_t total_records = 0;
+        bool has_opt = false;
+        auto emit_section = [&](dns::Section sec, std::uint16_t& count) -> std::expected<void, dns::detail::UdpError> {
             for (auto const& rr : upstream.records) {
-                if (rr.section != dns::Section::authority || rr.type != 6) continue;
+                if (rr.section != sec) continue;
+                if (rr.type == 24 || rr.type == 250) continue; // Strip wire-bound SIG(0)/TSIG after question rewrite.
+                if (rr.type == 41) {
+                    if (sec != dns::Section::additional || has_opt) continue;
+                    if (rr.data_offset > upstream.wire.size() || rr.data_length > upstream.wire.size() - rr.data_offset)
+                        return std::unexpected(dns::detail::UdpError::protocol);
+                    if (total_records >= 128) break;
+                    wire->push_back(0);
+                    append_be16(*wire, rr.type);
+                    append_be16(*wire, rr.klass);
+                    append_be32(*wire, rr.ttl);
+                    append_be16(*wire, static_cast<std::uint16_t>(rr.data_length));
+                    wire->insert(wire->end(),
+                        upstream.wire.begin() + static_cast<std::ptrdiff_t>(rr.data_offset),
+                        upstream.wire.begin() + static_cast<std::ptrdiff_t>(rr.data_offset + rr.data_length));
+                    if (wire->size() > 65535u) return std::unexpected(dns::detail::UdpError::protocol);
+                    has_opt = true; ++count; ++total_records;
+                    continue;
+                }
+                if (total_records >= 128) return std::unexpected(dns::detail::UdpError::protocol);
                 std::vector<std::uint8_t> rdata;
                 if (!decompress_rr_rdata(rr.type, rr.klass, upstream.wire, rr.data_offset, rr.data_length, rdata) ||
                     rdata.size() > 65535u) return std::unexpected(dns::detail::UdpError::protocol);
-                if (!encode_dns_labels(rr.name, *wire)) return std::unexpected(dns::detail::UdpError::protocol);
+                if (normalize_label(rr.name) == expanded_norm) {
+                    wire->insert(wire->end(), {0xc0, 0x0c});
+                } else if (!encode_dns_labels(rr.name, *wire)) {
+                    return std::unexpected(dns::detail::UdpError::protocol);
+                }
                 append_be16(*wire, rr.type);
                 append_be16(*wire, rr.klass);
                 append_be32(*wire, rr.ttl);
                 append_be16(*wire, static_cast<std::uint16_t>(rdata.size()));
                 wire->insert(wire->end(), rdata.begin(), rdata.end());
                 if (wire->size() > 65535u) return std::unexpected(dns::detail::UdpError::protocol);
-                ++ns_count;
-                break;
+                ++count; ++total_records;
             }
-        }
+            return {};
+        };
+        std::uint16_t an_count = 0, ns_count = 0, ar_count = 0;
+        if (auto ok = emit_section(dns::Section::answer, an_count); !ok) return std::unexpected(ok.error());
+        if (auto ok = emit_section(dns::Section::authority, ns_count); !ok) return std::unexpected(ok.error());
+        if (auto ok = emit_section(dns::Section::additional, ar_count); !ok) return std::unexpected(ok.error());
+        (*wire)[6] = static_cast<std::uint8_t>(an_count >> 8);
+        (*wire)[7] = static_cast<std::uint8_t>(an_count & 0xffu);
         (*wire)[8] = static_cast<std::uint8_t>(ns_count >> 8);
-        (*wire)[9] = static_cast<std::uint8_t>(ns_count & 0xff);
+        (*wire)[9] = static_cast<std::uint8_t>(ns_count & 0xffu);
+        (*wire)[10] = static_cast<std::uint8_t>(ar_count >> 8);
+        (*wire)[11] = static_cast<std::uint8_t>(ar_count & 0xffu);
         auto parsed = dns::parse_owned_response(std::move(*wire), id, original.question);
         if (!parsed) return std::unexpected(dns::detail::UdpError::protocol);
         return std::move(*parsed);

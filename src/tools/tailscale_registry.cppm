@@ -28,9 +28,24 @@ export namespace cli::tailscale_endpoint {
             static std::atomic<std::uint64_t> counter{1};
             return counter;
         }
-        inline auto bump_metadata_epoch() noexcept -> void {
+        inline auto metadata_change_hook() noexcept -> std::atomic<void(*)() noexcept>& {
+            static std::atomic<void(*)() noexcept> fn{nullptr};
+            return fn;
+        }
+        inline auto bump_metadata_epoch_only() noexcept -> void {
             metadata_epoch_counter().fetch_add(1, std::memory_order_release);
         }
+        inline auto notify_metadata_change() noexcept -> void {
+            if (auto* fn = metadata_change_hook().load(std::memory_order_acquire)) fn();
+        }
+        inline auto bump_metadata_epoch() noexcept -> void {
+            bump_metadata_epoch_only();
+            notify_metadata_change();
+        }
+    }
+
+    inline auto set_metadata_change_hook(void(*fn)() noexcept) noexcept -> void {
+        registry_epoch_detail::metadata_change_hook().store(fn, std::memory_order_release);
     }
 
     class EndpointServices {
@@ -42,6 +57,10 @@ export namespace cli::tailscale_endpoint {
         std::atomic<std::uint16_t> home_derp_{0};
         std::atomic<bool> key_discovered_{false};
         std::atomic<bool> control_connected_{false};
+
+        mutable std::mutex dns_meta_mu_;
+        std::vector<std::string> last_dns_servers_;
+        std::vector<std::string> last_dns_search_;
 
         mutable std::mutex dns01_mu_;
         std::deque<PendingSetDns> dns01_queue_;
@@ -77,14 +96,37 @@ export namespace cli::tailscale_endpoint {
         auto sync_state(tailscale::map_session::State const& state) -> void {
             (void)dns_->sync_from_state(state);
             (void)cert_->sync_from_state(state);
-            registry_epoch_detail::bump_metadata_epoch();
+            bool const ready = dns_->ready();
+            auto servers = ready ? dns_->server_addresses() : std::vector<std::string>{};
+            auto search = ready ? dns_->search_domains() : std::vector<std::string>{};
+            bool changed = false;
+            {
+                std::lock_guard lk(dns_meta_mu_);
+                if (servers != last_dns_servers_ || search != last_dns_search_) {
+                    last_dns_servers_ = std::move(servers);
+                    last_dns_search_ = std::move(search);
+                    registry_epoch_detail::bump_metadata_epoch_only();
+                    changed = true;
+                }
+            }
+            if (changed) registry_epoch_detail::notify_metadata_change();
         }
 
         auto revoke_state() noexcept -> void {
             dns_->clear();
             cert_->clear();
             home_derp_.store(0, std::memory_order_release);
-            registry_epoch_detail::bump_metadata_epoch();
+            bool changed = false;
+            {
+                std::lock_guard lk(dns_meta_mu_);
+                if (!last_dns_servers_.empty() || !last_dns_search_.empty()) {
+                    last_dns_servers_.clear();
+                    last_dns_search_.clear();
+                    registry_epoch_detail::bump_metadata_epoch_only();
+                    changed = true;
+                }
+            }
+            if (changed) registry_epoch_detail::notify_metadata_change();
         }
 
         auto attach_dns01_wake(std::shared_ptr<WakeBridge> bridge) noexcept -> void {
@@ -147,6 +189,15 @@ export namespace cli::tailscale_endpoint {
             std::uint64_t generation = 0;
             std::weak_ptr<EndpointServices> services;
         };
+        struct ConfigGenKey {
+            std::string tag;
+            std::uint64_t config_generation = 0;
+            auto operator<=>(ConfigGenKey const&) const = default;
+        };
+        struct WeakSlot {
+            std::uint64_t generation = 0;
+            std::weak_ptr<EndpointServices> services;
+        };
         using EntryMap = std::map<std::string, Slot, std::less<>>;
         struct StagedTx {
             std::vector<StagedSlot> slots;
@@ -158,6 +209,7 @@ export namespace cli::tailscale_endpoint {
         std::uint64_t next_generation_ = 1;
         std::uint64_t next_staging_tx_ = 1;
         EntryMap entries_;
+        std::map<ConfigGenKey, WeakSlot> by_config_gen_;
         std::map<std::uint64_t, StagedTx> staged_;
 
         static auto current_staging_tx() noexcept -> std::uint64_t& {
@@ -196,20 +248,25 @@ export namespace cli::tailscale_endpoint {
         }
 
         auto commit_prepared_staging(std::uint64_t tx) noexcept -> void {
-            std::lock_guard lock(mutex_);
-            auto it = staged_.find(tx);
-            if (it == staged_.end()) return;
-            auto& nodes = it->second.prepared_nodes;
-            while (!nodes.empty()) {
-                auto node = nodes.extract(nodes.begin());
-                if (auto existing = entries_.find(node.key()); existing != entries_.end()) {
-                    existing->second = std::move(node.mapped());
-                } else {
-                    entries_.insert(std::move(node));
+            bool committed = false;
+            {
+                std::lock_guard lock(mutex_);
+                auto it = staged_.find(tx);
+                if (it == staged_.end()) return;
+                auto& nodes = it->second.prepared_nodes;
+                while (!nodes.empty()) {
+                    auto node = nodes.extract(nodes.begin());
+                    if (auto existing = entries_.find(node.key()); existing != entries_.end()) {
+                        existing->second = std::move(node.mapped());
+                    } else {
+                        entries_.insert(std::move(node));
+                    }
                 }
+                staged_.erase(it);
+                registry_epoch_detail::bump_metadata_epoch_only();
+                committed = true;
             }
-            staged_.erase(it);
-            registry_epoch_detail::bump_metadata_epoch();
+            if (committed) registry_epoch_detail::notify_metadata_change();
         }
 
         auto abort_staging(std::uint64_t tx) noexcept -> void {
@@ -217,13 +274,25 @@ export namespace cli::tailscale_endpoint {
             staged_.erase(tx);
         }
 
-        auto unregister(std::string const& tag, std::uint64_t generation) noexcept -> void {
-            std::lock_guard lock(mutex_);
-            auto it = entries_.find(tag);
-            if (it != entries_.end() && it->second.generation == generation) {
-                entries_.erase(it);
-                registry_epoch_detail::bump_metadata_epoch();
+        auto unregister(std::string const& tag, std::uint64_t generation, std::uint64_t config_generation) noexcept -> void {
+            bool changed = false;
+            {
+                std::lock_guard lock(mutex_);
+                auto it = entries_.find(tag);
+                if (it != entries_.end() && it->second.generation == generation) {
+                    entries_.erase(it);
+                    changed = true;
+                }
+                if (config_generation != 0) {
+                    auto cit = by_config_gen_.find(ConfigGenKey{tag, config_generation});
+                    if (cit != by_config_gen_.end() && cit->second.generation == generation) {
+                        by_config_gen_.erase(cit);
+                        changed = true;
+                    }
+                }
+                if (changed) registry_epoch_detail::bump_metadata_epoch_only();
             }
+            if (changed) registry_epoch_detail::notify_metadata_change();
         }
 
     public:
@@ -279,16 +348,19 @@ export namespace cli::tailscale_endpoint {
             EndpointRegistry* registry_ = nullptr;
             std::string tag_;
             std::uint64_t generation_ = 0;
+            std::uint64_t config_generation_ = 0;
             std::shared_ptr<EndpointServices> services_;
         public:
             Registration() = default;
             Registration(EndpointRegistry* reg, std::string tag, std::uint64_t generation,
-                         std::shared_ptr<EndpointServices> svc) noexcept
-                : registry_(reg), tag_(std::move(tag)), generation_(generation), services_(std::move(svc)) {}
+                         std::shared_ptr<EndpointServices> svc, std::uint64_t config_generation = 0) noexcept
+                : registry_(reg), tag_(std::move(tag)), generation_(generation),
+                  config_generation_(config_generation), services_(std::move(svc)) {}
             Registration(Registration&& other) noexcept
                 : registry_(std::exchange(other.registry_, nullptr)),
                   tag_(std::move(other.tag_)),
                   generation_(std::exchange(other.generation_, 0)),
+                  config_generation_(std::exchange(other.config_generation_, 0)),
                   services_(std::move(other.services_)) {}
             auto operator=(Registration&& other) noexcept -> Registration& {
                 if (this != &other) {
@@ -296,6 +368,7 @@ export namespace cli::tailscale_endpoint {
                     registry_ = std::exchange(other.registry_, nullptr);
                     tag_ = std::move(other.tag_);
                     generation_ = std::exchange(other.generation_, 0);
+                    config_generation_ = std::exchange(other.config_generation_, 0);
                     services_ = std::move(other.services_);
                 }
                 return *this;
@@ -305,12 +378,14 @@ export namespace cli::tailscale_endpoint {
             ~Registration() { reset(); }
 
             auto reset() noexcept -> void {
-                if (registry_ && generation_ != 0) registry_->unregister(tag_, generation_);
+                if (registry_ && generation_ != 0) registry_->unregister(tag_, generation_, config_generation_);
                 registry_ = nullptr;
                 generation_ = 0;
+                config_generation_ = 0;
                 services_.reset();
             }
             [[nodiscard]] auto generation() const noexcept -> std::uint64_t { return generation_; }
+            [[nodiscard]] auto config_generation() const noexcept -> std::uint64_t { return config_generation_; }
             [[nodiscard]] auto services() const noexcept -> std::shared_ptr<EndpointServices> const& { return services_; }
         };
 
@@ -323,23 +398,29 @@ export namespace cli::tailscale_endpoint {
             return registry_epoch_detail::metadata_epoch_counter().load(std::memory_order_acquire);
         }
 
-        [[nodiscard]] auto register_endpoint(std::string tag, std::shared_ptr<EndpointServices> services) -> Registration {
+        [[nodiscard]] auto register_endpoint(std::string tag, std::shared_ptr<EndpointServices> services,
+                                             std::uint64_t config_generation = 0) -> Registration {
             if (!services || tag.empty() || current_bypass_depth() > 0) return {};
             std::uint64_t gen = 0;
             auto const active_tx = current_staging_tx();
+            bool notify = false;
             {
                 std::lock_guard lock(mutex_);
                 gen = next_generation_++;
+                if (config_generation != 0)
+                    by_config_gen_.insert_or_assign(ConfigGenKey{tag, config_generation}, WeakSlot{gen, services});
                 if (active_tx != 0) {
                     if (auto it = staged_.find(active_tx); it != staged_.end()) {
                         it->second.slots.push_back(StagedSlot{tag, gen, services});
-                        return Registration{this, std::move(tag), gen, std::move(services)};
+                        return Registration{this, std::move(tag), gen, std::move(services), config_generation};
                     }
                 }
                 entries_.insert_or_assign(tag, Slot{gen, services});
-                registry_epoch_detail::bump_metadata_epoch();
+                registry_epoch_detail::bump_metadata_epoch_only();
+                notify = true;
             }
-            return Registration{this, std::move(tag), gen, std::move(services)};
+            if (notify) registry_epoch_detail::notify_metadata_change();
+            return Registration{this, std::move(tag), gen, std::move(services), config_generation};
         }
 
         [[nodiscard]] auto find_slot(std::string_view tag) const -> std::optional<Slot> {
@@ -349,8 +430,25 @@ export namespace cli::tailscale_endpoint {
             return it->second;
         }
 
-        [[nodiscard]] auto find(std::string_view tag) const -> std::shared_ptr<EndpointServices> {
+        template<class Fn>
+        auto with_authorized_slot(std::string_view tag, std::uint64_t expected_generation, Fn&& fn) const
+            -> std::invoke_result_t<Fn, std::uint64_t, std::shared_ptr<EndpointServices> const&> {
             std::lock_guard lock(mutex_);
+            auto it = entries_.find(tag);
+            if (it == entries_.end() || !it->second.services)
+                return std::unexpected("Tailscale endpoint '" + std::string(tag) + "' is not active");
+            if (expected_generation != 0 && it->second.generation != expected_generation)
+                return std::unexpected("Tailscale endpoint '" + std::string(tag) + "' generation changed");
+            return std::forward<Fn>(fn)(it->second.generation, it->second.services);
+        }
+
+        [[nodiscard]] auto find(std::string_view tag, std::uint64_t config_generation = 0) const
+            -> std::shared_ptr<EndpointServices> {
+            std::lock_guard lock(mutex_);
+            if (config_generation != 0) {
+                auto it = by_config_gen_.find(ConfigGenKey{std::string(tag), config_generation});
+                return it == by_config_gen_.end() ? nullptr : it->second.services.lock();
+            }
             auto it = entries_.find(tag);
             return it == entries_.end() ? nullptr : it->second.services;
         }
@@ -361,9 +459,17 @@ export namespace cli::tailscale_endpoint {
             return it == entries_.end() ? 0 : it->second.generation;
         }
 
-        [[nodiscard]] auto snapshot_all() const -> std::vector<std::shared_ptr<EndpointServices>> {
+        [[nodiscard]] auto snapshot_all(std::uint64_t config_generation = 0) const
+            -> std::vector<std::shared_ptr<EndpointServices>> {
             std::lock_guard lock(mutex_);
             std::vector<std::shared_ptr<EndpointServices>> out;
+            if (config_generation != 0) {
+                for (auto const& [k, v] : by_config_gen_) {
+                    if (k.config_generation != config_generation) continue;
+                    if (auto svc = v.services.lock()) out.push_back(std::move(svc));
+                }
+                return out;
+            }
             out.reserve(entries_.size());
             for (auto const& [k, v] : entries_) if (v.services) out.push_back(v.services);
             return out;

@@ -279,25 +279,21 @@ namespace cli {
                     using Error = dns::detail::UdpError;
                     if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
                     auto plan = tailscale_outbound::resolve_dns_query(
-                        tag, query.question.name, query.question.type, accept_default, accept_search);
+                        tag, query.question.name, query.question.type, accept_default, accept_search,
+                        binding.config_generation);
                     switch (plan.action) {
-                    case tailscale_outbound::DnsAction::not_ready:
-                        co_return std::unexpected(Error::transport);
+                    case tailscale_outbound::DnsAction::not_ready: co_return std::unexpected(Error::transport);
                     case tailscale_outbound::DnsAction::no_default_resolvers:
-                    case tailscale_outbound::DnsAction::nxdomain:
-                        co_return make_nxdomain_response(query, id);
-                    case tailscale_outbound::DnsAction::answer_local:
-                        co_return make_local_tailscale_response(plan, query, id);
+                    case tailscale_outbound::DnsAction::nxdomain: co_return make_nxdomain_response(query, id);
+                    case tailscale_outbound::DnsAction::answer_local: co_return make_local_tailscale_response(plan, query, id);
                     case tailscale_outbound::DnsAction::forward: {
                         std::optional<dns::Response> last_nx;
+                        std::string last_nx_qname;
                         Error last_err = Error::transport;
                         auto orig_norm = normalize_label(query.question.name);
                         for (auto const& step : plan.forwards) {
-                            std::vector<corosio::endpoint> eps;
-                            eps.reserve(step.upstreams.size());
-                            for (auto const& u : step.upstreams) {
-                                if (auto ep = ip_to_endpoint(u.address, u.port)) eps.push_back(*ep);
-                            }
+                            std::vector<corosio::endpoint> eps; eps.reserve(step.upstreams.size());
+                            for (auto const& u : step.upstreams) if (auto ep = ip_to_endpoint(u.address, u.port)) eps.push_back(*ep);
                             if (eps.empty()) continue;
                             dns::QueryMessage fwd = query;
                             fwd.question.name = step.query_name;
@@ -314,8 +310,14 @@ namespace cli {
                                 co_return std::move(*res);
                             }
                             last_nx.emplace(std::move(*res));
+                            last_nx_qname = step.query_name;
                         }
-                        if (last_nx) co_return make_nxdomain_response(query, id);
+                        if (last_nx) {
+                            if (normalize_label(last_nx_qname) != orig_norm) {
+                                if (auto re = reanchor_search_response(*last_nx, last_nx_qname, query, id)) co_return std::move(*re);
+                            } else co_return std::move(*last_nx);
+                            co_return make_nxdomain_response(query, id);
+                        }
                         co_return std::unexpected(last_err);
                     }
                     }
@@ -340,7 +342,7 @@ namespace cli {
                     -> capy::task<std::expected<dns::Response, dns::detail::UdpError>> {
                     using Error = dns::detail::UdpError;
                     if (stop.stop_requested()) co_return std::unexpected(Error::canceled);
-                    auto snap = lookup_vpn_dns(kind, tag, binding.config_generation);
+                    auto snap = lookup_vpn_dns(kind, tag, binding.config_generation, &context, false);
                     if (!snap || snap->servers.empty()) {
                         if (auto* server = resolve_bound_server(context, binding);
                             server && binding.outbound_index && *binding.outbound_index >= 2) {
@@ -349,21 +351,19 @@ namespace cli {
                             if (warm == Error::timeout) co_return std::unexpected(Error::timeout);
                             if (warm == Error::budget_exhausted) co_return std::unexpected(Error::budget_exhausted);
                         }
-                        snap = lookup_vpn_dns(kind, tag, binding.config_generation);
+                        snap = lookup_vpn_dns(kind, tag, binding.config_generation, &context, true);
                     }
                     if (!snap || snap->servers.empty()) co_return std::unexpected(Error::transport);
                     bool const has_search = has_nonempty_search_domains(snap->search_domains);
                     if ((snap->is_default || !has_search) && !accept_default)
                         co_return make_nxdomain_response(query, id);
-                    std::vector<corosio::endpoint> eps;
-                    eps.reserve(snap->servers.size());
-                    for (auto const& s : snap->servers) {
-                        if (auto ep = ip_to_endpoint(s.address, s.port)) eps.push_back(*ep);
-                    }
+                    std::vector<corosio::endpoint> eps; eps.reserve(snap->servers.size());
+                    for (auto const& s : snap->servers) if (auto ep = ip_to_endpoint(s.address, s.port)) eps.push_back(*ep);
                     if (eps.empty()) co_return std::unexpected(Error::transport);
                     auto orig_norm = normalize_label(query.question.name);
                     if (accept_search && !orig_norm.empty() && !orig_norm.contains('.') && has_search) {
                         std::optional<dns::Response> last_nx;
+                        std::string last_nx_qname;
                         Error last_err = Error::transport;
                         for (auto const& sd : snap->search_domains) {
                             auto sd_norm = normalize_label(sd);
@@ -379,8 +379,12 @@ namespace cli {
                             }
                             if (res->rcode != 3) co_return reanchor_search_response(*res, fwd.question.name, query, id);
                             last_nx.emplace(std::move(*res));
+                            last_nx_qname = std::move(fwd.question.name);
                         }
-                        if (last_nx) co_return make_nxdomain_response(query, id);
+                        if (last_nx) {
+                            if (auto re = reanchor_search_response(*last_nx, last_nx_qname, query, id)) co_return std::move(*re);
+                            co_return make_nxdomain_response(query, id);
+                        }
                         co_return std::unexpected(last_err);
                     }
                     if (!accept_default && !domain_matches_search(orig_norm, snap->search_domains))
@@ -391,33 +395,36 @@ namespace cli {
         }
     }
 
+    auto ensure_tailscale_dns_metadata_hook() noexcept -> void {
+        static std::once_flag once;
+        std::call_once(once, []() noexcept { tailscale_outbound::set_dns_metadata_change_hook(&notify_endpoint_dns_metadata_changed); });
+    }
     auto register_vpn_dns_lookup(VpnDnsLookup lookup) -> void {
-        auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu);
-        reg.lookup = [fn = std::move(lookup)](config::DnsServerKind k, std::string_view t, std::uint64_t) mutable { return fn ? fn(k, t) : std::nullopt; };
-        reg.rev_fn = nullptr; reg.custom_hook = true; reg.hook_epoch.fetch_add(1, std::memory_order_release);
+        { auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu);
+          reg.lookup = [fn = std::move(lookup)](config::DnsServerKind k, std::string_view t, std::uint64_t, void const*, bool) mutable { return fn ? fn(k, t) : std::nullopt; };
+          reg.rev_fn = nullptr; reg.custom_hook = true; reg.hook_epoch.fetch_add(1, std::memory_order_release); }
+        notify_endpoint_dns_metadata_changed();
     }
     auto register_vpn_dns_bridge_lookup(VpnDnsGenLookup lookup, VpnDnsRevisionFn rev_fn) -> void {
-        auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu);
-        reg.lookup = std::move(lookup); reg.rev_fn = rev_fn; reg.custom_hook = false; reg.hook_epoch.fetch_add(1, std::memory_order_release);
+        { auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu);
+          reg.lookup = std::move(lookup); reg.rev_fn = rev_fn; reg.custom_hook = false; reg.hook_epoch.fetch_add(1, std::memory_order_release); }
+        notify_endpoint_dns_metadata_changed();
     }
     auto clear_vpn_dns_lookup() noexcept -> void {
-        auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu);
-        reg.lookup = {}; reg.rev_fn = nullptr; reg.custom_hook = false; reg.hook_epoch.fetch_add(1, std::memory_order_release);
+        { auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu);
+          reg.lookup = {}; reg.rev_fn = nullptr; reg.custom_hook = false; reg.hook_epoch.fetch_add(1, std::memory_order_release); }
+        notify_endpoint_dns_metadata_changed();
     }
-    auto lookup_vpn_dns(config::DnsServerKind kind, std::string_view endpoint_tag, std::uint64_t config_generation)
-        -> std::optional<VpnDnsSnapshotData> {
+    auto lookup_vpn_dns(config::DnsServerKind kind, std::string_view endpoint_tag, std::uint64_t config_generation,
+                        void const* executor_id, bool allow_fallback) -> std::optional<VpnDnsSnapshotData> {
         VpnDnsGenLookup fn; { auto& reg = vpn_dns_registry(); std::lock_guard lk(reg.mu); fn = reg.lookup; }
-        return fn ? fn(kind, endpoint_tag, config_generation) : std::nullopt;
+        return fn ? fn(kind, endpoint_tag, config_generation, executor_id, allow_fallback) : std::nullopt;
     }
 
     auto endpoint_dns_metadata_epoch() noexcept -> std::uint64_t {
         auto& reg = vpn_dns_registry();
         VpnDnsRevisionFn rev_fn = nullptr;
-        {
-            std::lock_guard lk(reg.mu);
-            if (reg.custom_hook) return 0;
-            rev_fn = reg.rev_fn;
-        }
+        { std::lock_guard lk(reg.mu); if (reg.custom_hook) return 0; rev_fn = reg.rev_fn; }
         std::uint64_t const h = reg.hook_epoch.load(std::memory_order_acquire);
         std::uint64_t const v = rev_fn ? rev_fn() : 0u;
         std::uint64_t const t = tailscale_outbound::dns_metadata_epoch();
@@ -444,7 +451,7 @@ namespace cli {
                 pa.size = srv.upstream->ipv6 ? 16 : 4;
                 addrs.push_back({name_idx, pa});
             } else if (srv.kind == config::DnsServerKind::tailscale) {
-                auto meta = tailscale_outbound::dns_metadata(srv.endpoint_tag);
+                auto meta = tailscale_outbound::dns_metadata(srv.endpoint_tag, config_generation);
                 for (auto const& ip_text : meta.server_addresses) {
                     std::string_view host = ip_text;
                     if (auto hp = platform::split_host_port(ip_text, false)) host = hp->host;

@@ -20,6 +20,15 @@ namespace cli {
             ~SecretKey() { utility::secure_zero(bytes.data(),bytes.size()); }
         };
 
+        struct OutboundsGenRegistry { std::mutex mu; std::vector<std::pair<std::weak_ptr<relay::SharedOutbounds const>, std::uint64_t>> entries; };
+        auto outbounds_gen_registry() noexcept -> OutboundsGenRegistry& { static OutboundsGenRegistry reg; return reg; }
+        auto record_outbounds_generation(relay::SharedOutboundsHandle const& handle, std::uint64_t gen) noexcept -> void {
+            if (!handle || gen == 0) return;
+            try { auto& reg = outbounds_gen_registry(); std::lock_guard lk(reg.mu);
+                  std::erase_if(reg.entries, [](auto const& e) { return e.first.expired(); });
+                  reg.entries.emplace_back(handle, gen); } catch (...) {}
+        }
+
         auto configure_server_base(relay::Server& server, config::Config const& config,
             std::span<DnsProtection const> protection, std::uint64_t config_generation) -> std::expected<void, std::string> {
             cli::ensure_vpn_dns_bridge_registered();
@@ -82,37 +91,28 @@ namespace cli {
             routing.servers.push_back(std::move(entry));
         }
         if (!dynamic_dns->servers.empty()) {
-            struct DynamicDnsCache {
-                std::mutex mu;
-                std::atomic<std::uint64_t> epoch{0};
+            cli::ensure_vpn_dns_bridge_registered(); cli::ensure_tailscale_dns_metadata_hook();
+            struct DynamicDnsPublisher {
+                config::DnsRouting dcfg; std::uint64_t config_generation = 0; std::mutex mu;
                 utility::atomic_shared_ptr<relay::ActiveDnsContextSnapshot const> snapshot{};
-            };
-            auto cache = std::make_shared<DynamicDnsCache>();
-            routing.active_dns_context = [dcfg = std::move(dynamic_dns), cache = std::move(cache), config_generation]()
-                -> std::shared_ptr<relay::ActiveDnsContextSnapshot const> {
-                auto const cur_epoch = cli::endpoint_dns_metadata_epoch();
-                if (cur_epoch != 0 && cache->epoch.load(std::memory_order_acquire) == cur_epoch)
-                    return cache->snapshot.load(std::memory_order_acquire);
-                auto build = [&]() -> std::shared_ptr<relay::ActiveDnsContextSnapshot const> {
-                    auto collected = cli::collect_active_dns_context(*dcfg, config_generation);
-                    if (collected.server_addresses.empty() && collected.search_domains.empty()) return {};
+                cli::EndpointDnsMetadataSubscription sub{};
+                auto build() const -> std::shared_ptr<relay::ActiveDnsContextSnapshot const> {
+                    auto c = cli::collect_active_dns_context(dcfg, config_generation);
+                    if (c.server_addresses.empty() && c.search_domains.empty()) return {};
                     auto snap = std::make_shared<relay::ActiveDnsContextSnapshot>();
-                    snap->server_addresses.reserve(collected.server_addresses.size());
-                    for (auto const& a : collected.server_addresses)
-                        snap->server_addresses.push_back({std::string(a.server), a.address});
-                    snap->search_domains.reserve(collected.search_domains.size());
-                    for (auto const& d : collected.search_domains)
-                        snap->search_domains.push_back({std::string(d.server), std::string(d.domain)});
+                    snap->server_addresses.reserve(c.server_addresses.size());
+                    for (auto const& a : c.server_addresses) snap->server_addresses.push_back({std::string(a.server), a.address});
+                    snap->search_domains.reserve(c.search_domains.size());
+                    for (auto const& d : c.search_domains) snap->search_domains.push_back({std::string(d.server), std::string(d.domain)});
                     return snap;
-                };
-                if (cur_epoch == 0) return build();
-                std::lock_guard lk(cache->mu);
-                if (cache->epoch.load(std::memory_order_acquire) == cur_epoch)
-                    return cache->snapshot.load(std::memory_order_acquire);
-                auto next = build();
-                cache->snapshot.store(next, std::memory_order_release);
-                cache->epoch.store(cur_epoch, std::memory_order_release);
-                return next;
+                }
+                auto refresh() noexcept -> void { try { std::lock_guard lk(mu); snapshot.store(build(), std::memory_order_release); } catch (...) {} }
+            };
+            auto pub = std::make_shared<DynamicDnsPublisher>();
+            pub->dcfg = std::move(*dynamic_dns); pub->config_generation = config_generation; pub->refresh();
+            pub->sub = cli::subscribe_endpoint_dns_metadata([w = std::weak_ptr<DynamicDnsPublisher>(pub)]() noexcept { if (auto p = w.lock()) p->refresh(); });
+            routing.active_dns_context = [pub = std::move(pub)]() -> std::shared_ptr<relay::ActiveDnsContextSnapshot const> {
+                return cli::endpoint_dns_metadata_epoch() == 0 ? pub->build() : pub->snapshot.load(std::memory_order_acquire);
             };
         }
         for (auto const& rule : cfg.rules) routing.rules.push_back(rule);
@@ -246,7 +246,7 @@ namespace cli {
                 break;
             case config::EndpointKind::tailscale:
                 if (auto r = cli::tailscale_outbound::prepare_one(server, std::get<config::TailscaleEndpoint>(ep.config), ep.name,
-                        config.dns ? &*config.dns : nullptr); !r)
+                        config.dns ? &*config.dns : nullptr, config_generation); !r)
                     return std::unexpected("Tailscale endpoint configuration: " + r.error());
                 break;
             case config::EndpointKind::openvpn_client:
@@ -327,7 +327,20 @@ namespace cli {
             if (auto added = (*builder)->add_tor(*tor_service); !added)
                 return std::unexpected("tor outbound registration failed: " + added.error());
         }
-        return (*builder)->share_outbounds();
+        auto shared = (*builder)->share_outbounds();
+        record_outbounds_generation(shared, config_generation);
+        return shared;
+    }
+
+    auto outbounds_config_generation(relay::SharedOutboundsHandle const& handle) noexcept -> std::uint64_t {
+        if (!handle) return 0;
+        auto& reg = outbounds_gen_registry(); std::lock_guard lk(reg.mu);
+        std::uint64_t found = 0;
+        std::erase_if(reg.entries, [&](auto const& e) {
+            auto sp = e.first.lock(); if (!sp) return true;
+            if (sp.get() == handle.get()) found = e.second; return false;
+        });
+        return found;
     }
 
     auto configure_outbounds(relay::Server& server, config::Config const& config,

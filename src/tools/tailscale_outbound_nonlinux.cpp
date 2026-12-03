@@ -6,18 +6,19 @@ import functional;
 import relay;
 
 namespace cli::tailscale_outbound {
-    auto prepare_one(relay::Server&, config::TailscaleEndpoint const&, std::string_view, config::DnsRouting const*)
+    auto prepare_one(relay::Server&, config::TailscaleEndpoint const&, std::string_view, config::DnsRouting const*, std::uint64_t)
         -> std::expected<void, std::string> {
         return std::unexpected("Tailscale endpoint is unavailable on this platform");
     }
 
-    auto resolve_dns_query(std::string_view, std::string_view, std::uint16_t, bool, bool) -> DnsQueryPlan {
+    auto resolve_dns_query(std::string_view, std::string_view, std::uint16_t, bool, bool, std::uint64_t) -> DnsQueryPlan {
         return DnsQueryPlan{.action = DnsAction::not_ready};
     }
 
-    auto dns_metadata(std::string_view) -> DnsMetadata { return {}; }
-    auto all_dns_metadata() -> DnsMetadata { return {}; }
+    auto dns_metadata(std::string_view, std::uint64_t) -> DnsMetadata { return {}; }
+    auto all_dns_metadata(std::uint64_t) -> DnsMetadata { return {}; }
     auto dns_metadata_epoch() noexcept -> std::uint64_t { return 1; }
+    auto set_dns_metadata_change_hook(void(*)() noexcept) noexcept -> void {}
     auto endpoint_status(std::string_view) noexcept -> EndpointStatus { return {}; }
     auto endpoint_generation(std::string_view) noexcept -> std::uint64_t { return 0; }
 
@@ -41,6 +42,14 @@ namespace cli::tailscale_outbound {
         return std::unexpected("Tailscale endpoint is unavailable on this platform");
     }
     auto cert_store_for_generation(std::string_view, std::uint64_t, std::string_view, CertPem)
+        -> std::expected<void, std::string> {
+        return std::unexpected("Tailscale endpoint is unavailable on this platform");
+    }
+    auto cert_store_for_generation(std::string_view, std::uint64_t, std::string_view, CertPem, CertCommitFn)
+        -> std::expected<void, std::string> {
+        return std::unexpected("Tailscale endpoint is unavailable on this platform");
+    }
+    auto cert_commit_cached_for_generation(std::string_view, std::uint64_t, std::string_view, std::int64_t, CertCommitFn)
         -> std::expected<void, std::string> {
         return std::unexpected("Tailscale endpoint is unavailable on this platform");
     }

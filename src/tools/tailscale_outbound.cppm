@@ -8,7 +8,8 @@ import utility;
 
 export namespace cli::tailscale_outbound {
     auto prepare_one(relay::Server&, config::TailscaleEndpoint const&, std::string_view tag,
-                     config::DnsRouting const* dns = nullptr) -> std::expected<void, std::string>;
+                     config::DnsRouting const* dns = nullptr, std::uint64_t config_generation = 0)
+        -> std::expected<void, std::string>;
 
     enum class DnsAction : std::uint8_t { not_ready, answer_local, nxdomain, forward, no_default_resolvers };
 
@@ -86,11 +87,13 @@ export namespace cli::tailscale_outbound {
     };
 
     [[nodiscard]] auto resolve_dns_query(std::string_view endpoint_tag, std::string_view qname, std::uint16_t qtype,
-                                         bool accept_default_resolvers, bool accept_search_domain) -> DnsQueryPlan;
+                                         bool accept_default_resolvers, bool accept_search_domain,
+                                         std::uint64_t config_generation = 0) -> DnsQueryPlan;
 
-    [[nodiscard]] auto dns_metadata(std::string_view endpoint_tag) -> DnsMetadata;
-    [[nodiscard]] auto all_dns_metadata() -> DnsMetadata;
+    [[nodiscard]] auto dns_metadata(std::string_view endpoint_tag, std::uint64_t config_generation = 0) -> DnsMetadata;
+    [[nodiscard]] auto all_dns_metadata(std::uint64_t config_generation = 0) -> DnsMetadata;
     [[nodiscard]] auto dns_metadata_epoch() noexcept -> std::uint64_t;
+    auto set_dns_metadata_change_hook(void(*fn)() noexcept) noexcept -> void;
 
     struct EndpointStatus {
         bool registered = false;
@@ -127,10 +130,19 @@ export namespace cli::tailscale_outbound {
     [[nodiscard]] auto cert_domains(std::string_view endpoint_tag) -> std::vector<std::string>;
     [[nodiscard]] auto cert_get(std::string_view endpoint_tag, std::string_view sni,
                                 std::int64_t now_epoch, std::int64_t min_validity_s = 0) -> std::optional<CertPem>;
+    using CertCommitFn = functional::function_ref<std::expected<void, std::string>(std::string_view state_dir)>;
+
     [[nodiscard]] auto cert_store(std::string_view endpoint_tag, std::string_view domain, CertPem cert)
         -> std::expected<void, std::string>;
     [[nodiscard]] auto cert_store_for_generation(std::string_view endpoint_tag, std::uint64_t expected_generation,
                                                  std::string_view domain, CertPem cert)
+        -> std::expected<void, std::string>;
+    [[nodiscard]] auto cert_store_for_generation(std::string_view endpoint_tag, std::uint64_t expected_generation,
+                                                 std::string_view domain, CertPem cert, CertCommitFn on_authorized)
+        -> std::expected<void, std::string>;
+    [[nodiscard]] auto cert_commit_cached_for_generation(std::string_view endpoint_tag, std::uint64_t expected_generation,
+                                                         std::string_view domain, std::int64_t now_epoch,
+                                                         CertCommitFn on_authorized)
         -> std::expected<void, std::string>;
     auto cert_set_dns_txt(std::string_view endpoint_tag, std::string_view domain, std::string_view txt_value,
                           std::chrono::steady_clock::time_point deadline,

@@ -26,6 +26,7 @@ import state.dns_cache;
 import state.serde;
 import cli.dns_cache_unified;
 import cli.dns_live_query;
+import cli.vpn_dns_bridge;
 
 namespace cli {
 #ifdef NEXUS_ENABLE_FAKEIP
@@ -39,8 +40,7 @@ namespace cli {
             relay::set_dns_exchange_failure_hook(this, [&logs = logs_](
                 std::string_view qname, std::uint16_t qtype, std::size_t server, dns::detail::ResolveError error) {
                 logs.emit(logging::Level::warn, logging::Domain::dns, 122, {},
-                    "DNS exchange failed: server=#{} qname={} qtype={} error={}",
-                    server, logs.private_text(qname), qtype, dns::describe_resolve_error(error));
+                    "DNS exchange failed: server=#{} qname={} qtype={} error={}", server, logs.private_text(qname), qtype, dns::describe_resolve_error(error));
             });
         }
 
@@ -61,10 +61,21 @@ namespace cli {
             dns::MessageUpstreamSnapshot resolver{};
             std::vector<EndpointDnsBindingKey> endpoint_bindings;
             std::uint64_t config_generation=0;
+            mutable std::mutex dns_ctx_mu;
+            utility::atomic_shared_ptr<dns::MessageActiveDnsContext const> published_dns_ctx{};
+            EndpointDnsMetadataSubscription dns_ctx_sub{};
 
             Program(config::DnsRouting const& config,dns::MessageRuleSource source)
                 :routing(config),cache(std::make_shared<dns::MessageCache>(std::chrono::seconds(config.optimistic_cache_seconds))),
                  rules(std::move(source)) {}
+            auto build_dns_ctx() const -> std::shared_ptr<dns::MessageActiveDnsContext const> {
+                auto ctx = collect_active_dns_context(routing, config_generation);
+                if (ctx.server_addresses.empty() && ctx.search_domains.empty()) return {};
+                auto o = std::make_shared<dns::MessageActiveDnsContext>();
+                o->owned_strings = std::move(ctx.owned_strings); o->server_addresses = std::move(ctx.server_addresses);
+                o->search_domains = std::move(ctx.search_domains); return o;
+            }
+            auto refresh_dns_ctx() noexcept -> void { try { std::lock_guard lk(dns_ctx_mu); published_dns_ctx.store(build_dns_ctx(), std::memory_order_release); } catch (...) {} }
 
 #ifdef NEXUS_ENABLE_FAKEIP
             auto initialize_fakeip(config::DnsFakeIp const& spec) -> std::expected<void,std::string> {
@@ -106,9 +117,6 @@ namespace cli {
             }
         };
         mutable std::shared_ptr<ResolverView const> resolver_view_;
-        mutable std::shared_ptr<Program const> cached_ctx_program_;
-        mutable std::uint64_t cached_ctx_epoch_=0;
-        mutable std::shared_ptr<dns::MessageActiveDnsContext const> cached_ctx_;
         std::optional<corosio::io_context> context_;
         std::unique_ptr<relay::Server> routes_;
         dns::TlsQueryMaintenance dns_tls_maintenance_;
@@ -143,7 +151,7 @@ namespace cli {
                 polling_=true;
                 lock.unlock();
                 try {
-                    (void)io.run_one_until(next_maintenance);
+                    ScopedVpnDnsExecutorContext exec_scope(&io); (void)io.run_one_until(next_maintenance);
                     auto now=std::chrono::steady_clock::now();
                     if (auto rl = reclaim_requested_.exchange(0, std::memory_order_acq_rel)) {
                         dns::reap_idle_tls_queries(io, std::chrono::steady_clock::time_point::max());
@@ -202,21 +210,8 @@ namespace cli {
                     if (!restored) logs_.emit(logging::Level::warn,logging::Domain::dns,120,{},"DNS message cache restore failed: {}",logs_.private_text(restored.error()));
                 }
             }
-            if (snapshot.rules && policy::dns_context_requirements(*snapshot.rules).dns_context) {
-                auto const epoch = endpoint_dns_metadata_epoch();
-                if (epoch == 0 || cached_ctx_program_ != program || cached_ctx_epoch_ != epoch) {
-                    auto ctx = collect_active_dns_context(program->routing, program->config_generation);
-                    std::shared_ptr<dns::MessageActiveDnsContext> owned;
-                    if (!ctx.server_addresses.empty() || !ctx.search_domains.empty()) {
-                        owned = std::make_shared<dns::MessageActiveDnsContext>();
-                        owned->owned_strings = std::move(ctx.owned_strings);
-                        owned->server_addresses = std::move(ctx.server_addresses);
-                        owned->search_domains = std::move(ctx.search_domains);
-                    }
-                    if (epoch != 0) { cached_ctx_program_ = program; cached_ctx_epoch_ = epoch; cached_ctx_ = owned; }
-                    snapshot.dns_context = std::move(owned);
-                } else snapshot.dns_context = cached_ctx_;
-            }
+            if (snapshot.rules && policy::dns_context_requirements(*snapshot.rules).dns_context)
+                snapshot.dns_context = endpoint_dns_metadata_epoch() == 0 ? program->build_dns_ctx() : program->published_dns_ctx.load(std::memory_order_acquire);
             return snapshot;
         }
 
@@ -241,6 +236,8 @@ namespace cli {
             program->proxy_routes=uses_proxy_dns(config.dns);
             program->endpoint_bindings=collect_endpoint_dns_bindings(config);
             program->config_generation=config_generation;
+            ensure_vpn_dns_bridge_registered(); ensure_tailscale_dns_metadata_hook(); program->refresh_dns_ctx();
+            program->dns_ctx_sub=subscribe_endpoint_dns_metadata([w=std::weak_ptr<Program>(program)]() noexcept { if (auto p=w.lock()) p->refresh_dns_ctx(); });
             if (previous && previous->tcp_ && previous->program_ &&
                 endpoint(*previous->program_->routing.listen)==endpoint(*routing.listen)) {
                 auto const& running=*previous->program_;
@@ -349,7 +346,6 @@ namespace cli {
                     program_->cache->stop_refreshes();
                 }
                 resolver_view_.reset();
-                cached_ctx_program_.reset(); cached_ctx_.reset(); cached_ctx_epoch_=0;
                 program_=std::move(candidate.program_);
             });
         }
@@ -466,7 +462,7 @@ namespace cli {
             if (program_ && program_->fakeip) program_->fakeip->stop_store();
 #endif
             tcp_.reset(); udp_.reset(); routes_.reset(); context_.reset(); resolver_view_.reset();
-            cached_ctx_program_.reset(); cached_ctx_.reset(); cached_ctx_epoch_=0; program_.reset();
+            program_.reset();
             stopping_=false; draining_=false; drained_.store(false,std::memory_order_relaxed); healthy_.store(true,std::memory_order_relaxed);
         }
     };

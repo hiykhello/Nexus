@@ -70,13 +70,21 @@ namespace cli {
                 cert.not_before_epoch = bundle.not_before_epoch;
                 cert.not_after_epoch = bundle.not_after_epoch;
                 cert.domains = bundle.domains.empty() ? std::vector<std::string>{std::string(domain)} : bundle.domains;
-                if (auto stored = tailscale_outbound::cert_store_for_generation(endpoint_tag, expected_generation, domain, std::move(cert)); !stored)
+                std::uint64_t published_gen = 0;
+                std::string authorized_state_dir;
+                auto commit_tls = [&](std::string_view state_dir) -> std::expected<void, std::string> {
+                    auto gen = cert_provider_detail::update_credential_pem(credential, bundle.cert_pem, bundle.key_pem);
+                    if (!gen) return std::unexpected(gen.error());
+                    published_gen = *gen;
+                    authorized_state_dir.assign(state_dir);
+                    return {};
+                };
+                if (auto stored = tailscale_outbound::cert_store_for_generation(
+                        endpoint_tag, expected_generation, domain, std::move(cert), commit_tls); !stored)
                     return std::unexpected(stored.error());
-                auto gen = cert_provider_detail::update_credential_pem(credential, bundle.cert_pem, bundle.key_pem);
-                if (!gen) return std::unexpected(gen.error());
-                if (persist_disk) {
-                    if (auto dir = cert_cache_dir_for(endpoint_tag, domain); !dir.empty())
-                        (void)cert_provider_detail::save_persisted_cert_bundle(dir, bundle);
+                if (persist_disk && !authorized_state_dir.empty() && !domain.empty()) {
+                    auto dir = (std::filesystem::path(authorized_state_dir) / "certs" / sanitize_domain_dir(domain)).string();
+                    (void)cert_provider_detail::save_persisted_cert_bundle(dir, bundle);
                 }
                 {
                     std::lock_guard lk(mu);
@@ -86,9 +94,9 @@ namespace cli {
                 if (logs) {
                     logs->emit(logging::Level::info, logging::Domain::core, 102, {},
                         "Tailscale certificate-provider '{}' updated for '{}' from endpoint '{}' (generation={})",
-                        name, domain, endpoint_tag, *gen);
+                        name, domain, endpoint_tag, published_gen);
                 }
-                return *gen;
+                return published_gen;
             }
 
             auto sync_now(std::string_view sni, logging::Runtime* logs) -> std::expected<bool, std::string> {
@@ -129,8 +137,16 @@ namespace cli {
                         return false;
                     }
                 }
-                auto gen = cert_provider_detail::update_credential_pem(credential, found->cert_pem, found->key_pem);
-                if (!gen) return std::unexpected(gen.error());
+                std::uint64_t published_gen = 0;
+                auto commit_tls = [&](std::string_view) -> std::expected<void, std::string> {
+                    auto gen = cert_provider_detail::update_credential_pem(credential, found->cert_pem, found->key_pem);
+                    if (!gen) return std::unexpected(gen.error());
+                    published_gen = *gen;
+                    return {};
+                };
+                if (auto committed = tailscale_outbound::cert_commit_cached_for_generation(
+                        endpoint_tag, expected_gen, matched_domain, now_epoch, commit_tls); !committed)
+                    return std::unexpected(committed.error());
                 {
                     std::lock_guard lk(mu);
                     last_cert_hash = h;
@@ -139,7 +155,7 @@ namespace cli {
                 if (logs) {
                     logs->emit(logging::Level::info, logging::Domain::core, 102, {},
                         "Tailscale certificate-provider '{}' updated from endpoint '{}' (generation={})",
-                        name, endpoint_tag, *gen);
+                        name, endpoint_tag, published_gen);
                 }
                 return true;
             }

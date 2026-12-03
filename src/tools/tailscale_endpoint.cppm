@@ -51,6 +51,7 @@ export namespace cli::tailscale_endpoint {
         std::vector<RelayConfig> relay_candidates;
         std::optional<BootstrapDnsServer> bootstrap_server;
         std::shared_ptr<BootstrapLookupFn> bootstrap_dns;
+        std::uint64_t config_generation = 0;
     };
 
     auto run(Config const& config, bool check, bool resolve) -> int;

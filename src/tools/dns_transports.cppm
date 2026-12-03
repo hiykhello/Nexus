@@ -162,6 +162,56 @@ export namespace cli {
         return result;
     }
 
+    namespace dns_transport_snapshot_detail {
+        struct Meta {
+            std::weak_ptr<relay::SharedOutbounds const> outbounds{};
+            bool has_outbounds = false;
+            std::uint64_t config_generation = 0;
+            std::vector<EndpointDnsBindingKey> bindings{};
+        };
+        struct Registry {
+            std::mutex mu;
+            std::unordered_map<dns::detail::TransportSnapshot const*, Meta> entries;
+        };
+        inline auto registry() -> Registry& {
+            static Registry r;
+            return r;
+        }
+        struct OwnedSnapshot {
+            dns::detail::TransportSnapshot snapshot;
+            OwnedSnapshot(std::uint64_t gen, std::vector<std::optional<std::size_t>> obs, Meta meta)
+                : snapshot{gen, std::move(obs), {}} {
+                auto& r = registry();
+                std::lock_guard lk(r.mu);
+                r.entries[&snapshot] = std::move(meta);
+            }
+            ~OwnedSnapshot() {
+                try {
+                    auto& r = registry();
+                    std::lock_guard lk(r.mu);
+                    r.entries.erase(&snapshot);
+                } catch (...) {}
+            }
+        };
+        inline auto matches(dns::detail::TransportSnapshot const* ptr,
+                            relay::SharedOutboundsHandle const& shared_outbounds,
+                            std::uint64_t config_generation,
+                            std::vector<EndpointDnsBindingKey> const& bindings) noexcept -> bool {
+            if (!ptr) return false;
+            auto& r = registry();
+            std::lock_guard lk(r.mu);
+            auto it = r.entries.find(ptr);
+            if (it == r.entries.end()) return false;
+            auto const& meta = it->second;
+            if (meta.has_outbounds != static_cast<bool>(shared_outbounds)) return false;
+            if (meta.has_outbounds) {
+                auto prev_ob = meta.outbounds.lock();
+                if (!prev_ob || prev_ob.get() != shared_outbounds.get()) return false;
+            }
+            return meta.config_generation == config_generation && meta.bindings == bindings;
+        }
+    }
+
     [[nodiscard]] auto prepare_dns_transport_snapshot(config::Config const& config,std::uint64_t generation,
         std::shared_ptr<dns::detail::TransportSnapshot const> const& running,bool rebuild,
         relay::SharedOutboundsHandle shared_outbounds={},std::uint64_t config_generation=0)
@@ -171,14 +221,25 @@ export namespace cli {
         outbounds.reserve(config.dns->servers.size());
         for (auto const& server:config.dns->servers)
             outbounds.push_back(server.upstream ? server.upstream->detour_index : std::nullopt);
-        if (!rebuild && running && running->outbounds==outbounds) return running;
+        auto bindings = collect_endpoint_dns_bindings(config);
+        if (!rebuild && running && running->outbounds==outbounds &&
+            dns_transport_snapshot_detail::matches(running.get(), shared_outbounds, config_generation, bindings))
+            return running;
         if (generation>=dns::detail::TransportSnapshot::generation_limit)
             return std::unexpected("DNS transport generation exhausted");
 
-        auto snapshot=std::make_shared<dns::detail::TransportSnapshot>(generation,std::move(outbounds));
+        dns_transport_snapshot_detail::Meta meta{
+            .outbounds = shared_outbounds,
+            .has_outbounds = static_cast<bool>(shared_outbounds),
+            .config_generation = config_generation,
+            .bindings = std::move(bindings),
+        };
+        auto owned = std::make_shared<dns_transport_snapshot_detail::OwnedSnapshot>(
+            generation, std::move(outbounds), std::move(meta));
+        auto snapshot = std::shared_ptr<dns::detail::TransportSnapshot>(owned, &owned->snapshot);
         auto prepared=prepare_dns_transports(config,snapshot,std::move(shared_outbounds),config_generation);
         if (!prepared) return std::unexpected(std::move(prepared.error()));
-        snapshot->queries=std::move(*prepared);
+        owned->snapshot.queries=std::move(*prepared);
         return snapshot;
     }
 }
