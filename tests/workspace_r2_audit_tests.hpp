@@ -37,7 +37,7 @@ namespace {
               "url": "https://rules.example.test/corp.srs", "http_client": "corp-hc"
             }],
             "rules": [
-              {"domain_suffix": ["a.test", "b.test"], "domain_keyword": ["foo", "bar"], "outbound": "direct"},
+              {"type": "logical", "mode": "and", "rules": [{"domain_suffix": ["a.test", "b.test"]}, {"domain_keyword": ["foo", "bar"]}], "outbound": "direct"},
               {"rule_set": ["rs-corp"], "outbound": "tr1"}
             ],
             "final": "tr1"

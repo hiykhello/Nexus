@@ -10,36 +10,22 @@ export namespace provider {
 
     struct WorkspaceTls {
         bool enabled = true;
-        std::string sni;
-        std::string fingerprint;
-        std::string key_exchange;
-        std::string ca_pem;
+        std::string sni, fingerprint, key_exchange, ca_pem;
         std::vector<std::string> cert_sha256;
-        std::string reality_public_key;
-        std::string reality_short_id;
-        std::string ech_mode;
-        std::string ech_config;
-        bool fragment = false;
-        bool record_fragment = false;
-        std::string ech_query_server_name;
+        std::string reality_public_key, reality_short_id;
+        std::string ech_mode, ech_config, ech_query_server_name;
+        bool fragment = false, record_fragment = false;
         std::vector<std::string> alpn;
-        std::string client_cert_pem;
-        std::string client_key_pem;
+        std::string client_cert_pem, client_key_pem;
     };
 
     struct WorkspaceTransport {
-        std::string type;
-        std::string host;
-        std::string path;
-        std::string service_name;
-        std::string authority;
-        std::string xhttp_mode;
-        std::string xhttp_protocol;
+        std::string type, host, path, service_name, authority;
+        std::string xhttp_mode, xhttp_protocol;
         std::map<std::string, std::string> headers;
         std::uint32_t max_early_data = 0;
         std::string early_data_header_name;
-        std::uint32_t grpc_idle_timeout_ms = 0;
-        std::uint32_t grpc_ping_timeout_ms = 0;
+        std::uint32_t grpc_idle_timeout_ms = 0, grpc_ping_timeout_ms = 0;
         bool grpc_permit_without_stream = false;
     };
 
@@ -216,10 +202,22 @@ export namespace provider {
     };
 
     // 4. Routing schemes (orthogonal to Core Rule | Global | Direct mode).
+    struct WorkspaceRulePredicateAtom {
+        std::string kind, value;
+        auto operator==(WorkspaceRulePredicateAtom const&) const -> bool = default;
+    };
+
     struct WorkspaceRulePredicateGroup {
         std::string kind;
         std::vector<std::string> values;
+        std::vector<WorkspaceRulePredicateAtom> atoms;
         auto operator==(WorkspaceRulePredicateGroup const&) const -> bool = default;
+    };
+
+    struct WorkspaceRuleBranch {
+        bool invert = false;
+        std::vector<WorkspaceRulePredicateGroup> predicate_groups;
+        auto operator==(WorkspaceRuleBranch const&) const -> bool = default;
     };
 
     struct WorkspaceRoutingRule {
@@ -241,6 +239,7 @@ export namespace provider {
         std::vector<std::string> desktop_process;
         std::vector<std::string> android_packages;
         std::vector<WorkspaceRulePredicateGroup> predicate_groups;
+        std::vector<WorkspaceRuleBranch> or_branches;
         bool tls_fragment = false;
     };
 

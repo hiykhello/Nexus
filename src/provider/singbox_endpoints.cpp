@@ -15,38 +15,16 @@ namespace provider::detail {
             return (iv && *iv > 0 && *iv <= 65535) ? std::optional(static_cast<std::uint16_t>(*iv)) : std::nullopt;
         }
 
-        auto sb_join_str_or_array(JsonVal const* val, char sep = '\n') -> std::string {
-            if (!val) return {};
-            if (val->kind == JsonVal::Kind::str_v) return val->sval;
-            if (val->kind == JsonVal::Kind::arr_v) {
-                std::string out;
-                for (auto const& item : val->arr) {
-                    auto s = item.as_str();
-                    if (s.empty()) continue;
-                    if (!out.empty()) out.push_back(sep);
-                    out.append(s);
-                }
-                return out;
-            }
-            return {};
-        }
-
-        auto sb_append_pin_list(JsonVal const* val, std::vector<std::string>& out, std::string_view field)
-            -> std::expected<void, std::string> {
-            if (!val || val->kind == JsonVal::Kind::null_v) return {};
-            if (val->kind == JsonVal::Kind::str_v) {
-                if (!val->sval.empty()) out.push_back(val->sval);
-                return {};
-            }
-            if (val->kind == JsonVal::Kind::arr_v) {
-                for (auto const& item : val->arr) {
-                    if (item.kind != JsonVal::Kind::str_v || item.sval.empty())
-                        return std::unexpected("invalid " + std::string(field) + " entry");
-                    out.push_back(item.sval);
-                }
-                return {};
-            }
-            return std::unexpected("invalid " + std::string(field) + " type");
+        auto sb_domain_resolver_exact(JsonVal const& ob,
+                                      std::unordered_map<std::string, std::string> const& dns_raw_to_tag) -> std::string {
+            auto const* dr = ob.get("domain_resolver");
+            if (!dr || dr->kind == JsonVal::Kind::null_v) return {};
+            std::string raw;
+            if (dr->kind == JsonVal::Kind::str_v) raw = dr->sval;
+            else if (dr->kind == JsonVal::Kind::obj_v) raw = sb_get_str(*dr, "server");
+            if (raw.empty()) return {};
+            if (auto it = dns_raw_to_tag.find(raw); it != dns_raw_to_tag.end()) return it->second;
+            return sanitize_tag(raw, {});
         }
 
         auto sb_domain_resolver(JsonVal const& ob) -> std::string {
@@ -57,15 +35,13 @@ namespace provider::detail {
             return {};
         }
 
-        auto sb_is_direct_alias(std::string_view raw, std::set<std::string> const& direct_aliases) -> bool {
-            return lower_ascii(raw) == "direct" || direct_aliases.contains(std::string(raw));
-        }
-
-        auto sb_sanitize_detour(std::string_view raw, std::set<std::string> const& direct_aliases) -> std::string {
-            if (raw.empty()) return {};
-            if (sb_is_direct_alias(raw, direct_aliases)) return "direct";
-            auto clean = clean_display_name(raw);
-            return clean.empty() ? std::string{} : sanitize_tag(clean, {});
+        auto sb_assigned_tag(JsonVal const& ob, std::string_view fallback,
+                             SingboxTargetRegistry const& targets) -> std::string {
+            if (auto const* tv = ob.get("tag"); tv && tv->kind == JsonVal::Kind::str_v && !tv->sval.empty()) {
+                if (auto it = targets.raw_to_kdl_tag.find(tv->sval); it != targets.raw_to_kdl_tag.end())
+                    return it->second;
+            }
+            return sanitize_tag(clean_display_name(sb_get_str(ob, "tag")), fallback);
         }
 
         auto parse_l3_idle_timeout_s(JsonVal const& v) -> std::expected<std::uint32_t, std::string> {
@@ -92,6 +68,40 @@ namespace provider::detail {
             }
             return std::unexpected("invalid endpoint idle_timeout_s type");
         }
+    }
+
+    auto sb_join_str_or_array(JsonVal const* val, char sep) -> std::string {
+        if (!val) return {};
+        if (val->kind == JsonVal::Kind::str_v) return val->sval;
+        if (val->kind == JsonVal::Kind::arr_v) {
+            std::string out;
+            for (auto const& item : val->arr) {
+                auto s = item.as_str();
+                if (s.empty()) continue;
+                if (!out.empty()) out.push_back(sep);
+                out.append(s);
+            }
+            return out;
+        }
+        return {};
+    }
+
+    auto sb_append_pin_list(JsonVal const* val, std::vector<std::string>& out, std::string_view field)
+        -> std::expected<void, std::string> {
+        if (!val || val->kind == JsonVal::Kind::null_v) return {};
+        if (val->kind == JsonVal::Kind::str_v) {
+            if (!val->sval.empty()) out.push_back(val->sval);
+            return {};
+        }
+        if (val->kind == JsonVal::Kind::arr_v) {
+            for (auto const& item : val->arr) {
+                if (item.kind != JsonVal::Kind::str_v || item.sval.empty())
+                    return std::unexpected("invalid " + std::string(field) + " entry");
+                out.push_back(item.sval);
+            }
+            return {};
+        }
+        return std::unexpected("invalid " + std::string(field) + " type");
     }
 
     auto parse_singbox_tls_block(JsonVal const& ob, ParsedProxy& p) -> std::expected<void, std::string> {
@@ -137,7 +147,7 @@ namespace provider::detail {
         return {};
     }
 
-    auto parse_singbox_endpoint(JsonVal const& ep, std::set<std::string> const& direct_aliases)
+    auto parse_singbox_endpoint(JsonVal const& ep, SingboxTargetRegistry const& targets)
         -> std::expected<ParsedProxy, std::string> {
         auto type = lower_ascii(sb_get_str(ep, "type"));
         auto tag_raw = clean_display_name(sb_get_str(ep, "tag"));
@@ -161,13 +171,10 @@ namespace provider::detail {
             p.l3_idle_timeout_s = *secs;
         }
         if (auto* dt = ep.get("detour"); dt && dt->kind == JsonVal::Kind::str_v && !dt->sval.empty()) {
-            if (sb_is_direct_alias(dt->sval, direct_aliases)) {
-                p.detour_raw = "direct";
-                p.detour.clear();
-            } else {
-                p.detour_raw = clean_display_name(dt->sval);
-                p.detour = sanitize_tag(p.detour_raw, {});
-            }
+            auto res = resolve_sb_target(dt->sval, targets);
+            p.detour_is_direct = res.is_direct;
+            p.detour_raw = std::move(res.raw_name);
+            p.detour = res.is_direct ? std::string{} : std::move(res.kdl_tag);
         }
         p.domain_resolver = sb_domain_resolver(ep);
 
@@ -217,7 +224,7 @@ namespace provider::detail {
             }
             if (auto* mtu = ep.get("mtu"); mtu && mtu->as_int() && *mtu->as_int() >= 68 && *mtu->as_int() <= 1500)
                 p.wg_mtu = static_cast<std::uint16_t>(*mtu->as_int());
-            p.tag = sanitize_tag(tag_raw, "wg-" + p.host);
+            p.tag = sb_assigned_tag(ep, "wg-" + p.host, targets);
             p.display_name = tag_raw.empty() ? p.tag : tag_raw;
             if (p.host.empty() || !p.port || p.wg_private_key.empty() || p.wg_peer_public_key.empty())
                 return std::unexpected("incomplete WireGuard endpoint '" + p.tag + "'");
@@ -237,7 +244,7 @@ namespace provider::detail {
                 for (auto const& r : ar->arr) if (auto s = r.as_str(); !s.empty()) p.ts_advertise_routes.push_back(std::move(s));
             if (auto* mtu = ep.get("mtu"); mtu && mtu->as_int() && *mtu->as_int() >= 1280 && *mtu->as_int() <= 1500)
                 p.wg_mtu = static_cast<std::uint16_t>(*mtu->as_int());
-            p.tag = sanitize_tag(tag_raw, "ts-ep");
+            p.tag = sb_assigned_tag(ep, "ts-ep", targets);
             p.display_name = tag_raw.empty() ? p.tag : tag_raw;
             return p;
         }
@@ -255,7 +262,7 @@ namespace provider::detail {
                 if (p.host.empty() && !p.ovpn_remotes.empty()) { p.host = p.ovpn_remotes.front().host; p.port = p.ovpn_remotes.front().port; }
             }
             if (p.host.empty() || !p.port) return std::unexpected("OpenVPN endpoint '" + tag_raw + "' missing server/server_port");
-            p.tag = sanitize_tag(tag_raw, "ovpn-" + p.host);
+            p.tag = sb_assigned_tag(ep, "ovpn-" + p.host, targets);
             p.display_name = tag_raw.empty() ? p.tag : tag_raw;
             if (auto tr = lower_ascii(sb_get_str(ep, "transport")); tr == "tcp" || tr == "udp") p.ovpn_transport = tr;
             p.ovpn_cipher = lower_ascii(sb_get_str(ep, "cipher"));
@@ -282,7 +289,7 @@ namespace provider::detail {
             auto pt = sb_valid_port(ep.get("server_port"));
             if (p.host.empty() || !pt) return std::unexpected("OpenConnect endpoint '" + tag_raw + "' missing server/server_port");
             p.port = *pt;
-            p.tag = sanitize_tag(tag_raw, "oc-" + p.host);
+            p.tag = sb_assigned_tag(ep, "oc-" + p.host, targets);
             p.display_name = tag_raw.empty() ? p.tag : tag_raw;
             p.username = sb_get_str(ep, "username"); p.secret = sb_get_str(ep, "password");
             p.oc_group = !sb_get_str(ep, "group").empty() ? sb_get_str(ep, "group") : sb_get_str(ep, "auth_group");
@@ -302,7 +309,7 @@ namespace provider::detail {
             auto pt = sb_valid_port(ep.get("server_port"));
             if (p.host.empty() || !pt) return std::unexpected("MASQUE endpoint '" + tag_raw + "' missing server/server_port");
             p.port = *pt;
-            p.tag = sanitize_tag(tag_raw, "masque-" + p.host);
+            p.tag = sb_assigned_tag(ep, "masque-" + p.host, targets);
             p.display_name = tag_raw.empty() ? p.tag : tag_raw;
             p.masque_authority = sb_get_str(ep, "authority");
             if (auto* v = ep.get("version"); v && v->as_int() && (*v->as_int() >= 1 && *v->as_int() <= 3))
@@ -326,10 +333,13 @@ namespace provider::detail {
         return std::unexpected("unsupported sing-box endpoint type: " + type);
     }
 
-    auto parse_singbox_dns_and_http(JsonVal const& root, ParsedDocument& doc)
+    auto parse_singbox_dns_and_http(JsonVal const& root, ParsedDocument& doc,
+                                    SingboxTargetRegistry const& targets)
         -> std::expected<void, std::string> {
         if (auto* dns = root.get("dns"); dns && dns->kind == JsonVal::Kind::obj_v) {
             if (auto* srvs = dns->get("servers"); srvs && srvs->kind == JsonVal::Kind::arr_v) {
+                std::set<std::string> used_dns_tags;
+                std::vector<std::pair<JsonVal const*, std::string>> dns_entries;
                 int idx = 0;
                 for (auto const& s : srvs->arr) {
                     if (s.kind != JsonVal::Kind::obj_v) continue;
@@ -339,8 +349,34 @@ namespace provider::detail {
                         tp != "quic" && tp != "https3" && tp != "dhcp" && tp != "mdns" &&
                         tp != "tailscale" && tp != "openvpn" && tp != "openconnect")
                         continue;
+                    auto raw = sb_get_str(s, "tag");
+                    auto san = sanitize_tag(raw, "dns-" + std::to_string(idx++));
+                    if (!raw.empty() && san == raw && used_dns_tags.insert(san).second)
+                        doc.dns_server_raw_to_tag.try_emplace(raw, san);
+                    dns_entries.emplace_back(&s, std::move(raw));
+                }
+                int idx2 = 0;
+                std::vector<std::string> assigned_dns_tags;
+                assigned_dns_tags.reserve(dns_entries.size());
+                for (auto const& [_, raw] : dns_entries) {
+                    if (!raw.empty()) {
+                        if (auto it = doc.dns_server_raw_to_tag.find(raw); it != doc.dns_server_raw_to_tag.end()) {
+                            assigned_dns_tags.push_back(it->second);
+                        } else {
+                            auto tag = assign_unique_tag(sanitize_tag(raw, "dns-" + std::to_string(idx2++)), used_dns_tags);
+                            doc.dns_server_raw_to_tag.try_emplace(raw, tag);
+                            assigned_dns_tags.push_back(std::move(tag));
+                        }
+                    } else {
+                        assigned_dns_tags.push_back(assign_unique_tag("dns-" + std::to_string(idx2++), used_dns_tags));
+                    }
+                }
+                for (std::size_t di = 0; di < dns_entries.size(); ++di) {
+                    auto const& s = *dns_entries[di].first;
+                    auto tp = lower_ascii(sb_get_str(s, "type"));
+                    if (tp == "h3") tp = "https3";
                     ParsedDnsServer ds{};
-                    ds.tag = sanitize_tag(sb_get_str(s, "tag"), "dns-" + std::to_string(idx++));
+                    ds.tag = std::move(assigned_dns_tags[di]);
                     ds.type = tp;
                     ds.host = sb_get_str(s, "server");
                     ds.port = sb_valid_port(s.get("server_port")).value_or(0);
@@ -348,37 +384,96 @@ namespace provider::detail {
                     if (auto* tls = s.get("tls"); tls && tls->kind == JsonVal::Kind::obj_v)
                         ds.server_name = sb_get_str(*tls, "server_name");
                     if (ds.server_name.empty()) ds.server_name = ds.host;
-                    ds.detour = sb_sanitize_detour(sb_get_str(s, "detour"), doc.direct_aliases);
-                    ds.domain_resolver = sb_domain_resolver(s);
-                    ds.endpoint_tag = sanitize_tag(sb_get_str(s, "endpoint"), {});
+                    if (auto const* dt = s.get("detour"); dt && dt->kind == JsonVal::Kind::str_v && !dt->sval.empty()) {
+                        auto res = resolve_sb_target(dt->sval, targets);
+                        ds.detour_is_direct = res.is_direct;
+                        ds.detour_raw = std::move(res.raw_name);
+                        ds.detour = std::move(res.kdl_tag);
+                    }
+                    ds.domain_resolver = sb_domain_resolver_exact(s, doc.dns_server_raw_to_tag);
+                    if (auto raw_ep = sb_get_str(s, "endpoint"); !raw_ep.empty()) {
+                        auto eit = targets.raw_to_kdl_tag.find(raw_ep);
+                        ds.endpoint_tag = (eit != targets.raw_to_kdl_tag.end()) ? eit->second : sanitize_tag(raw_ep, {});
+                    }
                     ds.accept_default_resolvers = s.get("accept_default_resolvers") && s.get("accept_default_resolvers")->as_bool(false);
                     ds.accept_search_domain = s.get("accept_search_domain") && s.get("accept_search_domain")->as_bool(false);
                     doc.dns_servers.push_back(std::move(ds));
                 }
             }
         }
-        if (auto* hcs = root.get("http_clients"); hcs && hcs->kind == JsonVal::Kind::arr_v) {
+        if (auto const* hcs = root.get("http_clients")) {
+            if (hcs->kind != JsonVal::Kind::arr_v)
+                return std::unexpected("http_clients must be a JSON array");
+            std::set<std::string> seen_raw_hc, used_hc_tags;
+            std::vector<std::string> raw_tags;
+            raw_tags.reserve(hcs->arr.size());
             for (auto const& hc : hcs->arr) {
-                if (hc.kind != JsonVal::Kind::obj_v) continue;
-                auto tag = sanitize_tag(sb_get_str(hc, "tag"), {});
-                if (tag.empty()) return std::unexpected("http_clients[]: missing or invalid client tag");
-                ParsedHttpClient c{.tag = std::move(tag)};
-                if (auto* dt = hc.get("detour"); dt && dt->kind == JsonVal::Kind::str_v && !dt->sval.empty()) {
-                    if (sb_is_direct_alias(dt->sval, doc.direct_aliases)) {
-                        c.detour = "direct";
-                        c.detour_raw = "direct";
+                if (hc.kind != JsonVal::Kind::obj_v)
+                    return std::unexpected("http_clients[]: entry must be a JSON object");
+                auto const* tv = hc.get("tag");
+                if (!tv || tv->kind != JsonVal::Kind::str_v || trim(tv->sval).empty())
+                    return std::unexpected("http_clients[]: missing or non-string client tag");
+                auto san = sanitize_tag(tv->sval, {});
+                if (san.empty())
+                    return std::unexpected("http_clients[]: invalid client tag '" + tv->sval + "'");
+                if (!seen_raw_hc.insert(tv->sval).second)
+                    return std::unexpected("http_clients[]: duplicate client tag '" + tv->sval + "'");
+                if (san == tv->sval) {
+                    used_hc_tags.insert(san);
+                    doc.http_client_raw_to_tag.emplace(tv->sval, san);
+                }
+                raw_tags.push_back(tv->sval);
+            }
+            for (std::size_t i = 0; i < hcs->arr.size(); ++i) {
+                auto const& hc = hcs->arr[i];
+                auto const& raw_tag = raw_tags[i];
+                std::string kdl_tag;
+                if (auto it = doc.http_client_raw_to_tag.find(raw_tag); it != doc.http_client_raw_to_tag.end()) {
+                    kdl_tag = it->second;
+                } else {
+                    kdl_tag = assign_unique_tag(sanitize_tag(raw_tag, {}), used_hc_tags);
+                    doc.http_client_raw_to_tag.emplace(raw_tag, kdl_tag);
+                }
+                ParsedHttpClient c{.tag = std::move(kdl_tag), .raw_tag = raw_tag};
+                if (auto const* dt = hc.get("detour")) {
+                    if (dt->kind != JsonVal::Kind::str_v || trim(dt->sval).empty())
+                        return std::unexpected("http_clients[" + raw_tag + "]: 'detour' must be a non-empty string");
+                    auto res = resolve_sb_target(dt->sval, targets);
+                    c.detour_is_direct = res.is_direct;
+                    c.detour_raw = std::move(res.raw_name);
+                    c.detour = std::move(res.kdl_tag);
+                } else {
+                    c.detour_is_direct = true;
+                    c.detour = "direct";
+                }
+                if (auto const* dr = hc.get("domain_resolver")) {
+                    std::string dr_raw;
+                    if (dr->kind == JsonVal::Kind::str_v) {
+                        dr_raw = dr->sval;
+                    } else if (dr->kind == JsonVal::Kind::obj_v) {
+                        auto const* sv = dr->get("server");
+                        if (!sv || sv->kind != JsonVal::Kind::str_v)
+                            return std::unexpected("http_clients[" + raw_tag + "]: 'domain_resolver.server' must be a non-empty string");
+                        dr_raw = sv->sval;
                     } else {
-                        c.detour_raw = clean_display_name(dt->sval);
-                        c.detour = sanitize_tag(c.detour_raw, {});
+                        return std::unexpected("http_clients[" + raw_tag + "]: invalid 'domain_resolver' type");
+                    }
+                    if (trim(dr_raw).empty())
+                        return std::unexpected("http_clients[" + raw_tag + "]: 'domain_resolver' must be non-empty");
+                    auto dit = doc.dns_server_raw_to_tag.find(dr_raw);
+                    if (dit == doc.dns_server_raw_to_tag.end())
+                        return std::unexpected("http_clients[" + raw_tag + "]: domain_resolver '" + dr_raw + "' is not a declared DNS server");
+                    c.domain_resolver = dit->second;
+                }
+                if (auto const* tls = hc.get("tls")) {
+                    if (tls->kind != JsonVal::Kind::obj_v)
+                        return std::unexpected("http_clients[" + raw_tag + "]: 'tls' must be a JSON object");
+                    if (auto const* cp = tls->get("certificate_path")) {
+                        if (cp->kind != JsonVal::Kind::str_v || trim(cp->sval).empty())
+                            return std::unexpected("http_clients[" + raw_tag + "]: 'tls.certificate_path' must be a non-empty string");
+                        c.ca_file = cp->sval;
                     }
                 }
-                if (auto const* dr = hc.get("domain_resolver"); dr && dr->kind != JsonVal::Kind::null_v) {
-                    c.domain_resolver = sb_domain_resolver(hc);
-                    if (c.domain_resolver.empty())
-                        return std::unexpected("http_clients[" + c.tag + "]: invalid domain_resolver");
-                }
-                if (auto* tls = hc.get("tls"); tls && tls->kind == JsonVal::Kind::obj_v)
-                    c.ca_file = sb_get_str(*tls, "certificate_path");
                 doc.http_clients.push_back(std::move(c));
             }
         }

@@ -247,10 +247,16 @@ namespace provider::detail {
         std::set<std::string> const& http_client_tags,
         std::string const& default_http_client,
         std::string const& def_out, bool def_block) -> void {
-        auto resolve_tgt = [&](std::string const& raw) -> std::string {
-            if (valid_tags.contains(raw)) return raw;
-            if (auto it = name_to_tag.find(raw); it != name_to_tag.end() && valid_tags.contains(it->second))
+        auto resolve_rule_tgt = [&](ParsedRule const& r) -> std::string {
+            if (r.target_is_direct) return "direct";
+            if (r.target_is_block) return "block";
+            if (!r.target_raw.empty()) {
+                if (auto it = name_to_tag.find(r.target_raw); it != name_to_tag.end() && valid_tags.contains(it->second))
+                    return it->second;
+            }
+            if (auto it = name_to_tag.find(r.target); it != name_to_tag.end() && valid_tags.contains(it->second))
                 return it->second;
+            if (valid_tags.contains(r.target)) return r.target;
             return {};
         };
         auto is_supported_rs_fmt = [](std::string_view fmt) noexcept {
@@ -292,49 +298,77 @@ namespace provider::detail {
             auto v = (kind == "network" || kind == "protocol") ? lower_ascii(value) : std::string(value);
             return std::string(kind) + " " + kdl_escape(v);
         };
+        auto build_pred_groups = [&](std::vector<ParsedRulePredicate> const& preds,
+                                     std::vector<std::vector<std::string>>& out_groups,
+                                     std::set<std::string>& rule_rsets) -> bool {
+            for (auto const& p : preds) {
+                std::vector<std::string> alts;
+                if (!p.atoms.empty()) {
+                    for (auto const& a : p.atoms) {
+                        auto atom = format_atom(a.kind, a.value, rule_rsets);
+                        if (!atom) {
+                            doc.warnings.push_back("skipped routing rule: cannot emit " + a.kind + " predicate '" + a.value + "'");
+                            return false;
+                        }
+                        alts.push_back(std::move(*atom));
+                    }
+                } else {
+                    if (p.values.empty()) {
+                        doc.warnings.push_back("skipped routing rule with empty predicate '" + p.kind + "'");
+                        return false;
+                    }
+                    for (auto const& v : p.values) {
+                        auto atom = format_atom(p.kind, v, rule_rsets);
+                        if (!atom) {
+                            doc.warnings.push_back("skipped routing rule: cannot emit " + p.kind + " predicate '" + v + "'");
+                            return false;
+                        }
+                        alts.push_back(std::move(*atom));
+                    }
+                }
+                out_groups.push_back(std::move(alts));
+            }
+            return true;
+        };
+        struct BuiltBranch {
+            bool invert = false;
+            std::vector<std::vector<std::string>> groups;
+        };
         std::ostringstream rules_os;
         bool any_rule = false;
         for (auto const& r : doc.rules) {
             std::string act = r.action.empty() ? std::string("route") : r.action;
             std::string target;
-            if (act == "route" || (act == "bypass" && !r.target.empty())) {
-                target = resolve_tgt(r.target);
+            if (act == "route" || (act == "bypass" && (!r.target.empty() || r.target_is_direct || r.target_is_block))) {
+                target = resolve_rule_tgt(r);
                 if (target.empty()) continue;
                 if (act == "route" && target == "block") act = "reject";
             }
             std::vector<std::vector<std::string>> groups;
+            std::vector<BuiltBranch> branches;
             std::set<std::string> rule_rsets;
             bool skip_rule = false;
-            auto const& preds = r.predicates;
-            if (preds.empty() && !r.kind.empty()) {
-                if (auto atom = format_atom(r.kind, r.value, rule_rsets)) groups.push_back({std::move(*atom)});
-                else { doc.warnings.push_back("skipped " + r.kind + " routing rule '" + r.value + "'"); continue; }
-            } else {
-                for (auto const& p : preds) {
-                    if (p.values.empty()) {
-                        doc.warnings.push_back("skipped routing rule with empty predicate '" + p.kind + "'");
+            if (!r.or_branches.empty()) {
+                branches.reserve(r.or_branches.size());
+                for (auto const& br : r.or_branches) {
+                    BuiltBranch bb{.invert = br.invert};
+                    if (!build_pred_groups(br.predicates, bb.groups, rule_rsets) || bb.groups.empty()) {
                         skip_rule = true;
                         break;
                     }
-                    std::vector<std::string> alts;
-                    for (auto const& v : p.values) {
-                        auto atom = format_atom(p.kind, v, rule_rsets);
-                        if (!atom) {
-                            doc.warnings.push_back("skipped routing rule: cannot emit " + p.kind + " predicate '" + v + "'");
-                            skip_rule = true;
-                            break;
-                        }
-                        alts.push_back(std::move(*atom));
-                    }
-                    if (skip_rule) break;
-                    groups.push_back(std::move(alts));
+                    branches.push_back(std::move(bb));
                 }
+            } else if (r.predicates.empty() && !r.kind.empty()) {
+                if (auto atom = format_atom(r.kind, r.value, rule_rsets)) groups.push_back({std::move(*atom)});
+                else { doc.warnings.push_back("skipped " + r.kind + " routing rule '" + r.value + "'"); continue; }
+            } else {
+                skip_rule = !build_pred_groups(r.predicates, groups, rule_rsets);
             }
             if (skip_rule) continue;
             if (act == "route-options" && r.override_address.empty() && !r.override_port && !r.udp_timeout_ms &&
                 !r.udp_disable_domain_unmapping && !r.tls_record_fragment && r.fallback_delay.empty() && !r.connect_timeout_ms)
                 continue;
-            if (groups.empty() && act == "route") continue;
+            if (groups.empty() && branches.empty() && act == "route") continue;
             used_rsets.insert(rule_rsets.begin(), rule_rsets.end());
 
             any_rule = true;
@@ -368,10 +402,10 @@ namespace provider::detail {
                 if (r.resolve_rewrite_ttl > 0) rules_os << " rewrite-ttl=" << r.resolve_rewrite_ttl;
                 if (!r.resolve_client_subnet.empty()) rules_os << " client-subnet=" << kdl_escape(r.resolve_client_subnet);
             }
-            if (groups.empty()) { rules_os << '\n'; continue; }
+            if (groups.empty() && branches.empty()) { rules_os << '\n'; continue; }
             rules_os << " {\n";
-            auto emit_groups = [&](std::string_view ind) {
-                for (auto const& alts : groups) {
+            auto emit_groups = [&](std::vector<std::vector<std::string>> const& gs, std::string const& ind) {
+                for (auto const& alts : gs) {
                     if (alts.size() == 1) rules_os << ind << alts.front() << '\n';
                     else {
                         rules_os << ind << "or {\n";
@@ -380,15 +414,31 @@ namespace provider::detail {
                     }
                 }
             };
-            if (r.invert) {
-                rules_os << "      not {\n";
-                if (groups.size() > 1) { rules_os << "        and {\n"; emit_groups("          "); rules_os << "        }\n"; }
-                else emit_groups("        ");
-                rules_os << "      }\n";
-            } else if (groups.size() > 1) {
-                rules_os << "      and {\n"; emit_groups("        "); rules_os << "      }\n";
+            auto emit_conj = [&](std::vector<std::vector<std::string>> const& gs, bool inv_c, std::string const& ind) {
+                if (inv_c) {
+                    rules_os << ind << "not {\n";
+                    if (gs.size() > 1) { rules_os << ind << "  and {\n"; emit_groups(gs, ind + "    "); rules_os << ind << "  }\n"; }
+                    else emit_groups(gs, ind + "  ");
+                    rules_os << ind << "}\n";
+                } else if (gs.size() > 1) {
+                    rules_os << ind << "and {\n"; emit_groups(gs, ind + "  "); rules_os << ind << "}\n";
+                } else {
+                    emit_groups(gs, ind);
+                }
+            };
+            if (!branches.empty()) {
+                std::string ind = "      ";
+                if (r.invert) { rules_os << ind << "not {\n"; ind += "  "; }
+                if (branches.size() > 1) {
+                    rules_os << ind << "or {\n";
+                    for (auto const& br : branches) emit_conj(br.groups, br.invert, ind + "  ");
+                    rules_os << ind << "}\n";
+                } else {
+                    emit_conj(branches.front().groups, branches.front().invert, ind);
+                }
+                if (r.invert) rules_os << "      }\n";
             } else {
-                emit_groups("      ");
+                emit_conj(groups, r.invert, "      ");
             }
             rules_os << "    }\n";
         }

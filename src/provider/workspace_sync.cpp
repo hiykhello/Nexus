@@ -155,6 +155,12 @@ namespace provider {
         }
         *canonical_pt = sanitize_json_payload(*canonical_pt);
         StringCleaner clean_pt{*canonical_pt};
+        // Fast-fail before scrypt if base64(ciphertext + 16B tag) alone already exceeds open_workspace_sync's 16 MiB cap.
+        if (canonical_pt->size() > kMaxEnvelopeBytes ||
+            ((canonical_pt->size() + 18u) / 3u) * 4u >= kMaxEnvelopeBytes) {
+            res.errors.push_back("sealed sync envelope exceeds 16 MiB limit");
+            return res;
+        }
         auto pt_hash = sha256_bytes(*canonical_pt);
         if (!pt_hash) { res.errors.push_back(pt_hash.error()); return res; }
 
@@ -185,11 +191,16 @@ namespace provider {
             reinterpret_cast<std::uint8_t const*>(aad.data()), aad.size());
         auto ct = crypto::seal(crypto::Aead::xchacha20_poly1305, *key_res, nonce, pt_span, aad_span);
         if (!ct) { res.errors.push_back("AEAD encryption failed"); return res; }
+        BytesCleaner clean_ct{*ct};
         env.ciphertext_b64 = encoding::encode_base64(*ct, false, true);
 
         auto env_json = glaze::write_json(env);
         if (!env_json) { res.errors.push_back("failed to serialize sync envelope JSON"); return res; }
         *env_json = sanitize_json_payload(*env_json);
+        if (env_json->size() > kMaxEnvelopeBytes) {
+            res.errors.push_back("sealed sync envelope exceeds 16 MiB limit");
+            return res;
+        }
         auto env_hash = sha256_bytes(*env_json);
         if (!env_hash) { res.errors.push_back(env_hash.error()); return res; }
 

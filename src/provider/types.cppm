@@ -86,6 +86,7 @@ export namespace provider {
         std::uint32_t mux_max_connections = 0, mux_min_streams = 0, mux_max_streams = 0;
         bool mux_padding = false, mux_only_tcp = false;
         std::string detour, detour_raw, domain_resolver;
+        bool detour_is_direct = false;
         // Shared L3 endpoint fields
         bool ep_system = false, ep_on_demand = false;
         std::string ep_interface_name;
@@ -268,10 +269,23 @@ export namespace provider {
         auto operator==(ParsedRuleSet const&) const -> bool = default;
     };
 
+    struct ParsedRuleAtom {
+        std::string kind;
+        std::string value;
+        auto operator==(ParsedRuleAtom const&) const -> bool = default;
+    };
+
     struct ParsedRulePredicate {
         std::string kind;
         std::vector<std::string> values;
+        std::vector<ParsedRuleAtom> atoms;
         auto operator==(ParsedRulePredicate const&) const -> bool = default;
+    };
+
+    struct ParsedRuleBranch {
+        bool invert = false;
+        std::vector<ParsedRulePredicate> predicates;
+        auto operator==(ParsedRuleBranch const&) const -> bool = default;
     };
 
     struct ParsedRule {
@@ -298,6 +312,9 @@ export namespace provider {
         std::uint32_t resolve_rewrite_ttl = 0;
         std::string resolve_client_subnet;
         bool ip_cidr_match_source = false;
+        bool target_is_direct = false;
+        bool target_is_block = false;
+        std::vector<ParsedRuleBranch> or_branches;
         auto operator==(ParsedRule const&) const -> bool = default;
     };
 
@@ -313,6 +330,8 @@ export namespace provider {
         std::string endpoint_tag;
         bool accept_default_resolvers = false;
         bool accept_search_domain = false;
+        std::string detour_raw;
+        bool detour_is_direct = false;
         auto operator==(ParsedDnsServer const&) const -> bool = default;
     };
 
@@ -322,6 +341,8 @@ export namespace provider {
         std::string detour_raw;
         std::string domain_resolver;
         std::string ca_file;
+        std::string raw_tag;
+        bool detour_is_direct = false;
         auto operator==(ParsedHttpClient const&) const -> bool = default;
     };
 
@@ -334,11 +355,15 @@ export namespace provider {
         std::vector<ParsedDnsServer> dns_servers;
         std::vector<ParsedHttpClient> http_clients;
         std::set<std::string> direct_aliases;
+        std::unordered_map<std::string, std::string> http_client_raw_to_tag;
+        std::unordered_map<std::string, std::string> dns_server_raw_to_tag;
         std::string default_http_client;
         bool has_default_http_client = false;
         std::string default_domain_resolver;
         std::string default_outbound = "direct";
         std::string default_outbound_raw = "direct";
+        bool default_outbound_is_direct = false;
+        bool default_outbound_is_block = false;
         std::uint16_t inbound_port = 7890;
         std::string inbound_type = "mixed";
         std::string inbound_tag;

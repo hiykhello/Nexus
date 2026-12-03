@@ -182,6 +182,33 @@ namespace provider::ws_detail {
         return is_valid_hostname(v) ? std::optional(DomainAtom{"domain-suffix", std::move(v)}) : std::nullopt;
     }
 
+    auto prepare_workspace_http_client_tags(ComposeContext& ctx) -> std::expected<void, std::string> {
+        ctx.http_client_kdl_tag_by_raw.clear();
+        std::unordered_set<std::string> seen_raw, used_kdl;
+        for (auto const& hc : ctx.ws.http_clients) {
+            if (trim(hc.tag).empty())
+                return std::unexpected("invalid empty workspace http_client tag");
+            auto san = sanitize_tag(hc.tag, {});
+            if (san.empty())
+                return std::unexpected("invalid workspace http_client tag '" + hc.tag + "'");
+            if (!seen_raw.insert(hc.tag).second)
+                return std::unexpected("duplicate workspace http_client tag '" + hc.tag + "'");
+            if (san == hc.tag) {
+                used_kdl.insert(san);
+                ctx.http_client_kdl_tag_by_raw.emplace(hc.tag, san);
+            }
+        }
+        for (auto const& hc : ctx.ws.http_clients) {
+            if (ctx.http_client_kdl_tag_by_raw.contains(hc.tag)) continue;
+            auto base = sanitize_tag(hc.tag, {});
+            std::string cand = base;
+            for (unsigned n = 2; !used_kdl.insert(cand).second; ++n)
+                cand = base + "-" + std::to_string(n);
+            ctx.http_client_kdl_tag_by_raw.emplace(hc.tag, std::move(cand));
+        }
+        return {};
+    }
+
     auto valid_ruleset_asset(ComposeContext const& ctx, WorkspaceRuleSetAsset const& a, bool is_dns, std::string& why) -> bool {
         if (a.tag.empty() || a.tag.size() > 63) { why = "invalid tag"; return false; }
         auto fmt = lower_ascii(a.format);
@@ -196,11 +223,10 @@ namespace provider::ws_detail {
             bool has_dr = !ctx.direct_dns_primary.empty();
             auto eff_hc = !a.http_client.empty() ? a.http_client : ctx.ws.default_http_client;
             if (!eff_hc.empty()) {
-                auto htag = sanitize_tag(eff_hc, {});
                 for (auto const& hc : ctx.ws.http_clients) {
-                    if (sanitize_tag(hc.tag, {}) == htag) {
+                    if (hc.tag == eff_hc) {
                         if (!hc.ca_file.empty() && is_host_absolute_path(hc.ca_file)) has_ca = true;
-                        if (!hc.domain_resolver.empty() && ctx.emitted_dns_server_tags.contains(sanitize_tag(hc.domain_resolver, {})))
+                        if (!hc.domain_resolver.empty() && ctx.emitted_dns_server_tags.contains(hc.domain_resolver))
                             has_dr = true;
                         break;
                     }
@@ -213,14 +239,18 @@ namespace provider::ws_detail {
         return true;
     }
 
-    auto emit_ruleset_decl(std::ostringstream& os, WorkspaceRuleSetAsset const& a, bool is_dns, bool& has_remote) -> void {
+    auto emit_ruleset_decl(ComposeContext const& ctx, std::ostringstream& os, WorkspaceRuleSetAsset const& a,
+                           bool is_dns, bool& has_remote) -> void {
         auto fmt = lower_ascii(a.format);
         if (fmt.empty()) fmt = "nxmm";
         if (lower_ascii(a.source_type) == "remote") {
             has_remote = true;
             os << "    " << kdl_quote(a.tag) << " type=\"remote\" url=" << kdl_quote(a.url) << " format=" << kdl_quote(fmt);
-            std::string hc = !a.http_client.empty() ? sanitize_tag(a.http_client, {}) : std::string{};
-            if (!hc.empty()) os << " http-client=" << kdl_quote(hc);
+            if (!a.http_client.empty()) {
+                auto it = ctx.http_client_kdl_tag_by_raw.find(a.http_client);
+                if (it != ctx.http_client_kdl_tag_by_raw.end())
+                    os << " http-client=" << kdl_quote(it->second);
+            }
             (void)is_dns;
             if (!a.sha256.empty()) os << " sha256=" << kdl_quote(a.sha256);
             if (a.update_interval_ms >= 1000 && a.update_interval_ms <= 86400000) os << " update-interval-ms=" << a.update_interval_ms;
@@ -417,7 +447,7 @@ namespace provider::ws_detail {
         for (auto const& [stag, cs] : custom_active)
             emit_dns_domain_and_rs(cs->domains, cs->rule_sets, " to=" + kdl_quote(stag) + "\n");
         for (auto const& r : scheme.rules) {
-            if (!r.enabled || r.target_missing || r.invert || !r.predicate_groups.empty()) continue;
+            if (!r.enabled || r.target_missing || r.invert || !r.predicate_groups.empty() || !r.or_branches.empty()) continue;
             auto sc = lower_ascii(r.scope);
             if (sc != "both" && sc != "dns_only") continue;
             auto tgt = ctx.resolve_target_tag(r.target);
@@ -434,7 +464,7 @@ namespace provider::ws_detail {
         if (!ref_dns_sets.empty()) {
             dns_out << "  rulesets {\n";
             for (auto const& rs_tag : ref_dns_sets)
-                if (auto it = ctx.asset_by_tag.find(rs_tag); it != ctx.asset_by_tag.end()) emit_ruleset_decl(dns_out, *it->second, true, dns_has_remote);
+                if (auto it = ctx.asset_by_tag.find(rs_tag); it != ctx.asset_by_tag.end()) emit_ruleset_decl(ctx, dns_out, *it->second, true, dns_has_remote);
             dns_out << "  }\n";
         }
         if (dns_rule_count > 0) dns_out << "  rules {\n" << dns_rules_os.str() << "  }\n";

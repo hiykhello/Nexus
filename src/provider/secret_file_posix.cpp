@@ -4,7 +4,11 @@ module;
 #include <cerrno>
 #include <fcntl.h>
 #include <stdio.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 #include <unistd.h>
 
 module provider.secret_file;
@@ -34,8 +38,76 @@ namespace provider {
             }
         };
 
+        constexpr char const* kDirLockFile = ".nexus-secret.lock";
+
+        struct DirLockGuard {
+            FdGuard fd;
+            DirLockGuard() = default;
+            explicit DirLockGuard(FdGuard f) noexcept : fd(std::move(f)) {}
+            DirLockGuard(DirLockGuard const&) = delete;
+            auto operator=(DirLockGuard const&) -> DirLockGuard& = delete;
+            DirLockGuard(DirLockGuard&&) noexcept = default;
+            auto operator=(DirLockGuard&&) noexcept -> DirLockGuard& = default;
+            ~DirLockGuard() {
+                if (fd.fd >= 0) (void)::flock(fd.fd, LOCK_UN);
+            }
+        };
+
+        auto lock_secrets_dir(int dfd, bool exclusive, bool create_if_missing)
+            -> std::expected<DirLockGuard, std::string> {
+            int flags = (exclusive ? O_RDWR : O_RDONLY) | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+            if (create_if_missing) flags |= O_CREAT;
+            int raw_fd = ::openat(dfd, kDirLockFile, flags, 0600);
+            if (raw_fd < 0) {
+                if (!create_if_missing && errno == ENOENT) return DirLockGuard{};
+                return std::unexpected("cannot open secrets-dir lock file safely");
+            }
+            FdGuard lfd(raw_fd);
+            struct stat st{};
+            if (::fstat(lfd.fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != ::geteuid())
+                return std::unexpected("unsafe secrets-dir lock file");
+            if (create_if_missing && (st.st_mode & 0777) != 0600) {
+                if (::fchmod(lfd.fd, 0600) != 0)
+                    return std::unexpected("cannot enforce 0600 on secrets-dir lock file");
+            }
+            int op = exclusive ? LOCK_EX : LOCK_SH;
+            while (::flock(lfd.fd, op) != 0) {
+                if (errno == EINTR) continue;
+                return std::unexpected("cannot acquire flock on secrets-dir lock file");
+            }
+            return DirLockGuard(std::move(lfd));
+        }
+
+        // Atomically installs tmp_name -> final_name without ever replacing an existing target.
+        // Uses linkat, falling back ONLY to Linux renameat2(RENAME_NOREPLACE); never replacing renameat.
+        auto install_temp_noreplace(int dfd, std::string const& tmp_name, std::string const& final_name) noexcept -> int {
+            if (::linkat(dfd, tmp_name.c_str(), dfd, final_name.c_str(), 0) == 0) {
+                (void)::unlinkat(dfd, tmp_name.c_str(), 0);
+                return 0;
+            }
+            int err = errno;
+            if (err == EEXIST) {
+                (void)::unlinkat(dfd, tmp_name.c_str(), 0);
+                return EEXIST;
+            }
+#if defined(__linux__) && defined(SYS_renameat2)
+            if (err == EPERM || err == EOPNOTSUPP || err == ENOSYS || err == EXDEV) {
+                constexpr unsigned kRenameNoReplace = 1u;
+                if (::syscall(SYS_renameat2, dfd, tmp_name.c_str(), dfd, final_name.c_str(), kRenameNoReplace) == 0)
+                    return 0;
+                err = errno;
+                if (err == EEXIST) {
+                    (void)::unlinkat(dfd, tmp_name.c_str(), 0);
+                    return EEXIST;
+                }
+            }
+#endif
+            (void)::unlinkat(dfd, tmp_name.c_str(), 0);
+            return err != 0 ? err : EOPNOTSUPP;
+        }
+
         auto valid_secret_leaf_name(std::string_view name) noexcept -> bool {
-            return !name.empty() && name != "." && name != ".." &&
+            return !name.empty() && name != "." && name != ".." && name != kDirLockFile &&
                    !name.contains('/') && !name.contains('\0');
         }
 
@@ -177,6 +249,9 @@ namespace provider {
         auto dfd_r = open_safe_secrets_dir(dir, true);
         if (!dfd_r) return std::unexpected(dfd_r.error());
         FdGuard dfd = std::move(*dfd_r);
+        // Serialize batch publication, reuse verification, and rollback across concurrent writers.
+        auto lock_r = lock_secrets_dir(dfd.fd, true, true);
+        if (!lock_r) return std::unexpected(lock_r.error());
 
         struct PendingInstall {
             std::string tmp_name;
@@ -233,35 +308,19 @@ namespace provider {
 
         for (std::size_t i = 0; i < pending.size(); ++i) {
             auto const& p = pending[i];
-            int rc = ::linkat(dfd.fd, p.tmp_name.c_str(), dfd.fd, p.final_name.c_str(), 0);
-            if (rc == 0) {
-                (void)::unlinkat(dfd.fd, p.tmp_name.c_str(), 0);
+            int err = install_temp_noreplace(dfd.fd, p.tmp_name, p.final_name);
+            if (err == 0) {
                 newly_installed.push_back(p.final_name);
                 continue;
             }
-            int err = errno;
             if (err == EEXIST) {
-                (void)::unlinkat(dfd.fd, p.tmp_name.c_str(), 0);
                 if (existing_secret_matches(dfd.fd, p.final_name, p.content))
                     continue; // Concurrent identical content-addressed install; do not rollback.
                 rollback_all(i + 1u);
                 return std::unexpected("refusing to overwrite existing secret file: " + p.display_path);
             }
-            if (err == EPERM || err == EOPNOTSUPP || err == ENOSYS || err == EXDEV) {
-                struct stat st{};
-                if (::fstatat(dfd.fd, p.final_name.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) {
-                    (void)::unlinkat(dfd.fd, p.tmp_name.c_str(), 0);
-                    if (existing_secret_matches(dfd.fd, p.final_name, p.content)) continue;
-                    rollback_all(i + 1u);
-                    return std::unexpected("refusing to overwrite existing secret file: " + p.display_path);
-                }
-                if (::renameat(dfd.fd, p.tmp_name.c_str(), dfd.fd, p.final_name.c_str()) == 0) {
-                    newly_installed.push_back(p.final_name);
-                    continue;
-                }
-            }
-            rollback_all(i);
-            return std::unexpected("cannot install secret file: " + p.display_path);
+            rollback_all(i + 1u);
+            return std::unexpected("cannot install secret file atomically without replace: " + p.display_path);
         }
         return {};
     }
@@ -275,6 +334,8 @@ namespace provider {
         auto dfd_r = open_safe_secrets_dir(dir, true);
         if (!dfd_r) return std::unexpected(dfd_r.error());
         FdGuard dfd = std::move(*dfd_r);
+        auto lock_r = lock_secrets_dir(dfd.fd, true, true);
+        if (!lock_r) return std::unexpected(lock_r.error());
 
         std::string fname(filename);
         auto display = (dir / fname).string();
@@ -285,30 +346,28 @@ namespace provider {
         struct stat st{};
         bool existed = false;
         if (::fstatat(dfd.fd, fname.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) {
-            if (!S_ISREG(st.st_mode))
-                return std::unexpected("refusing to replace non-regular secret path: " + display);
+            if (!S_ISREG(st.st_mode) || st.st_uid != ::geteuid())
+                return std::unexpected("refusing to replace non-regular or unowned secret path: " + display);
             existed = true;
         }
         auto tmp = write_temp_secret_at(dfd.fd, fname, content, display);
         if (!tmp) return std::unexpected(tmp.error());
         if (!existed) {
-            int rc = ::linkat(dfd.fd, tmp->name.c_str(), dfd.fd, fname.c_str(), 0);
-            if (rc == 0) {
-                (void)::unlinkat(dfd.fd, tmp->name.c_str(), 0);
+            int err = install_temp_noreplace(dfd.fd, tmp->name, fname);
+            if (err == 0)
                 return WriteSecretResult{.created = true, .identity = tmp->identity};
-            }
-            if (errno == EEXIST) {
-                (void)::unlinkat(dfd.fd, tmp->name.c_str(), 0);
+            if (err == EEXIST) {
                 if (existing_secret_matches(dfd.fd, fname, content, &existing_id))
                     return WriteSecretResult{.created = false, .identity = existing_id};
                 return std::unexpected("refusing to overwrite conflicting secret file: " + display);
             }
+            return std::unexpected("cannot install secret file atomically without replace: " + display);
         }
         if (::renameat(dfd.fd, tmp->name.c_str(), dfd.fd, fname.c_str()) != 0) {
             (void)::unlinkat(dfd.fd, tmp->name.c_str(), 0);
             return std::unexpected("cannot install secret file: " + display);
         }
-        return WriteSecretResult{.created = !existed, .identity = tmp->identity};
+        return WriteSecretResult{.created = false, .identity = tmp->identity};
     }
 
     auto verify_secret_file_identity(
@@ -318,6 +377,8 @@ namespace provider {
         if (!expected.valid || !valid_secret_leaf_name(filename)) return false;
         auto dfd_r = open_safe_secrets_dir(dir, false);
         if (!dfd_r) return false;
+        auto lock_r = lock_secrets_dir(dfd_r->fd, false, false);
+        if (!lock_r) return false;
         std::string fname(filename);
         int raw_fd = ::openat(dfd_r->fd, fname.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
         if (raw_fd < 0) return false;
@@ -338,6 +399,8 @@ namespace provider {
         auto cur_r = open_safe_secrets_dir(base_dir, false);
         if (!cur_r) return std::unexpected(cur_r.error());
         FdGuard cur = std::move(*cur_r);
+        auto lock_r = lock_secrets_dir(cur.fd, false, false);
+        if (!lock_r) return std::unexpected(lock_r.error());
 
         std::vector<std::string> parts;
         for (auto const& comp : rel_path) {
@@ -388,6 +451,8 @@ namespace provider {
         if (!valid_secret_leaf_name(filename)) return false;
         auto dfd_r = open_safe_secrets_dir(dir, false);
         if (!dfd_r) return false;
+        auto lock_r = lock_secrets_dir(dfd_r->fd, true, false);
+        if (!lock_r) return false;
         std::string fname(filename);
         struct stat st{};
         if (::fstatat(dfd_r->fd, fname.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 ||

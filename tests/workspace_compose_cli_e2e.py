@@ -378,7 +378,8 @@ def test_review_kernel_regressions(nexus: str, root: Path) -> None:
     }
     rc, res, sec_d, _ = compose(nexus, root, "p1-sib-rb", ws_sib, host, active="ob_ok1", emit_kdl=True)
     assert rc == 0 and res["ok"] and len(res["secret_files"]) == 1, res
-    assert len(list(sec_d.iterdir())) == 1, list(sec_d.iterdir())
+    sec_files = [p for p in sec_d.iterdir() if p.name != ".nexus-secret.lock"]
+    assert len(sec_files) == 1, sec_files
 
     # Invalid rule-sets skipped, raw_kdl DNS server extracted for remote rule-set, lazy ip-if-non-match
     ws_rs = {

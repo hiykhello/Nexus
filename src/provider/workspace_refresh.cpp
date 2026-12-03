@@ -39,109 +39,28 @@ namespace provider {
             return nm.empty() ? std::string{} : std::format("{}|{}", lower_ascii(o.node.protocol), nm);
         }
 
-        auto map_parsed_rule_to_v2(ParsedRule const& r, std::size_t idx,
-                                   std::unordered_map<std::string, std::string> const& raw_to_ref)
-            -> std::expected<WorkspaceRoutingRule, std::string> {
-            auto resolve = [&](std::string const& raw) -> std::string {
-                auto norm = normalize_target_ref(raw);
-                if (norm == "direct" || norm == "block") return norm;
+        auto resolve_ws_ref(std::string const& raw, std::string const& kdl_hint,
+                            bool is_direct, bool is_block, bool is_singbox,
+                            std::unordered_map<std::string, std::string> const& raw_to_ref) -> std::string {
+            if (is_direct) return "direct";
+            if (is_block) return "block";
+            if (!raw.empty() && raw != "direct" && raw != "block") {
                 if (auto it = raw_to_ref.find(raw); it != raw_to_ref.end()) return it->second;
-                if (auto it2 = raw_to_ref.find(norm); it2 != raw_to_ref.end()) return it2->second;
-                return norm;
-            };
-            std::string rid = "r_sub_" + std::to_string(idx + 1);
-            if (!r.action.empty() && r.action != "route" && r.action != "reject" && r.action != "bypass")
-                return std::unexpected("routing rule '" + rid + "': unsupported workspace action '" + r.action + "'");
-            WorkspaceRoutingRule out{};
-            out.id = rid;
-            out.enabled = true;
-            out.scope = "both";
-            out.invert = r.invert;
-            if (r.action == "reject") out.target = "block";
-            else if (r.action == "bypass" && r.target.empty() && r.target_raw.empty()) out.target = "direct";
-            else out.target = resolve(!r.target_raw.empty() ? r.target_raw : r.target);
-
-            auto bucket_for_kind = [](std::string_view k) noexcept -> int {
-                if (k == "domain" || k == "domain-suffix" || k == "domain-keyword" || k == "domain-regex" || k == "domain-wildcard") return 1;
-                if (k == "ip-cidr" || k == "ip-is-private") return 2;
-                if (k == "source-ip-cidr" || k == "source-ip-is-private") return 3;
-                if (k == "rule-set" || k == "geosite") return 4;
-                if (k == "geoip") return 4;
-                if (k == "port" || k == "port-range") return 5;
-                if (k == "source-port" || k == "source-port-range") return 6;
-                if (k == "network") return 7;
-                if (k == "protocol") return 8;
-                if (k == "process-name" || k == "process-path") return 9;
-                if (k == "package-name") return 10;
-                return 0;
-            };
-
-            std::vector<ParsedRulePredicate> src_preds = r.predicates;
-            if (src_preds.empty() && !r.kind.empty()) src_preds.push_back({r.kind, {r.value}});
-            if (src_preds.empty())
-                return std::unexpected("routing rule '" + rid + "': rule has no representable predicates");
-
-            std::array<std::size_t, 11> bucket_counts{};
-            std::vector<WorkspaceRulePredicateGroup> groups;
-            groups.reserve(src_preds.size());
-            for (auto const& pred : src_preds) {
-                int b = bucket_for_kind(pred.kind);
-                if (b == 0)
-                    return std::unexpected("routing rule '" + rid + "': unsupported workspace predicate '" + pred.kind + "'");
-                if (pred.values.empty())
-                    return std::unexpected("routing rule '" + rid + "': empty predicate '" + pred.kind + "'");
-                WorkspaceRulePredicateGroup grp{.kind = pred.kind};
-                for (auto const& val : pred.values) {
-                    if (val.empty())
-                        return std::unexpected("routing rule '" + rid + "': empty value for predicate '" + pred.kind + "'");
-                    if (pred.kind == "geoip" && lower_ascii(val) == "private") {
-                        grp.kind = "ip-is-private";
-                        grp.values.push_back("true");
-                        b = 2;
-                    } else if (pred.kind == "geoip") {
-                        grp.kind = "rule-set";
-                        grp.values.push_back("geoip-" + lower_ascii(val));
-                    } else if (pred.kind == "geosite") {
-                        grp.kind = "rule-set";
-                        grp.values.push_back("geosite-" + lower_ascii(val));
-                    } else if (pred.kind == "network" || pred.kind == "protocol") {
-                        grp.values.push_back(lower_ascii(val));
-                    } else {
-                        grp.values.push_back(val);
-                    }
-                }
-                ++bucket_counts[static_cast<std::size_t>(b)];
-                groups.push_back(std::move(grp));
             }
-
-            bool has_bucket_collision = std::ranges::any_of(bucket_counts, [](std::size_t c) { return c > 1; });
-            if (has_bucket_collision) {
-                out.predicate_groups = std::move(groups);
-                out.scope = "routing_only";
-                return out;
+            if (!kdl_hint.empty() && kdl_hint != "direct" && kdl_hint != "block") {
+                if (auto it = raw_to_ref.find(kdl_hint); it != raw_to_ref.end()) return it->second;
             }
-            for (auto const& grp : groups) {
-                for (auto const& v : grp.values) {
-                    if (grp.kind == "domain") out.domains.push_back("full:" + v);
-                    else if (grp.kind == "domain-suffix") out.domains.push_back("domain:" + v);
-                    else if (grp.kind == "domain-keyword") out.domains.push_back("keyword:" + v);
-                    else if (grp.kind == "domain-regex") out.domains.push_back("regexp:" + v);
-                    else if (grp.kind == "domain-wildcard") out.domains.push_back(v);
-                    else if (grp.kind == "ip-cidr") out.ips.push_back(v);
-                    else if (grp.kind == "ip-is-private") out.ips.push_back("private");
-                    else if (grp.kind == "source-ip-cidr") out.source_ips.push_back(v);
-                    else if (grp.kind == "source-ip-is-private") out.source_ips.push_back("private");
-                    else if (grp.kind == "rule-set") out.rule_sets.push_back(v);
-                    else if (grp.kind == "port" || grp.kind == "port-range") out.ports.push_back(v);
-                    else if (grp.kind == "source-port" || grp.kind == "source-port-range") out.source_ports.push_back(v);
-                    else if (grp.kind == "network") out.networks.push_back(v);
-                    else if (grp.kind == "protocol") out.protocols.push_back(v);
-                    else if (grp.kind == "process-name" || grp.kind == "process-path") out.desktop_process.push_back(v);
-                    else if (grp.kind == "package-name") out.android_packages.push_back(v);
-                }
+            if (is_singbox) {
+                if (raw == "direct" || raw == "block") return raw;
+                auto norm = normalize_target_ref(raw);
+                if (norm == "direct" || norm == "block" || norm == kCanonicalProxyGroupId)
+                    return "unresolved:" + raw;
+                return raw;
             }
-            if (out.invert || (out.domains.empty() && out.rule_sets.empty())) out.scope = "routing_only";
-            return out;
+            auto norm = normalize_target_ref(raw);
+            if (norm == "direct" || norm == "block") return norm;
+            if (auto it = raw_to_ref.find(norm); it != raw_to_ref.end()) return it->second;
+            return norm;
         }
 
         auto import_full_config_graph(
@@ -192,23 +111,28 @@ namespace provider {
                             .tolerance_ms = pg.tolerance_ms, .concurrency = 8, .idle_timeout_ms = 300000};
                 ng.interrupt_exist_connections = pg.interrupt_exist_connections;
                 ng.sort_order = static_cast<std::int32_t>(gi + 1);
-                raw_to_ref.try_emplace(src_name, ng.id);
-                raw_to_ref.try_emplace(pg.name, ng.id);
+                if (src_name != "direct" && src_name != "block") raw_to_ref.try_emplace(src_name, ng.id);
+                if (pg.name != "direct" && pg.name != "block") raw_to_ref.try_emplace(pg.name, ng.id);
                 new_groups.push_back(std::move(ng));
             }
+            bool const is_sb = (doc.detected_format == ProviderFormat::singbox_json);
             for (bool u : grp_used) if (!u) ++res.removed_groups;
             for (std::size_t gi = 0, ni = 0; gi < doc.groups.size() && ni < new_groups.size(); ++gi) {
                 auto const& pg = doc.groups[gi];
                 if (pg.display_name.empty() && pg.name.empty()) continue;
                 auto& ng = new_groups[ni++];
                 for (auto const& m : pg.members) {
-                    auto norm = normalize_target_ref(m);
-                    if (norm == "direct" || norm == "block") ng.static_members.push_back(norm);
-                    else if (auto it = raw_to_ref.find(m); it != raw_to_ref.end()) ng.static_members.push_back(it->second);
+                    if (auto it = raw_to_ref.find(m); it != raw_to_ref.end()) {
+                        ng.static_members.push_back(it->second);
+                    } else if (m == "direct" || m == "block") {
+                        ng.static_members.push_back(m);
+                    } else if (!is_sb) {
+                        auto norm = normalize_target_ref(m);
+                        if (norm == "direct" || norm == "block") ng.static_members.push_back(norm);
+                    }
                 }
                 if (ng.selected_target.empty() && !pg.selected.empty()) {
-                    if (auto it = raw_to_ref.find(pg.selected); it != raw_to_ref.end()) ng.selected_target = it->second;
-                    else ng.selected_target = normalize_target_ref(pg.selected);
+                    ng.selected_target = resolve_ws_ref(pg.selected, pg.selected, false, false, is_sb, raw_to_ref);
                 }
                 kept_groups.push_back(std::move(ng));
             }
@@ -221,13 +145,11 @@ namespace provider {
                     .tag = hc.tag, .domain_resolver = hc.domain_resolver,
                     .ca_file = hc.ca_file, .source_subscription_id = sub.id,
                 };
-                auto const& raw_dt = !hc.detour_raw.empty() ? hc.detour_raw : hc.detour;
-                if (!raw_dt.empty()) {
-                    auto norm = normalize_target_ref(raw_dt);
-                    if (norm == "direct" || norm == "block") whc.detour_target = norm;
-                    else if (auto it = raw_to_ref.find(raw_dt); it != raw_to_ref.end()) whc.detour_target = it->second;
-                    else if (auto it2 = raw_to_ref.find(hc.detour); it2 != raw_to_ref.end()) whc.detour_target = it2->second;
-                    else whc.detour_target = raw_dt;
+                if (hc.detour_is_direct) {
+                    whc.detour_target = "direct";
+                } else if (!hc.detour_raw.empty() || !hc.detour.empty()) {
+                    auto const& raw_dt = !hc.detour_raw.empty() ? hc.detour_raw : hc.detour;
+                    whc.detour_target = resolve_ws_ref(raw_dt, hc.detour, false, false, is_sb, raw_to_ref);
                 }
                 ws.http_clients.push_back(std::move(whc));
             }
@@ -265,11 +187,15 @@ namespace provider {
             }
             scheme.source_subscription_id = sub.id;
             auto raw_def = !doc.default_outbound_raw.empty() ? doc.default_outbound_raw : doc.default_outbound;
-            auto dit = raw_to_ref.find(raw_def);
-            scheme.default_target = (dit != raw_to_ref.end()) ? dit->second
-                                                              : normalize_target_ref(raw_def.empty() ? "grp_proxy" : raw_def);
+            if (raw_def.empty() && !doc.default_outbound_is_direct && !doc.default_outbound_is_block) {
+                scheme.default_target = std::string(kCanonicalProxyGroupId);
+            } else {
+                scheme.default_target = resolve_ws_ref(
+                    raw_def, doc.default_outbound, doc.default_outbound_is_direct,
+                    doc.default_outbound_is_block, is_sb, raw_to_ref);
+            }
             for (std::size_t ri = 0; ri < doc.rules.size(); ++ri) {
-                auto mr = map_parsed_rule_to_v2(doc.rules[ri], ri, raw_to_ref);
+                auto mr = map_parsed_rule_to_v2(doc.rules[ri], ri, is_sb, raw_to_ref);
                 if (!mr) {
                     res.diagnostics.push_back({"rule_unrepresentable", "r_sub_" + std::to_string(ri + 1), mr.error()});
                     return std::unexpected(mr.error());
@@ -406,15 +332,17 @@ namespace provider {
         run_tier(tier1_key, false); run_tier(tier2_key, false); run_tier(tier3_key, false);
         run_tier(tier4_key, true);  run_tier(tier5_key, true);
 
+        bool const is_sb_doc = (doc.detected_format == ProviderFormat::singbox_json);
         std::unordered_map<std::string, std::string> raw_name_to_id;
         for (auto const& alias : doc.direct_aliases) raw_name_to_id.try_emplace(alias, "direct");
         for (std::size_t ii = 0; ii < incoming.size(); ++ii) {
+            bool has_explicit_detour = filtered[ii].detour_is_direct || !incoming_detour_raw[ii].empty();
             if (in_match[ii]) {
                 auto const& old_ob = old_sub_obs[*in_match[ii]];
                 incoming[ii].id = old_ob.id;
                 incoming[ii].tag = old_ob.tag;
                 incoming[ii].pinned = old_ob.pinned;
-                if (incoming_detour_raw[ii].empty()) incoming[ii].detour_target = old_ob.detour_target;
+                if (!has_explicit_detour) incoming[ii].detour_target = old_ob.detour_target;
                 used_ids.insert(incoming[ii].id);
                 used_tags.insert(incoming[ii].tag);
             } else {
@@ -425,21 +353,21 @@ namespace provider {
                 used_tags.insert(incoming[ii].tag);
                 ++res.added_nodes;
             }
-            if (!sub.default_detour_target.empty() && incoming_detour_raw[ii].empty() && incoming[ii].detour_target.empty())
+            if (!sub.default_detour_target.empty() && !has_explicit_detour && incoming[ii].detour_target.empty())
                 incoming[ii].detour_target = sub.default_detour_target;
-            raw_name_to_id.try_emplace(incoming[ii].name, incoming[ii].id);
-            raw_name_to_id.try_emplace(filtered[ii].tag, incoming[ii].id);
+            if (!is_sb_doc || (incoming[ii].name != "direct" && incoming[ii].name != "block"))
+                raw_name_to_id.try_emplace(incoming[ii].name, incoming[ii].id);
+            if (!is_sb_doc || (filtered[ii].tag != "direct" && filtered[ii].tag != "block"))
+                raw_name_to_id.try_emplace(filtered[ii].tag, incoming[ii].id);
         }
         for (std::size_t oi = 0; oi < old_sub_obs.size(); ++oi)
             if (!old_used[oi]) { ++res.removed_nodes; res.removed_outbound_ids.push_back(old_sub_obs[oi].id); }
         for (std::size_t ii = 0; ii < incoming.size(); ++ii) {
-            if (!incoming_detour_raw[ii].empty()) {
-                if (lower_ascii(incoming_detour_raw[ii]) == "direct") {
-                    incoming[ii].detour_target = "direct";
-                } else {
-                    auto it = raw_name_to_id.find(incoming_detour_raw[ii]);
-                    incoming[ii].detour_target = (it != raw_name_to_id.end()) ? it->second : incoming_detour_raw[ii];
-                }
+            if (filtered[ii].detour_is_direct) {
+                incoming[ii].detour_target = "direct";
+            } else if (!incoming_detour_raw[ii].empty()) {
+                incoming[ii].detour_target = resolve_ws_ref(
+                    incoming_detour_raw[ii], filtered[ii].detour, false, false, is_sb_doc, raw_name_to_id);
             }
             kept_obs.push_back(std::move(incoming[ii]));
         }

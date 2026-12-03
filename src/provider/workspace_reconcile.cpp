@@ -85,6 +85,193 @@ namespace provider::ws_detail {
             ws.active_routing_scheme_id = ws.routing_schemes.front().id;
         return ws;
     }
+
+    auto map_parsed_rule_to_v2(
+        ParsedRule const& r, std::size_t idx, bool is_singbox,
+        std::unordered_map<std::string, std::string> const& raw_to_ref)
+        -> std::expected<WorkspaceRoutingRule, std::string> {
+        std::string rid = "r_sub_" + std::to_string(idx + 1);
+        if (!r.action.empty() && r.action != "route" && r.action != "reject" && r.action != "bypass")
+            return std::unexpected("routing rule '" + rid + "': unsupported workspace action '" + r.action + "'");
+        WorkspaceRoutingRule out{};
+        out.id = rid;
+        out.enabled = true;
+        out.scope = "both";
+        out.invert = r.invert;
+        if (r.action == "reject" || r.target_is_block) {
+            out.target = "block";
+        } else if (r.target_is_direct || (r.action == "bypass" && r.target.empty() && r.target_raw.empty())) {
+            out.target = "direct";
+        } else {
+            auto const& raw = !r.target_raw.empty() ? r.target_raw : r.target;
+            std::string resolved;
+            if (!r.target_raw.empty() && r.target_raw != "direct" && r.target_raw != "block") {
+                if (auto it = raw_to_ref.find(r.target_raw); it != raw_to_ref.end()) resolved = it->second;
+            }
+            if (resolved.empty() && !r.target.empty() && r.target != "direct" && r.target != "block") {
+                if (auto it = raw_to_ref.find(r.target); it != raw_to_ref.end()) resolved = it->second;
+            }
+            if (resolved.empty()) {
+                if (is_singbox) {
+                    if (raw == "direct" || raw == "block") resolved = raw;
+                    else {
+                        auto norm = normalize_target_ref(raw);
+                        resolved = (norm == "direct" || norm == "block" || norm == kCanonicalProxyGroupId)
+                            ? ("unresolved:" + raw) : raw;
+                    }
+                } else {
+                    auto norm = normalize_target_ref(raw);
+                    if (norm == "direct" || norm == "block") resolved = norm;
+                    else if (auto it = raw_to_ref.find(norm); it != raw_to_ref.end()) resolved = it->second;
+                    else resolved = norm;
+                }
+            }
+            out.target = std::move(resolved);
+        }
+
+        auto bucket_for_kind = [](std::string_view k) noexcept -> int {
+            if (k == "domain" || k == "domain-suffix" || k == "domain-keyword" || k == "domain-regex" || k == "domain-wildcard") return 1;
+            if (k == "ip-cidr" || k == "ip-is-private") return 2;
+            if (k == "source-ip-cidr" || k == "source-ip-is-private") return 3;
+            if (k == "rule-set" || k == "geosite" || k == "geoip") return 4;
+            if (k == "port" || k == "port-range") return 5;
+            if (k == "source-port" || k == "source-port-range") return 6;
+            if (k == "network") return 7;
+            if (k == "protocol") return 8;
+            if (k == "process-name" || k == "process-path") return 9;
+            if (k == "package-name") return 10;
+            return 0;
+        };
+        auto normalize_atom = [&](std::string_view k, std::string_view val, int& b_out)
+            -> std::expected<WorkspaceRulePredicateAtom, std::string> {
+            int b = bucket_for_kind(k);
+            if (b == 0)
+                return std::unexpected("routing rule '" + rid + "': unsupported workspace predicate '" + std::string(k) + "'");
+            if (val.empty())
+                return std::unexpected("routing rule '" + rid + "': empty value for predicate '" + std::string(k) + "'");
+            if (k == "geoip" && lower_ascii(val) == "private") { b_out = 2; return WorkspaceRulePredicateAtom{"ip-is-private", "true"}; }
+            if (k == "geoip") { b_out = 4; return WorkspaceRulePredicateAtom{"rule-set", "geoip-" + lower_ascii(val)}; }
+            if (k == "geosite") { b_out = 4; return WorkspaceRulePredicateAtom{"rule-set", "geosite-" + lower_ascii(val)}; }
+            b_out = b;
+            if (k == "network" || k == "protocol") return WorkspaceRulePredicateAtom{std::string(k), lower_ascii(val)};
+            return WorkspaceRulePredicateAtom{std::string(k), std::string(val)};
+        };
+        auto convert_preds = [&](std::vector<ParsedRulePredicate> const& src_preds,
+                                 std::vector<WorkspaceRulePredicateGroup>& groups,
+                                 std::array<std::size_t, 11>& bucket_counts) -> std::expected<void, std::string> {
+            groups.reserve(src_preds.size());
+            for (auto const& pred : src_preds) {
+                WorkspaceRulePredicateGroup grp{};
+                int grp_bucket = 0;
+                bool multi_bucket = false;
+                if (!pred.atoms.empty()) {
+                    grp.kind = "or";
+                    for (auto const& a : pred.atoms) {
+                        int ab = 0;
+                        auto na = normalize_atom(a.kind, a.value, ab);
+                        if (!na) return std::unexpected(na.error());
+                        if (grp_bucket == 0) grp_bucket = ab;
+                        else if (grp_bucket != ab) multi_bucket = true;
+                        grp.atoms.push_back(std::move(*na));
+                    }
+                } else {
+                    if (pred.values.empty())
+                        return std::unexpected("routing rule '" + rid + "': empty predicate '" + pred.kind + "'");
+                    std::string uniform_kind;
+                    bool heterogeneous = false;
+                    std::vector<WorkspaceRulePredicateAtom> tmp_atoms;
+                    tmp_atoms.reserve(pred.values.size());
+                    for (auto const& v : pred.values) {
+                        int ab = 0;
+                        auto na = normalize_atom(pred.kind, v, ab);
+                        if (!na) return std::unexpected(na.error());
+                        if (grp_bucket == 0) grp_bucket = ab;
+                        else if (grp_bucket != ab) multi_bucket = true;
+                        if (uniform_kind.empty()) uniform_kind = na->kind;
+                        else if (uniform_kind != na->kind) heterogeneous = true;
+                        tmp_atoms.push_back(std::move(*na));
+                    }
+                    if (heterogeneous) {
+                        grp.kind = "or";
+                        grp.atoms = std::move(tmp_atoms);
+                    } else {
+                        grp.kind = std::move(uniform_kind);
+                        grp.values.reserve(tmp_atoms.size());
+                        for (auto& a : tmp_atoms) grp.values.push_back(std::move(a.value));
+                    }
+                }
+                if (multi_bucket) {
+                    bucket_counts[0] = 2; // force predicate_groups
+                } else {
+                    ++bucket_counts[static_cast<std::size_t>(grp_bucket)];
+                }
+                groups.push_back(std::move(grp));
+            }
+            return {};
+        };
+
+        if (!r.or_branches.empty()) {
+            out.or_branches.reserve(r.or_branches.size());
+            for (auto const& br : r.or_branches) {
+                if (br.predicates.empty())
+                    return std::unexpected("routing rule '" + rid + "': logical 'or' branch has no predicates");
+                WorkspaceRuleBranch wbr{.invert = br.invert};
+                std::array<std::size_t, 11> bc{};
+                if (auto ok = convert_preds(br.predicates, wbr.predicate_groups, bc); !ok)
+                    return std::unexpected(ok.error());
+                out.or_branches.push_back(std::move(wbr));
+            }
+            out.scope = "routing_only";
+            return out;
+        }
+
+        std::vector<ParsedRulePredicate> src_preds = r.predicates;
+        if (src_preds.empty() && !r.kind.empty()) src_preds.push_back({r.kind, {r.value}});
+        if (src_preds.empty())
+            return std::unexpected("routing rule '" + rid + "': rule has no representable predicates");
+
+        std::array<std::size_t, 11> bucket_counts{};
+        std::vector<WorkspaceRulePredicateGroup> groups;
+        if (auto ok = convert_preds(src_preds, groups, bucket_counts); !ok) return std::unexpected(ok.error());
+
+        bool has_bucket_collision = std::ranges::any_of(bucket_counts, [](std::size_t c) { return c > 1; });
+        if (has_bucket_collision) {
+            out.predicate_groups = std::move(groups);
+            out.scope = "routing_only";
+            return out;
+        }
+        auto push_flat = [&](std::string_view k, std::string const& v) {
+            if (k == "domain") out.domains.push_back("full:" + v);
+            else if (k == "domain-suffix") out.domains.push_back("domain:" + v);
+            else if (k == "domain-keyword") out.domains.push_back("keyword:" + v);
+            else if (k == "domain-regex") out.domains.push_back("regexp:" + v);
+            else if (k == "domain-wildcard") out.domains.push_back(v);
+            else if (k == "ip-cidr") out.ips.push_back(v);
+            else if (k == "ip-is-private") out.ips.push_back("private");
+            else if (k == "source-ip-cidr") out.source_ips.push_back(v);
+            else if (k == "source-ip-is-private") out.source_ips.push_back("private");
+            else if (k == "rule-set") out.rule_sets.push_back(v);
+            else if (k == "port" || k == "port-range") out.ports.push_back(v);
+            else if (k == "source-port" || k == "source-port-range") out.source_ports.push_back(v);
+            else if (k == "network") out.networks.push_back(v);
+            else if (k == "protocol") out.protocols.push_back(v);
+            else if (k == "process-name" || k == "process-path") out.desktop_process.push_back(v);
+            else if (k == "package-name") out.android_packages.push_back(v);
+        };
+        for (auto const& grp : groups) {
+            if (!grp.atoms.empty()) {
+                for (auto const& a : grp.atoms) push_flat(a.kind, a.value);
+            } else {
+                for (auto const& v : grp.values) push_flat(grp.kind, v);
+            }
+        }
+        bool has_non_dns = !out.ips.empty() || !out.source_ips.empty() || !out.ports.empty() ||
+                           !out.source_ports.empty() || !out.networks.empty() || !out.protocols.empty() ||
+                           !out.desktop_process.empty() || !out.android_packages.empty();
+        if (out.invert || has_non_dns || (out.domains.empty() && out.rule_sets.empty()))
+            out.scope = "routing_only";
+        return out;
+    }
 }
 
 namespace provider {

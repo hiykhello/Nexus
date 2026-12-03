@@ -40,9 +40,9 @@ namespace provider {
                                        std::string& def_hc_out) -> std::expected<void, std::string> {
             auto resolve_tag = [&](std::string const& raw) -> std::string {
                 if (raw.empty()) return {};
-                if (valid_tags.contains(raw)) return raw;
                 if (auto it = name_to_tag.find(raw); it != name_to_tag.end() && valid_tags.contains(it->second))
                     return it->second;
+                if (valid_tags.contains(raw)) return raw;
                 return {};
             };
             std::vector<std::string> dns_lines;
@@ -94,7 +94,9 @@ namespace provider {
                     }
                     if ((t == "https" || t == "https3") && !ds.path.empty()) l << " path=" << kdl_escape(ds.path);
                     if (!dr.empty()) l << " domain-resolver=" << kdl_escape(dr);
-                    if (auto dt = resolve_tag(ds.detour); !dt.empty() && dt != "block")
+                    auto dt = ds.detour_is_direct ? std::string("direct")
+                                                  : resolve_tag(!ds.detour_raw.empty() ? ds.detour_raw : ds.detour);
+                    if (!dt.empty() && dt != "block")
                         l << " detour=" << kdl_escape(dt);
                     l << '\n';
                     dns_lines.push_back(l.str());
@@ -155,7 +157,9 @@ namespace provider {
                 if (!def_hc_out.empty()) out << "  default " << kdl_escape(def_hc_out) << '\n';
                 for (auto const& hc : clients) {
                     std::string ob = "direct";
-                    if (!hc.detour_raw.empty() || !hc.detour.empty()) {
+                    if (hc.detour_is_direct) {
+                        ob = "direct";
+                    } else if (!hc.detour_raw.empty() || !hc.detour.empty()) {
                         std::string resolved = resolve_tag(hc.detour_raw);
                         if (resolved.empty()) resolved = resolve_tag(hc.detour);
                         if (resolved.empty()) {
@@ -316,12 +320,14 @@ namespace provider {
         for (auto const& g : doc.groups) {
             if (g.name.empty() || valid_tags.contains(g.name) || !declared_groups.insert(g.name).second) continue;
             group_candidates.push_back({&g, {}, true});
+            if (!g.display_name.empty()) name_to_tag.try_emplace(g.display_name, g.name);
             name_to_tag.try_emplace(g.name, g.name);
         }
         auto resolve_member = [&](std::string const& m) -> std::string {
-            if (valid_tags.contains(m) || declared_groups.contains(m)) return m;
+            if (m == "direct" || m == "block") return m;
             if (auto it = name_to_tag.find(m); it != name_to_tag.end() &&
                 (valid_tags.contains(it->second) || declared_groups.contains(it->second))) return it->second;
+            if (valid_tags.contains(m) || declared_groups.contains(m)) return m;
             return {};
         };
         for (;;) {
@@ -397,10 +403,21 @@ namespace provider {
             std::string reason = doc.warnings.empty() ? "no valid proxies could be emitted" : doc.warnings.back();
             return std::unexpected("failed to import any valid proxy: " + reason);
         }
-        std::string resolved_default = doc.default_outbound;
-        if (!resolved_default.empty() && !valid_tags.contains(resolved_default)) {
-            if (auto it = name_to_tag.find(resolved_default); it != name_to_tag.end() && valid_tags.contains(it->second))
-                resolved_default = it->second;
+        std::string resolved_default;
+        if (doc.default_outbound_is_direct) {
+            resolved_default = "direct";
+        } else if (doc.default_outbound_is_block) {
+            resolved_default = "block";
+        } else {
+            if (!doc.default_outbound_raw.empty()) {
+                if (auto it = name_to_tag.find(doc.default_outbound_raw); it != name_to_tag.end() && valid_tags.contains(it->second))
+                    resolved_default = it->second;
+            }
+            if (resolved_default.empty()) resolved_default = doc.default_outbound;
+            if (!resolved_default.empty() && !valid_tags.contains(resolved_default)) {
+                if (auto it = name_to_tag.find(resolved_default); it != name_to_tag.end() && valid_tags.contains(it->second))
+                    resolved_default = it->second;
+            }
         }
         if (!resolved_default.empty() && resolved_default != "direct" &&
             resolved_default != "block" && !valid_tags.contains(resolved_default)) {

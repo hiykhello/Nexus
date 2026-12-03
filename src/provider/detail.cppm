@@ -308,14 +308,105 @@ namespace provider::detail {
     using DetailSecretWriter = functional::copyable_function<std::expected<std::string, std::string>(
         std::string_view key_hint, std::string_view content)>;
 
+    struct SingboxTargetRegistry {
+        std::set<std::string> direct_aliases;
+        std::set<std::string> declared_non_direct;
+        std::unordered_map<std::string, std::string> raw_to_kdl_tag;
+    };
+
+    struct ResolvedSbTarget {
+        bool is_direct = false;
+        bool is_block = false;
+        std::string kdl_tag;
+        std::string raw_name;
+    };
+
+    inline auto resolve_sb_target(std::string_view raw, SingboxTargetRegistry const& reg) -> ResolvedSbTarget {
+        std::string key(raw);
+        if (reg.direct_aliases.contains(key))
+            return {true, false, "direct", "direct"};
+        if (reg.declared_non_direct.contains(key)) {
+            auto it = reg.raw_to_kdl_tag.find(key);
+            auto kdl = (it != reg.raw_to_kdl_tag.end() && !it->second.empty())
+                ? it->second : sanitize_tag(clean_display_name(raw), {});
+            return {false, false, std::move(kdl), std::move(key)};
+        }
+        if (raw == "direct") return {true, false, "direct", "direct"};
+        if (raw == "block" || raw == "reject") return {false, true, "block", "block"};
+        auto clean = clean_display_name(raw);
+        auto ref = clean.empty() ? std::move(key) : std::move(clean);
+        return {false, false, sanitize_tag(ref, {}), std::move(ref)};
+    }
+
+    inline auto assign_unique_tag(std::string base, std::set<std::string>& used) -> std::string {
+        std::string cand = base;
+        for (unsigned n = 2; !used.insert(cand).second; ++n) {
+            auto suf = "-" + std::to_string(n);
+            auto stem = base;
+            if (stem.size() + suf.size() > 64u) stem.resize(64u - suf.size());
+            cand = stem + suf;
+        }
+        return cand;
+    }
+
+    inline auto build_singbox_target_registry(JsonVal const& root, ParsedDocument& doc) -> SingboxTargetRegistry {
+        SingboxTargetRegistry reg{};
+        std::set<std::string> used_tags{"direct", "block"};
+        std::vector<std::pair<std::string, std::string>> deferred;
+        auto get_s = [](JsonVal const& ob, std::string_view k) -> std::string {
+            auto const* v = ob.get(k);
+            return v ? v->as_str() : std::string{};
+        };
+        auto register_non_direct = [&](std::string const& raw, std::string base) {
+            if (raw.empty() || !reg.declared_non_direct.insert(raw).second || base.empty()) return;
+            if (base == raw && used_tags.insert(base).second)
+                reg.raw_to_kdl_tag.emplace(raw, std::move(base));
+            else
+                deferred.emplace_back(raw, std::move(base));
+        };
+        if (auto* obs = root.get("outbounds"); obs && obs->kind == JsonVal::Kind::arr_v) {
+            for (auto const& ob : obs->arr) {
+                if (ob.kind != JsonVal::Kind::obj_v) continue;
+                auto type = lower_ascii(get_s(ob, "type"));
+                auto* tv = ob.get("tag");
+                if (!tv || tv->kind != JsonVal::Kind::str_v || tv->sval.empty()) continue;
+                if (type == "direct") {
+                    reg.direct_aliases.insert(tv->sval);
+                    doc.direct_aliases.insert(tv->sval);
+                } else if (type == "selector" || type == "urltest") {
+                    auto clean = clean_display_name(tv->sval);
+                    auto base = (clean == "direct" || clean == "block") ? (clean + "-group") : clean;
+                    register_non_direct(tv->sval, std::move(base));
+                } else {
+                    register_non_direct(tv->sval, sanitize_tag(clean_display_name(tv->sval), {}));
+                }
+            }
+        }
+        if (auto* eps = root.get("endpoints"); eps && eps->kind == JsonVal::Kind::arr_v) {
+            for (auto const& ep : eps->arr) {
+                if (ep.kind != JsonVal::Kind::obj_v) continue;
+                auto* tv = ep.get("tag");
+                if (!tv || tv->kind != JsonVal::Kind::str_v || tv->sval.empty()) continue;
+                register_non_direct(tv->sval, sanitize_tag(clean_display_name(tv->sval), {}));
+            }
+        }
+        for (auto& [raw, base] : deferred)
+            reg.raw_to_kdl_tag.emplace(raw, assign_unique_tag(std::move(base), used_tags));
+        return reg;
+    }
+
     [[nodiscard]] auto parse_duration_ms(std::string_view s) -> std::uint32_t;
     [[nodiscard]] auto validate_singbox_deprecated(JsonVal const& root) -> std::expected<void, std::string>;
-    [[nodiscard]] auto parse_singbox_tls_block(JsonVal const& ob, ParsedProxy& p) -> std::expected<void, std::string>;
-    [[nodiscard]] auto parse_singbox_endpoint(JsonVal const& ep, std::set<std::string> const& direct_aliases)
-        -> std::expected<ParsedProxy, std::string>;
-    [[nodiscard]] auto parse_singbox_dns_and_http(JsonVal const& root, ParsedDocument& doc)
+    [[nodiscard]] auto sb_join_str_or_array(JsonVal const* val, char sep = '\n') -> std::string;
+    [[nodiscard]] auto sb_append_pin_list(JsonVal const* val, std::vector<std::string>& out, std::string_view field)
         -> std::expected<void, std::string>;
-    [[nodiscard]] auto parse_singbox_route(JsonVal const& route, ParsedDocument& doc) -> std::expected<void, std::string>;
+    [[nodiscard]] auto parse_singbox_tls_block(JsonVal const& ob, ParsedProxy& p) -> std::expected<void, std::string>;
+    [[nodiscard]] auto parse_singbox_endpoint(JsonVal const& ep, SingboxTargetRegistry const& targets)
+        -> std::expected<ParsedProxy, std::string>;
+    [[nodiscard]] auto parse_singbox_dns_and_http(JsonVal const& root, ParsedDocument& doc,
+        SingboxTargetRegistry const& targets) -> std::expected<void, std::string>;
+    [[nodiscard]] auto parse_singbox_route(JsonVal const& route, ParsedDocument& doc,
+        SingboxTargetRegistry const& targets) -> std::expected<void, std::string>;
     auto emit_converted_routing_kdl(std::ostringstream& out, ParsedDocument& doc,
         std::set<std::string> const& valid_tags,
         std::unordered_map<std::string, std::string> const& name_to_tag,

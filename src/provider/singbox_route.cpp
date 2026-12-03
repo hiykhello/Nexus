@@ -23,15 +23,43 @@ namespace provider::detail {
             return static_cast<std::uint32_t>(std::clamp<std::int64_t>(num * mult, lo_ms, hi_ms));
         }
 
-        auto normalize_sb_target(std::string_view raw, std::set<std::string> const& direct_aliases)
-            -> std::pair<std::string, std::string> {
-            if (lower_ascii(raw) == "direct" || direct_aliases.contains(std::string(raw)))
-                return {"direct", "direct"};
-            auto clean = clean_display_name(raw);
-            auto l = lower_ascii(clean);
-            if (l == "direct") return {"direct", "direct"};
-            if (l == "block" || l == "reject") return {"block", "block"};
-            return {clean.empty() ? std::string("direct") : clean, clean.empty() ? std::string("direct") : clean};
+        auto default_or_bucket(std::string_view kdl_key) noexcept -> int {
+            if (kdl_key == "domain" || kdl_key == "domain-suffix" ||
+                kdl_key == "domain-keyword" || kdl_key == "domain-regex") return 1;
+            if (kdl_key == "ip-cidr" || kdl_key == "ip-is-private" ||
+                kdl_key == "ip-is-cgnat" || kdl_key == "ip-accept-any") return 2;
+            if (kdl_key == "source-ip-cidr" || kdl_key == "source-ip-is-private" ||
+                kdl_key == "source-ip-is-cgnat" || kdl_key == "source-ip-accept-any") return 3;
+            if (kdl_key == "port" || kdl_key == "port-range") return 4;
+            if (kdl_key == "source-port" || kdl_key == "source-port-range") return 5;
+            return 0;
+        }
+
+        auto append_bucketed_predicate(std::vector<ParsedRulePredicate>& preds,
+                                       std::array<std::optional<std::size_t>, 6>& bucket_idx,
+                                       std::string_view kdl_key, std::vector<std::string> vals) -> void {
+            int b = default_or_bucket(kdl_key);
+            if (b == 0 || !bucket_idx[static_cast<std::size_t>(b)]) {
+                if (b > 0) bucket_idx[static_cast<std::size_t>(b)] = preds.size();
+                preds.push_back(ParsedRulePredicate{.kind = std::string(kdl_key), .values = std::move(vals)});
+                return;
+            }
+            auto& dst = preds[*bucket_idx[static_cast<std::size_t>(b)]];
+            if (dst.atoms.empty() && dst.kind == kdl_key) {
+                for (auto& v : vals)
+                    if (!std::ranges::contains(dst.values, v)) dst.values.push_back(std::move(v));
+                return;
+            }
+            if (dst.atoms.empty()) {
+                dst.atoms.reserve(dst.values.size() + vals.size());
+                for (auto& v : dst.values) dst.atoms.push_back({dst.kind, std::move(v)});
+                dst.values.clear();
+                dst.kind = "or";
+            }
+            for (auto& v : vals) {
+                ParsedRuleAtom atom{std::string(kdl_key), std::move(v)};
+                if (!std::ranges::contains(dst.atoms, atom)) dst.atoms.push_back(std::move(atom));
+            }
         }
 
         auto parse_invert_bool(JsonVal const& obj) -> std::expected<bool, std::string> {
@@ -137,6 +165,9 @@ namespace provider::detail {
 
         auto collect_rule_predicates(JsonVal const& r, std::vector<ParsedRulePredicate>& preds, bool is_sub)
             -> std::expected<void, std::string> {
+            // Merge sing-box default OR buckets strictly within this single rule/sub-rule
+            // (never across distinct sub-rules of a logical AND rule).
+            std::array<std::optional<std::size_t>, 6> bucket_idx{};
             for (auto const& [k, v] : r.obj) {
                 if (is_rule_meta_key(k, false, is_sub)) {
                     if (is_sub && k == "type") {
@@ -169,10 +200,10 @@ namespace provider::detail {
                         for (auto const& el : v.arr) if (auto ok = push_val(el); !ok) return ok;
                     } else if (auto ok = push_val(v); !ok) return ok;
                     if (vals.empty()) return std::unexpected("route.rules[]: empty or invalid value for predicate '" + k + "'");
-                    preds.push_back({std::string(kk), std::move(vals)});
+                    append_bucketed_predicate(preds, bucket_idx, kk, std::move(vals));
                 } else if (auto bk = map_bool_predicate_key(k); !bk.empty()) {
                     if (v.kind != JsonVal::Kind::bool_v) return std::unexpected("route.rules[]: predicate '" + k + "' must be a boolean");
-                    if (v.bval) preds.push_back({std::string(bk), {"true"}});
+                    if (v.bval) append_bucketed_predicate(preds, bucket_idx, bk, {"true"});
                 } else if (k == "dns_server_address" || k == "dns_search_domain" || k == "network_interface_address") {
                     auto kdl_k = (k == "dns_server_address") ? "dns-server-address"
                                : (k == "dns_search_domain" ? "dns-search-domain" : "network-interface-address");
@@ -185,7 +216,8 @@ namespace provider::detail {
             return {};
         }
 
-        auto parse_rule_action_options(JsonVal const& r, ParsedRule& pr) -> void {
+        auto parse_rule_action_options(JsonVal const& r, ParsedRule& pr,
+                                       std::unordered_map<std::string, std::string> const& dns_raw_to_tag) -> void {
             if (auto* m = r.get("method"); m && !m->as_str().empty()) pr.reject_method = lower_ascii(m->as_str());
             if (auto* nd = r.get("no_drop")) pr.reject_no_drop = nd->as_bool(false);
             if (auto* oa = r.get("override_address"); oa && !oa->as_str().empty()) pr.override_address = oa->as_str();
@@ -213,7 +245,11 @@ namespace provider::detail {
                 pr.sniff_timeout_ms = parse_interval_clamped(to->as_str(), 1, 10000, 0);
             if (auto* od = r.get("override_destination")) pr.sniff_override_destination = od->as_bool(false);
             if (auto* st = r.get("strategy"); st && !st->as_str().empty()) pr.resolve_strategy = lower_ascii(st->as_str());
-            if (auto* sv = r.get("server"); sv && !sv->as_str().empty()) pr.resolve_server = sanitize_tag(sv->as_str(), {});
+            if (auto* sv = r.get("server"); sv && !sv->as_str().empty()) {
+                auto raw_sv = sv->as_str();
+                auto it = dns_raw_to_tag.find(raw_sv);
+                pr.resolve_server = (it != dns_raw_to_tag.end()) ? it->second : sanitize_tag(raw_sv, {});
+            }
             if (auto* dc = r.get("disable_cache")) pr.resolve_disable_cache = dc->as_bool(false);
             if (auto* rt = r.get("rewrite_ttl"); rt && rt->as_int() && *rt->as_int() >= 0)
                 pr.resolve_rewrite_ttl = static_cast<std::uint32_t>(*rt->as_int());
@@ -226,25 +262,32 @@ namespace provider::detail {
         return parse_interval_clamped(s, 500, 3600000, 300000);
     }
 
-    auto parse_singbox_route(JsonVal const& route, ParsedDocument& doc) -> std::expected<void, std::string> {
+    auto parse_singbox_route(JsonVal const& route, ParsedDocument& doc,
+                             SingboxTargetRegistry const& targets) -> std::expected<void, std::string> {
         if (auto* fn = route.get("final"); fn && !fn->as_str().empty()) {
-            auto [tgt, tgt_raw] = normalize_sb_target(fn->as_str(), doc.direct_aliases);
-            doc.default_outbound = std::move(tgt);
-            doc.default_outbound_raw = std::move(tgt_raw);
+            auto res = resolve_sb_target(fn->as_str(), targets);
+            doc.default_outbound = std::move(res.kdl_tag);
+            doc.default_outbound_raw = std::move(res.raw_name);
+            doc.default_outbound_is_direct = res.is_direct;
+            doc.default_outbound_is_block = res.is_block;
         }
         if (auto* dhc = route.get("default_http_client")) {
-            if (dhc->kind != JsonVal::Kind::str_v || dhc->sval.empty())
+            if (dhc->kind != JsonVal::Kind::str_v || trim(dhc->sval).empty())
                 return std::unexpected("route.default_http_client must be a non-empty string");
-            auto san = sanitize_tag(dhc->sval, {});
-            if (san.empty())
-                return std::unexpected("route.default_http_client has invalid client tag '" + dhc->sval + "'");
-            doc.default_http_client = std::move(san);
+            auto it = doc.http_client_raw_to_tag.find(dhc->sval);
+            if (it == doc.http_client_raw_to_tag.end())
+                return std::unexpected("route.default_http_client references undefined http_client '" + dhc->sval + "'");
+            doc.default_http_client = it->second;
             doc.has_default_http_client = true;
         }
         if (auto* ddr = route.get("default_domain_resolver")) {
-            if (ddr->kind == JsonVal::Kind::str_v) doc.default_domain_resolver = sanitize_tag(ddr->sval, {});
-            else if (ddr->kind == JsonVal::Kind::obj_v && ddr->get("server"))
-                doc.default_domain_resolver = sanitize_tag(ddr->get("server")->as_str(), {});
+            std::string raw_dr;
+            if (ddr->kind == JsonVal::Kind::str_v) raw_dr = ddr->sval;
+            else if (ddr->kind == JsonVal::Kind::obj_v && ddr->get("server")) raw_dr = ddr->get("server")->as_str();
+            if (!raw_dr.empty()) {
+                auto it = doc.dns_server_raw_to_tag.find(raw_dr);
+                doc.default_domain_resolver = (it != doc.dns_server_raw_to_tag.end()) ? it->second : sanitize_tag(raw_dr, {});
+            }
         }
         if (auto* rsets = route.get("rule_set"); rsets && rsets->kind == JsonVal::Kind::arr_v) {
             for (auto const& item : rsets->arr) {
@@ -259,12 +302,12 @@ namespace provider::detail {
                 if (auto* u = item.get("url")) rs.url = std::string(trim(u->as_str()));
                 if (auto* p = item.get("path")) rs.path = std::string(trim(p->as_str()));
                 if (auto* hc = item.get("http_client")) {
-                    if (hc->kind != JsonVal::Kind::str_v || hc->sval.empty())
+                    if (hc->kind != JsonVal::Kind::str_v || trim(hc->sval).empty())
                         return std::unexpected("route.rule_set '" + rs.tag + "' http_client must be a non-empty string");
-                    auto san = sanitize_tag(hc->sval, {});
-                    if (san.empty())
-                        return std::unexpected("route.rule_set '" + rs.tag + "' has invalid http_client '" + hc->sval + "'");
-                    rs.http_client = std::move(san);
+                    auto it = doc.http_client_raw_to_tag.find(hc->sval);
+                    if (it == doc.http_client_raw_to_tag.end())
+                        return std::unexpected("route.rule_set '" + rs.tag + "' references undefined http_client '" + hc->sval + "'");
+                    rs.http_client = it->second;
                     rs.has_http_client = true;
                 }
                 if (auto* ui = item.get("update_interval")) {
@@ -300,8 +343,17 @@ namespace provider::detail {
                 } else if (!rtype.empty() && rtype != "default") {
                     return std::unexpected("route.rules[]: unsupported sing-box rule type '" + rtype + "'");
                 }
-                auto out = r.get("outbound") ? r.get("outbound")->as_str() : std::string{};
-                auto act = r.get("action") ? lower_ascii(r.get("action")->as_str()) : std::string{};
+                std::string out, act;
+                if (auto const* ov = r.get("outbound")) {
+                    if (ov->kind != JsonVal::Kind::str_v)
+                        return std::unexpected("route.rules[]: 'outbound' must be a string");
+                    out = ov->sval;
+                }
+                if (auto const* av = r.get("action")) {
+                    if (av->kind != JsonVal::Kind::str_v)
+                        return std::unexpected("route.rules[]: 'action' must be a string");
+                    act = lower_ascii(av->sval);
+                }
                 if (act.empty()) act = out.empty() ? std::string{} : std::string("route");
                 if (act != "route" && act != "route-options" && act != "bypass" && act != "reject" &&
                     act != "hijack-dns" && act != "sniff" && act != "resolve") {
@@ -310,27 +362,42 @@ namespace provider::detail {
                 }
                 if (act == "route" && out.empty()) continue;
                 std::string target, target_raw;
-                if (act == "reject") { target = "block"; target_raw = "block"; }
-                else if (!out.empty()) { std::tie(target, target_raw) = normalize_sb_target(out, doc.direct_aliases); }
+                bool target_is_direct = false, target_is_block = false;
+                if (act == "reject") {
+                    target = "block"; target_raw = "block"; target_is_block = true;
+                } else if (!out.empty()) {
+                    auto res = resolve_sb_target(out, targets);
+                    target = std::move(res.kdl_tag);
+                    target_raw = std::move(res.raw_name);
+                    target_is_direct = res.is_direct;
+                    target_is_block = res.is_block;
+                }
 
-                auto make_rule = [&](std::vector<ParsedRulePredicate> preds, bool rule_inv) -> ParsedRule {
+                auto make_rule = [&](std::vector<ParsedRulePredicate> preds,
+                                     std::vector<ParsedRuleBranch> branches, bool rule_inv) -> ParsedRule {
                     ParsedRule pr{};
                     pr.action = act;
                     pr.target = target;
                     pr.target_raw = target_raw;
+                    pr.target_is_direct = target_is_direct;
+                    pr.target_is_block = target_is_block;
                     pr.invert = rule_inv;
-                    parse_rule_action_options(r, pr);
-                    if (preds.size() == 1 && preds[0].values.size() == 1) {
+                    parse_rule_action_options(r, pr, doc.dns_server_raw_to_tag);
+                    if (!branches.empty()) {
+                        pr.kind = "or";
+                        pr.or_branches = std::move(branches);
+                    } else if (preds.size() == 1 && preds[0].atoms.empty() && preds[0].values.size() == 1) {
                         pr.kind = preds[0].kind;
                         pr.value = preds[0].values[0];
                     } else if (!preds.empty()) {
-                        pr.kind = "and";
+                        pr.kind = (preds.size() == 1 && !preds[0].atoms.empty()) ? "or" : "and";
                     }
                     pr.predicates = std::move(preds);
                     return pr;
                 };
 
                 std::vector<ParsedRulePredicate> preds;
+                std::vector<ParsedRuleBranch> branches;
                 if (rtype == "logical") {
                     std::string mode = "and";
                     if (auto const* mv = r.get("mode")) {
@@ -350,7 +417,8 @@ namespace provider::detail {
                             if (auto ok = collect_rule_predicates(sub, preds, true); !ok) return std::unexpected(ok.error());
                         }
                         if (preds.empty()) return std::unexpected("route.rules[]: logical 'and' rule has no predicates");
-                    } else if (mode == "or" && subs && subs->kind == JsonVal::Kind::arr_v && !subs->arr.empty() && !inv) {
+                    } else if (mode == "or" && subs && subs->kind == JsonVal::Kind::arr_v && !subs->arr.empty()) {
+                        branches.reserve(subs->arr.size());
                         for (auto const& sub : subs->arr) {
                             if (sub.kind != JsonVal::Kind::obj_v)
                                 return std::unexpected("route.rules[]: logical 'or' sub-rule must be an object");
@@ -359,19 +427,18 @@ namespace provider::detail {
                             std::vector<ParsedRulePredicate> sp;
                             if (auto ok = collect_rule_predicates(sub, sp, true); !ok) return std::unexpected(ok.error());
                             if (sp.empty()) return std::unexpected("route.rules[]: logical 'or' sub-rule has no predicates");
-                            doc.rules.push_back(make_rule(std::move(sp), *sub_inv));
+                            branches.push_back(ParsedRuleBranch{.invert = *sub_inv, .predicates = std::move(sp)});
                         }
-                        continue;
                     } else {
                         return std::unexpected("route.rules[]: unsupported logical sing-box route rule (mode='" + mode + "')");
                     }
                 } else {
                     if (auto ok = collect_rule_predicates(r, preds, false); !ok) return std::unexpected(ok.error());
                 }
-                if (inv && preds.empty())
+                if (inv && preds.empty() && branches.empty())
                     return std::unexpected("route.rules[]: inverted rule requires at least one predicate");
-                if (preds.empty() && act == "route") continue;
-                doc.rules.push_back(make_rule(std::move(preds), inv));
+                if (preds.empty() && branches.empty() && act == "route") continue;
+                doc.rules.push_back(make_rule(std::move(preds), std::move(branches), inv));
             }
         }
         return {};

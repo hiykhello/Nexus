@@ -7,7 +7,7 @@ namespace {
         check(provider::is_windows_absolute_path("C:\\nexus\\sec.pem"), "win drive backslash abs");
         check(provider::is_windows_absolute_path("d:/nexus/sec.pem"), "win drive slash abs");
         check(provider::is_windows_absolute_path("\\\\server\\share\\sec.pem"), "win UNC backslash abs");
-        check(provider::is_windows_absolute_path("//server/share/sec.pem"), "win UNC slash abs");
+        check(!provider::is_windows_absolute_path("//server/share/sec.pem"), "win reject slash UNC (matches kdl_common)");
         check(provider::is_windows_absolute_path("\\\\?\\C:\\nexus\\sec.pem"), "win extended drive abs");
         check(provider::is_windows_absolute_path("\\\\?\\UNC\\srv\\sh\\sec.pem"), "win extended UNC abs");
         check(!provider::is_windows_absolute_path(""), "win reject empty");

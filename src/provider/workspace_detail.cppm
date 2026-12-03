@@ -8,6 +8,7 @@ import encoding.json;
 import platform.ip_address;
 import provider.kdl_escape;
 import provider.secret_file;
+import provider.types;
 import provider.workspace_types;
 
 namespace provider::ws_detail {
@@ -253,6 +254,7 @@ namespace provider::ws_detail {
         std::string direct_dns_primary;
         std::string remote_dns_primary;
         std::unordered_set<std::string> emitted_dns_server_tags;
+        std::unordered_map<std::string, std::string> http_client_kdl_tag_by_raw;
 
         struct Checkpoint {
             std::size_t created_n, secret_n, protect_n;
@@ -319,6 +321,10 @@ namespace provider::ws_detail {
     auto load_workspace_v2(std::string_view workspace_json)
         -> std::expected<Workspace, std::string>;
     auto ensure_canonical_proxy_group(Workspace& ws) -> void;
+    auto map_parsed_rule_to_v2(
+        ParsedRule const& r, std::size_t idx, bool is_singbox,
+        std::unordered_map<std::string, std::string> const& raw_to_ref)
+        -> std::expected<WorkspaceRoutingRule, std::string>;
 
     // Implemented in workspace_emit.cpp & workspace_emit_endpoints.cpp
     auto outbound_is_xhttp_vless(WorkspaceOutbound const& ob) noexcept -> bool;
@@ -359,8 +365,10 @@ namespace provider::ws_detail {
 
     struct DomainAtom { std::string kind, value; };
     auto parse_domain_expr(std::string_view raw) -> std::optional<DomainAtom>;
+    auto prepare_workspace_http_client_tags(ComposeContext& ctx) -> std::expected<void, std::string>;
     auto valid_ruleset_asset(ComposeContext const& ctx, WorkspaceRuleSetAsset const& a, bool is_dns, std::string& why) -> bool;
-    auto emit_ruleset_decl(std::ostringstream& os, WorkspaceRuleSetAsset const& a, bool is_dns, bool& has_remote) -> void;
+    auto emit_ruleset_decl(ComposeContext const& ctx, std::ostringstream& os, WorkspaceRuleSetAsset const& a,
+                           bool is_dns, bool& has_remote) -> void;
 
     // Implemented in workspace_dns.cpp & workspace_route_dns.cpp
     auto emit_dns_block(ComposeContext& ctx, WorkspaceRoutingScheme const& scheme,

@@ -311,10 +311,10 @@ corp-secret-pass
         std::size_t secret_count = 0;
         for (auto const& ent : std::filesystem::directory_iterator(sec_dir)) {
             if (!ent.is_regular_file()) continue;
-            ++secret_count;
             struct stat st{};
             check(::stat(ent.path().c_str(), &st) == 0 && (st.st_mode & 0777) == 0600,
                   ".ovpn secret file has atomic mode 0600: " + ent.path().string());
+            if (ent.path().filename() != ".nexus-secret.lock") ++secret_count;
         }
         check(secret_count == 5, ".ovpn wrote 5 secret files (ca, cert, key, tls-crypt-v2, password)");
 #endif
@@ -448,6 +448,7 @@ corp-secret-pass
 
 #include "provider_c1_audit_tests.hpp"
 #include "provider_r2_audit_tests.hpp"
+#include "provider_r3_audit_tests.hpp"
 
 int main() {
     TempDir tmp("nexus-provider-sb-ovpn");
@@ -461,6 +462,7 @@ int main() {
     test_r2_secret_files_and_content_addressing(tmp);
     test_r2_singbox_routes_http_clients_and_json(tmp);
     test_r2_ovpn_and_l3_import(tmp);
+    test_r3_c1_fixes(tmp);
     if (g_failures != 0) {
         std::cerr << g_failures << " test(s) failed\n";
         return 1;

@@ -137,9 +137,9 @@ namespace provider {
             return st;
         }
 
-        auto mark_delete(HANDLE h) noexcept -> void {
+        [[nodiscard]] auto mark_delete(HANDLE h) noexcept -> bool {
             FILE_DISPOSITION_INFO disp{static_cast<BOOLEAN>(TRUE)};
-            (void)::SetFileInformationByHandle(h, FileDispositionInfo, &disp, sizeof(disp));
+            return ::SetFileInformationByHandle(h, FileDispositionInfo, &disp, sizeof(disp)) != 0;
         }
 
         auto rename_rel(HANDLE h, HANDLE dir_h, std::wstring const& target, bool replace) noexcept -> bool {
@@ -189,22 +189,21 @@ namespace provider {
             -> std::expected<WinHandle, std::string> {
             auto abs_r = resolve_secrets_dir_lexical(dir);
             if (!abs_r) return std::unexpected(abs_r.error());
-            auto root = abs_r->root_path();
-            if (root.empty()) return std::unexpected("cannot determine root of secrets-dir: " + dir.string());
-            WinHandle cur(::CreateFileW(root.c_str(), FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
+            auto u8 = abs_r->u8string();
+            std::string abs_utf8(reinterpret_cast<char const*>(u8.data()), u8.size());
+            auto split = split_windows_absolute_root(abs_utf8);
+            if (!split) return std::unexpected(split.error());
+            if (split->parts.empty())
+                return std::unexpected("refusing to use volume or share root as secrets-dir");
+            auto root_w = to_wide(split->root);
+            WinHandle cur(::CreateFileW(root_w.c_str(), FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES,
                 kShareAll, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
             if (cur.value == INVALID_HANDLE_VALUE || !is_dir_no_reparse(cur.value))
                 return std::unexpected("unsafe secrets-dir root: " + dir.string());
 
             std::vector<std::wstring> parts;
-            for (auto const& comp : abs_r->relative_path()) {
-                auto ws = comp.wstring();
-                if (ws.empty() || ws == L".") continue;
-                if (ws == L".." || ws.find(L'\\') != std::wstring::npos || ws.find(L'/') != std::wstring::npos)
-                    return std::unexpected("invalid component in secrets-dir: " + dir.string());
-                parts.push_back(std::move(ws));
-            }
-            if (parts.empty()) return std::unexpected("refusing to use volume root as secrets-dir");
+            parts.reserve(split->parts.size());
+            for (auto const& comp : split->parts) parts.push_back(to_wide(comp));
 
             for (std::size_t i = 0; i < parts.size(); ++i) {
                 bool last = (i + 1u == parts.size());
@@ -258,7 +257,7 @@ namespace provider {
             if (!NT_SUCCESS(st) || raw_h == INVALID_HANDLE_VALUE)
                 return std::unexpected("cannot create secret file: " + std::string(display));
             WinHandle file(raw_h);
-            auto drop = [&] { mark_delete(file.value); file.close_checked(); };
+            auto drop = [&] { (void)mark_delete(file.value); (void)file.close_checked(); };
             BY_HANDLE_FILE_INFORMATION info{};
             if (!::GetFileInformationByHandle(file.value, &info) ||
                 (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
@@ -335,7 +334,7 @@ namespace provider {
         pending.reserve(items.size());
         std::unordered_map<std::string, std::string_view> seen;
         auto rollback_all = [&]() noexcept {
-            for (auto& p : pending) if (p.handle.value != INVALID_HANDLE_VALUE) { mark_delete(p.handle.value); p.handle.close_checked(); }
+            for (auto& p : pending) if (p.handle.value != INVALID_HANDLE_VALUE) { (void)mark_delete(p.handle.value); (void)p.handle.close_checked(); }
         };
 
         for (auto const& item : items) {
@@ -357,7 +356,13 @@ namespace provider {
         for (auto& p : pending) {
             if (!rename_rel(p.handle.value, dh_r->value, p.final_w, false)) {
                 if (existing_matches(dh_r->value, p.final_w, p.content, sec_r->user_sid)) {
-                    mark_delete(p.handle.value); p.handle.close_checked(); continue;
+                    bool deleted = mark_delete(p.handle.value);
+                    bool closed = p.handle.close_checked();
+                    if (!deleted || !closed) {
+                        rollback_all();
+                        return std::unexpected("cannot clean up superseded temp secret file: " + p.display);
+                    }
+                    continue;
                 }
                 rollback_all(); return std::unexpected("cannot install secret file: " + p.display);
             }
@@ -385,8 +390,9 @@ namespace provider {
         auto tmp = write_temp_at(dh_r->value, filename, content, display, *sec_r);
         if (!tmp) return std::unexpected(tmp.error());
         if (!rename_rel(tmp->handle.value, dh_r->value, fw, *ex)) {
-            mark_delete(tmp->handle.value); tmp->handle.close_checked();
-            if (!*ex && existing_matches(dh_r->value, fw, content, sec_r->user_sid, &id))
+            bool deleted = mark_delete(tmp->handle.value);
+            bool closed = tmp->handle.close_checked();
+            if (!*ex && deleted && closed && existing_matches(dh_r->value, fw, content, sec_r->user_sid, &id))
                 return WriteSecretResult{.created = false, .identity = id};
             return std::unexpected("cannot install secret file: " + display);
         }
@@ -475,7 +481,8 @@ namespace provider {
             return false;
         WinHandle h(raw_h);
         if (!is_private_owned(h.value, sec_r->user_sid)) return false;
-        mark_delete(h.value);
-        return h.close_checked();
+        bool marked = mark_delete(h.value);
+        bool closed = h.close_checked();
+        return marked && closed;
     }
 }
