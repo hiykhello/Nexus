@@ -126,5 +126,62 @@ namespace f3_reload_r2_b2_detail {
                 check(!has_loopback && has_8888, "M-12b build_relay_dns_routing hides 127.0.0.1 placeholder from dns_server_addresses");
             }
         }
+
+        // 5) R3 H-1: Unarmed RetiredTcpGeneration destructor leaves finalized UDP & VPN DNS generation untouched; armed retires them!
+        {
+            constexpr std::uint64_t kUnarmedGen = 91001;
+            constexpr std::uint64_t kArmedGen = 91002;
+            (void)relay::endpoints::publish_vpn_dns(relay::endpoints::VpnDnsKind::openvpn, "h1-unarmed", {"10.11.0.53:53"}, {}, false, kUnarmedGen);
+            (void)relay::endpoints::publish_vpn_dns(relay::endpoints::VpnDnsKind::openvpn, "h1-armed", {"10.12.0.53:53"}, {}, false, kArmedGen);
+            bool unarmed_finalized = false;
+            {
+                cli::run_detail::RetiredTcpGeneration ret{};
+                check(!ret.armed, "R3 H-1 RetiredTcpGeneration defaults to armed=false");
+                ret.vpn_dns_generation = kUnarmedGen;
+                ret.finalize_udp = [&] { unarmed_finalized = true; return true; };
+            }
+            check(!unarmed_finalized && cli::lookup_vpn_dns(config::DnsServerKind::openvpn, "h1-unarmed", kUnarmedGen).has_value(),
+                  "R3 H-1 unarmed RetiredTcpGeneration destructor preserves UDP & VPN DNS snapshot");
+            bool armed_finalized = false;
+            {
+                cli::run_detail::RetiredTcpGeneration ret{};
+                ret.armed = true;
+                ret.vpn_dns_generation = kArmedGen;
+                ret.finalize_udp = [&] { armed_finalized = true; return true; };
+            }
+            check(armed_finalized && !cli::lookup_vpn_dns(config::DnsServerKind::openvpn, "h1-armed", kArmedGen).has_value(),
+                  "R3 H-1 armed RetiredTcpGeneration destructor finalizes UDP & retires VPN DNS snapshot");
+            cli::retire_vpn_dns_generation(kUnarmedGen);
+        }
+
+        // 6) R3 H-2: prepare_dns_transport_snapshot rebuilds whenever SharedOutboundsHandle or config_generation changes!
+        {
+            auto cfg = config::parse_kdl(R"kdl(
+                schema-version 1
+                role "client"
+                dns { servers { direct "d" } final "d" }
+                inbounds { inbound "s" type="socks5" { listen host="127.0.0.1" port=1080; authentication "none" } }
+                outbounds { outbound "direct" type="direct" }
+                routing { final "direct" }
+            )kdl");
+            check(cfg.has_value(), "R3 H-2 parse config");
+            if (cfg) {
+                auto ob1 = cli::build_shared_outbounds(*cfg, {}, 101);
+                auto ob2 = cli::build_shared_outbounds(*cfg, {}, 102);
+                check(ob1 && ob2 && cli::outbounds_config_generation(*ob1) == 101 && cli::outbounds_config_generation(*ob2) == 102,
+                      "R3 H-2 outbounds_config_generation tracks SharedOutbounds instance");
+                if (ob1 && ob2) {
+                    auto s1 = cli::prepare_dns_transport_snapshot(*cfg, 1, {}, false, *ob1, 101);
+                    check(s1.has_value() && *s1 != nullptr, "R3 H-2 initial DNS transport snapshot");
+                    if (s1 && *s1) {
+                        auto s_same = cli::prepare_dns_transport_snapshot(*cfg, 2, *s1, false, *ob1, 101);
+                        check(s_same && *s_same == *s1, "R3 H-2 matching SharedOutbounds & config_generation reuses snapshot");
+                        auto s_new_ob = cli::prepare_dns_transport_snapshot(*cfg, 3, *s1, false, *ob2, 102);
+                        check(s_new_ob && *s_new_ob && *s_new_ob != *s1,
+                              "R3 H-2 new SharedOutbounds/config_generation forces DNS transport rebuild");
+                    }
+                }
+            }
+        }
     }
 }

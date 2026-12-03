@@ -154,8 +154,11 @@ namespace relay {
                                     node_->auth_ready=true;node_->connecting=false;node_->last_used=Clock::now();
                                     dial_guard.finished=true;node_->ready_event.set();
                                 }
-                                if (!canceled_ && !session_.closed && Clock::now()<until)
+                                if (!canceled_ && !session_.closed && Clock::now()<until) {
+                                    if (session_.physical_peer && node_->recorded_peer.port != 0)
+                                        *session_.physical_peer = node_->recorded_peer;
                                     co_return TunnelConnectResult::connected;
+                                }
                                 release();co_return canceled_ || session_.closed ? TunnelConnectResult::failed : TunnelConnectResult::timeout;
                             }
                             auto rc=node_->client.ech_retry_configs();
@@ -244,7 +247,11 @@ namespace relay {
                             }
                             if (node_->auth_ready && node_->alive()) {
                                 auto rc=co_await open_stream(target,deadline);
-                                if (rc==0) {ready_=true;co_return TunnelConnectResult::connected;}
+                                if (rc==0) {
+                                    if (session_.physical_peer && node_->recorded_peer.port != 0)
+                                        *session_.physical_peer = node_->recorded_peer;
+                                    ready_=true;co_return TunnelConnectResult::connected;
+                                }
                                 if (rc==3) {release();rejected=true;break;}
                                 if (rc==2) {node_->failed=true;node_->pooled=false;}
                                 skip=node_;release();continue;

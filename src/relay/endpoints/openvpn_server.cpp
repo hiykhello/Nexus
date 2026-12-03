@@ -100,11 +100,11 @@ namespace relay::endpoints {
         containers::FlatHashMap<std::uint32_t, std::shared_ptr<TcpPeer>> tcp_by_pid;
         mutable std::mutex stats_mutex; OpenVpnServerStats stats_data{};
         std::atomic<std::uint64_t> data_rx_packets{0}, data_tx_packets{0};
-        std::atomic<std::uint16_t> bound_port_val{0}; std::atomic<bool> running_flag{false}, stopped_flag{false};
+        std::atomic<std::uint16_t> bound_port_val{0}; std::atomic<bool> running_flag{false}, stopped_flag{false}, admitting_flag{true};
         std::atomic<std::size_t> active_tasks{0};
 
         Impl(io::io_context& ctx, ServerSharedConfig sh, OpenVpnServerCallbacks cb, IpLeasePool p)
-            : context(ctx), shared(std::move(sh)), callbacks(std::move(cb)), pool(std::move(p)) {}
+            : context(ctx), shared(std::move(sh)), callbacks(std::move(cb)), pool(std::move(p)), admitting_flag(!callbacks.start_paused) {}
 
         auto record_ctrl_stats(ServerClientSession const& sess, bool est, bool rekey, bool tok, bool exit_n) -> void {
             if (!est && !rekey && !exit_n) return;
@@ -238,7 +238,7 @@ namespace relay::endpoints {
         }
 
         auto handle_udp_datagram(io::endpoint const& src, std::span<std::uint8_t const> wire, std::uint64_t ms) -> void {
-            if (wire.empty()) return;
+            if (wire.empty() || !admitting_flag.load(std::memory_order_acquire)) return;
             if (static_cast<std::uint8_t>((wire[0] >> 3) & 0x1fu) == kDataV2Op) {
                 if (wire.size() < openvpn::kDataV2Overhead) return;
                 std::uint32_t const pid = (std::uint32_t(wire[1]) << 16) | (std::uint32_t(wire[2]) << 8) | wire[3];
@@ -424,6 +424,7 @@ namespace relay::endpoints {
         static auto tcp_accept_loop(std::shared_ptr<Impl> self) -> capy::task<capy::results<>> {
             while (!self->stopped_flag.load(std::memory_order_relaxed) && self->acceptor) {
                 auto [ec, sock] = co_await self->acceptor->accept(); if (ec) break;
+                if (!self->admitting_flag.load(std::memory_order_acquire)) { sock.close(); continue; }
                 std::uint64_t sid = 0; if (!platform::secure_random(std::as_writable_bytes(std::span(&sid, 1))) || sid == 0) { sock.close(); continue; }
                 auto peer = std::make_shared<TcpPeer>(std::move(sock), self->shared, self->pool, sid, now_ms());
                 if (self->tcp_pending.size() >= kMaxPendingHandshakes) { peer->socket.close(); continue; }
@@ -483,6 +484,7 @@ namespace relay::endpoints {
         if (impl_->context.get_executor().running_in_this_thread()) return impl_->trigger_rekey_on_executor(peer_id);
         return impl_->pool.has_peer(peer_id) && impl_->post_on_executor([peer_id](Impl& s) { (void)s.trigger_rekey_on_executor(peer_id); });
     }
+    auto OpenVpnServerHost::set_admitting(bool admitting) noexcept -> void { if (impl_) impl_->admitting_flag.store(admitting, std::memory_order_release); }
     auto OpenVpnServerHost::stop() noexcept -> void {
         if (!impl_ || impl_->stopped_flag.exchange(true, std::memory_order_acq_rel)) return;
         impl_->stop_src.request_stop(); if (impl_->context.get_executor().running_in_this_thread()) impl_->cancel_all_on_executor();

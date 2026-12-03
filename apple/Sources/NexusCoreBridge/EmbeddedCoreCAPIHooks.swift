@@ -101,6 +101,11 @@ public extension EmbeddedCoreHooks {
             UnsafeMutablePointer<CChar>?, Int, UnsafeMutablePointer<Int>?,
             UnsafeMutablePointer<CChar>?, Int
         ) -> Int32
+        typealias FourStrSizedFn = @convention(c) (
+            UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?,
+            UnsafeMutablePointer<CChar>?, Int, UnsafeMutablePointer<Int>?,
+            UnsafeMutablePointer<CChar>?, Int
+        ) -> Int32
 
         return EmbeddedCoreHooks(
             version: {
@@ -226,30 +231,34 @@ public extension EmbeddedCoreHooks {
                     }
                 }
             },
-            sealSync: { wsJSON, passphrase, deviceLabel in
+            sealSync: { wsJSON, passphrase, deviceLabel, secretsDir in
                 guard let sym = symbolResolver("nexus_core_workspace_seal_sync") else {
                     return (-1, "", "Embedded symbol unavailable: nexus_core_workspace_seal_sync")
                 }
-                let fn = unsafeBitCast(sym, to: ThreeStrSizedFn.self)
+                let fn = unsafeBitCast(sym, to: FourStrSizedFn.self)
                 return wsJSON.withCString { wsPtr in
                     passphrase.withCString { passPtr in
                         deviceLabel.withCString { lblPtr in
-                            Self.callSizedCAPI(symbolName: "nexus_core_workspace_seal_sync") { outB, outC, outL, errB, errC in
-                                fn(wsPtr, passPtr, lblPtr, outB, outC, outL, errB, errC)
+                            secretsDir.withCString { secPtr in
+                                Self.callSizedCAPI(symbolName: "nexus_core_workspace_seal_sync") { outB, outC, outL, errB, errC in
+                                    fn(wsPtr, passPtr, lblPtr, secPtr, outB, outC, outL, errB, errC)
+                                }
                             }
                         }
                     }
                 }
             },
-            openSync: { envJSON, passphrase in
+            openSync: { envJSON, passphrase, secretsDir in
                 guard let sym = symbolResolver("nexus_core_workspace_open_sync") else {
                     return (-1, "", "Embedded symbol unavailable: nexus_core_workspace_open_sync")
                 }
-                let fn = unsafeBitCast(sym, to: TwoStrSizedFn.self)
+                let fn = unsafeBitCast(sym, to: ThreeStrSizedFn.self)
                 return envJSON.withCString { envPtr in
                     passphrase.withCString { passPtr in
-                        Self.callSizedCAPI(symbolName: "nexus_core_workspace_open_sync") { outB, outC, outL, errB, errC in
-                            fn(envPtr, passPtr, outB, outC, outL, errB, errC)
+                        secretsDir.withCString { secPtr in
+                            Self.callSizedCAPI(symbolName: "nexus_core_workspace_open_sync") { outB, outC, outL, errB, errC in
+                                fn(envPtr, passPtr, secPtr, outB, outC, outL, errB, errC)
+                            }
                         }
                     }
                 }

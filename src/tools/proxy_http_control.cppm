@@ -195,8 +195,9 @@ export namespace cli::run_detail {
                 auto const& s = std::get<config::OpenVpnServerEndpoint>(ep.config);
                 item.addresses = s.addresses;
                 if (rt_health.openvpn_servers) {
-                    bool const ok = rt_health.openvpn_servers->healthy() &&
-                        (ovpn_srv_idx < rt_health.openvpn_servers->endpoint_count() && rt_health.openvpn_servers->endpoint_healthy(ovpn_srv_idx));
+                    bool const ok = ovpn_srv_idx < rt_health.openvpn_servers->endpoint_count()
+                        ? rt_health.openvpn_servers->endpoint_healthy(ovpn_srv_idx)
+                        : rt_health.openvpn_servers->healthy();
                     if (!ok) item.state = "degraded";
                     if (ovpn_srv_idx < rt_health.openvpn_servers->endpoint_count()) {
                         auto st = rt_health.openvpn_servers->stats(ovpn_srv_idx);
@@ -217,8 +218,9 @@ export namespace cli::run_detail {
                 auto const& m = std::get<config::MasqueClientEndpoint>(ep.config);
                 item.addresses = m.local_addresses;
                 if (item.system) {
-                    bool const ok = rt_health.tun_runtime_healthy &&
-                        (masque_tun_idx >= rt_health.masque_tun_healthy.size() || rt_health.masque_tun_healthy[masque_tun_idx]);
+                    bool const ok = masque_tun_idx < rt_health.masque_tun_healthy.size()
+                        ? rt_health.masque_tun_healthy[masque_tun_idx]
+                        : rt_health.tun_runtime_healthy;
                     if (!ok) item.state = "degraded";
                     ++masque_tun_idx;
                 }
@@ -228,8 +230,9 @@ export namespace cli::run_detail {
             case config::EndpointKind::masque_server: {
                 auto const& s = std::get<config::MasqueServerEndpoint>(ep.config);
                 item.addresses = s.addresses;
-                bool const ok = rt_health.masque_runtime_healthy &&
-                    (masque_srv_idx >= rt_health.masque_server_healthy.size() || rt_health.masque_server_healthy[masque_srv_idx]);
+                bool const ok = masque_srv_idx < rt_health.masque_server_healthy.size()
+                    ? rt_health.masque_server_healthy[masque_srv_idx]
+                    : rt_health.masque_runtime_healthy;
                 if (!ok) item.state = "degraded";
                 auto port = (masque_srv_idx < rt_health.masque_server_ports.size() && rt_health.masque_server_ports[masque_srv_idx])
                     ? rt_health.masque_server_ports[masque_srv_idx] : s.listen_port;

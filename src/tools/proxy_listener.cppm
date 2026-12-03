@@ -183,11 +183,14 @@ export namespace cli::run_detail {
         functional::move_only_function<bool()> poll_udp;
         functional::move_only_function<bool()> finalize_udp;
         std::uint64_t vpn_dns_generation = 0;
+        bool armed = false;
         std::chrono::steady_clock::time_point deadline;
         ~RetiredTcpGeneration() {
             for (auto& l : listeners) if (l.server) l.server->set_detour_target(nullptr);
-            if (finalize_udp) { try { (void)finalize_udp(); } catch (...) {} }
-            if (vpn_dns_generation != 0) cli::retire_vpn_dns_generation(vpn_dns_generation);
+            if (armed) {
+                if (finalize_udp) { try { (void)finalize_udp(); } catch (...) {} }
+                if (vpn_dns_generation != 0) cli::retire_vpn_dns_generation(vpn_dns_generation);
+            }
         }
 
         auto poll(bool shared_driven = false) -> bool {

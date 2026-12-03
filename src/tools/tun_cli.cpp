@@ -75,8 +75,8 @@ namespace cli::tun_enabled {
     Runtime::~Runtime() { stop(); }
     auto Runtime::resize(std::size_t count) -> void { entries_.resize(count); }
 
-    auto Runtime::configure(std::size_t index, config::InboundConfig const& entry, config::Config const& config)
-        -> std::expected<void, std::string> {
+    auto Runtime::configure(std::size_t index, config::InboundConfig const& entry, config::Config const& config,
+                            std::uint64_t config_generation) -> std::expected<void, std::string> {
         if (!entry.tun) return {};
         if (index >= entries_.size() || entries_[index]) return std::unexpected("invalid TUN slot");
         entries_[index].emplace(Entry{*entry.tun, nullptr});
@@ -140,7 +140,7 @@ namespace cli::tun_enabled {
                 }
             }
         }
-        if (config.dns) entries_[index]->initial_dns = cli::build_relay_dns_routing(*config.dns);
+        if (config.dns) entries_[index]->initial_dns = cli::build_relay_dns_routing(*config.dns, {}, config_generation);
         return {};
     }
 
@@ -250,8 +250,9 @@ namespace cli::tun_enabled {
                                 " endpoint '" + dep.name + "' (physical transport peer unavailable)";
                             return true;
                         }
-                        if (dep.kind == config::EndpointKind::openvpn_client && next_detour && *next_detour >= 2) {
-                            reject_reason = "MASQUE system TUN endpoint cannot detour via chained OpenVPN endpoint '" +
+                        if ((dep.kind == config::EndpointKind::openvpn_client || dep.kind == config::EndpointKind::openconnect) &&
+                            next_detour && *next_detour >= 2) {
+                            reject_reason = "MASQUE system TUN endpoint cannot detour via chained VPN endpoint '" +
                                 dep.name + "' (physical transport peer unavailable)";
                             return true;
                         }

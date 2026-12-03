@@ -56,12 +56,14 @@ public typealias ImportShareHook = @Sendable (
 public typealias SealSyncHook = @Sendable (
     _ workspaceJSON: String,
     _ passphrase: String,
-    _ deviceLabel: String
+    _ deviceLabel: String,
+    _ secretsDir: String
 ) -> (code: Int32, resultJSON: String, errorMessage: String)
 
 public typealias OpenSyncHook = @Sendable (
     _ envelopeJSON: String,
-    _ passphrase: String
+    _ passphrase: String,
+    _ secretsDir: String
 ) -> (code: Int32, resultJSON: String, errorMessage: String)
 
 public typealias RuntimeInfoJSONHook = @Sendable () -> String?

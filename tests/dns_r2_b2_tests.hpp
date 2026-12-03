@@ -220,6 +220,19 @@ namespace dns_r2_b2_detail {
             require(staged2.has_value(), "M-9 second prepare_reload");
             rt.commit_reload(std::move(*staged2));
             require(rt.healthy() && rt.endpoint_healthy(0) && rt.bound_port(0) > 0, "M-9 commit_reload promoted staged server");
+
+            // R3 M-9: Dropping StagedReload without commit/rollback auto-unwinds paused host & stops staged entries!
+            {
+                auto orig2 = rt.bound_port(0);
+                auto staged_drop = rt.prepare_reload(staged_cfg, &logs);
+                require(staged_drop.has_value(), "R3 M-9 prepare_reload before RAII drop");
+                { auto tmp = std::move(*staged_drop); }
+                require(rt.healthy() && rt.endpoint_healthy(0) && rt.bound_port(0) == orig2,
+                        "R3 M-9 StagedReload destructor restores running server intact");
+                auto staged3 = rt.prepare_reload(staged_cfg, &logs);
+                require(staged3.has_value(), "R3 M-9 prepare_reload still succeeds cleanly after RAII unwind");
+                rt.commit_reload(std::move(*staged3));
+            }
             rt.begin_drain();
             rt.stop();
             require(rt.drained() && rt.bound_port(0) == 0, "M-9/#417#2 executor-confined stop clean");
@@ -316,6 +329,16 @@ namespace dns_r2_b2_detail {
             require(ep1 != ep0, "L-2 bridge epoch advances on VpnDnsRegistry publish");
             relay::endpoints::clear_vpn_dns_config_generation(88);
             require(cli::endpoint_dns_metadata_epoch() != ep1, "L-2 bridge epoch advances on VpnDnsRegistry clear");
+            // R3 M-8: Distinct non-null executor_id snapshots stay isolated on same (kind, tag, config_generation).
+            int ex_a = 1, ex_b = 2;
+            auto ex1 = relay::endpoints::publish_vpn_dns(relay::endpoints::VpnDnsKind::openvpn, "ovpn-m8", {"10.61.0.53:53"}, {"ex1.corp"}, false, 99, &ex_a);
+            auto ex2 = relay::endpoints::publish_vpn_dns(relay::endpoints::VpnDnsKind::openvpn, "ovpn-m8", {"10.62.0.53:53"}, {"ex2.corp"}, false, 99, &ex_b);
+            auto snap1 = cli::lookup_vpn_dns(config::DnsServerKind::openvpn, "ovpn-m8", 99, &ex_a);
+            auto snap2 = cli::lookup_vpn_dns(config::DnsServerKind::openvpn, "ovpn-m8", 99, &ex_b);
+            require(ex1 != 0 && ex2 != 0 && snap1 && snap2 &&
+                    snap1->servers[0].address.bytes[1] == 61 && snap2->servers[0].address.bytes[1] == 62,
+                    "R3 M-8 per-executor_id VPN DNS snapshots stay isolated within same config_generation");
+            relay::endpoints::clear_vpn_dns_config_generation(99);
         }
         std::println("  [PASS] (d) R2-B2 H-2 responder check + M-1 TC->TCP + M-2 cold OpenVPN DNS + M-9 atomic reload");
     }

@@ -7,7 +7,7 @@ export namespace cli::tun_disabled {
     class Runtime {
     public:
         auto resize(std::size_t) noexcept -> void {}
-        auto configure(std::size_t, config::InboundConfig const& entry, config::Config const&) -> std::expected<void, std::string> {
+        auto configure(std::size_t, config::InboundConfig const& entry, config::Config const&, std::uint64_t = 1) -> std::expected<void, std::string> {
             if (entry.tun) return std::unexpected("TUN inbound is unavailable in this build");
             return {};
         }

@@ -22,10 +22,12 @@ namespace relay {
         struct LowerPacketStream {
             Session session;
             pro::proxy<TunnelFacade> tunnel;
+            net::UdpEndpoint physical_peer{};
             explicit LowerPacketStream(Session const& parent, io::io_context& ctx) : session(ctx) {
                 session.dns = parent.dns; session.local_dns = parent.local_dns;
                 session.tunnel_factories = parent.tunnel_factories; session.direct_tcp_options = parent.direct_tcp_options;
                 session.started = parent.started; session.handshake_deadline = parent.handshake_deadline;
+                session.physical_peer = &physical_peer;
             }
             ~LowerPacketStream() { cancel(); }
             auto send(std::span<std::uint8_t const> bytes) { return tunnel->send(bytes); }
@@ -57,6 +59,7 @@ namespace relay {
                 std::optional<LowerPacketStream> lower;
                 Client client;
                 io::endpoint key_peer{};
+                net::UdpEndpoint recorded_peer{};
                 std::vector<std::uint8_t> key_ech;
                 Attempt(Session& session, io::io_context& context, tuic::ClientProfile const& profile, bool layered)
                     : client(context, profile) { if (layered) lower.emplace(session, context); }
@@ -106,6 +109,7 @@ namespace relay {
                     if (lower) {
                         auto prepared=co_await candidate->lower->connect(*lower,context,client.socket(),peer,until);
                         if (prepared!=TunnelConnectResult::connected) {discard();co_return prepared;}
+                        candidate->recorded_peer = candidate->lower->physical_peer;
                     }
                     if (stopping || canceled || session.closed) {discard();co_return TunnelConnectResult::failed;}
                     std::error_code socket_error;
@@ -114,6 +118,9 @@ namespace relay {
                         if (platform::network::retry_interface_error(socket_error)) continue;
                         co_return Clock::now()>=until ? TunnelConnectResult::timeout : TunnelConnectResult::failed;
                     }
+                    if (!lower) candidate->recorded_peer = traffic_endpoint(peer);
+                    if (session.physical_peer && candidate->recorded_peer.port != 0)
+                        *session.physical_peer = candidate->recorded_peer;
                     try {
                         capy::run_async(context.get_executor(),[candidate](auto) noexcept {},
                             [candidate](std::exception_ptr) noexcept {candidate->stop();})(client.run());
@@ -261,8 +268,11 @@ namespace relay {
                 if (Clock::now() >= deadline) co_return TunnelConnectResult::timeout;
                 if (worker_->started || worker_->retire_when_idle) {
                     if (!worker_->retire_when_idle && worker_->current && worker_->client().active() &&
-                        worker_->current->matches(peer, ech_ptr))
+                        worker_->current->matches(peer, ech_ptr)) {
+                        if (session_.physical_peer && worker_->current->recorded_peer.port != 0)
+                            *session_.physical_peer = worker_->current->recorded_peer;
                         co_return TunnelConnectResult::connected;
+                    }
                     if (!pooled_) co_return TunnelConnectResult::retryable;
                     auto& ctx = worker_->context;
                     auto binding = worker_->binding;
@@ -420,17 +430,14 @@ namespace relay {
             return std::unexpected("invalid TUIC dial options");
         auto fp = tls::parse_fingerprint(config::tls_fingerprint_name(fingerprint));
         if (!fp) return std::unexpected("invalid TUIC TLS fingerprint");
-        tuic::ClientTransportOptions topts{
-            std::chrono::milliseconds(handshake_ms), std::chrono::milliseconds(idle_ms),
+        tuic::ClientTransportOptions topts{std::chrono::milliseconds(handshake_ms), std::chrono::milliseconds(idle_ms),
             std::chrono::milliseconds(heartbeat_ms), native_bytes,
             cc == "bbr" ? tuic::CongestionControl::bbr : cc == "reno" ? tuic::CongestionControl::reno : tuic::CongestionControl::cubic,
             udp_over_stream, zero_rtt_handshake};
         auto ech_profile = quic_ech::Profile::load(ech, server_name, dns_available);
         if (!ech_profile) return std::unexpected(ech_profile.error());
-        auto client = tuic::ClientProfile::load(
-            server_name, ca_file, uuid_file, password_file,
-            exchange == TlsKeyExchange::x25519 ? 0x001d : 0x11ec,
-            exchange == TlsKeyExchange::x25519_mlkem768_only, topts, *fp, pins);
+        auto client = tuic::ClientProfile::load(server_name, ca_file, uuid_file, password_file,
+            exchange == TlsKeyExchange::x25519 ? 0x001d : 0x11ec, exchange == TlsKeyExchange::x25519_mlkem768_only, topts, *fp, pins);
         if (!client) return std::unexpected(client.error());
         auto profile = std::make_unique<TuicProfile>();
         profile->host = std::string(host); profile->port = port; profile->bootstrap = bootstrap;
@@ -444,8 +451,7 @@ namespace relay {
                 if (!worker) return {};
                 bool pooled = true;
                 if (inherited && inherited->binding != worker->binding) {
-                    worker = std::make_shared<TuicWorker>(ctx, *profile->client, inherited->binding);
-                    pooled = false;
+                    worker = std::make_shared<TuicWorker>(ctx, *profile->client, inherited->binding); pooled = false;
                 }
                 return pro::make_proxy<TunnelFacade, TuicTunnel>(s, std::move(worker), *profile, local, pooled);
             },
@@ -454,8 +460,8 @@ namespace relay {
         // A TUIC peer can choose its UDP socket family from the first target.
         factory.through = [borrowed](Session& session, io::io_context& context, TunnelFactory const& lower,
                                      bool relay_local) -> pro::proxy<TunnelFacade> {
-            auto worker = std::make_shared<TuicWorker>(context, *borrowed->client, platform::SocketBinding{}, &lower);
-            return pro::make_proxy<TunnelFacade, TuicTunnel>(session, std::move(worker), *borrowed, relay_local, false);
+            return pro::make_proxy<TunnelFacade, TuicTunnel>(session,
+                std::make_shared<TuicWorker>(context, *borrowed->client, platform::SocketBinding{}, &lower), *borrowed, relay_local, false);
         };
         factory.start_context = [borrowed](OutboundContext const& env, TunnelFactory const* lower, bool direct) -> bool {
             if (lower) return true;

@@ -409,7 +409,7 @@ namespace relay {
                     } catch (...) { loop_active = false; stop(); co_return false; }
                     if (!stopped && !dns_tag.empty() && (!parsed->dns_servers.empty() || !search_domains.empty())) {
                         bool const is_default = search_domains.empty();
-                        dns_gen = endpoints::publish_vpn_dns(endpoints::VpnDnsKind::openconnect, dns_tag, parsed->dns_servers, std::move(search_domains), is_default, profile.dns_config_gen);
+                        dns_gen = endpoints::publish_vpn_dns(endpoints::VpnDnsKind::openconnect, dns_tag, parsed->dns_servers, std::move(search_domains), is_default, profile.dns_config_gen, &context);
                     }
                     started = !stopped; co_return started;
                 }

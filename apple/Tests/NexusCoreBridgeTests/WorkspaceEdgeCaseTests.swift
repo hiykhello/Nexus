@@ -69,11 +69,11 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
             requestStop: {},
             requestReload: {},
             isRunning: { false },
-            sealSync: { _, _, _ in
+            sealSync: { _, _, _, _ in
                 let esc = env7.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
                 return (0, #"{"ok":true,"revision":7,"updated_at_ms":1700000000000,"envelope_sha256":"aa","warnings":[],"errors":[],"envelope_json":"\#(esc)"}"#, "")
             },
-            openSync: { _, _ in
+            openSync: { _, _, _ in
                 (0, #"{"ok":true,"source_schema_version":2,"revision":7,"updated_at_ms":1700000000000,"device_label":"iPad","warnings":[],"errors":[],"workspace_json":"{\"schema_version\":2,\"revision\":7}"}"#, "")
             }
         )
@@ -136,8 +136,8 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
             composeRawKdlOverride: { _, _, _, _, _, _ in (-2, #"{"ok":true,"kdl":""}"#, "raw rc=-2") },
             exportShare: { _, _ in (-2, #"{"ok":true,"uri":"nexus://share/v1/abc","exported_count":1,"warnings":[],"errors":[]}"#, "forced failure") },
             importShare: { _, _, _ in (-2, #"{"ok":false,"imported_ids":[],"warnings":[],"errors":[],"workspace_json":""}"#, "empty errors") },
-            sealSync: { _, _, _ in (-1, #"{"ok":true,"revision":1,"updated_at_ms":0,"envelope_sha256":"","warnings":[],"errors":[],"envelope_json":"{}"}"#, "seal rc=-1") },
-            openSync: { _, _ in (-1, #"{"ok":true,"revision":1,"updated_at_ms":0,"device_label":"","warnings":[],"errors":[],"workspace_json":"{}"}"#, "open rc=-1") }
+            sealSync: { _, _, _, _ in (-1, #"{"ok":true,"revision":1,"updated_at_ms":0,"envelope_sha256":"","warnings":[],"errors":[],"envelope_json":"{}"}"#, "seal rc=-1") },
+            openSync: { _, _, _ in (-1, #"{"ok":true,"revision":1,"updated_at_ms":0,"device_label":"","warnings":[],"errors":[],"workspace_json":"{}"}"#, "open rc=-1") }
         )
         let bridge = WorkspaceComposerBridge(hooks: hooks)
         let ws = WorkspaceDocument(outbounds: [WorkspaceOutbound(id: "ob_1", name: "N1", node: WorkspaceNodeConfig(server: "1.1.1.1"))])

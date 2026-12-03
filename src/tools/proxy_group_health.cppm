@@ -2,6 +2,7 @@
 export module cli.proxy_group_health;
 import std;
 import cli.dns_transports;
+import cli.outbounds;
 import cli.proxy_mode;
 export import cli.proxy_selector_state;
 import cli.route_files;
@@ -439,7 +440,8 @@ export namespace cli::run_detail {
         config::Config const& config, RouteFiles const& files, bool replace_dns_policy = false,
         std::optional<functional::function_ref<std::expected<void, std::string>()>> before_publish = {},
         OutboundGroupHealth const* health = nullptr,
-        std::shared_ptr<rules::RuntimeRouteMode const> runtime_mode = {})
+        std::shared_ptr<rules::RuntimeRouteMode const> runtime_mode = {},
+        std::uint64_t config_generation = 0)
         -> std::expected<void, std::string> {
         auto routes = project_routes(config, files);
         if (health) routes.distribution = health->filter_distribution(config, std::move(routes.distribution));
@@ -452,7 +454,8 @@ export namespace cli::run_detail {
         bool dns_disabled = active && !active->empty() && active->front().dns_disabled;
         auto previous = active && !active->empty() ? active->front().dns_transports : nullptr;
         auto active_ob = !listeners.empty() ? listeners.front().server->shared_outbounds_handle() : relay::SharedOutboundsHandle{};
-        auto transports = prepare_dns_transport_snapshot(config, generation, previous, replace_dns_policy, active_ob);
+        auto eff_cfg_gen = config_generation ? config_generation : cli::outbounds_config_generation(active_ob);
+        auto transports = prepare_dns_transport_snapshot(config, generation, previous, replace_dns_policy, active_ob, eff_cfg_gen);
         if (!transports) return std::unexpected(std::move(transports.error()));
         if (config.dns && (!dns || replace_dns_policy || *transports != previous)) {
             auto view = config.dns->fakeip ? durable_fakeip_view(config) : generation;

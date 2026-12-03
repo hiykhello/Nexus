@@ -177,5 +177,12 @@ namespace masque_r2_b2_detail {
                 hostname "m5-ts"
             }
         )kdl", "tailscale detour");
+
+        check_l3_reject(std::format(R"kdl(
+            openconnect "bad-hop" {{
+                server host="127.0.0.1" port=18443
+                tls {{ server-name "localhost"; ca-file "{0}" }}
+            }}
+        )kdl", env.cert_file), "openconnect detour");
     }
 }

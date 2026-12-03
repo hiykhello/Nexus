@@ -63,6 +63,7 @@ namespace relay::hy2_pool {
         OutboundContext env;
         TunnelFactory const* detour;
         corosio::endpoint key_peer{};
+        net::UdpEndpoint recorded_peer{};
         std::vector<std::uint8_t> key_ech;
         std::size_t active_streams = 0;
         Clock::time_point last_used{};
@@ -84,6 +85,7 @@ namespace relay::hy2_pool {
             if (stopping || Clock::now() >= deadline) co_return TunnelConnectResult::timeout;
             if (detour) {
                 lower.emplace(env);
+                lower->session.physical_peer = &recorded_peer;
                 lower->stream.tunnel = (*detour)(lower->session, env.context, false);
                 if (!lower->stream.tunnel) co_return TunnelConnectResult::failed;
                 auto transport = lower->stream.tunnel->packet_transport();
@@ -101,6 +103,7 @@ namespace relay::hy2_pool {
                 co_return platform::network::retry_interface_error(socket_error) ?
                     TunnelConnectResult::retryable : TunnelConnectResult::failed;
             }
+            if (!detour) recorded_peer = traffic_endpoint(peer);
             try {
                 capy::run_async(env.context.get_executor(),
                     [this](auto) noexcept { done = true; failed = true; connecting = false; ready_event.set(); },

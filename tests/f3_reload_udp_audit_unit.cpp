@@ -26,6 +26,7 @@ import cli.proxy_mode;
 import cli.proxy_run_state;
 import cli.proxy_selector_state;
 import cli.proxy_tun_reload;
+import cli.vpn_dns_bridge;
 import cli.route_files;
 import cli.tun_udp;
 import cli.udp_enabled;
@@ -41,6 +42,7 @@ import packet.tun_default_policy;
 import platform.netlink_socket;
 import platform.network_state;
 import relay;
+import relay.endpoints.vpn_dns_registry;
 import rules;
 import ss_udp.inbounds;
 #include "f3_reload_r2_b2_tests.hpp"

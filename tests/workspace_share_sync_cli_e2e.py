@@ -214,6 +214,40 @@ def test_e2ee_sync(nexus: str, root: Path) -> None:
                             capture_output=True, text=True, timeout=20)
         assert pt.returncode == 1 and not json.loads(pt.stdout)["ok"], (field, pt.stdout)
 
+    # Managed custom_kdl secret bundling via --secrets-dir on seal-sync & open-sync
+    src_sec = root / "sync-src-secrets"
+    dst_sec = root / "sync-dst-secrets"
+    src_sec.mkdir(mode=0o700, exist_ok=True)
+    ca_file = src_sec / "custom-ca.pem"
+    ca_file.write_text("-----BEGIN CERTIFICATE-----\nSYNC_SECRET_CA\n-----END CERTIFICATE-----\n", encoding="utf-8")
+    os.chmod(ca_file, 0o600)
+    ws_sec = {
+        "schema_version": 2, "revision": 43, "updated_at_ms": 1730000002222,
+        "raw_configs": [{
+            "id": "raw_sec", "name": "SecRaw",
+            "kdl": f'outbounds {{ outbound "direct" type="direct" }}\nhttp-clients {{ http-client "c" outbound="direct" ca-file "{ca_file}" }}\nrouting {{ final "direct"; }}\n',
+        }],
+    }
+    ws_sec_p = root / "sync-ws-sec.json"
+    ws_sec_p.write_text(json.dumps(ws_sec), encoding="utf-8")
+    sec_env_p = root / "nexus-workspace-sec.enc"
+    pss = subprocess.run([nexus, "workspace", "seal-sync", "--workspace", str(ws_sec_p),
+                          "--passphrase-file", str(pass_p), "--secrets-dir", str(src_sec),
+                          "--device-label", "sec-box", "--out", str(sec_env_p), "--json-result"],
+                         capture_output=True, text=True, timeout=20)
+    assert pss.returncode == 0 and json.loads(pss.stdout)["ok"], pss.stdout
+    out_sec_ws = root / "opened-sec-ws.json"
+    pso = subprocess.run([nexus, "workspace", "open-sync", "--envelope", str(sec_env_p),
+                          "--passphrase-file", str(pass_p), "--secrets-dir", str(dst_sec),
+                          "--out-workspace", str(out_sec_ws), "--json-result"],
+                         capture_output=True, text=True, timeout=20)
+    assert pso.returncode == 0 and json.loads(pso.stdout)["ok"], pso.stdout
+    restored_ws_txt = out_sec_ws.read_text(encoding="utf-8")
+    assert str(dst_sec) in restored_ws_txt and str(src_sec) not in restored_ws_txt, restored_ws_txt
+    restored_ca = dst_sec / ca_file.name
+    assert restored_ca.is_file() and "SYNC_SECRET_CA" in restored_ca.read_text(encoding="utf-8")
+    assert stat.S_IMODE(restored_ca.stat().st_mode) == 0o600
+
 
 class MockUdpServers:
     def __init__(self) -> None:

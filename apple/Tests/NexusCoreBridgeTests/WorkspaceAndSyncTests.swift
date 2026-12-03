@@ -221,11 +221,11 @@ final class WorkspaceAndSyncTests: XCTestCase {
                 let esc = wsJSON.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
                 return (0, #"{"ok":true,"imported_ids":["ob_imp"],"warnings":[],"errors":[],"workspace_json":"\#(esc)"}"#, "")
             },
-            sealSync: { _, _, _ in
+            sealSync: { _, _, _, _ in
                 let esc = fakeEnvelope.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
                 return (0, #"{"ok":true,"revision":5,"updated_at_ms":1700000005000,"blob_name":"nexus-workspace-v2.enc","envelope_sha256":"abcd","warnings":[],"errors":[],"envelope_json":"\#(esc)"}"#, "")
             },
-            openSync: { _, _ in
+            openSync: { _, _, _ in
                 let esc = pulledJSON.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
                 return (0, #"{"ok":true,"source_schema_version":2,"revision":5,"updated_at_ms":1700000005000,"device_label":"MacBook","warnings":[],"errors":[],"workspace_json":"\#(esc)"}"#, "")
             }

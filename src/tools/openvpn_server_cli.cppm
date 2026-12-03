@@ -227,7 +227,7 @@ export namespace cli {
 
     class OpenVpnServerRuntime {
         struct Impl;
-        std::unique_ptr<Impl> impl_;
+        std::shared_ptr<Impl> impl_;
     public:
         OpenVpnServerRuntime();
         ~OpenVpnServerRuntime();

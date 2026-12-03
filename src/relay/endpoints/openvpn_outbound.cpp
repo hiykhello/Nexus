@@ -322,7 +322,7 @@ namespace relay {
                     bool const is_default = dns_domains.empty();
                     dns_gen = endpoints::publish_vpn_dns(
                         endpoints::VpnDnsKind::openvpn, dns_tag,
-                        std::move(dns_servers), std::move(dns_domains), is_default, dns_config_gen);
+                        std::move(dns_servers), std::move(dns_domains), is_default, dns_config_gen, &context);
                 }
                 co_return true;
             }

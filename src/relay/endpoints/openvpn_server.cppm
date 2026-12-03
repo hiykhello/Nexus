@@ -15,6 +15,7 @@ export namespace relay::endpoints {
         std::function<void(std::uint32_t peer_id, std::string_view username, std::optional<std::string_view> cert_cn)> on_client_connected;
         std::function<void(std::uint32_t peer_id)> on_client_disconnected;
         bool issue_auth_token = true;
+        bool start_paused = false;
     };
 
     struct OpenVpnServerStats {
@@ -63,6 +64,7 @@ export namespace relay::endpoints {
         auto trigger_rekey(std::uint32_t peer_id) -> bool;
 
         // Cancel listeners and client sessions cleanly without blocking sleep.
+        auto set_admitting(bool admitting) noexcept -> void;
         auto stop() noexcept -> void;
 
         [[nodiscard]] auto running() const noexcept -> bool;

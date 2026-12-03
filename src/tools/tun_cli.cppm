@@ -31,7 +31,7 @@ export namespace cli::tun_enabled {
         auto operator=(Runtime const&) -> Runtime& = delete;
         ~Runtime();
         auto resize(std::size_t) -> void;
-        auto configure(std::size_t, config::InboundConfig const&, config::Config const&) -> std::expected<void, std::string>;
+        auto configure(std::size_t, config::InboundConfig const&, config::Config const&, std::uint64_t = 1) -> std::expected<void, std::string>;
         auto configure_endpoint(config::NamedEndpoint const&, config::Config const&) -> std::expected<void, std::string>;
         auto start(std::size_t, relay::Server&) -> std::expected<std::string, std::string>;
         auto start_endpoints(std::shared_ptr<relay::Server>) -> std::expected<std::vector<std::string>, std::string>;

@@ -304,8 +304,7 @@ public actor WebDavSyncClient {
         config: WebDavSyncConfig,
         webDavPassword: String,
         syncPassphrase: String,
-        bridge: WorkspaceComposerBridge,
-        forceOverwrite: Bool = false
+        bridge: WorkspaceComposerBridge, forceOverwrite: Bool = false, secretsDirectory: URL? = nil
     ) async throws -> WebDavSyncOutcome {
         guard !syncPassphrase.isEmpty else { throw WebDavSyncError.missingCredentials("syncPassphrase") }
         let (_, fileURL) = try Self.resolveRemoteFileURL(config: config)
@@ -333,9 +332,8 @@ public actor WebDavSyncClient {
         }
 
         let sealed = try await bridge.sealSync(
-            workspace: workspace,
-            passphrase: syncPassphrase,
-            deviceLabel: config.deviceLabel
+            workspace: workspace, passphrase: syncPassphrase,
+            deviceLabel: config.deviceLabel, secretsDir: secretsDirectory?.path ?? ""
         )
         guard sealed.ok, !sealed.envelopeJSON.isEmpty else {
             throw WebDavSyncError.sealFailed(sealed.errors.first ?? "seal returned ok=false")
@@ -389,9 +387,8 @@ public actor WebDavSyncClient {
         config: WebDavSyncConfig,
         webDavPassword: String,
         syncPassphrase: String,
-        bridge: WorkspaceComposerBridge,
-        backupDirectory: URL? = nil,
-        forceOverwrite: Bool = false
+        bridge: WorkspaceComposerBridge, backupDirectory: URL? = nil,
+        forceOverwrite: Bool = false, secretsDirectory: URL? = nil
     ) async throws -> WebDavSyncOutcome {
         guard !syncPassphrase.isEmpty else { throw WebDavSyncError.missingCredentials("syncPassphrase") }
         let (_, primaryURL) = try Self.resolveRemoteFileURL(config: config)
@@ -422,7 +419,7 @@ public actor WebDavSyncClient {
             }
         }
 
-        let opened = try await bridge.openSync(envelopeJSON: envelopeJSON, passphrase: syncPassphrase)
+        let opened = try await bridge.openSync(envelopeJSON: envelopeJSON, passphrase: syncPassphrase, secretsDir: secretsDirectory?.path ?? "")
         guard opened.ok, !opened.workspaceJSON.isEmpty else {
             throw WebDavSyncError.openFailed(opened.errors.first ?? "open returned ok=false")
         }

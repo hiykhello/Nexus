@@ -114,7 +114,7 @@ namespace cli {
             return entry;
         }
 
-        auto start_entry(EndpointEntry& entry) -> std::expected<std::uint16_t, std::string> {
+        auto start_entry(EndpointEntry& entry, bool start_paused = false) -> std::expected<std::uint16_t, std::string> {
             auto io_res = relay::make_shared_io_context();
             if (!io_res) return std::unexpected("OpenVPN server io_context: " + io_res.error().message());
             entry.io = std::move(*io_res);
@@ -126,6 +126,7 @@ namespace cli {
             auto src_guard = std::make_shared<PeerSourceGuard>(parse_server_pools(entry.cfg.addresses));
             relay::endpoints::OpenVpnServerCallbacks cbs{};
             cbs.issue_auth_token = true;
+            cbs.start_paused = start_paused;
             cbs.on_client_connected = [hooks = entry.hooks, logs = entry.logs, name = entry.name](
                 std::uint32_t pid, std::string_view, std::optional<std::string_view>) {
                 if (hooks) hooks->clients_connected.fetch_add(1, std::memory_order_relaxed);
@@ -204,6 +205,7 @@ namespace cli {
     };
 
     struct OpenVpnServerRuntime::StagedReload::Impl {
+        std::weak_ptr<OpenVpnServerRuntime::Impl> owner;
         std::vector<std::unique_ptr<EndpointEntry>> entries;
         std::vector<std::size_t> paused_indices;
         bool unchanged = false;
@@ -211,6 +213,14 @@ namespace cli {
         ~Impl() {
             if (!committed && !unchanged) {
                 for (auto& e : entries) if (e) e->stop();
+                entries.clear();
+                if (auto ow = owner.lock()) {
+                    for (auto j : paused_indices) {
+                        if (j < ow->entries.size() && ow->entries[j]) {
+                            try { (void)start_entry(*ow->entries[j], false); } catch (...) {}
+                        }
+                    }
+                }
             }
         }
     };
@@ -220,7 +230,7 @@ namespace cli {
     OpenVpnServerRuntime::StagedReload::StagedReload(StagedReload&&) noexcept = default;
     auto OpenVpnServerRuntime::StagedReload::operator=(StagedReload&&) noexcept -> StagedReload& = default;
 
-    OpenVpnServerRuntime::OpenVpnServerRuntime() : impl_(std::make_unique<Impl>()) {}
+    OpenVpnServerRuntime::OpenVpnServerRuntime() : impl_(std::make_shared<Impl>()) {}
     OpenVpnServerRuntime::~OpenVpnServerRuntime() { stop(); }
     OpenVpnServerRuntime::OpenVpnServerRuntime(OpenVpnServerRuntime&&) noexcept = default;
     auto OpenVpnServerRuntime::operator=(OpenVpnServerRuntime&&) noexcept -> OpenVpnServerRuntime& = default;
@@ -233,7 +243,7 @@ namespace cli {
         (void)name; (void)ep; (void)logs; (void)hooks;
         return std::unexpected("OpenVPN server endpoint is unavailable in client-only build");
 #else
-        if (!impl_) impl_ = std::make_unique<Impl>();
+        if (!impl_) impl_ = std::make_shared<Impl>();
         if (impl_->started) return std::unexpected("stop OpenVPN server endpoints before reconfiguring");
         if (auto ok = validate_endpoint_spec(name, ep); !ok) return std::unexpected(std::move(ok.error()));
         auto idx = impl_->entries.size();
@@ -298,8 +308,9 @@ namespace cli {
 
     auto OpenVpnServerRuntime::prepare_reload(config::Config const& cfg, logging::Runtime const* logs,
                                               bool force_restart) -> std::expected<StagedReload, std::string> {
-        if (!impl_) impl_ = std::make_unique<Impl>();
+        if (!impl_) impl_ = std::make_shared<Impl>();
         StagedReload staged;
+        staged.impl->owner = impl_;
         std::vector<std::pair<std::string, config::OpenVpnServerEndpoint>> next;
         for (auto const& ep : cfg.endpoints) {
             if (ep.kind == config::EndpointKind::openvpn_server) {
@@ -338,7 +349,7 @@ namespace cli {
         // Phase 1: Bind and start all non-colliding replacement entries BEFORE touching running servers.
         for (std::size_t i = 0; i < staged.impl->entries.size(); ++i) {
             if (std::ranges::contains(colliding_next, i)) continue;
-            if (auto port = start_entry(*staged.impl->entries[i]); !port)
+            if (auto port = start_entry(*staged.impl->entries[i], true); !port)
                 return std::unexpected(std::move(port.error()));
         }
         // Phase 2: For same-port replacements, release only colliding running sockets, bind replacements,
@@ -346,7 +357,7 @@ namespace cli {
         if (!colliding_next.empty()) {
             for (auto j : staged.impl->paused_indices) if (impl_->entries[j]) impl_->entries[j]->stop();
             for (auto i : colliding_next) {
-                if (auto port = start_entry(*staged.impl->entries[i]); !port) {
+                if (auto port = start_entry(*staged.impl->entries[i], true); !port) {
                     auto err = std::move(port.error());
                     rollback_reload(std::move(staged));
                     return std::unexpected(std::move(err));
@@ -358,6 +369,7 @@ namespace cli {
 
     auto OpenVpnServerRuntime::commit_reload(StagedReload&& staged) noexcept -> void {
         if (!impl_ || !staged.impl || staged.impl->unchanged || staged.impl->committed) return;
+        for (auto& e : staged.impl->entries) if (e && e->host) e->host->set_admitting(true);
         auto prev = std::move(impl_->entries);
         impl_->entries = std::move(staged.impl->entries);
         impl_->started = !impl_->entries.empty();
@@ -371,7 +383,7 @@ namespace cli {
         staged.impl->entries.clear();
         for (auto j : staged.impl->paused_indices) {
             if (j < impl_->entries.size() && impl_->entries[j]) {
-                try { (void)start_entry(*impl_->entries[j]); } catch (...) {}
+                try { (void)start_entry(*impl_->entries[j], false); } catch (...) {}
             }
         }
         staged.impl->paused_indices.clear();

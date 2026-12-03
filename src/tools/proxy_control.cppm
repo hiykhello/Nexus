@@ -137,8 +137,9 @@ export namespace cli::run_detail {
             if (!qtype || !*qtype || *qtype > 65535u) return std::unexpected("invalid-qtype");
             std::string server = args.size() == 4 ? std::string(args[3]) : std::string{};
             auto active_ob = !listeners.empty() ? listeners.front().server->shared_outbounds_handle() : relay::SharedOutboundsHandle{};
+            auto cfg_gen = listener_generation.value_or(1);
             return LiveDnsQueryHub::instance().enqueue(running, std::string(args[1]),
-                static_cast<std::uint16_t>(*qtype), std::move(server), 5000, std::move(active_ob));
+                static_cast<std::uint16_t>(*qtype), std::move(server), 5000, std::move(active_ob), cfg_gen);
         }
         if (command == "dns-query-result" && args.size() == 2) {
             auto id = control_number(args[1]);

@@ -250,7 +250,8 @@ public actor WorkspaceComposerBridge {
     public func sealSync(
         workspace: WorkspaceDocument,
         passphrase: String,
-        deviceLabel: String
+        deviceLabel: String,
+        secretsDir: String = ""
     ) throws -> WorkspaceSyncSealResult {
         guard !passphrase.isEmpty else { throw WorkspaceBridgeError.emptyPassphrase }
         guard let hook = hooks.sealSync else {
@@ -258,7 +259,7 @@ public actor WorkspaceComposerBridge {
         }
         let resolvedWorkspace = try secretVault.resolveSecrets(in: workspace)
         let wsJSON = try resolvedWorkspace.encodeCanonicalJSON(pretty: false)
-        let raw = hook(wsJSON, passphrase, deviceLabel)
+        let raw = hook(wsJSON, passphrase, deviceLabel, secretsDir)
         guard !raw.resultJSON.isEmpty else {
             throw WorkspaceBridgeError.coreRejected(code: raw.code, message: raw.errorMessage)
         }
@@ -269,14 +270,15 @@ public actor WorkspaceComposerBridge {
 
     public func openSync(
         envelopeJSON: String,
-        passphrase: String
+        passphrase: String,
+        secretsDir: String = ""
     ) throws -> WorkspaceSyncOpenResult {
         guard !passphrase.isEmpty else { throw WorkspaceBridgeError.emptyPassphrase }
         _ = try WorkspaceSyncEnvelope.decode(from: envelopeJSON)
         guard let hook = hooks.openSync else {
             throw WorkspaceBridgeError.hookUnavailable("openSync")
         }
-        let raw = hook(envelopeJSON, passphrase)
+        let raw = hook(envelopeJSON, passphrase, secretsDir)
         guard !raw.resultJSON.isEmpty else {
             throw WorkspaceBridgeError.coreRejected(code: raw.code, message: raw.errorMessage)
         }

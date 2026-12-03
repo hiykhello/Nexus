@@ -454,26 +454,28 @@ extern "C" {
     }
 
     int nexus_core_workspace_seal_sync(const char* workspace_json, const char* passphrase,
-        const char* device_label, char* out_buf, size_t out_cap, size_t* out_len,
+        const char* device_label, const char* secrets_dir, char* out_buf, size_t out_cap, size_t* out_len,
         char* err_buf, size_t err_cap) {
         try {
             if (out_len) *out_len = 0;
             write_c_buf({}, err_buf, err_cap);
             if (!workspace_json || !passphrase) { write_c_buf("workspace_json and passphrase must not be null", err_buf, err_cap); return -1; }
             auto res = provider::seal_workspace_sync(
-                workspace_json, passphrase, device_label ? std::string_view(device_label) : std::string_view{});
+                workspace_json, passphrase, device_label ? std::string_view(device_label) : std::string_view{},
+                secrets_dir ? std::string_view(secrets_dir) : std::string_view{});
             return write_json_result(res.ok, res.errors, provider::serialize_sync_seal_result_json(res),
                 out_buf, out_cap, out_len, err_buf, err_cap);
         } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }
     }
 
     int nexus_core_workspace_open_sync(const char* envelope_json, const char* passphrase,
-        char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) {
+        const char* secrets_dir, char* out_buf, size_t out_cap, size_t* out_len, char* err_buf, size_t err_cap) {
         try {
             if (out_len) *out_len = 0;
             write_c_buf({}, err_buf, err_cap);
             if (!envelope_json || !passphrase) { write_c_buf("envelope_json and passphrase must not be null", err_buf, err_cap); return -1; }
-            auto res = provider::open_workspace_sync(envelope_json, passphrase);
+            auto res = provider::open_workspace_sync(
+                envelope_json, passphrase, secrets_dir ? std::string_view(secrets_dir) : std::string_view{});
             return write_json_result(res.ok, res.errors, provider::serialize_sync_open_result_json(res),
                 out_buf, out_cap, out_len, err_buf, err_cap);
         } catch (...) { write_c_buf("internal error", err_buf, err_cap); return -2; }

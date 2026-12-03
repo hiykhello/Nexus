@@ -21,8 +21,8 @@ namespace {
         "  nexus workspace refresh-subscription --workspace <ws.json> --subscription-id <id> --payload <file|-> [--format auto|uri|base64|clash|sing-box|sip008|ovpn] [--now-ms <ms>] [--out-workspace <out.json>] [--json-result]\n"
         "  nexus workspace export-share --workspace <ws.json> --id <target-id> [--id <id2>...] [--json-result]\n"
         "  nexus workspace import-share --workspace <ws.json> (--uri <nexus://...> | --uri-file <file>) [--subscription-id <sub-id>] [--out-workspace <out.json>] [--json-result]\n"
-        "  nexus workspace seal-sync --workspace <ws.json> (--passphrase-file <file> | --passphrase-env <VAR>) [--device-label <lbl>] [--out <env.enc>] [--json-result]\n"
-        "  nexus workspace open-sync --envelope <v2.enc> (--passphrase-file <file> | --passphrase-env <VAR>) [--out-workspace <ws.json>] [--json-result]\n";
+        "  nexus workspace seal-sync --workspace <ws.json> (--passphrase-file <file> | --passphrase-env <VAR>) [--device-label <lbl>] [--secrets-dir <dir>] [--out <env.enc>] [--json-result]\n"
+        "  nexus workspace open-sync --envelope <v2.enc> (--passphrase-file <file> | --passphrase-env <VAR>) [--secrets-dir <dir>] [--out-workspace <ws.json>] [--json-result]\n";
 
     struct StringCleaner {
         std::string& s;
@@ -320,7 +320,7 @@ namespace {
     }
 
     auto cmd_seal_sync(int argc, char** argv) -> int {
-        std::string ws_p, pass_file, pass_env, label, out_p;
+        std::string ws_p, pass_file, pass_env, label, sec_dir, out_p;
         bool json_result = false;
         for (int i = 2; i < argc; ++i) {
             std::string_view a(argv[i]);
@@ -330,6 +330,7 @@ namespace {
             else if (a == "--passphrase-file") { if (auto r = set_once_arg(argc, argv, i, a, pass_file); !r) return r.error(); }
             else if (a == "--passphrase-env") { if (auto r = set_once_arg(argc, argv, i, a, pass_env); !r) return r.error(); }
             else if (a == "--device-label") { if (auto r = set_once_arg(argc, argv, i, a, label); !r) return r.error(); }
+            else if (a == "--secrets-dir") { if (auto r = set_once_arg(argc, argv, i, a, sec_dir); !r) return r.error(); }
             else if (a == "--out") { if (auto r = set_once_arg(argc, argv, i, a, out_p); !r) return r.error(); }
             else { std::cerr << "unknown option: " << a << '\n' << workspace_usage; return 2; }
         }
@@ -346,7 +347,8 @@ namespace {
         auto pass = read_passphrase(pass_file, pass_env);
         if (!pass) return emit_err(pass.error());
         StringCleaner clean_pass{*pass};
-        auto res = provider::seal_workspace_sync(*ws_t, *pass, label);
+        std::string resolved_sec = sec_dir.empty() ? std::string{} : resolve_path(sec_dir).string();
+        auto res = provider::seal_workspace_sync(*ws_t, *pass, label, resolved_sec);
         if (res.ok && !out_p.empty()) {
             if (auto ok = write_file_atomic(resolve_path(out_p), res.envelope_json); !ok) { res.ok = false; res.errors.push_back(ok.error()); }
         }
@@ -357,7 +359,7 @@ namespace {
     }
 
     auto cmd_open_sync(int argc, char** argv) -> int {
-        std::string env_p, pass_file, pass_env, out_ws;
+        std::string env_p, pass_file, pass_env, sec_dir, out_ws;
         bool json_result = false;
         for (int i = 2; i < argc; ++i) {
             std::string_view a(argv[i]);
@@ -366,6 +368,7 @@ namespace {
             else if (a == "--envelope") { if (auto r = set_once_arg(argc, argv, i, a, env_p); !r) return r.error(); }
             else if (a == "--passphrase-file") { if (auto r = set_once_arg(argc, argv, i, a, pass_file); !r) return r.error(); }
             else if (a == "--passphrase-env") { if (auto r = set_once_arg(argc, argv, i, a, pass_env); !r) return r.error(); }
+            else if (a == "--secrets-dir") { if (auto r = set_once_arg(argc, argv, i, a, sec_dir); !r) return r.error(); }
             else if (a == "--out-workspace") { if (auto r = set_once_arg(argc, argv, i, a, out_ws); !r) return r.error(); }
             else { std::cerr << "unknown option: " << a << '\n' << workspace_usage; return 2; }
         }
@@ -382,7 +385,8 @@ namespace {
         auto pass = read_passphrase(pass_file, pass_env);
         if (!pass) return emit_err(pass.error());
         StringCleaner clean_pass{*pass};
-        auto res = provider::open_workspace_sync(*env_t, *pass);
+        std::string resolved_sec = sec_dir.empty() ? std::string{} : resolve_path(sec_dir).string();
+        auto res = provider::open_workspace_sync(*env_t, *pass, resolved_sec);
         if (res.ok && !out_ws.empty()) {
             if (auto ok = write_file_atomic(resolve_path(out_ws), res.workspace_json); !ok) { res.ok = false; res.errors.push_back(ok.error()); }
         }

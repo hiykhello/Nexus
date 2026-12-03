@@ -204,7 +204,7 @@ export namespace cli::run_detail {
                     if (auto prev = route_snapshots->load(std::memory_order_acquire); prev && !prev->empty()) {
                         auto seed = std::make_shared<std::vector<relay::RouteSnapshot>>();
                         relay::RouteSnapshot s{}; s.generation = prev->front().generation;
-                        if (dns_key == dns_policy_identity) { s.dns = prev->front().dns; s.dns_transports = prev->front().dns_transports; }
+                        if (dns_key == dns_policy_identity) s.dns = prev->front().dns;
                         seed->push_back(std::move(s));
                         candidate.routes->store(std::move(seed), std::memory_order_relaxed);
                     }
@@ -277,7 +277,7 @@ export namespace cli::run_detail {
             if (candidate.routes) {
                 auto compiled = publish_group_routes(candidate.listeners, *candidate.routes, *config, *files,
                     dns_key != dns_policy_identity || (config->dns && !config->dns->rule_files.empty()), {},
-                    candidate_health ? &*candidate_health : nullptr, candidate_mode);
+                    candidate_health ? &*candidate_health : nullptr, candidate_mode, next);
                 if (!compiled) return compiled;
             }
             for (auto& listener : candidate.listeners) {
@@ -314,6 +314,7 @@ export namespace cli::run_detail {
                     ts_staging.commit_prepared();
                 })) return std::unexpected("cannot publish TCP listeners");
             committed = true;
+            retired->armed = true;
             if (observe_neighbors) monitor->enable_neighbors();
             network = std::move(monitor);
             listener_generation = next;
