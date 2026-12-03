@@ -91,6 +91,18 @@ export namespace cli::tailscale_outbound {
     [[nodiscard]] auto dns_metadata(std::string_view endpoint_tag) -> DnsMetadata;
     [[nodiscard]] auto all_dns_metadata() -> DnsMetadata;
 
+    class ScopedRegistryStaging {
+        struct Impl;
+        std::unique_ptr<Impl> impl_;
+    public:
+        ScopedRegistryStaging();
+        ~ScopedRegistryStaging();
+        ScopedRegistryStaging(ScopedRegistryStaging const&) = delete;
+        auto operator=(ScopedRegistryStaging const&) -> ScopedRegistryStaging& = delete;
+        auto commit() -> void;
+    };
+
+    [[nodiscard]] auto cert_state_dir(std::string_view endpoint_tag) -> std::string;
     [[nodiscard]] auto cert_domains(std::string_view endpoint_tag) -> std::vector<std::string>;
     [[nodiscard]] auto cert_get(std::string_view endpoint_tag, std::string_view sni,
                                 std::int64_t now_epoch, std::int64_t min_validity_s = 0) -> std::optional<CertPem>;

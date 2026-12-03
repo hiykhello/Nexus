@@ -3,6 +3,7 @@ export module cli.proxy_http_control;
 import std;
 import cli.control;
 import cli.dns_message_runtime;
+import cli.openvpn_server;
 import cli.proxy_control;
 import cli.proxy_control_operations;
 import cli.proxy_group_health;
@@ -89,6 +90,131 @@ export namespace cli::run_detail {
         return out;
     }
 
+    struct ResolvedOutboundMeta {
+        std::string type;
+        std::string kind = "outbound";
+        std::optional<int> version;
+        std::optional<bool> system;
+        std::string interface_name;
+    };
+
+    inline auto resolve_outbound_member_meta(config::Config const& cfg, std::string_view name) -> ResolvedOutboundMeta {
+        if (name == "direct" || (!cfg.direct_outbound_name.empty() && name == cfg.direct_outbound_name))
+            return {.type = "direct", .kind = "outbound"};
+        if (name == "block") return {.type = "block", .kind = "outbound"};
+        auto has_named = [&](auto const& vec) {
+            return std::ranges::any_of(vec, [&](auto const& n) { return n.name == name; });
+        };
+        if (has_named(cfg.vless_outbounds)) return {.type = "vless"};
+        if (has_named(cfg.shadowsocks_outbounds)) return {.type = "shadowsocks"};
+        if (has_named(cfg.trojan_outbounds)) return {.type = "trojan"};
+        if (has_named(cfg.anytls_outbounds)) return {.type = "anytls"};
+        if (has_named(cfg.hysteria2_outbounds)) return {.type = "hysteria2"};
+        for (auto const& n : cfg.snell_outbounds) {
+            if (n.name == name) return {.type = "snell", .kind = "outbound", .version = static_cast<int>(n.config.version)};
+        }
+        if (has_named(cfg.shadowtls_outbounds)) return {.type = "shadowtls"};
+        if (has_named(cfg.tuic_outbounds)) return {.type = "tuic"};
+        if (has_named(cfg.masque_outbounds)) return {.type = "masque"};
+        if (has_named(cfg.ssh_outbounds)) return {.type = "ssh"};
+        if (has_named(cfg.naive_outbounds)) return {.type = "naive"};
+        for (auto const& n : cfg.tcp_proxy_outbounds) {
+            if (n.name == name) {
+                auto proto = n.config.protocol == config::TcpProxyProtocol::http_connect ? "http" : "socks5";
+                return {.type = proto};
+            }
+        }
+        for (auto const& ep : cfg.endpoints) {
+            if (ep.name == name) {
+                return {.type = std::string(config::endpoint_kind_name(ep.kind)), .kind = "endpoint",
+                        .system = ep.is_system(), .interface_name = ep.l3().interface_name};
+            }
+        }
+        for (auto const& g : cfg.selectors) {
+            if (g.name == name) return {.type = std::string(control_group_mode(g.mode)), .kind = "outbound"};
+        }
+        if (cfg.services.tor && name == "tor") return {.type = "tor"};
+        return {};
+    }
+
+    inline auto build_endpoints_snapshot(
+        config::Config const& cfg,
+        bool masque_ok = true,
+        bool tun_ok = true,
+        cli::OpenVpnServerRuntime const* openvpn_servers = nullptr) -> std::vector<control_api::EndpointStatusMetric> {
+        std::vector<control_api::EndpointStatusMetric> out;
+        out.reserve(cfg.endpoints.size());
+        std::size_t ovpn_srv_idx = 0;
+        for (auto const& ep : cfg.endpoints) {
+            control_api::EndpointStatusMetric item{};
+            item.name = ep.name;
+            item.display_name = std::string(cfg.outbound_display_name(ep.name));
+            item.type = std::string(config::endpoint_kind_name(ep.kind));
+            bool const is_server = ep.kind == config::EndpointKind::openvpn_server ||
+                                   ep.kind == config::EndpointKind::masque_server;
+            item.role = is_server ? "server" : "client";
+            item.system = ep.is_system();
+            item.interface_name = ep.l3().interface_name;
+            item.state = "running";
+            switch (ep.kind) {
+            case config::EndpointKind::wireguard: {
+                auto const& w = std::get<config::WireGuardEndpoint>(ep.config);
+                item.addresses = w.addresses;
+                item.peers = static_cast<std::uint32_t>(w.peers.empty() ? (w.peer_public_key_file.empty() ? 0u : 1u) : w.peers.size());
+                break;
+            }
+            case config::EndpointKind::tailscale: {
+                auto const& t = std::get<config::TailscaleEndpoint>(ep.config);
+                item.detail = t.hostname.empty() ? t.control_url : t.hostname;
+                break;
+            }
+            case config::EndpointKind::openvpn_client: {
+                auto const& c = std::get<config::OpenVpnClientEndpoint>(ep.config);
+                if (!c.host.empty()) item.detail = std::format("{}:{}", c.host, c.port);
+                break;
+            }
+            case config::EndpointKind::openvpn_server: {
+                auto const& s = std::get<config::OpenVpnServerEndpoint>(ep.config);
+                item.addresses = s.addresses;
+                if (openvpn_servers) {
+                    if (!openvpn_servers->healthy()) item.state = "degraded";
+                    if (ovpn_srv_idx < openvpn_servers->endpoint_count()) {
+                        auto st = openvpn_servers->stats(ovpn_srv_idx);
+                        item.peers = static_cast<std::uint32_t>(st.active_clients);
+                        auto port = openvpn_servers->bound_port(ovpn_srv_idx);
+                        item.detail = std::format("port={}", port ? port : s.listen_port);
+                    }
+                } else {
+                    item.detail = std::format("port={}", s.listen_port);
+                }
+                ++ovpn_srv_idx;
+                break;
+            }
+            case config::EndpointKind::openconnect: {
+                auto const& c = std::get<config::OpenConnectEndpoint>(ep.config);
+                if (!c.host.empty()) item.detail = std::format("{}:{}", c.host, c.port);
+                break;
+            }
+            case config::EndpointKind::masque_client: {
+                auto const& m = std::get<config::MasqueClientEndpoint>(ep.config);
+                item.addresses = m.local_addresses;
+                if (item.system && !tun_ok) item.state = "degraded";
+                if (!m.host.empty()) item.detail = std::format("{}:{}", m.host, m.port);
+                break;
+            }
+            case config::EndpointKind::masque_server: {
+                auto const& s = std::get<config::MasqueServerEndpoint>(ep.config);
+                item.addresses = s.addresses;
+                if (!masque_ok) item.state = "degraded";
+                item.detail = std::format("port={}", s.listen_port);
+                break;
+            }
+            }
+            out.push_back(std::move(item));
+        }
+        return out;
+    }
+
     template<class Listeners, class Udp, class Hy2, class Masque, class Tuic, class Tun>
     auto build_runtime_components(
         Listeners const& listeners,
@@ -98,7 +224,8 @@ export namespace cli::run_detail {
         Hy2 const& hy2,
         Masque const& masque,
         Tuic const& tuic,
-        Tun const& tun) -> control_api::RuntimeComponents {
+        Tun const& tun,
+        cli::OpenVpnServerRuntime const* openvpn_servers = nullptr) -> control_api::RuntimeComponents {
         control_api::RuntimeComponents comp{};
         std::size_t tun_count = 0;
         bool ordinary_ok = true;
@@ -129,6 +256,24 @@ export namespace cli::run_detail {
         comp.tun.healthy = tun_ok;
         comp.tun.state = tun_count == 0 ? "disabled" : (tun_ok ? "running" : "degraded");
         if (tun_count > 0 && !tun_ok) comp.tun.detail = "tun-failed";
+
+        std::size_t ep_count = running ? running->endpoints.size() : 0u;
+        bool has_masque_ep = running && std::ranges::any_of(running->endpoints,
+            [](auto const& ep) { return ep.kind == config::EndpointKind::masque_server; });
+        bool has_sys_masque = running && std::ranges::any_of(running->endpoints,
+            [](auto const& ep) { return ep.kind == config::EndpointKind::masque_client && ep.is_system(); });
+        bool has_ovpn_srv = running && std::ranges::any_of(running->endpoints,
+            [](auto const& ep) { return ep.kind == config::EndpointKind::openvpn_server; });
+        bool ep_ok = (!has_masque_ep || masque.healthy()) &&
+                     (!has_sys_masque || tun.healthy()) &&
+                     (!has_ovpn_srv || !openvpn_servers || openvpn_servers->healthy());
+        comp.endpoints.count = ep_count;
+        comp.endpoints.healthy = ep_ok;
+        comp.endpoints.state = ep_count == 0 ? "disabled" : (ep_ok ? "running" : "degraded");
+        if (ep_count > 0 && !ep_ok) {
+            comp.endpoints.detail = (has_ovpn_srv && openvpn_servers && !openvpn_servers->healthy()) ? "openvpn-server-failed"
+                : (has_masque_ep && !masque.healthy()) ? "masque-server-failed" : "masque-tun-failed";
+        }
         return comp;
     }
 
@@ -142,8 +287,9 @@ export namespace cli::run_detail {
         Masque const& masque,
         Tuic const& tuic,
         Tun const& tun,
-        ControlOperations const& operations) -> control_api::RuntimeComponents {
-        auto comp = build_runtime_components(listeners, running, dns_messages, udp, hy2, masque, tuic, tun);
+        ControlOperations const& operations,
+        cli::OpenVpnServerRuntime const* openvpn_servers = nullptr) -> control_api::RuntimeComponents {
+        auto comp = build_runtime_components(listeners, running, dns_messages, udp, hy2, masque, tuic, tun, openvpn_servers);
         auto rs = operations.reload_status();
         publish_runtime_health({
             .active = true,
@@ -154,6 +300,9 @@ export namespace cli::run_detail {
             .dns_healthy = comp.dns.healthy,
             .tun_state = comp.tun.state,
             .tun_healthy = comp.tun.healthy,
+            .endpoints_state = comp.endpoints.state,
+            .endpoints_healthy = comp.endpoints.healthy,
+            .endpoints_count = comp.endpoints.count,
             .restart_required = rs.restart_required,
             .restart_reasons = std::move(rs.restart_reasons),
         });
@@ -175,13 +324,15 @@ export namespace cli::run_detail {
         std::optional<std::uint64_t> target_connection_id = std::nullopt,
         std::span<std::unique_ptr<RetiredTcpGeneration> const> retired_tcp = {},
         std::pair<std::uint64_t, std::uint64_t> reclaimed_bytes = {0, 0},
-        std::optional<control_api::RuntimeComponents> const& components = std::nullopt) -> control_api::ControlSnapshot {
+        std::optional<control_api::RuntimeComponents> const& components = std::nullopt,
+        cli::OpenVpnServerRuntime const* openvpn_servers = nullptr) -> control_api::ControlSnapshot {
         control_api::ControlSnapshot snap{};
         bool need_meta = control_api::has_field(fields, control_api::SnapshotFields::meta);
         bool need_listeners = control_api::has_field(fields, control_api::SnapshotFields::listeners);
         bool need_connections = control_api::has_field(fields, control_api::SnapshotFields::connections);
         bool need_groups = control_api::has_field(fields, control_api::SnapshotFields::groups);
         bool need_rules = control_api::has_field(fields, control_api::SnapshotFields::rules);
+        bool need_endpoints = control_api::has_field(fields, control_api::SnapshotFields::endpoints);
         if (need_meta) {
             if (route_mode) {
                 snap.route_mode = std::string(route_mode->mode_name());
@@ -205,6 +356,8 @@ export namespace cli::run_detail {
                 std::size_t tun_n = running ? static_cast<std::size_t>(std::ranges::count_if(running->inbounds,
                     [](auto const& in) { return in.tun.has_value(); })) : 0u;
                 if (tun_n > 0) snap.components.tun = {"running", true, tun_n, {}};
+                if (running && !running->endpoints.empty())
+                    snap.components.endpoints = {"running", true, running->endpoints.size(), {}};
             }
         }
         auto diag = control.diagnostics();
@@ -289,12 +442,19 @@ export namespace cli::run_detail {
                 for (std::size_t m = 0; m < group.members.size(); ++m) {
                     auto obs = health ? health->observe(*running, idx, m, generation) :
                         OutboundGroupHealth::Observation{.state = "not-probed"};
+                    auto meta = resolve_outbound_member_meta(*running, group.members[m]);
                     gm.members.push_back({group.members[m], std::string(obs.state), obs.latency_ms,
                         obs.ewma_ms, obs.last_status, obs.breaker_open,
-                        std::string(running->outbound_display_name(group.members[m]))});
+                        std::string(running->outbound_display_name(group.members[m])),
+                        meta.type, meta.type, std::move(meta.kind), meta.version, meta.system, std::move(meta.interface_name)});
                 }
                 snap.groups.push_back(std::move(gm));
             }
+        }
+        if (need_endpoints && running) {
+            bool const masque_ok = !components || components->endpoints.detail != "masque-server-failed";
+            bool const tun_ok = !components || components->endpoints.detail != "masque-tun-failed";
+            snap.endpoints = build_endpoints_snapshot(*running, masque_ok, tun_ok, openvpn_servers);
         }
         if (need_rules && running) snap.rules = build_rules_snapshot(*running);
         return snap;

@@ -65,12 +65,28 @@ export namespace dns {
         ExchangeFailureObserver on_exchange_failure{};
     };
 
+    struct MessageActiveDnsContext {
+        std::vector<std::string> owned_strings;
+        std::vector<rules::DnsServerAddress> server_addresses;
+        std::vector<rules::DnsSearchDomain> search_domains;
+    };
+
+    inline auto apply_snapshot_dns_context(policy::DnsContext& target,
+        std::shared_ptr<MessageActiveDnsContext const> const& ctx) noexcept -> void {
+        if (!ctx) return;
+        if (!target.dns_server_addresses && !ctx->server_addresses.empty())
+            target.dns_server_addresses = ctx->server_addresses;
+        if (!target.dns_search_domains && !ctx->search_domains.empty())
+            target.dns_search_domains = ctx->search_domains;
+    }
+
     struct MessageRuleSnapshot {
         std::shared_ptr<std::vector<policy::DnsRule> const> rules;
         std::optional<std::uint64_t> view;
         // Aliases the state that owns the upstream table and cache.
         std::shared_ptr<MessageUpstreamSnapshot const> resolver;
         std::shared_ptr<detail::TransportSnapshot const> transports;
+        std::shared_ptr<MessageActiveDnsContext const> dns_context;
 
         MessageRuleSnapshot()=default;
         MessageRuleSnapshot(std::shared_ptr<std::vector<policy::DnsRule> const> values,

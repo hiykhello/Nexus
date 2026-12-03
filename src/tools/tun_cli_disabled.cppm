@@ -19,7 +19,8 @@ export namespace cli::tun_disabled {
         auto start(std::size_t, relay::Server&) -> std::expected<std::string, std::string> {
             return std::unexpected("TUN inbound is unavailable in this build");
         }
-        auto start_endpoints(relay::Server*) -> std::expected<std::vector<std::string>, std::string> { return {}; }
+        auto start_endpoints(std::shared_ptr<relay::Server>) -> std::expected<std::vector<std::string>, std::string> { return {}; }
+        [[nodiscard]] auto has_endpoints() const noexcept -> bool { return false; }
         auto owns_host_dns() const noexcept -> bool {return false;}
         auto healthy() const noexcept -> bool { return true; }
         [[nodiscard]] auto queue_outbound_probe(std::size_t,std::shared_ptr<relay::OutboundProbe>) noexcept -> bool {return false;}

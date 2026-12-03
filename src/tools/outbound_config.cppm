@@ -5,6 +5,8 @@ import cli.dns_transports;
 import relay;
 
 export namespace cli {
+    [[nodiscard]] auto build_relay_dns_routing(config::DnsRouting const&,
+        std::span<DnsProtection const> = {}) -> relay::DnsRouting;
     auto configure_outbounds(relay::Server&,config::Config const&,std::span<DnsProtection const>) -> std::expected<void,std::string>;
     // Build all outbound TunnelFactories once per generation so multiple listeners
     // share one immutable SharedOutboundsHandle without duplicating profiles or credentials.

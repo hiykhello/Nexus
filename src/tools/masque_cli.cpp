@@ -275,21 +275,22 @@ namespace cli::masque_enabled {
         return start_profile(*profiles_[index],accounting,port,count);
     }
 
-    auto Runtime::start_endpoints(relay::Server* accounting,unsigned count) -> std::expected<std::vector<std::uint16_t>,std::string> {
+    auto Runtime::start_endpoints(std::shared_ptr<relay::Server> accounting,unsigned count) -> std::expected<std::vector<std::uint16_t>,std::string> {
         std::vector<std::uint16_t> ports;
         if(endpoint_profiles_.empty()) return ports;
-        relay::Server* target=accounting;
-        if(!target) {
-            if(!endpoint_server_) {
-                auto created=relay::Server::create_routing_only();
-                if(!created)return std::unexpected("cannot create MASQUE server endpoint accounting context");
-                endpoint_server_=std::move(*created);
-            }
-            target=endpoint_server_.get();
+        if(!accounting) {
+            auto created=relay::Server::create_routing_only();
+            if(!created)return std::unexpected("cannot create MASQUE server endpoint accounting context");
+            accounting=std::shared_ptr<relay::Server>(std::move(*created));
         }
         ports.reserve(endpoint_profiles_.size());
         for(auto& profile:endpoint_profiles_) {
-            auto bound=start_profile(*profile,*target,profile->listen_port,count);
+            auto created=relay::Server::create_routing_only();
+            if(!created) { stop(); return std::unexpected("cannot create MASQUE server endpoint routing context"); }
+            (*created)->inherit_routing(*accounting,0,1,std::nullopt,true);
+            profile->accounting_owner=accounting;
+            profile->endpoint_server=std::move(*created);
+            auto bound=start_profile(*profile,*profile->endpoint_server,profile->listen_port,count);
             if(!bound) { stop(); return std::unexpected(bound.error()); }
             ports.push_back(*bound);
         }
@@ -318,5 +319,10 @@ namespace cli::masque_enabled {
             std::lock_guard lock(profile.probe_mu);
             profile.threads.clear();profile.workers.clear();
         }
+        if(profile.endpoint_server) {
+            profile.endpoint_server->stop();
+            profile.endpoint_server.reset();
+        }
+        profile.accounting_owner.reset();
     }
 }

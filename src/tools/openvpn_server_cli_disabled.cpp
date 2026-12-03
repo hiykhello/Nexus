@@ -31,6 +31,16 @@ namespace cli {
 
     auto OpenVpnServerRuntime::start() -> std::expected<std::vector<std::uint16_t>, std::string> { return {}; }
 
+    auto OpenVpnServerRuntime::validate_reload(config::Config const& cfg, bool) const
+        -> std::expected<void, std::string> {
+        if (std::ranges::any_of(cfg.endpoints, [](auto const& ep) {
+                return ep.kind == config::EndpointKind::openvpn_server;
+            })) {
+            return std::unexpected("OpenVPN server endpoint requires the openvpn build feature");
+        }
+        return {};
+    }
+
     auto OpenVpnServerRuntime::reload(config::Config const& cfg, logging::Runtime const* logs, bool)
         -> std::expected<void, std::string> {
         return configure_all(cfg, logs);

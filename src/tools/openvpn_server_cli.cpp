@@ -18,84 +18,7 @@ import relay.endpoints.openvpn_server;
 
 namespace cli {
     namespace {
-        auto same_l3(config::EndpointL3Options const& a, config::EndpointL3Options const& b) noexcept -> bool {
-            return a.system == b.system && a.interface_name == b.interface_name && a.mtu == b.mtu &&
-                   a.udp_mapping == b.udp_mapping && a.udp_filtering == b.udp_filtering &&
-                   a.udp_nat_max == b.udp_nat_max && a.udp_timeout_ms == b.udp_timeout_ms &&
-                   a.on_demand == b.on_demand && a.idle_timeout_s == b.idle_timeout_s;
-        }
-
-        auto same_push(config::OpenVpnServerPush const& a, config::OpenVpnServerPush const& b) noexcept -> bool {
-            return a.routes == b.routes && a.dns == b.dns && a.search_domains == b.search_domains &&
-                   a.redirect_gateway == b.redirect_gateway && a.ping_s == b.ping_s &&
-                   a.ping_restart_s == b.ping_restart_s;
-        }
-
-        auto same_endpoint(config::OpenVpnServerEndpoint const& a,
-                           config::OpenVpnServerEndpoint const& b) noexcept -> bool {
-            return same_l3(a.l3, b.l3) && a.listen_host == b.listen_host &&
-                   a.listen_address == b.listen_address && a.listen_ipv6 == b.listen_ipv6 &&
-                   a.listen_port == b.listen_port && a.transport == b.transport &&
-                   a.max_clients == b.max_clients && a.addresses == b.addresses && a.users == b.users &&
-                   a.certificate_file == b.certificate_file && a.private_key_file == b.private_key_file &&
-                   a.certificate_provider == b.certificate_provider && a.client_ca_file == b.client_ca_file &&
-                   a.verify_client_certificate == b.verify_client_certificate &&
-                   a.static_key_file == b.static_key_file && a.tls_auth_mode == b.tls_auth_mode &&
-                   a.key_direction == b.key_direction && a.tls_auth_sha1 == b.tls_auth_sha1 &&
-                   a.data_ciphers == b.data_ciphers && same_push(a.push, b.push) &&
-                   a.reneg_sec == b.reneg_sec && a.mss_fix == b.mss_fix;
-        }
-
-        auto parse_server_ipv4_addrs(std::span<std::string const> cidrs)
-            -> std::vector<std::array<std::uint8_t, 4>> {
-            std::vector<std::array<std::uint8_t, 4>> out;
-            for (auto const& text : cidrs) {
-                auto slash = text.find('/');
-                auto ip = platform::parse_ip_address(slash == std::string::npos ? std::string_view(text)
-                                                                                 : std::string_view(text).substr(0, slash));
-                if (ip && ip->size == 4) {
-                    std::array<std::uint8_t, 4> b{};
-                    std::copy_n(ip->bytes.begin(), 4, b.begin());
-                    out.push_back(b);
-                }
-            }
-            return out;
-        }
-
-        auto ip_checksum(std::span<std::uint8_t const> data) noexcept -> std::uint16_t {
-            std::uint32_t sum = 0;
-            for (std::size_t i = 0; i + 1 < data.size(); i += 2)
-                sum += static_cast<std::uint32_t>((data[i] << 8u) | data[i + 1]);
-            if (data.size() & 1u) sum += static_cast<std::uint32_t>(data.back() << 8u);
-            while (sum >> 16u) sum = (sum & 0xffffu) + (sum >> 16u);
-            return static_cast<std::uint16_t>(~sum);
-        }
-
-        auto try_icmpv4_echo_reply(std::span<std::uint8_t const> pkt,
-                                   std::span<std::array<std::uint8_t, 4> const> server_v4)
-            -> std::optional<std::vector<std::uint8_t>> {
-            if (pkt.size() < 28 || (pkt[0] >> 4u) != 4) return std::nullopt;
-            std::size_t ihl = static_cast<std::size_t>(pkt[0] & 0x0fu) * 4u;
-            if (ihl < 20 || pkt.size() < ihl + 8 || pkt[9] != 1) return std::nullopt;
-            if (pkt[ihl] != 8 || pkt[ihl + 1] != 0) return std::nullopt;
-            bool for_server = std::ranges::any_of(server_v4, [&](auto const& s) {
-                return std::ranges::equal(s, pkt.subspan(16, 4));
-            });
-            if (!for_server) return std::nullopt;
-            std::vector<std::uint8_t> reply(pkt.begin(), pkt.end());
-            for (std::size_t i = 0; i < 4; ++i) std::swap(reply[12 + i], reply[16 + i]);
-            reply[8] = 64;
-            reply[10] = reply[11] = 0;
-            auto hsum = ip_checksum(std::span(reply).first(ihl));
-            reply[10] = static_cast<std::uint8_t>(hsum >> 8u);
-            reply[11] = static_cast<std::uint8_t>(hsum & 0xffu);
-            reply[ihl] = 0;
-            reply[ihl + 2] = reply[ihl + 3] = 0;
-            auto isum = ip_checksum(std::span(reply).subspan(ihl));
-            reply[ihl + 2] = static_cast<std::uint8_t>(isum >> 8u);
-            reply[ihl + 3] = static_cast<std::uint8_t>(isum & 0xffu);
-            return reply;
-        }
+        using namespace openvpn_server_detail;
 
         struct EndpointEntry {
             std::string name;
@@ -182,6 +105,7 @@ namespace cli {
         if (!impl_) impl_ = std::make_unique<Impl>();
         if (impl_->started)
             return std::unexpected("stop OpenVPN server endpoints before reconfiguring");
+        if (auto ok = validate_endpoint_spec(name, ep); !ok) return std::unexpected(std::move(ok.error()));
         auto entry = std::make_unique<EndpointEntry>();
         entry->name.assign(name);
         entry->cfg = ep;
@@ -224,6 +148,7 @@ namespace cli {
             entry.failed.store(false, std::memory_order_release);
 
             auto weak_holder = std::make_shared<std::weak_ptr<relay::endpoints::OpenVpnServerHost>>();
+            auto src_guard = std::make_shared<PeerSourceGuard>(parse_server_pools(entry.cfg.addresses));
             relay::endpoints::OpenVpnServerCallbacks cbs{};
             cbs.issue_auth_token = true;
             cbs.on_client_connected = [hooks = entry.hooks, logs = entry.logs, name = entry.name](
@@ -234,16 +159,21 @@ namespace cli {
                         "OpenVPN server '{}' peer {} connected", name, pid);
                 }
             };
-            cbs.on_client_disconnected = [hooks = entry.hooks, logs = entry.logs, name = entry.name](
+            cbs.on_client_disconnected = [hooks = entry.hooks, logs = entry.logs, name = entry.name, src_guard](
                 std::uint32_t pid) {
+                src_guard->release(pid);
                 if (hooks) hooks->clients_disconnected.fetch_add(1, std::memory_order_relaxed);
                 if (logs) {
                     logs->emit(logging::Level::info, logging::Domain::core, 102, {},
                         "OpenVPN server '{}' peer {} disconnected", name, pid);
                 }
             };
-            cbs.on_client_ip = [weak_holder, hooks = entry.hooks, srv_v4 = entry.server_v4](
+            cbs.on_client_ip = [weak_holder, hooks = entry.hooks, srv_v4 = entry.server_v4, src_guard](
                 std::uint32_t pid, std::span<std::uint8_t const> pkt) {
+                if (!src_guard->allow_packet(pid, pkt)) {
+                    if (hooks) hooks->packets_dropped_invalid.fetch_add(1, std::memory_order_relaxed);
+                    return;
+                }
                 if (hooks) hooks->packets_in.fetch_add(1, std::memory_order_relaxed);
                 auto host = weak_holder->lock();
                 if (!host) return;
@@ -306,6 +236,36 @@ namespace cli {
         return ports;
     }
 
+    auto OpenVpnServerRuntime::validate_reload(config::Config const& cfg, bool force_restart) const
+        -> std::expected<void, std::string> {
+        std::vector<std::pair<std::string, config::OpenVpnServerEndpoint>> next;
+        for (auto const& ep : cfg.endpoints) {
+            if (ep.kind == config::EndpointKind::openvpn_server) {
+                auto const& spec = std::get<config::OpenVpnServerEndpoint>(ep.config);
+                if (auto ok = validate_endpoint_spec(ep.name, spec); !ok) return ok;
+                next.emplace_back(ep.name, spec);
+            }
+        }
+        if (!force_restart && impl_ && next.size() == impl_->entries.size()) {
+            bool unchanged = true;
+            for (std::size_t i = 0; i < next.size(); ++i) {
+                if (next[i].first != impl_->entries[i]->name || !same_endpoint(next[i].second, impl_->entries[i]->cfg)) {
+                    unchanged = false; break;
+                }
+            }
+            if (unchanged) return {};
+        }
+        if (!next.empty()) {
+            auto probe_io = relay::make_shared_io_context();
+            if (!probe_io) return std::unexpected("OpenVPN server reload io_context: " + probe_io.error().message());
+            for (auto const& [name, spec] : next) {
+                auto check = relay::endpoints::OpenVpnServerHost::create(**probe_io, spec);
+                if (!check) return std::unexpected("OpenVPN server '" + name + "': " + check.error());
+            }
+        }
+        return {};
+    }
+
     auto OpenVpnServerRuntime::reload(config::Config const& cfg, logging::Runtime const* logs,
                                       bool force_restart) -> std::expected<void, std::string> {
         if (!impl_) impl_ = std::make_unique<Impl>();
@@ -317,29 +277,39 @@ namespace cli {
         if (!force_restart && next.size() == impl_->entries.size()) {
             bool unchanged = true;
             for (std::size_t i = 0; i < next.size(); ++i) {
-                if (next[i].first != impl_->entries[i]->name ||
-                    !same_endpoint(next[i].second, impl_->entries[i]->cfg)) {
-                    unchanged = false;
-                    break;
+                if (next[i].first != impl_->entries[i]->name || !same_endpoint(next[i].second, impl_->entries[i]->cfg)) {
+                    unchanged = false; break;
                 }
             }
             if (unchanged) return {};
         }
-        // Pre-validate candidate OpenVPN server configs before tearing down live listeners.
-        if (!next.empty()) {
-            auto probe_io = relay::make_shared_io_context();
-            if (!probe_io) return std::unexpected("OpenVPN server reload io_context: " + probe_io.error().message());
-            for (auto const& [name, spec] : next) {
-                auto check = relay::endpoints::OpenVpnServerHost::create(**probe_io, spec);
-                if (!check) return std::unexpected("OpenVPN server '" + name + "': " + check.error());
+        if (auto ok = validate_reload(cfg, true); !ok) return ok;
+        struct SavedSpec {
+            std::string name;
+            config::OpenVpnServerEndpoint cfg;
+            logging::Runtime const* logs = nullptr;
+            std::shared_ptr<OpenVpnServerPacketHooks> hooks;
+        };
+        bool const was_started = impl_->started;
+        std::vector<SavedSpec> prev;
+        prev.reserve(impl_->entries.size());
+        for (auto const& e : impl_->entries) prev.push_back({e->name, e->cfg, e->logs, e->hooks});
+        auto restore_prev = [&](std::string err) -> std::expected<void, std::string> {
+            stop();
+            impl_->entries.clear();
+            for (auto const& p : prev) (void)configure_endpoint(p.name, p.cfg, p.logs, p.hooks);
+            if (was_started && !prev.empty()) {
+                if (auto restarted = start(); !restarted)
+                    return std::unexpected(err + " (rollback restart failed: " + restarted.error() + ")");
             }
-        }
+            return std::unexpected(std::move(err));
+        };
         stop();
         impl_->entries.clear();
         for (auto const& [name, spec] : next) {
-            if (auto ok = configure_endpoint(name, spec, logs); !ok) return std::unexpected(std::move(ok.error()));
+            if (auto ok = configure_endpoint(name, spec, logs); !ok) return restore_prev(std::move(ok.error()));
         }
-        if (auto started = start(); !started) return std::unexpected(std::move(started.error()));
+        if (auto started = start(); !started) return restore_prev(std::move(started.error()));
         return {};
     }
 

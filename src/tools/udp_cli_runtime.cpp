@@ -126,9 +126,12 @@ namespace cli {
 
     ShadowsocksUdpRuntime::~ShadowsocksUdpRuntime() {
         if (stop() || !inbounds_ || inbounds_->drained()) return;
-        // Retain the undrained UDP generation alongside its borrowed routing_ / DNS / ingress
-        // dependencies so destroying routing_ never dangles undrained listeners or triggers terminate().
+        // Retain the undrained UDP generation alongside its borrowed routing_ / DNS / io_context /
+        // traffic server / ingress dependencies so destroying owners never dangles undrained listeners.
         struct UndrainedUdpRuntime {
+            std::unique_ptr<corosio::io_context> shared_io;
+            std::unique_ptr<relay::SharedDnsGeneration> dns_generation;
+            std::vector<std::unique_ptr<relay::Server>> borrowed_servers;
             std::shared_ptr<shadowsocks::detail::UdpListenerIngress> ingress;
             std::optional<relay::DnsRouting> dns;
             std::shared_ptr<relay::ShadowsocksUserDirectory> dynamic_users;
@@ -139,11 +142,29 @@ namespace cli {
             static std::mutex mu;
             static auto* retained = new std::vector<std::unique_ptr<UndrainedUdpRuntime>>();
             auto bundle = std::make_unique<UndrainedUdpRuntime>(UndrainedUdpRuntime{
+                std::move(retained_io_), std::move(retained_dns_), std::move(retained_servers_),
                 std::move(ingress_), std::move(dns_), std::move(dynamic_users_),
                 std::move(routing_), std::move(inbounds_)});
             std::scoped_lock lock(mu);
             retained->push_back(std::move(bundle));
-        } catch (...) { (void)inbounds_.release(); (void)routing_.release(); }
+        } catch (...) {
+            (void)inbounds_.release(); (void)routing_.release();
+            (void)retained_dns_.release(); (void)retained_io_.release();
+            for (auto& s : retained_servers_) (void)s.release();
+        }
+    }
+
+    auto ShadowsocksUdpRuntime::retain_borrowed_owners(
+        std::unique_ptr<relay::SharedDnsGeneration> dns_gen,
+        std::unique_ptr<corosio::io_context> shared_io,
+        std::vector<std::unique_ptr<relay::Server>> servers) noexcept -> void {
+        if (dns_gen && !retained_dns_) retained_dns_ = std::move(dns_gen);
+        if (shared_io && !retained_io_) retained_io_ = std::move(shared_io);
+        for (auto& s : servers) {
+            if (!s) continue;
+            try { retained_servers_.push_back(std::move(s)); }
+            catch (...) { (void)s.release(); }
+        }
     }
 
     auto ShadowsocksUdpRuntime::start() -> std::expected<void, std::string> {

@@ -45,18 +45,38 @@ export namespace cli::tailscale_endpoint::runner_detail {
                a->tls_server_name == b->tls_server_name && a->tls_cert_sha256 == b->tls_cert_sha256;
     }
 
-    struct Dns01WakeBridge {
+    struct Dns01WakeBridge : WakeBridge, std::enable_shared_from_this<Dns01WakeBridge> {
         std::mutex mu;
-        bool open = false;
+        std::atomic<bool> alive{false};
         io::io_context* ctx = nullptr;
         capy::async_event* ev = nullptr;
-        auto notify() noexcept -> void {
+
+        auto attach(io::io_context& context, capy::async_event& event) noexcept -> void {
             std::lock_guard lk(mu);
-            if (!open || !ctx || !ev) return;
-            auto* e = ev;
+            ctx = &context;
+            ev = &event;
+            alive.store(true, std::memory_order_release);
+        }
+
+        auto detach() noexcept -> void {
+            std::lock_guard lk(mu);
+            alive.store(false, std::memory_order_release);
+            ctx = nullptr;
+            ev = nullptr;
+        }
+
+        auto notify() noexcept -> void override {
+            if (!alive.load(std::memory_order_acquire)) return;
+            std::lock_guard lk(mu);
+            if (!alive.load(std::memory_order_relaxed) || !ctx || !ev) return;
+            auto self = shared_from_this();
             try {
                 capy::run_async(ctx->get_executor(), []() noexcept {}, [](std::exception_ptr) noexcept {})(
-                    [](capy::async_event* target) -> capy::task<> { target->set(); co_return; }(e));
+                    [](std::shared_ptr<Dns01WakeBridge> br) -> capy::task<> {
+                        std::lock_guard inner_lk(br->mu);
+                        if (br->alive.load(std::memory_order_acquire) && br->ev) br->ev->set();
+                        co_return;
+                    }(std::move(self)));
             } catch (...) {}
         }
     };
@@ -267,6 +287,8 @@ export namespace cli::tailscale_endpoint::runner_detail {
 
     template<class StoppingFn>
     auto run_relay_loop(RelayState& st, bool& finished, StoppingFn stopping) -> capy::task<capy::results<>> {
+        auto tls_backoff = std::chrono::milliseconds(250);
+        std::size_t consecutive_tls_failures = 0;
         while (!finished && !st.fatal && !stopping()) {
             st.sel_wake.clear();
             if (!st.relays.empty()) {
@@ -304,9 +326,25 @@ export namespace cli::tailscale_endpoint::runner_detail {
             auto derp_tls = bootstrap_detail::build_derp_tls_profile(*target, st.config.ca_file);
             if (!derp_tls) {
                 st.selector.record_failure(target->region_id, target->node_name);
-                st.selected_dynamic = st.selector.select_home();
+                auto next = st.selector.select_home();
+                bool const changed = next && !same_dynamic_target(next, target);
+                st.selected_dynamic = std::move(next);
+                ++consecutive_tls_failures;
+                auto const max_immediate = std::max<std::size_t>(1, st.selector.probe_targets().size());
+                if (!changed || !st.selected_dynamic || consecutive_tls_failures >= max_immediate) {
+                    auto [error] = co_await io::timeout(st.sel_wake.wait(), Clock::now() + tls_backoff);
+                    if (stopping() || (error && finished)) break;
+                    if (!error) {
+                        consecutive_tls_failures = 0;
+                        tls_backoff = std::chrono::milliseconds(250);
+                    } else {
+                        tls_backoff = std::min(tls_backoff * 2, std::chrono::milliseconds(5000));
+                    }
+                }
                 continue;
             }
+            consecutive_tls_failures = 0;
+            tls_backoff = std::chrono::milliseconds(250);
             auto rr = bootstrap_detail::make_derp_resolver(st.context, *target, st.config.bootstrap_server, st.config.bootstrap_dns);
             platform::TcpSocketOptions binding;
             Relay conn(target->authority, st.node_identity, std::nullopt, st.context, std::move(rr), *derp_tls, binding);
@@ -345,21 +383,15 @@ export namespace cli::tailscale_endpoint::runner_detail {
                            noise::NodePublic const& node, std::shared_ptr<EndpointServices> const& services,
                            std::shared_ptr<Dns01WakeBridge> const& bridge, capy::async_event& wake,
                            bool& finished, bool& fatal, StoppingFn stopping) -> capy::task<capy::results<>> {
-        if (!services) co_return capy::results<>{};
-        {
-            std::lock_guard lk(bridge->mu);
-            bridge->ctx = &context;
-            bridge->ev = &wake;
-            bridge->open = true;
-        }
-        services->attach_dns01_wake([](void* p) noexcept { static_cast<Dns01WakeBridge*>(p)->notify(); }, bridge.get());
+        if (!services || !bridge) co_return capy::results<>{};
+        bridge->attach(context, wake);
+        services->attach_dns01_wake(bridge);
         struct Detach {
             std::shared_ptr<EndpointServices> const& svc;
             std::shared_ptr<Dns01WakeBridge> const& br;
             ~Detach() {
-                svc->attach_dns01_wake(nullptr, nullptr);
-                std::lock_guard lk(br->mu);
-                br->open = false; br->ctx = nullptr; br->ev = nullptr;
+                svc->attach_dns01_wake({});
+                br->detach();
             }
         } detach{services, bridge};
         while (!finished && !fatal && !stopping()) {

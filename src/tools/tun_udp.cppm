@@ -6,6 +6,7 @@ import cli.tun_fakeip;
 import cli.tun_owner_lookup;
 import cli.tun_udp_fragments;
 import cli.tun_udp_proxy;
+import dns.local_config;
 import dns.message;
 import net.datagram_frame;
 import net.udp_dial;
@@ -13,6 +14,7 @@ import packet;
 import packet.mux;
 import platform.ip_address;
 import relay;
+import relay.dns_routing;
 import rules;
 import udp;
 import udp.route;
@@ -141,7 +143,7 @@ export namespace cli::tun_enabled {
                         ? mode_state->global_outbound.load(std::memory_order_acquire) : std::size_t{0};
                     std::optional<std::size_t> cached_out;
                     std::shared_ptr<typename Impl::UdpProxyFlow> cached_pf;
-                    if (!ordered) {
+                    if (!ordered && !policy.uses_dns_context()) {
                         if (direct != direct_map.end() && direct->second->cached_route.matches(client_ep, ingress, cur_mode, cur_global, cur_gen)) {
                             cached_out = direct->second->cached_route.outbound;
                         } else if (tunnels != proxy_map.end()) {
@@ -177,6 +179,10 @@ export namespace cli::tun_enabled {
                             if (!owner_info->user.empty()) target.source_user = owner_info->user;
                             if (!owner_info->package_name.empty()) target.package_name = owner_info->package_name;
                         };
+                        auto const* active_dns = (snapshot && snapshot->dns_runtime)
+                            ? &snapshot->dns_runtime->routing
+                            : (host.initial_dns_routing ? &*host.initial_dns_routing : nullptr);
+                        static relay::DnsRouting const empty_dns_routing{};
                         std::optional<std::size_t> selected;
                         auto ov = policy.mode_override(dst_text);
                         if (ordered && (!ov || ordered->program.has_dns_hijack())) {
@@ -189,6 +195,13 @@ export namespace cli::tun_enabled {
                                 .source_port = src_port, .source_ip_bytes = source_bytes, .inbound = policy.inbound(), .source_interface = host.device_name(),
                                 .route_mode = cur_mode});
                             apply_owner(prog_in);
+                            relay::StackDnsContextScratch dns_scratch;
+                            std::shared_ptr<dns::LocalSnapshot const> local_dns_snap;
+                            if (ordered->program.uses_dns_context()) {
+                                local_dns_snap = dns::system_local_snapshots().acquire();
+                                dns_scratch.populate_program(prog_in, active_dns ? *active_dns : empty_dns_routing,
+                                    local_dns_snap ? &local_dns_snap->config : nullptr);
+                            }
                             auto action = TunUdpProxyOps::route_ordered_udp(payload, prog_in,
                                 *ordered, received, deadline, host.routing.reverse_cache_ptr(), rev_addr, rev_view,
                                 static_cast<std::uint32_t>(std::min<std::uint64_t>(host.cfg.udp_idle_ms, 3600000)), &flow_idle_ms);
@@ -248,6 +261,13 @@ export namespace cli::tun_enabled {
                             auto minput = ingress.apply(rules::MatchInput{.ip = dst_text, .port = remote.port, .network = rules::Network::udp,
                                 .source_port = src_port, .source_ip_bytes = source_bytes, .source_interface = host.device_name()});
                             apply_owner(minput);
+                            relay::StackDnsContextScratch dns_scratch;
+                            std::shared_ptr<dns::LocalSnapshot const> local_dns_snap;
+                            if (policy.uses_dns_context()) {
+                                local_dns_snap = dns::system_local_snapshots().acquire();
+                                dns_scratch.populate_route(minput, active_dns ? *active_dns : empty_dns_routing,
+                                    local_dns_snap ? &local_dns_snap->config : nullptr);
+                            }
                             auto match = policy.match(minput);
                             if (match) selected = *match;
                         }

@@ -10,7 +10,8 @@ export namespace control_api {
         connections = 1u << 2,
         groups = 1u << 3,
         rules = 1u << 4,
-        all = (1u << 5) - 1,
+        endpoints = 1u << 5,
+        all = (1u << 6) - 1,
     };
 
     [[nodiscard]] constexpr auto operator|(SnapshotFields a, SnapshotFields b) noexcept -> SnapshotFields {
@@ -37,6 +38,26 @@ export namespace control_api {
         std::optional<std::uint16_t> last_status;
         bool breaker_open = false;
         std::string display_name;
+        std::string type;
+        std::string protocol;
+        std::string kind;
+        std::optional<int> version;
+        std::optional<bool> system;
+        std::string interface_name;
+    };
+
+    struct EndpointStatusMetric {
+        std::string name;
+        std::string display_name;
+        std::string type;
+        std::string state;
+        std::string role;
+        bool system = false;
+        std::string interface_name;
+        std::optional<std::uint32_t> latency_ms;
+        std::optional<std::uint32_t> peers;
+        std::vector<std::string> addresses;
+        std::string detail;
     };
 
     struct GroupMetric {
@@ -90,6 +111,7 @@ export namespace control_api {
         ComponentHealth listeners{.state = "running", .healthy = true, .count = 0, .detail = {}};
         ComponentHealth dns{.state = "disabled", .healthy = true, .count = 0, .detail = {}};
         ComponentHealth tun{.state = "disabled", .healthy = true, .count = 0, .detail = {}};
+        ComponentHealth endpoints{.state = "disabled", .healthy = true, .count = 0, .detail = {}};
     };
 
     struct ReloadSummary {
@@ -111,6 +133,7 @@ export namespace control_api {
         std::vector<GroupMetric> groups;
         std::vector<ConnectionMetric> connections;
         std::vector<RuleMetric> rules;
+        std::vector<EndpointStatusMetric> endpoints;
         std::string route_mode = "rule";
         std::string global_outbound;
         std::string global_outbound_display_name;

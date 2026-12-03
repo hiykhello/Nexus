@@ -370,4 +370,116 @@ namespace cli {
         auto it = st->dns01_records.find(std::string(domain));
         return it == st->dns01_records.end() ? std::nullopt : std::optional<std::string>(it->second);
     }
+
+    namespace cert_provider_detail {
+        auto load_persisted_cert_bundle(std::string_view dir) -> std::optional<IssuedCertBundle> {
+            if (dir.empty()) return std::nullopt;
+            auto loaded = acme::CertificateStore::load_from_dir(std::filesystem::path(dir));
+            if (!loaded) return std::nullopt;
+            return IssuedCertBundle{std::move(loaded->cert_pem), std::move(loaded->key_pem),
+                loaded->not_before_epoch, loaded->not_after_epoch, std::move(loaded->domains)};
+        }
+
+        auto save_persisted_cert_bundle(std::string_view dir, IssuedCertBundle const& bundle)
+            -> std::expected<void, std::string> {
+            if (dir.empty()) return {};
+            std::error_code fs_ec;
+            std::filesystem::create_directories(std::filesystem::path(dir), fs_ec);
+            if (fs_ec) return std::unexpected("cannot create certificate cache dir: " + fs_ec.message());
+            acme::CertificateBundle out{bundle.cert_pem, bundle.key_pem,
+                bundle.not_before_epoch, bundle.not_after_epoch, bundle.domains};
+            return acme::CertificateStore::save_to_dir(std::filesystem::path(dir), out);
+        }
+
+        auto issue_dns01_cert_bundle(
+            std::string_view directory_url, std::string_view state_dir, std::string_view ca_file,
+            std::vector<std::string> const& domains, std::int64_t renew_before_seconds,
+            functional::function_ref<bool(std::string_view domain, std::string_view txt)> publish_dns01,
+            std::stop_token stop) -> std::expected<IssuedCertBundle, std::string> {
+            if (directory_url.empty() || domains.empty())
+                return std::unexpected("ACME issuance requires directory URL and at least one domain");
+            std::optional<acme::EcAccountKey> acct_key;
+            std::filesystem::path dir_path(state_dir);
+            if (!state_dir.empty()) {
+                std::error_code fs_ec;
+                std::filesystem::create_directories(dir_path, fs_ec);
+                if (fs_ec) return std::unexpected("cannot create Tailscale cert state_dir: " + fs_ec.message());
+                auto key_path = (dir_path / "account.key").string();
+                if (auto existing = rulefile::read_private_file(key_path); existing) {
+                    if (auto parsed = acme::EcAccountKey::from_pem({existing->bytes().data(), existing->bytes().size()}); parsed)
+                        acct_key.emplace(std::move(*parsed));
+                }
+                if (!acct_key) {
+                    auto gen = acme::EcAccountKey::generate_p256();
+                    if (!gen) return std::unexpected("ACME account key generation failed: " + gen.error());
+                    if (auto saved = rulefile::replace_file(key_path, gen->to_pem()); !saved)
+                        return std::unexpected("cannot persist Tailscale ACME account key: " + saved.error());
+                    acct_key.emplace(std::move(*gen));
+                }
+            } else {
+                auto gen = acme::EcAccountKey::generate_p256();
+                if (!gen) return std::unexpected("ACME account key generation failed: " + gen.error());
+                acct_key.emplace(std::move(*gen));
+            }
+            acme::CertificateStore store;
+            if (!state_dir.empty()) {
+                if (auto loaded = acme::CertificateStore::load_from_dir(dir_path); loaded)
+                    store.install(std::move(*loaded));
+            }
+            acme::AcmeConfig ac{
+                .directory_url = std::string(directory_url),
+                .domains = domains,
+                .challenge = acme::ChallengeType::dns01,
+                .state_dir = dir_path,
+                .renew_before_seconds = renew_before_seconds,
+            };
+            std::string ca(ca_file);
+            auto http_fn = [&ca, stop](acme::HttpRequest const& req) -> std::expected<acme::HttpResponse, std::string> {
+                if (stop.stop_requested()) return std::unexpected("Tailscale ACME HTTP canceled");
+                corosio::io_context cctx;
+                std::expected<acme::HttpResponse, std::string> out = std::unexpected("Tailscale ACME HTTP failed");
+                std::stop_source req_stop;
+                std::stop_callback link_stop(stop, [&]() noexcept { req_stop.request_stop(); });
+                auto timed = [&]() -> capy::task<std::expected<acme::HttpResponse, std::string>> {
+                    capy::async_event done_ev;
+                    std::expected<acme::HttpResponse, std::string> res = std::unexpected("Tailscale ACME HTTP timed out");
+                    auto wd = [&]() -> capy::task<capy::results<>> {
+                        auto [ec] = co_await corosio::timeout(done_ev.wait(), Clock::now() + 8s);
+                        if (ec && capy::is_timeout(ec)) req_stop.request_stop();
+                        co_return capy::results<>{};
+                    };
+                    auto wk = [&]() -> capy::task<capy::results<>> {
+                        struct Sig { capy::async_event& e; ~Sig() { e.set(); } } sig{done_ev};
+                        res = co_await http_exchange_coro(cctx, req, ca);
+                        co_return capy::results<>{};
+                    };
+                    (void)co_await capy::when_all(wd(), wk());
+                    co_return res;
+                };
+                capy::run_async(cctx.get_executor(), req_stop.get_token(),
+                    [&](auto res) noexcept { out = std::move(res); },
+                    [](std::exception_ptr) noexcept {})(timed());
+                cctx.run();
+                return out;
+            };
+            std::optional<IssuedCertBundle> issued;
+            auto pub_cert = [&issued](acme::CertificateBundle const& bundle) -> std::expected<void, std::string> {
+                issued = IssuedCertBundle{bundle.cert_pem, bundle.key_pem,
+                    bundle.not_before_epoch, bundle.not_after_epoch, bundle.domains};
+                return {};
+            };
+            acme::ChallengeHooks ch_hooks{
+                .publish_dns01 = publish_dns01,
+                .publish_certificate = pub_cert,
+            };
+            auto res = acme::ensure_certificate(ac, store, *acct_key, http_fn, ch_hooks, now_epoch(), stop);
+            if (!res) return std::unexpected(res.error());
+            if (issued) return std::move(*issued);
+            if (auto cur = store.current()) {
+                return IssuedCertBundle{cur->cert_pem, cur->key_pem,
+                    cur->not_before_epoch, cur->not_after_epoch, cur->domains};
+            }
+            return std::unexpected("ACME completed without producing a certificate");
+        }
+    }
 }

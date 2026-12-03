@@ -235,7 +235,9 @@ namespace cli {
         std::vector<PendingSecret> all_staged_secrets;
         std::string fallback_ca = effective_fallback_ca(entry.spec, manifest);
         std::vector<std::pair<std::string, std::string>> next_outbounds;
+        bool const is_remote = entry.spec.type == config::ProxyProviderType::http;
         for (auto const& proxy : doc.proxies) {
+            if (is_remote) if (auto ok = provider_detail::reject_untrusted_local_paths(proxy); !ok) return std::unexpected("proxy-provider '" + entry.spec.name + "': " + ok.error());
             std::set<std::string> pending_names;
             std::vector<PendingSecret> node_staged;
             provider::SecretWriter writer = [&](std::string_view hint, std::string_view content) -> std::expected<std::string, std::string> {
@@ -255,11 +257,8 @@ namespace cli {
         }
         if (next_outbounds.empty())
             return std::unexpected("proxy-provider '" + entry.spec.name + "' yielded no valid Nexus outbounds");
-        if (pending_secrets) {
-            for (auto& s : all_staged_secrets) pending_secrets->push_back(std::move(s));
-        } else if (persist) {
-            if (auto ok = flush_secrets(all_staged_secrets); !ok) return std::unexpected(std::move(ok.error()));
-        }
+        if (pending_secrets) { for (auto& s : all_staged_secrets) pending_secrets->push_back(std::move(s)); }
+        else if (persist) { if (auto ok = flush_secrets(all_staged_secrets); !ok) return std::unexpected(std::move(ok.error())); }
         entry.body = std::move(next_body); entry.etag = std::move(next_etag);
         entry.userinfo = next_ui; entry.outbounds_kdl = std::move(next_outbounds); entry.warnings = std::move(doc.warnings);
         entry.materialized_ca = std::move(fallback_ca); entry.materialized_sec_dir = std::move(sec_abs);

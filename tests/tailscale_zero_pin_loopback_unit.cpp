@@ -218,15 +218,14 @@ auto main() -> int {
             rep_b->answers[0][2] == 20 && rep_b->answers[0][3] == 2,
             "ts-b isolated MagicDNS A record 100.64.20.2");
 
+    // B-H4: split-DNS and default-resolver forwarding MUST fail closed without a tunnel Server (zero host socket leak!).
     auto rep_split = run_dns_query((*dns_transports)[1], "app.corp.internal", 1);
-    require(rep_split && rep_split->rcode == 0 && rep_split->answers.size() == 1 &&
-            rep_split->answers[0][1] == 88 && rep_split->answers[0][3] == 42,
-            "ts-a split-DNS forwarding to mock UDP DNS");
+    require(!rep_split.has_value() && mock_dns.non_bootstrap_queries.load() == 0,
+            "B-H4 ts-a split-DNS fails closed without tunnel Server (zero host leak)");
 
     auto rep_def = run_dns_query((*dns_transports)[1], "global.example.test", 1);
-    require(rep_def && rep_def->rcode == 0 && rep_def->answers.size() == 1 &&
-            rep_def->answers[0][0] == 198 && rep_def->answers[0][3] == 77,
-            "ts-a accept-default-resolvers forwarding");
+    require(!rep_def.has_value() && mock_dns.non_bootstrap_queries.load() == 0,
+            "B-H4 ts-a default-resolver fails closed without tunnel Server (zero host leak)");
 
     // Verify VPN (openvpn + openconnect) DNS runtime hook & search-domain expansion via parsed KDL!
     auto vpn_kdl = std::format(R"kdl(
@@ -274,13 +273,11 @@ auto main() -> int {
         return std::nullopt;
     });
     auto rep_ovpn = run_dns_query((*vpn_transports)[1], "svc", 1);
-    require(rep_ovpn && rep_ovpn->rcode == 0 && rep_ovpn->answers.size() == 1 &&
-            rep_ovpn->answers[0][1] == 77 && rep_ovpn->answers[0][3] == 9,
-            "openvpn DNS hook search-domain resolution");
+    require(!rep_ovpn.has_value() && mock_dns.non_bootstrap_queries.load() == 0,
+            "B-H4 openvpn DNS fails closed without tunnel Server (zero host leak)");
     auto rep_oc = run_dns_query((*vpn_transports)[2], "api", 1);
-    require(rep_oc && rep_oc->rcode == 0 && rep_oc->answers.size() == 1 &&
-            rep_oc->answers[0][1] == 66 && rep_oc->answers[0][3] == 8,
-            "openconnect DNS hook search-domain resolution");
+    require(!rep_oc.has_value() && mock_dns.non_bootstrap_queries.load() == 0,
+            "B-H4 openconnect DNS fails closed without tunnel Server (zero host leak)");
 
     auto active_ctx = cli::collect_active_dns_context(*vpn_cfg->dns);
     auto has_domain = [&](std::string_view d) {
@@ -324,6 +321,121 @@ auto main() -> int {
         env.cert_pem, env.key_pem, now_epoch - 60, now_epoch + 86400);
     require(installed.has_value() && cli::tailscale_cert_provider_generation(*cert_handle) == 1,
             installed ? "cert generation bumped" : installed.error());
+
+    // B-M5: fresh Tailscale certificate-provider hydrates persisted cert bundle from state-dir disk cache!
+    {
+        auto fresh_cred = std::make_shared<tls::AtomicServerCredential>();
+        auto fresh_h = cli::init_tailscale_certificate_provider(cfg->certificate_providers[0], logs, fresh_cred);
+        require(fresh_h.has_value() && fresh_cred->generation() >= 1 &&
+                cli::tailscale_cert_provider_generation(*fresh_h) >= 1,
+                "B-M5 fresh cert provider hydrated persisted PEM from state-dir cache");
+    }
+
+    // B-H3: shared_ptr WakeBridge safe across concurrent submit_set_dns + detach!
+    {
+        struct TestBridge : cli::tailscale_endpoint::WakeBridge {
+            std::atomic<int> wakes{0};
+            auto notify() noexcept -> void override { wakes.fetch_add(1, std::memory_order_relaxed); }
+        };
+        auto svc = std::make_shared<cli::tailscale_endpoint::EndpointServices>("ts-b-h3");
+        auto bridge = std::make_shared<TestBridge>();
+        svc->attach_dns01_wake(bridge);
+        std::jthread t1([&] {
+            for (int i = 0; i < 64; ++i)
+                svc->submit_set_dns("node.ts.net", "tok", Clock::now() + std::chrono::seconds(1), [](auto) {});
+        });
+        std::jthread t2([&] {
+            for (int i = 0; i < 32; ++i) { svc->attach_dns01_wake({}); svc->attach_dns01_wake(bridge); }
+            svc->attach_dns01_wake({});
+        });
+        t1.join(); t2.join();
+        int before = bridge->wakes.load();
+        svc->submit_set_dns("node.ts.net", "after-detach", Clock::now() + std::chrono::seconds(1), [](auto) {});
+        require(bridge->wakes.load() == before, "B-H3 detached WakeBridge not invoked after detach");
+    }
+
+    // B-M1: ScopedRegistryStaging abort preserves live endpoint; commit promotes & stale registration dtor is a no-op!
+    {
+        auto& reg = cli::tailscale_endpoint::EndpointRegistry::instance();
+        auto s1 = std::make_shared<cli::tailscale_endpoint::EndpointServices>("ts-stage-test");
+        auto s2 = std::make_shared<cli::tailscale_endpoint::EndpointServices>("ts-stage-test");
+        auto s3 = std::make_shared<cli::tailscale_endpoint::EndpointServices>("ts-stage-test");
+        std::optional<cli::tailscale_endpoint::EndpointRegistry::Registration> r1 = reg.register_endpoint("ts-stage-test", s1);
+        {
+            cli::tailscale_outbound::ScopedRegistryStaging aborted;
+            auto r2 = reg.register_endpoint("ts-stage-test", s2);
+            require(reg.find("ts-stage-test") == s1, "B-M1 staged candidate does not overwrite active entry before commit");
+        }
+        require(reg.find("ts-stage-test") == s1, "B-M1 aborted reload staging leaves live entry intact");
+        std::optional<cli::tailscale_endpoint::EndpointRegistry::Registration> r3;
+        {
+            cli::tailscale_outbound::ScopedRegistryStaging committed;
+            r3 = reg.register_endpoint("ts-stage-test", s3);
+            require(reg.find("ts-stage-test") == s1, "B-M1 still active until commit()");
+            committed.commit();
+        }
+        require(reg.find("ts-stage-test") == s3, "B-M1 commit() promotes staged entry");
+        r1.reset();
+        require(reg.find("ts-stage-test") == s3, "B-M1 stale generation dtor does not evict newer entry");
+        r3.reset();
+        require(reg.find("ts-stage-test") == nullptr, "B-M1 matching generation dtor unregisters cleanly");
+    }
+
+    // B-M12: Tailscale system=true fails closed in prepare_one!
+    {
+        config::TailscaleEndpoint sys_ep{};
+        sys_ep.l3.system = true;
+        auto sys_srv = relay::Server::create_routing_only();
+        require(sys_srv.has_value(), "routing server for B-M12");
+        auto rej = cli::tailscale_outbound::prepare_one(**sys_srv, sys_ep, "ts-sys", nullptr);
+        require(!rej.has_value() && rej.error().contains("system"), "B-M12 reject Tailscale system=true");
+    }
+
+    // B-M9: reanchor_search_response preserves CNAME targets, TXT/MX/A, class, RDATA decompression & NODATA SOA!
+    {
+        dns::Question exp_q{"svc.corp.internal", 1, 1};
+        auto w = *dns::make_query(0x5555, exp_q);
+        w[2] = 0x81; w[3] = 0x80; w[7] = 4; // 4 answers
+        auto enc_name = [](std::string_view d) {
+            auto q = *dns::make_query(0, {std::string(d), 1});
+            return dns::Bytes(q.begin() + 12, q.end() - 4);
+        };
+        // 1) CNAME svc.corp.internal -> target.corp.internal (compressed suffix ptr 0xc0 0x10 -> "corp.internal")
+        auto push_rr = [&](dns::Bytes const& owner, std::uint16_t type, std::uint16_t klass, dns::Bytes const& rdata) {
+            w.insert(w.end(), owner.begin(), owner.end());
+            w.insert(w.end(), {static_cast<std::uint8_t>(type >> 8), static_cast<std::uint8_t>(type),
+                static_cast<std::uint8_t>(klass >> 8), static_cast<std::uint8_t>(klass), 0, 0, 0, 60,
+                static_cast<std::uint8_t>(rdata.size() >> 8), static_cast<std::uint8_t>(rdata.size())});
+            w.insert(w.end(), rdata.begin(), rdata.end());
+        };
+        push_rr({0xc0, 0x0c}, 5, 1, {6, 't', 'a', 'r', 'g', 'e', 't', 0xc0, 0x10});
+        push_rr(enc_name("target.corp.internal"), 1, 1, {10, 88, 0, 42});
+        push_rr({0xc0, 0x0c}, 16, 3 /*CH*/, {3, 'v', '=', '1'});
+        push_rr({0xc0, 0x0c}, 15, 1, {0, 10, 4, 'm', 'a', 'i', 'l', 0xc0, 0x10});
+        auto parsed = dns::parse_response(w, 0x5555, exp_q);
+        require(parsed.has_value(), "B-M9 parse fixture");
+        dns::QueryMessage orig_q{0x6666, 0x0100, dns::Question{"svc", 1, 1}, std::nullopt};
+        auto re = cli::reanchor_search_response(*parsed, "svc.corp.internal", orig_q, 0x6666);
+        require(re.has_value() && re->records.size() == 4, "B-M9 all 4 records preserved");
+        require(re->records[0].name == "svc" && re->records[0].type == 5 && re->records[0].cname == "target.corp.internal",
+                "B-M9 CNAME owner rewritten & compressed target decompressed");
+        require(re->records[1].name == "target.corp.internal" && re->records[1].type == 1 &&
+                re->wire[re->records[1].data_offset + 3] == 42,
+                "B-M9 CNAME target A record owner NOT overwritten");
+        require(re->records[2].name == "svc" && re->records[2].type == 16 && re->records[2].klass == 3 &&
+                re->records[2].data_length == 4, "B-M9 TXT record & original class preserved");
+        require(re->records[3].name == "svc" && re->records[3].type == 15 && re->records[3].data_length > 6,
+                "B-M9 MX record preserved with decompressed exchange");
+        // NODATA SOA preservation
+        auto nodata_w = build_dns_reply(*dns::make_query(0x7777, exp_q), std::nullopt, 28, 0);
+        auto nodata_p = dns::parse_response(nodata_w, 0x7777, exp_q);
+        require(nodata_p.has_value(), "B-M9 parse NODATA");
+        auto re_nd = cli::reanchor_search_response(*nodata_p, "svc.corp.internal",
+            dns::QueryMessage{0x8888, 0x0100, dns::Question{"svc", 28, 1}, std::nullopt}, 0x8888);
+        require(re_nd.has_value() && re_nd->rcode == 0 && re_nd->records.size() == 1 &&
+                re_nd->records[0].type == 6 && re_nd->records[0].section == dns::Section::authority,
+                "B-M9 NODATA SOA authority preserved");
+    }
 
     // Clean shutdown
     server->reset();

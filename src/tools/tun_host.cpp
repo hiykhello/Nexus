@@ -123,6 +123,7 @@ namespace cli::tun_enabled {
         relay::Server& parent;
         config::TunInbound cfg;
         bool supervise_strict_network;
+        std::optional<relay::DnsRouting> initial_dns_routing;
         relay::Server routing{relay::RoutingOnly{}};
         platform::SocketBinding udp_binding{};
         TunDeviceRuntime device;
@@ -456,8 +457,9 @@ namespace cli::tun_enabled {
             else { events.stop(); routing.stop(); release_device(); }
         }
     };
-    TunHost::TunHost(relay::Server& src, config::TunInbound opts, bool supervised, TunRedirectConfig redirect)
-        : impl_(std::make_unique<Impl>(src, std::move(opts), supervised)) { impl_->redirect = redirect; }
+    TunHost::TunHost(relay::Server& src, config::TunInbound opts, bool supervised, TunRedirectConfig redirect,
+        std::optional<relay::DnsRouting> initial_dns)
+        : impl_(std::make_unique<Impl>(src, std::move(opts), supervised)) { impl_->redirect = redirect; impl_->initial_dns_routing = std::move(initial_dns); }
     TunHost::~TunHost() { stop(); }
     auto TunHost::start() -> std::expected<std::string, std::string> {
         auto r = impl_->start();

@@ -1,18 +1,23 @@
 module;
+#if defined(__linux__)
 #include <cerrno>
 #include <unistd.h>
+#endif
 module cli.masque_ip_server;
 import std;
 import proxy.v4;
 import config;
 import masque.ip_control;
 import masque.ip_server;
+#if defined(__linux__)
 import packet.tun_linux;
 import packet.tun_network;
 import packet.tun_network_types;
 import platform.ip_address;
+#endif
 
 namespace cli::masque_enabled {
+#if defined(__linux__)
     namespace {
         auto address(std::string_view text, bool route) noexcept -> std::optional<packet::TunAddress> {
             auto slash = text.find('/');
@@ -157,4 +162,15 @@ namespace cli::masque_enabled {
         srv.listen_address = ep.listen_address;
         return make_ip_server_port(ip_cfg, srv);
     }
+#else
+    auto make_ip_server_port(config::MasqueIpInbound const&, config::MasqueInbound const&) ->
+        std::expected<masque::IpServerPort, std::string> {
+        return std::unexpected("MASQUE CONNECT-IP system TUN server requires Linux");
+    }
+
+    auto make_linux_endpoint_ip_server_port(config::MasqueServerEndpoint const&) ->
+        std::expected<masque::IpServerPort, std::string> {
+        return std::unexpected("MASQUE system TUN server requires Linux");
+    }
+#endif
 }

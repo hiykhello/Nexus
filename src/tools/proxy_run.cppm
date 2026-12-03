@@ -82,7 +82,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     logging::Runtime logs;
     std::unique_ptr<corosio::io_context> shared_io;
     std::unique_ptr<relay::SharedDnsGeneration> dns_generation; std::shared_ptr<relay::SnellReplayRegistry> snell_replay;
-    std::vector<Listener> listeners; std::vector<std::string> route_outbound_names{"direct","block"};
+    std::vector<Listener> listeners; std::shared_ptr<relay::Server> endpoint_server; std::vector<std::string> route_outbound_names{"direct","block"};
     std::optional<config::Config> reload_config; std::string reload_identity, reload_source, outbound_secrets_id;
     ListenerReload listener_reload; TunLiveReload tun_live_reload; AdHocOutboundProber outbound_prober;
     std::shared_ptr<relay::RouteSnapshots> route_snapshots;
@@ -202,6 +202,9 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                     return log_failure(logs, logging::Domain::core, "OpenVPN server endpoint configuration", ok.error());
             }
         }
+        if (auto ep_srv = init_endpoint_server(*config, *dns_transports, *shared_outbounds, network, group_hooks); !ep_srv)
+            return log_failure(logs, logging::Domain::proxy, "endpoint configuration failed", ep_srv.error());
+        else endpoint_server = std::move(*ep_srv);
         route_mode.restore(selector_state, *config); route_mode.attach(listeners);
         auto has_udp=uses_native_udp(*config);
         if (has_udp && (traffic_stats || !control_socket.empty() || control_http_config))
@@ -272,7 +275,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
             }
         }
         if (config->dns) {
-            auto prepared=dns_messages.prepare(*config,*dns_transports,dns_rule_source(route_snapshots),nullptr,reverse_cache);
+            auto prepared=dns_messages.prepare(*config,*dns_transports,dns_rule_source(route_snapshots),nullptr,reverse_cache,*shared_outbounds);
             if (!prepared) {return log_failure(logs,logging::Domain::core,"DNS listener",prepared.error());}
         }
         if (reverse_cache) for (auto& listener : listeners)
@@ -297,7 +300,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     if (install_signals) if (auto ok = signal_guard.install(true, traffic_stats); !ok)
         return log_failure(logs, logging::Domain::core, ok.error());
     ControlEventBridge control_wake;
-    ProxyHost host{listeners,dns_messages,udp,hy2,masque,tuic,tun,listener_reload.retired_tcp,{},tun.owns_host_dns(),{},shared_io.get(),&control_wake,&openvpn_servers};
+    ProxyHost host{listeners,dns_messages,udp,hy2,masque,tuic,tun,listener_reload.retired_tcp,{},tun.owns_host_dns(),{},shared_io.get(),&control_wake,&openvpn_servers,endpoint_server};
     if (!control_socket.empty()) {
         auto started=control.start(control_socket,control_read_uid);
         if (!started) return log_failure(logs,logging::Domain::control,"control startup failed",started.error());
@@ -339,28 +342,34 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     }
     ::platform::reclaim_allocator_memory(true);
     utility::scope_exit clear_health([]() noexcept { clear_runtime_health(); });
-    auto sync_health = [&] { return sync_runtime_health(listeners, reload_config, dns_messages, *udp, hy2, masque, tuic, tun, control_operations); };
+    auto sync_health = [&] { return sync_runtime_health(listeners, reload_config, dns_messages, *udp, hy2, masque, tuic, tun, control_operations, &openvpn_servers); };
     (void)sync_health();
     if (reload_config && remote_rulesets.has_remote()) remote_rulesets.start_background(*reload_config,reload_source,logs);
     if (reload_config && route_snapshots) local_rulesets.start(*reload_config,run_args.config_path,&logs);
     if (proxy_providers.has_providers()) proxy_providers.start_background(logs);
     bool provider_sync_trigger = false; std::optional<cli::ProxyProviderManager::StagedReload> staged_providers;
     auto reload_routes=[&](std::string_view input,config::Config requested) -> std::expected<void,std::string> {
-        auto prev_secrets = outbound_secrets_id;
+        auto next_sec = cli::outbound_secrets_fingerprint(requested);
+        if (!next_sec) return std::unexpected(std::move(next_sec.error()));
+        bool const secrets_changed = (*next_sec != outbound_secrets_id);
+        if (auto ov_ok = openvpn_servers.validate_reload(requested, secrets_changed); !ov_ok)
+            return std::unexpected(std::move(ov_ok.error()));
+        auto staged_secrets = outbound_secrets_id;
         auto res = dispatch_reload_routes(listener_reload, tun_live_reload,
             {listeners, reload_config, dns_generation, dns_messages, route_snapshots, group_route_files,
              group_health, snell_replay, network, reload_identity, logs, reverse_cache, remote_rulesets,
              route_mode.shared, host.memory_shed, ssmapi_users, shared_io.get(),
              host.tor_service ? &*host.tor_service : nullptr, group_hooks, acme_credential, &cert_reloaders},
-            run_args.config_path, input, std::move(requested), reload_source, outbound_secrets_id, reload_unavailable,
+            run_args.config_path, input, std::move(requested), reload_source, staged_secrets, reload_unavailable,
             traffic_stats || control.active() || http_control.active() || need_interrupt_traffic,
             provider_sync_trigger || proxy_providers.has_providers() || (staged_providers && staged_providers->has_providers()),
             control.active() || http_control.active(), route_outbound_names, route_mode, selector_state, udp);
         if (res && reload_config) {
             cli::sync_vpn_dns_endpoints(*reload_config);
-            if (auto ov = openvpn_servers.reload(*reload_config, &logs, prev_secrets != outbound_secrets_id); !ov)
+            if (auto ov = openvpn_servers.reload(*reload_config, &logs, secrets_changed); !ov)
                 return std::unexpected(std::move(ov.error()));
         }
+        if (res) outbound_secrets_id = std::move(staged_secrets);
         return res;
     };
     auto select=[&](config::Config const& candidate,std::string_view group,std::string_view member,bool persist)
@@ -413,7 +422,7 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
                     auto snapshot = network ? network->get() : nullptr;
                     auto comp = control_api::has_field(fields, control_api::SnapshotFields::meta) ? std::optional(sync_health()) : std::nullopt;
                     return build_control_api_snapshot(listeners, reload_config, workers, route_outbound_names, snapshot.get(),
-                        group_health ? &*group_health : nullptr, control_operations, control, &route_mode, fields, cid, listener_reload.retired_tcp, host.reclaimed_traffic(), comp);
+                        group_health ? &*group_health : nullptr, control_operations, control, &route_mode, fields, cid, listener_reload.retired_tcp, host.reclaimed_traffic(), comp, &openvpn_servers);
                 },
                 [&](std::span<std::string_view const> args) { return manage(cli::ControlRole::administrator, args, true); });
         }
@@ -476,8 +485,9 @@ auto nexus_run_proxy(int argc, char** argv, bool install_signals = true) -> int 
     if (!failed) { host.drain(shutdown_grace); dns_messages.checkpoint(); }
     host.stop();
     if (network) network->stop();
-    failed|=!hy2.healthy() || !masque.healthy() || !tuic.healthy() || !tun.healthy() || !openvpn_servers.healthy();
-    auto status=report_exit(logs,failed,udp_failed,listener_reload.listener_generation,listeners,masque,hy2,tuic,tun);
+    failed|=!hy2.healthy() || !masque.healthy() || !tuic.healthy() || !tun.healthy() || !openvpn_servers.healthy() || host.udp_undrained();
+    auto status=report_exit(logs,failed,udp_failed || host.udp_undrained(),listener_reload.listener_generation,listeners,masque,hy2,tuic,tun);
+    host.retain_undrained_if_needed(dns_generation, shared_io);
     logs.shutdown();
     return status;
 }

@@ -128,9 +128,12 @@ namespace control_api {
                 return with_cors(handle_get_operation(path.substr(15), command));
             if (method == "GET" && path == "/v1/mode")
                 return with_cors(build_http_response(200, "OK", "application/json", render_mode_json(fetch(SnapshotFields::meta))));
+            if (method == "GET" && path == "/v1/endpoints")
+                return with_cors(build_http_response(200, "OK", "application/json",
+                    render_endpoints_json(fetch(SnapshotFields::endpoints))));
             if (method == "GET" && (path == "/v1/outbounds" || path == "/v1/groups"))
                 return with_cors(build_http_response(200, "OK", "application/json",
-                    render_outbounds_json(fetch(SnapshotFields::meta | SnapshotFields::groups))));
+                    render_outbounds_response_json(fetch(SnapshotFields::meta | SnapshotFields::groups | SnapshotFields::endpoints))));
             if (method == "GET" && path == "/v1/rules")
                 return with_cors(build_http_response(200, "OK", "application/json",
                     render_rules_json(fetch(SnapshotFields::rules))));

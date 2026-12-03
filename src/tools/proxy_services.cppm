@@ -6,10 +6,25 @@ import logging;
 import logging.cli;
 
 namespace cli::cert_provider_detail {
+    struct IssuedCertBundle {
+        std::string cert_pem;
+        std::string key_pem;
+        std::int64_t not_before_epoch = 0;
+        std::int64_t not_after_epoch = 0;
+        std::vector<std::string> domains;
+    };
     auto make_credential_erased() -> std::shared_ptr<void>;
     auto update_credential_pem(std::shared_ptr<void> const&, std::string_view cert_pem, std::string_view key_pem)
         -> std::expected<std::uint64_t, std::string>;
     auto credential_generation(std::shared_ptr<void> const&) noexcept -> std::uint64_t;
+    auto load_persisted_cert_bundle(std::string_view dir) -> std::optional<IssuedCertBundle>;
+    auto save_persisted_cert_bundle(std::string_view dir, IssuedCertBundle const& bundle)
+        -> std::expected<void, std::string>;
+    auto issue_dns01_cert_bundle(
+        std::string_view directory_url, std::string_view state_dir, std::string_view ca_file,
+        std::vector<std::string> const& domains, std::int64_t renew_before_seconds,
+        functional::function_ref<bool(std::string_view domain, std::string_view txt)> publish_dns01,
+        std::stop_token stop) -> std::expected<IssuedCertBundle, std::string>;
 }
 
 export namespace cli {
@@ -148,6 +163,11 @@ export namespace cli {
         ServiceHandle&, std::string_view domain, std::string_view txt_value,
         std::chrono::steady_clock::time_point deadline,
         functional::move_only_function<void(std::expected<void, std::string>)> done) -> void;
+    auto tailscale_cert_provider_configure_acme(
+        ServiceHandle&, std::string directory_url, std::string ca_file = {},
+        std::int64_t renew_before_seconds = 30 * 24 * 3600) -> void;
+    [[nodiscard]] auto tailscale_cert_provider_issue_now(ServiceHandle&, logging::Runtime* logs = nullptr)
+        -> std::expected<std::uint64_t, std::string>;
     [[nodiscard]] auto tor_signal_newnym(ServiceHandle&) -> std::expected<void, std::string>;
     [[nodiscard]] auto tor_query_bootstrap(ServiceHandle&) -> std::expected<int, std::string>;
     [[nodiscard]] auto derp_bound_port(ServiceHandle const&) noexcept -> std::uint16_t;

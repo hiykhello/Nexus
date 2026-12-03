@@ -17,6 +17,12 @@ namespace cli::tailscale_outbound {
     auto dns_metadata(std::string_view) -> DnsMetadata { return {}; }
     auto all_dns_metadata() -> DnsMetadata { return {}; }
 
+    struct ScopedRegistryStaging::Impl {};
+    ScopedRegistryStaging::ScopedRegistryStaging() = default;
+    ScopedRegistryStaging::~ScopedRegistryStaging() = default;
+    auto ScopedRegistryStaging::commit() -> void {}
+
+    auto cert_state_dir(std::string_view) -> std::string { return {}; }
     auto cert_domains(std::string_view) -> std::vector<std::string> { return {}; }
     auto cert_get(std::string_view, std::string_view, std::int64_t, std::int64_t) -> std::optional<CertPem> {
         return std::nullopt;

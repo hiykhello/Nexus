@@ -6,6 +6,7 @@ import cli.dns_transports;
 import dns.message_program;
 import dns.reverse;
 import cli.dns_fakeip_backend;
+import relay;
 export namespace cli {
     class DnsMessageRuntime {
         struct Impl;std::unique_ptr<Impl> impl_;
@@ -15,7 +16,8 @@ export namespace cli {
         DnsMessageRuntime(DnsMessageRuntime const&)=delete;
         auto operator=(DnsMessageRuntime const&) -> DnsMessageRuntime& = delete;
         auto prepare(config::Config const&,std::span<DnsProtection const>,dns::MessageRuleSource={},
-            DnsMessageRuntime const* previous=nullptr,std::shared_ptr<dns::ReverseCache> reverse={}) -> std::expected<void,std::string>;
+            DnsMessageRuntime const* previous=nullptr,std::shared_ptr<dns::ReverseCache> reverse={},
+            relay::SharedOutboundsHandle shared_outbounds={}) -> std::expected<void,std::string>;
 #ifdef NEXUS_ENABLE_FAKEIP
         auto fakeip() const -> std::shared_ptr<dns::FakeIpShared>;
 #endif

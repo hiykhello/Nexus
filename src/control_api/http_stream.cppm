@@ -396,4 +396,70 @@ export namespace control_api::http_detail {
         }
         return min_wait;
     }
+
+    inline auto render_endpoints_array_json(std::span<control_api::EndpointStatusMetric const> items) -> std::string {
+        std::string out = "[";
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (i) out.push_back(',');
+            auto const& e = items[i];
+            out += std::format("{{\"name\":{},\"type\":{},\"state\":{},\"system\":{}",
+                json_escape(e.name), json_escape(e.type), json_escape(e.state), e.system ? "true" : "false");
+            if (!e.display_name.empty()) out += std::format(",\"display_name\":{}", json_escape(e.display_name));
+            if (!e.role.empty()) out += std::format(",\"role\":{}", json_escape(e.role));
+            if (!e.interface_name.empty()) out += std::format(",\"interface_name\":{}", json_escape(e.interface_name));
+            if (e.latency_ms) out += std::format(",\"latency_ms\":{}", *e.latency_ms);
+            if (e.peers) out += std::format(",\"peers\":{}", *e.peers);
+            if (!e.addresses.empty()) out += std::format(",\"addresses\":{}", render_string_array_json(e.addresses));
+            if (!e.detail.empty()) out += std::format(",\"detail\":{}", json_escape(e.detail));
+            out.push_back('}');
+        }
+        out.push_back(']');
+        return out;
+    }
+
+    inline auto render_endpoints_json(control_api::ControlSnapshot const& snap) -> std::string {
+        return std::format("{{\"endpoints\":{}}}\n", render_endpoints_array_json(snap.endpoints));
+    }
+
+    inline auto render_outbounds_json(control_api::ControlSnapshot const& snap) -> std::string {
+        std::string out = "{\"groups\":[";
+        for (std::size_t i = 0; i < snap.groups.size(); ++i) {
+            if (i) out.push_back(',');
+            auto const& g = snap.groups[i];
+            out += std::format("{{\"name\":{},\"mode\":{},\"selected\":{},\"override\":{}",
+                json_escape(g.name), json_escape(g.mode), json_escape(g.selected), g.manual_override ? "true" : "false");
+            if (!g.display_name.empty()) out += std::format(",\"display_name\":{}", json_escape(g.display_name));
+            if (!g.selected_display_name.empty()) out += std::format(",\"selected_display_name\":{}", json_escape(g.selected_display_name));
+            out += ",\"members\":[";
+            for (std::size_t j = 0; j < g.members.size(); ++j) {
+                if (j) out.push_back(',');
+                auto const& m = g.members[j];
+                out += std::format("{{\"name\":{},\"state\":{}", json_escape(m.name), json_escape(m.state));
+                if (!m.display_name.empty()) out += std::format(",\"display_name\":{}", json_escape(m.display_name));
+                if (!m.type.empty()) out += std::format(",\"type\":{}", json_escape(m.type));
+                if (!m.protocol.empty()) out += std::format(",\"protocol\":{}", json_escape(m.protocol));
+                if (!m.kind.empty()) out += std::format(",\"kind\":{}", json_escape(m.kind));
+                if (m.version) out += std::format(",\"version\":{}", *m.version);
+                if (m.system) out += *m.system ? ",\"system\":true" : ",\"system\":false";
+                if (!m.interface_name.empty()) out += std::format(",\"interface_name\":{}", json_escape(m.interface_name));
+                if (m.latency_ms) out += std::format(",\"latency_ms\":{}", *m.latency_ms);
+                if (m.ewma_ms) out += std::format(",\"ewma_ms\":{}", *m.ewma_ms);
+                if (m.last_status) out += std::format(",\"last_status\":{}", *m.last_status);
+                if (m.breaker_open) out += ",\"breaker_open\":true";
+                out.push_back('}');
+            }
+            out += "]}";
+        }
+        out += "]}\n";
+        return out;
+    }
+
+    inline auto render_outbounds_response_json(control_api::ControlSnapshot const& snap) -> std::string {
+        auto out = render_outbounds_json(snap);
+        if (!snap.endpoints.empty() && out.ends_with("}\n")) {
+            out.resize(out.size() - 2);
+            out += std::format(",\"endpoints\":{}}}\n", render_endpoints_array_json(snap.endpoints));
+        }
+        return out;
+    }
 }

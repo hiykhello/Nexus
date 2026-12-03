@@ -107,6 +107,7 @@
         io::udp_socket sock{io_ctx};
         std::uint16_t port = 0;
         std::atomic_bool stop_flag{false};
+        std::atomic<int> non_bootstrap_queries{0};
         std::jthread worker;
 
         auto start() -> void {
@@ -138,6 +139,7 @@
                 std::string name = parsed->question.name;
                 while (name.ends_with('.')) name.pop_back();
                 for (char& c : name) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+                if (name != "control.ts.test" && name != "localhost") non_bootstrap_queries.fetch_add(1, std::memory_order_relaxed);
                 if (auto it = records.find(name); it != records.end()) {
                     auto rep = build_dns_reply(pkt, it->second, parsed->question.type, 0);
                     if (!rep.empty()) (void)co_await sock.send_to(capy::const_buffer(rep.data(), rep.size()), peer);

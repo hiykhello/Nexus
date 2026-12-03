@@ -224,13 +224,15 @@ export namespace control_api::http_detail {
     }
 
     inline auto render_components_json(control_api::ControlSnapshot const& snap) -> std::string {
-        return std::format("{{\"listeners\":{},\"dns\":{},\"tun\":{}}}",
+        return std::format("{{\"listeners\":{},\"dns\":{},\"tun\":{},\"endpoints\":{}}}",
             render_component_health_json(snap.components.listeners, snap.listeners.size()),
-            render_component_health_json(snap.components.dns), render_component_health_json(snap.components.tun));
+            render_component_health_json(snap.components.dns), render_component_health_json(snap.components.tun),
+            render_component_health_json(snap.components.endpoints, snap.endpoints.size()));
     }
 
     inline auto render_health_json(control_api::ControlSnapshot const& snap) -> std::pair<bool, std::string> {
-        bool ok = snap.components.listeners.healthy && snap.components.dns.healthy && snap.components.tun.healthy;
+        bool ok = snap.components.listeners.healthy && snap.components.dns.healthy &&
+            snap.components.tun.healthy && snap.components.endpoints.healthy;
         return {ok, std::format("{{\"status\":{},\"instance\":{},\"restart_required\":{},\"restart_reasons\":{},\"components\":{}}}\n",
             ok ? "\"ok\"" : "\"degraded\"", json_escape(snap.instance), snap.reload.restart_required ? "true" : "false",
             render_string_array_json(snap.reload.restart_reasons), render_components_json(snap))};
@@ -252,33 +254,6 @@ export namespace control_api::http_detail {
         std::string out = std::format("{{\"mode\":{},\"outbound\":{}", json_escape(snap.route_mode), json_escape(snap.global_outbound));
         if (!snap.global_outbound_display_name.empty()) out += std::format(",\"outbound_display_name\":{}", json_escape(snap.global_outbound_display_name));
         return out + "}\n";
-    }
-
-    inline auto render_outbounds_json(control_api::ControlSnapshot const& snap) -> std::string {
-        std::string out = "{\"groups\":[";
-        for (std::size_t i = 0; i < snap.groups.size(); ++i) {
-            if (i) out.push_back(',');
-            auto const& g = snap.groups[i];
-            out += std::format("{{\"name\":{},\"mode\":{},\"selected\":{},\"override\":{}",
-                json_escape(g.name), json_escape(g.mode), json_escape(g.selected), g.manual_override ? "true" : "false");
-            if (!g.display_name.empty()) out += std::format(",\"display_name\":{}", json_escape(g.display_name));
-            if (!g.selected_display_name.empty()) out += std::format(",\"selected_display_name\":{}", json_escape(g.selected_display_name));
-            out += ",\"members\":[";
-            for (std::size_t j = 0; j < g.members.size(); ++j) {
-                if (j) out.push_back(',');
-                auto const& m = g.members[j];
-                out += std::format("{{\"name\":{},\"state\":{}", json_escape(m.name), json_escape(m.state));
-                if (!m.display_name.empty()) out += std::format(",\"display_name\":{}", json_escape(m.display_name));
-                if (m.latency_ms) out += std::format(",\"latency_ms\":{}", *m.latency_ms);
-                if (m.ewma_ms) out += std::format(",\"ewma_ms\":{}", *m.ewma_ms);
-                if (m.last_status) out += std::format(",\"last_status\":{}", *m.last_status);
-                if (m.breaker_open) out += ",\"breaker_open\":true";
-                out.push_back('}');
-            }
-            out += "]}";
-        }
-        out += "]}\n";
-        return out;
     }
 
     inline auto render_connection_object(control_api::ConnectionMetric const& c) -> std::string {

@@ -9,6 +9,7 @@
 import std;
 import cli.dns_live_query;
 import cli.proxy_http_control;
+import cli.proxy_providers;
 import cli.stun_rfc5780;
 import cli.tools_fetch;
 import config;
@@ -18,36 +19,17 @@ import control_api.types;
 import dns.fakeip;
 import dns.message;
 import platform.unique_fd;
+import provider;
 
 namespace {
     auto test_rules_endpoint() -> void {
-        constexpr std::string_view kKdl = R"(
-schema-version 1
-role "client"
-workers 1
-inbounds {
-    inbound "in-socks" type="socks5" {
-        listen host="127.0.0.1" port=1080
-        authentication "none"
-    }
-}
-outbounds {
-    outbound "direct" type="direct"
-    outbound "block" type="block"
-}
-routing {
-    rules sniff-timeout-ms=500 unknown="skip" udp=#true {
-        - action="sniff"
-        - action="route" outbound="direct" {
-            domain-suffix "example.com"
-        }
-        - action="reject" {
-            port 25
-        }
-    }
-    final "direct"
-}
-)";
+        constexpr std::string_view kKdl =
+            "schema-version 1\nrole \"client\"\nworkers 1\n"
+            "inbounds { inbound \"in-socks\" type=\"socks5\" { listen host=\"127.0.0.1\" port=1080; authentication \"none\" } }\n"
+            "outbounds { outbound \"direct\" type=\"direct\"; outbound \"block\" type=\"block\" }\n"
+            "routing { rules sniff-timeout-ms=500 unknown=\"skip\" udp=#true {\n"
+            "  - action=\"sniff\"\n  - action=\"route\" outbound=\"direct\" { domain-suffix \"example.com\" }\n"
+            "  - action=\"reject\" { port 25 }\n}; final \"direct\" }\n";
         auto cfg = config::parse_kdl(kKdl);
         if (!cfg) { std::cerr << "rules kdl err: " << cfg.error() << '\n'; }
         assert(cfg.has_value());
@@ -400,67 +382,95 @@ routing {
         Endpoint m1 = *parsed->mapped;
         Endpoint m2{false, {203, 0, 113, 5}, 54322};
         Endpoint m3{false, {203, 0, 113, 5}, 54323};
-        assert(classify_nat_mapping(m1, m1, std::nullopt, std::nullopt) == NatMapping::direct);
-        assert(classify_nat_mapping(local, m1, m1, std::nullopt) == NatMapping::endpoint_independent);
-        assert(classify_nat_mapping(local, m1, m2, m2) == NatMapping::address_dependent);
-        assert(classify_nat_mapping(local, m1, m2, m3) == NatMapping::address_and_port_dependent);
-        assert(classify_nat_mapping(local, m1, std::nullopt, std::nullopt) == NatMapping::unknown);
-
-        assert(classify_nat_filtering(true, false) == NatFiltering::endpoint_independent);
-        assert(classify_nat_filtering(false, true) == NatFiltering::address_dependent);
-        assert(classify_nat_filtering(false, false) == NatFiltering::address_and_port_dependent);
-
-        NatBehaviorReport rep{"stun.example:3478", m1, parsed->other, NatMapping::endpoint_independent,
-            NatFiltering::address_dependent, 14.5, true};
+        assert(classify_nat_mapping(m1, m1, std::nullopt, std::nullopt) == NatMapping::direct &&
+               classify_nat_mapping(local, m1, m1, std::nullopt) == NatMapping::endpoint_independent &&
+               classify_nat_mapping(local, m1, m2, m2) == NatMapping::address_dependent &&
+               classify_nat_mapping(local, m1, m2, m3) == NatMapping::address_and_port_dependent &&
+               classify_nat_mapping(local, m1, std::nullopt, std::nullopt) == NatMapping::unknown);
+        assert(classify_nat_filtering(true, false) == NatFiltering::endpoint_independent &&
+               classify_nat_filtering(false, true) == NatFiltering::address_dependent &&
+               classify_nat_filtering(false, false) == NatFiltering::address_and_port_dependent);
+        NatBehaviorReport rep{"stun.example:3478", m1, parsed->other, NatMapping::endpoint_independent, NatFiltering::address_dependent, 14.5, true};
         auto rj = format_report_json(rep);
-        assert(rj.contains("\"mapping\":\"Endpoint-Independent\""));
-        assert(rj.contains("\"filtering\":\"Address-Dependent\""));
-        assert(format_report_text(rep).contains("NAT Mapping: Endpoint-Independent"));
+        assert(rj.contains("\"mapping\":\"Endpoint-Independent\"") && rj.contains("\"filtering\":\"Address-Dependent\"") &&
+               format_report_text(rep).contains("NAT Mapping: Endpoint-Independent"));
     }
 
     auto test_live_dns_hub_raii_gate_and_eviction() -> void {
         cli::LiveDnsQueryHub hub;
-        config::Config cfg{};
-        cfg.dns.emplace();
-        cfg.dns->servers.push_back(config::DnsServer{.name = "sys"});
-        cfg.dns->final = 0;
+        config::Config cfg{}; cfg.dns.emplace(); cfg.dns->servers.push_back(config::DnsServer{.name = "sys"}); cfg.dns->final = 0;
         std::optional<config::Config> running = cfg;
         auto gate = std::make_shared<cli::LiveDnsHookGate>();
-        int owner = 0;
-        bool drop_finish = false;
-        std::optional<cli::LiveDnsCompletion> pinned_front;
+        int owner = 0; bool drop_finish = false; std::optional<cli::LiveDnsCompletion> pinned_front;
         hub.register_hooks({
             .owner = &owner, .gate = gate,
-            .submit_query = [&](std::uint64_t, std::string name, std::uint16_t, std::string, std::uint32_t,
-                cli::LiveDnsCompletion fin) -> bool {
+            .submit_query = [&](std::uint64_t, std::string name, std::uint16_t, std::string, std::uint32_t, cli::LiveDnsCompletion fin) -> bool {
                 if (name == "pin-front.test") { pinned_front = std::move(fin); return true; }
-                if (drop_finish) return true; // Drops fin without calling it -> RAII must cancel & free slot!
-                fin(std::string("{\"ok\":true}\n"));
-                return true;
+                if (drop_finish) return true;
+                fin(std::string("{\"ok\":true}\n")); return true;
             },
         });
-        // 1. Pin front entry pending, then fill > kMaxEntries completed queries -> must NOT wedge!
         auto front = hub.enqueue(running, "pin-front.test", 1, "");
         assert(front && hub.in_flight_count() == 1);
-        for (std::size_t i = 0; i < cli::LiveDnsQueryHub::kMaxEntries + 8; ++i) {
-            auto r = hub.enqueue(running, "ok.test", 1, "");
-            assert(r.has_value());
-        }
+        for (std::size_t i = 0; i < cli::LiveDnsQueryHub::kMaxEntries + 8; ++i) assert(hub.enqueue(running, "ok.test", 1, "").has_value());
         assert(hub.in_flight_count() == 1);
-        // 2. Dropped completion guard automatically cancels & releases in_flight_ slot.
         drop_finish = true;
-        auto dropped = hub.enqueue(running, "dropped.test", 1, "");
-        assert(dropped.has_value());
-        assert(hub.in_flight_count() == 1);
-        pinned_front.reset(); // RAII cancels front entry too!
-        assert(hub.in_flight_count() == 0);
-        // 3. Deactivated hook gate rejects new entries cleanly without invoking callback.
+        assert(hub.enqueue(running, "dropped.test", 1, "").has_value() && hub.in_flight_count() == 1);
+        pinned_front.reset(); assert(hub.in_flight_count() == 0);
         bool called = false;
         hub.register_hooks({.owner = &owner, .gate = gate, .clear_cache = [&] { called = true; }});
-        gate->deactivate_and_drain();
-        hub.clear_active_dns_caches();
-        assert(!called);
-        hub.unregister_hooks(&owner);
+        gate->deactivate_and_drain(); hub.clear_active_dns_caches();
+        assert(!called); hub.unregister_hooks(&owner);
+    }
+
+    auto test_cm1_endpoints_outbounds_health_and_ch2_provider_guard() -> void {
+        config::Config cfg{};
+        config::NamedSnellOutbound sn{}; sn.name = "edge-fast"; sn.config.version = 6;
+        cfg.snell_outbounds.push_back(sn);
+        config::TailscaleEndpoint ts{}; ts.hostname = "corp-host"; ts.l3.interface_name = "ts0";
+        cfg.endpoints.push_back(config::NamedEndpoint{"corp-net", config::EndpointKind::tailscale, ts});
+        config::OpenVpnServerEndpoint ov{}; ov.listen_port = 1194; ov.addresses = {"10.8.0.1/24"};
+        cfg.endpoints.push_back(config::NamedEndpoint{"srv-vpn", config::EndpointKind::openvpn_server, ov});
+
+        auto m_snell = cli::run_detail::resolve_outbound_member_meta(cfg, "edge-fast");
+        assert(m_snell.type == "snell" && m_snell.kind == "outbound" && m_snell.version == 6);
+        auto m_ts = cli::run_detail::resolve_outbound_member_meta(cfg, "corp-net");
+        assert(m_ts.type == "tailscale" && m_ts.kind == "endpoint" && m_ts.interface_name == "ts0");
+        auto eps = cli::run_detail::build_endpoints_snapshot(cfg);
+        assert(eps.size() == 2 && eps[0].role == "client" && eps[0].type == "tailscale" && eps[1].role == "server" && eps[1].type == "openvpn-server");
+
+        control_api::HttpControlServer srv;
+        bool ep_healthy = true, ep_only_req = false;
+        auto snap_fn = [&](control_api::SnapshotFields f, std::optional<std::uint64_t>) -> control_api::ControlSnapshot {
+            ep_only_req = (f == control_api::SnapshotFields::endpoints);
+            control_api::ControlSnapshot s{};
+            s.instance = "cm1-test"; s.endpoints = eps;
+            s.components.endpoints = {.state = ep_healthy ? "running" : "degraded", .healthy = ep_healthy, .count = eps.size()};
+            control_api::GroupMetric g{.name = "auto", .mode = "selector", .selected = "corp-net"};
+            g.members.push_back({.name = "edge-fast", .type = m_snell.type, .protocol = m_snell.type, .kind = m_snell.kind, .version = m_snell.version});
+            g.members.push_back({.name = "corp-net", .type = m_ts.type, .protocol = m_ts.type, .kind = m_ts.kind, .interface_name = m_ts.interface_name});
+            s.groups.push_back(std::move(g));
+            return s;
+        };
+        auto cmd_fn = [](std::span<std::string_view const>) -> std::expected<std::string, std::string> { return std::unexpected("unused"); };
+        auto r_ep = srv.handle_direct_http_for_test("GET /v1/endpoints HTTP/1.1\r\nHost: x\r\n\r\n", snap_fn, cmd_fn);
+        assert(ep_only_req && r_ep.starts_with("HTTP/1.1 200 OK\r\n") && r_ep.contains("\"type\":\"tailscale\"") && r_ep.contains("\"role\":\"server\""));
+        auto r_out = srv.handle_direct_http_for_test("GET /v1/outbounds HTTP/1.1\r\nHost: x\r\n\r\n", snap_fn, cmd_fn);
+        assert(r_out.starts_with("HTTP/1.1 200 OK\r\n") && r_out.contains("\"protocol\":\"snell\"") && r_out.contains("\"version\":6") &&
+               r_out.contains("\"protocol\":\"tailscale\"") && r_out.contains("\"kind\":\"endpoint\"") && r_out.contains("\"endpoints\":["));
+        auto r_h_ok = srv.handle_direct_http_for_test("GET /v1/health HTTP/1.1\r\nHost: x\r\n\r\n", snap_fn, cmd_fn);
+        assert(r_h_ok.starts_with("HTTP/1.1 200 OK\r\n") && r_h_ok.contains("\"endpoints\":{\"state\":\"running\",\"healthy\":true,\"count\":2}"));
+        ep_healthy = false;
+        auto r_h_bad = srv.handle_direct_http_for_test("GET /v1/health HTTP/1.1\r\nHost: x\r\n\r\n", snap_fn, cmd_fn);
+        assert(r_h_bad.starts_with("HTTP/1.1 503 Service Unavailable\r\n") && r_h_bad.contains("\"status\":\"degraded\""));
+
+        // C-H2: remote provider rejects untrusted local file paths!
+        provider::ParsedProxy clean{}; clean.tag = "ok";
+        assert(cli::provider_detail::reject_untrusted_local_paths(clean).has_value());
+        provider::ParsedProxy evil_ovpn = clean; evil_ovpn.ovpn_static_key_file = "/etc/shadow";
+        assert(!cli::provider_detail::reject_untrusted_local_paths(evil_ovpn).has_value());
+        provider::ParsedProxy evil_ca = clean; evil_ca.ca_file = "/etc/ssl/ca.pem";
+        assert(!cli::provider_detail::reject_untrusted_local_paths(evil_ca).has_value());
     }
 }
 
@@ -472,6 +482,7 @@ int main() {
     test_tools_fetch_parser_and_loopback();
     test_stun_rfc5780_codec_and_classifier();
     test_live_dns_hub_raii_gate_and_eviction();
+    test_cm1_endpoints_outbounds_health_and_ch2_provider_guard();
     std::cout << "control_cli_cors_stun_unit: all tests passed\n";
     return 0;
 }

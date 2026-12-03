@@ -13,6 +13,8 @@ module cli.tun_enabled;
 import std;
 import config;
 import relay;
+import relay.dns_routing;
+import cli.outbounds;
 import cli.tun_host;
 import cli.masque_tun;
 import cli.tun_redirect_config;
@@ -138,6 +140,7 @@ namespace cli::tun_enabled {
                 }
             }
         }
+        if (config.dns) entries_[index]->initial_dns = cli::build_relay_dns_routing(*config.dns);
         return {};
     }
 
@@ -170,7 +173,7 @@ namespace cli::tun_enabled {
             tun_cfg.auto_redirect = false;
         }
         auto cfg_device_fd = tun_cfg.device_fd;
-        e.host = std::make_unique<TunHost>(server, std::move(tun_cfg), true, tun_redirect);
+        e.host = std::make_unique<TunHost>(server, std::move(tun_cfg), true, tun_redirect, e.initial_dns);
         auto started = [&]() -> std::expected<std::string, std::string> {
             if (e.config.extra.bridge_mode || global_bridge) {
                 auto bridge = global_bridge ? std::move(global_bridge)
@@ -198,29 +201,74 @@ namespace cli::tun_enabled {
         return *started;
     }
 
-    auto Runtime::configure_endpoint(config::NamedEndpoint const& ep, config::Config const&)
+    auto Runtime::configure_endpoint(config::NamedEndpoint const& ep, config::Config const& cfg)
         -> std::expected<void, std::string> {
         if (ep.kind != config::EndpointKind::masque_client || !ep.is_system()) return {};
         auto const& m = std::get<config::MasqueClientEndpoint>(ep.config);
-        endpoint_tuns_.push_back(std::make_unique<MasqueTunHost>(m, std::nullopt));
+        std::optional<std::string> lower_host;
+        if (m.detour_index && *m.detour_index == 1)
+            return std::unexpected("MASQUE system TUN endpoint cannot detour via block");
+        if (m.detour && !m.detour->empty() && *m.detour != "direct" && (!m.detour_index || *m.detour_index < 2))
+            return std::unexpected("MASQUE system TUN endpoint detour '" + *m.detour + "' could not be resolved");
+        if (m.detour_index && *m.detour_index >= 2) {
+            std::size_t base = 2;
+            auto lookup = [&](auto const& list, auto get_host) -> bool {
+                if (*m.detour_index < base + list.size()) {
+                    lower_host = std::string(get_host(list[*m.detour_index - base]));
+                    return true;
+                }
+                base += list.size();
+                return false;
+            };
+            bool found =
+                lookup(cfg.vless_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
+                lookup(cfg.shadowsocks_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
+                lookup(cfg.trojan_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
+                lookup(cfg.anytls_outbounds, [](auto const& n) -> std::string_view { return n.config.connection.host; }) ||
+                lookup(cfg.hysteria2_outbounds, [](auto const& n) -> std::string_view { return n.config.connection.host; }) ||
+                lookup(cfg.snell_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
+                lookup(cfg.shadowtls_outbounds, [](auto const& n) -> std::string_view { return n.config.connection.host; }) ||
+                lookup(cfg.tuic_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
+                lookup(cfg.masque_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
+                lookup(cfg.ssh_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
+                lookup(cfg.naive_outbounds, [](auto const& n) -> std::string_view { return n.config.host; }) ||
+                lookup(cfg.tcp_proxy_outbounds, [](auto const& n) -> std::string_view { return n.config.host; });
+            if (!found) {
+                for (auto const& dep : cfg.endpoints) {
+                    if (!dep.is_routable()) continue;
+                    if (base == *m.detour_index) {
+                        found = true;
+                        lower_host = std::visit([](auto const& c) -> std::string {
+                            if constexpr (requires { c.host; }) return c.host;
+                            else if constexpr (requires { c.peers; })
+                                return c.peers.empty() ? std::string{} : c.peers.front().host;
+                            else return {};
+                        }, dep.config);
+                        break;
+                    }
+                    ++base;
+                }
+            }
+            if (!found)
+                return std::unexpected("MASQUE system TUN endpoint detour index is invalid");
+            if (!lower_host || lower_host->empty())
+                lower_host = m.detour.value_or(std::string("detour"));
+        }
+        endpoint_tuns_.push_back(std::make_unique<MasqueTunHost>(m, std::move(lower_host)));
         return {};
     }
 
-    auto Runtime::start_endpoints(relay::Server* accounting) -> std::expected<std::vector<std::string>, std::string> {
+    auto Runtime::start_endpoints(std::shared_ptr<relay::Server> accounting) -> std::expected<std::vector<std::string>, std::string> {
         std::vector<std::string> names;
         if (endpoint_tuns_.empty()) return names;
-        relay::Server* target = accounting;
-        if (!target) {
-            if (!endpoint_server_) {
-                auto created = relay::Server::create_routing_only();
-                if (!created) return std::unexpected("cannot create MASQUE TUN endpoint accounting server");
-                endpoint_server_ = std::move(*created);
-            }
-            target = endpoint_server_.get();
+        if (!accounting) {
+            auto created = relay::Server::create_routing_only();
+            if (!created) return std::unexpected("cannot create MASQUE TUN endpoint accounting server");
+            accounting = std::shared_ptr<relay::Server>(std::move(*created));
         }
         names.reserve(endpoint_tuns_.size());
         for (auto& host : endpoint_tuns_) {
-            auto started = host->start(*target);
+            auto started = host->start(accounting);
             if (!started) {
                 failure_ = started.error();
                 stop();

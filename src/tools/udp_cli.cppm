@@ -1,6 +1,7 @@
 export module cli.udp;
 import std;
 import config;
+import corosio;
 import cli.dns_transports;
 import relay;
 import rules;
@@ -37,6 +38,9 @@ export namespace cli {
         [[nodiscard]] auto failed() const noexcept -> bool { return false; }
         [[nodiscard]] auto wait(std::chrono::milliseconds value) const noexcept -> std::chrono::milliseconds { return value; }
         auto poll(std::chrono::milliseconds = std::chrono::milliseconds(1)) -> void {}
-        auto stop() noexcept -> bool { return true; }
+        [[nodiscard]] auto stop() noexcept -> bool { return true; }
+        auto retain_borrowed_owners(std::unique_ptr<relay::SharedDnsGeneration>,
+            std::unique_ptr<corosio::io_context>,
+            std::vector<std::unique_ptr<relay::Server>> = {}) noexcept -> void {}
     };
 }

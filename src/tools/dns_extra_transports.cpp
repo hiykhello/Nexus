@@ -242,7 +242,7 @@ namespace cli {
         }
     }
 
-    auto prepare_extra_dns_transport(config::DnsServer const& server)
+    auto prepare_extra_dns_transport(config::DnsServer const& server, std::optional<std::size_t> endpoint_outbound)
         -> std::expected<dns::detail::ProtectedQuery, std::string> {
         switch (server.kind) {
         case config::DnsServerKind::hosts: return prepare_hosts_transport(server);
@@ -251,7 +251,7 @@ namespace cli {
         case config::DnsServerKind::tailscale:
         case config::DnsServerKind::openvpn:
         case config::DnsServerKind::openconnect:
-            return prepare_endpoint_dns_transport(server);
+            return prepare_endpoint_dns_transport(server, endpoint_outbound);
         case config::DnsServerKind::standard:
             return std::unexpected("invalid extra DNS server kind");
         }

@@ -226,7 +226,17 @@ namespace {
         if (!ws_t) return emit_err("workspace file: " + ws_t.error());
         std::string payload;
         if (payload_p == "-") {
-            std::ostringstream ss; ss << std::cin.rdbuf(); payload = ss.str();
+            constexpr std::size_t max_bytes = ::rulefile::max_file_bytes;
+            std::array<char, 65536> buf{};
+            while (std::cin) {
+                std::cin.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+                auto got = static_cast<std::size_t>(std::cin.gcount());
+                if (got == 0) break;
+                if (payload.size() + got > max_bytes)
+                    return emit_err("payload exceeds maximum size");
+                payload.append(buf.data(), got);
+            }
+            if (std::cin.bad()) return emit_err("failed reading payload from stdin");
         } else {
             auto pf = ::rulefile::read_regular_file(resolve_path(payload_p).string());
             if (!pf) return emit_err("payload file: " + pf.error());

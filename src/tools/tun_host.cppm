@@ -2,6 +2,7 @@ export module cli.tun_host;
 import std;
 import config;
 import relay;
+import relay.dns_routing;
 import cli.tun_redirect_config;
 export import packet.tun_device;
 export import platform.tun_bridge;
@@ -12,7 +13,7 @@ export namespace cli::tun_enabled {
         std::unique_ptr<Impl> impl_;
     public:
         TunHost(relay::Server& routing_source, config::TunInbound options,bool supervise_strict_network=false,
-            TunRedirectConfig redirect={});
+            TunRedirectConfig redirect={}, std::optional<relay::DnsRouting> initial_dns={});
         ~TunHost();
         TunHost(TunHost const&) = delete;
         auto operator=(TunHost const&) -> TunHost& = delete;

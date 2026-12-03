@@ -205,6 +205,14 @@ namespace cli {
                     if (!restored) logs_.emit(logging::Level::warn,logging::Domain::dns,120,{},"DNS message cache restore failed: {}",logs_.private_text(restored.error()));
                 }
             }
+            auto active_ctx = collect_active_dns_context(program->routing);
+            if (!active_ctx.server_addresses.empty() || !active_ctx.search_domains.empty()) {
+                auto owned = std::make_shared<dns::MessageActiveDnsContext>();
+                owned->owned_strings = std::move(active_ctx.owned_strings);
+                owned->server_addresses = std::move(active_ctx.server_addresses);
+                owned->search_domains = std::move(active_ctx.search_domains);
+                snapshot.dns_context = std::move(owned);
+            }
             return snapshot;
         }
 
@@ -212,7 +220,8 @@ namespace cli {
         ~Impl() {stop();}
 
         auto prepare(config::Config const& config,std::span<DnsProtection const> protection,
-            dns::MessageRuleSource source,Impl const* previous,std::shared_ptr<dns::ReverseCache> reverse) -> std::expected<void,std::string> {
+            dns::MessageRuleSource source,Impl const* previous,std::shared_ptr<dns::ReverseCache> reverse,
+            relay::SharedOutboundsHandle shared_outbounds) -> std::expected<void,std::string> {
             if (!config.dns || !config.dns->listen) return {};
             auto const& routing=*config.dns;
 #ifndef NEXUS_ENABLE_FAKEIP
@@ -245,7 +254,10 @@ namespace cli {
             } else if (program->proxy_routes) {
                 auto created=relay::Server::create();
                 if (!created) return std::unexpected(created.error().message());
-                if (auto outbounds=configure_outbounds(**created,config,protection); !outbounds)
+                auto outbounds = shared_outbounds
+                    ? configure_outbounds(**created,config,protection,std::move(shared_outbounds))
+                    : configure_outbounds(**created,config,protection);
+                if (!outbounds)
                     return std::unexpected("cannot prepare DNS listener outbounds: "+outbounds.error());
                 routes_=std::move(*created);
             }
@@ -462,9 +474,11 @@ namespace cli {
 #endif
     auto DnsMessageRuntime::reclaim_memory(bool hard) noexcept -> void { impl_->reclaim_memory(hard); }
     auto DnsMessageRuntime::prepare(config::Config const& value, std::span<DnsProtection const> protection,
-        dns::MessageRuleSource source, DnsMessageRuntime const* previous, std::shared_ptr<dns::ReverseCache> reverse)
+        dns::MessageRuleSource source, DnsMessageRuntime const* previous, std::shared_ptr<dns::ReverseCache> reverse,
+        relay::SharedOutboundsHandle shared_outbounds)
         -> std::expected<void, std::string> {
-        return impl_->prepare(value, protection, std::move(source), previous ? previous->impl_.get() : nullptr, std::move(reverse));
+        return impl_->prepare(value, protection, std::move(source), previous ? previous->impl_.get() : nullptr,
+            std::move(reverse), std::move(shared_outbounds));
     }
     auto DnsMessageRuntime::start(bool admit) -> std::expected<void, std::string> { return impl_->start(admit); }
     auto DnsMessageRuntime::admit() noexcept -> void { impl_->admit(); }

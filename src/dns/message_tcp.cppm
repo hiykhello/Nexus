@@ -81,7 +81,9 @@ export namespace dns {
                     std::optional<MessageProgram>& operation;
                     ~Release() { operation.reset(); }
                 } release{operation_};
-                auto response=co_await operation_->run(*query,deadline,context);
+                auto request_context=context;
+                apply_snapshot_dns_context(request_context,snapshot.dns_context);
+                auto response=co_await operation_->run(*query,deadline,request_context);
                 if(!response) {
                     if(response.error()==Error::canceled || canceled_)co_return std::unexpected(Error::canceled);
                     if(response.error()==Error::policy_dropped)continue;

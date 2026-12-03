@@ -20,6 +20,7 @@ import cli.proxy_run_state;
 import cli.proxy_selector_state;
 import cli.proxy_tun_reload;
 import cli.route_files;
+import cli.tailscale_outbound;
 import config;
 import corosio;
 import dns.reverse;
@@ -212,20 +213,21 @@ export namespace cli::run_detail {
             }
             auto candidate_reverse = config->dns && config->dns->reverse_mapping ?
                 (reverse_cache ? reverse_cache : make_reverse_cache()) : std::shared_ptr<dns::ReverseCache>{};
-            if ((config->dns && config->dns->listen) || dns_messages.has_listeners()) {
-                candidate.messages = std::make_unique<cli::DnsMessageRuntime>(log);
-                if (config->dns) {
-                    auto prepared = candidate.messages->prepare(*config, *protections,
-                        dns_rule_source(candidate.routes), &dns_messages, candidate_reverse);
-                    if (!prepared) return std::unexpected("DNS listener: " + prepared.error());
-                }
-            }
             auto observe_neighbors = std::ranges::any_of(config->inbounds, uses_transparent_metadata);
             auto monitor = network;
             if (!monitor && observe_neighbors)
                 monitor = std::make_shared<::platform::network::Monitor>(true);
+            cli::tailscale_outbound::ScopedRegistryStaging ts_staging;
             auto shared_outbounds = cli::build_shared_outbounds(*config, *protections, tor_service);
             if (!shared_outbounds) return std::unexpected(std::move(shared_outbounds.error()));
+            if ((config->dns && config->dns->listen) || dns_messages.has_listeners()) {
+                candidate.messages = std::make_unique<cli::DnsMessageRuntime>(log);
+                if (config->dns) {
+                    auto prepared = candidate.messages->prepare(*config, *protections,
+                        dns_rule_source(candidate.routes), &dns_messages, candidate_reverse, *shared_outbounds);
+                    if (!prepared) return std::unexpected("DNS listener: " + prepared.error());
+                }
+            }
             for (auto const& entry : config->inbounds) {
                 auto server = (workers == 1 && shared_io) ? relay::Server::create_shared(*shared_io) : relay::Server::create();
                 if (!server) return std::unexpected(server.error().message());
@@ -299,11 +301,23 @@ export namespace cli::run_detail {
             }
             if (auto started = candidate_udp->start(); !started) return started;
             auto retired = std::make_unique<RetiredTcpGeneration>();
-            if (udp->has_listeners())
+            if (udp->has_listeners()) {
                 retired->poll_udp = [previous = udp] {
                     previous->poll();
                     return previous->idle();
                 };
+                retired->finalize_udp = [previous = udp](std::unique_ptr<relay::SharedDnsGeneration>& retired_dns,
+                    std::vector<Listener>& retired_listeners) -> bool {
+                    if (previous->stop()) return true;
+                    std::vector<std::unique_ptr<relay::Server>> owners;
+                    owners.reserve(retired_listeners.size());
+                    for (auto& l : retired_listeners) {
+                        if (l.server) { l.server->set_detour_target(nullptr); owners.push_back(std::move(l.server)); }
+                    }
+                    previous->retain_borrowed_owners(std::move(retired_dns), {}, std::move(owners));
+                    return false;
+                };
+            }
             retired_tcp.reserve(retired_tcp.size() + 1);
             if (stopped.load(std::memory_order_relaxed) || !candidate_udp->healthy() || (candidate.messages && !candidate.messages->healthy()) ||
                 !std::ranges::all_of(candidate.listeners, [](auto const& item) { return item.server->healthy(); }))
@@ -312,6 +326,7 @@ export namespace cli::run_detail {
                     auto now = std::chrono::steady_clock::now();
                     for (auto const& listener : candidate.listeners) listener.server->publish_principal_bytes(now);
                 })) return std::unexpected("cannot publish TCP listeners");
+            ts_staging.commit();
             if (observe_neighbors) monitor->enable_neighbors();
             network = std::move(monitor);
             listener_generation = next;

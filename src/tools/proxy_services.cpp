@@ -18,42 +18,211 @@ namespace cli {
             return reg;
         }
 
+        auto sanitize_domain_dir(std::string_view domain) -> std::string {
+            std::string out;
+            out.reserve(domain.size());
+            for (unsigned char c : domain) {
+                if (std::isalnum(c) || c == '-' || c == '.' || c == '_') out.push_back(static_cast<char>(std::tolower(c)));
+                else out.push_back('_');
+            }
+            return out.empty() ? std::string("default") : out;
+        }
+
+        auto cert_cache_dir_for(std::string_view endpoint_tag, std::string_view domain) -> std::string {
+            auto root = tailscale_outbound::cert_state_dir(endpoint_tag);
+            if (root.empty() || domain.empty()) return {};
+            return (std::filesystem::path(root) / "certs" / sanitize_domain_dir(domain)).string();
+        }
+
         struct TailscaleCertProviderState {
             std::string name;
             std::string endpoint_tag;
             std::shared_ptr<void> credential;
+            mutable std::mutex mu;
+            std::string acme_directory_url = "https://acme-v02.api.letsencrypt.org/directory";
+            std::string acme_ca_file;
+            std::int64_t renew_before_seconds = 30 * 24 * 3600;
             std::uint64_t last_poll_ms = 0;
+            std::uint64_t next_issue_after_ms = 0;
+            std::uint64_t issue_backoff_ms = 5000;
             std::size_t last_cert_hash = 0;
             std::int64_t last_not_after = 0;
+            std::atomic<bool> issuance_in_flight{false};
+            std::jthread issuer_thread;
+
+            ~TailscaleCertProviderState() {
+                if (issuer_thread.joinable()) {
+                    issuer_thread.request_stop();
+                    issuer_thread.join();
+                }
+            }
+
+            auto publish_validated_bundle(std::string_view domain, cert_provider_detail::IssuedCertBundle const& bundle,
+                                          bool persist_disk, logging::Runtime* logs)
+                -> std::expected<std::uint64_t, std::string> {
+                auto gen = cert_provider_detail::update_credential_pem(credential, bundle.cert_pem, bundle.key_pem);
+                if (!gen) return std::unexpected(gen.error());
+                tailscale_outbound::CertPem cert;
+                cert.cert_pem = bundle.cert_pem;
+                cert.key_pem = bundle.key_pem;
+                cert.not_before_epoch = bundle.not_before_epoch;
+                cert.not_after_epoch = bundle.not_after_epoch;
+                cert.domains = bundle.domains.empty() ? std::vector<std::string>{std::string(domain)} : bundle.domains;
+                if (auto stored = tailscale_outbound::cert_store(endpoint_tag, domain, std::move(cert)); !stored)
+                    return std::unexpected(stored.error());
+                if (persist_disk) {
+                    if (auto dir = cert_cache_dir_for(endpoint_tag, domain); !dir.empty())
+                        (void)cert_provider_detail::save_persisted_cert_bundle(dir, bundle);
+                }
+                {
+                    std::lock_guard lk(mu);
+                    last_cert_hash = std::hash<std::string_view>{}(bundle.cert_pem);
+                    last_not_after = bundle.not_after_epoch;
+                }
+                if (logs) {
+                    logs->emit(logging::Level::info, logging::Domain::core, 102, {},
+                        "Tailscale certificate-provider '{}' updated for '{}' from endpoint '{}' (generation={})",
+                        name, domain, endpoint_tag, *gen);
+                }
+                return *gen;
+            }
 
             auto sync_now(std::string_view sni, logging::Runtime* logs) -> std::expected<bool, std::string> {
                 auto now_epoch = std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count();
                 std::optional<tailscale_outbound::CertPem> found;
+                std::string matched_domain;
+                auto domains = tailscale_outbound::cert_domains(endpoint_tag);
                 if (!sni.empty()) {
                     found = tailscale_outbound::cert_get(endpoint_tag, sni, now_epoch);
+                    matched_domain.assign(sni);
                 } else {
-                    for (auto const& dom : tailscale_outbound::cert_domains(endpoint_tag)) {
+                    for (auto const& dom : domains) {
                         found = tailscale_outbound::cert_get(endpoint_tag, dom, now_epoch);
-                        if (found) break;
+                        if (found) { matched_domain = dom; break; }
                     }
                 }
-                if (!found) return false;
-                auto h = std::hash<std::string_view>{}(found->cert_pem);
-                if (h == last_cert_hash && found->not_after_epoch == last_not_after &&
-                    cert_provider_detail::credential_generation(credential) > 0) {
+                if (!found) {
+                    std::vector<std::string> disk_candidates;
+                    if (!sni.empty()) disk_candidates.emplace_back(sni);
+                    else disk_candidates = domains;
+                    for (auto const& dom : disk_candidates) {
+                        auto dir = cert_cache_dir_for(endpoint_tag, dom);
+                        auto persisted = cert_provider_detail::load_persisted_cert_bundle(dir);
+                        if (!persisted) continue;
+                        if (persisted->not_after_epoch <= now_epoch) continue;
+                        auto pub = publish_validated_bundle(dom, *persisted, false, logs);
+                        if (pub) return true;
+                    }
                     return false;
+                }
+                auto h = std::hash<std::string_view>{}(found->cert_pem);
+                {
+                    std::lock_guard lk(mu);
+                    if (h == last_cert_hash && found->not_after_epoch == last_not_after &&
+                        cert_provider_detail::credential_generation(credential) > 0) {
+                        return false;
+                    }
                 }
                 auto gen = cert_provider_detail::update_credential_pem(credential, found->cert_pem, found->key_pem);
                 if (!gen) return std::unexpected(gen.error());
-                last_cert_hash = h;
-                last_not_after = found->not_after_epoch;
+                {
+                    std::lock_guard lk(mu);
+                    last_cert_hash = h;
+                    last_not_after = found->not_after_epoch;
+                }
                 if (logs) {
                     logs->emit(logging::Level::info, logging::Domain::core, 102, {},
                         "Tailscale certificate-provider '{}' updated from endpoint '{}' (generation={})",
                         name, endpoint_tag, *gen);
                 }
                 return true;
+            }
+
+            auto needs_issuance_now(std::vector<std::string> const& domains) const -> bool {
+                if (domains.empty()) return false;
+                auto now_epoch = std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
+                std::int64_t renew_before = 30 * 24 * 3600;
+                {
+                    std::lock_guard lk(mu);
+                    renew_before = renew_before_seconds;
+                }
+                for (auto const& dom : domains) {
+                    if (!tailscale_outbound::cert_get(endpoint_tag, dom, now_epoch, renew_before))
+                        return true;
+                }
+                return cert_provider_detail::credential_generation(credential) == 0;
+            }
+
+            auto run_issuance_once(std::vector<std::string> const& domains, logging::Runtime* logs,
+                                   std::stop_token stop) -> std::expected<std::uint64_t, std::string> {
+                if (domains.empty()) return std::unexpected("no Tailscale CertDomains discovered");
+                std::string dir_url, ca_file;
+                std::int64_t renew_before = 30 * 24 * 3600;
+                {
+                    std::lock_guard lk(mu);
+                    dir_url = acme_directory_url;
+                    ca_file = acme_ca_file;
+                    renew_before = renew_before_seconds;
+                }
+                auto cache_dir = cert_cache_dir_for(endpoint_tag, domains.front());
+                auto publish_dns01 = [tag = endpoint_tag, stop](std::string_view dom, std::string_view txt) -> bool {
+                    if (stop.stop_requested()) return false;
+                    auto prom = std::make_shared<std::promise<std::expected<void, std::string>>>();
+                    auto fut = prom->get_future();
+                    auto dl = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+                    tailscale_outbound::cert_set_dns_txt(tag, dom, txt, dl,
+                        [p = std::move(prom)](std::expected<void, std::string> res) mutable {
+                            try { p->set_value(std::move(res)); } catch (...) {}
+                        });
+                    while (std::chrono::steady_clock::now() < dl && !stop.stop_requested()) {
+                        if (fut.wait_for(std::chrono::milliseconds(50)) == std::future_status::ready)
+                            return fut.get().has_value();
+                    }
+                    return false;
+                };
+                auto issued = cert_provider_detail::issue_dns01_cert_bundle(
+                    dir_url, cache_dir, ca_file, domains, renew_before, publish_dns01, stop);
+                if (!issued) return std::unexpected(issued.error());
+                std::uint64_t gen = 0;
+                for (auto const& dom : domains) {
+                    auto pub = publish_validated_bundle(dom, *issued, true, logs);
+                    if (!pub) return std::unexpected(pub.error());
+                    gen = *pub;
+                }
+                return gen;
+            }
+
+            auto maybe_start_async_issuance(std::uint64_t now_ms, logging::Runtime& logs) -> void {
+                if (issuance_in_flight.load(std::memory_order_acquire)) return;
+                auto domains = tailscale_outbound::cert_domains(endpoint_tag);
+                if (!needs_issuance_now(domains)) return;
+                {
+                    std::lock_guard lk(mu);
+                    if (now_ms < next_issue_after_ms) return;
+                }
+                if (issuer_thread.joinable()) issuer_thread.join();
+                if (issuance_in_flight.exchange(true, std::memory_order_acq_rel)) return;
+                issuer_thread = std::jthread([this, domains = std::move(domains), &logs](std::stop_token stop) {
+                    auto res = run_issuance_once(domains, &logs, stop);
+                    auto finished_ms = static_cast<std::uint64_t>(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count());
+                    {
+                        std::lock_guard lk(mu);
+                        if (res) {
+                            issue_backoff_ms = 5000;
+                            next_issue_after_ms = finished_ms + 60000;
+                        } else {
+                            logs.emit(logging::Level::warn, logging::Domain::core, 108, {},
+                                "Tailscale certificate-provider '{}' issuance attempt failed: {}", name, res.error());
+                            next_issue_after_ms = finished_ms + issue_backoff_ms;
+                            issue_backoff_ms = std::min<std::uint64_t>(issue_backoff_ms * 2, 300000);
+                        }
+                    }
+                    issuance_in_flight.store(false, std::memory_order_release);
+                });
             }
         };
 
@@ -62,7 +231,10 @@ namespace cli {
             if (!st) return;
             if (st->last_poll_ms != 0 && now_ms - st->last_poll_ms < 500) return;
             st->last_poll_ms = now_ms;
-            try { (void)st->sync_now({}, &logs); } catch (...) {}
+            try {
+                (void)st->sync_now({}, &logs);
+                st->maybe_start_async_issuance(now_ms, logs);
+            } catch (...) {}
         }
     }
 
@@ -121,8 +293,10 @@ namespace cli {
         auto cred = shared_credential ? std::move(shared_credential) : cert_provider_detail::make_credential_erased();
         if (!cred)
             return std::unexpected("Tailscale certificate-provider '" + cfg.name + "' requires the tls build feature");
-        auto st = std::make_unique<TailscaleCertProviderState>(
-            TailscaleCertProviderState{cfg.name, cfg.endpoint_tag, std::move(cred)});
+        auto st = std::make_unique<TailscaleCertProviderState>();
+        st->name = cfg.name;
+        st->endpoint_tag = cfg.endpoint_tag;
+        st->credential = std::move(cred);
         (void)st->sync_now({}, &logs);
         return ServiceHandle::create(std::move(st), &tick_tailscale_cert_provider);
     }
@@ -153,19 +327,13 @@ namespace cli {
         std::int64_t not_before_epoch, std::int64_t not_after_epoch) -> std::expected<std::uint64_t, std::string> {
         auto* st = static_cast<TailscaleCertProviderState*>(handle.state.get());
         if (!st) return std::unexpected("Tailscale certificate-provider handle is empty");
-        tailscale_outbound::CertPem cert;
-        cert.cert_pem.assign(cert_pem);
-        cert.key_pem.assign(key_pem);
-        cert.not_before_epoch = not_before_epoch;
-        cert.not_after_epoch = not_after_epoch;
-        cert.domains.emplace_back(domain);
-        if (auto stored = tailscale_outbound::cert_store(st->endpoint_tag, domain, std::move(cert)); !stored)
-            return std::unexpected(stored.error());
-        auto updated = cert_provider_detail::update_credential_pem(st->credential, cert_pem, key_pem);
-        if (!updated) return std::unexpected(updated.error());
-        st->last_cert_hash = std::hash<std::string_view>{}(cert_pem);
-        st->last_not_after = not_after_epoch;
-        return *updated;
+        cert_provider_detail::IssuedCertBundle bundle;
+        bundle.cert_pem.assign(cert_pem);
+        bundle.key_pem.assign(key_pem);
+        bundle.not_before_epoch = not_before_epoch;
+        bundle.not_after_epoch = not_after_epoch;
+        bundle.domains.emplace_back(domain);
+        return st->publish_validated_bundle(domain, bundle, true, nullptr);
     }
 
     auto tailscale_cert_provider_set_dns01(
@@ -178,6 +346,24 @@ namespace cli {
             return;
         }
         tailscale_outbound::cert_set_dns_txt(st->endpoint_tag, domain, txt_value, deadline, std::move(done));
+    }
+
+    auto tailscale_cert_provider_configure_acme(
+        ServiceHandle& handle, std::string directory_url, std::string ca_file, std::int64_t renew_before_seconds) -> void {
+        auto* st = static_cast<TailscaleCertProviderState*>(handle.state.get());
+        if (!st) return;
+        std::lock_guard lk(st->mu);
+        if (!directory_url.empty()) st->acme_directory_url = std::move(directory_url);
+        st->acme_ca_file = std::move(ca_file);
+        st->renew_before_seconds = renew_before_seconds;
+    }
+
+    auto tailscale_cert_provider_issue_now(ServiceHandle& handle, logging::Runtime* logs)
+        -> std::expected<std::uint64_t, std::string> {
+        auto* st = static_cast<TailscaleCertProviderState*>(handle.state.get());
+        if (!st) return std::unexpected("Tailscale certificate-provider handle is empty");
+        auto domains = tailscale_outbound::cert_domains(st->endpoint_tag);
+        return st->run_issuance_once(domains, logs, {});
     }
 
     auto OptionalServicesRuntime::start(config::ServicesConfig const& cfg, logging::Runtime& logs, ServiceHooks hooks)

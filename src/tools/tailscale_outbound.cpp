@@ -71,6 +71,7 @@ namespace cli::tailscale_outbound {
             out.name = cfg.hostname.empty() ? std::string(tag) : cfg.hostname;
             out.interface = cfg.l3.interface_name.empty() ? "ts0" : cfg.l3.interface_name;
             out.mtu = cfg.l3.mtu;
+            out.system = cfg.l3.system;
             out.ephemeral = cfg.ephemeral;
             out.accept_routes = cfg.accept_routes;
             out.discover_paths = cfg.discover_paths;
@@ -181,6 +182,8 @@ namespace cli::tailscale_outbound {
 
     auto prepare_one(relay::Server& server, config::TailscaleEndpoint const& cfg, std::string_view tag,
                      config::DnsRouting const* dns) -> std::expected<void, std::string> {
+        if (cfg.l3.system)
+            return std::unexpected("Tailscale endpoint '" + std::string(tag) + "' system TUN mode is unsupported in proxy runtime");
         auto opts = to_endpoint_config(cfg, tag, dns);
         if (!opts) return std::unexpected(opts.error());
         auto mtu = opts->mtu;
@@ -256,6 +259,21 @@ namespace cli::tailscale_outbound {
             }
         }
         return out;
+    }
+
+    struct ScopedRegistryStaging::Impl {
+        tailscale_endpoint::EndpointRegistry::ScopedStaging staging;
+    };
+
+    ScopedRegistryStaging::ScopedRegistryStaging() : impl_(std::make_unique<Impl>()) {}
+    ScopedRegistryStaging::~ScopedRegistryStaging() = default;
+    auto ScopedRegistryStaging::commit() -> void {
+        if (impl_) impl_->staging.commit();
+    }
+
+    auto cert_state_dir(std::string_view endpoint_tag) -> std::string {
+        auto svc = tailscale_endpoint::EndpointRegistry::instance().find(endpoint_tag);
+        return svc ? std::string(svc->state_dir()) : std::string{};
     }
 
     auto cert_domains(std::string_view endpoint_tag) -> std::vector<std::string> {

@@ -354,6 +354,8 @@ namespace cli::tailscale_endpoint {
         auto run_impl(Config const& config, bool check, std::stop_token stop, UserspaceLink* userspace,
                       std::shared_ptr<EndpointServices> services) -> int {
             auto reject = [](std::string_view reason) { std::cerr << "Tailscale endpoint: " << reason << '\n'; return 1; };
+            if (userspace && config.system)
+                return reject("system TUN mode is not supported by userspace Tailscale host");
             auto parsed_url = ckf::parse_control_url(config.control_url, config.control_url.starts_with("http://"));
             if (!parsed_url) return reject("invalid control-url");
             std::string auth;
@@ -414,7 +416,7 @@ namespace cli::tailscale_endpoint {
             EndpointRegistry::Registration local_reg;
             if (!services) {
                 auto tag = config.tag.empty() ? config.name : config.tag;
-                services = std::make_shared<EndpointServices>(tag);
+                services = std::make_shared<EndpointServices>(tag, config.state_dir);
                 local_reg = EndpointRegistry::instance().register_endpoint(tag, services);
             }
             Runtime runtime{config, *tls_profile, *machine, *public_node, static_pin, *parsed_url, *device, auth,
@@ -429,7 +431,7 @@ namespace cli::tailscale_endpoint {
 
     auto make_userspace(Config config) -> relay::MeshLink {
         auto tag = config.tag.empty() ? config.name : config.tag;
-        auto services = std::make_shared<EndpointServices>(tag);
+        auto services = std::make_shared<EndpointServices>(tag, config.state_dir);
         auto reg = std::make_shared<EndpointRegistry::Registration>(
             EndpointRegistry::instance().register_endpoint(tag, services));
         return pro::make_proxy_shared<relay::MeshLinkFacade, OutboundLink>(

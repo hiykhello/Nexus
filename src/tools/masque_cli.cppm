@@ -57,6 +57,8 @@ export namespace cli::masque_enabled {
             std::array<std::uint8_t,16> address{};bool ipv6=false;
             std::uint16_t listen_port=0, bound_port=0;
             std::string endpoint_name;
+            std::shared_ptr<relay::Server> accounting_owner;
+            std::unique_ptr<relay::Server> endpoint_server;
             std::vector<std::unique_ptr<Worker>> workers;
             std::vector<std::thread> threads;
             std::mutex probe_mu;
@@ -67,7 +69,6 @@ export namespace cli::masque_enabled {
         };
         std::vector<std::unique_ptr<Profile>> profiles_;
         std::vector<std::unique_ptr<Profile>> endpoint_profiles_;
-        std::unique_ptr<relay::Server> endpoint_server_;
         static auto loop(Profile&,Worker&) noexcept -> void;
         static auto start_profile(Profile&,relay::Server&,std::uint16_t,unsigned) -> std::expected<std::uint16_t,std::string>;
         static auto stop_profile(Profile&) noexcept -> void;
@@ -83,7 +84,8 @@ export namespace cli::masque_enabled {
             logging::Runtime const* logs=nullptr,std::shared_ptr<MasqueUserspacePortHooks> hooks={})
             -> std::expected<std::size_t,std::string>;
         auto start(std::size_t,relay::Server&,std::uint16_t,unsigned) -> std::expected<std::uint16_t,std::string>;
-        auto start_endpoints(relay::Server*,unsigned) -> std::expected<std::vector<std::uint16_t>,std::string>;
+        auto start_endpoints(std::shared_ptr<relay::Server>,unsigned) -> std::expected<std::vector<std::uint16_t>,std::string>;
+        [[nodiscard]] auto has_endpoints() const noexcept -> bool {return !endpoint_profiles_.empty();}
         [[nodiscard]] auto endpoint_bound_port(std::size_t idx) const noexcept -> std::uint16_t {
             return idx<endpoint_profiles_.size() && endpoint_profiles_[idx] ? endpoint_profiles_[idx]->bound_port : 0;
         }

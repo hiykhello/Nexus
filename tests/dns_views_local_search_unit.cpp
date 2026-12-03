@@ -1,13 +1,27 @@
+#include <boost/capy/buffers.hpp>
+#include <boost/capy/ex/run_async.hpp>
+#include <boost/capy/task.hpp>
+#include <boost/corosio/endpoint.hpp>
+#include <boost/corosio/io_context.hpp>
+#include <boost/corosio/ipv4_address.hpp>
+#include <boost/corosio/tcp_socket.hpp>
+#include <boost/corosio/timeout.hpp>
+#include <boost/corosio/udp_socket.hpp>
 import std;
+import capy;
+import corosio;
 import config;
 import dns.message;
+import dns.message_program;
+import dns.message_tcp_listener;
+import dns.message_udp_listener;
 import dns.local_config;
 import rules;
 
 namespace {
     namespace dns=dns;
     auto check(bool pass,std::string_view name) -> void {
-        if (!pass) throw std::runtime_error(std::string(name));
+        if (!pass) { std::cerr << "FAIL: " << name << '\n'; throw std::runtime_error(std::string(name)); }
     }
 
     auto name(std::string_view domain) -> dns::Bytes {
@@ -267,6 +281,106 @@ routing { final "edge"; }
         check(action(udp("192.0.2.3",1234,false)).kind==ProgramActionKind::reject,"new address reclassified");
         check(action(udp(address,4321,false))==ProgramAction{ProgramActionKind::route,2},"new port reclassified");
     }
+
+    // B-M7: Live MessageUdpListener & MessageTcpListener propagate MessageRuleSnapshot::dns_context!
+    auto live_listener_dns_context() -> void {
+        namespace io = ::corosio;
+        using namespace std::chrono_literals;
+        auto mk_rule = [](std::string dom, std::string pred_type, std::string pred_val, std::uint8_t rcode) {
+            policy::DnsRule r{};
+            r.action = policy::DnsAction::reject;
+            r.reject_rcode = rcode;
+            r.has_rule_set = true;
+            rules::RuleSet rs{{rules::Rule{"and", "", {
+                rules::Rule{"domain", std::move(dom), {}},
+                rules::Rule{std::move(pred_type), std::move(pred_val), {}}}}}, 2};
+            check(policy::bind_dns_rule_set(r, std::move(rs)), "bind B-M7 dns rule set");
+            return r;
+        };
+        policy::DnsRule fallback{};
+        fallback.match_all = true;
+        fallback.action = policy::DnsAction::reject;
+        fallback.reject_rcode = 2; // SERVFAIL when dns_context absent
+        auto rules_ptr = std::make_shared<std::vector<policy::DnsRule>>(std::vector<policy::DnsRule>{
+            mk_rule("search.test", "dns-search-domain", "corp.internal", 5 /*REFUSED*/),
+            mk_rule("addr.test", "dns-server-address", "10.44.0.53/32", 3 /*NXDOMAIN*/),
+            fallback,
+        });
+        auto dns_ctx = std::make_shared<dns::MessageActiveDnsContext>();
+        dns_ctx->owned_strings = {"vpn-dns", "corp.internal"};
+        dns_ctx->search_domains.push_back({dns_ctx->owned_strings[0], dns_ctx->owned_strings[1]});
+        rules::DnsServerAddress addr{};
+        addr.server = dns_ctx->owned_strings[0];
+        addr.address.size = 4;
+        addr.address.bytes = {10, 44, 0, 53};
+        dns_ctx->server_addresses.push_back(addr);
+
+        bool provide_ctx = false;
+        dns::MessageRuleSource source = [&]() -> dns::MessageRuleSnapshot {
+            dns::MessageRuleSnapshot snap(rules_ptr);
+            if (provide_ctx) snap.dns_context = dns_ctx;
+            return snap;
+        };
+        std::array<dns::MessageUpstream, 1> upstreams{dns::MessageUpstream{io::endpoint{io::ipv4_address::loopback(), 1}}};
+        io::io_context ctx;
+        dns::MessageUdpListener udp_srv(ctx, {}, upstreams, 0, 16, 2000ms, nullptr, true, nullptr, nullptr, source);
+        dns::MessageTcpListener tcp_srv(ctx, {}, upstreams, 0, 16, 2000ms, 16, nullptr, true, nullptr, nullptr, source);
+        check(!udp_srv.start(io::endpoint{io::ipv4_address::loopback(), 0}), "start B-M7 UDP DNS listener");
+        check(!tcp_srv.start(io::endpoint{io::ipv4_address::loopback(), 0}), "start B-M7 TCP DNS listener");
+        auto udp_ep = udp_srv.local_endpoint(), tcp_ep = tcp_srv.local_endpoint();
+
+        auto query_udp = [&](std::string_view name) -> capy::task<std::uint8_t> {
+            io::udp_socket s(ctx);
+            check(!s.open() && !s.bind(io::endpoint{io::ipv4_address::loopback(), 0}), "open udp client");
+            auto q = *dns::make_query(0x1122, {std::string(name), 1});
+            auto [sec, sn] = co_await s.send_to(capy::const_buffer(q.data(), q.size()), udp_ep);
+            check(!sec && sn == q.size(), "send udp dns");
+            std::array<std::uint8_t, 512> buf{}; io::endpoint peer{};
+            auto [rec, rn] = co_await io::timeout(s.recv_from(capy::mutable_buffer(buf.data(), buf.size()), peer),
+                std::chrono::steady_clock::now() + 3s);
+            check(!rec && rn >= 12, "recv udp dns");
+            s.close();
+            co_return static_cast<std::uint8_t>(buf[3] & 0x0fu);
+        };
+        auto query_tcp = [&](std::string_view name) -> capy::task<std::uint8_t> {
+            io::tcp_socket s(ctx);
+            check(!s.open(), "open tcp client");
+            auto [cec] = co_await io::timeout(s.connect(tcp_ep), std::chrono::steady_clock::now() + 3s);
+            check(!cec, "connect tcp dns");
+            auto q = *dns::make_query(0x3344, {std::string(name), 1});
+            std::vector<std::uint8_t> frame{static_cast<std::uint8_t>(q.size() >> 8), static_cast<std::uint8_t>(q.size() & 0xff)};
+            frame.insert(frame.end(), q.begin(), q.end());
+            auto [wec, wn] = co_await s.write_some(capy::const_buffer(frame.data(), frame.size()));
+            check(!wec && wn == frame.size(), "write tcp dns");
+            std::array<std::uint8_t, 64> buf{};
+            std::size_t got = 0;
+            while (got < 14) {
+                auto [rec, rn] = co_await io::timeout(s.read_some(capy::mutable_buffer(buf.data() + got, buf.size() - got)),
+                    std::chrono::steady_clock::now() + 3s);
+                check(!rec && rn > 0, "read tcp dns");
+                got += rn;
+            }
+            s.close();
+            co_return static_cast<std::uint8_t>(buf[5] & 0x0fu);
+        };
+        bool done = false;
+        std::exception_ptr err;
+        auto run = [&]() -> capy::task<> {
+            provide_ctx = false;
+            check(co_await query_udp("search.test") == 2 && co_await query_tcp("addr.test") == 2,
+                  "B-M7 without dns_context hits fallback SERVFAIL");
+            provide_ctx = true;
+            check(co_await query_udp("search.test") == 5 && co_await query_udp("addr.test") == 3,
+                  "B-M7 live UDP listener matches dns-search-domain & dns-server-address");
+            check(co_await query_tcp("search.test") == 5 && co_await query_tcp("addr.test") == 3,
+                  "B-M7 live TCP listener matches dns-search-domain & dns-server-address");
+            udp_srv.stop(); tcp_srv.stop();
+        };
+        capy::run_async(ctx.get_executor(), [&]() noexcept { done = true; },
+            [&](std::exception_ptr e) noexcept { err = std::move(e); done = true; })(run());
+        while (!done || !udp_srv.drained() || !tcp_srv.drained()) { ctx.restart(); (void)ctx.run_for(50ms); }
+        if (err) std::rethrow_exception(err);
+    }
 }
 
 int main() {
@@ -275,6 +389,7 @@ int main() {
     compression_case_and_overflow();
     view_config();
     datagram_rules();
+    live_listener_dns_context();
     auto local=dns::parse_local_resolv("nameserver 100.100.100.100\nsearch first.test tailnet.ts.net\n");
     check(local.has_value(),"local private resolver config");
     check(dns::local_search_candidates(*local,"printer","printer")==

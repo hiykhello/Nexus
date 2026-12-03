@@ -4,6 +4,7 @@ import std;
 import cli.control;
 import cli.dns_message_runtime;
 import cli.dns_transports;
+import cli.outbounds;
 import cli.proxy_dns_reload;
 import cli.proxy_group_health;
 import cli.proxy_listener;
@@ -35,40 +36,6 @@ export namespace cli::run_detail {
     };
 
     namespace tun_reload_detail {
-        inline auto build_relay_dns_routing(config::DnsRouting const& cfg,
-            std::span<DnsProtection const> protections) -> relay::DnsRouting {
-            relay::DnsRouting routing;
-            routing.final = cfg.final;
-            for (auto const& view : cfg.views) routing.view_finals.push_back(view.final);
-            routing.disable_cache = cfg.disable_cache;
-            routing.edns = cfg.edns;
-            routing.optimistic_cache_seconds = cfg.optimistic_cache_seconds;
-            switch (cfg.strategy) {
-            case config::DnsStrategy::automatic: break;
-            case config::DnsStrategy::prefer_ipv4: routing.strategy = relay::DnsStrategy::prefer_ipv4; break;
-            case config::DnsStrategy::prefer_ipv6: routing.strategy = relay::DnsStrategy::prefer_ipv6; break;
-            case config::DnsStrategy::ipv4_only: routing.strategy = relay::DnsStrategy::ipv4_only; break;
-            case config::DnsStrategy::ipv6_only: routing.strategy = relay::DnsStrategy::ipv6_only; break;
-            }
-            routing.servers.reserve(cfg.servers.size());
-            for (std::size_t i = 0; i < cfg.servers.size(); ++i) {
-                auto const& server = cfg.servers[i];
-                relay::DnsServer entry;
-                if (server.upstream) {
-                    entry = {server.upstream->address, server.upstream->ipv6, server.upstream->port,
-                        server.upstream->tcp, server.upstream->host, server.upstream->resolver};
-                } else if (server.kind != config::DnsServerKind::standard) {
-                    entry.address = {127, 0, 0, 1};
-                    entry.port = 53;
-                }
-                if (i < protections.size()) entry.protection = protections[i];
-                entry.proxy_detour = server.upstream && (server.upstream->detour_index || server.upstream->detour_group);
-                routing.servers.push_back(std::move(entry));
-            }
-            routing.rules = cfg.rules;
-            return routing;
-        }
-
         inline auto strict_tun_dns_hijack_state(config::Config const& cfg) noexcept
             -> std::tuple<bool, bool, bool> {
             bool has_hijack = cfg.ordered_tcp && std::ranges::any_of(cfg.ordered_tcp->rules,
@@ -413,7 +380,7 @@ export namespace cli::run_detail {
             std::shared_ptr<relay::DnsRuntimeSnapshot const> dns_runtime;
             std::shared_ptr<relay::DnsRuleSnapshot const> dns_rule_snap;
             if (next_cfg.dns) {
-                auto relay_dns = tun_reload_detail::build_relay_dns_routing(*next_cfg.dns, *protections);
+                auto relay_dns = cli::build_relay_dns_routing(*next_cfg.dns, *protections);
                 auto compiled_dns = relay::compile_dns_runtime_snapshot(std::move(relay_dns), generation);
                 if (!compiled_dns) return std::unexpected(std::move(compiled_dns.error()));
                 dns_runtime = std::move(*compiled_dns);

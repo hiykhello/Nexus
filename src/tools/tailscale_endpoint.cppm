@@ -38,6 +38,7 @@ export namespace cli::tailscale_endpoint {
         net::UdpEndpoint listen{4, {0, 0, 0, 0}, 0};
         std::optional<std::array<std::uint8_t, 32>> pin;
         std::uint16_t mtu = 1280;
+        bool system = false;
         bool ephemeral = false, accept_routes = false, discover_paths = false;
         bool allow_insecure_derp_for_tests = false;
         std::string exit_node_name;

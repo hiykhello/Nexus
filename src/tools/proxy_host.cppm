@@ -5,7 +5,9 @@ module;
 export module cli.proxy_host;
 import std;
 import cli.dns_message_runtime;
+import cli.dns_transports;
 import cli.openvpn_server;
+import cli.outbounds;
 import cli.proxy_control_wake;
 import cli.proxy_listener;
 import cli.proxy_run_state;
@@ -13,6 +15,7 @@ import cli.proxy_services;
 import config;
 import corosio;
 import dns.tls_query;
+import platform.network_state;
 import relay;
 import relay.host;
 
@@ -32,6 +35,24 @@ export namespace cli::run_detail {
         return std::ranges::all_of(listeners, [maximum](auto& listener) {
             return listener.server->set_tcp_splice_pipes(maximum);
         });
+    }
+
+    inline auto init_endpoint_server(config::Config const& cfg, std::span<cli::DnsProtection const> dns_transports,
+        relay::SharedOutboundsHandle const& shared_outbounds, std::shared_ptr<::platform::network::Monitor> const& network,
+        std::shared_ptr<relay::GroupRuntimeHooks> const& group_hooks) -> std::expected<std::shared_ptr<relay::Server>, std::string> {
+        bool needed = std::ranges::any_of(cfg.endpoints, [](auto const& ep) {
+            return ep.kind == config::EndpointKind::masque_server ||
+                   (ep.kind == config::EndpointKind::masque_client && ep.is_system());
+        });
+        if (!needed) return std::shared_ptr<relay::Server>{};
+        auto created = relay::Server::create_routing_only();
+        if (!created) return std::unexpected("cannot initialize endpoint accounting context");
+        auto srv = std::shared_ptr<relay::Server>(std::move(*created));
+        if (network) srv->set_network_monitor(network);
+        if (group_hooks) srv->set_group_hooks(group_hooks);
+        if (auto ok = cli::configure_outbounds(*srv, cfg, dns_transports, shared_outbounds); !ok)
+            return std::unexpected("endpoint routing configuration failed: " + ok.error());
+        return srv;
     }
 
     inline auto reclaim_retired_generations(std::vector<std::unique_ptr<RetiredTcpGeneration>>& retired,
@@ -65,10 +86,13 @@ export namespace cli::run_detail {
         corosio::io_context* shared_io = nullptr;
         ControlEventBridge* control_wake = nullptr;
         cli::OpenVpnServerRuntime* openvpn_servers = nullptr;
+        std::shared_ptr<relay::Server> endpoint_server{};
         dns::TlsQueryMaintenance shared_dns_maint{};
         std::optional<config::TorServiceConfig> tor_service{};
         std::uint64_t reclaimed_upload_bytes = 0, reclaimed_download_bytes = 0;
+        bool udp_drain_incomplete = false;
 
+        [[nodiscard]] auto udp_undrained() const noexcept -> bool { return udp_drain_incomplete || (udp && !udp->drained()); }
         [[nodiscard]] auto reclaimed_traffic() const noexcept -> std::pair<std::uint64_t, std::uint64_t> {
             return {reclaimed_upload_bytes, reclaimed_download_bytes};
         }
@@ -76,6 +100,7 @@ export namespace cli::run_detail {
         auto attach_memory_shed(std::shared_ptr<std::atomic_bool> flag) noexcept -> void {
             memory_shed = std::move(flag);
             for (auto& listener : listeners) listener.server->set_memory_shed(memory_shed);
+            if (endpoint_server) endpoint_server->set_memory_shed(memory_shed);
         }
         auto make_watchdog_hooks(std::shared_ptr<void> acme_credential = {}) -> ServiceHooks {
             auto shed = std::make_shared<std::atomic_bool>(false);
@@ -123,7 +148,7 @@ export namespace cli::run_detail {
                         if (auto started = udp->start(); !started) return started;
                         return {};
                     },
-                    [this]() noexcept { udp->stop(); },
+                    [this]() noexcept { if (!udp->stop()) udp_drain_incomplete = true; },
                     [this] { return udp->healthy(); },
                     {}, {},
                     [this](std::chrono::milliseconds wait) {
@@ -155,6 +180,23 @@ export namespace cli::run_detail {
         auto stop() noexcept -> void {
             lifecycle.stop();
             retired.clear();
+        }
+
+        auto retain_undrained_if_needed(std::unique_ptr<relay::SharedDnsGeneration>& dns_gen,
+            std::unique_ptr<corosio::io_context>& shared_io_owner) noexcept -> void {
+            if (!udp || !udp_undrained()) return;
+            if (udp->stop()) { udp_drain_incomplete = false; return; }
+            udp_drain_incomplete = true;
+            std::vector<std::unique_ptr<relay::Server>> owners;
+            try { owners.reserve(listeners.size()); } catch (...) {}
+            for (auto& l : listeners) {
+                if (!l.server) continue;
+                l.server->set_detour_target(nullptr);
+                try { owners.push_back(std::move(l.server)); } catch (...) { (void)l.server.release(); }
+            }
+            udp->retain_borrowed_owners(std::move(dns_gen),
+                udp->uses_shared_context() ? std::move(shared_io_owner) : std::unique_ptr<corosio::io_context>{},
+                std::move(owners));
         }
 
     private:
@@ -206,10 +248,17 @@ export namespace cli::run_detail {
                 }
                 listener.port = *bound;
             }
-            auto* ep_server = listeners.empty() ? nullptr : listeners.front().server.get();
-            if (auto ok = masque.start_endpoints(ep_server, workers); !ok)
+            if (!endpoint_server && (masque.has_endpoints() || tun.has_endpoints())) {
+                auto created = relay::Server::create_routing_only();
+                if (!created) return std::unexpected("cannot create endpoint accounting context");
+                endpoint_server = std::shared_ptr<relay::Server>(std::move(*created));
+                if (memory_shed) endpoint_server->set_memory_shed(memory_shed);
+            }
+            if (endpoint_server && traffic_stats && !endpoint_server->enable_traffic_stats(64))
+                return std::unexpected("cannot enable endpoint traffic statistics");
+            if (auto ok = masque.start_endpoints(endpoint_server, workers); !ok)
                 return std::unexpected("cannot listen MASQUE server endpoint: " + ok.error());
-            if (auto ok = tun.start_endpoints(ep_server); !ok)
+            if (auto ok = tun.start_endpoints(endpoint_server); !ok)
                 return std::unexpected("cannot start MASQUE TUN endpoint: " + ok.error());
             if (openvpn_servers) {
                 if (auto ok = openvpn_servers->start(); !ok)

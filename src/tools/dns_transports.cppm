@@ -12,7 +12,7 @@ namespace cli {
         std::optional<std::chrono::milliseconds> connect_timeout,std::optional<std::size_t> proxy_outbound,
         dns::detail::TransportSnapshotRef)
         -> std::expected<dns::detail::ProtectedQuery,std::string>;
-    auto prepare_extra_dns_transport(config::DnsServer const&)
+    auto prepare_extra_dns_transport(config::DnsServer const&, std::optional<std::size_t> endpoint_outbound = std::nullopt)
         -> std::expected<dns::detail::ProtectedQuery,std::string>;
     auto prepare_dhcp_dns_transport(config::DnsServer const&)
         -> std::expected<dns::detail::ProtectedQuery,std::string>;
@@ -43,9 +43,29 @@ export namespace cli {
 
     [[nodiscard]] inline auto uses_proxy_dns(std::optional<config::DnsRouting> const& dns) noexcept -> bool {
         return dns && std::ranges::any_of(dns->servers,[](auto const& entry) {
-            return entry.upstream && (entry.upstream->detour_index || entry.upstream->detour_group);
+            return (entry.upstream && (entry.upstream->detour_index || entry.upstream->detour_group)) ||
+                   entry.kind == config::DnsServerKind::tailscale ||
+                   entry.kind == config::DnsServerKind::openvpn ||
+                   entry.kind == config::DnsServerKind::openconnect;
         });
     }
+
+    [[nodiscard]] inline auto resolve_endpoint_outbound_index(config::Config const& config,
+                                                              std::string_view endpoint_tag) noexcept -> std::optional<std::size_t> {
+        if (endpoint_tag.empty()) return std::nullopt;
+        std::size_t idx = 2u + config.vless_outbounds.size() + config.shadowsocks_outbounds.size() +
+            config.trojan_outbounds.size() + config.anytls_outbounds.size() + config.hysteria2_outbounds.size() +
+            config.snell_outbounds.size() + config.shadowtls_outbounds.size() + config.tuic_outbounds.size() +
+            config.masque_outbounds.size() + config.ssh_outbounds.size() + config.naive_outbounds.size() +
+            config.tcp_proxy_outbounds.size();
+        for (auto const& ep : config.endpoints) {
+            if (!ep.is_routable()) continue;
+            if (ep.name == endpoint_tag) return idx;
+            ++idx;
+        }
+        return std::nullopt;
+    }
+
     [[nodiscard]] auto prepare_dns_transports(config::Config const& config,dns::detail::TransportSnapshotRef snapshot={})
         -> std::expected<std::vector<DnsProtection>,std::string> {
         std::vector<DnsProtection> result;
@@ -53,7 +73,12 @@ export namespace cli {
         result.reserve(config.dns->servers.size());
         for (auto const& server : config.dns->servers) {
             if (server.kind != config::DnsServerKind::standard) {
-                auto query=prepare_extra_dns_transport(server);
+                auto ep_outbound = (server.kind == config::DnsServerKind::tailscale ||
+                    server.kind == config::DnsServerKind::openvpn ||
+                    server.kind == config::DnsServerKind::openconnect)
+                    ? resolve_endpoint_outbound_index(config, server.endpoint_tag)
+                    : std::optional<std::size_t>{};
+                auto query=prepare_extra_dns_transport(server, ep_outbound);
                 if (!query) return std::unexpected("DNS "+server.name+": "+query.error());
                 result.push_back(std::make_shared<dns::detail::ProtectedQuery const>(std::move(*query)));
                 continue;

@@ -1,6 +1,7 @@
 export module cli.udp_enabled;
 import std;
 import config;
+import corosio;
 import cli.dns_transports;
 import rules;
 import crypto;
@@ -25,6 +26,9 @@ export namespace cli {
         std::shared_ptr<relay::ShadowsocksUserDirectory> dynamic_users_;
         std::unique_ptr<relay::Server> routing_;
         std::unique_ptr<relay::udp_runtime::CoordinatorUdpInbounds> inbounds_;
+        std::unique_ptr<relay::SharedDnsGeneration> retained_dns_;
+        std::unique_ptr<corosio::io_context> retained_io_;
+        std::vector<std::unique_ptr<relay::Server>> retained_servers_;
         bool routing_active_ = false;
         bool shared_context_ = false;
     public:
@@ -59,6 +63,9 @@ export namespace cli {
         [[nodiscard]] auto failed() const noexcept -> bool;
         [[nodiscard]] auto wait(std::chrono::milliseconds) const noexcept -> std::chrono::milliseconds;
         auto poll(std::chrono::milliseconds = std::chrono::milliseconds(1)) -> void;
-        auto stop() noexcept -> bool;
+        [[nodiscard]] auto stop() noexcept -> bool;
+        auto retain_borrowed_owners(std::unique_ptr<relay::SharedDnsGeneration> dns_gen,
+            std::unique_ptr<corosio::io_context> shared_io,
+            std::vector<std::unique_ptr<relay::Server>> servers = {}) noexcept -> void;
     };
 }

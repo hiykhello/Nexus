@@ -156,8 +156,12 @@ export namespace cli::run_detail {
         std::vector<Listener> listeners;
         std::unique_ptr<DnsMessageRuntime> messages;
         functional::move_only_function<bool()> poll_udp;
+        functional::move_only_function<bool(std::unique_ptr<relay::SharedDnsGeneration>&, std::vector<Listener>&)> finalize_udp;
         std::chrono::steady_clock::time_point deadline;
-        ~RetiredTcpGeneration() { for (auto& l : listeners) if (l.server) l.server->set_detour_target(nullptr); }
+        ~RetiredTcpGeneration() {
+            for (auto& l : listeners) if (l.server) l.server->set_detour_target(nullptr);
+            if (finalize_udp) { try { (void)finalize_udp(dns, listeners); } catch (...) {} }
+        }
 
         auto poll(bool shared_driven = false) -> bool {
             if (std::chrono::steady_clock::now() >= deadline) return true;

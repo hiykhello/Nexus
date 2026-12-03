@@ -94,10 +94,18 @@ export namespace cli {
             return !spec.filter.ca_file.empty() ? spec.filter.ca_file :
                 (manifest.certificate ? manifest.certificate->ca_file : std::string{});
         }
+        [[nodiscard]] inline auto reject_untrusted_local_paths(provider::ParsedProxy const& p) -> std::expected<void, std::string> {
+            auto has_path = [](std::string_view v) noexcept { return !v.empty(); };
+            if (has_path(p.ca_file) || has_path(p.client_cert_file) || has_path(p.client_key_file) ||
+                has_path(p.ech_config_file) || has_path(p.ovpn_static_key_file) || has_path(p.ts_state_dir)) {
+                return std::unexpected("remote subscription proxy '" + p.tag + "' must not reference local file paths");
+            }
+            return {};
+        }
         inline auto parse_provider_meta(std::string_view text, ManagedProviderFetchResult& res) noexcept -> void {
             std::uint64_t ts = 0; std::string sig; unsigned fmt = 0;
             bool ok_ts = false, ok_sig = false, ok_fmt = false;
-            constexpr auto kMaxFmt = static_cast<unsigned>(provider::ProviderFormat::sip008_json);
+            constexpr auto kMaxFmt = static_cast<unsigned>(provider::ProviderFormat::ovpn);
             while (!text.empty()) {
                 auto nl = text.find('\n');
                 auto line = nl == text.npos ? text : text.substr(0, nl);

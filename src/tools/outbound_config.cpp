@@ -25,58 +25,7 @@ namespace cli {
             cli::ensure_vpn_dns_bridge_registered();
             cli::sync_vpn_dns_endpoints(config);
             if (config.dns) {
-                relay::DnsRouting routing;
-                routing.final=config.dns->final;
-                for (auto const& view:config.dns->views) routing.view_finals.push_back(view.final);
-                routing.disable_cache=config.dns->disable_cache;
-                routing.edns=config.dns->edns;
-                routing.optimistic_cache_seconds=config.dns->optimistic_cache_seconds;
-                switch (config.dns->strategy) {
-                    case config::DnsStrategy::automatic: break;
-                    case config::DnsStrategy::prefer_ipv4: routing.strategy=relay::DnsStrategy::prefer_ipv4; break;
-                    case config::DnsStrategy::prefer_ipv6: routing.strategy=relay::DnsStrategy::prefer_ipv6; break;
-                    case config::DnsStrategy::ipv4_only: routing.strategy=relay::DnsStrategy::ipv4_only; break;
-                    case config::DnsStrategy::ipv6_only: routing.strategy=relay::DnsStrategy::ipv6_only; break;
-                }
-                auto valid_dns_tag = [](std::string_view tag) noexcept {
-                    return tag.size() <= 128 && std::ranges::all_of(tag, [](unsigned char c) {
-                        return std::isalnum(c) || c == '-' || c == '_' || c == '.';
-                    });
-                };
-                auto dynamic_dns = std::make_shared<config::DnsRouting>();
-                for (auto const& dns_srv : config.dns->servers) {
-                    relay::DnsServer entry;
-                    if (dns_srv.upstream) entry={dns_srv.upstream->address,dns_srv.upstream->ipv6,dns_srv.upstream->port,
-                                                dns_srv.upstream->tcp,dns_srv.upstream->host,dns_srv.upstream->resolver};
-                    else if (dns_srv.kind!=config::DnsServerKind::standard) { entry.address={127,0,0,1}; entry.port=53; }
-                    if (dns_srv.kind == config::DnsServerKind::standard) {
-                        if (valid_dns_tag(dns_srv.name)) entry.name = dns_srv.name;
-                        else if (dns_srv.upstream && dns_srv.upstream->host.empty())
-                            dynamic_dns->servers.push_back(dns_srv);
-                    } else {
-                        dynamic_dns->servers.push_back(dns_srv);
-                    }
-                    if (routing.servers.size() < protection.size())
-                        entry.protection=protection[routing.servers.size()];
-                    entry.proxy_detour=dns_srv.upstream && (dns_srv.upstream->detour_index || dns_srv.upstream->detour_group);
-                    routing.servers.push_back(std::move(entry));
-                }
-                if (!dynamic_dns->servers.empty()) {
-                    routing.active_dns_context = [cfg = std::move(dynamic_dns)]()
-                        -> std::shared_ptr<relay::ActiveDnsContextSnapshot const> {
-                        auto collected = cli::collect_active_dns_context(*cfg);
-                        if (collected.server_addresses.empty() && collected.search_domains.empty()) return {};
-                        auto snap = std::make_shared<relay::ActiveDnsContextSnapshot>();
-                        snap->server_addresses.reserve(collected.server_addresses.size());
-                        for (auto const& a : collected.server_addresses)
-                            snap->server_addresses.push_back({std::string(a.server), a.address});
-                        snap->search_domains.reserve(collected.search_domains.size());
-                        for (auto const& d : collected.search_domains)
-                            snap->search_domains.push_back({std::string(d.server), std::string(d.domain)});
-                        return snap;
-                    };
-                }
-                for (auto const& rule : config.dns->rules) routing.rules.push_back(rule);
+                auto routing = build_relay_dns_routing(*config.dns, protection);
                 auto result=server.set_dns_routing(std::move(routing));
                 if (!result) { return std::unexpected("DNS configuration: "+result.error().message()); }
             }
@@ -88,6 +37,66 @@ namespace cli {
             }
             return {};
         }
+    }
+
+    auto build_relay_dns_routing(config::DnsRouting const& cfg,
+        std::span<DnsProtection const> protection) -> relay::DnsRouting {
+        relay::DnsRouting routing;
+        routing.final=cfg.final;
+        for (auto const& view:cfg.views) routing.view_finals.push_back(view.final);
+        routing.disable_cache=cfg.disable_cache;
+        routing.edns=cfg.edns;
+        routing.optimistic_cache_seconds=cfg.optimistic_cache_seconds;
+        switch (cfg.strategy) {
+            case config::DnsStrategy::automatic: break;
+            case config::DnsStrategy::prefer_ipv4: routing.strategy=relay::DnsStrategy::prefer_ipv4; break;
+            case config::DnsStrategy::prefer_ipv6: routing.strategy=relay::DnsStrategy::prefer_ipv6; break;
+            case config::DnsStrategy::ipv4_only: routing.strategy=relay::DnsStrategy::ipv4_only; break;
+            case config::DnsStrategy::ipv6_only: routing.strategy=relay::DnsStrategy::ipv6_only; break;
+        }
+        auto valid_dns_tag = [](std::string_view tag) noexcept {
+            return tag.size() <= 128 && std::ranges::all_of(tag, [](unsigned char c) {
+                return std::isalnum(c) || c == '-' || c == '_' || c == '.';
+            });
+        };
+        auto dynamic_dns = std::make_shared<config::DnsRouting>();
+        for (auto const& dns_srv : cfg.servers) {
+            relay::DnsServer entry;
+            if (dns_srv.upstream) entry={dns_srv.upstream->address,dns_srv.upstream->ipv6,dns_srv.upstream->port,
+                                        dns_srv.upstream->tcp,dns_srv.upstream->host,dns_srv.upstream->resolver};
+            else if (dns_srv.kind!=config::DnsServerKind::standard) { entry.address={127,0,0,1}; entry.port=53; }
+            if (dns_srv.kind == config::DnsServerKind::standard) {
+                if (valid_dns_tag(dns_srv.name)) entry.name = dns_srv.name;
+                else if (dns_srv.upstream && dns_srv.upstream->host.empty())
+                    dynamic_dns->servers.push_back(dns_srv);
+            } else {
+                dynamic_dns->servers.push_back(dns_srv);
+            }
+            if (routing.servers.size() < protection.size())
+                entry.protection=protection[routing.servers.size()];
+            bool const endpoint_tunnel = dns_srv.kind == config::DnsServerKind::tailscale ||
+                dns_srv.kind == config::DnsServerKind::openvpn ||
+                dns_srv.kind == config::DnsServerKind::openconnect;
+            entry.proxy_detour=(dns_srv.upstream && (dns_srv.upstream->detour_index || dns_srv.upstream->detour_group)) || endpoint_tunnel;
+            routing.servers.push_back(std::move(entry));
+        }
+        if (!dynamic_dns->servers.empty()) {
+            routing.active_dns_context = [dcfg = std::move(dynamic_dns)]()
+                -> std::shared_ptr<relay::ActiveDnsContextSnapshot const> {
+                auto collected = cli::collect_active_dns_context(*dcfg);
+                if (collected.server_addresses.empty() && collected.search_domains.empty()) return {};
+                auto snap = std::make_shared<relay::ActiveDnsContextSnapshot>();
+                snap->server_addresses.reserve(collected.server_addresses.size());
+                for (auto const& a : collected.server_addresses)
+                    snap->server_addresses.push_back({std::string(a.server), a.address});
+                snap->search_domains.reserve(collected.search_domains.size());
+                for (auto const& d : collected.search_domains)
+                    snap->search_domains.push_back({std::string(d.server), std::string(d.domain)});
+                return snap;
+            };
+        }
+        for (auto const& rule : cfg.rules) routing.rules.push_back(rule);
+        return routing;
     }
 
     auto configure_outbounds(relay::Server& server,config::Config const& config,std::span<DnsProtection const> protection) -> std::expected<void,std::string> {

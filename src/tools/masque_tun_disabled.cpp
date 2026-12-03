@@ -11,6 +11,9 @@ namespace cli::tun_enabled {
     auto MasqueTunHost::start(relay::Server&) -> std::expected<std::string, std::string> {
         return std::unexpected("MASQUE CONNECT-IP endpoint is unavailable in this build");
     }
+    auto MasqueTunHost::start(std::shared_ptr<relay::Server>) -> std::expected<std::string, std::string> {
+        return std::unexpected("MASQUE CONNECT-IP endpoint is unavailable in this build");
+    }
     auto MasqueTunHost::healthy() const noexcept -> bool { return true; }
     auto MasqueTunHost::failure() const -> std::optional<std::string> { return {}; }
     auto MasqueTunHost::stop() noexcept -> void {}

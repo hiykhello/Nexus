@@ -18,7 +18,8 @@ export namespace cli::masque_disabled {
             return std::unexpected("MASQUE server endpoint is unavailable in this build");
         }
         auto start(std::size_t,relay::Server&,std::uint16_t,unsigned) -> std::expected<std::uint16_t,std::string> {return std::unexpected("MASQUE is unavailable in this build");}
-        auto start_endpoints(relay::Server*,unsigned) -> std::expected<std::vector<std::uint16_t>,std::string> {return {};}
+        auto start_endpoints(std::shared_ptr<relay::Server>,unsigned) -> std::expected<std::vector<std::uint16_t>,std::string> {return {};}
+        [[nodiscard]] auto has_endpoints() const noexcept -> bool {return false;}
         [[nodiscard]] auto endpoint_bound_port(std::size_t) const noexcept -> std::uint16_t {return 0;}
         [[nodiscard]] auto queue_outbound_probe(std::size_t,std::shared_ptr<relay::OutboundProbe>) noexcept -> bool {return false;}
         auto healthy() const noexcept -> bool {return true;}

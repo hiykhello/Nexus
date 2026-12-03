@@ -2,6 +2,7 @@ export module cli.tun_enabled;
 import std;
 import config;
 import relay;
+import relay.dns_routing;
 import cli.tun_host;
 import cli.masque_tun;
 import cli.tun_redirect_config;
@@ -19,10 +20,10 @@ export namespace cli::tun_enabled {
             std::unique_ptr<MasqueTunHost> masque;
             bool device_adopted = false;
             TunRedirectConfig redirect;
+            std::optional<relay::DnsRouting> initial_dns;
         };
         std::vector<std::optional<Entry>> entries_;
         std::vector<std::unique_ptr<MasqueTunHost>> endpoint_tuns_;
-        std::unique_ptr<relay::Server> endpoint_server_;
         std::optional<std::string> failure_;
     public:
         Runtime() = default;
@@ -33,7 +34,8 @@ export namespace cli::tun_enabled {
         auto configure(std::size_t, config::InboundConfig const&, config::Config const&) -> std::expected<void, std::string>;
         auto configure_endpoint(config::NamedEndpoint const&, config::Config const&) -> std::expected<void, std::string>;
         auto start(std::size_t, relay::Server&) -> std::expected<std::string, std::string>;
-        auto start_endpoints(relay::Server*) -> std::expected<std::vector<std::string>, std::string>;
+        auto start_endpoints(std::shared_ptr<relay::Server>) -> std::expected<std::vector<std::string>, std::string>;
+        [[nodiscard]] auto has_endpoints() const noexcept -> bool { return !endpoint_tuns_.empty(); }
         [[nodiscard]] auto queue_outbound_probe(std::size_t,std::shared_ptr<relay::OutboundProbe>) -> bool;
         auto healthy() const noexcept -> bool;
         auto owns_host_dns() const noexcept -> bool {

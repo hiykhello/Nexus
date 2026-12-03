@@ -182,6 +182,9 @@ export namespace cli::run_detail {
         bool dns_healthy = true;
         std::string tun_state = "disabled";
         bool tun_healthy = true;
+        std::string endpoints_state = "disabled";
+        bool endpoints_healthy = true;
+        std::size_t endpoints_count = 0;
         bool restart_required = false;
         std::vector<std::string> restart_reasons;
     };

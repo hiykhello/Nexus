@@ -97,11 +97,17 @@ namespace cli::tun_enabled {
         std::size_t outer_count=0;
         io::endpoint peer;
         io::io_context* active_context = nullptr;
+        std::shared_ptr<relay::Server> accounting_owner;
+        std::unique_ptr<relay::Server> routing;
         std::jthread worker;
         mutable std::mutex mutex;
         std::condition_variable stop_cv;
         std::optional<std::string> error;
         std::atomic_bool stopped{false}, failed{false};
+
+        [[nodiscard]] auto use_detour() const noexcept -> bool {
+            return outbound.detour_index && *outbound.detour_index >= 2;
+        }
 
         auto fail(std::string reason) -> void {
             {
@@ -114,6 +120,12 @@ namespace cli::tun_enabled {
 
         auto prepare() -> std::expected<void, std::string> {
             if (config_error) return std::unexpected(*config_error);
+            if (outbound.detour_index && *outbound.detour_index == 1)
+                return std::unexpected("CONNECT-IP TUN cannot detour via block");
+            if (outbound.detour && !outbound.detour->empty() && *outbound.detour != "direct" && !use_detour())
+                return std::unexpected("CONNECT-IP TUN detour '" + *outbound.detour + "' could not be resolved");
+            if (use_detour() && !lower_host)
+                return std::unexpected("CONNECT-IP TUN detour requires lower-hop host resolution");
             auto numeric_host = [](std::string_view text) -> std::optional<platform::IpAddress> {
                 auto ip = platform::parse_ip_address(text);
                 if (!ip || std::ranges::all_of(ip->view(), [](auto byte) {return byte == 0;})) return {};
@@ -354,9 +366,10 @@ namespace cli::tun_enabled {
         }
 
         auto run(relay::Server& server) -> void {
+            bool const detoured = use_detour();
             std::optional<io::io_context> direct;
-            if (!lower_host) direct.emplace();
-            auto& context = direct ? *direct : server.executor_context();
+            if (!detoured) direct.emplace();
+            auto& context = detoured ? server.executor_context() : *direct;
             struct ClearContext {
                 Impl& owner;
                 ~ClearContext() { std::lock_guard lock(owner.mutex); owner.active_context = nullptr; }
@@ -370,7 +383,7 @@ namespace cli::tun_enabled {
                 capy::run_async(context.get_executor(), cancel.get_token(),
                     [&]() noexcept { done = true; context.stop(); },
                     [&](std::exception_ptr) noexcept { done = true; context.stop(); })
-                    (direct ? drive_direct(context,server,deadline) : drive_detour(server, deadline));
+                    (detoured ? drive_detour(server, deadline) : drive_direct(context, server, deadline));
                 while (!done) {
                     context.restart();
                     bool stop_now = false;
@@ -404,31 +417,16 @@ namespace cli::tun_enabled {
         tun.route_includes = ep.advertise_routes;
         tun.socket_mark = ep.tcp_options.binding.routing_mark;
         config::MasqueOutbound out{};
-        out.host = ep.host;
-        out.port = ep.port;
-        out.authority = ep.authority;
-        out.bearer_file = ep.bearer_file;
-        out.server_name = ep.server_name;
-        out.ca_file = ep.ca_file;
-        out.key_exchange = ep.key_exchange;
-        out.fingerprint = ep.fingerprint;
-        out.handshake_timeout_ms = ep.handshake_timeout_ms;
-        out.idle_timeout_ms = ep.idle_timeout_ms;
-        out.native_bytes = ep.native_bytes;
-        out.bootstrap_resolver = ep.bootstrap_resolver;
-        out.bootstrap_index = ep.bootstrap_index;
-        out.detour = ep.detour;
-        out.detour_index = ep.detour_index;
-        out.connect_timeout_ms = ep.connect_timeout_ms;
-        out.tcp_options = ep.tcp_options;
-        out.ech = ep.ech;
-        out.certificate_sha256 = ep.certificate_sha256;
-        out.remote_public_key_spki = ep.remote_public_key_spki;
-        out.connect_ip = true;
-        out.path = ep.path;
-        out.mtu = ep.l3.mtu;
-        out.protocol = ep.protocol;
-        out.connect_headers = ep.headers;
+        out.host = ep.host; out.port = ep.port; out.authority = ep.authority;
+        out.bearer_file = ep.bearer_file; out.server_name = ep.server_name; out.ca_file = ep.ca_file;
+        out.key_exchange = ep.key_exchange; out.fingerprint = ep.fingerprint;
+        out.handshake_timeout_ms = ep.handshake_timeout_ms; out.idle_timeout_ms = ep.idle_timeout_ms;
+        out.native_bytes = ep.native_bytes; out.bootstrap_resolver = ep.bootstrap_resolver;
+        out.bootstrap_index = ep.bootstrap_index; out.detour = ep.detour; out.detour_index = ep.detour_index;
+        out.connect_timeout_ms = ep.connect_timeout_ms; out.tcp_options = ep.tcp_options; out.ech = ep.ech;
+        out.certificate_sha256 = ep.certificate_sha256; out.remote_public_key_spki = ep.remote_public_key_spki;
+        out.connect_ip = true; out.path = ep.path; out.mtu = ep.l3.mtu;
+        out.protocol = ep.protocol; out.connect_headers = ep.headers;
         std::optional<std::string> err;
         if (ep.version != 1 && ep.version != 2 && ep.version != 3)
             err = "MASQUE client endpoint version must be 1, 2, or 3";
@@ -444,7 +442,7 @@ namespace cli::tun_enabled {
     auto MasqueTunHost::start(relay::Server& server) -> std::expected<std::string, std::string> {
         auto ready = impl_->prepare();
         if (!ready) return std::unexpected(ready.error());
-        if (impl_->lower_host) {
+        if (impl_->use_detour()) {
             auto prepared = server.prepare_routing(1);
             if (!prepared) return std::unexpected("cannot prepare CONNECT-IP TUN outbound: " + prepared.error().message());
             auto active = server.activate_context();
@@ -452,6 +450,33 @@ namespace cli::tun_enabled {
         }
         impl_->worker = std::jthread([owner = impl_.get(), &server] {
             try { owner->run(server); }
+            catch (...) { owner->fail("CONNECT-IP TUN worker failed"); }
+        });
+        return impl_->options.interface_name;
+    }
+    auto MasqueTunHost::start(std::shared_ptr<relay::Server> accounting) -> std::expected<std::string, std::string> {
+        auto ready = impl_->prepare();
+        if (!ready) return std::unexpected(ready.error());
+        if (!accounting) {
+            auto created = relay::Server::create_routing_only();
+            if (!created) return std::unexpected("cannot create CONNECT-IP TUN accounting context");
+            accounting = std::shared_ptr<relay::Server>(std::move(*created));
+        }
+        impl_->accounting_owner = std::move(accounting);
+        relay::Server* target = impl_->accounting_owner.get();
+        if (impl_->use_detour()) {
+            auto created = relay::Server::create_routing_only();
+            if (!created) return std::unexpected("cannot create CONNECT-IP TUN routing context");
+            (*created)->inherit_routing(*impl_->accounting_owner, 0, 1, std::nullopt, true);
+            auto prepared = (*created)->prepare_routing(1);
+            if (!prepared) return std::unexpected("cannot prepare CONNECT-IP TUN outbound: " + prepared.error().message());
+            auto active = (*created)->activate_context();
+            if (!active) return std::unexpected("cannot activate CONNECT-IP TUN outbound: " + active.error().message());
+            impl_->routing = std::move(*created);
+            target = impl_->routing.get();
+        }
+        impl_->worker = std::jthread([owner = impl_.get(), target] {
+            try { owner->run(*target); }
             catch (...) { owner->fail("CONNECT-IP TUN worker failed"); }
         });
         return impl_->options.interface_name;
@@ -469,5 +494,7 @@ namespace cli::tun_enabled {
         }
         impl_->stop_cv.notify_all();
         if (impl_->worker.joinable()) impl_->worker.join();
+        if (impl_->routing) { impl_->routing->stop(); impl_->routing.reset(); }
+        impl_->accounting_owner.reset();
     }
 }

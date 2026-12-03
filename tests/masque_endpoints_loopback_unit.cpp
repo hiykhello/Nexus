@@ -26,6 +26,7 @@ import cli.masque_ip_server;
 import cli.outbounds;
 import cli.proxy_services;
 import cli.tailscale_outbound;
+import cli.tun_enabled;
 import hysteria2.transport_options;
 
 namespace {
@@ -178,6 +179,38 @@ namespace {
         bad_srv.allow_ips = {"198.51.100.0/24"};
         auto ov_rej = rt.configure_endpoint("ms-disjoint", bad_srv);
         require(!ov_rej && ov_rej.error().contains("overlapping"), "reject disjoint advertise-routes & allow-ip");
+
+        // 4. B-H5: system MASQUE client endpoint with non-direct detour must resolve lower-hop or fail closed!
+        {
+            cli::tun_enabled::Runtime tun_rt;
+            config::Config det_cfg{};
+            config::MasqueClientEndpoint mc_blk{};
+            mc_blk.l3.system = true;
+            mc_blk.host = "127.0.0.1"; mc_blk.port = 8443; mc_blk.authority = "localhost";
+            mc_blk.bearer_file = env.bearer_file; mc_blk.ca_file = env.cert_file;
+            mc_blk.detour = "block"; mc_blk.detour_index = 1;
+            config::NamedEndpoint ep_blk{"mc-det-blk", config::EndpointKind::masque_client, mc_blk};
+            auto r_blk = tun_rt.configure_endpoint(ep_blk, det_cfg);
+            require(!r_blk.has_value(), "B-H5 reject system masque-client detour=block");
+
+            config::MasqueClientEndpoint mc_bad = mc_blk;
+            mc_bad.detour = "missing"; mc_bad.detour_index = 99;
+            config::NamedEndpoint ep_bad{"mc-det-bad", config::EndpointKind::masque_client, mc_bad};
+            auto r_bad = tun_rt.configure_endpoint(ep_bad, det_cfg);
+            require(!r_bad.has_value(), "B-H5 reject system masque-client unresolved detour_index");
+
+#ifdef NEXUS_ENABLE_TUN
+            config::NamedTcpProxyOutbound hop{};
+            hop.name = "lower-hop";
+            hop.config.host = "198.51.100.10"; hop.config.port = 1080;
+            det_cfg.tcp_proxy_outbounds.push_back(hop);
+            config::MasqueClientEndpoint mc_ok = mc_blk;
+            mc_ok.detour = "lower-hop"; mc_ok.detour_index = 2;
+            config::NamedEndpoint ep_ok{"mc-det-ok", config::EndpointKind::masque_client, mc_ok};
+            auto r_ok = tun_rt.configure_endpoint(ep_ok, det_cfg);
+            require(r_ok.has_value(), r_ok ? "" : "B-H5 accept valid detour lower-hop: " + r_ok.error());
+#endif
+        }
     }
 
     auto test_masque_server_client_loopback(TempEnv const& env) -> void {
@@ -235,13 +268,36 @@ namespace {
         srv_ep.listen_port = 0; // bind ephemeral port for loopback test
         auto hooks = std::make_shared<cli::masque_enabled::MasqueUserspacePortHooks>();
 
+        // B-H2: pass a shared_ptr<relay::Server> accounting owner and drop caller's reference BEFORE running live sessions!
+        auto acct_srv_exp = relay::Server::create_routing_only();
+        require(acct_srv_exp.has_value(), "create accounting server for B-H2");
+        std::shared_ptr<relay::Server> acct_srv(std::move(*acct_srv_exp));
+
         cli::masque_enabled::Runtime server_rt(false);
         auto idx = server_rt.configure_endpoint("ms-srv", srv_ep, {}, nullptr, nullptr, hooks);
         require(idx.has_value(), idx ? "" : idx.error());
-        auto ports = server_rt.start_endpoints(nullptr, 1);
+        auto ports = server_rt.start_endpoints(acct_srv, 1);
         require(ports.has_value() && ports->size() == 1 && (*ports)[0] != 0, ports ? "bound port 0" : ports.error());
+        acct_srv.reset(); // Caller drops its ref while MASQUE server keeps running (simulates TCP reload)!
         auto bound_port = (*ports)[0];
         require(server_rt.endpoint_bound_port(*idx) == bound_port, "endpoint_bound_port matches");
+
+        // Also verify two simultaneous MASQUE server endpoints share an accounting owner without prepare_routing collisions!
+        {
+            auto multi_srv_exp = relay::Server::create_routing_only();
+            require(multi_srv_exp.has_value(), "create multi accounting server");
+            std::shared_ptr<relay::Server> multi_srv(std::move(*multi_srv_exp));
+            cli::masque_enabled::Runtime multi_rt(false);
+            auto i1 = multi_rt.configure_endpoint("ms-a", srv_ep);
+            auto i2 = multi_rt.configure_endpoint("ms-b", srv_ep);
+            require(i1.has_value() && i2.has_value(), "configure two masque endpoints");
+            auto mp = multi_rt.start_endpoints(multi_srv, 1);
+            require(mp.has_value() && mp->size() == 2 && (*mp)[0] != 0 && (*mp)[1] != 0 && (*mp)[0] != (*mp)[1],
+                    mp ? "two distinct masque ports" : mp.error());
+            multi_srv.reset();
+            multi_rt.stop();
+            require(multi_rt.healthy(), "multi masque endpoints stopped cleanly after caller dropped accounting owner");
+        }
 
         // Also validate masque-client KDL wiring pointing at our live masque-server port.
         auto client_kdl = std::format(R"kdl(
