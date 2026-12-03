@@ -1,0 +1,251 @@
+// OpenConnect TLS connector adapters and secret/credential loader.
+module;
+#include <boost/capy/task.hpp>
+#include <boost/corosio/endpoint.hpp>
+#include <boost/corosio/io_context.hpp>
+
+export module relay:openconnect_helpers;
+import std;
+import config;
+import crypto;
+import encoding.hex;
+import rulefile;
+import tls.profiles;
+import tls.fingerprint;
+import tls.byte_stream;
+import tls.connector;
+import openconnect.types;
+import openconnect.auth;
+import capy;
+import corosio;
+import relay.endpoints.openconnect_otp;
+import :types;
+import :tunnel_facade;
+import :route_interface;
+import :session_interface;
+import :internal_decls;
+import :openconnect_dtls;
+
+export namespace relay::oc_detail {
+    struct StrWipe {
+        std::string& s;
+        ~StrWipe() {
+            if (!s.empty()) {
+                crypto::cleanse(std::span<std::uint8_t>(
+                    reinterpret_cast<std::uint8_t*>(s.data()), s.size()));
+            }
+        }
+    };
+
+    struct OcResolver {
+        Session& session;
+        io::io_context& context;
+        std::string_view host;
+        std::uint16_t port;
+        std::optional<std::size_t> bootstrap;
+        DnsSlot slot;
+
+        auto operator()(Clock::time_point deadline)
+            -> capy::task<std::optional<std::vector<corosio::endpoint>>> {
+            if (bootstrap) {
+                return resolve_bootstrap_owned(
+                    session, context, slot, *bootstrap, std::string(host), port, deadline);
+            }
+            return resolve_local_owned(session, context, slot, std::string(host), port, deadline);
+        }
+        auto connected(corosio::endpoint const& ep) noexcept -> void { session.record_physical_peer(ep); }
+        auto cancel() noexcept -> void { slot.cancel(); }
+    };
+
+    struct OcLower {
+        using Candidates = LowerConnector::Candidates;
+        Session& session;
+        LowerConnector connector;
+
+        OcLower(Session& v, io::io_context& c, TunnelFactory const& f, std::string_view h,
+                std::uint16_t p, std::optional<std::size_t> b)
+            : session(v), connector{{}, &c, &f, h, p, b} {}
+
+        auto connect(Clock::time_point dl, Candidates& cands)
+            -> capy::task<tls::detail::ConnectResult> {
+            switch (co_await connector.connect(session, dl, cands)) {
+            case TunnelConnectResult::connected: co_return tls::detail::ConnectResult::connected;
+            case TunnelConnectResult::retryable: co_return tls::detail::ConnectResult::retryable;
+            case TunnelConnectResult::failed: co_return tls::detail::ConnectResult::failed;
+            case TunnelConnectResult::timeout: co_return tls::detail::ConnectResult::timeout;
+            }
+            std::terminate();
+        }
+        auto retry() noexcept -> bool { return connector.retry(); }
+        auto read(std::span<std::uint8_t> b) { return connector.tunnel->read(b); }
+        auto send(std::span<std::uint8_t const> b) { return connector.tunnel->send(b); }
+        auto close_output() { return connector.tunnel->close_output(); }
+        auto cancel() noexcept -> void { connector.cancel(); }
+    };
+
+    using OcConnector = tls::detail::UnifiedConnector<OcResolver, OcLower, tls::ShapedClientProfile>;
+    using OcTlsStream = tls::detail::ByteStream<typename OcConnector::Socket>;
+
+    struct AuthStepOutput {
+        openconnect::AuthResult parsed;
+        endpoints::AuthFormHints hints;
+    };
+
+    struct OpenConnectLoadedSecrets {
+        tls::ShapedClientProfile tls;
+        std::string password;
+        std::string cookie;
+        std::string client_cert_fp_hex;
+        bool has_client_cert = false;
+        std::optional<endpoints::OtpConfig> otp;
+    };
+
+    inline auto load_openconnect_secrets(config::OpenConnectEndpoint const& cfg)
+        -> std::expected<OpenConnectLoadedSecrets, std::string> {
+        if (cfg.host.empty() || !cfg.port || !cfg.connect_timeout_ms ||
+            cfg.connect_timeout_ms > 3600000 || !cfg.tcp_options.valid()) {
+            return std::unexpected("invalid OpenConnect outbound options");
+        }
+        if (cfg.client_cert_file.has_value() != cfg.client_key_file.has_value()) {
+            return std::unexpected("OpenConnect client-cert-file and client-key-file must be set together");
+        }
+        if ((cfg.token_mode != config::OpenConnectTokenMode::none) != cfg.token_secret_file.has_value()) {
+            return std::unexpected("OpenConnect token-mode and token-secret-file must be set together");
+        }
+
+        std::string pw, cookie;
+        if (cfg.password_file) {
+            auto f = rulefile::read_password_file(*cfg.password_file);
+            if (!f) return std::unexpected("OpenConnect password-file: " + f.error());
+            pw = std::move(*f);
+            trim_crlf(pw);
+        }
+        if (cfg.cookie_file) {
+            auto f = rulefile::read_private_file(*cfg.cookie_file);
+            if (!f) return std::unexpected("OpenConnect cookie-file: " + f.error());
+            cookie.assign(f->bytes().data(), f->bytes().size());
+            trim_crlf(cookie);
+            if (cookie.empty()) return std::unexpected("OpenConnect cookie-file is empty");
+        }
+        std::optional<endpoints::OtpConfig> otp_cfg;
+        if (cfg.token_mode != config::OpenConnectTokenMode::none && cfg.token_secret_file) {
+            auto f = rulefile::read_private_file(*cfg.token_secret_file);
+            if (!f) return std::unexpected("OpenConnect token-secret-file: " + f.error());
+            auto parsed_otp = endpoints::parse_otp_secret_file(
+                std::string_view(f->bytes().data(), f->bytes().size()), cfg.token_mode);
+            if (!parsed_otp) return std::unexpected("OpenConnect token-secret-file: " + parsed_otp.error());
+            otp_cfg.emplace(std::move(*parsed_otp));
+        }
+        auto fp = tls::parse_fingerprint(config::tls_fingerprint_name(cfg.fingerprint));
+        if (!fp) return std::unexpected("invalid OpenConnect TLS fingerprint");
+        std::uint16_t kx = cfg.key_exchange == config::TlsKeyExchange::x25519 ? 0x001d : 0x11ec;
+        constexpr std::array<std::string_view, 1> default_alpn{"http/1.1"};
+        std::vector<std::string_view> custom_alpn;
+        for (auto const& a : cfg.alpn) custom_alpn.push_back(a);
+        std::span<std::string_view const> alpn_span = custom_alpn.empty()
+            ? std::span<std::string_view const>(default_alpn)
+            : std::span<std::string_view const>(custom_alpn);
+        std::string_view sni = cfg.server_name.empty() ? std::string_view(cfg.host) : std::string_view(cfg.server_name);
+        auto tls_id = tls::ClientProfile::load(
+            sni, cfg.ca_file, kx,
+            cfg.key_exchange == config::TlsKeyExchange::x25519_mlkem768_only, alpn_span);
+        if (!tls_id) return std::unexpected(tls_id.error());
+        tls_id->certificate_pins = cfg.certificate_sha256;
+        tls_id->tls_fragment = {
+            .enabled = cfg.tls_fragment.enabled,
+            .record_fragment = cfg.tls_fragment.record_fragment,
+            .min_bytes = cfg.tls_fragment.min_bytes,
+            .max_bytes = cfg.tls_fragment.max_bytes,
+            .fallback_delay_ms = cfg.tls_fragment.fallback_delay_ms,
+        };
+        std::string cert_fp_hex;
+        bool has_cert = false;
+        if (cfg.client_cert_file && cfg.client_key_file) {
+            auto cred = tls::load_client_credential(*cfg.client_cert_file, *cfg.client_key_file);
+            if (!cred) return std::unexpected("OpenConnect TLS client credential: " + cred.error());
+            if (auto dg = crypto::digest(crypto::Hash::sha256, cred->certificate())) {
+                cert_fp_hex = encoding::hex_encode(*dg);
+            }
+            tls_id->client_credential = tls::make_shared_client_credential(std::move(*cred));
+            has_cert = true;
+        }
+        auto shaped = tls::ShapedClientProfile::create(std::move(*tls_id), *fp);
+        if (!shaped) return std::unexpected(shaped.error());
+        return OpenConnectLoadedSecrets{
+            std::move(*shaped), std::move(pw), std::move(cookie),
+            std::move(cert_fp_hex), has_cert, std::move(otp_cfg)};
+    }
+
+    inline auto open_oc_tls(
+        io::io_context& context, Session& parent, tls::ShapedClientProfile const& tls_profile,
+        platform::TcpSocketOptions const& options, TunnelFactory const* via,
+        config::OpenConnectEndpoint const& cfg, net::UdpEndpoint& connected_peer,
+        std::unique_ptr<Session>& sess, std::unique_ptr<OcConnector>& c,
+        std::unique_ptr<OcTlsStream>& stream, Clock::time_point dl) -> capy::task<bool> {
+        sess = std::make_unique<Session>(context);
+        sess->dns = parent.dns;
+        sess->local_dns = parent.local_dns;
+        sess->route_snapshot = parent.route_snapshot;
+        sess->tunnel_factories = parent.tunnel_factories;
+        sess->direct_tcp_options = parent.direct_tcp_options;
+        sess->physical_peer = &connected_peer;
+        c = via
+            ? std::make_unique<OcConnector>(context, tls_profile, std::in_place, *sess, context, *via,
+                  cfg.host, cfg.port, cfg.bootstrap_index)
+            : std::make_unique<OcConnector>(tls::detail::TransportMode::physical, context,
+                  OcResolver{*sess, context, cfg.host, cfg.port, cfg.bootstrap_index},
+                  tls_profile, options);
+        if (co_await c->start(dl) != tls::detail::ConnectResult::connected || !c->application()) co_return false;
+        stream = std::make_unique<OcTlsStream>(*c->application());
+        co_return true;
+    }
+
+    inline auto oc_authenticate_wire(
+        io::io_context& context, Session& parent, tls::ShapedClientProfile const& tls_profile,
+        platform::TcpSocketOptions const& options, TunnelFactory const* via,
+        config::OpenConnectEndpoint const& cfg, net::UdpEndpoint& connected_peer,
+        std::string const& wire_req, Clock::time_point dl)
+        -> capy::task<std::expected<AuthStepOutput, std::string>> {
+        if (wire_req.empty()) co_return std::unexpected("OpenConnect auth request build failed");
+        std::unique_ptr<Session> sess;
+        std::unique_ptr<OcConnector> c;
+        std::unique_ptr<OcTlsStream> stream;
+        if (!co_await open_oc_tls(context, parent, tls_profile, options, via, cfg, connected_peer, sess, c, stream, dl)) {
+            co_return std::unexpected("OpenConnect auth TLS connect failed");
+        }
+        auto req_span = std::span(reinterpret_cast<std::uint8_t const*>(wire_req.data()), wire_req.size());
+        if (!co_await stream->send(req_span, dl)) co_return std::unexpected("OpenConnect auth request send failed");
+        std::string acc;
+        StrWipe acc_wipe{acc};
+        std::array<std::uint8_t, 4096> buf{};
+        std::optional<std::size_t> hdr_end, clen;
+        while (acc.size() < 131072) {
+            auto r = co_await stream->read(buf, dl);
+            if (!r) co_return std::unexpected("OpenConnect auth read failed");
+            if (*r == 0) break;
+            acc.append(reinterpret_cast<char const*>(buf.data()), *r);
+            if (!hdr_end) {
+                if (auto p = acc.find("\r\n\r\n"); p != acc.npos) {
+                    hdr_end = p + 4;
+                    clen = parse_content_length(std::string_view(acc).substr(0, p));
+                }
+            }
+            if (hdr_end && clen && acc.size() >= *hdr_end + *clen) break;
+        }
+        stream->cancel();
+        if (!hdr_end) co_return std::unexpected("malformed OpenConnect HTTP auth response");
+        auto hdrs_sv = std::string_view(acc).substr(0, *hdr_end);
+        auto first_nl = hdrs_sv.find('\n');
+        auto status_line = (first_nl == hdrs_sv.npos) ? hdrs_sv : hdrs_sv.substr(0, first_nl);
+        if (!status_line.empty() && status_line.back() == '\r') status_line.remove_suffix(1);
+        if (!((status_line.starts_with("HTTP/1.1 200") || status_line.starts_with("HTTP/1.0 200")) &&
+              (status_line.size() == 12 || status_line[12] == ' '))) {
+            co_return std::unexpected("OpenConnect HTTP auth rejected");
+        }
+        auto body = clen ? std::string_view(acc).substr(*hdr_end, std::min(*clen, acc.size() - *hdr_end))
+                         : std::string_view(acc).substr(*hdr_end);
+        auto parsed = openconnect::parse_config_auth_response(body);
+        if (!parsed) co_return std::unexpected(parsed.error());
+        co_return AuthStepOutput{std::move(*parsed), endpoints::analyze_auth_form(body)};
+    }
+}

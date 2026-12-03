@@ -1,10 +1,11 @@
 #include <arpa/inet.h>
 #include <boost/capy/ex/run_async.hpp>
+#include <boost/corosio/udp_socket.hpp>
 #include <cstdlib>
 #include <errno.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
-
 import std;
 import capy;
 import corosio;
@@ -14,6 +15,7 @@ import packet;
 import relay;
 import rules;
 import tls.profiles;
+import tls.mtls;
 import tls.server_handshake_io;
 import tls.application_io;
 import tls.corosio_server_handshake;
@@ -23,32 +25,30 @@ import openvpn.types;
 import openvpn.wire;
 import openvpn.control;
 import openvpn.session;
+import openvpn.tls_crypt;
 import openconnect.types;
 import openconnect.auth;
 import openconnect.cstp;
 import openconnect.dtls;
+import relay.endpoints.openvpn_server;
+import relay.endpoints.vpn_dns_registry;
+import relay.endpoints.openconnect_otp;
 
 namespace {
     namespace io = ::corosio;
     namespace fs = std::filesystem;
     using namespace std::chrono_literals;
 
-    auto require(bool ok, std::string_view msg) -> void {
-        if (!ok) { std::cerr << "FAIL: " << msg << '\n'; std::exit(1); }
-    }
-
+    auto require(bool ok, std::string_view msg) -> void { if (!ok) { std::cerr << "FAIL: " << msg << '\n'; std::exit(1); } }
     struct Fd {
-        int fd = -1;
-        explicit Fd(int v = -1) : fd(v) {}
+        int fd = -1; explicit Fd(int v = -1) : fd(v) {}
         Fd(Fd const&) = delete; auto operator=(Fd const&) -> Fd& = delete;
         ~Fd() { if (fd >= 0) ::close(fd); }
     };
-
     auto write_secret_file(fs::path const& p, std::string_view text) -> void {
         std::ofstream(p, std::ios::binary | std::ios::trunc).write(text.data(), static_cast<std::streamsize>(text.size()));
         fs::permissions(p, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
     }
-
     auto xfer_fd(int fd, std::uint8_t* p, std::size_t n, bool tx) -> bool {
         while (n) {
             auto r = tx ? ::send(fd, p, n, MSG_NOSIGNAL) : ::recv(fd, p, n, 0);
@@ -65,7 +65,12 @@ namespace {
         if (fd.fd < 0) return false;
         (void)::setsockopt(fd.fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
         (void)::setsockopt(fd.fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-        if (::connect(fd.fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return false;
+        if (::connect(fd.fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+            if (errno != EINTR) return false;
+            pollfd pfd{fd.fd, POLLOUT, 0}; int so_err = 0; socklen_t slen = sizeof(so_err);
+            while (::poll(&pfd, 1, 4000) < 0 && errno == EINTR) {}
+            if (::getsockopt(fd.fd, SOL_SOCKET, SO_ERROR, &so_err, &slen) != 0 || so_err != 0) return false;
+        }
         std::array<std::uint8_t, 3> greet{5, 1, 0}; std::array<std::uint8_t, 2> g_rep{};
         std::array<std::uint8_t, 10> req{5, 1, 0, 1, 93, 184, 216, 34, 0x1f, 0x90}, rep{};
         std::string payload = "nexus-vpn-e2e:" + std::string(tag), echoed(payload.size(), '\0');
@@ -93,7 +98,6 @@ namespace {
     auto now_ms() noexcept -> std::uint64_t {
         return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     }
-
     auto test_protocol_units(fs::path const& tmp) -> void {
         std::vector<std::uint8_t> raw{1, 2, 3, 4, 5}; auto tf = *openvpn::encode_tcp_frame(raw);
         require(!openvpn::decode_tcp_frame(std::span(tf).first(tf.size() - 1))->has_value(), "partial ovpn tcp");
@@ -163,7 +167,6 @@ namespace {
                 .server_name = "localhost", .ca_file = ca.string(), .username = "alice", .password_file = pw.string(),
                 .keepalive_s = 10, .connect_timeout_ms = 4000};
     }
-
     auto ovpn_server_session(std::function<capy::task<bool>(std::span<std::uint8_t const>)> send_wire,
                              std::function<capy::task<std::optional<std::vector<std::uint8_t>>>()> recv_wire,
                              tls::ServerCredential const& cred, std::atomic<bool>& stop_flag) -> capy::task<> {
@@ -275,13 +278,10 @@ namespace {
 
     template<class AddFn>
     auto run_vpn_relay_check(AddFn&& add_fn, std::string_view tag, bool expect_ok = true) -> void {
-        relay::Server srv;
-        auto out_idx = add_fn(srv);
+        relay::Server srv; auto out_idx = add_fn(srv);
         require(out_idx.has_value() && srv.set_indexed_routes({}, *out_idx).has_value(), std::string(tag) + " add/route");
-        auto s5 = srv.start(0, relay::Inbound::socks5, 1);
-        require(s5.has_value(), std::string(tag) + " start");
-        std::atomic<bool> rstop{false};
-        std::jthread relay_thr([&] { while (!rstop) srv.poll(10ms); srv.stop(); });
+        auto s5 = srv.start(0, relay::Inbound::socks5, 1); require(s5.has_value(), std::string(tag) + " start");
+        std::atomic<bool> rstop{false}; std::jthread relay_thr([&] { while (!rstop) srv.poll(10ms); srv.stop(); });
         require(socks5_echo_test(*s5, tag) == expect_ok, std::string(tag) + " live E2E");
         rstop = true; relay_thr.join();
     }
@@ -291,7 +291,7 @@ namespace {
         require(!acc.open() && !acc.bind(io::endpoint(io::ipv4_address::loopback(), 0)) && !acc.listen(), "ovpn tcp listen");
         auto vpn_port = acc.local_endpoint().port();
         std::atomic<bool> stop{false};
-        capy::run_async(mock_ctx.get_executor())([&]() -> capy::task<> {
+        capy::run_async(mock_ctx.get_executor())([](io::tcp_acceptor& acc, tls::ServerCredential const& cred, std::atomic<bool>& stop) -> capy::task<> {
             auto [ec, sock] = co_await acc.accept();
             if (ec) co_return;
             std::vector<std::uint8_t> rx;
@@ -316,7 +316,7 @@ namespace {
                 co_return std::nullopt;
             };
             co_await ovpn_server_session(send_fn, recv_fn, cred, stop);
-        }());
+        }(acc, cred, stop));
         std::jthread mock_thr([&] { mock_ctx.run_for(5s); });
         run_vpn_relay_check([&](relay::Server& s) { return s.add_openvpn(make_ovpn_cfg(vpn_port, config::OpenVpnTransport::tcp, ca, pw)); }, "ovpn-tcp");
         stop = true; mock_ctx.stop(); mock_thr.join(); acc.close();
@@ -329,16 +329,16 @@ namespace {
                 ::getsockname(udp_fd.fd, reinterpret_cast<sockaddr*>(&addr), &alen) == 0, "ovpn udp bind");
         auto vpn_port = ntohs(addr.sin_port);
         io::io_context mock_ctx; std::atomic<bool> stop{false};
-        capy::run_async(mock_ctx.get_executor())([&]() -> capy::task<> {
+        capy::run_async(mock_ctx.get_executor())([](int ufd, tls::ServerCredential const& cred, std::atomic<bool>& stop) -> capy::task<> {
             sockaddr_in cli{}; bool has_cli = false;
             auto send_fn = [&](std::span<std::uint8_t const> pkt) -> capy::task<bool> {
-                co_return has_cli && ::sendto(udp_fd.fd, pkt.data(), pkt.size(), 0, reinterpret_cast<sockaddr*>(&cli), sizeof(cli)) == static_cast<ssize_t>(pkt.size());
+                co_return has_cli && ::sendto(ufd, pkt.data(), pkt.size(), 0, reinterpret_cast<sockaddr*>(&cli), sizeof(cli)) == static_cast<ssize_t>(pkt.size());
             };
             auto recv_fn = [&]() -> capy::task<std::optional<std::vector<std::uint8_t>>> {
                 std::array<std::uint8_t, 4096> b{};
                 while (!stop) {
                     sockaddr_in src{}; socklen_t sl = sizeof(src);
-                    if (auto n = ::recvfrom(udp_fd.fd, b.data(), b.size(), 0, reinterpret_cast<sockaddr*>(&src), &sl); n > 0) {
+                    if (auto n = ::recvfrom(ufd, b.data(), b.size(), 0, reinterpret_cast<sockaddr*>(&src), &sl); n > 0) {
                         cli = src; has_cli = true; co_return std::vector<std::uint8_t>(b.begin(), b.begin() + n);
                     }
                     if (auto [ec] = co_await io::delay(1ms); ec) co_return std::nullopt;
@@ -346,14 +346,13 @@ namespace {
                 co_return std::nullopt;
             };
             co_await ovpn_server_session(send_fn, recv_fn, cred, stop);
-        }());
+        }(udp_fd.fd, cred, stop));
         std::jthread mock_thr([&] { mock_ctx.run_for(5s); });
         run_vpn_relay_check([&](relay::Server& s) { return s.add_openvpn(make_ovpn_cfg(vpn_port, config::OpenVpnTransport::udp, ca, pw)); }, "ovpn-udp");
         stop = true; mock_ctx.stop(); mock_thr.join();
     }
 
     enum class OcMode { cstp, strict_dtls, strict_dtls_timeout };
-
     auto parse_dtls_secret_hdr(std::string_view req) -> std::optional<std::array<std::uint8_t, 48>> {
         auto p = req.find("X-DTLS-Master-Secret:"); if (p == req.npos) return std::nullopt;
         auto v = req.substr(p + 21);
@@ -382,7 +381,8 @@ namespace {
             dtls_port = ntohs(ua.sin_port);
         }
         std::atomic<bool> stop{false}; std::atomic<int> cstp_data_rx{0}, dtls_data_rx{0};
-        capy::run_async(mock_ctx.get_executor())([&]() -> capy::task<> {
+        capy::run_async(mock_ctx.get_executor())([](io::io_context& mock_ctx, io::tcp_acceptor& acc, tls::ServerCredential const& cred,
+            OcMode mode, int ufd, std::uint16_t dtls_port, std::atomic<bool>& stop, std::atomic<int>& cstp_data_rx, std::atomic<int>& dtls_data_rx) -> capy::task<> {
             for (int step = 0; step < 3 && !stop; ++step) {
                 auto [ec, sock] = co_await acc.accept(); if (ec) co_return;
                 auto hs = tls::make_server_handshake(cred, now_ms(), now_ms() + 4000); if (!hs) co_return;
@@ -410,7 +410,7 @@ namespace {
                         auto sec = parse_dtls_secret_hdr(req); if (!sec) co_return;
                         ok_h += std::format("X-DTLS-Session-ID: deadbeef01020304\r\nX-DTLS12-CipherSuite: TLS_AES_256_GCM_SHA384\r\nX-DTLS-Port: {}\r\nX-DTLS-MTU: 1380\r\n", dtls_port);
                         if (mode == OcMode::strict_dtls) {
-                            capy::run_async(mock_ctx.get_executor())([fd = udp_fd.fd, sec = *sec, &stop, &dtls_data_rx]() -> capy::task<> {
+                            capy::run_async(mock_ctx.get_executor())([](int fd, std::array<std::uint8_t, 48> sec, std::atomic<bool>& stop, std::atomic<int>& dtls_data_rx) -> capy::task<> {
                                 openconnect::DtlsTransport dsrv;
                                 if (!dsrv.init({openconnect::DtlsVersion::dtls1_3, openconnect::DtlsCipher::aes_256_gcm, true, {0xde,0xad,0xbe,0xef,1,2,3,4}, sec, 1380})) co_return;
                                 std::array<std::uint8_t, 4096> ub{}; sockaddr_in cli{}; socklen_t cl = sizeof(cli); MockL3Peer l3;
@@ -432,7 +432,7 @@ namespace {
                                         }
                                     } else { (void)co_await io::delay(1ms); }
                                 }
-                            }());
+                            }(ufd, *sec, stop, dtls_data_rx));
                         }
                     }
                     ok_h += "\r\n";
@@ -460,7 +460,7 @@ namespace {
                     }
                 }
             }
-        }());
+        }(mock_ctx, acc, cred, mode, udp_fd.fd, dtls_port, stop, cstp_data_rx, dtls_data_rx));
         std::jthread mock_thr([&] { mock_ctx.run_for(5s); });
         run_vpn_relay_check([&](relay::Server& s) {
             return s.add_openconnect({.host = "127.0.0.1", .port = oc_port, .server_name = "localhost",
@@ -475,24 +475,26 @@ namespace {
         else require(cstp_data_rx == 0, "P1-5 strict DTLS timeout: fail closed with zero CSTP data leak");
     }
 }
-
+#include "openvpn_server_mtls_tests.hpp"
+#include "openconnect_mtls_otp_tests.hpp"
 int main(int argc, char** argv) {
     fs::path tmp = fs::canonical(fs::temp_directory_path()) / ("nexus-vpn-unit-" + std::to_string(::getpid()));
-    fs::create_directories(tmp);
-    struct Clean { fs::path p; ~Clean() { std::error_code ec; fs::remove_all(p, ec); } } clean{tmp};
+    fs::create_directories(tmp); struct Clean { fs::path p; ~Clean() { std::error_code ec; fs::remove_all(p, ec); } } clean{tmp};
     fs::path ca = tmp / "ca.crt", key = tmp / "srv.key", pw = tmp / "pw", ck = tmp / "ck";
     write_secret_file(pw, "s3cr3t\n"); write_secret_file(ck, "cookie-val\n");
-    if (argc >= 3) { ca = argv[1]; key = argv[2]; }
-    else {
+    if (argc >= 3) { ca = argv[1]; key = argv[2]; } else {
         require(std::system(std::format("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -keyout '{}' -out '{}' "
             "-days 2 -nodes -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 >/dev/null 2>&1", key.string(), ca.string()).c_str()) == 0, "openssl cert");
         fs::permissions(key, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
     }
-    test_protocol_units(tmp);
-    auto cred = tls::load_server_credential(ca.string(), key.string());
+    test_protocol_units(tmp); auto cred = tls::load_server_credential(ca.string(), key.string());
     require(cred.has_value(), cred ? "" : "load server cred: " + cred.error());
     test_live_openvpn_tcp(ca, pw, *cred); test_live_openvpn_udp(ca, pw, *cred);
-    test_live_openconnect(ca, pw, *cred, OcMode::cstp);
-    test_live_openconnect(ca, pw, *cred, OcMode::strict_dtls);
+    test_live_openconnect(ca, pw, *cred, OcMode::cstp); test_live_openconnect(ca, pw, *cred, OcMode::strict_dtls);
     test_live_openconnect(ca, pw, *cred, OcMode::strict_dtls_timeout);
-    std::cout << "VPN RUNTIME UNIT AND LIVE E2E TESTS PASSED\n"; return 0; }
+    auto pki = ovpn_srv_mtls_tests::generate_test_pki(tmp);
+    ovpn_srv_mtls_tests::test_live_openvpn_server_udp_full(pki, pw); ovpn_srv_mtls_tests::test_live_openvpn_server_tcp_rekey(pki, pw);
+    ovpn_srv_mtls_tests::test_live_openvpn_security_rejections(pki, pw);
+    oc_mtls_otp_tests::test_live_openconnect_mtls_otp_and_dns(pki, tmp, pw, config::OpenConnectTokenMode::totp);
+    oc_mtls_otp_tests::test_live_openconnect_mtls_otp_and_dns(pki, tmp, pw, config::OpenConnectTokenMode::hotp);
+    oc_mtls_otp_tests::test_live_openconnect_neg_and_dtls12_fallback(pki, pw); std::cout << "VPN RUNTIME UNIT AND LIVE E2E TESTS PASSED\n"; return 0; }

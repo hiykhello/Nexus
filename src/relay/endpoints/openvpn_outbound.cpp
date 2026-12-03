@@ -7,6 +7,7 @@ module;
 #include <boost/corosio/io_context.hpp>
 #include <boost/corosio/tcp_socket.hpp>
 #include <boost/corosio/timeout.hpp>
+#include <boost/corosio/udp_socket.hpp>
 
 module relay;
 import std;
@@ -14,13 +15,11 @@ import containers.flat_hash_map;
 import proxy.v4;
 import config;
 import crypto;
-import rulefile;
 import platform.linux_random;
 import platform.socket_options;
-import net.udp_socket;
+import net.udp_connect;
 import net.tcp_connect;
 import tls.profiles;
-import tls.fingerprint;
 import tls.client_handshake_io;
 import tls.application_io;
 import openvpn.types;
@@ -31,74 +30,76 @@ import openvpn.tls_crypt;
 import capy;
 import corosio;
 import relay.l3_mux;
+import relay.endpoints.vpn_dns_registry;
 import :l3_tunnel;
+import :openvpn_rekey;
 import :openvpn_transport;
 
 namespace relay {
     namespace {
         using ovpn_detail::HostState;
-        using ovpn_detail::SocketBinder;
         using ovpn_detail::now_ms;
 
-        auto trim_crlf(std::string& s) noexcept -> void {
-            while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
-        }
-
         struct OpenVpnHost : HostState {
-            using HostState::HostState;
+            std::atomic<std::size_t>* remote_cursor = nullptr;
+
+            OpenVpnHost(io::io_context& ctx, config::OpenVpnClientEndpoint const& c, tls::ShapedClientProfile const& t,
+                        std::string const& pw, std::optional<std::array<std::uint8_t, 256>> const& static_key,
+                        std::optional<openvpn::TlsCryptV2ClientKey> const& v2_key,
+                        platform::SocketBinding b, TunnelFactory const* d, std::atomic<std::size_t>* cursor)
+                : HostState(ctx, c, t, pw, static_key, v2_key, std::move(b), d), remote_cursor(cursor) {}
 
             static auto run(std::shared_ptr<HostState> h) -> capy::task<> {
-                struct Guard { HostState& host; ~Guard() { host.loop_active = false; } } guard{*h};
-                if (!h->use_tcp) (void)co_await udp_loop(h.get());
-                else (void)co_await capy::when_all(tcp_rx_loop(h.get()), tcp_tx_loop(h.get()), tcp_timer_loop(h.get()));
+                struct Guard {
+                    HostState& host;
+                    ~Guard() {
+                        if (host.udp) host.udp->close();
+                        if (host.tcp) host.tcp->close();
+                        host.loop_active = false;
+                    }
+                } guard{*h};
+                if (!h->use_tcp) {
+                    (void)co_await capy::when_all(udp_rx_loop(h.get()), udp_tx_loop(h.get()), timer_loop(h.get()));
+                } else {
+                    (void)co_await capy::when_all(tcp_rx_loop(h.get()), tcp_tx_loop(h.get()), timer_loop(h.get()));
+                }
             }
 
-            auto ensure_started(Session& s, DnsSlot& dns, Clock::time_point deadline) -> capy::task<bool> {
-                if (stopped || s.closed || Clock::now() >= deadline) co_return false;
-                if (started) co_return true;
-                while (connecting) {
-                    ready_event.clear();
-                    auto [ec] = co_await io::timeout(ready_event.wait(), deadline);
-                    if (ec || stopped || s.closed || Clock::now() >= deadline) co_return false;
-                    if (started) co_return true;
-                }
-                if (stopped) co_return false;
-                connecting = true;
-                struct Fin {
-                    HostState& h;
-                    ~Fin() {
-                        if (!h.started) {
-                            if (h.detour_tunnel) h.detour_tunnel->cancel();
-                            if (h.tcp) h.tcp->close();
-                            h.udp.close();
-                        }
-                        h.connecting = false;
-                        h.ready_event.set();
-                    }
-                } fin{*this};
+            auto reset_attempt_state() noexcept -> void {
+                if (detour_tunnel) { detour_tunnel->cancel(); detour_tunnel.reset(); }
+                if (detour_session) { detour_session->close(); detour_session.reset(); }
+                if (tcp) { tcp->close(); tcp.reset(); }
+                if (udp) { udp->close(); udp.reset(); }
+                tcp_rx_buf.clear();
+                tcp_rx_head = 0;
+                ctrl.reset();
+                init_control_codec();
+            }
+
+            auto connect_remote(Session& s, DnsSlot& dns, config::OpenVpnRemote const& remote,
+                                Clock::time_point deadline) -> capy::task<bool> {
+                reset_attempt_state();
+                if (ctrl_codec_failed || stopped || s.closed || Clock::now() >= deadline) co_return false;
+                use_tcp = (via != nullptr) || (remote.transport.value_or(cfg.transport) == config::OpenVpnTransport::tcp);
 
                 auto eps = cfg.bootstrap_index
-                    ? co_await resolve_bootstrap_owned(s, context, dns, *cfg.bootstrap_index, cfg.host, cfg.port, deadline)
-                    : co_await resolve_local_owned(s, context, dns, cfg.host, cfg.port, deadline);
+                    ? co_await resolve_bootstrap_owned(s, context, dns, *cfg.bootstrap_index, remote.host, remote.port, deadline)
+                    : co_await resolve_local_owned(s, context, dns, remote.host, remote.port, deadline);
                 if (stopped || s.closed || Clock::now() >= deadline || !eps || eps->empty()) co_return false;
                 auto const& ep = eps->front();
                 if (!use_tcp) {
-                    udp_target.port = ep.port();
-                    if (ep.address().is_v4()) { udp_target.family = 4; std::ranges::copy(ep.address().to_v4().to_bytes(), udp_target.address.begin()); }
-                    else { udp_target.family = 6; udp_target.address = ep.address().to_v6().to_bytes(); }
-                    net::UdpEndpoint local{6, {}, binding.udp_bind_port.value_or(0)};
-                    if (udp_target.family == 4 && binding.inet4_bind_address) {
-                        local.family = 4; std::ranges::copy(*binding.inet4_bind_address, local.address.begin());
-                    } else if (udp_target.family == 6 && binding.inet6_bind_address) {
-                        local.address = *binding.inet6_bind_address;
+                    udp.emplace(context);
+                    if (net::prepare_udp_socket(*udp, ep, binding.configured() ? &binding : nullptr, deadline)) {
+                        udp.reset();
+                        co_return false;
                     }
-                    if (!udp.open(false, binding.network_namespace)) co_return false;
-                    if (binding.configured() && SocketBinder{binding, deadline}(udp.native_handle())) co_return false;
-                    if (!udp.bind(local)) co_return false;
+                    udp_target = ep;
                 } else if (via) {
                     detour_session = std::make_unique<Session>(context);
-                    detour_session->dns = s.dns; detour_session->local_dns = s.local_dns; detour_session->route_snapshot = s.route_snapshot;
-                    detour_session->tunnel_factories = s.tunnel_factories; detour_session->direct_tcp_options = s.direct_tcp_options;
+                    detour_session->dns = s.dns; detour_session->local_dns = s.local_dns;
+                    detour_session->route_snapshot = s.route_snapshot;
+                    detour_session->tunnel_factories = s.tunnel_factories;
+                    detour_session->direct_tcp_options = s.direct_tcp_options;
                     detour_tunnel = via->create(*detour_session, context, false, nullptr);
                     if (!detour_tunnel || co_await detour_tunnel->connect_until(ep, deadline) != TunnelConnectResult::connected)
                         co_return false;
@@ -107,39 +108,45 @@ namespace relay {
                     bool prep_failed = false;
                     platform::TcpSocketOptions opts = cfg.tcp_options;
                     opts.binding = binding;
-                    auto [ec, selected] = co_await net::connect_tcp_candidates(*tcp, *eps, [](auto const&, auto const&) { return true; }, opts, prep_failed, deadline);
+                    auto [ec, selected] = co_await net::connect_tcp_candidates(
+                        *tcp, *eps, [](auto const&, auto const&) { return true; }, opts, prep_failed, deadline);
                     (void)selected;
                     if (ec || prep_failed) co_return false;
                 }
 
-                if (!platform::secure_random(std::as_writable_bytes(std::span(&local_sid, 1))) || local_sid == 0) co_return false;
-                openvpn::ControlChannel ctrl(local_sid, false);
-                auto reset_wire = encode_ctrl(ctrl.begin_client_reset(now_ms()));
+                if (!platform::secure_random(std::as_writable_bytes(std::span(&local_sid, 1))) || local_sid == 0)
+                    co_return false;
+                ctrl.emplace(local_sid, false);
+                auto reset_pkt = tls_crypt_v2.active()
+                    ? ctrl->begin_client_reset_v3(now_ms())
+                    : ctrl->begin_client_reset(now_ms());
+                auto reset_wire = encode_ctrl(reset_pkt);
                 if (!reset_wire || !co_await send_wire(*reset_wire)) co_return false;
 
                 std::vector<std::uint8_t> tls_rx;
-                while (!ctrl.handshake_started() && Clock::now() < deadline && !stopped) {
+                while (!ctrl->handshake_started() && Clock::now() < deadline && !stopped) {
                     auto slice_dl = std::min(deadline, Clock::now() + std::chrono::milliseconds(400));
                     auto pkt = co_await recv_wire(slice_dl);
                     if (!pkt) {
                         if (Clock::now() >= deadline) co_return false;
-                        if (!co_await send_ctrl_packets(ctrl.retransmit_due(now_ms(), 350))) co_return false;
+                        if (!co_await send_ctrl_packets(ctrl->retransmit_due(now_ms(), 350))) co_return false;
                         continue;
                     }
                     auto cp = decode_ctrl(*pkt);
                     if (!cp) continue;
-                    if (!ctrl.on_packet(*cp, now_ms())) co_return false;
-                    if (auto ack = ctrl.take_ack()) {
+                    if (!ctrl->on_packet(*cp, now_ms())) co_return false;
+                    if (auto ack = ctrl->take_ack()) {
                         auto aw = encode_ctrl(*ack);
                         if (!aw || !co_await send_wire(*aw)) co_return false;
                     }
                 }
-                if (!ctrl.handshake_started()) co_return false;
+                if (!ctrl->handshake_started()) co_return false;
 
                 auto cur_ms = now_ms();
                 auto dl_ms = cur_ms + static_cast<std::uint64_t>(std::max<std::int64_t>(
                     1, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count()));
-                auto wall_s = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                auto wall_s = std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
                 auto hs = tls.handshake(cur_ms, dl_ms, wall_s);
                 if (!hs) co_return false;
 
@@ -148,7 +155,7 @@ namespace relay {
                     if (!hs->pending_output().empty()) {
                         auto out = hs->pending_output();
                         std::size_t n = out.size();
-                        auto pkts = ctrl.enqueue_tls_bytes(out, now_ms());
+                        auto pkts = ctrl->enqueue_tls_bytes(out, now_ms());
                         if (pkts.empty() || !co_await send_ctrl_packets(pkts) || !hs->written(n, now_ms())) co_return false;
                         continue;
                     }
@@ -163,14 +170,14 @@ namespace relay {
                     auto pkt = co_await recv_wire(slice_dl);
                     if (!pkt) {
                         if (Clock::now() >= deadline) co_return false;
-                        if (!co_await send_ctrl_packets(ctrl.retransmit_due(now_ms(), 350))) co_return false;
+                        if (!co_await send_ctrl_packets(ctrl->retransmit_due(now_ms(), 350))) co_return false;
                         continue;
                     }
                     auto cp = decode_ctrl(*pkt);
                     if (!cp) continue;
-                    auto chunk = ctrl.on_packet(*cp, now_ms());
+                    auto chunk = ctrl->on_packet(*cp, now_ms());
                     if (!chunk) co_return false;
-                    if (auto ack = ctrl.take_ack()) {
+                    if (auto ack = ctrl->take_ack()) {
                         auto aw = encode_ctrl(*ack);
                         if (!aw || !co_await send_wire(*aw)) co_return false;
                     }
@@ -204,59 +211,143 @@ namespace relay {
                 if (!platform::secure_random(std::as_writable_bytes(std::span{km_cli.pre_master})) ||
                     !platform::secure_random(std::as_writable_bytes(std::span{km_cli.random1})) ||
                     !platform::secure_random(std::as_writable_bytes(std::span{km_cli.random2}))) co_return false;
-                km_cli.options = std::format("V4,dev-type tun,link-mtu {},tun-mtu {},proto {},cipher {}",
-                    cfg.l3.mtu, cfg.l3.mtu, use_tcp ? "TCPv4_CLIENT" : "UDPv4",
-                    active_cipher == openvpn::Cipher::chacha20_poly1305 ? "CHACHA20-POLY1305" : "AES-256-GCM");
+                km_cli.options = openvpn::build_options_string(
+                    use_tcp ? openvpn::Transport::tcp : openvpn::Transport::udp, active_cipher,
+                    cfg.l3.mtu, false, cfg.tls_auth_mode != config::OpenVpnTlsAuthMode::none);
                 km_cli.username = cfg.username;
                 km_cli.password = password;
-                km_cli.peer_info = "IV_VER=2.6.0\nIV_PLAT=linux\nIV_PROTO=6\nIV_NCP=2\nIV_CIPHERS=AES-256-GCM:CHACHA20-POLY1305\n";
+                km_cli.peer_info = openvpn::build_client_peer_info(allowed_ciphers, cfg.l3.mtu, true);
                 km_wire = openvpn::encode_key_method2_client(km_cli);
-                if (!km_wire || !co_await pump_app_send(app, ctrl, *km_wire)) co_return false;
+                if (!km_wire || !co_await pump_app_send(app, *ctrl, *km_wire)) co_return false;
 
                 std::vector<std::uint8_t> app_plain;
                 std::optional<openvpn::KeyMethod2Server> km_srv;
                 while (Clock::now() < deadline && !stopped) {
                     if (app_plain.size() >= 69) {
-                        auto dec = openvpn::decode_key_method2_server(app_plain);
-                        if (dec) { km_srv = std::move(*dec); app_plain.clear(); break; }
+                        if (auto dec = openvpn::decode_key_method2_server(app_plain)) {
+                            km_srv = std::move(*dec); app_plain.clear(); break;
+                        }
                     }
                     if (app_plain.size() > 16384) co_return false;
-                    if (!co_await pump_app_recv(app, ctrl, tls_rx, app_plain, deadline)) co_return false;
+                    if (!co_await pump_app_recv(app, *ctrl, tls_rx, app_plain, deadline)) co_return false;
                 }
                 if (!km_srv) co_return false;
 
-                km = openvpn::derive_key_method2_keys(km_cli.pre_master, km_cli.random1, km_srv->random1,
-                    km_cli.random2, km_srv->random2, ctrl.local_session_id(), ctrl.remote_session_id(), false);
+                km = openvpn::derive_key_method2_keys(
+                    km_cli.pre_master, km_cli.random1, km_srv->random1,
+                    km_cli.random2, km_srv->random2, ctrl->local_session_id(), ctrl->remote_session_id(), false);
                 if (!km) co_return false;
 
                 constexpr std::array<std::uint8_t, 13> kPushReq{
                     'P', 'U', 'S', 'H', '_', 'R', 'E', 'Q', 'U', 'E', 'S', 'T', '\0'};
-                if (!co_await pump_app_send(app, ctrl, kPushReq))
-                    co_return false;
+                if (!co_await pump_app_send(app, *ctrl, kPushReq)) co_return false;
 
+                auto const pull_filters = ovpn_detail::to_pull_filters(cfg.pull_filters);
                 std::optional<openvpn::PushConfig> pushed;
-                while (Clock::now() < deadline && !stopped) {
+                bool push_complete = false;
+                while (!push_complete && Clock::now() < deadline && !stopped) {
                     std::string_view sv(reinterpret_cast<char const*>(app_plain.data()), app_plain.size());
                     if (auto nul = sv.find('\0'); nul != sv.npos) {
-                        auto pr = openvpn::parse_push_reply(sv.substr(0, nul));
-                        if (pr) { pushed = *pr; break; }
+                        auto msg = sv.substr(0, nul);
+                        auto kind = openvpn::classify_control_message(msg);
+                        if (kind == openvpn::ControlMessageKind::auth_failed ||
+                            kind == openvpn::ControlMessageKind::halt ||
+                            kind == openvpn::ControlMessageKind::restart) co_return false;
+                        if (kind == openvpn::ControlMessageKind::push_reply) {
+                            auto pr = openvpn::parse_push_reply(msg, pull_filters);
+                            if (!pr) co_return false;
+                            bool const cont = pr->push_continuation.has_value() && *pr->push_continuation == 2;
+                            if (!pushed) pushed = std::move(*pr);
+                            else ovpn_detail::merge_push_config(*pushed, *pr);
+                            app_plain.erase(app_plain.begin(), app_plain.begin() + static_cast<std::ptrdiff_t>(nul + 1));
+                            if (!cont) { push_complete = true; break; }
+                            continue;
+                        }
                         app_plain.erase(app_plain.begin(), app_plain.begin() + static_cast<std::ptrdiff_t>(nul + 1));
                         continue;
                     }
-                    if (app_plain.size() > 8192) co_return false;
-                    if (!co_await pump_app_recv(app, ctrl, tls_rx, app_plain, deadline)) co_return false;
+                    if (app_plain.size() > 16384) co_return false;
+                    if (!co_await pump_app_recv(app, *ctrl, tls_rx, app_plain, deadline)) co_return false;
                 }
-                if (!pushed) co_return false;
+                if (!pushed || !push_complete) co_return false;
 
+                if (cfg.route_no_pull) {
+                    pushed->routes_v4.clear(); pushed->routes_v6.clear();
+                    pushed->redirect_gateway = false; pushed->redirect_gateway_v6 = false;
+                }
+                if (pushed->cipher) {
+                    if (!cfg.data_ciphers.empty() && !openvpn::validate_pushed_cipher(allowed_ciphers, *pushed->cipher))
+                        co_return false;
+                    active_cipher = *pushed->cipher;
+                }
                 auto ep_l3 = mux.endpoint();
                 if (pushed->local_v4) { ep_l3.has_v4 = true; ep_l3.local_v4 = *pushed->local_v4; }
                 if (pushed->local_v6) { ep_l3.has_v6 = true; ep_l3.local_v6 = *pushed->local_v6; }
                 if (pushed->mtu) ep_l3.mtu = std::clamp<std::uint16_t>(*pushed->mtu, 576, 1500);
                 mux.set_endpoint(ep_l3);
-                if (pushed->cipher) active_cipher = *pushed->cipher;
                 if (pushed->peer_id) peer_id = *pushed->peer_id;
                 openvpn::apply_push_keepalive(ping_s, ping_restart_s, *pushed);
-                if (!data.init(active_cipher, *km, peer_id, 0)) co_return false;
+                if (exit_notify_count == 0 && pushed->explicit_exit_notify)
+                    exit_notify_count = static_cast<std::uint8_t>(std::min<std::uint16_t>(*pushed->explicit_exit_notify, 5u));
+                auth_nocache = pushed->auth_nocache;
+                if (auto tok = openvpn::resolve_auth_token_credentials(*pushed, cfg.username)) {
+                    if (!reneg_password.empty())
+                        crypto::cleanse(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(reneg_password.data()), reneg_password.size()));
+                    reneg_username = std::move(tok->first);
+                    reneg_password = std::move(tok->second);
+                }
+
+                auto const init_ms = now_ms();
+                if (!data.init(active_cipher, *km, peer_id, 0, init_ms)) co_return false;
+                openvpn::RenegotiationPolicy pol{};
+                pol.interval_ms = static_cast<std::uint64_t>(cfg.reneg_sec) * 1000ull;
+                pol.max_bytes = cfg.reneg_bytes;
+                pol.max_packets = cfg.reneg_pkts;
+                pol.transition_window_ms = std::max<std::uint64_t>(30000ull,
+                    std::min<std::uint64_t>(3600ull * 1000ull, pol.interval_ms > 0 ? pol.interval_ms / 2u : 60000ull));
+                data.set_renegotiation_policy(pol);
+                active_key_activated_ms = init_ms;
+
+                auto dns_servers = pushed->effective_dns_servers();
+                auto dns_domains = pushed->effective_search_domains();
+                if (!dns_servers.empty() || !dns_domains.empty())
+                    dns_gen = endpoints::publish_vpn_dns(dns_key, std::move(dns_servers), std::move(dns_domains));
+                co_return true;
+            }
+
+            auto ensure_started(Session& s, DnsSlot& dns, Clock::time_point deadline) -> capy::task<bool> {
+                if (stopped || s.closed || Clock::now() >= deadline) co_return false;
+                if (started) co_return true;
+                while (connecting) {
+                    ready_event.clear();
+                    auto [ec] = co_await io::timeout(ready_event.wait(), deadline);
+                    if (ec || stopped || s.closed || Clock::now() >= deadline) co_return false;
+                    if (started) co_return true;
+                }
+                if (stopped) co_return false;
+                connecting = true;
+                struct Fin {
+                    OpenVpnHost& h;
+                    ~Fin() { if (!h.started) h.reset_attempt_state(); h.connecting = false; h.ready_event.set(); }
+                } fin{*this};
+
+                auto const cur = remote_cursor ? remote_cursor->load(std::memory_order_relaxed) : 0u;
+                auto remotes = ovpn_detail::build_remote_candidates(cfg, cur);
+                bool connected = false;
+                for (std::size_t i = 0; i < remotes.size() && !stopped && !s.closed && Clock::now() < deadline; ++i) {
+                    auto const rem = deadline - Clock::now();
+                    auto const left = remotes.size() - i;
+                    auto slice_dl = deadline;
+                    if (left > 1) {
+                        auto const min_share = std::min(rem / 2,
+                            std::chrono::duration_cast<Clock::duration>(std::chrono::milliseconds(1200)));
+                        auto share = std::max(rem / static_cast<std::int64_t>(left), min_share);
+                        slice_dl = std::min(deadline, Clock::now() + share);
+                    }
+                    if (co_await connect_remote(s, dns, remotes[i], slice_dl)) { connected = true; break; }
+                    if (remote_cursor) remote_cursor->fetch_add(1, std::memory_order_relaxed);
+                }
+                if (!connected || stopped) co_return false;
 
                 last_tx_ms = last_rx_ms = now_ms();
                 loop_active = true;
@@ -264,9 +355,7 @@ namespace relay {
                     auto keep = shared_from_this();
                     capy::run_async(context.get_executor(), []() noexcept {},
                         [keep](std::exception_ptr) noexcept { keep->stop(); })(run(keep));
-                } catch (...) {
-                    loop_active = false; stop(); co_return false;
-                }
+                } catch (...) { loop_active = false; stop(); co_return false; }
                 started = !stopped;
                 co_return started;
             }
@@ -277,10 +366,16 @@ namespace relay {
             tls::ShapedClientProfile tls;
             std::string password;
             std::optional<std::array<std::uint8_t, 256>> static_key;
+            std::optional<openvpn::TlsCryptV2ClientKey> v2_key;
+            std::atomic<std::size_t> remote_cursor{0};
             std::mutex mutex;
             containers::FlatHashMap<io::io_context*, std::shared_ptr<OpenVpnHost>> hosts;
             std::vector<std::pair<io::io_context*, std::shared_ptr<OpenVpnHost>>> retired;
             bool shutting_down = false;
+
+            OpenVpnProfile(config::OpenVpnClientEndpoint c, ovpn_detail::LoadedClientSecrets sec)
+                : cfg(std::move(c)), tls(std::move(sec.tls)), password(std::move(sec.password)),
+                  static_key(std::move(sec.static_key)), v2_key(std::move(sec.v2_key)) {}
 
             ~OpenVpnProfile() {
                 if (!password.empty())
@@ -298,7 +393,7 @@ namespace relay {
                     if (it->second->loop_active || it->second->connecting) retired.emplace_back(&ctx, std::move(it->second));
                 }
                 if (shutting_down) return nullptr;
-                auto h = std::make_shared<OpenVpnHost>(ctx, cfg, tls, password, static_key, binding, via);
+                auto h = std::make_shared<OpenVpnHost>(ctx, cfg, tls, password, static_key, v2_key, binding, via, &remote_cursor);
                 hosts[&ctx] = h;
                 return h;
             }
@@ -308,38 +403,9 @@ namespace relay {
     }
 
     auto make_openvpn_factory(config::OpenVpnClientEndpoint const& cfg) -> std::expected<TunnelFactory, std::string> {
-        if (cfg.host.empty() || !cfg.port || !cfg.connect_timeout_ms || cfg.connect_timeout_ms > 3600000 || !cfg.tcp_options.valid())
-            return std::unexpected("invalid OpenVPN outbound options");
-        if (cfg.client_cert_file || cfg.client_key_file)
-            return std::unexpected("OpenVPN endpoint TLS client-cert-file/client-key-file requires client TLS mTLS handshake support");
-        if (cfg.tls_auth_mode == config::OpenVpnTlsAuthMode::tls_crypt_v2)
-            return std::unexpected("OpenVPN tls-crypt-v2 runtime is not yet enabled");
-        std::string pw;
-        if (cfg.password_file) {
-            auto f = rulefile::read_password_file(*cfg.password_file);
-            if (!f) return std::unexpected("OpenVPN password-file: " + f.error());
-            pw = std::move(*f); trim_crlf(pw);
-        }
-        std::optional<std::array<std::uint8_t, 256>> static_key;
-        if (cfg.static_key_file) {
-            auto f = rulefile::read_private_file(*cfg.static_key_file);
-            if (!f) return std::unexpected("OpenVPN static-key-file: " + f.error());
-            auto parsed = openvpn::parse_static_key_v1(std::string_view(f->bytes().data(), f->bytes().size()));
-            if (!parsed) return std::unexpected("OpenVPN static-key-file: " + parsed.error());
-            struct KeyWipe { std::array<std::uint8_t, 256>& k; ~KeyWipe() { crypto::cleanse(k); } } wipe{*parsed};
-            static_key = *parsed;
-        }
-        if (cfg.tls_auth_mode != config::OpenVpnTlsAuthMode::none && !static_key)
-            return std::unexpected("OpenVPN tls-auth-mode requires static-key-file");
-        auto fp = tls::parse_fingerprint(config::tls_fingerprint_name(cfg.fingerprint));
-        if (!fp) return std::unexpected("invalid OpenVPN TLS fingerprint");
-        std::uint16_t kx = cfg.key_exchange == config::TlsKeyExchange::x25519 ? 0x001d : 0x11ec;
-        auto tls_id = tls::ClientProfile::load(cfg.server_name, cfg.ca_file, kx, cfg.key_exchange == config::TlsKeyExchange::x25519_mlkem768_only);
-        if (!tls_id) return std::unexpected(tls_id.error());
-        tls_id->certificate_pins = cfg.certificate_sha256;
-        auto shaped = tls::ShapedClientProfile::create(std::move(*tls_id), *fp);
-        if (!shaped) return std::unexpected(shaped.error());
-        auto profile = std::make_shared<OpenVpnProfile>(cfg, std::move(*shaped), std::move(pw), std::move(static_key));
+        auto secrets = ovpn_detail::load_openvpn_client_secrets(cfg);
+        if (!secrets) return std::unexpected(secrets.error());
+        auto profile = std::make_shared<OpenVpnProfile>(cfg, std::move(*secrets));
         TunnelFactory factory{
             [profile](Session& s, io::io_context& ctx, bool rl, TcpSocketOptions const* lower) -> pro::proxy<TunnelFacade> {
                 auto const& b = lower ? lower->binding : profile->cfg.tcp_options.binding;
