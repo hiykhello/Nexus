@@ -260,63 +260,14 @@ routing {
             full->ordered_tcp->rules[2].action == config::OrderedTcpAction::bypass,
             "route fallback-delay duration + bypass action");
 
-    // 2. Endpoint-only config (no inbounds block required when endpoints {} is present).
-    auto ep_only = config::parse_kdl(R"kdl(
-schema-version 1
-role "client"
-outbounds { direct "direct"; }
-endpoints { tailscale "ts0" { ephemeral #true; }; }
-routing { final "ts0"; }
-)kdl");
+    // 2-6. Endpoint-only, tag collision, non-routable server, mismatched DNS/cert-provider, FakeIP TUN check.
+    auto ep_only = config::parse_kdl("schema-version 1; role \"client\"\noutbounds { direct \"direct\"; }\nendpoints { tailscale \"ts0\" { ephemeral #true; }; }\nrouting { final \"ts0\"; }\n");
     require(ep_only.has_value(), ep_only ? "ok" : "endpoint-only config failed: " + ep_only.error());
-
-    // 3. Unified tag collision between outbounds and endpoints rejected.
-    require(!config::parse_kdl(R"kdl(
-schema-version 1; role "client"
-outbounds { direct "direct"; outbound "dup" type="socks5" { server host="127.0.0.1" port=1081; }; }
-endpoints { tailscale "dup" { ephemeral #true; }; }
-routing { final "direct"; }
-)kdl").has_value(), "outbound/endpoint tag collision rejected");
-
-    // 4. Non-routable server endpoints cannot be routed to directly.
-    require(!config::parse_kdl(R"kdl(
-schema-version 1; role "client"
-outbounds { direct "direct"; }
-endpoints {
-    openvpn-server "ovpn-s" {
-        listen host="127.0.0.1" port=11940
-        address "10.90.0.0/24"
-        tls { certificate-file "/tmp/c.pem"; private-key-file "/tmp/k.pem"; }
-    }
-}
-routing { final "ovpn-s"; }
-)kdl").has_value(), "routing to non-routable openvpn-server rejected");
-
-    // 5. Mismatched DNS endpoint reference & certificate-provider endpoint reference rejected.
-    require(!config::parse_kdl(R"kdl(
-schema-version 1; role "client"
-outbounds { direct "direct"; }
-endpoints { wireguard "wg0" { server host="198.51.100.1" port=51820; private-key-file "/tmp/k"; peer-public-key-file "/tmp/p"; }; }
-dns { servers { tailscale "bad" endpoint="wg0"; }; final "bad"; }
-routing { final "direct"; }
-)kdl").has_value(), "mismatched DNS endpoint kind rejected");
-
-    require(!config::parse_kdl(R"kdl(
-schema-version 1; role "client"
-outbounds { direct "direct"; }
-endpoints { wireguard "wg0" { server host="198.51.100.1" port=51820; private-key-file "/tmp/k"; peer-public-key-file "/tmp/p"; }; }
-certificate-providers { tailscale "ts-cert" endpoint="wg0"; }
-routing { final "direct"; }
-)kdl").has_value(), "mismatched tailscale cert-provider endpoint rejected");
-
-    // 6. FakeIP requires TUN udp-mapping != endpoint-independent.
-    require(!config::parse_kdl(R"kdl(
-schema-version 1; role "client"
-inbounds { tun "t" { inet4-address "172.19.0.1/30"; udp-mapping "endpoint-independent"; }; }
-outbounds { direct "direct"; }
-dns { servers { udp "u" host="127.0.0.1" port=5353; }; final "u"; fake-ip server="u" ipv4-pool="198.18.0.0/16"; }
-routing { final "direct"; }
-)kdl").has_value(), "fake-ip with endpoint-independent udp-mapping rejected");
+    require(!config::parse_kdl("schema-version 1; role \"client\"\noutbounds { direct \"direct\"; outbound \"dup\" type=\"socks5\" { server host=\"127.0.0.1\" port=1081; }; }\nendpoints { tailscale \"dup\" { ephemeral #true; }; }\nrouting { final \"direct\"; }\n").has_value(), "outbound/endpoint tag collision rejected");
+    require(!config::parse_kdl("schema-version 1; role \"client\"\noutbounds { direct \"direct\"; }\nendpoints { openvpn-server \"ovpn-s\" { listen host=\"127.0.0.1\" port=11940; address \"10.90.0.0/24\"; tls { certificate-file \"/tmp/c.pem\"; private-key-file \"/tmp/k.pem\"; }; }; }\nrouting { final \"ovpn-s\"; }\n").has_value(), "routing to non-routable openvpn-server rejected");
+    require(!config::parse_kdl("schema-version 1; role \"client\"\noutbounds { direct \"direct\"; }\nendpoints { wireguard \"wg0\" { server host=\"198.51.100.1\" port=51820; private-key-file \"/tmp/k\"; peer-public-key-file \"/tmp/p\"; }; }\ndns { servers { tailscale \"bad\" endpoint=\"wg0\"; }; final \"bad\"; }\nrouting { final \"direct\"; }\n").has_value(), "mismatched DNS endpoint kind rejected");
+    require(!config::parse_kdl("schema-version 1; role \"client\"\noutbounds { direct \"direct\"; }\nendpoints { wireguard \"wg0\" { server host=\"198.51.100.1\" port=51820; private-key-file \"/tmp/k\"; peer-public-key-file \"/tmp/p\"; }; }\ncertificate-providers { tailscale \"ts-cert\" endpoint=\"wg0\"; }\nrouting { final \"direct\"; }\n").has_value(), "mismatched tailscale cert-provider endpoint rejected");
+    require(!config::parse_kdl("schema-version 1; role \"client\"\ninbounds { tun \"t\" { inet4-address \"172.19.0.1/30\"; udp-mapping \"endpoint-independent\"; }; }\noutbounds { direct \"direct\"; }\ndns { servers { udp \"u\" host=\"127.0.0.1\" port=5353; }; final \"u\"; fake-ip server=\"u\" ipv4-pool=\"198.18.0.0/16\"; }\nrouting { final \"direct\"; }\n").has_value(), "fake-ip with endpoint-independent udp-mapping rejected");
 
     // 7. ALL breaking deletions rejected (zero compat shims!).
     std::array<std::pair<std::string_view, std::string_view>, 9> const deleted_cases{{
@@ -486,6 +437,27 @@ routing { final "direct"; }
         auto parsed = config::parse_kdl(kdl);
         require(parsed.has_value(), parsed ? "ok" : "R2B1-L10 accept TCP-capable fallback-delay: " + parsed.error());
     }
+
+    // R3B1-M2: 30-level diamond DAG (2^30 paths) validates in O(V+E) time without stalling.
+    auto make_diamond = [&](std::string_view leaf, std::string_view rule) {
+        std::string sets;
+        for (int i = 0; i < 30; ++i) sets += std::format(" d{} type=\"inline\" {{ rule-set \"d{}\"; rule-set \"d{}\"; }};\n", i, i + 1, i + 1);
+        sets += std::format(" d30 type=\"inline\" {{ {}; }};\n", leaf);
+        return std::format("schema-version 1; role \"client\"\n{}outbounds {{ direct \"direct\"; }}\n"
+            "routing {{\n rulesets {{\n{} }}\n rules {{ {} }}\n final \"direct\"\n}}\n", kInb, sets, rule);
+    };
+    auto t0 = std::chrono::steady_clock::now();
+    auto d_udp = config::parse_kdl(make_diamond("network \"udp\"", "- route-options fallback-delay=\"50ms\" rule-set=\"d0\""));
+    auto d_and = config::parse_kdl(make_diamond("protocol \"quic\"", "- route-options fallback-delay=\"50ms\" { and { rule-set \"d0\"; port 443; }; }"));
+    auto d_tcp = config::parse_kdl(make_diamond("network \"tcp\"", "- route-options fallback-delay=\"50ms\" rule-set=\"d0\""));
+    auto d_cyc = config::parse_kdl(std::format("schema-version 1; role \"client\"\n{}outbounds {{ direct \"direct\"; }}\n"
+        "routing {{ rulesets {{ c0 type=\"inline\" {{ rule-set \"c1\"; }}; c1 type=\"inline\" {{ rule-set \"c0\"; }}; }}; "
+        "rules {{ - route-options fallback-delay=\"50ms\" rule-set=\"c0\"; }}; final \"direct\"; }}\n", kInb));
+    auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    require(elapsed_ms < 2000, std::format("R3B1-M2 diamond ruleset validation stalled: {}ms", elapsed_ms));
+    require(!d_udp && d_udp.error().contains("fallback-delay") && !d_and && d_and.error().contains("fallback-delay"),
+            "R3B1-M2 diamond UDP-only rejected");
+    require(d_tcp.has_value() && d_cyc.has_value(), "R3B1-M2 diamond TCP & cyclic rulesets parsed cleanly");
 
     std::println("config_endpoints: ALL PASSED");
     return 0;

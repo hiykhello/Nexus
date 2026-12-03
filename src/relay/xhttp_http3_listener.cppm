@@ -230,7 +230,7 @@ namespace relay {
             if (!factory_.retry.initialize()) return std::unexpected(std::make_error_code(std::errc::io_error));
             auto family = endpoint.address().family();
             if (auto ec = socket_.open(family)) return std::unexpected(ec);
-            platform::disable_udp_connreset(static_cast<int>(socket_.native_handle()));
+            platform::disable_udp_connreset(platform::to_socket_handle(socket_.native_handle()));
             if (endpoint.is_v6()) if (auto ec = socket_.set_option(corosio::socket_option::v6_only(true)))
                 return std::unexpected(ec);
             if (auto ec = socket_.bind(endpoint)) return std::unexpected(ec);

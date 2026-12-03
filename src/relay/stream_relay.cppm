@@ -3,6 +3,7 @@ import std;
 import capy;
 import corosio;
 import net.stream_relay;
+import platform.socket_options;
 
 export namespace relay::stream_relay {
     // Inbound supplies read, send and close_output operations for a byte stream.
@@ -24,15 +25,15 @@ export namespace relay::stream_relay {
             else return 0;
         }();
 
-        auto input_fd() const noexcept -> int requires socket_input {
-            if constexpr (requires { { session.target.native_handle() } -> std::convertible_to<int>; })
-                return static_cast<int>(session.target.native_handle());
-            else return -1;
+        auto input_handle() const noexcept -> std::uintptr_t requires socket_input {
+            if constexpr (requires { { session.target.native_handle() } -> std::integral; })
+                return platform::to_socket_handle(session.target.native_handle());
+            else return platform::kInvalidSocketHandle;
         }
-        auto output_fd() const noexcept -> int requires socket_output {
-            if constexpr (requires { { session.target.native_handle() } -> std::convertible_to<int>; })
-                return static_cast<int>(session.target.native_handle());
-            else return -1;
+        auto output_handle() const noexcept -> std::uintptr_t requires socket_output {
+            if constexpr (requires { { session.target.native_handle() } -> std::integral; })
+                return platform::to_socket_handle(session.target.native_handle());
+            else return platform::kInvalidSocketHandle;
         }
 
         auto start() -> bool {

@@ -12,22 +12,32 @@ export namespace net {
         platform::SocketDeadline deadline=platform::SocketDeadline::max()) -> std::error_code {
         if (binding && !binding->valid()) return std::make_error_code(std::errc::invalid_argument);
         if (binding && !binding->network_namespace.empty()) {
-            auto fd=platform::open_physical_socket(peer.is_v6(),true,false,binding->network_namespace);
-            if (!fd) return fd.error();
-            if (auto error=socket.assign(*fd)) { platform::close_unadopted_socket(*fd); return error; }
+            auto opened=platform::open_physical_socket_handle(peer.is_v6(),true,false,binding->network_namespace);
+            if (!opened) return opened.error();
+            using NativeSocket = decltype(socket.native_handle());
+            if constexpr (std::is_signed_v<NativeSocket>) {
+                if (*opened > static_cast<std::uintptr_t>(std::numeric_limits<NativeSocket>::max())) {
+                    platform::close_unadopted_socket(*opened);
+                    return std::make_error_code(std::errc::value_too_large);
+                }
+            }
+            if (auto error=socket.assign(static_cast<NativeSocket>(*opened))) {
+                platform::close_unadopted_socket(*opened);
+                return error;
+            }
         } else if (auto error=socket.open(peer.address().family())) return error;
-        int const fd = static_cast<int>(socket.native_handle());
-        platform::disable_udp_connreset(fd);
+        auto const handle = platform::to_socket_handle(socket.native_handle());
+        platform::disable_udp_connreset(handle);
         auto port=binding ? binding->udp_bind_port.value_or(0) : std::uint16_t{};
         corosio::endpoint local;
         if (peer.is_v6()) local={corosio::ipv6_address(binding ?
             binding->inet6_bind_address.value_or(std::array<std::uint8_t,16>{}) : std::array<std::uint8_t,16>{}),port};
         else local={corosio::ipv4_address(binding ?
             binding->inet4_bind_address.value_or(std::array<std::uint8_t,4>{}) : std::array<std::uint8_t,4>{}),port};
-        auto error=binding ? platform::apply_socket_binding(fd,*binding,true,deadline) : std::error_code{};
+        auto error=binding ? platform::apply_socket_binding(handle,*binding,true,deadline) : std::error_code{};
         if (!error && std::chrono::steady_clock::now()>=deadline) error=std::make_error_code(std::errc::timed_out);
         if (!error) error=socket.bind(local);
-        if (!error) platform::tune_udp_buffers(fd);
+        if (!error) platform::tune_udp_buffers_native(handle);
         if (error) socket.close();
         return error;
     }

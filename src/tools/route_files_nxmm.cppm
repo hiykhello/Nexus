@@ -198,6 +198,49 @@ export namespace cli::nxmm_detail {
         std::unreachable();
     }
 
+    struct TcpEligibility { bool ct = true, cf = true; };
+
+    [[nodiscard]] inline auto rule_tcp_eligibility(rules::Rule const& r) noexcept -> TcpEligibility {
+        if (r.type == "network") return r.value == "tcp" ? TcpEligibility{true, false} : TcpEligibility{false, true};
+        if (r.type == "protocol")
+            return (r.value == "quic" || r.value == "stun" || r.value == "dtls" || r.value == "ntp")
+                ? TcpEligibility{false, true} : TcpEligibility{true, true};
+        if (r.type == "not" && r.children.size() == 1) {
+            auto c = rule_tcp_eligibility(r.children[0]);
+            return {c.cf, c.ct};
+        }
+        if (r.type == "and" || r.type == "or") {
+            bool const is_and = r.type == "and";
+            TcpEligibility out{is_and, !is_and};
+            for (auto const& ch : r.children) {
+                auto c = rule_tcp_eligibility(ch);
+                out = is_and ? TcpEligibility{out.ct && c.ct, out.cf || c.cf}
+                             : TcpEligibility{out.ct || c.ct, out.cf && c.cf};
+            }
+            return out;
+        }
+        return {true, true};
+    }
+
+    [[nodiscard]] inline auto ruleset_can_match_tcp(rules::RuleSet const& set, bool empty_matches_all) noexcept -> bool {
+        if (set.rules.empty()) return empty_matches_all;
+        TcpEligibility out{false, true};
+        for (auto const& r : set.rules) {
+            auto c = rule_tcp_eligibility(r);
+            out.ct |= c.ct;
+            out.cf &= c.cf;
+        }
+        return out.ct;
+    }
+
+    [[nodiscard]] inline auto mmap_can_match_tcp(rules::MmapMatcher const& mm) -> std::expected<bool, std::string> {
+        if (mm.has_domain() || mm.has_ip()) return true;
+        if (mm.tail_beve_bytes() == 0) return false;
+        auto tail = rules::parse_beve(mm.tail_beve());
+        if (!tail) return std::unexpected(std::move(tail.error().message));
+        return ruleset_can_match_tcp(*tail, false);
+    }
+
     template<class ReadFn, class HasSeedFn>
     inline auto load_ordered_program(config::Config const& config, bool allows_unfetched_remote,
         ReadFn&& read_file, HasSeedFn&& has_seed,
@@ -284,6 +327,11 @@ export namespace cli::nxmm_detail {
                 }
             }
             if (direct_mmap) {
+                if (rule.fallback_delay_ms) {
+                    auto tcp_ok = mmap_can_match_tcp(*direct_mmap);
+                    if (!tcp_ok) return std::unexpected(std::move(tcp_ok.error()));
+                    if (!*tcp_ok) return std::unexpected("fallback-delay is unsupported on non-TCP routing rules");
+                }
                 ordered.push_back({rules::RuleSet{.version = 2}, std::move(action),
                     domain_source_for(rule.domain), std::move(direct_mmap), direct_mmap_src});
                 continue;
@@ -303,6 +351,8 @@ export namespace cli::nxmm_detail {
             }
             auto predicates = rules::expand_rule_sets(*source, lookup, budget);
             if (!predicates) return std::unexpected(load_error.value_or(predicates.error().message));
+            if (rule.fallback_delay_ms && !ruleset_can_match_tcp(*predicates, !rule.file && rule.predicates.rules.empty()))
+                return std::unexpected("fallback-delay is unsupported on non-TCP routing rules");
             ordered.push_back({std::move(*predicates), std::move(action), domain_source_for(rule.domain)});
         }
         for (auto const& in : config.inbounds) {

@@ -377,55 +377,72 @@ export namespace config::routing_detail {
         if (!route.default_outbound) return error("routing requires final");
         if (route.ordered_tcp) {
             struct TcpDom { bool ct = true, cf = true; };
-            std::array<std::string_view, 32> visiting{};
-            std::size_t depth = 0;
-            auto eval_rule = [&](this auto const& self, rules::Rule const& r) noexcept -> TcpDom {
+            enum class Visit : std::uint8_t { unvisited, visiting, done };
+            struct Memo { Visit state = Visit::unvisited; TcpDom dom{}; };
+            std::unordered_map<std::string_view, std::size_t> file_index;
+            file_index.reserve(route.files.size());
+            for (std::size_t i = 0; i < route.files.size(); ++i) file_index.emplace(route.files[i].name, i);
+            std::vector<Memo> memo(route.files.size());
+            std::size_t budget = rules::max_rules;
+            auto eval_node = [&](this auto const& self, rules::Rule const& r, auto&& on_set) -> TcpDom {
+                if (!budget) return {true, true}; --budget;
                 if (r.type == "network") return r.value == "tcp" ? TcpDom{true, false} : TcpDom{false, true};
                 if (r.type == "protocol")
                     return (r.value == "quic" || r.value == "stun" || r.value == "dtls" || r.value == "ntp") ? TcpDom{false, true} : TcpDom{true, true};
-                if (r.type == "not" && r.children.size() == 1) { auto c = self(r.children[0]); return {c.cf, c.ct}; }
-                if (r.type == "and") {
-                    TcpDom out{true, false};
-                    for (auto const& ch : r.children) { auto c = self(ch); out.ct &= c.ct; out.cf |= c.cf; }
+                if (r.type == "not" && r.children.size() == 1) { auto c = self(r.children[0], on_set); return {c.cf, c.ct}; }
+                if (r.type == "and" || r.type == "or") {
+                    bool const is_and = r.type == "and"; TcpDom out{is_and, !is_and};
+                    for (auto const& ch : r.children) { auto c = self(ch, on_set); out = is_and ? TcpDom{out.ct && c.ct, out.cf || c.cf} : TcpDom{out.ct || c.ct, out.cf && c.cf}; }
                     return out;
                 }
-                if (r.type == "or") {
-                    TcpDom out{false, true};
-                    for (auto const& ch : r.children) { auto c = self(ch); out.ct |= c.ct; out.cf &= c.cf; }
-                    return out;
-                }
-                if (r.type == "rule-set") {
-                    auto f = std::ranges::find(route.files, r.value, &NamedRouteFile::name);
-                    if (f == route.files.end() || !f->file.inline_rules || depth >= visiting.size() ||
-                        std::ranges::contains(std::span(visiting).first(depth), std::string_view(r.value))) return {true, true};
-                    visiting[depth++] = r.value;
-                    TcpDom out{false, true};
-                    for (auto const& sr : f->file.inline_rules->rules) { auto c = self(sr); out.ct |= c.ct; out.cf &= c.cf; }
-                    --depth;
-                    return out;
-                }
-                return {true, true};
+                return r.type == "rule-set" ? on_set(r.value) : TcpDom{true, true};
             };
-            auto can_match_tcp = [&](PendingOrderedTcpRule const& rule) noexcept -> bool {
-                depth = 0;
-                if (rule.set) {
-                    auto f = std::ranges::find(route.files, *rule.set, &NamedRouteFile::name);
-                    if (f == route.files.end() || !f->file.inline_rules) return true;
-                    visiting[depth++] = *rule.set;
+            auto eval_set = [&](std::string_view tag) -> TcpDom {
+                auto root_it = file_index.find(tag);
+                if (root_it == file_index.end()) return {true, true};
+                auto const root = root_it->second;
+                if (memo[root].state == Visit::done) return memo[root].dom;
+                std::vector<std::pair<std::size_t, bool>> stack{{root, false}};
+                auto cached = [&](std::string_view t) noexcept -> TcpDom {
+                    auto it = file_index.find(t);
+                    return it != file_index.end() && memo[it->second].state == Visit::done ? memo[it->second].dom : TcpDom{true, true};
+                };
+                while (!stack.empty() && budget) {
+                    auto [idx, ready] = stack.back(); stack.pop_back();
+                    if (memo[idx].state == Visit::done) continue;
+                    auto const& spec = route.files[idx].file;
+                    if (!ready) {
+                        if (memo[idx].state == Visit::visiting) continue;
+                        if (!spec.inline_rules) { memo[idx] = {Visit::done, {true, true}}; continue; }
+                        memo[idx].state = Visit::visiting; stack.emplace_back(idx, true);
+                        auto collect = [&](this auto const& self, rules::Rule const& r) -> void {
+                            if (!budget) return; --budget;
+                            if (r.type == "rule-set") {
+                                if (auto it = file_index.find(r.value); it != file_index.end() && memo[it->second].state == Visit::unvisited)
+                                    stack.emplace_back(it->second, false);
+                            } else for (auto const& ch : r.children) self(ch);
+                        };
+                        for (auto const& sr : spec.inline_rules->rules) collect(sr);
+                        continue;
+                    }
                     TcpDom out{false, true};
-                    for (auto const& sr : f->file.inline_rules->rules) { auto c = eval_rule(sr); out.ct |= c.ct; out.cf &= c.cf; }
-                    return out.ct;
+                    for (auto const& sr : spec.inline_rules->rules) { auto c = eval_node(sr, cached); out.ct |= c.ct; out.cf &= c.cf; }
+                    memo[idx] = {Visit::done, out};
                 }
+                return memo[root].state == Visit::done ? memo[root].dom : TcpDom{true, true};
+            };
+            auto can_match_tcp = [&](PendingOrderedTcpRule const& rule) -> bool {
+                if (rule.set) return eval_set(*rule.set).ct;
                 if (rule.predicates.rules.empty()) return true;
                 TcpDom out{false, true};
-                for (auto const& pr : rule.predicates.rules) { auto c = eval_rule(pr); out.ct |= c.ct; out.cf &= c.cf; }
+                for (auto const& pr : rule.predicates.rules) { auto c = eval_node(pr, eval_set); out.ct |= c.ct; out.cf &= c.cf; }
                 return out.ct;
             };
             for (auto const& rule : route.ordered_tcp->rules) {
                 if (rule.set) {
-                    auto file = std::ranges::find(route.files, *rule.set, &NamedRouteFile::name);
-                    if (file == route.files.end()) return error("routing rule-set not found");
-                    if (rule.ip_cidr_match_source && file->file.format != RuleFormat::srs && file->file.format != RuleFormat::nxmm)
+                    auto it = file_index.find(*rule.set);
+                    if (it == file_index.end()) return error("routing rule-set not found");
+                    if (rule.ip_cidr_match_source && route.files[it->second].file.format != RuleFormat::srs && route.files[it->second].file.format != RuleFormat::nxmm)
                         return error("ip-cidr-match-source requires SRS or NXMM format");
                 }
                 if (rule.fallback_delay_ms && !can_match_tcp(rule))

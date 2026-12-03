@@ -69,41 +69,24 @@ namespace {
     }
 
     auto make_loopback_cert(std::filesystem::path const& cert_path, std::filesystem::path const& key_path) -> bool {
-        EVP_PKEY* pkey = EVP_PKEY_new();
-        EC_KEY* ec = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
-        X509* x = X509_new();
+        EVP_PKEY* pkey = EVP_PKEY_new(); EC_KEY* ec = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1); X509* x = X509_new();
         bool ok = false;
         if (pkey && ec && x && EC_KEY_generate_key(ec) && EVP_PKEY_assign_EC_KEY(pkey, ec)) {
-            ec = nullptr;
-            X509_set_version(x, 2);
-            ASN1_INTEGER_set(X509_get_serialNumber(x), 1);
-            X509_gmtime_adj(X509_getm_notBefore(x), 0);
-            X509_gmtime_adj(X509_getm_notAfter(x), 86400);
-            X509_set_pubkey(x, pkey);
+            ec = nullptr; X509_set_version(x, 2); ASN1_INTEGER_set(X509_get_serialNumber(x), 1);
+            X509_gmtime_adj(X509_getm_notBefore(x), 0); X509_gmtime_adj(X509_getm_notAfter(x), 86400); X509_set_pubkey(x, pkey);
             X509_NAME* sub = X509_get_subject_name(x);
             X509_NAME_add_entry_by_txt(sub, "CN", MBSTRING_ASC, reinterpret_cast<unsigned char const*>("localhost"), 9, -1, 0);
             X509_set_issuer_name(x, sub);
-            X509_EXTENSION* ext = X509V3_EXT_nconf_nid(nullptr, nullptr, NID_subject_alt_name,
-                const_cast<char*>("IP:127.0.0.1,DNS:localhost"));
+            X509_EXTENSION* ext = X509V3_EXT_nconf_nid(nullptr, nullptr, NID_subject_alt_name, const_cast<char*>("IP:127.0.0.1,DNS:localhost"));
             if (ext && X509_add_ext(x, ext, -1) && X509_sign(x, pkey, EVP_sha256())) {
-                FILE* cf = std::fopen(cert_path.c_str(), "wb");
-                FILE* kf = std::fopen(key_path.c_str(), "wb");
-                if (cf && kf && PEM_write_X509(cf, x) && PEM_write_PrivateKey(kf, pkey, nullptr, nullptr, 0, nullptr, nullptr))
-                    ok = true;
-                if (cf) std::fclose(cf);
-                if (kf) std::fclose(kf);
+                FILE* cf = std::fopen(cert_path.c_str(), "wb"); FILE* kf = std::fopen(key_path.c_str(), "wb");
+                if (cf && kf && PEM_write_X509(cf, x) && PEM_write_PrivateKey(kf, pkey, nullptr, nullptr, 0, nullptr, nullptr)) ok = true;
+                if (cf) std::fclose(cf); if (kf) std::fclose(kf);
             }
             if (ext) X509_EXTENSION_free(ext);
         }
-        if (ec) EC_KEY_free(ec);
-        if (x) X509_free(x);
-        if (pkey) EVP_PKEY_free(pkey);
-        if (ok) {
-            std::error_code sec;
-            std::filesystem::permissions(key_path,
-                std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
-                std::filesystem::perm_options::replace, sec);
-        }
+        if (ec) EC_KEY_free(ec); if (x) X509_free(x); if (pkey) EVP_PKEY_free(pkey);
+        if (ok) { std::error_code sec; std::filesystem::permissions(key_path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, std::filesystem::perm_options::replace, sec); }
         return ok;
     }
 
@@ -390,16 +373,10 @@ routing {{
     }
 
     auto count_nxmm_files(std::filesystem::path const& dir, std::uint64_t& total_bytes) -> std::size_t {
-        total_bytes = 0;
-        std::size_t count = 0;
-        std::error_code ec;
+        total_bytes = 0; std::size_t count = 0; std::error_code ec;
         if (!std::filesystem::is_directory(dir, ec)) return 0;
-        for (auto const& ent : std::filesystem::directory_iterator(dir, ec)) {
-            if (ent.is_regular_file(ec) && ent.path().filename().string().ends_with(".nxmm")) {
-                ++count;
-                total_bytes += ent.file_size(ec);
-            }
-        }
+        for (auto const& ent : std::filesystem::directory_iterator(dir, ec))
+            if (ent.is_regular_file(ec) && ent.path().filename().string().ends_with(".nxmm")) { ++count; total_bytes += ent.file_size(ec); }
         return count;
     }
 
@@ -409,28 +386,15 @@ routing {{
         auto srs3 = make_srs_with_domains("thr", 150), srs4 = make_srs_with_domains("fou", 150);
         auto p1 = tmp.path / "r1.srs", p2 = tmp.path / "r2.srs", p3 = tmp.path / "r3.srs", p4 = tmp.path / "r4.srs";
         write_file(p1, srs1); write_file(p2, srs2); write_file(p3, srs3); write_file(p4, srs4);
-
         check(bool(cli::nxmm_detail::try_mmap_srs_sidecar(cache_dir, srs1, false)), "R6 P2-4 initial srs1 sidecar");
-        auto s1 = cli::nxmm_detail::sidecar_path(cache_dir, srs1, false);
-        auto s2 = cli::nxmm_detail::sidecar_path(cache_dir, srs2, false);
-        auto s3 = cli::nxmm_detail::sidecar_path(cache_dir, srs3, false);
-        auto s4 = cli::nxmm_detail::sidecar_path(cache_dir, srs4, false);
-        auto one_sz = std::filesystem::file_size(s1);
-        std::uint64_t budget = std::max<std::uint64_t>(4096, one_sz * 2 + 128);
-
+        auto s1 = cli::nxmm_detail::sidecar_path(cache_dir, srs1, false), s2 = cli::nxmm_detail::sidecar_path(cache_dir, srs2, false);
+        auto s3 = cli::nxmm_detail::sidecar_path(cache_dir, srs3, false), s4 = cli::nxmm_detail::sidecar_path(cache_dir, srs4, false);
+        std::uint64_t budget = std::max<std::uint64_t>(4096, std::filesystem::file_size(s1) * 2 + 128);
         auto make_cfg = [&](std::filesystem::path const& srs_file) {
-            return std::format(R"kdl(
-schema-version 1
-role "client"
-state {{ cache-directory "{}"; ruleset-cache-max-bytes {}; }}
-inbounds {{ inbound "s" type="socks5" {{ listen "127.0.0.1:1080"; authentication "none"; }} }}
-outbounds {{ direct; }}
-routing {{
-    rulesets {{ geo path="{}" format="srs"; }}
-    rules sniff-timeout-ms=300 unknown="skip" {{ - rule-set="geo" to="direct"; }}
-    final "direct"
-}}
-)kdl", cache_dir.string(), budget, srs_file.string());
+            return std::format("schema-version 1; role \"client\"\nstate {{ cache-directory \"{}\"; ruleset-cache-max-bytes {}; }}\n"
+                "inbounds {{ inbound \"s\" type=\"socks5\" {{ listen \"127.0.0.1:1080\"; authentication \"none\"; }} }}\noutbounds {{ direct; }}\n"
+                "routing {{ rulesets {{ geo path=\"{}\" format=\"srs\"; }}\n rules sniff-timeout-ms=300 unknown=\"skip\" {{ - rule-set=\"geo\" to=\"direct\"; }}\n final \"direct\"\n}}\n",
+                cache_dir.string(), budget, srs_file.string());
         };
         auto load_srs = [&](std::filesystem::path const& srs_file) {
             auto cfg = config::parse_kdl(make_cfg(srs_file));
@@ -440,46 +404,83 @@ routing {{
             check(bool(files) && files->ordered.size() == 1 && files->ordered[0].mmap != nullptr, "R6 P2-4 mmap ok");
         };
         auto now = std::filesystem::file_time_type::clock::now();
-        std::filesystem::last_write_time(s1, now - std::chrono::seconds(30));
-        load_srs(p2);
-        std::filesystem::last_write_time(s2, now - std::chrono::seconds(20));
-        load_srs(p3);
-        std::uint64_t bytes = 0;
-        auto cnt = count_nxmm_files(nxmm_dir, bytes);
-        check(!std::filesystem::exists(s1) && std::filesystem::exists(s2) && std::filesystem::exists(s3),
-            "R6 P2-4 oldest sidecar s1 evicted while s2 and active s3 kept");
+        std::filesystem::last_write_time(s1, now - std::chrono::seconds(30)); load_srs(p2);
+        std::filesystem::last_write_time(s2, now - std::chrono::seconds(20)); load_srs(p3);
+        std::uint64_t bytes = 0; auto cnt = count_nxmm_files(nxmm_dir, bytes);
+        check(!std::filesystem::exists(s1) && std::filesystem::exists(s2) && std::filesystem::exists(s3), "R6 P2-4 oldest sidecar s1 evicted");
         check(cnt == 2 && bytes <= budget, "R6 P2-4 cache/nxmm within ruleset-cache-max-bytes");
-
-        std::filesystem::last_write_time(s3, now - std::chrono::seconds(10));
-        load_srs(p2);
-        load_srs(p4);
+        std::filesystem::last_write_time(s3, now - std::chrono::seconds(10)); load_srs(p2); load_srs(p4);
         cnt = count_nxmm_files(nxmm_dir, bytes);
-        check(!std::filesystem::exists(s3) && std::filesystem::exists(s2) && std::filesystem::exists(s4),
-            "R6 P2-4 recently-hit s2 preserved, stale s3 evicted on s4 write");
+        check(!std::filesystem::exists(s3) && std::filesystem::exists(s2) && std::filesystem::exists(s4), "R6 P2-4 stale s3 evicted on s4 write");
         check(cnt == 2 && bytes <= budget, "R6 P2-4 cache/nxmm bounded after LRU refresh");
-
-        write_file(nxmm_dir / "orphan.nxmm.tmp.123", "tmp");
-        write_file(cache_dir / "selectors.state", "keep");
+        write_file(nxmm_dir / "orphan.nxmm.tmp.123", "tmp"); write_file(cache_dir / "selectors.state", "keep");
         check(state::RulesetCache(cache_dir, {budget}).clear().has_value(), "R6 P2-4 RulesetCache::clear() ok");
-        check(count_nxmm_files(nxmm_dir, bytes) == 0 && !std::filesystem::exists(nxmm_dir / "orphan.nxmm.tmp.123"),
-            "R6 P2-4 RulesetCache::clear() removes .nxmm and .nxmm.tmp.*");
+        check(count_nxmm_files(nxmm_dir, bytes) == 0 && !std::filesystem::exists(nxmm_dir / "orphan.nxmm.tmp.123"), "R6 P2-4 clear removes .nxmm");
         check(std::filesystem::exists(cache_dir / "selectors.state"), "R6 P2-4 clear preserves authority files");
-
-        load_srs(p1);
-        check(count_nxmm_files(nxmm_dir, bytes) == 1, "R6 P2-4 repopulated cache/nxmm");
-        auto cfg_file = tmp.path / "state_clear.kdl";
-        write_file(cfg_file, make_cfg(p1));
+        load_srs(p1); check(count_nxmm_files(nxmm_dir, bytes) == 1, "R6 P2-4 repopulated cache/nxmm");
+        auto cfg_file = tmp.path / "state_clear.kdl"; write_file(cfg_file, make_cfg(p1));
         std::string a0 = "state", a1 = "clear-cache", a2 = "--config", a3 = cfg_file.string(), a4 = "--rulesets";
         char* argv_state[] = {a0.data(), a1.data(), a2.data(), a3.data(), a4.data()};
-        check(nexus_state(5, argv_state) == 0, "R6 P2-4 nexus state clear-cache --rulesets exits 0");
-        check(count_nxmm_files(nxmm_dir, bytes) == 0, "R6 P2-4 nexus state clear-cache --rulesets clears cache/nxmm");
-
-        load_srs(p2);
-        check(count_nxmm_files(nxmm_dir, bytes) == 1, "R6 P2-4 repopulated cache/nxmm for rule fetch clear");
+        check(nexus_state(5, argv_state) == 0 && count_nxmm_files(nxmm_dir, bytes) == 0, "R6 P2-4 nexus state clear-cache clears cache/nxmm");
+        load_srs(p2); check(count_nxmm_files(nxmm_dir, bytes) == 1, "R6 P2-4 repopulated cache/nxmm for fetch clear");
         std::string f0 = "fetch", f1 = "--clear-cache", f2 = cache_dir.string();
         char* argv_fetch[] = {f0.data(), f1.data(), f2.data()};
-        check(nexus_rule_fetch(3, argv_fetch) == 0, "R6 P2-4 nexus rule fetch --clear-cache exits 0");
-        check(count_nxmm_files(nxmm_dir, bytes) == 0, "R6 P2-4 nexus rule fetch --clear-cache clears cache/nxmm");
+        check(nexus_rule_fetch(3, argv_fetch) == 0 && count_nxmm_files(nxmm_dir, bytes) == 0, "R6 P2-4 nexus rule fetch --clear-cache clears cache/nxmm");
+    }
+
+    auto test_r3_b1_l1_external_fallback_delay(TempDir const& tmp) -> void {
+        auto dir = tmp.path / "l1", srs_cache = dir / "cache";
+        auto kdl_udp = dir / "udp.kdl", json_quic = dir / "quic.json", kdl_ok = dir / "ok.kdl";
+        auto nx_udp = dir / "udp.nxmm", nx_and = dir / "and_udp.nxmm", nx_tcp = dir / "tcp.nxmm";
+        auto nx_mixed = dir / "mixed.nxmm", nx_port = dir / "port.nxmm", srs_udp = dir / "udp.srs";
+        write_file(kdl_udp, "schema-version 2\nkind \"predicate\"\nrule type=\"network\" value=\"udp\"\n");
+        write_file(json_quic, R"({"version": 2, "rules": [{"protocol": ["quic"]}]})");
+        write_file(kdl_ok, "schema-version 2\nkind \"predicate\"\nrule type=\"domain\" value=\"ok.test\"\n");
+        auto write_nx = [&](std::filesystem::path const& p, rules::RuleSet const& rs) {
+            auto bin = rules::compile_nxmm(rs);
+            check(bool(bin), "R3B1-L1 compile_nxmm");
+            if (bin) write_file(p, *bin);
+        };
+        write_nx(nx_udp, {.rules = {{"network", "udp", {}}}, .version = 2});
+        write_nx(nx_and, {.rules = {{"and", "", {{"network", "udp", {}}, {"domain", "x.test", {}}}}}, .version = 2});
+        write_nx(nx_tcp, {.rules = {{"network", "tcp", {}}}, .version = 2});
+        write_nx(nx_mixed, {.rules = {{"network", "udp", {}}, {"domain", "ok.test", {}}}, .version = 2});
+        write_nx(nx_port, {.rules = {{"port", "443", {}}}, .version = 2});
+        std::array<std::uint8_t, 10> const raw_srs{1, 0, 1, 1, 3, 'u', 'd', 'p', 255, 0};
+        uLongf bound = compressBound(raw_srs.size());
+        std::string srs_bin(4 + bound, '\0');
+        srs_bin[0] = 'S'; srs_bin[1] = 'R'; srs_bin[2] = 'S'; srs_bin[3] = 3;
+        check(compress2(reinterpret_cast<Bytef*>(srs_bin.data() + 4), &bound, raw_srs.data(), raw_srs.size(), Z_BEST_COMPRESSION) == Z_OK, "R3B1-L1 compress SRS");
+        srs_bin.resize(4 + bound);
+        write_file(srs_udp, srs_bin);
+
+        auto run_case = [&](std::filesystem::path const& path, std::string_view fmt, std::string_view rule, bool use_cache) {
+            std::string st = use_cache ? std::format("state {{ cache-directory \"{}\"; }}\n", srs_cache.string()) : "";
+            auto kdl = std::format("schema-version 1; role \"client\"\n{}inbounds {{ inbound \"s\" type=\"socks5\" {{ listen \"127.0.0.1:1080\"; authentication \"none\"; }} }}\n"
+                "outbounds {{ direct; }}\nrouting {{ rulesets {{ rs path=\"{}\" format=\"{}\"; }}\n rules {{ {} }}\n final \"direct\"\n}}\n",
+                st, path.string(), fmt, rule);
+            auto cfg = config::parse_kdl(kdl);
+            check(bool(cfg), cfg ? "cfg ok" : "R3B1-L1 parse failed: " + cfg.error());
+            return cfg ? cli::load_route_files(*cfg, (dir / "cfg.kdl").string()) : std::expected<cli::RouteFiles, std::string>(std::unexpected(cfg.error()));
+        };
+        auto expect_reject = [&](std::expected<cli::RouteFiles, std::string> const& r, std::string_view label) {
+            check(!r && r.error().contains("fallback-delay"), std::string("R3B1-L1 reject ") + std::string(label) + (r ? " (unexpectedly loaded)" : " -> " + r.error()));
+        };
+        expect_reject(run_case(kdl_udp, "kdl", "- route-options fallback-delay=\"50ms\" rule-set=\"rs\"", false), "KDL udp");
+        expect_reject(run_case(json_quic, "json", "- route-options fallback-delay=\"50ms\" { and { rule-set \"rs\"; port 443; }; }", false), "JSON quic and");
+        expect_reject(run_case(nx_udp, "nxmm", "- route-options fallback-delay=\"50ms\" rule-set=\"rs\"", false), "NXMM udp direct");
+        expect_reject(run_case(nx_udp, "nxmm", "- route-options fallback-delay=\"50ms\" { rule-set \"rs\"; }", false), "NXMM udp predicate");
+        expect_reject(run_case(nx_and, "nxmm", "- route-options fallback-delay=\"50ms\" rule-set=\"rs\"", false), "NXMM and(udp,domain)");
+        expect_reject(run_case(nx_tcp, "nxmm", "- route-options fallback-delay=\"50ms\" { not { rule-set \"rs\"; }; }", false), "NXMM not(tcp)");
+        expect_reject(run_case(srs_udp, "srs", "- route-options fallback-delay=\"50ms\" rule-set=\"rs\"", false), "SRS udp uncached");
+        expect_reject(run_case(srs_udp, "srs", "- route-options fallback-delay=\"50ms\" rule-set=\"rs\"", true), "SRS udp mmap sidecar");
+
+        struct OkCase { std::filesystem::path p; std::string_view fmt, lbl; };
+        for (auto const& [p, fmt, lbl] : {OkCase{kdl_ok, "kdl", "KDL domain"}, OkCase{nx_mixed, "nxmm", "NXMM or(udp,domain)"},
+                                          OkCase{nx_port, "nxmm", "NXMM tail port"}}) {
+            auto ok = run_case(p, fmt, "- route-options fallback-delay=\"50ms\" rule-set=\"rs\"", false);
+            check(bool(ok), ok ? "ok" : std::string("R3B1-L1 accept ") + std::string(lbl) + ": " + ok.error());
+        }
     }
 }
 
@@ -488,10 +489,8 @@ auto main() -> int {
     test_r6_p1_1_provider_cache_url_identity(tmp);
     test_r6_p1_2_remote_ruleset_sha256();
     test_r6_p2_4_nxmm_budget_and_clear(tmp);
-    if (g_failures != 0) {
-        std::cerr << g_failures << " failure(s)\n";
-        return 1;
-    }
+    test_r3_b1_l1_external_fallback_delay(tmp);
+    if (g_failures != 0) { std::cerr << g_failures << " failure(s)\n"; return 1; }
     std::println("PASS ruleset_cache_audit_unit");
     return 0;
 }
