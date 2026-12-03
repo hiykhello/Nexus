@@ -66,7 +66,7 @@ Nexus 将所有具备双向 L3 / IP 隧道语义的 VPN 与 Mesh 能力统一收
 
 - **监听与地址池**：`listen`（数值 IP + 端口）、`transport "udp"|"tcp"`、`max-clients`（`1..65535`，默认 `256`）、`address "<cidr>"`（客户端 IP 租约池）。
 - **认证与 TLS**：`tls`（`certificate-file` + `private-key-file` 或 `certificate-provider`，`client-ca-file`，`verify-client-certificate "require"|"optional"|"none"`）、`users` / `authentication`（`user "<name>" password-file="..."`）、`static-key-file`、`tls-auth-mode`、`key-direction`、`tls-auth-sha1`、`data-ciphers`。
-- **推送与轮换**：`push { routes ...; dns ...; search-domains ...; redirect-gateway #bool; ping <s:>; ping-restart <s>; }`、`reneg-sec`、`mss-fix`。
+- **推送与轮换**：`push { routes ...; dns ...; search-domains ...; redirect-gateway #bool; ping <s>; ping-restart <s>; }`、`reneg-sec`、`mss-fix`。
 
 ### 2.5 `openconnect`（HTTPS/CSTP + DTLS，可路由）
 
@@ -115,7 +115,7 @@ dns {
         openconnect "oc-dns" endpoint="corp-oc" accept-default-resolvers=#true accept-search-domain=#true
     }
     rules {
-        - dns-search-domain=#true to="ts-dns"
+        - dns-search-domain="corp.example" to="corp-dns"
     }
     default "sys"
     final "sys"
@@ -129,7 +129,7 @@ dns {
 ```kdl
 schema-version 1
 role "client"
-workers "auto"
+workers "auto" max=16
 
 endpoints {
     wireguard "wg-office" {
@@ -176,7 +176,7 @@ certificate-providers {
 }
 
 inbounds {
-    mixed "local" { listen "127.0.0.1:7890"; }
+    mixed "local" { listen "127.0.0.1:7890"; authentication "none"; }
 }
 
 outbounds {
@@ -189,7 +189,7 @@ routing {
         - ip-cidr "10.42.0.0/16" to="wg-office"
         - ip-cidr "100.64.0.0/10" to="ts-mesh"
         - domain-suffix "corp.example" to="corp-vpn"
-        - ip-is-private=#true action="bypass"
+        - ip-is-private action="bypass"
     }
     final "direct"
 }

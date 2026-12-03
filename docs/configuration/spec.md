@@ -182,13 +182,13 @@
 
 | 动作 | 语法示例与语义 |
 | --- | --- |
-| `route` | `- rule-set="gfw" to="proxy"`（`to="..."` 为 `action="route" outbound="..."` 简写；目标可为叶出站、策略组或可路由端点） |
-| `bypass` | `- ip-is-private=#true action="bypass" [outbound="direct"]`（直连放行；可选显式指定 `outbound` 及连接选项） |
-| `reject` | `- rule-set="ads" action="reject" method="default"\|"drop" [no-drop=#bool]` |
-| `sniff` | `- inbound="tun" action="sniff" [sniffer="..."] [timeout-ms=300] [override-destination=#bool]` |
-| `resolve` | `- inbound="tun" action="resolve" [server="dns-direct"] [strategy="prefer_ipv4"] [disable-cache=#bool] [rewrite-ttl=<s:>] [client-subnet="<cidr>"]` |
-| `route-options` | `- domain-suffix="example.org" action="route-options" tls-record-fragment=#true [fallback-delay="300ms"] [override-address="..."] [override-port=443] [tcp-prefix="..."]`（**`fallback-delay` 必须为 `<= 60s` 的持续时间字符串**，拒绝纯数字） |
-| `hijack-dns` | `- protocol="dns" action="hijack-dns"`（劫持 53 端口 DNS 流量至内置 DNS 引擎） |
+| `route` | `- rule-set "gfw" to="proxy"`（`to="..."` 为 `action="route" outbound="..."` 简写；目标可为叶出站、策略组或可路由端点） |
+| `bypass` | `- ip-is-private action="bypass" [outbound="direct"]`（直连放行；可选显式指定 `outbound` 及连接选项） |
+| `reject` | `- rule-set "ads" action="reject" method="default"\|"drop" [no-drop=#bool]` |
+| `sniff` | `- inbound "tun" action="sniff" [sniffer="..."] [sniff-timeout-ms=300] [override-destination=#bool]` |
+| `resolve` | `- inbound "tun" action="resolve" [server="dns-direct"] [strategy="prefer_ipv4"] [disable-cache=#bool] [rewrite-ttl=<s>] [client-subnet="<cidr>"]` |
+| `route-options` | `- domain-suffix "example.org" action="route-options" tls-record-fragment=#true [fallback-delay="300ms"] [override-address="..."] [override-port=443] [tcp-prefix="..."]`（**`fallback-delay` 必须为 `<= 60s` 的持续时间字符串**，拒绝纯数字） |
+| `hijack-dns` | `- protocol "dns" action="hijack-dns"`（劫持 53 端口 DNS 流量至内置 DNS 引擎） |
 | 特殊条目 | `- sub-rule "<name>"`、`- final "<tag>"` |
 
 主要谓词（支持 `invert=#true` 且保留三态 `unknown`）：`inbound`、`network`、`protocol`、`domain`、`domain-suffix`、`domain-keyword`、`domain-wildcard`、`domain-regex`、`ip-cidr`、`ip-is-private`、`ip-version`、`source-ip-cidr`、`source-ip-is-private`、`port`、`port-range`、`source-port`、`source-port-range`、`auth-user`、`source-uid`、`process-path`、`process-name`、`process-path-regex`、`source-interface`、`dscp`、`source-mac`、`gateway-mac`、`rule-set`（支持 `ip-cidr-match-source=#true`），以及 VPN/DNS 上下文谓词 **`dns-server-address`** 与 **`dns-search-domain`**（在路由规则中均支持可选 `server="<dns-server-tag>"` 属性）。详见 [KDL 与 BEVE 规则集说明](rule-sets.md)。
@@ -213,7 +213,7 @@
 ### 核心配置项与规则动作
 
 - **默认、视图与监听**：`default "<server>"`（拨号默认解析器）、`final "<server>"`（规则兜底）、`view "<name>" final="<server>" { ... }`（最多 64 个）、`listen host="127.0.0.1" port=5353`。
-- **FakeIP（`dns-fakeip`）**：`fake-ip server="fakeip-pool" ipv4-pool="198.18.0.0/15" ipv6-pool="fc00::/18" ttl-seconds=60`。
+- **FakeIP（`dns-fakeip`）**：`fake-ip server="fakeip-pool" ipv4-pool="198.18.0.0/16" ipv6-pool="fc00::/18" ttl-seconds=60`（IPv4 前缀须在 `/16../30`，IPv6 须为 ULA `fc00::/7` 或 RFC 6666 `100::/64` 且前缀不长于 `/96`）。
 - **策略与缓存**：`strategy "prefer_ipv4"|"prefer_ipv6"|"ipv4_only"|"ipv6_only"`、`optimistic-cache-seconds`（`1..3600`）、`disable-cache #bool`、`edns #bool`、`cache-flush-interval-ms`（`1000..3600000`）、`reverse-mapping #bool`。（`independent-cache` 已彻底移除。）
 - **DNS 规则（`dns.rules`）**：支持 `route`（简写 `to="<server>"`）、`reject`、`predefined`、`route-options`（`client-subnet`/`rewrite-ttl`/`timeout-ms`）、`evaluate` + `match-response=#true`（`dns-response`）、`race` / `speculative` 竞速与 `mode="logical"` 复合逻辑；规则谓词额外支持 **`dns-server-address`** 与 **`dns-search-domain`**。
 
@@ -305,10 +305,9 @@ control socket="/run/nexus/control.sock" \
 
 ```kdl
 http-clients {
-    default "direct-h2"
     direct-h2 {
         outbound "direct"
-        http-version "2"          // "1.1" | "2" | "3" | "auto"
+        protocol "h2"             // "http/1.1" | "h2" | "h3" | "auto"
         timeout-ms 15000
         ca-file "/etc/ssl/certs/ca-certificates.crt"
     }
@@ -324,6 +323,7 @@ proxy-providers {
     file "local-nodes" {
         path "/etc/nexus/nodes.uri"
         format "auto"             // "auto" | "uri" | "base64" | "clash" | "sing-box" | "sip008"
+        ca-file "/etc/ssl/certs/ca-certificates.crt"
     }
     http "airport-sub" {
         url "https://sub.example.com/profile"
@@ -366,8 +366,16 @@ schema-version 1
 role "client"
 workers "auto"
 
+dns {
+    servers {
+        local "sys"
+    }
+    default "sys"
+    final "sys"
+}
+
 inbounds {
-    mixed "local" { listen "127.0.0.1:7890"; }
+    mixed "local" { listen "127.0.0.1:7890"; authentication "none"; }
     tun "system" {
         interface-name "nexus0"
         inet4-address "198.19.0.1/32"
@@ -389,7 +397,11 @@ outbounds {
         server "203.0.113.10:443"
         uuid-file "/etc/nexus/hk01.uuid"
         flow "xtls-rprx-vision"
-        tls { server-name "edge.example.com"; verify #true; }
+        tls {
+            server-name "edge.example.com"
+            ca-file "/etc/ssl/certs/ca-certificates.crt"
+            verify #true
+        }
     }
     snell "jp-snell6" display-name="日本 Snell v6" {
         server "203.0.113.20:6160"
@@ -407,10 +419,10 @@ routing {
     global-outbound "proxy"
     final "proxy"
     rules sniff-timeout-ms=300 {
-        - protocol="dns" action="hijack-dns"
-        - inbound="system" action="sniff"
-        - ip-is-private=#true action="bypass"
-        - domain-suffix="example.org" action="route-options" fallback-delay="300ms"
+        - protocol "dns" action="hijack-dns"
+        - inbound "system" action="sniff"
+        - ip-is-private action="bypass"
+        - domain-suffix "example.org" action="route-options" fallback-delay="300ms"
     }
 }
 ```

@@ -222,7 +222,7 @@ nexus workspace <compose | refresh-subscription | export-share | import-share | 
 | 子命令 | 作用与核心用法 |
 | --- | --- |
 | `compose` | 将规范 Workspace v2 工作区（`outbounds` / `groups` / `routing_schemes` / `dns` / `rule_sets` 等）与 `HostConfig` 组合编译为内核可直接运行的完整 KDL 2.0 配置文件；支持 `--raw-kdl` 沙盒模式对原生 KDL 叠加宿主覆写。 |
-| `refresh-subscription` | 抓取或读取订阅源（自动识别 URI 列表、Base64 订阅、SIP008、`.ovpn` 及主流第三方 YAML / JSON 代理导出格式；支持 `--format ovpn` 将 `.ovpn` 直接导入为结构化 `openvpn-client` 端点节点），规范化为工作区节点集合并保留本地自定义元数据与 `display-name`。 |
+| `refresh-subscription` | 从本地文件或标准输入读取已拉取的订阅负载（必填 `--workspace <ws.json> --subscription-id <id> --payload <file\|->`，可选 `--format auto\|uri\|base64\|clash\|sing-box\|sip008\|ovpn`、`--now-ms <ms>`、`--out-workspace <out.json>`、`--json-result`；该命令本身**不**发起网络抓取），规范化为工作区节点/端点集合并保留本地自定义元数据与 `display-name`（`--format ovpn` 可将 `.ovpn` 直接导入为结构化 `openvpn-client` 端点节点）。 |
 | `export-share` | 将工作区中选定的节点或策略组导出为 `nexus://share/v1/...` 结构化分享包（JSON 结果内含分享 URI）。 |
 | `import-share` | 解析并校验 `nexus://share/v1/...` 结构化分享包，将其中的节点与策略组导入工作区（支持绑定 `--subscription-id` 并自动重映射冲突 ID）。 |
 | `seal-sync` | 使用强口令派生密钥对 Workspace v2 快照执行认证加密（AEAD）封装，生成 `nexus-workspace-v2.enc` 密文同步包。 |
@@ -244,7 +244,7 @@ nexus convert-config [options...] <input-file | ->
 | --- | --- |
 | `--from <fmt>` | 输入格式：`auto`（默认自动探测，含 `.ovpn` 自动识别）、`uri`、`base64`、`sip008`、`ovpn` 及主流第三方 YAML / JSON 导入格式（完整格式标识可通过 `nexus convert-config --help` 查询）。 |
 | `-o <file>`, `--output <file>` | 输出路径（省略或 `-` 输出至 `stdout`）。 |
-| `--emit-nodes-json` | 输出规范化节点/端点 JSON 数组（含协议、标签、`display_name` 与 `kdl` 等字段；对 `.ovpn` 生成 `endpoint "<tag>" type="openvpn-client"` 块），供上层客户端或 `workspace` 消费，而非生成完整 KDL 配置。 |
+| `--emit-nodes-json` | 输出 JSON 对象封包 `{"nodes":[...]}`（而非完整 KDL 配置；转换告警仍输出到 `stderr`），供上层客户端或 `workspace` 消费；每个节点对象含 `tag`、`protocol`、`host`、`port`、`secret_file`、`secret_files`（字符串数组）与 `kdl`（独立出站或 `endpoint "<tag>" type="openvpn-client"` KDL 片段）。 |
 | `--secrets-dir <dir>` | 将提取出的密码、UUID、私钥及 `.ovpn` 内联块（`<ca>` / `<cert>` / `<key>` / `<tls-auth>` / `<tls-crypt>` / `<tls-crypt-v2>` / `<auth-user-pass>`）按独立受限 `0600` 文件原子写入指定目录，并在 KDL 中生成对应的 `*-file` 引用。 |
 | `--inline-placeholders` | 在生成的 KDL 中为敏感字段写入占位符路径提示，而非内联明文。 |
 | `--inbound-listen <host:port>` | 生成配置时的默认本地入站监听地址（例如 `127.0.0.1:7890`）。 |

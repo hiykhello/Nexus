@@ -1,6 +1,6 @@
 # 性能与资源设计
 
-本文阐述 Nexus 数据面转发、加速通道、多 worker QUIC/UDP 路径、规则索引与内存回收的核心设计。工程原则见[性能与数据面原则](../design-principles/performance-and-datapath.md)，并发架构见[并发与多线程架构](concurrency.md)，验收方法见[验证体系与实机基线](../planning/validation.md#4-性能验证准则与-linux-实机基线)。
+本文阐述 Nexus 数据面转发、加速通道、多 worker QUIC/UDP 路径、规则索引与内存回收的核心设计。工程原则见[性能与数据面原则](../design-principles/performance-and-datapath.md)，并发架构见[并发与多线程架构](concurrency.md)，验收方法见[验证体系与验收准则](../planning/validation.md#4-性能验证准则与压测方法)。
 
 ## 设计目标
 

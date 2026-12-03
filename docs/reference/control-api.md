@@ -1,8 +1,8 @@
 # Nexus HTTP 控制面与 `/metrics` 参考
 
-本文档为 Nexus 独立内核 HTTP/1.1 控制面（`/v1/*`、`/v1/ws`）、OpenMetrics 指标端点（`/metrics`）、可选 Shadowsocks 多用户管理接口（`/ssmapi/*`）与内置嵌入式 Web 控制台（`dashboard-root`）的权威协议参考。所有路由、字段名、JSON 类型与 HTTP 状态码均以 `src/control_api/` 当前源码为准。
+本文档为 Nexus 独立内核 HTTP/1.1 控制面核心 REST 接口（`/v1/*`）的权威协议参考，涵盖编译特性、鉴权与 CORS、资源限额、组件级健康检查（含 `endpoints`）、L3 端点与策略组管理、路由与 DNS 诊断、热重载及缓存控制。流式连接/日志、多路复用 WebSocket（`/v1/ws`）、OpenMetrics（`/metrics`）、`/ssmapi/*` 与嵌入式 Web 控制台（`dashboard-root`）见姊妹篇 [控制面流式观测、指标与扩展参考](control-api-streams.md)。
 
-> **相关参考**：[KDL 2.0 配置参考](../configuration/spec.md) · [CLI 参考](cli.md) · [本地 IPC (`NEXUS/1`) 参考](ipc.md) · [控制面架构与安全边界](../architecture/control-api.md)
+> **相关参考**：[控制面流式观测、指标与扩展参考](control-api-streams.md) · [KDL 2.0 配置参考](../configuration/spec.md) · [顶层 `endpoints` 参考](../configuration/endpoints.md) · [CLI 参考](cli.md) · [本地 IPC (`NEXUS/1`) 参考](ipc.md) · [控制面架构与安全边界](../architecture/control-api.md)
 
 ## 目录
 
@@ -10,14 +10,9 @@
 - [2. 鉴权、CORS、限额与错误格式](#2-鉴权cors限额与错误格式)
 - [3. 端点总览](#3-端点总览)
 - [4. 健康检查、状态与异步操作](#4-健康检查状态与异步操作)
-- [5. 模式、策略组与出站探活](#5-模式策略组与出站探活)
+- [5. 模式、策略组、L3 端点与出站探活](#5-模式策略组l3-端点与出站探活)
 - [6. 路由规则与实时 DNS 查询](#6-路由规则与实时-dns-查询)
-- [7. 活动连接与日志流](#7-活动连接与日志流)
-- [8. 热重载、缓存与网络事件](#8-热重载缓存与网络事件)
-- [9. 多路复用 WebSocket (`GET /v1/ws`)](#9-多路复用-websocket-get-v1ws)
-- [10. OpenMetrics 指标 (`GET /metrics`)](#10-openmetrics-指标-get-metrics)
-- [11. Shadowsocks 多用户管理 (`ssmapi`)](#11-shadowsocks-多用户管理-ssmapi)
-- [12. 内置与自定义 Web 控制台 (`dashboard-root`)](#12-内置与自定义-web-控制台-dashboard-root)
+- [7. 热重载、诊断、缓存与网络事件](#7-热重载诊断缓存与网络事件)
 
 ---
 
@@ -86,33 +81,27 @@ control socket="/run/nexus/control.sock" \
 
 ## 3. 端点总览
 
-| 方法与路径 | 说明 | 流式 / 异步 |
+| 方法与路径 | 说明 | 流式 / 详述位置 |
 | --- | --- | --- |
-| `GET /v1/health` | 组件级健康状态（`listeners` / `dns` / `tun`）与 `restart_required` 标志 | 同步 |
-| `GET /v1/status` | 进程实例、工作线程、监听器数、累计上下行字节与活动会话汇总 | 支持 `?stream=1` SSE |
-| `GET /v1/operations/{id}` | 查询异步操作（如 `reload`）状态、`control_generation` 与 `restart_reasons` | 同步 |
-| `GET /v1/mode` / `PUT /v1/mode` | 读取或切换全局路由模式（`rule` / `global` / `direct`）及全局出站 | 同步 |
-| `GET /v1/groups` / `GET /v1/outbounds` | 列出所有策略组及其成员状态、延迟与 `display_name`（二者为完全等价别名） | 同步 |
-| `PUT /v1/groups/{tag}` | 切换策略组选中成员，或恢复自动策略组优选（`{"auto":true}` / `{"member":"--auto"}`） | 同步 |
-| `POST /v1/groups/{tag}/probe` | 触发策略组全成员异步健康探测 | `202 Accepted` |
-| `POST /v1/outbounds/{tag}/probe` | 对单个具名出站发起实时探测并返回延迟与状态码 | 延迟等待返回 `200` |
-| `GET /v1/rules` | 按配置顺序返回当前生效路由规则摘要（含 `target_display_name`） | 同步 |
-| `GET /v1/dns/query` | 经由内核 DNS 引擎执行实时域名解析查询 | 延迟等待返回 `200` |
-| `GET /v1/connections` | 列出当前活动连接快照（含 `outbound_display_name`、进程路径与 UID） | 支持 `?stream=1` SSE |
-| `GET /v1/connections/{id}` | 查询单个活动连接详情 | 同步 |
-| `DELETE /v1/connections` | 关闭全部允许关闭的活动连接 | 同步 |
-| `DELETE /v1/connections/{id}` | 关闭指定 ID 的活动连接 | 同步 |
-| `GET /v1/logs` | 读取常驻内存环形日志缓冲（增量游标与多维过滤） | 支持 `?stream=1` SSE |
-| `POST /v1/log-level` | 动态调整全局或单模块日志级别 | 同步 |
-| `GET /v1/diagnostics` | 返回控制面鉴权统计、超时与活跃连接数诊断 | 同步 |
-| `GET /v1/events` | 按游标拉取控制面操作与选择变更审计事件 | 同步 |
-| `POST /v1/reload` | 触发既有主配置热重载；需重启边界变更时返回 `409 Conflict` 详细契约 | `200` / `202` / `409` |
-| `POST /v1/cache/fakeip/flush` | 清空运行中的 FakeIP 映射表 | 同步 |
-| `POST /v1/state/clear-cache` | 清理 `all` / `dns` / `rulesets` / `fakeip` 缓存 | 同步 |
-| `POST /v1/network-change` | 通知宿主网络环境切换 | 同步 |
-| `GET /v1/ws` | 多路复用 RFC 6455 WebSocket（`logs` / `connections` / `metrics`） | 双向长连接 |
-| `GET /metrics` | OpenMetrics 1.0.0 文本指标 | 同步 |
-| `/ssmapi/*`（可配置前缀） | 可选 Shadowsocks 2022 多用户与流量计量管理接口 | 同步 |
+| `GET /v1/health` | 组件级健康状态（`listeners` / `dns` / `tun` / `endpoints`）与 `restart_required` | 同步（[§4](#4-健康检查状态与异步操作)） |
+| `GET /v1/status` | 实例、工作线程、监听器、上下行总量、组件健康与活动会话汇总 | 支持 `?stream=1` SSE（[§4](#4-健康检查状态与异步操作)） |
+| `GET /v1/operations/{id}` | 查询异步操作（如 `reload`）状态、`control_generation` 与 `restart_reasons` | 同步（[§4](#4-健康检查状态与异步操作)） |
+| `GET /v1/mode` / `PUT /v1/mode` | 读取或切换全局路由模式（`rule` / `global` / `direct`）及全局出站 | 同步（[§5](#5-模式策略组l3-端点与出站探活)） |
+| `GET /v1/groups` / `GET /v1/outbounds` | 列出所有策略组及其成员状态、协议元数据、延迟与 `display_name`（等价别名） | 同步（[§5](#5-模式策略组l3-端点与出站探活)） |
+| `GET /v1/endpoints` | 列出所有顶层 L3 `endpoints` 的运行状态、类型、角色、系统 TUN 与地址摘要 | 同步（[§5](#5-模式策略组l3-端点与出站探活)） |
+| `PUT /v1/groups/{tag}` | 切换策略组选中成员，或恢复自动策略组优选（`{"auto":true}` / `{"member":"--auto"}`） | 同步（[§5](#5-模式策略组l3-端点与出站探活)） |
+| `POST /v1/groups/{tag}/probe` | 触发策略组全成员异步健康探测 | `202 Accepted`（[§5](#5-模式策略组l3-端点与出站探活)） |
+| `POST /v1/outbounds/{tag}/probe` | 对单个具名出站发起实时探测并返回延迟与状态码 | 等待返回 `200`（[§5](#5-模式策略组l3-端点与出站探活)） |
+| `GET /v1/rules` | 按配置顺序返回当前生效路由规则摘要（含 `target_display_name`） | 同步（[§6](#6-路由规则与实时-dns-查询)） |
+| `GET /v1/dns/query` | 经由内核 DNS 引擎执行实时域名解析查询 | 等待返回 `200`（[§6](#6-路由规则与实时-dns-查询)） |
+| `POST /v1/reload` | 触发既有主配置热重载；需重启边界变更时返回 `409 Conflict` 契约 | `200`/`202`/`409`（[§7](#7-热重载诊断缓存与网络事件)） |
+| `GET /v1/diagnostics` / `GET /v1/events` | 控制面鉴权/超时诊断统计与操作/选择变更审计事件游标拉取 | 同步（[§7](#7-热重载诊断缓存与网络事件)） |
+| `POST /v1/cache/fakeip/flush` / `POST /v1/state/clear-cache` / `POST /v1/network-change` | 清空 FakeIP 映射、清理持久/内存缓存与通知宿主网络切换 | 同步（[§7](#7-热重载诊断缓存与网络事件)） |
+| `GET`/`DELETE /v1/connections[/{id}]` | 活动连接快照、单条详情与关闭控制 | 支持 `?stream=1` SSE（[扩展参考 §1](control-api-streams.md#1-活动连接与连接流-v1connections)） |
+| `GET /v1/logs` / `POST /v1/log-level` | 常驻环形日志查询、实时日志流与动态日志级别调整 | 支持 `?stream=1` SSE（[扩展参考 §2](control-api-streams.md#2-环形日志流与动态日志级别-v1logsv1log-level)） |
+| `GET /v1/ws` | 多路复用 RFC 6455 WebSocket（`logs` / `connections` / `metrics`） | 双向长连接（[扩展参考 §3](control-api-streams.md#3-多路复用-websocket-get-v1ws)） |
+| `GET /metrics` | OpenMetrics 1.0.0 低基数文本指标 | 同步（[扩展参考 §4](control-api-streams.md#4-openmetrics-指标-get-metrics)） |
+| `/ssmapi/*` / `dashboard-root` | 可选 Shadowsocks 2022 多用户管理与显式启用的 Web 控制台 | 同步（[扩展参考 §5–§6](control-api-streams.md#5-shadowsocks-多用户管理-ssmapi)） |
 
 ---
 
@@ -120,7 +109,7 @@ control socket="/run/nexus/control.sock" \
 
 ### `GET /v1/health`
 
-返回组件级健康探针结果。当 `listeners`、`dns`、`tun` 三个组件的 `healthy` 全为 `true` 时返回 **`200 OK`**（`status: "ok"`）；任一组件异常时返回 **`503 Service Unavailable`**（`status: "degraded"`）。
+返回组件级健康探针结果。`components` 包含 `listeners`、`dns`、`tun` 与 `endpoints` 四个组件对象（当所有已启用组件的 `healthy` 全为 `true` 时返回 **`200 OK`**，`status: "ok"`；任一组件异常时返回 **`503 Service Unavailable`**，`status: "degraded"`）。若实例配置了顶层 `endpoints`，可同时返回摘要数组 `endpoints[]`（结构同 [`GET /v1/endpoints`](#get-v1endpoints)）。
 
 ```json
 {
@@ -131,12 +120,13 @@ control socket="/run/nexus/control.sock" \
   "components": {
     "listeners": {"state": "running", "healthy": true, "count": 2},
     "dns": {"state": "running", "healthy": true, "count": 1},
-    "tun": {"state": "disabled", "healthy": true, "count": 0}
+    "tun": {"state": "disabled", "healthy": true, "count": 0},
+    "endpoints": {"state": "running", "healthy": true, "count": 2}
   }
 }
 ```
 
-组件对象字段：`state`（字符串）、`healthy`（布尔）、`count`（整数）、可选 `detail`（非空时出现）。
+组件对象字段：`state`（`"running"` / `"disabled"` / `"degraded"` 等字符串）、`healthy`（布尔）、`count`（整数，如已加载的顶层端点数量）、可选 `detail`（非空时出现）。未声明任何顶层 `endpoints` 时，`components.endpoints` 报告 `{"state": "disabled", "healthy": true, "count": 0}`。
 
 ### `GET /v1/status`
 
@@ -157,7 +147,8 @@ control socket="/run/nexus/control.sock" \
   "components": {
     "listeners": {"state": "running", "healthy": true, "count": 2},
     "dns": {"state": "running", "healthy": true, "count": 1},
-    "tun": {"state": "disabled", "healthy": true, "count": 0}
+    "tun": {"state": "disabled", "healthy": true, "count": 0},
+    "endpoints": {"state": "running", "healthy": true, "count": 2}
   }
 }
 ```
@@ -179,32 +170,20 @@ control socket="/run/nexus/control.sock" \
 }
 ```
 
-- `state` 取值：`pending`、`succeeded`、`failed`、`restart_required`。
-- 若操作失败，附带 `"reason": "..."`。
+- `state` 取值：`pending`、`succeeded`、`failed`、`restart_required`；失败时附带 `"reason": "..."`。
 - 错误码：`400 invalid-id`、`404 unknown-operation`。
 
 ---
 
-## 5. 模式、策略组与出站探活
+## 5. 模式、策略组、L3 端点与出站探活
 
 ### `GET /v1/mode` 与 `PUT /v1/mode`
 
 读取或切换运行期全局路由模式。
 
-- **GET 响应（`200 OK`）**：
-
-```json
-{
-  "mode": "rule",
-  "outbound": "proxy-auto",
-  "outbound_display_name": "自动优选"
-}
-```
-
-> `outbound_display_name` 仅在对应出站/策略组配置了 `display-name` 时输出。
-
+- **GET 响应（`200 OK`）**：`{"mode": "rule", "outbound": "proxy-auto", "outbound_display_name": "自动优选"}`（`outbound_display_name` 仅配置了 `display-name` 时输出）。
 - **PUT 请求体**：`{"mode": "rule" | "global" | "direct", "outbound": "<可选出站标签>"}`
-- **状态码**：`200 OK`（返回更新后的模式对象）、`400 invalid-body` / `invalid-mode`、`404 unknown-outbound`、`409 Conflict`。
+- **状态码**：`200 OK`、`400 invalid-body` / `invalid-mode`、`404 unknown-outbound`、`409 Conflict`。
 
 ```sh
 curl -sS -X PUT http://127.0.0.1:9090/v1/mode \
@@ -215,7 +194,7 @@ curl -sS -X PUT http://127.0.0.1:9090/v1/mode \
 
 ### `GET /v1/groups` 与 `GET /v1/outbounds`
 
-两者为完全等价的路由别名，返回所有策略组、当前选中项、手动覆盖状态、每个成员的健康度与探活延迟，**绝不返回任何节点密钥、UUID 或密码**。
+两者为完全等价的路由别名，返回所有策略组、当前选中项、手动覆盖状态、每个成员的健康度、协议元数据与探活延迟，**绝不返回任何节点密钥、UUID 或密码**。
 
 ```json
 {
@@ -231,16 +210,20 @@ curl -sS -X PUT http://127.0.0.1:9090/v1/mode \
         {
           "name": "hk-01",
           "state": "up",
+          "protocol": "vless",
+          "kind": "outbound",
           "display_name": "香港 01 · BGP",
           "latency_ms": 28,
           "ewma_ms": 31,
           "last_status": 204
         },
         {
-          "name": "hk-02",
-          "state": "down",
-          "display_name": "香港 02 · 备用",
-          "breaker_open": true
+          "name": "wg-office",
+          "state": "up",
+          "protocol": "wireguard",
+          "kind": "endpoint",
+          "system": false,
+          "display_name": "办公 WireGuard"
         }
       ]
     }
@@ -248,7 +231,38 @@ curl -sS -X PUT http://127.0.0.1:9090/v1/mode \
 }
 ```
 
-可选字段仅在有值时出现：`display_name`、`selected_display_name`、成员 `display_name`、`latency_ms`、`ewma_ms`、`last_status`、`breaker_open`（仅熔断器打开时输出 `true`）。
+成员可选字段仅在有值时出现：`display_name`、`protocol` / `type`（如 `vless`、`snell`、`wireguard`、`openvpn-client` 等）、`kind`（`"outbound"` 或 `"endpoint"`）、`version`（如 Snell `4`/`6`）、`system` / `interface_name`（L3 端点）、`latency_ms`、`ewma_ms`、`last_status`、`breaker_open`（仅熔断打开时输出 `true`）；顶层还可按需附带 `endpoints[]` 摘要数组。
+
+### `GET /v1/endpoints`
+
+返回主配置顶层 `endpoints {}` 中声明的全部 7 类 L3 端点（`wireguard`、`tailscale`、`openvpn-client`、`openvpn-server`、`openconnect`、`masque-client`、`masque-server`）的运行期状态摘要，**绝不输出私钥、预共享密钥、证书私钥或口令**。
+
+```json
+{
+  "endpoints": [
+    {
+      "name": "wg-office",
+      "display_name": "办公 WireGuard",
+      "type": "wireguard",
+      "state": "running",
+      "role": "client",
+      "system": false,
+      "peers": 1,
+      "addresses": ["10.42.0.2/32", "fd42::2/128"]
+    },
+    {
+      "name": "corp-vpn",
+      "type": "openvpn-client",
+      "state": "running",
+      "role": "client",
+      "system": true,
+      "interface_name": "ovpn0"
+    }
+  ]
+}
+```
+
+端点对象字段：`name`（标签）、`type`（端点类型）、`state`（`"running"` / `"idle"` / `"degraded"` / `"stopped"` 等），以及可选 `display_name`、`role`（`"client"` / `"server"`）、`system`（是否启用系统态 TUN）、`interface_name`、`latency_ms`、`peers`、`addresses`（本地分配 CIDR 列表）、`detail`（异常或诊断说明）。未声明任何端点时返回 `{"endpoints": []}`。
 
 ### `PUT /v1/groups/{tag}`
 
@@ -256,18 +270,8 @@ curl -sS -X PUT http://127.0.0.1:9090/v1/mode \
 
 - 手动指定成员：`{"member": "hk-02"}`
 - 清除自动组手动覆盖、恢复自动优选：`{"auto": true}` 或 `{"member": "--auto"}`（不可同时传 `"auto": true` 与非 `"--auto"` 的 `"member"`）
-
-**响应（`200 OK`）**：
-
-```json
-{
-  "group": "proxy-auto",
-  "selected": "hk-02",
-  "result": "selected=hk-02 control-generation=9\n"
-}
-```
-
-错误码：`400 invalid-group` / `invalid-body`、`404 unknown-group`、`409 Conflict`（例如成员不存在或状态持久化异常）。
+- **响应（`200 OK`）**：`{"group": "proxy-auto", "selected": "hk-02", "result": "selected=hk-02 control-generation=9\n"}`
+- 错误码：`400 invalid-group` / `invalid-body`、`404 unknown-group`、`409 Conflict`。
 
 ### `POST /v1/groups/{tag}/probe`
 
@@ -278,18 +282,9 @@ curl -sS -X PUT http://127.0.0.1:9090/v1/mode \
 
 ### `POST /v1/outbounds/{tag}/probe`
 
-对单个具名出站发起实时连通性与延迟探活。请求体为空或可选 JSON 对象：
+对单个具名出站发起实时连通性与延迟探活。请求体为空或可选 JSON 对象 `{"url": "https://www.gstatic.com/generate_204", "timeout_ms": 5000, "mode": "http"}`（`mode` 可选 `"http"` 默认或 `"h2-ping"`）。
 
-```json
-{
-  "url": "https://www.gstatic.com/generate_204",
-  "timeout_ms": 5000,
-  "mode": "http"
-}
-```
-
-- `mode` 可选 `"http"`（默认）或 `"h2-ping"`。
-- 服务器异步执行探活并在同一 HTTP 连接上轮询等待完成后返回 **`200 OK`**（含 `outbound`、`resolved_outbound`、`state` (`"up"`/`"down"`)、`latency_ms`（数值或 `null`）、可选 `status_code`、`url`）。
+- 服务器异步执行探活并在同一连接上等待完成后返回 **`200 OK`**（含 `outbound`、`resolved_outbound`、`state` (`"up"`/`"down"`)、`latency_ms`（数值或 `null`）、可选 `status_code`、`url`）。
 - 错误码：`400`（参数非法）、`404`（出站不存在）、`409`（探测不可用）、`429`（探测队列已满）。
 
 ---
@@ -298,7 +293,7 @@ curl -sS -X PUT http://127.0.0.1:9090/v1/mode \
 
 ### `GET /v1/rules`
 
-按主配置中的实际求值顺序返回已加载路由规则的公开摘要。
+按主配置中的实际求值顺序返回已加载路由规则的公开摘要：
 
 ```json
 {
@@ -343,105 +338,14 @@ curl -sS -X PUT http://127.0.0.1:9090/v1/mode \
 
 ---
 
-## 7. 活动连接与日志流
-
-### `GET /v1/connections` 与 `GET /v1/connections/{id}`
-
-返回当前活动连接列表（最多 1024 条）或指定数字 ID 的单条连接详情。支持 `GET /v1/connections?stream=1&interval_ms=1000` SSE 实时流（`event: connections`）。
-
-单条连接对象结构：
-
-```json
-{
-  "id": "42",
-  "listener": 0,
-  "protocol": "tcp",
-  "path": "vless",
-  "destination_port": 443,
-  "upload_bytes": "2048",
-  "download_bytes": "65536",
-  "duration_ms": 4820,
-  "can_close": true,
-  "inbound": "mixed-in",
-  "source": "127.0.0.1:51432",
-  "target": "api.example.com:443",
-  "outbound": "hk-01",
-  "outbound_display_name": "香港 01 · BGP",
-  "route_mode": "rule",
-  "route_rule": "2",
-  "process_path": "/usr/bin/curl",
-  "source_uid": 1000
-}
-```
-
-> `id`、`upload_bytes`、`download_bytes` 均为字符串。`inbound`、`source`、`target`、`outbound`、`outbound_display_name`、`route_mode`、`route_rule`、`process_path`、`source_uid` 仅在对应连接上下文具备该信息时出现。
-
-### `DELETE /v1/connections` 与 `DELETE /v1/connections/{id}`
-
-- `DELETE /v1/connections`：关闭所有标记 `can_close: true` 的活动连接，返回 `{"closed": 12}`。
-- `DELETE /v1/connections/{id}`：关闭单个连接，返回 `{"id": "42", "closed": true}`；错误码 `400 invalid-id`、`404 unknown-connection`、`409 Conflict`。
-
-### `GET /v1/logs`
-
-读取常驻内存环形日志缓冲（`log { ring-capacity ... }`）。
-
-- **查询参数**（均可省略）：
-  - `since=<seq>`：仅返回序号大于 `since` 的增量条目。
-  - `level=<trace|debug|info|warn|error|fatal|off>`：最低日志级别过滤。
-  - `domain=<core|net|tls|quic|dns|route|tun|proxy|control|state>`：模块域过滤。
-  - `search=<substr>`：消息子串过滤。
-  - `limit=<1..2048>`：单次返回最大条数。
-  - `stream=1`（或 `stream=true`）：切换为 SSE 实时流，逐条推送 `event: log\ndata: <单条 entry JSON>\n\n` 并自动推进服务端游标。
-
-**快照响应（`200 OK`）**：
-
-```json
-{
-  "latest_seq": 108,
-  "evicted": 0,
-  "entries": [
-    {
-      "seq": 108,
-      "timestamp_ns": 1796102400123456789,
-      "level": "info",
-      "domain": "route",
-      "event": 0,
-      "session": 42,
-      "message": "route decision outbound=hk-01"
-    }
-  ]
-}
-```
-
-### `POST /v1/log-level`
-
-在线动态调整全局或单模块日志级别（重启前有效）。
-
-- **请求体**：`{"domain": "global", "level": "debug"}`（`domain` 省略时默认为 `"global"`；单域可选 `core` / `net` / `tls` / `quic` / `dns` / `route` / `tun` / `proxy` / `control` / `state`）。
-- **响应（`200 OK`）**：`{"domain": "global", "level": "debug"}`。
-
----
-
-## 8. 热重载、缓存与网络事件
+## 7. 热重载、诊断、缓存与网络事件
 
 ### `POST /v1/reload`
 
 重新加载启动时指定的主配置文件或配置目录（**不接收**请求体中的任意路径或远程 URL，防止路径注入）。
 
-- **异步排队（`202 Accepted`）或立即完成（`200 OK`）**：
-
-```json
-{
-  "state": "pending",
-  "operation_id": 4,
-  "restart_required": false,
-  "restart_reasons": [],
-  "detail": "id=4 state=pending\n"
-}
-```
-
-- **触及不可热重载边界（`409 Conflict`）**：
-  当新配置改动了需要重启进程的字段（如 `workers`、`control`、`state`、`tun` 设备参数等，完整矩阵见 [KDL 2.0 配置参考 §13](../configuration/spec.md#13-热重载与重启边界矩阵)），内核保留旧运行时不受影响，并返回明确的结构化契约（同时在 `/v1/health` 与 `/v1/status` 中反映 `restart_required: true`）：
+- **异步排队（`202 Accepted`）或立即完成（`200 OK`）**：`{"state": "pending", "operation_id": 4, "restart_required": false, "restart_reasons": [], "detail": "id=4 state=pending\n"}`。
+- **触及不可热重载边界（`409 Conflict`）**：当新配置改动了需要重启进程的字段（如 `workers`、`control`、`state`、`tun` 设备参数或系统态 `endpoints`，完整矩阵见 [KDL 2.0 配置参考 §13](../configuration/spec.md#13-热重载与重启边界矩阵)），内核保留旧运行时不受影响，并返回明确结构化契约（同时在 `/v1/health` 与 `/v1/status` 中反映 `restart_required: true`）：
 
 ```json
 {
@@ -453,132 +357,27 @@ curl -sS -X PUT http://127.0.0.1:9090/v1/mode \
 }
 ```
 
-> 若当前运行模式完全不支持热重载，则返回 `409 Conflict`：`{"error":{"code":"reload-unavailable","message":"reload-unavailable"},"restart_required":true,"restart_reasons":["listeners"]}`；若已有重载任务在途，则返回 `409 Conflict`（`error.code = "reload-busy"`）。
+> 若当前运行模式不支持热重载，返回 `409 Conflict`（`error.code = "reload-unavailable"`，`restart_required: true`）；已有重载在途时返回 `409 Conflict`（`error.code = "reload-busy"`）。
 
 ### `GET /v1/diagnostics` 与 `GET /v1/events`
 
-- `GET /v1/diagnostics` 返回：
-  ```json
-  {
-    "instance": "9f3a2c1e8b4d7012",
-    "control_generation": "8",
-    "authorized_requests": 124,
-    "unauthorized_requests": 0,
-    "expired_requests": 0,
-    "reply_failed": 0,
-    "listeners": 2,
-    "active_connections": 14
-  }
-  ```
+- `GET /v1/diagnostics` 返回控制面计数器：`instance`、`control_generation`、`authorized_requests`、`unauthorized_requests`、`expired_requests`、`reply_failed`、`listeners`、`active_connections`。
 - `GET /v1/events?cursor=0` 返回最近 128 条操作与策略组选择事件（单次最多 32 条）：
-  ```json
-  {
-    "instance": "9f3a2c1e8b4d7012",
-    "next": 6,
-    "latest": 6,
-    "gap": false,
-    "events": [
-      {"id": 5, "event": "reload-succeeded", "control_generation": 8, "operation": 4}
-    ]
-  }
-  ```
 
-### `POST /v1/cache/fakeip/flush`
-
-立即清空运行中的 FakeIP 映射表。响应（`200 OK`）：`{"flushed": 42, "fakeip": true}`；未启用 FakeIP 时返回 `409 Conflict`（`fakeip-unavailable`）。
-
-### `POST /v1/state/clear-cache`
-
-清理运行中与持久化缓存。可通过查询参数 `?scope=<target>` 或请求体 `{"target": "<target>"}` 指定范围（`scope` 优先于请求体；均省略时默认 `"all"`）。
-
-- 允许值：`all`、`dns`、`rulesets`、`fakeip`。
-- 响应（`200 OK`）：`{"target": "dns", "cleared": true, "detail": "..."}`。
-
-### `POST /v1/network-change`
-
-通知内核宿主网络接口或默认路由发生变化，触发底层探活与网络状态刷新。请求体可选 `{"generation": "<string>"}`；响应（`200 OK`）：`{"accepted": true, "detail": "..."}`。
-
----
-
-## 9. 多路复用 WebSocket (`GET /v1/ws`)
-
-单 TCP 连接多路复用日志、连接与实时状态流，供桌面端、移动端与 Web 控制台使用，与 SSE 端点完全共存。
-
-### 握手与安全校验
-
-1. 标准 RFC 6455 Upgrade：`GET /v1/ws`，携带 `Upgrade: websocket`、`Connection: Upgrade`、`Sec-WebSocket-Version: 13` 与 16 字节 Base64 `Sec-WebSocket-Key`。
-2. **禁止 URL 令牌**：包含 `?token=` 或 `?secret=` 一律返回 `400 Bad Request`。
-3. **CSWSH `Origin` 防护**：仅允许无 `Origin`（原生客户端）、回环来源（`http(s)://127.0.0.1*` / `localhost` / `[::1]`）或已显式配置在 `cors-allow-origin` 中的来源；其他浏览器来源返回 `403 Forbidden`。
-4. **双路径鉴权**：
-   - **原生客户端**：在 HTTP Upgrade 请求头携带 `Authorization: Bearer <token>`；令牌错误在升级前直接返回 `401 Unauthorized`。
-   - **浏览器客户端**：若服务端启用 Bearer 鉴权且升级请求未携带 `Authorization` 头，完成 `101 Switching Protocols` 后进入 `pending_auth` 状态（**5 秒超时**）；客户端首条文本帧**必须**为 `{"type":"auth","token":"<token>"}`。校验失败、超时或收到非 `auth` 帧将发送 Close `4401` 并断开。
-
-### 帧限制与心跳
-
-- 客户端上行帧必须设置 `MASK = 1`（RFC 6455 §5.1）。
-- 单帧最大入站载荷：**`64 KiB`**（超限返回 Close `1009`）；下行发送缓冲区上限：**`512 KiB`**。
-- 服务端每 `20s` 发送 WebSocket Ping，空闲超时 `60s`。
-
-### JSON 消息协议
-
-| 方向 | 帧内容 | 说明 |
-| --- | --- | --- |
-| Client → Server | `{"type":"auth","token":"<token>"}` | 浏览器首帧鉴权（仅 `pending_auth` 阶段） |
-| Client → Server | `{"type":"subscribe","channels":["logs","connections","metrics"],"since":0,"interval_ms":1000}` | 订阅一个或多个频道，可指定日志起始游标 `since` 与推送间隔 `interval_ms` |
-| Client → Server | `{"type":"unsubscribe","channels":["logs"]}` | 动态退订指定频道 |
-| Client → Server | `{"type":"ping"}` | 应用层心跳 |
-| Server → Client | `{"type":"auth_ok"}` | 首帧鉴权通过 |
-| Server → Client | `{"type":"subscribed","channels":["logs","metrics"]}` | 确认当前生效的订阅频道列表 |
-| Server → Client | `{"type":"pong"}` | 应用层心跳回复 |
-| Server → Client | `{"type":"log","data":{...}}` | 单条增量日志对象（结构同 `GET /v1/logs` 中 `entries[]` 元素） |
-| Server → Client | `{"type":"connections","data":{"connections":[...]}}` | 活动连接快照（结构同 `GET /v1/connections`） |
-| Server → Client | `{"type":"metrics","data":{...}}` | 运行状态与流量指标快照（结构同 `GET /v1/status`） |
-| Server → Client | `{"type":"error","code":"...","message":"..."}` | 结构化错误回报 |
-
----
-
-## 10. OpenMetrics 指标 (`GET /metrics`)
-
-同时启用 `metrics-openmetrics` 编译特性与 `control metrics=#true` 后暴露，返回 `Content-Type: application/openmetrics-text; version=1.0.0; charset=utf-8`，遵循低基数原则（绝不使用域名、客户端 IP 或会话 ID 作为标签）。
-
-| 指标名称 | 类型 | 标签 | 说明 |
-| --- | --- | --- | --- |
-| `nexus_control_generation` | `gauge` | 无 | 当前控制面配置/选择发布代次 |
-| `nexus_active_sessions` | `gauge` | `listener`, `port` | 各监听器当前活动会话数 |
-| `nexus_traffic_upload_bytes_total` | `counter` | `listener`, `port` | 各监听器累计上行有效载荷字节数 |
-| `nexus_traffic_download_bytes_total` | `counter` | `listener`, `port` | 各监听器累计下行有效载荷字节数 |
-| `nexus_outbound_group_members_up` | `gauge` | `group` | 各策略组当前状态为 `up` 的成员数量 |
-| `nexus_outbound_group_override` | `gauge` | `group` | 各策略组是否处于手动覆盖状态（`1` 或 `0`） |
-| `nexus_control_requests_total` | `counter` | `result` | 控制面请求计数（`result` 取 `authorized` / `unauthorized` / `expired`） |
-
-```sh
-curl -sS http://127.0.0.1:9090/metrics \
-  -H "Authorization: Bearer $(cat /etc/nexus/control.token)"
+```json
+{
+  "instance": "9f3a2c1e8b4d7012",
+  "next": 6,
+  "latest": 6,
+  "gap": false,
+  "events": [
+    {"id": 5, "event": "reload-succeeded", "control_generation": 8, "operation": 4}
+  ]
+}
 ```
 
----
+### `POST /v1/cache/fakeip/flush`、`POST /v1/state/clear-cache` 与 `POST /v1/network-change`
 
-## 11. Shadowsocks 多用户管理 (`ssmapi`)
-
-当二进制启用 `ssmapi` 特性且配置 `services { ssmapi enabled=#true prefix="/ssmapi" }` 时，HTTP 控制面会在指定前缀下挂载 SS-2022 多用户管理接口（与 `/v1/*` 共享同一 Bearer 鉴权与 CORS 策略）。
-
-| 方法与路径（以默认前缀 `/ssmapi` 为例） | 说明 |
-| --- | --- |
-| `GET /ssmapi/stats` | 返回聚合统计：`userCount`、`uplinkBytes`、`downlinkBytes`、`uplinkPackets`、`downlinkPackets`、`tcpSessions`、`udpSessions`。 |
-| `GET /ssmapi/users` | 返回 `{"users":[...]}` 用户列表与各自计量（**绝不回显 `uPSK`**）。 |
-| `POST /ssmapi/users` | 创建或更新用户；请求体 `{"username":"alice","uPSK":"<base64>","enabled":true,"byteQuota":0}`；成功返回 `201 Created`。 |
-| `GET /ssmapi/users/{username}` | 查询单个用户状态与计量（`200` / `404`）。 |
-| `PUT /ssmapi/users/{username}` | 更新指定用户的 `uPSK`、`enabled` 或 `byteQuota`（`200` / `400`）。 |
-| `DELETE /ssmapi/users/{username}` | 删除用户并清零内存中的密钥（`204 No Content` / `404`）。 |
-
----
-
-## 12. 内置与自定义 Web 控制台 (`dashboard-root`)
-
-Web 控制台为**显式启用**机制。仅当配置了 `dashboard-root` 时，不属于 `/v1/*`、`/metrics` 或已启用 `ssmapi` 前缀的请求才会交由只读静态控制台处理器分发：
-
-- **默认关闭（省略 `dashboard-root`）**：仅配置 `http-listen` 而省略 `dashboard-root` 时，HTTP 控制面仅暴露 `/v1/*`（以及已启用的 `/metrics`、`/ssmapi/*`），**不会**隐式托管内置 Web 控制台；对 `/` 等非 API 路径返回常规 `404 Not Found` JSON（若启用了 `bearer-token-file` 且未携带有效令牌，先返回 `401 Unauthorized`）。
-- **内置嵌入式模式（`dashboard-root="embedded"`）**：显式设置 `dashboard-root="embedded"` 时，直接托管通过 C++26 `#embed` 编译进核心二进制的预压缩 gzip 静态资源（零运行时外部依赖）。若当前二进制未启用 `control-http` 特性（例如仅含 `control-http-json` 的精简客户端构建），启动阶段将 fail-closed 报错拒绝。
-- **自定义目录模式（`dashboard-root="/abs/path"`）**：将 `dashboard-root` 设为绝对目录路径时，从该目录托管静态资源；启动时校验可读性并禁止路径穿越、符号链接逃逸与点文件访问（未启用 `control-http` 特性时同样 fail-closed 拒绝）。
-- **只读与安全头**：仅允许 `GET` / `HEAD`（其余方法返回 `405 Method Not Allowed` + `Allow: GET, HEAD`）；无扩展名 SPA 路由回退至 `/index.html`。统一附带严格 `Content-Security-Policy`（`default-src 'self'; connect-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 `Referrer-Policy: no-referrer`。
-- **压缩协商**：内置资源以 `Content-Encoding: gzip` 与 `Vary: Accept-Encoding` 返回；若客户端显式拒绝 gzip（例如 `Accept-Encoding: identity` 或 `gzip;q=0`），服务端返回 `406 Not Acceptable`。
+- `POST /v1/cache/fakeip/flush`：立即清空运行中的 FakeIP 映射表。响应（`200 OK`）：`{"flushed": 42, "fakeip": true}`；未启用 FakeIP 时返回 `409 Conflict`（`fakeip-unavailable`）。
+- `POST /v1/state/clear-cache`：清理运行中与持久化缓存。通过查询参数 `?scope=<target>` 或请求体 `{"target": "<target>"}` 指定范围（`scope` 优先；省略默认 `"all"`；允许值：`all`、`dns`、`rulesets`、`fakeip`）。响应（`200 OK`）：`{"target": "dns", "cleared": true, "detail": "..."}`。
+- `POST /v1/network-change`：通知内核宿主网络接口或默认路由变化，触发探活与网络状态刷新。请求体可选 `{"generation": "<string>"}`；响应（`200 OK`）：`{"accepted": true, "detail": "..."}`。

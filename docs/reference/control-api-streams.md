@@ -1,0 +1,182 @@
+# Nexus 控制面流式观测、指标与扩展参考
+
+本文档承接 [HTTP 控制面（核心 REST API）参考](control-api.md)，完整规范活动连接管理与 SSE 连接流（`/v1/connections`）、环形日志流与动态日志级别（`/v1/logs`、`/v1/log-level`）、多路复用 RFC 6455 WebSocket（`/v1/ws`）、OpenMetrics 1.0.0 指标端点（`/metrics`）、可选 Shadowsocks 多用户管理接口（`/ssmapi/*`）以及内置/自定义 Web 控制台（`dashboard-root`）。所有路由、鉴权、CORS 与资源限额均遵循 [HTTP 控制面参考 §1–§2](control-api.md#2-鉴权cors限额与错误格式)。
+
+> **相关参考**：[HTTP 控制面（核心 REST API）参考](control-api.md) · [KDL 2.0 配置参考](../configuration/spec.md) · [CLI 参考](cli.md) · [本地 IPC (`NEXUS/1`) 参考](ipc.md) · [控制面架构与安全边界](../architecture/control-api.md)
+
+## 目录
+
+- [1. 活动连接与连接流 (`/v1/connections`)](#1-活动连接与连接流-v1connections)
+- [2. 环形日志流与动态日志级别 (`/v1/logs`、`/v1/log-level`)](#2-环形日志流与动态日志级别-v1logsv1log-level)
+- [3. 多路复用 WebSocket (`GET /v1/ws`)](#3-多路复用-websocket-get-v1ws)
+- [4. OpenMetrics 指标 (`GET /metrics`)](#4-openmetrics-指标-get-metrics)
+- [5. Shadowsocks 多用户管理 (`ssmapi`)](#5-shadowsocks-多用户管理-ssmapi)
+- [6. 内置与自定义 Web 控制台 (`dashboard-root`)](#6-内置与自定义-web-控制台-dashboard-root)
+
+---
+
+## 1. 活动连接与连接流 (`/v1/connections`)
+
+### `GET /v1/connections` 与 `GET /v1/connections/{id}`
+
+返回当前活动连接列表（最多 1024 条）或指定数字 ID 的单条连接详情。支持 `GET /v1/connections?stream=1&interval_ms=1000` SSE 实时流（`event: connections`）。
+
+单条连接对象结构：
+
+```json
+{
+  "id": "42",
+  "listener": 0,
+  "protocol": "tcp",
+  "path": "vless",
+  "destination_port": 443,
+  "upload_bytes": "2048",
+  "download_bytes": "65536",
+  "duration_ms": 4820,
+  "can_close": true,
+  "inbound": "mixed-in",
+  "source": "127.0.0.1:51432",
+  "target": "api.example.com:443",
+  "outbound": "hk-01",
+  "outbound_display_name": "香港 01 · BGP",
+  "route_mode": "rule",
+  "route_rule": "2",
+  "process_path": "/usr/bin/curl",
+  "source_uid": 1000
+}
+```
+
+> `id`、`upload_bytes`、`download_bytes` 均为字符串。`inbound`、`source`、`target`、`outbound`、`outbound_display_name`、`route_mode`、`route_rule`、`process_path`、`source_uid` 仅在对应连接上下文具备该信息时出现。
+
+### `DELETE /v1/connections` 与 `DELETE /v1/connections/{id}`
+
+- `DELETE /v1/connections`：关闭所有标记 `can_close: true` 的活动连接，返回 `{"closed": 12}`。
+- `DELETE /v1/connections/{id}`：关闭单个连接，返回 `{"id": "42", "closed": true}`；错误码 `400 invalid-id`、`404 unknown-connection`、`409 Conflict`。
+
+---
+
+## 2. 环形日志流与动态日志级别 (`/v1/logs`、`/v1/log-level`)
+
+### `GET /v1/logs`
+
+读取常驻内存环形日志缓冲（`log { ring-capacity ... }`）。
+
+- **查询参数**（均可省略）：
+  - `since=<seq>`：仅返回序号大于 `since` 的增量条目。
+  - `level=<trace|debug|info|warn|error|fatal|off>`：最低日志级别过滤。
+  - `domain=<core|net|tls|quic|dns|route|tun|proxy|control|state>`：模块域过滤。
+  - `search=<substr>`：消息子串过滤。
+  - `limit=<1..2048>`：单次返回最大条数。
+  - `stream=1`（或 `stream=true`）：切换为 SSE 实时流，逐条推送 `event: log\ndata: <单条 entry JSON>\n\n` 并自动推进服务端游标。
+
+**快照响应（`200 OK`）**：
+
+```json
+{
+  "latest_seq": 108,
+  "evicted": 0,
+  "entries": [
+    {
+      "seq": 108,
+      "timestamp_ns": 1796102400123456789,
+      "level": "info",
+      "domain": "route",
+      "event": 0,
+      "session": 42,
+      "message": "route decision outbound=hk-01"
+    }
+  ]
+}
+```
+
+### `POST /v1/log-level`
+
+在线动态调整全局或单模块日志级别（重启前有效）。
+
+- **请求体**：`{"domain": "global", "level": "debug"}`（`domain` 省略时默认为 `"global"`；单域可选 `core` / `net` / `tls` / `quic` / `dns` / `route` / `tun` / `proxy` / `control` / `state`）。
+- **响应（`200 OK`）**：`{"domain": "global", "level": "debug"}`。
+
+---
+
+## 3. 多路复用 WebSocket (`GET /v1/ws`)
+
+单 TCP 连接多路复用日志、连接与实时状态流，供桌面端、移动端与 Web 控制台使用，与 SSE 端点完全共存。
+
+### 握手与安全校验
+
+1. 标准 RFC 6455 Upgrade：`GET /v1/ws`，携带 `Upgrade: websocket`、`Connection: Upgrade`、`Sec-WebSocket-Version: 13` 与 16 字节 Base64 `Sec-WebSocket-Key`。
+2. **禁止 URL 令牌**：包含 `?token=` 或 `?secret=` 一律返回 `400 Bad Request`。
+3. **CSWSH `Origin` 防护**：仅允许无 `Origin`（原生客户端）、回环来源（`http(s)://127.0.0.1*` / `localhost` / `[::1]`）或已显式配置在 `cors-allow-origin` 中的来源；其他浏览器来源返回 `403 Forbidden`。
+4. **双路径鉴权**：
+   - **原生客户端**：在 HTTP Upgrade 请求头携带 `Authorization: Bearer <token>`；令牌错误在升级前直接返回 `401 Unauthorized`。
+   - **浏览器客户端**：若服务端启用 Bearer 鉴权且升级请求未携带 `Authorization` 头，完成 `101 Switching Protocols` 后进入 `pending_auth` 状态（**5 秒超时**）；客户端首条文本帧**必须**为 `{"type":"auth","token":"<token>"}`。校验失败、超时或收到非 `auth` 帧将发送 Close `4401` 并断开。
+
+### 帧限制与心跳
+
+- 客户端上行帧必须设置 `MASK = 1`（RFC 6455 §5.1）。
+- 单帧最大入站载荷：**`64 KiB`**（超限返回 Close `1009`）；下行发送缓冲区上限：**`512 KiB`**。
+- 服务端每 `20s` 发送 WebSocket Ping，空闲超时 `60s`。
+
+### JSON 消息协议
+
+| 方向 | 帧内容 | 说明 |
+| --- | --- | --- |
+| Client → Server | `{"type":"auth","token":"<token>"}` | 浏览器首帧鉴权（仅 `pending_auth` 阶段） |
+| Client → Server | `{"type":"subscribe","channels":["logs","connections","metrics"],"since":0,"interval_ms":1000}` | 订阅一个或多个频道，可指定日志起始游标 `since` 与推送间隔 `interval_ms` |
+| Client → Server | `{"type":"unsubscribe","channels":["logs"]}` | 动态退订指定频道 |
+| Client → Server | `{"type":"ping"}` | 应用层心跳 |
+| Server → Client | `{"type":"auth_ok"}` | 首帧鉴权通过 |
+| Server → Client | `{"type":"subscribed","channels":["logs","metrics"]}` | 确认当前生效的订阅频道列表 |
+| Server → Client | `{"type":"pong"}` | 应用层心跳回复 |
+| Server → Client | `{"type":"log","data":{...}}` | 单条增量日志对象（结构同 `GET /v1/logs` 中 `entries[]` 元素） |
+| Server → Client | `{"type":"connections","data":{"connections":[...]}}` | 活动连接快照（结构同 `GET /v1/connections`） |
+| Server → Client | `{"type":"metrics","data":{...}}` | 运行状态与流量指标快照（结构同 `GET /v1/status`） |
+| Server → Client | `{"type":"error","code":"...","message":"..."}` | 结构化错误回报 |
+
+---
+
+## 4. OpenMetrics 指标 (`GET /metrics`)
+
+同时启用 `metrics-openmetrics` 编译特性与 `control metrics=#true` 后暴露，返回 `Content-Type: application/openmetrics-text; version=1.0.0; charset=utf-8`，遵循低基数原则（绝不使用域名、客户端 IP 或会话 ID 作为标签）。
+
+| 指标名称 | 类型 | 标签 | 说明 |
+| --- | --- | --- | --- |
+| `nexus_control_generation` | `gauge` | 无 | 当前控制面配置/选择发布代次 |
+| `nexus_active_sessions` | `gauge` | `listener`, `port` | 各监听器当前活动会话数 |
+| `nexus_traffic_upload_bytes_total` | `counter` | `listener`, `port` | 各监听器累计上行有效载荷字节数 |
+| `nexus_traffic_download_bytes_total` | `counter` | `listener`, `port` | 各监听器累计下行有效载荷字节数 |
+| `nexus_outbound_group_members_up` | `gauge` | `group` | 各策略组当前状态为 `up` 的成员数量 |
+| `nexus_outbound_group_override` | `gauge` | `group` | 各策略组是否处于手动覆盖状态（`1` 或 `0`） |
+| `nexus_control_requests_total` | `counter` | `result` | 控制面请求计数（`result` 取 `authorized` / `unauthorized` / `expired`） |
+
+```sh
+curl -sS http://127.0.0.1:9090/metrics \
+  -H "Authorization: Bearer $(cat /etc/nexus/control.token)"
+```
+
+---
+
+## 5. Shadowsocks 多用户管理 (`ssmapi`)
+
+当二进制启用 `ssmapi` 特性且配置 `services { ssmapi enabled=#true prefix="/ssmapi" }` 时，HTTP 控制面会在指定前缀下挂载 SS-2022 多用户管理接口（与 `/v1/*` 共享同一 Bearer 鉴权与 CORS 策略）。
+
+| 方法与路径（以默认前缀 `/ssmapi` 为例） | 说明 |
+| --- | --- |
+| `GET /ssmapi/stats` | 返回聚合统计：`userCount`、`uplinkBytes`、`downlinkBytes`、`uplinkPackets`、`downlinkPackets`、`tcpSessions`、`udpSessions`。 |
+| `GET /ssmapi/users` | 返回 `{"users":[...]}` 用户列表与各自计量（**绝不回显 `uPSK`**）。 |
+| `POST /ssmapi/users` | 创建或更新用户；请求体 `{"username":"alice","uPSK":"<base64>","enabled":true,"byteQuota":0}`；成功返回 `201 Created`。 |
+| `GET /ssmapi/users/{username}` | 查询单个用户状态与计量（`200` / `404`）。 |
+| `PUT /ssmapi/users/{username}` | 更新指定用户的 `uPSK`、`enabled` 或 `byteQuota`（`200` / `400`）。 |
+| `DELETE /ssmapi/users/{username}` | 删除用户并清零内存中的密钥（`204 No Content` / `404`）。 |
+
+---
+
+## 6. 内置与自定义 Web 控制台 (`dashboard-root`)
+
+Web 控制台为**显式启用**机制。仅当配置了 `dashboard-root` 时，不属于 `/v1/*`、`/metrics` 或已启用 `ssmapi` 前缀的请求才会交由只读静态控制台处理器分发：
+
+- **默认关闭（省略 `dashboard-root`）**：仅配置 `http-listen` 而省略 `dashboard-root` 时，HTTP 控制面仅暴露 `/v1/*`（以及已启用的 `/metrics`、`/ssmapi/*`），**不会**隐式托管内置 Web 控制台；对 `/` 等非 API 路径返回常规 `404 Not Found` JSON（若启用了 `bearer-token-file` 且未携带有效令牌，先返回 `401 Unauthorized`）。
+- **内置嵌入式模式（`dashboard-root="embedded"`）**：显式设置 `dashboard-root="embedded"` 时，直接托管通过 C++26 `#embed` 编译进核心二进制的预压缩 gzip 静态资源（零运行时外部依赖）。若当前二进制未启用 `control-http` 特性（例如仅含 `control-http-json` 的精简客户端构建），启动阶段将 fail-closed 报错拒绝。
+- **自定义目录模式（`dashboard-root="/abs/path"`）**：将 `dashboard-root` 设为绝对目录路径时，从该目录托管静态资源；启动时校验可读性并禁止路径穿越、符号链接逃逸与点文件访问（未启用 `control-http` 特性时同样 fail-closed 拒绝）。
+- **只读与安全头**：仅允许 `GET` / `HEAD`（其余方法返回 `405 Method Not Allowed` + `Allow: GET, HEAD`）；无扩展名 SPA 路由回退至 `/index.html`。统一附带严格 `Content-Security-Policy`（`default-src 'self'; connect-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 `Referrer-Policy: no-referrer`。
+- **压缩协商**：内置资源以 `Content-Encoding: gzip` 与 `Vary: Accept-Encoding` 返回；若客户端显式拒绝 gzip（例如 `Accept-Encoding: identity` 或 `gzip;q=0`），服务端返回 `406 Not Acceptable`。
