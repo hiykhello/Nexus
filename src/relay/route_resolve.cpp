@@ -458,7 +458,7 @@ namespace relay {
         auto view=session.route_snapshot && session.route_snapshot->dns ?
             session.route_snapshot->dns->view : std::nullopt;
         dns::MessageProgram program(context,session.dns_rules(),upstreams,routing.final,
-            state.wire_cache(),routing.disable_cache,{},nullptr,view,session.reverse_cache,routing.independent_cache);
+            state.wire_cache(),routing.disable_cache,{},nullptr,view,session.reverse_cache);
         struct CancelRegistration {
             Session& session;
             ~CancelRegistration(){session.dns_operation=nullptr;session.cancel_dns=nullptr;}

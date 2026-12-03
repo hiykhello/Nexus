@@ -1,4 +1,4 @@
-export module endpoint.process_signals;
+export module relay.endpoints.process_signals;
 import std;
 import platform.netlink_abi;
 import platform.netlink_socket;

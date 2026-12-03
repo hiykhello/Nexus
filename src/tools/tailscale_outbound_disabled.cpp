@@ -4,8 +4,8 @@ import config;
 import relay;
 
 namespace cli::tailscale_outbound {
-    auto prepare(relay::Server&,std::span<config::NamedTailscaleOutbound const> routes) -> std::expected<void,std::string> {
-        if(!routes.empty())return std::unexpected("Tailscale outbound is unavailable in this build");
-        return {};
+    auto prepare_one(relay::Server&, config::TailscaleEndpoint const&, std::string_view)
+        -> std::expected<void, std::string> {
+        return std::unexpected("Tailscale endpoint is unavailable in this build");
     }
 }

@@ -95,7 +95,7 @@ namespace relay {
     auto make_wireguard_factory(std::string_view, std::uint16_t, std::string_view, std::string_view, std::optional<std::string_view>,
         bool, std::array<std::uint8_t, 4>, bool, std::array<std::uint8_t, 16>, bool, std::array<std::uint8_t, 3>,
         std::uint16_t, std::uint16_t, std::optional<std::size_t>, std::uint32_t, TcpSocketOptions) -> std::expected<TunnelFactory, std::string>;
-    auto make_wireguard_factory(config::WireGuardOutbound const&) -> std::expected<TunnelFactory, std::string>;
+    auto make_wireguard_factory(config::WireGuardEndpoint const&) -> std::expected<TunnelFactory, std::string>;
 #endif
 #ifdef NEXUS_ENABLE_SSH
     auto make_ssh_factory(std::string_view, std::uint16_t, std::string_view, std::optional<std::string_view>,
@@ -109,10 +109,10 @@ namespace relay {
     auto make_http_modern_inbound_factory(config::HttpInbound const&, std::optional<Credentials> const&, InboundTlsRuntime const& tls_rt = {}) -> std::expected<InboundFactory, std::string>;
 #endif
 #ifdef NEXUS_ENABLE_OPENVPN
-    auto make_openvpn_factory(config::OpenVpnOutbound const&) -> std::expected<TunnelFactory, std::string>;
+    auto make_openvpn_factory(config::OpenVpnClientEndpoint const&) -> std::expected<TunnelFactory, std::string>;
 #endif
 #ifdef NEXUS_ENABLE_OPENCONNECT
-    auto make_openconnect_factory(config::OpenConnectOutbound const&) -> std::expected<TunnelFactory, std::string>;
+    auto make_openconnect_factory(config::OpenConnectEndpoint const&) -> std::expected<TunnelFactory, std::string>;
 #endif
 #ifdef NEXUS_ENABLE_TOR
     auto make_tor_factory(config::TorServiceConfig const&, std::uint32_t timeout_ms) -> std::expected<TunnelFactory, std::string>;

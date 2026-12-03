@@ -27,19 +27,22 @@ hy2-outbound = { implies = ["quic-ech", "protocols/hysteria2-client"], defines =
 shadowtls = { implies = ["protocols/shadowtls-runtime"], defines = ["NEXUS_ENABLE_SHADOWTLS"], sources = ["shadowtls.cpp", "shadowtls_inbound.cpp"] }
 tuic-outbound = { implies = ["quic-ech", "protocols/tuic-client", "protocols/stream-datagrams", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_TUIC"], sources = ["tuic.cpp"] }
 tuic = { implies = ["tuic-outbound", "protocols/tuic"], sources = ["tuic_inbound_hooks.cppm", "tuic_host.cppm", "tuic_inbound.cpp"] }
-masque-outbound = { implies = ["quic-ech", "l3-mux", "protocols/masque-client", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_MASQUE_OUTBOUND"], sources = ["masque_ip_addresses.cppm", "masque_common.cppm", "masque_ip_tunnel.cppm", "masque_outbound.cpp"] }
+masque-outbound = { implies = ["quic-ech", "l3-mux", "protocols/masque-client", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_MASQUE_OUTBOUND"], sources = ["endpoints/masque_ip_addresses.cppm", "endpoints/masque_common.cppm", "endpoints/masque_ip_tunnel.cppm", "endpoints/masque_outbound.cpp"] }
 quic-ech = { implies = ["protocols/tls"], sources = ["quic_ech.cppm", "quic_ech.cpp"] }
 transport-helpers = { implies = ["protocols/websocket", "protocols/grpc-tls"], sources = ["transport_helpers.cppm"] }
 grpc-pool = { implies = ["quic-ech", "protocols/grpc-tls"], sources = ["grpc_pool.cppm"] }
 l3-mux = { sources = ["l3_mux.cppm"] }
 l3-tunnel = { implies = ["l3-mux"], sources = ["l3_tunnel.cppm"] }
-wireguard = { implies = ["l3-tunnel", "protocols/wireguard", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_WIREGUARD"], sources = ["wireguard_detour.cppm", "wireguard_outbound.cpp"] }
-openvpn = { implies = ["l3-tunnel", "protocols/openvpn", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_OPENVPN"], sources = ["openvpn_transport.cppm", "openvpn_outbound.cpp"] }
-openconnect = { implies = ["l3-tunnel", "protocols/openconnect"], defines = ["NEXUS_ENABLE_OPENCONNECT"], sources = ["openconnect_dtls.cppm", "openconnect_outbound.cpp"] }
+wireguard = { implies = ["l3-tunnel", "protocols/wireguard", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_WIREGUARD"], sources = ["endpoints/wireguard_detour.cppm", "endpoints/wireguard_outbound.cpp"] }
+openvpn = { implies = ["l3-tunnel", "protocols/openvpn", "protocols/packet-stream-socket"], defines = ["NEXUS_ENABLE_OPENVPN"], sources = ["endpoints/openvpn_transport.cppm", "endpoints/openvpn_outbound.cpp"] }
+openconnect = { implies = ["l3-tunnel", "protocols/openconnect"], defines = ["NEXUS_ENABLE_OPENCONNECT"], sources = ["endpoints/openconnect_dtls.cppm", "endpoints/openconnect_outbound.cpp"] }
+host-dns = { sources = ["endpoints/host_dns_types.cppm", "endpoints/resolved_dns.cppm"] }
+endpoints-signals = { sources = ["endpoints/process_signals.cppm"] }
+endpoints-system = { implies = ["host-dns", "endpoints-signals", "wireguard", "protocols/wireguard-tun"], sources = ["endpoints/wireguard_spec.cppm", "endpoints/wireguard_spec.cpp", "endpoints/credentials.cppm", "endpoints/route_probe.cppm", "endpoints/owner.cppm", "endpoints/bootstrap.cppm", "endpoints/bootstrap.cpp"] }
 ssh = { implies = ["protocols/ssh"], defines = ["NEXUS_ENABLE_SSH"], sources = ["ssh.cpp"] }
 naive-outbound = { implies = ["quic-ech", "protocols/naive-client"], defines = ["NEXUS_ENABLE_NAIVE"], sources = ["naive_outbound_h3.cppm", "naive_outbound_h2.cppm", "naive.cpp", "naive_inbound_disabled.cpp"] }
 naive = { implies = ["naive-outbound", "protocols/naive"], sources = ["naive_inbound_helpers.cppm", "http_modern_h1.cppm", "modern_h3_connect_udp.cppm", "modern_h3_inbound.cppm", "naive_inbound.cpp", "http_modern_inbound.cpp", "!naive_inbound_disabled.cpp"] }
-mesh-outbound = { implies = ["l3-tunnel", "protocols/wireguard"], sources = ["mesh_outbound.cpp"] }
+mesh-outbound = { implies = ["l3-tunnel", "protocols/wireguard"], sources = ["endpoints/mesh_outbound.cpp"] }
 dns-response = { implies = ["dns-group-core/dns-response", "policy/dns-response"], defines = ["NEXUS_DNS_RESPONSE"], sources = ["dns_response_transport.cpp", "dns_response_program.cpp"] }
 tproxy-udp = { implies = ["protocols/stream-datagrams"], defines = ["NEXUS_TPROXY_UDP"], sources = ["tproxy_reply_cache.cppm", "tproxy_udp.cpp"] }
 http-connect-tls = { implies = ["quic-ech", "protocols/tls"], sources = ["tcp_proxy_tls.cpp", "!tcp_proxy.cpp", "probe_h2_tls.cpp", "!probe_h2.cpp"] }
@@ -97,6 +100,12 @@ tun = { path = "../tun", default-features = false }
 [feature-deps.masque-outbound]
 tun = { path = "../tun", default-features = false }
 
+[feature-deps.host-dns]
+tun = { path = "../tun", features = ["network"] }
+
+[feature-deps.endpoints-system]
+tun = { path = "../tun", features = ["network", "default-network"] }
+
 [build]
 defines = ["BOOST_CAPY_NO_LIB", "BOOST_CAPY_STATIC_LINK",
            "BOOST_COROSIO_NO_LIB", "BOOST_COROSIO_STATIC_LINK"]
@@ -112,7 +121,7 @@ sources = [
     "dns_internal.cppm", "dns.cpp",
     "dial.cpp", "route_resolve.cpp", "redirect_tcp_dns.cpp", "route_resolve_udp.cpp", "tunnel_connect.cpp",
     "probe_h2_wire.cppm", "tcp_proxy_udp.cppm", "tcp_proxy_handshake.cppm", "tcp_proxy_impl.cppm",
-    "probe_h2.cpp", "tcp_proxy.cpp", "http_forward.cpp", "trojan_api.cpp", "anytls_api.cpp", "hysteria2_outbound_api.cpp", "snell_api.cpp", "shadowtls_api.cpp", "tuic_api.cpp", "masque_outbound_api.cpp", "wireguard_api.cpp", "ssh_api.cpp", "naive_api.cpp", "openvpn_api.cpp", "openconnect_api.cpp", "tor_api.cpp", "outbound_context.cpp", "mux_outbound.cpp",
+    "probe_h2.cpp", "tcp_proxy.cpp", "http_forward.cpp", "trojan_api.cpp", "anytls_api.cpp", "hysteria2_outbound_api.cpp", "snell_api.cpp", "shadowtls_api.cpp", "tuic_api.cpp", "endpoints/masque_outbound_api.cpp", "endpoints/wireguard_api.cpp", "ssh_api.cpp", "naive_api.cpp", "endpoints/openvpn_api.cpp", "endpoints/openconnect_api.cpp", "tor_api.cpp", "outbound_context.cpp", "mux_outbound.cpp",
 ]
 
 [target.'cfg(not(os = "windows"))'.build]

@@ -27,7 +27,6 @@ export namespace relay {
         std::size_t final=0;
         DnsStrategy strategy=DnsStrategy::automatic;
         bool disable_cache=false;
-        bool independent_cache=false;
         bool edns=false;
         std::uint32_t optimistic_cache_seconds=0;
         std::vector<std::size_t> view_finals;

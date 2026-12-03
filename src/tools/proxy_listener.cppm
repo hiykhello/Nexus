@@ -50,7 +50,7 @@ export namespace cli::run_detail {
 
     inline auto uses_transparent_metadata(config::InboundConfig const& entry) noexcept -> bool {
         return entry.type == config::Inbound::redirect || entry.type == config::Inbound::tproxy ||
-            (entry.tun && !entry.tun->connect_ip_outbound);
+            entry.tun.has_value();
     }
 
     inline auto make_listener(std::unique_ptr<relay::Server> server, config::InboundConfig const& entry) -> Listener {
@@ -86,7 +86,7 @@ export namespace cli::run_detail {
             listener.address = entry.fixed_udp->listen_address;
             listener.host = entry.fixed_udp->listen_host;
         }
-        listener.routed_tun = entry.tun && !entry.tun->connect_ip_outbound;
+        listener.routed_tun = entry.tun.has_value();
         if (listener.routed_tun) listener.packet_slots = 2 * entry.tun->tcp_flows;
         listener.listen = entry.listen;
         return listener;
@@ -382,9 +382,11 @@ export namespace cli::run_detail {
             if (!prepared) { return std::unexpected("AnyTLS inbound: " + prepared.error()); }
         }
         if (entry.snell) {
+            if (entry.snell->version == 6) return std::unexpected("Snell inbound: Snell v6 runtime is pending Wave 4B-2");
+            if (entry.snell->obfs_mode == config::SnellObfsMode::tls) return std::unexpected("Snell inbound: Snell TLS obfs runtime is pending Wave 4B-2");
             std::optional<std::string_view> user; if (entry.snell->user_file) user = *entry.snell->user_file;
             if (!snell_replay) snell_replay = relay::create_snell_replay_registry();
-            auto prepared = server.prepare_snell_inbound(entry.snell->psk_file, user, entry.snell->replay_window_seconds, snell_replay, entry.snell->http_obfs);
+            auto prepared = server.prepare_snell_inbound(entry.snell->psk_file, user, entry.snell->replay_window_seconds, snell_replay, entry.snell->obfs_mode == config::SnellObfsMode::http);
             if (!prepared) { return std::unexpected("Snell inbound: " + prepared.error()); }
         }
 #endif

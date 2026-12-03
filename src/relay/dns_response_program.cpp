@@ -90,12 +90,11 @@ namespace relay {
                     using Error = dns::detail::ResolveError;
                     if (canceled_ || session_.closed) co_return std::unexpected(Error::canceled);
                     auto const* routing = active_dns_routing(session_);
-                    auto sc = routing && routing->independent_cache ? static_cast<std::uint32_t>(step_.rule + 1) : 0u;
                     bool no_cache = ov_.disable_cache.value_or(step_.disable_cache) || rewrite_possible_;
                     auto eff_subnet = ov_.client_subnet ? ov_.client_subnet : step_.subnet.value_or(std::nullopt);
                     if (step_.action == policy::DnsAction::evaluate) {
                         auto result = co_await resolve_response_owned(session_, context_, slot_, step_.server, name_, type_, deadline_, snapshot_,
-                            no_cache, rotation_, candidate_, eff_subnet, sc);
+                            no_cache, rotation_, candidate_, eff_subnet, 0u);
                         if (!result) co_return std::unexpected(result.error());
                         co_return dns::AddressRaceValue{std::move(*result)};
                     }
@@ -111,7 +110,7 @@ namespace relay {
                     dns::detail::FamilyCachePolicy cache{};
                     cache[type_ == 1 ? 0 : 1] = no_cache;
                     auto result = co_await resolve_dns_full(session_, context_, step_.server, std::move(name), port_, family, deadline_,
-                        slot_.operation, slot_.cancel_operation, &slot_.canceled, snapshot_ ? &snapshot_ : nullptr, cache, eff_subnet, sc);
+                        slot_.operation, slot_.cancel_operation, &slot_.canceled, snapshot_ ? &snapshot_ : nullptr, cache, eff_subnet);
                     if (canceled_ || session_.closed) co_return std::unexpected(Error::canceled);
                     if (!result) {
                         notify_dns_exchange_failure(routing, name_, type_, step_.server, result.error());
@@ -217,10 +216,9 @@ namespace relay {
                     cache[qtype == 1 ? 0 : 1] = ov.disable_cache.value_or(step.disable_cache) || rewrite_possible;
                     auto route_name = local && !candidate.empty() ? candidate + "." : name;
                     auto until = step.timeout_ms ? std::min(deadline, Clock::now() + std::chrono::milliseconds(*step.timeout_ms)) : deadline;
-                    auto sc = routing.independent_cache ? static_cast<std::uint32_t>(step.rule + 1) : 0u;
                     auto eff_subnet = ov.client_subnet ? ov.client_subnet : step.subnet.value_or(std::nullopt);
                     auto answer = co_await resolve_dns_full(session, context, step.server, route_name, port, one, until,
-                        registered, cancel, canceled, snapshot ? &snapshot : nullptr, cache, eff_subnet, sc);
+                        registered, cancel, canceled, snapshot ? &snapshot : nullptr, cache, eff_subnet, 0u);
                     if (!answer && !session.closed && !(canceled && *canceled))
                         notify_dns_exchange_failure(&routing, name, qtype, step.server, answer.error());
                     co_return RouteOutcome{std::move(answer), local};
@@ -326,10 +324,9 @@ namespace relay {
                             auto fixed = !candidate.empty() ? std::optional<std::string_view>{candidate} :
                                 local_candidate && local_candidate->first == step->server ? std::optional<std::string_view>{local_candidate->second} : std::nullopt;
                             auto evaluation_subnet = ov.client_subnet ? ov.client_subnet : step->subnet.value_or(std::nullopt);
-                            auto sc = routing.independent_cache ? static_cast<std::uint32_t>(step->rule + 1) : 0u;
                             if (cancel) co_return std::unexpected(Error::state);
                             ResponseOperation operation(session, context, step->server, name, types[i], action_deadline, snapshot ? &snapshot : nullptr,
-                                ov.disable_cache.value_or(step->disable_cache) || rewrite_possible, &rotation, fixed, evaluation_subnet, sc);
+                                ov.disable_cache.value_or(step->disable_cache) || rewrite_possible, &rotation, fixed, evaluation_subnet, 0u);
                             AddressPolicyRegistration registration{registered, cancel};
                             registered = &operation;
                             cancel = [](void* value) noexcept { static_cast<ResponseOperation*>(value)->cancel(); };

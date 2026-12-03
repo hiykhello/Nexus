@@ -417,15 +417,15 @@ namespace relay {
         }
     }
 
-    auto make_wireguard_factory(config::WireGuardOutbound const& cfg) -> std::expected<TunnelFactory, std::string> {
-        if (!cfg.connect_timeout_ms || cfg.connect_timeout_ms > 3600000 || cfg.mtu < 68 || cfg.mtu > 1500 || !cfg.tcp_options.valid())
-            return std::unexpected("invalid WireGuard outbound options");
+    auto make_wireguard_factory(config::WireGuardEndpoint const& cfg) -> std::expected<TunnelFactory, std::string> {
+        if (!cfg.connect_timeout_ms || cfg.connect_timeout_ms > 3600000 || cfg.l3.mtu < 68 || cfg.l3.mtu > 1500 || !cfg.tcp_options.valid())
+            return std::unexpected("invalid WireGuard endpoint options");
         auto profile = std::make_shared<WgProfile>();
         profile->bootstrap = cfg.bootstrap_index;
         profile->timeout_ms = cfg.connect_timeout_ms;
-        profile->l3 = {cfg.has_v4, cfg.local_v4, cfg.has_v6, cfg.local_v6, cfg.mtu};
-        profile->on_demand = cfg.on_demand;
-        profile->idle_timeout_s = cfg.idle_timeout_s ? cfg.idle_timeout_s : 120;
+        profile->l3 = {cfg.has_v4, cfg.local_v4, cfg.has_v6, cfg.local_v6, cfg.l3.mtu};
+        profile->on_demand = cfg.l3.on_demand;
+        profile->idle_timeout_s = cfg.l3.idle_timeout_s ? cfg.l3.idle_timeout_s : 120;
         profile->options = cfg.tcp_options;
         {
             auto f = rulefile::read_private_file(cfg.private_key_file);
@@ -485,13 +485,13 @@ namespace relay {
         bool warp, std::array<std::uint8_t, 3> reserved, std::uint16_t mtu, std::uint16_t keepalive_s,
         std::optional<std::size_t> bootstrap, std::uint32_t timeout_ms, TcpSocketOptions options)
         -> std::expected<TunnelFactory, std::string> {
-        config::WireGuardOutbound cfg;
+        config::WireGuardEndpoint cfg;
         cfg.host = std::string(host); cfg.port = port;
         cfg.private_key_file = std::string(private_key_file);
         cfg.peer_public_key_file = std::string(peer_public_key_file);
         if (preshared_key_file) cfg.preshared_key_file = std::string(*preshared_key_file);
         cfg.has_v4 = has_v4; cfg.local_v4 = local_v4; cfg.has_v6 = has_v6; cfg.local_v6 = local_v6;
-        cfg.warp = warp; cfg.reserved = reserved; cfg.mtu = mtu; cfg.keepalive_s = keepalive_s;
+        cfg.warp = warp; cfg.reserved = reserved; cfg.l3.mtu = mtu; cfg.keepalive_s = keepalive_s;
         cfg.bootstrap_index = bootstrap; cfg.connect_timeout_ms = timeout_ms; cfg.tcp_options = std::move(options);
         return make_wireguard_factory(cfg);
     }

@@ -265,7 +265,7 @@ namespace cli {
                         n.name=="log" || n.name=="state" || n.name=="workers" || n.name=="http-clients") {
                         if (auto [it,ok]=singletons.emplace(n.name,fname); !ok)
                             return std::unexpected(std::format("duplicate {} block in {} (already defined in {})",n.name,fname,it->second));
-                    } else if (n.name=="inbounds" || n.name=="outbounds") {
+                    } else if (n.name=="inbounds" || n.name=="outbounds" || n.name=="endpoints") {
                         for (auto const& c : n.children) {
                             if (n.name=="outbounds" && (c.name=="auto-detect-interface" || c.name=="interface" ||
                                 c.name=="mark" || c.name=="network-type" || c.name=="network-strategy")) continue;
@@ -288,8 +288,8 @@ namespace cli {
         auto append=[&](auto const&... groups) { (visit(groups),...); };
         append(config.vless_outbounds,config.shadowsocks_outbounds,config.trojan_outbounds,config.anytls_outbounds,
             config.hysteria2_outbounds,config.snell_outbounds,config.shadowtls_outbounds,config.tuic_outbounds,
-            config.masque_outbounds,config.wireguard_outbounds,config.ssh_outbounds,config.naive_outbounds,
-            config.openvpn_outbounds,config.openconnect_outbounds,config.tailscale_outbounds,config.tcp_proxy_outbounds);
+            config.masque_outbounds,config.ssh_outbounds,config.naive_outbounds,config.tcp_proxy_outbounds);
+        for (auto const& ep : config.endpoints) if (ep.is_routable()) names.push_back(ep.name);
         return names;
     }
 

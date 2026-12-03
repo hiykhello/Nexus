@@ -28,12 +28,13 @@ namespace {
                     if (index++==outbound) result=entry.name;
             };
             (visit(groups),...);
+            for (auto const& ep : config.endpoints)
+                if (ep.is_routable() && index++ == outbound) result = ep.name;
             return result;
         };
         return find(config.vless_outbounds,config.shadowsocks_outbounds,config.trojan_outbounds,config.anytls_outbounds,
             config.hysteria2_outbounds,config.snell_outbounds,config.shadowtls_outbounds,config.tuic_outbounds,
-            config.masque_outbounds,config.wireguard_outbounds,config.ssh_outbounds,config.naive_outbounds,
-            config.openvpn_outbounds,config.openconnect_outbounds,config.tailscale_outbounds,config.tcp_proxy_outbounds);
+            config.masque_outbounds,config.ssh_outbounds,config.naive_outbounds,config.tcp_proxy_outbounds);
     }
 
     auto bind_dns_rule_files(config::DnsRouting& routing, cli::RuleFileInput& rinput)
@@ -334,8 +335,7 @@ auto nexus_rule_explain(int argc,char** argv) -> int {
     context->input.inbound=inbound->name;
     context->input.dns_hijack_tcp=inbound->tun && inbound->tun->dns_hijack_tcp;
     using Inbound=config::Inbound;
-    if (inbound->type==Inbound::masque ||
-        (inbound->type==Inbound::tun && inbound->tun && inbound->tun->connect_ip_outbound))
+    if (inbound->type==Inbound::masque)
         return fail("inbound uses its own routing policy");
     auto files=cli::load_route_files(*config,argv[1],true);
     if (!files) return fail(files.error());
@@ -418,7 +418,7 @@ auto nexus_check(int argc,char** argv) -> int {
     if (!files) return fail(files.error());
     auto routes=cli::project_routes(*cfg,*files);
     for (auto const& in : cfg->inbounds) {
-        if (in.type==config::Inbound::masque || (in.type==config::Inbound::tun && in.tun && in.tun->connect_ip_outbound)) continue;
+        if (in.type==config::Inbound::masque) continue;
         if (auto snap=routes.compile(*cfg,in.name); !snap) return fail(snap.error());
     }
     if (print_merged) {

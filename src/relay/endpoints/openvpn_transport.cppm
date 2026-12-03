@@ -45,7 +45,7 @@ export namespace relay::ovpn_detail {
 
     struct HostState : std::enable_shared_from_this<HostState> {
         io::io_context& context;
-        config::OpenVpnOutbound const& cfg;
+        config::OpenVpnClientEndpoint const& cfg;
         tls::ShapedClientProfile const& tls;
         std::string const& password;
         platform::SocketBinding binding;
@@ -89,14 +89,15 @@ export namespace relay::ovpn_detail {
         std::uint64_t last_tx_ms = 0, last_rx_ms = 0;
         bool started = false, connecting = false, stopped = false, loop_active = false, use_tcp = false, ctrl_codec_failed = false;
 
-        HostState(io::io_context& ctx, config::OpenVpnOutbound const& c, tls::ShapedClientProfile const& t,
+        HostState(io::io_context& ctx, config::OpenVpnClientEndpoint const& c, tls::ShapedClientProfile const& t,
                   std::string const& pw, std::optional<std::array<std::uint8_t, 256>> const& static_key,
                   platform::SocketBinding b, TunnelFactory const* d)
             : context(ctx), cfg(c), tls(t), password(pw), binding(std::move(b)), via(d),
               active_cipher(c.cipher == config::OpenVpnCipher::chacha20_poly1305
-                  ? openvpn::Cipher::chacha20_poly1305 : openvpn::Cipher::aes_256_gcm),
+                  ? openvpn::Cipher::chacha20_poly1305
+                  : (c.cipher == config::OpenVpnCipher::aes_128_gcm ? openvpn::Cipher::aes_128_gcm : openvpn::Cipher::aes_256_gcm)),
               ping_s(c.keepalive_s),
-              mux(L3Endpoint{c.has_v4, c.local_v4, c.has_v6, c.local_v6, c.mtu}, &HostState::send_ip, this),
+              mux(L3Endpoint{c.has_v4, c.local_v4, c.has_v6, c.local_v6, c.l3.mtu}, &HostState::send_ip, this),
               use_tcp(c.transport == config::OpenVpnTransport::tcp || d != nullptr) {
             if (c.tls_auth_mode != config::OpenVpnTlsAuthMode::none) {
                 if (!static_key) {

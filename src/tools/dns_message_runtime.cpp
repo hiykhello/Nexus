@@ -280,7 +280,7 @@ namespace cli {
                     "DNS exchange failed: server={} qname={} qtype={} error={}",
                     sname, logs.private_text(qname), qtype, dns::describe_resolve_error(error));
             };
-            program->resolver={program->upstreams,routing.final,program->cache.get(),routing.disable_cache,program->reverse_cache.get(),routing.independent_cache,std::move(failure_log)};
+            program->resolver={program->upstreams,routing.final,program->cache.get(),routing.disable_cache,program->reverse_cache.get(),std::move(failure_log)};
             program_=std::move(program);
             return {};
         }

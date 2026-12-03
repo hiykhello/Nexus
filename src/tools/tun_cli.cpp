@@ -138,44 +138,6 @@ namespace cli::tun_enabled {
                 }
             }
         }
-        if (auto const& name = entry.tun->connect_ip_outbound) {
-            auto group=std::ranges::find(config.selectors,*name,&config::OutboundSelector::name);
-            if (group!=config.selectors.end() && (group->uses_probe || group->uses_balance))
-                return std::unexpected("CONNECT-IP TUN requires a manual outbound group");
-            auto found = std::ranges::find(config.masque_outbounds,config::selected_outbound(config,*name),&config::NamedMasqueOutbound::name);
-            if (found == config.masque_outbounds.end() || !found->config.connect_ip)
-                return std::unexpected("TUN requires a named MASQUE CONNECT-IP outbound");
-            auto outbound = found->config;
-            std::optional<std::string> lower_host;
-            if (outbound.detour_index) {
-                if (*outbound.detour_index == 0) outbound.tcp_options.binding = config.direct_tcp_options.binding;
-                else {
-                    auto next=config::selected_outbound(config,*outbound.detour);
-                    auto tunnel=[&](auto const& nodes,auto&& inspect) -> bool {
-                        using Node=std::ranges::range_value_t<decltype(nodes)>;
-                        auto found=std::ranges::find(nodes,next,&Node::name);
-                        if (found==nodes.end() || !inspect(found->config)) return false;
-                        auto const& hop=found->config;
-                        if (hop.detour_index.value_or(0)) next=config::selected_outbound(config,*hop.detour);
-                        else lower_host=hop.host;
-                        return true;
-                    };
-                    bool requires_packets=true;
-                    for (std::size_t step=0;!lower_host && step<config.tunnel_count();++step) {
-                        if (!tunnel(config.trojan_outbounds,[](auto const&) {return true;}) &&
-                            !tunnel(config.shadowsocks_outbounds,[&](auto const& hop) {return !requires_packets || hop.udp_over_tcp;}))
-                            break;
-                        requires_packets=false;
-                    }
-                    if (!lower_host) return std::unexpected("CONNECT-IP TUN detour requires a Trojan or Shadowsocks chain with a datagram-capable final hop");
-                    if (entry.tun->socket_mark)
-                        return std::unexpected("CONNECT-IP TUN socket-mark belongs to the physical detour outbound");
-                    if (std::ranges::count_if(config.inbounds, [](auto const& in) {return in.tun.has_value();}) != 1)
-                        return std::unexpected("CONNECT-IP TUN detour requires a single TUN inbound");
-                }
-            }
-            entries_[index]->masque = std::make_unique<MasqueTunHost>(*entry.tun, std::move(outbound), std::move(lower_host));
-        }
         return {};
     }
 

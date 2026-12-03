@@ -1,6 +1,6 @@
-export module endpoint.resolved_dns;
+export module relay.endpoints.resolved_dns;
 import std;
-import endpoint.host_dns_types;
+import relay.endpoints.host_dns_types;
 import platform.netlink_abi;
 import platform.netlink_codec;
 import platform.netlink_socket;

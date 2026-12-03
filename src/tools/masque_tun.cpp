@@ -149,7 +149,7 @@ namespace cli::tun_enabled {
                     return std::unexpected("CONNECT-IP TUN default path requires a wildcard or numeric target");
                 scope = std::move(*parsed);
             }
-            for (auto const& text : options.connect_ip_routes) {
+            for (auto const& text : options.route_includes) {
                 auto route = masque_tun::parse_route(text);
                 if (!route || std::ranges::any_of(std::span(outer_hosts).first(outer_count), [&](auto const& host) {
                         return masque_tun::route_contains(*route, host);

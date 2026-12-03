@@ -12,7 +12,7 @@ import containers.inplace_vector;
 import cli.tailscale_identity;
 import cli.tailscale_mesh_link;
 import crypto;
-import endpoint.process_signals;
+import relay.endpoints.process_signals;
 import http2.client_channel;
 import memory.budget;
 import tailscale.control;

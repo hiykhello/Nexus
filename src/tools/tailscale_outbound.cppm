@@ -4,5 +4,5 @@ import config;
 import relay;
 
 export namespace cli::tailscale_outbound {
-    auto prepare(relay::Server&,std::span<config::NamedTailscaleOutbound const>) -> std::expected<void,std::string>;
+    auto prepare_one(relay::Server&, config::TailscaleEndpoint const&, std::string_view tag) -> std::expected<void, std::string>;
 }

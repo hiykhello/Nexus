@@ -2,13 +2,13 @@ module;
 #include <fcntl.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
-export module endpoint.owner;
+export module relay.endpoints.owner;
 import std;
-import endpoint.host_dns_types;
-import endpoint.config;
-import endpoint.credentials;
-import endpoint.process_signals;
-import endpoint.route_probe;
+import relay.endpoints.host_dns_types;
+import relay.endpoints.wireguard_spec;
+import relay.endpoints.credentials;
+import relay.endpoints.process_signals;
+import relay.endpoints.route_probe;
 import platform.socket_options;
 import platform.netlink_abi;
 import platform.netlink_codec;

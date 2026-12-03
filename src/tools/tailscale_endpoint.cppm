@@ -25,8 +25,6 @@ export namespace cli::tailscale_endpoint {
         std::vector<RelayConfig> relay_candidates;
     };
 
-    // A missing value identifies the WireGuard endpoint document.
-    auto parse(std::string_view input) -> std::expected<std::optional<Config>,std::string>;
     auto run(Config const& config, bool check, bool resolve) -> int;
     auto make_userspace(Config) -> relay::MeshLink;
 }

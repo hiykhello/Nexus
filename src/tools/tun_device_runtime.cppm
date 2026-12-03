@@ -282,7 +282,7 @@ export namespace cli::tun_enabled {
             } else if (auto ok = detail::populate_non_strict_routes(cfg, nopts); !ok) {
                 return std::unexpected(std::move(ok.error()));
             }
-            request.multi_queue = cfg.multi_queue; request.vnet_hdr = cfg.gso;
+            request.multi_queue = cfg.multi_queue; request.vnet_hdr = false;
             return request;
         }
 
@@ -297,7 +297,7 @@ export namespace cli::tun_enabled {
                 if (!started) return std::unexpected(std::move(started.error()));
                 platform_tun.emplace(std::move(*started));
             } else {
-                auto t = packet::LinuxTun::create(cfg.interface_name, {.vnet_hdr = cfg.gso, .multi_queue = cfg.multi_queue});
+                auto t = packet::LinuxTun::create(cfg.interface_name, {.vnet_hdr = false, .multi_queue = cfg.multi_queue});
                 if (!t) return std::unexpected("failed creating TUN device " + cfg.interface_name);
                 platform_tun.emplace(std::move(*t));
             }

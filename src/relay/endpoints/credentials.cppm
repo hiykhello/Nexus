@@ -1,6 +1,6 @@
-export module endpoint.credentials;
+export module relay.endpoints.credentials;
 import std;
-import endpoint.config;
+import relay.endpoints.wireguard_spec;
 import encoding.base64_key;
 import rulefile;
 import net.udp_socket;

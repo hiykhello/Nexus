@@ -4,7 +4,7 @@ import proxy.v4;
 import config;
 
 namespace relay {
-    auto Server::add_openconnect(config::OpenConnectOutbound const& cfg) -> std::expected<std::size_t, std::string> {
+    auto Server::add_openconnect(config::OpenConnectEndpoint const& cfg) -> std::expected<std::size_t, std::string> {
         if (!can_mutate_outbounds())
             return std::unexpected("stop the server before changing the outbound");
 #ifdef NEXUS_ENABLE_OPENCONNECT

@@ -77,7 +77,7 @@ namespace relay {
         using OcTlsStream = tls::detail::ByteStream<typename OcConnector::Socket>;
 
         struct OpenConnectProfile {
-            config::OpenConnectOutbound cfg;
+            config::OpenConnectEndpoint cfg;
             tls::ShapedClientProfile tls;
             std::string password;
             std::string initial_cookie;
@@ -105,7 +105,7 @@ namespace relay {
 
                 Host(io::io_context& ctx, OpenConnectProfile const& p, platform::TcpSocketOptions opts, TunnelFactory const* d)
                     : context(ctx), profile(p), options(std::move(opts)), via(d),
-                      mux(L3Endpoint{p.cfg.has_v4, p.cfg.local_v4, p.cfg.has_v6, p.cfg.local_v6, p.cfg.mtu}, &Host::send_ip, this),
+                      mux(L3Endpoint{p.cfg.has_v4, p.cfg.local_v4, p.cfg.has_v6, p.cfg.local_v6, p.cfg.l3.mtu}, &Host::send_ip, this),
                       dpd_s(p.cfg.dpd_s), keepalive_s(p.cfg.keepalive_s) {
                     dtls.allow_fallback = !p.cfg.dtls || p.cfg.dtls_fallback;
                 }
@@ -355,7 +355,7 @@ namespace relay {
                         dtls_secret_hex = hex_encode(dtls_secret);
                     }
                     cstp_req = openconnect::build_cstp_connect_headers(
-                        profile.cfg.server_name, cookie, profile.cfg.mtu,
+                        profile.cfg.server_name, cookie, profile.cfg.l3.mtu,
                         dtls_secret_hex, profile.cfg.user_agent, try_dtls);
                     if (!co_await tls_stream->send(std::span(reinterpret_cast<std::uint8_t const*>(cstp_req.data()), cstp_req.size()), deadline))
                         co_return false;
@@ -442,7 +442,7 @@ namespace relay {
         using OpenConnectTunnel = L3Tunnel<OpenConnectProfile::Host>;
     }
 
-    auto make_openconnect_factory(config::OpenConnectOutbound const& cfg) -> std::expected<TunnelFactory, std::string> {
+    auto make_openconnect_factory(config::OpenConnectEndpoint const& cfg) -> std::expected<TunnelFactory, std::string> {
         if (cfg.host.empty() || !cfg.port || !cfg.connect_timeout_ms || cfg.connect_timeout_ms > 3600000 || !cfg.tcp_options.valid())
             return std::unexpected("invalid OpenConnect outbound options");
         std::string pw, cookie;

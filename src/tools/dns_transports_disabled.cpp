@@ -31,6 +31,10 @@ namespace cli {
         case config::DnsServerKind::mdns: return prepare_mdns_transport(server);
         case config::DnsServerKind::hosts:
             return std::unexpected("DNS hosts transport requires dns-tls build feature");
+        case config::DnsServerKind::tailscale:
+        case config::DnsServerKind::openvpn:
+        case config::DnsServerKind::openconnect:
+            return std::unexpected("VPN endpoint DNS transport for '" + server.name + "' is not yet wired in runtime");
         case config::DnsServerKind::standard:
             return std::unexpected("invalid extra DNS server kind");
         }

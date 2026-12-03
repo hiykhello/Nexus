@@ -205,7 +205,7 @@ namespace relay {
                     !platform::secure_random(std::as_writable_bytes(std::span{km_cli.random1})) ||
                     !platform::secure_random(std::as_writable_bytes(std::span{km_cli.random2}))) co_return false;
                 km_cli.options = std::format("V4,dev-type tun,link-mtu {},tun-mtu {},proto {},cipher {}",
-                    cfg.mtu, cfg.mtu, use_tcp ? "TCPv4_CLIENT" : "UDPv4",
+                    cfg.l3.mtu, cfg.l3.mtu, use_tcp ? "TCPv4_CLIENT" : "UDPv4",
                     active_cipher == openvpn::Cipher::chacha20_poly1305 ? "CHACHA20-POLY1305" : "AES-256-GCM");
                 km_cli.username = cfg.username;
                 km_cli.password = password;
@@ -273,7 +273,7 @@ namespace relay {
         };
 
         struct OpenVpnProfile {
-            config::OpenVpnOutbound cfg;
+            config::OpenVpnClientEndpoint cfg;
             tls::ShapedClientProfile tls;
             std::string password;
             std::optional<std::array<std::uint8_t, 256>> static_key;
@@ -307,11 +307,13 @@ namespace relay {
         using OpenVpnTunnel = l3_detail::L3Tunnel<OpenVpnHost>;
     }
 
-    auto make_openvpn_factory(config::OpenVpnOutbound const& cfg) -> std::expected<TunnelFactory, std::string> {
+    auto make_openvpn_factory(config::OpenVpnClientEndpoint const& cfg) -> std::expected<TunnelFactory, std::string> {
         if (cfg.host.empty() || !cfg.port || !cfg.connect_timeout_ms || cfg.connect_timeout_ms > 3600000 || !cfg.tcp_options.valid())
             return std::unexpected("invalid OpenVPN outbound options");
         if (cfg.client_cert_file || cfg.client_key_file)
-            return std::unexpected("OpenVPN outbound TLS client-cert-file/client-key-file requires client TLS mTLS handshake support");
+            return std::unexpected("OpenVPN endpoint TLS client-cert-file/client-key-file requires client TLS mTLS handshake support");
+        if (cfg.tls_auth_mode == config::OpenVpnTlsAuthMode::tls_crypt_v2)
+            return std::unexpected("OpenVPN tls-crypt-v2 runtime is not yet enabled");
         std::string pw;
         if (cfg.password_file) {
             auto f = rulefile::read_password_file(*cfg.password_file);

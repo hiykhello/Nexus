@@ -448,15 +448,15 @@ export namespace relay {
             TlsFingerprint fingerprint = TlsFingerprint::native, std::uint32_t handshake_ms = 10000, std::uint32_t idle_ms = 300000,
             std::size_t native_bytes = 8 * 1024 * 1024, std::optional<std::size_t> bootstrap = {},
             std::uint32_t timeout_ms = 10000, TcpSocketOptions options = {}, MasqueIpOptions ip = {}, QuicEchOptions const& ech = {}, std::span<std::array<std::uint8_t, 32> const> pins = {}, std::span<std::uint8_t const> remote_public_key_spki = {}) -> std::expected<std::size_t, std::string>;
-        [[nodiscard]] auto add_wireguard(config::WireGuardOutbound const&) -> std::expected<std::size_t, std::string>;
+        [[nodiscard]] auto add_wireguard(config::WireGuardEndpoint const&) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_ssh(std::string_view host, std::uint16_t port, std::string_view user,
             std::optional<std::string_view> password_file, std::optional<std::string_view> private_key_file,
             std::span<std::array<std::uint8_t, 32> const> host_key_sha256, std::string_view cipher = {},
             std::optional<std::size_t> bootstrap = {}, std::uint32_t timeout_ms = 10000, std::uint32_t keepalive_ms = 30000,
             std::size_t max_sessions = 16, TcpSocketOptions options = {}, bool fast_open = false) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_naive(config::NaiveOutbound const&) -> std::expected<std::size_t, std::string>;
-        [[nodiscard]] auto add_openvpn(config::OpenVpnOutbound const&) -> std::expected<std::size_t, std::string>;
-        [[nodiscard]] auto add_openconnect(config::OpenConnectOutbound const&) -> std::expected<std::size_t, std::string>;
+        [[nodiscard]] auto add_openvpn(config::OpenVpnClientEndpoint const&) -> std::expected<std::size_t, std::string>;
+        [[nodiscard]] auto add_openconnect(config::OpenConnectEndpoint const&) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto add_tor(config::TorServiceConfig const&, std::uint32_t timeout_ms = 15000) -> std::expected<std::size_t, std::string>;
         [[nodiscard]] auto prepare_naive_inbound(config::NaiveInbound const&) -> std::expected<void, std::string>;
         [[nodiscard]] auto prepare_http_modern_inbound(config::HttpInbound const&) -> std::expected<void, std::string>;

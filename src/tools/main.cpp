@@ -1,6 +1,5 @@
 import std;
 import corosio;
-import cli.endpoint;
 import cli.control;
 import cli.route_files;
 import cli.tun_enabled;
@@ -22,7 +21,7 @@ auto nexus_system_proxy(int argc, char** argv) -> int;
 auto nexus_service(int argc, char** argv) -> int;
 
 namespace {
-    enum class Command { run, check, rule, endpoint, control, state, generate, tools, convert_config, workspace, provider, system_proxy, service, version };
+    enum class Command { run, check, rule, control, state, generate, tools, convert_config, workspace, provider, system_proxy, service, version };
     enum class RuleCommand { convert, merge, explain, fetch, watch };
 
     template<class T>
@@ -40,7 +39,6 @@ namespace {
             {"run", Command::run},
             {"check", Command::check},
             {"rule", Command::rule},
-            {"endpoint", Command::endpoint},
             {"control", Command::control},
             {"state", Command::state},
             {"generate", Command::generate},
@@ -286,7 +284,6 @@ int main(int argc, char** argv) {
     case Command::run: return nexus_run(argc - 1, argv + 1);
     case Command::check: return nexus_check(argc - 1, argv + 1);
     case Command::rule: return rule(argc - 1, argv + 1);
-    case Command::endpoint: return cli::endpoint::run(argc-1,argv+1);
     case Command::generate: return cli::nexus_generate(argc-1,argv+1);
     case Command::tools: return cli::nexus_tools(argc-1,argv+1);
     case Command::convert_config: return nexus_convert_config(argc-1,argv+1);

@@ -1,8 +1,8 @@
-export module endpoint.bootstrap;
+export module relay.endpoints.bootstrap;
 import std;
-import endpoint.config;
-import endpoint.credentials;
-import endpoint.process_signals;
+import relay.endpoints.wireguard_spec;
+import relay.endpoints.credentials;
+import relay.endpoints.process_signals;
 export namespace endpoint {
     // Numeric and passive peers return before creating any resolver/context.
     // The same immutable system snapshot and original deadline cover all peers.

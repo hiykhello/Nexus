@@ -1,7 +1,7 @@
 # The workspace is being organized by responsibility; only declared features
 # and tests are available in the current build graph.
 [workspace]
-members = ["3rdparty/mcpp-corosio", "tests/dns-flight-copy", "src/endpoint", "tests/wireguard-endpoint", "tests/wireguard-reverse-fault", "src", "src/rules", "src/dns", "src/relay", "src/crypto", "src/containers", "src/functional", "src/utility", "src/encoding", "src/platform", "src/tun", "src/udp-runtime", "tests/protocol", "tests/dns", "tests/fakeip", "tests/http2", "tests/http2-client", "tests/tls", "tests/platform", "tests/deps", "tests/proxy-faults", "tests/proxy-preload", "tests/shims/proxy-start", "tests/shims/slow-resolver", "tests/shims/clock-fault", "tests/shims/dns-system-guard", "tests/shims/ss-udp-observe", "tests/tun", "tests/udp-faults", "tests/udp-runtime", "tests/udp-owner-faults", "tests/uot-client", "tests/chain-client", "src/dns-shared", "src/udp-shared", "tests/fixtures"]
+members = ["3rdparty/mcpp-corosio", "tests/dns-flight-copy", "tests/wireguard-endpoint", "tests/wireguard-reverse-fault", "src", "src/rules", "src/dns", "src/relay", "src/crypto", "src/containers", "src/functional", "src/utility", "src/encoding", "src/platform", "src/tun", "src/udp-runtime", "tests/protocol", "tests/dns", "tests/fakeip", "tests/http2", "tests/http2-client", "tests/tls", "tests/platform", "tests/deps", "tests/proxy-faults", "tests/proxy-preload", "tests/shims/proxy-start", "tests/shims/slow-resolver", "tests/shims/clock-fault", "tests/shims/dns-system-guard", "tests/shims/ss-udp-observe", "tests/tun", "tests/udp-faults", "tests/udp-runtime", "tests/udp-owner-faults", "tests/uot-client", "tests/chain-client", "src/dns-shared", "src/udp-shared", "tests/fixtures"]
 
 [workspace.package]
 standard = "c++26"
@@ -117,15 +117,15 @@ trojan-client = { implies = ["tls", "relay-runtime/trojan-outbound"], defines = 
 trojan = { implies = ["tls", "relay-runtime/trojan"], defines = ["NEXUS_ENABLE_TROJAN"] }
 anytls-client = { implies = ["tls", "relay-runtime/anytls-outbound"], defines = ["NEXUS_ENABLE_ANYTLS"] }
 anytls = { implies = ["tls", "relay-runtime/anytls"], defines = ["NEXUS_ENABLE_ANYTLS"] }
-wireguard-endpoint = { implies = ["wireguard"], sources = ["src/tools/endpoint.cpp", "src/tools/tailscale_endpoint.cppm", "src/tools/tailscale_endpoint_disabled.cpp"] }
+wireguard-endpoint = { implies = ["wireguard", "relay-runtime/endpoints-system"], sources = ["src/tools/tailscale_endpoint.cppm", "src/tools/tailscale_endpoint_disabled.cpp"] }
 wireguard-host-dns = { implies = ["wireguard-endpoint"], defines = ["NEXUS_ENDPOINT_HOST_DNS=1"] }
-tun-host-dns = { implies = ["tun-inbound"], defines = ["NEXUS_TUN_HOST_DNS=1"], sources = ["src/tools/tun_resolved.cpp", "!src/tools/tun_resolved_disabled.cpp"] }
+tun-host-dns = { implies = ["tun-inbound", "relay-runtime/host-dns"], defines = ["NEXUS_TUN_HOST_DNS=1"], sources = ["src/tools/tun_resolved.cpp", "!src/tools/tun_resolved_disabled.cpp"] }
 wireguard = ["crypto", "protocols/wireguard"]
 tailscale = ["crypto", "protocols/tailscale"]
 tailscale-control = ["tailscale", "tls", "http2", "protocols/tailscale-control"]
 tailscale-policy = ["protocols/tailscale-policy"]
 tailscale-map-projection = ["tailscale-control", "tailscale-policy", "protocols/tailscale-map-projection"]
-tailscale-endpoint = { implies = ["wireguard-endpoint", "tailscale-map-projection", "protocols/tailscale-wireguard-tun"], sources = ["src/tools/tailscale_mesh_link.cppm", "src/tools/tailscale_endpoint.cpp", "src/tools/tailscale_endpoint_config.cpp", "src/tools/tailscale_identity.cppm", "src/tools/tailscale_identity.cpp", "!src/tools/tailscale_endpoint_disabled.cpp"] }
+tailscale-endpoint = { implies = ["wireguard-endpoint", "tailscale-map-projection", "protocols/tailscale-wireguard-tun"], sources = ["src/tools/tailscale_mesh_link.cppm", "src/tools/tailscale_endpoint.cpp", "src/tools/tailscale_identity.cppm", "src/tools/tailscale_identity.cpp", "!src/tools/tailscale_endpoint_disabled.cpp"] }
 tailscale-outbound = { implies = ["tailscale-endpoint", "relay-runtime/mesh-outbound"], sources = ["src/tools/tailscale_outbound.cpp", "!src/tools/tailscale_outbound_disabled.cpp"] }
 hysteria2-core = ["protocols/hysteria2-core"]
 quic-crypto = ["crypto", "protocols/quic-crypto"]
@@ -198,9 +198,6 @@ reverse-tunnel = { implies = ["relay-runtime/reverse-tunnel"], sources = ["src/t
 bridge = { sources = ["src/tools/svc_bridge.cpp", "!src/tools/svc_bridge_disabled.cpp"] }
 tor = { implies = ["relay-runtime/tor"], defines = ["NEXUS_ENABLE_TOR"], sources = ["src/tools/svc_tor.cpp", "!src/tools/svc_tor_disabled.cpp"] }
 
-[feature-deps.wireguard-endpoint]
-wireguard-endpoint = { path = "src/endpoint" }
-
 [feature-deps.crypto-primitives]
 crypto = { path = "src/crypto" }
 
@@ -210,9 +207,6 @@ dns-group-udp = { path = "src/udp-shared", default-features = false }
 
 [feature-deps.tun-inbound]
 tun = { path = "src/tun", features = ["default-network"] }
-
-[feature-deps.tun-host-dns]
-wireguard-endpoint = { path = "src/endpoint" }
 
 [feature-deps.masque-outbound]
 tun = { path = "src/tun", default-features = false }
@@ -239,7 +233,7 @@ sources = [
     "src/tools/logging.cppm", "src/tools/logging.cpp",
     "src/control_api/types.cppm", "src/control_api/openmetrics_disabled.cppm", "src/control_api/control_api_disabled.cppm", "src/control_api/ssmapi_bridge.cppm", "src/control_api/ssmapi_bridge_disabled.cpp",
     "src/tools/dns_transports.cppm", "src/tools/dns_transports_disabled.cpp", "src/tools/dns_dhcp_transport_disabled.cpp", "src/tools/dns_mdns_transport_disabled.cpp", "src/tools/dns_fakeip_backend_disabled.cppm",
-    "src/tools/control.cppm", "src/tools/selector_state.cpp", "src/tools/state_cli.cpp", "src/tools/dns_cache_unified.cppm", "src/tools/dns_live_query.cppm", "src/tools/dns_message_runtime.cppm", "src/tools/dns_message_runtime.cpp", "src/tools/fakeip_state.cpp", "src/tools/dns_proxy_https.cppm", "src/tools/dns_proxy_https_disabled.cpp", "src/tools/dns_proxy_quic.cppm", "src/tools/dns_proxy_quic_disabled.cpp", "src/tools/dns_https3.cppm", "src/tools/dns_https3_disabled.cpp", "src/tools/endpoint.cppm", "src/tools/endpoint_disabled.cpp", "src/tools/hy2_cli_disabled.cppm", "src/tools/hy2_cli_enabled_disabled.cppm", "src/tools/masque_cli_disabled.cppm", "src/tools/masque_cli_enabled_disabled.cppm", "src/tools/tuic_cli_disabled.cppm", "src/tools/tuic_cli_enabled_disabled.cppm", "src/tools/tun_cli_disabled.cppm", "src/tools/tun_cli_enabled_disabled.cppm", "src/tools/udp_cli.cppm", "src/tools/tailscale_outbound.cppm", "src/tools/tailscale_outbound_disabled.cpp", "src/tools/proxy_ntp.cppm", "src/tools/proxy_ntp_disabled.cpp", "src/tools/proxy_services.cppm", "src/tools/proxy_services.cpp", "src/tools/cert_reloader_disabled.cppm", "src/tools/svc_watchdog_disabled.cpp", "src/tools/svc_sni_demux_disabled.cpp", "src/tools/svc_acme_disabled.cpp", "src/tools/svc_reverse_tunnel_disabled.cpp", "src/tools/svc_bridge_disabled.cpp", "src/tools/svc_tor_disabled.cpp", "src/tools/svc_derp_disabled.cpp", "src/tools/cli_gen_tools.cppm", "src/tools/stun_rfc5780.cppm", "src/tools/generate_cli.cpp", "src/tools/tools_cli.cpp", "src/tools/tools_fetch_disabled.cpp", "src/tools/udp_probe.cpp", "src/tools/tun_route_sets.cppm", "src/tools/route_files_nxmm.cppm", "src/tools/route_files.cppm", "src/tools/route_files.cpp", "src/tools/outbound_config.cppm", "src/tools/outbound_config.cpp", "src/tools/proxy_providers.cppm", "src/tools/proxy_providers.cpp", "src/tools/convert_config.cpp", "src/tools/workspace_cli.cpp", "src/tools/provider_cli.cpp", "src/tools/system_proxy_cli.cpp", "src/tools/service_cli.cpp", "src/tools/proxy_run_state.cppm", "src/tools/proxy_group_health.cppm", "src/tools/proxy_outbound_probe.cppm", "src/tools/proxy_listener.cppm", "src/tools/proxy_log.cppm", "src/tools/proxy_host.cppm", "src/tools/proxy_control_wake.cppm", "src/tools/proxy_dns_reload.cppm", "src/tools/ruleset_watcher.cppm", "src/tools/proxy_selector_state.cppm", "src/tools/proxy_listener_reload.cppm", "src/tools/proxy_tun_reload.cppm", "src/tools/proxy_control_operations.cppm", "src/tools/proxy_mode.cppm", "src/tools/proxy_control.cppm", "src/tools/proxy_http_control.cppm", "src/tools/proxy_run.cppm", "src/tools/proxy_server.cpp", "src/tools/core_c_api.cpp", "src/tools/rule_convert.cpp", "src/tools/rule_explain_query.cppm", "src/tools/rule_explain.cpp", "src/tools/rule_fetch_disabled.cpp",
+    "src/tools/control.cppm", "src/tools/selector_state.cpp", "src/tools/state_cli.cpp", "src/tools/dns_cache_unified.cppm", "src/tools/dns_live_query.cppm", "src/tools/dns_message_runtime.cppm", "src/tools/dns_message_runtime.cpp", "src/tools/fakeip_state.cpp", "src/tools/dns_proxy_https.cppm", "src/tools/dns_proxy_https_disabled.cpp", "src/tools/dns_proxy_quic.cppm", "src/tools/dns_proxy_quic_disabled.cpp", "src/tools/dns_https3.cppm", "src/tools/dns_https3_disabled.cpp", "src/tools/hy2_cli_disabled.cppm", "src/tools/hy2_cli_enabled_disabled.cppm", "src/tools/masque_cli_disabled.cppm", "src/tools/masque_cli_enabled_disabled.cppm", "src/tools/tuic_cli_disabled.cppm", "src/tools/tuic_cli_enabled_disabled.cppm", "src/tools/tun_cli_disabled.cppm", "src/tools/tun_cli_enabled_disabled.cppm", "src/tools/udp_cli.cppm", "src/tools/tailscale_outbound.cppm", "src/tools/tailscale_outbound_disabled.cpp", "src/tools/proxy_ntp.cppm", "src/tools/proxy_ntp_disabled.cpp", "src/tools/proxy_services.cppm", "src/tools/proxy_services.cpp", "src/tools/cert_reloader_disabled.cppm", "src/tools/svc_watchdog_disabled.cpp", "src/tools/svc_sni_demux_disabled.cpp", "src/tools/svc_acme_disabled.cpp", "src/tools/svc_reverse_tunnel_disabled.cpp", "src/tools/svc_bridge_disabled.cpp", "src/tools/svc_tor_disabled.cpp", "src/tools/svc_derp_disabled.cpp", "src/tools/cli_gen_tools.cppm", "src/tools/stun_rfc5780.cppm", "src/tools/generate_cli.cpp", "src/tools/tools_cli.cpp", "src/tools/tools_fetch_disabled.cpp", "src/tools/udp_probe.cpp", "src/tools/tun_route_sets.cppm", "src/tools/route_files_nxmm.cppm", "src/tools/route_files.cppm", "src/tools/route_files.cpp", "src/tools/outbound_config.cppm", "src/tools/outbound_config.cpp", "src/tools/proxy_providers.cppm", "src/tools/proxy_providers.cpp", "src/tools/convert_config.cpp", "src/tools/workspace_cli.cpp", "src/tools/provider_cli.cpp", "src/tools/system_proxy_cli.cpp", "src/tools/service_cli.cpp", "src/tools/proxy_run_state.cppm", "src/tools/proxy_group_health.cppm", "src/tools/proxy_outbound_probe.cppm", "src/tools/proxy_listener.cppm", "src/tools/proxy_log.cppm", "src/tools/proxy_host.cppm", "src/tools/proxy_control_wake.cppm", "src/tools/proxy_dns_reload.cppm", "src/tools/ruleset_watcher.cppm", "src/tools/proxy_selector_state.cppm", "src/tools/proxy_listener_reload.cppm", "src/tools/proxy_tun_reload.cppm", "src/tools/proxy_control_operations.cppm", "src/tools/proxy_mode.cppm", "src/tools/proxy_control.cppm", "src/tools/proxy_http_control.cppm", "src/tools/proxy_run.cppm", "src/tools/proxy_server.cpp", "src/tools/core_c_api.cpp", "src/tools/rule_convert.cpp", "src/tools/rule_explain_query.cppm", "src/tools/rule_explain.cpp", "src/tools/rule_fetch_disabled.cpp",
 ]
 
 [target.'cfg(not(os = "windows"))'.build]
@@ -268,7 +262,7 @@ discover = [
     "tests/ngcpp_proxy_module.cpp", "tests/network_modules.cpp",
     "tests/capy_quitter.cpp", "tests/corosio_endpoint.cpp", "tests/corosio_connect_module_probe.cpp",
     "tests/corosio_connect.cpp", "tests/io.cpp", "tests/io_threads.cpp",
-    "tests/http_sniff.cpp", "tests/tls_sniff.cpp", "tests/sniff_route.cpp", "tests/config.cpp", "tests/config_tunnels.cpp", "tests/config_detour.cpp", "tests/config_dial.cpp", "tests/tcp_socket_options.cpp", "tests/dependency_graph.cpp", "tests/rules_kdl.cpp", "tests/rules_beve.cpp", "tests/rules_match.cpp", "tests/rules_v2.cpp", "tests/rules_patterns_allocation.cpp", "tests/route_program_perf_unit.cpp",
+    "tests/http_sniff.cpp", "tests/tls_sniff.cpp", "tests/sniff_route.cpp", "tests/config.cpp", "tests/config_endpoints.cpp", "tests/config_tunnels.cpp", "tests/config_detour.cpp", "tests/config_dial.cpp", "tests/tcp_socket_options.cpp", "tests/dependency_graph.cpp", "tests/rules_kdl.cpp", "tests/rules_beve.cpp", "tests/rules_match.cpp", "tests/rules_v2.cpp", "tests/rules_patterns_allocation.cpp", "tests/route_program_perf_unit.cpp",
     "tests/socks5.cpp", "tests/uot.cpp", "tests/vision.cpp",
     "tests/trojan.cpp",
     "tests/anytls.cpp", "tests/anytls_settings.cpp", "tests/anytls_padding.cpp",

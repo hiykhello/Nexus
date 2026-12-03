@@ -84,10 +84,9 @@ export namespace cli::run_detail {
                 a->auto_redirect == b->auto_redirect && a->host_dns_resolved == b->host_dns_resolved &&
                 a->host_dns_server == b->host_dns_server && a->tcp_flows == b->tcp_flows &&
                 a->tcp_buffer == b->tcp_buffer && a->udp_idle_ms == b->udp_idle_ms &&
-                a->socket_mark == b->socket_mark && a->endpoint_independent_nat == b->endpoint_independent_nat &&
+                a->socket_mark == b->socket_mark && a->udp_mapping == b->udp_mapping &&
                 a->udp_filtering == b->udp_filtering && a->dns_hijack_tcp == b->dns_hijack_tcp &&
-                a->connect_ip_outbound == b->connect_ip_outbound && a->multi_queue == b->multi_queue &&
-                a->gso == b->gso && a->extra.bridge_mode == b->extra.bridge_mode &&
+                a->multi_queue == b->multi_queue && a->extra.bridge_mode == b->extra.bridge_mode &&
                 a->extra.device_fd_skip_ioctl == b->extra.device_fd_skip_ioctl;
         };
         auto same_dns_listen = [](std::optional<config::DnsListen> const& a, std::optional<config::DnsListen> const& b) noexcept {
@@ -153,7 +152,6 @@ export namespace cli::run_detail {
                 if (!has_routed_tun && (running.dns->servers != candidate.dns->servers ||
                     running.dns->final != candidate.dns->final || running.dns->strategy != candidate.dns->strategy ||
                     running.dns->disable_cache != candidate.dns->disable_cache ||
-                    running.dns->independent_cache != candidate.dns->independent_cache ||
                     running.dns->edns != candidate.dns->edns))
                     add("dns-root");
             }

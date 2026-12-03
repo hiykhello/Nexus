@@ -198,7 +198,7 @@ export namespace cli {
                 (snap.rules ? std::span<policy::DnsRule const>(*snap.rules) : std::span<policy::DnsRule const>{});
             dns::MessageProgram prog(io, rules, snap.resolver->upstreams, fallback,
                 snap.resolver->cache, snap.resolver->disable_cache, {}, nullptr, snap.view,
-                snap.resolver->reverse_cache, snap.resolver->independent_cache);
+                snap.resolver->reverse_cache);
             auto wire = co_await prog.run(query, dl, {});
             auto ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t0).count());
             if (!wire) {

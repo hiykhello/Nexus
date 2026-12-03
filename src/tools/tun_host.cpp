@@ -268,7 +268,7 @@ namespace cli::tun_enabled {
             table4.emplace(std::move(*t4)); table6.emplace(std::move(*t6));
             engine4.emplace(tcp4_link, *table4, cfg.mtu);
             engine6.emplace(tcp6_link, *table6, cfg.mtu);
-            auto map = cfg.endpoint_independent_nat ? udp::Mapping::endpoint_independent : udp::Mapping::address_port_dependent;
+            auto map = cfg.udp_mapping == config::UdpNatBehavior::endpoint_independent ? udp::Mapping::endpoint_independent : (cfg.udp_mapping == config::UdpNatBehavior::address_dependent ? udp::Mapping::address_dependent : udp::Mapping::address_port_dependent);
             auto filtering=udp::Filtering::address_port_dependent;
             if (cfg.udp_filtering==config::TunUdpFiltering::address_dependent) filtering=udp::Filtering::address_dependent;
             if (cfg.udp_filtering==config::TunUdpFiltering::endpoint_independent) filtering=udp::Filtering::endpoint_independent;

@@ -3,8 +3,8 @@ import std;
 import proxy.v4;
 import packet.tun_network;
 import dns.local_config;
-import endpoint.host_dns_types;
-import endpoint.resolved_dns;
+import relay.endpoints.host_dns_types;
+import relay.endpoints.resolved_dns;
 
 namespace cli::tun_enabled {
     namespace {

@@ -26,7 +26,6 @@ namespace cli {
                 routing.final=config.dns->final;
                 for (auto const& view:config.dns->views) routing.view_finals.push_back(view.final);
                 routing.disable_cache=config.dns->disable_cache;
-                routing.independent_cache=config.dns->independent_cache;
                 routing.edns=config.dns->edns;
                 routing.optimistic_cache_seconds=config.dns->optimistic_cache_seconds;
                 switch (config.dns->strategy) {
@@ -141,7 +140,9 @@ namespace cli {
         for (auto const& named:config.snell_outbounds) {
             auto const& c=named.config;std::optional<std::string_view> user;
             if(c.user_file) user=*c.user_file;
-            auto prepared=server.add_snell(c.host,c.port,c.psk_file,user,c.bootstrap_index,c.connect_timeout_ms,c.tcp_options,c.tcp_fast_open.value_or(false),c.http_obfs,c.obfs_host,c.obfs_uri,c.reuse);
+            if(c.version==6) return std::unexpected("Snell configuration: Snell v6 outbound runtime is pending Wave 4B-2");
+            if(c.obfs_mode==config::SnellObfsMode::tls) return std::unexpected("Snell configuration: Snell TLS obfs runtime is pending Wave 4B-2");
+            auto prepared=server.add_snell(c.host,c.port,c.psk_file,user,c.bootstrap_index,c.connect_timeout_ms,c.tcp_options,c.tcp_fast_open.value_or(false),c.obfs_mode==config::SnellObfsMode::http,c.obfs_host,c.obfs_uri,c.reuse);
             if(!prepared){return std::unexpected("Snell configuration: "+prepared.error());}
             if(c.multiplex&&c.multiplex->enabled){
                 if(auto wrapped=server.wrap_outbound_multiplex(*prepared,*c.multiplex);!wrapped)
@@ -163,10 +164,6 @@ namespace cli {
             if (auto r = server.add_masque(m.host, m.port, m.authority, m.bearer_file, m.server_name, m.ca_file, to_kx(m.key_exchange), m.fingerprint, m.handshake_timeout_ms, m.idle_timeout_ms, m.native_bytes, m.bootstrap_index, m.connect_timeout_ms, m.tcp_options, std::move(ip), m.ech, m.certificate_sha256, m.remote_public_key_spki); !r) {
                 return std::unexpected("MASQUE outbound configuration: "+r.error()); }
         }
-        for (auto const& n : config.wireguard_outbounds) {
-            if (auto r = server.add_wireguard(n.config); !r) {
-                return std::unexpected("WireGuard outbound configuration: "+r.error()); }
-        }
         for (auto const& n : config.ssh_outbounds) { auto const& s = n.config;
             auto pw = s.password_file ? std::optional<std::string_view>(*s.password_file) : std::nullopt;
             auto pk = s.private_key_file ? std::optional<std::string_view>(*s.private_key_file) : std::nullopt;
@@ -177,20 +174,43 @@ namespace cli {
             auto added = server.add_naive(named.config);
             if (!added) return std::unexpected("NaiveProxy outbound configuration: "+added.error());
         }
-        for (auto const& named : config.openvpn_outbounds) {
-            auto added = server.add_openvpn(named.config);
-            if (!added) return std::unexpected("OpenVPN outbound configuration: "+added.error());
-        }
-        for (auto const& named : config.openconnect_outbounds) {
-            auto added = server.add_openconnect(named.config);
-            if (!added) return std::unexpected("OpenConnect outbound configuration: "+added.error());
-        }
-        if(auto result=cli::tailscale_outbound::prepare(server,config.tailscale_outbounds);!result) {
-            return std::unexpected("Tailscale outbound configuration: "+result.error());
-        }
         for (auto const& named:config.tcp_proxy_outbounds) {
             auto added=server.add_tcp_proxy(named.config);
             if (!added) {return std::unexpected("TCP proxy configuration: "+added.error());}
+        }
+        for (auto const& ep : config.endpoints) {
+            if (!ep.is_routable()) continue;
+            switch (ep.kind) {
+            case config::EndpointKind::wireguard:
+                if (auto r = server.add_wireguard(std::get<config::WireGuardEndpoint>(ep.config)); !r)
+                    return std::unexpected("WireGuard endpoint configuration: " + r.error());
+                break;
+            case config::EndpointKind::tailscale:
+                if (auto r = cli::tailscale_outbound::prepare_one(server, std::get<config::TailscaleEndpoint>(ep.config), ep.name); !r)
+                    return std::unexpected("Tailscale endpoint configuration: " + r.error());
+                break;
+            case config::EndpointKind::openvpn_client:
+                if (auto r = server.add_openvpn(std::get<config::OpenVpnClientEndpoint>(ep.config)); !r)
+                    return std::unexpected("OpenVPN endpoint configuration: " + r.error());
+                break;
+            case config::EndpointKind::openconnect:
+                if (auto r = server.add_openconnect(std::get<config::OpenConnectEndpoint>(ep.config)); !r)
+                    return std::unexpected("OpenConnect endpoint configuration: " + r.error());
+                break;
+            case config::EndpointKind::masque_client: {
+                auto const& m = std::get<config::MasqueClientEndpoint>(ep.config);
+                relay::MasqueIpOptions ip{true, m.path, m.l3.mtu, m.local_v4, m.local_v6, m.protocol, m.headers};
+                if (auto r = server.add_masque(m.host, m.port, m.authority, m.bearer_file, m.server_name, m.ca_file,
+                        to_kx(m.key_exchange), m.fingerprint, m.handshake_timeout_ms, m.idle_timeout_ms, m.native_bytes,
+                        m.bootstrap_index, m.connect_timeout_ms, m.tcp_options, std::move(ip), m.ech,
+                        m.certificate_sha256, m.remote_public_key_spki); !r)
+                    return std::unexpected("MASQUE client endpoint configuration: " + r.error());
+                break;
+            }
+            case config::EndpointKind::openvpn_server:
+            case config::EndpointKind::masque_server:
+                break;
+            }
         }
         std::vector<relay::OutboundDetour> detours;
         std::size_t base=2;
@@ -207,13 +227,14 @@ namespace cli {
         collect_detours(config.shadowtls_outbounds,[](auto const& n){return n.config.connection.detour_index;});
         collect_detours(config.tuic_outbounds,[](auto const& n){return n.config.detour_index;});
         collect_detours(config.masque_outbounds,[](auto const& n){return n.config.detour_index;});
-        collect_detours(config.wireguard_outbounds,[](auto const& n){return n.config.detour_index;});
         collect_detours(config.ssh_outbounds,[](auto const& n){return n.config.detour_index;});
         collect_detours(config.naive_outbounds,[](auto const& n){return n.config.detour_index;});
-        collect_detours(config.openvpn_outbounds,[](auto const& n){return n.config.detour_index;});
-        collect_detours(config.openconnect_outbounds,[](auto const& n){return n.config.detour_index;});
-        base+=config.tailscale_outbounds.size();
         collect_detours(config.tcp_proxy_outbounds,[](auto const& named){return named.config.detour_index;});
+        for (auto const& ep : config.endpoints) {
+            if (!ep.is_routable()) continue;
+            if (auto d = ep.detour_index()) detours.push_back({base, *d});
+            ++base;
+        }
         if (auto result=server.set_outbound_detours(detours); !result) {
             return std::unexpected("configuration: "+result.error());
         }
@@ -261,24 +282,37 @@ namespace cli {
         for (auto const& n : cfg.shadowtls_outbounds) { add(n.config.connection.password_file); add(n.config.connection.ca_file); }
         for (auto const& n : cfg.tuic_outbounds) { add(n.config.uuid_file); add(n.config.password_file); add(n.config.ca_file); add(n.config.ech.config_file); }
         for (auto const& n : cfg.masque_outbounds) { add(n.config.bearer_file); add(n.config.ca_file); add(n.config.ech.config_file); }
-        for (auto const& n : cfg.wireguard_outbounds) {
-            add(n.config.private_key_file); add(n.config.peer_public_key_file); add_opt(n.config.preshared_key_file);
-            for (auto const& peer : n.config.peers) { add(peer.peer_public_key_file); add_opt(peer.preshared_key_file); }
-        }
         for (auto const& n : cfg.ssh_outbounds) { add_opt(n.config.password_file); add_opt(n.config.private_key_file); }
         for (auto const& n : cfg.naive_outbounds) { add(n.config.password_file); add(n.config.ca_file); add(n.config.ech.config_file); }
-        for (auto const& n : cfg.openvpn_outbounds) {
-            add(n.config.ca_file); add_opt(n.config.password_file); add_opt(n.config.static_key_file);
-            add_opt(n.config.client_cert_file); add_opt(n.config.client_key_file);
-        }
-        for (auto const& n : cfg.openconnect_outbounds) {
-            add(n.config.ca_file); add_opt(n.config.password_file); add_opt(n.config.cookie_file);
-            add_opt(n.config.client_cert_file); add_opt(n.config.client_key_file);
-        }
-        for (auto const& n : cfg.tailscale_outbounds) add(n.endpoint_file);
         for (auto const& n : cfg.tcp_proxy_outbounds) {
             add(n.config.password_file);
             if (n.config.tls) { add(n.config.tls->ca_file); add(n.config.tls->ech.config_file); }
+        }
+        for (auto const& ep : cfg.endpoints) {
+            std::visit([&](auto const& v) {
+                using T = std::decay_t<decltype(v)>;
+                if constexpr (std::same_as<T, config::WireGuardEndpoint>) {
+                    add(v.private_key_file); add(v.peer_public_key_file); add_opt(v.preshared_key_file);
+                    for (auto const& peer : v.peers) { add(peer.peer_public_key_file); add_opt(peer.preshared_key_file); }
+                } else if constexpr (std::same_as<T, config::TailscaleEndpoint>) {
+                    add_opt(v.ca_file); add(v.auth_key_file);
+                    if (v.derp) add(v.derp->ca_file);
+                    for (auto const& d : v.derp_candidates) add(d.ca_file);
+                } else if constexpr (std::same_as<T, config::OpenVpnClientEndpoint>) {
+                    add(v.ca_file); add_opt(v.password_file); add_opt(v.static_key_file);
+                    add_opt(v.client_cert_file); add_opt(v.client_key_file);
+                } else if constexpr (std::same_as<T, config::OpenVpnServerEndpoint>) {
+                    add(v.certificate_file); add(v.private_key_file); add(v.client_ca_file); add_opt(v.static_key_file);
+                    for (auto const& u : v.users) add(u.second);
+                } else if constexpr (std::same_as<T, config::OpenConnectEndpoint>) {
+                    add(v.ca_file); add_opt(v.password_file); add_opt(v.cookie_file);
+                    add_opt(v.token_secret_file); add_opt(v.client_cert_file); add_opt(v.client_key_file);
+                } else if constexpr (std::same_as<T, config::MasqueClientEndpoint>) {
+                    add(v.bearer_file); add(v.ca_file); add(v.ech.config_file); add(v.basic_password_file);
+                } else if constexpr (std::same_as<T, config::MasqueServerEndpoint>) {
+                    add(v.bearer_file); add(v.basic_password_file); add(v.certificate_file); add(v.private_key_file);
+                }
+            }, ep.config);
         }
         std::ranges::sort(paths);
         paths.erase(std::unique(paths.begin(), paths.end()), paths.end());

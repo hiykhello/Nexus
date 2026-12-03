@@ -259,7 +259,7 @@ export namespace cli::nxmm_detail {
                 rule.reject_method, rule.reject_no_drop, rule.tls_record_fragment,
                 rule.tls_fragment_min, rule.tls_fragment_max, rule.tcp_prefix, rule.tcp_prefix_len,
                 rule.udp_timeout_ms, rule.udp_adaptive_timeout, rule.override_address,
-                rule.override_port, rule.tls_fragment_fallback_delay_ms,
+                rule.override_port, rule.tls_fragment_fallback_delay_ms, rule.fallback_delay_ms,
                 rule.extra.resolve_strategy, rule.extra.resolve_server, rule.extra.resolve_disable_cache,
                 rule.extra.resolve_rewrite_ttl, rule.extra.resolve_client_subnet,
                 rule.extra.sniff_protocols, rule.extra.sniff_override_destination,

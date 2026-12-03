@@ -1,4 +1,4 @@
-export module endpoint.host_dns_types;
+export module relay.endpoints.host_dns_types;
 import std;
 import dns.local_config;
 import packet.tun_network_types;

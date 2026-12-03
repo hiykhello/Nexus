@@ -363,9 +363,8 @@ namespace relay {
         dns::detail::FamilyCachePolicy cache_policy{};
         cache_policy[types[0]==1 ? 0 : 1]=ov.disable_cache.value_or(first.disable_cache);
         if (count==2) cache_policy[types[1]==1 ? 0 : 1]=ov.disable_cache.value_or(second.disable_cache);
-        auto scope0=routing.independent_cache && first.rule ? static_cast<std::uint32_t>(*first.rule+1) : 0u;
-        auto scope1=routing.independent_cache && second.rule ? static_cast<std::uint32_t>(*second.rule+1) : 0u;
-        if (count==1 || (first.server==second.server && scope0==scope1)) {
+        constexpr std::uint32_t scope0 = 0u, scope1 = 0u;
+        if (count==1 || first.server==second.server) {
             if (!cancel && !routing.servers[first.server].resolver && routing.servers[first.server].port) {
                 auto ep = dns_detail::active_dns_endpoint(session, first.server);
                 if (auto cached = try_resolve_cached<false>(session, first.server, std::span(&ep, 1), name, port, family, cache_policy, ov.client_subnet, scope0))

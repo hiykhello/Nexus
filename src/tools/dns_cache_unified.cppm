@@ -17,7 +17,6 @@ export namespace cli {
         ::state::Fingerprint fingerprint_;
         std::vector<bool> persistent_;
         std::size_t limit_;
-        bool independent_cache_ = false;
         std::optional<std::uint64_t> epoch_;
         std::uint64_t view_ = 0;
         mutable std::mutex save_mutex_;
@@ -47,7 +46,7 @@ export namespace cli {
                 auto query_size = input.number(2), answer_size = input.number(2);
                 auto question = input.take(query_size), answer = input.take(answer_size);
                 if (input.invalid || upstream >= persistent_.size() || !persistent_[upstream] || flags > 3 ||
-                    !port || (!independent_cache_ && scope != 0) || !ttl || ttl > 600 || question.empty() || answer.empty()) break;
+                    !port || scope != 0 || !ttl || ttl > 600 || question.empty() || answer.empty()) break;
                 std::array<std::uint8_t, 16> raw;
                 std::memcpy(raw.data(), address.data(), raw.size());
                 corosio::endpoint endpoint;
@@ -75,11 +74,9 @@ export namespace cli {
     public:
         UnifiedDnsCache(config::DnsRouting const& routing, std::span<dns::MessageUpstream const> upstreams)
             : disk_(routing.unified_cache_root, routing.unified_cache_bytes),
-              limit_(std::min(routing.unified_cache_bytes - ::state::header_bytes, ::state::dns_shard_payload)),
-              independent_cache_(routing.independent_cache) {
+              limit_(std::min(routing.unified_cache_bytes - ::state::header_bytes, ::state::dns_shard_payload)) {
             (void)upstreams;
             std::string identity("NXDN03-S1");
-            identity.append(routing.independent_cache ? "|indep=1" : "|indep=0");
             append_be32(identity, routing.message_cache_policy.size());
             identity += routing.message_cache_policy;
             if (!routing.cache_rule_fingerprints.empty()) {

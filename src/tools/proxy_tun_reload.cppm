@@ -41,7 +41,6 @@ export namespace cli::run_detail {
             routing.final = cfg.final;
             for (auto const& view : cfg.views) routing.view_finals.push_back(view.final);
             routing.disable_cache = cfg.disable_cache;
-            routing.independent_cache = cfg.independent_cache;
             routing.edns = cfg.edns;
             routing.optimistic_cache_seconds = cfg.optimistic_cache_seconds;
             switch (cfg.strategy) {
@@ -113,13 +112,16 @@ export namespace cli::run_detail {
                     std::pair{std::cref(running.shadowtls_outbounds), std::cref(requested.shadowtls_outbounds)},
                     std::pair{std::cref(running.tuic_outbounds), std::cref(requested.tuic_outbounds)},
                     std::pair{std::cref(running.masque_outbounds), std::cref(requested.masque_outbounds)},
-                    std::pair{std::cref(running.wireguard_outbounds), std::cref(requested.wireguard_outbounds)},
                     std::pair{std::cref(running.ssh_outbounds), std::cref(requested.ssh_outbounds)},
                     std::pair{std::cref(running.naive_outbounds), std::cref(requested.naive_outbounds)},
-                    std::pair{std::cref(running.openvpn_outbounds), std::cref(requested.openvpn_outbounds)},
-                    std::pair{std::cref(running.openconnect_outbounds), std::cref(requested.openconnect_outbounds)},
                     std::pair{std::cref(running.tcp_proxy_outbounds), std::cref(requested.tcp_proxy_outbounds)}))
                 return false;
+            if (running.endpoints.size() != requested.endpoints.size()) return false;
+            for (std::size_t i = 0; i < running.endpoints.size(); ++i) {
+                if (running.endpoints[i].kind != requested.endpoints[i].kind ||
+                    running.endpoints[i].bootstrap_index() != requested.endpoints[i].bootstrap_index())
+                    return false;
+            }
             if (running.inbounds.size() != requested.inbounds.size()) return false;
             for (std::size_t i = 0; i < running.inbounds.size(); ++i) {
                 auto const& ra = running.inbounds[i].vless;

@@ -1,6 +1,6 @@
-export module endpoint.route_probe;
+export module relay.endpoints.route_probe;
 import std;
-import endpoint.config;
+import relay.endpoints.wireguard_spec;
 import platform.netlink_abi;
 import platform.netlink_codec;
 import platform.netlink_socket;

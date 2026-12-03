@@ -1,9 +1,9 @@
-module endpoint.bootstrap;
+module relay.endpoints.bootstrap;
 import std;
-import endpoint.config;
+import relay.endpoints.wireguard_spec;
 import net.udp_socket;
-import endpoint.credentials;
-import endpoint.process_signals;
+import relay.endpoints.credentials;
+import relay.endpoints.process_signals;
 import dns.local_config;
 import dns.corosio_local;
 import capy;
