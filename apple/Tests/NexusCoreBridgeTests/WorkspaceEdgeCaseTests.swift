@@ -285,7 +285,7 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
           "platform": "desktop-macos",
           "inbounds": [
             {"tag": "custom-mix", "type": "mixed", "listen": "127.0.0.1:7895"},
-            {"tag": "tun-in", "type": "tun", "device_mode": "bridge", "endpoint_independent_nat": false}
+            {"tag": "tun-in", "type": "tun", "device_mode": "bridge", "udp_mapping": "address-port-dependent", "udp_filtering": "address-dependent"}
           ]
         }
         """.utf8)
@@ -297,16 +297,22 @@ final class WorkspaceEdgeCaseTests: XCTestCase {
         XCTAssertEqual(decodedHost.inbounds[0].mtu, 1500)
         XCTAssertTrue(decodedHost.inbounds[0].routeExcludePrivate)
         XCTAssertEqual(decodedHost.inbounds[1].deviceMode, "bridge")
-        XCTAssertEqual(decodedHost.inbounds[1].endpointIndependentNat, false)
+        XCTAssertEqual(decodedHost.inbounds[1].udpMapping, "address-port-dependent")
+        XCTAssertEqual(decodedHost.inbounds[1].udpFiltering, "address-dependent")
 
         let roundTrippedJSON = try decodedHost.encodeCanonicalJSON(pretty: false)
+        XCTAssertFalse(roundTrippedJSON.contains(["endpoint", "independent", "nat"].joined(separator: "_")))
+        XCTAssertTrue(roundTrippedJSON.contains("\"udp_mapping\":\"address-port-dependent\""))
+        XCTAssertTrue(roundTrippedJSON.contains("\"udp_filtering\":\"address-dependent\""))
         let roundTrippedHost = try JSONDecoder().decode(AppleHostConfig.self, from: Data(roundTrippedJSON.utf8))
         XCTAssertEqual(roundTrippedHost.inbounds, decodedHost.inbounds)
 
-        // Reject negative/out-of-range mtu (< 0 or > 65535), invalid listen ports, and missing type.
+        // Reject negative/out-of-range mtu (< 0 or > 65535), invalid listen ports, invalid udp_mapping, and missing type.
         let invalidPayloads = [
             #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","mtu":-1}]}"#,
             #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","mtu":70000}]}"#,
+            #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","udp_mapping":"symmetric"}]}"#,
+            #"{"schema_version":2,"inbounds":[{"tag":"a","type":"tun","udp_filtering":"full-cone"}]}"#,
             #"{"schema_version":2,"inbounds":[{"tag":"a","type":"mixed","listen":"127.0.0.1:0"}]}"#,
             #"{"schema_version":2,"inbounds":[{"tag":"a","type":"mixed","listen":"127.0.0.1:65536"}]}"#,
             #"{"schema_version":2,"inbounds":[{"tag":"a","type":"mixed","listen":"127.0.0.1:abc"}]}"#,

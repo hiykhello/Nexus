@@ -4,14 +4,16 @@ import SwiftUI
 import NexusCoreBridge
 
 /// Virtualized Nodes (`节点`) subtab under `Proxies` (`Groups | Nodes | Subs`).
-/// Displays leaf physical dialers with scope chips (`全部` / `手动` / subscription name),
-/// leaf-only `Detour` (`前置代理`) picker (cycle-safe), pin toggle, import, and delete.
+/// Displays leaf proxy nodes & L3 endpoints with scope chips (`全部` / `手动` / `L3 端点` / subscription),
+/// full manual create/edit, `.ovpn` + share-link import, leaf-only `Detour` picker, pin toggle, and delete.
 public struct ProxiesNodesPane: View {
     public let workspace: WorkspaceDocument
     public let focusSearchTrigger: Int
     public let shouldAutoFocusSearch: Bool
     public let onConsumeSearchFocus: () -> Void
     public let onImportShareLink: (String) -> Void
+    public let onSaveOutbound: (WorkspaceOutbound) -> Void
+    public let onImportOvpn: (String, String?) -> Void
     public let onDeleteOutbound: (String) -> Void
     public let onTogglePinOutbound: (String) -> Void
     public let onSetOutboundDetour: (String, String) -> Void
@@ -20,6 +22,10 @@ public struct ProxiesNodesPane: View {
     @State private var searchText: String = ""
     @State private var shareLinkInput: String = ""
     @State private var showImportSheet: Bool = false
+    @State private var showOvpnImportSheet: Bool = false
+    @State private var showNewNodeSheet: Bool = false
+    @State private var newNodeInitialCategory: WorkspaceNodeCategory = .proxy
+    @State private var editingOutbound: WorkspaceOutbound?
     @State private var pendingDeleteOutbound: WorkspaceOutbound?
     @State private var detourPickerOutbound: WorkspaceOutbound?
     @FocusState private var isSearchFocused: Bool
@@ -31,6 +37,8 @@ public struct ProxiesNodesPane: View {
         shouldAutoFocusSearch: Bool = false,
         onConsumeSearchFocus: @escaping () -> Void = {},
         onImportShareLink: @escaping (String) -> Void,
+        onSaveOutbound: @escaping (WorkspaceOutbound) -> Void = { _ in },
+        onImportOvpn: @escaping (String, String?) -> Void = { _, _ in },
         onDeleteOutbound: @escaping (String) -> Void,
         onTogglePinOutbound: @escaping (String) -> Void,
         onSetOutboundDetour: @escaping (String, String) -> Void
@@ -40,6 +48,8 @@ public struct ProxiesNodesPane: View {
         self.shouldAutoFocusSearch = shouldAutoFocusSearch
         self.onConsumeSearchFocus = onConsumeSearchFocus
         self.onImportShareLink = onImportShareLink
+        self.onSaveOutbound = onSaveOutbound
+        self.onImportOvpn = onImportOvpn
         self.onDeleteOutbound = onDeleteOutbound
         self.onTogglePinOutbound = onTogglePinOutbound
         self.onSetOutboundDetour = onSetOutboundDetour
@@ -52,6 +62,8 @@ public struct ProxiesNodesPane: View {
             case "__all__": break
             case "__manual__":
                 if !ob.subscriptionId.isEmpty { return false }
+            case "__endpoints__":
+                if WorkspaceNodeProtocol.fromWire(ob.node.protocolName)?.isL3Endpoint != true { return false }
             default:
                 if ob.subscriptionId != scopeFilter { return false }
             }
@@ -70,21 +82,53 @@ public struct ProxiesNodesPane: View {
                     .textFieldStyle(.roundedBorder)
                     .focused($isSearchFocused)
                 Button {
-                    showImportSheet = true
+                    newNodeInitialCategory = scopeFilter == "__endpoints__" ? .l3Endpoint : .proxy
+                    showNewNodeSheet = true
                 } label: {
-                    Label("导入", systemImage: "link.badge.plus")
+                    Label("新建", systemImage: "plus")
                 }
                 .buttonStyle(NexusProminentButtonStyle())
+                Menu {
+                    Button {
+                        showImportSheet = true
+                    } label: {
+                        Label("粘贴节点链接…", systemImage: "link.badge.plus")
+                    }
+                    Button {
+                        showOvpnImportSheet = true
+                    } label: {
+                        Label("导入 .ovpn 端点…", systemImage: "doc.badge.plus")
+                    }
+                    Divider()
+                    Button {
+                        newNodeInitialCategory = .l3Endpoint
+                        showNewNodeSheet = true
+                    } label: {
+                        Label("手动新建 L3 端点…", systemImage: "network.badge.shield.half.filled")
+                    }
+                } label: {
+                    Label("导入", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
             }
 
             scopeChips
 
             if workspace.outbounds.isEmpty {
                 ContentUnavailableView {
-                    Label("暂无节点", systemImage: "tray")
+                    Label("暂无节点与端点", systemImage: "tray")
                 } actions: {
-                    Button("导入节点") { showImportSheet = true }
+                    HStack(spacing: 8) {
+                        Button("手动新建") {
+                            newNodeInitialCategory = .proxy
+                            showNewNodeSheet = true
+                        }
                         .buttonStyle(NexusProminentButtonStyle())
+                        Button("导入链接") { showImportSheet = true }
+                            .buttonStyle(.bordered)
+                        Button("导入 .ovpn") { showOvpnImportSheet = true }
+                            .buttonStyle(.bordered)
+                    }
                 }
             } else if filteredOutbounds.isEmpty {
                 ContentUnavailableView {
@@ -101,6 +145,7 @@ public struct ProxiesNodesPane: View {
                     OutboundNodeRow(
                         outbound: ob,
                         detourLabel: ob.detourTarget.isEmpty ? nil : workspace.targetDisplayName(for: ob.detourTarget),
+                        onEdit: { editingOutbound = ob },
                         onPickDetour: { detourPickerOutbound = ob },
                         onTogglePin: { onTogglePinOutbound(ob.id) },
                         onDelete: { pendingDeleteOutbound = ob }
@@ -111,6 +156,38 @@ public struct ProxiesNodesPane: View {
                 }
                 .scrollContentBackground(.hidden)
             }
+        }
+        .sheet(isPresented: $showNewNodeSheet) {
+            NodeEndpointEditorSheet(
+                workspace: workspace,
+                editingOutbound: nil,
+                initialCategory: newNodeInitialCategory,
+                onSave: { ob in
+                    onSaveOutbound(ob)
+                    showNewNodeSheet = false
+                },
+                onCancel: { showNewNodeSheet = false }
+            )
+        }
+        .sheet(item: $editingOutbound) { ob in
+            NodeEndpointEditorSheet(
+                workspace: workspace,
+                editingOutbound: ob,
+                onSave: { updated in
+                    onSaveOutbound(updated)
+                    editingOutbound = nil
+                },
+                onCancel: { editingOutbound = nil }
+            )
+        }
+        .sheet(isPresented: $showOvpnImportSheet) {
+            OvpnImportSheet(
+                onImport: { rawText, suggestedName in
+                    onImportOvpn(rawText, suggestedName)
+                    showOvpnImportSheet = false
+                },
+                onCancel: { showOvpnImportSheet = false }
+            )
         }
         .sheet(isPresented: $showImportSheet) {
             ShareLinkImportSheet(
@@ -177,6 +254,7 @@ public struct ProxiesNodesPane: View {
             HStack(spacing: 6) {
                 scopeChip(id: "__all__", title: "全部 (\(workspace.outbounds.count))")
                 scopeChip(id: "__manual__", title: "手动")
+                scopeChip(id: "__endpoints__", title: "L3 端点 (\(workspace.l3EndpointsCount))")
                 ForEach(workspace.subscriptions) { sub in
                     scopeChip(id: sub.id, title: sub.displayName)
                 }
@@ -203,14 +281,23 @@ public struct ProxiesNodesPane: View {
 private struct OutboundNodeRow: View {
     let outbound: WorkspaceOutbound
     let detourLabel: String?
+    let onEdit: () -> Void
     let onPickDetour: () -> Void
     let onTogglePin: () -> Void
     let onDelete: () -> Void
     @Environment(\.nexusTheme) private var theme
 
+    private var resolvedProtocol: WorkspaceNodeProtocol? {
+        WorkspaceNodeProtocol.fromWire(outbound.node.protocolName)
+    }
+
     private var endpointText: String {
+        let proto = resolvedProtocol?.displayTitle ?? outbound.node.protocolName.uppercased()
+        if resolvedProtocol == .tailscale {
+            let host = outbound.node.extra.tsHostname.isEmpty ? outbound.node.extra.tsControlUrl : outbound.node.extra.tsHostname
+            return host.isEmpty ? "\(proto) · 自动引导" : "\(proto) · \(host)"
+        }
         guard !outbound.node.server.isEmpty else { return outbound.kind.badgeTitle }
-        let proto = outbound.node.protocolName.uppercased()
         let sec = !outbound.node.tls.realityPublicKey.isEmpty ? " · REALITY" : (outbound.node.tls.enabled ? " · TLS" : "")
         return "\(proto)\(sec) · \(outbound.node.server):\(outbound.node.port)"
     }
@@ -228,6 +315,14 @@ private struct OutboundNodeRow: View {
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    if resolvedProtocol?.isL3Endpoint == true {
+                        Text("L3 端点")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(theme.accentText)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(theme.accentFill.opacity(0.14), in: Capsule())
+                    }
                     if outbound.detourBroken {
                         Text("前置缺失")
                             .font(.caption2.weight(.semibold))
@@ -251,6 +346,11 @@ private struct OutboundNodeRow: View {
                     .truncationMode(.middle)
             }
             Spacer(minLength: 4)
+            if outbound.kind == .protocol {
+                Button("编辑", action: onEdit)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
             Button("前置", action: onPickDetour)
                 .buttonStyle(.bordered)
                 .controlSize(.small)

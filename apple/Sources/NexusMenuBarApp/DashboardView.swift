@@ -141,6 +141,8 @@ struct DashboardView: View {
                 onRefresh: { Task { await model.refreshGroupsAndMetrics() } },
                 onCreateGroup: { grp in Task { await model.createGroup(grp) } },
                 onImportShareLink: { uri in Task { await model.importShareLink(uri) } },
+                onSaveOutbound: { ob in Task { await model.saveManualOutbound(ob) } },
+                onImportOvpn: { raw, name in Task { await model.importOvpnConfig(raw, suggestedName: name) } },
                 onDeleteOutbound: { id in Task { await model.deleteOutbound(id) } },
                 onTogglePinOutbound: { id in Task { await model.togglePinOutbound(id) } },
                 onSetOutboundDetour: { obId, targetId in Task { await model.setOutboundDetour(outboundId: obId, targetId: targetId) } },

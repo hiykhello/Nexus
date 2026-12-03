@@ -149,14 +149,14 @@ public struct WorkspaceRuleSetAsset: Codable, Sendable, Equatable, Identifiable 
     public var path: String
     public var url: String
     public var sha256: String
-    public var downloadDetour: String
+    public var httpClient: String
     public var sourceSubscriptionId: String
     public var updateIntervalMs: Int64
 
     enum CodingKeys: String, CodingKey {
         case tag, format, path, url, sha256
         case sourceType = "source_type"
-        case downloadDetour = "download_detour"
+        case httpClient = "http_client"
         case sourceSubscriptionId = "source_subscription_id"
         case updateIntervalMs = "update_interval_ms"
     }
@@ -168,7 +168,7 @@ public struct WorkspaceRuleSetAsset: Codable, Sendable, Equatable, Identifiable 
         path: String = "",
         url: String = "",
         sha256: String = "",
-        downloadDetour: String = "",
+        httpClient: String = "",
         sourceSubscriptionId: String = "",
         updateIntervalMs: Int64 = 3_600_000
     ) {
@@ -178,7 +178,7 @@ public struct WorkspaceRuleSetAsset: Codable, Sendable, Equatable, Identifiable 
         self.path = path
         self.url = url
         self.sha256 = sha256
-        self.downloadDetour = downloadDetour
+        self.httpClient = httpClient
         self.sourceSubscriptionId = sourceSubscriptionId
         self.updateIntervalMs = updateIntervalMs
     }
@@ -191,7 +191,7 @@ public struct WorkspaceRuleSetAsset: Codable, Sendable, Equatable, Identifiable 
         self.path = try c.decodeIfPresent(String.self, forKey: .path) ?? ""
         self.url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
         self.sha256 = try c.decodeIfPresent(String.self, forKey: .sha256) ?? ""
-        self.downloadDetour = try c.decodeIfPresent(String.self, forKey: .downloadDetour) ?? ""
+        self.httpClient = try c.decodeIfPresent(String.self, forKey: .httpClient) ?? ""
         self.sourceSubscriptionId = try c.decodeIfPresent(String.self, forKey: .sourceSubscriptionId) ?? ""
         self.updateIntervalMs = try c.decodeIfPresent(Int64.self, forKey: .updateIntervalMs) ?? 3_600_000
     }

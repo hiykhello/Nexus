@@ -5,7 +5,7 @@ import NexusCoreBridge
 /// Workspace v2 entity CRUD, Routing Schemes, Raw Config (Settings -> Advanced only),
 /// and standardized macOS/iOS Storage & Path management actions for `NexusAppModel`.
 extension NexusAppModel {
-    private func ensureStorageWritable() -> Bool {
+    func ensureStorageWritable() -> Bool {
         if let err = storageErrorMessage {
             actionErrorMessage = ClientStorageGuard.formatBlockedWriteMessage(err)
             return false
@@ -14,7 +14,7 @@ extension NexusAppModel {
     }
 
     @discardableResult
-    private func saveWorkspaceDocument(_ next: WorkspaceDocument, successStatus: String? = nil) async -> Bool {
+    func saveWorkspaceDocument(_ next: WorkspaceDocument, successStatus: String? = nil) async -> Bool {
         guard ensureStorageWritable() else { return false }
         let store = WorkspaceStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
         do {
@@ -113,43 +113,9 @@ extension NexusAppModel {
         guard ensureStorageWritable() else { return }
         do {
             let parsed = try ShareLinkParser.parse(rawURI)
-            let newID = WorkspaceStore.newOutboundID()
-            let name = parsed.tag.isEmpty ? "\(parsed.host):\(parsed.port)" : parsed.tag
-            let item = WorkspaceOutbound(
-                id: newID,
-                name: name,
-                kind: .protocol,
-                node: WorkspaceNodeConfig(
-                    protocolName: parsed.scheme.rawValue,
-                    server: parsed.host,
-                    port: Int(parsed.port),
-                    username: parsed.username,
-                    password: parsed.secret,
-                    method: parsed.method,
-                    flow: parsed.flow,
-                    tls: WorkspaceTlsConfig(
-                        enabled: !parsed.sni.isEmpty || !parsed.realityPublicKey.isEmpty,
-                        sni: parsed.sni,
-                        fingerprint: parsed.fingerprint,
-                        realityPublicKey: parsed.realityPublicKey,
-                        realityShortId: parsed.realityShortId
-                    ),
-                    transport: WorkspaceTransportConfig(
-                        type: parsed.transport,
-                        host: parsed.transport == "grpc" ? "" : parsed.hostHeader,
-                        path: parsed.transport == "grpc" ? "" : parsed.path,
-                        serviceName: parsed.transport == "grpc" ? parsed.path : "",
-                        authority: parsed.transport == "grpc" ? parsed.hostHeader : ""
-                    )
-                ),
-                sortOrder: workspace.outbounds.count
-            )
-            var next = workspace
-            next.outbounds.append(item)
-            if let proxyIdx = next.groups.firstIndex(where: { $0.id == WorkspaceDocument.canonicalProxyGroupId }),
-               next.groups[proxyIdx].selectedTarget.isEmpty {
-                next.groups[proxyIdx].selectedTarget = item.id
-            }
+            let newID = WorkspaceStore.newOutboundID(existing: Set(workspace.outbounds.map(\.id)))
+            let item = parsed.toWorkspaceOutbound(id: newID, sortOrder: workspace.outbounds.count)
+            let next = try workspace.upsertingManualOutbound(item)
             await saveWorkspaceDocument(next, successStatus: "已导入 \(item.displayName)")
         } catch {
             actionErrorMessage = "链接无效：\(NexusDisplayCopy.friendlyErrorMessage(error))"
@@ -157,17 +123,7 @@ extension NexusAppModel {
     }
 
     func deleteOutbound(_ id: String) async {
-        var next = workspace
-        next.outbounds.removeAll { $0.id == id }
-        for idx in next.outbounds.indices where next.outbounds[idx].detourTarget == id {
-            next.outbounds[idx].detourBroken = true
-        }
-        for idx in next.groups.indices {
-            next.groups[idx].staticMembers.removeAll { $0 == id }
-            if next.groups[idx].selectedTarget == id {
-                next.groups[idx].selectedTarget = next.outbounds.first?.id ?? ""
-            }
-        }
+        let next = workspace.removingOutbound(id: id)
         await saveWorkspaceDocument(next, successStatus: "节点已删除")
     }
 

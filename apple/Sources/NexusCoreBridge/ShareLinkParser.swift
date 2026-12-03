@@ -32,6 +32,7 @@ public struct ParsedOutbound: Sendable, Equatable {
     public let hostHeader: String
     public let xhttpMode: String
     public let snellVersion: Int
+    public let snellMode: String
     public let obfs: String
     public let obfsHost: String
     public let congestionControl: String
@@ -41,6 +42,59 @@ public struct ParsedOutbound: Sendable, Equatable {
     public let httpVersion: String
     public let padding: Bool
     public let udp: Bool
+
+    /// Converts a parsed share URI into a canonical `WorkspaceOutbound`.
+    public func toWorkspaceOutbound(id: String, sortOrder: Int = 0) -> WorkspaceOutbound {
+        let displayName = tag.isEmpty ? "\(host):\(port)" : tag
+        var extra = WorkspaceNodeExtraConfig()
+        if scheme == .snell {
+            extra.snellVersion = (snellVersion == 6) ? 6 : 4
+            extra.snellMode = snellMode.isEmpty ? "default" : snellMode
+            extra.snellObfs = obfs
+            extra.snellObfsHost = obfsHost
+        } else if scheme == .tuic {
+            extra.tuicCongestionControl = congestionControl
+            extra.tuicUdpOverStream = udpRelayMode.lowercased() == "quic" ? false : (udpRelayMode.lowercased() == "stream")
+        } else if scheme == .naive {
+            extra.naiveProtocol = protocolName
+        } else if scheme == .ssh, !certificateSha256.isEmpty {
+            extra.sshHostKeySha256 = [certificateSha256]
+        }
+        let certPins = (scheme == .ssh || certificateSha256.isEmpty) ? [] : [certificateSha256]
+        let node = WorkspaceNodeConfig(
+            protocolName: scheme.rawValue,
+            server: host,
+            port: Int(port),
+            username: username,
+            password: secret,
+            method: method,
+            flow: flow,
+            tls: WorkspaceTlsConfig(
+                enabled: !sni.isEmpty || !realityPublicKey.isEmpty,
+                sni: sni,
+                fingerprint: fingerprint,
+                certSha256: certPins,
+                realityPublicKey: realityPublicKey,
+                realityShortId: realityShortId
+            ),
+            transport: WorkspaceTransportConfig(
+                type: transport,
+                host: transport == "grpc" ? "" : hostHeader,
+                path: transport == "grpc" ? "" : path,
+                serviceName: transport == "grpc" ? path : "",
+                authority: transport == "grpc" ? hostHeader : "",
+                xhttpMode: xhttpMode
+            ),
+            extra: extra
+        )
+        return WorkspaceOutbound(
+            id: id,
+            name: displayName,
+            kind: .protocol,
+            node: node,
+            sortOrder: sortOrder
+        )
+    }
 }
 
 public enum ShareLinkError: Error, LocalizedError, Sendable {
@@ -151,7 +205,7 @@ public enum ShareLinkParser {
                 method: String(decoded[..<colon]), sni: "", fingerprint: "", certificateSha256: "",
                 flow: "", realityPublicKey: "", realityShortId: "",
                 transport: "", path: "", hostHeader: "", xhttpMode: "",
-                snellVersion: 0, obfs: "", obfsHost: "", congestionControl: "", udpRelayMode: "",
+                snellVersion: 0, snellMode: "", obfs: "", obfsHost: "", congestionControl: "", udpRelayMode: "",
                 privateKeyFile: "", protocolName: "", httpVersion: "", padding: false, udp: false
             )
         }
@@ -190,7 +244,9 @@ public enum ShareLinkParser {
         let snellVer: Int
         if scheme == .snell {
             let rawVer = query["version"] ?? query["v"] ?? ""
-            if rawVer.isEmpty || rawVer == "5" {
+            if rawVer == "6" {
+                snellVer = 6
+            } else if rawVer.isEmpty || rawVer == "5" {
                 snellVer = 5
             } else if rawVer == "4" {
                 snellVer = 4
@@ -228,9 +284,10 @@ public enum ShareLinkParser {
             transport: transport,
             path: query["path"] ?? query["serviceName"] ?? query["service-name"] ?? "",
             hostHeader: query["host"] ?? query["authority"] ?? "",
-            xhttpMode: query["mode"] ?? "",
+            xhttpMode: scheme == .snell ? "" : (query["mode"] ?? ""),
             snellVersion: scheme == .snell ? snellVer : 0,
-            obfs: query["obfs"] ?? "",
+            snellMode: scheme == .snell ? (query["mode"] ?? "") : "",
+            obfs: query["obfs-mode"] ?? query["obfs"] ?? "",
             obfsHost: query["obfs-host"] ?? query["obfs_host"] ?? "",
             congestionControl: query["congestion_control"] ?? query["cc"] ?? "",
             udpRelayMode: query["udp_relay_mode"] ?? "",

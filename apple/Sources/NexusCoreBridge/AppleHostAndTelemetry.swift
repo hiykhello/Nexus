@@ -321,7 +321,7 @@ public struct AppleHostConfig: Codable, Sendable, Equatable {
         if platform == .iOS {
             return [AppleHostInboundConfig(
                 tag: "tun-in", type: "tun", enabled: true, deviceMode: "bridge",
-                mtu: AppleTunnelProfile.maxSafeMtu, endpointIndependentNat: false
+                mtu: AppleTunnelProfile.maxSafeMtu, udpMapping: "address-port-dependent"
             )]
         }
         func makeProxyInbound(tag: String, type: String, listen: String, allowLan: Bool) -> AppleHostInboundConfig {

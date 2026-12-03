@@ -1,0 +1,401 @@
+#if canImport(SwiftUI)
+import Foundation
+import SwiftUI
+import NexusCoreBridge
+
+/// Editable form state backing `NodeEndpointEditorSheet` for both manual proxy nodes and L3 endpoints.
+internal struct NodeEndpointDraft: Sendable, Equatable {
+    var existingId: String?
+    var existingTag: String
+    var existingSubscriptionId: String
+    var existingPinned: Bool
+    var existingSortOrder: Int
+
+    var category: WorkspaceNodeCategory
+    var proto: WorkspaceNodeProtocol
+    var name: String
+    var server: String
+    var portText: String
+    var username: String
+    var password: String
+    var method: String
+    var flow: String
+    var packetEncoding: String
+    var detourTarget: String
+    var tls: WorkspaceTlsConfig
+    var transport: WorkspaceTransportConfig
+    var multiplex: WorkspaceMultiplexConfig
+    var extra: WorkspaceNodeExtraConfig
+
+    // Comma-separated string helpers for clean cross-platform form editing
+    var certPinsText: String
+    var sshHostKeysText: String
+    var alpnText: String
+    var wgLocalAddressesText: String
+    var masqueLocalAddressesText: String
+    var masqueAdvertiseRoutesText: String
+    var tsAdvertiseRoutesText: String
+    var mtuText: String
+
+    init(editing outbound: WorkspaceOutbound? = nil, initialCategory: WorkspaceNodeCategory = .proxy) {
+        if let ob = outbound {
+            let resolvedProto = WorkspaceNodeProtocol.fromWire(ob.node.protocolName) ?? .vless
+            self.existingId = ob.id
+            self.existingTag = ob.tag
+            self.existingSubscriptionId = ob.subscriptionId
+            self.existingPinned = ob.pinned
+            self.existingSortOrder = ob.sortOrder
+            self.category = resolvedProto.category
+            self.proto = resolvedProto
+            self.name = ob.name
+            self.server = ob.node.server
+            self.portText = ob.node.port > 0 ? String(ob.node.port) : String(resolvedProto.defaultPort)
+            self.username = ob.node.username
+            self.password = ob.node.password
+            self.method = ob.node.method
+            self.flow = ob.node.flow
+            self.packetEncoding = ob.node.packetEncoding
+            self.detourTarget = ob.detourTarget
+            self.tls = ob.node.tls
+            self.transport = ob.node.transport
+            self.multiplex = ob.node.multiplex
+            var normExtra = ob.node.extra
+            if normExtra.snellMode.isEmpty { normExtra.snellMode = "default" }
+            if normExtra.tuicCongestionControl.isEmpty { normExtra.tuicCongestionControl = "bbr" }
+            if normExtra.naiveProtocol.isEmpty { normExtra.naiveProtocol = "h2" }
+            if normExtra.ovpnTlsAuthMode == "none" { normExtra.ovpnTlsAuthMode = "" }
+            if normExtra.ocTokenMode == "none" { normExtra.ocTokenMode = "" }
+            self.extra = normExtra
+            self.certPinsText = ob.node.tls.certSha256.joined(separator: ", ")
+            self.sshHostKeysText = ob.node.extra.sshHostKeySha256.joined(separator: ", ")
+            self.alpnText = ob.node.tls.alpn.joined(separator: ", ")
+            self.wgLocalAddressesText = ob.node.extra.wgLocalAddresses.joined(separator: ", ")
+            self.masqueLocalAddressesText = ob.node.extra.masqueLocalAddresses.joined(separator: ", ")
+            self.masqueAdvertiseRoutesText = ob.node.extra.masqueAdvertiseRoutes.joined(separator: ", ")
+            self.tsAdvertiseRoutesText = ob.node.extra.tsAdvertiseRoutes.joined(separator: ", ")
+            self.mtuText = Self.initialMtuText(for: resolvedProto, extra: ob.node.extra)
+        } else {
+            let defaultProto: WorkspaceNodeProtocol = initialCategory == .l3Endpoint ? .wireguard : .vless
+            let defaults = defaultProto.makeDefaultNodeConfig()
+            self.existingId = nil
+            self.existingTag = ""
+            self.existingSubscriptionId = ""
+            self.existingPinned = false
+            self.existingSortOrder = 0
+            self.category = initialCategory
+            self.proto = defaultProto
+            self.name = ""
+            self.server = defaults.server
+            self.portText = String(defaults.port)
+            self.username = ""
+            self.password = ""
+            self.method = defaults.method
+            self.flow = ""
+            self.packetEncoding = ""
+            self.detourTarget = ""
+            self.tls = defaults.tls
+            self.transport = defaults.transport
+            self.multiplex = defaults.multiplex
+            var normExtra = defaults.extra
+            if normExtra.snellMode.isEmpty { normExtra.snellMode = "default" }
+            if normExtra.tuicCongestionControl.isEmpty { normExtra.tuicCongestionControl = "bbr" }
+            if normExtra.naiveProtocol.isEmpty { normExtra.naiveProtocol = "h2" }
+            if normExtra.ovpnTlsAuthMode == "none" { normExtra.ovpnTlsAuthMode = "" }
+            if normExtra.ocTokenMode == "none" { normExtra.ocTokenMode = "" }
+            self.extra = normExtra
+            self.certPinsText = ""
+            self.sshHostKeysText = ""
+            self.alpnText = ""
+            self.wgLocalAddressesText = defaults.extra.wgLocalAddresses.joined(separator: ", ")
+            self.masqueLocalAddressesText = ""
+            self.masqueAdvertiseRoutesText = ""
+            self.tsAdvertiseRoutesText = ""
+            self.mtuText = Self.initialMtuText(for: defaultProto, extra: defaults.extra)
+        }
+    }
+
+    mutating func switchProtocol(to nextProto: WorkspaceNodeProtocol) {
+        let prevDefaultPort = String(proto.defaultPort)
+        let prevWasTorDefault = proto == .tor && server == "127.0.0.1"
+        proto = nextProto
+        category = nextProto.category
+        let defaults = nextProto.makeDefaultNodeConfig()
+        if portText.trimmingCharacters(in: .whitespaces).isEmpty || portText == prevDefaultPort {
+            portText = String(nextProto.defaultPort)
+        }
+        if nextProto == .tor && server.trimmingCharacters(in: .whitespaces).isEmpty {
+            server = "127.0.0.1"
+        } else if prevWasTorDefault && nextProto != .tor {
+            server = ""
+        }
+        if nextProto == .shadowsocks && !WorkspaceNodeProtocol.supportedSs2022Methods.contains(method) {
+            method = defaults.method
+        }
+        if nextProto == .snell && extra.snellVersion != 4 && extra.snellVersion != 6 {
+            extra.snellVersion = 6
+        }
+        if extra.snellMode.isEmpty { extra.snellMode = "default" }
+        if extra.tuicCongestionControl.isEmpty { extra.tuicCongestionControl = "bbr" }
+        if extra.naiveProtocol.isEmpty { extra.naiveProtocol = "h2" }
+        if extra.ovpnTlsAuthMode == "none" { extra.ovpnTlsAuthMode = "" }
+        if extra.ocTokenMode == "none" { extra.ocTokenMode = "" }
+        if nextProto == .wireguard && wgLocalAddressesText.trimmingCharacters(in: .whitespaces).isEmpty {
+            wgLocalAddressesText = defaults.extra.wgLocalAddresses.joined(separator: ", ")
+        }
+        if nextProto == .masqueClient && extra.masquePath.isEmpty {
+            extra.masquePath = defaults.extra.masquePath
+        }
+        if nextProto == .tailscale && extra.tsControlUrl.isEmpty {
+            extra.tsControlUrl = defaults.extra.tsControlUrl
+        }
+        tls.enabled = defaults.tls.enabled
+        mtuText = Self.initialMtuText(for: nextProto, extra: extra)
+    }
+
+    func buildOutbound() -> WorkspaceOutbound {
+        var nextTls = tls
+        nextTls.certSha256 = Self.splitCSV(certPinsText)
+        nextTls.alpn = Self.splitCSV(alpnText)
+
+        var nextExtra = extra
+        nextExtra.sshHostKeySha256 = Self.splitCSV(sshHostKeysText)
+        nextExtra.wgLocalAddresses = Self.splitCSV(wgLocalAddressesText)
+        nextExtra.masqueLocalAddresses = Self.splitCSV(masqueLocalAddressesText)
+        nextExtra.masqueAdvertiseRoutes = Self.splitCSV(masqueAdvertiseRoutesText)
+        nextExtra.tsAdvertiseRoutes = Self.splitCSV(tsAdvertiseRoutesText)
+        if let parsedMtu = Int(mtuText.trimmingCharacters(in: .whitespacesAndNewlines)), parsedMtu > 0 {
+            switch proto {
+            case .wireguard: nextExtra.wgMtu = parsedMtu
+            case .openvpnClient: nextExtra.ovpnMtu = parsedMtu
+            case .openconnect: nextExtra.ocMtu = parsedMtu
+            case .masqueClient: nextExtra.masqueMtu = parsedMtu
+            default: break
+            }
+        }
+        if proto == .masqueClient && nextExtra.masqueMode.isEmpty {
+            nextExtra.masqueMode = "connect-ip"
+        }
+
+        let port = Int(portText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        let node = WorkspaceNodeConfig(
+            protocolName: proto.rawValue,
+            server: server.trimmingCharacters(in: .whitespacesAndNewlines),
+            port: port,
+            username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: password,
+            method: method.trimmingCharacters(in: .whitespacesAndNewlines),
+            flow: flow.trimmingCharacters(in: .whitespacesAndNewlines),
+            packetEncoding: packetEncoding.trimmingCharacters(in: .whitespacesAndNewlines),
+            tls: nextTls,
+            transport: transport,
+            multiplex: multiplex,
+            extra: nextExtra
+        )
+        let id = existingId ?? WorkspaceStore.newOutboundID()
+        return WorkspaceOutbound(
+            id: id,
+            tag: existingTag,
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            subscriptionId: existingSubscriptionId,
+            kind: .protocol,
+            node: node,
+            detourTarget: detourTarget,
+            detourBroken: false,
+            pinned: existingPinned,
+            sortOrder: existingSortOrder
+        )
+    }
+
+    private static func splitCSV(_ raw: String) -> [String] {
+        raw.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func initialMtuText(for proto: WorkspaceNodeProtocol, extra: WorkspaceNodeExtraConfig) -> String {
+        switch proto {
+        case .wireguard: return String(extra.wgMtu)
+        case .openvpnClient: return String(extra.ovpnMtu)
+        case .openconnect: return String(extra.ocMtu)
+        case .masqueClient: return String(extra.masqueMtu)
+        default: return "1420"
+        }
+    }
+}
+
+/// Cross-platform matte-instrument modal sheet for creating & editing manual proxy nodes
+/// (`outbounds {}`) and L3 endpoints (`endpoints {}`), plus one-click `.ovpn` import.
+public struct NodeEndpointEditorSheet: View {
+    public let workspace: WorkspaceDocument
+    public let editingOutbound: WorkspaceOutbound?
+    public let onSave: (WorkspaceOutbound) -> Void
+    public let onCancel: () -> Void
+
+    @State private var draft: NodeEndpointDraft
+    @State private var showOvpnImporter: Bool = false
+    @Environment(\.nexusTheme) private var theme
+
+    public init(
+        workspace: WorkspaceDocument,
+        editingOutbound: WorkspaceOutbound? = nil,
+        initialCategory: WorkspaceNodeCategory = .proxy,
+        onSave: @escaping (WorkspaceOutbound) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.workspace = workspace
+        self.editingOutbound = editingOutbound
+        self.onSave = onSave
+        self.onCancel = onCancel
+        self._draft = State(initialValue: NodeEndpointDraft(editing: editingOutbound, initialCategory: initialCategory))
+    }
+
+    private var candidateOutbound: WorkspaceOutbound {
+        draft.buildOutbound()
+    }
+
+    private var validationErrors: [WorkspaceNodeValidationError] {
+        WorkspaceNodeValidator.validate(candidateOutbound, in: workspace)
+    }
+
+    private var availableProtocols: [WorkspaceNodeProtocol] {
+        draft.category == .l3Endpoint
+            ? WorkspaceNodeProtocol.l3EndpointProtocols
+            : WorkspaceNodeProtocol.proxyProtocols
+    }
+
+    private var availableDetours: [WorkspaceOutbound] {
+        let currentId = draft.existingId ?? ""
+        return workspace.outbounds.filter { ob in
+            guard ob.id != currentId else { return false }
+            if !currentId.isEmpty && workspace.wouldCreateDetourCycle(outboundId: currentId, targetId: ob.id) {
+                return false
+            }
+            return true
+        }
+    }
+
+    public var body: some View {
+        NavigationStack {
+            Form {
+                if !validationErrors.isEmpty {
+                    Section {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(validationErrors.prefix(3).enumerated()), id: \.offset) { _, err in
+                                Label(err.localizedDescription, systemImage: "exclamationmark.triangle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(theme.danger)
+                            }
+                        }
+                    }
+                }
+
+                Section("类型与协议") {
+                    Picker("类别", selection: Binding(
+                        get: { draft.category },
+                        set: { nextCat in
+                            guard nextCat != draft.category else { return }
+                            draft.category = nextCat
+                            let nextProto: WorkspaceNodeProtocol = nextCat == .l3Endpoint ? .wireguard : .vless
+                            draft.switchProtocol(to: nextProto)
+                        }
+                    )) {
+                        ForEach(WorkspaceNodeCategory.allCases) { cat in
+                            Text(cat.displayTitle).tag(cat)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(editingOutbound != nil)
+
+                    Picker("协议", selection: Binding(
+                        get: { draft.proto },
+                        set: { draft.switchProtocol(to: $0) }
+                    )) {
+                        ForEach(availableProtocols) { proto in
+                            Text(proto.displayTitle).tag(proto)
+                        }
+                    }
+                    .disabled(editingOutbound != nil)
+
+                    if draft.proto == .openvpnClient {
+                        Button {
+                            showOvpnImporter = true
+                        } label: {
+                            Label("从 .ovpn 文本或文件填充…", systemImage: "doc.badge.plus")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+
+                Section("基础信息") {
+                    TextField("显示名称", text: $draft.name)
+                    if draft.proto != .tailscale {
+                        TextField(draft.proto == .tor ? "本地 SOCKS5 主机" : "服务器地址", text: $draft.server)
+                        TextField("端口", text: $draft.portText)
+                    }
+                    if !availableDetours.isEmpty {
+                        Picker("前置代理（可选）", selection: $draft.detourTarget) {
+                            Text("直出（无前置）").tag("")
+                            ForEach(availableDetours) { ob in
+                                Text(ob.displayName).tag(ob.id)
+                            }
+                        }
+                    }
+                }
+
+                NodeEndpointProtocolFieldsSection(draft: $draft)
+
+                if draft.proto.supportsTls {
+                    NodeEndpointTlsSection(draft: $draft)
+                }
+                if draft.proto.supportsTransport {
+                    NodeEndpointTransportSection(draft: $draft)
+                }
+                if draft.proto.supportsMultiplex {
+                    NodeEndpointMultiplexSection(draft: $draft)
+                }
+                if draft.proto.isL3Endpoint {
+                    NodeEndpointL3OptionsSection(draft: $draft)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(editingOutbound == nil ? "新建节点 / 端点" : "编辑节点 / 端点")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消", action: onCancel)
+                        .keyboardShortcut(.cancelAction)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(editingOutbound == nil ? "创建" : "保存") {
+                        onSave(candidateOutbound)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!validationErrors.isEmpty)
+                }
+            }
+            .sheet(isPresented: $showOvpnImporter) {
+                OvpnImportSheet(
+                    onImport: { rawText, suggestedName in
+                        if let parsed = try? OvpnImportParser.parse(rawText, suggestedName: suggestedName) {
+                            var loaded = NodeEndpointDraft(editing: parsed.outbound)
+                            loaded.existingId = draft.existingId
+                            loaded.existingTag = draft.existingTag
+                            loaded.existingSubscriptionId = draft.existingSubscriptionId
+                            loaded.existingPinned = draft.existingPinned
+                            loaded.existingSortOrder = draft.existingSortOrder
+                            if !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                loaded.name = draft.name
+                            }
+                            draft = loaded
+                        }
+                        showOvpnImporter = false
+                    },
+                    onCancel: { showOvpnImporter = false }
+                )
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 500, minHeight: 540)
+        #endif
+    }
+}
+#endif

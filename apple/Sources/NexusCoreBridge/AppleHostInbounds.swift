@@ -158,7 +158,8 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
     public var strictRoute: Bool
     public var routeExcludePrivate: Bool
     public var routeExclude: [String]
-    public var endpointIndependentNat: Bool?
+    public var udpMapping: String?
+    public var udpFiltering: String?
 
     enum CodingKeys: String, CodingKey {
         case tag, type, enabled, listen, username, password, mtu
@@ -171,15 +172,29 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
         case strictRoute = "strict_route"
         case routeExcludePrivate = "route_exclude_private"
         case routeExclude = "route_exclude"
-        case endpointIndependentNat = "endpoint_independent_nat"
+        case udpMapping = "udp_mapping"
+        case udpFiltering = "udp_filtering"
     }
 
     public static let defaultMtu = 1500
     public static let validMtuRange = 68...65535
+    public static let validUdpMappings: Set<String> = [
+        "endpoint-independent",
+        "address-dependent",
+        "address-port-dependent",
+    ]
 
     /// Normalizes MTU values (`0` and out-of-range values map to `defaultMtu` = `1500`).
     public static func normalizeMtu(_ raw: Int) -> Int {
         validMtuRange.contains(raw) ? raw : defaultMtu
+    }
+
+    /// Normalizes optional `udp_mapping` string; returns `nil` for empty/nil, or throws on unsupported values.
+    public static func normalizedUdpMapping(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return nil }
+        return validUdpMappings.contains(trimmed) ? trimmed : nil
     }
 
     public init(
@@ -199,7 +214,8 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
         strictRoute: Bool = false,
         routeExcludePrivate: Bool = true,
         routeExclude: [String] = [],
-        endpointIndependentNat: Bool? = nil
+        udpMapping: String? = nil,
+        udpFiltering: String? = nil
     ) {
         self.tag = tag
         self.type = type
@@ -217,7 +233,8 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
         self.strictRoute = strictRoute
         self.routeExcludePrivate = routeExcludePrivate
         self.routeExclude = routeExclude
-        self.endpointIndependentNat = endpointIndependentNat
+        self.udpMapping = udpMapping?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.udpFiltering = udpFiltering?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public init(from decoder: Decoder) throws {
@@ -250,6 +267,38 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
         }
         // Migrate previously accepted stored MTUs (0 or < 68) safely to default 1500 so startup never locks out.
         let decodedMtu = Self.normalizeMtu(rawMtu)
+        let rawUdpMapping = try c.decodeIfPresent(String.self, forKey: .udpMapping)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let decodedUdpMapping: String?
+        if let rawUdpMapping, !rawUdpMapping.isEmpty {
+            guard Self.validUdpMappings.contains(rawUdpMapping) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .udpMapping,
+                    in: c,
+                    debugDescription: "invalid host inbound udp_mapping: \(rawUdpMapping)"
+                )
+            }
+            decodedUdpMapping = rawUdpMapping
+        } else {
+            decodedUdpMapping = nil
+        }
+        let rawUdpFiltering = try c.decodeIfPresent(String.self, forKey: .udpFiltering)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let decodedUdpFiltering: String?
+        if let rawUdpFiltering, !rawUdpFiltering.isEmpty {
+            guard Self.validUdpMappings.contains(rawUdpFiltering) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .udpFiltering,
+                    in: c,
+                    debugDescription: "invalid host inbound udp_filtering: \(rawUdpFiltering)"
+                )
+            }
+            decodedUdpFiltering = rawUdpFiltering
+        } else {
+            decodedUdpFiltering = nil
+        }
 
         self.tag = try c.decodeIfPresent(String.self, forKey: .tag) ?? ""
         self.type = decodedType
@@ -267,7 +316,8 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
         self.strictRoute = try c.decodeIfPresent(Bool.self, forKey: .strictRoute) ?? false
         self.routeExcludePrivate = try c.decodeIfPresent(Bool.self, forKey: .routeExcludePrivate) ?? true
         self.routeExclude = try c.decodeIfPresent([String].self, forKey: .routeExclude) ?? []
-        self.endpointIndependentNat = try c.decodeIfPresent(Bool.self, forKey: .endpointIndependentNat)
+        self.udpMapping = decodedUdpMapping
+        self.udpFiltering = decodedUdpFiltering
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -288,6 +338,24 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
         guard Self.validMtuRange.contains(effectiveMtu) else {
             throw invalid(mtu, key: .mtu, "host inbound mtu out of range (0 or 68...65535): \(mtu)")
         }
+        let encodedUdpMapping: String?
+        if let raw = udpMapping?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty {
+            guard Self.validUdpMappings.contains(raw) else {
+                throw invalid(raw, key: .udpMapping, "invalid host inbound udp_mapping: \(raw)")
+            }
+            encodedUdpMapping = raw
+        } else {
+            encodedUdpMapping = nil
+        }
+        let encodedUdpFiltering: String?
+        if let raw = udpFiltering?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty {
+            guard Self.validUdpMappings.contains(raw) else {
+                throw invalid(raw, key: .udpFiltering, "invalid host inbound udp_filtering: \(raw)")
+            }
+            encodedUdpFiltering = raw
+        } else {
+            encodedUdpFiltering = nil
+        }
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(tag, forKey: .tag)
         try c.encode(trimmedType, forKey: .type)
@@ -305,8 +373,11 @@ public struct AppleHostInboundConfig: Codable, Sendable, Equatable, Identifiable
         try c.encode(strictRoute, forKey: .strictRoute)
         try c.encode(routeExcludePrivate, forKey: .routeExcludePrivate)
         if !routeExclude.isEmpty { try c.encode(routeExclude, forKey: .routeExclude) }
-        if let endpointIndependentNat {
-            try c.encode(endpointIndependentNat, forKey: .endpointIndependentNat)
+        if let encodedUdpMapping {
+            try c.encode(encodedUdpMapping, forKey: .udpMapping)
+        }
+        if let encodedUdpFiltering {
+            try c.encode(encodedUdpFiltering, forKey: .udpFiltering)
         }
     }
 }

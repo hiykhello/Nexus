@@ -15,9 +15,12 @@ public struct WorkspaceTlsConfig: Codable, Sendable, Equatable {
     public var echQueryServerName: String
     public var fragment: Bool
     public var recordFragment: Bool
+    public var alpn: [String]
+    public var clientCertPem: String
+    public var clientKeyPem: String
 
     enum CodingKeys: String, CodingKey {
-        case enabled, sni, fingerprint, fragment
+        case enabled, sni, fingerprint, fragment, alpn
         case keyExchange = "key_exchange"
         case caPem = "ca_pem"
         case certSha256 = "cert_sha256"
@@ -27,6 +30,8 @@ public struct WorkspaceTlsConfig: Codable, Sendable, Equatable {
         case echConfig = "ech_config"
         case echQueryServerName = "ech_query_server_name"
         case recordFragment = "record_fragment"
+        case clientCertPem = "client_cert_pem"
+        case clientKeyPem = "client_key_pem"
     }
 
     public init(
@@ -42,7 +47,10 @@ public struct WorkspaceTlsConfig: Codable, Sendable, Equatable {
         echConfig: String = "",
         echQueryServerName: String = "",
         fragment: Bool = false,
-        recordFragment: Bool = false
+        recordFragment: Bool = false,
+        alpn: [String] = [],
+        clientCertPem: String = "",
+        clientKeyPem: String = ""
     ) {
         self.enabled = enabled
         self.sni = sni
@@ -57,6 +65,9 @@ public struct WorkspaceTlsConfig: Codable, Sendable, Equatable {
         self.echQueryServerName = echQueryServerName
         self.fragment = fragment
         self.recordFragment = recordFragment
+        self.alpn = alpn
+        self.clientCertPem = clientCertPem
+        self.clientKeyPem = clientKeyPem
     }
 
     public init(from decoder: Decoder) throws {
@@ -74,6 +85,9 @@ public struct WorkspaceTlsConfig: Codable, Sendable, Equatable {
         self.echQueryServerName = try c.decodeIfPresent(String.self, forKey: .echQueryServerName) ?? ""
         self.fragment = try c.decodeIfPresent(Bool.self, forKey: .fragment) ?? false
         self.recordFragment = try c.decodeIfPresent(Bool.self, forKey: .recordFragment) ?? false
+        self.alpn = try c.decodeIfPresent([String].self, forKey: .alpn) ?? []
+        self.clientCertPem = try c.decodeIfPresent(String.self, forKey: .clientCertPem) ?? ""
+        self.clientKeyPem = try c.decodeIfPresent(String.self, forKey: .clientKeyPem) ?? ""
     }
 }
 
@@ -206,120 +220,6 @@ public struct WorkspaceMultiplexConfig: Codable, Sendable, Equatable {
         self.protocolName = try c.decodeIfPresent(String.self, forKey: .protocolName) ?? "smux-v2"
         self.maxConnections = try c.decodeIfPresent(Int.self, forKey: .maxConnections) ?? 0
         self.padding = try c.decodeIfPresent(Bool.self, forKey: .padding) ?? false
-    }
-}
-
-public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
-    public var hy2Ports: String
-    public var hy2HopIntervalMs: Int
-    public var hy2UpMbps: Int
-    public var hy2DownMbps: Int
-    public var hy2SalamanderPassword: String
-    public var tuicCongestionControl: String
-    public var tuicUdpOverStream: Bool
-    public var wgPeerPublicKey: String
-    public var wgPresharedKey: String
-    public var wgLocalAddresses: [String]
-    public var wgReserved: String
-    public var wgMtu: Int
-    public var masqueMode: String
-    public var masquePath: String
-    public var masqueLocalAddresses: [String]
-    public var naiveProtocol: String
-    public var snellVersion: Int
-    public var snellObfs: String
-    public var snellObfsHost: String
-    public var sshHostKeySha256: [String]
-
-    enum CodingKeys: String, CodingKey {
-        case hy2Ports = "hy2_ports"
-        case hy2HopIntervalMs = "hy2_hop_interval_ms"
-        case hy2UpMbps = "hy2_up_mbps"
-        case hy2DownMbps = "hy2_down_mbps"
-        case hy2SalamanderPassword = "hy2_salamander_password"
-        case tuicCongestionControl = "tuic_congestion_control"
-        case tuicUdpOverStream = "tuic_udp_over_stream"
-        case wgPeerPublicKey = "wg_peer_public_key"
-        case wgPresharedKey = "wg_preshared_key"
-        case wgLocalAddresses = "wg_local_addresses"
-        case wgReserved = "wg_reserved"
-        case wgMtu = "wg_mtu"
-        case masqueMode = "masque_mode"
-        case masquePath = "masque_path"
-        case masqueLocalAddresses = "masque_local_addresses"
-        case naiveProtocol = "naive_protocol"
-        case snellVersion = "snell_version"
-        case snellObfs = "snell_obfs"
-        case snellObfsHost = "snell_obfs_host"
-        case sshHostKeySha256 = "ssh_host_key_sha256"
-    }
-
-    public init(
-        hy2Ports: String = "",
-        hy2HopIntervalMs: Int = 0,
-        hy2UpMbps: Int = 0,
-        hy2DownMbps: Int = 0,
-        hy2SalamanderPassword: String = "",
-        tuicCongestionControl: String = "",
-        tuicUdpOverStream: Bool = false,
-        wgPeerPublicKey: String = "",
-        wgPresharedKey: String = "",
-        wgLocalAddresses: [String] = [],
-        wgReserved: String = "",
-        wgMtu: Int = 1420,
-        masqueMode: String = "",
-        masquePath: String = "",
-        masqueLocalAddresses: [String] = [],
-        naiveProtocol: String = "",
-        snellVersion: Int = 5,
-        snellObfs: String = "",
-        snellObfsHost: String = "",
-        sshHostKeySha256: [String] = []
-    ) {
-        self.hy2Ports = hy2Ports
-        self.hy2HopIntervalMs = hy2HopIntervalMs
-        self.hy2UpMbps = hy2UpMbps
-        self.hy2DownMbps = hy2DownMbps
-        self.hy2SalamanderPassword = hy2SalamanderPassword
-        self.tuicCongestionControl = tuicCongestionControl
-        self.tuicUdpOverStream = tuicUdpOverStream
-        self.wgPeerPublicKey = wgPeerPublicKey
-        self.wgPresharedKey = wgPresharedKey
-        self.wgLocalAddresses = wgLocalAddresses
-        self.wgReserved = wgReserved
-        self.wgMtu = wgMtu
-        self.masqueMode = masqueMode
-        self.masquePath = masquePath
-        self.masqueLocalAddresses = masqueLocalAddresses
-        self.naiveProtocol = naiveProtocol
-        self.snellVersion = snellVersion
-        self.snellObfs = snellObfs
-        self.snellObfsHost = snellObfsHost
-        self.sshHostKeySha256 = sshHostKeySha256
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.hy2Ports = try c.decodeIfPresent(String.self, forKey: .hy2Ports) ?? ""
-        self.hy2HopIntervalMs = try c.decodeIfPresent(Int.self, forKey: .hy2HopIntervalMs) ?? 0
-        self.hy2UpMbps = try c.decodeIfPresent(Int.self, forKey: .hy2UpMbps) ?? 0
-        self.hy2DownMbps = try c.decodeIfPresent(Int.self, forKey: .hy2DownMbps) ?? 0
-        self.hy2SalamanderPassword = try c.decodeIfPresent(String.self, forKey: .hy2SalamanderPassword) ?? ""
-        self.tuicCongestionControl = try c.decodeIfPresent(String.self, forKey: .tuicCongestionControl) ?? ""
-        self.tuicUdpOverStream = try c.decodeIfPresent(Bool.self, forKey: .tuicUdpOverStream) ?? false
-        self.wgPeerPublicKey = try c.decodeIfPresent(String.self, forKey: .wgPeerPublicKey) ?? ""
-        self.wgPresharedKey = try c.decodeIfPresent(String.self, forKey: .wgPresharedKey) ?? ""
-        self.wgLocalAddresses = try c.decodeIfPresent([String].self, forKey: .wgLocalAddresses) ?? []
-        self.wgReserved = try c.decodeIfPresent(String.self, forKey: .wgReserved) ?? ""
-        self.wgMtu = try c.decodeIfPresent(Int.self, forKey: .wgMtu) ?? 1420
-        self.masqueMode = try c.decodeIfPresent(String.self, forKey: .masqueMode) ?? ""
-        self.masquePath = try c.decodeIfPresent(String.self, forKey: .masquePath) ?? ""
-        self.masqueLocalAddresses = try c.decodeIfPresent([String].self, forKey: .masqueLocalAddresses) ?? []
-        self.naiveProtocol = try c.decodeIfPresent(String.self, forKey: .naiveProtocol) ?? ""
-        self.snellVersion = try c.decodeIfPresent(Int.self, forKey: .snellVersion) ?? 5
-        self.snellObfs = try c.decodeIfPresent(String.self, forKey: .snellObfs) ?? ""
-        self.snellObfsHost = try c.decodeIfPresent(String.self, forKey: .snellObfsHost) ?? ""
-        self.sshHostKeySha256 = try c.decodeIfPresent([String].self, forKey: .sshHostKeySha256) ?? []
     }
 }
 

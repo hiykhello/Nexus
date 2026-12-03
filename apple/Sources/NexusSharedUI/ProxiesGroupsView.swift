@@ -30,6 +30,8 @@ public struct ProxiesGroupsView: View {
     public let onRefresh: () -> Void
     public let onCreateGroup: (WorkspaceGroup) -> Void
     public let onImportShareLink: (String) -> Void
+    public let onSaveOutbound: (WorkspaceOutbound) -> Void
+    public let onImportOvpn: (String, String?) -> Void
     public let onDeleteOutbound: (String) -> Void
     public let onTogglePinOutbound: (String) -> Void
     public let onSetOutboundDetour: (String, String) -> Void
@@ -64,6 +66,8 @@ public struct ProxiesGroupsView: View {
         onRefresh: @escaping () -> Void,
         onCreateGroup: @escaping (WorkspaceGroup) -> Void = { _ in },
         onImportShareLink: @escaping (String) -> Void = { _ in },
+        onSaveOutbound: @escaping (WorkspaceOutbound) -> Void = { _ in },
+        onImportOvpn: @escaping (String, String?) -> Void = { _, _ in },
         onDeleteOutbound: @escaping (String) -> Void = { _ in },
         onTogglePinOutbound: @escaping (String) -> Void = { _ in },
         onSetOutboundDetour: @escaping (String, String) -> Void = { _, _ in },
@@ -86,6 +90,8 @@ public struct ProxiesGroupsView: View {
         self.onRefresh = onRefresh
         self.onCreateGroup = onCreateGroup
         self.onImportShareLink = onImportShareLink
+        self.onSaveOutbound = onSaveOutbound
+        self.onImportOvpn = onImportOvpn
         self.onDeleteOutbound = onDeleteOutbound
         self.onTogglePinOutbound = onTogglePinOutbound
         self.onSetOutboundDetour = onSetOutboundDetour
@@ -148,6 +154,8 @@ public struct ProxiesGroupsView: View {
                     shouldAutoFocusSearch: shouldAutoFocusSearch,
                     onConsumeSearchFocus: onConsumeSearchFocus,
                     onImportShareLink: onImportShareLink,
+                    onSaveOutbound: onSaveOutbound,
+                    onImportOvpn: onImportOvpn,
                     onDeleteOutbound: onDeleteOutbound,
                     onTogglePinOutbound: onTogglePinOutbound,
                     onSetOutboundDetour: onSetOutboundDetour
