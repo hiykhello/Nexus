@@ -38,19 +38,15 @@ namespace relay::endpoints {
         using namespace ovpn_srv_detail;
         constexpr auto kDataV2Op = static_cast<std::uint8_t>(openvpn::Opcode::data_v2);
 
-        auto now_ms() noexcept -> std::uint64_t {
-            return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
-        }
+        auto now_ms() noexcept -> std::uint64_t { return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count()); }
         auto make_ep_key(io::endpoint const& ep) noexcept -> ServerEndpointKey {
             ServerEndpointKey k{.v6 = ep.address().is_v6(), .port = ep.port()};
-            if (k.v6) std::ranges::copy(ep.address().to_v6().to_bytes(), k.addr.begin());
-            else std::ranges::copy(ep.address().to_v4().to_bytes(), k.addr.begin());
+            if (k.v6) std::ranges::copy(ep.address().to_v6().to_bytes(), k.addr.begin()); else std::ranges::copy(ep.address().to_v4().to_bytes(), k.addr.begin());
             return k;
         }
         auto to_socket_peer(io::endpoint const& ep) noexcept -> platform::SocketPeer {
             platform::SocketPeer p{.family = static_cast<std::uint8_t>(ep.address().is_v4() ? 4 : 6), .port = ep.port()};
-            if (p.family == 4) std::ranges::copy(ep.address().to_v4().to_bytes(), p.address.begin());
-            else std::ranges::copy(ep.address().to_v6().to_bytes(), p.address.begin());
+            if (p.family == 4) std::ranges::copy(ep.address().to_v4().to_bytes(), p.address.begin()); else std::ranges::copy(ep.address().to_v6().to_bytes(), p.address.begin());
             return p;
         }
         auto make_listen_endpoint(config::OpenVpnServerEndpoint const& cfg) -> std::expected<io::endpoint, std::string> {
@@ -80,14 +76,14 @@ namespace relay::endpoints {
         struct TcpPeer : std::enable_shared_from_this<TcpPeer> {
             io::tcp_socket socket; ServerClientSession session;
             std::deque<std::vector<std::uint8_t>> tx_queue; capy::async_event tx_event; ArmedTimer timer;
-            std::vector<std::uint8_t> rx_buf; std::size_t rx_head = 0;
+            std::vector<std::uint8_t> rx_buf; std::size_t rx_head = 0; std::optional<Clock::time_point> drain_deadline;
             bool closed = false, draining_tx = false, connected_notified = false, registered = false;
             TcpPeer(io::tcp_socket s, ServerSharedConfig const& sh, IpLeasePool& pool, std::uint64_t sid, std::uint64_t ms)
                 : socket(std::move(s)), session(sh, pool, sid, ms) {}
             auto enqueue_framed(std::vector<std::uint8_t> f) -> bool { if (closed || draining_tx || tx_queue.size() >= 512) return false; tx_queue.push_back(std::move(f)); tx_event.set(); return true; }
             auto enqueue_wire(std::span<std::uint8_t const> w) -> bool { if (closed || draining_tx || tx_queue.size() >= 512) return false; auto f = openvpn::encode_tcp_frame(w); return f && enqueue_framed(std::move(*f)); }
-            auto begin_tx_drain() noexcept -> void { if (closed) return; draining_tx = true; tx_event.set(); timer.wake_unconditional(); }
-            auto stop() noexcept -> void { if (closed) return; closed = true; draining_tx = false; tx_event.set(); timer.wake_unconditional(); socket.cancel(); }
+            auto begin_tx_drain() noexcept -> void { if (closed || draining_tx) return; draining_tx = true; drain_deadline = Clock::now() + std::chrono::milliseconds(500); tx_event.set(); timer.wake_unconditional(); }
+            auto stop() noexcept -> void { if (closed) return; closed = true; draining_tx = false; drain_deadline.reset(); tx_event.set(); timer.wake_unconditional(); socket.cancel(); }
         };
     }
 
@@ -339,7 +335,7 @@ namespace relay::endpoints {
         }
         static auto tcp_client_rx(Impl* self, TcpPeer* peer) -> capy::task<capy::results<>> {
             std::array<std::uint8_t, 4096> tmp{};
-            while (!peer->closed && !self->stopped_flag.load(std::memory_order_relaxed)) {
+            while (!peer->closed && !peer->draining_tx && !self->stopped_flag.load(std::memory_order_relaxed)) {
                 for (;;) {
                     auto dec = openvpn::decode_tcp_frame(std::span(peer->rx_buf).subspan(peer->rx_head));
                     if (!dec) { peer->stop(); co_return capy::results<>{}; }
@@ -377,7 +373,8 @@ namespace relay::endpoints {
         static auto tcp_client_tx(Impl* self, TcpPeer* peer) -> capy::task<capy::results<>> {
             auto write_frame = [&](std::vector<std::uint8_t> const& frame, std::optional<Clock::time_point> dl) -> capy::task<bool> {
                 for (std::span<std::uint8_t const> r = frame; !r.empty(); ) {
-                    auto [ec, n] = dl ? co_await io::timeout(peer->socket.write_some(capy::const_buffer(r.data(), r.size())), *dl) : co_await peer->socket.write_some(capy::const_buffer(r.data(), r.size()));
+                    auto const eff_dl = dl ? dl : peer->drain_deadline;
+                    auto [ec, n] = eff_dl ? co_await io::timeout(peer->socket.write_some(capy::const_buffer(r.data(), r.size())), *eff_dl) : co_await peer->socket.write_some(capy::const_buffer(r.data(), r.size()));
                     if (ec || n == 0 || n > r.size()) co_return false;
                     r = r.subspan(n);
                 }
@@ -385,12 +382,15 @@ namespace relay::endpoints {
             };
             while (!peer->closed && !self->stopped_flag.load(std::memory_order_relaxed)) {
                 if (peer->draining_tx) {
-                    auto const dl = Clock::now() + std::chrono::milliseconds(500);
+                    auto const dl = peer->drain_deadline.value_or(Clock::now() + std::chrono::milliseconds(500));
+                    bool all_written = true;
                     while (!peer->tx_queue.empty() && !peer->closed && !self->stopped_flag.load(std::memory_order_relaxed)) {
+                        if (Clock::now() >= dl) { all_written = false; break; }
                         auto f = std::move(peer->tx_queue.front()); peer->tx_queue.pop_front();
-                        if (!co_await write_frame(f, dl)) break;
+                        if (!co_await write_frame(f, dl)) { all_written = false; break; }
                     }
-                    (void)peer->socket.shutdown(io::shutdown_send); break;
+                    if (all_written && !peer->closed && Clock::now() < dl) (void)peer->socket.shutdown(io::shutdown_send);
+                    break;
                 }
                 peer->tx_event.clear();
                 if (peer->tx_queue.empty()) { auto [ec] = co_await peer->tx_event.wait(); if (ec) break; continue; }
@@ -409,6 +409,11 @@ namespace relay::endpoints {
                 auto next = peer->session.next_deadline_ms(ms); peer->timer.armed_ms = next;
                 if (next) (void)co_await io::timeout(peer->timer.wake.wait(), Clock::now() + std::chrono::milliseconds(*next > ms ? (*next - ms) : 1u));
                 else if (auto [ec] = co_await peer->timer.wake.wait(); ec) break;
+            }
+            while (peer->draining_tx && !peer->closed && !self->stopped_flag.load(std::memory_order_relaxed) && peer->drain_deadline) {
+                if (Clock::now() >= *peer->drain_deadline) { peer->stop(); break; }
+                peer->timer.wake.clear();
+                (void)co_await io::timeout(peer->timer.wake.wait(), *peer->drain_deadline);
             }
             co_return capy::results<>{};
         }
@@ -472,20 +477,15 @@ namespace relay::endpoints {
         if (!impl_->pool.has_peer(peer_id)) return false;
         return impl_->post_on_executor([peer_id, copy = std::vector<std::uint8_t>(ip_packet.begin(), ip_packet.end())](Impl& s) { (void)s.send_ip_to_peer_on_executor(peer_id, copy); });
     }
-    auto OpenVpnServerHost::send_ip_packet(std::span<std::uint8_t const> ip_packet) -> bool {
-        if (!impl_) return false;
-        auto pid = impl_->pool.lookup_destination_peer(ip_packet); return pid && send_ip_to_peer(*pid, ip_packet);
-    }
+    auto OpenVpnServerHost::send_ip_packet(std::span<std::uint8_t const> ip_packet) -> bool { auto pid = impl_ ? impl_->pool.lookup_destination_peer(ip_packet) : std::nullopt; return pid && send_ip_to_peer(*pid, ip_packet); }
     auto OpenVpnServerHost::trigger_rekey(std::uint32_t peer_id) -> bool {
         if (!impl_ || impl_->stopped_flag.load(std::memory_order_acquire)) return false;
         if (impl_->context.get_executor().running_in_this_thread()) return impl_->trigger_rekey_on_executor(peer_id);
-        if (!impl_->pool.has_peer(peer_id)) return false;
-        return impl_->post_on_executor([peer_id](Impl& s) { (void)s.trigger_rekey_on_executor(peer_id); });
+        return impl_->pool.has_peer(peer_id) && impl_->post_on_executor([peer_id](Impl& s) { (void)s.trigger_rekey_on_executor(peer_id); });
     }
     auto OpenVpnServerHost::stop() noexcept -> void {
         if (!impl_ || impl_->stopped_flag.exchange(true, std::memory_order_acq_rel)) return;
-        impl_->stop_src.request_stop();
-        if (impl_->context.get_executor().running_in_this_thread()) impl_->cancel_all_on_executor();
+        impl_->stop_src.request_stop(); if (impl_->context.get_executor().running_in_this_thread()) impl_->cancel_all_on_executor();
     }
     auto OpenVpnServerHost::running() const noexcept -> bool { return impl_ && impl_->running_flag.load(std::memory_order_relaxed); }
     auto OpenVpnServerHost::quiesced() const noexcept -> bool { return !impl_ || impl_->active_tasks.load(std::memory_order_acquire) == 0; }
@@ -493,7 +493,6 @@ namespace relay::endpoints {
     auto OpenVpnServerHost::stats() const -> OpenVpnServerStats {
         if (!impl_) return {};
         OpenVpnServerStats snap{}; { std::lock_guard lock(impl_->stats_mutex); snap = impl_->stats_data; }
-        snap.data_rx_packets = impl_->data_rx_packets.load(std::memory_order_relaxed); snap.data_tx_packets = impl_->data_tx_packets.load(std::memory_order_relaxed);
-        return snap;
+        snap.data_rx_packets = impl_->data_rx_packets.load(std::memory_order_relaxed); snap.data_tx_packets = impl_->data_tx_packets.load(std::memory_order_relaxed); return snap;
     }
 }

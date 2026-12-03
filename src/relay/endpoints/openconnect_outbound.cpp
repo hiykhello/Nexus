@@ -38,24 +38,13 @@ import :openconnect_helpers;
 
 namespace relay {
     namespace {
-        using oc_detail::AuthStepOutput;
-        using oc_detail::DtlsChannel;
-        using oc_detail::OcConnector;
-        using oc_detail::OcTlsStream;
-        using oc_detail::StrWipe;
-        using oc_detail::oc_now_ms;
-        using encoding::hex_encode;
+        using oc_detail::AuthStepOutput; using oc_detail::DtlsChannel; using oc_detail::OcConnector; using oc_detail::OcTlsStream; using oc_detail::StrWipe; using oc_detail::oc_now_ms; using encoding::hex_encode;
 
         struct OpenConnectProfile {
-            config::OpenConnectEndpoint cfg;
-            tls::ShapedClientProfile tls;
-            std::string password;
-            std::string initial_cookie;
-            std::string client_cert_fp_hex;
-            bool has_client_cert = false;
-            std::optional<endpoints::OtpConfig> otp;
-            mutable std::mutex hotp_mutex;
-            mutable std::uint64_t hotp_counter = 0;
+            config::OpenConnectEndpoint cfg; tls::ShapedClientProfile tls;
+            std::string password, initial_cookie, client_cert_fp_hex;
+            bool has_client_cert = false; std::optional<endpoints::OtpConfig> otp;
+            mutable std::mutex hotp_mutex; mutable std::uint64_t hotp_counter = 0;
             std::uint64_t dns_config_gen = endpoints::current_vpn_dns_config_generation();
 
             OpenConnectProfile(config::OpenConnectEndpoint c, tls::ShapedClientProfile t,
@@ -65,41 +54,29 @@ namespace relay {
                   client_cert_fp_hex(std::move(cert_fp)), has_client_cert(has_cert), otp(std::move(otp_cfg)),
                   hotp_counter(otp ? otp->counter : 0u) {}
 
-            [[nodiscard]] auto generate_otp() const -> std::expected<std::string, std::string> {
+            [[nodiscard]] auto try_generate_otp() const -> std::expected<std::optional<std::string>, std::string> {
                 if (!otp || !otp->active()) return std::unexpected("OTP not configured");
                 if (otp->mode == config::OpenConnectTokenMode::hotp) {
-                    std::lock_guard lock(hotp_mutex);
-                    auto cnt = endpoints::next_hotp_counter(hotp_counter, otp->counter_file);
+                    std::unique_lock lock(hotp_mutex, std::try_to_lock);
+                    if (!lock.owns_lock()) return std::optional<std::string>{std::nullopt};
+                    auto cnt = endpoints::try_next_hotp_counter(hotp_counter, otp->counter_file);
                     if (!cnt) return std::unexpected(cnt.error());
-                    return endpoints::generate_hotp(otp->secret, *cnt, otp->digits, otp->hash);
+                    if (!*cnt) return std::optional<std::string>{std::nullopt};
+                    auto code = endpoints::generate_hotp(otp->secret, **cnt, otp->digits, otp->hash);
+                    return code ? std::expected<std::optional<std::string>, std::string>(std::move(*code)) : std::unexpected(code.error());
                 }
-                auto const now_s = std::chrono::duration_cast<std::chrono::seconds>(
-                    std::chrono::system_clock::now().time_since_epoch()).count();
-                return endpoints::generate_totp(otp->secret, now_s, otp->period_s, otp->digits, otp->hash);
+                auto const now_s = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                auto code = endpoints::generate_totp(otp->secret, now_s, otp->period_s, otp->digits, otp->hash);
+                return code ? std::expected<std::optional<std::string>, std::string>(std::move(*code)) : std::unexpected(code.error());
             }
 
             struct Host : std::enable_shared_from_this<Host> {
-                io::io_context& context;
-                OpenConnectProfile const& profile;
-                platform::TcpSocketOptions options;
-                TunnelFactory const* via;
-                net::UdpEndpoint connected_peer{};
-                std::unique_ptr<Session> conn_session;
-                std::unique_ptr<OcConnector> conn;
-                std::unique_ptr<OcTlsStream> tls_stream;
-                DtlsChannel dtls;
-                std::vector<std::uint8_t> rx_buf;
-                std::size_t rx_head = 0;
-                openconnect::Session oc_session;
-                L3Mux mux;
-                std::uint16_t dpd_s = 30, keepalive_s = 20;
-                std::deque<std::vector<std::uint8_t>> tx_queue;
-                capy::async_event ready_event, tx_event;
-                oc_detail::OcArmedTimer timer;
-                std::stop_source stop_src;
-                std::uint64_t last_tx_ms = 0, last_rx_ms = 0, last_dpd_tx_ms = 0;
-                std::string dns_tag;
-                std::uint64_t dns_gen = 0;
+                io::io_context& context; OpenConnectProfile const& profile; platform::TcpSocketOptions options; TunnelFactory const* via;
+                net::UdpEndpoint connected_peer{}; std::unique_ptr<Session> conn_session; std::unique_ptr<OcConnector> conn; std::unique_ptr<OcTlsStream> tls_stream;
+                DtlsChannel dtls; std::vector<std::uint8_t> rx_buf; std::size_t rx_head = 0; openconnect::Session oc_session; L3Mux mux;
+                std::uint16_t dpd_s = 30, keepalive_s = 20; std::deque<std::vector<std::uint8_t>> tx_queue;
+                capy::async_event ready_event, tx_event; oc_detail::OcArmedTimer timer; std::stop_source stop_src;
+                std::uint64_t last_tx_ms = 0, last_rx_ms = 0, last_dpd_tx_ms = 0, dns_gen = 0; std::string dns_tag;
                 bool started = false, connecting = false, stopped = false, loop_active = false;
 
                 Host(io::io_context& ctx, OpenConnectProfile const& p, platform::TcpSocketOptions opts, TunnelFactory const* d)
@@ -218,20 +195,27 @@ namespace relay {
                         h->dtls.tx_event.clear();
                         if (h->dtls.tx_queue.empty()) { auto [ec] = co_await h->dtls.tx_event.wait(); if (ec) break; continue; }
                         while (!h->dtls.tx_queue.empty() && !h->stopped && !h->stop_src.stop_requested() && h->dtls.enabled && h->dtls.udp) {
-                            auto pkt = std::move(h->dtls.tx_queue.front()); h->dtls.tx_queue.pop_front();
+                            auto item = std::move(h->dtls.tx_queue.front()); h->dtls.tx_queue.pop_front();
                             bool tx_err = false;
                             if (fast) {
                                 auto const r = platform::try_sendto_nonblock(
-                                    platform::to_socket_handle(h->dtls.udp->native_handle()), h->dtls.target_sock_peer, std::as_bytes(std::span(pkt)));
-                                if (r.status == platform::FastIoStatus::ok) continue;
+                                    platform::to_socket_handle(h->dtls.udp->native_handle()), h->dtls.target_sock_peer, std::as_bytes(std::span(item.pkt)));
+                                if (r.status == platform::FastIoStatus::ok) {
+                                    if (item.final_flight_gen != 0 && h->dtls.on_final_flight_packet_sent(item.final_flight_gen, true, oc_now_ms()))
+                                        h->timer.maybe_wake(true, h->dtls.next_timer_ms());
+                                    continue;
+                                }
                                 if (r.status == platform::FastIoStatus::error) tx_err = true;
                             }
                             if (!tx_err) {
                                 h->dtls.tx_in_flight = true;
                                 struct InFlight { bool& f; ~InFlight() { f = false; } } guard{h->dtls.tx_in_flight};
-                                auto [ec, n] = co_await h->dtls.udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), h->dtls.target);
-                                (void)n; tx_err = static_cast<bool>(ec);
+                                auto [ec, n] = co_await h->dtls.udp->send_to(capy::const_buffer(item.pkt.data(), item.pkt.size()), h->dtls.target);
+                                tx_err = static_cast<bool>(ec) || n != item.pkt.size();
                             }
+                            if (item.final_flight_gen != 0 && !h->stopped && h->dtls.enabled &&
+                                h->dtls.on_final_flight_packet_sent(item.final_flight_gen, !tx_err, oc_now_ms()))
+                                h->timer.maybe_wake(true, h->dtls.next_timer_ms());
                             if (tx_err && !h->stopped && h->dtls.enabled &&
                                 h->dtls.fallback.on_transport_error(h->oc_session) == openconnect::FallbackAction::fallback_to_cstp) {
                                 h->dtls.failed_hard = !h->dtls.allow_fallback; h->dtls.cancel();
@@ -284,6 +268,21 @@ namespace relay {
                     (void)co_await capy::when_all(rx_loop(h.get()), tx_loop(h.get()), timer_loop(h.get()), dtls_rx_loop(h.get()), dtls_tx_loop(h.get()));
                 }
 
+                auto generate_otp_async(Session const& s, Clock::time_point deadline) -> capy::task<std::expected<std::string, std::string>> {
+                    capy::async_event wait_ev;
+                    std::stop_callback stop_cb(stop_src.get_token(), [&]() noexcept { wait_ev.set(); });
+                    for (std::uint32_t backoff_ms = 5u; ; backoff_ms = std::min<std::uint32_t>(backoff_ms * 2u, 50u)) {
+                        if (stopped || s.closed || stop_src.stop_requested() || Clock::now() >= deadline) co_return std::unexpected("OTP generation timed out");
+                        auto got = profile.try_generate_otp();
+                        if (!got) co_return std::unexpected(got.error());
+                        if (*got) co_return std::move(**got);
+                        auto const step_dl = std::min(deadline, Clock::now() + std::chrono::milliseconds(backoff_ms));
+                        wait_ev.clear();
+                        if (stopped || s.closed || stop_src.stop_requested()) co_return std::unexpected("OTP generation canceled");
+                        (void)co_await io::timeout(wait_ev.wait(), step_dl);
+                    }
+                }
+
                 auto ensure_started(Session& s, DnsSlot& dns, Clock::time_point deadline) -> capy::task<bool> {
                     (void)dns;
                     if (stopped || s.closed || Clock::now() >= deadline) co_return false;
@@ -331,7 +330,7 @@ namespace relay {
                             bool const send_otp_as_pw = has_otp && !last_hints.has_secondary_password && !last_hints.has_answer &&
                                 (profile.password.empty() || (step > 0 && (last_hints.looks_like_otp_prompt || sent_primary_pw)));
                             if (has_otp && (send_otp_as_pw || last_hints.has_secondary_password || last_hints.has_answer)) {
-                                auto gen = profile.generate_otp();
+                                auto gen = co_await generate_otp_async(s, deadline);
                                 if (!gen) co_return false;
                                 otp_code = std::move(*gen);
                                 if (send_otp_as_pw) req.password = otp_code;
@@ -382,13 +381,12 @@ namespace relay {
                     auto parsed = openconnect::parse_cstp_connect_headers(raw_hdrs);
                     if (!parsed) co_return false;
 
-                    auto ep_l3 = mux.endpoint();
+                    L3Endpoint ep_l3{profile.cfg.has_v4, profile.cfg.local_v4, profile.cfg.has_v6, profile.cfg.local_v6, profile.cfg.l3.mtu};
                     if (!parsed->ipv4_address.empty())
                         if (auto ip4 = platform::parse_ip_address(parsed->ipv4_address); ip4 && ip4->size == 4) { ep_l3.has_v4 = true; std::ranges::copy(ip4->view(), ep_l3.local_v4.begin()); }
                     if (!parsed->ipv6_address.empty())
                         if (auto ip6 = platform::parse_ip_address(parsed->ipv6_address); ip6 && ip6->size == 16) { ep_l3.has_v6 = true; std::ranges::copy(ip6->view(), ep_l3.local_v6.begin()); }
-                    ep_l3.mtu = parsed->mtu; mux.set_endpoint(ep_l3);
-                    dpd_s = parsed->dpd_s; keepalive_s = parsed->keepalive_s;
+                    ep_l3.mtu = parsed->mtu;
                     auto search_domains = oc_detail::extract_cstp_search_domains(raw_hdrs);
 
                     bool dtls_started = false;
@@ -397,11 +395,11 @@ namespace relay {
                             dtls.start(context, connected_peer, *parsed, dtls_secret, options.binding,
                                        profile.cfg.dtls_fallback, oc_now_ms(), deadline);
                         if (!dtls_started && !profile.cfg.dtls_fallback) co_return false;
-                        if (dtls_started && !profile.cfg.dtls_fallback) {
-                            if (!co_await dtls.await_handshake(oc_session, deadline, [&] { return stopped || s.closed; }))
-                                co_return false;
-                        }
+                        if (dtls_started && !profile.cfg.dtls_fallback &&
+                            !co_await dtls.await_handshake(oc_session, deadline, [&] { return stopped || s.closed; }))
+                            co_return false;
                     }
+                    mux.set_endpoint(ep_l3); dpd_s = parsed->dpd_s; keepalive_s = parsed->keepalive_s;
                     rx_buf = std::move(pending_rx); rx_head = 0;
                     oc_session.on_connected(dtls_started);
                     last_tx_ms = last_rx_ms = last_dpd_tx_ms = oc_now_ms(); loop_active = true;
@@ -439,19 +437,17 @@ namespace relay {
 
             auto get_host(io::io_context& ctx, platform::TcpSocketOptions const& opts, TunnelFactory const* via) -> std::shared_ptr<Host> {
                 std::lock_guard lock(mutex);
-                std::erase_if(retired, [](auto const& e) { return !e.second || (!e.second->loop_active && !e.second->connecting); });
+                std::erase_if(retired, [&](auto const& e) { return e.first == &ctx && (!e.second || (!e.second->loop_active && !e.second->connecting)); });
+                if (stopped_contexts.contains(&ctx)) return nullptr;
                 auto it = hosts.find(&ctx);
                 if (it != hosts.end() && it->second) {
                     if (!it->second->stopped) return it->second;
                     if (it->second->loop_active || it->second->connecting) retired.emplace_back(&ctx, std::move(it->second));
+                    hosts.erase(it);
                 }
-                if (stopped_contexts.contains(&ctx)) return nullptr;
-                auto h = std::make_shared<Host>(ctx, *this, opts, via);
-                hosts[&ctx] = h;
-                return h;
+                auto h = std::make_shared<Host>(ctx, *this, opts, via); hosts[&ctx] = h; return h;
             }
         };
-
         using l3_detail::L3Tunnel;
         using OpenConnectTunnel = L3Tunnel<OpenConnectProfile::Host>;
     }
@@ -459,11 +455,8 @@ namespace relay {
     auto make_openconnect_factory(config::OpenConnectEndpoint const& cfg) -> std::expected<TunnelFactory, std::string> {
         auto loaded = oc_detail::load_openconnect_secrets(cfg);
         if (!loaded) return std::unexpected(loaded.error());
-
-        auto profile = std::make_shared<OpenConnectProfile>(
-            cfg, std::move(loaded->tls), std::move(loaded->password),
-            std::move(loaded->cookie), std::move(loaded->client_cert_fp_hex),
-            loaded->has_client_cert, std::move(loaded->otp));
+        auto profile = std::make_shared<OpenConnectProfile>(cfg, std::move(loaded->tls), std::move(loaded->password),
+            std::move(loaded->cookie), std::move(loaded->client_cert_fp_hex), loaded->has_client_cert, std::move(loaded->otp));
         auto connect_auth = [profile](Session& s, io::io_context& ctx, bool rl, TcpSocketOptions const* lower) -> pro::proxy<TunnelFacade> {
             auto h = profile->get_host(ctx, lower ? *lower : profile->cfg.tcp_options, nullptr);
             return h ? pro::make_proxy<TunnelFacade, OpenConnectTunnel>(s, std::move(h), profile->cfg.connect_timeout_ms, rl) : pro::proxy<TunnelFacade>{};
@@ -476,13 +469,13 @@ namespace relay {
         factory.stop_context = [profile](io::io_context& ctx) noexcept {
             std::lock_guard lock(profile->mutex);
             try { profile->stopped_contexts.insert(&ctx); } catch (...) {}
-            if (auto it = profile->hosts.find(&ctx); it != profile->hosts.end()) it->second->stop();
+            if (auto it = profile->hosts.find(&ctx); it != profile->hosts.end() && it->second) it->second->stop();
             for (auto const& [c, h] : profile->retired) if (c == &ctx && h) h->stop();
         };
         factory.quiesced_context = [profile](io::io_context& ctx) noexcept -> bool {
             std::lock_guard lock(profile->mutex);
             auto it = profile->hosts.find(&ctx);
-            bool ok = it == profile->hosts.end() || (!it->second->loop_active && !it->second->connecting);
+            bool ok = it == profile->hosts.end() || !it->second || (!it->second->loop_active && !it->second->connecting);
             for (auto const& [c, h] : profile->retired) if (c == &ctx && h && (h->loop_active || h->connecting)) ok = false;
             return ok;
         };

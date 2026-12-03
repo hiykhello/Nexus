@@ -35,32 +35,14 @@ export namespace relay::endpoints {
         [[nodiscard]] auto active() const noexcept -> bool { return mode != config::OpenConnectTokenMode::none && !secret.empty(); }
     };
 
-    struct AuthFormHints {
-        bool has_password = false;
-        bool has_secondary_password = false;
-        bool has_answer = false;
-        bool looks_like_otp_prompt = false;
-    };
+    struct AuthFormHints { bool has_password = false, has_secondary_password = false, has_answer = false, looks_like_otp_prompt = false; };
 
     namespace otp_detail {
-        struct StrWipe {
-            std::string& s;
-            ~StrWipe() {
-                if (!s.empty())
-                    crypto::cleanse(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(s.data()), s.size()));
-            }
-        };
-
+        struct StrWipe { std::string& s; ~StrWipe() { if (!s.empty()) crypto::cleanse(std::span<std::uint8_t>(reinterpret_cast<std::uint8_t*>(s.data()), s.size())); } };
         [[nodiscard]] inline auto is_ws(char c) noexcept -> bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
-        [[nodiscard]] inline auto is_word_char(char c) noexcept -> bool {
-            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
-        }
+        [[nodiscard]] inline auto is_word_char(char c) noexcept -> bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'; }
         [[nodiscard]] inline auto is_xml_name_char(char c) noexcept -> bool { return is_word_char(c) || c == ':' || c == '.'; }
-        [[nodiscard]] inline auto trim_ws(std::string_view sv) noexcept -> std::string_view {
-            while (!sv.empty() && is_ws(sv.front())) sv.remove_prefix(1);
-            while (!sv.empty() && is_ws(sv.back())) sv.remove_suffix(1);
-            return sv;
-        }
+        [[nodiscard]] inline auto trim_ws(std::string_view sv) noexcept -> std::string_view { while (!sv.empty() && is_ws(sv.front())) sv.remove_prefix(1); while (!sv.empty() && is_ws(sv.back())) sv.remove_suffix(1); return sv; }
         [[nodiscard]] inline auto eq_icase(std::string_view a, std::string_view b) noexcept -> bool {
             if (a.size() != b.size()) return false;
             for (std::size_t i = 0; i < a.size(); ++i) {
@@ -124,17 +106,10 @@ export namespace relay::endpoints {
     }
 
     // RFC 4648 Section 6 Base32 decoder (case-insensitive, ignores spaces/hyphens, strict '=' padding).
-    [[nodiscard]] inline auto decode_base32_secret(std::string_view text)
-        -> std::expected<std::vector<std::uint8_t>, std::string> {
-        std::vector<std::uint8_t> out;
-        out.reserve((text.size() * 5u) / 8u + 1u);
-        std::uint32_t buffer = 0;
-        int bits = 0;
-        std::size_t data_chars = 0, pad_chars = 0;
-        auto fail = [&](char const* msg) -> std::expected<std::vector<std::uint8_t>, std::string> {
-            crypto::cleanse(out);
-            return std::unexpected(msg);
-        };
+    [[nodiscard]] inline auto decode_base32_secret(std::string_view text) -> std::expected<std::vector<std::uint8_t>, std::string> {
+        std::vector<std::uint8_t> out; out.reserve((text.size() * 5u) / 8u + 1u);
+        std::uint32_t buffer = 0; int bits = 0; std::size_t data_chars = 0, pad_chars = 0;
+        auto fail = [&](char const* msg) -> std::expected<std::vector<std::uint8_t>, std::string> { crypto::cleanse(out); return std::unexpected(msg); };
         for (char ch : text) {
             if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '-') continue;
             if (ch == '=') { ++pad_chars; continue; }
@@ -144,36 +119,25 @@ export namespace relay::endpoints {
             else if (ch >= 'a' && ch <= 'z') val = static_cast<std::uint32_t>(ch - 'a');
             else if (ch >= '2' && ch <= '7') val = static_cast<std::uint32_t>(ch - '2' + 26);
             else return fail("invalid base32 OTP secret character");
-            ++data_chars;
-            buffer = (buffer << 5) | val;
-            bits += 5;
-            if (bits >= 8) {
-                bits -= 8;
-                out.push_back(static_cast<std::uint8_t>((buffer >> bits) & 0xffu));
-            }
+            ++data_chars; buffer = (buffer << 5) | val; bits += 5;
+            if (bits >= 8) { bits -= 8; out.push_back(static_cast<std::uint8_t>((buffer >> bits) & 0xffu)); }
         }
         if (data_chars == 0 || out.empty()) return fail("empty OTP secret");
         std::size_t const rem = data_chars % 8u;
         if (rem == 1u || rem == 3u || rem == 6u) return fail("invalid base32 OTP secret length");
-        if (pad_chars > 0 && (rem == 0u || pad_chars != (8u - rem)))
-            return fail("invalid base32 OTP secret padding length");
-        if (bits > 0 && (buffer & ((std::uint32_t{1} << bits) - 1u)) != 0u)
-            return fail("non-zero trailing base32 OTP padding bits");
+        if (pad_chars > 0 && (rem == 0u || pad_chars != (8u - rem))) return fail("invalid base32 OTP secret padding length");
+        if (bits > 0 && (buffer & ((std::uint32_t{1} << bits) - 1u)) != 0u) return fail("non-zero trailing base32 OTP padding bits");
         return out;
     }
 
-    [[nodiscard]] inline auto decode_otp_secret_value(std::string_view raw)
-        -> std::expected<std::vector<std::uint8_t>, std::string> {
+    [[nodiscard]] inline auto decode_otp_secret_value(std::string_view raw) -> std::expected<std::vector<std::uint8_t>, std::string> {
         auto v = otp_detail::trim_ws(raw);
         if (v.empty()) return std::unexpected("empty OTP secret");
         if (v.size() > 4 && otp_detail::eq_icase(v.substr(0, 4), "hex:")) {
             auto hex = otp_detail::trim_ws(v.substr(4));
             if (hex.empty() || (hex.size() % 2) != 0) return std::unexpected("invalid hex OTP secret length");
             std::vector<std::uint8_t> out(hex.size() / 2);
-            if (!encoding::hex_decode(hex, out)) {
-                crypto::cleanse(out);
-                return std::unexpected("invalid hex OTP secret");
-            }
+            if (!encoding::hex_decode(hex, out)) { crypto::cleanse(out); return std::unexpected("invalid hex OTP secret"); }
             return out;
         }
         return decode_base32_secret(v);
@@ -260,35 +224,27 @@ export namespace relay::endpoints {
 
         if (trimmed.size() > 10 && otp_detail::eq_icase(trimmed.substr(0, 10), "otpauth://")) {
             auto q = trimmed.find('?');
-            if (q == std::string_view::npos || q + 1 >= trimmed.size())
-                return std::unexpected("invalid otpauth URI");
+            if (q == std::string_view::npos || q + 1 >= trimmed.size()) return std::unexpected("invalid otpauth URI");
             auto type_part = trimmed.substr(10, q - 10);
             auto slash = type_part.find('/');
             auto uri_type = (slash == std::string_view::npos) ? type_part : type_part.substr(0, slash);
-            if (mode == config::OpenConnectTokenMode::totp && !otp_detail::eq_icase(uri_type, "totp"))
-                return std::unexpected("otpauth URI type does not match token-mode totp");
-            if (mode == config::OpenConnectTokenMode::hotp && !otp_detail::eq_icase(uri_type, "hotp"))
-                return std::unexpected("otpauth URI type does not match token-mode hotp");
+            if (mode == config::OpenConnectTokenMode::totp && !otp_detail::eq_icase(uri_type, "totp")) return std::unexpected("otpauth URI type does not match token-mode totp");
+            if (mode == config::OpenConnectTokenMode::hotp && !otp_detail::eq_icase(uri_type, "hotp")) return std::unexpected("otpauth URI type does not match token-mode hotp");
             std::string_view query = trimmed.substr(q + 1);
-            std::size_t pos = 0;
-            while (pos < query.size()) {
+            for (std::size_t pos = 0; pos < query.size(); ) {
                 auto amp = query.find('&', pos);
                 auto pair = (amp == std::string_view::npos) ? query.substr(pos) : query.substr(pos, amp - pos);
                 pos = (amp == std::string_view::npos) ? query.size() : amp + 1;
-                auto eq = pair.find('=');
-                if (eq == std::string_view::npos) continue;
-                std::string decoded_val = otp_detail::url_decode(pair.substr(eq + 1));
-                otp_detail::StrWipe wipe_val{decoded_val};
+                auto eq = pair.find('='); if (eq == std::string_view::npos) continue;
+                std::string decoded_val = otp_detail::url_decode(pair.substr(eq + 1)); otp_detail::StrWipe wipe_val{decoded_val};
                 if (auto ok = apply_param(pair.substr(0, eq), decoded_val); !ok) return std::unexpected(ok.error());
             }
             if (cfg.secret.empty()) return std::unexpected("otpauth URI missing secret parameter");
             return cfg;
         }
-
         if (trimmed.find('\n') != std::string_view::npos || trimmed.find('=') != std::string_view::npos) {
             bool has_kv = false;
-            std::size_t pos = 0;
-            while (pos < trimmed.size()) {
+            for (std::size_t pos = 0; pos < trimmed.size(); ) {
                 auto nl = trimmed.find('\n', pos);
                 auto line = otp_detail::trim_ws((nl == std::string_view::npos) ? trimmed.substr(pos) : trimmed.substr(pos, nl - pos));
                 pos = (nl == std::string_view::npos) ? trimmed.size() : nl + 1;
@@ -296,67 +252,40 @@ export namespace relay::endpoints {
                 auto eq = line.find('=');
                 if (eq != std::string_view::npos && eq > 0) {
                     auto k = otp_detail::trim_ws(line.substr(0, eq));
-                    if (otp_detail::eq_icase(k, "secret") || otp_detail::eq_icase(k, "algorithm") ||
-                        otp_detail::eq_icase(k, "hash") || otp_detail::eq_icase(k, "digits") ||
-                        otp_detail::eq_icase(k, "period") || otp_detail::eq_icase(k, "counter")) {
-                        has_kv = true;
-                        if (auto ok = apply_param(k, line.substr(eq + 1)); !ok) return std::unexpected(ok.error());
+                    if (otp_detail::eq_icase(k, "secret") || otp_detail::eq_icase(k, "algorithm") || otp_detail::eq_icase(k, "hash") ||
+                        otp_detail::eq_icase(k, "digits") || otp_detail::eq_icase(k, "period") || otp_detail::eq_icase(k, "counter")) {
+                        has_kv = true; if (auto ok = apply_param(k, line.substr(eq + 1)); !ok) return std::unexpected(ok.error());
                     }
                 }
             }
-            if (has_kv) {
-                if (cfg.secret.empty()) return std::unexpected("OTP secret file missing secret=");
-                return cfg;
-            }
+            if (has_kv) { if (cfg.secret.empty()) return std::unexpected("OTP secret file missing secret="); return cfg; }
         }
-
-        auto dec = decode_otp_secret_value(trimmed);
-        if (!dec) return std::unexpected(dec.error());
-        cfg.secret = std::move(*dec);
-        return cfg;
+        auto dec = decode_otp_secret_value(trimmed); if (!dec) return std::unexpected(dec.error());
+        cfg.secret = std::move(*dec); return cfg;
     }
 
-    [[nodiscard]] inline auto hotp_counter_file_path(std::string_view secret_file) -> std::string {
-        return std::string(secret_file) + ".hotp.counter";
-    }
-
-    [[nodiscard]] inline auto load_hotp_counter(std::string_view counter_path)
-        -> std::expected<std::optional<std::uint64_t>, std::string> {
-        std::error_code ec;
-        auto st = std::filesystem::symlink_status(std::filesystem::path(counter_path), ec);
-        if (ec == std::errc::no_such_file_or_directory || (!ec && !std::filesystem::exists(st)))
-            return std::optional<std::uint64_t>{std::nullopt};
-        auto f = rulefile::read_private_file(counter_path);
-        if (!f) return std::unexpected(f.error());
+    [[nodiscard]] inline auto hotp_counter_file_path(std::string_view secret_file) -> std::string { return std::string(secret_file) + ".hotp.counter"; }
+    [[nodiscard]] inline auto load_hotp_counter(std::string_view counter_path) -> std::expected<std::optional<std::uint64_t>, std::string> {
+        std::error_code ec; auto st = std::filesystem::symlink_status(std::filesystem::path(counter_path), ec);
+        if (ec == std::errc::no_such_file_or_directory || (!ec && !std::filesystem::exists(st))) return std::optional<std::uint64_t>{std::nullopt};
+        auto f = rulefile::read_private_file(counter_path); if (!f) return std::unexpected(f.error());
         auto sv = otp_detail::trim_ws(std::string_view(f->bytes().data(), f->bytes().size()));
-        if (sv.empty() || !std::ranges::all_of(sv, [](char c) { return c >= '0' && c <= '9'; }))
-            return std::unexpected("malformed HOTP counter file");
-        std::uint64_t val = 0;
-        auto [end, pec] = std::from_chars(sv.data(), sv.data() + sv.size(), val);
-        if (pec != std::errc{} || end != sv.data() + sv.size())
-            return std::unexpected("HOTP counter overflow");
+        if (sv.empty() || !std::ranges::all_of(sv, [](char c) { return c >= '0' && c <= '9'; })) return std::unexpected("malformed HOTP counter file");
+        std::uint64_t val = 0; auto [end, pec] = std::from_chars(sv.data(), sv.data() + sv.size(), val);
+        if (pec != std::errc{} || end != sv.data() + sv.size()) return std::unexpected("HOTP counter overflow");
         return std::optional<std::uint64_t>{val};
     }
+    [[nodiscard]] inline auto save_hotp_counter(std::string_view counter_path, std::uint64_t next_counter) -> std::expected<void, std::string> { return rulefile::replace_file(counter_path, std::to_string(next_counter) + "\n"); }
 
-    [[nodiscard]] inline auto save_hotp_counter(std::string_view counter_path, std::uint64_t next_counter)
-        -> std::expected<void, std::string> {
-        return rulefile::replace_file(counter_path, std::to_string(next_counter) + "\n");
-    }
-
-    [[nodiscard]] inline auto next_hotp_counter(std::uint64_t& counter, std::string_view counter_path = {})
+    [[nodiscard]] inline auto advance_hotp_counter_locked(std::uint64_t& counter, std::string_view counter_path)
         -> std::expected<std::uint64_t, std::string> {
-        std::optional<rulefile::ExclusiveFileLock> file_lock;
         std::uint64_t current = counter;
         if (!counter_path.empty()) {
-            auto lk = rulefile::acquire_exclusive_file_lock(std::string(counter_path) + ".lock");
-            if (!lk) return std::unexpected("lock HOTP counter: " + lk.error());
-            file_lock.emplace(std::move(*lk));
             auto persisted = load_hotp_counter(counter_path);
             if (!persisted) return std::unexpected("reload HOTP counter: " + persisted.error());
             if (*persisted && **persisted > current) current = **persisted;
         }
-        if (current == std::numeric_limits<std::uint64_t>::max())
-            return std::unexpected("HOTP counter exhausted");
+        if (current == std::numeric_limits<std::uint64_t>::max()) return std::unexpected("HOTP counter exhausted");
         std::uint64_t const next = current + 1u;
         if (!counter_path.empty()) {
             if (auto saved = save_hotp_counter(counter_path, next); !saved)
@@ -366,90 +295,140 @@ export namespace relay::endpoints {
         return current;
     }
 
+    [[nodiscard]] inline auto next_hotp_counter(std::uint64_t& counter, std::string_view counter_path = {})
+        -> std::expected<std::uint64_t, std::string> {
+        std::optional<rulefile::ExclusiveFileLock> file_lock;
+        if (!counter_path.empty()) {
+            auto lk = rulefile::acquire_exclusive_file_lock(std::string(counter_path) + ".lock");
+            if (!lk) return std::unexpected("lock HOTP counter: " + lk.error());
+            file_lock.emplace(std::move(*lk));
+        }
+        return advance_hotp_counter_locked(counter, counter_path);
+    }
+
+    [[nodiscard]] inline auto try_next_hotp_counter(std::uint64_t& counter, std::string_view counter_path = {})
+        -> std::expected<std::optional<std::uint64_t>, std::string> {
+        std::optional<rulefile::ExclusiveFileLock> file_lock;
+        if (!counter_path.empty()) {
+            auto lk = rulefile::try_acquire_exclusive_file_lock(std::string(counter_path) + ".lock");
+            if (!lk) return std::unexpected("lock HOTP counter: " + lk.error());
+            if (!*lk) return std::optional<std::uint64_t>{std::nullopt};
+            file_lock.emplace(std::move(**lk));
+        }
+        auto res = advance_hotp_counter_locked(counter, counter_path);
+        return res ? std::expected<std::optional<std::uint64_t>, std::string>(*res) : std::unexpected(res.error());
+    }
+
     [[nodiscard]] inline auto analyze_auth_form(std::string_view xml) noexcept -> AuthFormHints {
+        if (xml.size() > 262144u) return {};
         AuthFormHints h{};
-        bool in_prompt = false;
+        std::array<std::string_view, 32> stack{};
+        std::size_t depth = 0, active_form_depth = 0;
+        bool saw_root = false, root_closed = false, saw_form = false, in_active_form = false;
+        bool auth_excluded = false, in_active_auth = false;
+        bool root_prompt_otp = false, auth_prompt_otp = false, active_auth_prompt_otp = false, form_prompt_otp = false;
+        enum class FormScope : std::uint8_t { none, root, auth } form_scope = FormScope::none;
+        auto eq = otp_detail::eq_icase;
+        auto note_prompt = [&](std::string_view text) noexcept {
+            if (depth < 2u || !eq(stack[0], "config-auth")) return;
+            auto const last = stack[depth - 1u];
+            if (!eq(last, "message") && !eq(last, "prompt")) return;
+            if (!otp_detail::text_has_otp_hint(text)) return;
+            if (in_active_form && depth == active_form_depth + 1u) form_prompt_otp = true;
+            else if (depth == 2u) root_prompt_otp = true;
+            else if (depth == 3u && eq(stack[1], "auth") && !auth_excluded) {
+                auth_prompt_otp = true;
+                if (in_active_auth) active_auth_prompt_otp = true;
+            }
+        };
         std::size_t i = 0;
         while (i < xml.size()) {
             if (xml[i] != '<') {
                 auto next = xml.find('<', i);
                 auto chunk = (next == xml.npos) ? xml.substr(i) : xml.substr(i, next - i);
-                if (in_prompt && otp_detail::text_has_otp_hint(chunk)) h.looks_like_otp_prompt = true;
+                if (depth > 0) note_prompt(chunk);
                 i = (next == xml.npos) ? xml.size() : next;
                 continue;
             }
-            if (xml.substr(i).starts_with("<!--")) {
-                auto end = xml.find("-->", i + 4);
-                if (end == xml.npos) break;
-                i = end + 3; continue;
-            }
+            if (xml.substr(i).starts_with("<!--")) { auto end = xml.find("-->", i + 4); if (end == xml.npos) return {}; i = end + 3; continue; }
             if (xml.substr(i).starts_with("<![CDATA[")) {
-                auto end = xml.find("]]>", i + 9);
-                if (end == xml.npos) break;
-                if (in_prompt && otp_detail::text_has_otp_hint(xml.substr(i + 9, end - (i + 9))))
-                    h.looks_like_otp_prompt = true;
+                auto end = xml.find("]]>", i + 9); if (end == xml.npos) return {};
+                if (depth > 0) note_prompt(xml.substr(i + 9, end - (i + 9)));
                 i = end + 3; continue;
             }
-            if (i + 1 < xml.size() && xml[i + 1] == '?') {
-                auto end = xml.find("?>", i + 2);
-                if (end == xml.npos) break;
-                i = end + 2; continue;
-            }
-            if (i + 1 < xml.size() && xml[i + 1] == '!') {
-                auto end = xml.find('>', i + 2);
-                if (end == xml.npos) break;
-                i = end + 1; continue;
-            }
+            if (i + 1 < xml.size() && xml[i + 1] == '?') { auto end = xml.find("?>", i + 2); if (end == xml.npos) return {}; i = end + 2; continue; }
+            if (i + 1 < xml.size() && xml[i + 1] == '!') { auto end = xml.find('>', i + 2); if (end == xml.npos) return {}; i = end + 1; continue; }
             ++i;
-            bool const closing = (i < xml.size() && xml[i] == '/');
-            if (closing) ++i;
-            while (i < xml.size() && otp_detail::is_ws(xml[i])) ++i;
+            bool const closing = (i < xml.size() && xml[i] == '/'); if (closing) ++i;
             std::size_t const tag_start = i;
             while (i < xml.size() && otp_detail::is_xml_name_char(xml[i])) ++i;
             auto const tag = xml.substr(tag_start, i - tag_start);
-            bool const is_input = !closing && otp_detail::eq_icase(tag, "input");
-            bool const is_prompt_tag = otp_detail::eq_icase(tag, "message") || otp_detail::eq_icase(tag, "prompt");
-            if (!closing && otp_detail::eq_icase(tag, "secondary_password")) h.has_secondary_password = true;
-            bool self_closing = false;
+            if (tag.empty()) return {};
+            if (closing) {
+                while (i < xml.size() && otp_detail::is_ws(xml[i])) ++i;
+                if (i >= xml.size() || xml[i] != '>') return {};
+                ++i;
+                if (depth == 0 || !eq(stack[depth - 1u], tag)) return {};
+                if (in_active_form && depth == active_form_depth) { in_active_form = false; active_form_depth = 0; }
+                if (depth == 2u && eq(stack[1], "auth")) { auth_excluded = false; auth_prompt_otp = false; in_active_auth = false; }
+                --depth; if (depth == 0) root_closed = true;
+                continue;
+            }
+            bool self_closing = false, closed_tag = false, is_auth_excluded_attr = false;
+            bool const direct_form_child = in_active_form && depth == active_form_depth;
+            bool const is_form_input = direct_form_child && eq(tag, "input");
+            bool const is_root_auth = saw_root && !root_closed && depth == 1u && eq(tag, "auth");
+            if (direct_form_child && eq(tag, "secondary_password")) h.has_secondary_password = true;
             while (i < xml.size()) {
                 while (i < xml.size() && otp_detail::is_ws(xml[i])) ++i;
-                if (i >= xml.size()) break;
-                if (xml[i] == '>') { ++i; break; }
-                if (xml[i] == '/' && i + 1 < xml.size() && xml[i + 1] == '>') { self_closing = true; i += 2; break; }
+                if (i >= xml.size()) return {};
+                if (xml[i] == '>') { ++i; closed_tag = true; break; }
+                if (xml[i] == '/' && i + 1 < xml.size() && xml[i + 1] == '>') { self_closing = closed_tag = true; i += 2; break; }
                 std::size_t const astart = i;
                 while (i < xml.size() && otp_detail::is_xml_name_char(xml[i])) ++i;
                 auto const aname = xml.substr(astart, i - astart);
-                if (aname.empty()) { ++i; continue; }
+                if (aname.empty()) return {};
                 while (i < xml.size() && otp_detail::is_ws(xml[i])) ++i;
-                std::string_view aval;
-                if (i < xml.size() && xml[i] == '=') {
-                    ++i;
-                    while (i < xml.size() && otp_detail::is_ws(xml[i])) ++i;
-                    if (i < xml.size() && (xml[i] == '"' || xml[i] == '\'')) {
-                        char const q = xml[i++];
-                        auto const vstart = i;
-                        auto const vend = xml.find(q, i);
-                        if (vend == xml.npos) { i = xml.size(); break; }
-                        aval = xml.substr(vstart, vend - vstart);
-                        i = vend + 1;
-                    } else {
-                        auto const vstart = i;
-                        while (i < xml.size() && !otp_detail::is_ws(xml[i]) && xml[i] != '>' && xml[i] != '/') ++i;
-                        aval = xml.substr(vstart, i - vstart);
-                    }
-                }
-                if (is_input && otp_detail::eq_icase(aname, "name")) {
+                if (i >= xml.size() || xml[i] != '=') return {};
+                ++i; while (i < xml.size() && otp_detail::is_ws(xml[i])) ++i;
+                if (i >= xml.size() || (xml[i] != '"' && xml[i] != '\'')) return {};
+                char const q = xml[i++]; auto const vstart = i; auto const vend = xml.find(q, i);
+                if (vend == xml.npos) return {};
+                auto const aval = xml.substr(vstart, vend - vstart); i = vend + 1;
+                if (is_root_auth && eq(aname, "id")) {
+                    auto const idv = otp_detail::trim_ws(aval);
+                    if (eq(idv, "success") || eq(idv, "error") || eq(idv, "fail") || eq(idv, "failure")) is_auth_excluded_attr = true;
+                } else if (is_form_input && eq(aname, "name")) {
                     auto const nv = otp_detail::trim_ws(aval);
-                    if (otp_detail::eq_icase(nv, "password")) h.has_password = true;
-                    else if (otp_detail::eq_icase(nv, "secondary_password")) h.has_secondary_password = true;
-                    else if (otp_detail::eq_icase(nv, "answer")) h.has_answer = true;
-                } else if (is_input && (otp_detail::eq_icase(aname, "label") || otp_detail::eq_icase(aname, "placeholder"))) {
-                    if (otp_detail::text_has_otp_hint(aval)) h.looks_like_otp_prompt = true;
+                    if (eq(nv, "password")) h.has_password = true;
+                    else if (eq(nv, "secondary_password")) h.has_secondary_password = true;
+                    else if (eq(nv, "answer")) h.has_answer = true;
+                } else if (is_form_input && (eq(aname, "label") || eq(aname, "placeholder"))) {
+                    if (otp_detail::text_has_otp_hint(aval)) form_prompt_otp = true;
                 }
             }
-            if (is_prompt_tag) in_prompt = !closing && !self_closing;
+            if (!closed_tag) return {};
+            if (!saw_root) {
+                if (!eq(tag, "config-auth")) return {};
+                saw_root = true; if (self_closing) root_closed = true; else stack[depth++] = tag;
+                continue;
+            }
+            if (root_closed || depth >= stack.size()) return {};
+            if (is_root_auth && !self_closing) { auth_excluded = is_auth_excluded_attr; auth_prompt_otp = false; in_active_auth = false; }
+            bool const opens_active_form = !self_closing && !saw_form && eq(tag, "form") &&
+                ((depth == 1u && eq(stack[0], "config-auth")) || (depth == 2u && eq(stack[0], "config-auth") && eq(stack[1], "auth") && !auth_excluded));
+            if (opens_active_form) {
+                saw_form = in_active_form = true; active_form_depth = depth + 1u;
+                form_scope = (depth == 1u) ? FormScope::root : FormScope::auth;
+                if (form_scope == FormScope::auth) { in_active_auth = true; active_auth_prompt_otp = auth_prompt_otp; }
+            }
+            if (!self_closing) stack[depth++] = tag;
         }
-        if (h.has_secondary_password || h.has_answer) h.looks_like_otp_prompt = true;
+        if (!saw_root || !root_closed || depth != 0 || !saw_form) return {};
+        if (h.has_secondary_password || h.has_answer || form_prompt_otp ||
+            (form_scope == FormScope::root && root_prompt_otp) ||
+            (form_scope == FormScope::auth && active_auth_prompt_otp))
+            h.looks_like_otp_prompt = true;
         return h;
     }
 

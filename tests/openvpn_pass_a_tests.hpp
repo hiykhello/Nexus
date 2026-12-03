@@ -1,5 +1,6 @@
 #pragma once
 #include "openvpn_r2_oc_runtime_tests.hpp"
+#include "openvpn_r3_runtime_tests.hpp"
 #include "openvpn_r2_runtime_tests.hpp"
 
 namespace ovpn_pass_a_tests {
@@ -288,11 +289,10 @@ namespace ovpn_pass_a_tests {
     }
 
     inline auto run_all(ovpn_srv_mtls_tests::TestPki const& pki, fs::path const& tmp, fs::path const& pw) -> void {
-        (void)tmp;
         test_ipv6_lease_pool_a_m3();
         test_inner_source_ip_validation_a_h2();
         test_openvpn_server_pass_a_hardening(pki, pw);
         test_openconnect_strict_dtls_no_dns_leak_a_m11(pki, pw);
-        ovpn_r2_runtime_tests::run_all(pki, pw);
+        ovpn_r2_runtime_tests::run_all(pki, tmp, pw);
     }
 }

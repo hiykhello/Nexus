@@ -321,7 +321,7 @@ namespace openconnect {
                 } else if (state_ == DtlsState::server_hello_sent) {
                     if (rec[0] == kCtHandshake && read_be16(rec, 3) == 0) {
                         auto hs = rec.subspan(13);
-                        if (records.size() == 1 && hs.size() >= 12 + 35 && hs[0] == kHsClientHello &&
+                        if (records.size() == 1 && hs.size() >= 12u + 35u + session_id_.size() && hs[0] == kHsClientHello &&
                             crypto::constant_time_equal(hs.subspan(14, 32), client_random_) &&
                             hs[12 + 34] == session_id_.size() &&
                             crypto::constant_time_equal(hs.subspan(12 + 35, session_id_.size()), session_id_) &&
@@ -473,16 +473,12 @@ namespace openconnect {
         for (auto rec : *recs) {
             auto opened = open_record(rec);
             if (!opened) { rx_replay_ = saved_replay; return std::unexpected(opened.error()); }
-            if (opened->first != kCtApplicationData || opened->second.empty()) {
-                rx_replay_ = saved_replay; return std::unexpected("expected DTLS application data");
-            }
+            if (opened->first != kCtApplicationData || opened->second.empty()) { rx_replay_ = saved_replay; return std::unexpected("expected DTLS application data"); }
             auto raw_type = opened->second[0];
-            if (raw_type != 0x00 && raw_type != 0x03 && raw_type != 0x04 &&
-                raw_type != 0x05 && raw_type != 0x07 && raw_type != 0x08) {
+            if (raw_type != 0x00 && raw_type != 0x03 && raw_type != 0x04 && raw_type != 0x05 && raw_type != 0x07 && raw_type != 0x08) {
                 rx_replay_ = saved_replay; return std::unexpected("unknown OpenConnect DTLS frame type");
             }
-            frames.push_back(CstpFrame{static_cast<CstpType>(raw_type),
-                std::vector<std::uint8_t>(opened->second.begin() + 1, opened->second.end())});
+            frames.push_back(CstpFrame{static_cast<CstpType>(raw_type), std::vector<std::uint8_t>(opened->second.begin() + 1, opened->second.end())});
         }
         last_flight_.clear(); peer_finished_record_.clear();
         return frames;
@@ -490,9 +486,11 @@ namespace openconnect {
 
     auto DtlsTransport::open_tunnel_frame(std::span<std::uint8_t const> datagram)
         -> std::expected<CstpFrame, std::string> {
+        if (state_ != DtlsState::established) return std::unexpected("DTLS tunnel not established");
+        auto recs = split_dtls12_records(datagram);
+        if (!recs) return std::unexpected(recs.error());
+        if (recs->size() != 1u) return std::unexpected("expected single DTLS application record");
         auto frames = open_tunnel_frames(datagram);
-        if (!frames) return std::unexpected(frames.error());
-        if (frames->size() != 1u) return std::unexpected("expected single DTLS application record");
-        return std::move(frames->front());
+        return frames ? std::expected<CstpFrame, std::string>(std::move(frames->front())) : std::unexpected(frames.error());
     }
 }

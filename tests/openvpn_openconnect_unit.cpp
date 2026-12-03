@@ -14,6 +14,7 @@ import openconnect.cstp;
 import openconnect.dtls;
 import relay.endpoints.vpn_dns_registry;
 import relay.endpoints.openconnect_otp;
+import rulefile;
 
 #include "openvpn_v2_crypto_tests.hpp"
 #include "openvpn_v2_proto_tests.hpp"

@@ -288,7 +288,7 @@ namespace relay::ovpn_detail {
     }
 
     auto HostState::udp_tx_loop(HostState* h) -> capy::task<capy::results<>> {
-        struct FinishGuard { HostState* h; ~FinishGuard() { h->udp_tx_finished = true; h->udp_tx_draining = false; h->exit_notify_pkts.clear(); if (h->stopped && h->udp) h->udp->cancel(); } } guard{h};
+        struct FinishGuard { HostState* h; ~FinishGuard() { h->udp_tx_finished = true; h->udp_tx_draining = false; h->exit_notify_pkts.clear(); h->timer_wake.set(); if (h->stopped && h->udp) h->udp->cancel(); } } guard{h};
         bool const fast = platform::has_nonblock_udp_sendto();
         auto const peer = to_socket_peer(h->udp_target);
         auto send_one = [&](std::vector<std::uint8_t> const& pkt, std::optional<Clock::time_point> dl) -> capy::task<bool> {
@@ -313,12 +313,12 @@ namespace relay::ovpn_detail {
         }
         if (h->udp_tx_draining && h->udp && h->udp->is_open()) {
             auto const dl = Clock::now() + std::chrono::milliseconds(200);
-            while (!h->tx_ring.empty() && Clock::now() < dl && h->udp && h->udp->is_open()) {
+            while (!h->tx_ring.empty() && Clock::now() < dl && h->udp_tx_draining && h->udp && h->udp->is_open()) {
                 auto const idx = h->tx_ring.front(); auto pkt = std::move(h->tx_slots[idx]); h->tx_ring.consume();
                 if (!co_await send_one(pkt, dl)) break;
             }
             for (auto const& epkt : h->exit_notify_pkts) {
-                if (Clock::now() >= dl || !h->udp || !h->udp->is_open()) break;
+                if (Clock::now() >= dl || !h->udp_tx_draining || !h->udp || !h->udp->is_open()) break;
                 if (!co_await send_one(epkt, dl)) break;
             }
         }
@@ -420,6 +420,15 @@ namespace relay::ovpn_detail {
                 auto const wait_ms = *next > ms ? (*next - ms) : 1u;
                 (void)co_await io::timeout(h->timer_wake.wait(), Clock::now() + std::chrono::milliseconds(wait_ms));
             } else if (auto [ec] = co_await h->timer_wake.wait(); ec) break;
+        }
+        if (h->udp_tx_draining && !h->udp_tx_finished && h->udp && h->udp->is_open()) {
+            // Bound an already in-flight UDP send_to by the 200ms exit-notify deadline (cancel on expiry).
+            auto const dl = Clock::now() + std::chrono::milliseconds(200);
+            while (h->udp_tx_draining && !h->udp_tx_finished) {
+                if (Clock::now() >= dl) { h->udp_tx_draining = false; if (h->udp) h->udp->cancel(); break; }
+                h->timer_wake.clear();
+                (void)co_await io::timeout(h->timer_wake.wait(), dl);
+            }
         }
         co_return capy::results<>{};
     }

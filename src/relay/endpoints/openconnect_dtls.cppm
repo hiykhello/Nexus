@@ -160,6 +160,12 @@ export namespace relay::oc_detail {
     };
 
     struct DtlsChannel {
+        enum class TxEnqueueStatus : std::uint8_t { sent_sync, queued, failed };
+        struct TxItem {
+            std::vector<std::uint8_t> pkt;
+            std::uint64_t final_flight_gen = 0;
+        };
+
         std::optional<io::udp_socket> udp;
         io::endpoint target{};
         platform::SocketPeer target_sock_peer{};
@@ -167,7 +173,7 @@ export namespace relay::oc_detail {
         openconnect::DtlsFallbackController fallback;
         std::vector<std::uint8_t> client_hello_wire;
         std::vector<std::vector<std::uint8_t>> final_flight;
-        std::deque<std::vector<std::uint8_t>> tx_queue;
+        std::deque<TxItem> tx_queue;
         capy::async_event tx_event;
         std::uint64_t handshake_start_ms = 0;
         std::uint64_t handshake_timeout_ms = 5000;
@@ -175,6 +181,8 @@ export namespace relay::oc_detail {
         std::uint64_t last_ch_tx_ms = 0;
         std::uint64_t last_final_flight_tx_ms = 0;
         std::uint64_t final_flight_until_ms = 0;
+        std::uint64_t final_flight_gen = 0;
+        std::size_t final_flight_pending = 0;
         std::uint64_t last_rx_ms = 0;
         std::uint64_t last_dpd_tx_ms = 0;
         bool enabled = false;
@@ -182,6 +190,7 @@ export namespace relay::oc_detail {
         bool failed_hard = false;
         bool tx_in_flight = false;
         bool final_flight_sent = false;
+        bool final_flight_attempt_failed = false;
 
         [[nodiscard]] auto established() const noexcept -> bool {
             return enabled && udp.has_value() && dtls.established() && final_flight_sent;
@@ -189,16 +198,59 @@ export namespace relay::oc_detail {
         [[nodiscard]] auto strict_mode() const noexcept -> bool { return !allow_fallback; }
         [[nodiscard]] auto may_send_cstp_data() const noexcept -> bool { return allow_fallback; }
 
-        auto enqueue_tx(std::vector<std::uint8_t> pkt) -> bool {
-            if (!enabled || !udp) return false;
+        auto mark_final_flight_sent(std::uint64_t now_ms) noexcept -> void {
+            if (!final_flight_sent) {
+                final_flight_sent = true;
+                fallback.on_established(now_ms);
+                last_rx_ms = last_dpd_tx_ms = now_ms;
+            }
+            final_flight_until_ms = now_ms + handshake_timeout_ms;
+        }
+
+        auto on_final_flight_packet_sent(std::uint64_t gen, bool ok, std::uint64_t now_ms) noexcept -> bool {
+            if (!enabled || !dtls.established() || gen == 0 || gen != final_flight_gen) return false;
+            if (final_flight_pending > 0) --final_flight_pending;
+            if (!ok) { final_flight_attempt_failed = true; return true; }
+            if (final_flight_pending == 0 && !final_flight_attempt_failed) { mark_final_flight_sent(now_ms); return true; }
+            return false;
+        }
+
+        auto enqueue_tx_item(std::vector<std::uint8_t> pkt, std::uint64_t ff_gen = 0) -> TxEnqueueStatus {
+            if (!enabled || !udp) return TxEnqueueStatus::failed;
             if (tx_queue.empty() && !tx_in_flight && udp->is_open() && platform::has_nonblock_udp_sendto()) {
                 auto const r = platform::try_sendto_nonblock(
                     platform::to_socket_handle(udp->native_handle()), target_sock_peer, std::as_bytes(std::span(pkt)));
-                if (r.status == platform::FastIoStatus::ok) return true;
+                if (r.status == platform::FastIoStatus::ok) return TxEnqueueStatus::sent_sync;
+                if (r.status == platform::FastIoStatus::error) return TxEnqueueStatus::failed;
             }
-            if (tx_queue.size() >= 256) return false;
-            tx_queue.push_back(std::move(pkt));
+            if (tx_queue.size() >= 256) return TxEnqueueStatus::failed;
+            tx_queue.push_back(TxItem{std::move(pkt), ff_gen});
             tx_event.set();
+            return TxEnqueueStatus::queued;
+        }
+
+        auto enqueue_tx(std::vector<std::uint8_t> pkt) -> bool {
+            return enqueue_tx_item(std::move(pkt), 0) != TxEnqueueStatus::failed;
+        }
+
+        auto enqueue_final_flight(std::vector<std::vector<std::uint8_t>> const& pkts, openconnect::Session& sess,
+                                  std::uint64_t now_ms) -> bool {
+            if (!enabled || !udp || pkts.empty()) return false;
+            ++final_flight_gen;
+            auto const gen = final_flight_gen;
+            final_flight_pending = 0; final_flight_attempt_failed = false;
+            last_final_flight_tx_ms = now_ms;
+            for (auto const& p : pkts) {
+                auto const st = enqueue_tx_item(p, gen);
+                if (st == TxEnqueueStatus::queued) ++final_flight_pending;
+                else if (st == TxEnqueueStatus::failed) {
+                    final_flight_attempt_failed = true;
+                    if (fallback.on_transport_error(sess) == openconnect::FallbackAction::fallback_to_cstp) {
+                        failed_hard = !allow_fallback; cancel(); return false;
+                    }
+                }
+            }
+            if (!final_flight_attempt_failed && final_flight_pending == 0) mark_final_flight_sent(now_ms);
             return true;
         }
 
@@ -258,8 +310,7 @@ export namespace relay::oc_detail {
                 bool all_sent = true;
                 for (auto const& pkt : pkts) {
                     auto [sec, sent] = co_await udp->send_to(capy::const_buffer(pkt.data(), pkt.size()), target);
-                    (void)sent;
-                    if (sec) {
+                    if (sec || sent != pkt.size()) {
                         all_sent = false;
                         if (fallback.on_transport_error(sess) == openconnect::FallbackAction::fallback_to_cstp) {
                             failed_hard = !allow_fallback; close(); co_return -1;
@@ -338,22 +389,18 @@ export namespace relay::oc_detail {
         auto on_datagram(std::span<std::uint8_t const> dg, openconnect::Session& sess,
                          std::uint64_t now_ms, OnData&& on_data) -> bool {
             if (!enabled || !udp) return false;
-            auto enqueue_all = [&](std::vector<std::vector<std::uint8_t>> const& pkts) -> bool {
-                bool ok = true; for (auto const& p : pkts) if (!enqueue_tx(p)) ok = false; return ok;
-            };
             if (!dtls.established()) {
                 auto out = dtls.on_handshake_datagram(dg);
                 if (!out) { (void)fallback.on_invalid_datagram(); return false; }
                 if (dtls.client_hello_acked()) client_hello_wire.clear();
-                if (dtls.established() && !out->empty()) final_flight = *out;
-                bool const all_ok = enqueue_all(*out);
                 if (dtls.established()) {
-                    last_final_flight_tx_ms = now_ms;
-                    final_flight_until_ms = now_ms + handshake_timeout_ms;
-                    if (all_ok) {
-                        final_flight_sent = true; fallback.on_established(now_ms);
-                        last_rx_ms = last_dpd_tx_ms = now_ms;
+                    if (!out->empty()) {
+                        final_flight = *out;
+                        final_flight_until_ms = now_ms + handshake_timeout_ms;
+                        (void)enqueue_final_flight(*out, sess, now_ms);
                     }
+                } else {
+                    for (auto const& p : *out) (void)enqueue_tx(p);
                 }
                 return true;
             }
@@ -363,17 +410,12 @@ export namespace relay::oc_detail {
                 }
                 auto out = dtls.on_handshake_datagram(dg);
                 if (!out) { (void)fallback.on_invalid_datagram(); return false; }
-                bool const all_ok = enqueue_all(*out);
-                last_final_flight_tx_ms = now_ms;
-                if (all_ok && !final_flight_sent) {
-                    final_flight_sent = true; fallback.on_established(now_ms);
-                    last_rx_ms = last_dpd_tx_ms = now_ms;
-                }
+                if (!out->empty()) (void)enqueue_final_flight(*out, sess, now_ms);
                 return true;
             }
             auto frames = dtls.open_tunnel_frames(dg);
             if (!frames) { (void)fallback.on_invalid_datagram(); return false; }
-            final_flight.clear();
+            final_flight.clear(); final_flight_pending = 0; final_flight_attempt_failed = false;
             if (!final_flight_sent) { final_flight_sent = true; fallback.on_established(now_ms); }
             for (auto const& frame : *frames) {
                 if (frame.type == openconnect::CstpType::data) {
@@ -397,13 +439,10 @@ export namespace relay::oc_detail {
             if (!enabled || !udp) return;
             if (!dtls.established() && !client_hello_wire.empty() && now_ms >= last_ch_tx_ms + 250u) {
                 (void)enqueue_tx(client_hello_wire); last_ch_tx_ms = now_ms;
-            } else if (dtls.established() && !final_flight_sent && !final_flight.empty() && now_ms >= last_final_flight_tx_ms + 250u) {
-                bool ok = true; for (auto const& p : final_flight) if (!enqueue_tx(p)) ok = false;
-                last_final_flight_tx_ms = now_ms;
-                if (ok) {
-                    final_flight_sent = true; final_flight_until_ms = now_ms + handshake_timeout_ms;
-                    fallback.on_established(now_ms); last_rx_ms = last_dpd_tx_ms = now_ms;
-                }
+            } else if (dtls.established() && !final_flight_sent && !final_flight.empty() &&
+                       now_ms >= last_final_flight_tx_ms + 250u &&
+                       (final_flight_pending == 0 || final_flight_attempt_failed)) {
+                (void)enqueue_final_flight(final_flight, sess, now_ms);
             } else if (dtls.established() && final_flight_sent && !final_flight.empty() && now_ms >= final_flight_until_ms) {
                 final_flight.clear(); dtls.clear_final_flight();
             }
@@ -419,6 +458,8 @@ export namespace relay::oc_detail {
         [[nodiscard]] auto next_timer_ms() const noexcept -> std::optional<std::uint64_t> {
             if (!enabled || !udp) return std::nullopt;
             if (!established()) {
+                if (dtls.established() && final_flight_pending > 0 && !final_flight_attempt_failed)
+                    return handshake_start_ms + handshake_timeout_ms;
                 auto const base = dtls.established() ? last_final_flight_tx_ms : last_ch_tx_ms;
                 return std::min(base + 250u, handshake_start_ms + handshake_timeout_ms);
             }
@@ -430,12 +471,14 @@ export namespace relay::oc_detail {
 
         auto cancel() noexcept -> void {
             enabled = false; tx_in_flight = false; final_flight_sent = false; final_flight_until_ms = 0;
+            final_flight_gen = 0; final_flight_pending = 0; final_flight_attempt_failed = false;
             client_hello_wire.clear(); final_flight.clear(); tx_event.set();
             if (udp) udp->cancel();
         }
 
         auto close() noexcept -> void {
             enabled = false; tx_in_flight = false; final_flight_sent = false; final_flight_until_ms = 0;
+            final_flight_gen = 0; final_flight_pending = 0; final_flight_attempt_failed = false;
             client_hello_wire.clear(); final_flight.clear(); tx_queue.clear(); tx_event.set();
             dtls.reset();
             if (udp) { udp->close(); udp.reset(); }

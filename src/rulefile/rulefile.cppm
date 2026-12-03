@@ -62,6 +62,7 @@ export namespace rulefile {
         bool valid_ = false;
         explicit ExclusiveFileLock(std::uintptr_t handle) noexcept;
         friend auto acquire_exclusive_file_lock(std::string_view path) -> std::expected<ExclusiveFileLock, std::string>;
+        friend auto try_acquire_exclusive_file_lock(std::string_view path) -> std::expected<std::optional<ExclusiveFileLock>, std::string>;
     public:
         ExclusiveFileLock() = default;
         ~ExclusiveFileLock();
@@ -71,4 +72,6 @@ export namespace rulefile {
         auto operator=(ExclusiveFileLock&&) noexcept -> ExclusiveFileLock&;
     };
     [[nodiscard]] auto acquire_exclusive_file_lock(std::string_view path) -> std::expected<ExclusiveFileLock, std::string>;
+    [[nodiscard]] auto try_acquire_exclusive_file_lock(std::string_view path)
+        -> std::expected<std::optional<ExclusiveFileLock>, std::string>;
 }

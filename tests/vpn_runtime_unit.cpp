@@ -36,6 +36,7 @@ import relay.endpoints.openvpn_server_pool;
 import relay.endpoints.openvpn_server_session;
 import relay.endpoints.vpn_dns_registry;
 import relay.endpoints.openconnect_otp;
+import rulefile;
 
 namespace {
     namespace io = ::corosio;
@@ -45,8 +46,7 @@ namespace {
     auto require(bool ok, std::string_view msg) -> void { if (!ok) { std::cerr << "FAIL: " << msg << '\n'; std::exit(1); } }
     struct Fd {
         int fd = -1; explicit Fd(int v = -1) : fd(v) {}
-        Fd(Fd const&) = delete; auto operator=(Fd const&) -> Fd& = delete;
-        ~Fd() { if (fd >= 0) ::close(fd); }
+        Fd(Fd const&) = delete; auto operator=(Fd const&) -> Fd& = delete; ~Fd() { if (fd >= 0) ::close(fd); }
     };
     auto write_secret_file(fs::path const& p, std::string_view text) -> void {
         std::ofstream(p, std::ios::binary | std::ios::trunc).write(text.data(), static_cast<std::streamsize>(text.size()));

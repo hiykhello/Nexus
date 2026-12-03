@@ -297,24 +297,43 @@ namespace rulefile {
         return *this;
     }
 
-    auto acquire_exclusive_file_lock(std::string_view path) -> std::expected<ExclusiveFileLock, std::string> {
-        if (path.empty() || path.front() != '/' || path.find('\0') != path.npos)
-            return std::unexpected("lock file path must be absolute");
-        std::string name(path);
-        int raw_fd = -1;
-        do {
-            raw_fd = ::open(name.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
-        } while (raw_fd < 0 && errno == EINTR);
-        if (raw_fd < 0) return system_error("open lock file");
-        Fd lock_fd(raw_fd);
-        struct stat info{};
-        if (::fstat(lock_fd.get(), &info) < 0) return system_error("inspect lock file");
-        if (!S_ISREG(info.st_mode) || info.st_uid != ::geteuid() || (info.st_mode & 07077) != 0)
-            return std::unexpected("lock file must be a private regular file owned by the current user");
-        while (::flock(lock_fd.get(), LOCK_EX) < 0) {
-            if (errno == EINTR) continue;
-            return system_error("lock file");
+    namespace {
+        auto open_and_lock_file(std::string_view path, bool nonblock) -> std::expected<std::optional<int>, std::string> {
+            if (path.empty() || path.front() != '/' || path.find('\0') != path.npos)
+                return std::unexpected("lock file path must be absolute");
+            std::string name(path);
+            int raw_fd = -1;
+            do {
+                raw_fd = ::open(name.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+            } while (raw_fd < 0 && errno == EINTR);
+            if (raw_fd < 0) return system_error("open lock file");
+            Fd lock_fd(raw_fd);
+            struct stat info{};
+            if (::fstat(lock_fd.get(), &info) < 0) return system_error("inspect lock file");
+            if (!S_ISREG(info.st_mode) || info.st_uid != ::geteuid() || (info.st_mode & 07077) != 0)
+                return std::unexpected("lock file must be a private regular file owned by the current user");
+            int const op = nonblock ? (LOCK_EX | LOCK_NB) : LOCK_EX;
+            while (::flock(lock_fd.get(), op) < 0) {
+                if (errno == EINTR) continue;
+                if (nonblock && (errno == EWOULDBLOCK || errno == EAGAIN))
+                    return std::optional<int>{std::nullopt};
+                return system_error("lock file");
+            }
+            return std::optional<int>{lock_fd.release()};
         }
-        return ExclusiveFileLock(static_cast<std::uintptr_t>(lock_fd.release()));
+    }
+
+    auto acquire_exclusive_file_lock(std::string_view path) -> std::expected<ExclusiveFileLock, std::string> {
+        auto fd = open_and_lock_file(path, false);
+        if (!fd) return std::unexpected(fd.error());
+        return ExclusiveFileLock(static_cast<std::uintptr_t>(**fd));
+    }
+
+    auto try_acquire_exclusive_file_lock(std::string_view path)
+        -> std::expected<std::optional<ExclusiveFileLock>, std::string> {
+        auto fd = open_and_lock_file(path, true);
+        if (!fd) return std::unexpected(fd.error());
+        if (!*fd) return std::optional<ExclusiveFileLock>{std::nullopt};
+        return std::optional<ExclusiveFileLock>{ExclusiveFileLock(static_cast<std::uintptr_t>(**fd))};
     }
 }

@@ -110,6 +110,15 @@ namespace ovpn_r2_proto_tests {
 
         auto s_flight = srv.on_handshake_datagram(*ch);
         check(s_flight && s_flight->size() == 3u && srv.state() == DtlsState::server_hello_sent, "R2 server flight");
+        // R3 L-2: Truncated duplicate ClientHello declaring sid_len > remaining bytes MUST fail without OOB read!
+        {
+            std::vector<std::uint8_t> trunc_ch(ch->begin(), ch->begin() + 13 + 12 + 35);
+            std::uint16_t const hs_len = 12 + 35;
+            trunc_ch[11] = static_cast<std::uint8_t>(hs_len >> 8);
+            trunc_ch[12] = static_cast<std::uint8_t>(hs_len & 0xffu);
+            check(!srv.on_handshake_datagram(trunc_ch).has_value() && srv.state() == DtlsState::server_hello_sent,
+                  "R3 L-2 truncated duplicate ClientHello rejected safely without OOB");
+        }
         // Duplicate ClientHello causes server to retransmit its flight!
         auto s_rtx = srv.on_handshake_datagram(*ch);
         check(s_rtx && s_rtx->size() == 3u && *s_rtx == *s_flight, "R2 M-6 server retransmits flight on duplicate ClientHello");
@@ -159,6 +168,13 @@ namespace ovpn_r2_proto_tests {
         auto r2 = srv.seal_tunnel_frame(CstpType::dpd_req, std::array<std::uint8_t, 2>{9, 8});
         auto r3 = srv.seal_tunnel_frame(CstpType::data, std::array<std::uint8_t, 3>{5, 6, 7});
         check(r1 && r2 && r3, "R2 M-7 seal 3 app records");
+        // R3 L-3: Single-record open_tunnel_frame() MUST reject multi-record datagram BEFORE opening/committing replay or clearing final_flight!
+        {
+            std::vector<std::uint8_t> multi_app = *r1;
+            multi_app.insert(multi_app.end(), r2->begin(), r2->end());
+            check(!cli.open_tunnel_frame(multi_app).has_value() && !cli.final_flight().empty(),
+                  "R3 L-3 open_tunnel_frame rejects multi-record datagram without clearing final_flight");
+        }
         // First test rollback when record 2 in coalesced datagram is tampered: record 1 replay must NOT be consumed!
         {
             std::vector<std::uint8_t> bad_app = *r1;
@@ -223,6 +239,72 @@ namespace ovpn_r2_proto_tests {
         auto dual_xml = build_otp_http_auth_request("gw.example", req, "123456", dual_hints);
         check(dual_xml.contains("<password>my-pw</password>") && dual_xml.contains("<answer>123456</answer>"),
               "R2 M-10 dual password+answer form emits BOTH <password> and <answer>");
+
+        // R3 M-6: Structural XML OTP hints strictly scoped to active <form> (ignore <opaque>, outside <form>, malformed).
+        {
+            auto opaque_decoy = analyze_auth_form(
+                "<config-auth type='auth-request'>"
+                "<opaque><input name='secondary_password'/><input name='answer'/><message>Enter OTP token</message>"
+                "<form><input name='answer'/></form></opaque>"
+                "<input name='secondary_password'/><secondary_password/>"
+                "<other><message>Enter passcode</message><form><input name='answer'/></form></other>"
+                "<auth id='error'><message>Invalid OTP token</message></auth>"
+                "<auth id='main'><form><input type='password' name='password'/></form></auth>"
+                "</config-auth>");
+            check(opaque_decoy.has_password && !opaque_decoy.has_secondary_password &&
+                  !opaque_decoy.has_answer && !opaque_decoy.looks_like_otp_prompt,
+                  "R3 M-6 ignore inputs/forms/messages in opaque, other, error auth, and outside form");
+
+            auto auth_msg = analyze_auth_form(
+                "<config-auth><opaque><input name='answer'/></opaque>"
+                "<auth id='main'><message>Enter your passcode</message>"
+                "<form><input type='password' name='password'/></form></auth></config-auth>");
+            check(auth_msg.has_password && !auth_msg.has_answer && auth_msg.looks_like_otp_prompt,
+                  "R3 M-6 accept message inside active auth scope containing form");
+
+            auto root_msg_vs_auth_form = analyze_auth_form(
+                "<config-auth><message>Hardware token supported</message>"
+                "<auth id='main'><form><input type='password' name='password'/></form></auth></config-auth>");
+            check(root_msg_vs_auth_form.has_password && !root_msg_vs_auth_form.looks_like_otp_prompt,
+                  "R3 M-6 root message ignored when active form lives inside <auth>");
+
+            auto no_form = analyze_auth_form(
+                "<config-auth><auth id='main'><message>Enter OTP token</message></auth></config-auth>");
+            check(!no_form.has_password && !no_form.has_secondary_password && !no_form.has_answer && !no_form.looks_like_otp_prompt,
+                  "R3 M-6 no active <form> produces empty hints");
+
+            auto bad_xml = analyze_auth_form(
+                "<config-auth><form><input name='answer'/></config-auth>");
+            check(!bad_xml.has_answer && !bad_xml.looks_like_otp_prompt,
+                  "R3 M-6 malformed mismatched XML returns empty hints");
+        }
+
+        // R3 M-5: Non-blocking HOTP file lock returns nullopt immediately when contended and succeeds on release.
+        {
+            auto tmp_nb = std::filesystem::canonical(std::filesystem::temp_directory_path()) /
+                          ("nexus-hotp-nb-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            std::filesystem::create_directories(tmp_nb);
+            struct CleanNb { std::filesystem::path d; ~CleanNb() { std::error_code ec; std::filesystem::remove_all(d, ec); } } clean_nb{tmp_nb};
+            auto cpath_nb = hotp_counter_file_path((tmp_nb / "nb.sec").string());
+            auto lpath_nb = cpath_nb + ".lock";
+            auto held = rulefile::acquire_exclusive_file_lock(lpath_nb);
+            check(held.has_value(), "R3 M-5 acquire initial lock");
+            auto t0 = std::chrono::steady_clock::now();
+            auto nb_try = rulefile::try_acquire_exclusive_file_lock(lpath_nb);
+            auto dt_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+            check(nb_try.has_value() && !nb_try->has_value() && dt_ms < 200,
+                  "R3 M-5 try_acquire_exclusive_file_lock returns nullopt immediately under contention");
+            std::uint64_t ctr_nb = 7;
+            auto ctr_try = try_next_hotp_counter(ctr_nb, cpath_nb);
+            check(ctr_try.has_value() && !ctr_try->has_value() && ctr_nb == 7,
+                  "R3 M-5 try_next_hotp_counter returns nullopt without advancing counter while locked");
+            held = std::unexpected("released");
+            auto ctr_ok = try_next_hotp_counter(ctr_nb, cpath_nb);
+            check(ctr_ok.has_value() && ctr_ok->has_value() && **ctr_ok == 7 && ctr_nb == 8,
+                  "R3 M-5 try_next_hotp_counter succeeds immediately once lock is released");
+            auto reloaded = load_hotp_counter(cpath_nb);
+            check(reloaded && *reloaded == 8u, "R3 M-4/M-5 replaced counter file readable as private file");
+        }
 
         // R2 M-9: Concurrent file-locked HOTP counter allocation across separate profiles/threads produces zero duplicates!
         auto tmp_dir = std::filesystem::canonical(std::filesystem::temp_directory_path()) /

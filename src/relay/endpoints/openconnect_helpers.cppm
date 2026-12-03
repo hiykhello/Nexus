@@ -415,6 +415,7 @@ export namespace relay::oc_detail {
                                       : std::string_view(acc).substr(*hdr_end));
         auto parsed = openconnect::parse_config_auth_response(body);
         if (!parsed) co_return std::unexpected(parsed.error());
-        co_return AuthStepOutput{std::move(*parsed), endpoints::analyze_auth_form(body)};
+        auto hints = parsed->needs_auth_reply ? endpoints::analyze_auth_form(body) : endpoints::AuthFormHints{};
+        co_return AuthStepOutput{std::move(*parsed), hints};
     }
 }

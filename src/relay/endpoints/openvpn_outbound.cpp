@@ -288,12 +288,15 @@ namespace relay {
                         co_return false;
                     active_cipher = *pushed->cipher;
                 }
-                auto ep_l3 = mux.endpoint();
+                L3Endpoint ep_l3{cfg.has_v4, cfg.local_v4, cfg.has_v6, cfg.local_v6, cfg.l3.mtu};
                 if (pushed->local_v4) { ep_l3.has_v4 = true; ep_l3.local_v4 = *pushed->local_v4; }
                 if (pushed->local_v6) { ep_l3.has_v6 = true; ep_l3.local_v6 = *pushed->local_v6; }
                 if (pushed->mtu) ep_l3.mtu = std::clamp<std::uint16_t>(*pushed->mtu, 576, 1500);
+                auto const next_peer_id = pushed->peer_id.value_or(peer_id);
+                auto const init_ms = now_ms();
+                if (!data.init(active_cipher, *km, next_peer_id, 0, init_ms)) co_return false;
+                peer_id = next_peer_id;
                 mux.set_endpoint(ep_l3);
-                if (pushed->peer_id) peer_id = *pushed->peer_id;
                 openvpn::apply_push_keepalive(ping_s, ping_restart_s, *pushed);
                 if (exit_notify_count == 0 && pushed->explicit_exit_notify)
                     exit_notify_count = static_cast<std::uint8_t>(std::min<std::uint16_t>(*pushed->explicit_exit_notify, 5u));
@@ -304,9 +307,6 @@ namespace relay {
                     reneg_username = std::move(tok->first);
                     reneg_password = std::move(tok->second);
                 }
-
-                auto const init_ms = now_ms();
-                if (!data.init(active_cipher, *km, peer_id, 0, init_ms)) co_return false;
                 openvpn::RenegotiationPolicy pol{};
                 pol.interval_ms = static_cast<std::uint64_t>(cfg.reneg_sec) * 1000ull;
                 pol.max_bytes = cfg.reneg_bytes;
@@ -400,13 +400,16 @@ namespace relay {
             auto get_host(io::io_context& ctx, platform::SocketBinding const& binding, TunnelFactory const* via)
                 -> std::shared_ptr<OpenVpnHost> {
                 std::lock_guard lock(mutex);
-                std::erase_if(retired, [](auto const& e) { return !e.second || (!e.second->loop_active && !e.second->connecting); });
+                std::erase_if(retired, [&](auto const& e) {
+                    return e.first == &ctx && (!e.second || (!e.second->loop_active && !e.second->connecting));
+                });
+                if (stopped_contexts.contains(&ctx)) return nullptr;
                 auto it = hosts.find(&ctx);
                 if (it != hosts.end() && it->second) {
                     if (!it->second->stopped) return it->second;
                     if (it->second->loop_active || it->second->connecting) retired.emplace_back(&ctx, std::move(it->second));
+                    hosts.erase(it);
                 }
-                if (stopped_contexts.contains(&ctx)) return nullptr;
                 auto h = std::make_shared<OpenVpnHost>(ctx, cfg, tls, password, static_key, v2_key, binding, via, &remote_cursor, dns_config_gen);
                 hosts[&ctx] = h;
                 return h;
@@ -435,13 +438,13 @@ namespace relay {
         factory.stop_context = [profile](io::io_context& ctx) noexcept {
             std::lock_guard lock(profile->mutex);
             try { profile->stopped_contexts.insert(&ctx); } catch (...) {}
-            if (auto it = profile->hosts.find(&ctx); it != profile->hosts.end()) it->second->stop();
+            if (auto it = profile->hosts.find(&ctx); it != profile->hosts.end() && it->second) it->second->stop();
             for (auto const& [c, h] : profile->retired) if (c == &ctx && h) h->stop();
         };
         factory.quiesced_context = [profile](io::io_context& ctx) noexcept -> bool {
             std::lock_guard lock(profile->mutex);
             auto it = profile->hosts.find(&ctx);
-            bool ok = it == profile->hosts.end() || (!it->second->loop_active && !it->second->connecting);
+            bool ok = it == profile->hosts.end() || !it->second || (!it->second->loop_active && !it->second->connecting);
             for (auto const& [c, h] : profile->retired) if (c == &ctx && h && (h->loop_active || h->connecting)) ok = false;
             return ok;
         };

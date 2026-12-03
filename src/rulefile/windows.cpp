@@ -25,13 +25,15 @@ namespace rulefile {
 
         struct WinHandle {
             HANDLE value = INVALID_HANDLE_VALUE;
+            static auto is_valid(HANDLE h) noexcept -> bool { return h != nullptr && h != INVALID_HANDLE_VALUE; }
             explicit WinHandle(HANDLE h = INVALID_HANDLE_VALUE) noexcept : value(h) {}
             WinHandle(WinHandle const&) = delete;
             auto operator=(WinHandle const&) -> WinHandle& = delete;
-            ~WinHandle() { if (value != INVALID_HANDLE_VALUE) ::CloseHandle(value); }
+            ~WinHandle() { if (is_valid(value)) ::CloseHandle(value); }
+            auto release() noexcept -> HANDLE { return std::exchange(value, INVALID_HANDLE_VALUE); }
             auto close_checked() noexcept -> bool {
-                auto h = std::exchange(value, INVALID_HANDLE_VALUE);
-                return h == INVALID_HANDLE_VALUE || ::CloseHandle(h) != 0;
+                auto h = release();
+                return !is_valid(h) || ::CloseHandle(h) != 0;
             }
         };
 
@@ -41,19 +43,57 @@ namespace rulefile {
                 (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0;
         }
 
-        auto is_private_owned_handle(HANDLE h) noexcept -> bool {
-            if (!is_regular_non_reparse(h)) return false;
+        auto current_user_sid(std::vector<std::byte>& tok_buf) noexcept -> PSID {
             HANDLE raw_tok = nullptr;
-            if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &raw_tok)) return false;
+            if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &raw_tok)) return nullptr;
             WinHandle tok(raw_tok);
             DWORD need = 0;
             (void)::GetTokenInformation(tok.value, TokenUser, nullptr, 0, &need);
-            if (!need || need > 65536) return false;
-            std::vector<std::byte> tok_buf;
-            try { tok_buf.resize(need); } catch (...) { return false; }
-            if (!::GetTokenInformation(tok.value, TokenUser, tok_buf.data(), need, &need)) return false;
+            if (!need || need > 65536) return nullptr;
+            try { tok_buf.resize(need); } catch (...) { return nullptr; }
+            if (!::GetTokenInformation(tok.value, TokenUser, tok_buf.data(), need, &need)) return nullptr;
             auto* cur_user = reinterpret_cast<TOKEN_USER const*>(tok_buf.data())->User.Sid;
-            if (!cur_user || !::IsValidSid(cur_user)) return false;
+            return (cur_user && ::IsValidSid(cur_user)) ? cur_user : nullptr;
+        }
+
+        struct PrivateSecurityAttributes {
+            std::vector<std::byte> tok_buf;
+            PACL dacl = nullptr;
+            SECURITY_DESCRIPTOR sd{};
+            SECURITY_ATTRIBUTES sa{};
+
+            PrivateSecurityAttributes() = default;
+            PrivateSecurityAttributes(PrivateSecurityAttributes const&) = delete;
+            auto operator=(PrivateSecurityAttributes const&) -> PrivateSecurityAttributes& = delete;
+            ~PrivateSecurityAttributes() { if (dacl) ::LocalFree(dacl); }
+
+            auto init() -> std::expected<void, std::string> {
+                PSID cur_user = current_user_sid(tok_buf);
+                if (!cur_user) return win_error("query current user SID");
+                EXPLICIT_ACCESS_W ea{};
+                ea.grfAccessPermissions = FILE_ALL_ACCESS;
+                ea.grfAccessMode = SET_ACCESS;
+                ea.grfInheritance = NO_INHERITANCE;
+                ::BuildTrusteeWithSidW(&ea.Trustee, cur_user);
+                if (DWORD err = ::SetEntriesInAclW(1, &ea, nullptr, &dacl); err != ERROR_SUCCESS || !dacl)
+                    return win_error("build private file DACL", err ? err : ERROR_ACCESS_DENIED);
+                if (!::InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION) ||
+                    !::SetSecurityDescriptorOwner(&sd, cur_user, FALSE) ||
+                    !::SetSecurityDescriptorDacl(&sd, TRUE, dacl, FALSE) ||
+                    !::SetSecurityDescriptorControl(&sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED))
+                    return win_error("initialize private security descriptor");
+                sa.nLength = sizeof(sa);
+                sa.lpSecurityDescriptor = &sd;
+                sa.bInheritHandle = FALSE;
+                return {};
+            }
+        };
+
+        auto is_private_owned_handle(HANDLE h) noexcept -> bool {
+            if (!is_regular_non_reparse(h)) return false;
+            std::vector<std::byte> tok_buf;
+            PSID cur_user = current_user_sid(tok_buf);
+            if (!cur_user) return false;
 
             PSID owner_sid = nullptr;
             PACL dacl = nullptr;
@@ -163,11 +203,11 @@ namespace rulefile {
         if (sz.QuadPart <= 0 || static_cast<std::uint64_t>(sz.QuadPart) > max_bytes)
             return std::unexpected(std::format("mapped file size must be 1..{} bytes", max_bytes));
         WinHandle mapping(::CreateFileMappingW(input.value, nullptr, PAGE_READONLY, 0, 0, nullptr));
-        if (!mapping.value) return win_error("create file mapping");
+        if (!WinHandle::is_valid(mapping.value)) return win_error("create file mapping");
         void* view = ::MapViewOfFile(mapping.value, FILE_MAP_READ, 0, 0, 0);
         if (!view) return win_error("map view of file");
         return MappedFile(view, static_cast<std::size_t>(sz.QuadPart),
-            reinterpret_cast<std::uintptr_t>(std::exchange(mapping.value, nullptr)));
+            reinterpret_cast<std::uintptr_t>(mapping.release()));
     }
 
     PrivateFile::PrivateFile(std::unique_ptr<char[]>&& data, std::size_t size, std::size_t capacity) noexcept
@@ -278,11 +318,15 @@ namespace rulefile {
             if (!direct.close_checked()) return win_error("close output");
             return {};
         }
-        auto tmp = parent_path / (".nexus-tmp-" + std::to_string(::GetCurrentProcessId()) + "-" + filename);
+        PrivateSecurityAttributes priv_sa;
+        if (auto ok = priv_sa.init(); !ok) return ok;
+        static std::atomic<std::uint64_t> tmp_seq{0};
+        auto const seq = tmp_seq.fetch_add(1, std::memory_order_relaxed);
+        auto tmp = parent_path / (".nexus-tmp-" + std::to_string(::GetCurrentProcessId()) + "-" + std::to_string(seq) + "-" + filename);
         ::DeleteFileW(tmp.c_str());
-        WinHandle file(::CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+        WinHandle file(::CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, &priv_sa.sa, CREATE_NEW,
             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-        if (file.value == INVALID_HANDLE_VALUE) return win_error("create temporary file");
+        if (!WinHandle::is_valid(file.value)) return win_error("create temporary file");
         std::size_t written = 0;
         while (written < data.size()) {
             DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(data.size() - written, 0x7fffffff));
@@ -340,20 +384,42 @@ namespace rulefile {
         return *this;
     }
 
+    namespace {
+        auto open_and_lock_file(std::string_view path, bool nonblock) -> std::expected<std::optional<HANDLE>, std::string> {
+            if (!is_absolute_win_path(path)) return std::unexpected("lock file path must be absolute");
+            std::filesystem::path p{std::string(path)};
+            if (auto sym = platform::is_reparse_or_symlink(p); sym && *sym)
+                return std::unexpected("lock file must be a regular file");
+            PrivateSecurityAttributes priv_sa;
+            if (auto ok = priv_sa.init(); !ok) return std::unexpected(ok.error());
+            WinHandle lock_h(::CreateFileW(p.c_str(), GENERIC_READ | GENERIC_WRITE | READ_CONTROL,
+                FILE_SHARE_READ | FILE_SHARE_WRITE, &priv_sa.sa, OPEN_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+            if (!WinHandle::is_valid(lock_h.value)) return win_error("open lock file");
+            if (!is_regular_non_reparse(lock_h.value))
+                return std::unexpected("lock file must be a regular file");
+            OVERLAPPED ol{};
+            DWORD const flags = nonblock ? (LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY) : LOCKFILE_EXCLUSIVE_LOCK;
+            if (!::LockFileEx(lock_h.value, flags, 0, MAXDWORD, MAXDWORD, &ol)) {
+                DWORD const err = ::GetLastError();
+                if (nonblock && err == ERROR_LOCK_VIOLATION) return std::optional<HANDLE>{std::nullopt};
+                return win_error("lock file", err);
+            }
+            return std::optional<HANDLE>{lock_h.release()};
+        }
+    }
+
     auto acquire_exclusive_file_lock(std::string_view path) -> std::expected<ExclusiveFileLock, std::string> {
-        if (!is_absolute_win_path(path)) return std::unexpected("lock file path must be absolute");
-        std::filesystem::path p{std::string(path)};
-        if (auto sym = platform::is_reparse_or_symlink(p); sym && *sym)
-            return std::unexpected("lock file must be a regular file");
-        WinHandle lock_h(::CreateFileW(p.c_str(), GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-        if (lock_h.value == INVALID_HANDLE_VALUE) return win_error("open lock file");
-        if (!is_regular_non_reparse(lock_h.value))
-            return std::unexpected("lock file must be a regular file");
-        OVERLAPPED ol{};
-        if (!::LockFileEx(lock_h.value, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &ol))
-            return win_error("lock file");
-        return ExclusiveFileLock(reinterpret_cast<std::uintptr_t>(std::exchange(lock_h.value, INVALID_HANDLE_VALUE)));
+        auto h = open_and_lock_file(path, false);
+        if (!h) return std::unexpected(h.error());
+        return ExclusiveFileLock(reinterpret_cast<std::uintptr_t>(**h));
+    }
+
+    auto try_acquire_exclusive_file_lock(std::string_view path)
+        -> std::expected<std::optional<ExclusiveFileLock>, std::string> {
+        auto h = open_and_lock_file(path, true);
+        if (!h) return std::unexpected(h.error());
+        if (!*h) return std::optional<ExclusiveFileLock>{std::nullopt};
+        return std::optional<ExclusiveFileLock>{ExclusiveFileLock(reinterpret_cast<std::uintptr_t>(**h))};
     }
 }

@@ -389,9 +389,10 @@ namespace ovpn_r2_runtime_tests {
         }
     }
 
-    inline auto run_all(ovpn_srv_mtls_tests::TestPki const& pki, fs::path const& pw) -> void {
+    inline auto run_all(ovpn_srv_mtls_tests::TestPki const& pki, fs::path const& tmp, fs::path const& pw) -> void {
         test_ovpn_session_r2_lifecycle_and_rekey(pki, pw);
         test_ovpn_server_r2_tcp_drain_roam_and_default_dns(pki, pw);
         ovpn_r2_oc_runtime_tests::test_openconnect_r2_chunked_retry_and_per_ctx(pki, pw);
+        ovpn_r3_runtime_tests::run_all(pki, tmp, pw);
     }
 }
