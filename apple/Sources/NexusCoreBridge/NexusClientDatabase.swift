@@ -8,14 +8,21 @@ public actor NexusClientDatabase {
     public static let defaultFileName = "nexus-client.db"
 
     public nonisolated let dbURL: URL
+    public nonisolated let secretVault: WorkspaceSecretVault?
     private let handle = SQLiteHandleBox()
 
-    public init(dbURL: URL) {
+    public init(dbURL: URL, secretVault: WorkspaceSecretVault? = WorkspaceSecretVault.live()) {
         self.dbURL = dbURL
+        self.secretVault = secretVault
     }
 
-    public init(rootDirectory: URL, fileName: String = NexusClientDatabase.defaultFileName) {
+    public init(
+        rootDirectory: URL,
+        fileName: String = NexusClientDatabase.defaultFileName,
+        secretVault: WorkspaceSecretVault? = WorkspaceSecretVault.live()
+    ) {
         self.dbURL = rootDirectory.appendingPathComponent(fileName)
+        self.secretVault = secretVault
     }
 
     public func close() {
@@ -51,19 +58,50 @@ public actor NexusClientDatabase {
     }
 
     public func saveWorkspace(_ doc: WorkspaceDocument) throws {
-        try withTransaction { db in
-            try SQLiteCore.writeWorkspaceLocked(db, doc: doc)
+        _ = try saveWorkspaceReturningPersisted(doc)
+    }
+
+    internal func saveWorkspaceReturningPersisted(_ doc: WorkspaceDocument) throws -> WorkspaceDocument {
+        let externalized: (document: WorkspaceDocument, writtenAccounts: [String])
+        if let secretVault {
+            externalized = try secretVault.externalizeSecretsTrackingNewAccounts(in: doc)
+        } else {
+            externalized = (doc, [])
+        }
+        do {
+            try withTransaction { db in
+                try SQLiteCore.writeWorkspaceLocked(db, doc: externalized.document, secretVault: secretVault)
+            }
+            return externalized.document
+        } catch {
+            secretVault?.deleteAccounts(externalized.writtenAccounts)
+            throw error
         }
     }
 
     /// Atomically persists `doc` only when the workspace tables are still empty.
     public func saveWorkspaceIfEmpty(_ doc: WorkspaceDocument) throws -> WorkspaceDocument {
-        try withTransaction { db in
-            if let existing = try SQLiteCore.loadWorkspaceLocked(db) {
-                return existing
+        let externalized: (document: WorkspaceDocument, writtenAccounts: [String])
+        if let secretVault {
+            externalized = try secretVault.externalizeSecretsTrackingNewAccounts(in: doc)
+        } else {
+            externalized = (doc, [])
+        }
+        do {
+            let result: (WorkspaceDocument, Bool) = try withTransaction { db in
+                if let existing = try SQLiteCore.loadWorkspaceLocked(db) {
+                    return (existing, false)
+                }
+                try SQLiteCore.writeWorkspaceLocked(db, doc: externalized.document, secretVault: secretVault)
+                return (externalized.document, true)
             }
-            try SQLiteCore.writeWorkspaceLocked(db, doc: doc)
-            return doc
+            if !result.1 {
+                secretVault?.deleteAccounts(externalized.writtenAccounts)
+            }
+            return result.0
+        } catch {
+            secretVault?.deleteAccounts(externalized.writtenAccounts)
+            throw error
         }
     }
 
@@ -141,64 +179,7 @@ public actor NexusClientDatabase {
         defer { sqlite3_finalize(stmt) }
         try SQLiteCore.bindText(stmt, index: 1, value: id)
         try SQLiteCore.stepDone(db, stmt: stmt)
-    }
-
-    /// Persists a 1ms `PUT /v1/groups/{tag}` selection directly into SQLite `groups` without full workspace rewrite.
-    /// Returns `true` iff an existing group row was updated.
-    @discardableResult
-    public func updateGroupSelectedTarget(groupIdOrTag: String, selectedTarget: String) throws -> Bool {
-        try withTransaction { db in
-            let selectStmt = try SQLiteCore.prepare(
-                db,
-                sql: "SELECT id, payload_json FROM groups WHERE id = ? OR tag = ? LIMIT 1;"
-            )
-            defer { sqlite3_finalize(selectStmt) }
-            try SQLiteCore.bindText(selectStmt, index: 1, value: groupIdOrTag)
-            try SQLiteCore.bindText(selectStmt, index: 2, value: groupIdOrTag)
-            let rc = sqlite3_step(selectStmt)
-            if rc == SQLITE_DONE { return false }
-            guard rc == SQLITE_ROW else {
-                throw NexusDatabaseError.sqlite(code: rc, message: SQLiteCore.lastErrorMessage(db))
-            }
-            let rowId = SQLiteCore.columnText(selectStmt, index: 0)
-            var group = try SQLiteCore.decodeJSON(WorkspaceGroup.self, from: SQLiteCore.columnText(selectStmt, index: 1))
-            group.selectedTarget = selectedTarget
-            let updatedJSON = try SQLiteCore.encodeJSON(group)
-            let updateStmt = try SQLiteCore.prepare(
-                db,
-                sql: "UPDATE groups SET selected_target = ?, payload_json = ? WHERE id = ?;"
-            )
-            defer { sqlite3_finalize(updateStmt) }
-            try SQLiteCore.bindText(updateStmt, index: 1, value: selectedTarget)
-            try SQLiteCore.bindText(updateStmt, index: 2, value: updatedJSON)
-            try SQLiteCore.bindText(updateStmt, index: 3, value: rowId)
-            try SQLiteCore.stepDone(db, stmt: updateStmt)
-            return sqlite3_changes(db) > 0
-        }
-    }
-
-    /// Atomically persists a live selector choice for a raw KDL config under its `raw_configs.id`.
-    /// Returns `true` iff `rawConfigId` exists in `raw_configs` and the selection was written.
-    @discardableResult
-    public func updateRawConfigGroupSelection(rawConfigId: String, groupTag: String, memberTag: String) throws -> Bool {
-        try withTransaction { db in
-            let checkStmt = try SQLiteCore.prepare(db, sql: "SELECT 1 FROM raw_configs WHERE id = ? LIMIT 1;")
-            defer { sqlite3_finalize(checkStmt) }
-            try SQLiteCore.bindText(checkStmt, index: 1, value: rawConfigId)
-            let rc = sqlite3_step(checkStmt)
-            if rc == SQLITE_DONE { return false }
-            guard rc == SQLITE_ROW else {
-                throw NexusDatabaseError.sqlite(code: rc, message: SQLiteCore.lastErrorMessage(db))
-            }
-            let key = "raw_config_selections:\(rawConfigId)"
-            var selections: [String: String] = [:]
-            if let existing = try SQLiteCore.getHostKVLocked(db, key: key) {
-                selections = (try? SQLiteCore.decodeJSON([String: String].self, from: existing)) ?? [:]
-            }
-            selections[groupTag] = memberTag
-            try SQLiteCore.setHostKVLocked(db, key: key, value: try SQLiteCore.encodeJSON(selections))
-            return true
-        }
+        secretVault?.deleteSecrets(forOutboundID: id)
     }
 
     public func loadTelemetry() throws -> TelemetryDocument {
@@ -481,11 +462,17 @@ public actor NexusClientDatabase {
         }
     }
 
-    private func withTransaction<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
+    internal func withTransaction<T>(abortIfCancelled: Bool = false, _ body: (OpaquePointer) throws -> T) throws -> T {
+        if abortIfCancelled && Task.isCancelled {
+            throw CancellationError()
+        }
         let db = try ensureOpen()
         try SQLiteCore.executeRaw(db, sql: "BEGIN IMMEDIATE;")
         do {
             let result = try body(db)
+            if abortIfCancelled && Task.isCancelled {
+                throw CancellationError()
+            }
             try SQLiteCore.executeRaw(db, sql: "COMMIT;")
             SQLiteCore.enforceFilePermissions0600(at: dbURL)
             return result

@@ -353,7 +353,7 @@ final class NodeEndpointEditorTests: XCTestCase {
         XCTAssertEqual(imported.outbound.node.extra.ovpnTransport, "udp")
         XCTAssertEqual(imported.outbound.node.extra.ovpnCipher, "aes-256-gcm")
         XCTAssertEqual(imported.outbound.node.extra.ovpnDataCiphers, ["aes-256-gcm", "chacha20-poly1305"])
-        XCTAssertEqual(imported.outbound.node.extra.ovpnRemotes, ["vpn2.corp.example:443/tcp"])
+        XCTAssertEqual(imported.outbound.node.extra.ovpnRemotes, ["vpn1.corp.example:1194/udp", "vpn2.corp.example:443/tcp"])
         XCTAssertEqual(imported.outbound.node.extra.ovpnMtu, 1380)
         XCTAssertEqual(imported.outbound.node.extra.ovpnMssFix, 1340)
         XCTAssertTrue(imported.outbound.node.extra.ovpnRouteNoPull)

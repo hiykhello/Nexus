@@ -146,6 +146,7 @@ final class NexusAppModel {
     var activeControlURL: URL
     var activeControlToken: String?
     let keychainStore = KeychainTokenStore()
+    let workspaceSecretVault = WorkspaceSecretVault.live()
     let daemonController = PrivilegedDaemonController()
     var clientDatabase: NexusClientDatabase
     var networkGeneration: UInt64 = 0

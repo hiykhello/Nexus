@@ -157,7 +157,7 @@ struct SettingsStorageSection: View {
             }
             .buttonStyle(.bordered)
             .disabled(model.isStorageBlocked)
-            Button(showBackupCopied ? "已复制备份" : "导出备份") {
+            Button(showBackupCopied ? "已复制脱敏备份" : "导出脱敏备份") {
                 if let json = model.exportWorkspaceBackupJSON() {
                     NexusByteFormat.copyToClipboard(json)
                     showBackupCopied = true
@@ -165,6 +165,7 @@ struct SettingsStorageSection: View {
             }
             .buttonStyle(.bordered)
             .disabled(model.isStorageBlocked)
+            .help("剪贴板备份会自动剥离私钥、OpenVPN 静态密钥与密码；完整凭据请使用加密 WebDAV 同步")
             Button("导入备份") {
                 backupJSONInput = ""
                 showImportBackupSheet = true

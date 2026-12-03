@@ -241,18 +241,19 @@ extension NexusAppModel {
         for (groupTag, memberTag) in saved.sorted(by: { $0.key < $1.key }) {
             guard !Task.isCancelled, isRunning, currentActiveConfigMode == expectedMode else { return }
             let key = selectionKey(for: groupTag, configMode: expectedMode)
-            if groupSelectionTasks[key] != nil || groupSelectionGenerations[key] != gensBefore[key] {
-                skippedForActiveSelection = true
-                continue
-            }
-            do {
-                try await httpControl.selectGroup(tag: groupTag, member: memberTag)
+            let result = await replayRawSelectionThroughQueue(
+                groupTag: groupTag,
+                memberTag: memberTag,
+                expectedMode: expectedMode,
+                expectedGenerationBefore: gensBefore[key]
+            )
+            switch result {
+            case .some(true):
                 restoredAny = true
-            } catch {
-                guard !Task.isCancelled, isRunning, currentActiveConfigMode == expectedMode else { return }
-                if (try? await session.selectOutbound(group: groupTag, member: memberTag)) != nil {
-                    restoredAny = true
-                }
+            case .none:
+                skippedForActiveSelection = true
+            case .some(false):
+                break
             }
         }
         if (restoredAny || skippedForActiveSelection) && currentActiveConfigMode == expectedMode && isRunning {
@@ -261,6 +262,59 @@ extension NexusAppModel {
         if restoredAny && !Task.isCancelled && isRunning && currentActiveConfigMode == expectedMode {
             await refreshGroupsAndMetrics()
         }
+    }
+
+    /// Routes both HTTP and control-socket raw-config selection replay through the per-group
+    /// selection queue (`groupSelectionTasks[key]` + `groupSelectionGenerations[key]`) and revalidates
+    /// group generation before falling back to the control socket.
+    /// Returns `.some(true)` if restored, `.some(false)` if failed, or `.none` if skipped/superseded.
+    private func replayRawSelectionThroughQueue(
+        groupTag: String,
+        memberTag: String,
+        expectedMode: String,
+        expectedGenerationBefore: UInt64?
+    ) async -> Bool? {
+        let key = selectionKey(for: groupTag, configMode: expectedMode)
+        if groupSelectionTasks[key] != nil || groupSelectionGenerations[key] != expectedGenerationBefore {
+            return nil
+        }
+        let gen = groupSelectionGenerations[key, default: 0] &+ 1
+        groupSelectionGenerations[key] = gen
+        let work = Task<Bool, Never> { @MainActor in
+            func isStillCurrent() -> Bool {
+                !Task.isCancelled
+                    && isRunning
+                    && currentActiveConfigMode == expectedMode
+                    && groupSelectionGenerations[key] == gen
+            }
+            guard isStillCurrent() else { return false }
+            do {
+                try await httpControl.selectGroup(tag: groupTag, member: memberTag)
+                return isStillCurrent()
+            } catch {
+                guard isStillCurrent() else { return false }
+                let ok = (try? await session.selectOutbound(group: groupTag, member: memberTag)) != nil
+                return ok && isStillCurrent()
+            }
+        }
+        let queueTask = Task<Void, Never> { @MainActor in
+            await withTaskCancellationHandler {
+                _ = await work.value
+            } onCancel: {
+                work.cancel()
+            }
+        }
+        groupSelectionTasks[key] = queueTask
+        let restored = await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            queueTask.cancel()
+        }
+        if groupSelectionGenerations[key] == gen {
+            groupSelectionTasks[key] = nil
+            return restored
+        }
+        return nil
     }
 }
 #endif

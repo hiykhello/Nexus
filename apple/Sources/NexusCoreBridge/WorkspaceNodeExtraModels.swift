@@ -393,7 +393,7 @@ public struct WorkspaceNodeExtraConfig: Codable, Sendable, Equatable {
         if masqueMtu != 1280 { try c.encode(masqueMtu, forKey: .masqueMtu) }
         if !naiveProtocol.isEmpty { try c.encode(naiveProtocol, forKey: .naiveProtocol) }
         if !sshHostKeySha256.isEmpty { try c.encode(sshHostKeySha256, forKey: .sshHostKeySha256) }
-        if snellVersion != 6 { try c.encode(snellVersion, forKey: .snellVersion) }
+        if snellVersion > 0 { try c.encode(snellVersion, forKey: .snellVersion) }
         if !snellMode.isEmpty { try c.encode(snellMode, forKey: .snellMode) }
         if !snellObfs.isEmpty { try c.encode(snellObfs, forKey: .snellObfs) }
         if !snellObfsHost.isEmpty { try c.encode(snellObfsHost, forKey: .snellObfsHost) }

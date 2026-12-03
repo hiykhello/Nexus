@@ -18,16 +18,25 @@ extension NexusAppModel {
 
     func importOvpnConfig(_ rawText: String, suggestedName: String? = nil) async {
         guard ensureStorageWritable() else { return }
+        var createdOutboundID: String?
         do {
             let existing = Set(workspace.outbounds.map(\.id))
             let result = try OvpnImportParser.parse(
                 rawText,
                 suggestedName: suggestedName,
-                existingIDs: existing
+                existingIDs: existing,
+                secretVault: workspaceSecretVault
             )
+            createdOutboundID = result.outbound.id
             let next = try workspace.upsertingManualOutbound(result.outbound)
-            await saveWorkspaceDocument(next, successStatus: "已导入 OpenVPN 端点 \(result.outbound.displayName)")
+            let saved = await saveWorkspaceDocument(next, successStatus: "已导入 OpenVPN 端点 \(result.outbound.displayName)")
+            if !saved, let id = createdOutboundID {
+                workspaceSecretVault.deleteSecrets(forOutboundID: id)
+            }
         } catch {
+            if let id = createdOutboundID {
+                workspaceSecretVault.deleteSecrets(forOutboundID: id)
+            }
             actionErrorMessage = "导入 .ovpn 失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
         }
     }

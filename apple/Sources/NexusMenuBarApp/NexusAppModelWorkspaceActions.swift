@@ -50,6 +50,8 @@ extension NexusAppModel {
         guard isCurrent(), ensureStorageWritable() else { return false }
         let store = WorkspaceStore(rootDirectory: resolvedPaths.dataDir, database: clientDatabase)
 
+        let effectiveExpectedMode = expectedConfigMode ?? currentActiveConfigMode
+
         // Resolve the active config BEFORE resolving group tags so raw KDL tags (e.g. "proxy")
         // never overwrite a managed workspace group row.
         if let rawConfig = workspace.activeRawConfig {
@@ -58,7 +60,8 @@ extension NexusAppModel {
                 let updated = try await store.updateRawConfigGroupSelection(
                     rawConfigId: rawConfigID,
                     groupTag: groupTag,
-                    memberTag: memberTag
+                    memberTag: memberTag,
+                    expectedConfigMode: effectiveExpectedMode
                 )
                 guard isCurrent(), workspace.activeRawConfig?.id == rawConfigID else { return false }
                 guard updated else {
@@ -66,6 +69,8 @@ extension NexusAppModel {
                     return false
                 }
                 return true
+            } catch is CancellationError {
+                return false
             } catch {
                 guard isCurrent() else { return false }
                 actionErrorMessage = "保存失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
@@ -92,7 +97,11 @@ extension NexusAppModel {
         }
         let groupID = workspace.groups[idx].id
         do {
-            let updated = try await store.updateGroupSelectedTarget(groupIdOrTag: groupID, selectedTarget: resolvedTargetId)
+            let updated = try await store.updateGroupSelectedTarget(
+                groupIdOrTag: groupID,
+                selectedTarget: resolvedTargetId,
+                expectedConfigMode: effectiveExpectedMode
+            )
             guard isCurrent() else { return false }
             guard updated, let currentIdx = workspace.groups.firstIndex(where: { $0.id == groupID }) else {
                 if reportMissingGroupError { actionErrorMessage = "保存失败：未找到代理组 \(groupTag)" }
@@ -100,6 +109,8 @@ extension NexusAppModel {
             }
             workspace.groups[currentIdx].selectedTarget = resolvedTargetId
             return true
+        } catch is CancellationError {
+            return false
         } catch {
             guard isCurrent() else { return false }
             actionErrorMessage = "保存失败：\(NexusDisplayCopy.friendlyErrorMessage(error))"
@@ -124,7 +135,9 @@ extension NexusAppModel {
 
     func deleteOutbound(_ id: String) async {
         let next = workspace.removingOutbound(id: id)
-        await saveWorkspaceDocument(next, successStatus: "节点已删除")
+        if await saveWorkspaceDocument(next, successStatus: "节点已删除") {
+            workspaceSecretVault.deleteSecrets(forOutboundID: id)
+        }
     }
 
     func togglePinOutbound(_ id: String) async {
@@ -378,7 +391,10 @@ extension NexusAppModel {
 
     func exportWorkspaceBackupJSON() -> String? {
         guard !isStorageBlocked else { return nil }
-        return try? workspace.encodeCanonicalJSON(pretty: true)
+        // C-H7: Never export OpenVPN/mTLS private keys, static keys, OpenVPN passwords, or device-local
+        // Keychain refs to plaintext clipboard backups (use E2EE WebDAV Sync for encrypted credential backup).
+        let redacted = WorkspaceSecretVault.redactSensitiveSecrets(in: workspace)
+        return try? redacted.encodeCanonicalJSON(pretty: true)
     }
 
     func importWorkspaceBackupJSON(_ rawJSON: String) async {

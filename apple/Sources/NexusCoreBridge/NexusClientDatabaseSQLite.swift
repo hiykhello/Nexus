@@ -209,11 +209,8 @@ internal enum SQLiteCore {
         )
     }
 
-    static func writeWorkspaceLocked(_ db: OpaquePointer, doc: WorkspaceDocument) throws {
-        try executeRaw(
-            db,
-            sql: "DELETE FROM subscriptions; DELETE FROM outbounds; DELETE FROM groups; DELETE FROM routing_schemes; DELETE FROM raw_configs;"
-        )
+    static func writeWorkspaceLocked(_ db: OpaquePointer, doc: WorkspaceDocument, secretVault: WorkspaceSecretVault? = nil) throws {
+        try executeRaw(db, sql: "DELETE FROM subscriptions; DELETE FROM outbounds; DELETE FROM groups; DELETE FROM routing_schemes; DELETE FROM raw_configs;")
 
         let subStmt = try prepare(
             db,
@@ -266,7 +263,8 @@ internal enum SQLiteCore {
             sqlite3_reset(payloadStmt)
             sqlite3_clear_bindings(payloadStmt)
             try bindText(payloadStmt, index: 1, value: ob.id)
-            try bindText(payloadStmt, index: 2, value: try encodeJSON(ob))
+            let safeOb = try secretVault?.externalizeSecrets(in: ob) ?? ob
+            try bindText(payloadStmt, index: 2, value: try encodeJSON(safeOb))
             try stepDone(db, stmt: payloadStmt)
         }
 

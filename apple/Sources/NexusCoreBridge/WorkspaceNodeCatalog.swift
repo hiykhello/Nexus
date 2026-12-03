@@ -299,6 +299,8 @@ public extension WorkspaceStore {
     func deleteOutbound(id: String) async throws -> WorkspaceDocument {
         let current = try await loadOrInit()
         let updated = current.removingOutbound(id: id)
-        return try await save(updated)
+        let saved = try await save(updated)
+        database.secretVault?.deleteSecrets(forOutboundID: id)
+        return saved
     }
 }

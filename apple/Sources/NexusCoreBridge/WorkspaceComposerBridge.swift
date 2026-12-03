@@ -7,9 +7,11 @@ public actor WorkspaceComposerBridge {
     public static let maxShareURIBytes = 256 * 1024
 
     private let hooks: EmbeddedCoreHooks
+    private let secretVault: WorkspaceSecretVault
 
-    public init(hooks: EmbeddedCoreHooks) {
+    public init(hooks: EmbeddedCoreHooks, secretVault: WorkspaceSecretVault = .live()) {
         self.hooks = hooks
+        self.secretVault = secretVault
     }
 
     public func compose(
@@ -31,7 +33,8 @@ public actor WorkspaceComposerBridge {
         guard let hook = hooks.composeWorkspace else {
             throw WorkspaceBridgeError.hookUnavailable("composeWorkspace")
         }
-        let wsJSON = try workspace.encodeCanonicalJSON(pretty: false)
+        let resolvedWorkspace = secretVault.resolveSecrets(in: workspace)
+        let wsJSON = try resolvedWorkspace.encodeCanonicalJSON(pretty: false)
         let hostJSON = try host.encodeCoreCanonicalJSON(pretty: false)
         let raw = hook(wsJSON, hostJSON, secretsDir, activeProfileID)
         guard !raw.resultJSON.isEmpty else {
@@ -142,7 +145,8 @@ public actor WorkspaceComposerBridge {
         guard let hook = hooks.sealSync else {
             throw WorkspaceBridgeError.hookUnavailable("sealSync")
         }
-        let wsJSON = try workspace.encodeCanonicalJSON(pretty: false)
+        let resolvedWorkspace = secretVault.resolveSecrets(in: workspace)
+        let wsJSON = try resolvedWorkspace.encodeCanonicalJSON(pretty: false)
         let raw = hook(wsJSON, passphrase, deviceLabel)
         guard !raw.resultJSON.isEmpty else {
             throw WorkspaceBridgeError.coreRejected(code: raw.code, message: raw.errorMessage)

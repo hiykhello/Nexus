@@ -58,8 +58,7 @@ public actor WorkspaceStore {
         persisted.schemaVersion = WorkspaceDocument.currentSchemaVersion
         persisted.revision = bumpRevision ? max(1, doc.revision + 1) : max(1, doc.revision)
         persisted.updatedAtMs = Self.nowEpochMs()
-        try await database.saveWorkspace(persisted)
-        return persisted
+        return try await database.saveWorkspaceReturningPersisted(persisted)
     }
 
     public func listOutboundSummaries(
@@ -70,8 +69,16 @@ public actor WorkspaceStore {
     }
 
     @discardableResult
-    public func updateGroupSelectedTarget(groupIdOrTag: String, selectedTarget: String) async throws -> Bool {
-        try await database.updateGroupSelectedTarget(groupIdOrTag: groupIdOrTag, selectedTarget: selectedTarget)
+    public func updateGroupSelectedTarget(
+        groupIdOrTag: String,
+        selectedTarget: String,
+        expectedConfigMode: String? = nil
+    ) async throws -> Bool {
+        try await database.updateGroupSelectedTarget(
+            groupIdOrTag: groupIdOrTag,
+            selectedTarget: selectedTarget,
+            expectedConfigMode: expectedConfigMode
+        )
     }
 
     public static func rawConfigSelectionsKey(for rawConfigId: String) -> String {
@@ -79,11 +86,17 @@ public actor WorkspaceStore {
     }
 
     @discardableResult
-    public func updateRawConfigGroupSelection(rawConfigId: String, groupTag: String, memberTag: String) async throws -> Bool {
+    public func updateRawConfigGroupSelection(
+        rawConfigId: String,
+        groupTag: String,
+        memberTag: String,
+        expectedConfigMode: String? = nil
+    ) async throws -> Bool {
         try await database.updateRawConfigGroupSelection(
             rawConfigId: rawConfigId,
             groupTag: groupTag,
-            memberTag: memberTag
+            memberTag: memberTag,
+            expectedConfigMode: expectedConfigMode
         )
     }
 

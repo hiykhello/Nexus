@@ -3,21 +3,27 @@ import Foundation
 public enum OvpnImportError: Error, LocalizedError, Sendable, Equatable {
     case emptyInput
     case inputTooLarge(Int)
+    case invalidUTF8
     case unsupportedDevice(String)
     case missingRemote
     case invalidRemote(String)
     case unsupportedCipher(String)
     case unclosedInlineBlock(String)
+    case externalCaUnsupported(String)
 
     public var errorDescription: String? {
         switch self {
         case .emptyInput: return ".ovpn 配置内容为空"
         case .inputTooLarge(let n): return ".ovpn 配置超过大小上限（\(n) 字节）"
+        case .invalidUTF8: return ".ovpn 文件不是有效的 UTF-8 文本"
         case .unsupportedDevice(let dev): return "仅支持 TUN 设备模式，不支持 \(dev)"
         case .missingRemote: return ".ovpn 缺少必需的 remote 服务器地址"
         case .invalidRemote(let line): return "无效的 remote 指令：\(line)"
         case .unsupportedCipher(let c): return "不支持的非 AEAD 加密算法：\(c)"
         case .unclosedInlineBlock(let tag): return "未闭合的内联块：<\(tag)>"
+        case .externalCaUnsupported(let path):
+            let suffix = path.isEmpty ? "" : "（\(path)）"
+            return "不支持外部文件 CA 指令\(suffix)：请将 CA 证书内联为 <ca>...</ca> 块后重试"
         }
     }
 }
@@ -50,12 +56,56 @@ public struct OvpnImportResult: Sendable, Equatable {
 /// Pure Swift 6 `.ovpn` profile parser aligned with `src/openvpn/ovpn_parser.cpp`.
 /// Produces a canonical `openvpn-client` L3 endpoint `WorkspaceOutbound` without external dependencies.
 public enum OvpnImportParser {
-    public static let maxInputBytes = 512 * 1024
+    public static let maxInputBytes = 1024 * 1024
+
+    /// Streams a user-selected `.ovpn` file with a hard byte cap BEFORE buffering into memory.
+    /// Designed to run off `@MainActor` (e.g. inside `Task.detached`).
+    public static func readBoundedFile(
+        at url: URL,
+        maxBytes: Int = OvpnImportParser.maxInputBytes
+    ) throws -> String {
+        let limit = max(1, maxBytes)
+        #if os(macOS) || os(iOS)
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        #endif
+
+        if let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+           let reportedSize = values.fileSize,
+           reportedSize > limit {
+            throw OvpnImportError.inputTooLarge(reportedSize)
+        }
+
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+
+        var buffer = Data()
+        buffer.reserveCapacity(min(limit, 64 * 1024))
+        let chunkSize = 16 * 1024
+        while true {
+            let remaining = limit - buffer.count
+            let toRead = min(chunkSize, remaining + 1)
+            let chunk = try handle.read(upToCount: toRead) ?? Data()
+            if chunk.isEmpty { break }
+            if buffer.count + chunk.count > limit {
+                throw OvpnImportError.inputTooLarge(buffer.count + chunk.count)
+            }
+            buffer.append(chunk)
+        }
+        guard !buffer.isEmpty else {
+            throw OvpnImportError.emptyInput
+        }
+        guard let text = String(data: buffer, encoding: .utf8) else {
+            throw OvpnImportError.invalidUTF8
+        }
+        return text
+    }
 
     public static func parse(
         _ rawText: String,
         suggestedName: String? = nil,
-        existingIDs: Set<String> = []
+        existingIDs: Set<String> = [],
+        secretVault: WorkspaceSecretVault? = nil
     ) throws -> OvpnImportResult {
         let byteCount = rawText.utf8.count
         guard byteCount > 0 else { throw OvpnImportError.emptyInput }
@@ -72,6 +122,7 @@ public enum OvpnImportParser {
         var routeNoPull = false
         var verifyX509Name = ""
         var peerFingerprints: [String] = []
+        var requiresInlineCa = false
         var inlineBlocks: [String: String] = [:]
         var warnings: [String] = []
 
@@ -170,6 +221,13 @@ public enum OvpnImportParser {
                     let hex = tokens[1].replacingOccurrences(of: ":", with: "").lowercased()
                     if hex.count == 64 { peerFingerprints.append(hex) }
                 }
+            case "ca":
+                let arg = tokens.count >= 2 ? tokens[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                if arg.lowercased() == "[inline]" {
+                    requiresInlineCa = true
+                } else {
+                    throw OvpnImportError.externalCaUnsupported(arg)
+                }
             case "comp-lzo", "compress":
                 warnings.append("已忽略不安全的 OpenVPN 压缩指令 \(directive)")
             default:
@@ -205,16 +263,19 @@ public enum OvpnImportParser {
         }
 
         let caPem = inlineBlocks["ca"] ?? ""
+        if requiresInlineCa && caPem.isEmpty {
+            throw OvpnImportError.externalCaUnsupported("[inline]")
+        }
         let certPem = inlineBlocks["cert"] ?? ""
         let keyPem = inlineBlocks["key"] ?? ""
+        let primaryHost = unbracketIPv6(primary.host)
         let cleanName = (suggestedName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayName = cleanName.isEmpty ? "OpenVPN \(primary.host)" : cleanName
+        let displayName = cleanName.isEmpty ? "OpenVPN \(primaryHost)" : cleanName
         let id = WorkspaceStore.newOutboundID(existing: existingIDs)
 
-        let extraRemotes = remotes.dropFirst().map { r -> String in
-            let trSuffix = r.transport.map { "/\($0)" } ?? ""
-            return "\(r.host):\(r.port)\(trSuffix)"
-        }
+        // Include the primary remote FIRST in ovpn_remotes (Core prefers ovpn_remotes over server:port)
+        // and bracket bare IPv6 hosts as `[addr]:port`.
+        let allRemotes = remotes.map { formatRemoteEntry(host: $0.host, port: $0.port, transport: $0.transport) }
         let extra = WorkspaceNodeExtraConfig(
             ovpnTransport: effectiveTransport,
             ovpnCipher: effectiveCipher,
@@ -226,17 +287,17 @@ public enum OvpnImportParser {
             ovpnMssFix: mssFix,
             ovpnRouteNoPull: routeNoPull,
             ovpnRenegSec: renegSec,
-            ovpnRemotes: extraRemotes
+            ovpnRemotes: allRemotes
         )
         let node = WorkspaceNodeConfig(
             protocolName: WorkspaceNodeProtocol.openvpnClient.rawValue,
-            server: primary.host,
+            server: primaryHost,
             port: primary.port,
             username: username,
             password: password,
             tls: WorkspaceTlsConfig(
                 enabled: true,
-                sni: verifyX509Name.isEmpty ? primary.host : verifyX509Name,
+                sni: verifyX509Name.isEmpty ? primaryHost : verifyX509Name,
                 caPem: caPem,
                 certSha256: peerFingerprints,
                 clientCertPem: certPem,
@@ -244,13 +305,19 @@ public enum OvpnImportParser {
             ),
             extra: extra
         )
-        let outbound = WorkspaceOutbound(
+        let rawOutbound = WorkspaceOutbound(
             id: id,
             name: displayName,
             kind: .protocol,
             node: node
         )
-        try WorkspaceNodeValidator.validateOrThrow(outbound)
+        try WorkspaceNodeValidator.validateOrThrow(rawOutbound)
+        let outbound: WorkspaceOutbound
+        if let secretVault {
+            outbound = try secretVault.externalizeSecrets(in: rawOutbound)
+        } else {
+            outbound = rawOutbound
+        }
         return OvpnImportResult(
             outbound: outbound,
             warnings: warnings,
@@ -259,6 +326,26 @@ public enum OvpnImportParser {
             hasInlineClientCert: !certPem.isEmpty && !keyPem.isEmpty,
             tlsAuthMode: tlsAuthMode
         )
+    }
+
+    private static func unbracketIPv6(_ host: String) -> String {
+        if host.hasPrefix("[") && host.hasSuffix("]") && host.count > 2 {
+            return String(host.dropFirst().dropLast())
+        }
+        return host
+    }
+
+    private static func formatRemoteEntry(host: String, port: Int, transport: String?) -> String {
+        let formattedHost: String
+        if host.hasPrefix("[") && host.hasSuffix("]") {
+            formattedHost = host
+        } else if host.contains(":") {
+            formattedHost = "[\(host)]"
+        } else {
+            formattedHost = host
+        }
+        let trSuffix = transport.map { "/\($0)" } ?? ""
+        return "\(formattedHost):\(port)\(trSuffix)"
     }
 
     private static func normalizeProto(_ raw: String) -> String? {

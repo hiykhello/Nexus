@@ -300,6 +300,9 @@ public struct OvpnImportSheet: View {
     @State private var nameInput: String = ""
     @State private var rawText: String = ""
     @State private var showFileImporter: Bool = false
+    @State private var isReadingFile: Bool = false
+    @State private var fileReadGeneration: UInt64 = 0
+    @State private var fileReadTask: Task<Void, Never>?
     @State private var fileReadError: String?
     @Environment(\.nexusTheme) private var theme
 
@@ -344,9 +347,10 @@ public struct OvpnImportSheet: View {
                     Button {
                         showFileImporter = true
                     } label: {
-                        Label("选择 .ovpn 文件", systemImage: "folder")
+                        Label(isReadingFile ? "读取中…" : "选择 .ovpn 文件", systemImage: "folder")
                     }
                     .buttonStyle(.bordered)
+                    .disabled(isReadingFile)
                     #endif
                 }
 
@@ -406,8 +410,12 @@ public struct OvpnImportSheet: View {
                         onImport(rawText, nameInput.trimmingCharacters(in: .whitespacesAndNewlines))
                     }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!canImport)
+                    .disabled(!canImport || isReadingFile)
                 }
+            }
+            .onDisappear {
+                fileReadTask?.cancel()
+                fileReadTask = nil
             }
             #if canImport(UniformTypeIdentifiers)
             .fileImporter(
@@ -423,30 +431,43 @@ public struct OvpnImportSheet: View {
         #endif
     }
 
+    @MainActor
     private func handlePickedFile(_ result: Result<URL, Error>) {
+        fileReadTask?.cancel()
+        fileReadTask = nil
         fileReadError = nil
+        fileReadGeneration &+= 1
+        let gen = fileReadGeneration
         switch result {
         case .success(let url):
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            do {
-                let data = try Data(contentsOf: url)
-                guard data.count <= OvpnImportParser.maxInputBytes else {
-                    fileReadError = "文件过大（超过 512 KiB）"
-                    return
+            isReadingFile = true
+            let suggestedFromURL = url.deletingPathExtension().lastPathComponent
+            fileReadTask = Task { @MainActor in
+                do {
+                    let reader = Task.detached(priority: .userInitiated) {
+                        try OvpnImportParser.readBoundedFile(at: url, maxBytes: OvpnImportParser.maxInputBytes)
+                    }
+                    let content = try await withTaskCancellationHandler {
+                        try await reader.value
+                    } onCancel: {
+                        reader.cancel()
+                    }
+                    guard !Task.isCancelled, fileReadGeneration == gen else { return }
+                    isReadingFile = false
+                    rawText = content
+                    if nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        nameInput = suggestedFromURL
+                    }
+                } catch is CancellationError {
+                    if fileReadGeneration == gen { isReadingFile = false }
+                } catch {
+                    guard !Task.isCancelled, fileReadGeneration == gen else { return }
+                    isReadingFile = false
+                    fileReadError = "读取文件失败：\(error.localizedDescription)"
                 }
-                guard let content = String(data: data, encoding: .utf8) else {
-                    fileReadError = "文件不是有效的 UTF-8 文本"
-                    return
-                }
-                rawText = content
-                if nameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    nameInput = url.deletingPathExtension().lastPathComponent
-                }
-            } catch {
-                fileReadError = "读取文件失败：\(error.localizedDescription)"
             }
         case .failure(let err):
+            isReadingFile = false
             fileReadError = "选择文件失败：\(err.localizedDescription)"
         }
     }
